@@ -5,7 +5,8 @@
 //   npm run review:eval -- 2026-09                  September again, as the latest month (actions, today's figures)
 //   npm run review:eval -- 2026-08 --catch-up       as written later, at the month's end
 //   npm run review:eval -- 2026-09 --dry-run        build what Claude would read, show the prompt, stop: free
-//   npm run review:eval -- 2026-09 --model sonnet   another Claude model for this run (default: Settings → Models)
+//   npm run review:eval -- 2026-09 --model sonnet   another model for this run (default: Settings → Models)
+//   npm run review:eval -- 2026-09 --engine claude-cli --model opus   choose engine and model explicitly
 //   npm run review:eval -- 2026-10 --scenario sa    demo data only: dividends last year over the allowance, nothing told
 //   npm run review:eval -- 2026-10 --scenario actions   demo data only: an action left open, one you decided
 //
@@ -25,6 +26,7 @@ import { reviewGates } from '../src/server/agents/review-gates';
 import { Analytics } from '../src/server/analytics';
 import { loadConfig, loadDotEnv } from '../src/server/config';
 import { transactionId } from '../src/server/ids';
+import { ModelRuntime } from '../src/server/models/runtime';
 import { ProposalService } from '../src/server/proposals';
 import { Store } from '../src/server/store';
 import { addMonths, today } from '../src/shared/dates';
@@ -44,6 +46,7 @@ async function main(): Promise<number> {
   if (!month) throw new Error('Name a month: npm run review:eval -- 2026-09');
   const catchUp = args.includes('--catch-up');
   const dryRun = args.includes('--dry-run');
+  const engine = opt('engine');
   const model = opt('model');
   const scenario = opt('scenario');
   const config = loadConfig();
@@ -58,7 +61,18 @@ async function main(): Promise<number> {
     if (scenario === 'sa') await scenarioSa(store);
     else if (scenario === 'actions') await scenarioActions(store, month);
     else if (scenario) throw new Error(`Unknown scenario ${scenario}: sa, actions`);
-    if (model) await store.setSettings({ ...store.settings, models: { ...store.settings.models, tasks: { ...store.settings.models.tasks, 'monthly-review': { engine: 'claude-cli', model } } } });
+    if (engine || model) {
+      await store.setSettings({
+        ...store.settings,
+        models: {
+          ...store.settings.models,
+          tasks: {
+            ...store.settings.models.tasks,
+            'monthly-review': { engine: engine ?? 'claude-cli', ...(model ? { model } : {}) },
+          },
+        },
+      });
+    }
 
     const analytics = new Analytics(store);
     const standing = store.insights.find((i) => i.kind === 'month-review' && i.subject.month === month && i.status === 'active');
@@ -82,7 +96,8 @@ async function main(): Promise<number> {
     await mkdir(workDir, { recursive: true, mode: 0o700 });
     const proposals = ProposalService.forWorkDir(store, workDir);
     await proposals.init();
-    const runner = new JobRunner(store, analytics, { ...config, workDir }, { autoRun: false, proposals });
+    const models = ModelRuntime.fromConfig({ ...config, workDir });
+    const runner = new JobRunner(store, analytics, { ...config, workDir }, { autoRun: false, proposals, models });
     await runner.init();
     const started = Date.now();
     const job = runner.enqueue({ kind: 'monthly-review', params: { month, ...(catchUp ? { catchUp: true } : { asLatest: true }) }, trigger: 'owner' });
@@ -93,6 +108,7 @@ async function main(): Promise<number> {
       now = runner.get(job.id)!;
     }
     runner.stop();
+    await models.close();
     console.log(`\n   ${now.status} in ${Math.round((Date.now() - started) / 1000)} s${now.costUsd !== undefined ? `, $${now.costUsd}` : ''}${now.turns ? `, ${now.turns} turns` : ''}: ${now.summary ?? now.error ?? ''}`);
     const review = store.insights.find((i) => i.kind === 'month-review' && i.subject.month === month && i.status === 'active' && i.provenance.jobId === job.id);
     if (!review) return 1;

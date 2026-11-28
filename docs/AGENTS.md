@@ -22,7 +22,13 @@ it is `src/server/records.ts` (validation and writing) and `src/server/agents/` 
 4. **Privacy boundary.**
    - Research sends only public, non-personal queries: fund names, ISINs, provider product pages.
      No balances, transactions or personal details ever go into one.
-   - Work that reads the owner's data does not use the web.
+   - Work that reads the owner's data does not use the web, and is only sent to local providers or
+     external destinations explicitly allowed in `settings.models.allowedDestinations`
+     (`ModelRuntime.assertAuthorized` enforces this server-side on every call site and reprocess
+     request, including agent tokens).
+   - ACP agents (such as Antigravity) run in an isolated profile with a fail-closed `PreToolUse`
+     hook blocking all tools on personal runs, verified by a version-keyed security canary before
+     personal data is sent.
 5. **Everything goes through the validated write path:** the same Zod schemas as the rest of the
    data, plus checks for keys, scopes, bounds and references. Nothing is written by hand into
    `data/`.

@@ -3590,3 +3590,34 @@ changed:
   (`image.png`, `""`) are normalised to date-free names with `lastModified: 0` so ingestion keeps EXIF
   when present and otherwise honestly marks the date as the upload day rather than fabricating a
   filename or file-modified capture date.
+
+## 2026-11-28: Multi-provider model architecture and Antigravity (`agy` ACP) support
+
+- **Unified `ModelRegistry` and `ModelRuntime`** (`src/server/models/`): all five model call sites
+  (document extraction/verification/rereads, receipt reading, agent jobs, Ask, and category/earmark
+  suggestions) now route through `ModelRuntime` over protocol drivers (`inference`, `claude-cli`,
+  `anthropic`, `acp`, and `openai-compat`), rather than branching on hardcoded `inference` /
+  `claude-cli` / `claude-api` enums.
+- **Explicit per-destination consent (fail-closed) and format v12** (`settings.models.allowedDestinations`,
+  `src/server/migrations.ts`): sending personal financial data to any external destination requires
+  explicit owner consent in Settings → Models, enforced server-side in `ModelRuntime.assertAuthorized`
+  across every call site and `POST /api/imports/:id/reprocess` (including `imports`-scoped agent
+  tokens). The owner approved opting in to Google (Antigravity) alongside Anthropic. Format v12
+  opens engine identifiers to valid provider slugs and migrates legacy boolean `fallback` and
+  `claudeFor` to structured `fallback: { engine, model, effort } | null` and `overrides` lists.
+- **Thin zero-dependency ACP driver and isolated Antigravity security boundary** (`src/server/models/drivers/acp.ts`):
+  chosen over `@agentclientprotocol/sdk` (5.3 MB with extra peer dependencies) after an empirical
+  spike proved `agy acp --stdio` works reliably over NDJSON JSON-RPC 2.0, supports inline image
+  blocks and separate `model` + `thought_level` config options, and settles `session/cancel` in ~11 ms.
+  Because `agy` `toolPermission: "strict"` still allows `search_web` without asking and auto-updates
+  in place, Counting House enforces defense in depth: an isolated profile directory (`--gemini-dir`,
+  never `~/.gemini`), a concurrency-safe fail-closed `PreToolUse` hook (`gate.mjs`, gated by
+  per-process `CH_ACP_ALLOWED_TOOLS`), client-side `-32601` / permission denial / real-time abort,
+  a version-keyed security canary (`verified.json`) before personal data is sent, and post-run
+  deletion of ephemeral conversations, brain files and summaries while keeping the OAuth token.
+- **Declarative extra providers (`FINANCE_PROVIDERS_FILE`)** (`src/server/models/config.ts`):
+  OpenAI, Gemini API, OpenRouter, Ollama, vLLM, LiteLLM, custom Anthropic gateways, and other ACP
+  agents can be added via config outside `FINANCE_DATA_DIR`, referencing API keys by env var name
+  only (`apiKeyEnv`), with locality (`local` vs `external`) derived strictly from URLs and built-in
+  provider IDs protected from override. HTTP providers declare no web tools and remain ineligible
+  for `research`.

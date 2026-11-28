@@ -10,6 +10,8 @@
 //   npm run eval -- --engine inference    read on the local model service (check with it too)
 //   npm run eval -- --engine inference --model chat-q8 --label q8   a bake-off alias (swaps the GPU)
 //   npm run eval -- --engine claude-cli --model sonnet --verify-model opus   Claude (the default)
+//   npm run eval -- --engine antigravity --model gemini-4-neon --verify-model off   Antigravity (ACP)
+//   npm run eval -- --engine openai --model gpt-4o --verify-model off       any provider in FINANCE_PROVIDERS_FILE
 //
 // Each case (or group) gets a temporary store holding the accounts in cases.ts, so account
 // matching and duplicate detection are measured too. PDFs and screenshots go to the model Settings →
@@ -27,6 +29,7 @@ import { loadConfig, loadDotEnv, PROJECT_ROOT } from '../src/server/config';
 import { ImportService } from '../src/server/ingest/service';
 import { promptVersion } from '../src/server/ingest/prompt';
 import { WorkArea } from '../src/server/ingest/workarea';
+import { ModelRuntime } from '../src/server/models/runtime';
 import { Store } from '../src/server/store';
 import { defaultCategories } from '../src/shared/categories';
 import type { ImportRecord, Settings } from '../src/shared/schema';
@@ -88,21 +91,35 @@ interface RunOptions {
 }
 
 /** The models Settings → Models would hold for this run: the app's defaults, with the flags over them. */
-function modelSettings(opts: RunOptions): Settings['models'] {
-  const engineOf = (m: string): TaskEngine => (isInferenceAlias(m) ? 'inference' : 'claude-cli');
+function modelSettings(opts: RunOptions, models: ModelRuntime): Settings['models'] {
+  const engineOf = (m: string): TaskEngine => (isInferenceAlias(m) ? 'inference' : (opts.engine ?? 'claude-cli'));
   const engine: TaskEngine | undefined = opts.engine ?? (opts.model ? engineOf(opts.model) : undefined);
   // A local run reads every provider locally: the providers Settings → Models sends to Claude
   // (NS&I's) would spend the Claude plan, and would not measure the local model.
-  const read = { ...(engine ? { engine } : {}), ...(engine === 'inference' ? { claudeFor: [] } : {}), ...(opts.model ? { model: opts.model } : {}), ...(opts.effort ? { effort: opts.effort as 'high' } : {}), ...(opts.thinking ? { thinking: true } : {}) };
+  const read = {
+    ...(engine ? { engine } : {}),
+    ...(engine === 'inference' ? { overrides: [], claudeFor: [] } : {}),
+    ...(opts.model ? { model: opts.model } : {}),
+    ...(opts.effort ? { effort: opts.effort as 'high' } : {}),
+    ...(opts.thinking ? { thinking: true } : {}),
+  };
   // The reading's engine checks too (the local model checks a local reading; never Claude unless
   // asked: a local run must not spend the Claude plan), unless --verify-model says otherwise.
-  const check = opts.verifyModel === 'off' ? { engine: 'off' as const } : opts.verifyModel ? { engine: engineOf(opts.verifyModel), model: opts.verifyModel } : engine && engine !== 'ocr' ? { engine } : {};
-  return { allowedDestinations: ['Anthropic'], tasks: { 'read-document': read, 'check-reading': check } };
+  const check = opts.verifyModel === 'off' ? { engine: 'off' as const } : opts.verifyModel ? { engine: engineOf(opts.verifyModel), model: opts.verifyModel } : engine && engine !== 'ocr' ? { engine, ...(opts.model ? { model: opts.model } : {}) } : {};
+  // Synthetic eval fixtures explicitly sent to --engine: approve that provider's destination.
+  const allowedDestinations = new Set<string>(['Anthropic']);
+  if (engine) {
+    const p = models.registry.get(engine);
+    if (p && p.meta.locality === 'external') allowedDestinations.add(p.meta.destination);
+  }
+  return { allowedDestinations: [...allowedDestinations], tasks: { 'read-document': read, 'check-reading': check } };
 }
 
 async function runGroup(cases: EvalCase[], files: Map<string, Buffer>, opts: RunOptions): Promise<CaseResult[]> {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'finance-eval-'));
   const store = await Store.open(path.join(dir, 'data'), { watch: false });
+  const config = loadConfig({ ...process.env, FINANCE_DATA_DIR: path.join(dir, 'data'), FINANCE_WORK_DIR: path.join(dir, 'work'), FINANCE_WATCH: '0' });
+  const models = ModelRuntime.fromConfig(config);
   const out: CaseResult[] = [];
   try {
     await store.setCategories(defaultCategories());
@@ -114,12 +131,10 @@ async function runGroup(cases: EvalCase[], files: Map<string, Buffer>, opts: Run
     await store.setSettings({
       ...store.settings,
       extraction: { ...store.settings.extraction, readEverything: opts.everything },
-      models: modelSettings(opts),
+      models: modelSettings(opts, models),
       agents: { ...store.settings.agents, enabled: false },
     });
-    const env = process.env;
-    const config = loadConfig({ FINANCE_DATA_DIR: path.join(dir, 'data'), FINANCE_WORK_DIR: path.join(dir, 'work'), FINANCE_WATCH: '0', ...(env.INFERENCE_BASE_URL && env.INFERENCE_API_KEY ? { INFERENCE_BASE_URL: env.INFERENCE_BASE_URL, INFERENCE_API_KEY: env.INFERENCE_API_KEY } : {}) });
-    const svc = new ImportService(store, config, new WorkArea(path.join(dir, 'work')));
+    const svc = new ImportService(store, config, new WorkArea(path.join(dir, 'work')), undefined, models);
     await svc.init();
     const wait = async (id: string, started: number) => {
       let rec = svc.getPending(id);
@@ -171,6 +186,7 @@ async function runGroup(cases: EvalCase[], files: Map<string, Buffer>, opts: Run
       if (n < cases.length - 1 && rec?.status === 'review') await svc.commit(rec.id);
     }
   } finally {
+    await models.close();
     store.stopWatching();
     await rm(dir, { recursive: true, force: true });
   }

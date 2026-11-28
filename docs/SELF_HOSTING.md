@@ -226,6 +226,63 @@ own (`src/server/inference.ts`): `INFERENCE_BASE_URL` and `INFERENCE_API_KEY` in
 (and the code checkout's, for `npm run eval`). Nothing sent to it should leave your machines.
 Without them, that work waits, and Settings → Models says why.
 
+## Antigravity and extra model providers (optional)
+
+Counting House can also use **Antigravity (`agy`)** via the Agent Client Protocol (ACP) and any
+extra OpenAI-compatible, Anthropic-compatible, or ACP providers you declare. External destinations
+are off for personal data until you explicitly enable them in **Settings → Models → External
+destinations allowed for personal data**.
+
+### Antigravity (`agy` ACP)
+
+1. **Authenticate an isolated profile once** (never share `~/.gemini` with interactive coding
+   sessions so statements and summaries cannot bleed across):
+
+   ```bash
+   mkdir -p ~/.local/state/finance/agy && chmod 700 ~/.local/state/finance/agy
+   agy acp --gemini-dir "$HOME/.local/state/finance/agy" --login
+   ```
+
+   Override the location or binary with `FINANCE_AGY_PROFILE_DIR` / `FINANCE_AGY_BIN` if needed.
+   This directory holds only OAuth credentials and app-managed security config (ephemeral
+   conversations, brain files and summaries are deleted after each run); treat it as throwaway
+   host state and exclude it from git backups.
+2. **Allow the destination in Settings → Models.** Turn on *Allow sending personal data to Google
+   (Antigravity)* before assigning personal tasks to Antigravity. On first personal use (and
+   whenever `agy` updates its version), Counting House runs an automated security canary verifying
+   that its `PreToolUse` hook blocks both outside-scratch file reads and web access before any
+   personal data is sent.
+
+### Declarative providers (`FINANCE_PROVIDERS_FILE`)
+
+To add OpenAI, Gemini API, OpenRouter, Ollama, vLLM, LiteLLM, or another ACP agent without code
+changes, point `FINANCE_PROVIDERS_FILE` in `.env` at a JSON file **outside** `FINANCE_DATA_DIR`
+(e.g. `~/.config/finance/providers.json`, `0600`). API keys are referenced by environment variable
+name only (`apiKeyEnv`); raw secrets are rejected. Locality (`local` vs `external`) is derived
+strictly from each endpoint's URL.
+
+```json
+{
+  "providers": [
+    {
+      "id": "openai",
+      "label": "OpenAI",
+      "driver": "openai-compat",
+      "baseUrl": "https://api.openai.com/v1",
+      "destination": "OpenAI",
+      "apiKeyEnv": "OPENAI_API_KEY"
+    },
+    {
+      "id": "ollama",
+      "label": "Ollama (local)",
+      "driver": "openai-compat",
+      "baseUrl": "http://127.0.0.1:11434/v1",
+      "reasoning": "toggle"
+    }
+  ]
+}
+```
+
 ## Trading 212 live feed (optional)
 
 Counting House runs the same without it. Set up, it reads the value, cash, holdings and money paid

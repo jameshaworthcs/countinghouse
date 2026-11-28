@@ -15,10 +15,11 @@
 
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { ASK_MODEL_OPTIONS, ASK_PROMPT_VERSION, type AskConversation, type AskFeedbackItem, type AskModelId } from '../src/shared/ask';
+import { ASK_PROMPT_VERSION, type AskConversation, type AskFeedbackItem } from '../src/shared/ask';
 import { Analytics } from '../src/server/analytics';
 import { AskService } from '../src/server/ask';
 import { loadConfig, loadDotEnv } from '../src/server/config';
+import { ModelRuntime } from '../src/server/models/runtime';
 import { SessionLog } from '../src/server/sessions';
 import { Store } from '../src/server/store';
 import { agentRequest, agentToken, TOKEN_FILE } from './agent-api';
@@ -28,8 +29,7 @@ loadDotEnv();
 async function main(): Promise<number> {
   const args = process.argv.slice(2);
   const modelAt = args.indexOf('--model');
-  const model = modelAt >= 0 ? (args[modelAt + 1] as AskModelId) : undefined;
-  if (model && !ASK_MODEL_OPTIONS.some((o) => o.id === model)) throw new Error(`Unknown model ${model}: ${ASK_MODEL_OPTIONS.map((o) => o.id).join(', ')}`);
+  const model = modelAt >= 0 ? args[modelAt + 1] : undefined;
   const ids = args.filter((a, i) => a.startsWith('conv_') && args[i - 1] !== '--model');
   const token = await agentToken();
   if (!token) throw new Error(`No token: set FINANCE_TOKEN, or save one to ${TOKEN_FILE}.`);
@@ -62,7 +62,12 @@ async function main(): Promise<number> {
   await mkdir(workDir, { recursive: true, mode: 0o700 });
   const sessions = new SessionLog(workDir);
   await sessions.init({ sweep: false });
-  const ask = new AskService(store, new Analytics(store), { ...config, workDir }, sessions);
+  const models = ModelRuntime.fromConfig({ ...config, workDir });
+  const presets = await models.registry.askPresets(store.settings);
+  if (model && !presets.some((o) => o.id === model)) {
+    throw new Error(`Unknown model ${model}: ${presets.map((o) => o.id).join(', ')}`);
+  }
+  const ask = new AskService(store, new Analytics(store), { ...config, workDir }, sessions, undefined, models);
   await ask.init({ sweep: false });
   const results: unknown[] = [];
   try {
@@ -88,6 +93,7 @@ async function main(): Promise<number> {
     }
   } finally {
     ask.stop();
+    await models.close();
     sessions.stop();
     store.stopWatching();
   }

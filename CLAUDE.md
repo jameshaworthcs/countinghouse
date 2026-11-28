@@ -72,22 +72,29 @@ and [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md) before touching data or schemas.
   optional live feed records about one reading an hour as a valuation and holdings
   (`src/server/feeds/record.ts`), never a reading that fails its checks.
 - **Privacy.**
-  - Nothing may call third-party services except Claude, the engine the owner chose (CLI or API),
-    for extraction and agent jobs, and the identity provider the owner configures for sign-in
-    (OIDC). Only the OIDC protocol goes there, never financial data.
-  - The one exception the owner approved (2026-11-09): the optional Trading 212 live feed
-    (`src/server/feeds/`), only when its key is set in `.env`. It only reads (an account's summary,
-    positions and cash movements); the key is all that goes there, and it is never logged. The app
-    must run the same without it.
-  - The local model service (`inference`, `INFERENCE_BASE_URL`, on a machine of the owner's,
-    reached over their private network) is not a third party: personal data may go to it, and nothing sent to it
-    leaves the machine. It has no web access or tools. Its key (`INFERENCE_API_KEY`) is in `.env`
-    and is never logged. Which task runs where is `src/shared/tasks.ts` (Settings → Models); a
-    task falls back from it to Claude only where the owner turned that on.
+  - Nothing may call third-party services except:
+    - model providers explicitly configured by the owner (`ModelRegistry`, `src/server/models/`) whose
+      destination the owner has approved in Settings → Models (`settings.models.allowedDestinations`,
+      e.g. Anthropic for Claude, Google (Antigravity) for `agy` ACP, or endpoints declared in
+      `FINANCE_PROVIDERS_FILE` outside `data/`). External destinations are fail-closed for personal
+      tasks unless explicitly approved;
+    - the identity provider the owner configures for sign-in (OIDC) — only the OIDC protocol goes
+      there, never financial data;
+    - the optional Trading 212 live feed (`src/server/feeds/`, approved 2026-11-09), only when its
+      key is set in `.env`. It only reads (an account's summary, positions and cash movements); the
+      key is all that goes there, and it is never logged. The app must run the same without it.
+  - Local model services (`inference` via `INFERENCE_BASE_URL`, or local HTTP providers in
+    `FINANCE_PROVIDERS_FILE` whose URL resolves to loopback, private RFC 1918, or tailnet
+    addresses) are not third parties: personal data may go to them, and nothing sent to them leaves
+    the owner's machines. Which task runs where is `src/shared/tasks.ts` (Settings → Models); a task
+    falls back from local to an external provider only where the owner configured a fallback AND
+    approved that destination.
   - Research sends only public, non-personal queries: fund names, ISINs, provider product pages.
     No balances, transactions or personal details ever go into one.
-    - Research jobs get the web tools and are built only from public identifiers.
-    - Jobs that read personal data get no web tools.
+    - Research jobs get web tools and are built only from public identifiers.
+    - Tasks and jobs that read personal data get no web tools (for ACP agents like Antigravity,
+      enforced via an isolated profile, a fail-closed `PreToolUse` hook, permission denial, and a
+      version-keyed security canary before any personal data is sent).
   - No CDNs, analytics or fonts from the web.
   - Keep only the last 4 digits of any account or card number.
   - Never print `.env`, the password file or document contents into logs or commits.
