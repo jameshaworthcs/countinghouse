@@ -1,11 +1,13 @@
 // Model provider registry: manages configured providers, cached status/model discovery,
 // per-destination owner consent, capability matching, same-destination fallbacks, and Ask presets.
 
+import path from 'node:path';
 import type { AskModel, AskModelOptionView } from '../../shared/ask';
 import type { ModelDescriptor, ProviderMeta, ProviderStatusView } from '../../shared/providers';
 import type { Settings } from '../../shared/schema';
 import { providerFitsTask, resolveTask, TASKS, type ProviderSummaryForTask, type TaskKind } from '../../shared/tasks';
 import type { Config } from '../config';
+import { AcpProvider } from './drivers/acp';
 import { AnthropicApiProvider } from './drivers/anthropic';
 import { ClaudeCliProvider } from './drivers/claude-cli';
 import { LocalInferenceProvider } from './drivers/inference';
@@ -45,13 +47,15 @@ export class ModelRegistry {
     for (const p of providers) this.register(p);
   }
 
-  /** Build the default registry from runtime config (Phase 4 & 5 extend this with ACP & config file). */
+  /** Build the default registry from runtime config (Phase 5 extends this with FINANCE_PROVIDERS_FILE). */
   static fromConfig(config: Config): ModelRegistry {
-    return new ModelRegistry([
+    const providers: ModelProvider[] = [
       new LocalInferenceProvider(config.inference),
       new ClaudeCliProvider(config.workDir),
       new AnthropicApiProvider({ apiKey: config.anthropicApiKey }),
-    ]);
+      AcpProvider.antigravity({ bin: config.agyBin, profileDir: config.agyProfileDir ?? path.join(config.workDir, 'agy-profile') }),
+    ];
+    return new ModelRegistry(providers);
   }
 
   register(provider: ModelProvider): void {

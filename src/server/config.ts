@@ -1,6 +1,7 @@
 // Runtime configuration from environment variables (and ./.env when present).
 
 import { existsSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { t212ConfigFromEnv, type T212Config } from './feeds/trading212';
@@ -36,6 +37,12 @@ export interface Config {
    * an Invest or Stocks ISA account's value and holdings (src/server/feeds/). Unset, the feed is off.
    */
   trading212?: T212Config;
+  /** Optional explicit path to the Antigravity (`agy`) CLI binary (`FINANCE_AGY_BIN`). */
+  agyBin?: string;
+  /** Isolated profile directory for Counting House's Antigravity ACP sessions (`FINANCE_AGY_PROFILE_DIR`). */
+  agyProfileDir: string;
+  /** Optional path to declarative external/local model providers JSON (`FINANCE_PROVIDERS_FILE`). */
+  providersFile?: string;
   /** Watch the inbox folder and the data directory for changes. */
   watch: boolean;
   /** Branch that data auto-commits must land on; commits are held (and reported) on any other. */
@@ -106,7 +113,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, root = PROJECT_
     dataBranch: env.FINANCE_DATA_BRANCH || 'main',
     initData: env.FINANCE_INIT_DATA === '1',
     auditDevices: env.FINANCE_AUDIT_DEVICES ? env.FINANCE_AUDIT_DEVICES === '1' : env.NODE_ENV === 'production',
+    agyProfileDir: env.FINANCE_AGY_PROFILE_DIR
+      ? abs(env.FINANCE_AGY_PROFILE_DIR)
+      : env.VITEST === 'true'
+        ? path.join(abs(env.FINANCE_WORK_DIR || path.join(dataRepo, '.work', dataName)), 'agy-profile')
+        : path.join(os.homedir(), '.local/state/finance/agy'),
   };
+  if (env.FINANCE_AGY_BIN) config.agyBin = env.FINANCE_AGY_BIN;
+  if (env.FINANCE_PROVIDERS_FILE) config.providersFile = abs(env.FINANCE_PROVIDERS_FILE);
   if (env.ANTHROPIC_API_KEY) config.anthropicApiKey = env.ANTHROPIC_API_KEY;
   if (env.INFERENCE_BASE_URL && env.INFERENCE_API_KEY) {
     // INFERENCE_WAIT_MINUTES: how long work waits while the service cannot take it (default 12 hours).
