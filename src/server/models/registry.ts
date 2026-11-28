@@ -7,6 +7,7 @@ import type { ModelDescriptor, ProviderMeta, ProviderStatusView } from '../../sh
 import type { Settings } from '../../shared/schema';
 import { providerFitsTask, resolveTask, TASKS, type ProviderSummaryForTask, type TaskKind } from '../../shared/tasks';
 import type { Config } from '../config';
+import { loadProvidersFile } from './config';
 import { AcpProvider } from './drivers/acp';
 import { AnthropicApiProvider } from './drivers/anthropic';
 import { ClaudeCliProvider } from './drivers/claude-cli';
@@ -47,13 +48,14 @@ export class ModelRegistry {
     for (const p of providers) this.register(p);
   }
 
-  /** Build the default registry from runtime config (Phase 5 extends this with FINANCE_PROVIDERS_FILE). */
+  /** Build the default registry from runtime config plus any declarative FINANCE_PROVIDERS_FILE entries. */
   static fromConfig(config: Config): ModelRegistry {
     const providers: ModelProvider[] = [
       new LocalInferenceProvider(config.inference),
       new ClaudeCliProvider(config.workDir),
       new AnthropicApiProvider({ apiKey: config.anthropicApiKey }),
       AcpProvider.antigravity({ bin: config.agyBin, profileDir: config.agyProfileDir ?? path.join(config.workDir, 'agy-profile') }),
+      ...loadProvidersFile(config.providersFile, { dataDir: config.dataDir }),
     ];
     return new ModelRegistry(providers);
   }
