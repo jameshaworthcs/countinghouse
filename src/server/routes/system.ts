@@ -13,7 +13,23 @@ export function systemRoutes(ctx: AppContext): Hono {
   const app = new Hono();
 
   app.get('/system', async (c) => {
-    const { engines } = await detectEngines({ apiKey: ctx.config.anthropicApiKey, inference: ctx.config.inference, force: c.req.query('refresh') === '1' });
+    const force = c.req.query('refresh') === '1';
+    const [{ engines: legacyEngines }, providers, summaries] = await Promise.all([
+      detectEngines({ apiKey: ctx.config.anthropicApiKey, inference: ctx.config.inference, force }),
+      ctx.models.registry.listStatuses(ctx.store.settings, { force }),
+      ctx.models.registry.summaries({ force }),
+    ]);
+    const ocr = legacyEngines.find((e) => e.id === 'ocr');
+    const engines = [
+      ...providers.map((p) => ({
+        id: p.id,
+        available: p.available,
+        detail: p.detail,
+        external: p.locality === 'external',
+        ...(p.health ? { health: p.health } : {}),
+      })),
+      ...(ocr ? [ocr] : []),
+    ];
     const git = await ctx.git.status();
     const body: SystemResponse = {
       version: ctx.version,
@@ -22,7 +38,8 @@ export function systemRoutes(ctx: AppContext): Hono {
       workDir: ctx.config.workDir,
       formatVersion: FORMAT_VERSION,
       engines,
-      selectedEngine: resolveTask('read-document', ctx.store.settings.models.tasks).engine,
+      providers,
+      selectedEngine: resolveTask('read-document', ctx.store.settings.models.tasks, summaries).engine,
       git: { ...git, ...(ctx.git.lastError ? { lastError: ctx.git.lastError } : {}) },
       inbox: { dir: ctx.config.inboxDir, ...(ctx.inbox?.lastError ? { lastError: ctx.inbox.lastError } : {}) },
       auth: { configured: ctx.auth.configured, method: ctx.auth.method, provider: ctx.oidc?.settings.name ?? null, user: ctx.auth.sessionFrom(c)?.user ?? null },

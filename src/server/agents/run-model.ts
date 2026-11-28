@@ -1,21 +1,40 @@
-// One agent job's model call, on the engine Settings → Models gives its task (src/shared/tasks.ts):
-// the local model service (nothing leaves this machine; no tools, so the prompt holds everything
-// the job sees), or the claude CLI, locked down as claude.ts describes. When the local model cannot
-// do it and the task allows a fallback, Claude does it instead, as a session of its own.
+// One agent job's model call, routed through ModelRuntime (src/server/models/runtime.ts) on the
+// provider Settings → Models gives its task (src/shared/tasks.ts). When the primary provider fails
+// in a fallback-eligible way and the task allows a fallback, the fallback provider runs as a
+// session of its own.
 
-import type { InferenceProvenance } from '../../shared/schema';
-import { claudeChoice, TASKS, type TaskChoice, type TaskKind } from '../../shared/tasks';
-import { chat, InferenceFailed, InferenceUnavailable, type InferenceConfig } from '../inference';
-import type { SessionLog, TranscriptSink } from '../sessions';
+import type { AbstractTool } from '../../shared/providers';
+import type { InferenceProvenance, Settings } from '../../shared/schema';
 import type { SessionRecord } from '../../shared/sessions';
-import { runAgent, type AgentRunResult, type AgentTool } from './claude';
+import { claudeChoice, resolveFallbackTarget, TASKS, type TaskChoice, type TaskKind } from '../../shared/tasks';
+import type { InferenceConfig } from '../inference';
+import { ModelRegistry } from '../models/registry';
+import { isFallbackEligibleError, ModelRuntime } from '../models/runtime';
+import type { SessionLog, TranscriptSink } from '../sessions';
+import { type AgentRunResult, type AgentTool } from './claude';
+
+/** Map legacy AgentTool names from JOB_DEFS to provider-agnostic AbstractTool capabilities. */
+export function abstractToolsOf(tools: AgentTool[]): AbstractTool[] {
+  const out = new Set<AbstractTool>();
+  for (const t of tools) {
+    if (t === 'Read') out.add('scratch-read');
+    else if (t === 'Grep' || t === 'Glob') out.add('scratch-search');
+    else if (t === 'WebSearch') out.add('web-search');
+    else if (t === 'WebFetch') out.add('web-fetch');
+  }
+  return [...out];
+}
 
 export interface ModelRunOptions {
   task: TaskKind;
   choice: TaskChoice;
-  /** The claude binary, when Claude is available. */
-  bin: string | null;
-  inference: InferenceConfig | undefined;
+  /** Optional explicit ModelRuntime (tests may omit and pass bin/inference directly). */
+  models?: ModelRuntime | undefined;
+  /** Settings slice for destination consent and fallback target lookup. */
+  settings?: Pick<Settings, 'models'> | undefined;
+  /** Legacy test option: explicit claude binary path when ModelRuntime is not provided. */
+  bin?: string | null;
+  inference?: InferenceConfig | undefined;
   cwd: string;
   prompt: string;
   systemPrompt: string;
@@ -23,7 +42,7 @@ export interface ModelRunOptions {
   tools: AgentTool[];
   timeoutMs: number;
   signal?: AbortSignal | undefined;
-  /** Starts the session each call is recorded in (one per engine tried; Claude's names the one it stands in for). */
+  /** Starts the session each call is recorded in (one per engine tried; fallback names the one it stands in for). */
   session?: ((s: Pick<SessionRecord, 'engine' | 'model' | 'effort' | 'thinking' | 'tools' | 'fallbackOf' | 'fallbackReason'>) => ReturnType<SessionLog['start']>) | undefined;
   /** Tests only. */
   fetch?: typeof fetch;
@@ -31,36 +50,57 @@ export interface ModelRunOptions {
 
 export interface ModelRunResult extends AgentRunResult {
   engine: string;
+  agentVersion?: string;
   inference?: InferenceProvenance;
-  /** Set when Claude did the work because the local model could not. */
+  /** Set when a fallback provider did the work because the primary could not. */
   fellBack?: string;
 }
 
-/** One call on one engine, inside a session the caller runs (or none). */
+function runtimeFor(opts: Pick<ModelRunOptions, 'models' | 'inference' | 'cwd'>): ModelRuntime {
+  if (opts.models) return opts.models;
+  return new ModelRuntime(ModelRegistry.fromConfig({ workDir: opts.cwd, inference: opts.inference } as never));
+}
+
+/** One call on one provider, inside a session the caller runs (or none). */
 export async function callModel(opts: Omit<ModelRunOptions, 'choice' | 'session'>, c: TaskChoice, transcript: TranscriptSink | undefined, prompt: string = opts.prompt): Promise<ModelRunResult> {
-  if (c.engine === 'inference') {
-    const def = TASKS[opts.task];
-    const res = await chat(opts.inference, {
-      alias: c.model,
-      system: opts.systemPrompt,
-      content: [{ type: 'text', text: prompt }],
+  const def = TASKS[opts.task];
+  const models = runtimeFor(opts);
+  const settings: Pick<Settings, 'models'> = opts.settings ?? { models: { tasks: {} } };
+  const res = await models.run(
+    {
+      providerId: c.engine,
+      model: c.model,
+      task: opts.task,
+      privacy: def.privacy,
+      systemPrompt: opts.systemPrompt,
+      prompt,
+      scratchDir: opts.cwd,
       schema: { name: 'output', schema: opts.schema },
+      tools: c.engine === 'inference' ? [] : abstractToolsOf(opts.tools),
       thinking: c.thinking,
+      effort: c.effort,
       maxTokens: def.maxTokens,
       priority: def.priority,
       runMinutes: def.runMinutes,
-      // Someone is waiting on an interactive answer: it stops waiting for the service sooner.
       ...(def.priority === 'interactive' ? { waitUpToMs: 10 * 60_000 } : {}),
+      timeoutMs: opts.timeoutMs,
       signal: opts.signal,
       transcript,
       describe: { model: c.model, systemPrompt: opts.systemPrompt, prompt, schema: opts.schema },
       ...(opts.fetch ? { fetch: opts.fetch } : {}),
-    });
-    return { output: res.output, model: res.provenance.modelId ?? c.model, durationMs: res.durationMs, engine: 'inference', inference: res.provenance };
-  }
-  if (!opts.bin) throw new Error('The claude CLI is not available; this job needs it.');
-  const r = await runAgent({ bin: opts.bin, cwd: opts.cwd, prompt, systemPrompt: opts.systemPrompt, schema: opts.schema, tools: opts.tools, model: c.model, effort: c.effort, timeoutMs: opts.timeoutMs, signal: opts.signal, transcript });
-  return { ...r, engine: 'claude-cli' };
+    },
+    settings,
+  );
+  return {
+    output: res.output,
+    model: res.model,
+    ...(res.costUsd !== undefined ? { costUsd: res.costUsd } : {}),
+    durationMs: res.durationMs,
+    ...(res.turns !== undefined ? { turns: res.turns } : {}),
+    engine: res.engine,
+    ...(res.agentVersion ? { agentVersion: res.agentVersion } : {}),
+    ...(res.inference ? { inference: res.inference } : {}),
+  };
 }
 
 /** What a session records about the engine a call runs on. */
@@ -69,9 +109,25 @@ export function sessionEngine(c: TaskChoice, tools: AgentTool[]): Pick<SessionRe
   return { engine: c.engine, model: c.model, ...(local ? { thinking: c.thinking } : { effort: c.effort }), tools: local ? [] : tools };
 }
 
-/** Did the local model fail in a way Claude may stand in for (when the task allows it)? */
-export function mayFallBack(c: TaskChoice, err: unknown, bin: string | null, signal?: AbortSignal): boolean {
-  return c.engine === 'inference' && c.fallback && Boolean(bin) && !signal?.aborted && (err instanceof InferenceUnavailable || err instanceof InferenceFailed);
+/** Resolve the TaskChoice for a task's configured fallback target, if any. */
+export function fallbackChoiceOf(task: TaskKind, c: TaskChoice, settings?: Pick<Settings, 'models'>): TaskChoice | null {
+  if (!c.fallback) return null;
+  const target = resolveFallbackTarget(task, settings?.models.tasks[task]);
+  if (!target) return claudeChoice(task);
+  const def = TASKS[task];
+  return {
+    engine: target.engine,
+    model: target.model ?? def.claude.model,
+    thinking: target.thinking ?? false,
+    effort: target.effort ?? def.claude.effort,
+    fallback: false,
+    claudeFor: [],
+  };
+}
+
+/** Did the primary provider fail in a way a fallback provider may stand in for? */
+export function mayFallBack(c: TaskChoice, err: unknown, fallbackAvailable: string | boolean | null, signal?: AbortSignal): boolean {
+  return c.fallback && Boolean(fallbackAvailable) && isFallbackEligibleError(err, signal);
 }
 
 async function once(opts: ModelRunOptions, c: TaskChoice, started: { id?: string }, fallback?: Pick<SessionRecord, 'fallbackOf' | 'fallbackReason'>): Promise<ModelRunResult> {
@@ -86,9 +142,11 @@ export async function runModel(opts: ModelRunOptions): Promise<ModelRunResult> {
   try {
     return await once(opts, opts.choice, first);
   } catch (err) {
-    if (!mayFallBack(opts.choice, err, opts.bin, opts.signal)) throw err;
+    const fb = fallbackChoiceOf(opts.task, opts.choice, opts.settings);
+    const available = opts.bin !== undefined ? Boolean(opts.bin) : Boolean(fb && runtimeFor(opts).registry.get(fb.engine));
+    if (!fb || !mayFallBack(opts.choice, err, available, opts.signal)) throw err;
     const reason = (err as Error).message;
-    const r = await once(opts, claudeChoice(opts.task), {}, { ...(first.id ? { fallbackOf: first.id } : {}), fallbackReason: reason });
+    const r = await once(opts, fb, {}, { ...(first.id ? { fallbackOf: first.id } : {}), fallbackReason: reason });
     return { ...r, fellBack: reason };
   }
 }

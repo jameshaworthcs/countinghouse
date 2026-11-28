@@ -14,6 +14,7 @@ import type { OidcClient } from './oidc';
 import type { ProposalService } from './proposals';
 import type { AskService } from './ask';
 import type { LiveFeedService } from './feeds/service';
+import type { ModelRuntime } from './models/runtime';
 import type { SessionLog } from './sessions';
 import { StoreError, type Store } from './store';
 import type { AgentTokens } from './tokens';
@@ -47,8 +48,10 @@ export interface AppContext {
   tokens: AgentTokens;
   /** Who did what (audit.ts; Settings → Audit log). */
   audit: AuditLog;
-  /** Every Claude session the app runs, with its transcript (sessions.ts). */
+  /** Every model session the app runs, with its transcript (sessions.ts). */
   sessions: SessionLog;
+  /** Unified model provider registry and runtime (models/runtime.ts). */
+  models: ModelRuntime;
   /** Ask's conversations (ask.ts). */
   ask?: AskService | undefined;
   /** Optional live readings from a provider's API (feeds/); off unless its key is set. */

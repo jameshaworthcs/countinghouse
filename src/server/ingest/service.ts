@@ -33,8 +33,6 @@ import { recordInstrumentsFromHoldings } from '../instruments';
 import type { SessionRecord } from '../../shared/sessions';
 import type { SessionLog, TranscriptSink } from '../sessions';
 import { StoreError, type ImportSummary, type Store } from '../store';
-import { extractWithClaudeApi } from './claude-api';
-import { extractWithClaudeCli } from './claude-cli';
 import { GOVUK_ENGINE_VERSION, pdfText, readGovUkPage } from './govuk';
 import { PAYSLIP_ENGINE_VERSION, readPayslipPage } from './payslips';
 import { commitDraft } from './commit';
@@ -50,11 +48,14 @@ import { buildDraft, draftIsClean, exportDate, type BatchEvidence } from './draf
 import { asTransferLeg, findRow, keepLinks, keepYourLinks, linkCandidates, linkViews, replaceRow, sameAccount, sectionAccount, withoutLink, type FoundRow, type RowRef, type SectionAccount } from './links';
 import { assessNovelty, mentionedPayments, type NothingNew } from './novelty';
 import { assessReading, chooseReading, compareReadings, shortModel } from './verify';
-import { claudeEngine, detectEngines, engineAvailable, type AiEngineId, type EngineResult, type EngineStatus } from './engines';
-import { extractWithInference } from './inference-read';
-import { InferenceFailed, InferenceUnavailable } from '../inference';
+import type { EngineResult } from './engines';
+import { normaliseExtraction } from './normalise';
+import { fallbackChoiceOf } from '../agents/run-model';
+import { isDestinationApproved } from '../models/registry';
+import { isFallbackEligibleError, ModelRuntime } from '../models/runtime';
+import type { ModelAttachment } from '../models/types';
 import { isDeterministicEngine } from '../../shared/providers';
-import { claudeChoice, choiceName, isInferenceAlias, resolveTask, TASKS, type TaskChoice, type TaskEngine } from '../../shared/tasks';
+import { claudeChoice, choiceName, isInferenceAlias, providerFitsTask, resolveInstitutionOverrides, resolveTask, TASKS, type InstitutionOverride, type TaskChoice, type TaskEngine } from '../../shared/tasks';
 import { captureDate, imageInfo, prepareImage } from './images';
 import { extractWithOcr, OCR_ENGINE_VERSION } from './ocr';
 import { OFX_ENGINE_VERSION, parseOfx } from './ofx';
@@ -119,6 +120,12 @@ function weakProvider(extraction: Extraction, providers: string[]): string | und
   return undefined;
 }
 
+/** Short provider name for user-facing notices ("Claude" for Claude CLI/API, else provider label). */
+function providerNoticeName(meta: { id: string; label: string } | undefined, fallbackId: string): string {
+  if (!meta) return fallbackId;
+  return meta.id === 'claude-cli' || meta.id === 'claude-api' ? 'Claude' : meta.label;
+}
+
 /**
  * A reading's reader, as a verification records it: Claude's model id (shortened to "Sonnet" where
  * it is shown), or the local model's alias ("vision-extract", "vision-extract, thinking").
@@ -170,8 +177,9 @@ export class ImportService extends EventEmitter {
     private readonly store: Store,
     private readonly config: Config,
     readonly work: WorkArea,
-    /** Where each Claude reading is recorded, with its transcript (sessions.ts). */
+    /** Where each model reading is recorded, with its transcript (sessions.ts). */
     private readonly sessions?: SessionLog,
+    private readonly models: ModelRuntime = ModelRuntime.fromConfig(config),
   ) {
     super();
     this.limiter = new Limiter(store.settings.extraction.maxConcurrent);
@@ -468,37 +476,72 @@ export class ImportService extends EventEmitter {
 
   /** Can a model read documents now (a spreadsheet that is not a list of payments needs one)? */
   private async modelReaderAvailable(opts: ProcessOptions): Promise<boolean> {
-    const { engines } = await detectEngines(this.engineOpts());
-    const { read } = this.readChoices(opts, engines);
+    const { read } = await this.readChoices(opts);
     if (read.engine === 'ocr' || read.engine === 'off') return false;
-    // The local model counts while it is set up: work for it waits when it is down.
-    if (read.engine === 'inference') return Boolean(this.config.inference) || (read.fallback && claudeEngine(engines) !== null);
-    return claudeEngine(engines) !== null;
-  }
-
-  private engineOpts() {
-    return { apiKey: this.config.anthropicApiKey, inference: this.config.inference };
+    const providerAvailable = async (engineId: string): Promise<boolean> => {
+      const p = this.models.registry.get(engineId);
+      if (!p || !providerFitsTask(p.meta, 'read-document')) return false;
+      // A local model counts while set up: work for it waits when it is down.
+      if (p.meta.locality === 'local') return p.configured();
+      if (!isDestinationApproved(p.meta, this.store.settings)) return false;
+      const resolved = await this.models.registry.resolveSameDestination(engineId, 'read-document');
+      if (!resolved) return false;
+      return (await this.models.registry.statusOf(resolved.meta.id)).available;
+    };
+    if (await providerAvailable(read.engine)) return true;
+    const fb = fallbackChoiceOf('read-document', read, this.store.settings);
+    if (fb && (await providerAvailable(fb.engine))) return true;
+    return false;
   }
 
   /**
    * The models that read and check a document: Settings → Models (src/shared/tasks.ts), unless
-   * this reading asks for others. An engine asked for (Read with Claude) reads and checks with it;
-   * a model asked for picks its engine (an alias of the local model, or Claude's); `verifyModel`
-   * empty turns the check off.
+   * this reading asks for others. An engine asked for reads and checks with it; a model asked for
+   * picks its engine; `verifyModel` empty turns the check off.
    */
-  readChoices(opts: Pick<ProcessOptions, 'engine' | 'model' | 'verifyModel'>, engines: EngineStatus[]): { read: TaskChoice; check: TaskChoice } {
+  async readChoices(opts: Pick<ProcessOptions, 'engine' | 'model' | 'verifyModel'>): Promise<{ read: TaskChoice; check: TaskChoice }> {
     const tasks = this.store.settings.models.tasks;
-    let read = resolveTask('read-document', tasks);
-    let check = resolveTask('check-reading', tasks);
-    const claudeEng = claudeEngine(engines) ?? 'claude-cli';
-    const engineOf = (model: string): TaskEngine => (isInferenceAlias(model) ? 'inference' : claudeEng);
+    const summaries = await this.models.registry.summaries();
+    let read = resolveTask('read-document', tasks, summaries);
+    let check = resolveTask('check-reading', tasks, summaries);
+    const defaultClaude = (await this.models.registry.resolveSameDestination('claude-cli', 'read-document'))?.meta.id ?? 'claude-cli';
+    const engineOf = (model: string): TaskEngine => {
+      if (isInferenceAlias(model)) return 'inference';
+      const byModel = summaries.find((s) => s.models?.some((m) => m.id === model));
+      return byModel?.meta.id ?? defaultClaude;
+    };
     const forced = opts.engine && opts.engine !== 'auto' ? opts.engine : opts.model ? engineOf(opts.model) : undefined;
     if (forced) {
-      read = resolveTask('read-document', { 'read-document': { engine: forced, ...(opts.model ? { model: opts.model } : {}) } });
-      if (forced !== 'inference' && forced !== 'ocr' && forced !== 'off' && check.engine !== 'off') check = claudeChoice('check-reading', forced);
+      read = resolveTask('read-document', { 'read-document': { engine: forced, ...(opts.model ? { model: opts.model } : {}) } }, summaries);
+      if (forced !== 'inference' && forced !== 'ocr' && forced !== 'off' && check.engine !== 'off') {
+        if (forced === 'claude-cli' || forced === 'claude-api') {
+          check = claudeChoice('check-reading', forced);
+        } else {
+          const forcedProvider = this.models.registry.get(forced);
+          if (forcedProvider && providerFitsTask(forcedProvider.meta, 'check-reading')) {
+            check = resolveTask('check-reading', { 'check-reading': { engine: forced, ...(opts.model ? { model: opts.model } : {}) } }, summaries);
+          }
+        }
+      }
     }
-    if (opts.verifyModel !== undefined) check = opts.verifyModel === '' ? { ...check, engine: 'off' } : resolveTask('check-reading', { 'check-reading': { engine: engineOf(opts.verifyModel), model: opts.verifyModel } });
+    if (opts.verifyModel !== undefined) {
+      check =
+        opts.verifyModel === ''
+          ? { ...check, engine: 'off' }
+          : resolveTask('check-reading', { 'check-reading': { engine: engineOf(opts.verifyModel), model: opts.verifyModel } }, summaries);
+    }
     return { read, check };
+  }
+
+  /** Resolve a provider ID to an available, destination-approved provider (allowing same-destination swap). */
+  private async resolveUsableProvider(providerId: string, task: 'read-document' | 'check-reading') {
+    const resolved = await this.models.registry.resolveSameDestination(providerId, task);
+    if (!resolved) return null;
+    if (!providerFitsTask(resolved.meta, task)) return null;
+    if (!isDestinationApproved(resolved.meta, this.store.settings)) return null;
+    const st = await this.models.registry.statusOf(resolved.meta.id);
+    if (!st.available && resolved.meta.locality !== 'local') return null;
+    return resolved;
   }
 
   /**
@@ -506,7 +549,7 @@ export class ImportService extends EventEmitter {
    * reading documents, checked by a second reading when the checks ask for one (docs/INGESTION.md,
    * "Checking every figure"). For an upload, and for reading a stored document again (the scratch
    * directory is named by `scratchId`). Work for the local model waits while it cannot take it,
-   * and falls back to Claude only where Settings → Models allows that.
+   * and falls back only where Settings → Models allows that and the destination is approved.
    */
   private async readDocument(
     record: ImportRecord,
@@ -523,8 +566,7 @@ export class ImportService extends EventEmitter {
     let engineVersion: string;
     let verified: Awaited<ReturnType<ImportService['verifyReading']>> | undefined;
     const settings = this.store.settings.extraction;
-    const { engines, claudeBin } = await detectEngines(this.engineOpts());
-    const choices = this.readChoices(opts, engines);
+    const choices = await this.readChoices(opts);
     let readChoice = choices.read;
     let checkChoice = choices.check;
     if (kind === 'sheet' && readChoice.engine === 'ocr') throw new Error('A spreadsheet that is not a list of payments is read by a model, and documents are set to offline OCR. See Settings → Models.');
@@ -559,7 +601,21 @@ export class ImportService extends EventEmitter {
     const timeoutMs = settings.timeoutSeconds * 1000;
     // Everything the document prints, when that is turned on (prompt.ts, extract-14).
     const everything = settings.readEverything;
-    const engineVersionOf = (local = false) => (kind === 'sheet' ? `${XLSX_ENGINE_VERSION}+${readerVersion(everything, local)}` : readerVersion(everything, local));
+    const isInlineProvider = (engineId: string) => {
+      const p = this.models.registry.get(engineId);
+      return p ? p.meta.capabilities.fileMode === 'inline' : engineId === 'inference';
+    };
+    const engineVersionOf = (engineId: string) => {
+      const inline = isInlineProvider(engineId);
+      return kind === 'sheet' ? `${XLSX_ENGINE_VERSION}+${readerVersion(everything, inline)}` : readerVersion(everything, inline);
+    };
+    const attachments: ModelAttachment[] = files.map((f) => ({
+      kind: f.mediaType === 'application/pdf' ? 'pdf' : f.mediaType === 'text/plain' ? 'text' : 'image',
+      path: f.path,
+      mediaType: f.mediaType,
+      name: path.basename(f.path),
+      source: { importId: record.id },
+    }));
     // While the local model cannot take the reading, the import says so (an upload only).
     const onWait =
       sessionKind === 'reading'
@@ -569,92 +625,93 @@ export class ImportService extends EventEmitter {
             void this.save(record);
           }
         : undefined;
-    const readOnce = async (c: TaskChoice, task: 'read-document' | 'check-reading', engine: AiEngineId, transcript: TranscriptSink | undefined): Promise<EngineResult> => {
-      if (engine === 'inference') {
-        const def = TASKS[task];
-        return extractWithInference({
-          cfg: this.config.inference,
-          files,
-          scratch,
-          userPrompt: userPrompt(promptCtx),
-          systemPrompt: systemPrompt(everything, true),
-          schema: extractionJsonSchema(everything),
-          alias: c.model,
+    const readOnce = async (c: TaskChoice, task: 'read-document' | 'check-reading', providerId: string, transcript: TranscriptSink | undefined): Promise<EngineResult> => {
+      const def = TASKS[task];
+      const inline = isInlineProvider(providerId);
+      const sys = systemPrompt(everything, inline);
+      const up = userPrompt(inline ? promptCtx : { ...promptCtx, files: files.map((f) => `./${path.basename(f.path)}`) });
+      const schema = extractionJsonSchema(everything);
+      const res = await this.models.run(
+        {
+          providerId,
+          model: c.model,
+          task,
+          privacy: 'personal',
+          systemPrompt: sys,
+          prompt: up,
+          attachments,
+          scratchDir: scratch,
+          schema: { name: 'extraction', schema },
+          tools: inline ? [] : ['scratch-read'],
           thinking: c.thinking,
+          effort: c.effort,
+          maxTokens: def.maxTokens,
           priority: def.priority,
           runMinutes: def.runMinutes,
-          maxTokens: def.maxTokens,
-          signal,
-          transcript,
-          onWait,
-        });
-      }
-      if (engine === 'claude-cli') {
-        if (!claudeBin) throw new Error('claude CLI not found');
-        const r = await extractWithClaudeCli({
-          bin: claudeBin,
-          cwd: scratch,
-          userPrompt: userPrompt({ ...promptCtx, files: files.map((f) => `./${path.basename(f.path)}`) }),
-          systemPrompt: systemPrompt(everything),
-          schema: extractionJsonSchema(everything),
-          model: c.model,
-          effort: c.effort,
           timeoutMs,
           signal,
           transcript,
-        });
-        return { ...r, engine };
-      }
-      if (!this.config.anthropicApiKey) throw new Error('No ANTHROPIC_API_KEY is set for the Claude API.');
-      const r = await extractWithClaudeApi({
-        apiKey: this.config.anthropicApiKey,
-        files,
-        userPrompt: userPrompt(promptCtx),
-        systemPrompt: systemPrompt(everything),
-        schema: extractionJsonSchema(everything),
-        model: c.model,
-        effort: c.effort,
-        timeoutMs,
-        signal,
-        transcript,
-      });
-      return { ...r, engine };
+          onWait,
+          describe: { model: c.model, systemPrompt: sys, prompt: up, schema },
+        },
+        this.store.settings,
+      );
+      const { extraction, warnings, notices } = normaliseExtraction(res.output);
+      return {
+        extraction,
+        warnings,
+        ...(notices.length ? { notices } : {}),
+        model: res.model,
+        ...(res.costUsd !== undefined ? { costUsd: res.costUsd } : {}),
+        durationMs: res.durationMs,
+        engine: res.engine,
+        ...(res.inference ? { inference: res.inference } : {}),
+      };
     };
     // Each reading is a session of its own, with its transcript (sessions.ts).
     let lastSession: string | undefined;
-    const session = async (c: TaskChoice, engine: AiEngineId, role: 'first' | 'second', task: 'read-document' | 'check-reading', fallback?: { fallbackOf?: string; fallbackReason: string }): Promise<EngineResult> => {
+    const session = async (c: TaskChoice, providerId: string, role: 'first' | 'second', task: 'read-document' | 'check-reading', fallback?: { fallbackOf?: string; fallbackReason: string }): Promise<EngineResult> => {
+      const provider = this.models.registry.get(providerId);
+      const isToggle = provider ? provider.meta.capabilities.reasoning === 'toggle' : providerId === 'inference';
+      const inline = isInlineProvider(providerId);
       const s = await this.sessions?.start({
         kind: sessionKind,
         title: `${role === 'first' ? (sessionKind === 'reread' ? 'Read again' : 'Read') : 'Check by a second reading of'} ${record.document.fileName}`,
         role,
         importId: record.id,
-        engine,
+        engine: providerId,
         model: c.model,
-        ...(engine === 'inference' ? { thinking: c.thinking } : { effort: c.effort }),
-        promptVersion: engineVersionOf(engine === 'inference'),
-        tools: engine === 'claude-cli' ? ['Read'] : [],
+        ...(isToggle ? { thinking: c.thinking } : { effort: c.effort }),
+        promptVersion: engineVersionOf(providerId),
+        tools: providerId === 'claude-cli' ? ['Read'] : inline ? [] : ['scratch-read'],
         privacy: 'personal',
         ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
         ...(fallback?.fallbackOf ? { fallbackOf: fallback.fallbackOf } : {}),
         ...(fallback ? { fallbackReason: fallback.fallbackReason } : {}),
       });
       lastSession = s?.id;
-      const run = (transcript: TranscriptSink | undefined) => readOnce(c, task, engine, transcript);
+      const run = (transcript: TranscriptSink | undefined) => readOnce(c, task, providerId, transcript);
       return s ? s.run(run, signal) : run(undefined);
     };
-    // A reading by the chosen model; by Claude instead when the local model cannot and the task allows it.
+    // A reading by the chosen model; falls back only when the task allows it and destination is approved.
     const readWith = async (c: TaskChoice, role: 'first' | 'second', task: 'read-document' | 'check-reading' = role === 'first' ? 'read-document' : 'check-reading'): Promise<EngineResult> => {
-      const claudeEng = claudeEngine(engines);
-      const isClaude = c.engine === 'claude-cli' || c.engine === 'claude-api';
-      const reqEng = c.engine as AiEngineId;
-      const engine: AiEngineId = isClaude ? (engineAvailable(engines, reqEng) ? reqEng : (claudeEng ?? reqEng)) : reqEng;
+      const resolved = await this.models.registry.resolveSameDestination(c.engine, task);
+      const engine = resolved?.meta.id ?? c.engine;
       try {
         return await session(c, engine, role, task);
       } catch (err) {
-        if (engine !== 'inference' || !c.fallback || signal.aborted || !(err instanceof InferenceUnavailable || err instanceof InferenceFailed)) throw err;
-        if (!claudeEng) throw new Error(`${err.message} Claude is not available to read it instead.`);
-        const r = await session(claudeChoice(task, claudeEng), claudeEng, role, task, { ...(lastSession ? { fallbackOf: lastSession } : {}), fallbackReason: err.message });
-        return { ...r, notices: [`${err.message} Claude read it instead, as Settings → Models allows for ${TASKS[task].label.toLowerCase()}.`, ...(r.notices ?? [])] };
+        if (!c.fallback || !isFallbackEligibleError(err, signal)) throw err;
+        const fb = fallbackChoiceOf(task, c, this.store.settings);
+        if (!fb) throw err;
+        const fbProvider = await this.resolveUsableProvider(fb.engine, task);
+        if (!fbProvider) {
+          const label = providerNoticeName(this.models.registry.get(fb.engine)?.meta, fb.engine);
+          throw new Error(`${(err as Error).message} ${label} is not available to read it instead.`);
+        }
+        const fbChoice: TaskChoice = { ...fb, engine: fbProvider.meta.id };
+        const fbName = providerNoticeName(fbProvider.meta, fbProvider.meta.id);
+        const r = await session(fbChoice, fbProvider.meta.id, role, task, { ...(lastSession ? { fallbackOf: lastSession } : {}), fallbackReason: (err as Error).message });
+        return { ...r, notices: [`${(err as Error).message} ${fbName} read it instead, as Settings → Models allows for ${TASKS[task].label.toLowerCase()}.`, ...(r.notices ?? [])] };
       } finally {
         if (record.extraction.waiting) {
           delete record.extraction.waiting;
@@ -666,31 +723,71 @@ export class ImportService extends EventEmitter {
       result = await extractWithOcr(files[0]!, scratch, Number(today().slice(0, 4)));
       engineVersion = OCR_ENGINE_VERSION;
     } else {
-      // A provider the local model reads poorly (Settings → Models, read-document's claudeFor): known
-      // before reading when the document was dropped onto its account, else from the reading itself.
-      const claudeEng = claudeEngine(engines);
-      const toClaude = (why: string) => {
-        readChoice = claudeChoice('read-document', claudeEng!);
-        if (checkChoice.engine !== 'off') checkChoice = claudeChoice('check-reading', claudeEng!);
+      // Institution overrides (e.g. NS&I): known before reading when the document was dropped onto
+      // its account, else from the first reading itself. Destination consent is checked before routing.
+      const instOverrides = readChoice.engine === 'inference' ? resolveInstitutionOverrides('read-document', this.store.settings.models.tasks['read-document']) : [];
+      const applyOverride = (ov: InstitutionOverride, providerId: string, why: string) => {
+        const readDef = TASKS['read-document'];
+        const checkDef = TASKS['check-reading'];
+        readChoice = {
+          engine: providerId,
+          model: ov.model ?? readDef.claude.model,
+          thinking: ov.thinking ?? false,
+          effort: ov.effort ?? readDef.claude.effort,
+          fallback: false,
+          claudeFor: [],
+        };
+        if (checkChoice.engine !== 'off') {
+          checkChoice =
+            providerId === 'claude-cli' || providerId === 'claude-api'
+              ? claudeChoice('check-reading', providerId)
+              : {
+                  engine: providerId,
+                  model: ov.model ?? checkDef.claude.model,
+                  thinking: ov.thinking ?? false,
+                  effort: ov.effort ?? checkDef.claude.effort,
+                  fallback: false,
+                  claudeFor: [],
+                };
+        }
         return why;
       };
       let routed: string | undefined;
       // The account's provider by its catalogue id ("ns-and-i"); Premium Bonds are NS&I's whatever they are named.
       const hintProvider = !hint ? undefined : hint.type === 'premium_bonds' ? 'ns-and-i' : findInstitution((hint.institutionId ? this.store.institution(hint.institutionId)?.name : undefined) ?? hint.name)?.id;
-      if (readChoice.engine === 'inference' && claudeEng && hintProvider && readChoice.claudeFor.includes(hintProvider)) routed = toClaude(`Claude read it: it was dropped onto ${hint!.name}, and Settings → Models has Claude read that provider's documents.`);
+      if (hintProvider && instOverrides.length) {
+        const match = instOverrides.find((ov) => ov.engine !== readChoice.engine && ov.institutions.includes(hintProvider));
+        if (match) {
+          const target = await this.resolveUsableProvider(match.engine, 'read-document');
+          if (target) {
+            const targetName = providerNoticeName(target.meta, target.meta.id);
+            routed = applyOverride(match, target.meta.id, `${targetName} read it: it was dropped onto ${hint!.name}, and Settings → Models has ${targetName} read that provider's documents.`);
+          }
+        }
+      }
       result = await readWith(readChoice, 'first');
-      const weak = readChoice.engine === 'inference' && result.engine === 'inference' ? weakProvider(result.extraction, readChoice.claudeFor) : undefined;
-      if (weak) {
-        if (claudeEng) {
-          routed = toClaude(`The local model read it as ${weak}'s, whose documents Claude reads (Settings → Models): Claude read it again, and its reading is the one kept.`);
-          result = await readWith(readChoice, 'first');
-        } else result = { ...result, notices: [`It is ${weak}'s, whose documents Claude reads (Settings → Models), but Claude is not available: the local model's reading is kept.`, ...(result.notices ?? [])] };
+      if (readChoice.engine === 'inference' && result.engine === 'inference' && instOverrides.length) {
+        for (const ov of instOverrides) {
+          if (ov.engine === readChoice.engine) continue;
+          const weak = weakProvider(result.extraction, ov.institutions);
+          if (!weak) continue;
+          const target = await this.resolveUsableProvider(ov.engine, 'read-document');
+          if (target) {
+            const targetName = providerNoticeName(target.meta, target.meta.id);
+            routed = applyOverride(ov, target.meta.id, `The local model read it as ${weak}'s, whose documents ${targetName} reads (Settings → Models): ${targetName} read it again, and its reading is the one kept.`);
+            result = await readWith(readChoice, 'first');
+          } else {
+            const label = providerNoticeName(this.models.registry.get(ov.engine)?.meta, ov.engine);
+            result = { ...result, notices: [`It is ${weak}'s, whose documents ${label} reads (Settings → Models), but ${label} is not available or not enabled for personal data: the local model's reading is kept.`, ...(result.notices ?? [])] };
+          }
+          break;
+        }
       }
       if (routed) result = { ...result, notices: [routed, ...(result.notices ?? [])] };
-      engineVersion = engineVersionOf(result.engine === 'inference');
+      engineVersion = engineVersionOf(result.engine ?? readChoice.engine);
       const same = checkChoice.engine === readChoice.engine && checkChoice.model === readChoice.model && checkChoice.thinking === readChoice.thinking;
       if (checkChoice.engine !== 'off' && !same) {
-        const checked = await this.verifyReading(record, result, { read: readChoice, check: checkChoice, readWith, batch: await this.batchEvidence(record), sheets, claudeAvailable: claudeEngine(engines) });
+        const checked = await this.verifyReading(record, result, { read: readChoice, check: checkChoice, readWith, batch: await this.batchEvidence(record), sheets });
         result = checked.result;
         verified = checked;
       }
@@ -705,7 +802,7 @@ export class ImportService extends EventEmitter {
     // What was put right or done another way goes with the warnings, once the checks are done.
     if (result.notices?.length) result = { ...result, warnings: [...result.notices, ...result.warnings] };
     // The reading kept may be the check's, on another engine: its version is the one recorded.
-    if (readChoice.engine !== 'ocr') engineVersion = engineVersionOf(result.engine === 'inference');
+    if (readChoice.engine !== 'ocr') engineVersion = engineVersionOf(result.engine ?? readChoice.engine);
     return { result, engine: result.engine ?? readChoice.engine, engineVersion, verified };
   }
 
@@ -1252,7 +1349,7 @@ export class ImportService extends EventEmitter {
   private async verifyReading(
     record: ImportRecord,
     first: EngineResult,
-    opts: { read: TaskChoice; check: TaskChoice; readWith: (c: TaskChoice, role: 'first' | 'second') => Promise<EngineResult>; batch?: BatchEvidence | undefined; sheets?: Sheet[] | undefined; claudeAvailable: 'claude-cli' | 'claude-api' | null },
+    opts: { read: TaskChoice; check: TaskChoice; readWith: (c: TaskChoice, role: 'first' | 'second') => Promise<EngineResult>; batch?: BatchEvidence | undefined; sheets?: Sheet[] | undefined },
   ) {
     const firstDraft = this.draftOf(record, first, opts.batch);
     const a1 = this.assess(record, firstDraft, first.warnings, opts.sheets);
@@ -1272,34 +1369,43 @@ export class ImportService extends EventEmitter {
     let secondDraft = this.draftOf(record, second, opts.batch);
     let a2 = this.assess(record, secondDraft, second.warnings, opts.sheets);
     let kept = chooseReading(a1, a2);
+    let escalatedChoice: TaskChoice | undefined;
     let byClaude = false;
     let otherCost = 0;
-    // Both local readings still fail a check, and checking may fall back to Claude: Claude reads it,
-    // and stands in for the second reading when it finds no more wrong than the better of the two.
+    // Both readings on the primary checker still fail a check, and checking may fall back: the
+    // fallback provider reads it, and stands in for the second reading when it finds no more wrong
+    // than the better of the two.
     const best = kept === 'second' ? a2 : a1;
-    if (best.problems.length && opts.check.engine === 'inference' && opts.check.fallback && opts.claudeAvailable && second.engine === 'inference') {
-      try {
-        const third = await opts.readWith(claudeChoice('check-reading', opts.claudeAvailable), 'second');
-        const thirdDraft = this.draftOf(record, third, opts.batch);
-        const a3 = this.assess(record, thirdDraft, third.warnings, opts.sheets);
-        if (chooseReading(best, a3) === 'second') {
-          // The local reading not kept is set aside; Claude's is compared with the better local one.
-          if (kept === 'second') {
-            otherCost += first.costUsd ?? 0;
-            first = second;
-          }
-          second = { ...third, notices: [`Both readings by the local model failed a check, so Claude read it too, as Settings → Models allows for checking.`, ...(third.notices ?? [])] };
-          secondDraft = thirdDraft;
-          a2 = a3;
-          kept = 'second';
-          byClaude = true;
-        } else otherCost += third.costUsd ?? 0;
-      } catch {
-        // Claude could not read it either: the two local readings stand.
+    const fb = best.problems.length && opts.check.fallback && second.engine === opts.check.engine ? fallbackChoiceOf('check-reading', opts.check, this.store.settings) : null;
+    if (fb && fb.engine !== opts.check.engine) {
+      const fbProvider = await this.resolveUsableProvider(fb.engine, 'check-reading');
+      if (fbProvider) {
+        const thirdChoice: TaskChoice = { ...fb, engine: fbProvider.meta.id };
+        try {
+          const third = await opts.readWith(thirdChoice, 'second');
+          const thirdDraft = this.draftOf(record, third, opts.batch);
+          const a3 = this.assess(record, thirdDraft, third.warnings, opts.sheets);
+          if (chooseReading(best, a3) === 'second') {
+            // The reading not kept is set aside; the fallback reading is compared with the better one.
+            if (kept === 'second') {
+              otherCost += first.costUsd ?? 0;
+              first = second;
+            }
+            const fbName = providerNoticeName(fbProvider.meta, fbProvider.meta.id);
+            second = { ...third, notices: [`Both readings by the local model failed a check, so ${fbName} read it too, as Settings → Models allows for checking.`, ...(third.notices ?? [])] };
+            secondDraft = thirdDraft;
+            a2 = a3;
+            kept = 'second';
+            escalatedChoice = thirdChoice;
+            byClaude = fbProvider.meta.destinationKey === 'anthropic';
+          } else otherCost += third.costUsd ?? 0;
+        } catch {
+          // Fallback could not read it either: the two readings stand.
+        }
       }
     }
     const firstFinal = this.draftOf(record, first, opts.batch);
-    const stored = { first: readerName(opts.read, first), second: byClaude ? readerName(claudeChoice('check-reading'), second) : readerName(opts.check, second) };
+    const stored = { first: readerName(opts.read, first), second: escalatedChoice ? readerName(escalatedChoice, second) : readerName(opts.check, second) };
     const names = { first: shortModel(stored.first), second: shortModel(stored.second) };
     if (names.first === names.second) names.second = `${names.second} (second reading)`;
     const [keptResult, keptDraft, other, otherDraft] = kept === 'second' ? [second, secondDraft, first, firstFinal] : [first, firstFinal, second, secondDraft];

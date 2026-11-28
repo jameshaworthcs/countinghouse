@@ -1,0 +1,63 @@
+// Unified ModelRuntime: single execution gateway for all 5 model call sites.
+// Enforces destination consent for personal tasks, checks capability compatibility, composes
+// caller/session/shutdown abort signals, and tears down active runs cleanly on shutdown.
+
+import type { Settings } from '../../shared/schema';
+import { providerFitsTask, TASKS, type TaskKind } from '../../shared/tasks';
+import type { Config } from '../config';
+import { InferenceFailed, InferenceUnavailable } from '../inference';
+import { stopSignal } from '../sessions';
+import { isDestinationApproved, ModelRegistry } from './registry';
+import { DestinationNotApprovedError, ProviderFailedError, ProviderUnavailableError, type UnifiedModelRequest, type UnifiedModelResult } from './types';
+
+/** Is this error a retryable/fallback-eligible provider failure (not a user cancel or consent error)? */
+export function isFallbackEligibleError(err: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return false;
+  if (err instanceof DestinationNotApprovedError) return false;
+  return err instanceof InferenceUnavailable || err instanceof InferenceFailed || err instanceof ProviderUnavailableError || err instanceof ProviderFailedError;
+}
+
+export class ModelRuntime {
+  readonly registry: ModelRegistry;
+  private readonly shutdown = new AbortController();
+
+  constructor(registry: ModelRegistry) {
+    this.registry = registry;
+  }
+
+  static fromConfig(config: Config): ModelRuntime {
+    return new ModelRuntime(ModelRegistry.fromConfig(config));
+  }
+
+  /** Check whether `providerId` is registered, fits `task`, and is approved for `privacy` data. */
+  assertAuthorized(providerId: string, task: TaskKind, settings: Pick<Settings, 'models'>): void {
+    const provider = this.registry.get(providerId);
+    if (!provider) throw new ProviderUnavailableError(`Model provider "${providerId}" is not configured on this server.`);
+    const def = TASKS[task];
+    if (!providerFitsTask(provider.meta, task)) {
+      throw new ProviderFailedError(`Provider "${provider.meta.label}" does not meet the requirements for ${def.label.toLowerCase()}.`);
+    }
+    if (def.privacy === 'personal' && !isDestinationApproved(provider.meta, settings)) {
+      throw new DestinationNotApprovedError(provider.meta.destination, provider.meta.label);
+    }
+  }
+
+  /** Execute one model call through the registered provider, enforcing policy and composing signals. */
+  async run(req: UnifiedModelRequest, settings: Pick<Settings, 'models'>): Promise<UnifiedModelResult> {
+    this.assertAuthorized(req.providerId, req.task, settings);
+    const provider = this.registry.get(req.providerId)!;
+    const signals = [this.shutdown.signal, stopSignal(req.signal, req.transcript)].filter((s): s is AbortSignal => Boolean(s));
+    const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+    if (signal?.aborted) throw new Error('Cancelled');
+    return provider.run({ ...req, signal });
+  }
+
+  hasLocalProviderFor(task: TaskKind): boolean {
+    return this.registry.hasLocalProviderFor(task);
+  }
+
+  async close(): Promise<void> {
+    if (!this.shutdown.signal.aborted) this.shutdown.abort(new Error('Server shutting down'));
+    await this.registry.close();
+  }
+}

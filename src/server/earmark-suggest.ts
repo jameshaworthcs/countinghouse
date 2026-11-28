@@ -15,7 +15,7 @@ import type { Analytics } from './analytics';
 import { EFFECTS_IN, EFFECTS_OUT } from './analytics/earmarks';
 import { currentActor } from './audit';
 import type { Config } from './config';
-import { chat, InferenceFailed, InferenceUnavailable } from './inference';
+import { isFallbackEligibleError, ModelRuntime } from './models/runtime';
 import { ProposalProblems, type ProposalService } from './proposals';
 import type { SessionLog, TranscriptSink } from './sessions';
 import { StoreError, type Store } from './store';
@@ -88,11 +88,12 @@ function prompt(store: Store, item: ReturnType<typeof toAsk>[number]): string {
  * Ask the local model about each payment to check, and propose what it suggests with medium or high
  * confidence, as one proposal. One run at a time.
  */
-export async function suggestEarmarks(store: Store, analytics: Analytics, config: Config, proposals: ProposalService, opts: { sessions?: SessionLog | undefined; fetch?: typeof fetch; signal?: AbortSignal } = {}): Promise<EarmarkSuggestResult> {
+export async function suggestEarmarks(store: Store, analytics: Analytics, config: Config, proposals: ProposalService, opts: { sessions?: SessionLog | undefined; models?: ModelRuntime | undefined; fetch?: typeof fetch; signal?: AbortSignal } = {}): Promise<EarmarkSuggestResult> {
   if (running) throw new StoreError('Decisions are being suggested already.', 409);
   if (!store.settings.agents.earmarkSuggest) throw new StoreError('Suggesting set-aside decisions is off: turn it on in Settings → Set aside.', 409);
   if (!store.earmarks) throw new StoreError('Nothing is set aside.', 404);
-  if (!config.inference) throw new StoreError('Suggesting decisions runs on the local model service, which is not set up here (INFERENCE_BASE_URL and INFERENCE_API_KEY in .env).', 503);
+  const models = opts.models ?? ModelRuntime.fromConfig(config);
+  if (!models.hasLocalProviderFor('suggest-earmarks')) throw new StoreError('Suggesting decisions runs on a local model provider, which is not set up here (INFERENCE_BASE_URL and INFERENCE_API_KEY in .env).', 503);
   running = true;
   try {
     // A payment whose suggestion you dismissed is not asked about again.
@@ -103,7 +104,8 @@ export async function suggestEarmarks(store: Store, analytics: Analytics, config
     }
     const items = toAsk(store, analytics, proposals).filter((i) => !dismissed.has(i.t.id));
     if (!items.length) return { asked: 0, suggested: 0 };
-    const choice = resolveTask('suggest-earmarks', store.settings.models.tasks);
+    const summaries = await models.registry.summaries();
+    const choice = resolveTask('suggest-earmarks', store.settings.models.tasks, summaries);
     const def = TASKS['suggest-earmarks'];
     const runId = `ems_${Date.now().toString(36)}`;
     const session = await opts.sessions?.start({
@@ -111,7 +113,7 @@ export async function suggestEarmarks(store: Store, analytics: Analytics, config
       title: `Suggest set-aside decisions for ${items.length} payment${items.length === 1 ? '' : 's'}`,
       jobKind: 'suggest-earmarks',
       jobId: runId,
-      engine: 'inference',
+      engine: choice.engine,
       model: choice.model,
       thinking: choice.thinking,
       promptVersion: EARMARK_SUGGEST_PROMPT_VERSION,
@@ -121,7 +123,7 @@ export async function suggestEarmarks(store: Store, analytics: Analytics, config
     });
     const run = async (transcript: TranscriptSink | undefined): Promise<EarmarkSuggestResult> => {
       const changes: { key: string; kind: 'decide_earmark_flow'; why: string; pot: string; transaction: string; parts: { effect: EarmarkEffect; amount: number }[]; was: null }[] = [];
-      let provenance: Provenance = { setBy: 'agent', engine: 'inference', promptVersion: EARMARK_SUGGEST_PROMPT_VERSION, jobId: runId };
+      let provenance: Provenance = { setBy: 'agent', engine: choice.engine, promptVersion: EARMARK_SUGGEST_PROMPT_VERSION, jobId: runId };
       let asked = 0;
       let stopped: string | undefined;
       for (const item of items) {
@@ -134,31 +136,38 @@ export async function suggestEarmarks(store: Store, analytics: Analytics, config
         };
         try {
           const text = prompt(store, item);
-          const res = await chat(config.inference, {
-            alias: choice.model,
-            system: SYSTEM,
-            content: [{ type: 'text', text }],
-            describe: { model: choice.model, systemPrompt: SYSTEM, prompt: text, schema },
-            schema: { name: 'decision', schema },
-            thinking: choice.thinking,
-            maxTokens: def.maxTokens,
-            priority: def.priority,
-            runMinutes: def.runMinutes,
-            waitUpToMs: 10 * 60_000,
-            signal: opts.signal,
-            transcript,
-            ...(opts.fetch ? { fetch: opts.fetch } : {}),
-          });
+          const res = await models.run(
+            {
+              providerId: choice.engine,
+              model: choice.model,
+              task: 'suggest-earmarks',
+              privacy: 'personal',
+              systemPrompt: SYSTEM,
+              prompt: text,
+              describe: { model: choice.model, systemPrompt: SYSTEM, prompt: text, schema },
+              schema: { name: 'decision', schema },
+              tools: [],
+              thinking: choice.thinking,
+              maxTokens: def.maxTokens,
+              priority: def.priority,
+              runMinutes: def.runMinutes,
+              waitUpToMs: 10 * 60_000,
+              signal: opts.signal,
+              transcript,
+              ...(opts.fetch ? { fetch: opts.fetch } : {}),
+            },
+            store.settings,
+          );
           asked++;
-          provenance = { ...provenance, model: res.provenance.modelId ?? choice.model, inference: res.provenance };
+          provenance = { ...provenance, model: res.model, ...(res.inference ? { inference: res.inference } : {}) };
           const out = res.output as { choice: string; reason: string; confidence: string };
           if (out.confidence === 'low' || out.choice === 'leave') continue;
           const parts = out.choice === 'as-suggested' ? item.suggestion : allowed.includes(out.choice as EarmarkEffect) ? [{ effect: out.choice as EarmarkEffect, amount: Math.abs(item.t.amount) }] : undefined;
           if (!parts?.length) continue;
           changes.push({ key: `c${changes.length + 1}`, kind: 'decide_earmark_flow', why: `${out.reason.trim().slice(0, 400)} (the local model, ${choice.model}, with ${out.confidence} confidence)`, pot: item.pot, transaction: item.t.id, parts, was: null });
         } catch (err) {
-          if (err instanceof InferenceUnavailable || err instanceof InferenceFailed) {
-            stopped = err.message;
+          if (isFallbackEligibleError(err, opts.signal)) {
+            stopped = (err as Error).message;
             break;
           }
           throw err;

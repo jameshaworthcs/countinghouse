@@ -13,17 +13,19 @@ import { z } from 'zod';
 import { CategoryIndex } from '../shared/categories';
 import { fromMinor } from '../shared/money';
 import { ReceiptSchema, type InferenceProvenance, type Receipt, type Transaction } from '../shared/schema';
-import { claudeChoice, resolveTask, TASKS, type TaskChoice } from '../shared/tasks';
-import { chat, InferenceFailed, InferenceUnavailable } from './inference';
+import { resolveTask, TASKS, type TaskChoice } from '../shared/tasks';
 import { prepareImage } from './ingest/images';
 import { renderPdfPages } from './ingest/inference-read';
-import { runAgent, type AgentRunOptions, type AgentRunResult } from './agents/claude';
+import { type AgentRunOptions, type AgentRunResult } from './agents/claude';
+import { fallbackChoiceOf } from './agents/run-model';
 import type { Config } from './config';
 import { currentActor } from './audit';
+import { isDestinationApproved } from './models/registry';
+import { isFallbackEligibleError, ModelRuntime } from './models/runtime';
+import type { ModelAttachment } from './models/types';
 import type { SessionLog } from './sessions';
 import { nowISO, safeFileName, sha256 } from './fsutil';
 import { documentId } from './ids';
-import { resolveClaudeBin } from './ingest/claude-cli';
 import { StoreError, type Store } from './store';
 
 export const RECEIPT_PROMPT_VERSION = 'receipt-2';
@@ -125,7 +127,7 @@ const readingNow = new Set<string>();
  * not change. Claude answers while you wait; the local model takes minutes, so its reading runs in
  * the background and the receipt says "reading" until it ends.
  */
-export async function readReceipt(store: Store, config: Config, id: string, opts: { reader?: ReceiptReader; bin?: string; sessions?: SessionLog | undefined; fetch?: typeof fetch; wait?: boolean } = {}): Promise<Receipt> {
+export async function readReceipt(store: Store, config: Config, id: string, opts: { reader?: ReceiptReader; bin?: string; sessions?: SessionLog | undefined; models?: ModelRuntime | undefined; fetch?: typeof fetch; wait?: boolean } = {}): Promise<Receipt> {
   const settings = store.settings.extraction;
   if (!settings.readReceipts) throw new StoreError('Reading receipts is off: turn it on in Settings → Models & import.', 409);
   const receipt = store.receipts.find((r) => r.id === id);
@@ -133,19 +135,29 @@ export async function readReceipt(store: Store, config: Config, id: string, opts
   const t = store.transaction(receipt.transactionId);
   if (!t) throw new StoreError('The receipt’s transaction no longer exists', 404);
   if (readingNow.has(id)) return receipt;
-  const choice = resolveTask('read-receipt', store.settings.models.tasks);
-  const bin = choice.engine === 'inference' && !choice.fallback ? undefined : ((opts.bin ?? (await resolveClaudeBin())) || undefined);
-  if (choice.engine !== 'inference' && !bin) throw new StoreError('The claude CLI is not installed or not logged in on this server.', 503);
-  if (choice.engine !== 'inference' || opts.wait) return read(store, config, receipt, t, choice, bin, opts);
+  const models = opts.models ?? ModelRuntime.fromConfig(config);
+  const summaries = await models.registry.summaries();
+  const choice = resolveTask('read-receipt', store.settings.models.tasks, summaries);
+  const provider = models.registry.get(choice.engine);
+  if (!provider && !opts.reader) throw new StoreError(`Model provider "${choice.engine}" is not configured on this server.`, 503);
+  if (provider && !opts.reader) {
+    models.assertAuthorized(choice.engine, 'read-receipt', store.settings);
+    if (provider.meta.locality !== 'local') {
+      const st = await models.registry.statusOf(choice.engine);
+      if (!st.available) throw new StoreError(`${provider.meta.label} is not available: ${st.detail}`, 503);
+    }
+  }
+  const isLocal = provider?.meta.locality === 'local' || choice.engine === 'inference';
+  if (!isLocal || opts.wait) return read(store, config, receipt, t, choice, models, opts);
   const marked = ReceiptSchema.parse({ ...receipt, status: 'reading', updatedAt: nowISO() });
   delete marked.error;
   readingNow.add(id);
   await store.upsertRecords('receipts', [marked], 'receipt: reading');
-  void read(store, config, marked, t, choice, bin, opts).finally(() => readingNow.delete(id));
+  void read(store, config, marked, t, choice, models, opts).finally(() => readingNow.delete(id));
   return marked;
 }
 
-async function read(store: Store, config: Config, receipt: Receipt, t: Transaction, choice: TaskChoice, bin: string | undefined, opts: { reader?: ReceiptReader; sessions?: SessionLog | undefined; fetch?: typeof fetch }): Promise<Receipt> {
+async function read(store: Store, config: Config, receipt: Receipt, t: Transaction, choice: TaskChoice, models: ModelRuntime, opts: { reader?: ReceiptReader; bin?: string; sessions?: SessionLog | undefined; fetch?: typeof fetch }): Promise<Receipt> {
   const id = receipt.id;
   const settings = store.settings.extraction;
   const cats = new CategoryIndex(store.categories);
@@ -160,11 +172,12 @@ async function read(store: Store, config: Config, receipt: Receipt, t: Transacti
   const schema = receiptJsonSchema(categories.map((c) => c.id));
   try {
     // Each reading is a session, with its transcript (sessions.ts).
-    // The session Claude stands in for, when the local model could not.
     let lastSession: string | undefined;
     const once = async (c: TaskChoice, fallback?: { fallbackOf?: string; fallbackReason: string }): Promise<AgentRunResult & { engine: string; inference?: InferenceProvenance }> => {
-      const local = c.engine === 'inference';
-      const { system, user } = receiptPrompt(t, categories, local);
+      const provider = models.registry.get(c.engine);
+      const inlineFiles = provider ? provider.meta.capabilities.fileMode === 'inline' : c.engine === 'inference';
+      const local = provider?.meta.locality === 'local' || c.engine === 'inference';
+      const { system, user } = receiptPrompt(t, categories, inlineFiles);
       const session = await opts.sessions?.start({
         kind: 'receipt',
         title: `Read a receipt for ${t.payee ?? t.description} on ${t.date}`,
@@ -174,7 +187,7 @@ async function read(store: Store, config: Config, receipt: Receipt, t: Transacti
         model: c.model,
         ...(local ? { thinking: c.thinking } : { effort: c.effort }),
         promptVersion: RECEIPT_PROMPT_VERSION,
-        tools: local ? [] : ['Read'],
+        tools: inlineFiles ? [] : ['Read'],
         privacy: 'personal',
         startedBy: { actor: currentActor(), reason: 'Read the receipt attached to this payment' },
         ...(fallback?.fallbackOf ? { fallbackOf: fallback.fallbackOf } : {}),
@@ -182,27 +195,50 @@ async function read(store: Store, config: Config, receipt: Receipt, t: Transacti
       });
       lastSession = session?.id;
       const run = async (transcript: AgentRunOptions['transcript']): Promise<AgentRunResult & { engine: string; inference?: InferenceProvenance }> => {
-        if (local) {
-          const def = TASKS['read-receipt'];
+        if (!inlineFiles && opts.reader) {
+          const r = await opts.reader({ bin: opts.bin ?? 'claude', cwd: scratch, prompt: user, systemPrompt: system, schema, tools: ['Read'], model: c.model, effort: c.effort, timeoutMs: Math.min(settings.timeoutSeconds, 600) * 1000, transcript });
+          return { ...r, engine: c.engine };
+        }
+        const def = TASKS['read-receipt'];
+        const attachments: ModelAttachment[] = [];
+        if (inlineFiles) {
           const images = receipt.document.mediaType === 'application/pdf' ? await renderPdfPages(file, scratch) : (await prepareImage(await readFile(file), scratch, 'receipt')).files;
-          const res = await chat(config.inference, {
-            alias: c.model,
-            system,
-            content: [...(await Promise.all(images.map(async (f, i) => ({ type: 'image' as const, mediaType: 'image/png' as const, data: await readFile(f), name: path.basename(f), source: { receiptId: receipt.id, page: i + 1 } })))), { type: 'text', text: user }],
+          for (const [i, f] of images.entries()) {
+            attachments.push({ kind: 'image', mediaType: 'image/png', data: await readFile(f), name: path.basename(f), source: { receiptId: receipt.id, page: i + 1 } });
+          }
+        }
+        const res = await models.run(
+          {
+            providerId: c.engine,
+            model: c.model,
+            task: 'read-receipt',
+            privacy: 'personal',
+            systemPrompt: system,
+            prompt: user,
+            attachments,
+            scratchDir: scratch,
             schema: { name: 'receipt', schema },
+            tools: inlineFiles ? [] : ['scratch-read'],
             thinking: c.thinking,
+            effort: c.effort,
             maxTokens: def.maxTokens,
             priority: def.priority,
             runMinutes: def.runMinutes,
+            timeoutMs: Math.min(settings.timeoutSeconds, 600) * 1000,
             transcript,
             describe: { model: c.model, systemPrompt: system, prompt: user, schema },
             ...(opts.fetch ? { fetch: opts.fetch } : {}),
-          });
-          return { output: res.output, model: res.provenance.modelId ?? c.model, durationMs: res.durationMs, engine: 'inference', inference: res.provenance };
-        }
-        if (!bin) throw new Error('The claude CLI is not installed or not logged in on this server.');
-        const r = await (opts.reader ?? runAgent)({ bin, cwd: scratch, prompt: user, systemPrompt: system, schema, tools: ['Read'], model: c.model, effort: c.effort, timeoutMs: Math.min(settings.timeoutSeconds, 600) * 1000, transcript });
-        return { ...r, engine: c.engine };
+          },
+          store.settings,
+        );
+        return {
+          output: res.output,
+          model: res.model,
+          ...(res.costUsd !== undefined ? { costUsd: res.costUsd } : {}),
+          durationMs: res.durationMs,
+          engine: res.engine,
+          ...(res.inference ? { inference: res.inference } : {}),
+        };
       };
       return session ? session.run(run) : run(undefined);
     };
@@ -210,9 +246,11 @@ async function read(store: Store, config: Config, receipt: Receipt, t: Transacti
     try {
       result = await once(choice);
     } catch (err) {
-      // The local model could not, and receipts may fall back to Claude (Settings → Models).
-      if (choice.engine !== 'inference' || !choice.fallback || !bin || !(err instanceof InferenceUnavailable || err instanceof InferenceFailed)) throw err;
-      result = await once(claudeChoice('read-receipt'), { ...(lastSession ? { fallbackOf: lastSession } : {}), fallbackReason: err.message });
+      const fb = fallbackChoiceOf('read-receipt', choice, store.settings);
+      const fbProvider = fb ? models.registry.get(fb.engine) : undefined;
+      const fbOk = Boolean(opts.reader) || (Boolean(fbProvider) && (await models.registry.statusOf(fbProvider!.meta.id)).available && isDestinationApproved(fbProvider!.meta, store.settings));
+      if (!fb || !fbOk || !isFallbackEligibleError(err)) throw err;
+      result = await once(fb, { ...(lastSession ? { fallbackOf: lastSession } : {}), fallbackReason: (err as Error).message });
     }
     const out = ReadingOutput.parse(result.output);
     const sign = t.amount < 0 ? -1 : 1;

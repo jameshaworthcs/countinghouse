@@ -23,9 +23,9 @@ export function modelRoutes(ctx: AppContext): Hono {
   app.post('/suggest-categories', (c) => {
     yours(c);
     if (running) throw new StoreError('Categories are being suggested already.', 409);
-    if (!ctx.config.inference) throw new StoreError('Suggesting categories runs on the local model service, which is not set up here.', 503);
+    if (!ctx.models.hasLocalProviderFor('suggest-categories')) throw new StoreError('Suggesting categories runs on a local model provider, which is not set up here.', 503);
     running = true;
-    void suggestCategories(ctx.store, ctx.config, ctx.proposals, { sessions: ctx.sessions })
+    void suggestCategories(ctx.store, ctx.config, ctx.proposals, { sessions: ctx.sessions, models: ctx.models })
       .then((r) => (last = { ...r, at: new Date().toISOString() }))
       .catch((err: Error) => (last = { error: err.message, at: new Date().toISOString() }))
       .finally(() => (running = false));

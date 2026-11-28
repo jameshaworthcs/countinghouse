@@ -5,7 +5,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { ImportHistoryResponse, ImportListResponse, ImportView } from '../../shared/api';
 import { isModelEngine } from '../../shared/providers';
-import { CsvProfileSchema, DraftSchema, DraftSectionSchema, EXTRACTION_ENGINES, SlugSchema } from '../../shared/schema';
+import { CsvProfileSchema, DraftSchema, DraftSectionSchema, ExtractionEnginePreferenceSchema, SlugSchema } from '../../shared/schema';
 import { readJson, type AppContext } from '../context';
 import { detectKind } from '../ingest/detect';
 import { nowISO } from '../fsutil';
@@ -208,7 +208,11 @@ export function importRoutes(ctx: AppContext): Hono {
   });
 
   app.post('/:id/reprocess', async (c) => {
-    const body = await readJson(c, z.object({ engine: z.enum(EXTRACTION_ENGINES).optional(), model: z.string().max(80).optional(), verifyModel: z.string().max(80).optional(), readAs: z.enum(['document', 'columns']).optional(), interrupt: z.boolean().optional() }));
+    const body = await readJson(c, z.object({ engine: ExtractionEnginePreferenceSchema.optional(), model: z.string().max(120).optional(), verifyModel: z.string().max(120).optional(), readAs: z.enum(['document', 'columns']).optional(), interrupt: z.boolean().optional() }));
+    // Server-side destination consent check (applies equally to owner clicks and imports-scoped tokens).
+    if (body.engine && isModelEngine(body.engine)) {
+      ctx.models.assertAuthorized(body.engine, 'read-document', ctx.store.settings);
+    }
     return c.json(await svc.reprocess(c.req.param('id'), body));
   });
 

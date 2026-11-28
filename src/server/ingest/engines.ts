@@ -1,6 +1,6 @@
 // Which extraction engines are available on this machine, and which to use.
 
-import type { Extraction, InferenceProvenance } from '../../shared/schema';
+import type { EngineId, Extraction, InferenceProvenance } from '../../shared/schema';
 import { inferenceHealth, SERVING_STATES, type InferenceConfig, type InferenceHealth } from '../inference';
 import { cliEnv } from '../models/env';
 import { resolveClaudeBin, runProcess } from './claude-cli';
@@ -14,7 +14,7 @@ export interface EngineResult {
   /** What was put right or done another way, shown with the warnings but not counted against the reading. */
   notices?: string[];
   /** The engine that made it (a fallback may not be the one asked for). */
-  engine?: AiEngineId;
+  engine?: EngineId;
   /** The local model service's record of it. */
   inference?: InferenceProvenance;
 }

@@ -64,16 +64,16 @@ export function earmarkRoutes(ctx: AppContext): Hono {
   let last: (EarmarkSuggestResult & { at: string }) | { error: string; at: string } | undefined;
   let suggesting = false;
   app.get('/suggest', (c) =>
-    c.json({ enabled: store.settings.agents.earmarkSuggest, available: Boolean(ctx.config.inference), running: suggesting, waiting: store.earmarks ? toAsk(store, ctx.analytics, ctx.proposals).length : 0, last: last ?? null }),
+    c.json({ enabled: store.settings.agents.earmarkSuggest, available: ctx.models.hasLocalProviderFor('suggest-earmarks'), running: suggesting, waiting: store.earmarks ? toAsk(store, ctx.analytics, ctx.proposals).length : 0, last: last ?? null }),
   );
   app.post('/suggest', (c) => {
     ownerOnly(c);
     setupOrThrow();
     if (!store.settings.agents.earmarkSuggest) throw new StoreError('Suggesting set-aside decisions is off: turn it on in Settings → Set aside.', 409);
-    if (!ctx.config.inference) throw new StoreError('Suggesting decisions runs on the local model service, which is not set up here.', 503);
+    if (!ctx.models.hasLocalProviderFor('suggest-earmarks')) throw new StoreError('Suggesting decisions runs on a local model provider, which is not set up here.', 503);
     if (suggesting) throw new StoreError('Decisions are being suggested already.', 409);
     suggesting = true;
-    void suggestEarmarks(store, ctx.analytics, ctx.config, ctx.proposals, { sessions: ctx.sessions })
+    void suggestEarmarks(store, ctx.analytics, ctx.config, ctx.proposals, { sessions: ctx.sessions, models: ctx.models })
       .then((r) => (last = { ...r, at: new Date().toISOString() }))
       .catch((err: Error) => (last = { error: err.message, at: new Date().toISOString() }))
       .finally(() => (suggesting = false));

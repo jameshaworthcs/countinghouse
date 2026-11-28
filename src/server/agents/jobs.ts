@@ -22,14 +22,15 @@ import { latestResearch } from '../analytics/research';
 import type { Config } from '../config';
 import type { JobQueue } from '../context';
 import { atomicWrite, nowISO, randomHex } from '../fsutil';
-import { detectEngines } from '../ingest/engines';
 import { recordInstrumentsFromHoldings } from '../instruments';
+import { isDestinationApproved } from '../models/registry';
+import { ModelRuntime } from '../models/runtime';
 import type { ProposalService } from '../proposals';
 import { SessionStopped, type SessionLog } from '../sessions';
 import type { Store } from '../store';
-import { callModel, mayFallBack, sessionEngine } from './run-model';
+import { callModel, fallbackChoiceOf, mayFallBack, sessionEngine } from './run-model';
 import { ProviderIdSchema } from '../../shared/providers';
-import { claudeChoice, resolveTask, taskOfJob, type TaskChoice } from '../../shared/tasks';
+import { resolveTask, taskOfJob, type TaskChoice } from '../../shared/tasks';
 import type { TranscriptSink } from '../sessions';
 import { JOB_DEFS, JOB_KINDS, NothingToDo, outputJsonSchema, REFRESHABLE_KEYS, type JobKind } from './kinds';
 
@@ -50,6 +51,17 @@ export const JobRecordSchema = z.object({
   model: z.string().optional(),
   /** The engine/provider that ran it: a local provider costs nothing and does not count against the budget. */
   engine: ProviderIdSchema.optional(),
+  /** Per-attempt execution ledger so failed/earlier billable attempts count accurately in the budget. */
+  attempts: z
+    .array(
+      z.object({
+        engine: ProviderIdSchema,
+        billing: z.enum(['local', 'subscription', 'metered']),
+        costUsd: z.number().nonnegative().optional(),
+        status: z.enum(['succeeded', 'failed', 'cancelled']),
+      }),
+    )
+    .optional(),
   costUsd: z.number().optional(),
   turns: z.number().optional(),
   summary: z.string().optional(),
@@ -129,11 +141,13 @@ export class JobRunner extends EventEmitter implements JobQueue {
      * autoRun: start due jobs by themselves. paused: queue jobs without running them (tests).
      * proposals: where a job proposes fixes for the owner to apply (JobContext.proposals).
      */
-    private readonly opts: { autoRun: boolean; paused?: boolean; proposals?: ProposalService; sessions?: SessionLog } = { autoRun: true },
+    private readonly opts: { autoRun: boolean; paused?: boolean; proposals?: ProposalService; sessions?: SessionLog; models?: ModelRuntime } = { autoRun: true },
   ) {
     super();
     this.dir = path.join(config.workDir, 'jobs');
+    this.models = opts.models ?? ModelRuntime.fromConfig(config);
   }
+  private readonly models: ModelRuntime;
 
   async init(): Promise<void> {
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
@@ -279,12 +293,23 @@ export class JobRunner extends EventEmitter implements JobQueue {
     const settings = this.store.settings.agents;
     let day = 0;
     let month = 0;
+    const isLocalEngine = (engine: string | undefined) => engine === 'inference' || this.models.registry.get(engine ?? '')?.meta.billing === 'local';
     for (const j of this.list()) {
-      if (j.trigger === 'owner' || j.status === 'queued' || j.engine === 'inference') continue;
+      if (j.trigger === 'owner' || j.status === 'queued') continue;
       const when = (j.startedAt ?? j.createdAt).slice(0, 10);
       if (when.slice(0, 7) !== on.slice(0, 7)) continue;
-      // A running job, or one that ended without a cost, counts at what its kind typically costs.
-      const cost = j.costUsd ?? (j.status === 'running' || j.status === 'failed' || (j.status === 'cancelled' && j.startedAt) ? (TYPICAL_COST_USD[j.kind] ?? 1) : 0);
+      let cost = 0;
+      if (j.attempts?.length) {
+        for (const a of j.attempts) {
+          if (a.billing === 'local') continue;
+          // Metered/Claude attempts report costUsd; subscription providers without USD cost use typical fallback only for Claude, else small nominal unit.
+          cost += a.costUsd ?? (a.engine === 'claude-cli' ? (TYPICAL_COST_USD[j.kind] ?? 1) : 0.25);
+        }
+      } else {
+        if (isLocalEngine(j.engine)) continue;
+        // A running job, or one that ended without a cost, counts at what its kind typically costs.
+        cost = j.costUsd ?? (j.status === 'running' || j.status === 'failed' || (j.status === 'cancelled' && j.startedAt) ? (TYPICAL_COST_USD[j.kind] ?? 1) : 0);
+      }
       month += cost;
       if (when === on) day += cost;
     }
@@ -299,9 +324,8 @@ export class JobRunner extends EventEmitter implements JobQueue {
   }
 
   /**
-   * The queued job to run next: yours first and never held back, then the app's own within the
-   * budget, oldest first. Months in review go oldest month first, however they were queued: each
-   * reads the review before it.
+   * The queued job to run next: yours first and never held back, then free local jobs, then the
+   * app's own billable jobs within the budget, oldest first. Months in review go oldest month first.
    */
   nextJob(): JobRecord | undefined {
     const queued = this.list()
@@ -309,7 +333,13 @@ export class JobRunner extends EventEmitter implements JobQueue {
       .sort((a, b) => Number(b.trigger === 'owner') - Number(a.trigger === 'owner') || a.createdAt.localeCompare(b.createdAt));
     const open = this.budget().open;
     const autoResearch = this.store.settings.agents.autoResearch;
-    const runnable = queued.filter((j) => j.trigger === 'owner' || (open && (autoResearch || !RESEARCH_KINDS.has(j.kind))));
+    const isLocalTask = (kind: JobKind) => {
+      const task = taskOfJob(kind);
+      if (!task) return false;
+      const choice = resolveTask(task, this.store.settings.models.tasks);
+      return this.models.registry.get(choice.engine)?.meta.billing === 'local' || choice.engine === 'inference';
+    };
+    const runnable = queued.filter((j) => j.trigger === 'owner' || ((open || isLocalTask(j.kind)) && (autoResearch || !RESEARCH_KINDS.has(j.kind))));
     const next = runnable[0];
     if (next?.kind !== 'monthly-review') return next;
     return runnable.filter((j) => j.kind === 'monthly-review').sort((a, b) => String(a.params.month).localeCompare(String(b.params.month)) || a.createdAt.localeCompare(b.createdAt))[0];
@@ -339,22 +369,28 @@ export class JobRunner extends EventEmitter implements JobQueue {
       await rm(scratch, { recursive: true, force: true });
       await mkdir(scratch, { recursive: true, mode: 0o700 });
       const ctx = { store: this.store, analytics: this.analytics, params: job.params, scratch, ...(this.opts.proposals ? { proposals: this.opts.proposals } : {}) };
-      // A job with nothing left to do ends here (NothingToDo), before Claude is looked for.
+      // A job with nothing left to do ends here (NothingToDo), before checking providers.
       const prompt = await Promise.resolve(def.prepare(ctx));
-      const { engines, claudeBin } = await detectEngines({ apiKey: this.config.anthropicApiKey, inference: this.config.inference });
-      const claudeOk = Boolean(claudeBin) && (engines.find((e) => e.id === 'claude-cli')?.available ?? false);
       // The job's model: Settings → Models for its task (src/shared/tasks.ts).
       const task = taskOfJob(job.kind);
       if (!task) throw new Error(`Job kind "${job.kind}" is not mapped to any model task.`);
-      const choice = resolveTask(task, this.store.settings.models.tasks);
-      if (choice.engine !== 'inference' && !claudeOk) throw new Error('The claude CLI is not available; this job needs it.');
-      job = { ...job, engine: choice.engine };
+      const summaries = await this.models.registry.summaries();
+      const choice = resolveTask(task, this.store.settings.models.tasks, summaries);
+      const primaryProvider = this.models.registry.get(choice.engine);
+      if (!primaryProvider) throw new Error(`Model provider "${choice.engine}" is not configured.`);
+      if (choice.engine !== 'inference') {
+        const st = await this.models.registry.statusOf(choice.engine);
+        if (!st.available) throw new Error(`${primaryProvider.meta.label} is not available; this job needs it (${st.detail}).`);
+      }
+      job = { ...job, engine: choice.engine, attempts: [] };
       await this.save(job);
-      const call = { task, bin: claudeOk ? claudeBin : null, inference: this.config.inference, cwd: scratch, prompt, systemPrompt: def.systemPrompt, schema: outputJsonSchema(def), tools: def.tools, timeoutMs: this.store.settings.agents.timeoutSeconds * 1000, signal };
+      const call = { task, models: this.models, settings: this.store.settings, cwd: scratch, prompt, systemPrompt: def.systemPrompt, schema: outputJsonSchema(def), tools: def.tools, timeoutMs: this.store.settings.agents.timeoutSeconds * 1000, signal };
+      const attempts: NonNullable<JobRecord['attempts']> = [];
       // One run on one engine is a session, with its transcript (sessions.ts): the model's answer,
       // the app's check of it, and what was written from it.
       let lastSession: string | undefined;
       const attempt = async (c: TaskChoice, fallback?: { fallbackOf?: string; fallbackReason: string }) => {
+        const billing = this.models.registry.get(c.engine)?.meta.billing ?? 'subscription';
         const ask = (text: string, transcript: TranscriptSink | undefined) => callModel(call, c, transcript, text);
         // An answer the app can check that is wrong is asked for once more, with what is wrong.
         const runOnce = async (transcript: TranscriptSink | undefined) => {
@@ -374,6 +410,8 @@ export class JobRunner extends EventEmitter implements JobQueue {
         // What the answer becomes: records written and proposals made, in the transcript too.
         const runAll = async (transcript: TranscriptSink | undefined) => {
           const { res, unresolved } = await runOnce(transcript);
+          // Guard against late results after Stop/shutdown.
+          if (signal.aborted) throw new Error('Cancelled');
           const output = def.output.parse(res.output);
           const outcome = await def.apply(ctx, output, { setBy: 'agent', model: res.model, engine: res.engine, promptVersion: def.promptVersion, jobId: job.id, ...(res.inference ? { inference: res.inference } : {}) }, unresolved);
           const proposed = this.opts.proposals?.list().pending.filter((v) => v.proposal.provenance.jobId === job.id).map((v) => ({ id: v.proposal.id, title: v.proposal.title })) ?? [];
@@ -396,20 +434,33 @@ export class JobRunner extends EventEmitter implements JobQueue {
         lastSession = session?.id;
         // The files the job was given (its scratch directory), kept with the session.
         await session?.keepInputs(scratch);
-        return session ? session.run(runAll, signal) : runAll(undefined);
+        try {
+          const out = await (session ? session.run(runAll, signal) : runAll(undefined));
+          attempts.push({ engine: c.engine, billing, ...(out.res.costUsd !== undefined ? { costUsd: out.res.costUsd } : {}), status: 'succeeded' });
+          return out;
+        } catch (err) {
+          const stopped = signal.aborted || err instanceof SessionStopped;
+          attempts.push({ engine: c.engine, billing, status: stopped ? 'cancelled' : 'failed' });
+          throw err;
+        }
       };
       let fellBack: string | undefined;
       let ran: Awaited<ReturnType<typeof attempt>>;
       try {
         ran = await attempt(choice);
       } catch (err) {
-        // The local model could not, and this task may fall back to Claude (Settings → Models).
-        if (!mayFallBack(choice, err, call.bin, signal)) throw err;
+        // The primary provider could not, and this task may fall back (Settings → Models).
+        const fb = fallbackChoiceOf(task, choice, this.store.settings);
+        const fbProvider = fb ? this.models.registry.get(fb.engine) : undefined;
+        const fbAvailable = fbProvider ? (await this.models.registry.statusOf(fbProvider.meta.id)).available && (def.privacy === 'public' || isDestinationApproved(fbProvider.meta, this.store.settings)) : false;
+        const budgetAllows = job.trigger === 'owner' || fbProvider?.meta.billing === 'local' || this.budget().open;
+        if (!fb || !budgetAllows || !mayFallBack(choice, err, fbAvailable, signal)) throw err;
         fellBack = (err as Error).message;
-        ran = await attempt(claudeChoice(task), { ...(lastSession ? { fallbackOf: lastSession } : {}), fallbackReason: fellBack });
+        ran = await attempt(fb, { ...(lastSession ? { fallbackOf: lastSession } : {}), fallbackReason: fellBack });
       }
       const { res, outcome } = ran;
-      job = { ...job, engine: res.engine };
+      const fbLabel = this.models.registry.get(res.engine)?.meta.label ?? res.engine;
+      job = { ...job, engine: res.engine, attempts };
       job = {
         ...job,
         status: 'succeeded',
@@ -418,7 +469,7 @@ export class JobRunner extends EventEmitter implements JobQueue {
         model: res.model,
         ...(res.costUsd !== undefined ? { costUsd: Math.round(res.costUsd * 10_000) / 10_000 } : {}),
         ...(res.turns !== undefined ? { turns: res.turns } : {}),
-        summary: fellBack ? `${outcome.summary} (Claude did it: ${fellBack})` : outcome.summary,
+        summary: fellBack ? `${outcome.summary} (${fbLabel} did it: ${fellBack})` : outcome.summary,
         written: outcome.result?.written ?? [],
       };
     } catch (err) {

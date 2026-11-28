@@ -141,11 +141,21 @@ export interface AskServiceState {
   note: string;
 }
 
+export interface AskModelOptionView {
+  id: string;
+  label: string;
+  engine?: string;
+  locality?: 'local' | 'external';
+  destination?: string;
+  available: boolean;
+  why?: string;
+}
+
 export interface AskListResponse {
   conversations: AskConversationSummary[];
   suggestions: string[];
-  models: { id: AskModelId; label: string; available: boolean; why?: string }[];
-  defaultModel: AskModelId;
+  models: AskModelOptionView[];
+  defaultModel: string;
   maxToolCalls: number;
   /** Turns waiting or running, across conversations (one runs at a time). */
   busy: number;

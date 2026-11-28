@@ -1,0 +1,141 @@
+// Local model service driver (`inference`): wraps src/server/inference.ts behind ModelProvider.
+// Preserves single-slot GPU queueing, X-Inference-Priority, /health GPU-lease reporting, 12h retry
+// waits, PDF->PNG rendering at 150 dpi, and full inference provenance.
+
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { ModelDescriptor, ProviderMeta } from '../../../shared/providers';
+import { INFERENCE_ALIASES, TASKS } from '../../../shared/tasks';
+import { chat, inferenceHealth, SERVING_STATES, type ContentPart, type InferenceConfig } from '../../inference';
+import { renderPdfPages } from '../../ingest/inference-read';
+import type { ModelProvider, ProviderStatus, UnifiedModelRequest, UnifiedModelResult } from '../types';
+
+export class LocalInferenceProvider implements ModelProvider {
+  readonly meta: ProviderMeta = {
+    id: 'inference',
+    label: 'Local model (this machine)',
+    driver: 'openai-compat',
+    locality: 'local',
+    destination: 'this machine',
+    destinationKey: 'local',
+    billing: 'local',
+    capabilities: {
+      vision: true,
+      pdfNative: false,
+      structuredOutput: true,
+      tools: [],
+      streaming: true,
+      reasoning: 'toggle',
+      fileMode: 'inline',
+    },
+  };
+
+  constructor(private readonly cfg: InferenceConfig | undefined) {}
+
+  configured(): boolean {
+    return Boolean(this.cfg);
+  }
+
+  async status(): Promise<ProviderStatus> {
+    if (!this.cfg) {
+      return { available: false, detail: 'Set INFERENCE_BASE_URL and INFERENCE_API_KEY in .env to use the local model service' };
+    }
+    const health = await inferenceHealth(this.cfg);
+    if (!health) {
+      return { available: false, detail: `${new URL(this.cfg.baseUrl).host} is not answering; work for it waits until it does` };
+    }
+    const lease = health.gpu?.lease;
+    const leased = lease && lease.state !== 'none' ? `; its GPU is lent out${lease.until ? ` until ${lease.until.slice(11, 16)}` : ''}, so work queues` : '';
+    const ready = Object.entries(health.aliases)
+      .filter(([, a]) => SERVING_STATES.has(a.state))
+      .map(([id]) => id);
+    return {
+      available: ready.length > 0,
+      detail: `${new URL(this.cfg.baseUrl).host}: ${health.status}${health.gpu?.resident ? `, GPU holds ${health.gpu.resident}` : ''}${leased} (on this machine; nothing leaves it)`,
+      health,
+    };
+  }
+
+  listModels(): Promise<ModelDescriptor[]> {
+    return Promise.resolve(
+      INFERENCE_ALIASES.map((a) => ({
+        id: a.id,
+        label: a.label,
+        vision: a.vision,
+        pdfNative: false,
+        structuredOutput: 'native',
+        reasoning: 'toggle',
+        ...(a.swapsGpu ? { swapsGpu: true } : {}),
+        ...(a.short ? { short: true } : {}),
+      })),
+    );
+  }
+
+  async run(req: UnifiedModelRequest): Promise<UnifiedModelResult> {
+    const def = TASKS[req.task];
+    const content: ContentPart[] = [];
+    for (const att of req.attachments ?? []) {
+      if (att.kind === 'text') {
+        const text = att.data ? att.data.toString('utf8') : att.path ? await readFile(att.path, 'utf8') : '';
+        content.push({ type: 'text', text });
+      } else if (att.kind === 'pdf') {
+        if (!att.path || !req.scratchDir) throw new Error('Rendering PDF pages for the local model requires a staged file and scratch directory.');
+        const pages = await renderPdfPages(att.path, req.scratchDir, req.run ? { run: req.run } : {});
+        for (const [i, page] of pages.entries()) {
+          content.push({
+            type: 'image',
+            mediaType: 'image/png',
+            data: await readFile(page),
+            name: path.basename(page),
+            source: { ...(att.source ?? {}), page: i + 1 },
+          });
+        }
+      } else {
+        const data = att.data ?? (att.path ? await readFile(att.path) : undefined);
+        if (!data) continue;
+        content.push({
+          type: 'image',
+          mediaType: att.mediaType === 'image/jpeg' ? 'image/jpeg' : 'image/png',
+          data,
+          ...(att.name ? { name: att.name } : att.path ? { name: path.basename(att.path) } : {}),
+          ...(att.source ? { source: att.source } : {}),
+        });
+      }
+    }
+    content.push({ type: 'text', text: req.prompt });
+
+    const res = await chat(this.cfg, {
+      alias: req.model,
+      system: req.systemPrompt,
+      ...(req.history?.length ? { history: req.history } : {}),
+      content,
+      ...(req.schema ? { schema: req.schema } : {}),
+      thinking: Boolean(req.thinking),
+      maxTokens: req.maxTokens ?? def.maxTokens,
+      priority: req.priority ?? def.priority,
+      runMinutes: req.runMinutes ?? def.runMinutes,
+      ...(req.waitUpToMs !== undefined ? { waitUpToMs: req.waitUpToMs } : {}),
+      signal: req.signal,
+      transcript: req.transcript,
+      onWait: req.onWait,
+      onDelta: req.onDelta,
+      describe: req.describe ?? { model: req.model, systemPrompt: req.systemPrompt, prompt: req.prompt, ...(req.schema ? { schema: req.schema.schema } : {}) },
+      ...(req.fetch ? { fetch: req.fetch } : {}),
+    });
+
+    return {
+      engine: this.meta.id,
+      text: res.text,
+      ...(res.output !== undefined ? { output: res.output } : {}),
+      ...(res.reasoning ? { reasoning: res.reasoning } : {}),
+      model: res.provenance.modelId ?? req.model,
+      usage: {
+        ...(res.usage.promptTokens !== undefined ? { inputTokens: res.usage.promptTokens } : {}),
+        ...(res.usage.completionTokens !== undefined ? { outputTokens: res.usage.completionTokens } : {}),
+      },
+      durationMs: res.durationMs,
+      inference: res.provenance,
+      provenanceFull: res.provenanceFull,
+    };
+  }
+}

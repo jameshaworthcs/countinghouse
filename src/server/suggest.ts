@@ -16,7 +16,7 @@ import { resolveTask, TASKS } from '../shared/tasks';
 import { currentActor } from './audit';
 import { paidInto, personParties } from './analytics/queue';
 import type { Config } from './config';
-import { chat, InferenceFailed, InferenceUnavailable } from './inference';
+import { isFallbackEligibleError, ModelRuntime } from './models/runtime';
 import { ProposalProblems, type ProposalService } from './proposals';
 import type { SessionLog, TranscriptSink } from './sessions';
 import { StoreError, type Store } from './store';
@@ -79,10 +79,12 @@ let running = false;
  * Ask the local model about each description the categoriser left, and propose what it suggests
  * with medium or high confidence. One run at a time.
  */
-export async function suggestCategories(store: Store, config: Config, proposals: ProposalService, opts: { sessions?: SessionLog | undefined; fetch?: typeof fetch; signal?: AbortSignal } = {}): Promise<SuggestResult> {
+export async function suggestCategories(store: Store, config: Config, proposals: ProposalService, opts: { sessions?: SessionLog | undefined; models?: ModelRuntime | undefined; fetch?: typeof fetch; signal?: AbortSignal } = {}): Promise<SuggestResult> {
   if (running) throw new StoreError('Categories are being suggested already.', 409);
-  const choice = resolveTask('suggest-categories', store.settings.models.tasks);
-  if (!config.inference) throw new StoreError('Suggesting categories runs on the local model service, which is not set up here (INFERENCE_BASE_URL and INFERENCE_API_KEY in .env).', 503);
+  const models = opts.models ?? ModelRuntime.fromConfig(config);
+  const summaries = await models.registry.summaries();
+  const choice = resolveTask('suggest-categories', store.settings.models.tasks, summaries);
+  if (!models.hasLocalProviderFor('suggest-categories')) throw new StoreError('Suggesting categories runs on a local model provider, which is not set up here (INFERENCE_BASE_URL and INFERENCE_API_KEY in .env).', 503);
   running = true;
   try {
     const groups = leftUncategorised(store);
@@ -101,7 +103,7 @@ export async function suggestCategories(store: Store, config: Config, proposals:
       title: `Suggest categories for ${groups.length} payment description${groups.length === 1 ? '' : 's'}`,
       jobKind: 'suggest-categories',
       jobId: runId,
-      engine: 'inference',
+      engine: choice.engine,
       model: choice.model,
       thinking: choice.thinking,
       promptVersion: SUGGEST_PROMPT_VERSION,
@@ -111,32 +113,37 @@ export async function suggestCategories(store: Store, config: Config, proposals:
     });
     const run = async (transcript: TranscriptSink | undefined): Promise<SuggestResult> => {
       const changes: { key: string; kind: 'set_category'; why: string; transaction: string; category: string }[] = [];
-      let provenance: Provenance = { setBy: 'agent', engine: 'inference', promptVersion: SUGGEST_PROMPT_VERSION, jobId: runId };
+      let provenance: Provenance = { setBy: 'agent', engine: choice.engine, promptVersion: SUGGEST_PROMPT_VERSION, jobId: runId };
       let asked = 0;
       let stopped: string | undefined;
       for (const g of groups) {
         const t = g.rows[0]!;
         try {
           const text = prompt(t, g.rows.length, store.account(t.accountId)?.type, categories);
-          const res = await chat(config.inference, {
-            alias: choice.model,
-            system: SYSTEM,
-            content: [{ type: 'text', text }],
-            // The transcript shows what was asked: the system prompt, this payment's prompt, the schema.
-            describe: { model: choice.model, systemPrompt: SYSTEM, prompt: text, schema },
-            schema: { name: 'category', schema },
-            thinking: choice.thinking,
-            maxTokens: def.maxTokens,
-            priority: def.priority,
-            runMinutes: def.runMinutes,
-            // A run that cannot get a turn soon stops: what it has suggested so far is proposed.
-            waitUpToMs: 10 * 60_000,
-            signal: opts.signal,
-            transcript,
-            ...(opts.fetch ? { fetch: opts.fetch } : {}),
-          });
+          const res = await models.run(
+            {
+              providerId: choice.engine,
+              model: choice.model,
+              task: 'suggest-categories',
+              privacy: 'personal',
+              systemPrompt: SYSTEM,
+              prompt: text,
+              describe: { model: choice.model, systemPrompt: SYSTEM, prompt: text, schema },
+              schema: { name: 'category', schema },
+              tools: [],
+              thinking: choice.thinking,
+              maxTokens: def.maxTokens,
+              priority: def.priority,
+              runMinutes: def.runMinutes,
+              waitUpToMs: 10 * 60_000,
+              signal: opts.signal,
+              transcript,
+              ...(opts.fetch ? { fetch: opts.fetch } : {}),
+            },
+            store.settings,
+          );
           asked++;
-          provenance = { ...provenance, model: res.provenance.modelId ?? choice.model, inference: res.provenance };
+          provenance = { ...provenance, model: res.model, ...(res.inference ? { inference: res.inference } : {}) };
           const out = res.output as { category: string | null; confidence: string };
           if (!out.category || out.confidence === 'low' || !ids.includes(out.category)) continue;
           const name = categories.find((c) => c.id === out.category)!.name;
@@ -145,8 +152,8 @@ export async function suggestCategories(store: Store, config: Config, proposals:
             changes.push({ key: `c${changes.length + 1}`, kind: 'set_category', why: `The local model (${choice.model}) read “${row.description}” as ${name}, with ${out.confidence} confidence. Nothing your rules, the merchant list or the bank said placed it.`, transaction: row.id, category: out.category });
           }
         } catch (err) {
-          if (err instanceof InferenceUnavailable || err instanceof InferenceFailed) {
-            stopped = err.message;
+          if (isFallbackEligibleError(err, opts.signal)) {
+            stopped = (err as Error).message;
             break;
           }
           throw err;

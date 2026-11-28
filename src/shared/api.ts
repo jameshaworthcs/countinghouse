@@ -49,6 +49,7 @@ import type {
 } from './schema';
 import type { BalanceSheetStatement, DirectorAdvances, QualificationRule, SizeTest } from './accounts-filing';
 import type { AssetRegisterClass, ProfitLine, SheetLine } from './ledger';
+import type { ProviderStatusView } from './providers';
 import type { SizeLimits, TaxBand, VatFrequency, VatStagger } from './uk';
 
 export interface Alert {
@@ -1200,6 +1201,8 @@ export interface SystemResponse {
     /** The local model service: each alias's state, and who holds its GPU. */
     health?: { status: string; aliases: Record<string, { state: string; queued?: number; in_flight?: number }>; gpu?: { resident?: string; lease?: { state: string; until?: string } } };
   }[];
+  /** Registered model providers with capabilities, destinations, consent status and models. */
+  providers?: ProviderStatusView[];
   /** The engine documents are read with (Settings → Models). */
   selectedEngine: string | null;
   git: { enabled: boolean; branch?: string; dirty: number; ahead?: number; behind?: number; remote?: string; lastCommit?: { hash: string; date: string; subject: string }; lastError?: string; remotes?: { name: string; url: string; public: boolean }[]; remoteWarning?: string };

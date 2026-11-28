@@ -22,16 +22,16 @@ import { ASK_MODEL_OPTIONS, ASK_PROMPT_VERSION, type AskAnswer, type AskConversa
 import { actorName, type AuditActor } from '../shared/audit';
 import { CategoryIndex } from '../shared/categories';
 import { addDays, addMonths, isISODate, startOfMonth, today } from '../shared/dates';
-import { claudeChoice, resolveTask, TASKS } from '../shared/tasks';
-import { runAgent } from './agents/claude';
+import { resolveTask, TASKS } from '../shared/tasks';
+import { fallbackChoiceOf } from './agents/run-model';
 import { trips } from './agents/digest';
 import type { Analytics } from './analytics';
 import { ASK_TOOLS, runTool, TOOL_ARGS_SCHEMA, TOOL_HELP, ToolError, toolsFor, type AskTool } from './ask-tools';
 import { currentActor, currentRequestId, type AuditLog } from './audit';
 import type { Config } from './config';
 import { atomicWrite, nowISO, randomHex } from './fsutil';
-import { chat, InferenceFailed, InferenceUnavailable } from './inference';
-import { resolveClaudeBin } from './ingest/claude-cli';
+import { isDestinationApproved } from './models/registry';
+import { isFallbackEligibleError, ModelRuntime } from './models/runtime';
 import { SessionStopped, type Session, type SessionLog, type TranscriptSink } from './sessions';
 import { StoreError, type Store } from './store';
 
@@ -212,15 +212,19 @@ export class AskService extends EventEmitter {
   /** Tests only: stand in for the network. */
   fetch?: typeof fetch;
 
+  private readonly models: ModelRuntime;
+
   constructor(
     private readonly store: Store,
     private readonly analytics: Analytics,
     private readonly config: Config,
     private readonly sessions: SessionLog,
     private readonly audit?: AuditLog,
+    models?: ModelRuntime,
   ) {
     super();
     this.dir = path.join(config.workDir, 'ask');
+    this.models = models ?? ModelRuntime.fromConfig(config);
   }
 
   async init(opts: { sweep?: boolean } = {}): Promise<void> {
@@ -284,6 +288,15 @@ export class AskService extends EventEmitter {
   }
 
   /** The model a question runs on: the owner's pick, or Settings → Models' default for Ask. */
+  async resolveModel(id: string | undefined): Promise<AskModel> {
+    const presets = await this.models.registry.askPresets(this.store.settings);
+    const want = id ?? (await this.models.registry.defaultAskPresetId(this.store.settings));
+    const pick = presets.find((p) => p.id === want);
+    if (pick) return { id: pick.id, engine: pick.engine, model: pick.model, ...(pick.thinking !== undefined ? { thinking: pick.thinking } : {}), ...(pick.effort ? { effort: pick.effort } : {}) };
+    return this.modelOf(id as AskModelId | undefined);
+  }
+
+  /** Synchronous legacy lookup against built-in Ask presets. */
   modelOf(id: AskModelId | undefined): AskModel {
     const pick = ASK_MODEL_OPTIONS.find((o) => o.id === (id ?? this.defaultModel()));
     if (!pick) throw new StoreError('Unknown model.', 400);
@@ -300,7 +313,7 @@ export class AskService extends EventEmitter {
   }
 
   /** Start a conversation with its first question. */
-  async start(input: { question: string; model?: AskModelId | undefined; defaults?: AskDefaults | undefined }): Promise<AskConversation> {
+  async start(input: { question: string; model?: string | undefined; defaults?: AskDefaults | undefined }): Promise<AskConversation> {
     const now = nowISO();
     const c: AskConversation = {
       id: `conv_${Date.now().toString(36)}${randomHex(3)}`,
@@ -315,13 +328,14 @@ export class AskService extends EventEmitter {
   }
 
   /** Ask a question in a conversation: it queues behind any turn running. */
-  async ask(conversationId: string, input: { question: string; model?: AskModelId | undefined; defaults?: AskDefaults | undefined }): Promise<AskConversation> {
+  async ask(conversationId: string, input: { question: string; model?: string | undefined; defaults?: AskDefaults | undefined }): Promise<AskConversation> {
     const c = this.conversations.get(conversationId);
     if (!c) throw new StoreError('No such conversation.', 404);
     const question = input.question.trim();
     if (question.length < 3) throw new StoreError('Ask a question.', 400);
-    const model = this.modelOf(input.model);
-    if (model.engine === 'inference' && !this.config.inference) throw new StoreError('The local model service is not set up here (INFERENCE_BASE_URL and INFERENCE_API_KEY in .env): pick Claude, or set it up.', 503);
+    const model = await this.resolveModel(input.model);
+    if (model.engine === 'inference' && !this.config.inference) throw new StoreError('The local model service is not set up here (INFERENCE_BASE_URL and INFERENCE_API_KEY in .env): pick another model, or set it up.', 503);
+    this.models.assertAuthorized(model.engine, 'ask', this.store.settings);
     const defaults = cleanDefaults(this.store, input.defaults);
     const requestId = currentRequestId();
     const turn: AskTurn = {
@@ -469,14 +483,24 @@ export class AskService extends EventEmitter {
       try {
         await this.run(c, t, model, signal);
       } catch (err) {
-        // The local model could not, and Settings → Models lets Claude stand in for it on Ask.
-        const choice = resolveTask('ask', this.store.settings.models.tasks);
-        const bin = model.engine === 'inference' && choice.fallback && !signal.aborted && (err instanceof InferenceUnavailable || err instanceof InferenceFailed) ? await resolveClaudeBin() : null;
-        if (!bin) throw err;
+        // The primary provider could not, and Settings → Models lets a fallback stand in for Ask.
+        const summaries = await this.models.registry.summaries();
+        const choice = resolveTask('ask', this.store.settings.models.tasks, summaries);
+        const fb = fallbackChoiceOf('ask', choice, this.store.settings);
+        const fbProvider = fb ? this.models.registry.get(fb.engine) : undefined;
+        const fbOk = Boolean(
+          fb &&
+            fbProvider &&
+            model.engine !== fb.engine &&
+            isFallbackEligibleError(err, signal) &&
+            (await this.models.registry.statusOf(fbProvider.meta.id)).available &&
+            isDestinationApproved(fbProvider.meta, this.store.settings),
+        );
+        if (!fb || !fbOk) throw err;
         t.fellBack = (err as Error).message;
         t.steps = [];
-        const claude = claudeChoice('ask');
-        model = { id: claude.model === 'opus' ? 'claude-opus' : 'claude-sonnet', engine: 'claude-cli', model: claude.model, effort: claude.effort };
+        const fbId = fb.engine === 'claude-cli' ? (fb.model === 'opus' ? 'claude-opus' : 'claude-sonnet') : `${fb.engine}:${fb.model}`;
+        model = { id: fbId, engine: fb.engine, model: fb.model, effort: fb.effort, ...(fb.thinking ? { thinking: fb.thinking } : {}) };
         await this.run(c, t, model, signal, { fallbackOf: t.sessions.at(-1), fallbackReason: t.fellBack });
       }
       t.status = 'answered';
@@ -523,8 +547,12 @@ export class AskService extends EventEmitter {
     const system = systemPrompt(maxCalls, tools);
     const history = this.history(c, t);
     const first = history.length ? questionText(t, this.store) : `${c.context}\n\n${questionText(t, this.store)}`;
-    const bin = model.engine === 'claude-cli' ? await resolveClaudeBin() : null;
-    if (model.engine === 'claude-cli' && !bin) throw new Error('The claude CLI is not available here: ask the local model instead.');
+    const provider = this.models.registry.get(model.engine);
+    if (!provider) throw new Error(`Model provider "${model.engine}" is not configured here.`);
+    if (provider.meta.locality !== 'local') {
+      const st = await this.models.registry.statusOf(model.engine);
+      if (!st.available) throw new Error(`${provider.meta.label} is not available here: ask another model instead.`);
+    }
     const actor = t.askedBy ?? currentActor();
     const session = await this.sessions.start({
       kind: 'ask',
@@ -533,7 +561,7 @@ export class AskService extends EventEmitter {
       turnId: t.id,
       engine: model.engine,
       model: model.model,
-      ...(model.engine === 'inference' ? { thinking: Boolean(model.thinking) } : { effort: model.effort ?? 'high' }),
+      ...(provider.meta.locality === 'local' ? { thinking: Boolean(model.thinking) } : { effort: model.effort ?? 'high' }),
       promptVersion: ASK_PROMPT_VERSION,
       tools: [...tools],
       privacy: 'personal',
@@ -558,7 +586,7 @@ export class AskService extends EventEmitter {
         const answerOnly = calls >= maxCalls;
         const prompt = answerOnly ? `${next}\n\nYou have made ${calls} tool calls, the most for one question: answer now from what you have.` : next;
         this.live(c, t, { phase: 'reading', reasoningChars: 0, text: '' });
-        const out = await this.step(model, { system, history: [...history, ...mine], prompt, schema: stepSchema(answerOnly ? 'answer' : calls === 0 ? 'call' : undefined, tools), sink, signal, bin, c, t });
+        const out = await this.step(model, { system, history: [...history, ...mine], prompt, schema: stepSchema(answerOnly ? 'answer' : calls === 0 ? 'call' : undefined, tools), sink, signal, c, t });
         mine.push({ role: 'user', content: prompt }, { role: 'assistant', content: out.text });
         const step = out.step;
         if (step.step === 'answer' || answerOnly) {
@@ -600,38 +628,43 @@ export class AskService extends EventEmitter {
     await session.run(runSteps, signal);
   }
 
-  /** One step of the model's: the local model (streamed, with the conversation as messages) or Claude. */
-  private async step(model: AskModel, o: { system: string; history: { role: 'user' | 'assistant'; content: string }[]; prompt: string; schema: Record<string, unknown>; sink: TranscriptSink; signal: AbortSignal; bin: string | null; c: AskConversation; t: AskTurn }): Promise<{ step: StepOut; text: string }> {
+  /** One step of the model's, routed through ModelRuntime (streamed when the provider supports deltas). */
+  private async step(model: AskModel, o: { system: string; history: { role: 'user' | 'assistant'; content: string }[]; prompt: string; schema: Record<string, unknown>; sink: TranscriptSink; signal: AbortSignal; c: AskConversation; t: AskTurn }): Promise<{ step: StepOut; text: string }> {
     const def = TASKS.ask;
-    if (model.engine === 'inference') {
-      const res = await chat(this.config.inference, {
-        alias: model.model,
-        system: o.system,
+    const provider = this.models.registry.get(model.engine);
+    if (!provider?.meta.capabilities.streaming) this.live(o.c, o.t, { phase: 'thinking' });
+    // An empty directory: the model is given no tools and no files, only what the steps found.
+    const cwd = path.join(this.config.workDir, 'agent', 'ask');
+    mkdirSync(cwd, { recursive: true, mode: 0o700 });
+    const res = await this.models.run(
+      {
+        providerId: model.engine,
+        model: model.model,
+        task: 'ask',
+        privacy: 'personal',
+        systemPrompt: o.system,
         history: o.history,
-        content: [{ type: 'text', text: o.prompt }],
+        prompt: o.prompt,
+        scratchDir: cwd,
         schema: { name: 'step', schema: o.schema },
+        tools: [],
         thinking: Boolean(model.thinking),
+        effort: (model.effort as 'high' | undefined) ?? 'high',
         maxTokens: def.maxTokens,
         priority: def.priority,
         runMinutes: def.runMinutes,
         waitUpToMs: 10 * 60_000,
+        timeoutMs: 10 * 60_000,
         signal: o.signal,
         transcript: o.sink,
         describe: { model: model.model, ...(o.history.length ? {} : { systemPrompt: o.system }), prompt: o.prompt, schema: o.schema },
         onWait: (w) => this.live(o.c, o.t, { phase: 'waiting', waiting: `${w.reason}${w.until ? `, until ${w.until.slice(11, 16)}` : ''}` }),
         onDelta: ({ reasoning, content }) => this.live(o.c, o.t, { phase: content ? 'writing' : 'thinking', reasoningChars: reasoning.length, ...(content ? { text: streamingField(content) ?? '' } : {}) }),
         ...(this.fetch ? { fetch: this.fetch } : {}),
-      });
-      return { step: StepOut.parse(res.output), text: res.text };
-    }
-    // Claude: one call per step, the conversation so far written into its prompt.
-    const prompt = [...o.history.map((m) => (m.role === 'user' ? m.content : `Your step: ${m.content}`)), o.prompt, '', 'Your next step:'].join('\n\n');
-    this.live(o.c, o.t, { phase: 'thinking' });
-    // An empty directory: Claude is given no tools and no files, only what the steps found.
-    const cwd = path.join(this.config.workDir, 'agent', 'ask');
-    mkdirSync(cwd, { recursive: true, mode: 0o700 });
-    const r = await runAgent({ bin: o.bin!, cwd, prompt, systemPrompt: o.system, schema: o.schema, tools: [], model: model.model, effort: model.effort ?? 'high', timeoutMs: 10 * 60_000, signal: o.signal, transcript: o.sink });
-    return { step: StepOut.parse(r.output), text: JSON.stringify(r.output) };
+      },
+      this.store.settings,
+    );
+    return { step: StepOut.parse(res.output), text: res.text || JSON.stringify(res.output) };
   }
 }
 

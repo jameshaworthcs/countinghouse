@@ -13,6 +13,7 @@ import { catalogInstitution, findInstitution, INSTITUTION_CATALOG } from '../../
 import { cleanPayee, descriptionKey } from '../../shared/merchants';
 import { fromMinor, isMoney, toMinor } from '../../shared/money';
 import { compareValues, parseSortParam, type SortValue } from '../../shared/sort';
+import { providerFitsTask, TASKS, type TaskKind } from '../../shared/tasks';
 import {
   AccountTypeSchema,
   CategorySchema,
@@ -1363,7 +1364,15 @@ export function dataRoutes(ctx: AppContext): Hono {
 
   app.get('/settings', (c) => c.json(store.settings));
   app.put('/settings', async (c) => {
-    await store.setSettings(await readJson(c, SettingsSchema));
+    const next = await readJson(c, SettingsSchema);
+    for (const [taskKind, choice] of Object.entries(next.models.tasks)) {
+      if (!choice?.engine || choice.engine === 'ocr' || choice.engine === 'off') continue;
+      const provider = ctx.models.registry.get(choice.engine);
+      if (provider && !providerFitsTask(provider.meta, taskKind as TaskKind)) {
+        throw new StoreError(`Provider "${provider.meta.label}" cannot run ${TASKS[taskKind as TaskKind].label.toLowerCase()}.`, 400);
+      }
+    }
+    await store.setSettings(next);
     return c.json(store.settings);
   });
 

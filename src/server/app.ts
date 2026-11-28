@@ -22,6 +22,8 @@ import { runMigrations } from './migrations';
 import { dataInCodeRepository } from './datarepo';
 import { LOGIN_PATH, OidcClient, oidcSettingsFromEnv } from './oidc';
 import { ProposalProblems, ProposalService } from './proposals';
+import { ModelRuntime } from './models/runtime';
+import { DestinationNotApprovedError, ProviderUnavailableError } from './models/types';
 import { SessionLog, sessionLimitsFromEnv } from './sessions';
 import { analyticsRoutes } from './routes/analytics';
 import { earmarkRoutes } from './routes/earmarks';
@@ -144,7 +146,8 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
   // Each session records the state of data/ it ran against, so its inputs can be rebuilt.
   sessions.dataState = async () => ({ ...(await git.head()), format: store.meta.version });
   await sessions.init();
-  const imports = new ImportService(store, config, work, sessions);
+  const models = ModelRuntime.fromConfig(config);
+  const imports = new ImportService(store, config, work, sessions, models);
   await imports.init();
   // Fixes agents propose (an agent with a token, or a job here) wait in the work area for the owner.
   const proposals = ProposalService.forWorkDir(store, config.workDir, () => git.flush());
@@ -183,7 +186,7 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
 
   // Agent jobs start on their own only in a watching (serving) instance over real data (tracked in
   // git), never in tests, scripts, the demo or a throwaway copy: they spend the owner's Claude plan.
-  const runner = new JobRunner(store, analytics, config, { autoRun: config.watch && opts.inbox !== false && git.tracked, ...(opts.pauseJobs ? { paused: true } : {}), proposals, sessions });
+  const runner = new JobRunner(store, analytics, config, { autoRun: config.watch && opts.inbox !== false && git.tracked, ...(opts.pauseJobs ? { paused: true } : {}), proposals, sessions, models });
   await runner.init();
   auditLifecycles(audit, imports, runner, proposals);
   imports.on('update', (r: ImportRecord) => {
@@ -203,7 +206,7 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
   const devices = config.auditDevices ? new DeviceNames() : undefined;
 
   // Ask's conversations, in the work area (ask.ts).
-  const ask = new AskService(store, analytics, config, sessions, audit);
+  const ask = new AskService(store, analytics, config, sessions, audit, models);
   await ask.init();
 
   // Optional: live readings of a Trading 212 account (feeds/), only when its key is set in .env.
@@ -216,7 +219,7 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
   });
   await feeds.init();
 
-  const ctx: AppContext = { config, store, analytics, imports, proposals, git, auth, oidc, inbox, jobs: runner, runner, tokens, audit, sessions, ask, feeds, devices, demoLogin, version: opts.version };
+  const ctx: AppContext = { config, store, analytics, imports, proposals, git, auth, oidc, inbox, jobs: runner, runner, tokens, audit, sessions, models, ask, feeds, devices, demoLogin, version: opts.version };
   const app = new Hono();
   const secOpts = { allowedHosts: config.allowedHosts, production: config.production };
 
@@ -287,6 +290,8 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
 
   app.onError((err, c) => {
     if (err instanceof ProposalProblems) return c.json({ error: err.message, problems: err.problems }, err.status as 400);
+    if (err instanceof DestinationNotApprovedError) return c.json({ error: err.message }, 403);
+    if (err instanceof ProviderUnavailableError) return c.json({ error: err.message }, 503);
     if (err instanceof StoreError) return c.json({ error: err.message }, err.status as 400);
     if (err instanceof ZodError) return c.json({ error: err.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') }, 400);
     console.error(`[api] ${c.req.method} ${c.req.path}:`, err);
@@ -300,6 +305,7 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
       runner.stop();
       feeds.stop();
       ask.stop();
+      await models.close();
       sessions.stop();
       proposals.stop();
       inbox?.stop();

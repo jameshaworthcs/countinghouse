@@ -9,7 +9,7 @@
 // `off` turns a check off.
 
 import { z } from 'zod';
-import { ProviderIdSchema, type ProviderId } from './providers';
+import { ProviderIdSchema, type AbstractTool, type ModelDescriptor, type ProviderId, type ProviderMeta } from './providers';
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type Effort = (typeof EFFORTS)[number];
@@ -119,7 +119,11 @@ export interface TaskDef {
   needs: TaskNeed[];
   /** "personal": sees your data (never web tools). "public": public identifiers only. */
   privacy: 'personal' | 'public';
-  /** Engines that can do it, the default first. */
+  /** Abstract tools required by this task (empty/omitted = no tools needed). */
+  requiredTools?: AbstractTool[];
+  /** True when this task is restricted to local (on-machine) providers only. */
+  localOnly?: boolean;
+  /** Built-in engines that can do it, the default first (open providers match via `providerFitsTask`). */
   engines: TaskEngine[];
   default: TaskChoice;
   /** The Claude model a fallback (or a "Read with Claude") uses. */
@@ -227,6 +231,7 @@ export const TASKS: Record<TaskKind, TaskDef> = {
     description: 'A category for each payment your rules, the merchant list and the bank leave, one payment at a time, as proposals you review.',
     needs: ['structured'],
     privacy: 'personal',
+    localOnly: true,
     engines: ['inference'],
     default: local('fast-chat'),
     claude: { model: 'sonnet', effort: 'high' },
@@ -242,6 +247,7 @@ export const TASKS: Record<TaskKind, TaskDef> = {
     description: 'A decision for each of Set aside’s payments to check, from its question, your rules and your earlier decisions, as one proposal you review. Only when you ask, and only with its switch on.',
     needs: ['structured', 'reasoning'],
     privacy: 'personal',
+    localOnly: true,
     engines: ['inference'],
     default: local('fast-chat', true),
     claude: { model: 'sonnet', effort: 'high' },
@@ -271,6 +277,7 @@ export const TASKS: Record<TaskKind, TaskDef> = {
     description: 'Reads the month’s figures with tools; the local model has no tools, so Claude writes it.',
     needs: ['tools', 'reasoning', 'long-context', 'structured'],
     privacy: 'personal',
+    requiredTools: ['scratch-read', 'scratch-search'],
     engines: ['claude-cli'],
     default: claude('opus'),
     claude: { model: 'opus', effort: 'high' },
@@ -285,6 +292,7 @@ export const TASKS: Record<TaskKind, TaskDef> = {
     description: 'Reads the digest of your figures with tools; the local model has no tools, so Claude writes them.',
     needs: ['tools', 'reasoning', 'long-context', 'structured'],
     privacy: 'personal',
+    requiredTools: ['scratch-read'],
     engines: ['claude-cli'],
     default: claude('opus'),
     claude: { model: 'opus', effort: 'high' },
@@ -299,6 +307,7 @@ export const TASKS: Record<TaskKind, TaskDef> = {
     description: 'Funds, providers and the modelling assumptions, from the web, with public identifiers only. The local model has no web access.',
     needs: ['web', 'tools', 'structured'],
     privacy: 'public',
+    requiredTools: ['web-search', 'web-fetch'],
     engines: ['claude-cli'],
     default: claude('opus'),
     claude: { model: 'opus', effort: 'high' },
@@ -314,8 +323,22 @@ export function taskOfJob(jobKind: string): TaskKind | undefined {
   return TASK_KINDS.find((k) => TASKS[k].jobs?.includes(jobKind));
 }
 
+/** Can this provider's declared capabilities satisfy a task's requirements? */
+export function providerFitsTask(meta: ProviderMeta, task: TaskKind): boolean {
+  const def = TASKS[task];
+  if (def.localOnly && meta.locality !== 'local') return false;
+  if (def.needs.includes('vision') && !meta.capabilities.vision) return false;
+  if (def.needs.includes('structured') && !meta.capabilities.structuredOutput) return false;
+  if (def.requiredTools?.length) {
+    for (const tool of def.requiredTools) {
+      if (!meta.capabilities.tools.includes(tool)) return false;
+    }
+  }
+  return true;
+}
+
 /** Can this model run on this engine for this task? */
-export function modelFits(task: TaskKind, engine: TaskEngine, model: string): boolean {
+export function modelFits(task: TaskKind, engine: TaskEngine, model: string, providerModels?: ModelDescriptor[]): boolean {
   const def = TASKS[task];
   if (engine === 'inference') {
     const alias = INFERENCE_ALIASES.find((a) => a.id === model);
@@ -323,12 +346,19 @@ export function modelFits(task: TaskKind, engine: TaskEngine, model: string): bo
     return !def.needs.includes('vision') || alias.vision;
   }
   if (engine === 'claude-cli' || engine === 'claude-api') return !isInferenceAlias(model);
+  if (engine === 'ocr' || engine === 'off') return true;
+  if (isInferenceAlias(model)) return false;
+  if (providerModels?.length) {
+    const found = providerModels.find((m) => m.id === model);
+    if (found && def.needs.includes('vision') && found.vision === false) return false;
+  }
   return true;
 }
 
 /** Resolve a task's structured fallback target from either v12 object or legacy boolean input. */
 export function resolveFallbackTarget(task: TaskKind, input?: TaskChoiceInput): FallbackTarget | null {
   const def = TASKS[task];
+  if (def.localOnly) return null;
   const raw = input?.fallback;
   if (!raw) return null;
   if (typeof raw === 'object') return raw;
@@ -346,16 +376,39 @@ export function resolveInstitutionOverrides(task: TaskKind, input?: TaskChoiceIn
   return [{ institutions: ids, engine: 'claude-cli', model: def.claude.model, effort: def.claude.effort }];
 }
 
+export interface ProviderSummaryForTask {
+  meta: ProviderMeta;
+  models?: ModelDescriptor[];
+}
+
 /** The task's model: Settings → Models over the table's default, kept to what the task allows. */
-export function resolveTask(task: TaskKind, overrides?: Partial<Record<TaskKind, TaskChoiceInput>>): TaskChoice {
+export function resolveTask(task: TaskKind, overrides?: Partial<Record<TaskKind, TaskChoiceInput>>, providers?: ProviderSummaryForTask[]): TaskChoice {
   const def = TASKS[task];
   const o = overrides?.[task] ?? {};
-  const engine = o.engine && def.engines.includes(o.engine) ? o.engine : def.default.engine;
+  const registered = o.engine ? providers?.find((p) => p.meta.id === o.engine) : undefined;
+  const engineAllowed = Boolean(
+    o.engine &&
+      (def.engines.includes(o.engine) || (registered ? providerFitsTask(registered.meta, task) : false)),
+  );
+  const engine = engineAllowed ? o.engine! : def.default.engine;
+  const activeProvider = providers?.find((p) => p.meta.id === engine);
   const sameEngine = engine === def.default.engine;
   // A model chosen for another engine does not carry over: the engine's own default does.
-  const fallbackModel = engine === 'inference' ? (sameEngine ? def.default.model : (def.local?.model ?? INFERENCE_ALIASES.find((a) => modelFits(task, 'inference', a.id))!.id)) : engine === 'claude-cli' || engine === 'claude-api' ? (sameEngine ? def.default.model : def.claude.model) : engine;
-  const model = o.model && modelFits(task, engine, o.model) ? o.model : fallbackModel;
-  const canFallback = engine === 'inference' && def.engines.some((e) => e === 'claude-cli' || e === 'claude-api');
+  const firstFittingModel = activeProvider?.models?.find((m) => !def.needs.includes('vision') || m.vision !== false)?.id;
+  const fallbackModel =
+    engine === 'inference'
+      ? sameEngine
+        ? def.default.model
+        : (def.local?.model ?? INFERENCE_ALIASES.find((a) => modelFits(task, 'inference', a.id))!.id)
+      : engine === 'claude-cli' || engine === 'claude-api'
+        ? sameEngine
+          ? def.default.model
+          : def.claude.model
+        : engine === 'ocr' || engine === 'off'
+          ? engine
+          : (firstFittingModel ?? '');
+  const model = o.model && modelFits(task, engine, o.model, activeProvider?.models) ? o.model : fallbackModel;
+  const canFallback = engine === 'inference' && !def.localOnly && (def.engines.some((e) => e === 'claude-cli' || e === 'claude-api') || Boolean(providers?.some((p) => p.meta.id !== 'inference' && providerFitsTask(p.meta, task))));
   const fallbackTarget = canFallback ? resolveFallbackTarget(task, o) : null;
   const instOverrides = canFallback ? resolveInstitutionOverrides(task, o) : [];
   return {

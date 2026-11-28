@@ -4,16 +4,15 @@
 
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { ASK_MODEL_OPTIONS, type AskListResponse, type AskServiceState } from '../../shared/ask';
+import type { AskListResponse, AskServiceState } from '../../shared/ask';
 import { suggestions } from '../ask';
 import { agentTokenOf, readJson, type AppContext } from '../context';
 import { inferenceHealth } from '../inference';
-import { resolveClaudeBin } from '../ingest/claude-cli';
 import { StoreError } from '../store';
 
 const Question = z.object({
   question: z.string().min(1).max(2000),
-  model: z.enum(ASK_MODEL_OPTIONS.map((o) => o.id) as [string, ...string[]]).optional(),
+  model: z.string().min(1).max(120).optional(),
   defaults: z.object({ from: z.string().optional(), to: z.string().optional(), accounts: z.array(z.string()).max(50).optional() }).optional(),
 });
 
@@ -56,15 +55,15 @@ export function askRoutes(ctx: AppContext): Hono {
 
   app.get('/', async (c) => {
     const a = ask();
-    const claude = Boolean(await resolveClaudeBin());
+    const [presets, defaultModel] = await Promise.all([
+      ctx.models.registry.askPresets(ctx.store.settings),
+      ctx.models.registry.defaultAskPresetId(ctx.store.settings),
+    ]);
     return c.json({
       conversations: a.list(),
       suggestions: suggestions(ctx.store, ctx.analytics),
-      models: ASK_MODEL_OPTIONS.map((o) => {
-        const available = o.engine === 'inference' ? Boolean(ctx.config.inference) : claude;
-        return { id: o.id, label: o.label, available, ...(available ? {} : { why: o.engine === 'inference' ? 'The local model service is not set up here.' : 'The claude CLI is not installed or not logged in here.' }) };
-      }),
-      defaultModel: a.defaultModel(),
+      models: ctx.models.registry.toAskOptionViews(presets),
+      defaultModel,
       maxToolCalls: ctx.store.settings.ask.maxToolCalls,
       busy: a.busy(),
       service: await service(),
@@ -79,7 +78,7 @@ export function askRoutes(ctx: AppContext): Hono {
   app.post('/', async (c) => {
     yours(c);
     const body = await readJson(c, Question);
-    return c.json(await ask().start({ question: body.question, model: body.model as never, defaults: body.defaults }), 202);
+    return c.json(await ask().start({ question: body.question, model: body.model, defaults: body.defaults }), 202);
   });
 
   app.get('/:id', (c) => {
@@ -92,7 +91,7 @@ export function askRoutes(ctx: AppContext): Hono {
   app.post('/:id/turns', async (c) => {
     yours(c);
     const body = await readJson(c, Question);
-    return c.json(await ask().ask(c.req.param('id'), { question: body.question, model: body.model as never, defaults: body.defaults }), 202);
+    return c.json(await ask().ask(c.req.param('id'), { question: body.question, model: body.model, defaults: body.defaults }), 202);
   });
 
   /** Stop the question being answered (or take back one waiting: `turnId`). */
