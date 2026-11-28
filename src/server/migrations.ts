@@ -25,6 +25,7 @@ import { sameTerms, termsOfReading } from '../shared/terms';
 import { toMinor } from '../shared/money';
 import { parseTaxYear, taxYearOf } from '../shared/uk';
 import { ACCOUNT_TYPE_META } from '../shared/accounts';
+import { TASK_KINDS, TASKS, type TaskKind } from '../shared/tasks';
 import { FORMAT_VERSION } from './store';
 
 export interface MigrationContext {
@@ -602,7 +603,85 @@ export const MIGRATIONS: Migration[] = [
       ctx.log(`[migrate] ${n} student loan balance${n === 1 ? '' : 's'} now keep the interest added in the tax year`);
     },
   },
+  {
+    from: 11,
+    description: 'Model providers become open: settings.models generalises fallback, institution overrides and per-destination consent',
+    async run(ctx) {
+      const settings = (await ctx.readJson('settings.json')) as Record<string, unknown> | undefined;
+      if (!settings) return;
+      if (migrateProviderSettings(settings)) {
+        await ctx.writeJson('settings.json', settings);
+        ctx.log('[migrate] updated settings.models to structured fallback, institution overrides and destination consent');
+      }
+    },
+  },
 ];
+
+/**
+ * Format v12: convert legacy per-task `fallback: boolean` and `claudeFor: string[]` into structured
+ * `fallback: { engine, model, effort }` and `overrides: [{ institutions, engine, model, effort }]`,
+ * and seed `models.allowedDestinations` with `"Anthropic"` when any personal task, fallback or
+ * override already sends data to Claude. Preserves omitted `claudeFor` (default NS&I override)
+ * distinctly from explicit `claudeFor: []` (`overrides: []`). Idempotent; mutates `settings` in
+ * place and returns true when anything changed.
+ */
+export function migrateProviderSettings(settings: Record<string, unknown>): boolean {
+  let changed = false;
+  const rawModels = settings.models && typeof settings.models === 'object' && !Array.isArray(settings.models) ? ({ ...(settings.models as Record<string, unknown>) }) : undefined;
+  const models: Record<string, unknown> = rawModels ?? { tasks: {} };
+  const rawTasks = models.tasks && typeof models.tasks === 'object' && !Array.isArray(models.tasks) ? (models.tasks as Record<string, Record<string, unknown>>) : {};
+  const tasks: Record<string, Record<string, unknown>> = {};
+  for (const [k, v] of Object.entries(rawTasks)) {
+    tasks[k] = v && typeof v === 'object' && !Array.isArray(v) ? { ...v } : {};
+  }
+
+  for (const [key, entry] of Object.entries(tasks)) {
+    if (!(TASK_KINDS as readonly string[]).includes(key)) continue;
+    const def = TASKS[key as TaskKind];
+    // 1. Legacy boolean fallback -> structured fallback target (or omitted when false).
+    if (typeof entry.fallback === 'boolean') {
+      if (entry.fallback && def.engines.some((e) => e === 'claude-cli' || e === 'claude-api')) {
+        entry.fallback = { engine: 'claude-cli', model: def.claude.model, effort: def.claude.effort };
+      } else {
+        delete entry.fallback;
+      }
+      changed = true;
+    }
+    // 2. Legacy claudeFor -> structured overrides (keeping [] distinct from omitted).
+    if (Array.isArray(entry.claudeFor) && entry.overrides === undefined) {
+      const ids = entry.claudeFor.filter((x): x is string => typeof x === 'string' && x.length > 0);
+      entry.overrides = ids.length ? [{ institutions: ids, engine: 'claude-cli', model: def.claude.model, effort: def.claude.effort }] : [];
+      delete entry.claudeFor;
+      changed = true;
+    }
+  }
+
+  // 3. Seed allowedDestinations once (idempotent: leave alone if already present).
+  if (!Array.isArray(models.allowedDestinations)) {
+    const usesAnthropic = TASK_KINDS.some((kind) => {
+      const def = TASKS[kind];
+      if (def.privacy !== 'personal') return false;
+      const entry = tasks[kind];
+      const eng = typeof entry?.engine === 'string' ? entry.engine : def.default.engine;
+      if (eng === 'claude-cli' || eng === 'claude-api') return true;
+      const fb = entry?.fallback as { engine?: unknown } | null | undefined;
+      if (fb && (fb.engine === 'claude-cli' || fb.engine === 'claude-api')) return true;
+      const ovs = Array.isArray(entry?.overrides) ? (entry.overrides as { engine?: unknown; institutions?: unknown[] }[]) : undefined;
+      if (ovs) return ovs.some((o) => (o.engine === 'claude-cli' || o.engine === 'claude-api') && Array.isArray(o.institutions) && o.institutions.length > 0);
+      // Omitted overrides on a local task that defaults to claudeFor (read-document → NS&I).
+      if (eng === 'inference' && (def.local?.claudeFor?.length ?? 0) > 0) return true;
+      return false;
+    });
+    models.allowedDestinations = usesAnthropic ? ['Anthropic'] : [];
+    changed = true;
+  }
+
+  if (changed) {
+    models.tasks = tasks;
+    settings.models = models;
+  }
+  return changed;
+}
 
 /**
  * Format v10 (DECISIONS 2026-10-04, "Model work moves to the local model service"): the reading

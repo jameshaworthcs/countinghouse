@@ -14,6 +14,7 @@ import { access, constants, readdir, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { stopSignal, type TranscriptSink } from '../sessions';
+import { cliEnv } from '../models/env';
 import { normaliseExtraction } from './normalise';
 import type { EngineResult } from './engines';
 
@@ -182,7 +183,7 @@ export async function runClaudeCli(
       // Stopping the session (its page's Stop) ends the process too.
       signal: stopSignal(opts.signal, sink),
       ...(opts.input !== undefined ? { input: opts.input } : {}),
-      env: { ...process.env, NO_COLOR: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1' },
+      env: cliEnv({ CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1' }),
       onLine: (line) => {
         let event: unknown;
         try {

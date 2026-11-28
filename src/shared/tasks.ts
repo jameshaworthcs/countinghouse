@@ -9,12 +9,17 @@
 // `off` turns a check off.
 
 import { z } from 'zod';
+import { ProviderIdSchema, type ProviderId } from './providers';
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type Effort = (typeof EFFORTS)[number];
 
-export const TASK_ENGINES = ['inference', 'claude-cli', 'claude-api', 'ocr', 'off'] as const;
-export type TaskEngine = (typeof TASK_ENGINES)[number];
+export const BUILTIN_TASK_ENGINES = ['inference', 'claude-cli', 'claude-api', 'ocr', 'off'] as const;
+export const TASK_ENGINES = BUILTIN_TASK_ENGINES;
+/** A task's engine: a built-in engine, an open configured provider slug, "ocr", or "off". */
+export type TaskEngine = (typeof BUILTIN_TASK_ENGINES)[number] | (string & {});
+
+export const TaskEngineSchema = z.union([z.enum(['ocr', 'off']), ProviderIdSchema]);
 
 /** Claude's models, by the names the CLI and API take. */
 export const CLAUDE_MODELS = ['sonnet', 'opus', 'fable', 'haiku'] as const;
@@ -50,28 +55,50 @@ export type TaskNeed = 'vision' | 'web' | 'tools' | 'reasoning' | 'long-context'
 export const TASK_KINDS = ['read-document', 'check-reading', 'read-receipt', 'label-imports', 'interpret-note', 'suggest-categories', 'suggest-earmarks', 'ask', 'monthly-review', 'insights-after-import', 'research'] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 
+/** Structured fallback target (format v12): which provider and model stand in when the primary cannot. */
+export const FallbackTargetSchema = z.object({
+  engine: ProviderIdSchema,
+  model: z.string().min(1).max(120).optional(),
+  effort: z.enum(EFFORTS).optional(),
+  thinking: z.boolean().optional(),
+});
+export type FallbackTarget = z.infer<typeof FallbackTargetSchema>;
+
+/** Structured per-institution override (format v12): route specific providers' documents to another model. */
+export const InstitutionOverrideSchema = z.object({
+  institutions: z.array(z.string().min(1).max(60)).min(1).max(40),
+  engine: ProviderIdSchema,
+  model: z.string().min(1).max(120).optional(),
+  effort: z.enum(EFFORTS).optional(),
+  thinking: z.boolean().optional(),
+});
+export type InstitutionOverride = z.infer<typeof InstitutionOverrideSchema>;
+
 /** One task's model, as Settings → Models stores it (each field optional: the default fills it). */
 export const TaskChoiceSchema = z.object({
-  engine: z.enum(TASK_ENGINES).optional(),
-  /** An alias of the local service, or a Claude model ("sonnet", "opus" or a full id). */
-  model: z.string().min(1).max(80).optional(),
+  engine: TaskEngineSchema.optional(),
+  /** An alias of the local service, a Claude model ("sonnet", "opus"), or any provider's model id. */
+  model: z.string().min(1).max(120).optional(),
   /** Local model only: think before answering (within the service's 16k-token budget). */
   thinking: z.boolean().optional(),
-  /** Claude only. */
+  /** External / reasoning-effort models. */
   effort: z.enum(EFFORTS).optional(),
   /**
-   * Local model only: when it cannot do the work (down, its GPU lent out for longer than the wait,
-   * or a reading it could not finish), Claude does it instead. That sends what the task sees to
-   * Anthropic, so it is off unless you turn it on.
+   * When the primary engine cannot do the work (down, GPU lent out, or could not finish), stand in
+   * with this fallback. Format v12 stores a structured `{ engine, model, effort }` target (or null);
+   * legacy `boolean` is still accepted for backwards compatibility.
    */
-  fallback: z.boolean().optional(),
+  fallback: z.union([z.boolean(), FallbackTargetSchema, z.null()]).optional(),
   /**
-   * Local model only: providers (catalogue ids, src/shared/institutions.ts) whose documents Claude
-   * reads instead, because the local model reads them poorly. A document is known to be one once it
-   * is read (or dropped onto that provider's account); Claude then reads and checks it, which sends
-   * it to Anthropic.
+   * Legacy (pre-v12) list of institution ids whose documents Claude reads instead of the local model.
+   * Migrated to `overrides` in format v12; still accepted on read for backwards compatibility.
    */
   claudeFor: z.array(z.string().min(1).max(60)).max(40).optional(),
+  /**
+   * Format v12 institution overrides: route documents from listed institutions to another provider/model.
+   * An explicit empty array `[]` disables the default override (e.g. NS&I).
+   */
+  overrides: z.array(InstitutionOverrideSchema).max(20).optional(),
 });
 export type TaskChoiceInput = z.infer<typeof TaskChoiceSchema>;
 
@@ -299,6 +326,26 @@ export function modelFits(task: TaskKind, engine: TaskEngine, model: string): bo
   return true;
 }
 
+/** Resolve a task's structured fallback target from either v12 object or legacy boolean input. */
+export function resolveFallbackTarget(task: TaskKind, input?: TaskChoiceInput): FallbackTarget | null {
+  const def = TASKS[task];
+  const raw = input?.fallback;
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  // Legacy boolean `true`: stands in with the task's default Claude model when Claude is allowed.
+  if (!def.engines.some((e) => e === 'claude-cli' || e === 'claude-api')) return null;
+  return { engine: 'claude-cli', model: def.claude.model, effort: def.claude.effort };
+}
+
+/** Resolve a task's structured institution overrides from v12 `overrides` or legacy `claudeFor`. */
+export function resolveInstitutionOverrides(task: TaskKind, input?: TaskChoiceInput): InstitutionOverride[] {
+  const def = TASKS[task];
+  if (input?.overrides !== undefined) return input.overrides;
+  const ids = input?.claudeFor ?? def.local?.claudeFor ?? [];
+  if (!ids.length) return [];
+  return [{ institutions: ids, engine: 'claude-cli', model: def.claude.model, effort: def.claude.effort }];
+}
+
 /** The task's model: Settings → Models over the table's default, kept to what the task allows. */
 export function resolveTask(task: TaskKind, overrides?: Partial<Record<TaskKind, TaskChoiceInput>>): TaskChoice {
   const def = TASKS[task];
@@ -308,18 +355,21 @@ export function resolveTask(task: TaskKind, overrides?: Partial<Record<TaskKind,
   // A model chosen for another engine does not carry over: the engine's own default does.
   const fallbackModel = engine === 'inference' ? (sameEngine ? def.default.model : (def.local?.model ?? INFERENCE_ALIASES.find((a) => modelFits(task, 'inference', a.id))!.id)) : engine === 'claude-cli' || engine === 'claude-api' ? (sameEngine ? def.default.model : def.claude.model) : engine;
   const model = o.model && modelFits(task, engine, o.model) ? o.model : fallbackModel;
+  const canFallback = engine === 'inference' && def.engines.some((e) => e === 'claude-cli' || e === 'claude-api');
+  const fallbackTarget = canFallback ? resolveFallbackTarget(task, o) : null;
+  const instOverrides = canFallback ? resolveInstitutionOverrides(task, o) : [];
   return {
     engine,
     model,
     thinking: engine === 'inference' ? (o.thinking ?? (sameEngine ? def.default.thinking : (def.local?.thinking ?? false))) : false,
     effort: o.effort ?? (sameEngine && engine !== 'inference' ? def.default.effort : def.claude.effort),
-    fallback: engine === 'inference' && def.engines.some((e) => e === 'claude-cli' || e === 'claude-api') ? (o.fallback ?? false) : false,
-    claudeFor: engine === 'inference' && def.engines.some((e) => e === 'claude-cli' || e === 'claude-api') ? (o.claudeFor ?? def.local?.claudeFor ?? []) : [],
+    fallback: Boolean(fallbackTarget),
+    claudeFor: instOverrides.flatMap((x) => x.institutions),
   };
 }
 
 /** The Claude choice a fallback, or a "Read with Claude", uses for a task. */
-export function claudeChoice(task: TaskKind, engine: 'claude-cli' | 'claude-api' = 'claude-cli'): TaskChoice {
+export function claudeChoice(task: TaskKind, engine: ProviderId = 'claude-cli'): TaskChoice {
   const def = TASKS[task];
   return { engine, model: def.claude.model, thinking: false, effort: def.claude.effort, fallback: false, claudeFor: [] };
 }

@@ -241,10 +241,15 @@ export function compareReadings(first: Draft, second: Draft, names: { first: str
   return { disagreements: disagreements.slice(0, 50), rowNotes: new Map([...rowNotes].map(([k, v]) => [k, `The two readings differed: ${v}. Check it against the document.`])) };
 }
 
-/** "claude-sonnet-5-5" or "sonnet" → "Sonnet", for messages. */
+/** Short model label for disagreement notes: "claude-sonnet-5-5" → "Sonnet", "gemini-4-neon-high" → "Gemini 4 Neon". */
 export function shortModel(model: string): string {
-  const m = /(opus|sonnet|haiku|fable)/i.exec(model);
-  return m ? m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1).toLowerCase() : model;
+  const claude = /(opus|sonnet|haiku|fable)/i.exec(model);
+  if (claude) return claude[1]!.charAt(0).toUpperCase() + claude[1]!.slice(1).toLowerCase();
+  const gemini = /^gemini-([0-9.]+)-([a-z]+)/i.exec(model);
+  if (gemini) return `Gemini ${gemini[1]} ${gemini[2]!.charAt(0).toUpperCase() + gemini[2]!.slice(1).toLowerCase()}`;
+  const gpt = /^(gpt-[0-9.]+)(?:-([a-z0-9]+))?/i.exec(model);
+  if (gpt) return `${gpt[1]!.toUpperCase()}${gpt[2] ? ` ${gpt[2].charAt(0).toUpperCase() + gpt[2].slice(1)}` : ''}`;
+  return model;
 }
 
 /**

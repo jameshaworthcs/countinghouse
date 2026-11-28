@@ -30,7 +30,7 @@ import type { Config } from '../config';
 import { Limiter, nowISO, sha256 } from '../fsutil';
 import { balanceId, documentId, importId, transactionId } from '../ids';
 import { recordInstrumentsFromHoldings } from '../instruments';
-import type { SessionEngine, SessionRecord } from '../../shared/sessions';
+import type { SessionRecord } from '../../shared/sessions';
 import type { SessionLog, TranscriptSink } from '../sessions';
 import { StoreError, type ImportSummary, type Store } from '../store';
 import { extractWithClaudeApi } from './claude-api';
@@ -53,6 +53,7 @@ import { assessReading, chooseReading, compareReadings, shortModel } from './ver
 import { claudeEngine, detectEngines, engineAvailable, type AiEngineId, type EngineResult, type EngineStatus } from './engines';
 import { extractWithInference } from './inference-read';
 import { InferenceFailed, InferenceUnavailable } from '../inference';
+import { isDeterministicEngine } from '../../shared/providers';
 import { claudeChoice, choiceName, isInferenceAlias, resolveTask, TASKS, type TaskChoice, type TaskEngine } from '../../shared/tasks';
 import { captureDate, imageInfo, prepareImage } from './images';
 import { extractWithOcr, OCR_ENGINE_VERSION } from './ocr';
@@ -627,7 +628,7 @@ export class ImportService extends EventEmitter {
         title: `${role === 'first' ? (sessionKind === 'reread' ? 'Read again' : 'Read') : 'Check by a second reading of'} ${record.document.fileName}`,
         role,
         importId: record.id,
-        engine: engine as SessionEngine,
+        engine,
         model: c.model,
         ...(engine === 'inference' ? { thinking: c.thinking } : { effort: c.effort }),
         promptVersion: engineVersionOf(engine === 'inference'),
@@ -644,7 +645,9 @@ export class ImportService extends EventEmitter {
     // A reading by the chosen model; by Claude instead when the local model cannot and the task allows it.
     const readWith = async (c: TaskChoice, role: 'first' | 'second', task: 'read-document' | 'check-reading' = role === 'first' ? 'read-document' : 'check-reading'): Promise<EngineResult> => {
       const claudeEng = claudeEngine(engines);
-      const engine: AiEngineId = c.engine === 'claude-cli' || c.engine === 'claude-api' ? (engineAvailable(engines, c.engine) ? c.engine : (claudeEng ?? c.engine)) : (c.engine as AiEngineId);
+      const isClaude = c.engine === 'claude-cli' || c.engine === 'claude-api';
+      const reqEng = c.engine as AiEngineId;
+      const engine: AiEngineId = isClaude ? (engineAvailable(engines, reqEng) ? reqEng : (claudeEng ?? reqEng)) : reqEng;
       try {
         return await session(c, engine, role, task);
       } catch (err) {
@@ -703,7 +706,7 @@ export class ImportService extends EventEmitter {
     if (result.notices?.length) result = { ...result, warnings: [...result.notices, ...result.warnings] };
     // The reading kept may be the check's, on another engine: its version is the one recorded.
     if (readChoice.engine !== 'ocr') engineVersion = engineVersionOf(result.engine === 'inference');
-    return { result, engine: result.engine ?? (readChoice.engine as EngineId), engineVersion, verified };
+    return { result, engine: result.engine ?? readChoice.engine, engineVersion, verified };
   }
 
   // ─── Reading a stored document again (docs/INGESTION.md, "Reading a stored document again") ──
@@ -736,7 +739,7 @@ export class ImportService extends EventEmitter {
       await this.runCsvReread(record, reread);
       return this.rereads.get(importId)!;
     }
-    if (!['claude-cli', 'claude-api', 'ocr'].includes(record.extraction.engine ?? '')) throw new StoreError('OFX, QIF and Santander text files are parsed the same way every time: there is nothing new to read them with.', 409);
+    if (!record.extraction.engine || isDeterministicEngine(record.extraction.engine)) throw new StoreError('OFX, QIF and Santander text files are parsed the same way every time: there is nothing new to read them with.', 409);
     if (!this.store.settings.extraction.rereadDocuments) throw new StoreError('Reading stored documents again is off: turn it on in Settings → Models & import.', 409);
     await this.saveReread(reread);
     const startedBy = { actor: currentActor(), reason: 'Read a stored document again, to compare with what was recorded' };

@@ -17,7 +17,7 @@ const KIND_NAMES: Record<SessionSummary['kind'], string> = { job: 'Agent job', r
 /** What a session belongs to, in a word. */
 const PARENT_WORD = (s: SessionSummary) => (s.kind === 'job' ? 'job' : s.kind === 'receipt' ? 'receipt' : s.kind === 'ask' ? 'conversation' : 'import');
 const ROLE_NAMES = { first: 'first reading', second: 'second reading (the check)' };
-const ENGINE_NAMES = { inference: 'Local model service (this machine)', 'claude-cli': 'Claude Code CLI', 'claude-api': 'Claude API' };
+const ENGINE_NAMES: Record<string, string> = { inference: 'Local model service (this machine)', 'claude-cli': 'Claude Code CLI', 'claude-api': 'Claude API' };
 
 function duration(ms: number | undefined): string {
   if (ms === undefined) return '';
@@ -773,7 +773,7 @@ function SessionView({ d }: { d: SessionDetail }) {
     ['Started', when(s.startedAt)],
   ];
   if (s.finishedAt) items.push([s.source === 'token' ? 'Last request' : 'Ended', `${when(s.finishedAt)}${s.durationMs !== undefined ? ` (${duration(s.durationMs)})` : ''}`]);
-  if (s.engine) items.push(['Engine', ENGINE_NAMES[s.engine]]);
+  if (s.engine) items.push(['Engine', ENGINE_NAMES[s.engine] ?? s.engine]);
   if (s.model) items.push(['Model', <span key="m" className="font-mono text-[12px]">{r && r.modelUsed && r.modelUsed !== r.model ? `${r.modelUsed} (asked for ${r.model})` : s.model}</span>]);
   if (r?.effort) items.push(['Effort', r.effort]);
   if (r?.thinking !== undefined) items.push(['Thinking', r.thinking ? 'on' : 'off']);

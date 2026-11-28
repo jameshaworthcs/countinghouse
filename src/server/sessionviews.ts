@@ -5,6 +5,7 @@
 // the audit log.
 
 import { actorName, type AuditActor } from '../shared/audit';
+import { isModelEngine } from '../shared/providers';
 import type { ImportRecord, InsightPage } from '../shared/schema';
 import { TOKEN_ACTIVITY_GAP_MS, type SessionDetail, type SessionOutput, type SessionRecord, type SessionSummary, type SessionTotalsRow, type TokenRequest } from '../shared/sessions';
 import { TRIGGER_WORDS, type JobRecord } from './agents/jobs';
@@ -12,7 +13,6 @@ import { nowISO } from './fsutil';
 import type { AppContext } from './context';
 import { shortModel } from './ingest/verify';
 
-const CLAUDE = new Set(['claude-cli', 'claude-api']);
 const EARLIER = 'earlier-';
 const TOKEN = 'token-';
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -56,7 +56,7 @@ function earlierJob(j: JobRecord): SessionSummary {
     title: j.label,
     jobKind: j.kind,
     jobId: j.id,
-    engine: 'claude-cli',
+    engine: j.engine ?? 'claude-cli',
     startedBy: j.requestedBy ? actorName(j.requestedBy) : TRIGGER_WHO[j.trigger],
     reason: TRIGGER_WORDS[j.trigger],
     ...(j.model ? { model: j.model } : {}),
@@ -81,7 +81,7 @@ function earlierReading(i: { id: string; fileName: string; createdAt: string; en
     kind: 'reading',
     title: `Read ${i.fileName}${checked}`,
     importId: i.id,
-    engine: i.engine === 'inference' ? 'inference' : i.engine === 'claude-api' ? 'claude-api' : 'claude-cli',
+    engine: i.engine && isModelEngine(i.engine) ? i.engine : 'claude-cli',
     startedBy: by,
     ...(v?.firstModel || r.model ? { model: v?.firstModel ?? r.model } : {}),
     ...(i.engineVersion ? { promptVersion: i.engineVersion } : {}),
@@ -111,16 +111,16 @@ export async function allSessions(ctx: AppContext): Promise<SessionSummary[]> {
     if (seen.has(r.id)) continue;
     seen.add(r.id);
     const e = r.extraction;
-    if (!CLAUDE.has(e.engine ?? '') || !before(e.startedAt ?? r.createdAt, since)) continue;
+    if (!isModelEngine(e.engine) || !before(e.startedAt ?? r.createdAt, since)) continue;
     out.push({ ...earlierReading({ id: r.id, fileName: r.document.fileName, createdAt: r.createdAt, engine: e.engine, engineVersion: e.engineVersion }, e, 'The app (reading imports)'), reason: `${ORIGIN_WORDS[r.origin]}: ${r.document.fileName}` });
   }
   for (const i of ctx.store.imports) {
-    if (seen.has(i.id) || !i.reading || !CLAUDE.has(i.engine ?? '') || !before(i.reading.startedAt ?? i.createdAt, since)) continue;
+    if (seen.has(i.id) || !i.reading || !isModelEngine(i.engine) || !before(i.reading.startedAt ?? i.createdAt, since)) continue;
     out.push(earlierReading(i, i.reading, 'The app (reading imports)'));
   }
   const rereadsWithSessions = new Set(recorded.filter((r) => r.kind === 'reread').map((r) => r.importId));
   for (const rr of ctx.imports.listRereads()) {
-    if (!CLAUDE.has(rr.engine ?? '') || !before(rr.startedAt, since) || rereadsWithSessions.has(rr.importId)) continue;
+    if (!isModelEngine(rr.engine) || !before(rr.startedAt, since) || rereadsWithSessions.has(rr.importId)) continue;
     const name = ctx.store.imports.find((i) => i.id === rr.importId)?.fileName ?? rr.importId;
     out.push({
       id: `${EARLIER}reread-${rr.importId}`,
@@ -128,7 +128,7 @@ export async function allSessions(ctx: AppContext): Promise<SessionSummary[]> {
       kind: 'reread',
       title: `Read again ${name}`,
       importId: rr.importId,
-      engine: rr.engine === 'claude-api' ? 'claude-api' : 'claude-cli',
+      engine: rr.engine && isModelEngine(rr.engine) ? rr.engine : 'claude-cli',
       startedBy: 'You',
       reason: 'Read a stored document again, to compare with what was recorded',
       ...(rr.model ? { model: rr.model } : {}),
@@ -152,7 +152,7 @@ export async function allSessions(ctx: AppContext): Promise<SessionSummary[]> {
       kind: 'receipt',
       title: `Read a receipt${t ? ` for ${t.payee ?? t.description} on ${t.date}` : ''}`,
       receiptId: rc.id,
-      engine: 'claude-cli',
+      engine: rc.reading?.engine ?? (rc.reading?.inference ? 'inference' : 'claude-cli'),
       startedBy: 'You',
       ...(rc.reading?.model ? { model: rc.reading.model } : {}),
       ...(rc.reading?.promptVersion ? { promptVersion: rc.reading.promptVersion } : {}),

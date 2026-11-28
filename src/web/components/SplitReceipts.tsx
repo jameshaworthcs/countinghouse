@@ -171,7 +171,7 @@ export function ReceiptsSection({ tx, onPropose }: { tx: Transaction; onPropose:
             {r.reading && (
               <div className="mt-2 flex flex-col gap-1.5">
                 <div className="text-[12px] text-ink-3">
-                  Read by {r.reading.inference ? 'the local model, on this machine' : `the agent (${r.reading.model.replace(/^claude-/, '')})`}: {r.reading.merchant ?? 'shop not read'}
+                  Read by {r.reading.engine === 'inference' || (!r.reading.engine && r.reading.inference) ? 'the local model, on this machine' : `the agent (${r.reading.model.replace(/^claude-/, '')})`}: {r.reading.merchant ?? 'shop not read'}
                   {r.reading.date ? `, ${formatDate(r.reading.date)}` : ''}
                   {r.reading.total !== null ? `, total ${money(r.reading.total)}` : ''}. A reading, not a record: nothing changes until you save a split. <SessionsLink of={r.id}>What the agent did</SessionsLink>
                 </div>

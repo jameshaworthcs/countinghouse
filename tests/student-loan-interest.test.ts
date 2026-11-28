@@ -162,7 +162,7 @@ describe('format v11 migration', () => {
       await writeFile(path.join(dir, 'balances', 'loan.jsonl'), `${loan.map((l) => JSON.stringify(l)).join('\n')}\n`);
       await writeFile(path.join(dir, 'balances', 'saver.jsonl'), `${JSON.stringify(bal('saver', '2026-10-03', 1012, { source: { importId: imports[2]![0] } }))}\n`);
 
-      expect(await runMigrations(dir, () => undefined)).toMatchObject({ from: 10, to: 11 });
+      expect(await runMigrations(dir, () => undefined)).toMatchObject({ from: 10, to: 12 });
       const read = async (f: string) =>
         (await readFile(path.join(dir, 'balances', f), 'utf8'))
           .trim()

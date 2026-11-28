@@ -13,6 +13,7 @@ import { ACTION_KEY, ACTION_PAGE_IDS } from './actions';
 import { isISODate } from './dates';
 import { ASSET_REGISTER_CLASSES } from './ledger';
 import { isMoney } from './money';
+import { NON_MODEL_ENGINES, ProviderIdSchema } from './providers';
 import { TASK_KINDS, TaskChoiceSchema } from './tasks';
 import { VAT_STAGGERS } from './uk';
 
@@ -1907,7 +1908,8 @@ export const TaxReturnSchema = z.object({
 export type TaxReturn = z.infer<typeof TaxReturnSchema>;
 
 export const EXTRACTION_ENGINES = ['auto', 'inference', 'claude-cli', 'claude-api', 'ocr'] as const;
-export type ExtractionEnginePreference = (typeof EXTRACTION_ENGINES)[number];
+export const ExtractionEnginePreferenceSchema = z.union([z.enum(['auto', 'ocr']), ProviderIdSchema]);
+export type ExtractionEnginePreference = (typeof EXTRACTION_ENGINES)[number] | (string & {});
 
 export const SettingsSchema = z.object({
   extraction: z
@@ -1928,12 +1930,15 @@ export const SettingsSchema = z.object({
     .default({ maxConcurrent: 2, timeoutSeconds: 900, readReceipts: false, rereadDocuments: false, readEverything: false }),
   /**
    * Which model does each piece of model work (src/shared/tasks.ts): your choices over the table's
-   * defaults. Format v10 moved `extraction.engine/model/verifyModel/effort` and `agents.model/effort`
-   * here.
+   * defaults, and which external destinations you have approved for personal financial data.
+   * Format v10 moved `extraction.engine/model/verifyModel/effort` and `agents.model/effort` here;
+   * format v12 generalised fallback, institution overrides and destination consent.
    */
   models: z
     .object({
       tasks: z.partialRecord(z.enum(TASK_KINDS), TaskChoiceSchema).default({}),
+      /** External destinations explicitly approved by the owner for personal financial data. */
+      allowedDestinations: z.array(z.string().min(1).max(80)).max(40).optional(),
     })
     .default({ tasks: {} }),
   /** Ask (src/server/ask.ts): how many tools the model may call for one question before it must answer. */
@@ -2034,8 +2039,8 @@ export const ProvenanceSchema = z.object({
   setBy: z.enum(SET_BY),
   /** Model that produced it (agents), e.g. "claude-opus-5-5", or the local model's id. */
   model: z.string().optional(),
-  /** The engine that ran it, when not Claude's CLI: "inference" is the local model service. */
-  engine: z.enum(['inference', 'claude-cli', 'claude-api']).optional(),
+  /** The engine/provider that ran it (e.g. "inference", "claude-cli", "claude-api", "antigravity"). */
+  engine: ProviderIdSchema.optional(),
   /** The local model service's own record of the answer. */
   inference: InferenceProvenanceSchema.optional(),
   /** Version of the job prompt that produced it, e.g. "research-instrument-1". */
@@ -2607,7 +2612,8 @@ export const IMPORT_STATUSES = ['queued', 'processing', 'needs_mapping', 'review
 export type ImportStatus = (typeof IMPORT_STATUSES)[number];
 
 export const ENGINE_IDS = ['csv', 'ofx', 'qif', 'santander-txt', 'govuk', 'payslip', 'inference', 'claude-cli', 'claude-api', 'ocr', 'manual'] as const;
-export type EngineId = (typeof ENGINE_IDS)[number];
+export const EngineIdSchema = z.union([z.enum(NON_MODEL_ENGINES), ProviderIdSchema]);
+export type EngineId = (typeof ENGINE_IDS)[number] | (string & {});
 
 export const ImportRecordSchema = z.object({
   id: z.string().regex(/^imp_\d{8}_\d{6}_[0-9a-f]{4}$/),
@@ -2645,7 +2651,7 @@ export const ImportRecordSchema = z.object({
     .optional(),
   extraction: z
     .object({
-      engine: z.enum(ENGINE_IDS).optional(),
+      engine: EngineIdSchema.optional(),
       /** e.g. csv profile id, or the model used. */
       detail: z.string().optional(),
       /** Version of the parser / prompt that produced `raw`, so old imports can be re-derived. */
@@ -3378,6 +3384,8 @@ export const ReceiptSchema = z.object({
   status: z.enum(['attached', 'reading', 'read', 'failed']).default('attached'),
   reading: z
     .object({
+      /** The provider/engine that read this receipt (e.g. "inference", "claude-cli", "antigravity"). */
+      engine: ProviderIdSchema.optional(),
       model: z.string(),
       promptVersion: z.string(),
       at: TimestampSchema,

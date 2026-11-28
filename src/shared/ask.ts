@@ -16,8 +16,8 @@ export const ASK_MODEL_OPTIONS = [
 export type AskModelId = (typeof ASK_MODEL_OPTIONS)[number]['id'];
 
 export interface AskModel {
-  id: AskModelId;
-  engine: 'inference' | 'claude-cli';
+  id: AskModelId | (string & {});
+  engine: string;
   model: string;
   thinking?: boolean;
   effort?: string;

@@ -113,11 +113,7 @@
             },
             "engine": {
               "type": "string",
-              "enum": [
-                "inference",
-                "claude-cli",
-                "claude-api"
-              ]
+              "pattern": "^[a-z0-9][a-z0-9-]{0,59}$"
             },
             "inference": {
               "type": "object",
@@ -423,11 +419,7 @@
             },
             "engine": {
               "type": "string",
-              "enum": [
-                "inference",
-                "claude-cli",
-                "claude-api"
-              ]
+              "pattern": "^[a-z0-9][a-z0-9-]{0,59}$"
             },
             "inference": {
               "type": "object",
@@ -736,11 +728,7 @@
             },
             "engine": {
               "type": "string",
-              "enum": [
-                "inference",
-                "claude-cli",
-                "claude-api"
-              ]
+              "pattern": "^[a-z0-9][a-z0-9-]{0,59}$"
             },
             "inference": {
               "type": "object",
@@ -966,11 +954,7 @@
             },
             "engine": {
               "type": "string",
-              "enum": [
-                "inference",
-                "claude-cli",
-                "claude-api"
-              ]
+              "pattern": "^[a-z0-9][a-z0-9-]{0,59}$"
             },
             "inference": {
               "type": "object",
@@ -1229,11 +1213,7 @@
             },
             "engine": {
               "type": "string",
-              "enum": [
-                "inference",
-                "claude-cli",
-                "claude-api"
-              ]
+              "pattern": "^[a-z0-9][a-z0-9-]{0,59}$"
             },
             "inference": {
               "type": "object",
@@ -1486,11 +1466,7 @@
             },
             "engine": {
               "type": "string",
-              "enum": [
-                "inference",
-                "claude-cli",
-                "claude-api"
-              ]
+              "pattern": "^[a-z0-9][a-z0-9-]{0,59}$"
             },
             "inference": {
               "type": "object",
@@ -1748,11 +1724,7 @@
             },
             "engine": {
               "type": "string",
-              "enum": [
-                "inference",
-                "claude-cli",
-                "claude-api"
-              ]
+              "pattern": "^[a-z0-9][a-z0-9-]{0,59}$"
             },
             "inference": {
               "type": "object",

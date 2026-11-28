@@ -70,19 +70,24 @@
             "type": "object",
             "properties": {
               "engine": {
-                "type": "string",
-                "enum": [
-                  "inference",
-                  "claude-cli",
-                  "claude-api",
-                  "ocr",
-                  "off"
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "ocr",
+                      "off"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,59}$"
+                  }
                 ]
               },
               "model": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 80
+                "maxLength": 120
               },
               "thinking": {
                 "type": "boolean"
@@ -98,7 +103,44 @@
                 ]
               },
               "fallback": {
-                "type": "boolean"
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "engine": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,59}$"
+                      },
+                      "model": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      "effort": {
+                        "type": "string",
+                        "enum": [
+                          "low",
+                          "medium",
+                          "high",
+                          "xhigh",
+                          "max"
+                        ]
+                      },
+                      "thinking": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "engine"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "claudeFor": {
                 "maxItems": 40,
@@ -108,8 +150,62 @@
                   "minLength": 1,
                   "maxLength": 60
                 }
+              },
+              "overrides": {
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "institutions": {
+                      "minItems": 1,
+                      "maxItems": 40,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 60
+                      }
+                    },
+                    "engine": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,59}$"
+                    },
+                    "model": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120
+                    },
+                    "effort": {
+                      "type": "string",
+                      "enum": [
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max"
+                      ]
+                    },
+                    "thinking": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "institutions",
+                    "engine"
+                  ]
+                }
               }
             }
+          }
+        },
+        "allowedDestinations": {
+          "maxItems": 40,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
           }
         }
       }

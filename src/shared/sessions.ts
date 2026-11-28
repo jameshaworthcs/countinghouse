@@ -7,7 +7,8 @@ import type { AuditActor, AuditEntry } from './audit';
 /** What a session was for: an agent job, reading an upload, reading a stored document again, a receipt, a question asked. */
 export type SessionKind = 'job' | 'reading' | 'reread' | 'receipt' | 'ask';
 export type SessionStatus = 'running' | 'succeeded' | 'failed' | 'cancelled';
-export type SessionEngine = 'inference' | 'claude-cli' | 'claude-api';
+/** Open provider slug id (e.g. "inference", "claude-cli", "claude-api", "antigravity"). */
+export type SessionEngine = string;
 
 /** The reading a session made of a document: the first, or the check by a second model. */
 export type ReadingRole = 'first' | 'second';
@@ -42,6 +43,8 @@ export interface SessionRecord {
   /** The model asked for ("sonnet"), and the one that answered (claude-sonnet-5-5). */
   model: string;
   modelUsed?: string;
+  /** The CLI/ACP agent version reported at handshake (e.g. agy ACP agentInfo.version). */
+  agentVersion?: string;
   effort?: string;
   /** The local model service: whether it thought before answering. */
   thinking?: boolean;

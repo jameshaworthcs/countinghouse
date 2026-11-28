@@ -294,7 +294,9 @@ export class AskService extends EventEmitter {
   defaultModel(): AskModelId {
     const c = resolveTask('ask', this.store.settings.models.tasks);
     if (c.engine === 'inference') return c.thinking ? 'local-thinking' : 'local-quick';
-    return c.model === 'opus' ? 'claude-opus' : 'claude-sonnet';
+    if (c.engine === 'claude-cli' || c.engine === 'claude-api') return c.model === 'opus' ? 'claude-opus' : 'claude-sonnet';
+    // Never silently map an unrecognised provider to Anthropic; fall back to local until Phase 2 dynamic presets.
+    return 'local-thinking';
   }
 
   /** Start a conversation with its first question. */

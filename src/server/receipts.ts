@@ -162,7 +162,7 @@ async function read(store: Store, config: Config, receipt: Receipt, t: Transacti
     // Each reading is a session, with its transcript (sessions.ts).
     // The session Claude stands in for, when the local model could not.
     let lastSession: string | undefined;
-    const once = async (c: TaskChoice, fallback?: { fallbackOf?: string; fallbackReason: string }): Promise<AgentRunResult & { inference?: InferenceProvenance }> => {
+    const once = async (c: TaskChoice, fallback?: { fallbackOf?: string; fallbackReason: string }): Promise<AgentRunResult & { engine: string; inference?: InferenceProvenance }> => {
       const local = c.engine === 'inference';
       const { system, user } = receiptPrompt(t, categories, local);
       const session = await opts.sessions?.start({
@@ -170,7 +170,7 @@ async function read(store: Store, config: Config, receipt: Receipt, t: Transacti
         title: `Read a receipt for ${t.payee ?? t.description} on ${t.date}`,
         receiptId: receipt.id,
         transactionId: t.id,
-        engine: local ? 'inference' : 'claude-cli',
+        engine: c.engine,
         model: c.model,
         ...(local ? { thinking: c.thinking } : { effort: c.effort }),
         promptVersion: RECEIPT_PROMPT_VERSION,
@@ -181,7 +181,7 @@ async function read(store: Store, config: Config, receipt: Receipt, t: Transacti
         ...(fallback ? { fallbackReason: fallback.fallbackReason } : {}),
       });
       lastSession = session?.id;
-      const run = async (transcript: AgentRunOptions['transcript']): Promise<AgentRunResult & { inference?: InferenceProvenance }> => {
+      const run = async (transcript: AgentRunOptions['transcript']): Promise<AgentRunResult & { engine: string; inference?: InferenceProvenance }> => {
         if (local) {
           const def = TASKS['read-receipt'];
           const images = receipt.document.mediaType === 'application/pdf' ? await renderPdfPages(file, scratch) : (await prepareImage(await readFile(file), scratch, 'receipt')).files;
@@ -198,14 +198,15 @@ async function read(store: Store, config: Config, receipt: Receipt, t: Transacti
             describe: { model: c.model, systemPrompt: system, prompt: user, schema },
             ...(opts.fetch ? { fetch: opts.fetch } : {}),
           });
-          return { output: res.output, model: res.provenance.modelId ?? c.model, durationMs: res.durationMs, inference: res.provenance };
+          return { output: res.output, model: res.provenance.modelId ?? c.model, durationMs: res.durationMs, engine: 'inference', inference: res.provenance };
         }
         if (!bin) throw new Error('The claude CLI is not installed or not logged in on this server.');
-        return (opts.reader ?? runAgent)({ bin, cwd: scratch, prompt: user, systemPrompt: system, schema, tools: ['Read'], model: c.model, effort: c.effort, timeoutMs: Math.min(settings.timeoutSeconds, 600) * 1000, transcript });
+        const r = await (opts.reader ?? runAgent)({ bin, cwd: scratch, prompt: user, systemPrompt: system, schema, tools: ['Read'], model: c.model, effort: c.effort, timeoutMs: Math.min(settings.timeoutSeconds, 600) * 1000, transcript });
+        return { ...r, engine: c.engine };
       };
       return session ? session.run(run) : run(undefined);
     };
-    let result: AgentRunResult & { inference?: InferenceProvenance };
+    let result: AgentRunResult & { engine: string; inference?: InferenceProvenance };
     try {
       result = await once(choice);
     } catch (err) {
@@ -221,6 +222,7 @@ async function read(store: Store, config: Config, receipt: Receipt, t: Transacti
       ...receipt,
       status: 'read',
       reading: {
+        engine: result.engine,
         model: result.model,
         promptVersion: RECEIPT_PROMPT_VERSION,
         at: stamp,

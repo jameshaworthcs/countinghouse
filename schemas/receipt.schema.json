@@ -111,6 +111,10 @@
     "reading": {
       "type": "object",
       "properties": {
+        "engine": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,59}$"
+        },
         "model": {
           "type": "string"
         },

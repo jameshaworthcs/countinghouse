@@ -28,6 +28,7 @@ import type { ProposalService } from '../proposals';
 import { SessionStopped, type SessionLog } from '../sessions';
 import type { Store } from '../store';
 import { callModel, mayFallBack, sessionEngine } from './run-model';
+import { ProviderIdSchema } from '../../shared/providers';
 import { claudeChoice, resolveTask, taskOfJob, type TaskChoice } from '../../shared/tasks';
 import type { TranscriptSink } from '../sessions';
 import { JOB_DEFS, JOB_KINDS, NothingToDo, outputJsonSchema, REFRESHABLE_KEYS, type JobKind } from './kinds';
@@ -47,8 +48,8 @@ export const JobRecordSchema = z.object({
   finishedAt: z.string().optional(),
   durationMs: z.number().optional(),
   model: z.string().optional(),
-  /** The engine that ran it: the local model service costs nothing and does not count against the budget. */
-  engine: z.enum(['inference', 'claude-cli']).optional(),
+  /** The engine/provider that ran it: a local provider costs nothing and does not count against the budget. */
+  engine: ProviderIdSchema.optional(),
   costUsd: z.number().optional(),
   turns: z.number().optional(),
   summary: z.string().optional(),
@@ -343,10 +344,11 @@ export class JobRunner extends EventEmitter implements JobQueue {
       const { engines, claudeBin } = await detectEngines({ apiKey: this.config.anthropicApiKey, inference: this.config.inference });
       const claudeOk = Boolean(claudeBin) && (engines.find((e) => e.id === 'claude-cli')?.available ?? false);
       // The job's model: Settings → Models for its task (src/shared/tasks.ts).
-      const task = taskOfJob(job.kind) ?? 'research';
+      const task = taskOfJob(job.kind);
+      if (!task) throw new Error(`Job kind "${job.kind}" is not mapped to any model task.`);
       const choice = resolveTask(task, this.store.settings.models.tasks);
       if (choice.engine !== 'inference' && !claudeOk) throw new Error('The claude CLI is not available; this job needs it.');
-      job = { ...job, engine: choice.engine === 'inference' ? 'inference' : 'claude-cli' };
+      job = { ...job, engine: choice.engine };
       await this.save(job);
       const call = { task, bin: claudeOk ? claudeBin : null, inference: this.config.inference, cwd: scratch, prompt, systemPrompt: def.systemPrompt, schema: outputJsonSchema(def), tools: def.tools, timeoutMs: this.store.settings.agents.timeoutSeconds * 1000, signal };
       // One run on one engine is a session, with its transcript (sessions.ts): the model's answer,
@@ -373,7 +375,7 @@ export class JobRunner extends EventEmitter implements JobQueue {
         const runAll = async (transcript: TranscriptSink | undefined) => {
           const { res, unresolved } = await runOnce(transcript);
           const output = def.output.parse(res.output);
-          const outcome = await def.apply(ctx, output, { setBy: 'agent', model: res.model, promptVersion: def.promptVersion, jobId: job.id, ...(res.engine === 'inference' ? { engine: 'inference' as const, ...(res.inference ? { inference: res.inference } : {}) } : {}) }, unresolved);
+          const outcome = await def.apply(ctx, output, { setBy: 'agent', model: res.model, engine: res.engine, promptVersion: def.promptVersion, jobId: job.id, ...(res.inference ? { inference: res.inference } : {}) }, unresolved);
           const proposed = this.opts.proposals?.list().pending.filter((v) => v.proposal.provenance.jobId === job.id).map((v) => ({ id: v.proposal.id, title: v.proposal.title })) ?? [];
           transcript?.write({ type: 'finance.applied', summary: outcome.summary, written: outcome.result?.written ?? [], ...(proposed.length ? { proposals: proposed } : {}), ...(unresolved.length ? { unresolved } : {}) });
           return { res, outcome };

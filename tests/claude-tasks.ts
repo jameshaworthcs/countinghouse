@@ -4,6 +4,7 @@
 import type { Settings } from '../src/shared/schema';
 
 export const CLAUDE_TASKS: Settings['models'] = {
+  allowedDestinations: ['Anthropic'],
   tasks: {
     'read-document': { engine: 'claude-cli' },
     'check-reading': { engine: 'claude-cli' },

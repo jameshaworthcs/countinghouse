@@ -30,7 +30,7 @@ export interface ModelRunOptions {
 }
 
 export interface ModelRunResult extends AgentRunResult {
-  engine: 'inference' | 'claude-cli';
+  engine: string;
   inference?: InferenceProvenance;
   /** Set when Claude did the work because the local model could not. */
   fellBack?: string;
@@ -66,7 +66,7 @@ export async function callModel(opts: Omit<ModelRunOptions, 'choice' | 'session'
 /** What a session records about the engine a call runs on. */
 export function sessionEngine(c: TaskChoice, tools: AgentTool[]): Pick<SessionRecord, 'engine' | 'model' | 'effort' | 'thinking' | 'tools'> {
   const local = c.engine === 'inference';
-  return { engine: local ? 'inference' : 'claude-cli', model: c.model, ...(local ? { thinking: c.thinking } : { effort: c.effort }), tools: local ? [] : tools };
+  return { engine: c.engine, model: c.model, ...(local ? { thinking: c.thinking } : { effort: c.effort }), tools: local ? [] : tools };
 }
 
 /** Did the local model fail in a way Claude may stand in for (when the task allows it)? */

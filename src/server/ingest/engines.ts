@@ -2,6 +2,7 @@
 
 import type { Extraction, InferenceProvenance } from '../../shared/schema';
 import { inferenceHealth, SERVING_STATES, type InferenceConfig, type InferenceHealth } from '../inference';
+import { cliEnv } from '../models/env';
 import { resolveClaudeBin, runProcess } from './claude-cli';
 
 export interface EngineResult {
@@ -56,7 +57,7 @@ export async function detectEngines(opts: { apiKey?: string | undefined; inferen
   let cliOk = false;
   if (claudeBin) {
     try {
-      const v = await runProcess(claudeBin, ['--version'], { cwd: process.cwd(), timeoutMs: 15_000 });
+      const v = await runProcess(claudeBin, ['--version'], { cwd: process.cwd(), env: cliEnv(), timeoutMs: 15_000 });
       cliOk = v.code === 0;
       cliDetail = cliOk ? `${v.stdout.trim()} at ${claudeBin}, using your Claude login` : `claude --version failed: ${v.stderr.slice(0, 200)}`;
     } catch (err) {
@@ -65,7 +66,7 @@ export async function detectEngines(opts: { apiKey?: string | undefined; inferen
   }
   const has = async (bin: string, args: string[]) => {
     try {
-      const r = await runProcess(bin, args, { cwd: process.cwd(), timeoutMs: 10_000 });
+      const r = await runProcess(bin, args, { cwd: process.cwd(), env: cliEnv(), timeoutMs: 10_000 });
       return r.code === 0 || r.stdout.length > 0 || r.stderr.length > 0;
     } catch {
       return false;

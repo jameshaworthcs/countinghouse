@@ -77,8 +77,8 @@ export function sanitiseEvent(v: unknown, depth = 0): unknown {
   const o = v as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const [k, x] of Object.entries(o)) {
-    // A file sent as base64 (an image, a PDF): the document itself, kept elsewhere.
-    if (k === 'data' && o.type === 'base64' && typeof x === 'string') out[k] = `[not kept: the file's ${x.length} characters of base64]`;
+    // A file sent as base64 (Anthropic API: { type: 'base64', data }; ACP: { type: 'image'|'audio', data }).
+    if (k === 'data' && (o.type === 'base64' || o.type === 'image' || o.type === 'audio') && typeof x === 'string') out[k] = `[not kept: the file's ${x.length} characters of base64]`;
     else out[k] = sanitiseEvent(x, depth + 1);
   }
   return out;
@@ -199,7 +199,10 @@ export class Session implements TranscriptSink {
   /** What the engine's own events say: the model that answered, turns, tokens and cost. */
   private learn(e: Record<string, unknown>): void {
     const r = this.record;
-    if (e.type === 'system' && e.subtype === 'init' && typeof e.model === 'string') r.modelUsed ??= e.model;
+    if ((e.type === 'system' && e.subtype === 'init') || e.type === 'model.init') {
+      if (typeof e.model === 'string') r.modelUsed ??= e.model;
+      if (typeof e.agentVersion === 'string') r.agentVersion ??= e.agentVersion;
+    }
     if (e.type !== 'result') return;
     if (typeof e.total_cost_usd === 'number') r.costUsd = Math.round(e.total_cost_usd * 10_000) / 10_000;
     if (typeof e.num_turns === 'number') r.turns = e.num_turns;

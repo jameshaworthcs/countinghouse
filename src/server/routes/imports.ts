@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { ImportHistoryResponse, ImportListResponse, ImportView } from '../../shared/api';
+import { isModelEngine } from '../../shared/providers';
 import { CsvProfileSchema, DraftSchema, DraftSectionSchema, EXTRACTION_ENGINES, SlugSchema } from '../../shared/schema';
 import { readJson, type AppContext } from '../context';
 import { detectKind } from '../ingest/detect';
@@ -119,7 +120,7 @@ export function importRoutes(ctx: AppContext): Hono {
       current,
       enabled: ctx.store.settings.extraction.rereadDocuments,
       older: ctx.store.imports
-        .filter((i) => !i.result?.nothingNew && (((i.engine === 'inference' || i.engine === 'claude-cli' || i.engine === 'claude-api') && number(i.engineVersion) < number(current)) || (i.engine === 'csv' && /auto-detected/.test(i.detail ?? ''))))
+        .filter((i) => !i.result?.nothingNew && ((isModelEngine(i.engine) && number(i.engineVersion) < number(current)) || (i.engine === 'csv' && /auto-detected/.test(i.detail ?? ''))))
         .map((i) => ({ id: i.id, fileName: i.fileName, engineVersion: i.engineVersion ?? null, reason: i.engine === 'csv' ? 'columns worked out' : null, committedAt: i.committedAt ?? null, reread: svc.getReread(i.id)?.status ?? null })),
       rereads: svc.listRereads(),
     });

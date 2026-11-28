@@ -90,14 +90,14 @@ interface RunOptions {
 /** The models Settings → Models would hold for this run: the app's defaults, with the flags over them. */
 function modelSettings(opts: RunOptions): Settings['models'] {
   const engineOf = (m: string): TaskEngine => (isInferenceAlias(m) ? 'inference' : 'claude-cli');
-  const engine = (opts.engine ?? (opts.model ? engineOf(opts.model) : undefined)) as TaskEngine | undefined;
+  const engine: TaskEngine | undefined = opts.engine ?? (opts.model ? engineOf(opts.model) : undefined);
   // A local run reads every provider locally: the providers Settings → Models sends to Claude
   // (NS&I's) would spend the Claude plan, and would not measure the local model.
   const read = { ...(engine ? { engine } : {}), ...(engine === 'inference' ? { claudeFor: [] } : {}), ...(opts.model ? { model: opts.model } : {}), ...(opts.effort ? { effort: opts.effort as 'high' } : {}), ...(opts.thinking ? { thinking: true } : {}) };
   // The reading's engine checks too (the local model checks a local reading; never Claude unless
   // asked: a local run must not spend the Claude plan), unless --verify-model says otherwise.
   const check = opts.verifyModel === 'off' ? { engine: 'off' as const } : opts.verifyModel ? { engine: engineOf(opts.verifyModel), model: opts.verifyModel } : engine && engine !== 'ocr' ? { engine } : {};
-  return { tasks: { 'read-document': read, 'check-reading': check } };
+  return { allowedDestinations: ['Anthropic'], tasks: { 'read-document': read, 'check-reading': check } };
 }
 
 async function runGroup(cases: EvalCase[], files: Map<string, Buffer>, opts: RunOptions): Promise<CaseResult[]> {

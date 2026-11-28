@@ -46,7 +46,7 @@ function TaskRow({ task, s, set }: { task: TaskKind; s: Settings; set: (task: Ta
       ) : (
         <div className="mt-2 grid gap-3 sm:grid-cols-3">
           <Field label="Engine">
-            <Select value={c.engine} onChange={(e) => set(task, { engine: e.target.value as TaskEngine, model: undefined, thinking: undefined })}>
+            <Select value={c.engine} onChange={(e) => set(task, { engine: e.target.value, model: undefined, thinking: undefined })}>
               {def.engines.map((e) => (
                 <option key={e} value={e}>
                   {ENGINE_NAMES[e]}
@@ -136,7 +136,7 @@ export function ModelsCard({ s, setS, sys }: { s: Settings; setS: (s: Settings) 
           <li key={e.id} className="flex items-start gap-2 text-[13px]">
             {e.available ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-good-ink" /> : <CircleAlert className="mt-0.5 size-4 shrink-0 text-ink-3" />}
             <div>
-              <span className="font-medium text-ink">{ENGINE_NAMES[e.id as TaskEngine] ?? e.id}</span>
+              <span className="font-medium text-ink">{ENGINE_NAMES[e.id] ?? e.id}</span>
               {e.external && <Badge tone="neutral" className="ml-2">sends to Anthropic</Badge>}
               <div className="text-ink-3">{e.detail}</div>
             </div>
