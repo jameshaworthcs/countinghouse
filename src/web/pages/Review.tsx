@@ -2,13 +2,14 @@ import { Archive, ArrowLeft, CircleCheck, Copy, CopyCheck, ExternalLink, Info, L
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ACCOUNT_TYPE_META, slugify } from '../../shared/accounts';
-import type { DraftLinkView, ImportView, NothingNewView } from '../../shared/api';
+import type { DraftLinkView, ImportView, NothingNewView, SystemResponse } from '../../shared/api';
+import { isModelEngine } from '../../shared/providers';
 import { formatDate, formatMonth } from '../../shared/dates';
 import { describeDetail, describeDifference, fieldsInWords } from '../../shared/detail';
 import { isReinvested, sectionChecks, type ReviewCheck } from '../../shared/review';
 import { headlineApplies, RATE_NAMES } from '../../shared/terms';
 import { FIGURE_KINDS, type CsvProfile, type Draft, type DraftJob, type DraftSection, type DraftTransaction, type Employment, type ExtractedHmrc, type Figure, type ImportRecord, type PayslipLine, type PayslipYtdKey, type Settings as SettingsT } from '../../shared/schema';
-import { CLAUDE_MODELS, INFERENCE_ALIASES, isInferenceAlias, resolveTask } from '../../shared/tasks';
+import { CLAUDE_MODELS, INFERENCE_ALIASES, isInferenceAlias, providerFitsTask, resolveFallbackTarget, resolveTask } from '../../shared/tasks';
 import { AccountTypeSelect } from '../components/AccountForms';
 import { CategorySelect } from '../components/TransactionList';
 import { Badge, Button, Callout, Card, Checkbox, type ClickModifiers, ErrorNote, Field, IconButton, Input, KeyValue, Loading, Money, NumberInput, Select, StatusBadge, tableClasses, useToast } from '../components/ui';
@@ -130,13 +131,17 @@ function VerificationNote({ rec }: { rec: Rec }) {
 const shortName = (model: string) => {
   const m = /(opus|sonnet|haiku|fable)/i.exec(model);
   if (m) return m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1).toLowerCase();
+  const gemini = /^gemini-([0-9.]+)-([a-z]+)/i.exec(model);
+  if (gemini) return `Gemini ${gemini[1]} ${gemini[2]!.charAt(0).toUpperCase() + gemini[2]!.slice(1).toLowerCase()}`;
+  const gpt = /^(gpt-[0-9.]+)(?:-([a-z0-9]+))?/i.exec(model);
+  if (gpt) return `${gpt[1]!.toUpperCase()}${gpt[2] ? ` ${gpt[2].charAt(0).toUpperCase() + gpt[2].slice(1)}` : ''}`;
   // The local model, by its alias: "vision-extract" or "vision-extract, thinking".
   const [alias, thinking] = model.split(', ');
   return isInferenceAlias(alias) ? `the local model${alias === 'vision-extract' ? '' : ` (${alias})`}${thinking ? ', thinking' : ''}` : model;
 };
 
-/** Read by a model (the local one or Claude), not parsed by a reader of this app. */
-const byModel = (engine: string | undefined) => engine === 'inference' || engine === 'claude-cli' || engine === 'claude-api';
+/** Read by a model provider, not parsed by a deterministic reader of this app. */
+const byModel = isModelEngine;
 
 function DocumentViewer({ rec }: { rec: Rec }) {
   const [zoom, setZoom] = useState(false);
@@ -1446,17 +1451,37 @@ function ImportName({ rec }: { rec: Rec }) {
 const readsLocally = (settings: SettingsT) => resolveTask('read-document', settings.models.tasks).engine === 'inference';
 
 /**
- * Read it with Claude now: for when the local model is away or could not read it. It sends the
- * document to Anthropic, so it is a click of yours each time.
+ * Read it with another provider now: for when the local model is away or could not read it.
+ * Picks the configured fallback (if approved and available) or the first approved vision provider,
+ * and always names its destination before sending.
  */
-function ReadWithClaude({ rec }: { rec: Rec }) {
-  const redo = useApiMutation(() => api(`/imports/${rec.id}/reprocess`, { body: { engine: 'claude-cli', interrupt: true } }));
+function ReadWithOther({ rec }: { rec: Rec }) {
+  const { data } = useAppData();
+  const sys = useApi<SystemResponse>(['system'], '/system');
+  const providers = sys.data?.providers ?? [];
+  const fb = resolveFallbackTarget('read-document', data.settings.models.tasks['read-document']);
+  const visionProviders = providers.filter((p) => p.id !== 'inference' && providerFitsTask(p, 'read-document') && p.personalApproved && p.available);
+  const target =
+    (fb ? visionProviders.find((p) => p.id === fb.engine) : undefined) ??
+    visionProviders.find((p) => p.id === 'claude-cli') ??
+    visionProviders.find((p) => p.id === 'claude-api') ??
+    visionProviders[0];
+  const engineId = target?.id ?? 'claude-cli';
+  const shortNameOf = !target || target.id === 'claude-cli' || target.id === 'claude-api' ? 'Claude' : target.label;
+  const dest = target?.destination ?? 'Anthropic';
+  const redo = useApiMutation(() => api(`/imports/${rec.id}/reprocess`, { body: { engine: engineId, ...(fb && fb.engine === engineId && fb.model ? { model: fb.model } : {}), interrupt: true } }));
+  if (sys.data && !target) return null;
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
-      <Button size="sm" variant="secondary" loading={redo.isPending} onClick={() => confirm('Read this document with Claude? It is sent to Anthropic.') && redo.mutate(undefined)}>
-        Read with Claude instead
+      <Button
+        size="sm"
+        variant="secondary"
+        loading={redo.isPending}
+        onClick={() => confirm(`Read this document with ${shortNameOf}? ${target?.locality === 'local' ? 'It stays on this machine.' : `It is sent to ${dest}.`}`) && redo.mutate(undefined)}
+      >
+        Read with {shortNameOf} instead
       </Button>
-      <span className="text-[12px] text-ink-3">Sends this document to Anthropic.</span>
+      <span className="text-[12px] text-ink-3">{target?.locality === 'local' ? 'Stays on this machine.' : `Sends this document to ${dest}.`}</span>
       {redo.error && <span className="text-[12px] text-bad-ink">{redo.error.message}</span>}
     </span>
   );
@@ -1484,7 +1509,7 @@ function Reading({ rec }: { rec: Rec }) {
               {w.until ? `; it says to try again at ${new Date(w.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}. It keeps trying for up to 12 hours.
             </Callout>
           )}
-          {local && rec.status === 'processing' && <ReadWithClaude rec={rec} />}
+          {local && rec.status === 'processing' && <ReadWithOther rec={rec} />}
         </div>
       </div>
     </Card>
@@ -1492,11 +1517,22 @@ function Reading({ rec }: { rec: Rec }) {
 }
 
 function Retry({ rec }: { rec: Rec }) {
+  const sys = useApi<SystemResponse>(['system'], '/system');
   const [engine, setEngine] = useState('auto');
   const [model, setModel] = useState('');
   const sheetRead = /spreadsheet|ms-excel/.test(rec.document.mediaType) && byModel(rec.extraction.engine);
   const retry = useApiMutation(() => api(`/imports/${rec.id}/reprocess`, { body: { engine, ...(model ? { model } : {}), ...(sheetRead ? { readAs: 'document' } : {}) } }));
   const isDoc = rec.document.mediaType.startsWith('image/') || rec.document.mediaType === 'application/pdf' || sheetRead;
+  const providers = (sys.data?.providers ?? []).filter((p) => providerFitsTask(p, 'read-document'));
+  const selectedProvider = providers.find((p) => p.id === engine);
+  const modelOptions =
+    engine === 'inference'
+      ? INFERENCE_ALIASES.filter((a) => a.vision).map((a) => ({ id: a.id, label: a.id }))
+      : selectedProvider
+        ? selectedProvider.models.filter((m) => m.vision !== false).map((m) => ({ id: m.id, label: m.label }))
+        : engine === 'claude-cli' || engine === 'claude-api' || engine === 'auto'
+          ? CLAUDE_MODELS.map((m) => ({ id: m, label: m.charAt(0).toUpperCase() + m.slice(1) }))
+          : [];
   return (
     <div className="flex flex-wrap items-end gap-2">
       {isDoc && (
@@ -1508,32 +1544,38 @@ function Retry({ rec }: { rec: Rec }) {
                 setEngine(e.target.value);
                 setModel('');
               }}
-              className="h-8 w-40 text-[13px]"
+              className="h-8 w-44 text-[13px]"
             >
               <option value="auto">Default</option>
-              <option value="inference">Local model</option>
-              <option value="claude-cli">Claude (CLI login)</option>
-              <option value="claude-api">Claude API</option>
+              {providers.length > 0 ? (
+                providers.map((p) => (
+                  <option key={p.id} value={p.id} disabled={p.locality === 'external' && !p.personalApproved}>
+                    {p.label}
+                    {p.locality === 'external' && !p.personalApproved ? ' (not allowed)' : ''}
+                  </option>
+                ))
+              ) : (
+                <>
+                  <option value="inference">Local model</option>
+                  <option value="claude-cli">Claude (CLI login)</option>
+                  <option value="claude-api">Claude API</option>
+                </>
+              )}
               <option value="ocr">Offline OCR</option>
             </Select>
           </Field>
-          <Field label="Model">
-            <Select value={model} onChange={(e) => setModel(e.target.value)} className="h-8 w-40 text-[13px]">
-              <option value="">Default</option>
-              {engine === 'inference'
-                ? INFERENCE_ALIASES.filter((a) => a.vision).map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.id}
-                    </option>
-                  ))
-                : engine !== 'ocr' &&
-                  CLAUDE_MODELS.map((m) => (
-                    <option key={m} value={m}>
-                      {m.charAt(0).toUpperCase() + m.slice(1)}
-                    </option>
-                  ))}
-            </Select>
-          </Field>
+          {engine !== 'ocr' && (
+            <Field label="Model">
+              <Select value={model} onChange={(e) => setModel(e.target.value)} className="h-8 w-44 text-[13px]">
+                <option value="">Default</option>
+                {modelOptions.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
         </>
       )}
       <Button size="sm" icon={<RefreshCw className="size-3.5" />} loading={retry.isPending} onClick={() => retry.mutate(undefined)}>
@@ -1650,7 +1692,7 @@ export default function Review() {
           <div className="mt-1 text-ink-3">Try reading it again, perhaps with another engine or model, or discard it.</div>
           {readsLocally(data.settings) && (
             <div className="mt-2">
-              <ReadWithClaude rec={rec} />
+              <ReadWithOther rec={rec} />
             </div>
           )}
         </Callout>

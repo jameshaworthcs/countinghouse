@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router';
 import type { CaptureAskView, CaptureItemView, CaptureResponse, ImportHistoryResponse, ImportListResponse, MonthlyChecklistResponse, SystemResponse } from '../../shared/api';
 import type { ImportRecord } from '../../shared/schema';
-import { resolveTask } from '../../shared/tasks';
+import { resolveFallbackTarget, resolveTask } from '../../shared/tasks';
 import { Badge, Button, Callout, Card, Checkbox, EmptyState, Input, Loading, PageHeader, Pager, StatusBadge, useDebounced, useToast } from '../components/ui';
 import { LABEL_BATCH } from '../../shared/api';
 import { ProposalQueue } from '../components/Proposals';
@@ -121,15 +121,33 @@ function EngineLine() {
   const sys = useApi<SystemResponse>(['system'], '/system');
   const { data } = useAppData();
   if (!sys.data) return null;
+  const providers = sys.data.providers ?? [];
+  const read = resolveTask(
+    'read-document',
+    data.settings.models.tasks,
+    providers.map((p) => ({ meta: p, models: p.models })),
+  );
+  const provider = providers.find((p) => p.id === read.engine);
   const engine = sys.data.engines.find((e) => e.id === sys.data.selectedEngine);
-  const read = resolveTask('read-document', data.settings.models.tasks);
+  const fb = resolveFallbackTarget('read-document', data.settings.models.tasks['read-document']);
+  const fbProvider = fb ? providers.find((p) => p.id === fb.engine) : undefined;
+  const fbName = fbProvider ? (fbProvider.id === 'claude-cli' || fbProvider.id === 'claude-api' ? 'Claude' : fbProvider.label) : fb?.engine;
   return (
     <p className="text-[12.5px] text-ink-3">
       <Sparkles className="mr-1 inline size-3.5 align-[-2px] text-accent" />
       PDFs and screenshots are read by{' '}
-      {engine ? (
+      {read.engine === 'ocr' ? (
+        <span className="text-ink-2">offline OCR (lower accuracy)</span>
+      ) : provider ? (
         <span className="text-ink-2">
-          {engine.id === 'inference' ? `the local model (${read.model}${read.fallback ? ', or Claude when it cannot' : ''}) on this machine, so they stay here` : engine.id === 'claude-cli' ? `Claude (${read.model}) via your Claude login` : engine.id === 'claude-api' ? `the Claude API (${read.model})` : 'offline OCR (lower accuracy)'}
+          {provider.locality === 'local'
+            ? `${provider.id === 'inference' ? 'the local model' : provider.label} (${read.model}${fbName ? `, or ${fbName} when it cannot` : ''}) on this machine, so they stay here`
+            : `${provider.label}${read.model ? ` (${read.model})` : ''}, which sends them to ${provider.destination}`}
+          {provider.id === 'inference' && !provider.available ? ' (not answering now: uploads wait for it)' : ''}
+        </span>
+      ) : engine ? (
+        <span className="text-ink-2">
+          {engine.id === 'inference' ? `the local model (${read.model}${fbName ? `, or ${fbName} when it cannot` : ''}) on this machine, so they stay here` : engine.id === 'claude-cli' ? `Claude (${read.model}) via your Claude login` : engine.id === 'claude-api' ? `the Claude API (${read.model})` : 'offline OCR (lower accuracy)'}
           {engine.external ? ', which sends them to Anthropic' : ''}
           {engine.id === 'inference' && !engine.available ? ' (not answering now: uploads wait for it)' : ''}
         </span>

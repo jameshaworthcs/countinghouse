@@ -1,15 +1,33 @@
-// Settings → Models: which model does each piece of model work (src/shared/tasks.ts). One row per
-// task: its engine (the local model service on this machine, Claude, offline OCR, or off), its model,
-// thinking or effort, and whether Claude may stand in when the local model cannot.
+// Settings → Models: which model does each piece of model work (src/shared/tasks.ts).
+// Data-driven from GET /api/system's `providers` list: renders per-destination personal-data
+// consent switches, capability-filtered provider/model selectors, reasoning controls, structured
+// fallback targets, and per-institution overrides.
 
 import { CircleAlert, CircleCheck } from 'lucide-react';
 import type { SystemResponse } from '../../shared/api';
+import type { ModelDescriptor, ProviderStatusView } from '../../shared/providers';
 import type { Settings } from '../../shared/schema';
-import { CLAUDE_MODELS, EFFORTS, INFERENCE_ALIASES, modelFits, resolveTask, TASK_KINDS, TASKS, type TaskChoiceInput, type TaskEngine, type TaskKind } from '../../shared/tasks';
-import { Badge, Callout, Card, Field, Input, Select, Switch } from './ui';
+import {
+  CLAUDE_MODELS,
+  EFFORTS,
+  INFERENCE_ALIASES,
+  modelFits,
+  providerFitsTask,
+  resolveFallbackTarget,
+  resolveInstitutionOverrides,
+  resolveTask,
+  TASK_KINDS,
+  TASKS,
+  type Effort,
+  type ProviderSummaryForTask,
+  type TaskChoiceInput,
+  type TaskEngine,
+  type TaskKind,
+} from '../../shared/tasks';
 import { useAppData } from '../lib/data';
+import { Badge, Callout, Card, Field, Input, Select, Switch } from './ui';
 
-const ENGINE_NAMES: Record<TaskEngine, string> = {
+const STATIC_ENGINE_NAMES: Record<string, string> = {
   inference: 'Local model (this machine)',
   'claude-cli': 'Claude, via your Claude login',
   'claude-api': 'Claude API',
@@ -17,69 +35,160 @@ const ENGINE_NAMES: Record<TaskEngine, string> = {
   off: 'Off',
 };
 
-const PROVIDER_NAMES: Record<string, string> = { 'ns-and-i': 'NS&I' };
+const INSTITUTION_NAMES: Record<string, string> = { 'ns-and-i': 'NS&I' };
 
-const NEED_NAMES: Record<string, string> = { vision: 'reads images', web: 'web search', tools: 'tools', reasoning: 'reasoning', 'long-context': 'long input', structured: 'structured output' };
+const NEED_NAMES: Record<string, string> = {
+  vision: 'reads images',
+  web: 'web search',
+  tools: 'tools',
+  reasoning: 'reasoning',
+  'long-context': 'long input',
+  structured: 'structured output',
+};
 
-function TaskRow({ task, s, set }: { task: TaskKind; s: Settings; set: (task: TaskKind, patch: TaskChoiceInput) => void }) {
+function shortLabel(p: Pick<ProviderStatusView, 'id' | 'label'>): string {
+  if (p.id === 'claude-cli' || p.id === 'claude-api') return 'Claude';
+  return p.label;
+}
+
+function isDestAllowed(dest: { destination: string; destinationKey: string }, allowed: string[] | undefined): boolean {
+  if (allowed === undefined) return dest.destinationKey === 'anthropic';
+  const norm = (v: string) => v.trim().toLowerCase();
+  const want = new Set([norm(dest.destination), norm(dest.destinationKey)]);
+  return allowed.some((d) => want.has(norm(d)));
+}
+
+function defaultModelForProvider(p: ProviderStatusView, task: TaskKind): string {
   const def = TASKS[task];
-  const c = resolveTask(task, s.models.tasks);
-  const locked = def.engines.length === 1;
-  const sends = c.engine === 'claude-cli' || c.engine === 'claude-api';
-  const aliases = INFERENCE_ALIASES.filter((a) => modelFits(task, 'inference', a.id));
-  const alias = INFERENCE_ALIASES.find((a) => a.id === c.model);
+  if (p.id === 'inference') return def.local?.model ?? INFERENCE_ALIASES.find((a) => modelFits(task, 'inference', a.id))?.id ?? 'fast-chat';
+  if (p.id === 'claude-cli' || p.id === 'claude-api') return def.claude.model;
+  const fit = p.models.find((m) => !def.needs.includes('vision') || m.vision !== false);
+  return fit?.id ?? p.models[0]?.id ?? '';
+}
+
+function TaskRow({
+  task,
+  s,
+  set,
+  providers,
+  summaries,
+}: {
+  task: TaskKind;
+  s: Settings;
+  set: (task: TaskKind, patch: TaskChoiceInput) => void;
+  providers: ProviderStatusView[];
+  summaries: ProviderSummaryForTask[];
+}) {
+  const def = TASKS[task];
+  const rawInput = s.models.tasks[task];
+  const c = resolveTask(task, s.models.tasks, summaries);
+  const byId = new Map(providers.map((p) => [p.id, p]));
+  const active = byId.get(c.engine);
+
+  // Build engine options dynamically from capable registered providers plus special built-ins (ocr/off).
+  const capableProviders = providers.filter((p) => providerFitsTask(p, task));
+  const engineOptions: { id: TaskEngine; label: string }[] = capableProviders.map((p) => ({ id: p.id, label: p.label }));
+  if (def.engines.includes('ocr')) engineOptions.push({ id: 'ocr', label: STATIC_ENGINE_NAMES.ocr! });
+  if (def.engines.includes('off')) engineOptions.push({ id: 'off', label: STATIC_ENGINE_NAMES.off! });
+  // Fallback when /api/system hasn't loaded yet.
+  if (!providers.length) {
+    for (const e of def.engines) engineOptions.push({ id: e, label: STATIC_ENGINE_NAMES[e] ?? e });
+  }
+  if (!engineOptions.some((o) => o.id === c.engine)) {
+    engineOptions.push({ id: c.engine, label: `${STATIC_ENGINE_NAMES[c.engine] ?? c.engine} (not configured)` });
+  }
+
+  const locked = engineOptions.length <= 1 && c.engine !== 'inference';
+  const isLocal = c.engine === 'ocr' || c.engine === 'off' || active?.locality === 'local' || c.engine === 'inference';
+  const isExternal = active ? active.locality === 'external' : c.engine === 'claude-cli' || c.engine === 'claude-api';
+  const destLabel = active?.destination ?? (c.engine === 'claude-cli' || c.engine === 'claude-api' ? 'Anthropic' : c.engine);
+  const destApproved = !isExternal || (active ? isDestAllowed(active, s.models.allowedDestinations) : isDestAllowed({ destination: destLabel, destinationKey: 'anthropic' }, s.models.allowedDestinations));
+
+  // Models list for the active engine.
+  const models: ModelDescriptor[] =
+    c.engine === 'inference'
+      ? INFERENCE_ALIASES.filter((a) => modelFits(task, 'inference', a.id)).map((a) => ({ id: a.id, label: a.label, vision: a.vision, swapsGpu: a.swapsGpu }))
+      : active?.models.length
+        ? active.models.filter((m) => !def.needs.includes('vision') || m.vision !== false)
+        : c.engine === 'claude-cli' || c.engine === 'claude-api'
+          ? CLAUDE_MODELS.map((m) => ({ id: m, label: m.charAt(0).toUpperCase() + m.slice(1), vision: true, reasoning: 'effort' as const, efforts: [...EFFORTS] }))
+          : [];
+  const selectedModel = models.find((m) => m.id === c.model);
+  const alias = c.engine === 'inference' ? INFERENCE_ALIASES.find((a) => a.id === c.model) : undefined;
+  const reasoningMode = active?.capabilities.reasoning ?? (c.engine === 'inference' ? 'toggle' : isExternal ? 'effort' : 'none');
+  const effortOptions: Effort[] = selectedModel?.efforts?.length ? selectedModel.efforts : [...EFFORTS];
+
+  // Fallback target (structured v12 or legacy boolean) for local primary engines on non-localOnly tasks.
+  const fallbackProviders = !def.localOnly ? capableProviders.filter((p) => p.id !== c.engine) : [];
+  const fbTarget = resolveFallbackTarget(task, rawInput);
+  const fbProvider = fbTarget ? byId.get(fbTarget.engine) : undefined;
+
+  // Per-institution overrides (e.g. NS&I for read-document).
+  const instOverrides = c.engine === 'inference' && def.local?.claudeFor?.length ? resolveInstitutionOverrides(task, rawInput) : [];
+
   return (
     <div className="border-t border-line py-3 first:border-t-0">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium text-ink">{def.label}</span>
-        {c.engine === 'inference' && <Badge tone="good">stays on this machine</Badge>}
-        {sends && <Badge tone="neutral">{def.privacy === 'personal' ? 'sends your data to Anthropic' : 'sends public identifiers to Anthropic'}</Badge>}
+        {isLocal && c.engine !== 'off' && <Badge tone="good">stays on this machine</Badge>}
+        {isExternal && (
+          <Badge tone={def.privacy === 'public' || destApproved ? 'neutral' : 'warn'}>
+            {def.privacy === 'personal' ? `sends your data to ${destLabel}` : `sends public identifiers to ${destLabel}`}
+          </Badge>
+        )}
       </div>
       <div className="mt-0.5 text-[12.5px] text-ink-3">
         {def.description} Needs: {def.needs.map((n) => NEED_NAMES[n] ?? n).join(', ')}.
       </div>
+      {def.privacy === 'personal' && isExternal && !destApproved && (
+        <Callout tone="warn" className="mt-2">
+          Sending personal data to {destLabel} is currently off. Turn on “Allow sending personal data to {destLabel}” above to run this task there.
+        </Callout>
+      )}
       {locked ? (
         <div className="mt-2 text-[12.5px] text-ink-3">
-          {ENGINE_NAMES[c.engine]}, {c.model}
-          {sends ? `, effort ${c.effort}` : ''}.
+          {active?.label ?? STATIC_ENGINE_NAMES[c.engine] ?? c.engine}, {c.model}
+          {reasoningMode === 'effort' ? `, effort ${c.effort}` : ''}.
         </div>
       ) : (
         <div className="mt-2 grid gap-3 sm:grid-cols-3">
           <Field label="Engine">
-            <Select value={c.engine} onChange={(e) => set(task, { engine: e.target.value, model: undefined, thinking: undefined })}>
-              {def.engines.map((e) => (
-                <option key={e} value={e}>
-                  {ENGINE_NAMES[e]}
+            <Select
+              value={c.engine}
+              onChange={(e) => {
+                const nextEngine = e.target.value;
+                const nextProvider = byId.get(nextEngine);
+                const nextModel = nextProvider ? defaultModelForProvider(nextProvider, task) : undefined;
+                set(task, { engine: nextEngine, model: nextModel || undefined, thinking: undefined });
+              }}
+            >
+              {engineOptions.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.label}
                 </option>
               ))}
             </Select>
           </Field>
-          {c.engine === 'inference' && (
+          {c.engine !== 'ocr' && c.engine !== 'off' && (
             <Field label="Model">
-              <Select value={c.model} onChange={(e) => set(task, { model: e.target.value })}>
-                {aliases.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.label}
-                  </option>
-                ))}
-              </Select>
+              {models.length > 0 ? (
+                <Select value={models.some((m) => m.id === c.model) ? c.model : '__custom'} onChange={(e) => e.target.value !== '__custom' && set(task, { model: e.target.value })}>
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                  {c.model && !models.some((m) => m.id === c.model) && <option value="__custom">{c.model}</option>}
+                </Select>
+              ) : (
+                <Input value={c.model} onChange={(e) => set(task, { model: e.target.value.trim() || undefined })} placeholder="Model ID" />
+              )}
             </Field>
           )}
-          {sends && (
-            <Field label="Model">
-              <Select value={c.model} onChange={(e) => set(task, { model: e.target.value })}>
-                {CLAUDE_MODELS.map((m) => (
-                  <option key={m} value={m}>
-                    {m.charAt(0).toUpperCase() + m.slice(1)}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          )}
-          {sends && (
+          {c.engine !== 'ocr' && c.engine !== 'off' && reasoningMode === 'effort' && (
             <Field label="Effort">
-              <Select value={c.effort} onChange={(e) => set(task, { effort: e.target.value as (typeof EFFORTS)[number] })}>
-                {EFFORTS.map((x) => (
+              <Select value={effortOptions.includes(c.effort) ? c.effort : effortOptions[0] ?? 'high'} onChange={(e) => set(task, { effort: e.target.value as Effort })}>
+                {effortOptions.map((x) => (
                   <option key={x} value={x}>
                     {x}
                   </option>
@@ -87,26 +196,101 @@ function TaskRow({ task, s, set }: { task: TaskKind; s: Settings; set: (task: Ta
               </Select>
             </Field>
           )}
-          {c.engine === 'inference' && (
+          {c.engine !== 'ocr' && c.engine !== 'off' && reasoningMode === 'toggle' && (
             <div className="sm:col-span-3">
-              <Switch checked={c.thinking} onChange={(v) => set(task, { thinking: v })} label="Think before answering" description="Slower (several times as long), within a 16k-token budget. It helps checking a reading and adding things up; it does not help a first reading." />
-              {(def.local?.claudeFor ?? []).map((id) => (
-                <Switch
-                  key={id}
-                  checked={c.claudeFor.includes(id)}
-                  onChange={(v) => set(task, { claudeFor: v ? [...c.claudeFor.filter((x) => x !== id), id] : c.claudeFor.filter((x) => x !== id) })}
-                  label={`Claude reads ${PROVIDER_NAMES[id] ?? id}’s documents`}
-                  description={`The local model reads them poorly (on the evaluation set, NS&I’s Premium Bonds screens scored 50% and 29%). On: once a reading shows a document is ${PROVIDER_NAMES[id] ?? id}’s, or when you drop it onto that account, Claude reads and checks it, which sends it to Anthropic.`}
-                />
-              ))}
-              {def.engines.some((e) => e === 'claude-cli' || e === 'claude-api') && (
-                <Switch
-                  checked={c.fallback}
-                  onChange={(v) => set(task, { fallback: v })}
-                  label="When the local model cannot, use Claude"
-                  description={`Off: the work waits for the local model (up to 12 hours while it is down or its GPU is lent out), and you can ask Claude yourself. On: Claude (${def.claude.model}) does it instead, which sends ${def.privacy === 'personal' ? 'what it reads, your documents included,' : 'it'} to Anthropic.`}
-                />
-              )}
+              <Switch
+                checked={c.thinking}
+                onChange={(v) => set(task, { thinking: v })}
+                label="Think before answering"
+                description="Slower (several times as long), within a 16k-token budget. It helps checking a reading and adding things up; it does not help a first reading."
+              />
+            </div>
+          )}
+          {c.engine === 'inference' && (def.local?.claudeFor ?? []).length > 0 && (
+            <div className="sm:col-span-3 flex flex-col gap-2">
+              {(def.local?.claudeFor ?? []).map((instId) => {
+                const existing = instOverrides.find((ov) => ov.institutions.includes(instId));
+                const overrideEngine = existing?.engine ?? '';
+                const overrideProvider = overrideEngine ? byId.get(overrideEngine) : undefined;
+                return (
+                  <Field
+                    key={instId}
+                    label={`${INSTITUTION_NAMES[instId] ?? instId}’s documents`}
+                    hint={
+                      overrideProvider
+                        ? `Once a reading shows a document is ${INSTITUTION_NAMES[instId] ?? instId}’s, or when you drop it onto that account, ${shortLabel(overrideProvider)} reads and checks it (${overrideProvider.locality === 'local' ? 'stays on this machine' : `sends it to ${overrideProvider.destination}`}).`
+                        : `The local model reads ${INSTITUTION_NAMES[instId] ?? instId}’s Premium Bonds screens poorly (50% and 29% on the evaluation set). Choose another provider here to route them automatically.`
+                    }
+                    className="max-w-md"
+                  >
+                    <Select
+                      value={overrideEngine}
+                      onChange={(e) => {
+                        const targetId = e.target.value;
+                        const others = instOverrides.filter((ov) => !ov.institutions.includes(instId));
+                        if (!targetId) {
+                          set(task, { overrides: others, claudeFor: undefined });
+                        } else {
+                          const tp = byId.get(targetId);
+                          const nextOv = {
+                            institutions: [instId],
+                            engine: targetId,
+                            ...(tp ? { model: defaultModelForProvider(tp, task) } : {}),
+                            ...(tp?.capabilities.reasoning === 'effort' ? { effort: def.claude.effort } : {}),
+                          };
+                          set(task, { overrides: [...others, nextOv], claudeFor: undefined });
+                        }
+                      }}
+                    >
+                      <option value="">Keep on local model</option>
+                      {fallbackProviders.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label} ({p.locality === 'local' ? 'local' : `sends to ${p.destination}`})
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                );
+              })}
+            </div>
+          )}
+          {c.engine === 'inference' && fallbackProviders.length > 0 && (
+            <div className="sm:col-span-3">
+              <Field
+                label="When the local model cannot"
+                hint={
+                  fbTarget
+                    ? `${fbProvider ? shortLabel(fbProvider) : fbTarget.engine}${fbTarget.model ? ` (${fbTarget.model})` : ''} stands in instead, which sends ${def.privacy === 'personal' ? 'what it reads, your documents included,' : 'it'} to ${fbProvider?.destination ?? fbTarget.engine}.`
+                    : 'Off: the work waits for the local model (up to 12 hours while it is down or its GPU is lent out), and you can pick another provider yourself.'
+                }
+                className="max-w-md"
+              >
+                <Select
+                  value={fbTarget?.engine ?? ''}
+                  onChange={(e) => {
+                    const targetId = e.target.value;
+                    if (!targetId) {
+                      set(task, { fallback: null });
+                    } else {
+                      const tp = byId.get(targetId);
+                      set(task, {
+                        fallback: {
+                          engine: targetId,
+                          ...(tp ? { model: defaultModelForProvider(tp, task) } : {}),
+                          ...(tp?.capabilities.reasoning === 'effort' ? { effort: def.claude.effort } : {}),
+                        },
+                      });
+                    }
+                  }}
+                >
+                  <option value="">Wait for the local model (no fallback)</option>
+                  {fallbackProviders.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      Fall back to {p.label} ({p.locality === 'local' ? 'local' : `sends to ${p.destination}`})
+                    </option>
+                  ))}
+                </Select>
+              </Field>
             </div>
           )}
         </div>
@@ -123,33 +307,109 @@ function TaskRow({ task, s, set }: { task: TaskKind; s: Settings; set: (task: Ta
 export function ModelsCard({ s, setS, sys }: { s: Settings; setS: (s: Settings) => void; sys: SystemResponse | undefined }) {
   // Set aside's task shows only to someone who uses Set aside.
   const hasEarmarks = useAppData().data.earmarks.length > 0;
+  const providers: ProviderStatusView[] = sys?.providers ?? [];
+  const summaries: ProviderSummaryForTask[] = providers.map((p) => ({ meta: p, models: p.models }));
+  const ocrEngine = sys?.engines.find((e) => e.id === 'ocr');
+
   const set = (task: TaskKind, patch: TaskChoiceInput) => {
     const prev = s.models.tasks[task] ?? {};
     const next = Object.fromEntries(Object.entries({ ...prev, ...patch }).filter(([, v]) => v !== undefined)) as TaskChoiceInput;
     setS({ ...s, models: { ...s.models, tasks: { ...s.models.tasks, [task]: next } } });
   };
-  const local = sys?.engines.find((e) => e.id === 'inference');
+
+  // Deduplicate external destinations so the owner grants consent once per destination (e.g. Anthropic, Google (Antigravity)).
+  const externalDests = new Map<string, { destination: string; destinationKey: string; providerLabels: string[] }>();
+  for (const p of providers) {
+    if (p.locality !== 'external') continue;
+    const prev = externalDests.get(p.destinationKey);
+    if (prev) prev.providerLabels.push(p.label);
+    else externalDests.set(p.destinationKey, { destination: p.destination, destinationKey: p.destinationKey, providerLabels: [p.label] });
+  }
+
+  const toggleDestination = (dest: { destination: string; destinationKey: string }, allow: boolean) => {
+    const current = s.models.allowedDestinations ?? ['Anthropic'];
+    const norm = (v: string) => v.trim().toLowerCase();
+    const matches = new Set([norm(dest.destination), norm(dest.destinationKey)]);
+    const filtered = current.filter((d) => !matches.has(norm(d)));
+    const next = allow ? [...filtered, dest.destination] : filtered;
+    setS({ ...s, models: { ...s.models, allowedDestinations: next } });
+  };
+
+  const local = providers.find((p) => p.id === 'inference') ?? sys?.engines.find((e) => e.id === 'inference');
   return (
-    <Card title="Models" description="Which model does each piece of work. The local model runs on this machine, so nothing it reads leaves it; it is slower (minutes for a document) and has no web access or tools. Claude is faster, and sends what it reads to Anthropic.">
+    <Card
+      title="Models"
+      description="Which provider and model does each piece of work. Local models run on this machine, so nothing they read leaves it. External providers are faster and may offer tools, and only receive personal data when you allow their destination below."
+    >
       <ul className="mb-3 flex flex-col gap-2">
-        {sys?.engines.map((e) => (
-          <li key={e.id} className="flex items-start gap-2 text-[13px]">
-            {e.available ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-good-ink" /> : <CircleAlert className="mt-0.5 size-4 shrink-0 text-ink-3" />}
+        {providers.map((p) => {
+          const approved = p.locality === 'local' || isDestAllowed(p, s.models.allowedDestinations);
+          return (
+            <li key={p.id} className="flex items-start gap-2 text-[13px]">
+              {p.available ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-good-ink" /> : <CircleAlert className="mt-0.5 size-4 shrink-0 text-ink-3" />}
+              <div>
+                <span className="font-medium text-ink">{p.label}</span>
+                {p.locality === 'local' ? (
+                  <Badge tone="good" className="ml-2">
+                    stays on this machine
+                  </Badge>
+                ) : (
+                  <Badge tone={approved ? 'neutral' : 'warn'} className="ml-2">
+                    sends to {p.destination}
+                    {!approved ? ' (off for personal data)' : ''}
+                  </Badge>
+                )}
+                <div className="text-ink-3">{p.detail}</div>
+              </div>
+            </li>
+          );
+        })}
+        {ocrEngine && (
+          <li className="flex items-start gap-2 text-[13px]">
+            {ocrEngine.available ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-good-ink" /> : <CircleAlert className="mt-0.5 size-4 shrink-0 text-ink-3" />}
             <div>
-              <span className="font-medium text-ink">{ENGINE_NAMES[e.id] ?? e.id}</span>
-              {e.external && <Badge tone="neutral" className="ml-2">sends to Anthropic</Badge>}
-              <div className="text-ink-3">{e.detail}</div>
+              <span className="font-medium text-ink">{STATIC_ENGINE_NAMES.ocr}</span>
+              <Badge tone="good" className="ml-2">
+                stays on this machine
+              </Badge>
+              <div className="text-ink-3">{ocrEngine.detail}</div>
             </div>
           </li>
-        ))}
+        )}
       </ul>
-      {local && !local.available && <Callout tone="warn" className="mb-3">The local model is not answering now. Work for it waits until it does, unless its task lets Claude stand in.</Callout>}
+
+      {externalDests.size > 0 && (
+        <div className="mb-4 rounded-lg border border-line bg-panel-2/60 px-3.5 py-3">
+          <div className="mb-1.5 text-[12.5px] font-medium text-ink">External destinations allowed for personal data</div>
+          <div className="flex flex-col gap-2">
+            {[...externalDests.values()].map((dest) => (
+              <Switch
+                key={dest.destinationKey}
+                checked={isDestAllowed(dest, s.models.allowedDestinations)}
+                onChange={(v) => toggleDestination(dest, v)}
+                label={`Allow sending personal data to ${dest.destination}`}
+                description={`Used by ${dest.providerLabels.join(', ')}. Off: Counting House refuses to send statements, balances or payments there (public research is unaffected).`}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {local && !local.available && (
+        <Callout tone="warn" className="mb-3">
+          The local model is not answering now. Work for it waits until it does, unless its task has a fallback configured.
+        </Callout>
+      )}
       <div>
         {TASK_KINDS.filter((t) => t !== 'suggest-earmarks' || hasEarmarks).map((t) => (
-          <TaskRow key={t} task={t} s={s} set={set} />
+          <TaskRow key={t} task={t} s={s} set={set} providers={providers} summaries={summaries} />
         ))}
       </div>
-      <Field label="Ask: tool calls for one question" hint="How many times the model may look something up (search payments, a month’s figures…) before it must answer. More finds more, and takes longer." className="mt-4 max-w-sm">
+      <Field
+        label="Ask: tool calls for one question"
+        hint="How many times the model may look something up (search payments, a month’s figures…) before it must answer. More finds more, and takes longer."
+        className="mt-4 max-w-sm"
+      >
         <Input type="number" min={1} max={30} value={s.ask.maxToolCalls} onChange={(e) => setS({ ...s, ask: { ...s.ask, maxToolCalls: Math.min(30, Math.max(1, Math.round(Number(e.target.value) || 8))) } })} />
       </Field>
     </Card>

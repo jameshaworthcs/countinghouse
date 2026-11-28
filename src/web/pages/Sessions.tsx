@@ -6,6 +6,7 @@
 import { ArrowLeft, ChevronDown, ChevronRight, CircleStop } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
+import type { SystemResponse } from '../../shared/api';
 import { actorName, type AuditEntry } from '../../shared/audit';
 import type { SessionDetail, SessionListResponse, SessionSearchResponse, SessionSummary, SessionTotalsResponse, SessionTotalsRow, TranscriptResponse } from '../../shared/sessions';
 import { when } from '../components/Audit';
@@ -17,7 +18,16 @@ const KIND_NAMES: Record<SessionSummary['kind'], string> = { job: 'Agent job', r
 /** What a session belongs to, in a word. */
 const PARENT_WORD = (s: SessionSummary) => (s.kind === 'job' ? 'job' : s.kind === 'receipt' ? 'receipt' : s.kind === 'ask' ? 'conversation' : 'import');
 const ROLE_NAMES = { first: 'first reading', second: 'second reading (the check)' };
-const ENGINE_NAMES: Record<string, string> = { inference: 'Local model service (this machine)', 'claude-cli': 'Claude Code CLI', 'claude-api': 'Claude API' };
+const ENGINE_NAMES: Record<string, string> = { inference: 'Local model service (this machine)', 'claude-cli': 'Claude Code CLI', 'claude-api': 'Claude API', antigravity: 'Antigravity' };
+
+function useProviderNames(): Record<string, string> {
+  const sys = useApi<SystemResponse>(['system'], '/system');
+  return useMemo(() => {
+    const map: Record<string, string> = { ...ENGINE_NAMES };
+    for (const p of sys.data?.providers ?? []) map[p.id] = p.label;
+    return map;
+  }, [sys.data]);
+}
 
 function duration(ms: number | undefined): string {
   if (ms === undefined) return '';
@@ -68,6 +78,7 @@ function Facts({ s }: { s: SessionSummary }) {
 /** Spend and local-model time by month, task and engine. */
 function Totals() {
   const res = useApi<SessionTotalsResponse>(['sessions', 'totals'], '/sessions/totals');
+  const providerNames = useProviderNames();
   const months = useMemo(() => [...new Set((res.data?.rows ?? []).map((r) => r.month))], [res.data]);
   const [month, setMonth] = useState('');
   const shown = month || months[0] || '';
@@ -77,10 +88,11 @@ function Totals() {
   const th = tableClasses.th;
   const td = tableClasses.td;
   const num = `${tableClasses.td} ${tableClasses.num}`;
+  const engineLabel = (id: string) => (id === 'inference' ? 'Local model' : id === 'claude-cli' ? 'Claude (plan)' : id === 'claude-api' ? 'Claude API' : (providerNames[id] ?? id));
   return (
     <Card
       title="Totals"
-      description="Each kind of work the app ran, by engine. Claude’s cost is what it reports at API prices: on your plan (the CLI) it is an estimate of the plan’s use, not a charge; on the API it is the charge. Local model time is the GPU reading prompts and writing answers."
+      description="Each kind of work the app ran, by engine. Cost is what metered or subscription providers report at API prices (on a subscription plan it is an estimate, not a charge; on an API it is the charge). Local model time is the GPU reading prompts and writing answers."
       actions={
         <Select value={shown} onChange={(e) => setMonth(e.target.value)} aria-label="Month" className="h-8 w-36">
           {months.map((m) => (
@@ -101,7 +113,7 @@ function Totals() {
               <th className={`${th} text-right`}>Sessions</th>
               <th className={`${th} text-right`}>Failed / stopped</th>
               <th className={`${th} text-right`}>Tokens in / out</th>
-              <th className={`${th} text-right`}>Claude, at API prices</th>
+              <th className={`${th} text-right`}>Estimated / API cost</th>
               <th className={`${th} text-right`}>Local model time</th>
             </tr>
           </thead>
@@ -109,11 +121,11 @@ function Totals() {
             {rows.map((r) => (
               <tr key={`${r.task}|${r.engine}`}>
                 <td className={td}>{r.task}</td>
-                <td className={td}>{r.engine === 'inference' ? 'Local model' : r.engine === 'claude-api' ? 'Claude API' : 'Claude (plan)'}</td>
+                <td className={td}>{engineLabel(r.engine)}</td>
                 <td className={num}>{r.sessions}</td>
                 <td className={num}>{r.failed || r.cancelled ? `${r.failed} / ${r.cancelled}` : ''}</td>
                 <td className={num}>{r.inputTokens || r.outputTokens ? `${r.inputTokens.toLocaleString()} / ${r.outputTokens.toLocaleString()}` : ''}</td>
-                <td className={num}>{r.engine === 'inference' ? '' : cost(r.costUsd)}</td>
+                <td className={num}>{r.costUsd ? cost(r.costUsd) : ''}</td>
                 <td className={num}>{r.gpuMs ? duration(r.gpuMs) : ''}</td>
               </tr>
             ))}
@@ -381,7 +393,8 @@ function Event({ e }: { e: Ev }) {
         <Step label="Sent by the app" at={at}>
           <div className="flex flex-col gap-2">
             <div className="text-[12.5px] text-ink-2">
-              {ENGINE_NAMES[e.engine as 'claude-cli'] ?? str(e.engine)}, model {str(e.model)}
+              {typeof e.providerLabel === 'string' && e.providerLabel ? e.providerLabel : (ENGINE_NAMES[str(e.engine)] ?? str(e.engine))}
+              {typeof e.destination === 'string' && e.destination ? ` (${e.destination})` : ''}, model {str(e.model)}
               {e.effort ? `, effort ${str(e.effort)}` : ''}; tools: {Array.isArray(e.tools) && e.tools.length ? e.tools.join(', ') : 'none'}
               {e.engine === 'inference' && <>; {e.thinking ? 'thinking on' : 'thinking off'}, {str(e.priority)} priority{typeof e.maxTokens === 'number' ? `, at most ${e.maxTokens.toLocaleString()} tokens` : ''}</>}
               {Array.isArray(e.files) && e.files.length > 0 && <>; {e.engine === 'inference' ? 'images it was shown' : 'files it could read'}: {(e.files as Ev[]).map((f) => `${str(f.name)}${f.source && typeof (f.source as Ev).page === 'number' ? ` (page ${str((f.source as Ev).page)})` : ''}${typeof f.bytes === 'number' ? ` (${fileSize(f.bytes)})` : ''}`).join(', ')}</>}
@@ -408,6 +421,50 @@ function Event({ e }: { e: Ev }) {
                 <Pre>{json(e.request)}</Pre>
               </Fold>
             )}
+          </div>
+        </Step>
+      );
+    case 'model.init':
+      return (
+        <Step label="Started" at={at} tone="muted">
+          <span className="text-[12.5px] text-ink-2">
+            {e.model ? `Model ${str(e.model)}` : 'Session started'}
+            {e.agentVersion ? ` · agent ${str(e.agentVersion)}` : ''}
+            {Array.isArray(e.tools) ? `; tools ${e.tools.length ? e.tools.join(', ') : 'none'}` : ''}
+            {e.permissionMode ? `; permissions ${str(e.permissionMode)}` : ''}
+          </span>
+        </Step>
+      );
+    case 'model.thinking':
+      return (
+        <Step label="Thinking" at={at} tone="muted">
+          <Fold title={`Show its thinking (${plural(str(e.text).length, 'character')})`}>
+            <Pre>{str(e.text)}</Pre>
+          </Fold>
+        </Step>
+      );
+    case 'model.tool_call':
+      return (
+        <Step label={`Tool call: ${str(e.name)}`} at={at} tone="accent">
+          <div className="flex flex-col gap-1">
+            {typeof e.title === 'string' && e.title && <span className="text-[12.5px] text-ink-2">{e.title}</span>}
+            {e.input !== undefined && <Pre>{json(e.input)}</Pre>}
+          </div>
+        </Step>
+      );
+    case 'model.tool_result':
+      return (
+        <Step label={e.is_error ? 'Tool error' : 'Tool result'} at={at} tone={e.is_error ? 'bad' : undefined}>
+          <Fold title={e.is_error ? 'What the tool said' : 'What the tool gave back'} tone={e.is_error ? 'bad' : undefined}>
+            <ResultContent content={e.output} />
+          </Fold>
+        </Step>
+      );
+    case 'model.permission':
+      return (
+        <Step label={`Permission: ${str(e.decision)}`} at={at} tone={e.decision === 'deny' ? 'bad' : 'muted'}>
+          <div className="text-[12.5px] text-ink-2">
+            <span className="font-mono">{str(e.tool)}</span> — {str(e.reason)}
           </div>
         </Step>
       );
@@ -763,6 +820,7 @@ function SessionPage({ id }: { id: string }) {
 }
 
 function SessionView({ d }: { d: SessionDetail }) {
+  const providerNames = useProviderNames();
   const s = d.session;
   const r = d.record;
   const { events, error } = useTranscript(s.id, r && !r.transcript.removed ? r.transcript.events : undefined);
@@ -773,7 +831,8 @@ function SessionView({ d }: { d: SessionDetail }) {
     ['Started', when(s.startedAt)],
   ];
   if (s.finishedAt) items.push([s.source === 'token' ? 'Last request' : 'Ended', `${when(s.finishedAt)}${s.durationMs !== undefined ? ` (${duration(s.durationMs)})` : ''}`]);
-  if (s.engine) items.push(['Engine', ENGINE_NAMES[s.engine] ?? s.engine]);
+  if (s.engine) items.push(['Engine', providerNames[s.engine] ?? s.engine]);
+  if (r?.agentVersion) items.push(['Agent version', <span key="av" className="font-mono text-[12px]">{r.agentVersion}</span>]);
   if (s.model) items.push(['Model', <span key="m" className="font-mono text-[12px]">{r && r.modelUsed && r.modelUsed !== r.model ? `${r.modelUsed} (asked for ${r.model})` : s.model}</span>]);
   if (r?.effort) items.push(['Effort', r.effort]);
   if (r?.thinking !== undefined) items.push(['Thinking', r.thinking ? 'on' : 'off']);
@@ -803,7 +862,19 @@ function SessionView({ d }: { d: SessionDetail }) {
       </span>,
     ]);
   if (d.related.some((x) => x.fallbackOf === s.id))
-    items.push(['Taken over by', <span key="tb">{d.related.filter((x) => x.fallbackOf === s.id).map((x) => <Link key={x.id} to={`/sessions/${x.id}`} className="font-mono text-[12px] text-accent hover:underline">{x.id}</Link>)} (Claude, when this could not finish)</span>]);
+    items.push([
+      'Taken over by',
+      <span key="tb">
+        {d.related
+          .filter((x) => x.fallbackOf === s.id)
+          .map((x) => (
+            <Link key={x.id} to={`/sessions/${x.id}`} className="font-mono text-[12px] text-accent hover:underline">
+              {x.id}
+            </Link>
+          ))}{' '}
+        (fallback, when this could not finish)
+      </span>,
+    ]);
   if (r?.requestId)
     items.push([
       'Started by request',

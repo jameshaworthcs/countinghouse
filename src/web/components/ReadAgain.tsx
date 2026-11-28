@@ -4,6 +4,7 @@
 import { RefreshCw } from 'lucide-react';
 import { Link } from 'react-router';
 import type { Reread, RereadRow } from '../../shared/api';
+import { isModelEngine } from '../../shared/providers';
 import type { ImportRecord } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
@@ -56,7 +57,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
     >
       {!enabled && (
         <p className="text-[12.5px] text-ink-3">
-          Off: reading stored documents again runs the model that reads uploads (Claude’s usage, when that is Claude). Turn it on in <Link to="/settings#extraction" className="text-accent hover:underline">Settings → Models & import</Link>.
+          Off: reading stored documents again runs the model that reads uploads (using your configured provider). Turn it on in <Link to="/settings#extraction" className="text-accent hover:underline">Settings → Models & import</Link>.
         </p>
       )}
       {start.error && <Callout tone="bad">{start.error.message}</Callout>}
@@ -67,7 +68,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
             Read {formatDate(r.finishedAt!.slice(0, 10))} with {r.layout ?? r.engineVersion}
             {r.model ? ` (${r.model.replace(/^claude-/, '')})` : ''}
             {r.costUsd ? `, $${r.costUsd.toFixed(2)}` : ''}. {differences.length ? `${differences.length} difference${differences.length === 1 ? '' : 's'}.` : r.printed?.length ? 'Nothing recorded reads differently.' : 'Everything it read is as recorded.'}
-            {r.engine === 'inference' || r.engine === 'claude-cli' || r.engine === 'claude-api' ? (
+            {isModelEngine(r.engine) ? (
               <>
                 {' '}
                 <SessionsLink of={r.importId}>What the agent did</SessionsLink>

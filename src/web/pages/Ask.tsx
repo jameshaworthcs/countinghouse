@@ -6,7 +6,7 @@
 import { ArrowLeft, ChevronDown, ChevronRight, CircleStop, MessageCircleQuestion, Send, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import type { AskConversation, AskListResponse, AskModelId, AskTurn } from '../../shared/ask';
+import type { AskConversation, AskListResponse, AskTurn } from '../../shared/ask';
 import { addDays, today } from '../../shared/dates';
 import { SessionsLink } from '../components/SessionsLink';
 import { Badge, Button, Callout, Card, Checkbox, EmptyState, Field, Input, Loading, PageHeader, Select, StatusBadge, Textarea } from '../components/ui';
@@ -38,7 +38,7 @@ function Composer({ list, conversationId, text, setText, placeholder }: { list: 
   const { data } = useAppData();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  const [model, setModel] = useState<AskModelId | ''>('');
+  const [model, setModel] = useState<string>('');
   const [period, setPeriod] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -60,7 +60,8 @@ function Composer({ list, conversationId, text, setText, placeholder }: { list: 
   const submit = () => {
     if (text.trim().length >= 3 && !send.isPending) send.mutate(text.trim());
   };
-  const local = chosen.startsWith('local');
+  const chosenOption = list?.models.find((m) => m.id === chosen);
+  const local = chosenOption ? chosenOption.locality === 'local' : chosen.startsWith('local');
   const open_ = data.accounts.filter((a) => a.status !== 'closed');
   const options = [model && model !== list?.defaultModel ? list?.models.find((m) => m.id === model)?.label : '', period ? PERIODS.find((p) => p.id === period)?.label.toLowerCase() : '', accounts.length ? plural(accounts.length, 'account') : ''].filter(Boolean);
   return (
@@ -101,8 +102,15 @@ function Composer({ list, conversationId, text, setText, placeholder }: { list: 
       </div>
       {open && (
         <div className="grid gap-3 rounded-lg border border-line p-3 sm:grid-cols-2">
-          <Field label="Model" hint={local ? 'On this machine: nothing leaves it.' : 'Claude: what it looks up (your payments too) goes to Anthropic, and it spends your plan.'}>
-            <Select value={chosen} onChange={(e) => setModel(e.target.value as AskModelId)}>
+          <Field
+            label="Model"
+            hint={
+              local
+                ? 'On this machine: nothing leaves it.'
+                : `What it looks up (your payments too) goes to ${chosenOption?.destination ?? 'an external provider'}.`
+            }
+          >
+            <Select value={chosen} onChange={(e) => setModel(e.target.value)}>
               {list?.models.map((m) => (
                 <option key={m.id} value={m.id} disabled={!m.available}>
                   {m.label}
@@ -352,7 +360,7 @@ function TurnCard({ c, t, list }: { c: AskConversation; t: AskTurn; list: AskLis
           {d.accounts?.length ? <span>{plural(d.accounts.length, 'account')}</span> : null}
           {t.status !== 'answered' && <StatusBadge status={TURN_STATUS[t.status].status}>{TURN_STATUS[t.status].label}</StatusBadge>}
         </div>
-        {t.fellBack && <Callout tone="warn">The local model could not answer ({t.fellBack}). Claude answered instead, as Settings → Models allows for Ask.</Callout>}
+        {t.fellBack && <Callout tone="warn">The local model could not answer ({t.fellBack}). A fallback model answered instead, as Settings → Models allows for Ask.</Callout>}
         <Steps t={t} />
         {t.status === 'queued' && <div className="text-[13px] text-ink-3">Waiting for the question before it to be answered.</div>}
         {t.status === 'running' && <LiveLine t={t} />}
@@ -360,7 +368,7 @@ function TurnCard({ c, t, list }: { c: AskConversation; t: AskTurn; list: AskLis
         {t.answer && (
           <div className="flex flex-col gap-2 text-[13.5px] text-ink-2">
             <div className="flex flex-wrap gap-2">
-              <Badge tone="neutral">inferred by {t.model.engine === 'inference' && !t.fellBack ? 'the local model' : 'Claude'}</Badge>
+              <Badge tone="neutral">inferred by {t.model.engine === 'inference' && !t.fellBack ? 'the local model' : t.fellBack ? 'the fallback model' : label}</Badge>
               <Badge tone={t.answer.confidence === 'high' ? 'good' : 'warn'}>{t.answer.confidence} confidence</Badge>
               {t.answer.modelConfidence && <Badge tone="warn">lowered from {t.answer.modelConfidence}: not every figure is the app’s</Badge>}
               {t.answer.cannotAnswer && <Badge tone="warn">it could not answer</Badge>}
