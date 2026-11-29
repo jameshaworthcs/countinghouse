@@ -3621,3 +3621,23 @@ changed:
   only (`apiKeyEnv`), with locality (`local` vs `external`) derived strictly from URLs and built-in
   provider IDs protected from override. HTTP providers declare no web tools and remain ineligible
   for `research`.
+
+## 2026-11-29: Expected pay checks a printed tax code against the payslip's tax
+
+- **Tax basis** (`taxBasis` in `src/server/analytics/earned.ts`, `docs/FORMULAS.md` §17, "Expected
+  pay"): a printed code was taken on trust as cumulative when it carried no W1/M1. A payroll that
+  works month by month but prints the bare code, with a low year to date, was then estimated to
+  refund the year's tax, and take-home came out above the gross. A bare printed code is now tried
+  cumulatively and month 1 (one printed with W1, M1 or X only month 1), each with the pension in the
+  taxed pay and then taken off before tax (a net pay arrangement). Of those that give the last
+  payslip's tax within £1, the one that fits most of that year's payslips with the same code, then
+  the least error, is used (payslips paid the same day count in period order); the estimate says
+  when another fits exactly as well with different tax, or when month 1 rests on fewer than two
+  payslips that tell it from cumulative (a P45's pay carried into a cumulative code can look the
+  same). A
+  code that fits on no basis is still used as printed, with a note. Reviewed by a second model
+  (GPT) twice; a pension switching treatment mid-year is left to those notes. A code printed as
+  "(W1/M1)", in brackets, now reads as one. No format change.
+- **PAYE bands** (`payeTax`, `src/shared/paye.ts`): `0T` gave £0.75 a month of allowance (the "+ 9"
+  of other codes; now none for `0T` alone), and the 45% band began at the additional-rate threshold less the personal
+  allowance, though the threshold is already in taxable pay (as `taxcalc.ts` uses it). Both fixed.

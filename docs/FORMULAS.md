@@ -1525,23 +1525,40 @@ pay day is *D*.
 - **NI** (employee Class 1, category A, `employeeNi`): 8% of *G* between the monthly primary
   threshold and upper earnings limit, 2% above (`uk.ts`, `employeeNi`), to the penny, a half penny
   down. NI is worked out pay period by pay period, never over the year.
-- **Tax basis** (`taxBasis`), from this payroll's latest payslip with pay and a tax figure:
-  1. the tax code it prints (`taxCode`);
-  2. else the standard code (personal allowance ÷ 10, `1257L`) on a month-1 basis, then
-     cumulatively, whichever gives that payslip's tax within £1;
-  3. else no tax estimate.
+- **Tax basis** (`taxBasis`), judged by this payroll's latest payslip with pay and a tax figure,
+  and the others that tax year printing the same code (when it prints none that reads as a code,
+  the others with none that does). Each payslip's year to date is the payslips paid before it, or
+  the same day for an earlier period. Payslips
+  often print a code without the M1 that the payroll works by, so a printed code is checked, never
+  taken on trust. The candidates:
+  1. the tax code it prints (`taxCode`) cumulatively, then on a month-1 basis (only month 1 when
+     it is printed with W1, M1 or X);
+  2. else, with no code printed or one that does not read as a code, the standard code (personal
+     allowance ÷ 10, `1257L`) on a month-1 basis, then cumulatively;
+
+  each with the pension in the taxed pay, then with the payslip's pension taken off before tax (a
+  net pay arrangement), when it had one. Of those that give the latest payslip's tax within £1, the
+  one that gives the most of the judged payslips' tax within £1, then the least error over them
+  all, then the first in that order. The estimate says so when another fits exactly as well (as
+  many payslips, the same total error) and gives this payment different tax (by more than £1), and
+  when a code printed without M1 is read as month 1 on fewer than two payslips whose tax no
+  cumulative candidate gives (pay from an earlier job carried into a cumulative code can look the
+  same).
+  A printed code that gives the tax on no basis is still used, as printed, and the estimate says
+  its tax may be off. With no printed code and none giving the tax, there is no tax estimate.
 - **PAYE** (`payeTax`), England, Wales and Northern Ireland rates; a Scottish code is not worked
   out:
-  - allowance for *m* months = (code number × 10 + 9) × *m* ÷ 12, *m* = 1 on a month-1 basis, else
-    the tax month of *D* (month 1 runs 6 April to 5 May);
-  - taxable = ⌊pay − allowance⌋ in whole pounds, pay being *G*, or on a cumulative code *G* plus
-    this payroll's earlier pay in the tax year (a K code adds the allowance instead);
-  - tax = 20% up to ⌈basic-rate band × *m* ÷ 12⌉, 40% up to ⌈(additional-rate threshold −
-    personal allowance) × *m* ÷ 12⌉, 45% above; BR, D0 and D1 tax everything at one rate; NT
+  - allowance for *m* months = (code number × 10 + 9) × *m* ÷ 12 (none for `0T`), *m* = 1 on a
+    month-1 basis, else the tax month of *D* (month 1 runs 6 April to 5 May);
+  - taxable = ⌊pay − allowance⌋ in whole pounds, pay being *G* (less its pension when the basis
+    takes it before tax), or on a cumulative code that plus this payroll's earlier pay in the tax
+    year, taken the same way (a K code adds the allowance instead);
+  - tax = 20% up to ⌈basic-rate band × *m* ÷ 12⌉, 40% up to ⌈additional-rate threshold × *m* ÷
+    12⌉ (in taxable pay, as the bands in §11 are), 45% above; BR, D0 and D1 tax everything at one rate; NT
     nothing;
   - this payment's tax = that − the tax already paid in the year (cumulative codes; negative is a
-    refund). A K code's is at most half of *G*.
-- **Pension**: the latest payslip's pension ÷ its gross × *G*, when it had one.
+    refund). A K code's is at most half of the pay taxed.
+- **Pension**: the latest payslip's pension ÷ its gross × *G*, to the penny, when it had one.
 - **Student loan**: not estimated; said when the latest payslip had one.
 - **Take-home** = *G* − tax − NI − pension, when tax and NI are both estimated.
 - **Paid at once**: when one payment pays two months or more, the same deductions with each

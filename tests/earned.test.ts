@@ -8,8 +8,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { payByEmployer } from '../src/server/analytics/allowances';
 import { Coverage } from '../src/server/analytics/coverage';
-import { earnedPay, effectiveEarned, inferPayroll, owedPay } from '../src/server/analytics/earned';
-import { pay } from '../src/server/analytics/pay';
+import { earnedPay, effectiveEarned, estimateDeductions, inferPayroll, owedPay } from '../src/server/analytics/earned';
+import { pay, type PayPeriod } from '../src/server/analytics/pay';
 import { figureId, transactionId } from '../src/server/ids';
 import { Store } from '../src/server/store';
 import type { Account, Figure, Transaction } from '../src/shared/schema';
@@ -94,7 +94,31 @@ describe('earned pay', () => {
     expect(slips).toBe(2);
     await store.addFigures([earned('2026-09', 900)], 'test: sept');
     const x = earnedPay(store, '2026-09-26')[0]!.expected.at(-1)!;
-    expect(x.estimate.basis).toBe('BR, as your last payslip shows');
+    // Cumulatively, BR on the year's pay would not give the £60, so it is worked on this pay alone.
+    expect(x.estimate.basis).toBe('BR M1: the code your last payslip shows, on the basis that gives its tax');
+    // BR on this payment alone: 20% of the £3,020 owed (July, August and September).
+    expect(x).toMatchObject({ gross: 3020, estimate: { tax: 604 } });
+  });
+
+  it('a printed code with no M1 is still worked month by month, pension before tax, when that is what gives its tax', async () => {
+    // September pays July and August (£2,120), 5% pension. 811L month 1 on £2,014 after the pension
+    // gives £267.40; cumulatively it would have refunded July's £54.20.
+    await store.addFigures(payslip('2026-09', '2026-09-24', { gross_pay: 2120, tax_deducted: 267.4, national_insurance: 77.76, pension_contribution_employee: 106 }, { taxCode: '811L' }), 'test: sept');
+    await store.addFigures([earned('2026-09', 900)], 'test: sept work');
+    const x = earnedPay(store, '2026-10-01')[0]!.expected.at(-1)!;
+    expect(x).toMatchObject({ month: '2026-10', gross: 900 });
+    // £900 − £45 pension − £676.58 allowance = £178 at 20%; under the NI threshold. Cumulatively it
+    // would have been a £321.60 refund, and take-home more than the gross.
+    expect(x.estimate).toMatchObject({ tax: 35.6, ni: 0, pension: 45, net: 819.4, basis: '811L M1, pension taken before tax: the code your last payslip shows, on the basis that gives its tax' });
+    expect(x.estimate.notes.some((n) => n.includes('may be off'))).toBe(false);
+  });
+
+  it('a printed code that gives the payslip’s tax on no basis is used as printed, and said to be unchecked', async () => {
+    await store.addFigures(payslip('2026-09', '2026-09-24', { gross_pay: 2120, tax_deducted: 999 }, { taxCode: '1257L' }), 'test: sept');
+    await store.addFigures([earned('2026-09', 900)], 'test: sept work');
+    const x = earnedPay(store, '2026-10-01')[0]!.expected.at(-1)!;
+    expect(x.estimate.basis).toBe('1257L, as your last payslip shows');
+    expect(x.estimate.notes).toContain('The tax code your last payslip shows does not give its tax, cumulatively or month by month: the tax here may be off.');
   });
 
   it('when the payslip comes, the run it adds up to is paid, and nothing is owed', async () => {
@@ -169,5 +193,67 @@ describe('earned pay', () => {
     expect(inferPayroll(fresh, [{ kind: 'earned_pay', payer: SHEET, periodEnd: '2026-06-30', amount: 1320 }]).get(SHEET)).toBe(PAYROLL);
     expect(inferPayroll(fresh, [{ kind: 'earned_pay', payer: SHEET, periodEnd: '2026-06-30', amount: 1000 }]).has(SHEET)).toBe(false);
     fresh.stopWatching();
+  });
+});
+
+describe('the tax basis from the payslips', () => {
+  const slip = (payDate: string, gross: number, tax: number, taxCode: string, pension: number | null = null, periodEnd = payDate): PayPeriod => ({
+    key: 'p',
+    payer: PAYROLL,
+    names: [PAYROLL],
+    payrollNumbers: [],
+    figures: [{ taxCode } as Figure],
+    gross,
+    tax,
+    ni: 0,
+    pension,
+    studentLoan: null,
+    expectedNet: null,
+    periodEnd,
+    payDate,
+    from: payDate,
+    to: payDate,
+  });
+
+  it('the basis that gives the tax exactly beats one only within £1', () => {
+    // £1,320 with £4 pension before tax: £1,316 − £1,048.25 → £267 → £53.40 (£54.20 with it left in).
+    const x = estimateDeductions([slip('2026-07-24', 1320, 53.4, '1257L M1', 4)], 1320, '2026-08-24');
+    expect(x.basis).toBe('1257L M1, pension taken before tax: the code your last payslip shows, on the basis that gives its tax');
+    expect(x.tax).toBe(53.4);
+  });
+
+  it('when the payslips fit two bases that tax this payment differently, it says so', () => {
+    // April's £900 is untaxed either way; May's £1,500 is £60.60 cumulatively, £90.20 month by month.
+    const x = estimateDeductions([slip('2026-04-24', 900, 0, '1257L')], 1500, '2026-05-22');
+    expect(x.tax).toBe(60.6);
+    expect(x.notes).toContain('Your payslips fit more than one way of working the tax (1257L cumulatively; 1257L month 1), and they give different tax here: this uses the first.');
+  });
+
+  it('a bare code read as month 1 on one payslip alone is said to rest on it', () => {
+    // £1,500 in July taxed £90.20: month 1 (cumulatively it would be nothing, unless an earlier job's pay is carried in).
+    const x = estimateDeductions([slip('2026-07-24', 1500, 90.2, '1257L')], 1500, '2026-08-24');
+    expect(x.basis).toBe('1257L M1: the code your last payslip shows, on the basis that gives its tax');
+    expect(x.notes.some((n) => n.startsWith('Only one payslip shows this code worked month by month'))).toBe(true);
+    // Two payslips worked the same way settle it.
+    const y = estimateDeductions([slip('2026-06-24', 1500, 90.2, '1257L'), slip('2026-07-24', 1500, 90.2, '1257L')], 1500, '2026-08-24');
+    expect(y.notes.some((n) => n.startsWith('Only one payslip'))).toBe(false);
+    // April's untaxed £900 fits either way, so it does not count: July alone tells month 1 apart.
+    const z = estimateDeductions([slip('2026-04-24', 900, 0, '1257L'), slip('2026-07-24', 1500, 90.2, '1257L')], 1500, '2026-08-24');
+    expect(z.basis).toBe('1257L M1: the code your last payslip shows, on the basis that gives its tax');
+    expect(z.notes.some((n) => n.startsWith('Only one payslip'))).toBe(true);
+  });
+
+  it('two payslips paid the same day count one after the other', () => {
+    // Paid together on 24 July (month 4, allowance £4,193): June's £3,144.75 untaxed, then July's
+    // £1,500 at £90.20 cumulatively. Month 1 would have taxed June's £419.20, so it is cumulative.
+    const x = estimateDeductions([slip('2026-07-24', 1500, 90.2, '1257L', null, '2026-07-31'), slip('2026-07-24', 3144.75, 0, '1257L', null, '2026-06-30')], 1000, '2026-08-24');
+    expect(x.basis).toBe('1257L, as your last payslip shows');
+  });
+
+  it('paid at once with the pension before tax: each month’s pay less its pension, taxed alone', () => {
+    // £2,000 less £100 pension: £1,900 − £1,048.25 → £851 → £170.20. Apart: £1,140 → £18.20, £760 → £0.
+    const x = estimateDeductions([slip('2026-07-24', 2000, 170.2, '1257L M1', 100)], 2000, '2026-08-24', [1200, 800]);
+    expect(x.tax).toBe(170.2);
+    expect(x.apart).toMatchObject({ tax: 18.2, extraTax: 152 });
   });
 });

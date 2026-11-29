@@ -4,7 +4,7 @@
 
 import type { EarnedPayroll, EarnedPeriod, ExpectedPay, OwedPay } from '../../shared/api';
 import { addDays, addMonths, endOfMonth, formatMonth, makeDate, today, weekday, type ISODate } from '../../shared/dates';
-import { formatMoney, fromMinor, toMinor } from '../../shared/money';
+import { formatMoney, fromMinor, mulDivRound, toMinor } from '../../shared/money';
 import { employeeNi, parseTaxCode, payeTax, standardTaxCode, type TaxCode } from '../../shared/paye';
 import type { DraftFigure, Figure, Transaction } from '../../shared/schema';
 import { taxYear, taxYearOf } from '../../shared/uk';
@@ -93,59 +93,141 @@ function dayOf(month: string, day: number): ISODate {
 
 interface Basis {
   code: TaxCode;
-  /** In words: "1257L M1, as your last payslip shows" or "1257L M1, which matches your last payslip’s tax". */
+  /** The payroll takes the pension off pay before tax (a net pay arrangement). */
+  pensionBeforeTax: boolean;
+  /** In words: "1257L M1, as your last payslip shows" or "1257L M1, which gives your last payslip’s tax". */
   label: string;
+  /** The basis does not give the last payslip's tax: said beside the estimate. */
+  unchecked?: true;
+  /** A bare printed code read as month 1 on fewer than two payslips that tell it from cumulative (pay from an earlier job carried in could look the same). */
+  thin?: true;
+  /** Other bases the payslips fit as well, by which the tax may differ. */
+  alike?: Basis[];
 }
 
-/** Pay and tax with this payroll earlier in the tax year of `payDate`. */
-function yearToDate(slips: PayPeriod[], payDate: ISODate): { pay: number; tax: number } {
+/** A payslip's pay that is taxed: its gross, less its pension when that is taken before tax. */
+const taxablePay = (s: Pick<PayPeriod, 'gross' | 'pension'>, pensionBeforeTax: boolean) => toMinor(s.gross ?? 0) - (pensionBeforeTax ? toMinor(s.pension ?? 0) : 0);
+
+/**
+ * Taxable pay and tax with this payroll earlier in the tax year of `payDate`: before `slip` (paid
+ * earlier, or the same day for an earlier period), else every payslip paid by then.
+ */
+function yearToDate(slips: PayPeriod[], payDate: ISODate, pensionBeforeTax: boolean, slip?: PayPeriod): { pay: number; tax: number } {
   const ty = taxYearOf(payDate);
   let pay = 0;
   let tax = 0;
   for (const s of slips) {
     const d = s.payDate ?? s.periodEnd;
-    if (!d || d < ty.start || d >= payDate) continue;
-    pay += toMinor(s.gross ?? 0);
+    if (!d || d < ty.start || d > payDate || s === slip) continue;
+    if (slip && d === payDate && slipEnd(s) >= slipEnd(slip)) continue;
+    pay += taxablePay(s, pensionBeforeTax);
     tax += toMinor(s.tax ?? 0);
   }
   return { pay: fromMinor(pay), tax: fromMinor(tax) };
 }
 
+/** The tax `code` takes from a payslip, with or without its pension taken off first. */
+function slipTax(slips: PayPeriod[], slip: PayPeriod, code: TaxCode, pensionBeforeTax: boolean): number | null {
+  const payDate = slip.payDate ?? slip.periodEnd!;
+  const ytd = yearToDate(slips, payDate, pensionBeforeTax, slip);
+  return payeTax({ gross: fromMinor(taxablePay(slip, pensionBeforeTax)), payDate, code, previousPay: ytd.pay, previousTax: ytd.tax });
+}
+
+const asMonth1 = (c: TaxCode): TaxCode => (c.cumulative ? { ...c, code: `${c.code} M1`, cumulative: false } : c);
+const printedCode = (s: PayPeriod) => {
+  const printed = s.figures.map((f) => f.taxCode).find(Boolean);
+  return printed ? parseTaxCode(printed) : null;
+};
+const tolerance = BASIS_TOLERANCE_POUNDS * 100;
+
 /**
- * The tax basis the payroll uses: the code its last payslip prints, else the standard code, month 1
- * or cumulative, whichever gives that payslip's tax. Null when nothing reproduces it.
+ * The tax basis the payroll uses, judged by its last payslip with pay and tax and the others that
+ * tax year printing the same code (or, with none printed, none). The candidates: the code the last
+ * payslip prints (cumulative, then month 1, unless it is printed as month 1), else the standard code
+ * (month 1, then cumulative); each with the pension left in the taxed pay, then taken off before tax.
+ * Of those that give the last payslip's tax within £1, the one that gives the most of those
+ * payslips' tax within £1, then the least error over them all, then the first. A printed code that
+ * gives the tax on no basis is still used, as printed, and said to. Null when nothing gives it.
  */
 export function taxBasis(slips: PayPeriod[]): Basis | null {
-  const last = [...slips].filter((s) => s.gross !== null && toMinor(s.gross) > 0 && s.tax !== null).sort((a, b) => slipEnd(a).localeCompare(slipEnd(b))).at(-1);
+  const withTax = [...slips].filter((s) => s.gross !== null && toMinor(s.gross) > 0 && s.tax !== null).sort((a, b) => slipEnd(a).localeCompare(slipEnd(b)));
+  const last = withTax.at(-1);
   if (!last) return null;
-  const printed = last.figures.map((f) => f.taxCode).find(Boolean);
-  const code = printed ? parseTaxCode(printed) : null;
-  if (code) return { code, label: `${code.code}, as your last payslip shows` };
+  const parsed = printedCode(last);
   const payDate = last.payDate ?? last.periodEnd!;
-  const ytd = yearToDate(slips, payDate);
-  for (const cumulative of [false, true]) {
-    const c = standardTaxCode(taxYearOf(payDate), cumulative);
-    const tax = payeTax({ gross: last.gross!, payDate, code: c, previousPay: ytd.pay, previousTax: ytd.tax });
-    if (tax !== null && Math.abs(toMinor(tax) - toMinor(last.tax!)) <= BASIS_TOLERANCE_POUNDS * 100) return { code: c, label: `${c.code}, which gives your last payslip’s tax` };
+  const ty = taxYearOf(payDate);
+  const judged = withTax.filter((s) => {
+    const d = s.payDate ?? s.periodEnd!;
+    return d >= ty.start && d <= ty.end && (printedCode(s)?.code ?? null) === (parsed?.code ?? null);
+  });
+  const codes = parsed ? (parsed.cumulative ? [parsed, asMonth1(parsed)] : [parsed]) : [standardTaxCode(ty, false), standardTaxCode(ty, true)];
+  const pensionWays = last.pension !== null && toMinor(last.pension) > 0 ? [false, true] : [false];
+  const fits: { basis: Basis; each: boolean[]; fitted: number; error: number }[] = [];
+  /** Which judged payslips' tax each cumulative candidate gives, fitting the last payslip or not. */
+  const cumulativeFits: boolean[][] = [];
+  for (const code of codes) {
+    for (const pensionBeforeTax of pensionWays) {
+      const errors = judged.map((s) => {
+        const tax = slipTax(slips, s, code, pensionBeforeTax);
+        return tax === null ? null : Math.abs(toMinor(tax) - toMinor(s.tax!));
+      });
+      const each = errors.map((e) => e !== null && e <= tolerance);
+      if (code.cumulative) cumulativeFits.push(each);
+      if (!each.at(-1)) continue;
+      const pension = pensionBeforeTax ? ', pension taken before tax' : '';
+      const label = !parsed
+        ? `${code.code}${pension}, which gives your last payslip’s tax`
+        : code === parsed && !pensionBeforeTax
+          ? `${code.code}, as your last payslip shows`
+          : `${code.code}${pension}: the code your last payslip shows, on the basis that gives its tax`;
+      fits.push({ basis: { code, pensionBeforeTax, label }, each, fitted: each.filter(Boolean).length, error: errors.reduce<number>((t, e) => t + (e ?? 0), 0) });
+    }
   }
-  return null;
+  if (!fits.length) return parsed ? { code: parsed, pensionBeforeTax: false, label: `${parsed.code}, as your last payslip shows`, unchecked: true } : null;
+  const ranked = fits.map((f, i) => ({ ...f, i })).sort((a, b) => b.fitted - a.fitted || a.error - b.error || a.i - b.i);
+  const best = ranked[0]!;
+  const alike = ranked.slice(1).filter((f) => f.fitted === best.fitted && f.error === best.error).map((f) => f.basis);
+  // Month 1 on a bare code: the payslips it gives the tax of and no cumulative candidate does.
+  const telling = best.each.filter((ok, i) => ok && !cumulativeFits.some((c) => c[i])).length;
+  return {
+    ...best.basis,
+    ...(alike.length ? { alike } : {}),
+    ...(parsed?.cumulative && !best.basis.code.cumulative && telling < 2 ? { thin: true as const } : {}),
+  };
 }
+
+/** A basis in a few words: "693L month 1, pension before tax". */
+const basisWords = (b: Basis) => `${b.code.code.replace(/ (?:W1\/M1|M1|W1|X)$/, '')} ${b.code.cumulative ? 'cumulatively' : 'month 1'}${b.pensionBeforeTax ? ', pension before tax' : ''}`;
 
 /** What the payroll should take from `gross` paid on `payDate`, by the basis its payslips show. */
 export function estimateDeductions(slips: PayPeriod[], gross: number, payDate: ISODate, months: number[] = []): ExpectedPay['estimate'] & { apart: ExpectedPay['apart'] } {
   const notes: string[] = [];
   const ni = employeeNi(gross, payDate);
   if (ni === null) notes.push(`NI is not worked out for ${taxYearOf(payDate).label}.`);
+  const last = [...slips].filter((s) => s.gross !== null && toMinor(s.gross) > 0).sort((a, b) => slipEnd(a).localeCompare(slipEnd(b))).at(-1);
+  const share = last && last.pension !== null && toMinor(last.pension) > 0 ? { pension: last.pension, gross: last.gross! } : null;
+  /** The pension on `pay`: the same share of it as on the last payslip. */
+  const pensionOn = (pay: number) => (share ? fromMinor(mulDivRound(toMinor(pay), toMinor(share.pension), toMinor(share.gross))) : 0);
+  const pension = share ? pensionOn(gross) : null;
+  if (share) notes.push(`Pension: the same share of pay as on the last payslip (${formatMoney(share.pension)} of ${formatMoney(share.gross)}).`);
   const basis = taxBasis(slips);
-  const ytd = yearToDate(slips, payDate);
-  const tax = basis ? payeTax({ gross, payDate, code: basis.code, previousPay: ytd.pay, previousTax: ytd.tax }) : null;
+  const taxed = (b: Basis | null, pay: number) => (b?.pensionBeforeTax ? fromMinor(toMinor(pay) - toMinor(pensionOn(pay))) : pay);
+  /** The tax on this payment by a basis. */
+  const taxBy = (b: Basis) => {
+    const ytd = yearToDate(slips, payDate, b.pensionBeforeTax);
+    return payeTax({ gross: taxed(b, gross), payDate, code: b.code, previousPay: ytd.pay, previousTax: ytd.tax });
+  };
+  const tax = basis ? taxBy(basis) : null;
   if (!basis) notes.push('Tax is not estimated: no payslip from this payroll shows a tax code, or tax that a standard code gives.');
   else if (tax === null) notes.push('Tax is not estimated for a Scottish tax code.');
-  const last = [...slips].filter((s) => s.gross !== null && toMinor(s.gross) > 0).sort((a, b) => slipEnd(a).localeCompare(slipEnd(b))).at(-1);
-  let pension: number | null = null;
-  if (last && last.pension !== null && toMinor(last.pension) > 0) {
-    pension = fromMinor(Math.round((toMinor(gross) * toMinor(last.pension)) / toMinor(last.gross!)));
-    notes.push(`Pension: the same share of pay as on the last payslip (${formatMoney(last.pension)} of ${formatMoney(last.gross!)}).`);
+  else {
+    if (basis.unchecked) notes.push('The tax code your last payslip shows does not give its tax, cumulatively or month by month: the tax here may be off.');
+    const differ = (basis.alike ?? []).filter((b) => {
+      const t = taxBy(b);
+      return t !== null && Math.abs(toMinor(t) - toMinor(tax)) > tolerance;
+    });
+    if (differ.length) notes.push(`Your payslips fit more than one way of working the tax (${[basis, ...differ].map((b) => basisWords(b)).join('; ')}), and they give different tax here: this uses the first.`);
+    if (basis.thin) notes.push('Only one payslip shows this code worked month by month: if the payroll works it cumulatively, with pay from an earlier job this tax year carried in, the tax will differ.');
   }
   if (last && last.studentLoan !== null && toMinor(last.studentLoan) > 0) notes.push('A student loan deduction is likely, as on your last payslip; it is not estimated.');
   const net = tax !== null && ni !== null ? fromMinor(toMinor(gross) - toMinor(tax) - toMinor(ni) - toMinor(pension ?? 0)) : null;
@@ -154,7 +236,7 @@ export function estimateDeductions(slips: PayPeriod[], gross: number, payDate: I
   let apart: ExpectedPay['apart'] = null;
   if (months.length > 1) {
     const niApart = ni === null ? null : months.reduce((s, m) => s + toMinor(employeeNi(m, payDate) ?? 0), 0);
-    const taxApart = tax === null || !basis ? null : basis.code.cumulative ? toMinor(tax) : months.reduce((s, m) => s + toMinor(payeTax({ gross: m, payDate, code: basis.code }) ?? 0), 0);
+    const taxApart = tax === null || !basis ? null : basis.code.cumulative ? toMinor(tax) : months.reduce((s, m) => s + toMinor(payeTax({ gross: taxed(basis, m), payDate, code: basis.code }) ?? 0), 0);
     apart = {
       ni: niApart === null ? null : fromMinor(niApart),
       tax: taxApart === null ? null : fromMinor(taxApart),

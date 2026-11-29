@@ -13,7 +13,7 @@ export interface TaxCode {
   /** As written, tidied: "1257L M1". */
   code: string;
   /**
-   * allowance: a personal allowance of `number` × 10 + 9 a year (L, M, N, T codes, and 0T);
+   * allowance: a personal allowance of `number` × 10 + 9 a year (L, M, N, T codes; 0T none);
    * k: that much added to pay instead; br, d0, d1: all pay at the basic, higher or additional rate;
    * nt: no tax.
    */
@@ -26,21 +26,17 @@ export interface TaxCode {
 
 /** Read a PAYE tax code: "1257L", "1257L M1", "K475", "BR", "S1257L", "C1257L X". Null when it is not one. */
 export function parseTaxCode(input: string): TaxCode | null {
-  let s = input.toUpperCase().replace(/\s+/g, ' ').trim();
+  let s = input.toUpperCase().replace(/[\s()]+/g, '');
   if (!s) return null;
-  let cumulative = true;
-  const nonCumulative = /\s*(?:W1|M1|X|W1\/M1)$/.exec(s);
-  if (nonCumulative) {
-    cumulative = false;
-    s = s.slice(0, nonCumulative.index).trim();
-  }
-  s = s.replace(/\s+/g, '');
+  const nonCumulative = /(?:W1\/M1|W1|M1|X)$/.exec(s);
+  const cumulative = !nonCumulative;
+  if (nonCumulative) s = s.slice(0, nonCumulative.index);
+  const code = nonCumulative ? `${s} ${nonCumulative[0]}` : s;
   let region: TaxCode['region'] = 'ruk';
   if (/^[SC](?=\d|K|BR|D\d|NT|0T)/.test(s)) {
     region = s[0] === 'S' ? 'scotland' : 'wales';
     s = s.slice(1);
   }
-  const code = input.toUpperCase().replace(/\s+/g, '').replace(/(W1|M1|X)$/, ' $1');
   let m: RegExpExecArray | null;
   if ((m = /^(\d{1,5})[LMNT]$/.exec(s))) return { code, kind: 'allowance', number: Number(m[1]), cumulative, region };
   if (s === '0T') return { code, kind: 'allowance', number: 0, cumulative, region };
@@ -65,8 +61,10 @@ export function taxMonth(date: ISODate): number {
   return ((month - (day >= 6 ? 4 : 5) + 12) % 12) + 1;
 }
 
-/** A code's allowance (or, for K, the pay added) for `months` months, in pence: (n × 10 + 9) × months ÷ 12. */
-function allowanceMinor(number: number, months: number): number {
+/** A code's allowance (or, for K, the pay added) for `months` months, in pence: (n × 10 + 9) × months ÷ 12; 0T none. */
+function allowanceMinor(code: TaxCode, months: number): number {
+  if (/^[SC]?0T\b/.test(code.code)) return 0;
+  const number = code.number;
   return Math.round(((number * 10 + 9) * 100 * months) / 12);
 }
 
@@ -83,7 +81,7 @@ export interface PayeInput {
 /**
  * PAYE income tax on one month's pay, in pounds (negative: a refund). Taxable pay is rounded down to
  * whole pounds; the bands are the year's, pro rata to the months counted (rounded up to whole
- * pounds). A K code's tax is capped at half the month's pay. Null for a Scottish code.
+ * pounds). A K code's tax is capped at half the pay it is given. Null for a Scottish code.
  */
 export function payeTax(input: PayeInput): number | null {
   const { code } = input;
@@ -100,10 +98,10 @@ export function payeTax(input: PayeInput): number | null {
     const r = code.kind === 'br' ? p.incomeTaxRates.basic : code.kind === 'd0' ? p.incomeTaxRates.higher : p.incomeTaxRates.additional;
     dueMinor = rate(r, Math.floor(Math.max(0, payMinor) / 100));
   } else {
-    const adjust = allowanceMinor(code.number, months);
+    const adjust = allowanceMinor(code, months);
     const taxable = Math.max(0, Math.floor((code.kind === 'k' ? payMinor + adjust : payMinor - adjust) / 100));
     const basicTop = Math.ceil((p.basicRateLimit * months) / 12);
-    const higherTop = Math.ceil(((p.additionalRateThreshold - p.personalAllowance) * months) / 12);
+    const higherTop = Math.ceil((p.additionalRateThreshold * months) / 12);
     dueMinor =
       rate(p.incomeTaxRates.basic, Math.min(taxable, basicTop)) +
       rate(p.incomeTaxRates.higher, Math.max(0, Math.min(taxable, higherTop) - basicTop)) +

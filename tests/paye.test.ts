@@ -16,6 +16,8 @@ describe('tax codes', () => {
     expect(parseTaxCode('BR')).toMatchObject({ kind: 'br' });
     expect(parseTaxCode('D0')).toMatchObject({ kind: 'd0' });
     expect(parseTaxCode('0T M1')).toMatchObject({ kind: 'allowance', number: 0, cumulative: false });
+    expect(parseTaxCode('1100T (W1/M1)')).toMatchObject({ code: '1100T W1/M1', number: 1100, cumulative: false });
+    expect(parseTaxCode('c1100l w1/m1')).toMatchObject({ code: 'C1100L W1/M1', region: 'wales', cumulative: false });
     expect(parseTaxCode('NT')).toMatchObject({ kind: 'nt' });
     expect(parseTaxCode('S1257L')).toMatchObject({ region: 'scotland', number: 1257 });
     expect(parseTaxCode('C1257L')).toMatchObject({ region: 'wales', number: 1257 });
@@ -60,6 +62,15 @@ describe('PAYE on a month’s pay', () => {
     // K475 adds £396.58 a month: £1,396 taxable → £279.20, under half of £1,000.
     expect(payeTax({ gross: 1000, payDate: '2026-07-24', code: parseTaxCode('K475 M1')! })).toBe(279.2);
     expect(payeTax({ gross: 100, payDate: '2026-07-24', code: parseTaxCode('K475 M1')! })).toBe(50);
+  });
+
+  it('0T has no allowance, and the 45% band starts at the additional-rate threshold in taxable pay', () => {
+    expect(payeTax({ gross: 1000, payDate: '2026-07-24', code: parseTaxCode('0T M1')! })).toBe(200);
+    expect(payeTax({ gross: 1000, payDate: '2026-07-24', code: parseTaxCode('C0T')! })).toBe(200);
+    // Any other code numbered 0 keeps the + 9: £0.75 a month.
+    expect(payeTax({ gross: 1000, payDate: '2026-07-24', code: parseTaxCode('0L M1')! })).toBe(199.8);
+    // £12,000 − £1,048.25 = £10,951: £3,142 at 20%, to £10,429 (£125,140 ÷ 12) at 40%, £522 at 45%.
+    expect(payeTax({ gross: 12000, payDate: '2026-07-24', code: m1 })).toBe(3778.1);
   });
 
   it('a Scottish code is not worked out', () => {
