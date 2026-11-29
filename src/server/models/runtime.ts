@@ -46,10 +46,12 @@ export class ModelRuntime {
   async run(req: UnifiedModelRequest, settings: Pick<Settings, 'models'>): Promise<UnifiedModelResult> {
     this.assertAuthorized(req.providerId, req.task, settings);
     const provider = this.registry.get(req.providerId)!;
+    // Derive driver privacy strictly from the task definition so a caller flag can never disagree with authorization.
+    const privacy = TASKS[req.task].privacy;
     const signals = [this.shutdown.signal, stopSignal(req.signal, req.transcript)].filter((s): s is AbortSignal => Boolean(s));
     const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
     if (signal?.aborted) throw new Error('Cancelled');
-    return provider.run({ ...req, signal });
+    return provider.run({ ...req, privacy, signal });
   }
 
   hasLocalProviderFor(task: TaskKind): boolean {

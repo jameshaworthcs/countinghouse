@@ -135,6 +135,7 @@ export class OpenAiCompatProvider implements ModelProvider {
     try {
       const res = await fetcher(`${this.baseUrl}/models`, {
         method: 'GET',
+        redirect: 'error',
         headers: this.opts.apiKey ? { authorization: `Bearer ${this.opts.apiKey}`, ...(this.opts.extraHeaders ?? {}) } : (this.opts.extraHeaders ?? {}),
         signal: AbortSignal.timeout(10_000),
       });
@@ -183,7 +184,8 @@ export class OpenAiCompatProvider implements ModelProvider {
     for (let attempt = 0; attempt < 3; attempt++) {
       if (signal?.aborted) throw new Error('Cancelled');
       try {
-        const res = await fetcher(url, { ...init, ...(signal ? { signal } : {}) });
+        // Reject HTTP redirects (307/308) so authenticated/data-bearing POSTs never cross origins.
+        const res = await fetcher(url, { ...init, redirect: 'error', ...(signal ? { signal } : {}) });
         if (!RETRYABLE_STATUS.has(res.status) || attempt === 2) return res;
         await res.text().catch(() => '');
       } catch (err) {
@@ -192,16 +194,16 @@ export class OpenAiCompatProvider implements ModelProvider {
       }
       const delayMs = 500 * 2 ** attempt;
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(resolve, delayMs);
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(new Error('Cancelled'));
+        };
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, delayMs);
         timer.unref();
-        signal?.addEventListener(
-          'abort',
-          () => {
-            clearTimeout(timer);
-            reject(new Error('Cancelled'));
-          },
-          { once: true },
-        );
+        signal?.addEventListener('abort', onAbort, { once: true });
       });
     }
     throw lastErr instanceof Error ? lastErr : new ProviderUnavailableError(`${this.meta.label} request failed`);
@@ -325,6 +327,7 @@ export class OpenAiCompatProvider implements ModelProvider {
       let text = '';
       let reasoning = '';
       let modelUsed = req.model;
+      let finishReason: string | null | undefined;
       let rawUsage: OpenAiChatResponse['usage'];
 
       const contentType = res.headers.get('content-type') ?? '';
@@ -347,7 +350,9 @@ export class OpenAiCompatProvider implements ModelProvider {
               const chunk = JSON.parse(data) as OpenAiStreamChunk;
               if (chunk.model) modelUsed = chunk.model;
               if (chunk.usage) rawUsage = chunk.usage;
-              const delta = chunk.choices?.[0]?.delta;
+              const choice = chunk.choices?.[0];
+              if (choice?.finish_reason) finishReason = choice.finish_reason;
+              const delta = choice?.delta;
               if (delta) {
                 const r = delta.reasoning_content ?? delta.reasoning ?? '';
                 const c = delta.content ?? '';
@@ -366,7 +371,9 @@ export class OpenAiCompatProvider implements ModelProvider {
         const data = (await res.json()) as OpenAiChatResponse;
         if (data.model) modelUsed = data.model;
         rawUsage = data.usage;
-        const msg = data.choices?.[0]?.message;
+        const choice = data.choices?.[0];
+        finishReason = choice?.finish_reason;
+        const msg = choice?.message;
         text = msg?.content ?? '';
         reasoning = msg?.reasoning_content ?? msg?.reasoning ?? '';
         if (req.onDelta && (text || reasoning)) req.onDelta({ reasoning, content: text });
@@ -374,6 +381,13 @@ export class OpenAiCompatProvider implements ModelProvider {
 
       emitModelInit(sink, { model: modelUsed, tools: [] });
       if (reasoning) emitModelThinking(sink, reasoning);
+
+      if (finishReason === 'length') {
+        throw new ProviderFailedError(`${this.meta.label} output was truncated at max_tokens.`);
+      }
+      if (finishReason === 'content_filter') {
+        throw new ProviderFailedError(`${this.meta.label} declined to answer (content_filter).`);
+      }
 
       let output: unknown;
       if (req.schema) {

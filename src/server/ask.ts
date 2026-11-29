@@ -483,10 +483,10 @@ export class AskService extends EventEmitter {
       try {
         await this.run(c, t, model, signal);
       } catch (err) {
-        // The primary provider could not, and Settings → Models lets a fallback stand in for Ask.
+        // Only fall back when the turn actually ran on the primary engine configured in Settings → Models.
         const summaries = await this.models.registry.summaries();
         const choice = resolveTask('ask', this.store.settings.models.tasks, summaries);
-        const fb = fallbackChoiceOf('ask', choice, this.store.settings);
+        const fb = model.engine === choice.engine ? fallbackChoiceOf('ask', choice, this.store.settings, summaries) : null;
         const fbProvider = fb ? this.models.registry.get(fb.engine) : undefined;
         const fbOk = Boolean(
           fb &&

@@ -1447,13 +1447,22 @@ function ImportName({ rec }: { rec: Rec }) {
   );
 }
 
-/** Are documents read by the local model (Settings → Models)? */
-const readsLocally = (settings: SettingsT) => resolveTask('read-document', settings.models.tasks).engine === 'inference';
+/** Are documents read by a local model (Settings → Models)? */
+const readsLocally = (settings: SettingsT, providers?: SystemResponse['providers']) => {
+  const c = resolveTask(
+    'read-document',
+    settings.models.tasks,
+    providers?.map((p) => ({ meta: p, models: p.models })),
+  );
+  const p = providers?.find((x) => x.id === c.engine);
+  return p ? p.locality === 'local' : c.engine === 'inference';
+};
 
 /**
  * Read it with another provider now: for when the local model is away or could not read it.
  * Picks the configured fallback (if approved and available) or the first approved vision provider,
- * and always names its destination before sending.
+ * and always names its destination before sending. Hidden until `/system` loads so it never
+ * misstates the target destination.
  */
 function ReadWithOther({ rec }: { rec: Rec }) {
   const { data } = useAppData();
@@ -1470,18 +1479,18 @@ function ReadWithOther({ rec }: { rec: Rec }) {
   const shortNameOf = !target || target.id === 'claude-cli' || target.id === 'claude-api' ? 'Claude' : target.label;
   const dest = target?.destination ?? 'Anthropic';
   const redo = useApiMutation(() => api(`/imports/${rec.id}/reprocess`, { body: { engine: engineId, ...(fb && fb.engine === engineId && fb.model ? { model: fb.model } : {}), interrupt: true } }));
-  if (sys.data && !target) return null;
+  if (!sys.data || !target) return null;
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
       <Button
         size="sm"
         variant="secondary"
         loading={redo.isPending}
-        onClick={() => confirm(`Read this document with ${shortNameOf}? ${target?.locality === 'local' ? 'It stays on this machine.' : `It is sent to ${dest}.`}`) && redo.mutate(undefined)}
+        onClick={() => confirm(`Read this document with ${shortNameOf}? ${target.locality === 'local' ? 'It stays on your private network.' : `It is sent to ${dest}.`}`) && redo.mutate(undefined)}
       >
         Read with {shortNameOf} instead
       </Button>
-      <span className="text-[12px] text-ink-3">{target?.locality === 'local' ? 'Stays on this machine.' : `Sends this document to ${dest}.`}</span>
+      <span className="text-[12px] text-ink-3">{target.locality === 'local' ? 'Stays on your private network.' : `Sends this document to ${dest}.`}</span>
       {redo.error && <span className="text-[12px] text-bad-ink">{redo.error.message}</span>}
     </span>
   );

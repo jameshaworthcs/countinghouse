@@ -139,16 +139,20 @@ describe('ModelRegistry & ModelRuntime policy enforcement', () => {
     expect(isFallbackEligibleError(new ProviderFailedError('failed'))).toBe(true);
   });
 
-  it('swaps only within the exact same destinationKey and never across destinations', async () => {
+  it('swaps only within the verified built-in Anthropic pair and never swaps local or cross-destination providers', async () => {
     const cliDown = makeFakeProvider({ id: 'claude-cli', destination: 'Anthropic', destinationKey: 'anthropic', available: false });
     const apiUp = makeFakeProvider({ id: 'claude-api', destination: 'Anthropic', destinationKey: 'anthropic', available: true });
     const agyDown = makeFakeProvider({ id: 'antigravity', destination: 'Google (Antigravity)', destinationKey: 'google-antigravity', available: false });
-    const reg = new ModelRegistry([cliDown, apiUp, agyDown]);
+    const infDown = makeFakeProvider({ id: 'inference', locality: 'local', destination: 'this machine', destinationKey: 'local', available: false });
+    const ollamaUp = makeFakeProvider({ id: 'ollama', locality: 'local', destination: 'this machine', destinationKey: 'local', available: true });
+    const reg = new ModelRegistry([cliDown, apiUp, agyDown, infDown, ollamaUp]);
 
-    // Same destination: claude-cli -> claude-api
-    expect((await reg.resolveSameDestination('claude-cli', 'read-document'))?.meta.id).toBe('claude-api');
+    // Same verified vendor pair: claude-cli -> claude-api
+    expect((await reg.resolveSameDestination('claude-cli', 'read-document', 'sonnet'))?.meta.id).toBe('claude-api');
     // Different destination: antigravity stays antigravity (never silently swaps to Anthropic)
     expect((await reg.resolveSameDestination('antigravity', 'read-document'))?.meta.id).toBe('antigravity');
+    // Local provider never swaps to another local provider (preserves inference queue wait & model catalog)
+    expect((await reg.resolveSameDestination('inference', 'read-document', 'vision-extract'))?.meta.id).toBe('inference');
   });
 
   it('aborts in-flight runs when runtime.close() is called', async () => {
@@ -228,7 +232,7 @@ describe('HTTP routes & JobRunner with ModelRuntime', () => {
     expect(agyPreset?.available).toBe(false);
     expect(agyPreset?.why).toContain('Google (Antigravity)');
 
-    // PUT /api/settings rejects assigning an external provider to a localOnly task.
+    // PUT /api/settings rejects assigning an external provider to a localOnly task or unknown fallback/override providers.
     const badSettingsRes = await req('/api/settings', {
       method: 'PUT',
       headers: { ...CSRF, 'content-type': 'application/json' },
@@ -240,6 +244,18 @@ describe('HTTP routes & JobRunner with ModelRuntime', () => {
       }),
     });
     expect(badSettingsRes.status).toBe(400);
+
+    const badFallbackRes = await req('/api/settings', {
+      method: 'PUT',
+      headers: { ...CSRF, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        models: {
+          allowedDestinations: ['Anthropic'],
+          tasks: { 'read-document': { engine: 'inference', fallback: { engine: 'nonexistent-provider' } } },
+        },
+      }),
+    });
+    expect(badFallbackRes.status).toBe(400);
 
     // Upload a tiny valid PNG so we have a pending import to test reprocess authorization.
     const png1x1 = Buffer.from(

@@ -858,7 +858,7 @@ function SessionView({ d }: { d: SessionDetail }) {
         <Link to={`/sessions/${r.fallbackOf}`} className="font-mono text-[12px] text-accent hover:underline">
           {r.fallbackOf}
         </Link>
-        {r.fallbackReason ? `: the local model could not (${r.fallbackReason})` : ''}
+        {r.fallbackReason ? `: the primary model could not (${r.fallbackReason})` : ''}
       </span>,
     ]);
   if (d.related.some((x) => x.fallbackOf === s.id))

@@ -51,11 +51,23 @@ function shortLabel(p: Pick<ProviderStatusView, 'id' | 'label'>): string {
   return p.label;
 }
 
+const BUILTIN_DEST_ALIASES: Record<string, string[]> = {
+  anthropic: ['anthropic'],
+  'google-antigravity': ['google-antigravity', 'google (antigravity)'],
+};
+
 function isDestAllowed(dest: { destination: string; destinationKey: string }, allowed: string[] | undefined): boolean {
   if (allowed === undefined) return dest.destinationKey === 'anthropic';
   const norm = (v: string) => v.trim().toLowerCase();
-  const want = new Set([norm(dest.destination), norm(dest.destinationKey)]);
-  return allowed.some((d) => want.has(norm(d)));
+  const key = norm(dest.destinationKey);
+  const accepted = new Set([key, ...(BUILTIN_DEST_ALIASES[key] ?? [])]);
+  return allowed.some((d) => accepted.has(norm(d)));
+}
+
+function consentTokenFor(dest: { destination: string; destinationKey: string }): string {
+  // Built-in external destinations use readable labels; declarative endpoints persist canonical origin keys.
+  if (dest.destinationKey === 'anthropic' || dest.destinationKey === 'google-antigravity') return dest.destination;
+  return dest.destinationKey;
 }
 
 function defaultModelForProvider(p: ProviderStatusView, task: TaskKind): string {
@@ -329,9 +341,10 @@ export function ModelsCard({ s, setS, sys }: { s: Settings; setS: (s: Settings) 
   const toggleDestination = (dest: { destination: string; destinationKey: string }, allow: boolean) => {
     const current = s.models.allowedDestinations ?? ['Anthropic'];
     const norm = (v: string) => v.trim().toLowerCase();
-    const matches = new Set([norm(dest.destination), norm(dest.destinationKey)]);
+    const key = norm(dest.destinationKey);
+    const matches = new Set([key, ...(BUILTIN_DEST_ALIASES[key] ?? [])]);
     const filtered = current.filter((d) => !matches.has(norm(d)));
-    const next = allow ? [...filtered, dest.destination] : filtered;
+    const next = allow ? [...filtered, consentTokenFor(dest)] : filtered;
     setS({ ...s, models: { ...s.models, allowedDestinations: next } });
   };
 

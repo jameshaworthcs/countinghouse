@@ -102,21 +102,28 @@ export class ClaudeCliProvider implements ModelProvider {
       ? ['-p', prompt, ...lockedDownArgs({ schema, tools: tools.join(','), model: req.model, effort, systemPrompt: req.systemPrompt })]
       : ['-p', ...lockedDownArgs({ schema, tools: tools.join(','), model: req.model, effort, systemPrompt: req.systemPrompt })];
     const started = Date.now();
-    const { result, stderr, stdout, code } = await runClaudeCli(bin, args, {
-      cwd,
-      timeoutMs: req.timeoutMs ?? 900_000,
-      signal: req.signal,
-      ...(passAsArg ? {} : { input: prompt }),
-      transcript: req.transcript,
-      request: {
-        model: req.model,
-        effort,
-        tools,
-        systemPrompt: req.systemPrompt,
-        prompt,
-        schema,
-      },
-    });
+    let cliOut: Awaited<ReturnType<typeof runClaudeCli>>;
+    try {
+      cliOut = await runClaudeCli(bin, args, {
+        cwd,
+        timeoutMs: req.timeoutMs ?? 900_000,
+        signal: req.signal,
+        ...(passAsArg ? {} : { input: prompt }),
+        transcript: req.transcript,
+        request: {
+          model: req.model,
+          effort,
+          tools,
+          systemPrompt: req.systemPrompt,
+          prompt,
+          schema,
+        },
+      });
+    } catch (err) {
+      if (req.signal?.aborted || (err as Error).message === 'Cancelled') throw err;
+      throw new ProviderUnavailableError(`claude CLI error: ${(err as Error).message.slice(0, 300)}`);
+    }
+    const { result, stderr, stdout, code } = cliOut;
     if (!result) throw new ProviderFailedError(`claude CLI returned no JSON (exit ${code}). ${(stderr || stdout).trim().slice(0, 500)}`);
     if (result.is_error || result.structured_output === undefined || (result.subtype !== 'success' && result.subtype !== undefined)) {
       throw new ProviderFailedError(`claude CLI failed (${result.subtype ?? 'error'}): ${(result.result ?? stderr).slice(0, 500)}`);

@@ -65,6 +65,8 @@ export interface ProviderCapabilities {
   reasoning: ReasoningMode;
   /** Whether files are delivered inline (base64/data URI) or staged in a scratch directory. */
   fileMode: 'inline' | 'scratch-dir';
+  /** False when this provider lacks a verified isolation boundary for personal financial data (public tasks only). */
+  personalEligible?: boolean;
 }
 
 export interface ModelDescriptor {

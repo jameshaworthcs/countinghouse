@@ -141,7 +141,7 @@ function EngineLine() {
       ) : provider ? (
         <span className="text-ink-2">
           {provider.locality === 'local'
-            ? `${provider.id === 'inference' ? 'the local model' : provider.label} (${read.model}${fbName ? `, or ${fbName} when it cannot` : ''}) on this machine, so they stay here`
+            ? `${provider.id === 'inference' ? 'the local model' : provider.label} (${read.model}) on this machine${fbName ? ` (or ${fbName}${fbProvider && fbProvider.locality === 'external' ? `, sending to ${fbProvider.destination},` : ''} when it cannot)` : ', so they stay here'}`
             : `${provider.label}${read.model ? ` (${read.model})` : ''}, which sends them to ${provider.destination}`}
           {provider.id === 'inference' && !provider.available ? ' (not answering now: uploads wait for it)' : ''}
         </span>

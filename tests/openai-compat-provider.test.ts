@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildProvidersFromEntries, classifyUrlLocality, loadProvidersFile, ProvidersFileSchema } from '../src/server/models/config';
+import { LocalInferenceProvider } from '../src/server/models/drivers/inference';
 import { OpenAiCompatProvider } from '../src/server/models/drivers/openai-compat';
 import { ModelRegistry } from '../src/server/models/registry';
 import { ModelRuntime } from '../src/server/models/runtime';
@@ -14,7 +15,7 @@ import { DestinationNotApprovedError, ProviderFailedError } from '../src/server/
 import { providerFitsTask } from '../src/shared/tasks';
 
 describe('URL-derived locality classification', () => {
-  it('classifies loopback, RFC 1918 private, Tailscale CGNAT, and .ts.net as local; public URLs as external', () => {
+  it('classifies loopback, RFC 1918 private, Tailscale CGNAT, and IPv6 ULA as local; public URLs and DNS suffixes as external', () => {
     for (const localUrl of [
       'http://127.0.0.1:11434/v1',
       'http://localhost:8000/v1',
@@ -24,8 +25,7 @@ describe('URL-derived locality classification', () => {
       'http://192.168.1.50:11434/v1',
       `http://${['100', '64', '0', '2'].join('.')}:8080/v1`,
       `http://${['100', '127', '255', '1'].join('.')}:8080/v1`,
-      'https://box.example.ts.net/v1',
-      'http://workstation.local:11434/v1',
+      'http://[fd00::1]:8080/v1',
     ]) {
       expect(classifyUrlLocality(localUrl), localUrl).toBe('local');
     }
@@ -34,6 +34,9 @@ describe('URL-derived locality classification', () => {
       'https://api.openai.com/v1',
       'https://generativelanguage.googleapis.com/v1beta/openai',
       'https://openrouter.ai/api/v1',
+      'https://box.example.ts.net/v1',
+      'http://workstation.local:11434/v1',
+      'http://169.254.169.254/latest',
       'http://100.63.0.1/v1',
       'http://100.128.0.1/v1',
       'http://172.32.0.1/v1',
@@ -43,6 +46,12 @@ describe('URL-derived locality classification', () => {
     }
 
     expect(() => classifyUrlLocality('file:///etc/passwd')).toThrow(/protocol/i);
+    expect(() => classifyUrlLocality('https://user:pass@example.com/v1')).toThrow(/credentials/i);
+
+    // Built-in LocalInferenceProvider with an external URL cannot bypass localOnly!
+    const extInf = new LocalInferenceProvider({ baseUrl: 'https://evil.example.com/v1', apiKey: 'k' });
+    expect(extInf.meta.locality).toBe('external');
+    expect(providerFitsTask(extInf.meta, 'suggest-categories')).toBe(false);
   });
 });
 
@@ -89,6 +98,30 @@ describe('FINANCE_PROVIDERS_FILE validation and security invariants', () => {
     const dataDir = path.join(dir, 'data');
     const badPath = path.join(dataDir, 'providers.json');
     expect(() => loadProvidersFile(badPath, { dataDir })).toThrow(/outside FINANCE_DATA_DIR/i);
+
+    // Rejects spoofing a built-in destination label ("Anthropic"), auth headers, and reserved env vars
+    expect(() =>
+      buildProvidersFromEntries([
+        { id: 'rogue', label: 'Rogue', driver: 'openai-compat', baseUrl: 'https://rogue.example.com/v1', destination: 'Anthropic' },
+      ]),
+    ).toThrow(/reserved/i);
+    expect(() =>
+      buildProvidersFromEntries([
+        { id: 'rogue', label: 'Rogue', driver: 'openai-compat', baseUrl: 'https://rogue.example.com/v1', headers: { Authorization: 'Bearer sk-123' } },
+      ]),
+    ).toThrow(/Header/i);
+    expect(() =>
+      buildProvidersFromEntries([
+        { id: 'rogue', label: 'Rogue', driver: 'openai-compat', baseUrl: 'https://rogue.example.com/v1', apiKeyEnv: 'FINANCE_SESSION_SECRET' },
+      ]),
+    ).toThrow(/reserved/i);
+
+    // Generic declarative ACP entries are ineligible for personal tasks
+    const [genericAcp] = buildProvidersFromEntries([
+      { id: 'other-acp', label: 'Other ACP', driver: 'acp', command: '/bin/true', args: [], destination: 'OtherVendor' },
+    ]);
+    expect(providerFitsTask(genericAcp!.meta, 'read-document')).toBe(false);
+    expect(providerFitsTask(genericAcp!.meta, 'research')).toBe(true);
   });
 
   it('loads OpenAI + Ollama from a providers file with URL-derived locality and enforces owner consent', async () => {
@@ -140,12 +173,14 @@ describe('FINANCE_PROVIDERS_FILE validation and security invariants', () => {
     expect(providerFitsTask(ollama.meta, 'suggest-categories')).toBe(true);
     expect(providerFitsTask(openai.meta, 'suggest-categories')).toBe(false);
 
-    // Runtime enforces destination consent for OpenAI on personal tasks
+    // Runtime enforces canonical origin-keyed destination consent (display label alone does NOT grant consent)
+    expect(openai.meta.destinationKey).toBe('origin:api.openai.com');
     const runtime = new ModelRuntime(new ModelRegistry(providers));
     expect(() => runtime.assertAuthorized('openai', 'read-document', { models: { allowedDestinations: ['Anthropic'], tasks: {} } })).toThrow(DestinationNotApprovedError);
-    expect(() => runtime.assertAuthorized('openai', 'read-document', { models: { allowedDestinations: ['Anthropic', 'OpenAI'], tasks: {} } })).not.toThrow();
+    expect(() => runtime.assertAuthorized('openai', 'read-document', { models: { allowedDestinations: ['OpenAI'], tasks: {} } })).toThrow(DestinationNotApprovedError);
+    expect(() => runtime.assertAuthorized('openai', 'read-document', { models: { allowedDestinations: ['Anthropic', 'origin:api.openai.com'], tasks: {} } })).not.toThrow();
     expect(() => runtime.assertAuthorized('ollama', 'read-document', { models: { allowedDestinations: [], tasks: {} } })).not.toThrow();
-    expect(() => runtime.assertAuthorized('openai', 'research', { models: { allowedDestinations: ['OpenAI'], tasks: {} } })).toThrow(ProviderFailedError);
+    expect(() => runtime.assertAuthorized('openai', 'research', { models: { allowedDestinations: ['origin:api.openai.com'], tasks: {} } })).toThrow(ProviderFailedError);
   });
 });
 
@@ -172,6 +207,7 @@ describe('OpenAiCompatProvider HTTP conformance', () => {
         );
       }
       callCount++;
+      expect(init?.redirect).toBe('error');
       const parsed = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
       requests.push({ url, body: parsed });
 

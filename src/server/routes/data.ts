@@ -1365,14 +1365,35 @@ export function dataRoutes(ctx: AppContext): Hono {
   app.get('/settings', (c) => c.json(store.settings));
   app.put('/settings', async (c) => {
     const next = await readJson(c, SettingsSchema);
+    const validateProviderFor = (engineId: string, task: TaskKind, role: string) => {
+      if (engineId === 'ocr' || engineId === 'off') return;
+      const provider = ctx.models.registry.get(engineId);
+      if (!provider) {
+        throw new StoreError(`Unknown model provider "${engineId}" for ${TASKS[task].label.toLowerCase()} (${role}).`, 400);
+      }
+      if (!providerFitsTask(provider.meta, task)) {
+        throw new StoreError(`Provider "${provider.meta.label}" cannot run ${TASKS[task].label.toLowerCase()} (${role}).`, 400);
+      }
+    };
     for (const [taskKind, choice] of Object.entries(next.models.tasks)) {
-      if (!choice?.engine || choice.engine === 'ocr' || choice.engine === 'off') continue;
-      const provider = ctx.models.registry.get(choice.engine);
-      if (provider && !providerFitsTask(provider.meta, taskKind as TaskKind)) {
-        throw new StoreError(`Provider "${provider.meta.label}" cannot run ${TASKS[taskKind as TaskKind].label.toLowerCase()}.`, 400);
+      if (!choice) continue;
+      const task = taskKind as TaskKind;
+      if (choice.engine) validateProviderFor(choice.engine, task, 'primary');
+      if (choice.fallback && typeof choice.fallback === 'object') {
+        if (TASKS[task].localOnly) {
+          throw new StoreError(`${TASKS[task].label} is local-only and cannot have a fallback provider.`, 400);
+        }
+        validateProviderFor(choice.fallback.engine, task, 'fallback');
+      }
+      for (const ov of choice.overrides ?? []) {
+        validateProviderFor(ov.engine, task, 'institution override');
       }
     }
-    await store.setSettings(next);
+    const normalized =
+      next.models.allowedDestinations === undefined
+        ? { ...next, models: { ...next.models, allowedDestinations: store.settings.models.allowedDestinations ?? [] } }
+        : next;
+    await store.setSettings(normalized);
     return c.json(store.settings);
   });
 

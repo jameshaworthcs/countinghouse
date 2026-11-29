@@ -333,10 +333,11 @@ export class JobRunner extends EventEmitter implements JobQueue {
       .sort((a, b) => Number(b.trigger === 'owner') - Number(a.trigger === 'owner') || a.createdAt.localeCompare(b.createdAt));
     const open = this.budget().open;
     const autoResearch = this.store.settings.agents.autoResearch;
+    const summaries = this.models.registry.cachedSummaries();
     const isLocalTask = (kind: JobKind) => {
       const task = taskOfJob(kind);
       if (!task) return false;
-      const choice = resolveTask(task, this.store.settings.models.tasks);
+      const choice = resolveTask(task, this.store.settings.models.tasks, summaries);
       return this.models.registry.get(choice.engine)?.meta.billing === 'local' || choice.engine === 'inference';
     };
     const runnable = queued.filter((j) => j.trigger === 'owner' || ((open || isLocalTask(j.kind)) && (autoResearch || !RESEARCH_KINDS.has(j.kind))));
@@ -382,96 +383,111 @@ export class JobRunner extends EventEmitter implements JobQueue {
         const st = await this.models.registry.statusOf(choice.engine);
         if (!st.available) throw new Error(`${primaryProvider.meta.label} is not available; this job needs it (${st.detail}).`);
       }
-      job = { ...job, engine: choice.engine, attempts: [] };
-      await this.save(job);
-      const call = { task, models: this.models, settings: this.store.settings, cwd: scratch, prompt, systemPrompt: def.systemPrompt, schema: outputJsonSchema(def), tools: def.tools, timeoutMs: this.store.settings.agents.timeoutSeconds * 1000, signal };
       const attempts: NonNullable<JobRecord['attempts']> = [];
-      // One run on one engine is a session, with its transcript (sessions.ts): the model's answer,
-      // the app's check of it, and what was written from it.
-      let lastSession: string | undefined;
-      const attempt = async (c: TaskChoice, fallback?: { fallbackOf?: string; fallbackReason: string }) => {
-        const billing = this.models.registry.get(c.engine)?.meta.billing ?? 'subscription';
-        const ask = (text: string, transcript: TranscriptSink | undefined) => callModel(call, c, transcript, text);
-        // An answer the app can check that is wrong is asked for once more, with what is wrong.
-        const runOnce = async (transcript: TranscriptSink | undefined) => {
-          const first = await ask(prompt, transcript);
-          if (!def.check || !def.recheck) return { res: first, unresolved: [] as string[] };
-          const problems = await def.check(ctx, def.output.parse(first.output));
-          transcript?.write({ type: 'finance.check', attempt: 1, problems, recheck: problems.length > 0 });
-          if (!problems.length) return { res: first, unresolved: [] as string[] };
-          const second = await ask(`${prompt}\n\n${def.recheck(problems, first.output)}`, transcript);
-          const unresolved = await def.check(ctx, def.output.parse(second.output));
-          transcript?.write({ type: 'finance.check', attempt: 2, problems: unresolved, recheck: false });
-          const add = (a?: number, b?: number) => (a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0));
-          const costUsd = add(first.costUsd, second.costUsd);
-          const turns = add(first.turns, second.turns);
-          return { res: { ...second, ...(costUsd !== undefined ? { costUsd } : {}), ...(turns !== undefined ? { turns } : {}), durationMs: first.durationMs + second.durationMs }, unresolved };
-        };
-        // What the answer becomes: records written and proposals made, in the transcript too.
-        const runAll = async (transcript: TranscriptSink | undefined) => {
-          const { res, unresolved } = await runOnce(transcript);
-          // Guard against late results after Stop/shutdown.
-          if (signal.aborted) throw new Error('Cancelled');
-          const output = def.output.parse(res.output);
-          const outcome = await def.apply(ctx, output, { setBy: 'agent', model: res.model, engine: res.engine, promptVersion: def.promptVersion, jobId: job.id, ...(res.inference ? { inference: res.inference } : {}) }, unresolved);
-          const proposed = this.opts.proposals?.list().pending.filter((v) => v.proposal.provenance.jobId === job.id).map((v) => ({ id: v.proposal.id, title: v.proposal.title })) ?? [];
-          transcript?.write({ type: 'finance.applied', summary: outcome.summary, written: outcome.result?.written ?? [], ...(proposed.length ? { proposals: proposed } : {}), ...(unresolved.length ? { unresolved } : {}) });
-          return { res, outcome };
-        };
-        const session = await this.opts.sessions?.start({
-          kind: 'job',
-          title: job.label,
-          jobKind: job.kind,
-          jobId: job.id,
-          ...sessionEngine(c, def.tools),
-          promptVersion: def.promptVersion,
-          privacy: def.privacy,
-          startedBy: { actor: job.requestedBy ?? currentActor(), reason: TRIGGER_WORDS[job.trigger] },
-          ...(job.requestId ? { requestId: job.requestId } : {}),
-          ...(fallback?.fallbackOf ? { fallbackOf: fallback.fallbackOf } : {}),
-          ...(fallback ? { fallbackReason: fallback.fallbackReason } : {}),
-        });
-        lastSession = session?.id;
-        // The files the job was given (its scratch directory), kept with the session.
-        await session?.keepInputs(scratch);
-        try {
-          const out = await (session ? session.run(runAll, signal) : runAll(undefined));
-          attempts.push({ engine: c.engine, billing, ...(out.res.costUsd !== undefined ? { costUsd: out.res.costUsd } : {}), status: 'succeeded' });
-          return out;
-        } catch (err) {
-          const stopped = signal.aborted || err instanceof SessionStopped;
-          attempts.push({ engine: c.engine, billing, status: stopped ? 'cancelled' : 'failed' });
-          throw err;
-        }
-      };
-      let fellBack: string | undefined;
-      let ran: Awaited<ReturnType<typeof attempt>>;
       try {
-        ran = await attempt(choice);
-      } catch (err) {
-        // The primary provider could not, and this task may fall back (Settings → Models).
-        const fb = fallbackChoiceOf(task, choice, this.store.settings);
-        const fbProvider = fb ? this.models.registry.get(fb.engine) : undefined;
-        const fbAvailable = fbProvider ? (await this.models.registry.statusOf(fbProvider.meta.id)).available && (def.privacy === 'public' || isDestinationApproved(fbProvider.meta, this.store.settings)) : false;
-        const budgetAllows = job.trigger === 'owner' || fbProvider?.meta.billing === 'local' || this.budget().open;
-        if (!fb || !budgetAllows || !mayFallBack(choice, err, fbAvailable, signal)) throw err;
-        fellBack = (err as Error).message;
-        ran = await attempt(fb, { ...(lastSession ? { fallbackOf: lastSession } : {}), fallbackReason: fellBack });
+        job = { ...job, engine: choice.engine, attempts };
+        await this.save(job);
+        const call = { task, models: this.models, getSettings: () => this.store.settings, cwd: scratch, prompt, systemPrompt: def.systemPrompt, schema: outputJsonSchema(def), tools: def.tools, timeoutMs: this.store.settings.agents.timeoutSeconds * 1000, signal };
+        // One run on one engine is a session, with its transcript (sessions.ts): the model's answer,
+        // the app's check of it, and what was written from it.
+        let lastSession: string | undefined;
+        const attempt = async (c: TaskChoice, fallback?: { fallbackOf?: string; fallbackReason: string }) => {
+          const billing = this.models.registry.get(c.engine)?.meta.billing ?? 'subscription';
+          const ask = (text: string, transcript: TranscriptSink | undefined) => callModel(call, c, transcript, text);
+          let accumulatedCost: number | undefined;
+          const addCost = (n: number | undefined) => {
+            if (n !== undefined) accumulatedCost = (accumulatedCost ?? 0) + n;
+          };
+          // An answer the app can check that is wrong is asked for once more, with what is wrong.
+          const runOnce = async (transcript: TranscriptSink | undefined) => {
+            const first = await ask(prompt, transcript);
+            addCost(first.costUsd);
+            if (!def.check || !def.recheck) return { res: first, unresolved: [] as string[] };
+            const problems = await def.check(ctx, def.output.parse(first.output));
+            transcript?.write({ type: 'finance.check', attempt: 1, problems, recheck: problems.length > 0 });
+            if (!problems.length) return { res: first, unresolved: [] as string[] };
+            const second = await ask(`${prompt}\n\n${def.recheck(problems, first.output)}`, transcript);
+            addCost(second.costUsd);
+            const unresolved = await def.check(ctx, def.output.parse(second.output));
+            transcript?.write({ type: 'finance.check', attempt: 2, problems: unresolved, recheck: false });
+            const add = (a?: number, b?: number) => (a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0));
+            const costUsd = add(first.costUsd, second.costUsd);
+            const turns = add(first.turns, second.turns);
+            return { res: { ...second, ...(costUsd !== undefined ? { costUsd } : {}), ...(turns !== undefined ? { turns } : {}), durationMs: first.durationMs + second.durationMs }, unresolved };
+          };
+          // What the answer becomes: records written and proposals made, in the transcript too.
+          const runAll = async (transcript: TranscriptSink | undefined) => {
+            const { res, unresolved } = await runOnce(transcript);
+            // Guard against late results after Stop/shutdown.
+            if (signal.aborted) throw new Error('Cancelled');
+            const output = def.output.parse(res.output);
+            const outcome = await def.apply(ctx, output, { setBy: 'agent', model: res.model, engine: res.engine, promptVersion: def.promptVersion, jobId: job.id, ...(res.inference ? { inference: res.inference } : {}) }, unresolved);
+            const proposed = this.opts.proposals?.list().pending.filter((v) => v.proposal.provenance.jobId === job.id).map((v) => ({ id: v.proposal.id, title: v.proposal.title })) ?? [];
+            transcript?.write({ type: 'finance.applied', summary: outcome.summary, written: outcome.result?.written ?? [], ...(proposed.length ? { proposals: proposed } : {}), ...(unresolved.length ? { unresolved } : {}) });
+            return { res, outcome };
+          };
+          const session = await this.opts.sessions?.start({
+            kind: 'job',
+            title: job.label,
+            jobKind: job.kind,
+            jobId: job.id,
+            ...sessionEngine(c, def.tools),
+            promptVersion: def.promptVersion,
+            privacy: def.privacy,
+            startedBy: { actor: job.requestedBy ?? currentActor(), reason: TRIGGER_WORDS[job.trigger] },
+            ...(job.requestId ? { requestId: job.requestId } : {}),
+            ...(fallback?.fallbackOf ? { fallbackOf: fallback.fallbackOf } : {}),
+            ...(fallback ? { fallbackReason: fallback.fallbackReason } : {}),
+          });
+          lastSession = session?.id;
+          // The files the job was given (its scratch directory), kept with the session.
+          await session?.keepInputs(scratch);
+          try {
+            const out = await (session ? session.run(runAll, signal) : runAll(undefined));
+            attempts.push({ engine: c.engine, billing, ...(out.res.costUsd !== undefined ? { costUsd: out.res.costUsd } : {}), status: 'succeeded' });
+            job = { ...job, attempts: [...attempts] };
+            await this.save(job);
+            return out;
+          } catch (err) {
+            const stopped = signal.aborted || err instanceof SessionStopped;
+            attempts.push({ engine: c.engine, billing, ...(accumulatedCost !== undefined ? { costUsd: accumulatedCost } : {}), status: stopped ? 'cancelled' : 'failed' });
+            job = { ...job, attempts: [...attempts] };
+            await this.save(job);
+            throw err;
+          }
+        };
+        let fellBack: string | undefined;
+        let ran: Awaited<ReturnType<typeof attempt>>;
+        try {
+          ran = await attempt(choice);
+        } catch (err) {
+          // The primary provider could not, and this task may fall back (Settings → Models).
+          const fb = fallbackChoiceOf(task, choice, this.store.settings, summaries);
+          const fbProvider = fb ? this.models.registry.get(fb.engine) : undefined;
+          const fbAvailable = fbProvider ? (await this.models.registry.statusOf(fbProvider.meta.id)).available && (def.privacy === 'public' || isDestinationApproved(fbProvider.meta, this.store.settings)) : false;
+          const budgetAllows = job.trigger === 'owner' || fbProvider?.meta.billing === 'local' || this.budget().open;
+          if (!fb || !budgetAllows || !mayFallBack(choice, err, fbAvailable, signal)) throw err;
+          fellBack = (err as Error).message;
+          ran = await attempt(fb, { ...(lastSession ? { fallbackOf: lastSession } : {}), fallbackReason: fellBack });
+        }
+        const { res, outcome } = ran;
+        const fbLabel = this.models.registry.get(res.engine)?.meta.label ?? res.engine;
+        job = { ...job, engine: res.engine, attempts: [...attempts] };
+        job = {
+          ...job,
+          status: 'succeeded',
+          finishedAt: nowISO(),
+          durationMs: Date.now() - started,
+          model: res.model,
+          ...(res.costUsd !== undefined ? { costUsd: Math.round(res.costUsd * 10_000) / 10_000 } : {}),
+          ...(res.turns !== undefined ? { turns: res.turns } : {}),
+          summary: fellBack ? `${outcome.summary} (${fbLabel} did it: ${fellBack})` : outcome.summary,
+          written: outcome.result?.written ?? [],
+        };
+      } catch (innerErr) {
+        job = { ...job, attempts: [...attempts] };
+        throw innerErr;
       }
-      const { res, outcome } = ran;
-      const fbLabel = this.models.registry.get(res.engine)?.meta.label ?? res.engine;
-      job = { ...job, engine: res.engine, attempts };
-      job = {
-        ...job,
-        status: 'succeeded',
-        finishedAt: nowISO(),
-        durationMs: Date.now() - started,
-        model: res.model,
-        ...(res.costUsd !== undefined ? { costUsd: Math.round(res.costUsd * 10_000) / 10_000 } : {}),
-        ...(res.turns !== undefined ? { turns: res.turns } : {}),
-        summary: fellBack ? `${outcome.summary} (${fbLabel} did it: ${fellBack})` : outcome.summary,
-        written: outcome.result?.written ?? [],
-      };
     } catch (err) {
       const cancelled = signal.aborted || err instanceof SessionStopped || this.jobs.get(job.id)?.status === 'cancelled';
       if (err instanceof NothingToDo && !cancelled) job = { ...job, status: 'succeeded', finishedAt: nowISO(), durationMs: Date.now() - started, summary: err.message, written: [] };

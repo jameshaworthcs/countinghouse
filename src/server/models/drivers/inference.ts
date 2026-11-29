@@ -8,29 +8,49 @@ import type { ModelDescriptor, ProviderMeta } from '../../../shared/providers';
 import { INFERENCE_ALIASES, TASKS } from '../../../shared/tasks';
 import { chat, inferenceHealth, SERVING_STATES, type ContentPart, type InferenceConfig } from '../../inference';
 import { renderPdfPages } from '../../ingest/inference-read';
+import { classifyUrlLocality } from '../config';
 import type { ModelProvider, ProviderStatus, UnifiedModelRequest, UnifiedModelResult } from '../types';
 
 export class LocalInferenceProvider implements ModelProvider {
-  readonly meta: ProviderMeta = {
-    id: 'inference',
-    label: 'Local model (this machine)',
-    driver: 'openai-compat',
-    locality: 'local',
-    destination: 'this machine',
-    destinationKey: 'local',
-    billing: 'local',
-    capabilities: {
-      vision: true,
-      pdfNative: false,
-      structuredOutput: true,
-      tools: [],
-      streaming: true,
-      reasoning: 'toggle',
-      fileMode: 'inline',
-    },
-  };
+  readonly meta: ProviderMeta;
 
-  constructor(private readonly cfg: InferenceConfig | undefined) {}
+  constructor(private readonly cfg: InferenceConfig | undefined) {
+    let locality: 'local' | 'external' = 'local';
+    let destination = 'this machine';
+    let destinationKey = 'local';
+    if (cfg?.baseUrl) {
+      try {
+        locality = classifyUrlLocality(cfg.baseUrl);
+        if (locality === 'external') {
+          const host = new URL(cfg.baseUrl).host.toLowerCase();
+          destination = host;
+          destinationKey = `origin:${host}`;
+        }
+      } catch {
+        locality = 'external';
+        destination = 'invalid endpoint';
+        destinationKey = 'origin:invalid';
+      }
+    }
+    this.meta = {
+      id: 'inference',
+      label: locality === 'local' ? 'Local model (this machine)' : `Inference service (${destination})`,
+      driver: 'openai-compat',
+      locality,
+      destination,
+      destinationKey,
+      billing: locality === 'local' ? 'local' : 'metered',
+      capabilities: {
+        vision: true,
+        pdfNative: false,
+        structuredOutput: true,
+        tools: [],
+        streaming: true,
+        reasoning: 'toggle',
+        fileMode: 'inline',
+      },
+    };
+  }
 
   configured(): boolean {
     return Boolean(this.cfg);
@@ -51,7 +71,7 @@ export class LocalInferenceProvider implements ModelProvider {
       .map(([id]) => id);
     return {
       available: ready.length > 0,
-      detail: `${new URL(this.cfg.baseUrl).host}: ${health.status}${health.gpu?.resident ? `, GPU holds ${health.gpu.resident}` : ''}${leased} (on this machine; nothing leaves it)`,
+      detail: `${new URL(this.cfg.baseUrl).host}: ${health.status}${health.gpu?.resident ? `, GPU holds ${health.gpu.resident}` : ''}${leased}${this.meta.locality === 'local' ? ' (on this machine; nothing leaves it)' : ''}`,
       health,
     };
   }

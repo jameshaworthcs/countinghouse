@@ -30,6 +30,7 @@ import { ModelRuntime } from '../src/server/models/runtime';
 import { ProposalService } from '../src/server/proposals';
 import { Store } from '../src/server/store';
 import { addMonths, today } from '../src/shared/dates';
+import { providerFitsTask } from '../src/shared/tasks';
 import { taxYearOf } from '../src/shared/uk';
 
 loadDotEnv();
@@ -62,13 +63,21 @@ async function main(): Promise<number> {
     else if (scenario === 'actions') await scenarioActions(store, month);
     else if (scenario) throw new Error(`Unknown scenario ${scenario}: sa, actions`);
     if (engine || model) {
+      const targetEngine = engine ?? 'claude-cli';
+      const checkRuntime = ModelRuntime.fromConfig(config);
+      const p = checkRuntime.registry.get(targetEngine);
+      await checkRuntime.close();
+      if (!p) throw new Error(`Unknown engine "${targetEngine}".`);
+      if (!providerFitsTask(p.meta, 'monthly-review')) {
+        throw new Error(`Provider "${p.meta.label}" does not meet monthly-review requirements (needs scratch-read and scratch-search tools).`);
+      }
       await store.setSettings({
         ...store.settings,
         models: {
           ...store.settings.models,
           tasks: {
             ...store.settings.models.tasks,
-            'monthly-review': { engine: engine ?? 'claude-cli', ...(model ? { model } : {}) },
+            'monthly-review': { engine: targetEngine, ...(model ? { model } : {}) },
           },
         },
       });

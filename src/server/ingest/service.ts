@@ -695,13 +695,13 @@ export class ImportService extends EventEmitter {
     };
     // A reading by the chosen model; falls back only when the task allows it and destination is approved.
     const readWith = async (c: TaskChoice, role: 'first' | 'second', task: 'read-document' | 'check-reading' = role === 'first' ? 'read-document' : 'check-reading'): Promise<EngineResult> => {
-      const resolved = await this.models.registry.resolveSameDestination(c.engine, task);
+      const resolved = await this.models.registry.resolveSameDestination(c.engine, task, c.model);
       const engine = resolved?.meta.id ?? c.engine;
       try {
         return await session(c, engine, role, task);
       } catch (err) {
         if (!c.fallback || !isFallbackEligibleError(err, signal)) throw err;
-        const fb = fallbackChoiceOf(task, c, this.store.settings);
+        const fb = fallbackChoiceOf(task, c, this.store.settings, await this.models.registry.summaries());
         if (!fb) throw err;
         const fbProvider = await this.resolveUsableProvider(fb.engine, task);
         if (!fbProvider) {
@@ -726,14 +726,14 @@ export class ImportService extends EventEmitter {
       // Institution overrides (e.g. NS&I): known before reading when the document was dropped onto
       // its account, else from the first reading itself. Destination consent is checked before routing.
       const instOverrides = readChoice.engine === 'inference' ? resolveInstitutionOverrides('read-document', this.store.settings.models.tasks['read-document']) : [];
+      const summariesForOverride = instOverrides.length ? await this.models.registry.summaries() : [];
       const applyOverride = (ov: InstitutionOverride, providerId: string, why: string) => {
-        const readDef = TASKS['read-document'];
-        const checkDef = TASKS['check-reading'];
         readChoice = {
-          engine: providerId,
-          model: ov.model ?? readDef.claude.model,
-          thinking: ov.thinking ?? false,
-          effort: ov.effort ?? readDef.claude.effort,
+          ...resolveTask(
+            'read-document',
+            { 'read-document': { engine: providerId, ...(ov.model ? { model: ov.model } : {}), ...(ov.effort ? { effort: ov.effort } : {}), ...(ov.thinking !== undefined ? { thinking: ov.thinking } : {}) } },
+            summariesForOverride,
+          ),
           fallback: false,
           claudeFor: [],
         };
@@ -742,10 +742,11 @@ export class ImportService extends EventEmitter {
             providerId === 'claude-cli' || providerId === 'claude-api'
               ? claudeChoice('check-reading', providerId)
               : {
-                  engine: providerId,
-                  model: ov.model ?? checkDef.claude.model,
-                  thinking: ov.thinking ?? false,
-                  effort: ov.effort ?? checkDef.claude.effort,
+                  ...resolveTask(
+                    'check-reading',
+                    { 'check-reading': { engine: providerId, ...(ov.model ? { model: ov.model } : {}), ...(ov.effort ? { effort: ov.effort } : {}), ...(ov.thinking !== undefined ? { thinking: ov.thinking } : {}) } },
+                    summariesForOverride,
+                  ),
                   fallback: false,
                   claudeFor: [],
                 };
@@ -754,7 +755,7 @@ export class ImportService extends EventEmitter {
       };
       let routed: string | undefined;
       // The account's provider by its catalogue id ("ns-and-i"); Premium Bonds are NS&I's whatever they are named.
-      const hintProvider = !hint ? undefined : hint.type === 'premium_bonds' ? 'ns-and-i' : findInstitution((hint.institutionId ? this.store.institution(hint.institutionId)?.name : undefined) ?? hint.name)?.id;
+      const hintProvider = !hint ? undefined : hint.type === 'premium_bonds' ? 'ns-and-i' : (hint.institutionId ?? findInstitution(hint.name)?.id);
       if (hintProvider && instOverrides.length) {
         const match = instOverrides.find((ov) => ov.engine !== readChoice.engine && ov.institutions.includes(hintProvider));
         if (match) {
@@ -785,7 +786,11 @@ export class ImportService extends EventEmitter {
       }
       if (routed) result = { ...result, notices: [routed, ...(result.notices ?? [])] };
       engineVersion = engineVersionOf(result.engine ?? readChoice.engine);
-      const same = checkChoice.engine === readChoice.engine && checkChoice.model === readChoice.model && checkChoice.thinking === readChoice.thinking;
+      const same =
+        checkChoice.engine === readChoice.engine &&
+        checkChoice.model === readChoice.model &&
+        checkChoice.thinking === readChoice.thinking &&
+        checkChoice.effort === readChoice.effort;
       if (checkChoice.engine !== 'off' && !same) {
         const checked = await this.verifyReading(record, result, { read: readChoice, check: checkChoice, readWith, batch: await this.batchEvidence(record), sheets });
         result = checked.result;
@@ -1376,8 +1381,8 @@ export class ImportService extends EventEmitter {
     // fallback provider reads it, and stands in for the second reading when it finds no more wrong
     // than the better of the two.
     const best = kept === 'second' ? a2 : a1;
-    const fb = best.problems.length && opts.check.fallback && second.engine === opts.check.engine ? fallbackChoiceOf('check-reading', opts.check, this.store.settings) : null;
-    if (fb && fb.engine !== opts.check.engine) {
+    const fb = best.problems.length && opts.check.fallback ? fallbackChoiceOf('check-reading', opts.check, this.store.settings, await this.models.registry.summaries()) : null;
+    if (fb && fb.engine !== opts.check.engine && second.engine !== fb.engine) {
       const fbProvider = await this.resolveUsableProvider(fb.engine, 'check-reading');
       if (fbProvider) {
         const thirdChoice: TaskChoice = { ...fb, engine: fbProvider.meta.id };
@@ -1392,7 +1397,8 @@ export class ImportService extends EventEmitter {
               first = second;
             }
             const fbName = providerNoticeName(fbProvider.meta, fbProvider.meta.id);
-            second = { ...third, notices: [`Both readings by the local model failed a check, so ${fbName} read it too, as Settings → Models allows for checking.`, ...(third.notices ?? [])] };
+            const bothLocal = first.engine === 'inference' && second.engine === 'inference';
+            second = { ...third, notices: [`${bothLocal ? 'Both readings by the local model' : 'Both readings'} failed a check, so ${fbName} read it too, as Settings → Models allows for checking.`, ...(third.notices ?? [])] };
             secondDraft = thirdDraft;
             a2 = a3;
             kept = 'second';

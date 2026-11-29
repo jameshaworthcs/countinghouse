@@ -326,6 +326,7 @@ export function taskOfJob(jobKind: string): TaskKind | undefined {
 /** Can this provider's declared capabilities satisfy a task's requirements? */
 export function providerFitsTask(meta: ProviderMeta, task: TaskKind): boolean {
   const def = TASKS[task];
+  if (def.privacy === 'personal' && meta.capabilities.personalEligible === false) return false;
   if (def.localOnly && meta.locality !== 'local') return false;
   if (def.needs.includes('vision') && !meta.capabilities.vision) return false;
   if (def.needs.includes('structured') && !meta.capabilities.structuredOutput) return false;

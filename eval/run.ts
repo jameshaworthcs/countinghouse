@@ -106,11 +106,13 @@ function modelSettings(opts: RunOptions, models: ModelRuntime): Settings['models
   // The reading's engine checks too (the local model checks a local reading; never Claude unless
   // asked: a local run must not spend the Claude plan), unless --verify-model says otherwise.
   const check = opts.verifyModel === 'off' ? { engine: 'off' as const } : opts.verifyModel ? { engine: engineOf(opts.verifyModel), model: opts.verifyModel } : engine && engine !== 'ocr' ? { engine, ...(opts.model ? { model: opts.model } : {}) } : {};
-  // Synthetic eval fixtures explicitly sent to --engine: approve that provider's destination.
+  // Synthetic eval fixtures explicitly sent to --engine / --verify-model: approve their destinations.
   const allowedDestinations = new Set<string>(['Anthropic']);
-  if (engine) {
-    const p = models.registry.get(engine);
-    if (p && p.meta.locality === 'external') allowedDestinations.add(p.meta.destination);
+  const checkEngine = 'engine' in check && typeof check.engine === 'string' ? check.engine : undefined;
+  for (const id of [engine, checkEngine]) {
+    if (!id) continue;
+    const p = models.registry.get(id);
+    if (p && p.meta.locality === 'external') allowedDestinations.add(p.meta.destinationKey);
   }
   return { allowedDestinations: [...allowedDestinations], tasks: { 'read-document': read, 'check-reading': check } };
 }

@@ -1,13 +1,13 @@
 // Model provider registry: manages configured providers, cached status/model discovery,
-// per-destination owner consent, capability matching, same-destination fallbacks, and Ask presets.
+// per-destination owner consent, capability matching, safe same-destination swaps, and Ask presets.
 
 import path from 'node:path';
 import type { AskModel, AskModelOptionView } from '../../shared/ask';
 import type { ModelDescriptor, ProviderMeta, ProviderStatusView } from '../../shared/providers';
 import type { Settings } from '../../shared/schema';
-import { providerFitsTask, resolveTask, TASKS, type ProviderSummaryForTask, type TaskKind } from '../../shared/tasks';
+import { modelFits, providerFitsTask, resolveTask, TASKS, type ProviderSummaryForTask, type TaskKind } from '../../shared/tasks';
 import type { Config } from '../config';
-import { loadProvidersFile } from './config';
+import { isInsideCanonical, loadProvidersFile } from './config';
 import { AcpProvider } from './drivers/acp';
 import { AnthropicApiProvider } from './drivers/anthropic';
 import { ClaudeCliProvider } from './drivers/claude-cli';
@@ -22,10 +22,19 @@ export interface AskPreset extends AskModel {
   why?: string;
 }
 
+/** Built-in destination labels that map to canonical built-in destinationKeys (for readability & v12 compat). */
+const BUILTIN_DEST_ALIASES: Record<string, string[]> = {
+  anthropic: ['anthropic'],
+  'google-antigravity': ['google-antigravity', 'google (antigravity)'],
+};
+
 /**
  * Has the owner approved sending personal financial data to this provider's destination?
  * Local providers are always approved. External providers require explicit presence in
- * `settings.models.allowedDestinations` (matched by destination label or destinationKey).
+ * `settings.models.allowedDestinations`, matched by canonical `destinationKey` (e.g.
+ * `origin:api.openai.com`, `anthropic`, `google-antigravity`) — plus human labels ONLY for the
+ * two built-in external destinations so declarative labels can never inherit another endpoint's
+ * approval.
  * For backwards compatibility with unmigrated in-memory/test settings where `allowedDestinations`
  * is undefined, `'anthropic'` remains allowed; every other external destination is fail-closed.
  */
@@ -34,15 +43,23 @@ export function isDestinationApproved(meta: Pick<ProviderMeta, 'locality' | 'des
   const allowed = settings.models.allowedDestinations;
   if (allowed === undefined) return meta.destinationKey === 'anthropic';
   const norm = (s: string) => s.trim().toLowerCase();
-  const want = new Set([norm(meta.destination), norm(meta.destinationKey)]);
-  return allowed.some((d) => want.has(norm(d)));
+  const key = norm(meta.destinationKey);
+  const accepted = new Set([key, ...(BUILTIN_DEST_ALIASES[key] ?? [])]);
+  return allowed.some((d) => accepted.has(norm(d)));
 }
+
+/** Verified built-in vendor pair allowed to substitute for one another when one transport is unavailable. */
+const VERIFIED_SWAP_PAIRS = new Map<string, string[]>([
+  ['claude-cli', ['claude-api']],
+  ['claude-api', ['claude-cli']],
+]);
 
 const STATUS_TTL_MS = 60_000;
 
 export class ModelRegistry {
   private readonly providers = new Map<string, ModelProvider>();
-  private statusCache = new Map<string, { at: number; status: ProviderStatus; models: ModelDescriptor[] }>();
+  private readonly statusCache = new Map<string, { at: number; status: ProviderStatus; models: ModelDescriptor[] }>();
+  private readonly statusInFlight = new Map<string, Promise<ProviderStatus>>();
 
   constructor(providers: ModelProvider[] = []) {
     for (const p of providers) this.register(p);
@@ -50,11 +67,15 @@ export class ModelRegistry {
 
   /** Build the default registry from runtime config plus any declarative FINANCE_PROVIDERS_FILE entries. */
   static fromConfig(config: Config): ModelRegistry {
+    const agyProfileDir = config.agyProfileDir ?? path.join(config.workDir, 'agy-profile');
+    if (config.dataDir && isInsideCanonical(agyProfileDir, config.dataDir)) {
+      throw new Error(`FINANCE_AGY_PROFILE_DIR (${agyProfileDir}) must live outside FINANCE_DATA_DIR.`);
+    }
     const providers: ModelProvider[] = [
       new LocalInferenceProvider(config.inference),
       new ClaudeCliProvider(config.workDir),
       new AnthropicApiProvider({ apiKey: config.anthropicApiKey }),
-      AcpProvider.antigravity({ bin: config.agyBin, profileDir: config.agyProfileDir ?? path.join(config.workDir, 'agy-profile') }),
+      AcpProvider.antigravity({ bin: config.agyBin, profileDir: agyProfileDir }),
       ...loadProvidersFile(config.providersFile, { dataDir: config.dataDir }),
     ];
     return new ModelRegistry(providers);
@@ -63,6 +84,7 @@ export class ModelRegistry {
   register(provider: ModelProvider): void {
     this.providers.set(provider.meta.id, provider);
     this.statusCache.delete(provider.meta.id);
+    this.statusInFlight.delete(provider.meta.id);
   }
 
   get(id: string): ModelProvider | undefined {
@@ -73,24 +95,33 @@ export class ModelRegistry {
     return [...this.providers.values()];
   }
 
-  /** Lightweight summaries for pure `resolveTask(..., summaries)` calls. */
-  async summaries(opts: { force?: boolean } = {}): Promise<ProviderSummaryForTask[]> {
-    const out: ProviderSummaryForTask[] = [];
-    for (const p of this.providers.values()) {
-      const models = await this.modelsOf(p, opts);
-      out.push({ meta: p.meta, models });
-    }
-    return out;
+  /** Synchronous cached summaries (zero network/subprocess probes) for hot routing & scheduling paths. */
+  cachedSummaries(): ProviderSummaryForTask[] {
+    return this.list().map((p) => ({
+      meta: p.meta,
+      models: this.statusCache.get(p.meta.id)?.models ?? [],
+    }));
   }
 
-  private async modelsOf(p: ModelProvider, opts: { force?: boolean } = {}): Promise<ModelDescriptor[]> {
-    const cached = this.statusCache.get(p.meta.id);
-    if (cached && !opts.force && Date.now() - cached.at < STATUS_TTL_MS) return cached.models;
-    try {
-      return await p.listModels(opts);
-    } catch {
-      return [];
+  /** Provider summaries for `resolveTask(..., summaries)` using cached discovery (never blocks local work on unrelated probes). */
+  async summaries(opts: { force?: boolean } = {}): Promise<ProviderSummaryForTask[]> {
+    if (!opts.force) {
+      return Promise.all(
+        this.list().map(async (p) => {
+          const cached = this.statusCache.get(p.meta.id);
+          if (cached && Date.now() - cached.at < STATUS_TTL_MS) return { meta: p.meta, models: cached.models };
+          // Only trigger fast in-process model listing when already cached or non-ACP; ACP populates on status().
+          const models = p.meta.driver === 'acp' ? [] : await p.listModels().catch(() => [] as ModelDescriptor[]);
+          return { meta: p.meta, models };
+        }),
+      );
     }
+    return Promise.all(
+      this.list().map(async (p) => {
+        await this.statusOf(p.meta.id, { force: true });
+        return { meta: p.meta, models: this.statusCache.get(p.meta.id)?.models ?? [] };
+      }),
+    );
   }
 
   async statusOf(id: string, opts: { force?: boolean } = {}): Promise<ProviderStatus> {
@@ -98,9 +129,20 @@ export class ModelRegistry {
     if (!p) return { available: false, detail: `Provider "${id}" is not configured.` };
     const cached = this.statusCache.get(id);
     if (cached && !opts.force && Date.now() - cached.at < STATUS_TTL_MS) return cached.status;
-    const [status, models] = await Promise.all([p.status(opts), p.listModels(opts).catch(() => [] as ModelDescriptor[])]);
-    this.statusCache.set(id, { at: Date.now(), status, models });
-    return status;
+    const inflight = this.statusInFlight.get(id);
+    if (inflight && !opts.force) return inflight;
+
+    const work = (async () => {
+      // Run status first (for ACP/OpenAI this populates discovered models in one probe), then read listModels.
+      const status = await p.status(opts);
+      const models = await p.listModels().catch(() => [] as ModelDescriptor[]);
+      this.statusCache.set(id, { at: Date.now(), status, models });
+      return status;
+    })().finally(() => {
+      if (this.statusInFlight.get(id) === work) this.statusInFlight.delete(id);
+    });
+    this.statusInFlight.set(id, work);
+    return work;
   }
 
   async listStatuses(settings: Pick<Settings, 'models'>, opts: { force?: boolean } = {}): Promise<ProviderStatusView[]> {
@@ -108,7 +150,7 @@ export class ModelRegistry {
       this.list().map(async (p) => {
         const status = await this.statusOf(p.meta.id, opts);
         const cached = this.statusCache.get(p.meta.id);
-        const models = cached?.models ?? (await p.listModels(opts).catch(() => []));
+        const models = cached?.models ?? [];
         return {
           ...p.meta,
           available: status.available,
@@ -127,19 +169,24 @@ export class ModelRegistry {
   }
 
   /**
-   * If `requestedId` is currently unavailable, find another available provider that shares the
-   * **exact same destinationKey** (e.g. claude-cli <-> claude-api) and fits the task. Never swaps
-   * silently across different destinations.
+   * When `requestedId` is unavailable, substitute ONLY within verified built-in vendor pairs
+   * (`claude-cli` <-> `claude-api`) that share the exact same destinationKey and support the
+   * requested model. Never swaps local providers (preserving `inference`'s queue wait) and never
+   * swaps across declarative endpoints.
    */
-  async resolveSameDestination(requestedId: string, task: TaskKind): Promise<ModelProvider | undefined> {
+  async resolveSameDestination(requestedId: string, task: TaskKind, model?: string): Promise<ModelProvider | undefined> {
     const requested = this.get(requestedId);
     if (!requested) return undefined;
+    if (requested.meta.locality === 'local') return requested;
     const st = await this.statusOf(requestedId);
     if (st.available) return requested;
-    for (const p of this.list()) {
-      if (p.meta.id === requestedId) continue;
+    const candidates = VERIFIED_SWAP_PAIRS.get(requestedId) ?? [];
+    for (const candidateId of candidates) {
+      const p = this.get(candidateId);
+      if (!p) continue;
       if (p.meta.destinationKey !== requested.meta.destinationKey) continue;
       if (!providerFitsTask(p.meta, task)) continue;
+      if (model && !modelFits(task, p.meta.id, model)) continue;
       if ((await this.statusOf(p.meta.id)).available) return p;
     }
     return requested;
@@ -147,11 +194,13 @@ export class ModelRegistry {
 
   /**
    * Build the dynamic model preset list for Ask from all registered providers that fit `TASKS.ask`.
-   * Preserves legacy preset IDs (`local-thinking`, `local-quick`, `claude-sonnet`, `claude-opus`)
-   * and appends presets for any additional providers (e.g. `antigravity:gemini-4-neon`).
+   * Preserves legacy preset IDs (`local-thinking`, `local-quick`, `claude-sonnet`, `claude-opus`),
+   * appends presets for any additional providers, and always includes the saved `ask` task model
+   * with its configured effort/thinking so Settings -> Models is never silently overridden.
    */
   async askPresets(settings: Pick<Settings, 'models'>, opts: { force?: boolean } = {}): Promise<AskPreset[]> {
     const statuses = await this.listStatuses(settings, opts);
+    const savedAsk = settings.models.tasks.ask;
     const out: AskPreset[] = [];
     for (const s of statuses) {
       if (!providerFitsTask(s, 'ask')) continue;
@@ -169,26 +218,32 @@ export class ModelRegistry {
       if (s.id === 'claude-cli') {
         const available = s.available && approved;
         const why = !s.available ? 'The claude CLI is not installed or not logged in here.' : blockedWhy;
+        const effort = savedAsk?.engine === 'claude-cli' && savedAsk.effort ? savedAsk.effort : 'high';
         out.push(
-          { id: 'claude-sonnet', label: `Claude Sonnet (sends what it looks up to ${s.destination})`, engine: 'claude-cli', model: 'sonnet', effort: 'high', locality: 'external', destination: s.destination, available, ...(why ? { why } : {}) },
-          { id: 'claude-opus', label: `Claude Opus (sends what it looks up to ${s.destination})`, engine: 'claude-cli', model: 'opus', effort: 'high', locality: 'external', destination: s.destination, available, ...(why ? { why } : {}) },
+          { id: 'claude-sonnet', label: `Claude Sonnet (sends what it looks up to ${s.destination})`, engine: 'claude-cli', model: 'sonnet', effort, locality: 'external', destination: s.destination, available, ...(why ? { why } : {}) },
+          { id: 'claude-opus', label: `Claude Opus (sends what it looks up to ${s.destination})`, engine: 'claude-cli', model: 'opus', effort, locality: 'external', destination: s.destination, available, ...(why ? { why } : {}) },
         );
         continue;
       }
-      // Any other registered provider (claude-api when configured, antigravity, openai-compat, etc.):
-      // skip claude-api if claude-cli is already available so Ask doesn't clutter the picker unless configured.
       if (s.id === 'claude-api' && !this.get('claude-api')?.configured()) continue;
       const available = s.available && approved;
       const why = !s.available ? s.detail : blockedWhy;
-      const picks = s.models.slice(0, 6);
+      const picks = [...s.models.slice(0, 6)];
+      // Always include the explicitly saved Ask model for this provider even if beyond the first 6.
+      if (savedAsk?.engine === s.id && savedAsk.model && !picks.some((m) => m.id === savedAsk.model)) {
+        const found = s.models.find((m) => m.id === savedAsk.model);
+        picks.push(found ?? { id: savedAsk.model, label: savedAsk.model });
+      }
+      const savedEffort = savedAsk?.engine === s.id && savedAsk.effort ? savedAsk.effort : 'high';
+      const savedThinking = savedAsk?.engine === s.id && savedAsk.thinking !== undefined ? savedAsk.thinking : true;
       for (const m of picks) {
         out.push({
           id: `${s.id}:${m.id}`,
           label: s.locality === 'local' ? `${s.label} — ${m.label}` : `${s.label} — ${m.label} (sends to ${s.destination})`,
           engine: s.id,
           model: m.id,
-          ...(s.capabilities.reasoning === 'effort' ? { effort: 'high' } : {}),
-          ...(s.capabilities.reasoning === 'toggle' ? { thinking: true } : {}),
+          ...(s.capabilities.reasoning === 'effort' ? { effort: savedEffort } : {}),
+          ...(s.capabilities.reasoning === 'toggle' ? { thinking: savedThinking } : {}),
           locality: s.locality,
           destination: s.destination,
           available,
@@ -199,18 +254,16 @@ export class ModelRegistry {
     return out;
   }
 
-  /** Resolve Settings → Models' Ask choice to an AskPreset id. */
+  /** Resolve Settings → Models' Ask choice to its exact AskPreset id without silently changing destinations. */
   async defaultAskPresetId(settings: Pick<Settings, 'models'>): Promise<string> {
     const summaries = await this.summaries();
     const c = resolveTask('ask', settings.models.tasks, summaries);
     if (c.engine === 'inference') return c.thinking ? 'local-thinking' : 'local-quick';
     if (c.engine === 'claude-cli') return c.model === 'opus' ? 'claude-opus' : 'claude-sonnet';
+    if (c.model) return `${c.engine}:${c.model}`;
     const presets = await this.askPresets(settings);
-    const exact = presets.find((p) => p.engine === c.engine && p.model === c.model);
-    if (exact) return exact.id;
     const byEngine = presets.find((p) => p.engine === c.engine);
-    if (byEngine) return byEngine.id;
-    return presets[0]?.id ?? 'local-thinking';
+    return byEngine?.id ?? `${c.engine}:default`;
   }
 
   toAskOptionViews(presets: AskPreset[]): AskModelOptionView[] {

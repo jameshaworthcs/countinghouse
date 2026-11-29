@@ -279,7 +279,8 @@ describe('the client', () => {
   });
 
   it('runs a job on the local model, and on Claude instead only when the task allows it', async () => {
-    const opts = { task: 'label-imports' as const, bin: null, inference: CFG, cwd: os.tmpdir(), prompt: 'Imports: …', systemPrompt: 'Name them.', schema: { type: 'object' }, tools: [], timeoutMs: 1000 };
+    const localCfg = { ...CFG, baseUrl: 'http://127.0.0.1:18080/v1' };
+    const opts = { task: 'label-imports' as const, bin: null, inference: localCfg, cwd: os.tmpdir(), prompt: 'Imports: …', systemPrompt: 'Name them.', schema: { type: 'object' }, tools: [], timeoutMs: 1000 };
     const r = await runModel({ ...opts, choice: resolveTask('label-imports'), fetch: () => Promise.resolve(answer({ labels: [{ ref: 1, label: 'Example Bank statement, Sep 2026' }] })) });
     expect(r).toMatchObject({ engine: 'inference', model: 'qwen-test-q4', output: { labels: [{ ref: 1 }] }, inference: { requestId: 'inf_test_1' } });
     // No Claude to fall back to: the local model's failure stands.

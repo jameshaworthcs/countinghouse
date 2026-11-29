@@ -4,14 +4,18 @@
 // gateways, or additional ACP agents purely via config JSON outside `data/`, without touching code.
 //
 // Security invariants:
-// - Never accepts raw secrets (`apiKey`, `token`, `secret`, `password`) — keys are referenced by
-//   environment variable name (`apiKeyEnv`) only.
-// - Never loads a providers file stored inside the git-tracked `dataDir`.
-// - Derives `locality` (`local` vs `external`) strictly from the endpoint URL (loopback, RFC 1918
-//   private IPv4, Tailscale CGNAT 100.64.0.0/10, `.ts.net`, IPv6 ULA/link-local) — config cannot
-//   spoof a cloud endpoint as `local` to bypass destination consent.
+// - Never accepts raw secrets (`apiKey`, `token`, `secret`, `password`, credentialed URLs, or
+//   auth headers like `Authorization` / `X-Api-Key`) — keys are referenced by env var name only,
+//   and internal Counting House env vars (`FINANCE_*`, `INFERENCE_*`) are disallowed.
+// - Canonicalizes paths (`realpathSync`) and refuses to load any file inside `dataDir`.
+// - Derives `locality` (`local` vs `external`) strictly from the endpoint URL IP/loopback
+//   (localhost, 127/8, ::1, RFC 1918 private IPv4, Tailscale CGNAT 100.64/10, IPv6 ULA fc00::/7).
+// - Derives external `destinationKey` from the normalized URL origin (`origin:<host>`), never from
+//   operator-supplied display labels, and reserves built-in destination labels/keys so declarative
+//   entries can never inherit another destination's consent or same-destination swaps.
+// - Declarative `acp` entries have `personalEligible: false` until hardened isolation is verified.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { isIP } from 'node:net';
 import path from 'node:path';
 import { z } from 'zod';
@@ -22,7 +26,11 @@ import { AnthropicApiProvider } from './drivers/anthropic';
 import { OpenAiCompatProvider } from './drivers/openai-compat';
 import type { ModelProvider } from './types';
 
-/** Classify an HTTP(S) URL strictly into `local` (on-host / LAN / tailnet) or `external`. */
+const FORBIDDEN_HEADER_RE = /^(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|x-goog-api-key)$/i;
+const FORBIDDEN_ENV_RE = /^(?:FINANCE_|INFERENCE_|SESSION_|COOKIE_|OIDC_|AWS_|GITHUB_|NPM_)/i;
+const RESERVED_DEST_LABELS = new Set(['anthropic', 'google (antigravity)', 'google-antigravity', 'this machine', 'local']);
+
+/** Classify an HTTP(S) URL strictly into `local` (loopback, RFC 1918, Tailscale CGNAT, IPv6 ULA) or `external`. */
 export function classifyUrlLocality(urlStr: string): 'local' | 'external' {
   let url: URL;
   try {
@@ -33,45 +41,66 @@ export function classifyUrlLocality(urlStr: string): 'local' | 'external' {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new Error(`Unsupported provider URL protocol "${url.protocol}": expected http or https.`);
   }
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host === '::1' || host.endsWith('.local') || host.endsWith('.ts.net')) {
-    return 'local';
+  if (url.username || url.password) {
+    throw new Error('Provider baseUrl must not contain embedded credentials (use apiKeyEnv instead).');
   }
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host === '::1') return 'local';
   const ipKind = isIP(host);
   if (ipKind === 4) {
     const parts = host.split('.').map(Number);
     const [a = 0, b = 0] = parts;
     // 127.0.0.0/8 loopback
     if (a === 127) return 'local';
-    // 10.0.0.0/8 private
+    // 10.0.0.0/8 RFC 1918 private
     if (a === 10) return 'local';
-    // 172.16.0.0/12 private
+    // 172.16.0.0/12 RFC 1918 private
     if (a === 172 && b >= 16 && b <= 31) return 'local';
-    // 192.168.0.0/16 private
+    // 192.168.0.0/16 RFC 1918 private
     if (a === 192 && b === 168) return 'local';
     // 100.64.0.0/10 Tailscale CGNAT
     if (a === 100 && b >= 64 && b <= 127) return 'local';
-    // 169.254.0.0/16 link-local
-    if (a === 169 && b === 254) return 'local';
     return 'external';
   }
   if (ipKind === 6) {
-    if (host === '::1' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) {
-      return 'local';
-    }
+    if (host === '::1' || host.startsWith('fc') || host.startsWith('fd')) return 'local';
     return 'external';
   }
+  // DNS names (including .local / .ts.net which can resolve externally or via Funnel) stay external.
   return 'external';
 }
 
-function destinationKeyOf(destination: string, locality: 'local' | 'external'): string {
+function originDestinationKey(urlStr: string, locality: 'local' | 'external'): string {
   if (locality === 'local') return 'local';
-  const slug = destination
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return slug || 'external';
+  const url = new URL(urlStr);
+  return `origin:${url.host.toLowerCase()}`;
+}
+
+function acpDestinationKey(id: string): string {
+  return `acp:${id.toLowerCase()}`;
+}
+
+function assertSafeDestinationLabel(label: string | undefined): void {
+  if (!label) return;
+  if (RESERVED_DEST_LABELS.has(label.trim().toLowerCase())) {
+    throw new Error(`Destination label "${label}" is reserved for a built-in provider; use a distinct destination name.`);
+  }
+}
+
+function assertSafeHeaders(headers: Record<string, string> | undefined): void {
+  if (!headers) return;
+  for (const name of Object.keys(headers)) {
+    if (FORBIDDEN_HEADER_RE.test(name.trim())) {
+      throw new Error(`Header "${name}" cannot be set in FINANCE_PROVIDERS_FILE (use apiKeyEnv instead of raw credentials).`);
+    }
+  }
+}
+
+function assertSafeEnvName(envName: string | undefined): void {
+  if (!envName) return;
+  if (FORBIDDEN_ENV_RE.test(envName)) {
+    throw new Error(`Environment variable "${envName}" is reserved and cannot be referenced by a declarative provider.`);
+  }
 }
 
 const ModelEntrySchema = z
@@ -109,7 +138,7 @@ const AnthropicConfigSchema = z
     id: ProviderIdSchema,
     label: z.string().min(1).max(80),
     driver: z.literal('anthropic'),
-    baseUrl: z.string().url().optional(),
+    baseUrl: z.string().url(),
     destination: z.string().min(1).max(80).optional(),
     apiKeyEnv: z.string().regex(/^[A-Z][A-Z0-9_]{1,63}$/),
     models: z.array(ModelEntrySchema).max(40).optional(),
@@ -140,8 +169,25 @@ export const ProvidersFileSchema = z
 
 export type ProviderConfigEntry = z.infer<typeof ProviderConfigEntrySchema>;
 
-function isInside(child: string, parent: string): boolean {
-  const rel = path.relative(path.resolve(parent), path.resolve(child));
+function canonicalPath(p: string): string {
+  const abs = path.resolve(p);
+  try {
+    return realpathSync(abs);
+  } catch {
+    const parent = path.dirname(abs);
+    if (parent !== abs && existsSync(parent)) {
+      try {
+        return path.join(realpathSync(parent), path.basename(abs));
+      } catch {
+        return abs;
+      }
+    }
+    return abs;
+  }
+}
+
+export function isInsideCanonical(child: string, parent: string): boolean {
+  const rel = path.relative(canonicalPath(parent), canonicalPath(child));
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
@@ -181,11 +227,16 @@ export function buildProvidersFromEntries(entries: ProviderConfigEntry[], env: N
     seen.add(id);
 
     if (entry.driver === 'openai-compat') {
+      assertSafeDestinationLabel(entry.destination);
+      assertSafeHeaders(entry.headers);
+      assertSafeEnvName(entry.apiKeyEnv);
       const locality = classifyUrlLocality(entry.baseUrl);
-      const destination = locality === 'local' ? 'this machine' : (entry.destination ?? new URL(entry.baseUrl).host);
-      const destinationKey = destinationKeyOf(destination, locality);
+      const host = new URL(entry.baseUrl).host;
+      const destination = locality === 'local' ? 'this machine' : (entry.destination ?? host);
+      const destinationKey = originDestinationKey(entry.baseUrl, locality);
       const apiKey = entry.apiKeyEnv ? env[entry.apiKeyEnv] : undefined;
-      const reasoning = entry.reasoning ?? 'effort';
+      // Default to 'none' so non-reasoning OpenAI-compatible models never get an unexpected reasoning_effort param.
+      const reasoning = entry.reasoning ?? 'none';
       const vision = entry.vision ?? true;
       const models = toDescriptors(entry.models, {
         vision,
@@ -194,7 +245,7 @@ export function buildProvidersFromEntries(entries: ProviderConfigEntry[], env: N
       });
       out.push(
         new OpenAiCompatProvider({
-          id: entry.id,
+          id,
           label: entry.label,
           destination,
           destinationKey,
@@ -213,13 +264,16 @@ export function buildProvidersFromEntries(entries: ProviderConfigEntry[], env: N
         }),
       );
     } else if (entry.driver === 'anthropic') {
-      const locality = entry.baseUrl ? classifyUrlLocality(entry.baseUrl) : 'external';
-      const destination = locality === 'local' ? 'this machine' : (entry.destination ?? (entry.baseUrl ? new URL(entry.baseUrl).host : 'Anthropic'));
-      const destinationKey = destinationKeyOf(destination, locality);
+      assertSafeDestinationLabel(entry.destination);
+      assertSafeEnvName(entry.apiKeyEnv);
+      const locality = classifyUrlLocality(entry.baseUrl);
+      const host = new URL(entry.baseUrl).host;
+      const destination = locality === 'local' ? 'this machine' : (entry.destination ?? host);
+      const destinationKey = originDestinationKey(entry.baseUrl, locality);
       const models = toDescriptors(entry.models, { vision: true, reasoning: 'effort', structured: 'native' });
       out.push(
         new AnthropicApiProvider({
-          id: entry.id,
+          id,
           label: entry.label,
           destination,
           destinationKey,
@@ -230,12 +284,15 @@ export function buildProvidersFromEntries(entries: ProviderConfigEntry[], env: N
         }),
       );
     } else {
+      assertSafeDestinationLabel(entry.destination);
       const locality = 'external' as const;
-      const destinationKey = destinationKeyOf(entry.destination, locality);
+      const destinationKey = acpDestinationKey(id);
       const models = toDescriptors(entry.models, { vision: true, reasoning: 'effort', structured: 'prompt-repair' });
+      // Declarative ACP providers lack verified Antigravity-style PreToolUse isolation, so they are
+      // ineligible for personal tasks (public research only).
       out.push(
         new AcpProvider({
-          id: entry.id,
+          id,
           label: entry.label,
           destination: entry.destination,
           destinationKey,
@@ -243,6 +300,7 @@ export function buildProvidersFromEntries(entries: ProviderConfigEntry[], env: N
           billing: entry.billing ?? 'subscription',
           command: entry.command,
           args: entry.args,
+          personalEligible: false,
           ...(entry.profileDir ? { profileDir: entry.profileDir } : {}),
           ...(models ? { defaultModels: models } : {}),
         }),
@@ -254,11 +312,11 @@ export function buildProvidersFromEntries(entries: ProviderConfigEntry[], env: N
 
 /**
  * Load declarative providers from `FINANCE_PROVIDERS_FILE`.
- * Refuses to load any file located inside `dataDir` so config stays out of git-tracked data.
+ * Refuses to load any file (including via symlinks) inside `dataDir` so config stays out of git-tracked data.
  */
 export function loadProvidersFile(filePath: string | undefined, opts: { dataDir?: string; env?: NodeJS.ProcessEnv } = {}): ModelProvider[] {
   if (!filePath) return [];
-  if (opts.dataDir && isInside(filePath, opts.dataDir)) {
+  if (opts.dataDir && isInsideCanonical(filePath, opts.dataDir)) {
     throw new Error(`FINANCE_PROVIDERS_FILE (${filePath}) must live outside FINANCE_DATA_DIR so provider config is never tracked in git.`);
   }
   if (!existsSync(filePath)) {

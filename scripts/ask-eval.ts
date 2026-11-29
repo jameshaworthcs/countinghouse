@@ -96,9 +96,9 @@ async function main(): Promise<number> {
     await models.close();
     sessions.stop();
     store.stopWatching();
+    // Always remove the copied financial data even on error or Ctrl-C.
+    await rm(dataCopy, { recursive: true, force: true });
   }
-  // Only the results are kept; the copy of the data goes.
-  await rm(dataCopy, { recursive: true, force: true });
   const out = path.join(config.workDir, '..', 'ask-eval');
   await mkdir(out, { recursive: true, mode: 0o700 });
   const file = path.join(out, `${new Date().toISOString().replace(/[:.]/g, '-')}_${ASK_PROMPT_VERSION}.json`);

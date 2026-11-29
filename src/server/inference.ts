@@ -397,7 +397,11 @@ export interface InferenceHealth {
 /** The service's /health, read with the key (each alias's state, and who holds the GPU); null when it does not answer. */
 export async function inferenceHealth(cfg: InferenceConfig, opts: { fetch?: typeof fetch; timeoutMs?: number } = {}): Promise<InferenceHealth | null> {
   try {
-    const res = await (opts.fetch ?? fetch)(`${cfg.baseUrl.replace(/\/v1$/, '')}/health`, { headers: { Authorization: `Bearer ${cfg.apiKey}` }, signal: AbortSignal.timeout(opts.timeoutMs ?? 5000) });
+    const res = await (opts.fetch ?? fetch)(`${cfg.baseUrl.replace(/\/v1$/, '')}/health`, {
+      redirect: 'error',
+      headers: { Authorization: `Bearer ${cfg.apiKey}` },
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 5000),
+    });
     const json = (await res.json()) as Record<string, unknown>;
     return { status: typeof json.status === 'string' ? json.status : 'unknown', aliases: (json.aliases ?? {}) as InferenceHealth['aliases'], ...(json.gpu ? { gpu: json.gpu } : {}) };
   } catch {

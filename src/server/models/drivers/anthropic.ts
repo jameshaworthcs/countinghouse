@@ -91,7 +91,8 @@ export class AnthropicApiProvider implements ModelProvider {
     if (!this.apiKey) throw new ProviderUnavailableError('No ANTHROPIC_API_KEY is set for the Claude API.');
     const client = new Anthropic({
       apiKey: this.apiKey,
-      ...(this.baseUrl ? { baseURL: this.baseUrl } : {}),
+      // Always pass explicit baseURL so ambient ANTHROPIC_BASE_URL env vars cannot silently redirect traffic.
+      baseURL: this.baseUrl ?? 'https://api.anthropic.com',
       timeout: req.timeoutMs ?? 900_000,
       maxRetries: 2,
       ...(req.fetch ? { fetch: req.fetch } : {}),
@@ -170,8 +171,10 @@ export class AnthropicApiProvider implements ModelProvider {
     try {
       message = await stream.finalMessage();
     } catch (err) {
-      sink?.write({ type: 'finance.api_error', error: (err as Error).message.slice(0, 2000) });
-      throw err;
+      const msg = (err as Error).message;
+      sink?.write({ type: 'finance.api_error', error: msg.slice(0, 2000) });
+      if (req.signal?.aborted || /abort|cancel/i.test(msg)) throw err;
+      throw new ProviderUnavailableError(`${this.meta.label} request failed: ${msg.slice(0, 300)}`);
     }
 
     sink?.write({ type: 'assistant', message });

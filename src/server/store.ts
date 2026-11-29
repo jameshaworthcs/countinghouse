@@ -349,7 +349,7 @@ export class Store extends EventEmitter {
     const writes: [string, unknown][] = [
       ['meta.json', { format: 'finance-data', version: FORMAT_VERSION, baseCurrency: 'GBP', createdAt: nowISO() }],
       ['profile.json', ProfileSchema.parse({})],
-      ['settings.json', SettingsSchema.parse({})],
+      ['settings.json', SettingsSchema.parse({ models: { allowedDestinations: [], tasks: {} } })],
       ['institutions.json', { $schema: '../schemas/institutions.schema.json', institutions: [] }],
       ['accounts.json', { $schema: '../schemas/accounts.schema.json', accounts: [] }],
       ['categories.json', { $schema: '../schemas/categories.schema.json', categories: defaultCategories() }],

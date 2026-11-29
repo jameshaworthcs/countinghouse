@@ -142,7 +142,7 @@ export async function readReceipt(store: Store, config: Config, id: string, opts
   if (!provider && !opts.reader) throw new StoreError(`Model provider "${choice.engine}" is not configured on this server.`, 503);
   if (provider && !opts.reader) {
     models.assertAuthorized(choice.engine, 'read-receipt', store.settings);
-    if (provider.meta.locality !== 'local') {
+    if (provider.meta.locality !== 'local' && !choice.fallback) {
       const st = await models.registry.statusOf(choice.engine);
       if (!st.available) throw new StoreError(`${provider.meta.label} is not available: ${st.detail}`, 503);
     }
@@ -246,7 +246,7 @@ async function read(store: Store, config: Config, receipt: Receipt, t: Transacti
     try {
       result = await once(choice);
     } catch (err) {
-      const fb = fallbackChoiceOf('read-receipt', choice, store.settings);
+      const fb = fallbackChoiceOf('read-receipt', choice, store.settings, await models.registry.summaries());
       const fbProvider = fb ? models.registry.get(fb.engine) : undefined;
       const fbOk = Boolean(opts.reader) || (Boolean(fbProvider) && (await models.registry.statusOf(fbProvider!.meta.id)).available && isDestinationApproved(fbProvider!.meta, store.settings));
       if (!fb || !fbOk || !isFallbackEligibleError(err)) throw err;
