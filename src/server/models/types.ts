@@ -84,6 +84,8 @@ export interface ModelProvider {
   readonly meta: ProviderMeta;
   /** True when the provider is configured enough to accept queued work (e.g. local service configured even while briefly offline). */
   configured(): boolean;
+  /** Resolve DNS locality for hostname-based endpoints so `meta.locality` reflects actual target IPs. */
+  resolveLocality?(force?: boolean): Promise<void>;
   status(opts?: { force?: boolean }): Promise<ProviderStatus>;
   listModels(opts?: { force?: boolean }): Promise<ModelDescriptor[]>;
   run(req: UnifiedModelRequest): Promise<UnifiedModelResult>;

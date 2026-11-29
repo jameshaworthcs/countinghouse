@@ -1365,10 +1365,13 @@ export function dataRoutes(ctx: AppContext): Hono {
   app.get('/settings', (c) => c.json(store.settings));
   app.put('/settings', async (c) => {
     const next = await readJson(c, SettingsSchema);
-    const validateProviderFor = (engineId: string, task: TaskKind, role: string) => {
+    const prevTasks = store.settings.models.tasks;
+    const validateProviderFor = (engineId: string, task: TaskKind, role: string, unchanged: boolean) => {
       if (engineId === 'ocr' || engineId === 'off') return;
       const provider = ctx.models.registry.get(engineId);
       if (!provider) {
+        // Allow saving unrelated settings if a previously saved declarative provider was later removed from config.
+        if (unchanged) return;
         throw new StoreError(`Unknown model provider "${engineId}" for ${TASKS[task].label.toLowerCase()} (${role}).`, 400);
       }
       if (!providerFitsTask(provider.meta, task)) {
@@ -1378,15 +1381,18 @@ export function dataRoutes(ctx: AppContext): Hono {
     for (const [taskKind, choice] of Object.entries(next.models.tasks)) {
       if (!choice) continue;
       const task = taskKind as TaskKind;
-      if (choice.engine) validateProviderFor(choice.engine, task, 'primary');
+      const prev = prevTasks[task];
+      if (choice.engine) validateProviderFor(choice.engine, task, 'primary', prev?.engine === choice.engine);
       if (choice.fallback && typeof choice.fallback === 'object') {
         if (TASKS[task].localOnly) {
           throw new StoreError(`${TASKS[task].label} is local-only and cannot have a fallback provider.`, 400);
         }
-        validateProviderFor(choice.fallback.engine, task, 'fallback');
+        const prevFb = prev?.fallback && typeof prev.fallback === 'object' ? prev.fallback.engine : undefined;
+        validateProviderFor(choice.fallback.engine, task, 'fallback', prevFb === choice.fallback.engine);
       }
+      const prevOvEngines = new Set((prev?.overrides ?? []).map((o) => o.engine));
       for (const ov of choice.overrides ?? []) {
-        validateProviderFor(ov.engine, task, 'institution override');
+        validateProviderFor(ov.engine, task, 'institution override', prevOvEngines.has(ov.engine));
       }
     }
     const normalized =

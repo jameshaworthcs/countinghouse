@@ -8,6 +8,7 @@ import type { ModelDescriptor, ProviderMeta } from '../../../shared/providers';
 import { CLAUDE_MODELS, EFFORTS } from '../../../shared/tasks';
 import { apiModelId } from '../../ingest/claude-api';
 import { stopSignal } from '../../sessions';
+import { originDestinationKey, resolveUrlLocality, type LookupAllFn } from '../config';
 import { ProviderFailedError, ProviderUnavailableError, type ModelProvider, type ProviderStatus, type UnifiedModelRequest, type UnifiedModelResult } from '../types';
 
 const DEFAULT_PRICES_USD_PER_MTOK: Record<string, [number, number]> = {
@@ -35,12 +36,15 @@ export class AnthropicApiProvider implements ModelProvider {
   private readonly baseUrl: string | undefined;
   private readonly serverSideFallback: boolean;
   private readonly customModels: ModelDescriptor[] | undefined;
+  private readonly lookupFn: LookupAllFn | undefined;
+  private localityResolvedAt = 0;
 
-  constructor(opts: AnthropicDriverOptions = {}) {
+  constructor(opts: AnthropicDriverOptions & { lookup?: LookupAllFn } = {}) {
     this.apiKey = opts.apiKey;
     this.baseUrl = opts.baseUrl;
     this.serverSideFallback = opts.serverSideFallback ?? !opts.baseUrl;
     this.customModels = opts.models;
+    this.lookupFn = opts.lookup;
     this.meta = {
       id: opts.id ?? 'claude-api',
       label: opts.label ?? 'Claude API',
@@ -61,15 +65,27 @@ export class AnthropicApiProvider implements ModelProvider {
     };
   }
 
+  async resolveLocality(force = false): Promise<void> {
+    if (!this.baseUrl) return;
+    if (!force && this.localityResolvedAt && Date.now() - this.localityResolvedAt < 60_000) return;
+    const locality = await resolveUrlLocality(this.baseUrl, this.lookupFn);
+    Object.assign(this.meta, {
+      locality,
+      destinationKey: originDestinationKey(this.baseUrl, locality),
+    });
+    this.localityResolvedAt = Date.now();
+  }
+
   configured(): boolean {
     return Boolean(this.apiKey);
   }
 
-  status(): Promise<ProviderStatus> {
+  async status(opts: { force?: boolean } = {}): Promise<ProviderStatus> {
+    if (this.baseUrl) await this.resolveLocality(Boolean(opts.force));
     if (this.apiKey) {
-      return Promise.resolve({ available: true, detail: this.baseUrl ? `Configured at ${new URL(this.baseUrl).host}` : 'ANTHROPIC_API_KEY is set' });
+      return { available: true, detail: this.baseUrl ? `Configured at ${new URL(this.baseUrl).host}` : 'ANTHROPIC_API_KEY is set' };
     }
-    return Promise.resolve({ available: false, detail: 'Set ANTHROPIC_API_KEY in .env to enable' });
+    return { available: false, detail: 'Set ANTHROPIC_API_KEY in .env to enable' };
   }
 
   listModels(): Promise<ModelDescriptor[]> {
@@ -89,13 +105,16 @@ export class AnthropicApiProvider implements ModelProvider {
 
   async run(req: UnifiedModelRequest): Promise<UnifiedModelResult> {
     if (!this.apiKey) throw new ProviderUnavailableError('No ANTHROPIC_API_KEY is set for the Claude API.');
+    const baseFetch = req.fetch ?? globalThis.fetch;
+    // Reject HTTP redirects (307/308) so prompts and attachments never leave the approved origin.
+    const safeFetch: typeof fetch = (input, init) => baseFetch(input, { ...init, redirect: 'error' });
     const client = new Anthropic({
       apiKey: this.apiKey,
       // Always pass explicit baseURL so ambient ANTHROPIC_BASE_URL env vars cannot silently redirect traffic.
       baseURL: this.baseUrl ?? 'https://api.anthropic.com',
       timeout: req.timeoutMs ?? 900_000,
       maxRetries: 2,
-      ...(req.fetch ? { fetch: req.fetch } : {}),
+      fetch: safeFetch,
     });
 
     const content: BetaContentBlockParam[] = [];

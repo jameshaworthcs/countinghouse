@@ -87,6 +87,11 @@ export class ModelRegistry {
     this.statusInFlight.delete(provider.meta.id);
   }
 
+  /** Resolve DNS locality for all hostname-based providers (called at server startup). */
+  async init(): Promise<void> {
+    await Promise.all(this.list().map((p) => (p.resolveLocality ? p.resolveLocality().catch(() => undefined) : Promise.resolve())));
+  }
+
   get(id: string): ModelProvider | undefined {
     return this.providers.get(id);
   }
@@ -186,7 +191,13 @@ export class ModelRegistry {
       if (!p) continue;
       if (p.meta.destinationKey !== requested.meta.destinationKey) continue;
       if (!providerFitsTask(p.meta, task)) continue;
-      if (model && !modelFits(task, p.meta.id, model)) continue;
+      if (model) {
+        const targetModels = await p.listModels().catch(() => [] as ModelDescriptor[]);
+        if (!modelFits(task, p.meta.id, model, targetModels)) continue;
+        if (targetModels.length && !targetModels.some((m) => m.id === model) && !(p.meta.destinationKey === 'anthropic' && /^claude-/i.test(model))) {
+          continue;
+        }
+      }
       if ((await this.statusOf(p.meta.id)).available) return p;
     }
     return requested;
@@ -208,11 +219,27 @@ export class ModelRegistry {
       const blockedWhy = !approved ? `Allow sending personal data to ${s.destination} in Settings → Models.` : undefined;
       if (s.id === 'inference') {
         const localConfigured = this.get('inference')?.configured() ?? false;
-        const why = localConfigured ? undefined : 'The local model service is not set up here.';
+        const available = localConfigured && approved;
+        const why = !localConfigured ? 'The local model service is not set up here.' : blockedWhy;
+        const destSuffix = s.locality === 'local' ? '' : ` (sends to ${s.destination})`;
         out.push(
-          { id: 'local-thinking', label: 'Local model, thinking (slower, better)', engine: 'inference', model: 'fast-chat', thinking: true, locality: 'local', destination: s.destination, available: localConfigured, ...(why ? { why } : {}) },
-          { id: 'local-quick', label: 'Local model, no thinking (quicker)', engine: 'inference', model: 'fast-chat', thinking: false, locality: 'local', destination: s.destination, available: localConfigured, ...(why ? { why } : {}) },
+          { id: 'local-thinking', label: `Local model, thinking (slower, better)${destSuffix}`, engine: 'inference', model: 'fast-chat', thinking: true, locality: s.locality, destination: s.destination, available, ...(why ? { why } : {}) },
+          { id: 'local-quick', label: `Local model, no thinking (quicker)${destSuffix}`, engine: 'inference', model: 'fast-chat', thinking: false, locality: s.locality, destination: s.destination, available, ...(why ? { why } : {}) },
         );
+        if (savedAsk?.engine === 'inference' && savedAsk.model && savedAsk.model !== 'fast-chat' && modelFits('ask', 'inference', savedAsk.model)) {
+          const desc = s.models.find((m) => m.id === savedAsk.model);
+          out.push({
+            id: `inference:${savedAsk.model}`,
+            label: `${s.label} — ${desc?.label ?? savedAsk.model}${destSuffix}`,
+            engine: 'inference',
+            model: savedAsk.model,
+            thinking: savedAsk.thinking ?? true,
+            locality: s.locality,
+            destination: s.destination,
+            available,
+            ...(why ? { why } : {}),
+          });
+        }
         continue;
       }
       if (s.id === 'claude-cli') {
@@ -258,7 +285,10 @@ export class ModelRegistry {
   async defaultAskPresetId(settings: Pick<Settings, 'models'>): Promise<string> {
     const summaries = await this.summaries();
     const c = resolveTask('ask', settings.models.tasks, summaries);
-    if (c.engine === 'inference') return c.thinking ? 'local-thinking' : 'local-quick';
+    if (c.engine === 'inference') {
+      if (c.model && c.model !== 'fast-chat') return `inference:${c.model}`;
+      return c.thinking ? 'local-thinking' : 'local-quick';
+    }
     if (c.engine === 'claude-cli') return c.model === 'opus' ? 'claude-opus' : 'claude-sonnet';
     if (c.model) return `${c.engine}:${c.model}`;
     const presets = await this.askPresets(settings);

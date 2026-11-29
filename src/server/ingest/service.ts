@@ -7,7 +7,7 @@ import { sideOf, slugify } from '../../shared/accounts';
 import { fallbackPayeeOf, type CategoriseResult } from '../../shared/categorise';
 import type { DraftLinkView, LinkCandidate, Reread } from '../../shared/api';
 import { CategoryIndex } from '../../shared/categories';
-import { findInstitution } from '../../shared/institutions';
+import { catalogInstitution, findInstitution } from '../../shared/institutions';
 import { today } from '../../shared/dates';
 import { formatMoney, toMinor } from '../../shared/money';
 import { isReinvested, sectionChecks } from '../../shared/review';
@@ -534,8 +534,8 @@ export class ImportService extends EventEmitter {
   }
 
   /** Resolve a provider ID to an available, destination-approved provider (allowing same-destination swap). */
-  private async resolveUsableProvider(providerId: string, task: 'read-document' | 'check-reading') {
-    const resolved = await this.models.registry.resolveSameDestination(providerId, task);
+  private async resolveUsableProvider(providerId: string, task: 'read-document' | 'check-reading', model?: string) {
+    const resolved = await this.models.registry.resolveSameDestination(providerId, task, model);
     if (!resolved) return null;
     if (!providerFitsTask(resolved.meta, task)) return null;
     if (!isDestinationApproved(resolved.meta, this.store.settings)) return null;
@@ -703,7 +703,7 @@ export class ImportService extends EventEmitter {
         if (!c.fallback || !isFallbackEligibleError(err, signal)) throw err;
         const fb = fallbackChoiceOf(task, c, this.store.settings, await this.models.registry.summaries());
         if (!fb) throw err;
-        const fbProvider = await this.resolveUsableProvider(fb.engine, task);
+        const fbProvider = await this.resolveUsableProvider(fb.engine, task, fb.model);
         if (!fbProvider) {
           const label = providerNoticeName(this.models.registry.get(fb.engine)?.meta, fb.engine);
           throw new Error(`${(err as Error).message} ${label} is not available to read it instead.`);
@@ -755,11 +755,16 @@ export class ImportService extends EventEmitter {
       };
       let routed: string | undefined;
       // The account's provider by its catalogue id ("ns-and-i"); Premium Bonds are NS&I's whatever they are named.
-      const hintProvider = !hint ? undefined : hint.type === 'premium_bonds' ? 'ns-and-i' : (hint.institutionId ?? findInstitution(hint.name)?.id);
+      const hintInst = hint?.institutionId ? this.store.institution(hint.institutionId) : undefined;
+      const hintProvider = !hint
+        ? undefined
+        : hint.type === 'premium_bonds'
+          ? 'ns-and-i'
+          : (hint.institutionId ? catalogInstitution(hint.institutionId)?.id : undefined) ?? findInstitution(hintInst?.name ?? hint.name)?.id ?? hint.institutionId;
       if (hintProvider && instOverrides.length) {
         const match = instOverrides.find((ov) => ov.engine !== readChoice.engine && ov.institutions.includes(hintProvider));
         if (match) {
-          const target = await this.resolveUsableProvider(match.engine, 'read-document');
+          const target = await this.resolveUsableProvider(match.engine, 'read-document', match.model);
           if (target) {
             const targetName = providerNoticeName(target.meta, target.meta.id);
             routed = applyOverride(match, target.meta.id, `${targetName} read it: it was dropped onto ${hint!.name}, and Settings → Models has ${targetName} read that provider's documents.`);
@@ -772,7 +777,7 @@ export class ImportService extends EventEmitter {
           if (ov.engine === readChoice.engine) continue;
           const weak = weakProvider(result.extraction, ov.institutions);
           if (!weak) continue;
-          const target = await this.resolveUsableProvider(ov.engine, 'read-document');
+          const target = await this.resolveUsableProvider(ov.engine, 'read-document', ov.model);
           if (target) {
             const targetName = providerNoticeName(target.meta, target.meta.id);
             routed = applyOverride(ov, target.meta.id, `The local model read it as ${weak}'s, whose documents ${targetName} reads (Settings → Models): ${targetName} read it again, and its reading is the one kept.`);
@@ -1382,9 +1387,9 @@ export class ImportService extends EventEmitter {
     // than the better of the two.
     const best = kept === 'second' ? a2 : a1;
     const fb = best.problems.length && opts.check.fallback ? fallbackChoiceOf('check-reading', opts.check, this.store.settings, await this.models.registry.summaries()) : null;
-    if (fb && fb.engine !== opts.check.engine && second.engine !== fb.engine) {
-      const fbProvider = await this.resolveUsableProvider(fb.engine, 'check-reading');
-      if (fbProvider) {
+    if (fb) {
+      const fbProvider = await this.resolveUsableProvider(fb.engine, 'check-reading', fb.model);
+      if (fbProvider && fbProvider.meta.id !== opts.check.engine && second.engine !== fbProvider.meta.id) {
         const thirdChoice: TaskChoice = { ...fb, engine: fbProvider.meta.id };
         try {
           const third = await opts.readWith(thirdChoice, 'second');

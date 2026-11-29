@@ -3618,9 +3618,14 @@ changed:
 - **Declarative extra providers (`FINANCE_PROVIDERS_FILE`)** (`src/server/models/config.ts`):
   OpenAI, Gemini API, OpenRouter, Ollama, vLLM, LiteLLM, custom Anthropic gateways, and other ACP
   agents can be added via config outside `FINANCE_DATA_DIR`, referencing API keys by env var name
-  only (`apiKeyEnv`), with locality (`local` vs `external`) derived strictly from URLs and built-in
-  provider IDs protected from override. HTTP providers declare no web tools and remain ineligible
-  for `research`.
+  only (`apiKeyEnv`), with built-in provider IDs and built-in destination labels protected from
+  override. Locality (`local` vs `external`) is determined by IP literal or DNS resolution at
+  startup and runtime (`resolveUrlLocality`: `local` only when every resolved IP is loopback,
+  RFC 1918, Tailscale CGNAT `100.64/10`, or IPv6 ULA), external destinations are keyed by
+  scheme-qualified origin (`origin:<scheme>://<host>[:port]`), HTTP fetches reject redirects
+  (`redirect: 'error'`), fresh v12 stores write `allowedDestinations: []`, HTTP providers declare
+  no web tools (ineligible for `research`), and declarative ACP entries are public-only
+  (`personalEligible: false`) until hardened isolation is verified.
 
 ## 2026-11-29: Expected pay checks a printed tax code against the payslip's tax
 

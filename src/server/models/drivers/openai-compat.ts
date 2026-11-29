@@ -12,6 +12,7 @@ import path from 'node:path';
 import type { ModelDescriptor, ProviderMeta, ReasoningMode } from '../../../shared/providers';
 import { EFFORTS } from '../../../shared/tasks';
 import { renderPdfPages } from '../../ingest/inference-read';
+import { originDestinationKey, resolveUrlLocality, type LookupAllFn } from '../config';
 import { emitModelInit, emitModelRequest, emitModelResult, emitModelThinking } from '../transcript';
 import { ProviderFailedError, ProviderUnavailableError, type ModelProvider, type ProviderStatus, type UnifiedModelRequest, type UnifiedModelResult } from '../types';
 import { extractJsonFromText } from './acp';
@@ -37,6 +38,7 @@ export interface OpenAiCompatDriverOptions {
   models?: ModelDescriptor[];
   discoverModels?: boolean;
   fetch?: typeof fetch;
+  lookup?: LookupAllFn;
 }
 
 const NON_CHAT_MODEL_RE = /(?:^|\/)(?:text-embedding|embedding|whisper|tts-|dall-e|moderation|babbage|davinci|omni-moderation)/i;
@@ -78,6 +80,7 @@ export class OpenAiCompatProvider implements ModelProvider {
   readonly meta: ProviderMeta;
   private readonly baseUrl: string;
   private discoveredModels: ModelDescriptor[] | undefined;
+  private localityResolvedAt = 0;
 
   constructor(private readonly opts: OpenAiCompatDriverOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
@@ -113,11 +116,22 @@ export class OpenAiCompatProvider implements ModelProvider {
     return Boolean(this.opts.apiKeyRequired && !this.opts.apiKey);
   }
 
+  async resolveLocality(force = false): Promise<void> {
+    if (!force && this.localityResolvedAt && Date.now() - this.localityResolvedAt < 60_000) return;
+    const locality = await resolveUrlLocality(this.baseUrl, this.opts.lookup);
+    Object.assign(this.meta, {
+      locality,
+      destinationKey: originDestinationKey(this.baseUrl, locality),
+    });
+    this.localityResolvedAt = Date.now();
+  }
+
   configured(): boolean {
     return !this.missingKey();
   }
 
   async status(opts: { force?: boolean } = {}): Promise<ProviderStatus> {
+    await this.resolveLocality(Boolean(opts.force));
     if (this.missingKey()) {
       return {
         available: false,

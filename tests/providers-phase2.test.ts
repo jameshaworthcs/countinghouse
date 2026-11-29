@@ -141,14 +141,25 @@ describe('ModelRegistry & ModelRuntime policy enforcement', () => {
 
   it('swaps only within the verified built-in Anthropic pair and never swaps local or cross-destination providers', async () => {
     const cliDown = makeFakeProvider({ id: 'claude-cli', destination: 'Anthropic', destinationKey: 'anthropic', available: false });
-    const apiUp = makeFakeProvider({ id: 'claude-api', destination: 'Anthropic', destinationKey: 'anthropic', available: true });
+    const apiUp = makeFakeProvider({
+      id: 'claude-api',
+      destination: 'Anthropic',
+      destinationKey: 'anthropic',
+      available: true,
+      models: [
+        { id: 'sonnet', label: 'Sonnet', vision: true },
+        { id: 'opus', label: 'Opus', vision: true },
+      ],
+    });
     const agyDown = makeFakeProvider({ id: 'antigravity', destination: 'Google (Antigravity)', destinationKey: 'google-antigravity', available: false });
     const infDown = makeFakeProvider({ id: 'inference', locality: 'local', destination: 'this machine', destinationKey: 'local', available: false });
     const ollamaUp = makeFakeProvider({ id: 'ollama', locality: 'local', destination: 'this machine', destinationKey: 'local', available: true });
     const reg = new ModelRegistry([cliDown, apiUp, agyDown, infDown, ollamaUp]);
 
-    // Same verified vendor pair: claude-cli -> claude-api
+    // Same verified vendor pair with matching model: claude-cli -> claude-api
     expect((await reg.resolveSameDestination('claude-cli', 'read-document', 'sonnet'))?.meta.id).toBe('claude-api');
+    // Same verified vendor pair with unsupported model: refuses swap
+    expect((await reg.resolveSameDestination('claude-cli', 'read-document', 'unsupported-model'))?.meta.id).toBe('claude-cli');
     // Different destination: antigravity stays antigravity (never silently swaps to Anthropic)
     expect((await reg.resolveSameDestination('antigravity', 'read-document'))?.meta.id).toBe('antigravity');
     // Local provider never swaps to another local provider (preserves inference queue wait & model catalog)

@@ -480,13 +480,18 @@ export class AskService extends EventEmitter {
     this.changed(c, t);
     try {
       let model = t.model;
+      // Capture Settings' Ask default & fallback before the turn begins so mid-turn edits or manual
+      // model overrides on the same engine cannot trigger an unrelated fallback.
+      const preSummaries = await this.models.registry.summaries();
+      const preChoice = resolveTask('ask', this.store.settings.models.tasks, preSummaries);
+      const preFallback =
+        model.engine === preChoice.engine && model.model === preChoice.model
+          ? fallbackChoiceOf('ask', preChoice, this.store.settings, preSummaries)
+          : null;
       try {
         await this.run(c, t, model, signal);
       } catch (err) {
-        // Only fall back when the turn actually ran on the primary engine configured in Settings → Models.
-        const summaries = await this.models.registry.summaries();
-        const choice = resolveTask('ask', this.store.settings.models.tasks, summaries);
-        const fb = model.engine === choice.engine ? fallbackChoiceOf('ask', choice, this.store.settings, summaries) : null;
+        const fb = preFallback;
         const fbProvider = fb ? this.models.registry.get(fb.engine) : undefined;
         const fbOk = Boolean(
           fb &&

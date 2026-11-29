@@ -209,19 +209,17 @@ export function importRoutes(ctx: AppContext): Hono {
 
   app.post('/:id/reprocess', async (c) => {
     const body = await readJson(c, z.object({ engine: ExtractionEnginePreferenceSchema.optional(), model: z.string().max(120).optional(), verifyModel: z.string().max(120).optional(), readAs: z.enum(['document', 'columns']).optional(), interrupt: z.boolean().optional() }));
-    // Server-side destination consent check on BOTH resolved read and check routes (including model-only
-    // and verifyModel requests) BEFORE interrupting or mutating the pending import.
+    // Server-side destination consent check on BOTH resolved read and check routes (including default/empty
+    // and interrupt/readAs-only requests) BEFORE interrupting or mutating the pending import.
     if (body.engine && isModelEngine(body.engine)) {
       ctx.models.assertAuthorized(body.engine, 'read-document', ctx.store.settings);
     }
-    if (body.engine || body.model || body.verifyModel) {
-      const resolved = await svc.readChoices(body);
-      if (isModelEngine(resolved.read.engine)) {
-        ctx.models.assertAuthorized(resolved.read.engine, 'read-document', ctx.store.settings);
-      }
-      if (isModelEngine(resolved.check.engine)) {
-        ctx.models.assertAuthorized(resolved.check.engine, 'check-reading', ctx.store.settings);
-      }
+    const resolved = await svc.readChoices(body);
+    if (isModelEngine(resolved.read.engine)) {
+      ctx.models.assertAuthorized(resolved.read.engine, 'read-document', ctx.store.settings);
+    }
+    if (isModelEngine(resolved.check.engine)) {
+      ctx.models.assertAuthorized(resolved.check.engine, 'check-reading', ctx.store.settings);
     }
     return c.json(await svc.reprocess(c.req.param('id'), body));
   });

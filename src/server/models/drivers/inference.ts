@@ -8,13 +8,22 @@ import type { ModelDescriptor, ProviderMeta } from '../../../shared/providers';
 import { INFERENCE_ALIASES, TASKS } from '../../../shared/tasks';
 import { chat, inferenceHealth, SERVING_STATES, type ContentPart, type InferenceConfig } from '../../inference';
 import { renderPdfPages } from '../../ingest/inference-read';
-import { classifyUrlLocality } from '../config';
-import type { ModelProvider, ProviderStatus, UnifiedModelRequest, UnifiedModelResult } from '../types';
+import { classifyUrlLocality, originDestinationKey, resolveUrlLocality, type LookupAllFn } from '../config';
+import { ProviderUnavailableError, type ModelProvider, type ProviderStatus, type UnifiedModelRequest, type UnifiedModelResult } from '../types';
+
+const LOCALITY_TTL_MS = 60_000;
 
 export class LocalInferenceProvider implements ModelProvider {
   readonly meta: ProviderMeta;
+  private readonly cfg: InferenceConfig | undefined;
+  private readonly invalidReason: string | undefined;
+  private readonly lookupFn: LookupAllFn | undefined;
+  private localityResolvedAt = 0;
 
-  constructor(private readonly cfg: InferenceConfig | undefined) {
+  constructor(cfg: InferenceConfig | undefined, opts: { lookup?: LookupAllFn } = {}) {
+    this.lookupFn = opts.lookup;
+    let validCfg = cfg;
+    let invalidReason: string | undefined;
     let locality: 'local' | 'external' = 'local';
     let destination = 'this machine';
     let destinationKey = 'local';
@@ -24,14 +33,18 @@ export class LocalInferenceProvider implements ModelProvider {
         if (locality === 'external') {
           const host = new URL(cfg.baseUrl).host.toLowerCase();
           destination = host;
-          destinationKey = `origin:${host}`;
+          destinationKey = originDestinationKey(cfg.baseUrl, 'external');
         }
-      } catch {
+      } catch (err) {
+        validCfg = undefined;
+        invalidReason = (err as Error).message;
         locality = 'external';
         destination = 'invalid endpoint';
         destinationKey = 'origin:invalid';
       }
     }
+    this.cfg = validCfg;
+    this.invalidReason = invalidReason;
     this.meta = {
       id: 'inference',
       label: locality === 'local' ? 'Local model (this machine)' : `Inference service (${destination})`,
@@ -52,14 +65,42 @@ export class LocalInferenceProvider implements ModelProvider {
     };
   }
 
+  private applyLocality(locality: 'local' | 'external'): void {
+    if (!this.cfg) return;
+    const host = new URL(this.cfg.baseUrl).host.toLowerCase();
+    const destination = locality === 'local' ? 'this machine' : host;
+    const destinationKey = originDestinationKey(this.cfg.baseUrl, locality);
+    Object.assign(this.meta, {
+      label: locality === 'local' ? 'Local model (this machine)' : `Inference service (${destination})`,
+      locality,
+      destination,
+      destinationKey,
+      billing: locality === 'local' ? 'local' : 'metered',
+    });
+  }
+
+  async resolveLocality(force = false): Promise<void> {
+    if (!this.cfg) return;
+    if (!force && this.localityResolvedAt && Date.now() - this.localityResolvedAt < LOCALITY_TTL_MS) return;
+    const locality = await resolveUrlLocality(this.cfg.baseUrl, this.lookupFn);
+    this.applyLocality(locality);
+    this.localityResolvedAt = Date.now();
+  }
+
   configured(): boolean {
     return Boolean(this.cfg);
   }
 
-  async status(): Promise<ProviderStatus> {
+  async status(opts: { force?: boolean } = {}): Promise<ProviderStatus> {
     if (!this.cfg) {
-      return { available: false, detail: 'Set INFERENCE_BASE_URL and INFERENCE_API_KEY in .env to use the local model service' };
+      return {
+        available: false,
+        detail: this.invalidReason
+          ? `Invalid INFERENCE_BASE_URL: ${this.invalidReason}`
+          : 'Set INFERENCE_BASE_URL and INFERENCE_API_KEY in .env to use the local model service',
+      };
     }
+    await this.resolveLocality(Boolean(opts.force));
     const health = await inferenceHealth(this.cfg);
     if (!health) {
       return { available: false, detail: `${new URL(this.cfg.baseUrl).host} is not answering; work for it waits until it does` };
@@ -92,6 +133,13 @@ export class LocalInferenceProvider implements ModelProvider {
   }
 
   async run(req: UnifiedModelRequest): Promise<UnifiedModelResult> {
+    if (!this.cfg) {
+      throw new ProviderUnavailableError(
+        this.invalidReason
+          ? `Invalid INFERENCE_BASE_URL: ${this.invalidReason}`
+          : 'The local model service is not set up here.',
+      );
+    }
     const def = TASKS[req.task];
     const content: ContentPart[] = [];
     for (const att of req.attachments ?? []) {

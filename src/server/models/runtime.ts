@@ -29,6 +29,11 @@ export class ModelRuntime {
     return new ModelRuntime(ModelRegistry.fromConfig(config));
   }
 
+  /** Resolve DNS locality for all registered hostname-based providers at startup. */
+  async init(): Promise<void> {
+    await this.registry.init();
+  }
+
   /** Check whether `providerId` is registered, fits `task`, and is approved for `privacy` data. */
   assertAuthorized(providerId: string, task: TaskKind, settings: Pick<Settings, 'models'>): void {
     const provider = this.registry.get(providerId);
@@ -44,8 +49,10 @@ export class ModelRuntime {
 
   /** Execute one model call through the registered provider, enforcing policy and composing signals. */
   async run(req: UnifiedModelRequest, settings: Pick<Settings, 'models'>): Promise<UnifiedModelResult> {
+    const target = this.registry.get(req.providerId);
+    if (target?.resolveLocality) await target.resolveLocality();
     this.assertAuthorized(req.providerId, req.task, settings);
-    const provider = this.registry.get(req.providerId)!;
+    const provider = target!;
     // Derive driver privacy strictly from the task definition so a caller flag can never disagree with authorization.
     const privacy = TASKS[req.task].privacy;
     const signals = [this.shutdown.signal, stopSignal(req.signal, req.transcript)].filter((s): s is AbortSignal => Boolean(s));

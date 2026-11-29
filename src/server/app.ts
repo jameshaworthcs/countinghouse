@@ -147,6 +147,7 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
   sessions.dataState = async () => ({ ...(await git.head()), format: store.meta.version });
   await sessions.init();
   const models = ModelRuntime.fromConfig(config);
+  await models.init();
   const imports = new ImportService(store, config, work, sessions, models);
   await imports.init();
   // Fixes agents propose (an agent with a token, or a job here) wait in the work area for the owner.

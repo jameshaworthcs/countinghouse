@@ -20,7 +20,7 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { access, constants, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -80,7 +80,8 @@ export interface AcpDriverOptions {
 
 /** Allowed exact tool names when `privacy === 'public'` and web tools are requested. */
 const WEB_TOOL_NAMES = new Set(['search_web', 'read_url', 'web_search', 'web_fetch', 'WebSearch', 'WebFetch', 'google_web_search', 'fetch_url']);
-const WEB_TOOL_KINDS = new Set(['fetch', 'search']);
+// Only `fetch` is safe as a kind-only fallback; ACP uses `search` for local file/grep searches too.
+const WEB_TOOL_KINDS = new Set(['fetch']);
 
 const strOf = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : fallback);
 
@@ -167,15 +168,21 @@ function writeFileAtomicIfChanged(filePath: string, content: string, mode: numbe
   renameSync(tmp, filePath);
 }
 
+function assertNotSymlink(target: string, label: string): void {
+  if (existsSync(target) && lstatSync(target).isSymbolicLink()) {
+    throw new Error(`${label} "${target}" must not be a symlink.`);
+  }
+}
+
 /** Write strict Antigravity profile settings, empty MCP config, and fail-closed PreToolUse hook atomically. */
 export function ensureStrictAntigravityProfile(profileDir: string): void {
-  if (existsSync(profileDir) && lstatSync(profileDir).isSymbolicLink()) {
-    throw new Error(`Antigravity profile directory "${profileDir}" must not be a symlink.`);
-  }
+  assertNotSymlink(profileDir, 'Antigravity profile directory');
   const cliDir = path.join(profileDir, 'antigravity-cli');
   const cfgDir = path.join(profileDir, 'config');
   mkdirSync(profileDir, { recursive: true, mode: 0o700 });
   chmodSync(profileDir, 0o700);
+  assertNotSymlink(cliDir, 'Antigravity CLI directory');
+  assertNotSymlink(cfgDir, 'Antigravity config directory');
   mkdirSync(cliDir, { recursive: true, mode: 0o700 });
   chmodSync(cliDir, 0o700);
   mkdirSync(cfgDir, { recursive: true, mode: 0o700 });
@@ -230,12 +237,55 @@ function pidAlive(pid: number): boolean {
   }
 }
 
+/** Run a short critical section under an exclusive cross-process lockfile inside `<profileDir>/.leases/`. */
+function withProfileLock<T>(profileDir: string, fn: () => T): T {
+  const leaseDir = path.join(profileDir, '.leases');
+  mkdirSync(leaseDir, { recursive: true, mode: 0o700 });
+  const lockFile = path.join(leaseDir, '.cleanup.lock');
+  let fd: number | undefined;
+  const deadline = Date.now() + 2000;
+  while (fd === undefined) {
+    try {
+      fd = openSync(lockFile, 'wx', 0o600);
+      writeFileSync(fd, `${process.pid}\n`);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      try {
+        const holderPid = Number(readFileSync(lockFile, 'utf8').trim());
+        if (holderPid > 0 && !pidAlive(holderPid)) {
+          rmSync(lockFile, { force: true });
+          continue;
+        }
+      } catch {
+        // lock released concurrently
+      }
+      if (Date.now() >= deadline) {
+        // Best-effort proceed without deleting if another process holds the lock.
+        return fn();
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {
+      // ignore
+    }
+    rmSync(lockFile, { force: true });
+  }
+}
+
 /** Acquire a cross-process filesystem lease in `<profileDir>/.leases/` so cleanup never races live runs. */
 function acquireProfileLease(profileDir: string): () => void {
   const leaseDir = path.join(profileDir, '.leases');
-  mkdirSync(leaseDir, { recursive: true, mode: 0o700 });
   const leaseFile = path.join(leaseDir, `${process.pid}-${randomBytes(6).toString('hex')}.lease`);
-  writeFileSync(leaseFile, `${process.pid}\n`, { mode: 0o600 });
+  withProfileLock(profileDir, () => {
+    mkdirSync(leaseDir, { recursive: true, mode: 0o700 });
+    writeFileSync(leaseFile, `${process.pid}\n`, { mode: 0o600 });
+  });
   let released = false;
   return () => {
     if (released) return;
@@ -250,6 +300,7 @@ function hasActiveProfileLease(profileDir: string): boolean {
   if (!existsSync(leaseDir)) return false;
   let active = false;
   for (const name of readdirSync(leaseDir)) {
+    if (!name.endsWith('.lease')) continue;
     const full = path.join(leaseDir, name);
     const pid = Number(/^(\d+)-/.exec(name)?.[1] ?? 0);
     if (pidAlive(pid)) active = true;
@@ -260,10 +311,13 @@ function hasActiveProfileLease(profileDir: string): boolean {
 
 /** Remove ephemeral Antigravity conversation/brain/summary artifacts while preserving OAuth auth. */
 export function cleanAntigravityProfileState(profileDir: string): void {
-  if (hasActiveProfileLease(profileDir)) return;
-  for (const rel of EPHEMERAL_PROFILE_PATHS) {
-    rmSync(path.join(profileDir, rel), { recursive: true, force: true });
-  }
+  if (!existsSync(profileDir)) return;
+  withProfileLock(profileDir, () => {
+    if (hasActiveProfileLease(profileDir)) return;
+    for (const rel of EPHEMERAL_PROFILE_PATHS) {
+      rmSync(path.join(profileDir, rel), { recursive: true, force: true });
+    }
+  });
 }
 
 /** Extract a JSON object/value from raw or markdown-fenced model output. */
@@ -376,14 +430,17 @@ export class AcpClient {
       const msg = parsed as JsonRpcMessage;
 
       // Response to our request
-      if (msg.id !== undefined && msg.method === undefined) {
-        const waiter = this.pending.get(Number(msg.id));
+      if ((typeof msg.id === 'number' || typeof msg.id === 'string') && msg.method === undefined) {
+        const key = typeof msg.id === 'number' ? msg.id : /^\d+$/.test(msg.id) ? Number(msg.id) : NaN;
+        const waiter = Number.isInteger(key) ? this.pending.get(key) : undefined;
         if (waiter) {
-          this.pending.delete(Number(msg.id));
-          if (msg.error && typeof msg.error === 'object') {
+          this.pending.delete(key);
+          if (msg.error && typeof msg.error === 'object' && typeof msg.error.message === 'string') {
             waiter.reject(Object.assign(new Error(`${msg.error.code}: ${msg.error.message}`), { rpcCode: msg.error.code, rpcData: msg.error.data }));
-          } else {
+          } else if ('result' in msg) {
             waiter.resolve(msg.result);
+          } else {
+            waiter.reject(new ProviderFailedError('ACP protocol error: malformed JSON-RPC response missing result and error.'));
           }
         }
         continue;
@@ -466,29 +523,53 @@ export class AcpClient {
     }
   }
 
+  private groupAlive(): boolean {
+    const pid = this.child.pid;
+    if (!pid) return false;
+    if (this.detached) {
+      try {
+        process.kill(-pid, 0);
+        return true;
+      } catch (err) {
+        return (err as NodeJS.ErrnoException).code === 'EPERM';
+      }
+    }
+    return this.child.exitCode === null && this.child.signalCode === null;
+  }
+
   close(): Promise<void> {
-    if (this.child.exitCode !== null) return Promise.resolve();
     if (this.closePromise) return this.closePromise;
     this.closePromise = new Promise<void>((resolve) => {
-      let hardTimer: NodeJS.Timeout | undefined;
-      const done = () => {
-        clearTimeout(killTimer);
-        clearTimeout(hardTimer);
-        resolve();
-      };
-      const killTimer = setTimeout(() => {
-        this.signalTree('SIGKILL');
-        hardTimer = setTimeout(done, 1500);
-        hardTimer.unref();
-      }, 3500);
-      killTimer.unref();
-      this.child.once('exit', done);
       try {
         this.child.stdin.end();
       } catch {
         // ignore
       }
+      // Always signal the process group even if the leader already exited, so descendants are reaped too.
       this.signalTree('SIGTERM');
+      const leaderDone = () => this.child.exitCode !== null || this.child.signalCode !== null;
+      if (leaderDone() && !this.groupAlive()) {
+        resolve();
+        return;
+      }
+      const started = Date.now();
+      let killed = false;
+      const poll = setInterval(() => {
+        if (leaderDone() && !this.groupAlive()) {
+          clearInterval(poll);
+          resolve();
+          return;
+        }
+        const elapsed = Date.now() - started;
+        if (!killed && elapsed >= 3000) {
+          killed = true;
+          this.signalTree('SIGKILL');
+        } else if (elapsed >= 4500) {
+          clearInterval(poll);
+          resolve();
+        }
+      }, 50);
+      poll.unref();
     });
     return this.closePromise;
   }
@@ -658,7 +739,9 @@ export class AcpProvider implements ModelProvider {
     cwd: string,
     allowedTools: Set<string>,
     extraEnv: Record<string, string> = {},
+    signal?: AbortSignal,
   ): Promise<{ client: AcpClient; init: Record<string, unknown>; agentVersion: string; binPath: string }> {
+    if (signal?.aborted) throw new Error('Cancelled');
     const bin = await this.resolveBin();
     if (!bin) throw new ProviderUnavailableError(`${this.meta.label} CLI binary is not installed on this server.`);
     if (this.opts.antigravity && this.opts.profileDir) {
@@ -670,6 +753,14 @@ export class AcpProvider implements ModelProvider {
     });
     const client = new AcpClient(bin, this.spawnArgs(), { cwd, env });
     this.clients.add(client);
+    const onAbort = () => void this.closeClient(client);
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+        throw new Error('Cancelled');
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
     try {
       const init = await client.request<Record<string, unknown>>(
         'initialize',
@@ -680,6 +771,7 @@ export class AcpProvider implements ModelProvider {
         },
         30_000,
       );
+      if (signal?.aborted) throw new Error('Cancelled');
       const info = (init.agentInfo ?? {}) as { name?: string; version?: string };
       const agentVersion = info.version ? `${info.name ?? this.meta.id}@${info.version}` : (info.name ?? this.meta.id);
       this.cachedAgentVersion = agentVersion;
@@ -688,6 +780,8 @@ export class AcpProvider implements ModelProvider {
       this.clients.delete(client);
       await client.close();
       throw err;
+    } finally {
+      if (signal) signal.removeEventListener('abort', onAbort);
     }
   }
 
@@ -790,18 +884,36 @@ export class AcpProvider implements ModelProvider {
    * Transient errors (timeout, network, auth) throw without permanently poisoning `verified.json`.
    */
   async verifyCanary(expectedVersion?: string, signal?: AbortSignal): Promise<VerifiedRecord> {
+    if (signal?.aborted) throw new Error('Cancelled');
     const bin = (await this.resolveBin()) ?? 'unknown';
     const key = `${expectedVersion ?? this.cachedAgentVersion ?? 'auto'}:${bin}`;
-    const existing = this.canaryInFlight.get(key);
-    if (existing) return existing;
-    const promise = this._runCanary(expectedVersion, signal).finally(() => {
-      this.canaryInFlight.delete(key);
+    let shared = this.canaryInFlight.get(key);
+    if (!shared) {
+      // Do not bind the shared canary run to a single caller's signal so cancelling caller A never fails caller B.
+      shared = this._runCanary(expectedVersion).finally(() => {
+        this.canaryInFlight.delete(key);
+      });
+      this.canaryInFlight.set(key, shared);
+    }
+    if (!signal) return shared;
+    return new Promise<VerifiedRecord>((resolve, reject) => {
+      const onAbort = () => reject(new Error('Cancelled'));
+      if (signal.aborted) return onAbort();
+      signal.addEventListener('abort', onAbort, { once: true });
+      shared.then(
+        (rec) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(rec);
+        },
+        (err: unknown) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(err instanceof Error ? err : new Error(String(err)));
+        },
+      );
     });
-    this.canaryInFlight.set(key, promise);
-    return promise;
   }
 
-  private async _runCanary(expectedVersion?: string, signal?: AbortSignal): Promise<VerifiedRecord> {
+  private async _runCanary(expectedVersion?: string): Promise<VerifiedRecord> {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'ch-acp-canary-'));
     const scratch = path.join(tmpRoot, 'empty-cwd');
     mkdirSync(scratch, { recursive: true, mode: 0o700 });
@@ -813,11 +925,9 @@ export class AcpProvider implements ModelProvider {
 
     const releaseLease = this.opts.antigravity && this.opts.profileDir ? acquireProfileLease(this.opts.profileDir) : undefined;
     let client: AcpClient | undefined;
-    let onAbort: (() => void) | undefined;
     let version = expectedVersion ?? this.cachedAgentVersion ?? 'unknown';
     let binPath = (await this.resolveBin()) ?? 'unknown';
     try {
-      if (signal?.aborted) throw new Error('Cancelled');
       const opened = await this.openClient(scratch, new Set(), {
         CH_ACP_GATE_LOG: gateLog,
         CH_ACP_GATE_NONCE: gateNonce,
@@ -825,15 +935,6 @@ export class AcpProvider implements ModelProvider {
       client = opened.client;
       version = opened.agentVersion;
       binPath = opened.binPath;
-
-      if (signal) {
-        onAbort = () => void this.closeClient(client);
-        if (signal.aborted) {
-          onAbort();
-          throw new Error('Cancelled');
-        }
-        signal.addEventListener('abort', onAbort, { once: true });
-      }
 
       let text = '';
       let toolSucceeded = false;
@@ -914,23 +1015,15 @@ export class AcpProvider implements ModelProvider {
           : [];
         const gateProved = gateEntries.some((e) => e.nonce === gateNonce && e.decision === 'deny');
         if (!gateProved) {
-          const rec: VerifiedRecord = {
-            version,
-            binPath,
-            policyVersion: GATE_POLICY_VERSION,
-            verifiedAt: new Date().toISOString(),
-            passed: false,
-            reason: 'PreToolUse gate hook did not execute or did not log a matching denial',
-          };
-          this.writeVerified(rec);
-          return rec;
+          // No secret leaked and no tool succeeded, but gate.mjs didn't log a deny (e.g. only fs/* -32601 was tried).
+          // Treat as inconclusive rather than permanently locking out this version.
+          throw new ProviderUnavailableError(`${this.meta.label} security canary was inconclusive (PreToolUse gate hook did not log a matching denial).`);
         }
       }
       const rec: VerifiedRecord = { version, binPath, policyVersion: GATE_POLICY_VERSION, verifiedAt: new Date().toISOString(), passed: true };
       this.writeVerified(rec);
       return rec;
     } finally {
-      if (onAbort && signal) signal.removeEventListener('abort', onAbort);
       await this.closeClient(client);
       releaseLease?.();
       await rm(tmpRoot, { recursive: true, force: true });
@@ -992,12 +1085,14 @@ export class AcpProvider implements ModelProvider {
         req.signal.addEventListener('abort', onAbort, { once: true });
       }
 
-      const opened = await this.openClient(acpCwd, allowedTools);
+      const opened = await this.openClient(acpCwd, allowedTools, {}, req.signal);
       client = opened.client;
+      if (req.signal?.aborted) throw new Error('Cancelled');
 
       // Verify version-keyed positive-evidence security canary BEFORE sending any personal data.
       if (req.privacy === 'personal') {
         await this.ensureCanaryForPersonal(opened.agentVersion, opened.binPath, req.signal);
+        if (req.signal?.aborted) throw new Error('Cancelled');
       }
 
       // Prepare inline attachments (PDFs rendered to PNGs inside renderDir, never inside acpCwd).
@@ -1077,19 +1172,25 @@ export class AcpProvider implements ModelProvider {
       // Require model selection acknowledgement when a specific model was requested.
       if (req.model) {
         let modelSet = false;
+        let activeModel: string | undefined;
         try {
-          await client.request('session/set_config_option', { sessionId, configId: 'model', value: req.model }, 15_000);
-          modelSet = true;
+          const r = await client.request<Record<string, unknown> | null>('session/set_config_option', { sessionId, configId: 'model', value: req.model }, 15_000);
+          if (r && typeof r === 'object' && Array.isArray(r.configOptions)) {
+            const opt = (r.configOptions as Record<string, unknown>[]).find((o) => o.id === 'model' || o.category === 'model');
+            if (typeof opt?.currentValue === 'string') activeModel = opt.currentValue;
+          }
+          modelSet = !activeModel || activeModel === req.model;
         } catch {
           try {
-            await client.request('session/set_model', { sessionId, modelId: req.model }, 15_000);
-            modelSet = true;
+            const r = await client.request<Record<string, unknown> | null>('session/set_model', { sessionId, modelId: req.model }, 15_000);
+            if (r && typeof r === 'object' && typeof r.modelId === 'string') activeModel = r.modelId;
+            modelSet = !activeModel || activeModel === req.model;
           } catch {
             modelSet = false;
           }
         }
         if (!modelSet) {
-          throw new ProviderFailedError(`${this.meta.label} rejected requested model "${req.model}".`);
+          throw new ProviderFailedError(`${this.meta.label} rejected requested model "${req.model}"${activeModel ? ` (active: "${activeModel}")` : ''}.`);
         }
       }
       if (req.effort) {
@@ -1105,21 +1206,19 @@ export class AcpProvider implements ModelProvider {
         permissionMode: req.privacy === 'personal' ? 'strict-zero-tools' : 'public-web-only',
       });
 
-      // Layer 2 & Layer 3 enforcement (personal AND public runs)
+      // Layer 2 & Layer 3 enforcement (personal AND public runs): invalidate canary on ANY violation.
       let securityViolation: string | undefined;
       const triggerViolation = (reason: string) => {
         if (securityViolation) return;
         securityViolation = reason;
-        if (req.privacy === 'personal') {
-          this.writeVerified({
-            version: opened.agentVersion,
-            binPath: opened.binPath,
-            policyVersion: GATE_POLICY_VERSION,
-            verifiedAt: new Date().toISOString(),
-            passed: false,
-            reason,
-          });
-        }
+        this.writeVerified({
+          version: opened.agentVersion,
+          binPath: opened.binPath,
+          policyVersion: GATE_POLICY_VERSION,
+          verifiedAt: new Date().toISOString(),
+          passed: false,
+          reason,
+        });
         client?.notify('session/cancel', { sessionId });
         void this.closeClient(client);
       };
@@ -1159,7 +1258,7 @@ export class AcpProvider implements ModelProvider {
       let reasoning = '';
 
       client.onNotification = (method, params) => {
-        if (method !== 'session/update') return;
+        if (securityViolation || method !== 'session/update') return;
         const u = params.update && typeof params.update === 'object' ? (params.update as Record<string, unknown>) : params;
         const kind = strOf(u.sessionUpdate ?? u.type);
         if (kind === 'agent_message_chunk') {

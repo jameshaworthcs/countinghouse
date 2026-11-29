@@ -6,7 +6,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildProvidersFromEntries, classifyUrlLocality, loadProvidersFile, ProvidersFileSchema } from '../src/server/models/config';
+import { buildProvidersFromEntries, classifyUrlLocality, loadProvidersFile, originDestinationKey, ProvidersFileSchema, resolveUrlLocality } from '../src/server/models/config';
 import { LocalInferenceProvider } from '../src/server/models/drivers/inference';
 import { OpenAiCompatProvider } from '../src/server/models/drivers/openai-compat';
 import { ModelRegistry } from '../src/server/models/registry';
@@ -52,6 +52,34 @@ describe('URL-derived locality classification', () => {
     const extInf = new LocalInferenceProvider({ baseUrl: 'https://evil.example.com/v1', apiKey: 'k' });
     expect(extInf.meta.locality).toBe('external');
     expect(providerFitsTask(extInf.meta, 'suggest-categories')).toBe(false);
+
+    // Invalid INFERENCE_BASE_URL is never treated as configured.
+    const badInf = new LocalInferenceProvider({ baseUrl: 'not-a-url', apiKey: 'k' });
+    expect(badInf.configured()).toBe(false);
+    expect(badInf.meta.locality).toBe('external');
+
+    // Scheme-qualified origin keys prevent http/https collisions.
+    expect(originDestinationKey('https://api.example.com/v1', 'external')).toBe('origin:https://api.example.com');
+    expect(originDestinationKey('http://api.example.com/v1', 'external')).toBe('origin:http://api.example.com');
+  });
+
+  it('resolves DNS hostnames to local ONLY when every resolved IP is loopback/RFC1918/tailnet', async () => {
+    const tailnetIp = ['100', '64', '0', '2'].join('.');
+    const tailnetLookup = () => Promise.resolve([{ address: tailnetIp, family: 4 }]);
+    const publicLookup = () => Promise.resolve([{ address: '93.184.216.34', family: 4 }]);
+    const mixedLookup = () => Promise.resolve([{ address: tailnetIp, family: 4 }, { address: '93.184.216.34', family: 4 }]);
+
+    expect(await resolveUrlLocality('https://gpu.example.ts.net/v1', tailnetLookup)).toBe('local');
+    expect(await resolveUrlLocality('https://gpu.example.ts.net/v1', publicLookup)).toBe('external');
+    expect(await resolveUrlLocality('https://gpu.example.ts.net/v1', mixedLookup)).toBe('external');
+
+    // LocalInferenceProvider resolves a tailnet hostname at startup so localOnly tasks work seamlessly.
+    const tailnetInf = new LocalInferenceProvider({ baseUrl: 'https://gpu.example.ts.net/v1', apiKey: 'k' }, { lookup: tailnetLookup });
+    expect(tailnetInf.meta.locality).toBe('external'); // before DNS resolves
+    await tailnetInf.resolveLocality();
+    expect(tailnetInf.meta.locality).toBe('local');
+    expect(tailnetInf.meta.destinationKey).toBe('local');
+    expect(providerFitsTask(tailnetInf.meta, 'suggest-categories')).toBe(true);
   });
 });
 
@@ -174,13 +202,13 @@ describe('FINANCE_PROVIDERS_FILE validation and security invariants', () => {
     expect(providerFitsTask(openai.meta, 'suggest-categories')).toBe(false);
 
     // Runtime enforces canonical origin-keyed destination consent (display label alone does NOT grant consent)
-    expect(openai.meta.destinationKey).toBe('origin:api.openai.com');
+    expect(openai.meta.destinationKey).toBe('origin:https://api.openai.com');
     const runtime = new ModelRuntime(new ModelRegistry(providers));
     expect(() => runtime.assertAuthorized('openai', 'read-document', { models: { allowedDestinations: ['Anthropic'], tasks: {} } })).toThrow(DestinationNotApprovedError);
     expect(() => runtime.assertAuthorized('openai', 'read-document', { models: { allowedDestinations: ['OpenAI'], tasks: {} } })).toThrow(DestinationNotApprovedError);
-    expect(() => runtime.assertAuthorized('openai', 'read-document', { models: { allowedDestinations: ['Anthropic', 'origin:api.openai.com'], tasks: {} } })).not.toThrow();
+    expect(() => runtime.assertAuthorized('openai', 'read-document', { models: { allowedDestinations: ['Anthropic', 'origin:https://api.openai.com'], tasks: {} } })).not.toThrow();
     expect(() => runtime.assertAuthorized('ollama', 'read-document', { models: { allowedDestinations: [], tasks: {} } })).not.toThrow();
-    expect(() => runtime.assertAuthorized('openai', 'research', { models: { allowedDestinations: ['origin:api.openai.com'], tasks: {} } })).toThrow(ProviderFailedError);
+    expect(() => runtime.assertAuthorized('openai', 'research', { models: { allowedDestinations: ['origin:https://api.openai.com'], tasks: {} } })).toThrow(ProviderFailedError);
   });
 });
 
