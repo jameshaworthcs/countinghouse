@@ -436,8 +436,10 @@ export function Segmented<T extends string>({ value, onChange, options, size = '
 }
 
 export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; onChange: (v: T) => void; tabs: { value: T; label: ReactNode; count?: number }[] }) {
+  // The line is an inset shadow the active tab's border paints over. A negative margin would do it
+  // too, but overflow-x-auto makes the y axis scroll as well, and it would scroll by that 1px.
   return (
-    <div role="tablist" className="scrollbar-thin mb-4 flex gap-1 overflow-x-auto border-b border-line">
+    <div role="tablist" className="scrollbar-thin mb-4 flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--line)]">
       {tabs.map((t) => (
         <button
           key={t.value}
@@ -445,7 +447,7 @@ export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; on
           type="button"
           aria-selected={value === t.value}
           onClick={() => onChange(t.value)}
-          className={cn('-mb-px border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap', value === t.value ? 'border-accent text-ink' : 'border-transparent text-ink-3 hover:text-ink')}
+          className={cn('border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap', value === t.value ? 'border-accent text-ink' : 'border-transparent text-ink-3 hover:text-ink')}
         >
           {t.label}
           {t.count !== undefined && <span className="ml-1.5 rounded bg-panel-2 px-1.5 py-0.5 text-xs text-ink-3 tabular-nums">{t.count}</span>}
