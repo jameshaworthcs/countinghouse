@@ -73,7 +73,7 @@ export function MonthReviewCard() {
       actions={
         months.length > 0 && (
           <div className="flex items-center gap-2">
-            <Link to="/reviews" className="text-[12.5px] text-accent hover:underline">
+            <Link to="/reviews" className="text-[13px] text-accent hover:underline">
               All reviews
             </Link>
             <Select value={month} onChange={(e) => pick(e.target.value)} aria-label="Month" className="w-40">
@@ -137,7 +137,7 @@ function Figures({ s }: { s: MonthSummary }) {
   const cats = s.categories[by];
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex items-center gap-2 text-[12px] text-ink-3">
+      <div className="flex items-center gap-2 text-xs text-ink-3">
         <Calculator className="size-3.5" aria-hidden /> Computed from your data{!s.complete && <Badge tone="warn">Some days have no data</Badge>}
       </div>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -148,7 +148,7 @@ function Figures({ s }: { s: MonthSummary }) {
       </div>
 
       <section>
-        <h3 className="mb-1 text-[12.5px] font-semibold text-ink">Where it went</h3>
+        <h3 className="mb-1 text-[13px] font-semibold text-ink">Where it went</h3>
         <table className={tableClasses.table}>
           <tbody>
             {s.whereItWent.items.map((i) => (
@@ -156,7 +156,7 @@ function Figures({ s }: { s: MonthSummary }) {
                 <td className={tableClasses.td}>
                   {i.label}
                   {i.parts.length > 0 && (
-                    <div className="text-[11.5px] text-ink-3">
+                    <div className="text-xs text-ink-3">
                       {i.parts
                         .slice(0, 4)
                         .map((p) => `${p.name} ${money(p.amount, { decimals: 0, sign: i.parts.length > 1 })}`)
@@ -182,7 +182,7 @@ function Figures({ s }: { s: MonthSummary }) {
 
       <section>
         <div className="mb-1 flex items-center justify-between gap-2">
-          <h3 className="text-[12.5px] font-semibold text-ink">Spending by category</h3>
+          <h3 className="text-[13px] font-semibold text-ink">Spending by category</h3>
           <Segmented
             size="sm"
             label="Show"
@@ -211,7 +211,7 @@ function Figures({ s }: { s: MonthSummary }) {
                 <tr key={c.id}>
                   <td className={tableClasses.td}>
                     {c.name}
-                    {(against(c) || c.group) && <div className="text-[11.5px] text-ink-3">{[c.group?.name, against(c)].filter(Boolean).join(' · ')}</div>}
+                    {(against(c) || c.group) && <div className="text-xs text-ink-3">{[c.group?.name, against(c)].filter(Boolean).join(' · ')}</div>}
                   </td>
                   <td className={cn(tableClasses.td, tableClasses.num)}>
                     <Money value={c.amount} decimals={0} />
@@ -227,13 +227,13 @@ function Figures({ s }: { s: MonthSummary }) {
             </tbody>
           </table>
         </div>
-        <p className="mt-1 text-[11.5px] text-ink-3">
+        <p className="mt-1 text-xs text-ink-3">
           Typical is the median of the complete months among the 12 before<span className="hidden sm:inline">; the bars are those 12 months, this one last</span>.
         </p>
       </section>
 
       <details className="group">
-        <summary className="cursor-pointer text-[12.5px] font-semibold text-ink">Money in and spending by kind</summary>
+        <summary className="cursor-pointer text-[13px] font-semibold text-ink">Money in and spending by kind</summary>
         <div className="mt-1 overflow-x-auto">
           <table className={tableClasses.table}>
             <thead>
@@ -246,7 +246,7 @@ function Figures({ s }: { s: MonthSummary }) {
             <tbody>
               {rows.map(([title, lines]) => [
                 <tr key={title}>
-                  <td colSpan={3} className="px-3 pt-3 pb-1 text-[11.5px] font-semibold tracking-wide text-ink-3 uppercase">
+                  <td colSpan={3} className="px-3 pt-3 pb-1 text-xs font-semibold text-ink-3">
                     {title}
                   </td>
                 </tr>,
@@ -254,12 +254,12 @@ function Figures({ s }: { s: MonthSummary }) {
                   <tr key={`${title}-${l.id}`}>
                     <td className={tableClasses.td}>
                       {l.label}
-                      <div className="text-[11.5px] text-ink-3 sm:hidden">{typical(l)}</div>
+                      <div className="text-xs text-ink-3 sm:hidden">{typical(l)}</div>
                     </td>
                     <td className={cn(tableClasses.td, tableClasses.num)}>
                       <Money value={l.amount} decimals={0} />
                     </td>
-                    <td className={cn(tableClasses.td, 'hidden text-[12px] text-ink-3 sm:table-cell')}>{typical(l)}</td>
+                    <td className={cn(tableClasses.td, 'hidden text-xs text-ink-3 sm:table-cell')}>{typical(l)}</td>
                   </tr>
                 )),
               ])}
@@ -268,7 +268,7 @@ function Figures({ s }: { s: MonthSummary }) {
         </div>
       </details>
 
-      <ul className="flex flex-col gap-1.5 text-[12.5px] text-ink-2">
+      <ul className="flex flex-col gap-1.5 text-[13px] text-ink-2">
         {s.borrowed.length > 0 && (
           <li>
             Borrowed: {s.borrowed.map((b) => `${money(Math.abs(b.amount))} ${b.payee} (${formatDate(b.date, { year: false })})`).join(', ')}.
@@ -306,9 +306,9 @@ function Figures({ s }: { s: MonthSummary }) {
 function Figure({ label, value, sub, sign }: { label: string; value: number; sub?: string | undefined; sign?: boolean }) {
   return (
     <div>
-      <div className="text-[12px] text-ink-3">{label}</div>
-      <Money value={value} decimals={0} sign={sign} className="tabular text-[17px] font-semibold text-ink" />
-      {sub && <div className="text-[11.5px] text-ink-3">{sub}</div>}
+      <div className="text-xs text-ink-3">{label}</div>
+      <Money value={value} decimals={0} sign={sign} className="text-base font-semibold text-ink" />
+      {sub && <div className="text-xs text-ink-3">{sub}</div>}
     </div>
   );
 }
@@ -329,7 +329,7 @@ export function ReviewView({ review, compact = false, actions }: { review: Insig
               <span>
                 {k.text}
                 {k.evidence && k.evidence.length > 0 && !compact && (
-                  <span className="ml-1.5 text-[11.5px]">
+                  <span className="ml-1.5 text-xs">
                     <EvidenceChips evidence={k.evidence} />
                   </span>
                 )}
@@ -341,7 +341,7 @@ export function ReviewView({ review, compact = false, actions }: { review: Insig
         !review.sections && <p className={cn('text-[13px] whitespace-pre-line text-ink-2', compact && 'line-clamp-4')}>{review.body}</p>
       )}
       {review.unchecked && review.unchecked.length > 0 && (
-        <p className="flex items-start gap-1.5 text-[12px] text-warn-ink">
+        <p className="flex items-start gap-1.5 text-xs text-warn-ink">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
           <span>
             {plural(review.unchecked.length, 'figure')} in this review {review.unchecked.length === 1 ? 'isn’t' : 'aren’t'} in your data as the app has it: {review.unchecked.join(', ')}. Check {review.unchecked.length === 1 ? 'it' : 'them'} before relying on {review.unchecked.length === 1 ? 'it' : 'them'}.
@@ -349,7 +349,7 @@ export function ReviewView({ review, compact = false, actions }: { review: Insig
         </p>
       )}
       {review.proposals && review.proposals.length > 0 && (
-        <p className="flex items-center gap-1.5 text-[12.5px] text-ink-2">
+        <p className="flex items-center gap-1.5 text-[13px] text-ink-2">
           <ListChecks className="size-3.5 text-ink-3" aria-hidden />
           It proposed {review.proposals.length === 1 ? 'a fix' : `${review.proposals.length} fixes`} to your data:
           {review.proposals.map((id, i) => (
@@ -363,7 +363,7 @@ export function ReviewView({ review, compact = false, actions }: { review: Insig
         <div className="flex flex-col divide-y divide-line rounded-md border border-line">
           {review.sections.map((x, i) => (
             <details key={x.id} open={short || i === 0} className="group px-3 py-2">
-              <summary className="cursor-pointer text-[12.5px] font-semibold text-ink">{x.heading}</summary>
+              <summary className="cursor-pointer text-[13px] font-semibold text-ink">{x.heading}</summary>
               <p className="mt-1 text-[13px] whitespace-pre-line text-ink-2">{x.body}</p>
             </details>
           ))}
@@ -371,8 +371,8 @@ export function ReviewView({ review, compact = false, actions }: { review: Insig
       )}
       {!compact && review.caveats && review.caveats.length > 0 && (
         <div>
-          <div className="mb-0.5 text-[12px] font-medium text-ink">What this rests on</div>
-          <ul className="list-disc pl-5 text-[12px] text-ink-3">
+          <div className="mb-0.5 text-xs font-medium text-ink">What this rests on</div>
+          <ul className="list-disc pl-5 text-xs text-ink-3">
             {review.caveats.map((c) => (
               <li key={c}>{c}</li>
             ))}
@@ -381,8 +381,8 @@ export function ReviewView({ review, compact = false, actions }: { review: Insig
       )}
       {review.followUp && review.followUp.length > 0 && (
         <div>
-          <div className="mb-1 text-[12px] font-medium text-ink">What the month before said to watch</div>
-          <ul className="flex flex-col gap-1 text-[12.5px] text-ink-2">
+          <div className="mb-1 text-xs font-medium text-ink">What the month before said to watch</div>
+          <ul className="flex flex-col gap-1 text-[13px] text-ink-2">
             {review.followUp.map((f) => {
               const o = FOLLOW_UP[f.outcome] ?? { label: f.outcome, icon: CircleHelp };
               const Icon = o.icon;
@@ -403,8 +403,8 @@ export function ReviewView({ review, compact = false, actions }: { review: Insig
       )}
       {!compact && review.watch && review.watch.length > 0 && (
         <div>
-          <div className="mb-1 text-[12px] font-medium text-ink">To watch next month</div>
-          <ul className="list-disc pl-5 text-[12.5px] text-ink-2">
+          <div className="mb-1 text-xs font-medium text-ink">To watch next month</div>
+          <ul className="list-disc pl-5 text-[13px] text-ink-2">
             {review.watch.map((w) => (
               <li key={w}>{w}</li>
             ))}
@@ -424,15 +424,15 @@ function Feedback({ review, compact }: { review: Insight; compact: boolean }) {
   const useful = review.feedback?.useful;
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-ink-3">
-        <Badge tone={review.confidence === 'high' ? 'neutral' : 'muted'}>{review.confidence} confidence</Badge>
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-3">
+        {review.confidence === 'low' ? <Badge tone="warn">low confidence</Badge> : <span>{review.confidence} confidence</span>}
         {review.status === 'dismissed' && <Badge tone="muted">Dismissed</Badge>}
         {!compact && (
           <span>
             Evidence: <EvidenceLinks insight={review} />
           </span>
         )}
-        <span title={`${review.provenance.model ?? ''} · prompt ${review.provenance.promptVersion ?? ''}`}>Written {formatDate(review.createdAt.slice(0, 10))}</span>
+        <span className="tabular-nums" title={`${review.provenance.model ?? ''} · prompt ${review.provenance.promptVersion ?? ''}`}>Written {formatDate(review.createdAt.slice(0, 10))}</span>
         <button type="button" className={cn('rounded p-1 hover:bg-panel-2', useful === true ? 'text-good-ink' : 'text-ink-3')} aria-label="Useful" title="Useful: later reviews read this" onClick={() => feedback.mutate({ useful: true, ...(note.trim() ? { note: note.trim() } : {}) })}>
           <ThumbsUp className="size-3.5" />
         </button>
@@ -531,8 +531,8 @@ function ReviewActions({ month, latest, review }: { month: string; latest: boole
     if (!asked.length) return null;
     return (
       <div className="flex flex-col gap-1">
-        <div className="text-[12px] font-medium text-ink">It asked you to</div>
-        <ul className="flex flex-col gap-1 text-[12.5px] text-ink-2">
+        <div className="text-xs font-medium text-ink">It asked you to</div>
+        <ul className="flex flex-col gap-1 text-[13px] text-ink-2">
           {asked.map((a) => (
             <li key={a.key} className="flex items-baseline gap-2">
               <ActionStateBadge a={a} />
@@ -546,9 +546,11 @@ function ReviewActions({ month, latest, review }: { month: string; latest: boole
   const { open, recent } = actions.data;
   if (!open.length && !recent.length) return null;
   return (
-    <section aria-label="What to do" className="flex flex-col gap-2 rounded-md border border-line bg-panel-2/40 p-3">
-      <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink">
-        <ListChecks className="size-3.5 text-ink-3" aria-hidden /> What to do
+    <section aria-label="What to do" className="flex flex-col gap-2 rounded-lg bg-panel-2 p-3">
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13px] font-semibold text-ink">
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <ListChecks className="size-3.5 text-ink-3" aria-hidden /> What to do
+        </span>
         <span className="font-normal text-ink-3">· from Claude’s reviews, inferred</span>
       </div>
       {open.length ? (
@@ -558,10 +560,10 @@ function ReviewActions({ month, latest, review }: { month: string; latest: boole
           ))}
         </ul>
       ) : (
-        <p className="text-[12.5px] text-ink-3">Nothing open.</p>
+        <p className="text-[13px] text-ink-3">Nothing open.</p>
       )}
       {recent.length > 0 && (
-        <details className="text-[12px]">
+        <details className="text-xs">
           <summary className="cursor-pointer text-ink-3">Decided or closed lately ({recent.length})</summary>
           <ul className="mt-1 flex flex-col gap-1">
             {recent.map((a) => (
@@ -605,8 +607,8 @@ function ActionRow({ a, month }: { a: ActionView; month: string }) {
         <span className="text-[13px] font-medium text-ink">{a.what}</span>
         <ActionStateBadge a={a} />
       </div>
-      <p className="text-[12.5px] text-ink-2">{a.why}</p>
-      <div className="flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
+      <p className="text-[13px] text-ink-2">{a.why}</p>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
         {a.lastMonth < month && <span>From {formatMonth(a.lastMonth)}’s review</span>}
         {a.href && (
           <Link to={a.href} className="inline-flex items-center gap-0.5 text-accent hover:underline">

@@ -186,7 +186,7 @@ function ReturnCard({ ret, companyId }: { ret: VatReturnView; companyId: string 
               : 'The period has ended, every row in it is coded and nothing stops it. Copy the boxes into your Making Tax Digital software, check each, and record the return as filed in Settings → Filings.'}
           </Callout>
         ) : (
-          <div className="rounded-lg border border-line bg-panel-2 px-4 py-3">
+          <div className="rounded-lg bg-panel-2 px-4 py-3">
             <div className="text-[13px] font-medium text-ink">{p.filedOn ? 'Filed; the books have checks to clear' : ret.checks.length === 1 && ret.checks[0]!.kind === 'not-ended' ? 'Not ended yet: the boxes so far' : 'Not ready to file'}</div>
             <div className="mt-2 flex flex-col gap-2 text-[13px]">
               {[...groups.values()].map((g) => (

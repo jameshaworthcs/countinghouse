@@ -113,7 +113,7 @@ const BADGE_TONES: Record<Tone, string> = {
 };
 
 export function Badge({ tone = 'neutral', children, className, icon }: { tone?: Tone; children: ReactNode; className?: string; icon?: ReactNode }) {
-  return <span className={cn('inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11.5px] font-medium whitespace-nowrap', BADGE_TONES[tone], className)}>{icon}{children}</span>;
+  return <span className={cn('inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-medium whitespace-nowrap', BADGE_TONES[tone], className)}>{icon}{children}</span>;
 }
 
 /** Status always travels with an icon and a label, never colour alone. */
@@ -227,7 +227,7 @@ export function ErrorNote({ error }: { error: unknown }) {
 export function Money({ value, currency, compact, sign, colored, className, decimals }: { value: number | null | undefined; currency?: string; compact?: boolean; sign?: boolean; colored?: boolean; className?: string; decimals?: number }) {
   const text = compact ? compactMoney(value) : money(value, { ...(currency ? { currency } : {}), ...(sign ? { sign: true } : {}), ...(decimals !== undefined ? { decimals } : {}) });
   const color = colored && value ? (value > 0 ? 'text-good-ink' : 'text-ink') : '';
-  return <span className={cn('sensitive', color, className)}>{text}</span>;
+  return <span className={cn('sensitive tabular-nums', color, className)}>{text}</span>;
 }
 
 /** Signed change with direction icon; colour = direction × whether up is good. */
@@ -238,22 +238,30 @@ export function Delta({ value, percent, upIsGood = true, label, className }: { v
   const good = flat ? null : up === upIsGood;
   const Icon = flat ? Minus : up ? ArrowUpRight : ArrowDownRight;
   return (
-    <span className={cn('inline-flex items-center gap-0.5 text-[13px] font-medium', good === null ? 'text-ink-3' : good ? 'text-good-ink' : 'text-bad-ink', className)}>
-      <Icon className="size-3.5" aria-hidden />
-      <span className="sensitive">{money(Math.abs(value))}</span>
-      {percent !== undefined && percent !== null && <span className="text-ink-3">({pct(Math.abs(percent))})</span>}
-      {label && <span className="ml-1 font-normal text-ink-3">{label}</span>}
+    <span className={cn('inline-flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[13px] font-medium tabular-nums', good === null ? 'text-ink-3' : good ? 'text-good-ink' : 'text-bad-ink', className)}>
+      <span className="inline-flex items-center gap-0.5 whitespace-nowrap">
+        <Icon className="size-3.5 shrink-0" aria-hidden />
+        <span className="sensitive tabular-nums">{money(Math.abs(value))}</span>
+        {percent !== undefined && percent !== null && <span className="text-ink-3 tabular-nums">({pct(Math.abs(percent))})</span>}
+      </span>
+      {label && <span className="font-normal text-ink-3">{label}</span>}
     </span>
   );
 }
 
-export function Stat({ label, value, sub, delta, trend, className }: { label: ReactNode; value: ReactNode; sub?: ReactNode; delta?: ReactNode; trend?: ReactNode; className?: string }) {
+export function Stat({ label, value, sub, delta, trend, surface = 'card', className }: { label: ReactNode; value: ReactNode; sub?: ReactNode; delta?: ReactNode; trend?: ReactNode; surface?: 'card' | 'subtle'; className?: string }) {
   return (
-    <div className={cn('print-plain flex min-w-0 flex-col rounded-xl border border-line bg-panel px-4 py-3.5 shadow-card', className)}>
-      <div className="text-[12.5px] text-ink-3">{label}</div>
-      <div className="mt-1 truncate text-[22px] font-semibold tracking-tight text-ink">{value}</div>
+    <div
+      className={cn(
+        'print-plain flex min-w-0 flex-col',
+        surface === 'subtle' ? 'rounded-lg bg-panel-2 px-4 py-3' : 'rounded-xl border border-line bg-panel px-4 py-3.5 shadow-card',
+        className,
+      )}
+    >
+      <div className="text-xs text-ink-3">{label}</div>
+      <div className="mt-1 truncate text-[22px] font-semibold tracking-tight text-ink tabular-nums">{value}</div>
       {(delta || sub) && (
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12.5px] text-ink-3">
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-ink-3">
           {delta}
           {sub}
         </div>
@@ -341,10 +349,10 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
 export function Field({ label, hint, error, children, className }: { label: ReactNode; hint?: ReactNode; error?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <label className={cn('flex flex-col gap-1', className)}>
-      <span className="text-[12.5px] font-medium text-ink-2">{label}</span>
+      <span className="text-[13px] font-medium text-ink-2">{label}</span>
       {children}
-      {hint && !error && <span className="text-[12px] text-ink-3">{hint}</span>}
-      {error && <span className="text-[12px] text-bad-ink">{error}</span>}
+      {hint && !error && <span className="text-xs text-ink-3">{hint}</span>}
+      {error && <span className="text-xs text-bad-ink">{error}</span>}
     </label>
   );
 }
@@ -389,7 +397,7 @@ export function Switch({ checked, onChange, label, description }: { checked: boo
     <label className="flex cursor-pointer items-start justify-between gap-4 py-1">
       <span>
         <span className="text-sm font-medium text-ink">{label}</span>
-        {description && <span className="block text-[12.5px] text-ink-3">{description}</span>}
+        {description && <span className="block text-[13px] text-ink-3">{description}</span>}
       </span>
       <button
         type="button"
@@ -416,7 +424,7 @@ export function Segmented<T extends string>({ value, onChange, options, size = '
           onClick={() => onChange(o.value)}
           className={cn(
             'rounded-md font-medium whitespace-nowrap transition-colors',
-            size === 'sm' ? 'px-2 py-0.5 text-[12px]' : 'px-3 py-1 text-[13px]',
+            size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-3 py-1 text-[13px]',
             value === o.value ? 'bg-panel text-ink shadow-sm' : 'text-ink-3 hover:text-ink',
           )}
         >
@@ -440,7 +448,7 @@ export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; on
           className={cn('-mb-px border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap', value === t.value ? 'border-accent text-ink' : 'border-transparent text-ink-3 hover:text-ink')}
         >
           {t.label}
-          {t.count !== undefined && <span className="ml-1.5 rounded bg-panel-2 px-1.5 py-0.5 text-[11px] text-ink-3">{t.count}</span>}
+          {t.count !== undefined && <span className="ml-1.5 rounded bg-panel-2 px-1.5 py-0.5 text-xs text-ink-3 tabular-nums">{t.count}</span>}
         </button>
       ))}
     </div>
@@ -492,7 +500,7 @@ export function Drawer({ open, onOpenChange, title, description, actions, wide, 
           <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
             <div className="min-w-0">
               <RDialog.Title className="truncate text-base font-semibold text-ink">{title}</RDialog.Title>
-              {description ? <RDialog.Description className="truncate text-[12.5px] text-ink-3">{description}</RDialog.Description> : <RDialog.Description className="sr-only">Details</RDialog.Description>}
+              {description ? <RDialog.Description className="truncate text-[13px] text-ink-3">{description}</RDialog.Description> : <RDialog.Description className="sr-only">Details</RDialog.Description>}
             </div>
             <div className="flex shrink-0 items-center gap-1">
               {actions}
@@ -555,7 +563,7 @@ export function useToast() {
 // ─── Misc ────────────────────────────────────────────────────────────────────────────────────────
 
 export function Kbd({ children }: { children: ReactNode }) {
-  return <kbd className="rounded border border-line-strong bg-panel-2 px-1 py-px font-mono text-[11px] text-ink-3">{children}</kbd>;
+  return <kbd className="rounded border border-line-strong bg-panel-2 px-1 py-px font-mono text-xs text-ink-3">{children}</kbd>;
 }
 
 export function KeyValue({ items, className }: { items: [ReactNode, ReactNode][]; className?: string }) {
@@ -594,9 +602,9 @@ export function useMediaQuery(q: string): boolean {
 
 export const tableClasses = {
   table: 'w-full border-collapse text-[13px]',
-  th: 'border-b border-line px-3 py-2 text-left text-[12px] font-medium text-ink-3 whitespace-nowrap',
+  th: 'border-b border-line px-3 py-2 text-left text-xs font-medium text-ink-3 whitespace-nowrap',
   td: 'border-b border-line px-3 py-2 align-middle text-ink',
-  num: 'text-right tabular whitespace-nowrap',
+  num: 'text-right tabular-nums whitespace-nowrap',
 };
 
 /**

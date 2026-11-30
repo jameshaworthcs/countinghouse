@@ -8,7 +8,7 @@ import type { Transaction } from '../../shared/schema';
 import { formatSortParam, parseSortParam, type SortDir } from '../../shared/sort';
 import { taxYearOf } from '../../shared/uk';
 import { CategorySelect, COMPANY_MARK_HINT, CompanyMarkSelect, NoteDialog, parseMark, SelectionBar, TAG_LIST_ID, TagOptions, TAGS_HINT, TransactionDrawer, useCompanies } from '../components/TransactionList';
-import { Button, Checkbox, EmptyState, ErrorNote, Input, Loading, Money, PageHeader, Select, SortHeader, useDebounced, useToast } from '../components/ui';
+import { Button, Checkbox, EmptyState, ErrorNote, Input, Loading, Money, PageHeader, Segmented, Select, SortHeader, useDebounced, useToast } from '../components/ui';
 import { api, qs, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money, plural } from '../lib/format';
@@ -149,11 +149,18 @@ export default function Transactions() {
           {filters.accounts && !filters.accounts.includes(',') && !accountsById.has(filters.accounts) && <option value={filters.accounts}>{accountName(filters.accounts)}</option>}
         </Select>
         <div className="w-52">
-          <CategorySelect value={filters.categories} onChange={(v) => set('categories', v)} placeholder="All categories" />
+          <CategorySelect value={filters.categories} onChange={(v) => set('categories', v)} placeholder="All categories" leading={[{ value: 'uncategorised', label: 'Uncategorised' }]} />
         </div>
-        <Button size="sm" variant={filters.categories === 'uncategorised' ? 'primary' : 'ghost'} onClick={() => set('categories', filters.categories === 'uncategorised' ? undefined : 'uncategorised')}>
-          Uncategorised
-        </Button>
+        <Segmented<'all' | 'uncategorised'>
+          label="Categorisation filter"
+          className="h-9 items-center"
+          value={filters.categories === 'uncategorised' ? 'uncategorised' : 'all'}
+          onChange={(v) => set('categories', v === 'uncategorised' ? 'uncategorised' : undefined)}
+          options={[
+            { value: 'all', label: 'All' },
+            { value: 'uncategorised', label: 'Uncategorised' },
+          ]}
+        />
         <Select value={filters.direction ?? ''} onChange={(e) => set('direction', e.target.value || undefined)} className="w-32" aria-label="Direction">
           <option value="">In and out</option>
           <option value="out">Money out</option>
@@ -188,7 +195,7 @@ export default function Transactions() {
       )}
       {query.error && <ErrorNote error={query.error} />}
       <div className="print-plain overflow-hidden rounded-xl border border-line bg-panel shadow-card">
-        <div className="grid grid-cols-[28px_76px_1fr_120px] items-center gap-3 border-b border-line px-4 py-2 text-[12px] font-medium text-ink-3 md:grid-cols-[28px_84px_1fr_180px_200px_120px]">
+        <div className="grid grid-cols-[28px_84px_1fr_108px] items-center gap-3 border-b border-line px-4 py-2 text-xs font-medium text-ink-3 md:grid-cols-[28px_92px_1fr_180px_200px_120px]">
           <Checkbox checked={allSelected} indeterminate={selected.size > 0 && !allSelected} onChange={(v) => (v ? setSelected(order) : clearSelection())} ariaLabel="Select all" />
           <SortHeader as="div" label="Date" sort={sortProps('date')} />
           <SortHeader as="div" label="Description" sort={sortProps('payee')} />
@@ -209,17 +216,17 @@ export default function Transactions() {
                 return (
                   <div
                     key={t.id}
-                    className={cn('group absolute inset-x-0 grid grid-cols-[28px_76px_1fr_120px] items-center gap-3 border-b border-line px-4 md:grid-cols-[28px_84px_1fr_180px_200px_120px]', checked ? 'bg-accent-soft' : 'hover:bg-panel-2')}
+                    className={cn('group absolute inset-x-0 grid grid-cols-[28px_84px_1fr_108px] items-center gap-3 border-b border-line px-4 md:grid-cols-[28px_92px_1fr_180px_200px_120px]', checked ? 'bg-accent-soft' : 'hover:bg-panel-2')}
                     style={{ top: row.start, height: row.size }}
                     // Shift-clicking rows chooses them, so it must not select their text.
                     onMouseDown={(e) => e.shiftKey && e.preventDefault()}
                   >
                     <Checkbox checked={checked} onChange={(_, mods) => click(t.id, mods)} ariaLabel={`Select ${t.payee ?? t.description}`} />
-                    <div className="text-[12.5px] leading-tight text-ink-3 tabular">
+                    <div className="text-xs leading-tight text-ink-3 tabular-nums">
                       {formatDate(t.date)}
                       {/* When the card was used, where it posted later: a statement dates it on posting, an app on the day. */}
                       {t.transactionDate && t.transactionDate !== t.date && (
-                        <div className="text-[11px]" title={`Made on ${formatDate(t.transactionDate)}${t.transactionTime ? ` at ${t.transactionTime.slice(0, 5)}` : ''}; it posted on ${formatDate(t.date)}`}>
+                        <div className="text-xs text-ink-3 tabular-nums" title={`Made on ${formatDate(t.transactionDate)}${t.transactionTime ? ` at ${t.transactionTime.slice(0, 5)}` : ''}; it posted on ${formatDate(t.date)}`}>
                           made {formatDate(t.transactionDate, { year: false })}
                         </div>
                       )}
@@ -228,12 +235,12 @@ export default function Transactions() {
                       <div className="flex min-w-0 items-center gap-1">
                         <button
                           type="button"
-                          className="min-w-0 truncate text-left text-[13.5px] font-medium text-ink"
+                          className="min-w-0 truncate text-left text-[13px] font-medium text-ink"
                           // With Shift or Ctrl/⌘ a click chooses the row, as in a file list; without, it opens it.
                           onClick={(e) => (e.shiftKey || e.ctrlKey || e.metaKey ? click(t.id, e) : setOpen(t))}
                         >
                           {t.payee ?? t.description}
-                          {t.pending && <span className="ml-1.5 text-[11px] font-normal text-ink-3">pending</span>}
+                          {t.pending && <span className="ml-1.5 text-xs font-normal text-ink-3">pending</span>}
                         </button>
                         <button
                           type="button"
@@ -246,7 +253,7 @@ export default function Transactions() {
                           <StickyNote className="size-3.5" />
                         </button>
                       </div>
-                      <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-ink-3">
+                      <div className="flex min-w-0 items-center gap-1.5 text-xs text-ink-3">
                         {t.payee && t.payee.toLowerCase() !== t.description.toLowerCase() && <span className="min-w-0 shrink truncate">{t.description}</span>}
                         {t.notes && <span className="sensitive hidden min-w-0 shrink truncate text-ink-2 italic md:inline" title={t.notes}>{t.notes.split('\n')[0]}</span>}
                         {t.tags?.map((tag) => (
@@ -256,15 +263,15 @@ export default function Transactions() {
                         ))}
                       </div>
                     </div>
-                    <span className="hidden truncate text-[12.5px] text-ink-2 md:block">{accountName(t.accountId)}</span>
+                    <span className="hidden truncate text-[13px] text-ink-2 md:block">{accountName(t.accountId)}</span>
                     <div className="hidden md:block">
                       <CategorySelect
                         value={t.category}
                         onChange={(v) => recategorise.mutate({ id: t.id, category: v })}
-                        className={cn('h-8 text-[12.5px]', !t.category ? 'border-warn text-warn-ink' : '')}
+                        className={cn('h-8 text-[13px]', !t.category ? 'border-warn text-warn-ink' : '')}
                       />
                     </div>
-                    <Money value={t.amount} className={cn('tabular text-right text-[13.5px] font-medium', t.amount > 0 ? 'text-good-ink' : 'text-ink')} />
+                    <Money value={t.amount} className={cn('text-right text-[13px] font-medium', t.amount > 0 ? 'text-good-ink' : 'text-ink')} />
                   </div>
                 );
               })}
@@ -272,7 +279,7 @@ export default function Transactions() {
           </div>
         )}
       </div>
-      {query.data && query.data.total > items.length && <div className="mt-2 text-[12.5px] text-ink-3">Showing the {sort.key === 'date' && sort.dir === 'desc' ? 'newest' : 'first'} {items.length.toLocaleString()} of {query.data.total.toLocaleString()}{sort.key === 'date' && sort.dir === 'desc' ? '' : ' in this order'}. Narrow the filters to see the rest.</div>}
+      {query.data && query.data.total > items.length && <div className="mt-2 text-xs text-ink-3 tabular-nums">Showing the {sort.key === 'date' && sort.dir === 'desc' ? 'newest' : 'first'} {items.length.toLocaleString()} of {query.data.total.toLocaleString()}{sort.key === 'date' && sort.dir === 'desc' ? '' : ' in this order'}. Narrow the filters to see the rest.</div>}
       <SelectionBar
         count={selected.size}
         onClear={clearSelection}

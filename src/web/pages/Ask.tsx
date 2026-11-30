@@ -342,7 +342,7 @@ function TurnCard({ c, t, list }: { c: AskConversation; t: AskTurn; list: AskLis
     <Card>
       <div id={t.id} className="flex scroll-mt-20 flex-col gap-3">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="sensitive min-w-0 flex-1 text-[14.5px] font-medium break-words whitespace-pre-line text-ink">{t.question}</div>
+          <div className="sensitive min-w-0 flex-1 text-sm font-medium break-words whitespace-pre-line text-ink">{t.question}</div>
           {(t.status === 'running' || t.status === 'queued') && (
             <Button size="sm" variant="danger" icon={<CircleStop className="size-3.5" />} loading={stop.isPending} disabled={stop.isSuccess} onClick={() => stop.mutate(undefined)}>
               {t.status === 'queued' ? 'Take back' : 'Stop'}

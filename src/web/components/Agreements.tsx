@@ -21,7 +21,7 @@ function Payment({ p, i, toYou }: { p: AgreementView['payments'][number]; i: num
     <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-1.5 sm:grid-cols-[minmax(0,1fr)_6.5rem_minmax(0,22rem)]">
       <span className="min-w-0 text-ink-2">
         {p.label ?? `Payment ${i + 1}`}
-        <span className="text-ink-3"> · due {formatDate(p.due)}</span>
+        <span className="text-ink-3 tabular-nums"> · due {formatDate(p.due)}</span>
       </span>
       <Money value={p.amount} className="tabular text-right" />
       <span className="col-span-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 sm:col-span-1">
@@ -68,7 +68,7 @@ function AgreementBlock({ v }: { v: AgreementView }) {
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <div className="min-w-0">
           <div className="font-medium text-ink">{a.name}</div>
-          <div className="text-[12.5px] text-ink-3">
+          <div className="text-xs text-ink-3 tabular-nums">
             {who} · {formatDate(a.from)}
             {a.until ? ` to ${formatDate(a.until)}` : ''}
             {a.total !== undefined && (
@@ -79,7 +79,7 @@ function AgreementBlock({ v }: { v: AgreementView }) {
             )}
           </div>
         </div>
-        <Badge tone="neutral">{cats.name(a.category)}</Badge>
+        <span className="text-xs text-ink-3">{cats.name(a.category)}</span>
       </div>
       <ul className="mt-1 divide-y divide-line text-[13px]">
         {v.payments.map((p, i) => (
@@ -87,12 +87,12 @@ function AgreementBlock({ v }: { v: AgreementView }) {
         ))}
       </ul>
       {v.others.length > 0 && (
-        <div className="mt-1 text-[12.5px] text-ink-3">
+        <div className="mt-1 text-xs text-ink-3">
           Also paid to {a.counterparty} as {cats.name(a.category).toLowerCase()} around it:{' '}
           {v.others.map((o, i) => (
             <Fragment key={o.transactionId}>
               {i > 0 && ', '}
-              <Link to={paidLink(o)} className="sensitive hover:underline">
+              <Link to={paidLink(o)} className="sensitive tabular-nums hover:underline">
                 {money(o.amount)} on {formatDate(o.date)}
               </Link>{' '}
               ({accountName(o.accountId)})
@@ -101,7 +101,7 @@ function AgreementBlock({ v }: { v: AgreementView }) {
           .
         </div>
       )}
-      <div className="mt-1.5 text-[12.5px] text-ink-3">
+      <div className="mt-1.5 text-xs text-ink-3">
         <Money value={v.paid} className="font-medium text-ink-2" /> {toYou ? 'received in your accounts' : a.accountId ? `paid from ${accountName(a.accountId)}` : 'paid to it in your accounts'}
         {a.total !== undefined ? (
           <>
@@ -114,13 +114,13 @@ function AgreementBlock({ v }: { v: AgreementView }) {
         .{a.statusAsOf && v.payments.some((p) => p.status === 'documented') ? ` Its document gave the payments as they were on ${formatDate(a.statusAsOf)}.` : ''}
       </div>
       {(a.details.length > 0 || a.reference || a.agreedOn || a.notes) && (
-        <details className="mt-2 text-[12.5px]">
+        <details className="mt-2 text-xs">
           <summary className="cursor-pointer text-ink-3 hover:text-ink-2">What its document says</summary>
           <dl className="mt-1.5 grid gap-x-3 gap-y-0.5 sm:grid-cols-[auto_minmax(0,1fr)]">
             {a.agreedOn && (
               <>
                 <dt className="text-ink-3">Agreed</dt>
-                <dd className="text-ink-2">{formatDate(a.agreedOn)}</dd>
+                <dd className="text-ink-2 tabular-nums">{formatDate(a.agreedOn)}</dd>
               </>
             )}
             {a.reference && (

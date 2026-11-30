@@ -17,16 +17,16 @@ function Row({ a }: { a: AccountSummary }) {
     <Link to={`/accounts/${a.id}`} className="grid grid-cols-[1fr_auto] items-center gap-3 px-5 py-3 hover:bg-panel-2 sm:grid-cols-[1fr_140px_100px_130px]">
       <div className="min-w-0">
         <div className="flex items-center gap-2">
-          <span className="truncate text-[14px] font-medium text-ink">{a.name}</span>
+          <span className="truncate text-sm font-medium text-ink">{a.name}</span>
           {!a.includeInNetWorth && !a.companyId && <Badge tone="muted">not in estate</Badge>}
           {a.status === 'closed' && <Badge tone="muted">closed</Badge>}
         </div>
-        <div className="truncate text-[12.5px] text-ink-3">
+        <div className="truncate text-xs text-ink-3 tabular-nums">
           {[a.institutionName, a.typeLabel].filter(Boolean).join(' · ')}
           {a.transactionCount ? ` · ${a.transactionCount.toLocaleString()} transactions` : ''}
         </div>
       </div>
-      <div className="hidden text-[12.5px] sm:block">
+      <div className="hidden text-xs tabular-nums sm:block">
         {a.stale ? (
           <span className="inline-flex items-center gap-1 text-warn-ink">
             <TriangleAlert className="size-3.5" /> {a.asOf ? `updated ${timeAgo(a.asOf)}` : 'no data yet'}
@@ -41,16 +41,16 @@ function Row({ a }: { a: AccountSummary }) {
       <div className="text-right">
         {a.annualIncome !== null && !a.balance ? (
           <>
-            <Money value={a.annualIncome} decimals={0} className="tabular text-[14px] font-semibold" />
-            <div className="text-[11.5px] text-ink-3">a year, forecast</div>
+            <Money value={a.annualIncome} decimals={0} className="text-sm font-semibold" />
+            <div className="text-xs text-ink-3">a year, forecast</div>
           </>
         ) : (
-          <Money value={a.balance} currency={a.currency} className="tabular text-[14px] font-semibold" />
+          <Money value={a.balance} currency={a.currency} className="text-sm font-semibold" />
         )}
-        {a.currency !== 'GBP' && a.balanceGBP !== null && <div className="text-[11.5px] text-ink-3">{money(a.balanceGBP)}</div>}
-        {a.estimated && <div className="text-[11.5px] text-ink-3">estimated</div>}
+        {a.currency !== 'GBP' && a.balanceGBP !== null && <div className="text-xs text-ink-3 tabular-nums">{money(a.balanceGBP)}</div>}
+        {a.estimated && <div className="text-xs text-ink-3">estimated</div>}
         {a.live && (
-          <div className="text-[11.5px] text-ink-3">
+          <div className="text-xs text-ink-3">
             live, <LiveAt at={a.live.at} />
           </div>
         )}
@@ -115,7 +115,6 @@ export default function Accounts() {
                 <span className="inline-flex flex-wrap items-center gap-2">
                   <Building2 className="size-4 text-ink-3" aria-hidden />
                   {g.company.name}
-                  <Badge tone="muted">company</Badge>
                 </span>
               }
               description="The company’s own accounts: its money, not yours. They count in no figure of yours."
@@ -129,7 +128,7 @@ export default function Accounts() {
           ))}
           {closed.length > 0 && (
             <details className="rounded-xl border border-line bg-panel">
-              <summary className={cn('cursor-pointer px-5 py-3 text-[14px] font-medium text-ink-2')}>Closed accounts ({closed.length})</summary>
+              <summary className={cn('cursor-pointer px-5 py-3 text-sm font-medium text-ink-2')}>Closed accounts ({closed.length})</summary>
               <div className="divide-y divide-line border-t border-line">
                 {closed.map((a) => (
                   <Row key={a.id} a={a} />

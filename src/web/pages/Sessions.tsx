@@ -54,9 +54,9 @@ function TranscriptBadge({ s }: { s: SessionSummary }) {
 
 function Facts({ s }: { s: SessionSummary }) {
   return (
-    <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-3">
-      <span className="whitespace-nowrap">{when(s.startedAt)}</span>
-      <Badge tone="neutral">{KIND_NAMES[s.kind]}</Badge>
+    <span className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-3">
+      <span className="whitespace-nowrap tabular-nums">{when(s.startedAt)}</span>
+      <span className="font-medium text-ink-2">{KIND_NAMES[s.kind]}</span>
       <span>{s.startedBy}</span>
       {s.model && <span className="font-mono">{s.model}</span>}
       {s.promptVersion && <span className="font-mono">{s.promptVersion}</span>}
@@ -302,7 +302,7 @@ function Step({ label, at, children, tone }: { label: ReactNode; at?: unknown; c
     <li className="flex flex-col gap-1 border-t border-line px-5 py-3 sm:flex-row sm:gap-3">
       <div className={cn('shrink-0 text-[12px] sm:w-28', tone === 'bad' ? 'text-bad-ink' : tone === 'accent' ? 'text-accent' : 'text-ink-3')}>
         <div className="font-medium">{label}</div>
-        {typeof at === 'string' && <div className="font-mono text-[11px] text-ink-3">{at.slice(11, 19)}</div>}
+        {typeof at === 'string' && <div className="font-mono text-xs text-ink-3 tabular-nums">{at.slice(11, 19)}</div>}
       </div>
       <div className="min-w-0 flex-1 text-[13px]">{children}</div>
     </li>
@@ -912,7 +912,7 @@ function SessionView({ d }: { d: SessionDetail }) {
               <ul>
                 {d.produced.map((o, i) => (
                   <li key={i} className="flex flex-wrap items-baseline gap-x-2 border-t border-line px-5 py-2.5 text-[13px]">
-                    <Badge tone="neutral">{o.type}</Badge>
+                    <span className="text-xs font-medium text-ink-3">{o.type}</span>
                     {o.href ? (
                       <Link to={o.href} className="sensitive min-w-0 break-words text-accent hover:underline">
                         {o.label}

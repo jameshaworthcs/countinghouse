@@ -84,7 +84,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
             <div key={s.accountId} className="flex flex-col gap-2">
               <div className="text-[13px] font-medium text-ink">{s.accountName}</div>
               {s.balance?.changed && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line px-3 py-2 text-[12.5px]">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-panel-2 px-3 py-2 text-[13px]">
                   <span>
                     Balance: recorded {s.balance.stored ? `${money(s.balance.stored.balance)} on ${formatDate(s.balance.stored.date)}` : 'none'}; read now {s.balance.read ? `${money(s.balance.read.balance)} on ${formatDate(s.balance.read.date)}` : 'none'}
                   </span>
@@ -146,7 +146,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
             </div>
           ))}
           {r.printed?.length ? (
-            <div className="flex flex-col gap-2 rounded-lg border border-line px-3 py-2 text-[12.5px]">
+            <div className="flex flex-col gap-2 rounded-lg bg-panel-2 px-3 py-2 text-[13px]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span>
                   {r.printed.length} value{r.printed.length === 1 ? '' : 's'} it prints {r.printedApplied ? 'that the import did not keep: kept with it now, as this reading’s' : 'that the import does not keep: keep them with it, as this reading’s, so nothing on the document is lost'}

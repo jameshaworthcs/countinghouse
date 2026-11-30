@@ -76,20 +76,20 @@ function NavList({ reviewCount, running, onNavigate }: { reviewCount: number; ru
             onNavigate?.();
           }}
           className={({ isActive }) =>
-            cn('flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13.5px] font-medium transition-colors', isActive || (n.match === '/company/' && pathname.startsWith('/company/')) ? 'bg-panel text-ink shadow-sm ring-1 ring-line' : 'text-ink-2 hover:bg-panel-2 hover:text-ink')
+            cn('flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors', isActive || (n.match === '/company/' && pathname.startsWith('/company/')) ? 'bg-panel text-ink shadow-sm ring-1 ring-line' : 'text-ink-2 hover:bg-panel-2 hover:text-ink')
           }
         >
           <span className="text-ink-3">{n.icon}</span>
           <span className="min-w-0 flex-1 truncate">{n.label}</span>
           {n.match === '/company/' && kept.some((c) => c.overdue > 0) && (
-            <span className="rounded-full bg-bad-soft px-1.5 text-[11px] leading-5 font-semibold text-bad-ink" title="Company deadlines overdue">
+            <span className="rounded-full bg-bad-soft px-1.5 text-xs leading-5 font-semibold text-bad-ink tabular-nums" title="Company deadlines overdue">
               {kept.reduce((x, c) => x + c.overdue, 0)}
             </span>
           )}
-          {n.to === '/import' && reviewCount > 0 && <span className="rounded-full bg-accent px-1.5 text-[11px] leading-5 font-semibold text-white">{reviewCount}</span>}
+          {n.to === '/import' && reviewCount > 0 && <span className="rounded-full bg-accent px-1.5 text-xs leading-5 font-semibold text-white tabular-nums">{reviewCount}</span>}
           {n.to === '/sessions' && running > 0 && (
-            <span className="flex items-center gap-1 text-[11.5px] text-ink-3" title={`${running} agent session${running === 1 ? '' : 's'} running`}>
-              <span className="size-2 animate-pulse rounded-full bg-accent" aria-hidden />
+            <span className="flex items-center gap-1 text-xs text-ink-3" title={`${running} agent session${running === 1 ? '' : 's'} running`}>
+              <span className="size-2 motion-safe:animate-pulse rounded-full bg-accent" aria-hidden />
               {running} running
             </span>
           )}
@@ -130,7 +130,7 @@ export function Layout() {
           <img src="/favicon.svg" alt="" className="size-7" />
           <div className="leading-tight">
             <div className="text-[15px] font-semibold text-ink">Counting House</div>
-            <div className="text-[11.5px] text-ink-3">{data.demo ? 'Demo data' : 'Private · local'}</div>
+            <div className="text-xs text-ink-3">{data.demo ? 'Demo data' : 'Private · local'}</div>
           </div>
         </div>
         <NavList reviewCount={reviewCount} running={running} />
@@ -184,7 +184,7 @@ export function Layout() {
           {/* Demo data says so on every page, so no screenshot of it can pass for anyone's real finances. */}
           {data.demo && (
             <div role="note" className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-ink px-3 py-2 text-[13px] text-ink-inverse">
-              <span className="rounded bg-ink-inverse/15 px-1.5 py-0.5 text-[11px] font-semibold tracking-wide uppercase">Demo data</span>
+              <span className="rounded bg-ink-inverse/15 px-1.5 py-0.5 text-xs font-semibold">Demo data</span>
               <span>An invented person with made-up figures: nothing here is real.</span>
             </div>
           )}

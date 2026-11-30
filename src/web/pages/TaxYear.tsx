@@ -18,7 +18,7 @@ function Lines({ lines }: { lines: AllowanceLine[] }) {
   const { accountName } = useAppData();
   if (!lines.length) return null;
   return (
-    <details className="mt-2 text-[12.5px]">
+    <details className="mt-2 text-[13px]">
       <summary className="cursor-pointer text-ink-3 hover:text-ink">What counts ({lines.length})</summary>
       <table className={cn(tableClasses.table, 'mt-1')}>
         <tbody>
@@ -48,7 +48,7 @@ function Lines({ lines }: { lines: AllowanceLine[] }) {
 function Notes({ notes }: { notes: string[] }) {
   if (!notes.length) return null;
   return (
-    <ul className="mt-2 flex flex-col gap-1 text-[12.5px] text-ink-3">
+    <ul className="mt-2 flex flex-col gap-1 text-xs text-ink-3">
       {notes.map((n) => (
         <li key={n}>{n}</li>
       ))}
@@ -147,8 +147,8 @@ function TaxBandBreakdown({ t }: { t: TaxBandEstimate }) {
         <div className="text-[13px] font-medium text-ink">Your tax band: {bandLabel(t)}</div>
         <Badge tone="muted">{t.basis === 'documents' ? 'from your P60 and payslips' : t.basis === 'estimate' ? 'estimate' : 'minimum'}</Badge>
       </div>
-      <p className="mt-1 text-[12.5px] text-ink-3">Worked out from the income in your data. It sets the Personal Savings Allowance.</p>
-      <details className="mt-2 text-[12.5px]">
+      <p className="mt-1 text-xs text-ink-3">Worked out from the income in your data. It sets the Personal Savings Allowance.</p>
+      <details className="mt-2 text-[13px]">
         <summary className="cursor-pointer text-ink-3 hover:text-ink">How it is worked out</summary>
         <table className={cn(tableClasses.table, 'mt-1')}>
           <tbody>
@@ -235,7 +235,7 @@ function Allowances({ a }: { a: AllowancesResponse }) {
           ]}
         />
         {a.pension.carryForward.length > 0 && (
-          <div className="mt-3 text-[12.5px]">
+          <div className="mt-3 text-[13px]">
             <div className="mb-1 font-medium text-ink-2">Unused allowance you may be able to carry forward</div>
             <ul>
               {a.pension.carryForward.map((c) => (
@@ -374,7 +374,7 @@ function EmploymentPages({ sa }: { sa: SelfAssessmentResponse }) {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="font-medium text-ink">{e.employer}</div>
-                <div className="text-[12.5px] text-ink-3">{[e.payeReference ? `PAYE reference ${e.payeReference}` : 'PAYE reference not known', e.startedOn ? `started ${formatDate(e.startedOn)}` : '', e.endedOn ? `left ${formatDate(e.endedOn)}` : ''].filter(Boolean).join(' · ')}</div>
+                <div className="text-xs text-ink-3">{[e.payeReference ? `PAYE reference ${e.payeReference}` : 'PAYE reference not known', e.startedOn ? `started ${formatDate(e.startedOn)}` : '', e.endedOn ? `left ${formatDate(e.endedOn)}` : ''].filter(Boolean).join(' · ')}</div>
               </div>
               {e.final ? <StatusBadge status="good">The year’s figures</StatusBadge> : <StatusBadge status="warn">So far</StatusBadge>}
             </div>
@@ -451,18 +451,18 @@ function SaSectionCard({ section, items }: { section: SelfAssessmentResponse['se
           <li key={item.id} className="px-5 py-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
-                <div className="text-[14px] font-semibold text-ink">{item.label}</div>
-                <div className="mt-0.5 text-[12.5px] text-ink-3">{item.where}</div>
+                <div className="text-sm font-semibold text-ink">{item.label}</div>
+                <div className="mt-0.5 text-xs text-ink-3">{item.where}</div>
               </div>
               <div className="flex items-center gap-3">
                 {statusBadge(item)}
-                <div className="text-right text-[18px] font-semibold text-ink">{item.amount !== null ? <Money value={item.amount} /> : <span className="text-ink-3">—</span>}</div>
+                <div className="text-right text-base font-semibold text-ink">{item.amount !== null ? <Money value={item.amount} /> : <span className="text-ink-3">—</span>}</div>
               </div>
             </div>
-            <div className="mt-1 text-[12.5px] text-ink-2">Basis: {item.basis}</div>
+            <div className="mt-1 text-[13px] text-ink-2">Basis: {item.basis}</div>
             <Notes notes={item.notes} />
             {item.sources.length > 0 && (
-              <details className="mt-2 text-[12.5px]">
+              <details className="mt-2 text-[13px]">
                 <summary className="cursor-pointer text-ink-3 hover:text-ink">Sources ({item.sources.length})</summary>
                 <ul className="mt-1 flex flex-col gap-0.5">
                   {item.sources.map((s) => (
@@ -576,7 +576,7 @@ function SelfAssessment({ sa, taxYear }: { sa: SelfAssessmentResponse; taxYear: 
             </li>
           ))}
         </ul>
-        <p className="mt-4 text-[12.5px] text-ink-3">
+        <p className="mt-4 text-xs text-ink-3">
           Add figures by hand (for example from a P60 you have on paper) in Settings → Tax documents, or upload the document on the <Link to="/import" className="text-accent hover:underline">Import</Link> page.
         </p>
       </Card>}

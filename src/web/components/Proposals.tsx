@@ -182,22 +182,22 @@ export function TxLine({ row, view, muted, className }: { row: ProposalRow | und
           <Link to={`/accounts/${row.accountId}`} className="truncate font-medium text-ink hover:underline">
             {acc?.name ?? accountName(row.accountId)}
           </Link>
-          <span className="whitespace-nowrap text-ink-3">{formatDate(row.date)}</span>
+          <span className="whitespace-nowrap text-ink-3 tabular-nums">{formatDate(row.date)}</span>
         </div>
         <span className={cn('sensitive shrink-0 text-[13.5px] font-semibold tabular-nums', row.amount > 0 ? 'text-good-ink' : 'text-ink', muted && 'line-through')}>{money(row.amount, { currency: row.currency, sign: true })}</span>
       </div>
       <div className="sensitive mt-0.5 truncate text-[12.5px] text-ink-2" title={row.description}>
         {row.description}
       </div>
-      <div className="mt-1 flex flex-wrap items-center gap-1.5">
-        <Badge tone={row.category ? 'neutral' : 'muted'}>{cats.name(row.category)}</Badge>
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className={cn('text-xs', row.category ? 'text-ink-2' : 'text-ink-3')}>{cats.name(row.category)}</span>
         {row.partner && (
           <Badge tone="accent" icon={<Link2 className="size-3" aria-hidden />}>
             transfer with {partnerAcc}
           </Badge>
         )}
         {row.source && (
-          <Link to={`/import/${row.source.importId}`} className="inline-flex min-w-0 items-center gap-1 text-[11.5px] text-ink-3 hover:text-accent hover:underline" title="The document it came from">
+          <Link to={`/import/${row.source.importId}`} className="inline-flex min-w-0 items-center gap-1 text-xs text-ink-3 hover:text-accent hover:underline" title="The document it came from">
             <FileText className="size-3 shrink-0" aria-hidden />
             <span className="truncate">{row.source.fileName ?? 'document'}</span>
           </Link>
@@ -218,7 +218,7 @@ function BalanceLine({ b, view, muted }: { b: ProposalBalance | undefined; view:
           <Link to={`/accounts/${b.accountId}`} className="truncate font-medium text-ink hover:underline">
             {view.accounts[b.accountId]?.name ?? accountName(b.accountId)}
           </Link>
-          <span className="whitespace-nowrap text-ink-3">{formatDate(b.date)}</span>
+          <span className="whitespace-nowrap text-ink-3 tabular-nums">{formatDate(b.date)}</span>
         </div>
         <span className={cn('sensitive shrink-0 text-[13.5px] font-semibold tabular-nums text-ink', muted && 'line-through')}>{money(b.balance, { currency: b.currency })}</span>
       </div>

@@ -133,8 +133,8 @@ function AccountsPanel({ accounts }: { accounts: AccountSummary[] }) {
                 <li key={a.id}>
                   <Link to={`/accounts/${a.id}`} className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-panel-2">
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[13.5px] font-medium text-ink">{a.name}</div>
-                      <div className="flex items-center gap-1.5 text-[12px] text-ink-3">
+                      <div className="truncate text-sm font-medium text-ink">{a.name}</div>
+                      <div className="flex items-center gap-1.5 text-xs text-ink-3">
                         {a.institutionName ?? a.typeLabel}
                         <span aria-hidden>·</span>
                         {a.stale ? (
@@ -152,13 +152,13 @@ function AccountsPanel({ accounts }: { accounts: AccountSummary[] }) {
                     <div className="w-28 text-right">
                       {a.annualIncome !== null && !a.balanceGBP ? (
                         <>
-                          <Money value={a.annualIncome} decimals={0} className="tabular text-[13.5px] font-medium text-ink" />
-                          <div className="text-[11px] text-ink-3">a year, forecast</div>
+                          <Money value={a.annualIncome} decimals={0} className="text-sm font-medium text-ink" />
+                          <div className="text-xs text-ink-3">a year, forecast</div>
                         </>
                       ) : (
                         <>
-                          <Money value={a.balanceGBP} className={cn('tabular text-[13.5px] font-medium', a.includeInNetWorth ? 'text-ink' : 'text-ink-3')} />
-                          {a.estimated ? <div className="text-[11px] text-ink-3">estimated</div> : !a.includeInNetWorth ? <div className="text-[11px] text-ink-3">not in estate</div> : null}
+                          <Money value={a.balanceGBP} className={cn('text-sm font-medium', a.includeInNetWorth ? 'text-ink' : 'text-ink-3')} />
+                          {a.estimated ? <div className="text-xs text-ink-3">estimated</div> : !a.includeInNetWorth ? <div className="text-xs text-ink-3">not in estate</div> : null}
                         </>
                       )}
                     </div>
@@ -229,14 +229,26 @@ function Kpis({ summary }: { summary: SummaryResponse }) {
   const basis = (
     <span className="inline-flex flex-wrap items-center gap-1">
       {k.basis}
-      {k.savingsRate !== null && k.confidence !== 'high' && <Badge tone="muted">{k.confidence} confidence</Badge>}
+      {k.savingsRate !== null && k.confidence !== 'high' && (k.confidence === 'low' ? <Badge tone="warn">low confidence</Badge> : <span>· {k.confidence} confidence</span>)}
     </span>
   );
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <Stat label="Spent this month" value={<Money value={m.spending} decimals={0} />} delta={m.change !== null ? <Delta value={m.change} upIsGood={false} label="vs last month so far" /> : undefined} sub={m.note ?? undefined} />
-      <Stat label="Savings rate" value={pct(k.savingsRate, 0)} sub={k.monthlySaving !== null ? <span>{money(k.monthlySaving, { decimals: 0 })} a month saved · {basis}</span> : basis} />
-      <Stat label="Cash runway" value={k.runwayMonths !== null ? `${k.runwayMonths.toFixed(1)} months` : '—'} sub={k.runwayMonths !== null ? 'accessible cash ÷ monthly spending' : basis} />
+      <Stat label="Savings rate" value={pct(k.savingsRate, 0)} sub={k.monthlySaving !== null ? <span><Money value={k.monthlySaving} decimals={0} /> a month saved · {basis}</span> : basis} />
+      <Stat
+        label="Cash runway"
+        value={
+          k.runwayMonths !== null ? (
+            <>
+              {k.runwayMonths.toFixed(1)} <span className="text-sm font-medium text-ink-2">months</span>
+            </>
+          ) : (
+            '—'
+          )
+        }
+        sub={k.runwayMonths !== null ? 'accessible cash ÷ monthly spending' : basis}
+      />
       <Stat label="Pensions" value={<Money value={pensions} decimals={0} />} sub={<Link to="/investments" className="text-accent hover:underline">Retirement outlook</Link>} />
     </div>
   );
@@ -247,10 +259,10 @@ function CoverageNote({ summary }: { summary: SummaryResponse }) {
   if (!summary.hasData) return null;
   if (!c.jointTo && !c.limiting.length) return null;
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-ink-3">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-3">
       <span>
-        {c.lastCompleteMonth ? <>Complete data for every account up to <span className="text-ink-2">{formatMonth(c.lastCompleteMonth)}</span></> : 'No month has data for every account yet'}
-        {c.jointTo && <>; latest day covered by all: <span className="text-ink-2">{formatDate(c.jointTo)}</span></>}.
+        {c.lastCompleteMonth ? <>Complete data for every account up to <span className="text-ink-2 tabular-nums">{formatMonth(c.lastCompleteMonth)}</span></> : 'No month has data for every account yet'}
+        {c.jointTo && <>; latest day covered by all: <span className="text-ink-2 tabular-nums">{formatDate(c.jointTo)}</span></>}.
       </span>
       {c.limiting.length > 0 && <span>Missing most recently: {c.limiting.slice(0, 3).map((l) => l.name).join(', ')}.</span>}
       <Link to="/settings#health" className="text-accent hover:underline">Coverage</Link>
@@ -286,7 +298,7 @@ function OwedLine({ owed }: { owed: NonNullable<SummaryResponse['owed']> }) {
   const work = owed.items.filter((i) => i.kind !== 'payslip');
   const when = owed.late ? 'late' : owed.next ? `expected about ${formatDate(owed.next, { year: false })}` : 'when its payslip comes';
   return (
-    <Link to="/tax/pay" className="-mx-2 mt-2 flex items-start gap-2 rounded-lg px-2 py-1.5 text-[12.5px] hover:bg-panel-2">
+    <Link to="/tax/pay" className="-mx-2 mt-2 flex items-start gap-2 rounded-lg px-2 py-1.5 text-[13px] hover:bg-panel-2">
       <Badge tone={owed.late ? 'warn' : 'muted'}>Pending</Badge>
       <span className="min-w-0 flex-1 text-ink-3">
         <span className="font-medium text-ink-2">{owed.net !== null ? <Money value={owed.net} decimals={0} /> : <Money value={owed.gross} decimals={0} />}</span> pay owed to you{owed.net !== null ? <> after {work.length ? 'estimated ' : ''}tax and NI (<Money value={owed.gross} decimals={0} /> before)</> : ' before tax'}
@@ -327,17 +339,17 @@ export default function Dashboard() {
           <section className="grid gap-5 xl:grid-cols-[minmax(260px,320px)_1fr]">
             <div className="flex flex-col justify-center rounded-xl border border-line bg-panel px-6 py-5 shadow-card">
               <div className="text-[13px] font-medium text-ink-3">Estate value</div>
-              <div className="sensitive mt-1 text-[48px] leading-none font-semibold tracking-tight text-ink">{money(s.estate.value, { decimals: 0 })}</div>
-              <div className="mt-1.5 text-[12.5px] text-ink-3">
+              <div className="sensitive mt-1 text-[48px] leading-none font-semibold tracking-tight text-ink tabular-nums">{money(s.estate.value, { decimals: 0 })}</div>
+              <div className="mt-1.5 text-xs text-ink-3">
                 Everything you hold, minus <Money value={Math.abs(s.estate.liabilities)} decimals={0} /> you owe
               </div>
               {s.live?.map((l) => (
-                <div key={l.accountId} className="mt-1 text-[12.5px] text-ink-3">
+                <div key={l.accountId} className="mt-1 text-xs text-ink-3">
                   Includes {l.name} live from {l.feed}, <LiveAt at={l.at} />
                 </div>
               ))}
               {estimates.length > 0 && (
-                <div className="mt-1 text-[12.5px] text-ink-3">
+                <div className="mt-1 text-xs text-ink-3">
                   Includes estimates for {estimates.length} account{estimates.length > 1 ? 's' : ''}: <Money value={estimates.reduce((sum, a) => sum + (a.balanceGBP ?? 0), 0)} decimals={0} />
                 </div>
               )}
@@ -349,9 +361,9 @@ export default function Dashboard() {
                     <Delta value={d.change} percent={d.pct} />
                   </li>
                 ))}
-                {s.deltas.every((d) => d.change === null) && <li className="text-[12px] text-ink-3">Changes show once every account has data from before then.</li>}
+                {s.deltas.every((d) => d.change === null) && <li className="text-xs text-ink-3">Changes show once every account has data from before then.</li>}
               </ul>
-              <ul className="mt-4 flex flex-col gap-1 border-t border-line pt-3 text-[12.5px]">
+              <ul className="mt-4 flex flex-col gap-1 border-t border-line pt-3 text-[13px]">
                 {groups.map((g) => (
                   <li key={g.id} className="flex items-center justify-between">
                     <span className="inline-flex items-center gap-1.5 text-ink-2">

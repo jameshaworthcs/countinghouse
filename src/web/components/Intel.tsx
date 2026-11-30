@@ -41,9 +41,9 @@ export function SignalList({ signals, empty }: { signals: Signal[]; empty?: Reac
         <li key={s.id} className="flex gap-2.5">
           <span className={cn('mt-1.5 size-2 shrink-0 rounded-full', s.tone === 'warning' ? 'bg-[var(--warn)]' : s.tone === 'good' ? 'bg-[var(--good)]' : 'bg-[var(--ink-3)]')} aria-hidden />
           <div className="min-w-0">
-            <div className="text-[13.5px] font-medium text-ink">{s.title}</div>
-            <div className="text-[12.5px] text-ink-3">{s.detail}</div>
-            <div className="mt-0.5 inline-flex items-center gap-1 text-[11.5px] text-ink-3" title="A computed signal: a fixed rule over your data, not an inference">
+            <div className="text-sm font-medium text-ink">{s.title}</div>
+            <div className="text-[13px] text-ink-3">{s.detail}</div>
+            <div className="mt-0.5 inline-flex items-center gap-1 text-xs text-ink-3" title="A computed signal: a fixed rule over your data, not an inference">
               <Calculator className="size-3" aria-hidden /> {s.rule}
             </div>
           </div>
@@ -99,14 +99,14 @@ export function InsightsPanel({ page, accountId, title = 'Agent notes', empty, c
             <li key={i.id} className="py-3 first:pt-0 last:pb-0">
               <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13.5px] font-semibold text-ink">{i.title}</div>
+                  <div className="text-sm font-semibold text-ink">{i.title}</div>
                   <p className="mt-0.5 text-[13px] whitespace-pre-line text-ink-2">{i.body}</p>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-ink-3">
-                    <Badge tone={i.confidence === 'high' ? 'neutral' : 'muted'}>{i.confidence} confidence</Badge>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-3">
+                    {i.confidence === 'low' ? <Badge tone="warn">low confidence</Badge> : <span>{i.confidence} confidence</span>}
                     <span>
                       Evidence: <EvidenceLinks insight={i} />
                     </span>
-                    <span title={`${i.provenance.model ?? ''} · prompt ${i.provenance.promptVersion ?? ''}`}>
+                    <span className="tabular-nums" title={`${i.provenance.model ?? ''} · prompt ${i.provenance.promptVersion ?? ''}`}>
                       {i.provenance.setBy === 'agent' ? 'Agent' : i.provenance.setBy} · {formatDate(i.createdAt.slice(0, 10))}
                     </span>
                   </div>

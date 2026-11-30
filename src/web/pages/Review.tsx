@@ -37,7 +37,7 @@ function NothingNewPanel({ nothingNew, onDismiss, dismissing, error }: { nothing
       <div className="flex items-start gap-3">
         <CopyCheck className="mt-0.5 size-5 shrink-0 text-ink-3" aria-hidden />
         <div className="min-w-0 flex-1">
-          <div className="text-[14.5px] font-semibold text-ink">Nothing new here</div>
+          <div className="text-sm font-semibold text-ink">Nothing new here</div>
           <p className="mt-0.5 text-[13px] text-ink-2">{nothingNew.reason}</p>
           {nothingNew.coveredBy.length > 0 && (
             <p className="mt-1.5 text-[12.5px] text-ink-3">
@@ -302,8 +302,8 @@ function TxRow({ t, currency, flags, onChange, onTick, linking }: { t: DraftTran
           <Checkbox checked={t.include} onChange={(_, mods) => onTick(mods)} ariaLabel="Record this row" />
         </td>
         <td className={cn(tableClasses.td, 'whitespace-nowrap')}>
-          {editing ? <Input type="date" value={t.date} onChange={(e) => onChange({ date: e.target.value })} className="h-8 w-36" /> : <span className="tabular text-ink-2">{formatDate(t.date)}</span>}
-          {t.detail?.time && <div className="text-[11px] text-ink-3">{t.detail.time}</div>}
+          {editing ? <Input type="date" value={t.date} onChange={(e) => onChange({ date: e.target.value })} className="h-8 w-36" /> : <span className="tabular-nums text-ink-2">{formatDate(t.date)}</span>}
+          {t.detail?.time && <div className="text-xs text-ink-3 tabular-nums">{t.detail.time}</div>}
         </td>
         <td className={cn(tableClasses.td, 'min-w-[220px]')}>
           {editing ? (
@@ -348,7 +348,7 @@ function TxRow({ t, currency, flags, onChange, onTick, linking }: { t: DraftTran
           ) : (
             <Money value={t.amount} className={cn('font-medium', t.amount > 0 ? 'text-good-ink' : 'text-ink')} />
           )}
-          {t.balanceAfter !== undefined && <div className="text-[11px] text-ink-3"><Money value={t.balanceAfter} /></div>}
+          {t.balanceAfter !== undefined && <div className="text-xs text-ink-3"><Money value={t.balanceAfter} /></div>}
         </td>
         <td className={cn(tableClasses.td, 'w-8')}>
           <div className="flex flex-col items-center gap-0.5">
@@ -510,7 +510,7 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
           )}
         </div>
         {target.mode === 'new' && (
-          <div className="grid gap-3 rounded-lg border border-line bg-panel-2 p-3 sm:grid-cols-2">
+          <div className="grid gap-3 rounded-lg bg-panel-2 p-3 sm:grid-cols-2">
             <Field label="New account name">
               <Input value={target.account.name} onChange={(e) => set({ target: { ...target, account: { ...target.account, name: e.target.value } } })} />
             </Field>
@@ -536,7 +536,7 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
         )}
         {target.mode !== 'skip' && (
           <>
-            <div className={cn('rounded-lg border border-line p-3', section.fromSchedule && 'hidden')}>
+            <div className={cn('border-t border-line pt-4', section.fromSchedule && 'hidden')}>
               <Checkbox checked={section.recordBalance} onChange={(v) => set({ recordBalance: v })} label={<span className="font-medium text-ink">Record the {market ? 'value' : 'balance'}</span>} />
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <Field label={market ? 'Value' : 'Balance'} hint={type && ACCOUNT_TYPE_META[type].liability ? 'Money owed is negative' : undefined}>
@@ -560,7 +560,7 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
               )}
             </div>
             {(section.creditLimit !== undefined || section.interestRate !== undefined || section.terms) && (
-              <div className="rounded-lg border border-line p-3">
+              <div className="border-t border-line pt-4">
                 <div className="text-[13px] font-medium text-ink">Its terms</div>
                 <div className="text-[12.5px] text-ink-3">Kept as the account’s terms{section.balanceDate ?? section.periodEnd ? ` on ${formatDate((section.balanceDate ?? section.periodEnd)!)}` : ''}, whether or not the {market ? 'value' : 'balance'} is recorded.</div>
                 {(section.creditLimit !== undefined || section.interestRate !== undefined) && (
@@ -1423,7 +1423,7 @@ function ImportName({ rec }: { rec: Rec }) {
   return (
     <>
       <div className="flex min-w-0 items-center gap-1">
-        <h1 className="line-clamp-2 text-[20px] font-semibold text-ink sm:truncate">{label?.text ?? rec.document.fileName}</h1>
+        <h1 className="line-clamp-2 text-[22px] font-semibold tracking-tight text-ink sm:truncate">{label?.text ?? rec.document.fileName}</h1>
         <IconButton label="Rename" className="size-8 shrink-0" onClick={() => setEditing(label?.text ?? '')}>
           <Pencil className="size-3.5" />
         </IconButton>
@@ -1674,7 +1674,7 @@ export default function Review() {
       </div>
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          {committed ? <ImportName rec={rec} /> : <h1 className="truncate text-[20px] font-semibold text-ink">{rec.document.fileName}</h1>}
+          {committed ? <ImportName rec={rec} /> : <h1 className="truncate text-[22px] font-semibold tracking-tight text-ink">{rec.document.fileName}</h1>}
           <div className="mt-1 flex flex-wrap items-center gap-2 text-[12.5px] text-ink-3">
             {importStatus(rec)}
             {rec.extraction.engine && <span>read by {rec.extraction.engine === 'csv' ? `CSV parser (${rec.extraction.detail})` : rec.extraction.engine === 'govuk' ? 'the gov.uk page reader' : rec.extraction.engine === 'payslip' ? 'the payslip reader, on this machine' : rec.extraction.engine === 'inference' ? 'the local model, on this machine' : rec.extraction.engine}{rec.extraction.model ? ` · ${rec.extraction.model}` : ''}</span>}

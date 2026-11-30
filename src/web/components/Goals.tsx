@@ -11,7 +11,7 @@ import { GOAL_KINDS, type Goal } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money, pct } from '../lib/format';
-import { Badge, Button, Callout, Card, Checkbox, Dialog, EmptyState, Field, Input, Loading, Select, StatusBadge, Textarea, useToast } from './ui';
+import { Button, Callout, Card, Checkbox, Dialog, EmptyState, Field, Input, Loading, Select, StatusBadge, Textarea, useToast } from './ui';
 
 const KIND_LABEL: Record<(typeof GOAL_KINDS)[number], string> = { savings: 'Savings', 'emergency-fund': 'Emergency fund', 'home-deposit': 'Home deposit' };
 const STATUS: Record<GoalProgress['status'], { tone: 'good' | 'warn' | 'info' | 'pending'; label: string } | null> = {
@@ -46,24 +46,24 @@ function GoalRow({ g, full }: { g: GoalProgress; full: boolean }) {
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-baseline justify-between gap-3">
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-[13.5px] font-medium text-ink">{g.name}</span>
-          {full && <Badge tone="muted">{KIND_LABEL[g.kind]}</Badge>}
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className="truncate text-sm font-medium text-ink">{g.name}</span>
+          {full && <span className="text-xs text-ink-3">{KIND_LABEL[g.kind]}</span>}
           {status && <StatusBadge status={status.tone}>{status.label}</StatusBadge>}
         </span>
-        <span className="shrink-0 text-[12.5px] text-ink-3">
-          <span className="sensitive tabular font-semibold text-ink">{money(g.current, { decimals: 0 })}</span>
+        <span className="shrink-0 text-xs text-ink-3 tabular-nums">
+          <span className="sensitive tabular-nums font-semibold text-ink">{money(g.current, { decimals: 0 })}</span>
           {g.target !== null && (
             <>
               {' '}
-              of <span className="sensitive tabular">{money(g.target, { decimals: 0 })}</span>
+              of <span className="sensitive tabular-nums">{money(g.target, { decimals: 0 })}</span>
             </>
           )}
           {g.targetDate && <> by {formatDate(g.targetDate)}</>}
         </span>
       </div>
       <GoalBar current={g.current} target={g.target} />
-      <div className="text-[12.5px] text-ink-2">
+      <div className="text-[13px] text-ink-2">
         {g.target === null ? g.targetBasis : g.status === 'reached' ? `Reached: ${pct(g.share ?? 1, 0)} of the goal.` : reach}
         {full && g.status === 'behind' && g.neededMonthly ? ` ${money(g.neededMonthly, { decimals: 0 })} a month more would reach it by ${formatDate(g.targetDate!)}.` : ''}
       </div>

@@ -242,23 +242,23 @@ export function TransactionList({ items, compact = false, showAccount = true }: 
         {items.map((t) => (
           <li key={t.id}>
             <button type="button" onClick={() => setOpen(t)} className={cn('flex w-full items-center gap-3 px-5 text-left hover:bg-panel-2', compact ? 'py-2' : 'py-2.5')}>
-              <div className="w-14 shrink-0 text-[12px] leading-tight text-ink-3 tabular">
+              <div className="w-16 shrink-0 text-xs leading-tight text-ink-3 tabular-nums">
                 {formatDate(t.date, { year: false })}
                 {t.transactionDate && t.transactionDate !== t.date && (
-                  <div className="text-[10.5px]" title={`Made on ${formatDate(t.transactionDate)}; it posted on ${formatDate(t.date)}`}>
+                  <div className="text-xs text-ink-3 tabular-nums" title={`Made on ${formatDate(t.transactionDate)}; it posted on ${formatDate(t.date)}`}>
                     made {formatDate(t.transactionDate, { year: false })}
                   </div>
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[13.5px] font-medium text-ink">{t.payee ?? t.description}</div>
-                <div className="truncate text-[12px] text-ink-3">
+                <div className="truncate text-sm font-medium text-ink">{t.payee ?? t.description}</div>
+                <div className="truncate text-xs text-ink-3">
                   {showAccount && <span>{accountName(t.accountId)} · </span>}
                   {movesDirectorLoan(t, marks) ? COMPANY_MARK_LABELS[t.company!.as] : cats.name(t.category)}
                   {t.notes && <StickyNote className="ml-1 inline size-3" aria-label="Has notes" />}
                 </div>
               </div>
-              <Money value={t.amount} className={cn('tabular shrink-0 text-[13.5px] font-medium', t.amount > 0 ? 'text-good-ink' : 'text-ink')} />
+              <Money value={t.amount} className={cn('shrink-0 text-sm font-medium', t.amount > 0 ? 'text-good-ink' : 'text-ink')} />
             </button>
           </li>
         ))}
@@ -298,7 +298,7 @@ function RuleFromTransaction({ tx, category, onDone }: { tx: Transaction; catego
       <div className="mb-2 flex items-center gap-2 text-[13px] font-medium text-ink">
         <Wand2 className="size-4 text-accent" /> Always categorise like this?
       </div>
-      <p className="mb-2 text-[12.5px] text-ink-3">
+      <p className="mb-2 text-[13px] text-ink-3">
         {similar.data.count} other transaction{similar.data.count === 1 ? '' : 's'} look similar{similar.data.differentCategory ? `; ${similar.data.differentCategory} would change` : ''}. A rule applies to history and future imports (your manual edits are kept).
       </p>
       <div className="flex gap-2">
@@ -378,7 +378,7 @@ export function TransactionDrawer({ tx, onClose }: { tx: Transaction; onClose: (
     <Drawer open onOpenChange={(o) => !o && onClose()} title={tx.payee ?? tx.description}>
       <div className="flex flex-col gap-5">
         <div>
-          <Money value={tx.amount} className={cn('text-[28px] font-semibold', tx.amount > 0 ? 'text-good-ink' : 'text-ink')} />
+          <Money value={tx.amount} className={cn('text-[22px] font-semibold tracking-tight', tx.amount > 0 ? 'text-good-ink' : 'text-ink')} />
           <div className="mt-1">{categoryBadge(tx, cats.path(tx.category), marks)}</div>
         </div>
         <form
@@ -482,11 +482,11 @@ function CorrectionTrail({ tx }: { tx: Transaction }) {
       <h3 className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-ink">
         <History className="size-4 text-ink-3" /> Your corrections
       </h3>
-      <ul className="flex flex-col gap-1.5 text-[12.5px] text-ink-2">
+      <ul className="flex flex-col gap-1.5 text-[13px] text-ink-2">
         {(tx.corrections ?? []).map((c, i) => (
           <li key={i}>
             <span className="font-medium text-ink">{CORRECTION_LABEL[c.field]}</span> was {correctionValue(c.field, c.from)}, now {correctionValue(c.field, c.to)}
-            <span className="text-ink-3"> · {formatDate(c.at.slice(0, 10))}</span>
+            <span className="text-ink-3 tabular-nums"> · {formatDate(c.at.slice(0, 10))}</span>
             {c.note && <div className="text-ink-3">{c.note}</div>}
           </li>
         ))}
@@ -505,11 +505,11 @@ function SeenInTrail({ tx }: { tx: Transaction }) {
       <h3 className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-ink">
         <FilePlus2 className="size-4 text-ink-3" /> Details from other documents
       </h3>
-      <ul className="flex flex-col gap-2 text-[12.5px] text-ink-2">
+      <ul className="flex flex-col gap-2 text-[13px] text-ink-2">
         {(tx.seenIn ?? []).map((s, i) => (
           <li key={i}>
             <span className="text-ink">Added {fieldsInWords(s.added)}</span>
-            <span className="text-ink-3"> · {formatDate(s.at.slice(0, 10))}</span>
+            <span className="text-ink-3 tabular-nums"> · {formatDate(s.at.slice(0, 10))}</span>
             {s.said && Object.keys(s.said).length > 0 && (
               <div className="sensitive text-ink-3">
                 It said{' '}
@@ -572,7 +572,7 @@ function CorrectSource({ tx, onDone }: { tx: Transaction; onDone: () => void }) 
           save.mutate(undefined);
         }}
       >
-        <p className="text-[12.5px] text-ink-3">Only for values the import got wrong. Balances and totals use your value; the transaction keeps a note of what was read.</p>
+        <p className="text-[13px] text-ink-3">Only for values the import got wrong. Balances and totals use your value; the transaction keeps a note of what was read.</p>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Date">
             <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
@@ -609,7 +609,7 @@ export function SelectionBar({ count, onClear, children, hint }: { count: number
           Clear
         </Button>
       </div>
-      {hint && <div className="hidden text-[11.5px] text-ink-3 md:block">{hint}</div>}
+      {hint && <div className="hidden text-xs text-ink-3 md:block">{hint}</div>}
     </div>
   );
 }

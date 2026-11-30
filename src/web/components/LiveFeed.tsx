@@ -142,8 +142,8 @@ export function LiveFeedsSettings() {
     <div className="flex flex-col gap-5">
       <Card
         title={
-          <span className="inline-flex items-center gap-2">
-            Trading 212 <Badge tone="muted">optional</Badge>
+          <span className="inline-flex items-baseline gap-2">
+            Trading 212 <span className="text-xs font-normal text-ink-3">optional</span>
           </span>
         }
         description="Reads an Invest or Stocks ISA account’s value, holdings and money paid in from Trading 212’s own API: every few seconds while the app is open, less often otherwise. Today’s figures count the latest reading; about one an hour, and the close, are recorded as valuations and committed. Only your API key goes to Trading 212; nothing of yours is sent."

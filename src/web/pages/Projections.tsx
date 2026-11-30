@@ -40,7 +40,7 @@ function ScenarioCard({ s, color }: { s: ProjectionScenario; color: string }) {
           <line x1="1" y1="4" x2="17" y2="4" stroke={color} strokeWidth="2" strokeDasharray="4 3" />
         </svg>
         {s.label}
-        {s.available && <Badge tone={s.confidence === 'high' ? 'neutral' : 'muted'} className="ml-auto">{s.confidence} confidence</Badge>}
+        {s.available && (s.confidence === 'low' ? <Badge tone="warn" className="ml-auto shrink-0">low confidence</Badge> : <span className="ml-auto shrink-0 text-xs font-normal whitespace-nowrap text-ink-3">{s.confidence} confidence</span>)}
       </div>
       <div className="mt-0.5 text-[12px] text-ink-3">{s.available ? `Based on ${basisText(s)}` : `${formatDate(s.from)} – ${formatDate(s.to)}`}</div>
       {s.available ? (
@@ -80,24 +80,24 @@ function AccountRow({ a }: { a: AccountParamsSummary }) {
             {invest && a.holdings.length > 0 ? open ? <ChevronDown className="size-3.5 text-ink-3" /> : <ChevronRight className="size-3.5 text-ink-3" /> : <span className="inline-block w-3.5" />}
             <span className="font-medium text-ink">{a.name}</span>
           </button>
-          {invest && !a.holdingsKnown && <div className="ml-4.5 text-[11.5px] text-ink-3">Holdings not known yet</div>}
+          {invest && !a.holdingsKnown && <div className="ml-4.5 text-xs text-ink-3">Holdings not known yet</div>}
         </td>
         <td className={cn(tableClasses.td, tableClasses.num)}><Money value={a.value} decimals={0} /></td>
         <td className={cn(tableClasses.td, 'text-right')}>
           {invest ? (
             <span className="inline-flex items-center justify-end gap-1.5">
-              <span className="tabular">{rate(a.expectedReturn.value)}</span>
-              {a.expectedReturn.range && <span className="text-[11.5px] text-ink-3">({rate(a.expectedReturn.range.low)}–{rate(a.expectedReturn.range.high)})</span>}
+              <span className="tabular-nums">{rate(a.expectedReturn.value)}</span>
+              {a.expectedReturn.range && <span className="text-xs text-ink-3 tabular-nums">({rate(a.expectedReturn.range.low)}–{rate(a.expectedReturn.range.high)})</span>}
               <SourceTag value={a.expectedReturn} />
             </span>
           ) : a.interest ? (
             <span className="inline-flex items-center justify-end gap-1.5">
-              <span className="tabular">{rate(a.interest.value)}</span> <span className="text-[11.5px] text-ink-3">interest</span>
+              <span className="tabular-nums">{rate(a.interest.value)}</span> <span className="text-xs text-ink-3">interest</span>
               <SourceTag value={a.interest} />
             </span>
           ) : a.growth ? (
             <span className="inline-flex items-center justify-end gap-1.5">
-              <span className="tabular">{rate(a.growth.value)}</span> <span className="text-[11.5px] text-ink-3">growth</span>
+              <span className="tabular-nums">{rate(a.growth.value)}</span> <span className="text-xs text-ink-3">growth</span>
               <SourceTag value={a.growth} />
             </span>
           ) : (
@@ -120,16 +120,16 @@ function AccountRow({ a }: { a: AccountParamsSummary }) {
       {open &&
         a.holdings.map((h) => (
           <tr key={h.name} className="bg-panel-2/50">
-            <td className={cn(tableClasses.td, 'pl-9 text-[12.5px]')}>
+            <td className={cn(tableClasses.td, 'pl-9 text-[13px]')}>
               <div className="text-ink-2">{h.name}</div>
-              <div className="text-[11.5px] text-ink-3">{h.exposureBasis}</div>
+              <div className="text-xs text-ink-3">{h.exposureBasis}</div>
             </td>
-            <td className={cn(tableClasses.td, tableClasses.num, 'text-[12.5px]')}><Money value={h.value} decimals={0} /></td>
-            <td className={cn(tableClasses.td, 'text-right text-[12.5px]')} title={h.expectedReturn.basis}>
+            <td className={cn(tableClasses.td, tableClasses.num, 'text-[13px]')}><Money value={h.value} decimals={0} /></td>
+            <td className={cn(tableClasses.td, 'text-right text-[13px] tabular-nums')} title={h.expectedReturn.basis}>
               {rate(h.expectedReturn.value)} <SourceTag value={h.expectedReturn} />
             </td>
-            <td className={cn(tableClasses.td, 'text-right text-[12.5px]')} title={h.volatility.basis}>{rate(h.volatility.value)}</td>
-            <td className={cn(tableClasses.td, 'text-right text-[12.5px]')} title={h.fundFee.basis}>
+            <td className={cn(tableClasses.td, 'text-right text-[13px] tabular-nums')} title={h.volatility.basis}>{rate(h.volatility.value)}</td>
+            <td className={cn(tableClasses.td, 'text-right text-[13px] tabular-nums')} title={h.fundFee.basis}>
               {rate(h.fundFee.value)} <SourceTag value={h.fundFee} />
             </td>
             <td className={tableClasses.td} />
@@ -276,7 +276,7 @@ export default function Projections() {
                                 <Money value={pt?.total ?? null} decimals={0} />
                               </div>
                               {pt && (
-                                <div className="sensitive text-[11.5px] text-ink-3">
+                                <div className="sensitive text-xs text-ink-3 tabular-nums">
                                   {compact(pt.band.p10)} – {compact(pt.band.p90)}
                                 </div>
                               )}
@@ -291,11 +291,24 @@ export default function Projections() {
             </Card>
             )}
             <Card title="Today’s position">
-              <div className="grid grid-cols-2 gap-3">
-                <Stat label="Cash (net of cards)" value={<Money value={p.start.cash} decimals={0} />} />
-                <Stat label="Investments" value={<Money value={p.start.market} decimals={0} />} />
-                <Stat label="Pensions" value={<Money value={p.start.pension} decimals={0} />} />
-                <Stat label="Cash runway" value={p.runwayMonths !== null ? `${p.runwayMonths} months` : '—'} sub="cash ÷ monthly spending, if income stopped" />
+              <div className={cn('grid grid-cols-2 gap-3', !p.series.length && 'lg:grid-cols-4')}>
+                <Stat surface="subtle" label="Cash (net of cards)" value={<Money value={p.start.cash} decimals={0} />} />
+                <Stat surface="subtle" label="Investments" value={<Money value={p.start.market} decimals={0} />} />
+                <Stat surface="subtle" label="Pensions" value={<Money value={p.start.pension} decimals={0} />} />
+                <Stat
+                  surface="subtle"
+                  label="Cash runway"
+                  value={
+                    p.runwayMonths !== null ? (
+                      <>
+                        {p.runwayMonths} <span className="text-sm font-medium text-ink-2">months</span>
+                      </>
+                    ) : (
+                      '—'
+                    )
+                  }
+                  sub="cash ÷ monthly spending, if income stopped"
+                />
               </div>
             </Card>
           </div>
@@ -305,14 +318,14 @@ export default function Projections() {
 
           <Card title="What this assumes" description={<>Every value, where it came from, and whether you have overridden it. Change any of them on <AssumptionsLink />.</>} padded={false}>
             <div className="border-b border-line px-5 py-3">
-              <div className="mb-2 text-[12.5px] font-medium text-ink-3">Across everything</div>
+              <div className="mb-2 text-xs font-medium text-ink-3">Across everything</div>
               <dl className="grid gap-x-6 gap-y-1.5 text-[13px] sm:grid-cols-2 xl:grid-cols-3">
                 {p.assumptions.map((a) => (
                   <div key={a.key} className="flex items-center justify-between gap-2">
                     <dt className="text-ink-2" title={a.basis}>{a.label}</dt>
                     <dd className="inline-flex items-center gap-1.5">
-                      <span className="tabular font-medium text-ink">{formatAssumptionValue(a.key, a.value)}</span>
-                      {a.range && <span className="text-[11.5px] text-ink-3">({formatAssumptionValue(a.key, a.range.low)}–{formatAssumptionValue(a.key, a.range.high)})</span>}
+                      <span className="tabular-nums font-medium text-ink">{formatAssumptionValue(a.key, a.value)}</span>
+                      {a.range && <span className="text-xs text-ink-3 tabular-nums">({formatAssumptionValue(a.key, a.range.low)}–{formatAssumptionValue(a.key, a.range.high)})</span>}
                       <SourceTag value={a} />
                     </dd>
                   </div>
@@ -351,43 +364,45 @@ export default function Projections() {
 
           {p.categories.length > 0 && (
             <Card title="If the last 3 months’ pace continued for a year" description="Annualised spending by group, next to the last 12 months, both from covered time" padded={false}>
-              <Sorted rows={p.categories} columns={{ name: { value: (c) => c.name }, recent: { value: (c) => c.recentAnnual }, lastYear: { value: (c) => c.lastYear }, diff: { value: (c) => c.recentAnnual - c.lastYear } }}>
-                {({ rows, sortProps }) => (
-                  <table className={tableClasses.table}>
-                    <thead>
-                      <tr>
-                        <SortHeader label="Group" sort={sortProps('name')} />
-                        <SortHeader label="At recent pace" sort={sortProps('recent')} numeric />
-                        <SortHeader label="Last 12 months" sort={sortProps('lastYear')} numeric />
-                        <SortHeader label="Difference" sort={sortProps('diff')} numeric />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rows.map((c) => {
-                        const diff = c.recentAnnual - c.lastYear;
-                        return (
-                          <tr key={c.id}>
-                            <td className={tableClasses.td}>{c.name}</td>
-                            <td className={cn(tableClasses.td, tableClasses.num)}>
-                              <Money value={c.recentAnnual} decimals={0} />
-                            </td>
-                            <td className={cn(tableClasses.td, tableClasses.num)}>
-                              <Money value={c.lastYear} decimals={0} />
-                            </td>
-                            <td className={cn(tableClasses.td, tableClasses.num, diff > 0 ? 'text-bad-ink' : diff < 0 ? 'text-good-ink' : 'text-ink-3')}>
-                              <span className="sensitive">
-                                {diff > 0 ? '+' : ''}
-                                {money(diff, { decimals: 0 })}
-                              </span>
-                              {c.lastYear > 0 && <span className="ml-1 text-ink-3">({pct(diff / c.lastYear, 0, true)})</span>}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                )}
-              </Sorted>
+              <div className="overflow-x-auto">
+                <Sorted rows={p.categories} columns={{ name: { value: (c) => c.name }, recent: { value: (c) => c.recentAnnual }, lastYear: { value: (c) => c.lastYear }, diff: { value: (c) => c.recentAnnual - c.lastYear } }}>
+                  {({ rows, sortProps }) => (
+                    <table className={tableClasses.table}>
+                      <thead>
+                        <tr>
+                          <SortHeader label="Group" sort={sortProps('name')} />
+                          <SortHeader label="At recent pace" sort={sortProps('recent')} numeric />
+                          <SortHeader label="Last 12 months" sort={sortProps('lastYear')} numeric />
+                          <SortHeader label="Difference" sort={sortProps('diff')} numeric />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.map((c) => {
+                          const diff = c.recentAnnual - c.lastYear;
+                          return (
+                            <tr key={c.id}>
+                              <td className={tableClasses.td}>{c.name}</td>
+                              <td className={cn(tableClasses.td, tableClasses.num)}>
+                                <Money value={c.recentAnnual} decimals={0} />
+                              </td>
+                              <td className={cn(tableClasses.td, tableClasses.num)}>
+                                <Money value={c.lastYear} decimals={0} />
+                              </td>
+                              <td className={cn(tableClasses.td, tableClasses.num, diff > 0 ? 'text-bad-ink' : diff < 0 ? 'text-good-ink' : 'text-ink-3')}>
+                                <span className="sensitive">
+                                  {diff > 0 ? '+' : ''}
+                                  {money(diff, { decimals: 0 })}
+                                </span>
+                                {c.lastYear > 0 && <span className="ml-1 text-ink-3 tabular-nums">({pct(diff / c.lastYear, 0, true)})</span>}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </Sorted>
+              </div>
             </Card>
           )}
           <Callout tone="neutral" title="How to read this">

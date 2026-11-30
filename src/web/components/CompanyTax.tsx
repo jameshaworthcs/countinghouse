@@ -139,7 +139,7 @@ function ComputationCard({ v, companyId }: { v: CtComputationView; companyId: st
               : 'The period has ended, its accounts are ready and nothing stops it. Check each figure, enter the boxes in your filing software, and record the CT600 and the payment in Settings → Filings.'}
           </Callout>
         ) : (
-          <div className="rounded-lg border border-line bg-panel-2 px-4 py-3">
+          <div className="rounded-lg bg-panel-2 px-4 py-3">
             <div className="text-[13px] font-medium text-ink">{blocks.length ? (p.ct600 ? 'CT600 filed; the books have checks to clear' : 'Not ready') : 'Not ended yet: the figures so far'}</div>
             <ul className="mt-1.5 flex list-disc flex-col gap-1 pl-5 text-[13px] text-ink-2">
               {v.checks.map((c, i) => (
@@ -227,9 +227,9 @@ function ComputationCard({ v, companyId }: { v: CtComputationView; companyId: st
 
 function Figure({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="rounded-lg border border-line px-3 py-2">
-      <div className="text-[11.5px] text-ink-3">{label}</div>
-      <div className="text-[15px] font-medium">{value}</div>
+    <div className="rounded-lg bg-panel-2 px-3 py-2">
+      <div className="text-xs text-ink-3">{label}</div>
+      <div className="text-[15px] font-medium tabular-nums">{value}</div>
     </div>
   );
 }

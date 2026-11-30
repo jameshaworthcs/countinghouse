@@ -56,14 +56,14 @@ function Summary({ r }: { r: TaxReturnView }) {
         <Figure label={refund ? 'To be repaid to you' : 'Left to pay for the year'} value={Math.abs(o.balance)} sub={o.paymentsOnAccountMade ? `After ${formatMoneyPlain(o.paymentsOnAccountMade)} paid on account` : 'Before any payment you have made since'} />
         <Figure label="Payments on account" value={poa.reason === 'due' ? poa.first + poa.second : 0} sub={poa.reason === 'due' ? `For ${nextYear(r.taxYear.label)}: two of about ${formatMoneyPlain(poa.first)}` : poa.reason === 'mostly-at-source' ? 'None: most of the tax was taken off at source' : 'None: what is left is under £1,000'} />
       </div>
-      {!r.readiness.ready && <p className="mt-3 text-[12.5px] text-ink-3">Provisional: these figures change as you settle the list below.</p>}
+      {!r.readiness.ready && <p className="mt-3 text-xs text-ink-3">Provisional: these figures change as you settle the list below.</p>}
       {(o.withCoding || o.withoutCoding.dueJanuary > 0 || o.withoutCoding.dueJuly > 0) && (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           {o.withCoding && (
-            <div className="rounded-lg border border-line bg-panel-2 px-4 py-3 text-[13px]">
+            <div className="rounded-lg bg-panel-2 px-4 py-3 text-[13px]">
               <div className="font-semibold text-ink">Pay through your tax code</div>
               <p className="mt-1 text-ink-2">
-                Send the return online by <span className="font-medium text-ink">{formatDate(o.withCoding.by)}</span> and leave TR 6 box 2 blank: HMRC can collect <Money value={o.withCoding.coded} /> through your pay from April {Number(r.taxYear.label.slice(0, 4)) + 2}.{' '}
+                Send the return online by <span className="font-medium text-ink tabular-nums">{formatDate(o.withCoding.by)}</span> and leave TR 6 box 2 blank: HMRC can collect <Money value={o.withCoding.coded} /> through your pay from April {Number(r.taxYear.label.slice(0, 4)) + 2}.{' '}
                 {o.withCoding.dueJanuary > 0 || o.withCoding.dueJuly > 0 ? (
                   <>
                     Still due: <Money value={o.withCoding.dueJanuary} /> by {formatDate(o.januaryDue)} and <Money value={o.withCoding.dueJuly} /> by {formatDate(o.julyDue)}.
@@ -72,15 +72,15 @@ function Summary({ r }: { r: TaxReturnView }) {
                   <>Nothing to pay in January, and no payments on account.</>
                 )}
               </p>
-              <p className="mt-1 text-[12px] text-ink-3">HMRC decides: only with enough pay or pension through PAYE, and not if it would double the tax on it or take more than half of it.</p>
+              <p className="mt-1 text-xs text-ink-3">HMRC decides: only with enough pay or pension through PAYE, and not if it would double the tax on it or take more than half of it.</p>
             </div>
           )}
-          <div className="rounded-lg border border-line bg-panel-2 px-4 py-3 text-[13px]">
+          <div className="rounded-lg bg-panel-2 px-4 py-3 text-[13px]">
             <div className="font-semibold text-ink">{o.withCoding ? 'Or pay HMRC directly' : 'What to pay HMRC'}</div>
             <p className="mt-1 text-ink-2">
               {o.withoutCoding.dueJanuary >= 0 ? (
                 <>
-                  <Money value={o.withoutCoding.dueJanuary} /> by <span className="font-medium text-ink">{formatDate(o.januaryDue)}</span>
+                  <Money value={o.withoutCoding.dueJanuary} /> by <span className="font-medium text-ink tabular-nums">{formatDate(o.januaryDue)}</span>
                 </>
               ) : (
                 <>
@@ -116,11 +116,11 @@ function formatMoneyPlain(v: number) {
 function Figure({ label, value, sub }: { label: string; value: number; sub?: string }) {
   return (
     <div className="min-w-0">
-      <div className="text-[12px] text-ink-3">{label}</div>
-      <div className="text-[20px] font-semibold text-ink tabular">
+      <div className="text-xs text-ink-3">{label}</div>
+      <div className="text-[22px] font-semibold tracking-tight text-ink tabular-nums">
         <Money value={value} />
       </div>
-      {sub && <div className="text-[11.5px] text-ink-3">{sub}</div>}
+      {sub && <div className="text-xs text-ink-3">{sub}</div>}
     </div>
   );
 }
@@ -142,7 +142,7 @@ function ToDo({ r }: { r: TaxReturnView }) {
           if (!list.length) return null;
           return (
             <div key={g.kind}>
-              <div className="mb-1 text-[12.5px] font-semibold text-ink-2">
+              <div className="mb-1 text-[13px] font-semibold text-ink-2">
                 {g.title} ({list.length})
               </div>
               {g.kind === 'question' ? (
@@ -185,14 +185,14 @@ function Questions({ r }: { r: TaxReturnView }) {
           <li key={q.key} id={anchor(q.key)} className="scroll-mt-20 px-5 py-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 flex-1 basis-72">
-                <div className="text-[13.5px] font-medium text-ink">{q.text}</div>
-                {q.help && <div className="mt-0.5 text-[12.5px] text-ink-3">{q.help}</div>}
+                <div className="text-sm font-medium text-ink">{q.text}</div>
+                {q.help && <div className="mt-0.5 text-xs text-ink-3">{q.help}</div>}
                 {q.state === 'inferred' && q.inferred && (
-                  <div className="mt-1 text-[12.5px] text-ink-2">
+                  <div className="mt-1 text-[13px] text-ink-2">
                     From your records: <span className="font-medium">{answerLabel(q, q.inferred.answer)}</span>. {q.inferred.why}.
                   </div>
                 )}
-                {q.coverage === 'not-covered' && q.answer === true && <div className="mt-1 text-[12.5px] text-warn-ink">{q.notCovered}</div>}
+                {q.coverage === 'not-covered' && q.answer === true && <div className="mt-1 text-[13px] text-warn-ink">{q.notCovered}</div>}
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-2">
                 {q.state === 'answered' ? <Badge tone="accent">Your answer</Badge> : q.state === 'inferred' ? <Badge tone="neutral">Suggested</Badge> : <Badge tone="warn">To answer</Badge>}
@@ -234,7 +234,7 @@ function Questions({ r }: { r: TaxReturnView }) {
           </li>
         ))}
       </ul>
-      {open.length > 0 && <div className="border-t border-line px-5 py-2.5 text-[12.5px] text-ink-3">{plural(open.length, 'question')} still to answer.</div>}
+      {open.length > 0 && <div className="border-t border-line px-5 py-2.5 text-xs text-ink-3">{plural(open.length, 'question')} still to answer.</div>}
     </Card>
   );
 }
@@ -242,7 +242,7 @@ function Questions({ r }: { r: TaxReturnView }) {
 function Trace({ trace }: { trace: ReturnTrace[] }) {
   if (!trace.length) return null;
   return (
-    <ul className="mt-1 flex flex-col gap-0.5 text-[12.5px]">
+    <ul className="mt-1 flex flex-col gap-0.5 text-[13px]">
       {trace.map((t, i) => (
         <li key={i} className="flex justify-between gap-3 text-ink-2">
           <span className="min-w-0 truncate">
@@ -274,7 +274,7 @@ function BoxEditor({ b, taxYear, onDone }: { b: ReturnBoxView; taxYear: string; 
   const [note, setNote] = useState('');
   const submit = (value: Value) => save.mutate({ key: b.key, value, ...(note.trim() ? { note } : {}) }, { onSuccess: onDone });
   return (
-    <div className="mt-2 flex flex-wrap items-end gap-2 rounded-lg border border-line bg-panel-2 p-3">
+    <div className="mt-2 flex flex-wrap items-end gap-2 rounded-lg bg-panel-2 p-3">
       {b.kind === 'money' || b.kind === 'number' || b.kind === 'percent' ? (
         <NumberInput aria-label={`Box ${b.box}`} value={num} onValue={setNum} className="w-36" signed={b.label.includes('tax taken off')} />
       ) : b.kind === 'yesno' || b.kind === 'x' ? null : (
@@ -324,9 +324,9 @@ function BoxRow({ b, taxYear }: { b: ReturnBoxView; taxYear: string }) {
   return (
     <li id={anchor(b.key)} className="scroll-mt-20 px-5 py-2.5">
       <div className="grid grid-cols-[3.25rem_1fr] gap-x-3 gap-y-1 sm:grid-cols-[3.25rem_1fr_auto]">
-        <div className="pt-0.5 text-[12.5px] font-semibold text-ink-2 tabular">
+        <div className="pt-0.5 text-[13px] font-semibold text-ink-2 tabular-nums">
           {b.box}
-          {b.page && <div className="text-[10.5px] font-normal text-ink-3">{b.page}</div>}
+          {b.page && <div className="text-xs font-normal text-ink-3">{b.page}</div>}
         </div>
         <button type="button" onClick={() => setOpen((v) => !v)} className="flex min-w-0 items-start gap-1 text-left text-[13px] text-ink hover:text-accent">
           {open ? <ChevronDown className="mt-0.5 size-3.5 shrink-0 text-ink-3" /> : <ChevronRight className="mt-0.5 size-3.5 shrink-0 text-ink-3" />}
@@ -334,13 +334,13 @@ function BoxRow({ b, taxYear }: { b: ReturnBoxView; taxYear: string }) {
         </button>
         <div className="col-start-2 flex flex-wrap items-center gap-2 sm:col-start-3 sm:row-start-1 sm:justify-end">
           <StateBadge state={b.state} />
-          <span className={cn('min-w-[5.5rem] text-right font-mono text-[14px] font-semibold tabular', b.entered ? 'text-ink' : 'text-ink-3')} title="What to enter online">
+          <span className={cn('min-w-[5.5rem] text-right text-sm font-semibold tabular-nums', b.entered ? 'text-ink' : 'text-ink-3')} title="What to enter online">
             {b.entered || (b.state === 'missing' ? '?' : '—')}
           </span>
         </div>
       </div>
       {open && (
-        <div className="mt-1.5 ml-[4rem] text-[12.5px]">
+        <div className="mt-1.5 ml-[4rem] text-[13px]">
           <div className="text-ink-2">{b.basis}</div>
           {b.paper && <div className="text-ink-3">On paper: {b.paper} (whole pounds, rounded as the form says).</div>}
           {b.check && <div className="mt-0.5 text-warn-ink">{b.check}</div>}
@@ -418,7 +418,7 @@ function Working({ r }: { r: TaxReturnView }) {
     <Card title="How the tax is worked out" description="From the boxes above, in HMRC’s order: income rounded down to whole pounds box by box, each band’s tax to the penny." padded={false}>
       <div className="overflow-x-auto border-t border-line px-5 py-3">
         <table className="w-full text-[13px] text-ink-2">
-          <thead className="text-[11.5px] text-ink-3">
+          <thead className="text-xs text-ink-3">
             <tr>
               <th className="pb-1 text-left font-medium">Step</th>
               <th className="pb-1 text-right font-medium">Amount</th>
@@ -458,7 +458,7 @@ function Working({ r }: { r: TaxReturnView }) {
             <Row label={c.balancing < 0 ? 'Overpaid: to be repaid' : 'Left to pay for the year'} tax={c.balancing} strong />
           </tbody>
         </table>
-        <p className="mt-3 text-[12.5px] text-ink-3">
+        <p className="mt-3 text-xs text-ink-3">
           {poa.relevantAmount === 0 && c.codedOut > 0 && r.owed.withoutCoding.poa.reason === 'due'
             ? `Payments on account: none if HMRC collects the balance through your tax code; otherwise ${formatMoneyPlain(r.owed.withoutCoding.poa.first)} and ${formatMoneyPlain(r.owed.withoutCoding.poa.second)}, half each of the income tax left after tax taken off (${formatMoneyPlain(r.owed.withoutCoding.poa.relevantAmount)}).`
             : r.owed.withoutCoding.poa.reason === 'due'

@@ -392,8 +392,8 @@ export function ModelsCard({ s, setS, sys }: { s: Settings; setS: (s: Settings) 
       </ul>
 
       {externalDests.size > 0 && (
-        <div className="mb-4 rounded-lg border border-line bg-panel-2/60 px-3.5 py-3">
-          <div className="mb-1.5 text-[12.5px] font-medium text-ink">External destinations allowed for personal data</div>
+        <div className="mb-4 rounded-lg bg-panel-2 px-3.5 py-3">
+          <div className="mb-1.5 text-[13px] font-medium text-ink">External destinations allowed for personal data</div>
           <div className="flex flex-col gap-2">
             {[...externalDests.values()].map((dest) => (
               <Switch

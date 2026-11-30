@@ -97,7 +97,7 @@ function DecisionForm({ payment, onClose }: { payment: DecidePayment; onClose: (
         </>
       }
     >
-      <div className="grid gap-4 text-[13.5px]">
+      <div className="grid gap-4 text-sm">
         <div className="rounded-lg border border-line bg-panel-2 px-3 py-2">
           <div className="sensitive text-ink">{payment.description}</div>
           <div className="text-ink-3">
@@ -179,17 +179,17 @@ export function EarmarksPanel() {
     <Card title="Set aside" actions={<Link to="/earmarks" className="text-[13px] font-medium text-accent hover:underline">Details</Link>}>
       <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
         <div>
-          <div className="text-[12.5px] text-ink-3">Spendable</div>
-          <Money value={r.spendable} decimals={0} className="text-[24px] font-semibold tracking-tight text-ink" />
+          <div className="text-xs text-ink-3">Spendable</div>
+          <Money value={r.spendable} decimals={0} className="text-[22px] font-semibold tracking-tight text-ink" />
         </div>
         {r.pots.map((p) => (
           <div key={p.id}>
-            <div className="text-[12.5px] text-ink-3">{p.setAside >= 0 ? `Set aside for ${p.name}` : `You've covered for ${p.name}`}</div>
-            <Money value={Math.abs(p.setAside)} decimals={0} className="text-[18px] font-medium text-ink" />
+            <div className="text-xs text-ink-3">{p.setAside >= 0 ? `Set aside for ${p.name}` : `You've covered for ${p.name}`}</div>
+            <Money value={Math.abs(p.setAside)} decimals={0} className="text-base font-semibold text-ink" />
           </div>
         ))}
       </div>
-      <p className="mt-3 text-[12.5px] text-ink-3">
+      <p className="mt-3 text-xs text-ink-3">
         Worked out from your payments and balances{r.oldest ? `, to ${formatDate(r.oldest)}${r.newest && r.newest !== r.oldest ? `–${formatDate(r.newest)}` : ''}` : ''}.
         {stale.length > 0 && (
           <span className="ml-1 inline-flex items-center gap-1 text-warn-ink">
@@ -277,12 +277,12 @@ export function EarmarksSettings() {
   const toast = useToast();
   const save = useApiMutation((on: boolean) => api('/settings', { method: 'PUT', body: { ...data.settings, agents: { ...data.settings.agents, earmarkSuggest: on } } as unknown as Json }), { onSuccess: () => toast({ tone: 'good', text: 'Saved' }) });
   return (
-    <Card title={<span className="inline-flex items-center gap-2">Set aside <span className="rounded-full bg-panel-2 px-2 text-[11.5px] font-medium text-ink-3">optional</span></span>}>
-      <div className="grid gap-3 text-[13.5px] text-ink-2">
+    <Card title={<span className="inline-flex items-baseline gap-2">Set aside <span className="text-xs font-normal text-ink-3">optional</span></span>}>
+      <div className="grid gap-3 text-sm text-ink-2">
         <p>For money already in your everyday accounts that’s spoken for: tax to pay, money you hold for someone, a loan meant for rent. It works out how much of those accounts is yours to spend, with every payment behind the figure, from rules and your decisions; nothing is written on your payments. Goals are for saving towards something.</p>
         <p>{data.earmarks.length ? `Set up: ${data.earmarks.map((e) => e.name).join(', ')}.` : 'Not set up: nothing about it is worked out or shown.'}</p>
         <div>
-          <Link to={data.earmarks.length ? '/earmarks' : '/earmarks#setup'} className="text-[13.5px] font-medium text-accent hover:underline">
+          <Link to={data.earmarks.length ? '/earmarks' : '/earmarks#setup'} className="text-sm font-medium text-accent hover:underline">
             {data.earmarks.length ? 'Open Set aside' : 'Set one up'}
           </Link>
         </div>

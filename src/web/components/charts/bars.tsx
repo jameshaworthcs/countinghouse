@@ -193,7 +193,7 @@ export function Heatmap({ columns, rows, format = (v: number) => compact(v), onS
   const step = (v: number) => (v <= 0 ? -1 : Math.min(SEQ.length - 1, Math.floor((v / max) * SEQ.length)));
   return (
     <div className="scrollbar-thin overflow-x-auto">
-      <table className="w-full border-separate border-spacing-[2px] text-[11.5px]">
+      <table className="w-full border-separate border-spacing-[2px] text-xs">
         <thead>
           <tr>
             <th className="sticky left-0 bg-panel" />
@@ -290,9 +290,9 @@ export function Meter({ used, limit, label, sub, overLabel = 'Over the limit', a
     <div>
       <div className="mb-1.5 flex items-baseline justify-between gap-3">
         <span className="text-[13px] font-medium text-ink">{label}</span>
-        <span className="text-[12.5px] text-ink-3">
+        <span className="text-xs text-ink-3">
           {atLeast && 'at least '}
-          <span className="sensitive tabular font-semibold text-ink">{money(used, { decimals: 0 })}</span> of <span className="sensitive tabular">{money(limit, { decimals: 0 })}</span>
+          <span className="sensitive tabular-nums font-semibold text-ink">{money(used, { decimals: 0 })}</span> of <span className="sensitive tabular-nums">{money(limit, { decimals: 0 })}</span>
         </span>
       </div>
       <div className="h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--seq-1)' }} role="meter" aria-valuemin={0} aria-valuemax={limit} aria-valuenow={used} aria-label={typeof label === 'string' ? label : undefined}>
@@ -327,8 +327,8 @@ export function BudgetMeter({ spent, budget, expected, status, label, sub }: { s
     <div>
       <div className="mb-1.5 flex items-baseline justify-between gap-3">
         <span className="min-w-0 truncate text-[13px] font-medium text-ink">{label}</span>
-        <span className="shrink-0 text-[12.5px] text-ink-3">
-          <span className="sensitive tabular font-semibold text-ink">{money(spent, { decimals: 0 })}</span> of <span className="sensitive tabular">{money(budget, { decimals: 0 })}</span>
+        <span className="shrink-0 text-xs text-ink-3">
+          <span className="sensitive tabular-nums font-semibold text-ink">{money(spent, { decimals: 0 })}</span> of <span className="sensitive tabular-nums">{money(budget, { decimals: 0 })}</span>
         </span>
       </div>
       <div className="relative h-2.5 rounded-full" style={{ background: 'var(--seq-1)' }} role="meter" aria-valuemin={0} aria-valuemax={budget} aria-valuenow={spent} aria-label={typeof label === 'string' ? label : undefined}>
@@ -354,13 +354,13 @@ export function AllocationBar({ parts }: { parts: { id: string; label: string; v
             <div key={p.id} style={{ width: `${(p.value / total) * 100}%`, background: p.color }} title={`${p.label}: ${money(p.value)} (${pct(p.value / total)})`} />
           ))}
       </div>
-      <ul className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px] text-ink-2">
+      <ul className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2">
         {parts
           .filter((p) => p.value > 0)
           .map((p) => (
             <li key={p.id} className="inline-flex items-center gap-1.5">
               <span className="inline-block size-2.5 rounded-[3px]" style={{ background: p.color }} />
-              {p.label} <span className="text-ink-3">{pct(p.value / total, 0)}</span>
+              {p.label} <span className="text-ink-3 tabular-nums">{pct(p.value / total, 0)}</span>
             </li>
           ))}
       </ul>

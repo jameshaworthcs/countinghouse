@@ -153,7 +153,7 @@ function Figures({ result: r, setup }: { result: EarmarksResult; setup: Earmarks
       </section>
 
       <Card title="How it adds up">
-        <div className="grid gap-1 text-[13.5px] sm:max-w-xl">
+        <div className="grid gap-1 text-sm sm:max-w-xl">
           {everyday.map((a) => (
             <Row key={a.accountId} label={<AccountLabel name={a.name} asOf={a.asOf} stale={a.stale} />} value={a.balance} />
           ))}
@@ -171,21 +171,21 @@ function Figures({ result: r, setup }: { result: EarmarksResult; setup: Earmarks
           <Row label={<span className="font-medium text-ink">Spendable</span>} value={r.spendable} strong />
         </div>
         {provisional > 0 && (
-          <p className="mt-3 text-[12.5px] text-ink-3">
+          <p className="mt-3 text-xs text-ink-3">
             <span className="sensitive">{money(provisional)}</span> of the payments behind it {provisional === 1 ? 'is' : 'are'} still to check: counted as suggested for now (<a href="#to-check" className="text-accent hover:underline">see below</a>).
           </p>
         )}
         {r.lowest && (
-          <p className="mt-1 text-[12.5px] text-ink-3">
-            Lowest spendable since the start: <Money value={r.lowest.spendable} /> on {formatDate(r.lowest.date)}.{r.lowest.spendable < 0 && r.spendable >= 0 ? ' A short dip like that is fine: later money in made it good.' : ''}
+          <p className="mt-1 text-xs text-ink-3">
+            Lowest spendable since the start: <Money value={r.lowest.spendable} /> on <span className="tabular-nums">{formatDate(r.lowest.date)}</span>.{r.lowest.spendable < 0 && r.spendable >= 0 ? ' A short dip like that is fine: later money in made it good.' : ''}
           </p>
         )}
         {held.length > 0 && (
-          <p className="mt-1 text-[12.5px] text-ink-3">
+          <p className="mt-1 text-xs text-ink-3">
             Your set-aside accounts hold a further <Money value={r.heldInSetAside} />: <span className="sensitive">{held.map((a) => `${a.name} ${money(a.balance)}${a.asOf ? ` (${formatDate(a.asOf)})` : ''}`).join(', ')}</span>.
           </p>
         )}
-        <p className="mt-1 text-[12.5px] text-ink-3">The app can’t know your intentions: a transfer it counts as “put back” might be savings of your own. Each payment below says why it counts as it does; change any of them with its pencil.</p>
+        <p className="mt-1 text-xs text-ink-3">The app can’t know your intentions: a transfer it counts as “put back” might be savings of your own. Each payment below says why it counts as it does; change any of them with its pencil.</p>
         <Checked result={r} />
       </Card>
 
@@ -243,9 +243,9 @@ function ToCheck({ result: r, setup }: { result: EarmarksResult; setup: Earmarks
           const pot = r.pots.find((p) => p.id === c.pot);
           return (
             <li key={`${c.kind}-${c.date}-${i}`} className="py-3 first:pt-0 last:pb-0">
-              <div className="text-[13px] text-ink-3">{formatDate(c.date)}</div>
-              <p className="sensitive text-[13.5px] text-ink">{c.question}</p>
-              <ul className="mt-1 grid gap-1 text-[12.5px] text-ink-2">
+              <div className="text-[13px] text-ink-3 tabular-nums">{formatDate(c.date)}</div>
+              <p className="sensitive text-sm text-ink">{c.question}</p>
+              <ul className="mt-1 grid gap-1 text-[13px] text-ink-2">
                 {c.transactionIds.map((id) => {
                   const found = rows.get(id);
                   const parts = c.suggestion?.find((x) => x.transactionId === id)?.parts;
@@ -315,7 +315,7 @@ function SuggestDecisions() {
   if (!s?.enabled) return null;
   const last = s.last;
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-3 text-[12.5px] text-ink-3">
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-3 text-xs text-ink-3">
       <Button size="sm" loading={s.running || start.isPending} disabled={!s.available || !s.waiting} onClick={() => start.mutate()}>
         Suggest decisions
       </Button>
@@ -395,7 +395,7 @@ function Checked({ result: r }: { result: EarmarksResult }) {
   const lastSetAside = last ? sumMoney(r.pots.map((p) => p.checks.at(-1)?.setAside ?? 0)) : 0;
   const moved = last ? subMoney(setAside, lastSetAside) : 0;
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line pt-3 text-[12.5px]">
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line pt-3 text-xs">
       <Button size="sm" icon={<CircleCheck className="size-4" />} loading={check.isPending} onClick={() => check.mutate()}>
         I’ve checked this
       </Button>
@@ -421,7 +421,7 @@ function PotCard({ pot, setup }: { pot: EarmarkPotResult; setup: Earmarks }) {
   const lines = EARMARK_EFFECTS.map((e) => pot.lines.find((l) => l.effect === e)).filter((l): l is EarmarkLine => Boolean(l));
   return (
     <Card title={pot.name} description={`${pot.purpose ? `${pot.purpose} · ` : ''}from ${formatDate(pot.start)}`}>
-      <div className="grid gap-1 text-[13.5px]">
+      <div className="grid gap-1 text-sm">
         <Row label="Set aside at the start" value={pot.opening} />
         {lines.filter((l) => POT_EFFECTS.includes(l.effect)).map((l) => (
           <LineRow key={l.effect} line={l} pot={pot} setup={setup} />
@@ -429,8 +429,8 @@ function PotCard({ pot, setup }: { pot: EarmarkPotResult; setup: Earmarks }) {
         <Row label={<span className="font-medium text-ink">{pot.setAside >= 0 ? 'Set aside now' : 'You’ve covered for it'}</span>} value={Math.abs(pot.setAside)} strong />
       </div>
       {lines.some((l) => !POT_EFFECTS.includes(l.effect)) && (
-        <div className="mt-4 grid gap-1 border-t border-line pt-3 text-[13.5px]">
-          <div className="text-[12.5px] text-ink-3">Your own money, which doesn’t change what is set aside:</div>
+        <div className="mt-4 grid gap-1 border-t border-line pt-3 text-sm">
+          <div className="text-xs text-ink-3">Your own money, which doesn’t change what is set aside:</div>
           {lines.filter((l) => !POT_EFFECTS.includes(l.effect)).map((l) => (
             <LineRow key={l.effect} line={l} pot={pot} setup={setup} own />
           ))}
@@ -463,10 +463,10 @@ function LineRow({ line, own, pot, setup }: { line: EarmarkLine; own?: boolean; 
         <Money value={own ? line.in - line.out : line.total} className="tabular shrink-0 text-ink" />
       </button>
       {open && (
-        <ul className="mt-1 mb-2 ml-5 grid gap-1 border-l border-line pl-3 text-[12.5px]">
+        <ul className="mt-1 mb-2 ml-5 grid gap-1 border-l border-line pl-3 text-[13px]">
           {rows.map((row, i) => (
             <li key={`${row.transactionId}-${i}`} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-x-2 gap-y-0.5 sm:grid-cols-[6.5rem_minmax(0,1fr)_auto_auto] sm:gap-x-3">
-              <span className="col-span-3 text-ink-3 sm:col-span-1">{formatDate(row.date)}</span>
+              <span className="col-span-3 text-ink-3 tabular-nums sm:col-span-1">{formatDate(row.date)}</span>
               <span className="min-w-0">
                 <span className="sensitive block truncate text-ink-2">{row.description}</span>
                 <span className="text-ink-3">
@@ -599,7 +599,7 @@ function Restart({ result, onClose }: { result: EarmarksResult; onClose: () => v
         </Button>
       }
     >
-      <div className="grid gap-2 text-[13.5px] text-ink-2">
+      <div className="grid gap-2 text-sm text-ink-2">
         <p>
           Every pot will start on the day after {result.oldest ? formatDate(result.oldest) : 'the latest day'} (the latest day every open everyday account has data for), with what it had set aside then as its opening, and what its limited rules could still pay carried over. Payments to then stop counting, your decisions for them go (your data’s history keeps them), and anything still to check before then is settled as suggested.
         </p>

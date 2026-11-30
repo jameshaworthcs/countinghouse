@@ -175,7 +175,7 @@
   }
 }
 
-/* Numbers that line up in columns use tabular figures; big standalone figures do not. */
+/* Tabular figures so amounts, percentages, counts, and dates align cleanly without jitter. */
 .tabular {
   font-variant-numeric: tabular-nums;
 }
@@ -183,7 +183,7 @@
 /* Privacy mode: every sensitive value is blurred for screen sharing. */
 [data-privacy='on'] .sensitive {
   filter: blur(7px);
-  transition: filter 0.15s;
+  transition: filter 150ms ease-out;
 }
 [data-privacy='on'] .sensitive:hover {
   filter: blur(7px);
@@ -234,5 +234,18 @@
   }
   to {
     transform: scaleX(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

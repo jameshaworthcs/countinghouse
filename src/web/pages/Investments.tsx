@@ -70,7 +70,7 @@ function StatePensionCard({ r }: { r: InvestmentsResponse['retirement'] }) {
             ))}
           </ul>
           {gaps.length > 0 && (
-            <p className="mt-2 text-[12.5px] text-ink-3">
+            <p className="mt-2 text-xs text-ink-3">
               {gaps.length} year{gaps.length === 1 ? ' is' : 's are'} not full.{' '}
               {h?.maximum ? 'HMRC’s forecast already says it is the most you can get, so filling them would not raise it unless you have fewer qualifying years than it assumes.' : 'Filling one raises your State Pension only if it brings you closer to the qualifying years the full amount needs: check with the Future Pension Centre before you pay.'}
             </p>
@@ -108,7 +108,7 @@ export default function Investments() {
         <Stat label="Paid in" value={<Money value={d.totals.contributions} decimals={0} />} sub={d.totals.paidInUnknown ? `not known yet for ${d.totals.paidInUnknown} account${d.totals.paidInUnknown > 1 ? 's' : ''}` : 'as reported or from your contributions'} />
         <Stat label="Growth" value={<Money value={d.totals.growth} decimals={0} />} sub={d.totals.growthPct !== null ? `${pct(d.totals.growthPct, 1, true)}${d.totals.paidInUnknown ? ' on the accounts with paid in known' : ''}` : 'needs what you paid in'} />
         <Stat label="Pensions" value={<Money value={d.totals.pensions} decimals={0} />} sub={<>ISAs <Money value={d.totals.isas} decimals={0} /></>} />
-        <Stat label="Charges this year" value={<Money value={d.totals.annualCharges} decimals={0} />} sub={d.totals.value ? `${pct(d.totals.annualCharges / d.totals.value, 2)} of the value` : undefined} />
+        <Stat label="Charges this year" value={<Money value={d.totals.annualCharges} decimals={0} />} sub={d.totals.value ? `${pct(d.totals.annualCharges / d.totals.value, 2)} of the value` : undefined} className="col-span-2 lg:col-span-1" />
       </div>
 
       <Card title="Accounts" padded={false} className="mb-5">
@@ -139,7 +139,7 @@ export default function Investments() {
                       </td>
                       <td className={cn(tableClasses.td, tableClasses.num, 'font-medium')}>
                         <Money value={a.value} decimals={0} />
-                        {a.estimated && <div className="text-[11px] font-normal text-ink-3">estimated</div>}
+                        {a.estimated && <div className="text-xs font-normal text-ink-3">estimated</div>}
                       </td>
                       <td className={cn(tableClasses.td, tableClasses.num)}>
                         <Money value={a.contributions} decimals={0} />
@@ -148,25 +148,25 @@ export default function Investments() {
                         {a.growth !== null ? (
                           <>
                             <Money value={a.growth} decimals={0} />
-                            <span className="ml-1 text-ink-3">{pct(a.growthPct, 1, true)}</span>
-                            {a.estimated && <div className="text-[11px] text-ink-3">from an estimate</div>}
+                            <span className="ml-1 text-ink-3 tabular-nums">{pct(a.growthPct, 1, true)}</span>
+                            {a.estimated && <div className="text-xs text-ink-3">from an estimate</div>}
                           </>
                         ) : (
                           '—'
                         )}
                       </td>
-                      <td className={cn(tableClasses.td, tableClasses.num)}>{a.xirr !== null ? pct(a.xirr, 1, true) : '—'}</td>
+                      <td className={cn(tableClasses.td, tableClasses.num, 'tabular-nums')}>{a.xirr !== null ? pct(a.xirr, 1, true) : '—'}</td>
                       <td className={cn(tableClasses.td, 'text-right')} title={`Fund: ${a.params.fundFee.basis}\nPlatform: ${a.params.platformFee.basis}`}>
-                        <div className="tabular">{formatAssumptionValue('fee.fund', a.charges.rate)}</div>
-                        <div className="inline-flex items-center gap-1 text-[11.5px] text-ink-3">
+                        <div className="tabular-nums">{formatAssumptionValue('fee.fund', a.charges.rate)}</div>
+                        <div className="inline-flex items-center gap-1 text-xs text-ink-3">
                           <Money value={a.charges.annual} decimals={0} /> a year <SourceTag value={a.params.fundFee.source === 'fallback' ? a.params.platformFee : a.params.fundFee} />
                         </div>
                       </td>
                       <td className={cn(tableClasses.td, tableClasses.num)}>
                         <Money value={a.charges.drag} decimals={0} />
-                        <div className="text-[11.5px] text-ink-3">over {a.charges.horizonYears} years</div>
+                        <div className="text-xs text-ink-3">over {a.charges.horizonYears} years</div>
                       </td>
-                      <td className={cn(tableClasses.td, 'text-ink-3')}>{a.live ? <>live, <LiveAt at={a.live.at} /></> : a.asOf ? formatDate(a.asOf) : '—'}</td>
+                      <td className={cn(tableClasses.td, 'text-ink-3 tabular-nums whitespace-nowrap')}>{a.live ? <>live, <LiveAt at={a.live.at} /></> : a.asOf ? formatDate(a.asOf) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -189,10 +189,14 @@ export default function Investments() {
               ))}
             </Select>
           }
-          legend={[
-            { label: 'Value', color: SERIES[0]!, kind: 'line' },
-            { label: 'Paid in', color: SERIES[1]!, kind: 'line' },
-          ]}
+          legend={
+            current.history.length > 1
+              ? [
+                  { label: 'Value', color: SERIES[0]!, kind: 'line' },
+                  { label: 'Paid in', color: SERIES[1]!, kind: 'line' },
+                ]
+              : undefined
+          }
           table={{ columns: ['Date', 'Value', 'Paid in'], rows: [...current.history].reverse().map((h) => [formatDate(h.date), money(h.value), h.contributions !== null ? money(h.contributions) : null]) }}
         >
           {current.history.length > 1 ? (
@@ -257,7 +261,7 @@ export default function Investments() {
                       <tr key={`${h.accountId}-${h.name}`}>
                         <td className={tableClasses.td}>
                           <div className="font-medium text-ink">{h.name}</div>
-                          {!h.instrumentId && <div className="text-[11.5px] text-ink-3">Not researched yet</div>}
+                          {!h.instrumentId && <div className="text-xs text-ink-3">Not researched yet</div>}
                         </td>
                         <td className={cn(tableClasses.td, 'text-ink-2')}>{h.account}</td>
                         <td className={cn(tableClasses.td, tableClasses.num)}>
@@ -265,10 +269,10 @@ export default function Investments() {
                         </td>
                         <td className={cn(tableClasses.td, 'text-right')} title={h.fundFee.basis}>
                           <span className="inline-flex items-center gap-1.5">
-                            <span className="tabular">{formatAssumptionValue('fee.fund', h.fundFee.value)}</span> <SourceTag value={h.fundFee} />
+                            <span className="tabular-nums">{formatAssumptionValue('fee.fund', h.fundFee.value)}</span> <SourceTag value={h.fundFee} />
                           </span>
                         </td>
-                        <td className={cn(tableClasses.td, 'text-[12.5px] text-ink-3')}>{h.exposureBasis}</td>
+                        <td className={cn(tableClasses.td, 'text-xs text-ink-3')}>{h.exposureBasis}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -284,30 +288,33 @@ export default function Investments() {
       <div className="grid gap-5 lg:grid-cols-2">
         <Card title="Retirement outlook" description={`At age ${r.age}${r.date ? ` (${formatDate(r.date)})` : ''}, in today’s money`}>
           <div className="grid grid-cols-2 gap-3">
-            <Stat label="Pension pots today" value={<Money value={r.potToday} decimals={0} />} />
+            <Stat surface="subtle" label="Pension pots today" value={<Money value={r.potToday} decimals={0} />} />
             <Stat
+              surface="subtle"
               label="Going in each month"
-              value={r.contributionsKnown ? <Money value={r.monthlyPersonal + r.monthlyExternal} decimals={0} /> : 'Not known yet'}
+              value={r.contributionsKnown ? <Money value={r.monthlyPersonal + r.monthlyExternal} decimals={0} /> : '—'}
               sub={
                 r.contributionsKnown ? (
                   <span>
                     <Money value={r.monthlyPersonal} decimals={0} /> from your bank · <Money value={r.monthlyExternal} decimals={0} /> from pay, employer and relief
                   </span>
                 ) : (
-                  'needs a month of data for every account'
+                  'not known yet; needs a month of data for every account'
                 )
               }
             />
             <Stat
+              surface="subtle"
               label={r.contributionsKnown ? 'Pots at retirement' : 'Pots at retirement, with nothing more paid in'}
               value={r.pot ? <Money value={r.pot.p50} decimals={0} /> : '—'}
-              sub={r.pot ? <span className="sensitive">range {money(r.pot.p10, { decimals: 0 })} – {money(r.pot.p90, { decimals: 0 })}</span> : 'add your date of birth'}
+              sub={r.pot ? <span className="sensitive tabular-nums">range {money(r.pot.p10, { decimals: 0 })} – {money(r.pot.p90, { decimals: 0 })}</span> : 'add your date of birth'}
             />
             <Stat
+              surface="subtle"
               label="Income they sustain"
               value={r.income ? <Money value={r.income.p50} decimals={0} /> : '—'}
               sub={
-                <span className="inline-flex flex-wrap items-center gap-1">
+                <span className="inline-flex flex-wrap items-center gap-1 tabular-nums">
                   a year at {formatAssumptionValue('withdrawal.rate', r.withdrawalRate.value)} <SourceTag value={r.withdrawalRate} />
                 </span>
               }
@@ -331,7 +338,7 @@ export default function Investments() {
               ['Tax-free cash', `Usually ${Math.round(r.taxFreeCash.share * 100)}% of each pot${r.taxFreeCash.lumpSumAllowance ? `, up to £${r.taxFreeCash.lumpSumAllowance.toLocaleString('en-GB')} in all` : ''}`],
             ]}
           />
-          <ul className="mt-3 list-disc pl-5 text-[12.5px] text-ink-3">
+          <ul className="mt-3 list-disc pl-5 text-xs text-ink-3">
             {r.notes.map((n) => (
               <li key={n}>{n}</li>
             ))}
@@ -361,7 +368,7 @@ export default function Investments() {
         ) : (
           <Card title="Pension access">
             <KeyValue items={d.accounts.filter((a) => a.pension).map((a) => [a.name, a.pension!.accessDate ? formatDate(a.pension!.accessDate) : 'Add your date of birth in Settings'])} />
-            <p className="mt-3 text-[12.5px] text-ink-3">The normal minimum pension age rises from 55 to 57 on 6 April 2028.</p>
+            <p className="mt-3 text-xs text-ink-3">The normal minimum pension age rises from 55 to 57 on 6 April 2028.</p>
           </Card>
         )}
       </div>

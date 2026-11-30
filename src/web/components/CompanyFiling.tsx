@@ -340,7 +340,7 @@ function SizeTable({ e }: { e: EligibilityView }) {
                 <td className={cn(tableClasses.td, 'whitespace-nowrap')}>to {formatDate(y.end)}</td>
                 <td className={cn(tableClasses.td, tableClasses.num)}>
                   {req(y.turnover, 'pence')}
-                  <div className="text-[11px] text-ink-3">
+                  <div className="text-xs text-ink-3">
                     limit <Pence value={y.turnover.limit} />
                   </div>
                 </td>

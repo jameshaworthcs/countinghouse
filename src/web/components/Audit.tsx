@@ -157,7 +157,7 @@ function EntryDetails({ e, onSearch, onRequest }: { e: AuditEntry; onSearch: (q:
             {c.commit && (
               <>
                 {' '}
-                <Badge tone="muted">commit {c.commit}</Badge>
+                <span className="font-mono text-xs text-ink-3">commit {c.commit}</span>
               </>
             )}
             {c.paths && <div className="font-mono text-[12px] break-all text-ink-3">{c.paths.join(', ')}</div>}
@@ -199,7 +199,7 @@ function EntryDetails({ e, onSearch, onRequest }: { e: AuditEntry; onSearch: (q:
         {e.requestId} (everything it did)
       </button>,
     ]);
-  items.push(['Chain hash', <span key="h" className="font-mono text-[11px] break-all text-ink-3">{e.hash}</span>]);
+  items.push(['Chain hash', <span key="h" className="font-mono text-xs break-all text-ink-3">{e.hash}</span>]);
   return <KeyValue items={items} className="border-t border-line bg-panel-2/40 px-5 py-4" />;
 }
 
@@ -211,11 +211,11 @@ function Row({ e, open, onToggle, onSearch, onRequest }: { e: AuditEntry; open: 
         {open ? <ChevronDown className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden /> : <ChevronRight className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden />}
         <span className="min-w-0 flex-1">
           <span className="block text-[13px] break-words text-ink">{e.summary}</span>
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-3">
-            <span className="whitespace-nowrap">{when(e.at)}</span>
+          <span className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-3">
+            <span className="whitespace-nowrap tabular-nums">{when(e.at)}</span>
             <span>{actorName(e.actor)}</span>
             {where && <span className="font-mono">{where}</span>}
-            <Badge tone="muted">{CATEGORY_NAMES[e.category] ?? e.category}</Badge>
+            <span className="text-ink-2">{CATEGORY_NAMES[e.category] ?? e.category}</span>
             {e.changes && e.changes.length > 0 && <span>{plural(e.changes.length, 'step')}</span>}
             {e.sessions && e.sessions.length > 0 && <Badge tone="accent">{e.sessions.length === 1 ? 'Agent session' : `${e.sessions.length} agent sessions`}</Badge>}
             {e.outcome === 'refused' && <StatusBadge status="warn">Refused</StatusBadge>}

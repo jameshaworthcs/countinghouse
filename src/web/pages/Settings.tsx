@@ -280,9 +280,9 @@ function CategoriesEditor() {
                 onBlur={(e) => rename(g, e.target.value)}
                 aria-label={`Rename the group ${g.name}`}
               />
-              <Badge tone="muted">{KIND_WORDS[g.kind]}</Badge>
+              <span className="text-xs font-normal text-ink-3">{KIND_WORDS[g.kind]}</span>
             </div>
-            {!list.some((c) => c.parent === g.id) && <p className="px-1 text-[12.5px] text-ink-3">No categories in it: payments go in the group itself. Add one above, choosing this group, to split it.</p>}
+            {!list.some((c) => c.parent === g.id) && <p className="px-1 text-xs text-ink-3">No categories in it: payments go in the group itself. Add one above, choosing this group, to split it.</p>}
             <ul className="flex flex-col gap-0.5">
               {list
                 .filter((c) => c.parent === g.id)
@@ -295,7 +295,7 @@ function CategoriesEditor() {
                       aria-label={`Rename ${c.name}`}
                     />
                     {c.system ? (
-                      <Badge tone="muted">system</Badge>
+                      <span className="text-xs text-ink-3">system</span>
                     ) : (
                       <button
                         className="text-[12px] text-ink-3 hover:text-ink"

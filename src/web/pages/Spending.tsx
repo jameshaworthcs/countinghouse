@@ -40,7 +40,7 @@ function ChangeNote({ change }: { change: number | null | undefined }) {
   if (change === null || change === undefined || !Number.isFinite(change) || Math.abs(change) < 0.05) return null;
   const up = change > 0;
   return (
-    <span className={cn('inline-flex items-center text-[12px]', up ? 'text-bad-ink' : 'text-good-ink')}>
+    <span className={cn('inline-flex items-center text-xs tabular-nums', up ? 'text-bad-ink' : 'text-good-ink')}>
       {up ? <ArrowUpRight className="size-3" /> : <ArrowDownRight className="size-3" />}
       {pct(Math.abs(change), 0)}
     </span>
@@ -55,7 +55,7 @@ function ToCategoriseLink() {
   return (
     <Link to="/spending/categorise" className="inline-flex h-9 items-center gap-2 rounded-lg border border-line bg-panel px-3 text-[13px] font-medium text-ink hover:bg-panel-2">
       To categorise
-      {waiting !== undefined && waiting > 0 && <span className="rounded bg-warn-soft px-1.5 text-[11.5px] leading-5 text-warn-ink">{waiting}</span>}
+      {waiting !== undefined && waiting > 0 && <span className="rounded bg-warn-soft px-1.5 text-xs leading-5 text-warn-ink tabular-nums">{waiting}</span>}
     </Link>
   );
 }
@@ -110,7 +110,7 @@ export default function Spending() {
               value={<Money value={s.total} decimals={0} />}
               delta={
                 rateChange !== null && Math.abs(rateChange) >= 0.005 ? (
-                  <span className={cn('inline-flex items-center gap-0.5', rateChange > 0 ? 'text-bad-ink' : 'text-good-ink')}>
+                  <span className={cn('inline-flex items-center gap-0.5 tabular-nums', rateChange > 0 ? 'text-bad-ink' : 'text-good-ink')}>
                     {rateChange > 0 ? <ArrowUpRight className="size-3.5" /> : <ArrowDownRight className="size-3.5" />}
                     {pct(Math.abs(rateChange), 0)}
                   </span>
@@ -146,37 +146,61 @@ export default function Spending() {
             <InsightsPanel page="spending" title="Agent notes on your habits" empty={<div className="text-[13px] text-ink-3">No notes yet. They are written after each import and in the monthly review.</div>} />
           </div>
 
-          {cf.data && (
-            <ChartFrame
-              title="Income and spending by month"
-              subtitle="Last 12 months. Transfers between your accounts and investments are excluded; refunds reduce spending. What was left over is shown for months every account has data for."
-              legend={[
-                { label: 'Income', color: 'var(--s1)', kind: 'bar' },
-                { label: 'Spending', color: 'var(--s2)', kind: 'bar' },
-                { label: 'Left over', color: 'var(--ink-2)', kind: 'dot' },
-              ]}
-              table={{
-                columns: ['Month', 'Income', 'Spending', 'Left over', 'Savings rate', 'Data'],
-                rows: cf.data.months.map((m) => [formatMonth(m.month), money(m.income), money(m.spending), m.covered >= 0.9 ? money(m.net) : '—', m.covered >= 0.9 ? pct(m.savingsRate, 0) : '—', m.covered >= 0.9 ? 'complete' : m.covered > 0 ? `${Math.round(m.covered * 100)}% of days` : 'none']),
-              }}
-            >
-              <ColumnChart
-                labels={cf.data.months.map((m) => formatMonth(m.month, { short: true }).split(' ')[0]!)}
-                series={[
-                  { id: 'income', label: 'Income', color: 'var(--s1)', values: cf.data.months.map((m) => m.income) },
-                  { id: 'spending', label: 'Spending', color: 'var(--s2)', values: cf.data.months.map((m) => m.spending) },
-                ]}
-                mode="diverging"
-                marker={{ label: 'Left over', color: 'var(--ink-2)', values: cf.data.months.map((m) => (m.covered >= 0.9 ? m.net : null)) }}
-                height={260}
-                ariaLabel="Monthly income and spending"
-                onSelect={(i) => {
-                  const m = cf.data.months[i]!;
-                  void navigate(`/transactions?period=custom&from=${m.month}-01&to=${endOfMonth(`${m.month}-01`)}&transfers=exclude`);
+          {cf.data && (() => {
+            const hasMonthData = (m: CashflowResponse['months'][number]) => m.income > 0 || m.spending > 0 || m.covered > 0;
+            const activeMonths = cf.data.months.filter(hasMonthData);
+            const firstActive = cf.data.months.findIndex(hasMonthData);
+            const cfMonths = firstActive > 0 ? cf.data.months.slice(firstActive) : cf.data.months;
+            const hasTrend = activeMonths.length >= 2;
+            const onlyMonth = activeMonths.length === 1 ? activeMonths[0]! : null;
+            return (
+              <ChartFrame
+                title="Income and spending by month"
+                subtitle={`${cfMonths.length < 12 && hasTrend ? `Last ${cfMonths.length} months with data` : 'Last 12 months'}. Transfers between your accounts and investments are excluded; refunds reduce spending. What was left over is shown for months every account has data for.`}
+                legend={
+                  hasTrend
+                    ? [
+                        { label: 'Income', color: 'var(--s1)', kind: 'bar' },
+                        { label: 'Spending', color: 'var(--s2)', kind: 'bar' },
+                        { label: 'Left over', color: 'var(--ink-2)', kind: 'dot' },
+                      ]
+                    : undefined
+                }
+                table={{
+                  columns: ['Month', 'Income', 'Spending', 'Left over', 'Savings rate', 'Data'],
+                  rows: (activeMonths.length ? cfMonths : cf.data.months).map((m) => [formatMonth(m.month), money(m.income), money(m.spending), m.covered >= 0.9 ? money(m.net) : '—', m.covered >= 0.9 ? pct(m.savingsRate, 0) : '—', m.covered >= 0.9 ? 'complete' : m.covered > 0 ? `${Math.round(m.covered * 100)}% of days` : 'none']),
                 }}
-              />
-            </ChartFrame>
-          )}
+              >
+                {hasTrend ? (
+                  <ColumnChart
+                    labels={cfMonths.map((m) => formatMonth(m.month, { short: true }).split(' ')[0]!)}
+                    series={[
+                      { id: 'income', label: 'Income', color: 'var(--s1)', values: cfMonths.map((m) => m.income) },
+                      { id: 'spending', label: 'Spending', color: 'var(--s2)', values: cfMonths.map((m) => m.spending) },
+                    ]}
+                    mode="diverging"
+                    marker={{ label: 'Left over', color: 'var(--ink-2)', values: cfMonths.map((m) => (m.covered >= 0.9 ? m.net : null)) }}
+                    height={260}
+                    ariaLabel="Monthly income and spending"
+                    onSelect={(i) => {
+                      const m = cfMonths[i]!;
+                      void navigate(`/transactions?period=custom&from=${m.month}-01&to=${endOfMonth(`${m.month}-01`)}&transfers=exclude`);
+                    }}
+                  />
+                ) : (
+                  <div className="py-10 text-center text-sm text-ink-3">
+                    {onlyMonth ? (
+                      <>
+                        One month of data so far ({formatMonth(onlyMonth.month)}: <Money value={onlyMonth.income} decimals={0} /> in, <Money value={onlyMonth.spending} decimals={0} /> spent). Import another month of statements to draw the trend.
+                      </>
+                    ) : (
+                      'Not enough history yet. Older statements will draw the monthly trend.'
+                    )}
+                  </div>
+                )}
+              </ChartFrame>
+            );
+          })()}
 
           <div className="grid gap-5 lg:grid-cols-2">
             <Card
@@ -231,7 +255,7 @@ export default function Spending() {
             </Card>
           </div>
 
-          {s.heatmap.rows.length > 0 && s.heatmap.months.length > 1 && (
+          {s.heatmap.rows.length > 0 && s.heatmap.months.filter((_, i) => s.heatmap.rows.some((r) => (r.values[i] ?? 0) > 0)).length > 1 && (
             <ChartFrame
               title="Categories by month"
               subtitle="Darker means more. Click a cell to see the transactions."
@@ -258,7 +282,7 @@ export default function Spending() {
               </ChartFrame>
             ) : (
               <Card title="Small purchases">
-                <div className="text-[28px] font-semibold text-ink">{s.small.count.toLocaleString()}</div>
+                <div className="text-[22px] font-semibold tracking-tight text-ink tabular-nums">{s.small.count.toLocaleString()}</div>
                 <div className="text-[13px] text-ink-3">
                   purchases of {money(s.small.threshold, { decimals: 0 })} or less, adding up to <Money value={s.small.total} />
                 </div>
@@ -296,7 +320,7 @@ export default function Spending() {
                             <td className={cn(tableClasses.td, tableClasses.num, 'font-medium')}>
                               <Money value={r.monthlyCost} />
                             </td>
-                            <td className={tableClasses.td}>{r.active ? formatDate(r.nextDate) : <span className="text-ink-3">stopped?</span>}</td>
+                            <td className={cn(tableClasses.td, 'tabular-nums whitespace-nowrap')}>{r.active ? formatDate(r.nextDate) : <span className="text-ink-3">stopped?</span>}</td>
                             <td className={tableClasses.td}>
                               {r.priceChange && r.priceChange.to > r.priceChange.from && (
                                 <Badge tone="warn" icon={<ArrowUpRight className="size-3" />}>
