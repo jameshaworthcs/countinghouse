@@ -3646,3 +3646,23 @@ changed:
 - **PAYE bands** (`payeTax`, `src/shared/paye.ts`): `0T` gave £0.75 a month of allowance (the "+ 9"
   of other codes; now none for `0T` alone), and the 45% band began at the additional-rate threshold less the personal
   allowance, though the threshold is already in taxable pay (as `taxcalc.ts` uses it). Both fixed.
+
+## 2026-11-30: Standardised skills directory, research step budgets, and UI craft audit
+
+- **Canonical skills path** (`.agents/skills/`, tracked relative symlink `.claude/skills -> ../.agents/skills`):
+  keeps repo-local skills in one tool-neutral location while Claude Code discovers them via
+  `.claude/skills`, preserving `.claude/settings.json` and the gitignored `.claude/settings.local.json`.
+- **Research job budgets & partial returns** (`src/server/agents/kinds.ts`, `docs/AGENTS.md` §3):
+  adapted from `google-gemini/demolab` (`deep-research`). `RESEARCH_SYSTEM` and the three public
+  research jobs (`research-instrument-2`, `research-provider-3`, `refresh-assumptions-2`) now set
+  explicit `WebSearch`/`WebFetch` step budgets (`8–10` for a single fund or provider; `16–20` for
+  assumptions), require graceful partial returns (`null` for unverified fields + gap recorded in
+  `notes`) instead of looping on paywalled or missing pages, and spell out conflict handling
+  (prefer latest primary source, note conflicting publisher/figure, widen range or lower confidence
+  when material). Privacy classes (`public`) and Zod output schemas are unchanged.
+- **Counting House frontend craft skill & audit** (`.agents/skills/finance-frontend-craft/SKILL.md`,
+  `docs/UI-CRAFT-AUDIT.md`): adapted from `google-gemini/demolab` (`gemini-frontend-design`,
+  Apache-2.0) with explicit precedence for `CLAUDE.md` invariants (zero CDNs, analytics, web fonts,
+  or `generate_image`; British English; `.sensitive` privacy blur; chart rules; mandatory
+  `npm run screens` verification including `demo:sparse`). Audited `src/web/` and recorded a
+  six-phase polish plan in `docs/UI-CRAFT-AUDIT.md` for execution in a dedicated UI pass.

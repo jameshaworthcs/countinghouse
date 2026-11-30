@@ -105,15 +105,22 @@ access"): `npm run -s api -- GET /imports`.
 Only for public subjects: a fund (name, ISIN, ticker), a provider (name, the kinds of account held
 there), an asset class, or an economic indicator.
 
-- **Prefer primary sources:**
+- **Prefer primary sources** and verify key figures on the page rather than relying on search snippets alone:
   - the fund manager's factsheet and KID/KIID;
   - the provider's own rates and charges pages;
   - the Bank of England, ONS, OBR and gov.uk;
   - the publisher's own capital market assumptions.
 - **Every record cites its sources:** a URL, a title, the publisher, and a short verbatim quote of
   the key figure.
+- **Step budget and partial returns:** stay within the search/fetch step budget (`8–10`
+  `WebSearch`/`WebFetch` calls for a single fund or provider; `16–20` for `refresh-assumptions`).
+  When a factsheet, rate table, or publisher report is paywalled, region-gated, or missing after two
+  attempts, return the verified figures found, set unverified fields to `null`, and record the gap
+  in `notes` rather than looping on dead ends.
 - **Report only what a source states.** Use `null` for anything not found. Never fill gaps from
-  memory.
+  memory. Where sources disagree, prefer the most recent primary source, record the conflicting
+  figure and publisher in `notes`, and widen any range or lower confidence when the disagreement is
+  material.
 - **Units:**
   - rates are decimal fractions (0.22% → `0.0022`);
   - returns over more than a year are annualised;
