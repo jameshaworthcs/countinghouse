@@ -87,10 +87,12 @@ const isDate = (s: string | null | undefined): s is string => typeof s === 'stri
 
 const RESEARCH_SYSTEM = `You research public facts about UK investment funds, savings and investment providers, and the UK economy, for a private personal-finance app.
 You know only the public identifiers in the request (fund names, ISINs, provider names, asset classes, kinds of account). You know nothing about the person the app belongs to, and you must not try to find out.
-- Use WebSearch and WebFetch. Prefer primary sources: the fund manager's factsheet and KID/KIID; the provider's own rates and charges pages; the Bank of England, ONS, OBR and gov.uk; the publisher's own capital market assumptions.
+- Use WebSearch and WebFetch. Verify key figures on primary pages rather than relying on search snippets alone: the fund manager's factsheet and KID/KIID; the provider's own rates and charges pages; the Bank of England, ONS, OBR and gov.uk; the publisher's own capital market assumptions.
 - Report only figures you found on a page. For each, give the page URL, its title and publisher, and quote the exact short text that supports the key figure.
+- Stay within the search and fetch step budget given in the request (at most 10–12 WebSearch/WebFetch calls unless the request gives another cap). Stop searching once the main figures are verified or the budget is spent: return the verified figures you have, set unverified fields to null, and note what was paywalled, blocked, or missing in notes rather than looping on dead ends.
 - Percentages are decimal fractions (0.22% → 0.0022; 6.5% → 0.065). Returns over more than a year are annualised. Dates are YYYY-MM-DD.
-- Use null for anything you could not find. Never guess or fill gaps from memory. If sources disagree, prefer the most recent primary source and say so in notes.`;
+- Use null for anything you could not find. Never guess or fill gaps from memory.
+- Where sources disagree, prefer the most recent primary source, record the conflicting figure and publisher in notes, and widen any range or lower confidence when the disagreement is material.`;
 
 const ANALYSIS_SYSTEM = `You are the analyst of a private UK personal-finance app. Read ./digest.json (the app's own computed figures about the owner's money) and write a few short, specific insights.
 - Inference, not calculation: interpret and connect the digest's figures. Never recompute totals differently or invent numbers; quote figures as the digest gives them.
@@ -240,7 +242,7 @@ const compact = <T extends Record<string, number | null>>(o: T) => Object.fromEn
 
 const researchInstrument: JobKindDef = {
   kind: 'research-instrument',
-  promptVersion: 'research-instrument-1',
+  promptVersion: 'research-instrument-2',
   privacy: 'public',
   tools: ['WebSearch', 'WebFetch'],
   label: ({ store, params }) => `Research ${store.instrument(String(params.instrumentId))?.name ?? String(params.instrumentId)}`,
@@ -257,6 +259,8 @@ const researchInstrument: JobKindDef = {
       i.ticker ? `- Ticker: ${i.ticker}` : '',
       i.type ? `- Type: ${i.type.replace(/_/g, ' ')}` : '',
       i.manager ? `- Manager: ${i.manager}` : '',
+      '',
+      'Budget: at most 8–10 WebSearch/WebFetch calls in total. If the manager factsheet or KID is paywalled, region-gated, or missing after two attempts, return the verified figures you have, leave unverified fields null, and note the gap or any source conflict in notes.',
       '',
       'Find:',
       '1. Identity: confirm the ISIN and the share class (accumulation or income), currency, manager and type.',
@@ -369,7 +373,7 @@ const ProviderOut = z.object({
 
 const researchProvider: JobKindDef = {
   kind: 'research-provider',
-  promptVersion: 'research-provider-2',
+  promptVersion: 'research-provider-3',
   privacy: 'public',
   tools: ['WebSearch', 'WebFetch'],
   label: ({ store, params }) => `Research ${store.institution(String(params.institutionId))?.name ?? String(params.institutionId)} rates and charges`,
@@ -384,6 +388,8 @@ const researchProvider: JobKindDef = {
       `Research this UK provider. Today is ${today()}.`,
       `- Provider: ${inst.name}${inst.website ? ` (${inst.website})` : ''}`,
       `- Kinds of account to cover: ${types.map((t) => `${ACCOUNT_TYPE_META[t].label} (${t})`).join('; ') || 'any'}`,
+      '',
+      'Budget: at most 8–10 WebSearch/WebFetch calls in total. If a rate table or fee schedule is behind login, blocked, or missing after two attempts, return the verified products or tiers you found, leave unverified parts null, and note the gap or any conflicting figures in notes.',
       '',
       'Find:',
       '1. rates: the current AER of its savings products of those kinds, whether variable, any introductory bonus included and when it ends, and conditions (notice, withdrawals, minimums). Null if none of those kinds pay interest.',
@@ -465,7 +471,7 @@ export const REFRESHABLE_KEYS = ['inflation', 'earnings.growth', 'return.expecte
 
 const refreshAssumptions: JobKindDef = {
   kind: 'refresh-assumptions',
-  promptVersion: 'refresh-assumptions-1',
+  promptVersion: 'refresh-assumptions-2',
   privacy: 'public',
   tools: ['WebSearch', 'WebFetch'],
   label: () => 'Refresh modelling assumptions from current research',
@@ -486,6 +492,8 @@ const refreshAssumptions: JobKindDef = {
     return [
       `Set long-run, forward-looking modelling assumptions for a UK household's financial projections, from current published evidence. Today is ${today()}.`,
       `Asset classes to cover: ${classes.join(', ')}.`,
+      '',
+      'Budget: at most 16–20 WebSearch/WebFetch calls in total across all indicators, outlooks, and keys. Prefer multi-asset capital market assumption pages that cover several asset classes in one fetch. If a publisher report is paywalled or unreachable after two attempts, move on, return the verified indicators, outlooks, and assumptions you can support, and note any gaps or publisher disagreements in notes (widening ranges where publishers diverge).',
       '',
       'For each key, propose a value and a plausible range (the 10th to 90th percentile of the long-run average), with the sources and your reasoning:',
       '- inflation: UK CPI inflation a year over the long run (the Bank of England target, OBR and market-implied figures are the evidence).',

@@ -71,6 +71,24 @@ describe('privacy boundary', () => {
     runner.stop();
   });
 
+  it('research jobs declare explicit step budgets, partial-return rules, and conflict handling', async () => {
+    expect(await recordInstrumentsFromHoldings(store)).toBe(1);
+    const instrumentId = store.instruments[0]!.id;
+    const jobs = [
+      { def: JOB_DEFS['research-instrument'], version: 'research-instrument-2', prompt: await JOB_DEFS['research-instrument'].prepare(ctx({ instrumentId })) },
+      { def: JOB_DEFS['research-provider'], version: 'research-provider-3', prompt: await JOB_DEFS['research-provider'].prepare(ctx({ institutionId: 'marcus' })) },
+      { def: JOB_DEFS['refresh-assumptions'], version: 'refresh-assumptions-2', prompt: await JOB_DEFS['refresh-assumptions'].prepare(ctx({})) },
+    ];
+    for (const { def, version, prompt } of jobs) {
+      expect(def.privacy).toBe('public');
+      expect(def.promptVersion).toBe(version);
+      expect(def.systemPrompt).toMatch(/step budget/i);
+      expect(def.systemPrompt).toMatch(/unverified fields to null/i);
+      expect(def.systemPrompt).toMatch(/sources disagree/i);
+      expect(prompt).toMatch(/Budget: at most \d+–\d+ WebSearch\/WebFetch calls/);
+    }
+  });
+
   it('analysis jobs read a digest from their scratch directory', async () => {
     const prompt = await JOB_DEFS['monthly-review'].prepare(ctx({ month: '2026-08' }));
     expect(prompt).toMatch(/digest\.json/);
