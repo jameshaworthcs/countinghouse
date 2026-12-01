@@ -99,7 +99,7 @@ export function sectionChecks(section: DraftSection, ctx: CheckContext): ReviewC
       id: 'account-number',
       status: 'warn',
       title: 'The account number isn’t in the document’s own text',
-      detail: `It was read as ending ${section.numberNotPrinted}. It may be misread, or be in a picture or written in by hand, so it was not used to choose the account. Check the account against the document.`,
+      detail: `A number was read as ending ${section.numberNotPrinted}. It may be misread, or be in a picture or written in by hand, so it was not used to choose the account. Check the account against the document.`,
     });
   }
   // Rows from before the account opened or after it closed: another account's (one it carries on

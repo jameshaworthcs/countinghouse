@@ -8,11 +8,12 @@ import type { Draft, Extraction, ExtractedAccount, ExtractedFigure } from '../..
 
 const MONTH = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 const YEAR = '(?:19|20)\\d{2}';
-/** Dates, sort codes and amounts: their digits are no account's number. */
+/** Dates, tax years, sort codes and amounts: their digits are no account's number. */
 const OTHER_NUMBERS = new RegExp(
   [
     '(?<!\\d)\\d{4}-\\d{2}-\\d{2}(?!\\d)', // 2026-05-02
-    '(?<!\\d)\\d{1,2}([/.-])\\d{1,2}\\1(?:\\d{4}|\\d{2})(?!\\d)', // 02/05/2026, 12-34-56
+    '(?<!\\d)\\d{1,2} ?([/.-]) ?\\d{1,2} ?\\1 ?(?:\\d{4}|\\d{2})(?!\\d)', // 02/05/2026, 12-34-56, 12 - 34 - 56
+    `(?<!\\d)${YEAR} ?[/-] ?(?:${YEAR}|\\d{2})(?!\\d)`, // 2026/27, 2026-2027
     `(?<!\\d)\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH},?\\s+${YEAR}(?!\\d)`, // 2 May 2026
     `\\b${MONTH}\\s+(?:\\d{1,2}(?:st|nd|rd|th)?,?\\s+)?${YEAR}(?!\\d)`, // May 2026, May 2, 2026
     '[£$€]\\s?\\d[\\d,]*(?:\\.\\d+)?', // £1,234.56
@@ -28,100 +29,113 @@ const OTHER_NUMBERS = new RegExp(
  * or a dash and more digits, follows: the number does not end there.
  */
 export function printsEnding(text: string, digits: string): boolean {
-  return new RegExp(`${[...digits].join('(?:[ \\u00a0]{1,2}|[-‐‑–—])?')}(?![\\p{L}\\d]|[-‐‑–—]\\d)`, 'u').test(text.replace(OTHER_NUMBERS, ' | '));
+  // Every kind of space on a line, and of dash, as one.
+  const plain = text
+    .replace(/[^\S\r\n]/g, ' ')
+    .replace(/[‐‑‒–—―−]/g, '-')
+    .replace(OTHER_NUMBERS, ' | ');
+  return new RegExp(`${[...digits].join('(?: ?- ?| {1,2})?')}(?![\\p{L}\\d]| ?- ?\\d)`, 'u').test(plain);
 }
 
 const missing = (text: string, digits: string | null | undefined): digits is string => Boolean(digits && /^\d+$/.test(digits) && !printsEnding(text, digits));
 
 export interface PrintedNumbers {
   extraction: Extraction;
-  /** The last four digits left out of an account or figure of `extraction`: the text does not print them. */
+  /** The last four digits that put an account or figure of `extraction` in doubt: the text does not print them. */
   notPrinted: Map<ExtractedAccount | ExtractedFigure, string>;
+  /** Every number in doubt, whichever reading gave it. */
+  inDoubt: string[];
+}
+
+/** What else is known of a document's numbers, beside the reading drafted. */
+export interface OtherReadings {
+  /** The other reading kept. */
+  other?: Extraction | undefined;
+  /** Numbers in doubt that only a reading set aside gave: looked for in the text then, so in doubt with or without it now. */
+  aside?: readonly string[] | undefined;
 }
 
 /**
  * A reading without the account numbers its PDF's text does not print. As it is, with no text to
- * check. A reading that gives no number settles nothing: where the other reading of the document
- * (`other`) gives one that is not printed, the doubt is this one's too.
+ * check. A reading that gives no number settles nothing: when another gave one that is not printed
+ * and this one did not, it could be of any account here with no number (or any such figure of its
+ * kind). Places are not compared: two readings can find different accounts, and one can be split.
  */
-export function withPrintedNumbers(read: Extraction, text: string | undefined, other?: Extraction): PrintedNumbers {
+export function withPrintedNumbers(read: Extraction, text: string | undefined, { other, aside = [] }: OtherReadings = {}): PrintedNumbers {
   const notPrinted: PrintedNumbers['notPrinted'] = new Map();
-  if (!text) return { extraction: read, notPrinted };
-  const doubt = (digits: string | null | undefined) => (missing(text, digits) ? digits : undefined);
-  // Accounts pair by place, as the two readings are compared; with one more or less, any could be it.
-  const paired = other?.accounts.length === read.accounts.length;
-  const othersAccount = (i: number) => (paired ? doubt(other?.accounts[i]?.last4) : other?.accounts.map((a) => doubt(a.last4)).find(Boolean));
-  const othersFigure = (kind: string) => other?.figures.flatMap((f) => (f.kind === kind ? [doubt(f.accountLast4)] : [])).find(Boolean);
-  const accounts = read.accounts.map((a, i) => {
-    const digits = a.last4 ? doubt(a.last4) : othersAccount(i);
+  if (!text && !aside.length) return { extraction: read, notPrinted, inDoubt: [] };
+  const doubts = (list: readonly (string | null | undefined)[]) => (text ? list.filter((d) => missing(text, d)) : []);
+  const ownAccounts = doubts(read.accounts.map((a) => a.last4));
+  const carried = [...doubts((other?.accounts ?? []).map((a) => a.last4)), ...aside].find((d) => !ownAccounts.includes(d));
+  const carriedFigure = (kind: string) => {
+    const own = doubts(read.figures.map((f) => f.accountLast4));
+    return [...doubts((other?.figures ?? []).map((f) => (f.kind === kind ? f.accountLast4 : null))), ...aside].find((d) => !own.includes(d));
+  };
+  const accounts = read.accounts.map((a) => {
+    const digits = a.last4 ? doubts([a.last4])[0] : carried;
     if (!digits) return a;
     const without = { ...a, last4: null };
     notPrinted.set(without, digits);
     return without;
   });
   const figures = read.figures.map((f) => {
-    const digits = f.accountLast4 ? doubt(f.accountLast4) : othersFigure(f.kind);
+    const digits = f.accountLast4 ? doubts([f.accountLast4])[0] : carriedFigure(f.kind);
     if (!digits) return f;
     const without = { ...f, accountLast4: null };
     notPrinted.set(without, digits);
     return without;
   });
-  return { extraction: notPrinted.size ? { ...read, accounts, figures } : read, notPrinted };
+  const inDoubt = [...new Set([...numbersInDoubt(read, text), ...(other ? numbersInDoubt(other, text) : []), ...aside])];
+  return { extraction: notPrinted.size ? { ...read, accounts, figures } : read, notPrinted, inDoubt };
 }
 
-/** Says which tax figure's account number is in doubt, beside the draft. */
-export const figureDoubtNote = (label: string, digits: string) =>
-  `${label}: its account number was read as ending ${digits}, which isn’t in the document’s own text, so it was not used to match the figure to an account. Check it against the document.`;
+/** The account numbers a reading gives that its PDF's text does not print. */
+export function numbersInDoubt(read: Extraction, text: string | undefined): string[] {
+  if (!text) return [];
+  return [...new Set([...read.accounts.map((a) => a.last4), ...read.figures.map((f) => f.accountLast4)].filter((d) => missing(text, d)))];
+}
+
+/** Says so beside a draft: which part each is of may not be known. */
+export const doubtNote = (digits: readonly string[]) =>
+  `${digits.length === 1 ? 'An account number' : 'Account numbers'} read as ending ${digits.join(', ')} ${digits.length === 1 ? 'isn’t' : 'aren’t'} in the document’s own text, so not used. Check the account of everything here, tax figures included, against the document.`;
+
+/** Is a number of the document in doubt? Then you look at the import before any of it is recorded or put away. */
+export function hasNumberInDoubt(draft: Draft): boolean {
+  return Boolean(draft.numbersInDoubt?.length);
+}
 
 /**
- * A draft made before numbers were checked, or sent by a page opened then, with those in doubt
- * marked as drafting it now would mark them (`reading` and `other`: the readings kept), so it is
- * held and no account learns one. The account and everything else on it stay as you left them.
+ * A draft made before numbers were checked, or sent by a page opened then, marked as drafting it now
+ * would mark it, so it is held and no account learns a number in doubt. Your account and changes
+ * stay. A tax figure's account goes: it was matched by the number, and you are not shown it.
  */
-export function markNotPrinted(draft: Draft, text: string | undefined, reading?: Extraction, other?: Extraction): Draft {
-  if (!text) return draft;
-  const { extraction, notPrinted } = reading ? withPrintedNumbers(reading, text, other) : { extraction: undefined, notPrinted: new Map<ExtractedAccount | ExtractedFigure, string>() };
-  // A section is of the account in its place ("s1"); with one account, so is each part of it.
-  const accounts = extraction?.accounts ?? [];
-  const accountOf = (key: string) => (accounts.length === 1 ? accounts[0] : accounts[Number(/^s(\d+)$/.exec(key)?.[1] ?? -1)]);
+export function markNotPrinted(draft: Draft, text: string | undefined, reading?: Extraction, others: OtherReadings = {}): Draft {
+  if (!(draft.sections.length || draft.figures.length)) return draft;
+  const { extraction, notPrinted, inDoubt } = reading ? withPrintedNumbers(reading, text, others) : { extraction: undefined, notPrinted: undefined, inDoubt: others.aside ?? [] };
+  // A section with no number is one of the accounts with none: all of those are in doubt, or none is.
+  const carried = extraction?.accounts.flatMap((a, i) => (!reading?.accounts[i]?.last4 && notPrinted?.get(a) ? [notPrinted.get(a)!] : []))[0];
   let changed = false;
   const sections = draft.sections.map((s) => {
     const { last4, ...detected } = s.detected;
     if (s.numberNotPrinted || s.fromSchedule) return s;
-    if (!last4) {
-      const account = accountOf(s.key);
-      const digits = account && notPrinted.get(account);
-      if (!digits) return s;
-      changed = true;
-      return { ...s, numberNotPrinted: digits };
-    }
-    if (!missing(text, last4)) return s;
+    const digits = last4 ? (text && missing(text, last4) ? last4 : undefined) : carried;
+    if (!digits) return s;
     changed = true;
-    if (s.target.mode !== 'new' || s.target.account.last4 !== last4) return { ...s, detected, numberNotPrinted: last4 };
+    if (s.target.mode !== 'new' || s.target.account.last4 !== digits) return { ...s, detected, numberNotPrinted: digits };
     const { last4: _last4, ...account } = s.target.account;
-    return { ...s, detected, target: { ...s.target, account }, numberNotPrinted: last4 };
+    return { ...s, detected, target: { ...s.target, account }, numberNotPrinted: digits };
   });
-  const notes: string[] = [];
   const figures = draft.figures.map((f) => {
     const read = extraction?.figures[Number(/^f(\d+)$/.exec(f.key)?.[1] ?? -1)];
-    const digits = read && notPrinted.get(read);
-    if (!digits || f.numberNotPrinted) return f;
+    const digits = f.numberNotPrinted ?? (read && notPrinted?.get(read));
+    if (!digits || (f.numberNotPrinted && !f.accountId)) return f;
     changed = true;
-    notes.push(figureDoubtNote(f.label, digits));
-    return { ...f, numberNotPrinted: digits };
+    const { accountId: _accountId, ...rest } = f;
+    return { ...rest, numberNotPrinted: digits };
   });
-  return changed ? { ...draft, sections, figures, notes: [...draft.notes, ...notes] } : draft;
-}
-
-/** Does anything a draft would record rest on an account number in doubt? */
-export function hasNotPrinted(draft: Draft): boolean {
-  return draft.sections.some((s) => s.target.mode !== 'skip' && s.numberNotPrinted) || draft.figures.some((f) => f.include && f.numberNotPrinted);
-}
-
-/**
- * Could an account number in doubt change what a draft adds? An account left for you to choose
- * counts, and a figure taken for one recorded already: it may be another account's.
- */
-export function mayAddMore(draft: Draft): boolean {
-  return draft.sections.some((s) => s.numberNotPrinted) || draft.figures.some((f) => (f.include || f.duplicateOf) && f.numberNotPrinted);
+  const known = draft.numbersInDoubt ?? [];
+  const marked = [...sections, ...figures].flatMap((part) => (part.numberNotPrinted ? [part.numberNotPrinted] : []));
+  const all = [...new Set([...known, ...inDoubt, ...marked])];
+  if (!changed && all.length === known.length) return draft;
+  return { ...draft, sections, figures, numbersInDoubt: all, notes: [...draft.notes.filter((n) => n !== doubtNote(known)), doubtNote(all)] };
 }

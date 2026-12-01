@@ -35,7 +35,7 @@ import { jobOfFigure, jobOfHmrc, matchEmployment, newEmploymentId, type JobIdent
 import { hmrcId, payslipId } from '../ids';
 import { earnedReplaced, inferPayroll } from '../analytics/earned';
 import type { Store } from '../store';
-import { figureDoubtNote, printsEnding, withPrintedNumbers } from './account-number';
+import { doubtNote, hasNumberInDoubt, printsEnding, withPrintedNumbers, type OtherReadings } from './account-number';
 import { classifyDuplicates, storedTwice } from './dedup';
 import { EMPTY_LIST_PROVIDER, readsNothing, type EmptyList } from './empty-list';
 import { saysNothing } from '../../shared/merchants';
@@ -58,8 +58,8 @@ export interface DraftContext {
   emptyList?: EmptyList | undefined;
   /** A PDF's own text, when it has some: account numbers it does not print are not used (account-number.ts). */
   pageText?: string | undefined;
-  /** The other reading of the document kept: a number it gives that is not printed is in doubt in both. */
-  otherReading?: Extraction | undefined;
+  /** What other readings of the document gave: a number not printed is in doubt whichever gave it. */
+  otherReadings?: OtherReadings | undefined;
 }
 
 /** Another screenshot of the same moment, on the same phone, that shows which account it is. */
@@ -384,7 +384,7 @@ export function emptyListDraft(store: Store, draft: Draft, extraction: Extractio
 
 export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
   const { store } = ctx;
-  const { extraction, notPrinted } = withPrintedNumbers(read, ctx.pageText, ctx.otherReading);
+  const { extraction, notPrinted, inDoubt } = withPrintedNumbers(read, ctx.pageText, ctx.otherReadings);
   // Schedules (extract-15): the agreements they are, which the categoriser reads beside yours. Student
   // finance's lend and pay through your student loan, or one proposed for it.
   const statusAsOf = extraction.documentDate ?? ctx.document.capturedOn ?? ctx.uploadedOn;
@@ -884,7 +884,6 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
   const hinted = ctx.hintAccountId ? store.account(ctx.hintAccountId) : undefined;
   const pensionHint = hinted && ACCOUNT_TYPE_META[hinted.type].pension && PROVIDER_DOCUMENTS.has(extraction.documentType) && extraction.accounts.length <= 1 ? hinted : undefined;
   const figures: DraftFigure[] = extraction.figures.map((f, fi) => {
-    if (notPrinted.has(f)) notes.push(figureDoubtNote(f.label, notPrinted.get(f)!));
     // Matched by last 4 digits only when exactly one account has them.
     const byLast4 = f.accountLast4 ? store.accounts.filter((a) => a.last4 === f.accountLast4) : [];
     // Else the one account of the document's own with those digits, a new one included: an annual
@@ -982,7 +981,11 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     const dup = store.payslips.find((x) => x.id === payslipId(record));
     return { key: `s${si}`, include: !dup, ...(jobKeyOf.has(`s${si}`) ? { jobKey: jobKeyOf.get(`s${si}`)! } : {}), ...(dup ? { duplicateOf: dup.id } : {}), record };
   });
+  // Whichever part it is of, when there is anything to record. An empty list's account is its page's own.
+  const doubted = !empty && (importable.length || figures.length) ? inDoubt : [];
+  if (doubted.length) notes.push(doubtNote(doubted));
   return DraftSchema.parse({
+    ...(doubted.length ? { numbersInDoubt: doubted } : {}),
     documentType: extraction.documentType,
     sections: importable,
     figures,
@@ -1200,7 +1203,8 @@ export function draftIsClean(draft: Draft): { clean: boolean; reasons: string[] 
   }
   if (!draft.sections.length && !draft.figures.length && !draft.hmrc?.length && !draft.payslips?.length && !draft.agreements?.length) reasons.push('nothing extracted');
   if (draft.jobs?.some((j) => j.target.mode === 'new' && [...draft.figures, ...(draft.hmrc ?? []), ...(draft.payslips ?? [])].some((x) => x.include && x.jobKey === j.key))) reasons.push('sets up a new job');
-  if (draft.figures.some((f) => f.include && f.numberNotPrinted)) reasons.push('a tax figure’s account number isn’t in the document’s own text');
+  // The same words as the section check (shared/review.ts), so it is said once.
+  if (hasNumberInDoubt(draft)) reasons.push('the account number isn’t in the document’s own text');
   if (draft.figures.some((f) => f.include && f.replaces)) reasons.push('replaces earned pay recorded from an earlier upload');
   return { clean: reasons.length === 0, reasons: [...new Set(reasons)] };
 }

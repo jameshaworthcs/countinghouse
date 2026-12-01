@@ -5,7 +5,7 @@
 
 import { formatMoney } from '../../shared/money';
 import { sectionChecks } from '../../shared/review';
-import type { AccountType, Draft, DraftSection, ExtractedPayslip } from '../../shared/schema';
+import type { AccountType, Draft, DraftSection, ExtractedPayslip, Extraction } from '../../shared/schema';
 import { payslipAddsUp, payslipFigures, payslipProblems } from './payslips';
 import type { TimesheetCheck } from './timesheet';
 
@@ -142,7 +142,7 @@ export interface Comparison {
  * row's date, amount and pending flag, each holding's value and units, and each tax figure.
  * Wording (descriptions, names) may differ; figures may not.
  */
-export function compareReadings(first: Draft, second: Draft, names: { first: string; second: string }): Comparison {
+export function compareReadings(first: Draft, second: Draft, names: { first: string; second: string }, raw?: { first: Extraction; second: Extraction }): Comparison {
   const disagreements: string[] = [];
   const rowNotes = new Map<string, string>();
   const note = (key: string, text: string) => rowNotes.set(key, rowNotes.has(key) ? `${rowNotes.get(key)}; ${text}` : text);
@@ -223,7 +223,7 @@ export function compareReadings(first: Draft, second: Draft, names: { first: str
   const usedFigures = new Set<number>();
   // A period's figure pairs with the same period's first (two months of equal pay are two figures).
   const samePeriod = (x: Draft['figures'][number], f: Draft['figures'][number]) => (x.periodEnd ?? '') === (f.periodEnd ?? '');
-  for (const f of second.figures) {
+  for (const [i, f] of second.figures.entries()) {
     const k = [(x: Draft['figures'][number]) => samePeriod(x, f) && sameMoney(x.amount, f.amount), (x: Draft['figures'][number]) => sameMoney(x.amount, f.amount), (x: Draft['figures'][number]) => samePeriod(x, f), () => true]
       .map((pass) => first.figures.findIndex((x, n) => !usedFigures.has(n) && x.kind === f.kind && pass(x)))
       .find((i) => i >= 0);
@@ -234,6 +234,10 @@ export function compareReadings(first: Draft, second: Draft, names: { first: str
     }
     usedFigures.add(j);
     const o = first.figures[j]!;
+    // Draft figures keep the raw figure order. The numbers can differ even without matched accounts.
+    const a = raw?.first.figures[j]?.accountLast4;
+    const b = raw?.second.figures[i]?.accountLast4;
+    if ((a && b && a !== b) || (o.accountId && f.accountId && o.accountId !== f.accountId)) disagreements.push(`${f.label}: of another account in ${names.first}`);
     if (!sameMoney(o.amount, f.amount)) disagreements.push(`${f.label}: ${names.first} read ${money(o.amount)}, ${names.second} ${money(f.amount)}`);
     if ((o.taxYear ?? '') !== (f.taxYear ?? '')) disagreements.push(`${f.label}: tax year ${o.taxYear ?? 'none'} in ${names.first}, ${f.taxYear ?? 'none'} in ${names.second}`);
     if (!samePeriod(o, f)) disagreements.push(`${f.label}: period ending ${o.periodEnd ?? 'none'} in ${names.first}, ${f.periodEnd ?? 'none'} in ${names.second}`);

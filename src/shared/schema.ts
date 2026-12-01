@@ -2604,6 +2604,11 @@ export const DraftSchema = z.object({
   /** Schedules it gives, as agreements to record. */
   agreements: z.array(DraftAgreementSchema).optional(),
   notes: z.array(z.string()).default([]),
+  /**
+   * Last four digits any reading of the PDF gave that its own text does not print
+   * (ingest/account-number.ts): the import is held until you have looked at it.
+   */
+  numbersInDoubt: z.array(z.string().max(6)).optional(),
   /** The reader understood the document but found nothing to record: what it shows, in its words. */
   nothingToRecord: z.string().max(300).optional(),
   /** The account was taken from a screenshot taken and uploaded with this one (that import's id). */
@@ -2696,6 +2701,8 @@ export const ImportRecordSchema = z.object({
            * Claude read it a third time, and kept says which of the two compared was kept.
            */
           byClaude: z.boolean().optional(),
+          /** Account numbers the PDF's text does not print that only a reading set aside gave. */
+          numbersInDoubt: z.array(z.string().max(6)).optional(),
           /** Why a second reading was made. */
           reasons: z.array(z.string()).default([]),
           /** Figures the two readings did not agree on (the rows are marked). */

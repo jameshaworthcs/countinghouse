@@ -490,37 +490,46 @@ the import would set up a second account. So each PDF's last four digits are loo
 text, read on this machine (`withPrintedNumbers`, `src/server/ingest/account-number.ts`), before
 anything uses them:
 
-- **Found** at the end of a number, with a space or two or a dash between its digits, or with the
-  rest of it hidden ("••••8321"): used as before. Dates, sort codes and amounts do not count, nor a
-  number a letter, or a dash and more digits, follows. Other numbers on the page can still match by
-  chance: the check can miss a misread number.
+- **Found** at the end of a number, with a space or two or a dash (of any kind) between its digits,
+  or with the rest of it hidden ("••••8321"): used as before. Dates, tax years, sort codes and
+  amounts do not count, nor a number a letter, or a dash and more digits, follows. Other numbers on
+  the page can still match by chance: the check can miss a misread number.
 - **Not found**: it may be misread, or right but in a picture or written in by hand, so it is not
   corrected. It is left out of matching, linked accounts and tax figures, and no account learns it
   (`numberNotPrinted` keeps it for you to see).
 - **The rest is matched without it**, and that account is chosen only when it is also the one the PDF
   was uploaded to, the one with the number read, or one whose own number is printed *and* that has
   the document's rows (`rowsRecorded`): a number alone can be a nominated account's. Otherwise you
-  choose, no new account is proposed, and it says nothing of the accounts beside it.
-- **A second reading that gives no number settles nothing**: the doubt stays, also when drafted
-  again. One that gives a printed number settles it, but two readings that give different numbers
-  disagree, so the import is held for you. A doubt only a reading set aside had (when a third was
-  made) is kept as a warning.
-- The "Account number" check then warns. The document is read a second time (when checking is on),
-  it is never "ready to commit" or "nothing new", and makes no other import "nothing new". It is
-  committed only from its review page. A tax figure to be recorded is held the same way, but does
-  not ask for a second reading by itself. An account left for you to choose, or a tax figure that
-  looks recorded already, is never "nothing new" either: it may be another account's.
+  choose, and no new account is proposed. An account not chosen this way says nothing of the
+  accounts beside it, but the provider its section names still can.
+- **A number in doubt holds the whole import** (`numbersInDoubt` on the draft) when there is an
+  account section or tax figure to record. This includes numbers from a discarded reading, which
+  `extraction.verification` keeps across restarts. "Ready to commit", quick commits,
+  "nothing new" and reading again all look only at this. It is never ready or "nothing new", makes
+  no other import "nothing new", and is committed only from its review page. Unticking what is in
+  doubt does not change that.
+- **Which part a number is of is not worked out from its place**, as readings can find different
+  accounts, and one can be split. When another reading gave a number in doubt that the one kept did
+  not, every account with no number (and every tax figure of its kind with none) is in doubt. One
+  with a printed number is not, but the import is still held.
+- **The "Account number" check** warns on each account in doubt, and the document is read a second
+  time (when checking is on). Two readings that give one account different numbers, or put one tax
+  figure on different accounts, disagree. A tax figure's number does not ask for a second reading by
+  itself.
 - **Read again after it was committed**: what was read is compared as usual when the import went to
   one account. When it went to more than one, nothing is offered, as the number may be what said
   which rows were whose.
-- A number on an account that is only mentioned, with nothing to record, is not held. Nor is one on
-  an empty list, whose account its page's text gives ("An empty list of transactions").
-- **With no text to check** (a picture, a scan, or no `pdftotext`), numbers are used as before.
+- A document with nothing to record is not held: no account's rows rest on its number. Nor is an
+  empty list, whose account its page's text gives ("An empty list of transactions").
+- **With no text to check** (a picture, a scan, or no `pdftotext`), numbers are used as before,
+  except one a reading set aside gave that was found to be in doubt.
 
 An import already waiting is checked when the app starts, with no model. If you have changed its
-draft, what is in doubt is only marked, as drafting it now would mark it (a doubt only the other
-reading has, and tax figures, included), and taken off a new account it would set up: your account
-and changes stay (`markNotPrinted`). Nothing committed changes.
+draft, what is in doubt is marked as drafting it now would mark it, and taken off a new account it
+would set up: your account and changes stay (`markNotPrinted`). A tax figure's account goes, as it
+was matched by the number and you are not shown it. A review page opened before this sends a draft
+you have not seen marked, so its commit is refused once: the marked draft is kept with your changes,
+the page shows it, and committing that is your answer. Nothing committed changes.
 
 ## From extraction to draft
 

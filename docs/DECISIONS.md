@@ -3747,13 +3747,22 @@ for nothing, so a new account was proposed.
 - **Never a new account from it**: a second account is the harm this is for.
 - **It asks for a second reading**, as any failed check does, which may read the number right. One
   that gives none settles nothing, and two that give different numbers disagree.
+- **One list of doubts for the whole import** (`numbersInDoubt`), not one for each part. Working out
+  which part a number was of, by its place or by what would be recorded, was wrong in a new way at
+  each review (a split moved the places; a figure taken for a duplicate did not count). Any doubt, in
+  any reading, now holds an import with anything to record, and every gate looks only at that. It
+  can hold one for a number that turns out not to matter. You look at it, and commit it.
+- **You confirm what an older draft kept.** Your changes are not replaced, so an account matched
+  before this can stay on one. It is never committed until you have been shown it marked.
 - **A printed number that differs counts as before**: 100 points off, however many rows match. It is
   not an absolute rule, and the account you upload to still wins, as it always has.
 - Considered: only comparing the numbers two readings give (most documents that add up have one
   reading, and both can be wrong); a prompt rule (nothing would check it); checking PDFs with almost
-  no text (a scanner's own words would put every number on a scan in doubt); holding an account that
-  is only mentioned (nothing is recorded for it).
-- **No format change**: `numberNotPrinted` is an optional field of a draft's account and figure.
+  no text (a scanner's own words would put every number on a scan in doubt); leaving out the provider a
+  section in doubt names when matching the one beside it (a misread number does not make the name
+  wrong, and without it a second account could be proposed).
+- **No format change**: `numberNotPrinted` (a draft's account and figure) and `numbersInDoubt` (a
+  draft, and how a reading was checked) are optional.
 - **Review before deploying** (an independent review by GPT; each finding checked in the code
   first). Fixed: a second reading with no number cleared the doubt; a document read again could offer
   one linked account's rows to the other; a nominated account's printed number chose it; a match not
@@ -3764,4 +3773,10 @@ for nothing, so a new account was proposed.
   clean copy "nothing new". A second review stopped before its verdict (a usage limit). It had said only
   that older drafts and "nothing new" had gaps. Checked here, and fixed: a draft changed before this
   was not marked when only the other reading, or a tax figure, was in doubt; and an import whose
-  account was left to choose, or whose figure looked recorded already, could be "nothing new".
+  account was left to choose, or whose figure looked recorded already, could be "nothing new". The second review, run again in
+  full, found more, and led to the one list of doubts. Fixed: an old review page could commit, unseen,
+  an account matched by a number in doubt; a split moved the place a doubt was looked for; a doubt
+  from a reading set aside was only a warning; a tax figure's doubt could spread to others or clear
+  without a disagreement, and an old draft kept its account; a figure in doubt that looked recorded
+  already could be ready to commit; and tax years, some sort codes and dashes counted as account
+  numbers. Found while testing that: a restart lost a doubt from a reading set aside.

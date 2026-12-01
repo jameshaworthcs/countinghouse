@@ -10,13 +10,17 @@ import { loadConfig } from '../src/server/config';
 import { transactionId } from '../src/server/ids';
 import { markNotPrinted, printsEnding } from '../src/server/ingest/account-number';
 import { buildDraft, draftIsClean } from '../src/server/ingest/draft';
+import type { EngineResult } from '../src/server/ingest/engines';
 import { assessNovelty } from '../src/server/ingest/novelty';
 import { ImportService } from '../src/server/ingest/service';
 import { compareReading } from '../src/server/ingest/reread';
 import { assessReading, compareReadings } from '../src/server/ingest/verify';
 import { WorkArea } from '../src/server/ingest/workarea';
+import { ModelRegistry } from '../src/server/models/registry';
+import { ModelRuntime } from '../src/server/models/runtime';
 import { Store } from '../src/server/store';
 import { ExtractionSchema, type Account, type DocumentRef, type Draft, type ImportRecord } from '../src/shared/schema';
+import type { TaskChoice } from '../src/shared/tasks';
 import { textPdf } from './pdf';
 
 const PAGE = ['Transactions', 'JO BLOGGS', '5558321 - ISA', 'Page viewed 02/05/2026', '14/04/2026 SUBSCRIPTION 200.00 250.00', '20/04/2026 FUND PURCHASE 150.00 100.00'];
@@ -43,6 +47,14 @@ describe('printsEnding', () => {
     ['Sort code 12-34-56', '1234', false],
     ['Sort code 12-34-56 Account 12348321', '8321', true],
     ['Reference 8321X', '8321', false],
+    ['Sort code 12–34–56', '3456', false],
+    ['Sort code 12 - 34 - 56', '3456', false],
+    ['Tax year 2026/27, 2026-27 or 2026–2027', '2026', false],
+    ['Tax year 2026/27', '2627', false],
+    ['Account 8321 - 0099', '8321', false],
+    ['Account 83 - 21', '8321', true],
+    ['Account 83\u200921', '8321', true],
+    ['5558321 - 02/05/2026', '8321', true],
     ['Viewed 2026-05-02, 2 May 2026, May 2026 and May 2, 2026', '2026', false],
     ['Viewed 2026-05-02', '0502', false],
     ['Total £1,234', '34', false],
@@ -139,10 +151,10 @@ describe('with a store', () => {
     const saver = (last4: string | null) => reading({ institutionName: 'Monzo', accountName: 'Saver', accountType: 'savings', last4, runningBalanceOf: null }, { institutionName: 'Monzo' });
     const text = 'Your Saver';
     expect(draftOf(saver(null), text).sections[0]!.target).toEqual({ mode: 'existing', accountId: 'saver' });
-    const kept = draftOf(saver(null), text, { otherReading: saver('2222') });
+    const kept = draftOf(saver(null), text, { otherReadings: { other: saver('2222') } });
     expect(kept.sections[0]).toMatchObject({ target: { mode: 'skip' }, numberNotPrinted: '2222' });
     // One that is printed does.
-    const settled = draftOf(saver('1111'), 'Saver 55551111', { otherReading: saver('2222') });
+    const settled = draftOf(saver('1111'), 'Saver 55551111', { otherReadings: { other: saver('2222') } });
     expect(settled.sections[0]!.target).toEqual({ mode: 'existing', accountId: 'saver' });
     expect(settled.sections[0]!.numberNotPrinted).toBeUndefined();
     // But the two readings disagree, so it is held; with one number missing they do not.
@@ -157,7 +169,7 @@ describe('with a store', () => {
       ExtractionSchema.parse({ documentType: 'pension_statement', institutionName: 'Vanguard', accounts: [], figures: [{ kind: 'pension_contribution_employee', label: 'Paid in', amount: 100, taxYear: '2025-26', accountLast4 }] });
     const ctx = { hintAccountId: 'pension' };
     expect(draftOf(statement(null), 'A statement', ctx).figures[0]!.accountId).toBe('pension');
-    const kept = draftOf(statement(null), 'A statement', { ...ctx, otherReading: statement('2222') });
+    const kept = draftOf(statement(null), 'A statement', { ...ctx, otherReadings: { other: statement('2222') } });
     expect(kept.figures[0]).toMatchObject({ numberNotPrinted: '2222' });
     expect(kept.figures[0]!.accountId).toBeUndefined();
   });
@@ -189,11 +201,11 @@ describe('with a store', () => {
     const saver = (last4: string | null) => reading({ institutionName: 'Monzo', accountName: 'Saver', accountType: 'savings', last4, runningBalanceOf: null }, { institutionName: 'Monzo' });
     const old = buildDraft(saver(null), before);
     expect(old.sections[0]!.target).toEqual({ mode: 'existing', accountId: 'saver' });
-    expect(markNotPrinted(old, 'Your Saver', saver(null), saver('2222')).sections[0]).toMatchObject({ target: { mode: 'existing', accountId: 'saver' }, numberNotPrinted: '2222' });
+    expect(markNotPrinted(old, 'Your Saver', saver(null), { other: saver('2222') }).sections[0]).toMatchObject({ target: { mode: 'existing', accountId: 'saver' }, numberNotPrinted: '2222' });
     // Not when nothing is in doubt, and not twice.
-    expect(markNotPrinted(old, 'Your Saver', saver(null), saver(null))).toBe(old);
-    const once = markNotPrinted(old, 'Your Saver', saver(null), saver('2222'));
-    expect(markNotPrinted(once, 'Your Saver', saver(null), saver('2222'))).toBe(once);
+    expect(markNotPrinted(old, 'Your Saver', saver(null), { other: saver(null) })).toBe(old);
+    const once = markNotPrinted(old, 'Your Saver', saver(null), { other: saver('2222') });
+    expect(markNotPrinted(once, 'Your Saver', saver(null), { other: saver('2222') })).toBe(once);
     // Only the account in doubt, of two.
     const two = (last4: string) => ExtractionSchema.parse({ ...saver(null), accounts: [{ ...saver('1111').accounts[0]!, last4: null }, { ...saver(last4).accounts[0]!, accountName: 'Pot' }] });
     const marked = markNotPrinted(buildDraft(two('2222'), before), 'Your Saver', two('2222'));
@@ -204,9 +216,16 @@ describe('with a store', () => {
     expect(oldFigure.figures[0]!.accountId).toBe('saver');
     expect(draftIsClean(oldFigure).clean).toBe(true);
     const held = markNotPrinted(oldFigure, 'A certificate', figure);
-    expect(held.figures[0]).toMatchObject({ accountId: 'saver', numberNotPrinted: '1111' });
-    expect(held.notes.join()).toMatch(/Interest: its account number was read as ending 1111/);
+    // Its account came from the number, and the page does not show it.
+    expect(held.figures[0]).toMatchObject({ numberNotPrinted: '1111' });
+    expect(held.figures[0]!.accountId).toBeUndefined();
+    expect(held.notes.filter((n) => /read as ending 1111/.test(n))).toHaveLength(1);
     expect(draftIsClean(held).clean).toBe(false);
+    const previouslyMarked = { ...oldFigure, figures: [{ ...oldFigure.figures[0]!, numberNotPrinted: '1111' }] };
+    const migrated = markNotPrinted(previouslyMarked, undefined);
+    expect(migrated.numbersInDoubt).toEqual(['1111']);
+    expect(migrated.figures[0]!.accountId).toBeUndefined();
+    expect(markNotPrinted(migrated, undefined)).toBe(migrated);
   });
 
   it('is never "nothing new" when the account is left for you to choose, or a figure looks recorded already', async () => {
@@ -220,6 +239,83 @@ describe('with a store', () => {
     expect(assessNovelty([pending(only('4321'))], store).size).toBe(0);
     // With no doubt, a figure recorded already is nothing new, as before.
     expect(assessNovelty([pending(only(null))], store).size).toBe(1);
+  });
+
+  it('marks every part with no number, wherever a split put it, and holds the rest', async () => {
+    await store.setAccounts([
+      acct('old', 'savings', { name: 'Old saver', institutionId: 'monzo', last4: '8321', status: 'closed', closedOn: '2026-04-16' }),
+      acct('new', 'savings', { name: 'New saver', institutionId: 'monzo', last4: '8321', openedOn: '2026-04-17', continues: { accountId: 'old', from: '2026-04-17' } }),
+      acct('pot', 'current', { name: 'Pot', institutionId: 'monzo', last4: '1111' }),
+    ]);
+    const two = (last4: string | null) =>
+      ExtractionSchema.parse({
+        documentType: 'bank_statement',
+        institutionName: 'Monzo',
+        documentDate: '2026-05-02',
+        accounts: [
+          { institutionName: 'Monzo', accountType: 'savings', last4: '8321', currency: 'GBP', transactions: rows },
+          { institutionName: 'Monzo', accountName: 'Pot', accountType: 'current', last4, currency: 'GBP', transactions: [{ date: '2026-04-15', amount: 3, description: 'Interest' }] },
+        ],
+      });
+    const before = buildDraft(two(null), { store, document: doc, uploadedOn: '2026-05-02' });
+    expect(before.sections.map((s) => [s.key, s.target])).toEqual([
+      ['s0', { mode: 'existing', accountId: 'old' }],
+      ['s1', { mode: 'existing', accountId: 'new' }],
+      ['s2', { mode: 'existing', accountId: 'pot' }],
+    ]);
+    const marked = markNotPrinted(before, TEXT, two(null), { other: two('2222') });
+    expect(marked.sections.map((s) => s.numberNotPrinted)).toEqual([undefined, undefined, '2222']);
+    expect(marked.numbersInDoubt).toEqual(['2222']);
+    expect(markNotPrinted(marked, TEXT, two(null), { other: two('2222') })).toBe(marked);
+    // Drafted now, it is the same.
+    const now = draftOf(two(null), TEXT, { otherReadings: { other: two('2222') } });
+    expect(now.sections.map((s) => s.numberNotPrinted)).toEqual([undefined, undefined, '2222']);
+    expect(markNotPrinted(now, TEXT, two(null), { other: two('2222') })).toBe(now);
+  });
+
+  it('a number only a reading set aside gave still holds the import, its copies and a new reading', async () => {
+    await store.setAccounts([acct('saver', 'savings', { name: 'Saver', institutionId: 'monzo', last4: '1111' }), acct('next', 'savings')]);
+    const saver = reading({ institutionName: 'Monzo', accountName: 'Saver', accountType: 'savings', last4: null, runningBalanceOf: null }, { institutionName: 'Monzo' });
+    const held = draftOf(saver, 'Your Saver', { otherReadings: { other: saver, aside: ['2222'] } });
+    expect(held).toMatchObject({ numbersInDoubt: ['2222'], sections: [{ target: { mode: 'skip' }, numberNotPrinted: '2222' }] });
+    expect(draftIsClean(held).reasons).toContain('the account number isn’t in the document’s own text');
+    const clean = draftOf(saver, 'Your Saver');
+    expect(assessNovelty([pending(clean), { ...pending(held), id: 'imp_20260502_110000_bbbb' }], store).size).toBe(0);
+    const result = { accountIds: ['saver', 'next'], accountsCreated: [], transactionsAdded: 0, transactionsSkipped: 0, balancesAdded: 0, holdingsAdded: 0, figuresAdded: 0 };
+    expect(compareReading(store, { ...pending(held), status: 'committed', result }, held).sections).toEqual([]);
+  });
+
+  it('a printed number that differs from another reading’s doubtful one does not clear it', async () => {
+    await store.setAccounts([acct('saver', 'savings', { name: 'Saver', institutionId: 'monzo', last4: '1111' }), acct('other', 'savings', { name: 'Other', institutionId: 'monzo', last4: '7777' })]);
+    const figure = (accountLast4: string) => ExtractionSchema.parse({ documentType: 'interest_certificate', accounts: [], figures: [{ kind: 'interest_paid', label: 'Interest', amount: 5, taxYear: '2025/26', accountLast4 }] });
+    const text = 'Interest on 55551111, paid to 55557777';
+    const kept = draftOf(figure('1111'), text, { otherReadings: { other: figure('2222') } });
+    expect(kept.figures[0]).toMatchObject({ accountId: 'saver' });
+    expect(kept.numbersInDoubt).toEqual(['2222']);
+    expect(draftIsClean(kept).clean).toBe(false);
+    // Different printed numbers disagree even when one cannot be matched to a saved account.
+    expect(compareReadings(draftOf(figure('7777'), text), draftOf(figure('1111'), text), { first: 'One', second: 'Two' }).disagreements).toEqual(['Interest: of another account in One']);
+    const raw = { first: figure('6666'), second: figure('1111') };
+    const unmatched = draftOf(raw.first, `${text}, and 55556666`);
+    expect(unmatched.figures[0]!.accountId).toBeUndefined();
+    expect(unmatched.numbersInDoubt).toBeUndefined();
+    expect(compareReadings(unmatched, draftOf(raw.second, text), { first: 'One', second: 'Two' }, raw).disagreements).toEqual(['Interest: of another account in One']);
+  });
+
+  it('a tax figure in doubt that looks recorded already is held too, not archived unseen', () => {
+    const draft = draftOf(reading({}, { accounts: [], figures: [{ kind: 'interest_paid', label: 'Interest', amount: 5, taxYear: '2025/26', accountLast4: '4321' }, { kind: 'interest_paid', label: 'More interest', amount: 6, taxYear: '2025/26', accountLast4: '4321' }] }));
+    const recorded: Draft = { ...draft, figures: draft.figures.map((f) => ({ ...f, include: false, duplicateOf: 'fig_0123456789abcdef' })) };
+    expect(draftIsClean(recorded).clean).toBe(false);
+    expect(assessNovelty([pending(recorded)], store).size).toBe(0);
+    // Said once, however many there are.
+    expect(draft.notes.filter((n) => /ending 4321/.test(n))).toHaveLength(1);
+  });
+
+  it('holds nothing when there is nothing to record, or only an empty list', () => {
+    const form = draftOf(reading({ transactions: [], last4: '4321' }, { nothingToRecord: 'A form.' }), 'A form with a box for your number');
+    expect(form.sections).toEqual([]);
+    expect(form.numbersInDoubt).toBeUndefined();
+    expect(assessNovelty([pending(form)], store).size).toBe(1);
   });
 
   it('marks a draft made before, keeping your account and changes', () => {
@@ -283,7 +379,8 @@ describe('with a store', () => {
     const unsure = draftOf(figures('4321'));
     expect(unsure.figures[0]).toMatchObject({ numberNotPrinted: '4321' });
     expect(unsure.figures[0]!.accountId).toBeUndefined();
-    expect(unsure.notes.join()).toMatch(/Interest: its account number was read as ending 4321/);
+    expect(unsure.numbersInDoubt).toEqual(['4321']);
+    expect(unsure.notes.join()).toMatch(/read as ending 4321 isn’t in the document’s own text/);
     expect(draftIsClean(unsure).reasons.join()).toMatch(/account number/);
   });
 
@@ -303,7 +400,15 @@ describe('with a store', () => {
     expect(now.draftEditedAt).toBe(stamp);
     // A quick commit from a page opened before is refused; so is learning the number from its draft.
     await expect(svc.commit(waiting.id)).rejects.toThrow(/check the account.*review page/);
-    await svc.commit(waiting.id, mine);
+    const unticked: Draft = { ...mine, sections: [{ ...mine.sections[0]!, transactions: mine.sections[0]!.transactions.map((x, n) => ({ ...x, include: n === 0 })) }] };
+    await expect(svc.commit(waiting.id, unticked)).rejects.toThrow(/now marked: check the account, then commit it again/);
+    expect(store.transactions('isa')).toEqual([]);
+    // The marked draft has your changes, and committing it is your answer.
+    const shown = svc.getPending(waiting.id)!.draft!;
+    expect(shown.numbersInDoubt).toEqual(['4321']);
+    expect(shown.sections[0]!.transactions.map((x) => x.include)).toEqual([true, false]);
+    await svc.commit(waiting.id, shown);
+    expect(store.transactions('isa')).toHaveLength(1);
     expect(store.account('isa')!.last4).toBeUndefined();
   });
 
@@ -328,6 +433,70 @@ describe('with a store', () => {
     const again = await svc.refreshDraft(record.id);
     expect(again.draft!.sections[0]).toMatchObject({ target: { mode: 'skip' }, numberNotPrinted: '2222' });
     expect(svc.readiness(again).ready).toBe(false);
+  });
+
+  it('a number only a reading set aside gave is kept with the import, so it is still held after a restart', async () => {
+    await store.setAccounts([acct('saver', 'savings', { name: 'Saver', institutionId: 'monzo', last4: '1111' })]);
+    const saver = reading({ institutionName: 'Monzo', accountName: 'Saver', accountType: 'savings', last4: null, runningBalanceOf: null }, { institutionName: 'Monzo' });
+    const work = new WorkArea(path.join(dir, 'work'));
+    await work.init();
+    await work.saveFile(doc, textPdf(PAGE));
+    const verification = { method: 'second-reading' as const, firstModel: 'a', secondModel: 'b', reasons: [], disagreements: [], kept: 'second' as const, numbersInDoubt: ['2222'] };
+    // A printed number on the reading kept, so its text is looked at too.
+    const withFigure = ExtractionSchema.parse({ ...saver, figures: [{ kind: 'interest_paid', label: 'Interest', amount: 5, taxYear: '2025/26', accountLast4: '8321' }] });
+    for (const [n, extra] of [[1, {}], [2, { draftEditedAt: stamp }]] as const) {
+      await work.saveRecord({ ...pending(buildDraft(withFigure, { store, document: doc, uploadedOn: '2026-05-02' })), id: `imp_20260502_12000${n}_aaaa`, ...extra, extraction: { warnings: [], engine: 'claude-cli', raw: withFigure, alternative: withFigure, verification } });
+    }
+    const svc = new ImportService(store, loadConfig({ FINANCE_DATA_DIR: path.join(dir, 'data'), FINANCE_WORK_DIR: path.join(dir, 'work'), FINANCE_WATCH: '0' }), work);
+    await svc.init();
+    const [plain, edited] = [svc.getPending('imp_20260502_120001_aaaa')!, svc.getPending('imp_20260502_120002_aaaa')!];
+    expect(plain.draft).toMatchObject({ numbersInDoubt: ['2222'], sections: [{ target: { mode: 'skip' }, numberNotPrinted: '2222' }] });
+    // Changed by you: marked, with its account as it was.
+    expect(edited.draft).toMatchObject({ numbersInDoubt: ['2222'], sections: [{ target: { mode: 'existing', accountId: 'saver' }, numberNotPrinted: '2222' }] });
+    for (const r of [plain, edited]) expect(svc.readiness(r).ready).toBe(false);
+    expect((await svc.commitReady()).committed).toEqual([]);
+  });
+
+  it.each(['accepted', 'rejected'] as const)('keeps the discarded reading’s doubt when the fallback is %s', async (outcome) => {
+    const useFallback = outcome === 'accepted';
+    const first = reading({ last4: useFallback ? '2222' : '8321' });
+    const work = new WorkArea(path.join(dir, 'work'));
+    await work.init();
+    await work.saveFile(doc, textPdf(PAGE));
+    await work.saveRecord({ ...pending(draftOf(first)), extraction: { warnings: [], engine: 'inference', raw: first } });
+    const config = loadConfig({ FINANCE_DATA_DIR: path.join(dir, 'data'), FINANCE_WORK_DIR: path.join(dir, 'work'), FINANCE_WATCH: '0' });
+    const svc = new ImportService(store, config, work, undefined, new ModelRuntime(new ModelRegistry()));
+    await svc.init();
+    const record = svc.getPending('imp_20260502_120000_aaaa')!;
+    const verifier = svc as unknown as {
+      resolveUsableProvider: () => Promise<{ meta: { id: string; label: string; destinationKey: string } }>;
+      verifyReading: (record: ImportRecord, first: EngineResult, options: { read: TaskChoice; check: TaskChoice; readWith: (choice: TaskChoice) => Promise<EngineResult> }) => Promise<{ draft: Draft; alternative: EngineResult['extraction']; result: EngineResult; verification: ImportRecord['extraction']['verification'] }>;
+    };
+    vi.spyOn(verifier, 'resolveUsableProvider').mockResolvedValue({ meta: { id: 'claude-cli', label: 'Claude', destinationKey: 'anthropic' } });
+    const choice: TaskChoice = { engine: 'inference', model: 'vision-extract', thinking: true, effort: 'high', fallback: true, claudeFor: [] };
+    const result = (extraction: EngineResult['extraction'], warnings: string[]): EngineResult => ({ extraction, warnings, durationMs: 1 });
+    const primary = result(reading({ last4: null }), ['Primary check found a problem']);
+    const fallback = useFallback ? result(reading({ last4: null }), []) : result(reading({ last4: '2222' }), ['Fallback found a problem', 'Another fallback problem']);
+    const readWith = vi.fn().mockResolvedValueOnce(primary).mockResolvedValueOnce(fallback);
+    const checked = await verifier.verifyReading(record, result(first, ['First reading found a problem']), { read: choice, check: choice, readWith });
+    expect(readWith).toHaveBeenCalledTimes(2);
+    expect(checked.verification?.byClaude ?? false).toBe(useFallback);
+    expect(checked.result.extraction.accounts[0]!.last4).toBeNull();
+    expect(checked.alternative.accounts[0]!.last4).toBe(useFallback ? null : '8321');
+    expect(checked.verification?.numbersInDoubt).toEqual(['2222']);
+    expect(checked.draft.numbersInDoubt).toEqual(['2222']);
+  });
+
+  it('an import whose only number in doubt is one a reading set aside gave is held after a restart, without its text', async () => {
+    const saver = reading({ last4: null });
+    const work = new WorkArea(path.join(dir, 'work'));
+    await work.init();
+    await work.saveFile(doc, textPdf(PAGE));
+    const verification = { method: 'second-reading' as const, firstModel: 'a', secondModel: 'b', reasons: [], disagreements: [], kept: 'second' as const, numbersInDoubt: ['2222'] };
+    await work.saveRecord({ ...pending(draftOf(saver)), extraction: { warnings: [], engine: 'claude-cli', raw: saver, alternative: saver, verification } });
+    const svc = new ImportService(store, loadConfig({ FINANCE_DATA_DIR: path.join(dir, 'data'), FINANCE_WORK_DIR: path.join(dir, 'work'), FINANCE_WATCH: '0' }), work);
+    await svc.init();
+    expect(svc.getPending('imp_20260502_120000_aaaa')!.draft!.numbersInDoubt).toEqual(['2222']);
   });
 
   it('an import already waiting is checked when the app starts, with no model, and is never ready to commit', async () => {

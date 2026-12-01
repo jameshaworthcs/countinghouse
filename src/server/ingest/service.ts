@@ -34,7 +34,7 @@ import type { SessionRecord } from '../../shared/sessions';
 import type { SessionLog, TranscriptSink } from '../sessions';
 import { StoreError, type ImportSummary, type Store } from '../store';
 import { coveredSpans } from '../../shared/coverage';
-import { hasNotPrinted, markNotPrinted, withPrintedNumbers } from './account-number';
+import { hasNumberInDoubt, markNotPrinted, numbersInDoubt } from './account-number';
 import { readEmptyList, readsNothing, type EmptyList } from './empty-list';
 import { GOVUK_ENGINE_VERSION, pdfText, readGovUkPage } from './govuk';
 import { PAYSLIP_ENGINE_VERSION, readPayslipPage } from './payslips';
@@ -1069,13 +1069,14 @@ export class ImportService extends EventEmitter {
    */
   private rebuild(record: ImportRecord, batch: BatchEvidence | undefined): Draft {
     const raw = record.extraction.raw!;
-    const draft = this.draftOf(record, { extraction: raw, warnings: record.extraction.warnings }, batch, record.extraction.alternative);
+    const draft = this.draftOf(record, { extraction: raw, warnings: record.extraction.warnings }, batch, record.extraction.alternative, record.extraction.verification?.numbersInDoubt);
     const v = record.extraction.verification;
     const other = record.extraction.alternative;
     if (v?.method === 'second-reading' && v.secondModel && other) {
-      const otherDraft = this.draftOf(record, { extraction: other, warnings: [] }, batch, raw);
+      const otherDraft = this.draftOf(record, { extraction: other, warnings: [] }, batch, raw, v.numbersInDoubt);
       const [first, second] = [shortModel(v.firstModel), shortModel(v.secondModel)];
-      markDisagreements(draft, compareReadings(otherDraft, draft, v.kept === 'second' ? { first, second } : { first: second, second: first }).rowNotes);
+      const names = v.kept === 'second' ? { first, second } : { first: second, second: first };
+      markDisagreements(draft, compareReadings(otherDraft, draft, names, { first: other, second: raw }).rowNotes);
     }
     if (record.draft?.ocrText) draft.ocrText = record.draft.ocrText;
     if (record.draft?.candidates) draft.candidates = record.draft.candidates;
@@ -1335,8 +1336,16 @@ export class ImportService extends EventEmitter {
     const asked = draft ? keepLinks(record.draft, DraftSchema.parse(draft)) : record.draft;
     if (!asked) throw new StoreError('Nothing to commit', 409);
     const finalDraft = this.markNotPrinted(record, asked);
+    // A page opened before its numbers were checked sends a draft you have not seen marked: the marked
+    // one is kept, your changes with it, and the page shows it. Committing that is your answer.
+    if (finalDraft !== asked) {
+      record.draft = finalDraft;
+      if (draft) record.draftEditedAt = nowISO();
+      await this.save(record);
+      throw new StoreError('An account number read isn’t in the document’s own text. The import is now marked: check the account, then commit it again.', 409);
+    }
     // Only after you have looked: the review page sends the draft.
-    if (!draft && hasNotPrinted(finalDraft)) throw new StoreError('Its account number isn’t in the document’s own text: check the account, then commit it from its review page.', 409);
+    if (!draft && hasNumberInDoubt(finalDraft)) throw new StoreError('Its account number isn’t in the document’s own text: check the account, then commit it from its review page.', 409);
     // Rows another import has recorded since this draft was made are not recorded twice.
     const checked = recheckDraft(finalDraft, (accountId) => this.store.transactions(accountId));
     if (checked.toCheck.length) {
@@ -1380,15 +1389,17 @@ export class ImportService extends EventEmitter {
     return committed;
   }
 
-  /** `other`: the other reading kept, which must agree before a page counts as an empty list, and whose doubts about account numbers are this one's too. */
-  private draftOf(record: ImportRecord, result: Pick<EngineResult, 'extraction' | 'warnings'>, batch?: BatchEvidence, other?: Extraction): Draft {
-    return buildDraft(result.extraction, { store: this.store, document: record.document, hintAccountId: record.hintAccountId, uploadedOn: record.createdAt.slice(0, 10), warnings: result.warnings, batch, emptyList: this.emptyListOf(record, [result.extraction, other]), pageText: this.pages.get(record.document.sha256)?.text, otherReading: other });
+  /** `other`: the other reading kept, which must agree before a page counts as an empty list, and whose doubts about account numbers are this one's too; `aside`: those only a reading set aside had. */
+  private draftOf(record: ImportRecord, result: Pick<EngineResult, 'extraction' | 'warnings'>, batch?: BatchEvidence, other?: Extraction, aside?: readonly string[]): Draft {
+    return buildDraft(result.extraction, { store: this.store, document: record.document, hintAccountId: record.hintAccountId, uploadedOn: record.createdAt.slice(0, 10), warnings: result.warnings, batch, emptyList: this.emptyListOf(record, [result.extraction, other]), pageText: this.pages.get(record.document.sha256)?.text, otherReadings: { other, aside } });
   }
 
   /** A draft with the account numbers its PDF's text does not print marked (./account-number.ts). */
   private markNotPrinted(record: ImportRecord, draft: Draft): Draft {
-    const { raw, alternative } = record.extraction;
-    return markNotPrinted(draft, this.pages.get(record.document.sha256)?.text, raw, alternative);
+    const { raw, alternative, verification } = record.extraction;
+    // An empty list's account is its page's own, whatever the readings gave.
+    if (raw && this.emptyListOf(record, [raw, alternative])) return draft;
+    return markNotPrinted(draft, this.pages.get(record.document.sha256)?.text, raw, { other: alternative, aside: verification?.numbersInDoubt });
   }
 
   /** What the PDF's text says of its empty list, when every reading of it agrees. */
@@ -1453,12 +1464,13 @@ export class ImportService extends EventEmitter {
       // Without a second reading the first stands; the review page says it is unchecked.
       return { result: first, draft: firstDraft, otherCostUsd: 0, alternative: undefined, verification: { method: 'second-reading' as const, firstModel, ...firstInference, secondModel: choiceName(opts.check), reasons, disagreements: [], kept: 'first' as const, error: (err as Error).message.slice(0, 300) } };
     }
-    let secondDraft = this.draftOf(record, second, opts.batch);
-    let a2 = this.assess(record, secondDraft, second.warnings, opts.sheets);
+    const secondDraft = this.draftOf(record, second, opts.batch);
+    const a2 = this.assess(record, secondDraft, second.warnings, opts.sheets);
     let kept = chooseReading(a1, a2);
     let escalatedChoice: TaskChoice | undefined;
     let byClaude = false;
     let otherCost = 0;
+    let asideDoubts: string[] = [];
     // Both readings on the primary checker still fail a check, and checking may fall back: the
     // fallback provider reads it, and stands in for the second reading when it finds no more wrong
     // than the better of the two.
@@ -1472,20 +1484,18 @@ export class ImportService extends EventEmitter {
           const third = await opts.readWith(thirdChoice, 'second');
           const thirdDraft = this.draftOf(record, third, opts.batch);
           const a3 = this.assess(record, thirdDraft, third.warnings, opts.sheets);
-          if (chooseReading(best, a3) === 'second') {
-            // The reading not kept is set aside; the fallback reading is compared with the better one.
-            // A number only it gave that is not printed is still in doubt.
-            const aside = (kept === 'second' ? first : second).extraction;
-            const doubts = [...new Set(withPrintedNumbers(aside, this.pages.get(record.document.sha256)?.text).notPrinted.values())];
+          // Keep the doubts from whichever reading is set aside, including a rejected fallback.
+          const useFallback = chooseReading(best, a3) === 'second';
+          const aside = useFallback ? (kept === 'second' ? first : second) : third;
+          asideDoubts = numbersInDoubt(aside.extraction, this.pages.get(record.document.sha256)?.text);
+          if (useFallback) {
             if (kept === 'second') {
               otherCost += first.costUsd ?? 0;
               first = second;
             }
             const fbName = providerNoticeName(fbProvider.meta, fbProvider.meta.id);
             const bothLocal = first.engine === 'inference' && second.engine === 'inference';
-            second = { ...third, notices: [`${bothLocal ? 'Both readings by the local model' : 'Both readings'} failed a check, so ${fbName} read it too, as Settings → Models allows for checking.`, ...doubts.map((d) => `A reading set aside gave an account number ending ${d}, which isn’t in the document’s own text: check the account.`), ...(third.notices ?? [])] };
-            secondDraft = thirdDraft;
-            a2 = a3;
+            second = { ...third, notices: [`${bothLocal ? 'Both readings by the local model' : 'Both readings'} failed a check, so ${fbName} read it too, as Settings → Models allows for checking.`, ...(third.notices ?? [])] };
             kept = 'second';
             escalatedChoice = thirdChoice;
             byClaude = fbProvider.meta.destinationKey === 'anthropic';
@@ -1495,13 +1505,14 @@ export class ImportService extends EventEmitter {
         }
       }
     }
-    const firstFinal = this.draftOf(record, first, opts.batch, second.extraction);
-    secondDraft = this.draftOf(record, second, opts.batch, first.extraction);
+    const firstFinal = this.draftOf(record, first, opts.batch, second.extraction, asideDoubts);
+    const secondFinal = this.draftOf(record, second, opts.batch, first.extraction, asideDoubts);
     const stored = { first: readerName(opts.read, first), second: escalatedChoice ? readerName(escalatedChoice, second) : readerName(opts.check, second) };
     const names = { first: shortModel(stored.first), second: shortModel(stored.second) };
     if (names.first === names.second) names.second = `${names.second} (second reading)`;
-    const [keptResult, keptDraft, other, otherDraft] = kept === 'second' ? [second, secondDraft, first, firstFinal] : [first, firstFinal, second, secondDraft];
-    const cmp = kept === 'second' ? compareReadings(otherDraft, keptDraft, { first: names.first, second: names.second }) : compareReadings(otherDraft, keptDraft, { first: names.second, second: names.first });
+    const [keptResult, keptDraft, other, otherDraft] = kept === 'second' ? [second, secondFinal, first, firstFinal] : [first, firstFinal, second, secondFinal];
+    const comparisonNames = kept === 'second' ? names : { first: names.second, second: names.first };
+    const cmp = compareReadings(otherDraft, keptDraft, comparisonNames, { first: other.extraction, second: keptResult.extraction });
     markDisagreements(keptDraft, cmp.rowNotes);
     return {
       result: keptResult,
@@ -1515,6 +1526,7 @@ export class ImportService extends EventEmitter {
         ...(first.inference ? { firstInference: first.inference } : {}),
         ...(second.inference ? { secondInference: second.inference } : {}),
         ...(byClaude ? { byClaude: true } : {}),
+        ...(asideDoubts.length ? { numbersInDoubt: asideDoubts } : {}),
         reasons,
         disagreements: cmp.disagreements,
         kept,

@@ -2552,6 +2552,13 @@
             "byClaude": {
               "type": "boolean"
             },
+            "numbersInDoubt": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 6
+              }
+            },
             "reasons": {
               "default": [],
               "type": "array",
@@ -6633,6 +6640,13 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "numbersInDoubt": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 6
           }
         },
         "nothingToRecord": {

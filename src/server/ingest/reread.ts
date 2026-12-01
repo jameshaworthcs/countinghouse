@@ -3,6 +3,7 @@
 // you choose, as a recorded correction or a new row, and nothing is ever deleted. A CSV or
 // spreadsheet is parsed again on this machine, with the layout that fits it now.
 
+import { doubtNote } from './account-number';
 import type { RereadRow, RereadSection } from '../../shared/api';
 import { diffDays } from '../../shared/dates';
 import { descriptionKey } from '../../shared/merchants';
@@ -95,12 +96,12 @@ export function compareReading(store: Store, record: ImportRecord, draft: Draft,
   const sections: RereadSection[] = [];
   const seen = new Set<string>();
   const went = [...new Set([...(record.result?.accountIds ?? []), ...committedTo.values()])];
-  for (const s of draft.sections) {
-    if (!s.numberNotPrinted) continue;
-    notes.push(`The account number read now, ending ${s.numberNotPrinted}, isn’t in the document’s own text.${went.length > 1 ? ' This import went to more than one account, so nothing read now can be matched to them.' : ''}`);
+  // Which account each row is of can rest on the number (a statement split between linked accounts).
+  if (draft.numbersInDoubt?.length && went.length > 1) {
+    notes.push(`${doubtNote(draft.numbersInDoubt)} This import went to more than one account, so nothing read now can be matched to them.`);
+    return { sections, notes };
   }
-  // Which account each row is of rests on the number (a statement split between linked accounts).
-  if (went.length > 1 && draft.sections.some((s) => s.numberNotPrinted)) return { sections, notes };
+  if (draft.numbersInDoubt?.length) notes.push(doubtNote(draft.numbersInDoubt));
   for (const s of draft.sections) {
     const accountId = committedTo.get(s.key) ?? (s.target.mode === 'existing' ? s.target.accountId : undefined) ?? (record.result?.accountIds.length === 1 ? record.result.accountIds[0] : undefined);
     if (!accountId || !store.account(accountId)) {
