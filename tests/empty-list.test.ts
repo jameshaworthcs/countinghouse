@@ -2,10 +2,11 @@
 // docs/FORMULAS.md §3): its own text shows which account, which days and that there are no rows, so
 // those days are covered. Anything less covers nothing. All data here is invented.
 
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { coveredIntervals } from '../src/server/analytics/coverage';
 import { loadConfig } from '../src/server/config';
 import { transactionId } from '../src/server/ids';
@@ -20,6 +21,21 @@ import { Store } from '../src/server/store';
 import { coveredSpans } from '../src/shared/coverage';
 import { ExtractionSchema, type Account, type DocumentRef, type Draft, type ImportRecord } from '../src/shared/schema';
 import { textPdf } from './pdf';
+
+const hasPdftotext = (() => {
+  try {
+    execFileSync('pdftotext', ['-v'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+// With no pdftotext (CI), the app gets the text it gives for `textPdf(page())`, so what it does with
+// it is still tested. The one test of pdftotext itself is skipped.
+vi.mock('../src/server/ingest/govuk', async (original) => {
+  const actual = await original<typeof import('../src/server/ingest/govuk')>();
+  return { ...actual, pdfText: (file: string, cwd: string) => (hasPdftotext ? actual.pdfText(file, cwd) : Promise.resolve({ layout: text(page()), raw: text(page()) })) };
+});
 
 /** It is never committed without its review page. */
 const toReview = { ready: false, reasons: ['a page with no transactions: look at it beside its days'] };
@@ -48,7 +64,7 @@ describe('reading an empty list from the page’s text', () => {
     expect(readEmptyList(text(page({ headings: `   ${HEADINGS.replace(/ /g, '   ').replace('Settlement   Date', 'Settlement Date').replace('Running   Balance', 'Running Balance')}` })))).toEqual(found);
   });
 
-  it('reads the same from a real PDF', async () => {
+  it.skipIf(!hasPdftotext)('reads the same from a real PDF', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'finance-empty-pdf-'));
     try {
       const file = path.join(dir, 'page.pdf');
