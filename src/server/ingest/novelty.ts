@@ -11,7 +11,7 @@ import type { Store } from '../store';
 import { complement, coveredIntervals, wouldCover, type Interval } from '../analytics/coverage';
 import { sectionSpan } from '../../shared/coverage';
 import { addsAnything, detailToAdd, stillAdds, type DetailFields } from '../../shared/detail';
-import { hasNotPrinted } from './account-number';
+import { mayAddMore } from './account-number';
 import { candidateOf, classifyDuplicates, type DedupResult } from './dedup';
 import { sameHolding } from './match';
 import { sameMoney, sameText } from './verify';
@@ -255,7 +255,7 @@ export function assessNovelty(pending: ImportRecord[], store: Store, cannotCommi
     return coverage.get(accountId)!;
   };
   const candidates = pending
-    .filter((r) => r.status === 'review' && r.draft && !cannotCommit.has(r.id) && !hasNotPrinted(r.draft))
+    .filter((r) => r.status === 'review' && r.draft && !cannotCommit.has(r.id) && !mayAddMore(r.draft))
     .map((r) => ({ r, facts: factsOf(r, store, covered), doubtful: doubtful(r) }))
     .sort(
       (a, b) =>

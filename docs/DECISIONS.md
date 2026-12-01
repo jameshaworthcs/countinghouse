@@ -3761,4 +3761,7 @@ for nothing, so a new account was proposed.
   drafts changed before this, and quick commits from a page opened before it, were not checked;
   dates, sort codes, amounts and parts of references counted as numbers, and some spacing and dashes
   hid real ones; a figure left out still stopped "nothing new"; and a doubtful import could make a
-  clean copy "nothing new".
+  clean copy "nothing new". A second review stopped before its verdict (a usage limit). It had said only
+  that older drafts and "nothing new" had gaps. Checked here, and fixed: a draft changed before this
+  was not marked when only the other reading, or a tax figure, was in doubt; and an import whose
+  account was left to choose, or whose figure looked recorded already, could be "nothing new".

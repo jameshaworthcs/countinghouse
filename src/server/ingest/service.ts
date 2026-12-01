@@ -1387,7 +1387,8 @@ export class ImportService extends EventEmitter {
 
   /** A draft with the account numbers its PDF's text does not print marked (./account-number.ts). */
   private markNotPrinted(record: ImportRecord, draft: Draft): Draft {
-    return markNotPrinted(draft, this.pages.get(record.document.sha256)?.text);
+    const { raw, alternative } = record.extraction;
+    return markNotPrinted(draft, this.pages.get(record.document.sha256)?.text, raw, alternative);
   }
 
   /** What the PDF's text says of its empty list, when every reading of it agrees. */

@@ -183,6 +183,45 @@ describe('with a store', () => {
     expect(one.notes.join()).toMatch(/ending 4321/);
   });
 
+  it('marks a draft made before when only the other reading, or a tax figure, is in doubt', async () => {
+    await store.setAccounts([acct('saver', 'savings', { name: 'Saver', institutionId: 'monzo', last4: '1111' })]);
+    const before = { store, document: doc, uploadedOn: '2026-05-02' };
+    const saver = (last4: string | null) => reading({ institutionName: 'Monzo', accountName: 'Saver', accountType: 'savings', last4, runningBalanceOf: null }, { institutionName: 'Monzo' });
+    const old = buildDraft(saver(null), before);
+    expect(old.sections[0]!.target).toEqual({ mode: 'existing', accountId: 'saver' });
+    expect(markNotPrinted(old, 'Your Saver', saver(null), saver('2222')).sections[0]).toMatchObject({ target: { mode: 'existing', accountId: 'saver' }, numberNotPrinted: '2222' });
+    // Not when nothing is in doubt, and not twice.
+    expect(markNotPrinted(old, 'Your Saver', saver(null), saver(null))).toBe(old);
+    const once = markNotPrinted(old, 'Your Saver', saver(null), saver('2222'));
+    expect(markNotPrinted(once, 'Your Saver', saver(null), saver('2222'))).toBe(once);
+    // Only the account in doubt, of two.
+    const two = (last4: string) => ExtractionSchema.parse({ ...saver(null), accounts: [{ ...saver('1111').accounts[0]!, last4: null }, { ...saver(last4).accounts[0]!, accountName: 'Pot' }] });
+    const marked = markNotPrinted(buildDraft(two('2222'), before), 'Your Saver', two('2222'));
+    expect(marked.sections.map((s) => s.numberNotPrinted)).toEqual([undefined, '2222']);
+
+    const figure = ExtractionSchema.parse({ documentType: 'interest_certificate', accounts: [], figures: [{ kind: 'interest_paid', label: 'Interest', amount: 5, taxYear: '2025/26', accountLast4: '1111' }] });
+    const oldFigure = buildDraft(figure, before);
+    expect(oldFigure.figures[0]!.accountId).toBe('saver');
+    expect(draftIsClean(oldFigure).clean).toBe(true);
+    const held = markNotPrinted(oldFigure, 'A certificate', figure);
+    expect(held.figures[0]).toMatchObject({ accountId: 'saver', numberNotPrinted: '1111' });
+    expect(held.notes.join()).toMatch(/Interest: its account number was read as ending 1111/);
+    expect(draftIsClean(held).clean).toBe(false);
+  });
+
+  it('is never "nothing new" when the account is left for you to choose, or a figure looks recorded already', async () => {
+    await store.setAccounts([]);
+    const recorded = (d: Draft): Draft => ({ ...d, figures: d.figures.map((f) => ({ ...f, include: false, duplicateOf: 'fig_0123456789abcdef' })) });
+    const figures = (accountLast4: string | null) => [{ kind: 'interest_paid', label: 'Interest', amount: 5, taxYear: '2025/26', payer: 'Vanguard', accountLast4 }];
+    const section = recorded(draftOf(reading({ transactions: [], taxYearContributions: 100 }, { figures: figures(null) })));
+    expect(section.sections[0]).toMatchObject({ target: { mode: 'skip' }, numberNotPrinted: '4321' });
+    expect(assessNovelty([pending(section)], store).size).toBe(0);
+    const only = (accountLast4: string | null) => recorded(draftOf(reading({}, { accounts: [], figures: figures(accountLast4) })));
+    expect(assessNovelty([pending(only('4321'))], store).size).toBe(0);
+    // With no doubt, a figure recorded already is nothing new, as before.
+    expect(assessNovelty([pending(only(null))], store).size).toBe(1);
+  });
+
   it('marks a draft made before, keeping your account and changes', () => {
     const before = buildDraft(reading(), { store, document: doc, uploadedOn: '2026-05-02' });
     const mine: Draft = { ...before, sections: [{ ...before.sections[0]!, target: { mode: 'existing', accountId: 'isa' }, transactions: before.sections[0]!.transactions.map((t) => ({ ...t, include: false })) }] };

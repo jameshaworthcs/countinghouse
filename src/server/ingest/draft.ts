@@ -35,7 +35,7 @@ import { jobOfFigure, jobOfHmrc, matchEmployment, newEmploymentId, type JobIdent
 import { hmrcId, payslipId } from '../ids';
 import { earnedReplaced, inferPayroll } from '../analytics/earned';
 import type { Store } from '../store';
-import { printsEnding, withPrintedNumbers } from './account-number';
+import { figureDoubtNote, printsEnding, withPrintedNumbers } from './account-number';
 import { classifyDuplicates, storedTwice } from './dedup';
 import { EMPTY_LIST_PROVIDER, readsNothing, type EmptyList } from './empty-list';
 import { saysNothing } from '../../shared/merchants';
@@ -884,7 +884,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
   const hinted = ctx.hintAccountId ? store.account(ctx.hintAccountId) : undefined;
   const pensionHint = hinted && ACCOUNT_TYPE_META[hinted.type].pension && PROVIDER_DOCUMENTS.has(extraction.documentType) && extraction.accounts.length <= 1 ? hinted : undefined;
   const figures: DraftFigure[] = extraction.figures.map((f, fi) => {
-    if (notPrinted.has(f)) notes.push(`${f.label}: its account number was read as ending ${notPrinted.get(f)!}, which isn’t in the document’s own text, so it was not used to match the figure to an account. Check it against the document.`);
+    if (notPrinted.has(f)) notes.push(figureDoubtNote(f.label, notPrinted.get(f)!));
     // Matched by last 4 digits only when exactly one account has them.
     const byLast4 = f.accountLast4 ? store.accounts.filter((a) => a.last4 === f.accountLast4) : [];
     // Else the one account of the document's own with those digits, a new one included: an annual

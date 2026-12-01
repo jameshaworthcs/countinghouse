@@ -508,7 +508,8 @@ anything uses them:
 - The "Account number" check then warns. The document is read a second time (when checking is on),
   it is never "ready to commit" or "nothing new", and makes no other import "nothing new". It is
   committed only from its review page. A tax figure to be recorded is held the same way, but does
-  not ask for a second reading by itself.
+  not ask for a second reading by itself. An account left for you to choose, or a tax figure that
+  looks recorded already, is never "nothing new" either: it may be another account's.
 - **Read again after it was committed**: what was read is compared as usual when the import went to
   one account. When it went to more than one, nothing is offered, as the number may be what said
   which rows were whose.
@@ -517,8 +518,9 @@ anything uses them:
 - **With no text to check** (a picture, a scan, or no `pdftotext`), numbers are used as before.
 
 An import already waiting is checked when the app starts, with no model. If you have changed its
-draft, the number is only marked as doubtful (and taken off a new account it would set up): your
-account and changes stay (`markNotPrinted`). Nothing committed changes.
+draft, what is in doubt is only marked, as drafting it now would mark it (a doubt only the other
+reading has, and tax figures, included), and taken off a new account it would set up: your account
+and changes stay (`markNotPrinted`). Nothing committed changes.
 
 ## From extraction to draft
 

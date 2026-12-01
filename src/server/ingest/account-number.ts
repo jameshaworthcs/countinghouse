@@ -69,25 +69,59 @@ export function withPrintedNumbers(read: Extraction, text: string | undefined, o
   return { extraction: notPrinted.size ? { ...read, accounts, figures } : read, notPrinted };
 }
 
+/** Says which tax figure's account number is in doubt, beside the draft. */
+export const figureDoubtNote = (label: string, digits: string) =>
+  `${label}: its account number was read as ending ${digits}, which isn’t in the document’s own text, so it was not used to match the figure to an account. Check it against the document.`;
+
 /**
- * A draft made before numbers were checked, or sent by a page opened then, with those its text does
- * not print marked, so no account learns one. The account and everything else on it stay as you left them.
+ * A draft made before numbers were checked, or sent by a page opened then, with those in doubt
+ * marked as drafting it now would mark them (`reading` and `other`: the readings kept), so it is
+ * held and no account learns one. The account and everything else on it stay as you left them.
  */
-export function markNotPrinted(draft: Draft, text: string | undefined): Draft {
-  if (!text || !draft.sections.some((s) => missing(text, s.detected.last4))) return draft;
-  return {
-    ...draft,
-    sections: draft.sections.map((s) => {
-      const { last4, ...detected } = s.detected;
-      if (!missing(text, last4)) return s;
-      if (s.target.mode !== 'new' || s.target.account.last4 !== last4) return { ...s, detected, numberNotPrinted: last4 };
-      const { last4: _last4, ...account } = s.target.account;
-      return { ...s, detected, target: { ...s.target, account }, numberNotPrinted: last4 };
-    }),
-  };
+export function markNotPrinted(draft: Draft, text: string | undefined, reading?: Extraction, other?: Extraction): Draft {
+  if (!text) return draft;
+  const { extraction, notPrinted } = reading ? withPrintedNumbers(reading, text, other) : { extraction: undefined, notPrinted: new Map<ExtractedAccount | ExtractedFigure, string>() };
+  // A section is of the account in its place ("s1"); with one account, so is each part of it.
+  const accounts = extraction?.accounts ?? [];
+  const accountOf = (key: string) => (accounts.length === 1 ? accounts[0] : accounts[Number(/^s(\d+)$/.exec(key)?.[1] ?? -1)]);
+  let changed = false;
+  const sections = draft.sections.map((s) => {
+    const { last4, ...detected } = s.detected;
+    if (s.numberNotPrinted || s.fromSchedule) return s;
+    if (!last4) {
+      const account = accountOf(s.key);
+      const digits = account && notPrinted.get(account);
+      if (!digits) return s;
+      changed = true;
+      return { ...s, numberNotPrinted: digits };
+    }
+    if (!missing(text, last4)) return s;
+    changed = true;
+    if (s.target.mode !== 'new' || s.target.account.last4 !== last4) return { ...s, detected, numberNotPrinted: last4 };
+    const { last4: _last4, ...account } = s.target.account;
+    return { ...s, detected, target: { ...s.target, account }, numberNotPrinted: last4 };
+  });
+  const notes: string[] = [];
+  const figures = draft.figures.map((f) => {
+    const read = extraction?.figures[Number(/^f(\d+)$/.exec(f.key)?.[1] ?? -1)];
+    const digits = read && notPrinted.get(read);
+    if (!digits || f.numberNotPrinted) return f;
+    changed = true;
+    notes.push(figureDoubtNote(f.label, digits));
+    return { ...f, numberNotPrinted: digits };
+  });
+  return changed ? { ...draft, sections, figures, notes: [...draft.notes, ...notes] } : draft;
 }
 
-/** Does anything a draft would record rest on an account number its document's text does not print? */
+/** Does anything a draft would record rest on an account number in doubt? */
 export function hasNotPrinted(draft: Draft): boolean {
   return draft.sections.some((s) => s.target.mode !== 'skip' && s.numberNotPrinted) || draft.figures.some((f) => f.include && f.numberNotPrinted);
+}
+
+/**
+ * Could an account number in doubt change what a draft adds? An account left for you to choose
+ * counts, and a figure taken for one recorded already: it may be another account's.
+ */
+export function mayAddMore(draft: Draft): boolean {
+  return draft.sections.some((s) => s.numberNotPrinted) || draft.figures.some((f) => (f.include || f.duplicateOf) && f.numberNotPrinted);
 }
