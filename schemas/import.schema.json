@@ -4694,6 +4694,10 @@
               "matchReason": {
                 "type": "string"
               },
+              "numberNotPrinted": {
+                "type": "string",
+                "maxLength": 6
+              },
               "fromSchedule": {
                 "type": "boolean"
               },
@@ -5521,6 +5525,10 @@
                 "maxLength": 64,
                 "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
                 "description": "Stable, human-readable identifier (lowercase-hyphenated)"
+              },
+              "numberNotPrinted": {
+                "type": "string",
+                "maxLength": 6
               },
               "taxCode": {
                 "type": "string",

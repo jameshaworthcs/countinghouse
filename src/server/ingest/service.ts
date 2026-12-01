@@ -172,8 +172,8 @@ export class ImportService extends EventEmitter {
   private pending = new Map<string, ImportRecord>();
   /** Stored documents read again: the latest reading of each, kept in the work area. */
   private rereads = new Map<string, Reread>();
-  /** PDFs whose own text shows they list no transactions (./empty-list.ts), by their file's hash. */
-  private readonly emptyLists = new Map<string, EmptyList>();
+  /** PDFs' own text while they are drafted, and what it says when they list no transactions, by their file's hash. */
+  private readonly pages = new Map<string, { text: string; emptyList: EmptyList | null }>();
   private readonly limiter: Limiter;
   private readonly aborts = new Map<string, AbortController>();
 
@@ -200,7 +200,7 @@ export class ImportService extends EventEmitter {
       this.rereads.set(r.importId, r.status === 'running' ? { ...r, status: 'failed', error: 'Stopped when the app restarted: read it again.' } : r);
     }
     // A draft you changed is not drafted again, but what its page shows is still checked (readiness).
-    for (const r of this.pending.values()) if (r.status === 'review') await this.checkEmptyList(r);
+    for (const r of this.pending.values()) if (r.status === 'review') await this.checkPage(r);
     await this.redraftWaiting();
   }
 
@@ -217,7 +217,7 @@ export class ImportService extends EventEmitter {
     for (const r of waiting) {
       try {
         const batch = r.document.image ? await this.batchEvidence(r) : undefined;
-        await this.checkEmptyList(r);
+        await this.checkPage(r);
         // Committed, discarded, read again or changed by you while its page was looked at.
         if (this.pending.get(r.id) !== r || r.status !== 'review' || !r.extraction.raw || r.draftEditedAt) continue;
         const next = this.rebuild(r, batch);
@@ -596,7 +596,7 @@ export class ImportService extends EventEmitter {
       const p = path.join(scratch, 'document.pdf');
       await copyFile(source, p);
       files = [{ path: p, mediaType: 'application/pdf' }];
-      await this.findEmptyList(record.document, p);
+      await this.readPage(record.document, p);
     }
     const hint = record.hintAccountId ? this.store.account(record.hintAccountId) : undefined;
     const promptCtx = {
@@ -1040,7 +1040,7 @@ export class ImportService extends EventEmitter {
     const { draft: was, status } = record;
     const { raw } = record.extraction;
     const batch = await this.batchEvidence(record);
-    await this.checkEmptyList(record);
+    await this.checkPage(record);
     // Never over changes saved, or a new reading started, meanwhile.
     if (this.pending.get(id) !== record || record.status !== status || record.extraction.raw !== raw || record.draft !== was) throw new StoreError('This import changed while it was being drafted again.', 409);
     record.draft = this.rebuild(record, batch);
@@ -1317,7 +1317,7 @@ export class ImportService extends EventEmitter {
     const record = this.pending.get(id);
     if (!record) throw new StoreError('Unknown or already committed import', 404);
     if (record.status !== 'review') throw new StoreError(`Cannot commit an import that is ${record.status}.`, 409);
-    await this.checkEmptyList(record);
+    await this.checkPage(record);
     if (this.pending.get(id) !== record || (record.status as string) !== 'review') throw new StoreError('This import changed while it was being committed.', 409);
     const finalDraft = draft ? keepLinks(record.draft, DraftSchema.parse(draft)) : record.draft;
     if (!finalDraft) throw new StoreError('Nothing to commit', 409);
@@ -1343,6 +1343,7 @@ export class ImportService extends EventEmitter {
     const rowIds = new Map<string, string>();
     const committed = await commitDraft(this.store, { record, draft: empty.draft, workFile: this.work.filePath(record.document), rowIds, check });
     this.pending.delete(id);
+    this.pages.delete(record.document.sha256);
     await this.work.remove(record, [...this.pending.values()]);
     // Rows of other imports linked to this one's now link to what it recorded.
     await this.settleLinks(id, record.document.fileName, 'committed', rowIds);
@@ -1366,12 +1367,12 @@ export class ImportService extends EventEmitter {
 
   /** `other`: the other reading kept, which must agree before a page counts as an empty list. */
   private draftOf(record: ImportRecord, result: Pick<EngineResult, 'extraction' | 'warnings'>, batch?: BatchEvidence, other?: Extraction): Draft {
-    return buildDraft(result.extraction, { store: this.store, document: record.document, hintAccountId: record.hintAccountId, uploadedOn: record.createdAt.slice(0, 10), warnings: result.warnings, batch, emptyList: this.emptyListOf(record, [result.extraction, other]) });
+    return buildDraft(result.extraction, { store: this.store, document: record.document, hintAccountId: record.hintAccountId, uploadedOn: record.createdAt.slice(0, 10), warnings: result.warnings, batch, emptyList: this.emptyListOf(record, [result.extraction, other]), pageText: this.pages.get(record.document.sha256)?.text });
   }
 
   /** What the PDF's text says of its empty list, when every reading of it agrees. */
   private emptyListOf(record: ImportRecord, readings: (Extraction | undefined)[]): EmptyList | undefined {
-    const page = this.emptyLists.get(record.document.sha256);
+    const page = this.pages.get(record.document.sha256)?.emptyList;
     return page && readings.every((e) => !e || readsNothing(e, page)) ? page : undefined;
   }
 
@@ -1382,18 +1383,18 @@ export class ImportService extends EventEmitter {
     return { page: Boolean(page), ...emptyListDraft(this.store, draft, raw, page, { uploadedOn: record.createdAt.slice(0, 10), hintAccountId: record.hintAccountId }) };
   }
 
-  /** Look in a PDF's own text for a list of no transactions, for drafting it (`draftOf`). */
-  private async findEmptyList(document: Pick<ImportRecord['document'], 'sha256'>, file: string): Promise<void> {
-    if (this.emptyLists.has(document.sha256)) return;
+  /** A PDF's own text, for drafting it (`draftOf`): the account numbers it prints, and whether it lists no transactions. */
+  private async readPage(document: Pick<ImportRecord['document'], 'sha256'>, file: string): Promise<void> {
+    if (this.pages.has(document.sha256)) return;
     const text = await pdfText(file, path.dirname(file));
-    const found = text && readEmptyList(text.layout);
-    if (found) this.emptyLists.set(document.sha256, found);
+    if (text) this.pages.set(document.sha256, { text: text.layout, emptyList: readEmptyList(text.layout) });
   }
 
-  /** Before drafting a PDF again from its stored reading: only a reading that found nothing can be of an empty list. */
-  private async checkEmptyList(record: ImportRecord): Promise<void> {
+  /** Before drafting a PDF again from its stored reading: only for one its text can check. */
+  private async checkPage(record: ImportRecord): Promise<void> {
     const { raw, alternative } = record.extraction;
-    if (record.document.mediaType === 'application/pdf' && [raw, alternative].some((e) => e && readsNothing(e))) await this.findEmptyList(record.document, this.work.filePath(record.document));
+    const checked = (e: Extraction) => readsNothing(e) || e.accounts.some((a) => a.last4) || e.figures.some((f) => f.accountLast4);
+    if (record.document.mediaType === 'application/pdf' && [raw, alternative].some((e) => e && checked(e))) await this.readPage(record.document, this.work.filePath(record.document));
   }
 
   private assess(record: ImportRecord, draft: Draft, warnings: string[], sheets?: Sheet[]) {
@@ -1530,6 +1531,7 @@ export class ImportService extends EventEmitter {
     };
     const filed = await commitDraft(this.store, { record, draft, workFile: this.work.filePath(record.document), nothingNew: nothing.reason });
     this.pending.delete(id);
+    this.pages.delete(record.document.sha256);
     await this.work.remove(record, [...this.pending.values()]);
     await this.settleLinks(id, record.document.fileName, 'dismissed');
     this.emit('update', filed);
@@ -1565,7 +1567,7 @@ export class ImportService extends EventEmitter {
     };
     await this.work.saveFile(record.document, bytes);
     const batch = filed.extraction.raw ? await this.batchEvidence(record) : undefined;
-    await this.checkEmptyList(record);
+    await this.checkPage(record);
     // Opened twice at once: one import (save() lists it before its first wait).
     const opened = [...this.pending.values()].find((r) => r.document.sha256 === record.document.sha256 && r.status !== 'discarded');
     if (opened) return opened;
@@ -1666,6 +1668,7 @@ export class ImportService extends EventEmitter {
     if (!record) throw new StoreError('Unknown import', 404);
     this.aborts.get(id)?.abort();
     this.pending.delete(id);
+    this.pages.delete(record.document.sha256);
     await this.work.remove(record, [...this.pending.values()]);
     await this.settleLinks(id, record.document.fileName, 'discarded');
     this.emit('update', { ...record, status: 'discarded' });

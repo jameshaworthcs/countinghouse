@@ -3726,3 +3726,24 @@ not show an empty list.
   Left alone, as they are about every import and older than this: saves of one import to the work
   area can finish out of order, and choosing another account for a section with rows can undo a date
   changed before the answer comes.
+
+## 2026-12-01: An account number is used only if the PDF's own text prints it
+
+A reader gave one wrong digit in an account's last four, though its own remark had them right. The
+balances on every row added up, so nothing asked for a second reading, which would not have compared
+the number anyway. A different number rules an account out, so the rows recorded in the right one
+counted for nothing, and a new account was proposed.
+
+- **The text is looked in before anything uses the number** (`withPrintedNumbers`, docs/INGESTION.md,
+  "Account numbers"), so matching, linked accounts, tax figures and what an account learns all agree.
+- **Not found is a doubt, not an error.** Forms with the number in a box had the right digits, but
+  not in their text. So the number is never corrected to one that is printed. It is left out, the
+  account needs something else that vouches for it, and you look at it.
+- **Never a new account from it**: a second account is the harm this is for. When nothing vouches for
+  one of yours, you choose.
+- **It asks for a second reading**, as any failed check does, which may read the number right.
+- **The veto stays**: a number that is printed and differs still rules an account out, however many
+  rows match. Loosening it would put one account's rows in another.
+- Considered: comparing the numbers two readings give (most documents that add up have one reading,
+  and both can be wrong); a prompt rule (nothing would check it).
+- **No format change**: `numberNotPrinted` is an optional field of a draft's account and figure.

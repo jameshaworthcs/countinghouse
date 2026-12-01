@@ -124,7 +124,7 @@ describe('Claude sessions in the app', () => {
   };
   async function upload(name = 'statement.pdf'): Promise<ImportRecord> {
     const form = new FormData();
-    form.append('file', new Blob([textPdf(['Example Bank', 'Your statement', `Ref ${name}`])]), name);
+    form.append('file', new Blob([textPdf(['Example Bank', 'Your statement', 'Account ending 5678', `Ref ${name}`])]), name);
     const { results } = (await (await req('/api/imports', { method: 'POST', headers: CSRF, body: form })).json()) as { results: { id: string }[] };
     return until(
       () => get<ImportRecord>(`/api/imports/${results[0]!.id}`),

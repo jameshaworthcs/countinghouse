@@ -196,7 +196,7 @@ function covers(k: Fact, f: Fact): boolean {
 /** Not to be called empty: the reading itself needs a look. */
 function doubtful(r: ImportRecord): boolean {
   const v = r.extraction.verification;
-  return r.draft?.confidence === 'low' || r.extraction.warnings.length > 0 || Boolean(v?.disagreements.length) || Boolean(v?.error) || r.extraction.engine === 'ocr';
+  return r.draft?.confidence === 'low' || Boolean(r.draft?.sections.some((s) => s.numberNotPrinted) || r.draft?.figures.some((f) => f.numberNotPrinted)) || r.extraction.warnings.length > 0 || Boolean(v?.disagreements.length) || Boolean(v?.error) || r.extraction.engine === 'ocr';
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

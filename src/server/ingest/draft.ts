@@ -35,6 +35,7 @@ import { jobOfFigure, jobOfHmrc, matchEmployment, newEmploymentId, type JobIdent
 import { hmrcId, payslipId } from '../ids';
 import { earnedReplaced, inferPayroll } from '../analytics/earned';
 import type { Store } from '../store';
+import { printsEnding, withPrintedNumbers } from './account-number';
 import { classifyDuplicates, storedTwice } from './dedup';
 import { EMPTY_LIST_PROVIDER, readsNothing, type EmptyList } from './empty-list';
 import { saysNothing } from '../../shared/merchants';
@@ -55,6 +56,8 @@ export interface DraftContext {
   batch?: BatchEvidence | undefined;
   /** What its own text says when it is a page listing no transactions (empty-list.ts). */
   emptyList?: EmptyList | undefined;
+  /** A PDF's own text, when it has some: account numbers it does not print are not used (account-number.ts). */
+  pageText?: string | undefined;
 }
 
 /** Another screenshot of the same moment, on the same phone, that shows which account it is. */
@@ -377,8 +380,9 @@ export function emptyListDraft(store: Store, draft: Draft, extraction: Extractio
   return only([{ ...verified, ...(s!.coversFrom ? { coversFrom: s!.coversFrom } : {}), ...(s!.coversTo ? { coversTo: s!.coversTo } : {}) }]);
 }
 
-export function buildDraft(extraction: Extraction, ctx: DraftContext): Draft {
+export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
   const { store } = ctx;
+  const { extraction, notPrinted } = withPrintedNumbers(read, ctx.pageText);
   // Schedules (extract-15): the agreements they are, which the categoriser reads beside yours. Student
   // finance's lend and pay through your student loan, or one proposed for it.
   const statusAsOf = extraction.documentDate ?? ctx.document.capturedOn ?? ctx.uploadedOn;
@@ -415,7 +419,9 @@ export function buildDraft(extraction: Extraction, ctx: DraftContext): Draft {
   const { section: emptySection, note: emptyNote } = emptyListSection(store, extraction, ctx.emptyList, ctx);
   const empty = emptyNote ? undefined : emptySection;
   if (emptyNote) notes.push(emptyNote);
-  const entries = splitAtLinks(store, empty ? [] : extraction.accounts, (acc) => matchAccount({ institutionName: providerOf(acc, extraction), accountName: acc.accountName ?? undefined, accountType: acc.accountType ?? undefined, last4: acc.last4 ?? undefined, currency: acc.currency ?? undefined, recorded: recordedOf(acc) }, store.allAccounts, store.allInstitutions, extraction.accounts.length === 1 ? ctx.hintAccountId : undefined, held));
+  const matchEntry = (acc: ExtractedAccount) => matchAccount({ institutionName: providerOf(acc, extraction), accountName: acc.accountName ?? undefined, accountType: acc.accountType ?? undefined, last4: acc.last4 ?? undefined, currency: acc.currency ?? undefined, recorded: recordedOf(acc) }, store.allAccounts, store.allInstitutions, extraction.accounts.length === 1 ? ctx.hintAccountId : undefined, held);
+  // Linked accounts share a number, so one that may be misread splits nothing.
+  const entries = (empty ? [] : extraction.accounts).flatMap((acc): ReturnType<typeof splitAtLinks> => (notPrinted.has(acc) ? [{ acc }] : splitAtLinks(store, [acc], matchEntry)));
   for (const e of entries) if (e.note) notes.push(e.note);
 
   // Each account as the document shows it, and the account of yours it matches by what it shows.
@@ -478,6 +484,12 @@ export function buildDraft(extraction: Extraction, ctx: DraftContext): Draft {
       existing = batchAccount;
       batchMatch = { accountId: batchAccount!.id, importId: ctx.batch!.importId };
     }
+    // A number the PDF's text does not print was left out of the match. The account must be the one
+    // it was uploaded to, one whose own number is printed, or one with the number read: else it
+    // could be another at the same provider, so you choose, and none is set up by it.
+    const doubtful = notPrinted.get(acc);
+    const prints = (a: Account) => Boolean(a.last4 && printsEnding(ctx.pageText ?? '', a.last4));
+    if (doubtful && existing && existing.id !== hint && existing.last4 !== doubtful && !prints(existing)) existing = undefined;
     const provider = findInstitution(seenAs.institutionName) ?? (byBeside ? store.institution(byBeside.id) : undefined);
     const investing = provider?.kind === 'investment_platform' || provider?.kind === 'pension_provider';
     const fallbackType: AccountType = acc.holdings.length || investing ? 'stocks_isa' : 'current';
@@ -492,7 +504,7 @@ export function buildDraft(extraction: Extraction, ctx: DraftContext): Draft {
     const sameKind = !existing && !hint && !anonymous && onlyKind(detected) ? store.allAccounts.filter((a) => a.status !== 'closed' && fitsAccount(seenAs, a, store.allInstitutions)) : [];
     const target: DraftSection['target'] = existing
       ? { mode: 'existing', accountId: existing.id }
-      : anonymous || tied || sameKind.length
+      : anonymous || tied || sameKind.length || doubtful
         ? { mode: 'skip' }
         : { mode: 'new', account: proposeAccount(seenAs, store.allAccounts, fallbackType, store.allInstitutions) };
     const targetType: AccountType = existing?.type ?? (target.mode === 'new' ? target.account.type : detected.accountType ?? fallbackType);
@@ -775,7 +787,11 @@ export function buildDraft(extraction: Extraction, ctx: DraftContext): Draft {
       matchReason: byBatch
         ? batchReason(ctx.batch!, existing!)
         : existing
-          ? match.reason
+          ? doubtful
+            ? `${match.reason}. The number read, ending ${doubtful}, isn’t in the PDF’s text, so it was not used${prints(existing) && existing.last4 !== doubtful ? `; this account’s number, ending ${existing.last4}, is` : ''}`
+            : match.reason
+          : doubtful
+          ? `The number read, ending ${doubtful}, isn’t in the PDF’s text, so it was not used: choose the account`
           : anonymous
             ? 'Nothing on this screen says which account it is: choose it'
             : tied
@@ -789,7 +805,8 @@ export function buildDraft(extraction: Extraction, ctx: DraftContext): Draft {
                   : byBeside
                     ? `New account at ${byBeside.name}, like the ${byBeside.count === 1 ? 'account' : 'accounts'} beside it`
                     : 'New account',
-      ...(sameKind.length === 1 ? { suggestedAccountId: sameKind[0]!.id } : {}),
+      ...(doubtful ? { numberNotPrinted: doubtful } : {}),
+      ...(sameKind.length === 1 && !doubtful ? { suggestedAccountId: sameKind[0]!.id } : {}),
       currency,
       recordBalance: balance !== undefined,
       balanceDate,
@@ -861,6 +878,7 @@ export function buildDraft(extraction: Extraction, ctx: DraftContext): Draft {
   const hinted = ctx.hintAccountId ? store.account(ctx.hintAccountId) : undefined;
   const pensionHint = hinted && ACCOUNT_TYPE_META[hinted.type].pension && PROVIDER_DOCUMENTS.has(extraction.documentType) && extraction.accounts.length <= 1 ? hinted : undefined;
   const figures: DraftFigure[] = extraction.figures.map((f, fi) => {
+    if (notPrinted.has(f)) notes.push(`${f.label}: its account number was read as ending ${notPrinted.get(f)!}, which isn’t in the document’s own text, so it was not used to match the figure to an account. Check it against the document.`);
     // Matched by last 4 digits only when exactly one account has them.
     const byLast4 = f.accountLast4 ? store.accounts.filter((a) => a.last4 === f.accountLast4) : [];
     // Else the one account of the document's own with those digits, a new one included: an annual
@@ -868,7 +886,7 @@ export function buildDraft(extraction: Extraction, ctx: DraftContext): Draft {
     const inDocument = f.accountLast4 && byLast4.length !== 1 ? sections.filter((x) => x.detected.last4 === f.accountLast4) : [];
     const ownTarget = inDocument.length === 1 ? inDocument[0]!.target : undefined;
     const ownId = ownTarget?.mode === 'existing' ? ownTarget.accountId : ownTarget?.mode === 'new' ? ownTarget.account.id : undefined;
-    const account = byLast4.length === 1 ? byLast4[0] : ownId ? { id: ownId } : !f.accountLast4 && PENSION_KINDS.has(f.kind) ? pensionHint : undefined;
+    const account = byLast4.length === 1 ? byLast4[0] : ownId ? { id: ownId } : !f.accountLast4 && !notPrinted.has(f) && PENSION_KINDS.has(f.kind) ? pensionHint : undefined;
     const dup = store.figures.find(
       (x) =>
         x.kind === f.kind &&
@@ -903,6 +921,7 @@ export function buildDraft(extraction: Extraction, ctx: DraftContext): Draft {
       ...(f.payer ? { payer: f.payer } : {}),
       // A "reference" that is your National Insurance number is not the payer's: it is left out.
       ...(f.payerReference && !isNiNumber(f.payerReference) ? { payerReference: f.payerReference } : {}),
+      ...(notPrinted.has(f) ? { numberNotPrinted: notPrinted.get(f)! } : {}),
       ...(account ? { accountId: account.id } : {}),
       ...(taxCode && !earned ? { taxCode } : {}),
       ...(paidBy && paidBy !== f.payer ? { paidBy } : {}),
@@ -1175,6 +1194,7 @@ export function draftIsClean(draft: Draft): { clean: boolean; reasons: string[] 
   }
   if (!draft.sections.length && !draft.figures.length && !draft.hmrc?.length && !draft.payslips?.length && !draft.agreements?.length) reasons.push('nothing extracted');
   if (draft.jobs?.some((j) => j.target.mode === 'new' && [...draft.figures, ...(draft.hmrc ?? []), ...(draft.payslips ?? [])].some((x) => x.include && x.jobKey === j.key))) reasons.push('sets up a new job');
+  if (draft.figures.some((f) => f.include && f.numberNotPrinted)) reasons.push('a tax figure’s account number isn’t in the document’s own text');
   if (draft.figures.some((f) => f.include && f.replaces)) reasons.push('replaces earned pay recorded from an earlier upload');
   return { clean: reasons.length === 0, reasons: [...new Set(reasons)] };
 }

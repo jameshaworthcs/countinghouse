@@ -274,7 +274,7 @@ either way. Six rules are added to the prompt (`prompt.ts`), each with its part 
 3. **Otherwise the checking model reads the document again** (Settings → Models, `check-reading`: the
    the local model thinking by default; Opus for a document Claude read). That is when a check failed (balances that don't
    add up, wrong card signs, dates outside the period, rows the reader was unsure of, dropped
-   rows), or when some figures have nothing to be checked against:
+   rows, an account number the PDF's own text does not print), or when some figures have nothing to be checked against:
    - a feed screenshot with no balances;
    - a balance on its own;
    - contribution and allowance figures;
@@ -482,12 +482,36 @@ An import already waiting is drafted this way when the app starts, with no model
 changed its draft. One filed as "nothing new" can be opened again. Once its days are covered, the
 same page adds nothing new.
 
+### Account numbers
+
+A model can misread one digit of an account's number on a document whose balances all add up. A
+different number rules an account out, whatever its rows show, so the import would set up a second
+account. So each PDF's last four digits are looked for in its own text, read on this machine
+(`withPrintedNumbers`, `src/server/ingest/account-number.ts`), before anything uses them:
+
+- **Found** at the end of a number, with spaces or hyphens between its digits or with the rest of it
+  hidden ("••••8321"): used as before. The end of a date with slashes (02/05/2026) or of an amount,
+  and the pounds of one, do not count. Other digits can match by chance, such as the year in
+  "2 May 2026": the check can miss a misread number.
+- **Not found**: it may be misread, or right but in a picture or written in by hand, so it is not
+  corrected. It is left out of matching, linked accounts and tax figures, and no account learns it
+  (`numberNotPrinted` keeps it for you to see). The rest is matched without it. The account must be
+  the one the PDF was uploaded to, one whose own number the text prints, or one with the number read;
+  otherwise you choose. No new account is proposed.
+- The "Account number" check then warns: the document is read a second time (when checking is on),
+  and it is never "ready to commit" or "nothing new". A tax figure's is held the same way, but does
+  not ask for a second reading by itself.
+- **With no text to check** (a picture, a scan, or no `pdftotext`), numbers are used as before.
+
+An import already waiting is checked when the app starts, with no model, unless you have changed its
+draft. Nothing committed changes.
+
 ## From extraction to draft
 
 `src/server/ingest/draft.ts` does the following:
 
 - **Account matching** scores on last 4 digits (and a mismatch vetoes), provider, type, name
-  words and currency.
+  words and currency. Digits a PDF's own text does not print are not used ("Account numbers", below).
   - An account you pinned the upload to always wins.
   - Being your only open account of the detected type adds a little: apps rarely show their own
     name on screen. It is never enough on its own, and a closed account never has it.

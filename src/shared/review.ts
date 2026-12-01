@@ -94,6 +94,14 @@ export const isReinvested = (t: { description: string; type?: string | null | un
 export function sectionChecks(section: DraftSection, ctx: CheckContext): ReviewCheck[] {
   const out: ReviewCheck[] = [];
   const rows = section.transactions;
+  if (section.numberNotPrinted) {
+    out.push({
+      id: 'account-number',
+      status: 'warn',
+      title: 'The account number isn’t in the document’s own text',
+      detail: `It was read as ending ${section.numberNotPrinted}. It may be misread, or be in a picture or written in by hand, so it was not used to choose the account. Check the account against the document.`,
+    });
+  }
   // Rows from before the account opened or after it closed: another account's (one it carries on
   // from, under the same number), or a misread date.
   const early = rows.filter((t) => t.include && ctx.openedOn !== undefined && t.date < ctx.openedOn);

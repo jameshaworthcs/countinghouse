@@ -2417,6 +2417,11 @@ export const DraftSectionSchema = z.object({
   target: DraftTargetSchema,
   matchReason: z.string().optional(),
   /**
+   * The last four digits the reader gave, which the PDF's own text does not print: not in `detected`,
+   * and not used to match it (ingest/account-number.ts).
+   */
+  numberNotPrinted: z.string().max(6).optional(),
+  /**
    * Rows a document's schedules give, not a statement of the account: student finance's paid
    * instalments as its loan's movements. They cover no days of it, and have no balance to give.
    */
@@ -2573,6 +2578,8 @@ export const DraftFigureSchema = z.object({
   payer: z.string().optional(),
   payerReference: z.string().optional(),
   accountId: SlugSchema.optional(),
+  /** The last four digits read of its account's number, which the PDF's own text does not print: not used. */
+  numberNotPrinted: z.string().max(6).optional(),
   taxCode: z.string().max(20).optional(),
   /** `earned_pay`: the employer as its payslips name it (FORMULAS.md §17). */
   paidBy: z.string().max(200).optional(),

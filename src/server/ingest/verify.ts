@@ -10,7 +10,7 @@ import { payslipAddsUp, payslipFigures, payslipProblems } from './payslips';
 import type { TimesheetCheck } from './timesheet';
 
 /** Checks whose failure means a figure was probably misread. */
-const READING_CHECKS = new Set(['reconcile', 'totals', 'period', 'future', 'balance-date', 'card-signs', 'uncertain', 'holdings']);
+const READING_CHECKS = new Set(['reconcile', 'totals', 'period', 'future', 'balance-date', 'card-signs', 'uncertain', 'holdings', 'account-number']);
 
 const norm = (s: string) =>
   s
