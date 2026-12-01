@@ -2,6 +2,7 @@ import { Archive, ChevronRight, CircleCheck, CircleDashed, CopyCheck, FileImage,
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router';
 import type { CaptureAskView, CaptureItemView, CaptureResponse, ImportHistoryResponse, ImportListResponse, MonthlyChecklistResponse, SystemResponse } from '../../shared/api';
+import { coveredSpans } from '../../shared/coverage';
 import type { ImportRecord } from '../../shared/schema';
 import { resolveFallbackTarget, resolveTask } from '../../shared/tasks';
 import { Badge, Button, Callout, Card, Checkbox, EmptyState, Input, Loading, PageHeader, Pager, StatusBadge, useDebounced, useToast } from '../components/ui';
@@ -49,10 +50,13 @@ export function importStatus(r: Pick<ImportRecord, 'status'> & { nothingNew?: un
 
 function describeDraft(p: Pending, accountName: (id: string) => string): string {
   if (!p.draft) return '';
+  const { documentType } = p.draft;
   const parts = p.draft.sections.map((s) => {
     const name = s.target.mode === 'existing' ? accountName(s.target.accountId) : s.target.mode === 'new' ? `new: ${s.target.account.name}` : 'skipped';
     const n = s.transactions.filter((t) => t.include).length;
     const bits = [n ? plural(n, 'transaction') : '', s.recordBalance && s.balance !== undefined ? money(s.balance) : ''].filter(Boolean);
+    // With nothing else to record, the days it covers.
+    if (!bits.length) bits.push(...coveredSpans({ documentType, sections: [s] }).map((span) => `covers ${span}`));
     return `${name}${bits.length ? ` (${bits.join(', ')})` : ''}`;
   });
   if (p.draft.figures.length) parts.push(plural(p.draft.figures.length, 'tax figure'));

@@ -2,7 +2,7 @@
 // propose a new one), categorise, flag duplicates and transfers, resolve the balance date.
 
 import { ACCOUNT_TYPE_META, balanceModeOf, sideOf } from '../../shared/accounts';
-import { findInstitution } from '../../shared/institutions';
+import { catalogInstitution, findInstitution } from '../../shared/institutions';
 import { fallbackPayeeOf, isWrapperAccount, transferLegCategory, type Categoriser, type CategoriseResult } from '../../shared/categorise';
 import { AGREEMENT_RECEIPT_DAYS } from '../../shared/agreements';
 import { addDays, dateOf, diffDays, formatDate, today } from '../../shared/dates';
@@ -30,12 +30,13 @@ import { isNiNumber, withoutNiNumbers } from '../../shared/privacy';
 import { DraftSchema, WorkDetailSchema, type DetailField, type DraftJob, type Employment, type WorkDetail } from '../../shared/schema';
 import { isPayslipFigure, payeReference, payerKey } from '../analytics/sources';
 import { STATEMENT_CYCLE_DAYS } from '../analytics/coverage';
-import { periodFromRows } from '../../shared/coverage';
+import { periodFromRows, sectionSpan } from '../../shared/coverage';
 import { jobOfFigure, jobOfHmrc, matchEmployment, newEmploymentId, type JobIdentity } from '../employments';
 import { hmrcId, payslipId } from '../ids';
 import { earnedReplaced, inferPayroll } from '../analytics/earned';
 import type { Store } from '../store';
 import { classifyDuplicates, storedTwice } from './dedup';
+import { EMPTY_LIST_PROVIDER, readsNothing, type EmptyList } from './empty-list';
 import { saysNothing } from '../../shared/merchants';
 import { isCancelled, isReinvested } from '../../shared/review';
 import { dateFromFileName, dateRangeFromFileName } from './images';
@@ -52,6 +53,8 @@ export interface DraftContext {
   warnings?: string[];
   /** The account a screenshot taken and uploaded with this one shows (ImportService.batchEvidence). */
   batch?: BatchEvidence | undefined;
+  /** What its own text says when it is a page listing no transactions (empty-list.ts). */
+  emptyList?: EmptyList | undefined;
 }
 
 /** Another screenshot of the same moment, on the same phone, that shows which account it is. */
@@ -301,6 +304,79 @@ export function recordedEvidence(store: Store, acc: Pick<ExtractedAccount, 'tran
   return out;
 }
 
+/**
+ * The section an empty list gives: the days it covers for one account of yours, and nothing to
+ * record. Only when the reading found nothing too, so the two agree.
+ * - The account is the one with the page's own number, kind and currency, at the provider whose
+ *   layout it is; one recorded with no provider must name it ("ii Example"). Never a new account,
+ *   a choice between two, or another than the one it was uploaded to.
+ * - It covers to the day before it was viewed, a day not over then.
+ * - Payments recorded on those days say the list is wrong (saved before it had loaded): the note
+ *   says so, and its days cannot be recorded.
+ */
+function emptyListSection(store: Store, extraction: Extraction, page: EmptyList | undefined, ctx: Pick<DraftContext, 'uploadedOn' | 'hintAccountId'>): { section?: DraftSection; note?: string } {
+  if (!page || !readsNothing(extraction, page) || page.viewedOn > ctx.uploadedOn) return {};
+  const provider = catalogInstitution(EMPTY_LIST_PROVIDER)!;
+  const detected = { institutionName: provider.name, accountName: page.name, accountType: page.type, last4: page.last4, currency: page.currency };
+  const fits = (a: Account) => a.last4 === page.last4 && a.currency === page.currency && fitsAccount({ ...detected, accountName: undefined }, a, store.allInstitutions) && (a.institutionId === provider.id || [a.name, ...a.aliases].some((n) => /^\s*ii\b|\binteractive\s*investor\b/i.test(n)));
+  const [account, another] = store.allAccounts.filter(fits);
+  if (!account || another || (ctx.hintAccountId && ctx.hintAccountId !== account.id)) return {};
+  const to = page.to >= page.viewedOn ? addDays(page.viewedOn, -1) : page.to;
+  if (page.from > to) return {};
+  const range = `${formatDate(page.from)} to ${formatDate(page.to)}`;
+  const recorded = store.transactions(account.id).filter((t) => t.date >= page.from && t.date <= to).length;
+  const note = recorded
+    ? `The page lists no transactions for ${range}, but ${account.name} has ${recorded === 1 ? '1 payment' : `${recorded} payments`} recorded on those days. It may have been saved before its list had loaded, so those days are not counted as covered.`
+    : undefined;
+  return {
+    ...(note ? { note } : {}),
+    section: {
+      key: 's0',
+      detected,
+      target: { mode: 'existing', accountId: account.id },
+      matchReason: `Matched by the number ending ${page.last4} in the page’s own text`,
+      currency: page.currency,
+      recordBalance: false,
+      recordHoldings: false,
+      transactions: [],
+      holdings: [],
+      coversFrom: page.from,
+      coversTo: to,
+      coversWhy: `The page lists no transactions for ${range}${to !== page.to ? `; it was viewed on ${formatDate(page.viewedOn)}, a day not over then, so it covers to ${formatDate(to)}` : ''}.`,
+    },
+  };
+}
+
+/**
+ * What committing a draft of an empty list records, or why it cannot be: made again from what the
+ * page shows, as you can change the account and the dates, and another import can have recorded
+ * payments since. The draft can only narrow or clear its dates, or leave it out; nothing else on it
+ * is recorded. Any other draft is as it is, unless it has days with no rows and no such page.
+ */
+export function emptyListDraft(store: Store, draft: Draft, extraction: Extraction | undefined, page: EmptyList | undefined, ctx: Pick<DraftContext, 'uploadedOn' | 'hintAccountId'>): { draft: Draft } | { problem: string } {
+  const asked = draft.sections.filter((s) => s.target.mode !== 'skip');
+  const unproven = 'The page’s own text does not show an empty list for one of your accounts, so its days cannot be recorded: clear a date, or leave it out.';
+  if (!page || !extraction) {
+    return asked.some((s) => !s.transactions.length && (s.coversFrom !== undefined || s.coversTo !== undefined) && sectionSpan(s, draft.documentType)) ? { problem: unproven } : { draft };
+  }
+  const { jobs: _jobs, hmrc: _hmrc, payslips: _payslips, agreements: _agreements, ...rest } = draft;
+  const only = (sections: DraftSection[]) => ({ draft: { ...rest, figures: [], sections } });
+  if (!asked.length) return only(draft.sections);
+  const { section, note } = emptyListSection(store, extraction, page, ctx);
+  if (!section || section.target.mode !== 'existing') return { problem: 'The page’s own text does not show which one of your accounts it is of now: leave it out.' };
+  const [s, another] = asked;
+  const { accountId } = section.target;
+  if (another || s!.target.mode !== 'existing' || s!.target.accountId !== accountId) return { problem: `The page is of ${store.account(accountId)?.name ?? accountId}: import it into that account, or leave it out.` };
+  const { coversFrom, coversTo, ...verified } = section;
+  // With either date empty it records no days, so there are none to check.
+  const recordsDays = s!.coversFrom !== undefined && s!.coversTo !== undefined;
+  if (recordsDays && note) return { problem: `${note} Clear a date to record none, or leave it out.` };
+  if (recordsDays && (s!.coversFrom! < coversFrom! || s!.coversTo! > coversTo!)) {
+    return { problem: `The page shows no transactions only from ${formatDate(coversFrom!)} to ${formatDate(coversTo!)}: its dates can be narrowed, not widened.` };
+  }
+  return only([{ ...verified, ...(s!.coversFrom ? { coversFrom: s!.coversFrom } : {}), ...(s!.coversTo ? { coversTo: s!.coversTo } : {}) }]);
+}
+
 export function buildDraft(extraction: Extraction, ctx: DraftContext): Draft {
   const { store } = ctx;
   // Schedules (extract-15): the agreements they are, which the categoriser reads beside yours. Student
@@ -335,7 +411,11 @@ export function buildDraft(extraction: Extraction, ctx: DraftContext): Draft {
   // What your accounts have recorded of each account it shows: worked out once for each.
   const evidence = new Map<ExtractedAccount, Map<string, RecordedEvidence>>();
   const recordedOf = (acc: ExtractedAccount) => evidence.get(acc) ?? evidence.set(acc, recordedEvidence(store, acc, txByAmount)).get(acc)!;
-  const entries = splitAtLinks(store, extraction.accounts, (acc) => matchAccount({ institutionName: providerOf(acc, extraction), accountName: acc.accountName ?? undefined, accountType: acc.accountType ?? undefined, last4: acc.last4 ?? undefined, currency: acc.currency ?? undefined, recorded: recordedOf(acc) }, store.allAccounts, store.allInstitutions, extraction.accounts.length === 1 ? ctx.hintAccountId : undefined, held));
+  // A page whose own text shows it lists no transactions gives the days it covers, and nothing else.
+  const { section: emptySection, note: emptyNote } = emptyListSection(store, extraction, ctx.emptyList, ctx);
+  const empty = emptyNote ? undefined : emptySection;
+  if (emptyNote) notes.push(emptyNote);
+  const entries = splitAtLinks(store, empty ? [] : extraction.accounts, (acc) => matchAccount({ institutionName: providerOf(acc, extraction), accountName: acc.accountName ?? undefined, accountType: acc.accountType ?? undefined, last4: acc.last4 ?? undefined, currency: acc.currency ?? undefined, recorded: recordedOf(acc) }, store.allAccounts, store.allInstitutions, extraction.accounts.length === 1 ? ctx.hintAccountId : undefined, held));
   for (const e of entries) if (e.note) notes.push(e.note);
 
   // Each account as the document shows it, and the account of yours it matches by what it shows.
@@ -858,7 +938,7 @@ export function buildDraft(extraction: Extraction, ctx: DraftContext): Draft {
   // An account the document only mentions (the account on an interest certificate, say) has
   // nothing to import: leave it out rather than offer to create it.
   // A statement period in which nothing moved is kept: it covers those days.
-  const importable = sections.filter(
+  const importable = empty ? [empty] : sections.filter(
     (s) =>
       s.transactions.length ||
       s.holdings.length ||

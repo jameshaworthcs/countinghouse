@@ -2,8 +2,8 @@
 // (docs/FORMULAS.md §3, "Balance evidence").
 
 import type { CoverageGapView } from './api';
-import { addDays, addMonths, startOfMonth, type ISODate } from './dates';
-import type { DraftSection } from './schema';
+import { addDays, addMonths, formatSpan, startOfMonth, type ISODate } from './dates';
+import type { Draft, DraftSection } from './schema';
 
 /**
  * The last day "confirm all" reaches: the end of the month before last. Every monthly statement
@@ -63,4 +63,17 @@ export function sectionSpan(
   const to = s.coversTo && (!readTo || s.coversTo > readTo) ? s.coversTo : readTo;
   if (!from || !to || from > to) return null;
   return { from, to, fromStated: Boolean((s.periodStart && !periodFromRows(documentType)) || s.coversFrom) };
+}
+
+/**
+ * The days committing a draft covers, in words: one stretch for each section, the same stretch once.
+ * Not a section's that could run on from the statement before it (analytics/coverage.ts, `runsOn`):
+ * which days those are depends on what else is recorded.
+ */
+export function coveredSpans(draft: Pick<Draft, 'documentType' | 'sections'>): string[] {
+  const spans = draft.sections.flatMap((s) => {
+    const span = s.target.mode === 'skip' ? null : sectionSpan(s, draft.documentType);
+    return span && (span.fromStated || s.openingBalance === undefined) ? [formatSpan(span.from, span.to)] : [];
+  });
+  return [...new Set(spans)];
 }

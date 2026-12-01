@@ -57,13 +57,18 @@ in this order:
 **Coverage of an account** (`coveredIntervals` in `analytics/coverage.ts`), whatever kind of
 account it is, is the union of intervals:
 
-- each committed import's statement period for the account (`periodStart`–`periodEnd`), or the
+- each committed import's (never one dismissed as "nothing new", which records nothing) statement
+  period for the account (`periodStart`–`periodEnd`), or the
   span of its rows (a statement with an opening balance and no rows: its closing day). A draft
   keeps a period only with rows, an opening balance, or (a statement, not a picture of one, with no
   rows) printed totals of nothing in and nothing out ("You have no transactions to display"): a
   page that gives none of these (a loan's balance with a "since 6 April" summary) has none, so it
   covers no days. A statement period in which nothing moved is kept with no balance when none is
   printed, and covers its days;
+  - a page whose own text shows it lists no transactions for one of your accounts covers the range it
+    lists, to the day before it was viewed when the range reaches that day (`emptyListSection`;
+    docs/INGESTION.md, "An empty list of transactions"). A picture of a list never does, nor one for
+    an account with payments recorded on those days, checked again when it is committed;
   - a document that does not print its period (an export, a screenshot of a list) covers from its
     first row to its last, widened to the range its section gives (`coversFrom`, `coversTo`;
     `sectionSpan` in `shared/coverage.ts`). The draft proposes it from the range in an export's

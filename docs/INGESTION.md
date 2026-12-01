@@ -342,7 +342,8 @@ on every import):
   "statement date" (the day it was produced); the draft corrects a balance dated after the period
   when no rows run past it (`extract-7`). A period read with no rows and no opening balance is
   dropped from the draft, with a note: the page only gives a balance, and the period would count
-  its days as covered (FORMULAS.md §3).
+  its days as covered (FORMULAS.md §3). A page whose own text shows an empty list is different ("An
+  empty list of transactions").
 - **Tax figures** from P60s, payslips, P11Ds, interest certificates, pension and dividend
   statements. A payslip gives the figures for its own pay period, never its year-to-date column
   (`extract-6`); a P60 gives the year's. A payslip's or P60's tax code goes on its gross pay
@@ -435,6 +436,51 @@ dates ("Proposed: …"), and keeps it when you change them.
   two linked accounts covers each part's own rows. The reason says only what was widened.
 - An investment account's list shows the two dates on the review page only when the draft proposed
   them.
+
+### An empty list of transactions
+
+A transactions page with nothing on it says nothing happened on its days, but a model's "no rows"
+does not: it can be a list the model missed, or a page that never had one. So the page's own text
+decides, read on this machine (`readEmptyList`, `src/server/ingest/empty-list.ts`), and the draft
+proposes its days (`emptyListSection`, `draft.ts`). One layout is known: interactive investor's
+"Transactions" page saved as a PDF (not a picture of it).
+
+- **Every line has its place**: the title, the name and address in capitals ending on a postcode,
+  then the account's number and name (Trading, ISA or SIPP), when it was viewed, the date range, the
+  currency and the column headings, which end the one page. A row, "Loading…", a filter or another
+  page makes it not an empty list. Address lines are free text, so they are limited (two to six
+  lines before the postcode, in capitals, with none of the words a page's controls or list would
+  have): other words in capitals there would be taken for an address. So it is never "ready to
+  commit": its days are committed only from its review page, beside the PDF (`ImportService.commit`).
+- **Every reading kept agrees** (`readsNothing`): no rows, holdings, amounts, tax figures, HMRC
+  records, payslips or schedules, at most one account, no other provider, and nothing it says is
+  printed that the page's text does not print. The same check is made as it is read, drafted again, and committed.
+- **The account** is the one with the number, kind and currency the page's text gives (not the number
+  the model read), at the provider whose layout it is. One recorded with no provider must be named for it
+  ("ii Example", not "Example ISA II"). Never a new account, a choice between two, or another than the one the page was
+  uploaded to. The page lists one currency, so it says nothing of an account in another.
+- **The days** run from the start of the range to its end, or to the day before it was viewed when
+  it reaches that day, which was not over. They are proposed as `coversFrom` and `coversTo`, which
+  you can narrow, never widen; with either empty, no days are recorded. Committing records them and nothing else:
+  the import list and the review page give the days when an import has nothing else to save, and a
+  committed import's page gives them too (`coveredSpans`; not a statement's that could run on from
+  the one before it).
+- **Payments recorded on those days** say the list is wrong (saved before it had loaded): the days
+  are not proposed, and a note says why.
+- **What is committed is made again from the page** (`emptyListDraft`, `draft.ts`): the draft can
+  only narrow or clear the dates, or leave it out, and nothing else on it is recorded, kept when you
+  save it, or counted for "nothing new". Another
+  account, wider dates, or payments recorded on its days since are refused, saying why (with either date
+  empty, only another account is, as no days are recorded). The payments
+  are looked at again as its record is saved, before its PDF is archived, with no other write in
+  between (`Store.saveImport`). An import that fails the check makes no other one "nothing new".
+- The page confirms its own reading, so it is not read a second time for that (a warning, or a reader
+  that was not confident, still asks for one). Anything short of all this
+  covers no days, as before.
+
+An import already waiting is drafted this way when the app starts, with no model, unless you have
+changed its draft. One filed as "nothing new" can be opened again. Once its days are covered, the
+same page adds nothing new.
 
 ## From extraction to draft
 
@@ -1046,7 +1092,8 @@ click, not left looking failed or stuck (`src/server/ingest/novelty.ts`).
     to add: a list of payments recorded already still says nothing else happened on its days. Its
     days are counted as coverage would count them once committed, run on from the statement
     before it when the balances chain (`wouldCover`). Another import waiting beside it covers them
-    only if it covers all of them.
+    only if it covers all of them. An empty list whose days are all covered already adds
+    none.
 - **Never for a reading that needs a look**: readers that disagreed, warnings, low confidence,
   offline OCR.
 - It is worked out afresh whenever the import list is shown, so it follows what is committed,
@@ -1055,7 +1102,8 @@ click, not left looking failed or stuck (`src/server/ingest/novelty.ts`).
 **Dismissing** (`POST /api/imports/:id/dismiss`, or all at once) files the document with your
 other documents and writes its import record, with the reason (`result.nothingNew`) and the
 reading. Nothing else is written: no rows, balances or holdings, no new account, not even an
-account's last digits. The account it was about lists the document; the same file uploaded again is
+account's last digits. Its days count as covered by nothing of its own (`recordedImports`,
+`analytics/coverage.ts`). The account it was about lists the document; the same file uploaded again is
 recognised; and a later, better reader can go back to it. *Discard* still deletes a file instead.
 It must still add nothing when you click: otherwise it is refused and the page says to review it.
 No analyst job follows a dismissal.

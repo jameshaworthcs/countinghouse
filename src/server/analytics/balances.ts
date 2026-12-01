@@ -403,7 +403,8 @@ export class BalanceEngine {
     const confirmedByAccount = new Map<string, { from: ISODate; to: ISODate }[]>();
     for (const c of store.coverageConfirmations ?? []) (confirmedByAccount.get(c.accountId) ?? confirmedByAccount.set(c.accountId, []).get(c.accountId)!).push({ from: c.from, to: c.to });
     const statementsByAccount = new Map<string, { from: ISODate; to: ISODate }[]>();
-    for (const imp of store.imports ?? []) for (const s of imp.sections) (statementsByAccount.get(s.accountId) ?? statementsByAccount.set(s.accountId, []).get(s.accountId)!).push({ from: s.from, to: s.to });
+    // Nothing is recorded from an import dismissed as "nothing new", its days included.
+    for (const imp of store.imports ?? []) if (!imp.result?.nothingNew) for (const s of imp.sections) (statementsByAccount.get(s.accountId) ?? statementsByAccount.set(s.accountId, []).get(s.accountId)!).push({ from: s.from, to: s.to });
     for (const account of store.accounts) {
       const mode = balanceModeOf(account);
       // A director's loan has no rows of its own: its movements are the payments you marked as paid

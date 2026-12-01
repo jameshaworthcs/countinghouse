@@ -33,6 +33,8 @@ import { recordInstrumentsFromHoldings } from '../instruments';
 import type { SessionRecord } from '../../shared/sessions';
 import type { SessionLog, TranscriptSink } from '../sessions';
 import { StoreError, type ImportSummary, type Store } from '../store';
+import { coveredSpans } from '../../shared/coverage';
+import { readEmptyList, readsNothing, type EmptyList } from './empty-list';
 import { GOVUK_ENGINE_VERSION, pdfText, readGovUkPage } from './govuk';
 import { PAYSLIP_ENGINE_VERSION, readPayslipPage } from './payslips';
 import { commitDraft } from './commit';
@@ -44,7 +46,7 @@ import { CSV_ENGINE_VERSION, findProfile, parseWithProfile, readCsvRows, suggest
 import { HOLDINGS_CSV_VERSION, parseHoldingsCsv } from './holdings-csv';
 import { PENSION_CSV_VERSION, parseContributionsCsv, parseFundTradesCsv } from './pension-csv';
 import { decodeText, detectKind, MAX_UPLOAD_BYTES, mediaTypeFor } from './detect';
-import { buildDraft, draftIsClean, exportDate, type BatchEvidence } from './draft';
+import { buildDraft, emptyListDraft, draftIsClean, exportDate, type BatchEvidence } from './draft';
 import { asTransferLeg, findRow, keepLinks, keepYourLinks, linkCandidates, linkViews, replaceRow, sameAccount, sectionAccount, withoutLink, type FoundRow, type RowRef, type SectionAccount } from './links';
 import { assessNovelty, mentionedPayments, type NothingNew } from './novelty';
 import { assessReading, chooseReading, compareReadings, shortModel } from './verify';
@@ -170,6 +172,8 @@ export class ImportService extends EventEmitter {
   private pending = new Map<string, ImportRecord>();
   /** Stored documents read again: the latest reading of each, kept in the work area. */
   private rereads = new Map<string, Reread>();
+  /** PDFs whose own text shows they list no transactions (./empty-list.ts), by their file's hash. */
+  private readonly emptyLists = new Map<string, EmptyList>();
   private readonly limiter: Limiter;
   private readonly aborts = new Map<string, AbortController>();
 
@@ -195,6 +199,8 @@ export class ImportService extends EventEmitter {
       // A reading the app stopped in the middle of is not coming back.
       this.rereads.set(r.importId, r.status === 'running' ? { ...r, status: 'failed', error: 'Stopped when the app restarted: read it again.' } : r);
     }
+    // A draft you changed is not drafted again, but what its page shows is still checked (readiness).
+    for (const r of this.pending.values()) if (r.status === 'review') await this.checkEmptyList(r);
     await this.redraftWaiting();
   }
 
@@ -210,7 +216,11 @@ export class ImportService extends EventEmitter {
     const waiting = [...this.pending.values()].filter((r) => r.status === 'review' && r.draft && r.extraction.raw && !r.draftEditedAt).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
     for (const r of waiting) {
       try {
-        const next = this.rebuild(r, r.document.image ? await this.batchEvidence(r) : undefined);
+        const batch = r.document.image ? await this.batchEvidence(r) : undefined;
+        await this.checkEmptyList(r);
+        // Committed, discarded, read again or changed by you while its page was looked at.
+        if (this.pending.get(r.id) !== r || r.status !== 'review' || !r.extraction.raw || r.draftEditedAt) continue;
+        const next = this.rebuild(r, batch);
         if (JSON.stringify(next) === JSON.stringify(r.draft)) continue;
         r.draft = next;
         await this.save(r);
@@ -586,6 +596,7 @@ export class ImportService extends EventEmitter {
       const p = path.join(scratch, 'document.pdf');
       await copyFile(source, p);
       files = [{ path: p, mediaType: 'application/pdf' }];
+      await this.findEmptyList(record.document, p);
     }
     const hint = record.hintAccountId ? this.store.account(record.hintAccountId) : undefined;
     const promptCtx = {
@@ -1026,7 +1037,13 @@ export class ImportService extends EventEmitter {
   async refreshDraft(id: string): Promise<ImportRecord> {
     const record = this.pending.get(id);
     if (!record?.extraction.raw) throw new StoreError('Nothing to refresh', 404);
-    record.draft = this.rebuild(record, await this.batchEvidence(record));
+    const { draft: was, status } = record;
+    const { raw } = record.extraction;
+    const batch = await this.batchEvidence(record);
+    await this.checkEmptyList(record);
+    // Never over changes saved, or a new reading started, meanwhile.
+    if (this.pending.get(id) !== record || record.status !== status || record.extraction.raw !== raw || record.draft !== was) throw new StoreError('This import changed while it was being drafted again.', 409);
+    record.draft = this.rebuild(record, batch);
     delete record.draftEditedAt;
     await this.save(record);
     if (record.document.image) await this.refreshBatch(record);
@@ -1039,11 +1056,11 @@ export class ImportService extends EventEmitter {
    */
   private rebuild(record: ImportRecord, batch: BatchEvidence | undefined): Draft {
     const raw = record.extraction.raw!;
-    const draft = this.draftOf(record, { extraction: raw, warnings: record.extraction.warnings }, batch);
+    const draft = this.draftOf(record, { extraction: raw, warnings: record.extraction.warnings }, batch, record.extraction.alternative);
     const v = record.extraction.verification;
     const other = record.extraction.alternative;
     if (v?.method === 'second-reading' && v.secondModel && other) {
-      const otherDraft = this.draftOf(record, { extraction: other, warnings: [] }, batch);
+      const otherDraft = this.draftOf(record, { extraction: other, warnings: [] }, batch, raw);
       const [first, second] = [shortModel(v.firstModel), shortModel(v.secondModel)];
       markDisagreements(draft, compareReadings(otherDraft, draft, v.kept === 'second' ? { first, second } : { first: second, second: first }).rowNotes);
     }
@@ -1099,7 +1116,9 @@ export class ImportService extends EventEmitter {
   async updateDraft(id: string, draft: Draft): Promise<ImportRecord> {
     const record = this.pending.get(id);
     if (!record || record.status !== 'review') throw new StoreError('This import is not awaiting review.', 409);
-    record.draft = keepLinks(record.draft, DraftSchema.parse(draft));
+    const next = keepLinks(record.draft, DraftSchema.parse(draft));
+    // An empty list's draft keeps only what committing it would record (draft.ts).
+    record.draft = this.emptyListDraft(record, next).draft ?? next;
     // Yours now: it is never drafted again by itself.
     record.draftEditedAt = nowISO();
     await this.save(record);
@@ -1298,6 +1317,8 @@ export class ImportService extends EventEmitter {
     const record = this.pending.get(id);
     if (!record) throw new StoreError('Unknown or already committed import', 404);
     if (record.status !== 'review') throw new StoreError(`Cannot commit an import that is ${record.status}.`, 409);
+    await this.checkEmptyList(record);
+    if (this.pending.get(id) !== record || (record.status as string) !== 'review') throw new StoreError('This import changed while it was being committed.', 409);
     const finalDraft = draft ? keepLinks(record.draft, DraftSchema.parse(draft)) : record.draft;
     if (!finalDraft) throw new StoreError('Nothing to commit', 409);
     // Rows another import has recorded since this draft was made are not recorded twice.
@@ -1313,8 +1334,14 @@ export class ImportService extends EventEmitter {
       const n = checked.alreadyStored;
       checked.draft.notes.push(`${n} row${n === 1 ? ' was' : 's were'} already recorded when this was committed (by another import, after this draft was made), so ${n === 1 ? 'it was' : 'they were'} left out.`);
     }
+    const empty = this.emptyListDraft(record, checked.draft);
+    if (!empty.draft) throw new StoreError(empty.problem ?? 'This import cannot be committed as it is.', 409);
+    // Only after you have looked at the page beside its days: the review page sends the draft.
+    if (empty.page && !draft && coveredSpans(empty.draft).length) throw new StoreError('Look at its page and the days it covers first: commit it from its review page.', 409);
+    // An empty list's days are all it records, in one write, so a payment cannot come in between.
+    const check = empty.page ? () => this.emptyListDraft(record, checked.draft).problem : undefined;
     const rowIds = new Map<string, string>();
-    const committed = await commitDraft(this.store, { record, draft: checked.draft, workFile: this.work.filePath(record.document), rowIds });
+    const committed = await commitDraft(this.store, { record, draft: empty.draft, workFile: this.work.filePath(record.document), rowIds, check });
     this.pending.delete(id);
     await this.work.remove(record, [...this.pending.values()]);
     // Rows of other imports linked to this one's now link to what it recorded.
@@ -1337,8 +1364,36 @@ export class ImportService extends EventEmitter {
     return committed;
   }
 
-  private draftOf(record: ImportRecord, result: Pick<EngineResult, 'extraction' | 'warnings'>, batch?: BatchEvidence): Draft {
-    return buildDraft(result.extraction, { store: this.store, document: record.document, hintAccountId: record.hintAccountId, uploadedOn: record.createdAt.slice(0, 10), warnings: result.warnings, batch });
+  /** `other`: the other reading kept, which must agree before a page counts as an empty list. */
+  private draftOf(record: ImportRecord, result: Pick<EngineResult, 'extraction' | 'warnings'>, batch?: BatchEvidence, other?: Extraction): Draft {
+    return buildDraft(result.extraction, { store: this.store, document: record.document, hintAccountId: record.hintAccountId, uploadedOn: record.createdAt.slice(0, 10), warnings: result.warnings, batch, emptyList: this.emptyListOf(record, [result.extraction, other]) });
+  }
+
+  /** What the PDF's text says of its empty list, when every reading of it agrees. */
+  private emptyListOf(record: ImportRecord, readings: (Extraction | undefined)[]): EmptyList | undefined {
+    const page = this.emptyLists.get(record.document.sha256);
+    return page && readings.every((e) => !e || readsNothing(e, page)) ? page : undefined;
+  }
+
+  /** What committing a draft records now, or why it cannot, when its page is an empty list (draft.ts). */
+  private emptyListDraft(record: ImportRecord, draft: Draft): { page: boolean; draft?: Draft; problem?: string } {
+    const { raw, alternative } = record.extraction;
+    const page = raw && this.emptyListOf(record, [raw, alternative]);
+    return { page: Boolean(page), ...emptyListDraft(this.store, draft, raw, page, { uploadedOn: record.createdAt.slice(0, 10), hintAccountId: record.hintAccountId }) };
+  }
+
+  /** Look in a PDF's own text for a list of no transactions, for drafting it (`draftOf`). */
+  private async findEmptyList(document: Pick<ImportRecord['document'], 'sha256'>, file: string): Promise<void> {
+    if (this.emptyLists.has(document.sha256)) return;
+    const text = await pdfText(file, path.dirname(file));
+    const found = text && readEmptyList(text.layout);
+    if (found) this.emptyLists.set(document.sha256, found);
+  }
+
+  /** Before drafting a PDF again from its stored reading: only a reading that found nothing can be of an empty list. */
+  private async checkEmptyList(record: ImportRecord): Promise<void> {
+    const { raw, alternative } = record.extraction;
+    if (record.document.mediaType === 'application/pdf' && [raw, alternative].some((e) => e && readsNothing(e))) await this.findEmptyList(record.document, this.work.filePath(record.document));
   }
 
   private assess(record: ImportRecord, draft: Draft, warnings: string[], sheets?: Sheet[]) {
@@ -1415,7 +1470,8 @@ export class ImportService extends EventEmitter {
         }
       }
     }
-    const firstFinal = this.draftOf(record, first, opts.batch);
+    const firstFinal = this.draftOf(record, first, opts.batch, second.extraction);
+    secondDraft = this.draftOf(record, second, opts.batch, first.extraction);
     const stored = { first: readerName(opts.read, first), second: escalatedChoice ? readerName(escalatedChoice, second) : readerName(opts.check, second) };
     const names = { first: shortModel(stored.first), second: shortModel(stored.second) };
     if (names.first === names.second) names.second = `${names.second} (second reading)`;
@@ -1443,7 +1499,15 @@ export class ImportService extends EventEmitter {
 
   /** The imports waiting for review that add nothing new, and why (./novelty.ts). */
   novelty(): Map<string, NothingNew> {
-    return assessNovelty([...this.pending.values()], this.store);
+    const cannotCommit = new Set<string>();
+    // Each as committing it would record it: an empty list's days, and nothing else on its draft.
+    const pending = [...this.pending.values()].map((r) => {
+      if (r.status !== 'review' || !r.draft) return r;
+      const { draft, problem } = this.emptyListDraft(r, r.draft);
+      if (problem) cannotCommit.add(r.id);
+      return draft && draft !== r.draft ? { ...r, draft } : r;
+    });
+    return assessNovelty(pending, this.store, cannotCommit);
   }
 
   /**
@@ -1500,7 +1564,12 @@ export class ImportService extends EventEmitter {
       ...(filed.label ? { label: filed.label } : {}),
     };
     await this.work.saveFile(record.document, bytes);
-    if (filed.extraction.raw) record.draft = this.rebuild(record, await this.batchEvidence(record));
+    const batch = filed.extraction.raw ? await this.batchEvidence(record) : undefined;
+    await this.checkEmptyList(record);
+    // Opened twice at once: one import (save() lists it before its first wait).
+    const opened = [...this.pending.values()].find((r) => r.document.sha256 === record.document.sha256 && r.status !== 'discarded');
+    if (opened) return opened;
+    if (filed.extraction.raw) record.draft = this.rebuild(record, batch);
     await this.save(record);
     if (!filed.extraction.raw) this.schedule(record.id, { startedBy: { actor: currentActor(), reason: `Opened again: ${record.document.fileName}` } });
     return record;
@@ -1551,6 +1620,9 @@ export class ImportService extends EventEmitter {
       const account = s.target.mode === 'existing' ? this.store.account(s.target.accountId) : s.target.account;
       for (const c of sectionChecks(s, { accountType: account?.type, latest: record.createdAt.slice(0, 10), periodFromRows: record.draft.documentType === 'csv_export', openedOn: account?.openedOn, closedOn: account?.closedOn })) if (c.status === 'warn') reasons.push(c.title.toLowerCase());
     }
+    const empty = this.emptyListDraft(record, record.draft);
+    if (empty.problem) reasons.push('its days cannot be recorded as they are');
+    else if (empty.page && empty.draft && coveredSpans(empty.draft).length) reasons.push('a page with no transactions: look at it beside its days');
     if (record.extraction.warnings.length) reasons.push('warnings from reading the document');
     // A schedule recorded for the first time files your payments under it: look at it once.
     if (record.draft.agreements?.some((a) => a.include && a.target.mode === 'new')) reasons.push('a new schedule to check');

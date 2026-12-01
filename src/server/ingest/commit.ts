@@ -37,6 +37,11 @@ export interface CommitInput {
   nothingNew?: string | undefined;
   /** Filled in with the transaction each recorded row became (row key → transaction id). */
   rowIds?: Map<string, string>;
+  /**
+   * Why it can no longer be committed, if it cannot, for a draft that writes nothing but its record:
+   * asked as that is saved, before its document is archived, with no other write in between.
+   */
+  check?: (() => string | undefined) | undefined;
 }
 
 function balanceKind(draft: Draft, mediaType: string): BalanceSnapshot['kind'] {
@@ -596,7 +601,10 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
   }
 
   const sha = record.document.sha256;
-  const docPath = await store.storeDocument(input.workFile, sha, safeFileName(record.document.fileName));
+  const { check } = input;
+  const [docName, storedOn] = [safeFileName(record.document.fileName), new Date()];
+  const archive = () => store.storeDocument(input.workFile, sha, docName, storedOn);
+  const docPath = check ? store.documentRel(sha, docName, storedOn) : await archive();
   const committed: ImportRecord = {
     ...record,
     status: 'committed',
@@ -643,7 +651,12 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
     salaried ? `${salaried} payment${salaried === 1 ? '' : 's'} with its payroll number now salary` : '',
   ].filter(Boolean);
   const message = nothingNew ? `import: ${label} filed, nothing new` : `import: ${label} → ${names || 'figures'}${bits.length ? ` (${bits.join(', ')})` : ''}`;
-  await store.saveImport(committed, message, [docPath]);
+  const checkThenArchive = async () => {
+    const problem = check?.();
+    if (problem) throw new StoreError(problem, 409);
+    await archive();
+  };
+  await store.saveImport(committed, message, [docPath], check && checkThenArchive);
   return committed;
 }
 

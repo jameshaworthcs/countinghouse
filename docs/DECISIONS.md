@@ -3666,3 +3666,63 @@ changed:
   or `generate_image`; British English; `.sensitive` privacy blur; chart rules; mandatory
   `npm run screens` verification including `demo:sparse`). Audited `src/web/` and recorded a
   six-phase polish plan in `docs/UI-CRAFT-AUDIT.md` for execution in a dedicated UI pass.
+
+## 2026-12-01: An empty list of transactions covers its days when its own text shows it
+
+A platform's transactions page for an account nothing had happened in was "nothing new": with no
+rows, balance or totals, its period was dropped (2026-10-05, "A period with nothing in it covers no
+days"), and dismissing it recorded none of its days. That rule still holds for every page that does
+not show an empty list.
+
+- **The page's text decides, not a model** (`src/server/ingest/empty-list.ts`, docs/INGESTION.md,
+  "An empty list of transactions"). A reader field for it would be one more thing a model can get
+  wrong, with nothing to check it against, and would need a new prompt and its evaluation. One
+  layout is known, with every line in its place: anything else on the page covers no days.
+- **The account comes from the page's text too**: exactly one account with its number, kind and
+  currency, at the provider whose layout it is. A model can misread a digit of the number, and
+  nothing else on an empty page would show it.
+- **Payments recorded on those days rule it out**: the list had not loaded.
+- **Proposed as `coversFrom`/`coversTo`**, not as a period: they stop the day before the page was
+  viewed, not at the printed end. You can narrow them, not widen them.
+- **What is committed is made again from the page** (`emptyListDraft`), not taken from the draft,
+  which can only narrow or clear its dates, or leave it out. It is then one write, and payments on
+  its days are looked at again inside the store's lock, before its PDF is archived, so none can come in between.
+- **What its text cannot show**: address lines are free text. They are limited, but words in
+  capitals that could be an address still pass, so it is
+  never "ready to commit": the server takes its days only with the draft its review page sends,
+  where the PDF is beside them.
+- **Not stored.** It is worked out from the PDF whenever a draft is made, so there is no format
+  change, and imports already waiting get it when the app starts.
+- **"Nothing new"** counts an empty list whose days are all covered as already recorded, so the same
+  page uploaded again can be dismissed. Nothing changes for any other document: counting every
+  section with no rows that way could hide a second account still to create.
+- **The pages say so.** An import whose only news is its days (an empty list, or one whose payments
+  are all recorded already) said it would save "nothing". The import list and the review page now
+  give the days it covers, and so does a committed import's page. A statement that could run on from
+  the one before it is left out, as its days depend on what else is recorded.
+- **A dismissed import covers no days.** Its record keeps its sections (its account lists it, and a
+  company's stays hidden by them), and coverage, with the opening stretch of a balance, counted
+  them. An import is dismissed because something else covers its days, so they stayed covered when
+  a confirmation was withdrawn, or the import waiting beside it was discarded. Coverage and balances
+  now leave dismissed imports out.
+- **Review before deploying** (an independent review by GPT; each finding checked in the code
+  first). Fixed: a filter or "Loading..." printed among the address lines was accepted; the account
+  could be of another kind, and its provider was the model's word; the account and dates were
+  checked only when drafted; dismissed imports covered days; the change to "nothing new" could hide
+  a second account still to create; a draft made again ignored a second reading that had found
+  something; a refresh could replace changes saved meanwhile, and opening a filed document twice at
+  once made two imports; choosing another account could undo the next date edit. A
+  second review found some of those fixed only in part: other words in capitals in the address;
+  another broker's account with no provider recorded; a draft whose days moved to its period; a
+  payment recorded while the import was being saved; an import that could not be committed, or one
+  for an account not created yet, making another "nothing new"; a first reading that disagreed, when
+  the second was kept; and days shown that were not the ones recorded. Those are fixed, as above.
+  A third found: days could be committed from the import list without seeing the page; a name ending
+  in "II" taken for the provider's; a balance added to the draft, which committing drops, counted for
+  "nothing new"; an ordinary statement with nothing in it newly "nothing new"; the PDF archived before
+  the last check; and an amount printed without pence or a £ taken as none. A fourth
+  confirmed those but two, fixed after it: a payment recorded since refused even a draft with its
+  dates cleared, and an amount could match part of a date. Those are fixed too.
+  Left alone, as they are about every import and older than this: saves of one import to the work
+  area can finish out of order, and choosing another account for a section with rows can undo a date
+  changed before the answer comes.

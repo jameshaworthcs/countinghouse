@@ -2012,11 +2012,16 @@ export class Store extends EventEmitter {
 
   // ─── Writes: imports & documents ─────────────────────────────────────────────────────────────
 
-  /** Copy an original document into data/documents/<yyyy>/<mm>/ and return its relative path. */
-  async storeDocument(sourceFile: string, sha: string, fileName: string, date = new Date()): Promise<string> {
+  /** Where an original document is kept. */
+  documentRel(sha: string, fileName: string, date: Date): string {
     const yyyy = String(date.getFullYear());
     const mm = String(date.getMonth() + 1).padStart(2, '0');
-    const rel = `documents/${yyyy}/${mm}/${sha.slice(0, 12)}-${fileName}`;
+    return `documents/${yyyy}/${mm}/${sha.slice(0, 12)}-${fileName}`;
+  }
+
+  /** Copy an original document into data/documents/<yyyy>/<mm>/ and return its relative path. */
+  async storeDocument(sourceFile: string, sha: string, fileName: string, date = new Date()): Promise<string> {
+    const rel = this.documentRel(sha, fileName, date);
     const abs = this.abs(rel);
     try {
       await stat(abs);
@@ -2032,8 +2037,10 @@ export class Store extends EventEmitter {
     return this.abs(rel);
   }
 
-  saveImport(record: ImportRecord, message: string, extraPaths: string[] = []): Promise<void> {
+  /** `first` runs before it is saved, while nothing else can be written: if it throws, nothing is saved. */
+  saveImport(record: ImportRecord, message: string, extraPaths: string[] = [], first?: () => Promise<void>): Promise<void> {
     return this.exclusive(async () => {
+      await first?.();
       const r = ImportRecordSchema.parse(record);
       const rel = `imports/${r.id.slice(4, 8)}/${r.id}.json`;
       await this.writeJson(rel, r);

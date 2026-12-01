@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { ACCOUNT_TYPE_META, slugify } from '../../shared/accounts';
 import type { DraftLinkView, ImportView, NothingNewView, SystemResponse } from '../../shared/api';
 import { isModelEngine } from '../../shared/providers';
+import { coveredSpans } from '../../shared/coverage';
 import { formatDate, formatMonth } from '../../shared/dates';
 import { describeDetail, describeDifference, fieldsInWords } from '../../shared/detail';
 import { isReinvested, sectionChecks, type ReviewCheck } from '../../shared/review';
@@ -389,7 +390,8 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
   const retarget = (next: DraftSection['target']) => {
     const moved = { ...section, target: next };
     onChange(moved);
-    if (next.mode === 'skip' || !linking.editable) return;
+    // With no rows there is nothing to check, and the answer could undo a date changed meanwhile.
+    if (next.mode === 'skip' || !linking.editable || !section.transactions.length) return;
     void api<DraftSection>(`/imports/${linking.importId}/sections/redraft`, { body: { section: moved } as unknown as Record<string, unknown> })
       .then(onChange)
       .catch(() => undefined);
@@ -428,7 +430,9 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
   const rowDates = section.transactions.map((t) => t.date).sort();
   const [rowsFrom, rowsTo] = [rowDates[0] ?? '', rowDates.at(-1) ?? ''];
   // An investment account's list is offered only when the draft proposed its days: then they show, to change.
-  const coverable = (!market || section.coversFrom !== undefined || section.coversTo !== undefined) && !section.fromSchedule && rowDates.length > 0 && (periodFromRows || !section.periodStart);
+  // A page that lists no transactions (empty-list.ts) has only the days it covers.
+  const emptyList = rowDates.length === 0 && section.coversWhy !== undefined;
+  const coverable = emptyList || ((!market || section.coversFrom !== undefined || section.coversTo !== undefined) && !section.fromSchedule && rowDates.length > 0 && (periodFromRows || !section.periodStart));
   const suggested = section.suggestedAccountId ? anyAccount(section.suggestedAccountId) : undefined;
   const into = target.mode === 'existing' ? chosen : target.mode === 'new' ? target.account : undefined;
   const chosenCompany = chosen?.companyId ? (companyAccounts?.find((g) => g.company.id === chosen.companyId)?.company.name ?? chosen.companyId) : undefined;
@@ -497,7 +501,8 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
               ))}
               {/* Never shown as another account: an account chosen that is in neither list says so. */}
               {target.mode === 'existing' && !chosen && <option value={target.accountId}>{companyAccounts === null ? `Loading… (${target.accountId})` : `Account not found: ${target.accountId}`}</option>}
-              <option value="__new">+ Create a new account</option>
+              {/* An empty list covers only the account its page is of (ingest/draft.ts, emptyListProblem). */}
+              {!emptyList && <option value="__new">+ Create a new account</option>}
               <option value="__skip">Don’t import this account</option>
             </Select>
             {chosenCompany && <div className="mt-1 text-[12.5px] text-ink-3">A company’s own account ({chosenCompany}): its rows get no category of yours and count in no figure of yours.</div>}
@@ -536,7 +541,7 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
         )}
         {target.mode !== 'skip' && (
           <>
-            <div className={cn('border-t border-line pt-4', section.fromSchedule && 'hidden')}>
+            <div className={cn('border-t border-line pt-4', (section.fromSchedule || emptyList) && 'hidden')}>
               <Checkbox checked={section.recordBalance} onChange={(v) => set({ recordBalance: v })} label={<span className="font-medium text-ink">Record the {market ? 'value' : 'balance'}</span>} />
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <Field label={market ? 'Value' : 'Balance'} hint={type && ACCOUNT_TYPE_META[type].liability ? 'Money owed is negative' : undefined}>
@@ -589,18 +594,18 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
             {coverable && (
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field
-                  label="It covers from (optional)"
-                  hint={`It doesn’t print its period, so it counts from its first row, ${formatDate(rowsFrom)}. Give the first day of the range you exported, if earlier.`}
-                  error={section.coversFrom && section.coversFrom > rowsFrom ? `It has rows from ${formatDate(rowsFrom)}` : undefined}
+                  label={emptyList ? 'No transactions from' : 'It covers from (optional)'}
+                  hint={emptyList ? 'You can narrow the dates, not widen them. With either empty, no days are recorded.' : `It doesn’t print its period, so it counts from its first row, ${formatDate(rowsFrom)}. Give the first day of the range you exported, if earlier.`}
+                  error={emptyList ? (section.coversFrom && section.coversTo && section.coversFrom > section.coversTo ? 'That’s after the last day' : undefined) : section.coversFrom && section.coversFrom > rowsFrom ? `It has rows from ${formatDate(rowsFrom)}` : undefined}
                 >
-                  <Input type="date" max={rowsFrom} value={section.coversFrom ?? ''} onChange={(e) => set({ coversFrom: e.target.value || undefined })} />
+                  <Input type="date" max={emptyList ? section.coversTo : rowsFrom} value={section.coversFrom ?? ''} onChange={(e) => set({ coversFrom: e.target.value || undefined })} />
                 </Field>
                 <Field
-                  label="To (optional)"
-                  hint={`Its last row is ${formatDate(rowsTo)}. Give the last day of the range, if later.`}
-                  error={section.coversTo && section.coversTo < rowsTo ? `It has rows up to ${formatDate(rowsTo)}` : section.coversTo && section.coversTo > latest ? 'That’s after it was uploaded' : undefined}
+                  label={emptyList ? 'To' : 'To (optional)'}
+                  hint={emptyList ? 'The last whole day it lists nothing for.' : `Its last row is ${formatDate(rowsTo)}. Give the last day of the range, if later.`}
+                  error={!emptyList && section.coversTo && section.coversTo < rowsTo ? `It has rows up to ${formatDate(rowsTo)}` : section.coversTo && section.coversTo > latest ? 'That’s after it was uploaded' : undefined}
                 >
-                  <Input type="date" min={rowsTo} max={latest} value={section.coversTo ?? ''} onChange={(e) => set({ coversTo: e.target.value || undefined })} />
+                  <Input type="date" min={emptyList ? section.coversFrom : rowsTo} max={latest} value={section.coversTo ?? ''} onChange={(e) => set({ coversTo: e.target.value || undefined })} />
                 </Field>
               </div>
             )}
@@ -1647,7 +1652,7 @@ export default function Review() {
     const ag = (draft.agreements ?? []).filter((x) => x.include).length;
     const used = new Set([...draft.figures, ...(draft.hmrc ?? []), ...(draft.payslips ?? [])].flatMap((x) => (x.include && x.jobKey ? [x.jobKey] : [])));
     const j = (draft.jobs ?? []).filter((x) => x.target.mode === 'new' && used.has(x.key)).length;
-    return [n ? plural(n, 'transaction') : '', d ? `details on ${plural(d, 'recorded payment')}` : '', b ? plural(b, 'balance') : '', h ? 'holdings' : '', f ? plural(f, 'tax figure') : '', w ? `earned pay for ${plural(w, 'month')}` : '', p ? plural(p, 'pension forecast') : '', r ? plural(r, 'HMRC record') : '', ps ? `${plural(ps, 'payslip')} in full` : '', ag ? plural(ag, 'schedule') : '', j ? plural(j, 'new job') : ''].filter(Boolean).join(', ') || 'nothing';
+    return [n ? plural(n, 'transaction') : '', d ? `details on ${plural(d, 'recorded payment')}` : '', b ? plural(b, 'balance') : '', h ? 'holdings' : '', f ? plural(f, 'tax figure') : '', w ? `earned pay for ${plural(w, 'month')}` : '', p ? plural(p, 'pension forecast') : '', r ? plural(r, 'HMRC record') : '', ps ? `${plural(ps, 'payslip')} in full` : '', ag ? plural(ag, 'schedule') : '', j ? plural(j, 'new job') : ''].filter(Boolean).join(', ') || coveredSpans(draft).map((s) => `the days it covers (${s})${draft.sections.some((x) => x.target.mode !== 'skip' && !x.transactions.length && x.coversWhy) ? ', checked against its page as you commit' : ''}`).join(', ') || 'nothing';
   }, [draft]);
 
   if (q.error) return <ErrorNote error={q.error} />;
@@ -1730,6 +1735,7 @@ export default function Review() {
                 ? [['Recorded twice, taken away', rec.result.transactionsRemoved.map((t) => `${formatDate(t.date)} ${money(t.amount)} “${t.description}”`).join('; ')] as [string, string]]
                 : []),
               ['Balances / holdings / figures', `${rec.result.balancesAdded} / ${rec.result.holdingsAdded} / ${rec.result.figuresAdded}`],
+              ...(rec.draft && coveredSpans(rec.draft).length ? [['Days covered', coveredSpans(rec.draft).join('; ')] as [string, string]] : []),
               ['Accounts', rec.result.accountIds.map((a) => <Link key={a} to={`/accounts/${a}`} className="mr-2 text-accent hover:underline">{a}</Link>)],
               ['Transactions', <Link to={`/transactions?source=${rec.id}&period=all`} className="text-accent hover:underline">View what was imported</Link>],
             ]}

@@ -81,7 +81,11 @@ function factsOf(record: ImportRecord, store: Store, covered: (accountId: string
     const span = stored ? sectionSpan(s, draft.documentType) : null;
     if (span && stored) {
       const days = wouldCover(store, stored, { ...span, opening: s.openingBalance });
-      for (const g of complement(covered(stored), days.from, days.to)) out.push({ fact: { kind: 'coverage', account, from: g.from, to: g.to }, stored: false });
+      const uncovered = complement(covered(stored), days.from, days.to);
+      for (const g of uncovered) out.push({ fact: { kind: 'coverage', account, from: g.from, to: g.to }, stored: false });
+      // An empty list (the only section with no rows and these dates) has only its days to add: once
+      // they are covered, it adds nothing.
+      if (!uncovered.length && !s.transactions.length && s.coversFrom && s.coversTo) out.push({ fact: { kind: 'coverage', account, from: days.from, to: days.to }, stored: true });
     }
     if (s.recordBalance && s.balance !== undefined && s.balanceDate) {
       const values = Object.fromEntries(BALANCE_FIELDS.filter((k) => s[k] !== undefined).map((k) => [k, s[k]])) as Partial<Record<BalanceField, number>>;
@@ -234,9 +238,10 @@ function describe(facts: { fact: Fact; where: string }[]): string {
 /**
  * Which imports waiting for review add nothing new. Richer imports are taken first, so of two that
  * show the same balance, the one with the rows is kept and the other is the one with nothing new;
- * of two identical ones, the earlier upload is kept.
+ * of two identical ones, the earlier upload is kept. One that cannot be committed as it is
+ * (`cannotCommit`) is neither: what it shows may never be recorded.
  */
-export function assessNovelty(pending: ImportRecord[], store: Store): Map<string, NothingNew> {
+export function assessNovelty(pending: ImportRecord[], store: Store, cannotCommit: ReadonlySet<string> = new Set()): Map<string, NothingNew> {
   const out = new Map<string, NothingNew>();
   // Each account's covered days, worked out once (they read every import).
   const coverage = new Map<string, Interval[]>();
@@ -248,7 +253,7 @@ export function assessNovelty(pending: ImportRecord[], store: Store): Map<string
     return coverage.get(accountId)!;
   };
   const candidates = pending
-    .filter((r) => r.status === 'review' && r.draft)
+    .filter((r) => r.status === 'review' && r.draft && !cannotCommit.has(r.id))
     .map((r) => ({ r, facts: factsOf(r, store, covered), doubtful: doubtful(r) }))
     .sort(
       (a, b) =>

@@ -60,6 +60,9 @@ export function mergeIntervals(list: Interval[]): Interval[] {
  */
 export const STATEMENT_CYCLE_DAYS = 40;
 
+/** Committed imports, without those dismissed as "nothing new": nothing is recorded from one, its days included. */
+const recordedImports = (store: Store) => store.imports.filter((i) => !i.result?.nothingNew);
+
 /**
  * The periods an account's committed imports cover. A statement that does not print its start
  * would begin at its first row, leaving the quiet days after the last statement uncovered. When it
@@ -68,7 +71,7 @@ export const STATEMENT_CYCLE_DAYS = 40;
  * balances chain, so nothing happened in between that neither shows. Formulas: docs/FORMULAS.md §3.
  */
 export function importIntervals(store: Store, accountId: string): Interval[] {
-  const sections = store.imports.flatMap((i) => i.sections.filter((s) => s.accountId === accountId));
+  const sections = recordedImports(store).flatMap((i) => i.sections.filter((s) => s.accountId === accountId));
   const closed = closedSections(store, accountId);
   return sections.map((s) => runsOn(s, closed));
 }
@@ -77,7 +80,7 @@ type SectionSpan = { from: ISODate; to: ISODate; fromStated?: boolean | undefine
 
 /** An account's committed sections with a closing balance, earliest-ending first. */
 function closedSections(store: Store, accountId: string) {
-  return store.imports
+  return recordedImports(store)
     .flatMap((i) => i.sections.filter((s) => s.accountId === accountId && s.closing !== undefined))
     .sort((a, b) => (a.to < b.to ? -1 : a.to > b.to ? 1 : 0));
 }
