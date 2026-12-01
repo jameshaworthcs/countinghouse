@@ -283,7 +283,7 @@ either way. Six rules are added to the prompt (`prompt.ts`), each with its part 
    - a reading that finds nothing to record (a second reader has to find nothing too, or the two
      disagree and you are asked).
 4. **The two readings are compared figure by figure:**
-   - each account's balances and dates;
+   - each account's balances and dates, and its number when both give one;
    - every row's date, amount, pending flag and running balance;
    - each holding's value and units;
    - each tax figure, paired by its period first (two months of equal pay are two figures).
@@ -485,33 +485,47 @@ same page adds nothing new.
 ### Account numbers
 
 A model can misread one digit of an account's number on a document whose balances all add up. A
-different number rules an account out, whatever its rows show, so the import would set up a second
-account. So each PDF's last four digits are looked for in its own text, read on this machine
-(`withPrintedNumbers`, `src/server/ingest/account-number.ts`), before anything uses them:
+different number counts heavily against an account, and its recorded rows then count for nothing, so
+the import would set up a second account. So each PDF's last four digits are looked for in its own
+text, read on this machine (`withPrintedNumbers`, `src/server/ingest/account-number.ts`), before
+anything uses them:
 
-- **Found** at the end of a number, with spaces or hyphens between its digits or with the rest of it
-  hidden ("••••8321"): used as before. The end of a date with slashes (02/05/2026) or of an amount,
-  and the pounds of one, do not count. Other digits can match by chance, such as the year in
-  "2 May 2026": the check can miss a misread number.
+- **Found** at the end of a number, with a space or two or a dash between its digits, or with the
+  rest of it hidden ("••••8321"): used as before. Dates, sort codes and amounts do not count, nor a
+  number a letter, or a dash and more digits, follows. Other numbers on the page can still match by
+  chance: the check can miss a misread number.
 - **Not found**: it may be misread, or right but in a picture or written in by hand, so it is not
   corrected. It is left out of matching, linked accounts and tax figures, and no account learns it
-  (`numberNotPrinted` keeps it for you to see). The rest is matched without it. The account must be
-  the one the PDF was uploaded to, one whose own number the text prints, or one with the number read;
-  otherwise you choose. No new account is proposed.
-- The "Account number" check then warns: the document is read a second time (when checking is on),
-  and it is never "ready to commit" or "nothing new". A tax figure's is held the same way, but does
+  (`numberNotPrinted` keeps it for you to see).
+- **The rest is matched without it**, and that account is chosen only when it is also the one the PDF
+  was uploaded to, the one with the number read, or one whose own number is printed *and* that has
+  the document's rows (`rowsRecorded`): a number alone can be a nominated account's. Otherwise you
+  choose, no new account is proposed, and it says nothing of the accounts beside it.
+- **A second reading that gives no number settles nothing**: the doubt stays, also when drafted
+  again. One that gives a printed number settles it, but two readings that give different numbers
+  disagree, so the import is held for you. A doubt only a reading set aside had (when a third was
+  made) is kept as a warning.
+- The "Account number" check then warns. The document is read a second time (when checking is on),
+  it is never "ready to commit" or "nothing new", and makes no other import "nothing new". It is
+  committed only from its review page. A tax figure to be recorded is held the same way, but does
   not ask for a second reading by itself.
+- **Read again after it was committed**: what was read is compared as usual when the import went to
+  one account. When it went to more than one, nothing is offered, as the number may be what said
+  which rows were whose.
+- A number on an account that is only mentioned, with nothing to record, is not held. Nor is one on
+  an empty list, whose account its page's text gives ("An empty list of transactions").
 - **With no text to check** (a picture, a scan, or no `pdftotext`), numbers are used as before.
 
-An import already waiting is checked when the app starts, with no model, unless you have changed its
-draft. Nothing committed changes.
+An import already waiting is checked when the app starts, with no model. If you have changed its
+draft, the number is only marked as doubtful (and taken off a new account it would set up): your
+account and changes stay (`markNotPrinted`). Nothing committed changes.
 
 ## From extraction to draft
 
 `src/server/ingest/draft.ts` does the following:
 
-- **Account matching** scores on last 4 digits (and a mismatch vetoes), provider, type, name
-  words and currency. Digits a PDF's own text does not print are not used ("Account numbers", below).
+- **Account matching** scores on last 4 digits (a mismatch takes 100 points off, and recorded rows
+  then count for nothing), provider, type, name words and currency. Digits a PDF's own text does not print are not used ("Account numbers", below).
   - An account you pinned the upload to always wins.
   - Being your only open account of the detected type adds a little: apps rarely show their own
     name on screen. It is never enough on its own, and a closed account never has it.

@@ -3731,19 +3731,34 @@ not show an empty list.
 
 A reader gave one wrong digit in an account's last four, though its own remark had them right. The
 balances on every row added up, so nothing asked for a second reading, which would not have compared
-the number anyway. A different number rules an account out, so the rows recorded in the right one
-counted for nothing, and a new account was proposed.
+the number anyway. A different number takes 100 points off an account and its recorded rows count
+for nothing, so a new account was proposed.
 
 - **The text is looked in before anything uses the number** (`withPrintedNumbers`, docs/INGESTION.md,
   "Account numbers"), so matching, linked accounts, tax figures and what an account learns all agree.
 - **Not found is a doubt, not an error.** Forms with the number in a box had the right digits, but
-  not in their text. So the number is never corrected to one that is printed. It is left out, the
-  account needs something else that vouches for it, and you look at it.
-- **Never a new account from it**: a second account is the harm this is for. When nothing vouches for
-  one of yours, you choose.
-- **It asks for a second reading**, as any failed check does, which may read the number right.
-- **The veto stays**: a number that is printed and differs still rules an account out, however many
-  rows match. Loosening it would put one account's rows in another.
-- Considered: comparing the numbers two readings give (most documents that add up have one reading,
-  and both can be wrong); a prompt rule (nothing would check it).
+  not in their text. So the number is never corrected to one that is printed. It is left out, and
+  you look at it.
+- **Leaving it out must not let in the wrong account.** It also kept rows out of the others at the
+  same provider. So an account must be vouched for: you uploaded to it, it has the number read, or
+  its own number is printed and the rows are there. Its number alone is not enough, as a page can
+  print it as a nominated account's. This is decided before the account can say anything of those
+  beside it.
+- **Never a new account from it**: a second account is the harm this is for.
+- **It asks for a second reading**, as any failed check does, which may read the number right. One
+  that gives none settles nothing, and two that give different numbers disagree.
+- **A printed number that differs counts as before**: 100 points off, however many rows match. It is
+  not an absolute rule, and the account you upload to still wins, as it always has.
+- Considered: only comparing the numbers two readings give (most documents that add up have one
+  reading, and both can be wrong); a prompt rule (nothing would check it); checking PDFs with almost
+  no text (a scanner's own words would put every number on a scan in doubt); holding an account that
+  is only mentioned (nothing is recorded for it).
 - **No format change**: `numberNotPrinted` is an optional field of a draft's account and figure.
+- **Review before deploying** (an independent review by GPT; each finding checked in the code
+  first). Fixed: a second reading with no number cleared the doubt; a document read again could offer
+  one linked account's rows to the other; a nominated account's printed number chose it; a match not
+  kept still steered the account beside it; one of two readings of a file could lose its text;
+  drafts changed before this, and quick commits from a page opened before it, were not checked;
+  dates, sort codes, amounts and parts of references counted as numbers, and some spacing and dashes
+  hid real ones; a figure left out still stopped "nothing new"; and a doubtful import could make a
+  clean copy "nothing new".

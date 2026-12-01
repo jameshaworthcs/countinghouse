@@ -152,7 +152,10 @@ export function compareReadings(first: Draft, second: Draft, names: { first: str
     const a = first.sections[i];
     const label = labelOf(b, i);
     if (!a) return;
+    // Only when both give one: a scrolled screen can show it in one part only.
+    const [numberA, numberB] = [a.detected.last4 ?? a.numberNotPrinted, b.detected.last4 ?? b.numberNotPrinted];
     const scalars: [string, number | string | undefined, number | string | undefined][] = [
+      ...(numberA && numberB ? [['account number ending', numberA, numberB] as [string, string, string]] : []),
       ['opening balance', a.openingBalance, b.openingBalance],
       ['balance', a.balance, b.balance],
       ['balance date', a.balanceDate, b.balanceDate],

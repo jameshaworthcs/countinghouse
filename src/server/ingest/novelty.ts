@@ -11,6 +11,7 @@ import type { Store } from '../store';
 import { complement, coveredIntervals, wouldCover, type Interval } from '../analytics/coverage';
 import { sectionSpan } from '../../shared/coverage';
 import { addsAnything, detailToAdd, stillAdds, type DetailFields } from '../../shared/detail';
+import { hasNotPrinted } from './account-number';
 import { candidateOf, classifyDuplicates, type DedupResult } from './dedup';
 import { sameHolding } from './match';
 import { sameMoney, sameText } from './verify';
@@ -196,7 +197,7 @@ function covers(k: Fact, f: Fact): boolean {
 /** Not to be called empty: the reading itself needs a look. */
 function doubtful(r: ImportRecord): boolean {
   const v = r.extraction.verification;
-  return r.draft?.confidence === 'low' || Boolean(r.draft?.sections.some((s) => s.numberNotPrinted) || r.draft?.figures.some((f) => f.numberNotPrinted)) || r.extraction.warnings.length > 0 || Boolean(v?.disagreements.length) || Boolean(v?.error) || r.extraction.engine === 'ocr';
+  return r.draft?.confidence === 'low' || r.extraction.warnings.length > 0 || Boolean(v?.disagreements.length) || Boolean(v?.error) || r.extraction.engine === 'ocr';
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -239,7 +240,8 @@ function describe(facts: { fact: Fact; where: string }[]): string {
  * Which imports waiting for review add nothing new. Richer imports are taken first, so of two that
  * show the same balance, the one with the rows is kept and the other is the one with nothing new;
  * of two identical ones, the earlier upload is kept. One that cannot be committed as it is
- * (`cannotCommit`) is neither: what it shows may never be recorded.
+ * (`cannotCommit`) is neither: what it shows may never be recorded. Nor is one with an account number
+ * its document's text does not print: it may be another account's.
  */
 export function assessNovelty(pending: ImportRecord[], store: Store, cannotCommit: ReadonlySet<string> = new Set()): Map<string, NothingNew> {
   const out = new Map<string, NothingNew>();
@@ -253,7 +255,7 @@ export function assessNovelty(pending: ImportRecord[], store: Store, cannotCommi
     return coverage.get(accountId)!;
   };
   const candidates = pending
-    .filter((r) => r.status === 'review' && r.draft && !cannotCommit.has(r.id))
+    .filter((r) => r.status === 'review' && r.draft && !cannotCommit.has(r.id) && !hasNotPrinted(r.draft))
     .map((r) => ({ r, facts: factsOf(r, store, covered), doubtful: doubtful(r) }))
     .sort(
       (a, b) =>

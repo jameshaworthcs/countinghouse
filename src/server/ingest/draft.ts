@@ -41,7 +41,7 @@ import { EMPTY_LIST_PROVIDER, readsNothing, type EmptyList } from './empty-list'
 import { saysNothing } from '../../shared/merchants';
 import { isCancelled, isReinvested } from '../../shared/review';
 import { dateFromFileName, dateRangeFromFileName } from './images';
-import { fitsAccount, identifies, matchAccount, onlyKind, proposeAccount, providerBeside, providerShown, sameHolding, type AccountMatch, type Detected, type RecordedEvidence } from './match';
+import { fitsAccount, identifies, matchAccount, onlyKind, proposeAccount, providerBeside, providerShown, rowsRecorded, sameHolding, type AccountMatch, type Detected, type RecordedEvidence } from './match';
 import { asAgreement, draftAgreements, isStudentFinance, paymentLabel, STUDENT_FINANCE, studentLoanAccount } from './schedules';
 
 export { fitsAccount } from './match';
@@ -58,6 +58,8 @@ export interface DraftContext {
   emptyList?: EmptyList | undefined;
   /** A PDF's own text, when it has some: account numbers it does not print are not used (account-number.ts). */
   pageText?: string | undefined;
+  /** The other reading of the document kept: a number it gives that is not printed is in doubt in both. */
+  otherReading?: Extraction | undefined;
 }
 
 /** Another screenshot of the same moment, on the same phone, that shows which account it is. */
@@ -382,7 +384,7 @@ export function emptyListDraft(store: Store, draft: Draft, extraction: Extractio
 
 export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
   const { store } = ctx;
-  const { extraction, notPrinted } = withPrintedNumbers(read, ctx.pageText);
+  const { extraction, notPrinted } = withPrintedNumbers(read, ctx.pageText, ctx.otherReading);
   // Schedules (extract-15): the agreements they are, which the categoriser reads beside yours. Student
   // finance's lend and pay through your student loan, or one proposed for it.
   const statusAsOf = extraction.documentDate ?? ctx.document.capturedOn ?? ctx.uploadedOn;
@@ -446,22 +448,32 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     const hint = extraction.accounts.length === 1 ? ctx.hintAccountId : undefined;
     const recorded = recordedOf(acc);
     const matchAs = (d: Detected, among: Account[] = store.allAccounts) => matchAccount({ ...d, holdings: acc.holdings.map((h) => h.name), holdingsComplete: !holdingDetail && WHOLE_HOLDINGS.has(extraction.documentType), recorded }, among, store.allInstitutions, hint, held);
-    const match: AccountMatch = force ? { accountId: force, score: 100, reason: reason ?? 'Matched by the account it carries on from' } : matchAs(detected);
+    const matched: AccountMatch = force ? { accountId: force, score: 100, reason: reason ?? 'Matched by the account it carries on from' } : matchAs(detected);
+    // A number the PDF's text does not print was left out of the match, so it could be another account
+    // at the same provider. It must be the one the document was uploaded to, the one with the number
+    // read, or one whose own number is printed and that has its rows: a number alone can be printed as
+    // a nominated account's. Else you choose, none is set up by it, and it says nothing of the
+    // accounts beside it.
+    const doubtful = notPrinted.get(acc);
+    const own = matched.accountId ? store.account(matched.accountId) : undefined;
+    const printsOwn = Boolean(doubtful && own?.last4 && own.last4 !== doubtful && printsEnding(ctx.pageText ?? '', own.last4));
+    const vouched = !doubtful || (own !== undefined && (own.id === hint || own.last4 === doubtful || (printsOwn && rowsRecorded(recorded.get(own.id)))));
+    const match: AccountMatch = vouched ? matched : { score: 0, reason: matched.reason };
     // Something to record: an account it only mentions (a certificate's nominated account) says nothing of the screen.
     const carries = acc.closingBalance !== null || acc.transactions.length > 0 || acc.holdings.length > 0 || [acc.contributionsToDate, acc.governmentBonusToDate, acc.taxYearContributions, acc.taxYearInterest, acc.cashBalance, acc.annualIncome].some((v) => v !== null);
-    return { acc, holdingDetail, typeFromRows, named, provider0, detected, shown: providerShown(detected), carries, hint, matchAs, match, split };
+    return { acc, holdingDetail, typeFromRows, named, provider0, detected, shown: providerShown(detected), carries, hint, matchAs, match, split, doubtful, printsOwn };
   });
   // One bank's screen of its accounts seldom prints the bank's name: the accounts beside one that
   // names no provider say it (providerBeside).
   const confident = (x: (typeof seen)[number]) => (x.match.score >= 50 && !x.match.tied ? x.match.accountId : undefined);
   const beside = providerBeside({ account: (id) => store.account(id), institutions: store.allInstitutions }, seen.filter((x) => x.carries).map((x) => ({ provider: x.shown, accountId: confident(x) })));
 
-  const sections: DraftSection[] = seen.map(({ acc, holdingDetail, typeFromRows, named, provider0, detected, shown, hint, matchAs, match: own, split }, si) => {
+  const sections: DraftSection[] = seen.map(({ acc, holdingDetail, typeFromRows, named, provider0, detected, shown, hint, matchAs, match: own, split, doubtful, printsOwn }, si) => {
     if (named && !provider0) notes.push(`The only provider it names, ${named}, is the manager of a fund it shows, which does not say where the account is held.`);
     if (typeFromRows) notes.push('The screen does not name the account, but its Lifetime ISA bonus rows say it is a Lifetime ISA.');
     // Matched and named as it would be had the screen printed the provider of the accounts beside it:
     // only an account that says something of itself, and never as an account another of them is.
-    const byBeside = beside && !shown && own.score < 50 && !own.tied && identifies(detected) ? beside : undefined;
+    const byBeside = beside && !doubtful && !shown && own.score < 50 && !own.tied && identifies(detected) ? beside : undefined;
     const seenAs: Detected = byBeside ? { ...detected, institutionName: byBeside.name } : detected;
     const taken = new Set(seen.flatMap((x, j) => (j !== si && confident(x) ? [confident(x)!] : [])));
     const match = byBeside ? matchAs(seenAs, store.allAccounts.filter((a) => !taken.has(a.id))) : own;
@@ -484,12 +496,6 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       existing = batchAccount;
       batchMatch = { accountId: batchAccount!.id, importId: ctx.batch!.importId };
     }
-    // A number the PDF's text does not print was left out of the match. The account must be the one
-    // it was uploaded to, one whose own number is printed, or one with the number read: else it
-    // could be another at the same provider, so you choose, and none is set up by it.
-    const doubtful = notPrinted.get(acc);
-    const prints = (a: Account) => Boolean(a.last4 && printsEnding(ctx.pageText ?? '', a.last4));
-    if (doubtful && existing && existing.id !== hint && existing.last4 !== doubtful && !prints(existing)) existing = undefined;
     const provider = findInstitution(seenAs.institutionName) ?? (byBeside ? store.institution(byBeside.id) : undefined);
     const investing = provider?.kind === 'investment_platform' || provider?.kind === 'pension_provider';
     const fallbackType: AccountType = acc.holdings.length || investing ? 'stocks_isa' : 'current';
@@ -788,7 +794,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
         ? batchReason(ctx.batch!, existing!)
         : existing
           ? doubtful
-            ? `${match.reason}. The number read, ending ${doubtful}, isn’t in the PDF’s text, so it was not used${prints(existing) && existing.last4 !== doubtful ? `; this account’s number, ending ${existing.last4}, is` : ''}`
+            ? `${match.reason}. The number read, ending ${doubtful}, isn’t in the PDF’s text, so it was not used${printsOwn ? `; this account’s number, ending ${existing.last4}, is` : ''}`
             : match.reason
           : doubtful
           ? `The number read, ending ${doubtful}, isn’t in the PDF’s text, so it was not used: choose the account`

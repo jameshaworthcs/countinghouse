@@ -37,6 +37,11 @@ export interface RecordedEvidence {
 
 const rowsWord = (n: number) => (n === 1 ? 'row' : 'rows');
 
+/** Are the document's rows in the account: one with the same balance after, or most of them (at least two)? */
+export function rowsRecorded(ev: RecordedEvidence | undefined): boolean {
+  return Boolean(ev && (ev.balances > 0 || (ev.rows >= 2 && ev.rows * 2 >= ev.of)));
+}
+
 /**
  * Points for what an account has recorded already of the document (docs/INGESTION.md, "Which
  * account"): a row with the same balance after is as good as the account's number; most of its rows

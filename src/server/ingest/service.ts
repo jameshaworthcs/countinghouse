@@ -34,6 +34,7 @@ import type { SessionRecord } from '../../shared/sessions';
 import type { SessionLog, TranscriptSink } from '../sessions';
 import { StoreError, type ImportSummary, type Store } from '../store';
 import { coveredSpans } from '../../shared/coverage';
+import { hasNotPrinted, markNotPrinted, withPrintedNumbers } from './account-number';
 import { readEmptyList, readsNothing, type EmptyList } from './empty-list';
 import { GOVUK_ENGINE_VERSION, pdfText, readGovUkPage } from './govuk';
 import { PAYSLIP_ENGINE_VERSION, readPayslipPage } from './payslips';
@@ -172,7 +173,10 @@ export class ImportService extends EventEmitter {
   private pending = new Map<string, ImportRecord>();
   /** Stored documents read again: the latest reading of each, kept in the work area. */
   private rereads = new Map<string, Reread>();
-  /** PDFs' own text while they are drafted, and what it says when they list no transactions, by their file's hash. */
+  /**
+   * PDFs' own text, and what it says when they list no transactions, by their file's hash. Kept while
+   * the app runs (it is small): two readings of one file can need it at once.
+   */
   private readonly pages = new Map<string, { text: string; emptyList: EmptyList | null }>();
   private readonly limiter: Limiter;
   private readonly aborts = new Map<string, AbortController>();
@@ -200,7 +204,16 @@ export class ImportService extends EventEmitter {
       this.rereads.set(r.importId, r.status === 'running' ? { ...r, status: 'failed', error: 'Stopped when the app restarted: read it again.' } : r);
     }
     // A draft you changed is not drafted again, but what its page shows is still checked (readiness).
-    for (const r of this.pending.values()) if (r.status === 'review') await this.checkPage(r);
+    for (const r of this.pending.values()) {
+      if (r.status !== 'review') continue;
+      await this.checkPage(r);
+      // Its account number is checked too: only a doubtful one is marked.
+      if (!r.draft || !r.draftEditedAt) continue;
+      const marked = this.markNotPrinted(r, r.draft);
+      if (marked === r.draft) continue;
+      r.draft = marked;
+      await this.save(r);
+    }
     await this.redraftWaiting();
   }
 
@@ -1116,7 +1129,7 @@ export class ImportService extends EventEmitter {
   async updateDraft(id: string, draft: Draft): Promise<ImportRecord> {
     const record = this.pending.get(id);
     if (!record || record.status !== 'review') throw new StoreError('This import is not awaiting review.', 409);
-    const next = keepLinks(record.draft, DraftSchema.parse(draft));
+    const next = this.markNotPrinted(record, keepLinks(record.draft, DraftSchema.parse(draft)));
     // An empty list's draft keeps only what committing it would record (draft.ts).
     record.draft = this.emptyListDraft(record, next).draft ?? next;
     // Yours now: it is never drafted again by itself.
@@ -1319,8 +1332,11 @@ export class ImportService extends EventEmitter {
     if (record.status !== 'review') throw new StoreError(`Cannot commit an import that is ${record.status}.`, 409);
     await this.checkPage(record);
     if (this.pending.get(id) !== record || (record.status as string) !== 'review') throw new StoreError('This import changed while it was being committed.', 409);
-    const finalDraft = draft ? keepLinks(record.draft, DraftSchema.parse(draft)) : record.draft;
-    if (!finalDraft) throw new StoreError('Nothing to commit', 409);
+    const asked = draft ? keepLinks(record.draft, DraftSchema.parse(draft)) : record.draft;
+    if (!asked) throw new StoreError('Nothing to commit', 409);
+    const finalDraft = this.markNotPrinted(record, asked);
+    // Only after you have looked: the review page sends the draft.
+    if (!draft && hasNotPrinted(finalDraft)) throw new StoreError('Its account number isn’t in the document’s own text: check the account, then commit it from its review page.', 409);
     // Rows another import has recorded since this draft was made are not recorded twice.
     const checked = recheckDraft(finalDraft, (accountId) => this.store.transactions(accountId));
     if (checked.toCheck.length) {
@@ -1343,7 +1359,6 @@ export class ImportService extends EventEmitter {
     const rowIds = new Map<string, string>();
     const committed = await commitDraft(this.store, { record, draft: empty.draft, workFile: this.work.filePath(record.document), rowIds, check });
     this.pending.delete(id);
-    this.pages.delete(record.document.sha256);
     await this.work.remove(record, [...this.pending.values()]);
     // Rows of other imports linked to this one's now link to what it recorded.
     await this.settleLinks(id, record.document.fileName, 'committed', rowIds);
@@ -1365,9 +1380,14 @@ export class ImportService extends EventEmitter {
     return committed;
   }
 
-  /** `other`: the other reading kept, which must agree before a page counts as an empty list. */
+  /** `other`: the other reading kept, which must agree before a page counts as an empty list, and whose doubts about account numbers are this one's too. */
   private draftOf(record: ImportRecord, result: Pick<EngineResult, 'extraction' | 'warnings'>, batch?: BatchEvidence, other?: Extraction): Draft {
-    return buildDraft(result.extraction, { store: this.store, document: record.document, hintAccountId: record.hintAccountId, uploadedOn: record.createdAt.slice(0, 10), warnings: result.warnings, batch, emptyList: this.emptyListOf(record, [result.extraction, other]), pageText: this.pages.get(record.document.sha256)?.text });
+    return buildDraft(result.extraction, { store: this.store, document: record.document, hintAccountId: record.hintAccountId, uploadedOn: record.createdAt.slice(0, 10), warnings: result.warnings, batch, emptyList: this.emptyListOf(record, [result.extraction, other]), pageText: this.pages.get(record.document.sha256)?.text, otherReading: other });
+  }
+
+  /** A draft with the account numbers its PDF's text does not print marked (./account-number.ts). */
+  private markNotPrinted(record: ImportRecord, draft: Draft): Draft {
+    return markNotPrinted(draft, this.pages.get(record.document.sha256)?.text);
   }
 
   /** What the PDF's text says of its empty list, when every reading of it agrees. */
@@ -1453,13 +1473,16 @@ export class ImportService extends EventEmitter {
           const a3 = this.assess(record, thirdDraft, third.warnings, opts.sheets);
           if (chooseReading(best, a3) === 'second') {
             // The reading not kept is set aside; the fallback reading is compared with the better one.
+            // A number only it gave that is not printed is still in doubt.
+            const aside = (kept === 'second' ? first : second).extraction;
+            const doubts = [...new Set(withPrintedNumbers(aside, this.pages.get(record.document.sha256)?.text).notPrinted.values())];
             if (kept === 'second') {
               otherCost += first.costUsd ?? 0;
               first = second;
             }
             const fbName = providerNoticeName(fbProvider.meta, fbProvider.meta.id);
             const bothLocal = first.engine === 'inference' && second.engine === 'inference';
-            second = { ...third, notices: [`${bothLocal ? 'Both readings by the local model' : 'Both readings'} failed a check, so ${fbName} read it too, as Settings → Models allows for checking.`, ...(third.notices ?? [])] };
+            second = { ...third, notices: [`${bothLocal ? 'Both readings by the local model' : 'Both readings'} failed a check, so ${fbName} read it too, as Settings → Models allows for checking.`, ...doubts.map((d) => `A reading set aside gave an account number ending ${d}, which isn’t in the document’s own text: check the account.`), ...(third.notices ?? [])] };
             secondDraft = thirdDraft;
             a2 = a3;
             kept = 'second';
@@ -1531,7 +1554,6 @@ export class ImportService extends EventEmitter {
     };
     const filed = await commitDraft(this.store, { record, draft, workFile: this.work.filePath(record.document), nothingNew: nothing.reason });
     this.pending.delete(id);
-    this.pages.delete(record.document.sha256);
     await this.work.remove(record, [...this.pending.values()]);
     await this.settleLinks(id, record.document.fileName, 'dismissed');
     this.emit('update', filed);
@@ -1668,7 +1690,6 @@ export class ImportService extends EventEmitter {
     if (!record) throw new StoreError('Unknown import', 404);
     this.aborts.get(id)?.abort();
     this.pending.delete(id);
-    this.pages.delete(record.document.sha256);
     await this.work.remove(record, [...this.pending.values()]);
     await this.settleLinks(id, record.document.fileName, 'discarded');
     this.emit('update', { ...record, status: 'discarded' });
