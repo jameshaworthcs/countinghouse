@@ -103,7 +103,9 @@ live worktree, the user and the home directory, and installs it as
 
 - It runs as your user, in the live worktree, with `NODE_ENV=production` and `UMask=0077`.
 - It is sandboxed: the operating system is read-only except your home directory, which stays
-  writable because the `claude` CLI keeps its login and state there.
+  writable because the `claude` CLI keeps its login and state there, and `/run/docker.sock` is
+  masked inaccessible (when present at service start) so a service user in the `docker` group
+  cannot reach `dockerd`. Dedicated-user isolation remains a separate step.
 - `Restart=on-failure`; logs go to the journal: `journalctl -u finance -f`.
 
 ## Caddy

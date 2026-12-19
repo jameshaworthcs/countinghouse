@@ -29,11 +29,15 @@ UMask=0077
 
 # Hardening. Home stays writable because the claude CLI (which reads PDFs and screenshots with your
 # Claude login) keeps its credentials and state there; everything else in the OS is read-only.
+# Mask /run/docker.sock when present at service start so a service user in the docker group cannot
+# reach dockerd (dedicated-user isolation remains separate). The leading '-'
+# tolerates hosts without Docker (and skips masking if the socket does not exist yet at start).
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
 ReadWritePaths=@HOME@
+InaccessiblePaths=-/run/docker.sock
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectKernelLogs=true

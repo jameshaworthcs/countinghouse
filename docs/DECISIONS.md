@@ -3780,3 +3780,13 @@ for nothing, so a new account was proposed.
   without a disagreement, and an old draft kept its account; a figure in doubt that looked recorded
   already could be ready to commit; and tax years, some sort codes and dashes counted as account
   numbers. Found while testing that: a restart lost a doubt from a reading set aside.
+
+## 2026-12-19: Mask `/run/docker.sock` in `finance.service`
+
+The systemd unit runs as the host's interactive user so the `claude` CLI can use its login and state
+under `$HOME`. When that user is in the `docker` group, any
+compromise of the service could reach `dockerd` through `/run/docker.sock` (and `/var/run/docker.sock`,
+which symlinks to `/run`). `deploy/finance.service.in` now sets `InaccessiblePaths=-/run/docker.sock`,
+which masks the socket inside the unit's mount namespace when present at service start while still
+allowing the unit to start on hosts without Docker. Dedicated-user isolation remains a separate
+follow-up (the unit still runs as the host user with writable `$HOME`).
