@@ -57,7 +57,7 @@
     "hono": "^4.13.13",
     "lucide-react": "^1.48.0",
     "openid-client": "^6.8.8",
-    "papaparse": "^5.7.0",
+    "papaparse": "^5.7.1",
     "radix-ui": "^1.6.7",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
