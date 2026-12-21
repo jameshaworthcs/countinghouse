@@ -1,5 +1,23 @@
 # Counting House
 
+When your money is spread across several UK banks, ISAs, pensions and cards, it is hard to see what it
+all adds up to and where it is going: Counting House brings it together on your own computer.
+
+- **One total:** everything you own minus everything you owe, and how it changes over time.
+- **Spending:** where the money goes, which payments are regular and which have gone up in price.
+- **Looking ahead:** projections of your savings and investments, and a retirement outlook.
+- **UK tax:** ISA, LISA and pension allowances, and the figures to check for a Self Assessment return.
+- **Imports you check:** bank exports, PDF statements and app screenshots, each a draft until you
+  approve it.
+- **Data you keep:** plain JSON files in a private git repository on your machine.
+
+**What you need:** a computer to run it on, with Node.js; there is no hosted version. You import files
+yourself, as it does not log in to your bank. The demo and CSV, OFX and QIF imports need no LLM and no
+API key. Reading PDFs and screenshots well needs a model you set up: one on your own machine, or one
+from a provider such as OpenAI, Google or Anthropic. See [Requirements](#requirements).
+
+## What it does
+
 A private, local-first personal finance tracker for the UK. It runs on your own machine, as a
 website you reach on that machine or your private network. You feed it bank statements, CSV/OFX/QIF
 exports and screenshots of banking, ISA, LISA, SIPP and pension apps. It turns them into structured,
@@ -38,7 +56,7 @@ side.
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/jameshaworthcs/countinghouse?quickstart=1)
 
 In a codespace of your own (on your GitHub account and its Codespaces quota), the demo builds and
-opens in your browser after a minute or two: an invented household, nothing real, and no Claude. Its
+opens in your browser after a minute or two: an invented household, nothing real, and no LLM. Its
 sign-in page shows a throwaway login, made afresh each time it starts
 ([SELF_HOSTING.md](docs/SELF_HOSTING.md), "The demo in a codespace"). Or run it yourself:
 
@@ -48,9 +66,28 @@ npm run demo          # generated demo data at http://127.0.0.1:4770: nothing re
 npm run dev           # development on demo data: API on :4760, UI with hot reload on :4761
 ```
 
-Requirements: Node 22.18+ (24 recommended). Optional: `tesseract-ocr` and `poppler-utils` for the
-offline reading engine, and the [`claude`](https://claude.com/claude-code) CLI logged in (or
-`ANTHROPIC_API_KEY` in `.env`) for reading PDFs and screenshots.
+### Requirements
+
+Node 22.18+ (24 recommended). To read PDFs and screenshots, you also need one of these:
+
+- **A model on your own machine:** Ollama, vLLM or another OpenAI-compatible server.
+- **A cloud model, with your own API key:** OpenAI, Gemini, OpenRouter, Anthropic or another
+  OpenAI-compatible service.
+- **A command-line tool you are signed in to:** Antigravity (`agy`) or Claude Code (`claude`).
+- **Offline OCR:** `tesseract-ocr` and `poppler-utils`. It needs no model, but is less accurate.
+
+The model must be able to read images. Install `poppler-utils` too: every model except Claude needs it
+to read PDFs. Then, in Settings → Models:
+
+1. Choose the model for *Read documents* and *Check a reading* (offline OCR needs only the first).
+2. Unless the model runs on your own machine, turn on *Allow sending personal data to …* for its
+   provider. This is off for every provider in a new data repository.
+
+An Anthropic key goes in `.env` as `ANTHROPIC_API_KEY`. For Antigravity and every other provider, local
+or cloud, see [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md#antigravity-and-extra-model-providers-optional).
+
+Two optional features run on fewer models for now: monthly reviews and insights need Claude Code, and
+web research needs Claude Code or Antigravity.
 
 ## Use it with your own data
 
@@ -86,9 +123,12 @@ sign-in with your OpenID Connect provider, backups), see
 Nothing leaves your machine except:
 
 - **Documents for reading.** PDFs and screenshots go to the model you choose for each task
-  (Settings → Models): Claude, through your own `claude` login or API key, or a model service of
-  your own on your private network. Every import shows which read it. CSV, OFX and QIF files never
-  leave the machine.
+  (Settings → Models): one on your own machine or private network, or a provider you choose, such as
+  OpenAI, Google or Anthropic. Every import shows which read it. CSV, OFX and QIF files never leave
+  the machine.
+- **Your figures, for the AI features you use.** Asking a question, or having a monthly review or
+  insights written, sends the figures it needs to the model chosen for that task. Nothing personal
+  goes to an outside provider until you allow that provider in Settings → Models.
 - **Research queries,** when you turn agents on (they are off in a new data repository). They carry
   only public, non-personal facts: fund names, ISINs, provider product pages. No balances,
   transactions or personal details ever go into one. Agents that read your figures get no web
