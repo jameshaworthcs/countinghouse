@@ -37,10 +37,10 @@ interface RowShape {
   width: number;
   day: number;
   amounts: number[];
-  /** How its days are written ("99/99/9999"). */
+  /** How its days are written ("9/9/9"), whatever the number of digits: "9/9/2026" and "10/09/2026" are one way. */
   dayForms: ReadonlySet<string>;
 }
-const formOf = (cell: string) => cell.trim().replace(/\d/g, '9').replace(/[A-Za-z]+/g, 'a');
+const formOf = (cell: string) => cell.trim().replace(/\d+/g, '9').replace(/[A-Za-z]+/g, 'a');
 
 /** `spare`: the file's lines as plain text, for one with no row but the damaged ones. */
 function shapeOf(rows: readonly string[][], spare: () => string[][]): RowShape {
@@ -292,8 +292,8 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
   // "Opening balance" / "balance brought forward" lines carry a balance, not a transaction.
   const balanceRows: { date: ISODate; balance: number; opening: boolean; groupValues: Record<string, string>; currency: string | undefined }[] = [];
   const BALANCE_ROW = /^(opening|closing|start|end(ing)?) ?balance$|balance (brought|carried) forward|^(b\/f|c\/f)$/i;
-  /** A total or a balance under the rows, with no day: not a payment. */
-  const TOTAL_ROW = /^(?:(?:grand |sub-? ?)?totals?|(?:(?:opening|closing|current|available|account|final) )?balance(?: (?:brought|carried) forward)?|b\/f|c\/f)\b/i;
+  /** A total or a balance under the rows, with no day: not a payment. The whole of a cell, as a shop can be "TOTAL FITNESS" and a fee "BALANCE TRANSFER FEE". */
+  const TOTAL_ROW = /^(?:(?:grand |sub-? ?)?totals?(?: (?:(?:paid|money) (?:in|out)|debits?|credits?))?|(?:(?:opening|closing|current|available|account|final|start|end|ending) )?balance(?: (?:brought|carried) forward)?|b\/f|c\/f)\s*:?$/i;
   const skipDescriptions = (profile.skipDescriptions ?? []).map((d) => d.toLowerCase());
 
   dataRows.forEach((row, i) => {
@@ -322,7 +322,7 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
         warnings.push(`Row ${lineNo + 1}: no readable date ("${cell}"), skipped`);
         // One not cleared yet has the day it was made, and no other: it is in the next export.
         const waiting = !cell && parseFlexibleDate(col(profile.columns.transactionDate, row), dateOrder) !== null;
-        if (!waiting && (/\d/.test(cell) || !row.some((c) => TOTAL_ROW.test(c)))) unread.push({ row: lineNo + 1, cell });
+        if (!waiting && (/\d/.test(cell) || !row.some((c) => TOTAL_ROW.test(c.trim())))) unread.push({ row: lineNo + 1, cell });
       }
       return;
     }

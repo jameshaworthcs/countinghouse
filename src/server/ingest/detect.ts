@@ -50,21 +50,24 @@ function startsWith(bytes: Uint8Array, sig: number[]): boolean {
 
 const isHigh = (b: number | undefined) => b !== undefined && b >= 0x80;
 const continues = (b: number | undefined) => b !== undefined && (b & 0xc0) === 0x80;
+/** Bytes UTF-8 never has. */
+const neverUtf8 = (b: number | undefined) => b === 0xc0 || b === 0xc1 || (b !== undefined && b >= 0xf5);
 
 /**
  * How many bytes from `i` are one damaged character of UTF-8 that nothing in Windows-1252 text looks like: "€", a
- * dash, a curly quote or an emoji with one byte gone. 0 when they are not. (What is left of one is "‚¬" or "â€"
- * in Windows-1252, which nobody writes; of "é" or "£" it is a letter like any other, which says nothing.)
+ * dash, a curly quote or an emoji with one byte changed or gone. 0 when they are not. (What is left of one is "‚¬",
+ * "â" with a sign after it, or "ðŸ" in Windows-1252, which nobody writes; of "é" or "£" it is a letter like any
+ * other, which says nothing. Other letters with a sign after them are words: "Niccolò’s".)
  */
 function damagedCharacter(bytes: Uint8Array, i: number): number {
   const [a, b, c] = [bytes[i], bytes[i + 1], bytes[i + 2]];
   // Its first byte gone: a "€" that begins with something else.
   if (a === 0x82 && b === 0xac) return 2;
   if (isHigh(a) && b === 0x82 && c === 0xac) return 3;
-  // Its last byte, or its middle one.
-  if (a === 0xe2 && (b === 0x82 || b === 0x80)) return isHigh(c) ? 3 : 2;
+  // Its last byte changed, or its last or middle one gone; then its middle one changed.
+  if (a === 0xe2 && continues(b)) return neverUtf8(c) ? 3 : 2;
   if (a === 0xe2 && c === 0xac) return 3;
-  if (a! >= 0xf0 && a! <= 0xf4 && continues(b)) return continues(c) ? 3 : 2;
+  if (a === 0xf0 && b === 0x9f) return continues(c) ? 3 : 2;
   return 0;
 }
 

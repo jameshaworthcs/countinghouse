@@ -71,6 +71,12 @@ describe('malformed quotes', () => {
       expect(readCsvRows(text).problems).toEqual([{ line: 3, kept: true }]);
     });
 
+    it.each([['9/9/2026', '10/9/2026', '11/9/2026'], ['9 Sep 2026', '10 Sep 2026', '11 Sep 2026'], ['30/9/2026', '1/10/2026', '2/10/2026']])('are found however many digits a day has: %s, %s', (first, second, third) => {
+      const { extraction, fileProblems } = parse(`Date,Description,Amount\n${first},"SHOP B,-2.00\n${second},SHOP C",-3.00\n${third},SHOP D,-4.00\n`);
+      expect(extraction.accounts[0]!.transactions.map((t) => [t.description, t.amount])).toEqual([['SHOP B', -2], ['SHOP C', -3], ['SHOP D', -4]]);
+      expect(fileProblems).toHaveLength(2);
+    });
+
     it('are said when their lines cannot be told apart', () => {
       const { extraction, fileProblems } = parse(FOUR.replace('"SHOP B,', '"SMITH, J,'));
       expect(extraction.accounts[0]!.transactions.map((t) => t.amount)).toEqual([-1, -3, -4]);
@@ -212,9 +218,17 @@ describe('a row that cannot be read', () => {
   });
 
   it('is not a total, a balance or a line of words', () => {
-    for (const row of ['Total,,-1.00,', ',Closing balance,,99.00', '01/09/2026,Balance brought forward,,100.00', 'Exported from Example Bank', ',,,']) expect([row, dropped(row)]).toEqual([row, []]);
+    for (const row of ['Total,,-1.00,', ',Totals:,-1.00,', ',Subtotal,-1.00,', ',Total paid out,-1.00,', ',Closing balance,,99.00', ',Opening balance,,100.00', ',Balance carried forward,,99.00', '01/09/2026,Balance brought forward,,100.00', 'Exported from Example Bank', ',,,']) expect([row, dropped(row)]).toEqual([row, []]);
     // An opening balance with its amount left out is still the balance it opens on.
     expect(parse('Date,Description,Amount,Balance\n01/09/2026,Balance brought forward,,100.00\n01/09/2026,SHOP A,-1.00,\n').extraction.accounts[0]!.openingBalance).toBe(100);
+  });
+
+  it('is one whose shop is called “Total”, or whose fee is for a balance', () => {
+    for (const what of ['TOTAL FITNESS LTD', 'TOTAL', 'BALANCE TRANSFER FEE', 'BALANCE STUDIOS', 'CLOSING BALANCE CORRECTION', 'TOTAL PAID PARKING']) {
+      const said = dropped(`,${what},-35.00,64.00`);
+      // The word alone is the row's own total.
+      expect([what, said.length]).toEqual([what, what === 'TOTAL' ? 0 : 1]);
+    }
   });
 
   it('holds the import, whichever list it is in, and never lets it go by itself', async () => {
@@ -283,6 +297,9 @@ describe('text encodings', () => {
     ['its first byte, for one that is no text', [0xff, 0x82, 0xac]],
     ['its middle byte', [0xe2, 0x3f, 0xac]],
     ['its last byte', [0xe2, 0x82, 0x3f]],
+    ['its first byte (gone)', [0x82, 0xac]],
+    ['its middle byte (gone)', [0xe2, 0xac]],
+    ['its last byte (gone)', [0xe2, 0x82]],
   ])('a “€” with %s damaged garbles nothing else, and is said', (_what, euro) => {
     const damaged = (before: string) => decodeTextFile(Buffer.concat([Buffer.from(before, 'utf8'), Buffer.from(euro), Buffer.from('5 SHOP,-2.00\n')]));
     const { text: read, note } = damaged('01/09/2026,CAFÉ,-1.00\n02/09/2026,');
@@ -296,9 +313,9 @@ describe('text encodings', () => {
   });
 
   it('a file in the older Windows encoding stays so, whatever its letters come to together', () => {
-    const windows = (s: string) => Buffer.from([...s].map((c) => ({ '€': 0x80, '’': 0x92, '“': 0x93, '”': 0x94 })[c] ?? c.charCodeAt(0)));
+    const windows = (s: string) => Buffer.from([...s].map((c) => ({ '€': 0x80, '’': 0x92, '“': 0x93, '”': 0x94, '–': 0x96 })[c] ?? c.charCodeAt(0)));
     // “É£” are the bytes of one UTF-8 character: the other “£”s outvote it.
-    for (const s of ['01/09/2026,CAFÉ£5,£1.00\n02/09/2026,SHOP,£2.00\n', 'CAFÉ’S “£5” DEAL €3, É', '££5']) expect(decodeTextFile(windows(s))).toEqual({ text: s });
+    for (const s of ['01/09/2026,CAFÉ£5,£1.00\n02/09/2026,SHOP,£2.00\n', 'CAFÉ’S “£5” DEAL €3, É', '££5', 'Niccolò’s Cafe £5', 'Niccolò’s Cafe', 'Mañana – señó’s £5', 'Voilà’s “£5”']) expect(decodeTextFile(windows(s))).toEqual({ text: s });
     // A byte it has no character for is shown and said, not passed on unseen.
     const { text: read, note } = decodeTextFile(Buffer.from([0xa3, 0x35, 0x0a, 0x41, 0x81, 0x42]));
     expect(read).toBe('£5\nA�B');
