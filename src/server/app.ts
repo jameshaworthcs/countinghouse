@@ -42,6 +42,7 @@ import { systemRoutes } from './routes/system';
 import { modelRoutes } from './routes/models';
 import { askRoutes } from './routes/ask';
 import { AskService } from './ask';
+import { MarketDataService } from './feeds/market-data';
 import { LiveFeedService, type LiveFeedOptions } from './feeds/service';
 import { feedRoutes } from './routes/feeds';
 import { tokenRoutes } from './routes/tokens';
@@ -61,8 +62,9 @@ export interface CreateAppOptions {
   inbox?: boolean;
   /** Queue agent jobs without running them (tests: nothing a test starts can reach Claude). */
   pauseJobs?: boolean;
-  /** Tests only: stand in for Trading 212's API. */
+  /** Tests only: stand in for Trading 212's API, and for the network of the public market data. */
   feed?: Pick<LiveFeedOptions, 'client' | 'wait'>;
+  marketDataFetch?: typeof fetch;
 }
 
 export interface App {
@@ -226,8 +228,10 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
     onStateChange: ({ ok, message, feed }) => audit.record({ category: 'app', action: ok ? 'feed.ok' : 'feed.failed', outcome: ok ? 'ok' : 'failed', actor: feedActor(feed), summary: message }),
   });
   await feeds.init();
+  // Optional: public exchange rates and fund prices, only when you turned them on in Settings and ask.
+  const marketData = new MarketDataService(store, { asActor: (fn) => runAs({ type: 'app', task: 'market data' }, fn), ...(opts.marketDataFetch ? { fetch: opts.marketDataFetch } : {}) });
 
-  const ctx: AppContext = { config, store, analytics, imports, proposals, git, auth, oidc, inbox, jobs: runner, runner, tokens, audit, sessions, models, ask, feeds, devices, demoLogin, version: opts.version };
+  const ctx: AppContext = { config, store, analytics, imports, proposals, git, auth, oidc, inbox, jobs: runner, runner, tokens, audit, sessions, models, ask, feeds, marketData, devices, demoLogin, version: opts.version };
   const app = new Hono();
   const secOpts = { allowedHosts: config.allowedHosts, production: config.production };
 

@@ -130,6 +130,46 @@ export interface FeedOrdersSyncResponse {
   more: boolean;
 }
 
+/** One thing the market-data refresh would ask for, or did: a public code and nothing else. */
+export interface MarketDataAsk {
+  source: 'fx' | 'prices';
+  /** The currency code, ISIN or ticker sent. */
+  code: string;
+  provider: string;
+  from: string;
+  to: string;
+  instrumentId?: string;
+}
+
+/** GET /api/feeds/market-data: public daily exchange rates and fund prices. Off unless you turn it on. */
+export interface MarketDataStatus {
+  enabled: boolean;
+  fx: { enabled: boolean; provider: string; series: { currency: string; latest: string | null }[] };
+  prices: {
+    enabled: boolean;
+    provider: string;
+    series: { instrumentId: string; name: string; code: string; latest: string | null }[];
+    /** Funds with no ISIN or ticker to ask by: nothing is asked about them. */
+    withoutCode: { instrumentId: string; name: string }[];
+  };
+  lastRun?: { at: string; written: number; problems: number };
+}
+
+/** POST /api/feeds/market-data/refresh. */
+export interface MarketDataRefreshResponse {
+  dryRun: boolean;
+  /** What it asked for; on a dry run, what it would. */
+  asked: MarketDataAsk[];
+  /** Research records written: a month of one series each. */
+  written: { id: string; source: 'fx' | 'prices'; code: string; month: string; points: number }[];
+  /** Points already recorded. */
+  known: number;
+  /** Points or series not believed, and why: none of them is written. */
+  rejected: { source: 'fx' | 'prices'; code: string; date?: string; reason: string }[];
+  /** Series that could not be read. */
+  failed: { source: 'fx' | 'prices'; code: string; reason: string }[];
+}
+
 /** GET /api/feeds/:id/today: today's readings, oldest first (value and time only). */
 export interface FeedTodayResponse {
   id: FeedId;

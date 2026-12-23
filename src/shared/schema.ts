@@ -2022,6 +2022,24 @@ export const SettingsSchema = z.object({
   /** Manual FX: value of one unit of each currency in GBP, e.g. { "USD": 0.74 }. */
   fx: z.record(CurrencySchema, z.number().positive()).default({}),
   /**
+   * Public daily exchange rates and fund prices, fetched from outside (src/server/feeds/market-data.ts).
+   * Off unless you turn it on, and each part by itself: nothing is asked for without `enabled` and the
+   * part's own. A request carries a currency code, or a fund's ISIN or ticker, and nothing of yours.
+   */
+  marketData: z
+    .object({
+      enabled: z.boolean().optional(),
+      fx: z
+        .object({
+          enabled: z.boolean().optional(),
+          /** Which currencies to ask for; left out, those your accounts and your funds' prices are in. */
+          currencies: z.array(CurrencySchema.refine((c) => c !== 'GBP' && c !== 'GBX', { message: 'Rates are for other currencies than pounds' })).max(40).optional(),
+        })
+        .optional(),
+      prices: z.object({ enabled: z.boolean().optional() }).optional(),
+    })
+    .optional(),
+  /**
    * In-app agent jobs (research, insights, reviews) run through the same Claude engine. Off until you
    * turn them on: a new data directory spends nothing by itself.
    */

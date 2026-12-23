@@ -1,16 +1,20 @@
 // Live feeds (feeds/): their state, today's readings, "the app is open", a refresh, and the filled
 // orders put up for review. Optional: with no key set, the list says so and the rest answer 404.
+//
+// Beside them, the public market data (feeds/market-data.ts): off unless turned on in Settings, and
+// only ever asked for here, by the owner.
 
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { isISODate, today } from '../../shared/dates';
-import type { FeedOrdersSyncResponse, FeedsResponse, FeedTodayResponse } from '../../shared/feeds';
+import type { FeedOrdersSyncResponse, FeedsResponse, FeedTodayResponse, MarketDataRefreshResponse, MarketDataStatus } from '../../shared/feeds';
 import type { AppContext } from '../context';
 import { FeedError } from '../feeds/driver';
 import { StoreError } from '../store';
 
 const Since = z.string().refine((d) => isISODate(d) && d <= today(), { message: 'A day not after today, YYYY-MM-DD' });
 const OrdersSync = z.strictObject({ since: Since.optional() });
+const MarketRefresh = z.strictObject({ dryRun: z.boolean().optional(), only: z.enum(['fx', 'prices']).optional(), since: Since.optional() });
 
 /** A body that may be left out altogether. */
 async function optionalJson<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
@@ -35,6 +39,15 @@ export function feedRoutes(ctx: AppContext): Hono {
   };
 
   app.get('/', (c) => c.json<FeedsResponse>({ feeds: ctx.feeds.statuses() }));
+
+  // Public exchange rates and fund prices: what is on, what is recorded, and to when.
+  app.get('/market-data', (c) => c.json<MarketDataStatus>(ctx.marketData.status()));
+
+  // Fetch what is new, when it is on. `dryRun` says what would be asked, and asks for nothing.
+  app.post('/market-data/refresh', async (c) => {
+    const body = await optionalJson(c, MarketRefresh);
+    return c.json<MarketDataRefreshResponse>(await ctx.marketData.refresh(body));
+  });
 
   app.get('/:id/today', (c) => c.json<FeedTodayResponse>(ctx.feeds.today(configured(c.req.param('id')))));
 
