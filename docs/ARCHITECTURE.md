@@ -530,7 +530,8 @@ Questions about your money, asked on the Ask page (`src/server/ask.ts`, `ask-too
 2026-10-05). Each conversation has a page of its own, `/ask/:id`.
 
 - **Kept** in the work area, `ask/<conversationId>.json` (0600), never in `data/`: an answer is an
-  inference. A conversation goes 90 days after its last question (the transcripts' retention).
+  inference. Its saves are made one after another, each of the conversation as it then is, and an answer is
+  on disk before it is shown as done. A conversation goes 90 days after its last question (the transcripts' retention).
   Delete only takes it off the list (the owner's choice); a follow-up puts it back.
 - **A question is a turn**, and each turn a session (kind `ask`) with its transcript in
   `ask/<conversationId>/`. Follow-ups wait behind the turn running, and one turn runs at a time
@@ -571,8 +572,11 @@ Questions about your money, asked on the Ask page (`src/server/ask.ts`, `ask-too
   `answer.labels`.
   - Once `self_assessment` has been called in a conversation, every answer from then on carries the "check
     everything yourself" disclaimer.
-  - Once `projection` has been called, or when an answer quotes a projected figure from any tool, it is
-    labelled a projection, with the assumptions it rests on and their values.
+  - Once `projection` has been called, or when an answer uses something projected from any tool (a pension's
+    pot, a goal's date, where a budget is heading), it is labelled a projection, with the assumptions it rests
+    on and their values. Its words count, not only the figures it lists: a projected amount however rounded,
+    or any talk of a time to come beside a result that has one.
+  - The page says of each figure whether the app computed it, projected it, or neither.
   - A follow-up's model is not given these back.
 - **The loop** is the app's own (`runWithTools`; "The app's own tool loop", below), shared with the
   month in review and insights after imports.
@@ -841,16 +845,21 @@ figures are in [FORMULAS.md](FORMULAS.md) §9, "Live readings", and §12, "Paid 
   - The list is read page by page, 20 a minute at most, waiting for a rate limit to reset; all of it once
     (at most 2,000 orders a request: `more` says to ask again), then only what is new. `since` reads back to a
     day, which also finds an old order filled lately. What was read is kept in the work area (`orders.json`).
-  - Only orders filled whole. One cancelled part filled did move units, so the answer lists it
-    (`partFilled`) for you to take from Trading 212's own export.
+  - Orders filled whole are ticked. One called off after part of it was filled did move units, so it is in the
+    import too (alone, when there is nothing else), unticked, saying how many of how many, for you to tick.
   - The import's document is a CSV in the export's columns, each order whole beside them, so its trades are
     read as any export's are (`tradeOf`). `origin: "feed"`. A row whose units, price and rate do not come to
     its cash is marked to check: the API does not say which way round a rate is, or whether the cash holds
     the charges.
   - An order recorded already, or waiting in another import, is not offered again: by its number, or, as
-    Trading 212's export numbers trades its own way, as the same trade (side, fund, units, day). An export
-    uploaded afterwards matches them too (`ingest/dedup.ts`).
-  - A list of trades says nothing of deposits or dividends, so it covers no days (`tradesOnly`).
+    Trading 212's export numbers trades its own way, as the same trade (side, fund, units, day). An order
+    the API gives in several fills is matched whole with the row or rows its export has for it, and the other
+    way about (`ingest/split-trades.ts`). An export uploaded afterwards, and the last check at commit,
+    match them the same way (INGESTION.md, "Duplicates", 3e).
+  - Nor is one you left out when you filed an import of orders (`leftOutByYou`). Discarding the import instead
+    offers its orders again.
+  - A list of trades says nothing of deposits, dividends or the account's value. So it covers no days
+    (`tradesOnly`), and makes a valued account no more up to date: its last valuation still says how old it is.
 - **Linking.** A reading belongs to the account `FINANCE_T212_ACCOUNT` names (an account id, or
   Trading 212's account number, of which only the last 4 digits are kept), else the open
   `trading-212` account whose last 4 digits match the account number Trading 212 gives (only those

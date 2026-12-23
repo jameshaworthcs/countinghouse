@@ -997,6 +997,11 @@ the page shows it, and committing that is your answer. Nothing committed changes
      statement adds the merchant's town or trade), and that day and amount is on only one row each
      side. It is step 2 with words added: two identical payments on one day would be two rows on at
      least one side, and are left to step 4, as are different balances or bank ids;
+  3e. a trade read from a platform's API as an order, and the same trade in its export (side, fund, units, and
+     day give or take one), whatever ids they have. An order's fills count together: 4 units and 6 are the
+     export's one row of 10, and the other way about (`split-trades.ts`). A duplicate when the money agrees
+     too; when it does not, or the parts are not all one order's, a possible one. The import's notes say what
+     was matched;
   4. same amount within ±3 days (of when it cleared, or when it was made), flagged as a *possible* duplicate for you to decide, when the
      descriptions are similar. Described differently, only from £20 (`DIFFERENT_WORDS_FROM`), and
      then on the same day or for an amount with pence. Sources date a payment differently (made, or

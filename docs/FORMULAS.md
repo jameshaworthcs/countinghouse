@@ -574,8 +574,12 @@ years), both paths grow at the median:
     V being the last valuation, on day v. When the snapshot is of that day, worth_h(v) is its value
     there, so this is Σ units × price(t) + cash. t is today at the latest.
   - Units follow the trades recorded since (`tradeOf`), and their cash with them; income and fees
-    since are added. A trade in nothing the snapshot holds changes nothing: cash became a holding, at
-    what it cost.
+    since are added. Something bought that the snapshot does not hold changes nothing: cash became a
+    holding, at what it cost.
+  - From the day of a sale that cannot be followed (no units given, or of something neither in the
+    snapshot nor bought since), a split or another corporate action, there is no estimate, and the
+    valuation stands. What is held from then on is not known: the old units would count what was sold
+    beside the money it was sold for.
   - price_h(t) is the last published on or before t, after v, and at most 7 days before t
     (`forwardStaleDays`: weekends and holidays). In the account's own currency, as for the price
     index: a price in another at the rate published for its own day (§2). A holding with no such
@@ -825,8 +829,10 @@ it is recorded as research (`MARKET_RULES`):
   units in the newest holdings snapshot that has it. Over 10 times it, or under a tenth, it is left out
   and said: a hundredfold is pence taken for pounds. With nothing to compare it with, or quoted in
   another currency than the prices recorded, none is taken. Today's is not: it is not the close yet.
-- **A rate** is over 0 and at most 100 pounds, and within twice or half of the one before it (at first, the
-  last published, else the one in Settings).
+- **A rate** is over 0 and at most 100 pounds, and within twice or half of the one before it: at first, the
+  last published, else the one in Settings, else about what the currency is worth (`ROUGH_RATES`, for the
+  European Central Bank's currencies: a check alone, never a rate anything is worked out at). With none of
+  these, none is taken.
 - A day already recorded is left as it is. New days are one record a month for each series.
 
 **Stale accounts:** an open account whose latest data is more than `settings.staleAfterDays` old
@@ -2043,6 +2049,11 @@ and money in are §14's, through `flows`; every sum is in integer pence.
     included, are the app's model's. A figure found only there is `projected`, not computed; "(projected)"
     is added to its name unless it says so already; and the answer carries the label (ARCHITECTURE.md, "Ask").
     It is not the model's own either, so it lowers nothing.
+    - One amount can be both (a rent paid already is what its month is heading for). A figure whose words
+      speak of a time to come ("in five years", "by the end of the month", a day after today) is looked for
+      among the projected values first, then among those of now: a payment due next month is no projection.
+    - One that says it is a projection or a forecast is never computed. It is projected when any step
+      projects it, whichever step it names, and the model's own when none does.
   - The same amount to the penny, of the same kind and currency. With no unit, a number may be a count
     or pounds.
   - The same sign: +£412.50 is not −412.50. A negative value matches only with a minus, or words for money
