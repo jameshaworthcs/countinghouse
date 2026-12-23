@@ -19,6 +19,8 @@ this page covers the formats, the engines, and how to extend them.
 The same file twice (by SHA-256) is recognised as already imported, or as already waiting, even when
 both arrive at once. One already waiting that you upload again onto an account goes to that
 account: a draft you have not changed is drafted again for it, and one you have keeps your changes.
+That holds whatever it is waiting for: its turn, its columns to be mapped, or another try after a
+reading failed. Of an export split by currency, the part in that account's currency goes there.
 
 ## Deterministic formats (parsed on this machine)
 
@@ -536,7 +538,11 @@ on every import):
 - **Timesheets** (`extract-11`): earned pay for each period with work in it, holiday balances
   left out, and no tax year (above).
 - **Overlapping tiles.** Long scrolling screenshots are cut into overlapping tiles, and rows in the
-  overlaps are reported once.
+  overlaps are reported once. A reader can still give one twice, so on a screenshot read in parts a run
+  of rows with the same run straight after it (day, amount, words, and time when shown;
+  `overlappingRows`, `ingest/dedup.ts`) is looked at: with the same balance after each, it is one row read
+  twice, left out the second time with a note naming it; with different balances, two payments; with
+  no balances, it is marked for you to check, and nothing is left out (two coffees in a day read the same).
 - **Only this account's movements** (`extract-9`). Apps have lists with dates and amounts that are
   not the account's movements: a history of prizes, interest, dividends or bonuses, bond or
   certificate numbers, scheduled payments, payees. Such a list usually repeats what the account's
@@ -952,6 +958,8 @@ the page shows it, and committing that is your answer. Nothing committed changes
       the ledger's.
     - The bank id, type, reference, other party, bank category, card, foreign amount, rate and fee;
       the merchant and other details key by key.
+    - That it settled: a payment recorded while it was pending is pending no more once a document shows
+      it settled. That mark is taken away; its date, amount and description stay as they were recorded.
     - Nothing from a pending row, or from a row a letter restates as several payments (step 5).
   - **What it is called there** is kept with the payment (`seenIn`, what that document said) and
     counts in working out its payee and category, on the review page and on commit: a statement's
@@ -1039,6 +1047,8 @@ the page shows it, and committing that is your answer. Nothing committed changes
     you moved. Cash withdrawals are the exception: cash can go into a cash account of yours.
   - Among the rest, the best evidence wins, then the closest date. The busiest day links the same
     whichever statement arrives first.
+  - A link into a company's books that are locked is refused before anything is written, so a transfer is
+    recorded with both its sides or not at all: take the link away to commit the row by itself.
   - On commit both legs get a `transferGroup`, and money arriving in an ISA or pension becomes a
     `contribution`. A commit also links its new rows to other legs already stored (the other
     account's statement committed earlier), without recategorising anything else. Links already
@@ -1359,7 +1369,8 @@ import's page, the inbox, a restart half way. What keeps them apart (`ImportServ
 - **`draftRunId`** says which reading the draft's rows are from, when you kept your changes over a later
   one. A row's key is only its place in its reading, so links are then matched by the payment, and a
   section moved to another account is checked against it as it stands: nothing is taken from the
-  reading you did not use.
+  reading you did not use. `pastRunIds` keeps the ids of the readings it had, and a draft said to be from any
+  other is refused (400): its rows could not be checked against the import's.
 - **`readOptions`** keeps the engine, model, effort and thinking you asked for. An import still waiting
   its turn when the app stops is read that way when it starts again (the account it is pinned to is
   its `hintAccountId`). One it was in the middle of reading is marked failed, for you to read again:

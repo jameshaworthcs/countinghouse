@@ -102,6 +102,15 @@ export interface Seen {
   runId?: string | undefined;
 }
 
+/** As many earlier readings as an import remembers: a page open since before the last of them is refused. */
+const PAST_READINGS = 20;
+
+/** Give an import another reading's id, and remember the one it had: changes kept over the new one are from it. */
+function startRun(record: ImportRecord, runId: string): void {
+  record.pastRunIds = [...new Set([...(record.pastRunIds ?? []), record.runId ?? ''])].slice(-PAST_READINGS);
+  record.runId = runId;
+}
+
 /** The reading an import's draft has its rows from: the latest, unless you kept your changes over it. */
 const readingOf = (record: ImportRecord) => record.draftRunId ?? record.runId ?? '';
 
@@ -322,8 +331,8 @@ export class ImportService extends EventEmitter {
         continue;
       }
       // Not begun: read as you asked for it to be.
-      r.runId = newRunId();
-      this.schedule(r.id, r.runId, { ...r.readOptions, startedBy: { actor: { type: 'app', task: 'start-up' }, reason: 'An upload not yet read when the app stopped' } });
+      startRun(r, newRunId());
+      this.schedule(r.id, r.runId!, { ...r.readOptions, startedBy: { actor: { type: 'app', task: 'start-up' }, reason: 'An upload not yet read when the app stopped' } });
     }
     for (const r of await this.work.loadRereads()) {
       // A reading the app stopped in the middle of is not coming back.
@@ -623,7 +632,9 @@ export class ImportService extends EventEmitter {
         if (!already) await this.save(record);
         return !already;
       }
-      const goesThere = () => record.draft!.sections.length === 1 && record.draft!.sections.every((s) => s.target.mode === 'existing' && s.target.accountId === accountId);
+      // An export split by currency (./csv.ts) goes there when the part in the account's own does.
+      const there = (s: DraftSection) => s.target.mode === 'existing' && s.target.accountId === accountId;
+      const goesThere = () => (record.draft!.sections.length === 1 || record.draft!.documentType === 'csv_export') && record.draft!.sections.some(there);
       if (goesThere()) {
         if (!already) await this.save(record);
         return !already;
@@ -670,7 +681,7 @@ export class ImportService extends EventEmitter {
         for (const k of ['draft', 'draftRunId', 'draftEditedAt', 'mapping', 'previousDraft', 'readOptions'] as const) delete next[k];
         if (before && hasYourLinks(before)) next.previousDraft = before;
         if (asked) next.readOptions = asked;
-        next.runId = runId;
+        startRun(next, runId);
         next.status = 'queued';
         next.extraction = { warnings: [] };
       });
@@ -909,7 +920,7 @@ export class ImportService extends EventEmitter {
     // Its rows are not all where the draft it takes the place of had them (a statement split between
     // two accounts linked since, or an earlier reading's rows): a page still showing that one is told
     // apart, as after another reading.
-    if (record.draft && (record.draftRunId !== undefined || placesOf(record.draft).join() !== placesOf(possible).join())) record.runId = newRunId();
+    if (record.draft && (record.draftRunId !== undefined || placesOf(record.draft).join() !== placesOf(possible).join())) startRun(record, newRunId());
     this.noteLegs(record, before, possible);
     record.draft = possible;
     delete record.previousDraft;
@@ -1736,6 +1747,8 @@ export class ImportService extends EventEmitter {
   private withItsLinks(record: ImportRecord, sent: Draft, seen: Seen): { draft: Draft; moved?: Map<string, string> } {
     const draft = DraftSchema.parse(sent);
     const sameReading = seen.runId === undefined || seen.runId === readingOf(record);
+    // Rows are checked against the reading they are from, so one the import never had is no way past that.
+    if (!sameReading && seen.runId !== (record.runId ?? '') && !record.pastRunIds?.includes(seen.runId!)) throw new StoreError('This draft says it is from a reading this import never had, so it was not saved: open the import again and change it as it is now.', 400);
     checkPlaces(sameReading ? record.draft : undefined, draft);
     if (!record.draft || sameReading) return { draft: keepLinks(record.draft, draft) };
     return keepLinksAcross(record.draft, draft, this.pointedAt(record.id), (section, row) => this.unlinked(section, row));
@@ -1969,7 +1982,7 @@ export class ImportService extends EventEmitter {
     record.extraction = { ...record.extraction, engine: 'csv', engineVersion: CSV_ENGINE_VERSION, detail: saveAs ?? 'custom mapping', warnings, raw: parsed.extraction };
     record.mapping = { ...(record.mapping ?? { headers: [], sample: [], headerIndex }), profile };
     // Another reading of the file: rows of the one before are not at the same places in it.
-    record.runId = newRunId();
+    startRun(record, newRunId());
     record.status = 'review';
     await this.putDraft(record, fresh);
     return record;
@@ -2499,13 +2512,13 @@ export class ImportService extends EventEmitter {
     const out: CommitReadyResult = { committed: [], skipped: [], failed: [] };
     for (const record of this.listPending()) {
       if (this.pending.get(record.id) !== record || record.status !== 'review') continue;
-      // Asked again for each: one committed before it may have recorded all it adds.
-      const r = this.readiness(record, this.novelty().get(record.id));
-      if (!r.ready) {
-        out.skipped.push({ id: record.id, reasons: r.reasons });
-        continue;
-      }
       await this.outcome(record, out, async () => {
+        // Asked again for each: one committed before it may have recorded all it adds.
+        const r = this.readiness(record, this.novelty().get(record.id));
+        if (!r.ready) {
+          out.skipped.push({ id: record.id, reasons: r.reasons });
+          return;
+        }
         await this.commit(record.id, undefined, { revision: record.revision ?? 0 });
         out.committed.push(record.id);
       });

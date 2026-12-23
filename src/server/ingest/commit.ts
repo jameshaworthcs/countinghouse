@@ -136,7 +136,7 @@ export function reuseNewAccounts(store: Store, draft: Draft, record: Pick<Import
 export async function commitDraft(store: Store, input: CommitInput): Promise<ImportRecord> {
   const { nothingNew } = input;
   // Kept only while it waited (`ImportRecord.revision` and after): not part of what was imported.
-  const { revision: _revision, runId: _runId, draftRunId: _draftRunId, readOptions: _readOptions, legsToRestore: _legsToRestore, previousDraft: _previousDraft, ...record } = input.record;
+  const { revision: _revision, runId: _runId, draftRunId: _draftRunId, pastRunIds: _pastRunIds, readOptions: _readOptions, legsToRestore: _legsToRestore, previousDraft: _previousDraft, ...record } = input.record;
   const draft = reuseNewAccounts(store, DraftSchema.parse(input.draft), record);
   const stamp = nowISO();
   const source = { importId: record.id, documentId: record.document.id };
@@ -597,6 +597,28 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
     if (odd.length) throw new StoreError(`Committing this stopped part way before, after recording ${odd.slice(0, 3).join('; ')}${odd.length > 3 ? ` and ${odd.length - 3} more` : ''}, which the draft no longer has. Nothing more was recorded. Put that back on the draft as it was, or delete what was recorded, then commit it again.`, 409);
   }
 
+  // The other side of each transfer, linked once its own is recorded. Worked out as it is written, so a
+  // category you give it meanwhile stays.
+  const otherLegs = () =>
+    transferLinks.map(({ newId, otherId, account }) => {
+      const other = store.transaction(otherId)!;
+      const otherAccount = store.account(other.accountId)!;
+      const patch: Partial<Transaction> = { transferGroup: transferGroupId(newId, otherId), counterpartyAccountId: account.id };
+      if (other.categorisedBy !== 'user' || otherAccount.companyId) {
+        patch.category = transferLegCategory(otherAccount.type, account.type, other.amount);
+        patch.categorisedBy = 'transfer';
+      }
+      const payee = linkedPayee(other, account, store.accountsBeside(account.id));
+      if (payee) patch.payee = payee;
+      // A company's transfer leg posts by itself: a rule's or a proposal's coding on the leg already stored goes.
+      if (otherAccount.companyId && other.books) patch.books = undefined;
+      return { id: otherId, patch };
+    });
+  // One in a company's books that are locked cannot be linked. Found now, nothing is recorded: refused
+  // after its own side was, that would be left as half a transfer.
+  const refused = store.lockRefusal(newTx, otherLegs());
+  if (refused) throw new StoreError(`Nothing was recorded: a row of this import is linked to a payment already in the books. ${refused} Or take the link away, and commit it without.`, 409);
+
   // 4. Write.
   for (const account of toLearn) await store.upsertAccount(account);
   for (const { account, institution } of toCreate) {
@@ -630,26 +652,7 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
       `import: ${label} (transfers linked)`,
     );
   }
-  if (transferLinks.length) {
-    await store.updateTransactions(
-      // Asked as it is written, so a category you give the other side meanwhile stays.
-      () => transferLinks.map(({ newId, otherId, account }) => {
-        const other = store.transaction(otherId)!;
-        const otherAccount = store.account(other.accountId)!;
-        const patch: Partial<Transaction> = { transferGroup: transferGroupId(newId, otherId), counterpartyAccountId: account.id };
-        if (other.categorisedBy !== 'user' || otherAccount.companyId) {
-          patch.category = transferLegCategory(otherAccount.type, account.type, other.amount);
-          patch.categorisedBy = 'transfer';
-        }
-        const payee = linkedPayee(other, account, store.accountsBeside(account.id));
-        if (payee) patch.payee = payee;
-        // A company's transfer leg posts by itself: a rule's or a proposal's coding on the leg already stored goes.
-        if (otherAccount.companyId && other.books) patch.books = undefined;
-        return { id: otherId, patch };
-      }),
-      `import: link ${transferLinks.length} transfer(s)`,
-    );
-  }
+  if (transferLinks.length) await store.updateTransactions(otherLegs, `import: link ${transferLinks.length} transfer(s)`);
   // The other leg of a transfer may already be stored, from another account's statement: link it.
   await linkTransfers(
     store,

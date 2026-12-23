@@ -37,11 +37,11 @@ import { earnedReplaced, inferPayroll } from '../analytics/earned';
 import type { Store } from '../store';
 import { doubtNote, hasNumberInDoubt, printsEnding, withPrintedNumbers, type OtherReadings } from './account-number';
 import { isTotalsOnly, summaryAgainstRecorded, summaryWords } from './annual-summary';
-import { classifyDuplicates, storedTwice } from './dedup';
+import { classifyDuplicates, overlappingRows, storedTwice } from './dedup';
 import { EMPTY_LIST_PROVIDER, readsNothing, type EmptyList } from './empty-list';
 import { saysNothing } from '../../shared/merchants';
 import { isCancelled, isReinvested } from '../../shared/review';
-import { dateFromFileName, dateRangeFromFileName } from './images';
+import { dateFromFileName, dateRangeFromFileName, readInParts } from './images';
 import { isEmptySection } from './verify';
 import { fitsAccount, identifies, matchAccount, onlyKind, proposeAccount, providerBeside, providerShown, rowsRecorded, sameHolding, type AccountMatch, type Detected, type RecordedEvidence } from './match';
 import { Grounder, missingNote, type TextIndex } from './pdf-grounding';
@@ -454,6 +454,18 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
   // Linked accounts share a number, so one that may be misread splits nothing.
   const entries = (empty ? [] : extraction.accounts).flatMap((acc): ReturnType<typeof splitAtLinks> => (notPrinted.has(acc) ? [{ acc }] : splitAtLinks(store, [acc], matchEntry)));
   for (const e of entries) if (e.note) notes.push(e.note);
+  // A long screenshot is read in parts that overlap: a row on both sides of the seam can be read twice.
+  // One its balance proves is the same row is left out, and said; any other is marked for you to check.
+  if (ctx.document.image && readInParts(ctx.document.image)) {
+    entries.forEach((e, si) => {
+      const again = new Map(overlappingRows(e.acc.transactions).map((x) => [x.at, x.proven]));
+      if (!again.size) return;
+      const out = e.acc.transactions.filter((_, i) => again.get(i) === true);
+      if (out.length) notes.push(`${out.length === 1 ? 'A row was' : `${out.length} rows were`} read twice where two parts of this long screenshot overlap, with the same balance after each, and left out the second time: ${out.map((t) => `${formatDate(t.date)} ${t.description} ${formatMoney(t.amount, { currency: e.acc.currency ?? 'GBP' })}`).join('; ')}.`);
+      const seam = 'The same as a row just before it, where two parts of this long screenshot may overlap: one payment read twice, or two';
+      entries[si] = { ...e, acc: { ...e.acc, transactions: e.acc.transactions.flatMap((t, i) => (again.get(i) === true ? [] : again.has(i) ? [{ ...t, uncertain: [t.uncertain, seam].filter(Boolean).join('; ') }] : [t])) } };
+    });
+  }
   const chosenFor = (si: number) => (ctx.chosen?.key === `s${si}` ? ctx.chosen : undefined);
   // The rows of the section you chose an account for are as you have changed them.
   entries.forEach((e, si) => {

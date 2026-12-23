@@ -5197,6 +5197,10 @@
                                 ]
                               },
                               "description": "Extra detail from the source with no dedicated field yet (namespaced keys welcome)"
+                            },
+                            "pending": {
+                              "type": "boolean",
+                              "const": false
                             }
                           }
                         },
@@ -6963,7 +6967,8 @@
                     "original",
                     "exchangeRate",
                     "fee",
-                    "attributes"
+                    "attributes",
+                    "pending"
                   ]
                 }
               }

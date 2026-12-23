@@ -303,6 +303,37 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
   return results;
 }
 
+/** As many rows as the part two pictures of a long screenshot share can hold. */
+const OVERLAP_ROWS = 8;
+
+/**
+ * Rows read twice where two parts of a long screenshot overlap (./images.ts, `prepareImage`): a run of
+ * rows with the same run straight after it, by day, amount and words (and time, when both have one).
+ * `again` are the places of the second run's rows:
+ * - `proven`, when each has the balance its twin has and the run moves money: a payment made twice moves
+ *   the balance twice;
+ * - else only possible (two coffees on one day read the same), and never when the balances differ.
+ */
+export function overlappingRows(rows: readonly { date: string; amount: number; description: string; time?: string | null | undefined; balanceAfter?: number | null | undefined }[]): { at: number; proven: boolean }[] {
+  const out: { at: number; proven: boolean }[] = [];
+  const twins = (a: (typeof rows)[number], b: (typeof rows)[number]) =>
+    a.date === b.date && toMinor(a.amount) === toMinor(b.amount) && (!a.time || !b.time || a.time.slice(0, 5) === b.time.slice(0, 5)) && (a.description === b.description || similarity(a.description, b.description) >= 0.8) && !(a.balanceAfter != null && b.balanceAfter != null && toMinor(a.balanceAfter) !== toMinor(b.balanceAfter));
+  for (let i = 0; i < rows.length; ) {
+    let run = 0;
+    for (let k = Math.min(OVERLAP_ROWS, Math.floor((rows.length - i) / 2)); k > 0 && !run; k--) if (Array.from({ length: k }, (_, j) => j).every((j) => twins(rows[i + j]!, rows[i + k + j]!))) run = k;
+    if (!run) {
+      i++;
+      continue;
+    }
+    const pairs = Array.from({ length: run }, (_, j) => [rows[i + j]!, rows[i + run + j]!] as const);
+    const moved = pairs.reduce((s, [a]) => s + toMinor(a.amount), 0);
+    const proven = moved !== 0 && pairs.every(([a, b]) => a.balanceAfter != null && b.balanceAfter != null);
+    for (let j = 0; j < run; j++) out.push({ at: i + run + j, proven });
+    i += 2 * run;
+  }
+  return out;
+}
+
 /**
  * Something of yours is on this transaction, or it is linked to another: a category, payee, note,
  * tag or split you set, a correction, a receipt, details another document filled in when you

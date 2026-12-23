@@ -245,7 +245,7 @@ Adding `books` and `companyLink` needed no format change: each is new and option
 
 | Field | Notes |
 |---|---|
-| `seenIn`? | other documents that showed this payment and filled in source fields it lacked, oldest first: `[{importId?, documentId?, row?, at, added, said?}]`. `added` names the fields filled in; `said` keeps what that document said where the record says something else (its own `description`, another `time`). The source fields above hold what the first document said, and what later ones filled in only where they were empty ([INGESTION.md](INGESTION.md), "Adding detail to a recorded payment") |
+| `seenIn`? | other documents that showed this payment and filled in source fields it lacked, oldest first: `[{importId?, documentId?, row?, at, added, said?}]`. `added` names the fields filled in (`pending` when the document showed settled a payment recorded while it was pending: that field is taken away); `said` keeps what that document said where the record says something else (its own `description`, another `time`). The source fields above hold what the first document said, and what later ones filled in only where they were empty ([INGESTION.md](INGESTION.md), "Adding detail to a recorded payment") |
 
 ## balances/&lt;account&gt;.jsonl
 

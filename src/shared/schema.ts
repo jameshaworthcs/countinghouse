@@ -213,9 +213,10 @@ export const TimeOfDaySchema = z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/);
 /**
  * The source fields another document can fill in on a recorded payment when they are empty
  * (shared/detail.ts). Never the date, amount or description: those are what the payment was
- * recorded by.
+ * recorded by. `pending` is the one that is taken away rather than filled in: a document showing the
+ * payment settled says it is pending no more.
  */
-export const DETAIL_FIELDS = ['transactionDate', 'transactionTime', 'time', 'sourceId', 'type', 'reference', 'counterpartyName', 'merchant', 'bankCategory', 'cardLast4', 'balanceAfter', 'original', 'exchangeRate', 'fee', 'attributes'] as const;
+export const DETAIL_FIELDS = ['transactionDate', 'transactionTime', 'time', 'sourceId', 'type', 'reference', 'counterpartyName', 'merchant', 'bankCategory', 'cardLast4', 'balanceAfter', 'original', 'exchangeRate', 'fee', 'attributes', 'pending'] as const;
 export type DetailField = (typeof DETAIL_FIELDS)[number];
 
 /**
@@ -2357,7 +2358,7 @@ export const DraftTransactionSchema = z.object({
         exchangeRate: true,
         fee: true,
         attributes: true,
-      }),
+      }).extend({ pending: z.literal(false).optional() }),
       /** What this document says where the record says something else, for you to see; nothing changes. */
       differs: z.array(z.object({ field: z.string(), recorded: z.union([z.string(), z.number()]), here: z.union([z.string(), z.number()]) })).default([]),
       /** The category the recorded payment would get from what is filled in, when it changes. */
@@ -2664,7 +2665,7 @@ export const ImportRecordSchema = z.object({
   document: DocumentRefSchema,
   /** When you last saved changes to the draft: it is never drafted again by itself after that. */
   draftEditedAt: TimestampSchema.optional(),
-  // The next six are kept only while it waits in the work area, never on a committed import
+  // The next seven are kept only while it waits in the work area, never on a committed import
   // (docs/INGESTION.md, "Changes at the same time").
   /** Goes up with every change saved: a change made from an older one is refused. */
   revision: z.number().int().nonnegative().optional(),
@@ -2675,6 +2676,8 @@ export const ImportRecordSchema = z.object({
    * changes when a new reading came in, so the draft's rows and figures are not that one's.
    */
   draftRunId: z.string().max(40).optional(),
+  /** Readings before `runId` (empty for one from before readings had ids): changes kept over a new reading say which they are from. */
+  pastRunIds: z.array(z.string().max(40)).optional(),
   /** How you asked for it to be read, so a reading a restart cut short is made again the same way. */
   readOptions: z
     .object({
@@ -2825,7 +2828,7 @@ export const ImportRecordSchema = z.object({
 export type ImportRecord = z.infer<typeof ImportRecordSchema>;
 
 /** An import as `data/imports/` has it: without what is kept only while it waits in the work area. */
-export const CommittedImportSchema = ImportRecordSchema.omit({ revision: true, runId: true, draftRunId: true, readOptions: true, legsToRestore: true, previousDraft: true });
+export const CommittedImportSchema = ImportRecordSchema.omit({ revision: true, runId: true, draftRunId: true, pastRunIds: true, readOptions: true, legsToRestore: true, previousDraft: true });
 
 // ─── Proposed fixes ──────────────────────────────────────────────────────────────────────────────
 // Changes an agent found reasons for in your data, each with its reason (docs/AGENTS.md, "Proposing

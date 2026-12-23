@@ -17,7 +17,7 @@ import { ACCOUNT_TYPE_META, balanceModeOf, sideOf } from '../shared/accounts';
 import { companyMarkProblem, markMisfit } from '../shared/company';
 import { addedBooksProblems } from '../shared/company-books';
 import { codingPlace, codingProblems, companyLinkProblem, isBookRule, journalProblems, linkGroups, ruleBooksProblems } from '../shared/ledger';
-import { lockedMessage, lockedPostingsKey, sourceWith } from './analytics/ledger';
+import { lockedMessage, lockedPostingsKey, sourceWith, type LedgerSource } from './analytics/ledger';
 import { defaultCategories } from '../shared/categories';
 import { earmarkAccountIds } from '../shared/earmarks';
 import { sectionSpan } from '../shared/coverage';
@@ -1693,6 +1693,37 @@ export class Store extends EventEmitter {
       for (const k of POSTING_FIELDS) delete patch[k];
       return [{ id: u.id, patch }];
     });
+  }
+
+  /**
+   * The refusal `updateTransactions` would give these patches for a company's lock once `added` are
+   * recorded, if any, with nothing written: for a write that comes after others, which being refused then
+   * would leave half done. The new rows count, as a transfer posts only when both its sides are there.
+   */
+  lockRefusal(added: readonly Transaction[], updates: readonly TransactionUpdate[]): string | undefined {
+    const extra = added.filter((t) => !this.txById.has(t.id));
+    const companyOf = (t: Transaction) => this.state.accounts.find((a) => a.id === t.accountId)?.companyId;
+    const src: LedgerSource = {
+      account: (id) => this.account(id),
+      company: (id) => this.company(id),
+      transaction: (id) => this.txById.get(id) ?? extra.find((t) => t.id === id),
+      transactions: (accountId) => [...this.transactions(accountId), ...extra.filter((t) => (accountId === undefined ? !companyOf(t) : t.accountId === accountId))],
+      companyAccounts: (id) => this.companyAccounts(id),
+      companyTransactions: (id) => [...this.companyTransactions(id), ...extra.filter((t) => companyOf(t) === id)],
+      companyJournals: (id) => this.companyJournals(id),
+      bookRules: (id) => this.bookRules(id),
+      balances: (id) => this.balances(id),
+    };
+    const rows = new Map<string, Transaction>();
+    for (const { id, patch } of updates) {
+      const current = rows.get(id) ?? src.transaction(id);
+      if (current) rows.set(id, { ...current, ...patch });
+    }
+    for (const c of rows.size ? this.state.companies : []) {
+      const lock = c.books?.lockedThrough;
+      if (lock && lockedPostingsKey(src, c.id, lock) !== lockedPostingsKey(sourceWith(src, { rows }), c.id, lock)) return lockedMessage(c, lock);
+    }
+    return undefined;
   }
 
   /** The locked companies whose postings on or before their lock a staged write would change. */
