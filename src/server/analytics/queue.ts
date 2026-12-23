@@ -20,11 +20,12 @@ import { CategoryIndex } from '../../shared/categories';
 import { CASH_PAID_IN, Categoriser, CHEQUE_PAID_IN, fallbackPayeeOf, holdsPaidIn, isCashWithdrawal, isWrapperAccount, paidInKind, type CategoriseInput, type PaidIn } from '../../shared/categorise';
 import { addDays, today } from '../../shared/dates';
 import { cleanPayee } from '../../shared/merchants';
-import { fromMinor, toMinor } from '../../shared/money';
+import { fromMinor } from '../../shared/money';
 import { PeopleIndex, suggestFor, suggestForCash, tidyName, type CashOut, type PaidOut, type PersonHistory, type PersonParty } from '../../shared/people';
 import type { Person, Rule, Transaction } from '../../shared/schema';
 import { categoriseInputOf, categoriserFor, ruleCatches } from '../categoriser';
 import type { Store } from '../store';
+import { sumGbp } from './fx';
 
 /** Your decisions that make a rule: this many for a payee one way, all in one category. */
 export const RULE_FROM_DECISIONS = 2;
@@ -105,7 +106,6 @@ export function payeeRuleMatch(payee: string, rows: readonly Transaction[], dire
 }
 
 const example = (t: Transaction): QueueExample => ({ id: t.id, accountId: t.accountId, date: t.date, amount: t.amount, description: t.description });
-const sumOf = (list: readonly Transaction[]) => fromMinor(list.reduce((s, t) => s + toMinor(t.amount), 0));
 const newestFirst = (a: Transaction, b: Transaction) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id);
 const directionOf = (t: Transaction): 'in' | 'out' => (t.amount >= 0 ? 'in' : 'out');
 
@@ -122,6 +122,7 @@ export function categoriseQueue(store: Store, opts: { from?: string | undefined 
   const index = peopleIndexFor(store);
   const parties = personParties(store, index);
   const cash = paidInto(store);
+  const sumOf = (list: readonly Transaction[]) => fromMinor(sumGbp(store, list));
   const market = new Set(store.accounts.filter((a) => balanceModeOf(a) === 'market').map((a) => a.id));
   // Money paid for or lent to your company needs no category of yours (shared/company.ts): it leaves the queue.
   const all = store.transactions().filter((t) => !market.has(t.accountId) && !movesDirectorLoan(t, store));

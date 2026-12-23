@@ -1,0 +1,319 @@
+// Accounts in another currency (docs/FORMULAS.md §2, "Accounts in another currency"; analytics/fx.ts).
+//
+// The invariant: a store kept in a currency X at a fixed rate r gives, for every figure in pounds,
+// exactly what the same store kept in pounds gives, each row there being the X row at r. Every name and
+// figure here is invented.
+
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import fc from 'fast-check';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { Analytics } from '../src/server/analytics';
+import { allowances } from '../src/server/analytics/allowances';
+import { BalanceEngine, type BalanceSource } from '../src/server/analytics/balances';
+import { computeBaseline } from '../src/server/analytics/baseline';
+import { budgets } from '../src/server/analytics/budgets';
+import { cashflow } from '../src/server/analytics/cashflow';
+import { Coverage } from '../src/server/analytics/coverage';
+import { gbpMinor, gbpParts } from '../src/server/analytics/fx';
+import { investments } from '../src/server/analytics/investments';
+import { PriceBook } from '../src/server/analytics/prices';
+import { spending } from '../src/server/analytics/spending';
+import { taxReturn } from '../src/server/analytics/taxreturn';
+import { Store } from '../src/server/store';
+import { AssumptionSet } from '../src/shared/assumptions';
+import { defaultCategories } from '../src/shared/categories';
+import { addMonths, addYears, today } from '../src/shared/dates';
+import { fromMinor, toMinor } from '../src/shared/money';
+import type { Account, BalanceSnapshot, Budget, Research, Transaction } from '../src/shared/schema';
+
+const stamp = '2026-01-01T00:00:00+00:00';
+const acct = (id: string, type: Account['type'], currency = 'GBP', extra: Partial<Account> = {}): Account => ({ id, name: id, type, currency, status: 'open', aliases: [], includeInNetWorth: true, createdAt: stamp, updatedAt: stamp, ...extra });
+let n = 0;
+const hex = () => (n++).toString(16).padStart(16, '0');
+const tx = (accountId: string, date: string, amount: number, extra: Partial<Transaction> = {}): Transaction => ({ id: `tx_${hex()}`, accountId, date, amount, currency: 'GBP', description: 'PAYMENT', source: {}, ...extra });
+const bal = (accountId: string, date: string, balance: number, extra: Partial<BalanceSnapshot> = {}): BalanceSnapshot => ({ id: `bal_${hex()}`, accountId, date, balance, currency: 'GBP', kind: 'statement', source: {}, createdAt: stamp, ...extra });
+const budget = (category: string | undefined, monthly: number): Budget => ({ ...(category ? { category } : {}), monthly, createdAt: stamp, updatedAt: stamp });
+
+const dirs: string[] = [];
+const stores: Store[] = [];
+async function open(): Promise<Store> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'finance-fx-'));
+  dirs.push(dir);
+  const store = await Store.open(path.join(dir, 'data'));
+  stores.push(store);
+  await store.setCategories(defaultCategories());
+  return store;
+}
+afterEach(async () => {
+  for (const s of stores.splice(0)) s.stopWatching();
+  for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true, maxRetries: 5 });
+});
+
+/** The X amount at the rate, to the penny, half away from zero: worked out here, not by the code under test. */
+const at = (amount: number, rate: number) => {
+  const pence = Math.floor(Math.abs(toMinor(amount)) * rate + 0.5 + 1e-7);
+  return (Math.sign(amount) * pence) / 100 || 0;
+};
+
+const NOW = '2026-09-29';
+interface Row {
+  account: 'current' | 'saver' | 'card' | 'gia' | 'isa' | 'sipp';
+  date: string;
+  amount: number;
+  extra?: Partial<Transaction>;
+}
+
+/** The same data twice: in X with a rate, and in pounds with every amount at it. */
+async function twins(rate: number, rows: Row[]): Promise<{ x: Store; gbp: Store }> {
+  const x = await open();
+  const gbp = await open();
+  await x.setSettings({ ...x.settings, fx: { JPY: rate } });
+  for (const [store, currency] of [[x, 'JPY'], [gbp, 'GBP']] as const) {
+    const own = (amount: number) => (currency === 'GBP' ? at(amount, rate) : amount);
+    await store.setAccounts([acct('current', 'current', currency), acct('saver', 'savings', currency), acct('card', 'credit_card', currency), acct('gia', 'gia', currency), acct('isa', 'stocks_isa', currency), acct('sipp', 'sipp', currency)]);
+    await store.addTransactions(
+      rows.map((r, i) => ({ ...tx(r.account, r.date, own(r.amount), r.extra), id: `tx_${i.toString(16).padStart(16, '0')}`, currency, ...(r.extra?.splits ? { splits: r.extra.splits.map((s) => ({ ...s, amount: own(s.amount) })) } : {}) })),
+      'test: rows',
+    );
+    await store.setBudgets([budget(undefined, 300), budget('groceries', 60), budget('eating-out', 25)]);
+  }
+  return { x, gbp };
+}
+
+/**
+ * Everything in pounds these stores add up from rows; the lists of raw rows (in their own currency) left
+ * out, and what rests on balances: a balance turns into pounds whole, not row by row, so it may differ
+ * from the rows' sum by the pennies they round.
+ */
+function figures(store: Store) {
+  const coverage = new Coverage(store);
+  const { largest, ...spent } = spending(store, '2026-06-01', '2026-08-31', coverage);
+  const baseline = computeBaseline(store, coverage, '2026-04-01', '2026-08-31', new AssumptionSet([], NOW));
+  const a = allowances(store, '2026/27', NOW);
+  const { worth, runway, whereItWent, ...month } = new Analytics(store).month('2026-08');
+  expect([worth, runway, whereItWent].every(Boolean)).toBe(true);
+  return JSON.parse(
+    JSON.stringify({
+      cashflow: cashflow(store, '2026-03-01', '2026-09-20', coverage),
+      spending: { ...spent, largest: largest.map((t) => t.id) },
+      budgets: [budgets(store, '2026-08', NOW, coverage), budgets(store, '2026-09', NOW, coverage)],
+      baseline: { ...baseline, flows: baseline.flows.map((f) => [f.t.id, f.cls, f.minor]) },
+      allowances: a,
+      month,
+    }),
+  ) as Record<string, unknown>;
+}
+
+describe('a store in another currency', () => {
+  // Months of ordinary life in yen, so months are complete and a baseline, budgets and a pace exist.
+  const months = ['2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09'];
+  const everyday: Row[] = months.flatMap((m) => [
+    { account: 'current' as const, date: `${m}-01`, amount: 401_234, extra: { category: 'salary', description: 'EXAMPLE EMPLOYER' } },
+    { account: 'current' as const, date: `${m}-02`, amount: -181_111.11, extra: { category: 'rent', description: 'EXAMPLE LETTINGS' } },
+    { account: 'current' as const, date: `${m}-05`, amount: -10_001, extra: { category: 'groceries', description: 'EXAMPLE FOODS' } },
+    { account: 'card' as const, date: `${m}-14`, amount: -3_333.33, extra: { category: 'eating-out', description: 'EXAMPLE CAFE' } },
+    { account: 'card' as const, date: `${m}-20`, amount: 1_299, extra: { category: 'refund', description: 'EXAMPLE FOODS REFUND' } },
+    // One payment split in two, in amounts exact at ¥2 to the penny.
+    { account: 'current' as const, date: `${m}-22`, amount: -9_000, extra: { category: 'groceries', splits: [{ amount: -6_000, category: 'groceries' }, { amount: -3_000, category: 'eating-out' }] } },
+    { account: 'saver' as const, date: `${m}-28`, amount: 1_777, extra: { category: 'interest', description: 'INTEREST' } },
+  ]);
+  const wrappers: Row[] = [
+    { account: 'gia', date: '2026-06-10', amount: 25_555, extra: { category: 'investment-income', description: 'DIVIDEND EXAMPLE PLC' } },
+    { account: 'gia', date: '2026-06-11', amount: 1_111, extra: { category: 'investment-income', description: 'GROSS INTEREST' } },
+    { account: 'isa', date: '2026-07-01', amount: 100_001, extra: { category: 'contribution', transferGroup: 'tg_1' } },
+    { account: 'sipp', date: '2026-07-03', amount: 80_000, extra: { category: 'contribution' } },
+    { account: 'sipp', date: '2026-07-20', amount: 20_000, extra: { category: 'tax-relief' } },
+    { account: 'sipp', date: '2026-07-21', amount: 50_000, extra: { category: 'employer-contribution' } },
+    { account: 'current', date: '2026-06-30', amount: -100_001, extra: { category: 'investment-transfer', counterpartyAccountId: 'isa', transferGroup: 'tg_1' } },
+    { account: 'current', date: '2026-08-08', amount: -4_000, extra: { category: 'charity', tags: ['gift-aid'] } },
+    { account: 'current', date: '2026-08-09', amount: 300_000, extra: { category: 'side-income' } },
+  ];
+
+  it('¥10,000 at 0.005 is £50 of spending, not £10,000', async () => {
+    const { x } = await twins(0.005, [{ account: 'current', date: '2026-08-05', amount: -10_000, extra: { category: 'groceries' } }]);
+    expect(cashflow(x, '2026-08-01', '2026-08-31').totals).toMatchObject({ spending: 50, income: 0, net: -50 });
+    expect(spending(x, '2026-08-01', '2026-08-31').total).toBe(50);
+    expect(budgets(x, '2026-08', NOW).lines.find((l) => l.category === 'groceries')).toMatchObject({ spent: 50, status: 'ok' });
+  });
+
+  it('gives exactly the figures of the same store in pounds: cash flow, spending, budgets, baselines, allowances and the month', async () => {
+    const { x, gbp } = await twins(0.005, [...everyday, ...wrappers]);
+    const [a, b] = [figures(x), figures(gbp)];
+    expect(a).toEqual(b);
+    // And they are not empty.
+    const allow = a.allowances as { savings: { interest: number }; dividends: { amount: number }; isa: { used: number }; pension: { total: number } };
+    expect(allow).toMatchObject({ savings: { interest: expect.closeTo(6 * 8.89 + 5.56, 2) as number }, dividends: { amount: 127.78 }, isa: { used: 500.01 }, pension: { total: 750 } });
+    expect((a.baseline as { available: boolean }).available).toBe(true);
+  }, 60_000);
+
+  it('holds for any rows and any rate', async () => {
+    const categories = ['groceries', 'rent', 'eating-out', 'refund', 'salary', 'interest', 'dividends', 'side-income', 'savings-transfer', undefined] as const;
+    const row = fc.record({
+      account: fc.constantFrom('current' as const, 'saver' as const, 'card' as const),
+      date: fc.record({ m: fc.integer({ min: 4, max: 9 }), d: fc.integer({ min: 1, max: 20 }) }).map(({ m, d }) => `2026-0${m}-${String(d).padStart(2, '0')}`),
+      amount: fc.integer({ min: -9_000_000, max: 9_000_000 }).filter((v) => Math.abs(v) > 20_000).map(fromMinor),
+      category: fc.constantFrom(...categories),
+    });
+    await fc.assert(
+      fc.asyncProperty(fc.array(row, { minLength: 1, maxLength: 25 }), fc.constantFrom(0.005, 0.0052317, 0.75, 1.17), async (rows, rate) => {
+        const { x, gbp } = await twins(rate, rows.map((r) => ({ account: r.account, date: r.date, amount: r.amount, extra: { ...(r.category ? { category: r.category } : {}) } })));
+        const [a, b] = [x, gbp].map((s) => ({ flow: cashflow(s, '2026-04-01', '2026-09-20'), a: allowances(s, '2026/27', NOW), b: budgets(s, '2026-09', NOW) }));
+        expect(a).toEqual(b);
+      }),
+      { numRuns: 12 },
+    );
+  }, 60_000);
+
+  it('leaves a card payment abroad on an account in pounds as it is: its amount is already in pounds', async () => {
+    const store = await open();
+    await store.setSettings({ ...store.settings, fx: { JPY: 0.005 } });
+    await store.setAccounts([acct('card', 'credit_card')]);
+    await store.addTransactions([tx('card', '2026-08-05', -42.1, { category: 'holidays', original: { amount: -8420, currency: 'JPY' } })], 'test');
+    expect(cashflow(store, '2026-08-01', '2026-08-31').totals.spending).toBe(42.1);
+  });
+
+  it('counts nothing on an account whose currency has no rate, and says so', async () => {
+    const store = await open();
+    await store.setAccounts([acct('current', 'current'), acct('yen', 'savings', 'JPY')]);
+    await store.addTransactions([tx('yen', '2026-08-05', 10_000, { category: 'interest', currency: 'JPY' }), tx('current', '2026-08-06', 5, { category: 'interest' })], 'test');
+    expect(cashflow(store, '2026-08-01', '2026-08-31').totals.income).toBe(5);
+    const { savings } = allowances(store, '2026/27', NOW);
+    expect(savings.interest).toBe(5);
+    expect(savings.notes).toContain('Not counted: yen is in JPY, which has no exchange rate in Settings.');
+  });
+
+  it('puts yen side income and Child Benefit on the return in pounds', async () => {
+    const { x, gbp } = await twins(0.005, [{ account: 'current', date: '2025-08-09', amount: 300_000, extra: { category: 'side-income' } }, { account: 'current', date: '2025-08-11', amount: 22_000, extra: { category: 'benefits', description: 'CHILD BENEFIT' } }]);
+    const of = (s: Store) => {
+      const r = taxReturn(s, '2025/26', undefined, '2026-11-25')!;
+      return { side: r.questions.find((q) => q.key === 'q:self-employment'), childBenefit: r.pages.flatMap((p) => p.boxes).find((b) => b.key === 'TR5:CB1')?.value };
+    };
+    expect(of(x)).toEqual(of(gbp));
+    expect(of(x).childBenefit).toBe(110);
+  });
+});
+
+describe('the conversion', () => {
+  const yen = { currency: 'JPY' };
+  const fx = { fx: { JPY: 0.005 } };
+
+  it('rounds half away from zero, so a refund is the payment’s mirror', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: -100_000_000, max: 100_000_000 }), fc.constantFrom(0.005, 0.75, 1.234567), (minor, rate) => {
+        const of = (m: number) => gbpMinor({ amount: fromMinor(m) }, yen, { fx: { JPY: rate } })!;
+        expect(of(-minor)).toBe(of(minor) === 0 ? 0 : -of(minor));
+      }),
+    );
+    expect(gbpMinor({ amount: 1 }, yen, fx)).toBe(1);
+    expect(gbpMinor({ amount: -1 }, yen, fx)).toBe(-1);
+  });
+
+  it('gives a split’s lines that add up to the whole row, whatever they round to', () => {
+    fc.assert(
+      fc.property(fc.array(fc.integer({ min: 1, max: 5_000_000 }), { minLength: 1, maxLength: 8 }), fc.constantFrom(1, -1), fc.constantFrom(0.005, 0.0052317, 0.75), (parts, sign, rate) => {
+        const rates = { fx: { JPY: rate } };
+        const lines = parts.map((p) => ({ amount: fromMinor(sign * p) }));
+        const whole = { amount: fromMinor(sign * parts.reduce((a, b) => a + b, 0)) };
+        expect(gbpParts(lines, yen, rates)!.reduce((a, b) => a + b, 0)).toBe(gbpMinor(whole, yen, rates));
+      }),
+    );
+  });
+
+  it('is nothing at all with no rate, and the amount itself in pounds', () => {
+    expect(gbpMinor({ amount: 10 }, { currency: 'USD' }, fx)).toBeNull();
+    expect(gbpParts([{ amount: 10 }], { currency: 'USD' }, fx)).toBeNull();
+    expect(gbpMinor({ amount: 10.01 }, { currency: 'GBP' }, { fx: {} })).toBe(1001);
+  });
+});
+
+describe('an investment account in another currency', () => {
+  let store: Store;
+  beforeEach(async () => {
+    store = await open();
+    await store.setSettings({ ...store.settings, fx: { USD: 0.75 } });
+  });
+
+  it('$800 paid in and $1,000 now, at 0.75, is £150 of growth and a positive return, not −£50 and −72%', async () => {
+    const start = addYears(today(), -1);
+    await store.setAccounts([acct('us', 'gia', 'USD', { openedOn: start })]);
+    await store.addTransactions([tx('us', start, 800, { category: 'contribution', currency: 'USD' })], 'test');
+    await store.addBalances([bal('us', start, 800, { currency: 'USD' }), bal('us', today(), 1000, { currency: 'USD' })], 'test');
+    const r = investments(store, new BalanceEngine(store));
+    const [a] = r.accounts;
+    expect(a).toMatchObject({ value: 750, contributions: 600, growth: 150, growthPct: 0.25 });
+    expect(a!.xirr!).toBeCloseTo(0.25, 2);
+    expect(r.totals).toMatchObject({ value: 750, contributions: 600, growth: 150, growthPct: 0.25 });
+    // The chart's lines are in pounds too.
+    expect(a!.history).toEqual([
+      { date: start, value: 600, contributions: 600 },
+      { date: today(), value: 750, contributions: 600 },
+    ]);
+  });
+
+  it('gives the return of the same account in pounds: a fixed rate changes no percentage', async () => {
+    const [d0, d1, d2] = [addYears(today(), -2), addMonths(today(), -14), addMonths(today(), -5)];
+    const make = async (currency: string) => {
+      const s = await open();
+      await s.setSettings({ ...s.settings, fx: { USD: 0.75 } });
+      await s.setAccounts([acct('a', 'gia', currency, { openedOn: d0 })]);
+      await s.addTransactions([tx('a', d0, 1000, { category: 'contribution', currency }), tx('a', d1, 500, { category: 'contribution', currency }), tx('a', d2, -200, { category: 'withdrawal', currency })], 'test');
+      await s.addBalances([bal('a', d0, 1000, { currency }), bal('a', today(), 1700, { currency })], 'test');
+      return investments(s, new BalanceEngine(s)).accounts[0]!;
+    };
+    const [usd, gbp] = [await make('USD'), await make('GBP')];
+    expect(usd.xirr).toBe(gbp.xirr);
+    expect(usd.growthPct).toBe(gbp.growthPct);
+    expect(usd.growth).toBe(gbp.growth! * 0.75);
+    expect(usd.contributions).toBe(gbp.contributions! * 0.75);
+  });
+
+  it('with no rate says nothing in pounds', async () => {
+    await store.setSettings({ ...store.settings, fx: {} });
+    await store.setAccounts([acct('us', 'gia', 'USD', { openedOn: addYears(today(), -1) })]);
+    await store.addTransactions([tx('us', addYears(today(), -1), 800, { category: 'contribution', currency: 'USD' })], 'test');
+    await store.addBalances([bal('us', today(), 1000, { currency: 'USD' })], 'test');
+    expect(investments(store, new BalanceEngine(store)).accounts[0]).toMatchObject({ value: null, contributions: null, contributionsSource: null, growth: null, history: [] });
+  });
+});
+
+describe('published prices', () => {
+  const series = (currency: string, instrumentId: string, points: [string, number][], createdAt = stamp): Research => ({
+    id: `res_${hex()}`,
+    kind: 'instrument.prices',
+    subject: { instrumentId },
+    asOf: points.at(-1)![0],
+    sources: [{ title: 'Example price history' }],
+    confidence: 'high',
+    data: { currency, points: points.map(([date, price]) => ({ date, price })) },
+    provenance: { setBy: 'agent' },
+    createdAt,
+  });
+
+  it('in another currency are left out, never read as pounds', () => {
+    const book = new PriceBook([series('USD', 'us-fund', [['2026-01-01', 100]]), series('GBP', 'uk-fund', [['2026-01-01', 80]])]);
+    expect(book.has('us-fund')).toBe(false);
+    expect(book.on('us-fund', '2026-01-02')).toBeUndefined();
+    expect(book.on('uk-fund', '2026-01-02')).toBe(80);
+    // A newer series in dollars does not replace the one in pounds, nor mix with it.
+    const both = new PriceBook([series('GBP', 'fund', [['2026-01-01', 80], ['2026-02-01', 82]]), series('USD', 'fund', [['2026-02-01', 110], ['2026-03-01', 115]], '2026-04-01T00:00:00+00:00')]);
+    expect(both.on('fund', '2026-02-01')).toBe(82);
+    expect(both.span('fund')).toEqual({ from: '2026-01-01', to: '2026-02-01' });
+  });
+
+  it('in pounds do not value a dollar account’s units: its value between valuations moves by their weights', () => {
+    const snapshots = [bal('us', '2026-01-01', 1000, { currency: 'USD' }), bal('us', '2026-03-01', 1000, { currency: 'USD' })];
+    const engine = new BalanceEngine({
+      accounts: [acct('us', 'gia', 'USD')],
+      transactions: () => [],
+      balances: () => snapshots,
+      settings: { fx: { USD: 0.75 } },
+      holdings: () => [{ id: `hld_${hex()}`, accountId: 'us', date: '2026-01-01', holdings: [{ name: 'Example World Fund', units: 10, value: 1000, currency: 'USD' }], totalValue: 1000, source: {}, createdAt: stamp }],
+      instruments: [{ id: 'fund', name: 'Example World Fund', aliases: [], createdAt: stamp, updatedAt: stamp }],
+      research: [series('GBP', 'fund', [['2026-01-01', 75], ['2026-02-01', 90], ['2026-03-01', 75]])],
+    } as unknown as BalanceSource);
+    // A fifth up on the day: $1,200. Not 10 units at £90 with £900 taken for dollars.
+    expect(engine.balanceOn('us', '2026-02-01')).toMatchObject({ value: 1200, gbp: 900 });
+  });
+});

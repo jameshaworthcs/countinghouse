@@ -18,6 +18,7 @@ import { arrangementsInto } from '../analytics/arrangements';
 import { flows } from '../analytics/cashflow';
 import { companiesView } from '../analytics/companies';
 import { estateOn } from '../analytics/estate';
+import { gbpMinor, rowPounds, sumGbp } from '../analytics/fx';
 import { owedPay, owedPayslips } from '../analytics/earned';
 import { termsView } from '../analytics/terms';
 import type { Store } from '../store';
@@ -83,7 +84,7 @@ export function buildDigest(store: Store, analytics: Analytics, opts: DigestOpti
     }))
     .sort((a, b) => b.amount - a.amount)
     .slice(0, 25);
-  const txView = (t: (typeof focusFlows)[number]['t']) => ({ id: t.id, date: t.date, account: t.accountId, payee: t.payee ?? null, description: t.description, amount: t.amount, category: t.category ?? null });
+  const txView = (t: (typeof focusFlows)[number]['t']) => ({ id: t.id, date: t.date, account: t.accountId, payee: t.payee ?? null, description: t.description, amount: rowPounds(store, t), category: t.category ?? null });
   const largest = focusFlows
     .filter((f) => f.cls === 'spending')
     .sort((a, b) => b.minor - a.minor)
@@ -192,7 +193,7 @@ export function buildMonthDigest(store: Store, analytics: Analytics, opts: Month
 
   // The month's payments to cite: every payment in, the largest out, and those with people to confirm.
   const monthFlows = flows(store, from, to);
-  const txView = (t: (typeof monthFlows)[number]['t']) => ({ id: t.id, date: t.date, account: t.accountId, payee: t.payee ?? null, person: context.personOf(t.id) ?? null, description: t.description, amount: t.amount, category: t.category ?? null, categorisedBy: t.categorisedBy ?? null });
+  const txView = (t: (typeof monthFlows)[number]['t']) => ({ id: t.id, date: t.date, account: t.accountId, payee: t.payee ?? null, person: context.personOf(t.id) ?? null, description: t.description, amount: rowPounds(store, t), category: t.category ?? null, categorisedBy: t.categorisedBy ?? null });
   const seen = new Set<string>();
   const once = <T extends { t: { id: string } }>(list: T[]) => list.filter((f) => !seen.has(f.t.id) && seen.add(f.t.id));
   const moneyIn = once(monthFlows.filter((f) => f.cls === 'income')).map((f) => txView(f.t));
@@ -297,7 +298,7 @@ export function buildMonthDigest(store: Store, analytics: Analytics, opts: Month
         accountId: a.id,
         name: a.name,
         owedAtMonthEnd: end?.gbp ?? null,
-        interestCharged12m: fromMinor(-interest.reduce((x, t) => x + toMinor(t.amount), 0)),
+        interestCharged12m: fromMinor(-sumGbp(store, interest)),
         monthsWithInterest12m: new Set(interest.map((t) => t.date.slice(0, 7))).size,
         monthsWithPayments12m: new Set(rows.filter((t) => t.amount > 0 && (t.transferGroup || t.category === 'credit-card-payment')).map((t) => t.date.slice(0, 7))).size,
       };
@@ -682,6 +683,8 @@ export function monthTransactionsFile(store: Store, analytics: Analytics, month:
   const lines: string[] = [];
   for (const t of store.transactions()) {
     if (t.date < from || t.date > to) continue;
+    // In pounds, as every figure in the digest; in its own currency, saying which, when that has no rate.
+    const pounds = gbpMinor(t, store.account(t.accountId), store.settings);
     lines.push(
       JSON.stringify({
         id: t.id,
@@ -690,7 +693,8 @@ export function monthTransactionsFile(store: Store, analytics: Analytics, month:
         payee: t.payee ?? null,
         person: context.personOf(t.id) ?? null,
         description: t.description,
-        amount: t.amount,
+        amount: pounds === null ? t.amount : fromMinor(pounds),
+        ...(pounds === null ? { currency: t.currency } : {}),
         category: t.category ?? null,
         categorisedBy: t.categorisedBy ?? null,
         ...(t.counterpartyAccountId ? { otherAccount: t.counterpartyAccountId } : {}),

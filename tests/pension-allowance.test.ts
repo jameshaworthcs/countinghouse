@@ -1,0 +1,190 @@
+// The pension annual allowance (docs/FORMULAS.md §11): carried forward earliest year first and used
+// once, tapered by the year's income, and capped once flexible income is taken; and the interest low
+// pay leaves tax-free on Tax → Allowances. Every figure here is invented.
+
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import fc from 'fast-check';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { allowances } from '../src/server/analytics/allowances';
+import { selfAssessment } from '../src/server/analytics/selfassessment';
+import { Store } from '../src/server/store';
+import { defaultCategories } from '../src/shared/categories';
+import type { Account, Figure, Transaction } from '../src/shared/schema';
+import { computeTax } from '../src/shared/taxcalc';
+import { PENSION_CARRY_FORWARD_YEARS, pensionAnnualAllowance, pensionCarryForward, taxYear, type PensionLedgerYear } from '../src/shared/uk';
+
+const stamp = '2026-01-01T00:00:00+00:00';
+const NOW = '2026-12-20';
+const acct = (id: string, type: Account['type'], extra: Partial<Account> = {}): Account => ({ id, name: id, type, currency: 'GBP', status: 'open', aliases: [], includeInNetWorth: true, createdAt: stamp, updatedAt: stamp, ...extra });
+let n = 0;
+const hex = () => (n++).toString(16).padStart(16, '0');
+const tx = (accountId: string, date: string, amount: number, category: string, extra: Partial<Transaction> = {}): Transaction => ({ id: `tx_${hex()}`, accountId, date, amount, currency: 'GBP', description: 'PAYMENT', category, source: {}, ...extra });
+const fig = (kind: Figure['kind'], amount: number, year: string, extra: Partial<Figure> = {}): Figure => ({ id: `fig_${hex()}`, kind, label: kind, amount, currency: 'GBP', taxYear: year, source: {}, createdAt: stamp, ...extra });
+/** A year's employer contributions, as a pension statement gives them. */
+const paid = (amount: number, year: string) => fig('pension_contribution_employer', amount, year, { accountId: 'pension', payer: 'Example Pensions' });
+
+const K = 100_000; // £1,000 in pence
+const year = (startYear: number, used: number | null, allowance = 60): PensionLedgerYear => ({ startYear, allowance: allowance * K, used: used === null ? null : used * K });
+const unused = (years: PensionLedgerYear[]) => Object.fromEntries(pensionCarryForward(years).map((r) => [r.startYear, r.unused === null ? null : r.unused / K]));
+
+describe('the carry-forward ledger', () => {
+  it('£40,000 in 2024/25 and £80,000 in 2025/26 leave nothing of 2024/25, not £20,000', () => {
+    expect(unused([year(2024, 40), year(2025, 80)])).toEqual({ 2024: 0, 2025: 0 });
+    expect(pensionCarryForward([year(2024, 40), year(2025, 80)])[0]!.drawnBy).toEqual([{ startYear: 2025, amount: 20 * K }]);
+  });
+
+  it('draws on the earliest year first, so a later one keeps what it left', () => {
+    expect(unused([year(2022, 25, 40), year(2023, 50), year(2024, 40), year(2025, 80)])).toEqual({ 2022: 0, 2023: 5, 2024: 20, 2025: 0 });
+  });
+
+  it('reaches back three years and no further', () => {
+    expect(unused([year(2021, 0, 40), year(2025, 80)])).toEqual({ 2021: 40, 2025: 0 });
+    expect(pensionCarryForward([year(2021, 0, 40), year(2025, 80)]).at(-1)!.uncovered).toBe(20 * K);
+    expect(unused([year(2022, 0, 40), year(2025, 80)])).toEqual({ 2022: 20, 2025: 0 });
+  });
+
+  it('chains: an excess two years back changes what a later one finds', () => {
+    // 2023/24's excess takes 2020/21's, so 2024/25's falls on 2021/22, and so on.
+    expect(unused([year(2020, 30, 40), year(2021, 30, 40), year(2022, 30, 40), year(2023, 70), year(2024, 65), year(2025, 50)])).toEqual({ 2020: 0, 2021: 5, 2022: 10, 2023: 0, 2024: 0, 2025: 10 });
+  });
+
+  it('counts nothing from a year that is not known, so the years after bear its part', () => {
+    expect(unused([year(2023, null), year(2024, 40), year(2025, 80)])).toEqual({ 2023: null, 2024: 0, 2025: 0 });
+  });
+
+  it('never makes allowance: what is used, left and drawn adds up, for any years', () => {
+    fc.assert(
+      fc.property(fc.array(fc.record({ used: fc.option(fc.integer({ min: 0, max: 150 * K }), { nil: null }), allowance: fc.integer({ min: 10 * K, max: 60 * K }) }), { minLength: 1, maxLength: 9 }), (list) => {
+        const years = list.map((y, i) => ({ startYear: 2016 + i, ...y }));
+        const out = pensionCarryForward(years);
+        for (const [i, r] of out.entries()) {
+          const y = years[i]!;
+          const sum = (l: { amount: number }[]) => l.reduce((s, d) => s + d.amount, 0);
+          if (y.used === null) expect([r.unused, r.drew, r.uncovered]).toEqual([null, [], 0]);
+          else {
+            expect(r.unused! + sum(r.drawnBy)).toBe(Math.max(0, y.allowance - y.used));
+            expect(sum(r.drew) + r.uncovered).toBe(Math.max(0, y.used - y.allowance));
+          }
+          for (const d of r.drew) {
+            expect(r.startYear - d.startYear).toBeGreaterThan(0);
+            expect(r.startYear - d.startYear).toBeLessThanOrEqual(PENSION_CARRY_FORWARD_YEARS);
+          }
+          // Earliest first: a year is drawn on only once the ones before it in the window have nothing left.
+          expect(r.drew.map((d) => d.startYear)).toEqual([...r.drew.map((d) => d.startYear)].sort((a, b) => a - b));
+        }
+      }),
+      { numRuns: 500 },
+    );
+  });
+});
+
+describe('on Tax → Allowances', () => {
+  let dir: string;
+  let store: Store;
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'finance-aa-'));
+    store = await Store.open(path.join(dir, 'data'));
+    await store.setCategories(defaultCategories());
+    await store.setAccounts([acct('pension', 'workplace_pension'), acct('saver', 'savings')]);
+  });
+  afterEach(async () => {
+    store.stopWatching();
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  const pension = (label = '2026/27', inputs?: Parameters<typeof allowances>[4]) => allowances(store, label, NOW, undefined, inputs).pension;
+  const left = (p: ReturnType<typeof pension>) => Object.fromEntries(p.carryForward.map((c) => [c.taxYear, c.unused]));
+
+  it('£40,000 then £80,000 leaves £0 of 2024/25 to carry into 2026/27, and says who used it', async () => {
+    await store.addFigures([paid(40_000, '2024/25'), paid(80_000, '2025/26')], 'test');
+    const p = pension();
+    expect(left(p)).toEqual({ '2023/24': null, '2024/25': 0, '2025/26': 0 });
+    expect(p.carryForward[1]!.basis).toBe('From pension statement totals; £20,000.00 of it used by 2025/26');
+    expect(p.notes).toContain('2025/26 went over its own allowance and used £20,000.00 of 2024/25’s. 2022/23 and 2023/24 would be used first, but what they left is not known, so none is counted.');
+    // Seen from 2025/26 itself, nothing had been used yet.
+    expect(left(pension('2025/26'))).toEqual({ '2022/23': null, '2023/24': null, '2024/25': 20_000 });
+  });
+
+  it('with the earlier years known, the earliest pays first and 2024/25 keeps its £20,000', async () => {
+    await store.addFigures([paid(15_000, '2022/23'), paid(60_000, '2023/24'), paid(40_000, '2024/25'), paid(80_000, '2025/26')], 'test');
+    expect(left(pension())).toEqual({ '2023/24': 0, '2024/25': 20_000, '2025/26': 0 });
+  });
+
+  it('says what covers a year over its own allowance, and what nothing does', async () => {
+    await store.addFigures([paid(50_000, '2023/24'), paid(55_000, '2024/25'), paid(60_000, '2025/26'), paid(80_000, '2026/27')], 'test');
+    const p = pension();
+    expect(p).toMatchObject({ annualAllowance: 60_000, total: 80_000, remaining: 0 });
+    expect(p.notes).toContain('What was paid in is £20,000.00 over the year’s allowance: unused allowance covers £10,000.00 of 2023/24’s and £5,000.00 of 2024/25’s, and £5,000.00 is not covered. A tax charge may be due on what is not covered.');
+  });
+
+  it('£300,000 of salary tapers the allowance to £40,000', async () => {
+    await store.setProfile({ ...store.profile, grossSalary: 300_000 });
+    const p = pension();
+    expect(p.annualAllowance).toBe(40_000);
+    expect(p.remaining).toBe(40_000);
+    expect(p.notes[0]).toBe('Your annual allowance is tapered from £60,000 to £40,000: your adjusted income (with your employer’s contributions) is about £300,000, over £260,000, and your threshold income about £300,000, over £200,000, estimated.');
+  });
+
+  it('adds the employer’s contributions to adjusted income, and takes relief-at-source ones off threshold income', async () => {
+    // £250,000 on a P60 and £30,000 from the employer: adjusted £280,000, so £10,000 less.
+    await store.addFigures([fig('gross_pay', 250_000, '2025/26', { payer: 'Example Ltd', label: 'P60', periodStart: '2025-04-06', periodEnd: '2026-04-05' }), paid(30_000, '2025/26')], 'test');
+    expect(pension('2025/26')).toMatchObject({ annualAllowance: 50_000, total: 30_000, remaining: 20_000 });
+    // What a tapered year leaves to carry forward is of its tapered allowance.
+    expect(left(pension('2026/27'))['2025/26']).toBe(20_000);
+    // £55,000 gross into a SIPP brings threshold income to £195,000: no taper, whatever the adjusted income.
+    await store.setAccounts([...store.accounts, acct('sipp', 'sipp')]);
+    await store.addTransactions([tx('sipp', '2025-06-01', 44_000, 'contribution'), tx('sipp', '2025-07-01', 11_000, 'tax-relief')], 'test');
+    expect(pension('2025/26').annualAllowance).toBe(60_000);
+  });
+
+  it('never tapers below £10,000, nor anyone at £200,000 or less, and uses each year’s own limits', () => {
+    expect(pensionAnnualAllowance(taxYear(2026), { threshold: 500_000, adjusted: 500_000 })).toBe(10_000);
+    expect(pensionAnnualAllowance(taxYear(2026), { threshold: 200_000, adjusted: 400_000 })).toBe(60_000);
+    expect(pensionAnnualAllowance(taxYear(2026), { threshold: 210_000, adjusted: 260_001 })).toBe(60_000);
+    expect(pensionAnnualAllowance(taxYear(2022), { threshold: 300_000, adjusted: 300_000 })).toBe(10_000);
+    expect(pensionAnnualAllowance(taxYear(2022), { threshold: 400_000, adjusted: 400_000 })).toBe(4000);
+  });
+
+  it('after flexible income, £10,000 a year and nothing carried forward', async () => {
+    await store.addFigures([paid(10_000, '2024/25'), paid(5000, '2025/26'), paid(12_000, '2026/27')], 'test');
+    expect(pension()).toMatchObject({ annualAllowance: 60_000, remaining: 48_000 });
+    const p = pension('2026/27', { flexiblyAccessedOn: '2025-11-03' });
+    expect(p).toMatchObject({ annualAllowance: 10_000, total: 12_000, remaining: 0 });
+    expect(left(p)).toEqual({ '2023/24': null, '2024/25': 0, '2025/26': 0 });
+    expect(p.notes[0]).toBe('You took flexible income from a pension on 3 Nov 2025, so what is paid into money purchase pensions after it is limited to £10,000 a year, and unused allowance from earlier years cannot cover more.');
+    // A year that ended before it is as it was.
+    expect(pension('2024/25', { flexiblyAccessedOn: '2025-11-03' })).toMatchObject({ annualAllowance: 60_000, remaining: 50_000 });
+  });
+
+  it('in the year of the withdrawal, only what is paid in after it counts against the £10,000', async () => {
+    await store.addTransactions([tx('pension', '2026-05-10', 20_000, 'employer-contribution'), tx('pension', '2026-09-01', 1000, 'employer-contribution'), tx('pension', '2026-10-10', 4000, 'employer-contribution')], 'test');
+    // Paid on the day itself is before: £20,000 and £1,000, then £4,000 of the £10,000.
+    expect(pension('2026/27', { flexiblyAccessedOn: '2026-09-01' })).toMatchObject({ annualAllowance: 31_000, total: 25_000, remaining: 6000 });
+  });
+
+  it('a low earner’s £3,000 of interest on £13,000 of pay is all tax-free, as the liability has it', async () => {
+    await store.addFigures([fig('gross_pay', 13_000, '2025/26', { payer: 'Example Ltd', label: 'P60', periodStart: '2025-04-06', periodEnd: '2026-04-05' }), fig('interest_paid', 3000, '2025/26', { accountId: 'saver' })], 'test');
+    const s = allowances(store, '2025/26', NOW).savings;
+    expect(s).toMatchObject({ interest: 3000, allowance: 5570, remaining: 2570, band: 'basic', bandBasis: 'documents' });
+    expect(s.notes[0]).toBe('£5,570 of interest can be tax-free: £4,570 at the 0% starting rate for savings and the £1,000 Personal Savings Allowance. A pension, rent or other income not counted in your band below uses the first of it up.');
+    expect(computeTax({ ty: taxYear(2025), nonSavings: { employment: 13_000 }, savings: 3000, dividends: 0 }).lines.filter((l) => l.id.startsWith('savings') && l.tax)).toEqual([]);
+    // Nor does Self Assessment prep say tax is due on it, or that it may mean a return.
+    const sa = selfAssessment(store, '2025/26');
+    expect(sa.sections.flatMap((x) => x.items).find((i) => i.id === 'interest')!.notes[0]).toBe('This is within what you can earn tax-free (£5,570). You still enter it if you file a return.');
+    expect(sa.mayNeedToFile.some((r) => r.reason.startsWith('Interest above'))).toBe(false);
+  });
+
+  it('above £17,570 only the Personal Savings Allowance is left, as before', async () => {
+    await store.addFigures([fig('gross_pay', 30_000, '2025/26', { payer: 'Example Ltd', label: 'P60', periodStart: '2025-04-06', periodEnd: '2026-04-05' }), fig('interest_paid', 3000, '2025/26', { accountId: 'saver' })], 'test');
+    expect(allowances(store, '2025/26', NOW).savings).toMatchObject({ allowance: 1000, remaining: 0 });
+    expect(selfAssessment(store, '2025/26').mayNeedToFile.map((r) => r.reason)).toContain('Interest above your Personal Savings Allowance');
+  });
+
+  it('with the year’s pay not known, says the starting rate may apply and does not count it', async () => {
+    await store.addFigures([fig('interest_paid', 3000, '2025/26', { accountId: 'saver' })], 'test');
+    const s = allowances(store, '2025/26', NOW).savings;
+    expect(s).toMatchObject({ allowance: 1000, bandBasis: 'minimum' });
+    expect(s.notes.join(' ')).toMatch(/under £17,570, more of this interest is tax-free: up to £5,000 at the 0% starting rate/);
+  });
+});

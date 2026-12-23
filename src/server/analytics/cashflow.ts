@@ -12,6 +12,7 @@ import { fromMinor, toMinor } from '../../shared/money';
 import type { Account, Transaction } from '../../shared/schema';
 import type { Store } from '../store';
 import { Coverage } from './coverage';
+import { gbpParts } from './fx';
 
 export type FlowClass = 'income' | 'spending' | 'excluded';
 
@@ -37,7 +38,10 @@ export function classifyFlow(t: Transaction, cats: CategoryIndex, account: Accou
 export interface FlowTx {
   t: Transaction;
   cls: 'income' | 'spending';
-  /** Income: amount received. Spending: amount spent (refunds negative). In pence. */
+  /**
+   * Income: amount received. Spending: amount spent (refunds negative). In pence, whatever the
+   * account's currency (`gbpParts`); `t.amount` stays in the account's own.
+   */
   minor: number;
 }
 
@@ -61,11 +65,15 @@ export function flows(store: Store, from: string, to: string, accountIds?: Set<s
   for (const whole of store.transactions()) {
     if (whole.date < from || whole.date > to) continue;
     if (accountIds && !accountIds.has(whole.accountId)) continue;
-    for (const t of categoryLines(whole, store)) {
-      const cls = classifyFlow(t, cats, accounts.get(t.accountId), store);
+    const account = accounts.get(whole.accountId);
+    const lines = categoryLines(whole, store);
+    // Pounds for each line; none when the account's currency has no rate (§2): the row is left out.
+    const gbp = gbpParts(lines, account, store.settings);
+    if (!gbp) continue;
+    for (const [i, t] of lines.entries()) {
+      const cls = classifyFlow(t, cats, account, store);
       if (cls === 'excluded') continue;
-      const minor = cls === 'income' ? toMinor(t.amount) : -toMinor(t.amount);
-      out.push({ t, cls, minor });
+      out.push({ t, cls, minor: cls === 'income' ? gbp[i]! : gbp[i]! === 0 ? 0 : -gbp[i]! });
     }
   }
   return out;

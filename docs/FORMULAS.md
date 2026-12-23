@@ -52,6 +52,26 @@ in this order:
   parses to; an absolute tolerance would reject amounts above about £86 million.
 - Signs are from your point of view: money in and assets positive; money out and debts negative.
 
+**Accounts in another currency** (`analytics/fx.ts`). An account keeps its rows in its own currency.
+A figure that adds up rows is in pounds, so each row counts at its account's rate *r* in Settings
+(pounds for one unit; 1 for GBP):
+
+- `gbpMinor(row, account) = round(pence × r)`, half away from zero, so a refund is its payment's
+  mirror. Rows are turned into pounds one by one, then added up.
+- A split payment's lines are rounded cumulatively, so they add up to the whole row in pounds
+  (`gbpParts`).
+- With no rate the row counts for nothing, as its account's balance counts for nothing in net worth.
+  It is never taken as pounds. Tax → Allowances names such an account.
+- It applies to cash flow, spending, budgets, baselines, goals, the month's figures, the allowances,
+  Self Assessment, the To categorise totals, the Transactions page's totals and Ask's tools. A document's
+  figure for interest or dividends counts at its own currency's rate.
+- A card payment abroad from an account in pounds is already in pounds: its `original` amount is only
+  shown.
+- Invariant (`tests/foreign-currency.test.ts`): a store in currency X at *r* gives exactly the figures of
+  the same store in pounds whose rows are X's at *r*. A balance turns into pounds whole, so a figure from
+  balances can differ from its rows' sum by the pennies they round.
+- There is one rate, today's, for every day: no history of rates is kept.
+
 ## 3. Coverage and baselines
 
 **Coverage of an account** (`coveredIntervals` in `analytics/coverage.ts`), whatever kind of
@@ -441,7 +461,9 @@ years), both paths grow at the median:
      - Cash: the snapshot's, or a balance's of that day or the next, carried by every row on the
        account (contributions, trades, fees, income).
      - Prices: research of kind `instrument.prices` for each holding, the last on or before the
-       day. Holdings with no prices may be at most 5% of the value. Good from the latest first
+       day. Only series in pounds: one quoted in another currency is left out, so its holding has no
+       prices (there is no history of rates to turn it into pounds with). An account in another
+       currency has no path: units at prices in pounds are not its own money. Holdings with no prices may be at most 5% of the value. Good from the latest first
        price of its holdings and back until a holding would be walked below none (2% slack, for
        units worked out from values), to the earliest last price.
      - value(t) = H(t) + r₁ + (r₂ − r₁) × (t − d₁) ÷ (d₂ − d₁), where rᵢ = Vᵢ − H(dᵢ): what the
@@ -1035,10 +1057,53 @@ employer's form set up to pay into a pension account of yours, checked against t
 - **Not yet known** (`incomplete`, with each account's `missing` days) when a pension account has
   days of the tax year missing (§3, **Missing days**) and no statement figures exist for the year:
   the amount used is then a minimum.
-- Taper per the UK tables when income is given.
-- **Carry-forward** from each of the previous 3 years is **unknown** (not assumed) unless no
-  pension account that existed then has a day of that year missing, or statement totals exist for
-  it.
+- **Taper** (`pensionTaperIncome`, `pensionAnnualAllowance`), for this year and each earlier one, from
+  that year's income (**Tax band**, below: pay, profits, interest and dividends) and pension money:
+  - threshold income = income − relief-at-source contributions (gross) + pay given up by salary
+    sacrifice (what payslips show you gave up, on an account marked salary sacrifice);
+  - adjusted income = income + contributions taken from pay before tax + pay given up + the employer's
+    contributions;
+  - taxable pay on a P60 is already less both; the salary in Settings is before them, so from it
+    threshold income = salary − contributions taken from pay − relief at source, and adjusted income =
+    salary + the employer's;
+  - when threshold income is over the year's limit and adjusted income over its own, the allowance is
+    max(minimum, allowance − ⌊(adjusted − limit) ÷ 2⌋): £300,000 of salary alone gives £60,000 −
+    £20,000 = £40,000;
+  - a statement does not say how much of an employer's contribution is pay given up. When that could
+    take threshold income over the limit, a note says so, and no taper is made.
+- **Carry-forward** (`pensionCarryForward`, a pure ledger in pence over the six years before):
+  - each year uses its own allowance (tapered) first; what is over draws on the unused allowance of the
+    3 years before, the **earliest first**; what is drawn is gone for later years. £40,000 paid in
+    2024/25 and £80,000 in 2025/26 leave nothing of 2024/25 to carry forward, not £20,000 (when nothing
+    earlier is known to cover it);
+  - for any year: unused left + drawn by later years = max(0, allowance − paid in), and drawn from
+    earlier years + not covered = max(0, paid in − allowance);
+  - a year is **unknown** (not assumed) unless no pension account that existed then has a day of it
+    missing, or statement totals exist for it. An unknown year covers nothing, so what a later excess
+    would have taken from it falls on the years that are known: what is left is never overstated by
+    that. An unknown *later* year may have used some of an earlier one's: a note says so.
+  - The six years are the three that can be used and the three those draw on. An excess more than three
+    years back is counted from those six alone.
+  - A note says what covers this year when it is over its allowance, and what nothing does.
+- **After flexible income** (`flexiblyAccessedOn`, an input of `allowances`; nothing sets it yet): from
+  the day after it, what is paid in is limited to the money purchase annual allowance, and no earlier
+  allowance covers more. In a later year the limit is min(allowance, MPAA). In the year itself it is
+  min(allowance, paid in up to that day + MPAA), a statement's yearly total counting as paid after it.
+  Defined benefit pensions, and the alternative annual allowance for them, are not worked out.
+
+**Interest that is tax-free** (`taxFreeSavings` in `shared/uk.ts`):
+
+- What interest is measured against is the sum of three parts, the same the liability uses (§20), so
+  interest up to it is charged nothing there and interest over it is:
+  - the personal allowance that pay and profits leave: max(0, PA − other income);
+  - the starting rate for savings: max(0, £5,000 − max(0, other income − PA));
+  - the Personal Savings Allowance for your band.
+- £13,000 of pay and £3,000 of interest: 0 + £4,570 + £1,000 = £5,570, so none of it is taxed.
+- The first two count only when the year's pay is known or estimated (basis `documents` or
+  `estimate`). With pay known only so far they may yet be used up: the Personal Savings Allowance alone
+  counts, and a note says more may be tax-free.
+- Other income is what the band below counts. A pension you receive or rent is not in it, and would use
+  up the first of this: the note says so.
 
 **Personal Savings Allowance:**
 
@@ -1048,7 +1113,7 @@ employer's form set up to pay into a pension account of yours, checked against t
   together (a platform gives one for its cash and one for lending shares). A figure is an account's
   when it names it, else when its payer is a provider with exactly one general investment account
   of yours (`statementAccountOf`).
-- Compared against the allowance for your tax band, which is worked out, not set (below).
+- The allowance is for your tax band, which is worked out, not set (below).
 - A minimum while a ledger account outside ISAs (not a debt) without an interest certificate for
   the year has days of it missing (§3, **Missing days**). The ISA and LISA figures follow the same
   rule for their accounts without a provider's "paid in this tax year".
@@ -1076,8 +1141,8 @@ employer's form set up to pay into a pension account of yours, checked against t
   - basic up to the basic-rate limit + E;
   - higher up to the additional-rate threshold + E;
   - additional above.
-- These are the UK bands that savings and dividends use everywhere. Scottish rates on pay are not
-  modelled, and the page says so.
+- These are the UK bands that savings and dividends use everywhere. A Scottish taxpayer's pay is taxed
+  at Scottish rates (§20), which this band does not show, and the page says so.
 - **Basis:**
   - `documents`: every employer's pay is a figure for the whole year (a P60, HMRC's figure for a
     finished year, or yours), and no salary is unaccounted for;
@@ -1193,6 +1258,11 @@ is none.
 
 **Growth** = value − (paid in + a LISA bonus the provider reports separately), only with both
 known. It is marked when the value is an estimate.
+
+**In another currency:** paid in, the flows, growth as a share and the return are worked out in the
+account's own currency, then the value, paid in, growth and the history are given in pounds at its rate
+(§2). $800 paid in and $1,000 now at 0.75 is £600, £750 and £150 of growth, 25%. A fixed rate changes no
+percentage. With no rate nothing is given in pounds.
 
 **Totals:**
 
@@ -1706,6 +1776,10 @@ and money in are §14's, through `flows`; every sum is in integer pence.
   the period, `(days in the period) ÷ (days in the month)`, summed, to 2 dp. A period running past
   today counts to today.
 - **Average a month:** `total ÷ months`, rounded to the penny.
+- **In pounds** (§2): a row on an account in another currency counts at its rate, its own amount beside
+  it (`ownCurrency`); rows with no rate are counted and said (`notInPounds`), and in no total.
+- **Your rows only:** `sum` finds the rows `find_transactions` can. A company's id is not found, and a
+  call with no row of yours is refused.
 - **By month** (`spending_by`): every month from the period's start to today, each with its totals,
   the part of the month it covers, and `complete` when every account asked about (else every
   account with payments) has data for all of it (§3, missing days) and it has ended. `byYear` gives
@@ -1720,9 +1794,22 @@ and money in are §14's, through `flows`; every sum is in integer pence.
   and what it was), so a paid-for or loan row in the totals is never read as spending.
 - **Set aside** (`set_aside`, only when something is set aside): §21's figures as the page gives
   them; `everydayTotal` includes money on its way, and `setAside` is the pots' sum.
-- **A figure the app computed:** one whose every number is, to the penny, a number in the result of
-  the step it names (any step when it names none). An answer with any other figure has its
-  confidence set to low, and says so.
+- **Cut to size** (`fitResult`): totals and `byYear` come before the lists. A result over 12,000
+  characters loses whole entries of its longest list (the earliest months; the last of any other
+  list), and `cut` says which list and how many. It is always whole JSON.
+- **A figure the app computed** (`markFigures`, `server/ask-figures.ts`): one whose every number and date
+  is a typed value in the result of the step it names (any step when it names none). An answer with any
+  other figure has its confidence set to low, and says so.
+  - Typed values are the result's numbers: money with its currency, a count or per cent (by its field),
+    and its amounts in another currency. Digits in a date, an id or a description are never one: £30 is
+    not the 30th, nor 25% the 25th.
+  - The same amount to the penny, of the same kind and currency. With no unit, a number may be a count
+    or pounds.
+  - The same sign: +£412.50 is not −412.50. Written without one, a positive value matches; a negative one
+    does only as money out (its words or its field say so), and never when it says money in. A net, a
+    difference, a change or a balance can be either way, so a negative one needs its sign or a word for
+    it ("less", "owed").
+  - A date in a figure is matched with the result's dates, as a day, a month or a year.
 
 ## 20. A Self Assessment return, box by box (`analytics/taxreturn.ts`, `shared/taxcalc.ts`)
 
@@ -1792,10 +1879,19 @@ page's computations and special rates) is shown as outside its coverage.
   net up, grossed up, up again; tax taken off in pounds and pence;
 - non-savings income, then savings, then dividends; the personal allowance less £1 for every £2 of
   adjusted net income over £100,000 (adjusted net income: total income less gross relief-at-source
-  contributions and Gift Aid), set against non-savings income first and then split between savings
-  and dividends in whichever way leaves the least tax, using all of it (searched across all three
-  kinds, at the points where a rate changes: moving some off pay can keep interest within the
-  savings allowance);
+  contributions and Gift Aid). What it is set against is the year's rule (`allowanceOrdering`):
+  - to 2026/27 (`free`), split between non-savings income, savings and dividends in whichever way
+    leaves the least tax, using all of it (searched across all three kinds, at the points where a rate
+    changes: moving some off pay can keep interest within the savings allowance);
+  - from 2027/28 (`other-income-first`), against pay, pensions and profits first, as far as they go;
+    only what is left is split between property income, savings and dividends in whichever way leaves
+    the least tax (searched where property income, savings, or the two together cross a limit).
+    £30,000 of pay and £10,000 of interest: (£30,000 − £12,570) × 20% + (£10,000 − £1,000) × 24% =
+    £5,646;
+- property income: with pay to 2026/27; from 2027/28 at its own rates (`propertyTaxRates`), above other
+  non-savings income and below savings in the bands. It uses up the starting rate for savings as pay
+  does. A Scottish taxpayer's stays with their pay at the Scottish rates (UK_RULES.md, "Property
+  income"). Relief for a landlord's finance costs is not worked out;
 - the starting rate for savings (£5,000 less taxable non-savings income), the Personal Savings
   Allowance (£1,000; £500 once taxable income is over the basic rate limit, nil over the higher
   rate limit, for Scottish taxpayers too) and the dividend allowance, each at 0% but using up the

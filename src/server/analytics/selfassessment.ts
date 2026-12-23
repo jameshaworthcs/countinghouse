@@ -7,12 +7,13 @@ import { DEADLINE_LEAD_DAYS, DEADLINE_WARN_DAYS } from '../../shared/deadlines';
 import { SA_DISCLAIMER } from '../../shared/disclaimers';
 import type { Alert, MissingDaysView, SaEmployment, SaItem, SaPaymentLink, SaSection, SaSource, SelfAssessmentResponse } from '../../shared/api';
 import { diffDays, formatDate, formatSpan, today, type ISODate } from '../../shared/dates';
-import { formatMoney, fromMinor, toMinor } from '../../shared/money';
+import { formatMoney, fromMinor, subMoney, toMinor } from '../../shared/money';
 import type { Figure, FigureKind, HmrcRecord, SaStatus } from '../../shared/schema';
-import { parseTaxYear, saDeadlines, taxYearOf, taxYearParams, untaxedIncomeNoticeBy, type SaDeadline, type TaxYear } from '../../shared/uk';
+import { parseTaxYear, personalSavingsAllowance, saDeadlines, taxYearOf, taxYearParams, untaxedIncomeNoticeBy, type SaDeadline, type TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
 import { allowances, giftAid, pensionTotals, reliefAtSource } from './allowances';
 import type { BalanceEngine } from './balances';
+import { rowPounds, sumGbp } from './fx';
 import { employerYears, type PaySource } from './sources';
 import { jobStartedOn } from './pay';
 import { taxReturn } from './taxreturn';
@@ -154,11 +155,14 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   for (const c of allow.savings.confirmedNil) {
     interestItemNotes.push(`${c.name}: ${formatSpan(c.from, c.to)} counted as no interest on your confirmation alone${c.note ? ` (“${c.note}”)` : ''}. Any interest it paid then is not in this figure.`);
   }
+  // Low pay leaves the starting rate for savings (and some personal allowance) as well as the Personal Savings Allowance.
+  const taxFreeInterest = allow.savings.allowance > personalSavingsAllowance(ty, allow.savings.band) ? 'what you can earn tax-free' : 'your Personal Savings Allowance';
   if (allow.savings.interest > 0) {
+    const taxFree = `${taxFreeInterest} (${formatMoney(allow.savings.allowance, { decimals: Number.isInteger(allow.savings.allowance) ? 0 : 2 })})`;
     interestItemNotes.unshift(
       allow.savings.interest > allow.savings.allowance
-        ? `This is above your Personal Savings Allowance (${formatMoney(allow.savings.allowance, { decimals: 0 })}), so tax is due on ${formatMoney(allow.savings.interest - allow.savings.allowance)}.`
-        : `This is within your Personal Savings Allowance (${formatMoney(allow.savings.allowance, { decimals: 0 })}). You still enter it if you file a return.`,
+        ? `This is above ${taxFree}, so tax is due on ${formatMoney(subMoney(allow.savings.interest, allow.savings.allowance))}.`
+        : `This is within ${taxFree}. You still enter it if you file a return.`,
     );
   }
   const savingsItems: SaItem[] = [
@@ -229,7 +233,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
           ? [`${charityTx.length - giftAided.length === 1 ? '1 charity payment is' : `${charityTx.length - giftAided.length} charity payments are`} not tagged "gift-aid". Tag the ones you Gift Aided on the Transactions page.`]
           : [],
       sources: [
-        ...giftAided.map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: t.payee ?? t.description, amount: -t.amount })),
+        ...giftAided.map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: t.payee ?? t.description, amount: -rowPounds(store, t) })),
         ...figureSources(giftFigures),
       ],
     },
@@ -243,7 +247,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   const childBenefit = store.transactions().filter((t) => inYear(t.date, ty) && t.amount > 0 && /CHILD BENEFIT/i.test(t.description));
   const cbFigures = figuresOf(store, ty, 'child_benefit');
   if (childBenefit.length || cbFigures.length) {
-    const cb = fromMinor(childBenefit.reduce((s, t) => s + toMinor(t.amount), 0)) + sumFigures(cbFigures);
+    const cb = fromMinor(sumGbp(store, childBenefit)) + sumFigures(cbFigures);
     other.push({
       id: 'hicbc',
       label: 'Child Benefit received (High Income Child Benefit Charge)',
@@ -252,12 +256,12 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
       status: 'check',
       basis: 'Child Benefit payments found in your bank data',
       notes: [`The charge applies if you or your partner have adjusted net income over £${params.hicbc.threshold.toLocaleString('en-GB')}, rising to the full amount of the benefit at £${params.hicbc.fullAt.toLocaleString('en-GB')}.`],
-      sources: childBenefit.map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: t.description, amount: t.amount })),
+      sources: childBenefit.map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: t.description, amount: rowPounds(store, t) })),
     });
   }
   const side = store.transactions().filter((t) => inYear(t.date, ty) && t.category === 'side-income' && t.amount > 0 && !movesDirectorLoan(t, store));
   const sideFigures = figuresOf(store, ty, 'self_employment_income');
-  const sideTotal = fromMinor(side.reduce((s, t) => s + toMinor(t.amount), 0)) + sumFigures(sideFigures);
+  const sideTotal = fromMinor(sumGbp(store, side)) + sumFigures(sideFigures);
   if (sideTotal > 0) {
     other.push({
       id: 'self-employment',
@@ -271,7 +275,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
           ? `Under £${params.tradingAllowance.toLocaleString('en-GB')}: the trading allowance may mean you do not need to declare it.`
           : `Over the £${params.tradingAllowance.toLocaleString('en-GB')} trading allowance: record expenses as well (or deduct the allowance instead of expenses). Above £2,500 you must register for Self Assessment.`,
       ],
-      sources: side.slice(0, 50).map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: t.payee ?? t.description, amount: t.amount })),
+      sources: side.slice(0, 50).map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: t.payee ?? t.description, amount: rowPounds(store, t) })),
     });
     if (sideTotal > params.tradingAllowance) mayNeedToFile.push({ reason: `Self-employment income over £${params.tradingAllowance.toLocaleString('en-GB')}`, detail: `${formatMoney(sideTotal)} of side income this tax year. Sole traders earning more than this must send a return.`, requiresNotice: true });
   }
@@ -289,7 +293,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
       notes: [
         `Gains are not calculated here. The annual exempt amount is ${formatMoney(params.cgtAnnualExemptAmount, { decimals: 0 })}; you must report if gains exceed it, or, if you are registered for Self Assessment, if total sale proceeds exceed ${formatMoney(params.cgtReportingProceeds ?? params.cgtAnnualExemptAmount * 4, { decimals: 0 })}.`,
       ],
-      sources: giaSales.slice(0, 30).map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: t.description, amount: t.amount })),
+      sources: giaSales.slice(0, 30).map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: t.description, amount: rowPounds(store, t) })),
     });
   }
   if (other.length) sections.push({ id: 'other', title: 'Other income and charges', description: 'Only shown when something in your data suggests it applies.', items: other });
@@ -297,7 +301,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   // ── Do you need to file? (hints only; gov.uk/check-if-you-need-tax-return is the authority) ──
   if (allow.savings.interest > allow.savings.allowance) {
     mayNeedToFile.push({
-      reason: 'Interest above your Personal Savings Allowance',
+      reason: `Interest above ${taxFreeInterest}`,
       detail: 'HMRC usually collects the tax through your tax code or sends a tax calculation (simple assessment). You can also declare it on a return.',
       requiresNotice: false,
     });

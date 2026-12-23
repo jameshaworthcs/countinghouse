@@ -13,6 +13,7 @@ import type { Store } from '../store';
 import { providerPaidIn, type BalanceEngine } from './balances';
 import { computeBaseline, standardPeriods } from './baseline';
 import { Coverage } from './coverage';
+import { toGbp } from './fx';
 import { feeDrag, retirement as retirementModel } from './model';
 import { accountParams, makeResolver, poolStats } from './params';
 import { assumptionsInUse, summariseParams } from './projections';
@@ -20,7 +21,7 @@ import { assumptionsInUse, summariseParams } from './projections';
 /**
  * What went into a market account (docs/FORMULAS.md §12, "Paid in"): the newest total a document
  * states, the latest valuation's or a provider's summary as new as it; else its flows, when they go
- * back to the start; else not known.
+ * back to the start; else not known. In the account's own currency.
  */
 export function paidIn(store: Store, engine: BalanceEngine, a: Account): { amount: number; source: 'provider' | 'transactions'; asOf?: string } | null {
   const lastSnap = store.balances(a.id).findLast((b) => !b.approximate || b.contributions !== undefined);
@@ -115,28 +116,35 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
     const fromStart = engine.fromStart(a.id);
     // A live reading's paid in, from the provider's cash movements, is the newest the provider says.
     const paid = mine?.contributions !== undefined ? { amount: mine.contributions, source: 'provider' as const, asOf: now } : paidIn(store, engine, a);
-    const contributions = paid?.amount ?? null;
-    const contributionsSource: InvestmentAccountSummary['contributionsSource'] = paid?.source ?? null;
-    const value = mine ? mine.value : (latest?.gbp ?? null);
+    // Worked out in the account's own currency: its value, what went in and each flow are all in it.
+    // Then in pounds at one rate, so an account in dollars never sets pounds against dollars.
+    const pounds = (own: number | null) => (own === null ? null : toGbp(own, a, store.settings));
+    const contributions = pounds(paid?.amount ?? null);
+    const contributionsSource: InvestmentAccountSummary['contributionsSource'] = contributions === null ? null : (paid?.source ?? null);
+    const ownValue = mine ? mine.value : (latest?.value ?? null);
+    const value = pounds(ownValue);
     // LISA providers usually report your contributions and the government bonus separately; the
     // bonus is not investment growth.
     const bonusSeparate = a.type === 'lisa' && contributionsSource === 'provider' && lastSnap?.bonusToDate !== undefined ? lastSnap.bonusToDate : 0;
-    const invested = contributions !== null ? roundMoney(contributions + bonusSeparate) : null;
+    const ownInvested = paid ? roundMoney(paid.amount + bonusSeparate) : null;
+    const invested = pounds(ownInvested);
+    // The pounds shown always add up: growth is the value less what went in, both at the same rate.
     const growth = value !== null && invested !== null ? subMoney(value, invested) : null;
     // Money-weighted return over the period with valuations: the first recorded value as if
     // invested then, later external flows, and today's value, or the last valuation when today's
     // value is only an estimate.
     const firstSnap = snaps[0];
     const lastReal = snaps[snaps.length - 1];
-    const end = value !== null && (mine || !latest?.estimated) ? { date: now, amount: value } : lastReal && lastReal !== firstSnap ? { date: lastReal.date, amount: lastReal.balance } : null;
+    const end = ownValue !== null && (mine || !latest?.estimated) ? { date: now, amount: ownValue } : lastReal && lastReal !== firstSnap ? { date: lastReal.date, amount: lastReal.balance } : null;
     const cashFlows = firstSnap && end ? [{ date: firstSnap.date, amount: -firstSnap.balance }, ...flowsTx.filter((t) => t.date > firstSnap.date && t.date <= end.date).map((t) => ({ date: t.date, amount: -t.amount }))] : [];
     const irr = end && firstSnap && firstSnap.balance > 0 ? xirr([...cashFlows, end]) : null;
 
     let cumulative = 0;
     const flowIdx = [...flowsTx];
-    const history = snaps.map((s) => {
+    const history = snaps.flatMap((s) => {
       while (flowIdx.length && flowIdx[0]!.date <= s.date) cumulative += toMinor(flowIdx.shift()!.amount);
-      return { date: s.date, value: s.balance, contributions: s.contributions ?? (fromStart ? fromMinor(cumulative) : null) };
+      const worth = pounds(s.balance);
+      return worth === null ? [] : [{ date: s.date, value: worth, contributions: pounds(s.contributions ?? (fromStart ? fromMinor(cumulative) : null)) }];
     });
     const holdingsList = store.holdings(a.id);
     const holdings = holdingsList[holdingsList.length - 1] ?? null;
@@ -166,7 +174,7 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
       contributionsSource,
       ...(mine ? { live: { at: mine.at, feed: mine.feed, recorded: latest?.gbp ?? null, recordedAsOf: engine.lastDataDate(a.id) } } : {}),
       growth,
-      growthPct: growth !== null && invested ? growth / invested : null,
+      growthPct: growth !== null && ownValue !== null && ownInvested ? subMoney(ownValue, ownInvested) / ownInvested : null,
       xirr: irr,
       history,
       holdings,
@@ -176,7 +184,7 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
     if (a.type === 'lisa') {
       const bonusTx = store.transactions(a.id).filter((t) => t.category === 'government-bonus');
       summary.lisa = {
-        bonusToDate: lastSnap?.bonusToDate ?? (bonusTx.length ? fromMinor(bonusTx.reduce((s, t) => s + toMinor(t.amount), 0)) : null),
+        bonusToDate: pounds(lastSnap?.bonusToDate ?? (bonusTx.length ? fromMinor(bonusTx.reduce((s, t) => s + toMinor(t.amount), 0)) : null)),
         penaltyAdjustedValue: value !== null ? lisaPenaltyAdjustedValue(value, taxYearOf(now)) : null,
         penaltyFreeFrom: dob ? birthdayAt(dob, 60) : null,
       };

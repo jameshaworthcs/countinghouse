@@ -71,6 +71,7 @@ import { parseTaxYear } from '../../shared/uk';
 import { taxReturn } from '../analytics/taxreturn';
 import { ownCoverage } from '../analytics/coverage';
 import { directorLoanView } from '../analytics/director-loan';
+import { rowGbp } from '../analytics/fx';
 
 const NewAccountBody = z.object({
   name: z.string().min(1).max(120),
@@ -553,8 +554,8 @@ export function dataRoutes(ctx: AppContext): Hono {
     let inMinor = 0;
     let outMinor = 0;
     for (const t of list) {
-      if (t.amount >= 0) inMinor += toMinor(t.amount);
-      else outMinor += toMinor(t.amount);
+      if (t.amount >= 0) inMinor += rowGbp(store, t);
+      else outMinor += rowGbp(store, t);
     }
     const body: TransactionsResponse = {
       total: list.length,
