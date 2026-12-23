@@ -64,9 +64,9 @@ function typeFromName(fileName: string): AccountType | null {
 
 /**
  * Parse a holdings export, or return null when the file is not one (it has dates, or lacks a name,
- * quantity or value column).
+ * quantity or value column). `left`: takes the rows left out as they could not be read, in words.
  */
-export function parseHoldingsCsv(rows: string[][], fileName: string): Extraction | null {
+export function parseHoldingsCsv(rows: string[][], fileName: string, left: string[] = []): Extraction | null {
   const columnsAt = (r: string[] | undefined) => {
     const h = (r ?? []).map(normHeader);
     return pick(h, NAME) >= 0 && pick(h, UNITS) >= 0 && pick(h, ...VALUE) >= 0;
@@ -110,6 +110,7 @@ export function parseHoldingsCsv(rows: string[][], fileName: string): Extraction
     }
     if (value === null) {
       notes.push(`"${name}" has no value and was left out.`);
+      left.push(`“${name.slice(0, 60)}” has no value`);
       continue;
     }
     const day = col.priced >= 0 ? parseFlexibleDate(row[col.priced], 'DMY') : null;

@@ -3,6 +3,7 @@
 // anything from it without re-importing.
 
 import Papa from 'papaparse';
+import { ACCOUNT_TYPE_META } from '../../shared/accounts';
 import { detectDateOrder, parseFlexibleDate, ukDateTimeOfUtc, type ISODate } from '../../shared/dates';
 import { catalogInstitution } from '../../shared/institutions';
 import { parseAmount, roundMoney } from '../../shared/money';
@@ -10,12 +11,12 @@ import { cardSigns } from '../../shared/review';
 import type { AccountType, CsvProfile, ExtractedAccount, ExtractedTransaction, Extraction } from '../../shared/schema';
 import { ExtractionSchema } from '../../shared/schema';
 import { BUILTIN_CSV_PROFILES } from './csv-profiles';
-import { oldestFirst } from './order';
+import { balanceSense, oldestFirst } from './order';
 
 /**
  * csv-2 (2026-12-23): malformed quotes are recovered line by line and said; a single day's rows are
- * put in order by their running balances; numeric dates are read one way for the whole file; a file
- * of several currencies gives an account for each.
+ * put in order by their running balances, held or owed; numeric dates are read one way for the whole file;
+ * a file of several currencies gives an account for each; a row left out as it could not be read is said.
  */
 export const CSV_ENGINE_VERSION = 'csv-2';
 
@@ -31,6 +32,51 @@ const quoteErrors = (r: Papa.ParseResult<string[]>) => r.errors.some((e) => e.ty
 /** A quoted cell can run over a few lines (an address, a note), not over the rest of the file. */
 const MAX_CELL_LINES = 20;
 
+/** What most of a file's rows have in each column, to tell a row of it from a piece of text with commas in. */
+interface RowShape {
+  width: number;
+  day: number;
+  amounts: number[];
+  /** How its days are written ("99/99/9999"). */
+  dayForms: ReadonlySet<string>;
+}
+const formOf = (cell: string) => cell.trim().replace(/\d/g, '9').replace(/[A-Za-z]+/g, 'a');
+
+/** `spare`: the file's lines as plain text, for one with no row but the damaged ones. */
+function shapeOf(rows: readonly string[][], spare: () => string[][]): RowShape {
+  const widths = new Map<number, number>();
+  for (const r of rows) widths.set(r.length, (widths.get(r.length) ?? 0) + 1);
+  const width = [...widths.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0] ?? 0;
+  // Its headings are no example of a row: they have neither a day nor an amount.
+  const examples = (list: readonly string[][]) => list.filter((r) => r.length === width && !r.some((c) => c.includes('\n')) && r.some((c) => parseFlexibleDate(c) || parseAmount(c) !== null)).slice(0, 200);
+  const sound = examples(rows);
+  const own = sound.length ? sound : examples(spare());
+  const mostly = (i: number, is: (c: string) => boolean) => {
+    const filled = own.filter((r) => r[i]!.trim());
+    return filled.length > 0 && filled.filter((r) => is(r[i]!)).length >= filled.length * 0.7;
+  };
+  const columns = Array.from({ length: width }, (_, i) => i);
+  const day = columns.find((i) => mostly(i, (c) => parseFlexibleDate(c, 'auto') !== null)) ?? -1;
+  return { width, day, amounts: columns.filter((i) => i !== day && mostly(i, (c) => parseAmount(c) !== null)), dayForms: new Set(day < 0 ? [] : own.map((r) => formOf(r[day]!))) };
+}
+
+/** A line's cells with its quotes taken for ordinary characters. */
+const withoutQuotes = (line: string, delimiter: string) => line.split(delimiter).map((c) => c.trim().replace(/^"|"$/g, '').replace(/""/g, '"'));
+
+/**
+ * Is a row that was read without an error really several, or one with two of its cells in one? Two stray quotes
+ * pair up, and what is between them is a quoted cell to any reader: two payments become one with the
+ * second's amount, or a payment takes its balance for its amount. The lines between them still look like rows.
+ */
+function misread(row: readonly string[], delimiter: string, shape: RowShape): boolean {
+  const lines = row.join(delimiter).split(/\r\n|\n|\r/);
+  if (lines.length === 1 && row.length >= shape.width) return false;
+  const beginsRow = (cells: string[]) => shape.day >= 0 && shape.dayForms.has(formOf(cells[shape.day] ?? ''));
+  const isRow = (cells: string[]) => cells.length === shape.width && (shape.day < 0 || beginsRow(cells)) && shape.amounts.length > 0 && shape.amounts.every((i) => !cells[i]!.trim() || parseAmount(cells[i]) !== null) && shape.amounts.some((i) => cells[i]!.trim());
+  const cells = lines.map((l) => withoutQuotes(l, delimiter));
+  return lines.length === 1 ? isRow(cells[0]!) : cells.filter((c) => (shape.day >= 0 ? beginsRow(c) : isRow(c))).length > 1;
+}
+
 /**
  * The rows of a file with a malformed quote in it. Read whole, an opening quote that is never closed
  * swallows every row after it, or joins two rows into one with the wrong amount, so the lines are
@@ -41,22 +87,29 @@ function recoverRows(text: string, delimiter: string): { rows: string[][]; probl
   const lines = text.split(/\r\n|\n|\r/);
   const parse = (t: string) => Papa.parse<string[]>(t, { delimiter });
   const alone = lines.map((l) => (l.trim() ? parse(l) : null));
-  const widths = new Map<number, number>();
-  for (const r of alone) if (r && !quoteErrors(r) && r.data.length === 1) widths.set(r.data[0]!.length, (widths.get(r.data[0]!.length) ?? 0) + 1);
-  const width = [...widths.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0] ?? 0;
+  const shape = shapeOf(alone.flatMap((r) => (r && !quoteErrors(r) && r.data.length === 1 ? r.data : [])), () => lines.map((l) => withoutQuotes(l, delimiter)));
+  const { width } = shape;
   const rows: string[][] = [];
   const problems: CsvProblem[] = [];
   for (let i = 0; i < lines.length; i++) {
     const r = alone[i];
     if (!r) continue;
+    const bare = withoutQuotes(lines[i]!, delimiter);
     if (!quoteErrors(r)) {
-      rows.push(...r.data);
+      // The other end of a pair of strays (`SHOP C",-3.00`), or both ends round two cells of this row.
+      const odd = (lines[i]!.match(/"/g)?.length ?? 0) % 2 === 1;
+      if (!odd && !r.data.some((row) => misread(row, delimiter, shape))) {
+        rows.push(...r.data);
+        continue;
+      }
+      rows.push(...(bare.length === width ? [bare] : r.data));
+      problems.push({ line: i + 1, kept: true });
       continue;
     }
     let span = 0;
     for (let n = 2; n <= MAX_CELL_LINES && i + n <= lines.length; n++) {
       const joined = parse(lines.slice(i, i + n).join('\n'));
-      if (quoteErrors(joined) || joined.data.length !== 1 || joined.data[0]!.length !== width) continue;
+      if (quoteErrors(joined) || joined.data.length !== 1 || joined.data[0]!.length !== width || misread(joined.data[0]!, delimiter, shape)) continue;
       rows.push(joined.data[0]!);
       span = n;
       break;
@@ -67,7 +120,6 @@ function recoverRows(text: string, delimiter: string): { rows: string[][]; probl
     }
     // Its own quotes misplaced (`"THE "OLD" SHOP"`), or one that never closes.
     const own = r.data.length === 1 && r.data[0]!.length === width ? r.data[0]! : undefined;
-    const bare = lines[i]!.split(delimiter).map((c) => c.trim().replace(/^"|"$/g, '').replace(/""/g, '"'));
     const cells = own ?? (bare.length === width ? bare : undefined);
     if (cells) rows.push(cells);
     problems.push({ line: i + 1, kept: cells !== undefined });
@@ -85,9 +137,13 @@ export interface CsvRows {
 export function readCsvRows(text: string): CsvRows {
   const body = text.replace(/^\uFEFF+/, '');
   const result = Papa.parse<string[]>(body, CSV_OPTIONS);
-  const { rows, problems } = quoteErrors(result) ? recoverRows(body, result.meta.delimiter) : { rows: result.data, problems: [] };
+  const { delimiter } = result.meta;
+  // Short rows and cells over several lines are looked at: most are sound, and some are two stray quotes.
+  const shape = shapeOf(result.data, () => body.split(/\r\n|\n|\r/).map((l) => withoutQuotes(l, delimiter)));
+  const damaged = quoteErrors(result) || result.data.some((r) => misread(r, delimiter, shape));
+  const { rows, problems } = damaged ? recoverRows(body, delimiter) : { rows: result.data, problems: [] };
   const clean = rows.map((r) => r.map((c) => (c ?? '').replace(/\u00a0/g, ' ').trim())).filter((r) => r.some(Boolean));
-  return { rows: clean, delimiter: result.meta.delimiter, problems };
+  return { rows: clean, delimiter, problems };
 }
 
 const numbered = (lines: readonly number[]) => `${lines.length === 1 ? 'line' : 'lines'} ${lines.slice(0, 10).join(', ')}${lines.length > 10 ? ` and ${lines.length - 10} more` : ''}`;
@@ -199,8 +255,11 @@ export interface CsvParseResult {
   problems: string[];
 }
 
-export function parseWithProfile(rows: string[][], match: ProfileMatch): CsvParseResult {
+/** `accountType`: the account the file is going to, when known; a card's or a loan's balances can be what is owed. */
+export function parseWithProfile(rows: string[][], match: ProfileMatch, accountType?: AccountType): CsvParseResult {
   const { profile } = match;
+  const kind = accountType ?? profile.accountType;
+  const owes = kind ? ACCOUNT_TYPE_META[kind].liability : false;
   const header = match.headerless ? profile.headerless! : rows[match.headerIndex]!;
   const dataRows = match.headerless ? rows : rows.slice(match.headerIndex + 1);
   const preamble = match.headerless ? {} : readPreamble(rows.slice(0, match.headerIndex));
@@ -220,9 +279,11 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch): CsvPars
   // Day first or month first is one answer for the whole file (shared/dates.ts), never row by row.
   const dates = profile.dateOrder === 'auto' ? detectDateOrder(dataRows.flatMap((r) => [col(profile.columns.date, r), col(profile.columns.transactionDate, r)])) : undefined;
   const dateOrder = dates?.order ?? profile.dateOrder;
-  if (dates?.conflicts) problems.push(`The file’s dates are ${dates.order === 'DMY' ? 'day' : 'month'} first, but ${dates.conflicts === 1 ? 'one' : dates.conflicts} can only be ${dates.order === 'DMY' ? 'month' : 'day'} first: check the dates against the original. A row whose date cannot be read is left out.`);
+  if (dates?.conflicts) problems.push(`The file’s dates are ${dates.order === 'DMY' ? 'day' : 'month'} first, but ${dates.conflicts === 1 ? 'one' : dates.conflicts} can only be ${dates.order === 'DMY' ? 'month' : 'day'} first: check the dates against the original.`);
   // Cells past the last heading mean a comma inside an unquoted value: the row's cells are out of place.
   const wide: number[] = [];
+  // Rows with a payment on them that are not here, as their day or amount could not be read.
+  const unread: { row: number; cell: string }[] = [];
   // Rows a profile's filter leaves out, by the value that left them out: said in the notes, never dropped unseen.
   const filtered = new Map<string, number>();
 
@@ -231,6 +292,8 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch): CsvPars
   // "Opening balance" / "balance brought forward" lines carry a balance, not a transaction.
   const balanceRows: { date: ISODate; balance: number; opening: boolean; groupValues: Record<string, string>; currency: string | undefined }[] = [];
   const BALANCE_ROW = /^(opening|closing|start|end(ing)?) ?balance$|balance (brought|carried) forward|^(b\/f|c\/f)$/i;
+  /** A total or a balance under the rows, with no day: not a payment. */
+  const TOTAL_ROW = /^(?:(?:grand |sub-? ?)?totals?|(?:(?:opening|closing|current|available|account|final) )?balance(?: (?:brought|carried) forward)?|b\/f|c\/f)\b/i;
   const skipDescriptions = (profile.skipDescriptions ?? []).map((d) => d.toLowerCase());
 
   dataRows.forEach((row, i) => {
@@ -254,7 +317,13 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch): CsvPars
     const date = uk?.date ?? parseFlexibleDate(col(profile.columns.date, row), dateOrder);
     if (!date) {
       skipped++;
-      if (row.filter(Boolean).length > 1) warnings.push(`Row ${lineNo + 1}: no readable date ("${col(profile.columns.date, row) ?? ''}"), skipped`);
+      const cell = col(profile.columns.date, row) ?? '';
+      if (row.filter(Boolean).length > 1) {
+        warnings.push(`Row ${lineNo + 1}: no readable date ("${cell}"), skipped`);
+        // One not cleared yet has the day it was made, and no other: it is in the next export.
+        const waiting = !cell && parseFlexibleDate(col(profile.columns.transactionDate, row), dateOrder) !== null;
+        if (!waiting && (/\d/.test(cell) || !row.some((c) => TOTAL_ROW.test(c)))) unread.push({ row: lineNo + 1, cell });
+      }
       return;
     }
     let amount: number | null = null;
@@ -266,9 +335,18 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch): CsvPars
       const credit = parseAmount(col(profile.columns.credit, row));
       if (debit !== null || credit !== null) amount = roundMoney(Math.abs(credit ?? 0) - Math.abs(debit ?? 0));
     }
+    const descText = joinDescription(profile.columns.description.map((d) => col(d, row)));
+    // "Opening balance" carries a balance: its amount is nothing, or left out.
+    if (BALANCE_ROW.test(descText.trim()) && !amount) {
+      const bal = parseAmount(col(profile.columns.balance, row));
+      if (bal !== null) balanceRows.push({ date, balance: bal, opening: !/closing|end|carried|c\/f/i.test(descText), groupValues, currency: currencyShown });
+      skipped++;
+      return;
+    }
     if (amount === null) {
       skipped++;
       warnings.push(`Row ${lineNo + 1}: no readable amount, skipped`);
+      unread.push({ row: lineNo + 1, cell: col(profile.columns.amount ?? profile.columns.debit, row) || col(profile.columns.credit, row) || '' });
       return;
     }
     for (const [when, sign] of [[profile.negativeWhen, -1], [profile.positiveWhen, 1]] as const) {
@@ -281,13 +359,6 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch): CsvPars
     if (feeRaw) {
       fee = -Math.abs(feeRaw);
       amount = roundMoney(amount + fee);
-    }
-    const descText = joinDescription(profile.columns.description.map((d) => col(d, row)));
-    if (BALANCE_ROW.test(descText.trim()) && !amount) {
-      const bal = parseAmount(col(profile.columns.balance, row));
-      if (bal !== null) balanceRows.push({ date, balance: bal, opening: !/closing|end|carried|c\/f/i.test(descText), groupValues, currency: currencyShown });
-      skipped++;
-      return;
     }
     if (skipDescriptions.some((d) => descText.toLowerCase().includes(d))) {
       skipped++;
@@ -358,7 +429,7 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch): CsvPars
   const accounts: ExtractedAccount[] = [];
   for (const [group, list] of groups) {
     // Store chronologically: many banks export newest first (./order.ts).
-    const txs = oldestFirst(list, (r) => r.tx).map((r) => r.tx);
+    const txs = oldestFirst(list, (r) => r.tx, owes).map((r) => r.tx);
     const withBalance = txs.filter((t) => t.balanceAfter !== null);
     const lastTx = txs[txs.length - 1];
     const firstTx = txs[0];
@@ -369,7 +440,7 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch): CsvPars
       closingBalance = lastTx.balanceAfter;
       balanceDate = lastTx.date;
     }
-    if (firstTx && firstTx.balanceAfter !== null) openingBalance = roundMoney(firstTx.balanceAfter - firstTx.amount);
+    if (firstTx && firstTx.balanceAfter !== null) openingBalance = roundMoney(firstTx.balanceAfter - balanceSense(txs, owes) * firstTx.amount);
     const ownBalances = balanceRows.filter((b) => groups.size === 1 || groupOf(b.groupValues, b.currency ?? 'GBP') === group);
     const openingRow = ownBalances.find((b) => b.opening);
     if (openingBalance === null && openingRow) openingBalance = openingRow.balance;
@@ -418,6 +489,7 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch): CsvPars
   }
 
   if (wide.length) problems.push(`${wide.length === 1 ? 'A row has' : `${wide.length} rows have`} more values than the file has columns (${wide.length === 1 ? 'row' : 'rows'} ${wide.slice(0, 10).join(', ')}${wide.length > 10 ? ` and ${wide.length - 10} more` : ''}), so ${wide.length === 1 ? 'its' : 'their'} values may be in the wrong places: check ${wide.length === 1 ? 'it' : 'each'} against the original.`);
+  if (unread.length) problems.push(`${unread.length === 1 ? 'A row is' : `${unread.length} rows are`} not here, as ${unread.length === 1 ? 'its' : 'their'} date or amount could not be read (${unread.length === 1 ? 'row' : 'rows'} ${unread.slice(0, 10).map((u) => `${u.row}${u.cell ? `: “${u.cell.slice(0, 40)}”` : ''}`).join(', ')}${unread.length > 10 ? ` and ${unread.length - 10} more` : ''}): add ${unread.length === 1 ? 'it' : 'them'} by hand, or export the file again.`);
   for (const [value, n] of filtered) warnings.push(`${n} row${n === 1 ? '' : 's'} left out: ${profile.filter!.column} is "${value || '(blank)'}", and only ${profile.filter!.values.map((x) => `"${x}"`).join(' or ')} rows are money that moved.`);
   if (skipped) warnings.push(`${skipped} row(s) were skipped (filtered or unreadable).`);
   const extraction = ExtractionSchema.parse({

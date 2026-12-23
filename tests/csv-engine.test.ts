@@ -54,6 +54,42 @@ describe('malformed quotes', () => {
     expect(readCsvRows('Date,Description,Amount\n01/09/2026,"SHOP\nA",-1.00\n02/09/2026,"SHOP B,-2.00\n').rows.slice(1)).toEqual([['01/09/2026', 'SHOP\nA', '-1.00'], ['02/09/2026', 'SHOP B', '-2.00']]);
   });
 
+  describe('two strays that pair up, which a reader takes for one quoted cell', () => {
+    const FOUR = 'Date,Description,Amount,Balance\n01/09/2026,SHOP A,-1.00,99.00\n02/09/2026,"SHOP B,-2.00,97.00\n03/09/2026,SHOP C",-3.00,94.00\n04/09/2026,SHOP D,-4.00,90.00\n';
+    it('do not make two payments one, with the second’s amount', () => {
+      expect(simple(FOUR)[0]).toEqual([['2026-09-01', 'SHOP A', -1], ['2026-09-02', 'SHOP B', -2], ['2026-09-03', 'SHOP C', -3], ['2026-09-04', 'SHOP D', -4]]);
+      expect(readCsvRows(FOUR).problems).toEqual([{ line: 3, kept: true }, { line: 4, kept: true }]);
+      // Nor three, nor the only two there are, nor two whole lines.
+      expect(simple(FOUR.replace('SHOP C"', 'SHOP C').replace('SHOP D', 'SHOP D"'))[0]!.map((r) => r[2])).toEqual([-1, -2, -3, -4]);
+      expect(simple('Date,Description,Amount\n02/09/2026,"SHOP B,-2.00\n03/09/2026,SHOP C",-3.00\n')[0]!.map((r) => r[2])).toEqual([-2, -3]);
+      expect(simple('Date,Description,Amount\n01/09/2026,SHOP A,-1.00\n"02/09/2026,SHOP B,-2.00\n03/09/2026,SHOP C,-3.00"\n04/09/2026,SHOP D,-4.00\n')[0]!.map((r) => r[2])).toEqual([-1, -2, -3, -4]);
+    });
+
+    it('do not take the balance for the amount, round two cells of one row', () => {
+      const text = FOUR.replace('"SHOP B,-2.00,97.00', '"SHOP B,-2.00",97.00').replace('SHOP C"', 'SHOP C');
+      expect(simple(text)[0]!.map((r) => r[2])).toEqual([-1, -2, -3, -4]);
+      expect(readCsvRows(text).problems).toEqual([{ line: 3, kept: true }]);
+    });
+
+    it('are said when their lines cannot be told apart', () => {
+      const { extraction, fileProblems } = parse(FOUR.replace('"SHOP B,', '"SMITH, J,'));
+      expect(extraction.accounts[0]!.transactions.map((t) => t.amount)).toEqual([-1, -3, -4]);
+      expect(fileProblems).toEqual([{ line: 3, kept: false }, { line: 4, kept: true }]);
+    });
+
+    it('hold the import', async () => {
+      app = await importing([acct('everyday', 'current')]);
+      expect(app.svc.readiness(await app.upload('strays.csv', Buffer.from(FOUR), 'everyday'))).toEqual({ ready: false, reasons: ['warnings from reading the document'] });
+    });
+
+    it('are not what a sound cell over several lines is, with commas, days or amounts in it', () => {
+      for (const cell of ['SMITH, J\nLEEDS, UK', 'FLAT, 5\nHIGH ST', 'BOOKED\n03/09/2026 DINNER', 'REF 1,234.00\nPAID']) {
+        const { rows, problems } = readCsvRows(`Date,Description,Amount\n01/09/2026,SHOP A,-1.00\n02/09/2026,"${cell}",-2.00\n03/09/2026,SHOP C,-3.00\n`);
+        expect([cell, rows[2], problems]).toEqual([cell, ['02/09/2026', cell, '-2.00'], []]);
+      }
+    });
+  });
+
   it('holds the import back from “Commit all ready”, where the same file undamaged is ready', async () => {
     app = await importing([acct('everyday', 'current')]);
     const sound = await app.upload('sound.csv', Buffer.from(unclosed.replace('"', '')), 'everyday');
@@ -66,7 +102,7 @@ describe('malformed quotes', () => {
 
   it('says when a row has more values than there are columns', () => {
     const { problems, extraction } = parse('Date,Description,Amount\n01/09/2026,SHOP A, LEEDS,-1.00\n02/09/2026,SHOP B,-2.00\n');
-    expect(problems).toEqual([expect.stringMatching(/^A row has more values than the file has columns \(row 2\)/)]);
+    expect(problems).toEqual([expect.stringMatching(/^A row has more values than the file has columns \(row 2\)/), expect.stringMatching(/^A row is not here, as its date or amount could not be read \(row 2: “LEEDS”\)/)]);
     expect(extraction.accounts[0]!.transactions).toHaveLength(1);
     // Empty cells after the last column are only how some banks end a line.
     expect(parse('Date,Description,Amount\n01/09/2026,SHOP A,-1.00,,\n').problems).toEqual([]);
@@ -106,6 +142,24 @@ describe('one day’s rows', () => {
     expect(oldestFirst(both, (r) => r)).toEqual(both);
   });
 
+  it('of a card whose balance is what is owed, which goes up as it is spent on', () => {
+    const owed = [head, '05/09/2026,LUNCH,-3.00,106.00', '05/09/2026,TRAIN,-2.00,103.00', '05/09/2026,COFFEE,-1.00,101.00'];
+    const read = (lines: string[]) => parse(lines.join('\n')).extraction.accounts[0]!;
+    expect(read(owed)).toMatchObject({ openingBalance: 100, closingBalance: 106 });
+    expect(read(owed).transactions.map((t) => t.description)).toEqual(['COFFEE', 'TRAIN', 'LUNCH']);
+    // Oldest first already, and with a payment to the card among them.
+    expect(read([head, ...owed.slice(1).reverse()])).toMatchObject({ openingBalance: 100, closingBalance: 106 });
+    expect(read([head, '05/09/2026,THANK YOU,50.00,56.00', ...owed.slice(1)])).toMatchObject({ openingBalance: 100, closingBalance: 56 });
+  });
+
+  it('of one amount twice fit both ways: the account it goes to says which', () => {
+    const { rows } = readCsvRows([head, '05/09/2026,LUNCH,-5.00,110.00', '05/09/2026,TRAIN,-5.00,105.00'].join('\n'));
+    const closing = (type?: 'credit_card' | 'current') => parseWithProfile(rows, findProfile(rows)!, type).extraction.accounts[0]!;
+    expect(closing('credit_card')).toMatchObject({ openingBalance: 100, closingBalance: 110 });
+    expect(closing('current')).toMatchObject({ openingBalance: 115, closingBalance: 105 });
+    expect(closing()).toMatchObject({ closingBalance: 105 });
+  });
+
   it('in Santander’s text export too', () => {
     const rec = (amount: string, balance: string, what: string) => `Date: 05/09/2026\nDescription: ${what}\nAmount: ${amount}\nBalance: ${balance}\n`;
     const [a] = parseSantanderTxt(`From: 05/09/2026 to 05/09/2026\n\nAccount: XXXX XXXX XXXX 1234\n\n${rec('-8.00', '82.00', 'LUNCH')}\n${rec('-5.00', '90.00', 'TRAIN')}`).accounts;
@@ -132,7 +186,48 @@ describe('day first or month first', () => {
     const { extraction, problems, skipped } = parse('Txn Date,Merchant,Amount\n13/01/2026,SHOP A,-1.00\n14/01/2026,SHOP B,-2.00\n01/15/2026,SHOP C,-3.00\n');
     expect(extraction.accounts[0]!.transactions.map((t) => t.date)).toEqual(['2026-01-13', '2026-01-14']);
     expect(skipped).toBe(1);
-    expect(problems).toEqual([expect.stringMatching(/^The file’s dates are day first, but one can only be month first/)]);
+    expect(problems).toEqual([expect.stringMatching(/^The file’s dates are day first, but one can only be month first/), expect.stringMatching(/not here.*\(row 4: “01\/15\/2026”\)/)]);
+  });
+
+  it('is told from the file in the plain Date, Description, Amount layout too', () => {
+    const us = 'Date,Description,Amount\n03/04/2026,SHOP A,-1.00\n03/13/2026,SHOP B,-2.00\n';
+    expect(parse(us).profile).toBe('date-description-amount');
+    expect(simple(us)[0]).toEqual([['2026-03-04', 'SHOP A', -1], ['2026-03-13', 'SHOP B', -2]]);
+    expect(parse(us).problems).toEqual([]);
+    expect(simple('Date,Description,Amount\n03/04/2026,SHOP A,-1.00\n04/04/2026,SHOP B,-2.00\n')[0]!.map((r) => r[0])).toEqual(['2026-04-03', '2026-04-04']);
+  });
+});
+
+describe('a row that cannot be read', () => {
+  const HEAD = 'Date,Description,Amount,Balance\n01/09/2026,SHOP A,-1.00,99.00\n';
+  const dropped = (row: string) => parse(`${HEAD}${row}\n`).problems;
+  it.each<[string, string, RegExp]>([
+    ['its day', '99/99/2026,SHOP B,-2.00,97.00', /row 3: “99\/99\/2026”/],
+    ['no day', ',SHOP B,-2.00,97.00', /\(row 3\)/],
+    ['its amount', '02/09/2026,SHOP B,two pounds,97.00', /row 3: “two pounds”/],
+    ['no amount', '02/09/2026,SHOP B,,97.00', /\(row 3\)/],
+  ])('for %s is said, by its row and what it has there', (_what, row, said) => {
+    expect(dropped(row)).toEqual([expect.stringMatching(/^A row is not here, as its date or amount could not be read/)]);
+    expect(dropped(row)[0]).toMatch(said);
+  });
+
+  it('is not a total, a balance or a line of words', () => {
+    for (const row of ['Total,,-1.00,', ',Closing balance,,99.00', '01/09/2026,Balance brought forward,,100.00', 'Exported from Example Bank', ',,,']) expect([row, dropped(row)]).toEqual([row, []]);
+    // An opening balance with its amount left out is still the balance it opens on.
+    expect(parse('Date,Description,Amount,Balance\n01/09/2026,Balance brought forward,,100.00\n01/09/2026,SHOP A,-1.00,\n').extraction.accounts[0]!.openingBalance).toBe(100);
+  });
+
+  it('holds the import, whichever list it is in, and never lets it go by itself', async () => {
+    app = await importing([acct('everyday', 'current'), acct('pension', 'workplace_pension'), acct('isa', 'stocks_isa')]);
+    const held = async (name: string, text: string, accountId: string) => {
+      const r = await app!.upload(name, Buffer.from(text), accountId);
+      return [app!.svc.readiness(r).ready, r.extraction.warnings.filter((w) => /not here/.test(w)).length];
+    };
+    expect(await held('own.csv', `${HEAD}99/99/2026,SHOP B,-2.00,97.00\n`, 'everyday')).toEqual([false, 1]);
+    expect(await held('mixed.csv', 'Date,Description,Amount\n13/01/2026,SHOP A,-1.00\n14/01/2026,SHOP B,-2.00\n01/15/2026,SHOP C,-3.00\n', 'everyday')).toEqual([false, 1]);
+    expect(await held('trades.csv', 'Trade Date,Transaction Type,Fund name,Value,Traded Units,Trade Price\n01/09/2026,Contribution,Example Fund,100.00,50.0000,2.0000\n02/09/2026,Contribution,Example Fund,n/a,50.0000,2.0000\n', 'pension')).toEqual([false, 1]);
+    expect(await held('holdings.csv', 'Name,Units,Price,Value\nExample Fund,100,£1.00,100.00\nAnother Fund,10,£1.00,unavailable\n', 'isa')).toEqual([false, 1]);
+    expect((await app.svc.commitReady()).committed).toEqual([]);
   });
 });
 
@@ -181,6 +276,33 @@ describe('text encodings', () => {
     const { text: read, note } = decodeTextFile(bytes);
     expect(read).toBe(`${text}03/09/2026,B�B,-3.00\n`);
     expect(note).toMatch(/^A character in the file could not be read \(on line 4\)/);
+  });
+
+  it.each<[string, number[]]>([
+    ['its first byte', [0x3f, 0x82, 0xac]],
+    ['its first byte, for one that is no text', [0xff, 0x82, 0xac]],
+    ['its middle byte', [0xe2, 0x3f, 0xac]],
+    ['its last byte', [0xe2, 0x82, 0x3f]],
+  ])('a “€” with %s damaged garbles nothing else, and is said', (_what, euro) => {
+    const damaged = (before: string) => decodeTextFile(Buffer.concat([Buffer.from(before, 'utf8'), Buffer.from(euro), Buffer.from('5 SHOP,-2.00\n')]));
+    const { text: read, note } = damaged('01/09/2026,CAFÉ,-1.00\n02/09/2026,');
+    expect(read).toMatch(/^01\/09\/2026,CAFÉ,-1\.00\n02\/09\/2026,.*�.*5 SHOP,-2\.00\n$/);
+    expect(note).toMatch(/^A character in the file could not be read \(on line 2\)/);
+    // The only character in the file that is not plain: still said, and never “â‚¬”.
+    const alone = damaged('01/09/2026,CAFE,-1.00\n02/09/2026,');
+    expect(alone.text).toMatch(/�/);
+    expect(alone.text).not.toMatch(/[â‚¬]/);
+    expect(alone.note).toMatch(/on line 2/);
+  });
+
+  it('a file in the older Windows encoding stays so, whatever its letters come to together', () => {
+    const windows = (s: string) => Buffer.from([...s].map((c) => ({ '€': 0x80, '’': 0x92, '“': 0x93, '”': 0x94 })[c] ?? c.charCodeAt(0)));
+    // “É£” are the bytes of one UTF-8 character: the other “£”s outvote it.
+    for (const s of ['01/09/2026,CAFÉ£5,£1.00\n02/09/2026,SHOP,£2.00\n', 'CAFÉ’S “£5” DEAL €3, É', '££5']) expect(decodeTextFile(windows(s))).toEqual({ text: s });
+    // A byte it has no character for is shown and said, not passed on unseen.
+    const { text: read, note } = decodeTextFile(Buffer.from([0xa3, 0x35, 0x0a, 0x41, 0x81, 0x42]));
+    expect(read).toBe('£5\nA�B');
+    expect(note).toMatch(/^A character in the file could not be read \(on line 2\)/);
   });
 
   it('older Windows and Latin-1 files are still read as such, and sound ones say nothing', () => {

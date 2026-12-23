@@ -48,11 +48,32 @@ function startsWith(bytes: Uint8Array, sig: number[]): boolean {
   return sig.every((b, i) => bytes[i] === b);
 }
 
-/** The multi-byte characters in some bytes read as UTF-8, and the bytes that are not part of any. */
-function utf8Evidence(bytes: Uint8Array): { characters: number; stray: number; firstStray: number } {
+const isHigh = (b: number | undefined) => b !== undefined && b >= 0x80;
+const continues = (b: number | undefined) => b !== undefined && (b & 0xc0) === 0x80;
+
+/**
+ * How many bytes from `i` are one damaged character of UTF-8 that nothing in Windows-1252 text looks like: "€", a
+ * dash, a curly quote or an emoji with one byte gone. 0 when they are not. (What is left of one is "‚¬" or "â€"
+ * in Windows-1252, which nobody writes; of "é" or "£" it is a letter like any other, which says nothing.)
+ */
+function damagedCharacter(bytes: Uint8Array, i: number): number {
+  const [a, b, c] = [bytes[i], bytes[i + 1], bytes[i + 2]];
+  // Its first byte gone: a "€" that begins with something else.
+  if (a === 0x82 && b === 0xac) return 2;
+  if (isHigh(a) && b === 0x82 && c === 0xac) return 3;
+  // Its last byte, or its middle one.
+  if (a === 0xe2 && (b === 0x82 || b === 0x80)) return isHigh(c) ? 3 : 2;
+  if (a === 0xe2 && c === 0xac) return 3;
+  if (a! >= 0xf0 && a! <= 0xf4 && continues(b)) return continues(c) ? 3 : 2;
+  return 0;
+}
+
+/** The multi-byte characters in some bytes read as UTF-8, whole and damaged, and the bytes that are not part of any. */
+function utf8Evidence(bytes: Uint8Array): { characters: number; damaged: number; stray: number; firstBad: number } {
   let characters = 0;
+  let damaged = 0;
   let stray = 0;
-  let firstStray = -1;
+  let firstBad = -1;
   for (let i = 0; i < bytes.length; ) {
     const b = bytes[i]!;
     if (b < 0x80) {
@@ -64,38 +85,53 @@ function utf8Evidence(bytes: Uint8Array): { characters: number; stray: number; f
     // Longer forms than needed, surrogates and what is past the last code point are not UTF-8.
     const allowed = more > 0 && !(b === 0xe0 && next < 0xa0) && !(b === 0xed && next > 0x9f) && !(b === 0xf0 && next < 0x90) && !(b === 0xf4 && next > 0x8f);
     let ok = allowed;
-    for (let k = 1; ok && k <= more; k++) ok = ((bytes[i + k] ?? 0) & 0xc0) === 0x80;
+    for (let k = 1; ok && k <= more; k++) ok = continues(bytes[i + k]);
     if (ok) {
       characters++;
       i += more + 1;
       continue;
     }
-    if (firstStray < 0) firstStray = i;
-    stray++;
-    i++;
+    if (firstBad < 0) firstBad = i;
+    const length = damagedCharacter(bytes, i);
+    if (length) damaged++;
+    else stray++;
+    i += length || 1;
   }
-  return { characters, stray, firstStray };
+  return { characters, damaged, stray, firstBad };
 }
+
+const countWord = (n: number) => (n === 1 ? 'A character' : `${n} characters`);
+const lineOf = (bytes: Uint8Array, at: number) => bytes.subarray(0, at).reduce((n, b) => n + (b === 0x0a ? 1 : 0), 1);
 
 /**
  * Decode a text export: UTF-8 (with or without BOM), UTF-16 with BOM, else Windows-1252. A UTF-8
  * file with a damaged byte or two is still UTF-8: reading it as Windows-1252 would turn every "é" and
  * "£" in it into two wrong characters. In Windows-1252 text, bytes hardly ever happen to make a
- * UTF-8 character, so a file whose bytes make at least as many of those as they leave stray is UTF-8:
- * what cannot be read shows as "\ufffd", and `note` says so.
+ * UTF-8 character, or most of one, so a file whose bytes make at least as many of those as they leave stray
+ * is UTF-8. What cannot be read shows as "\ufffd", and `note` says so, with the line it is on; so it does for a byte
+ * that Windows-1252 has no character for.
  */
 export function decodeTextFile(bytes: Uint8Array): { text: string; note?: string } {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return { text: new TextDecoder('utf-16le').decode(bytes.subarray(2)) };
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return { text: new TextDecoder('utf-16be').decode(bytes.subarray(2)) };
   const marked = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
   const body = bytes.subarray(marked ? 3 : 0);
-  const { characters, stray, firstStray } = utf8Evidence(body);
-  if (stray && !marked && characters < stray) return { text: new TextDecoder('windows-1252').decode(bytes) };
+  const { characters, damaged, stray, firstBad } = utf8Evidence(body);
+  const bad = damaged + stray;
+  if (bad && !marked && characters + damaged < stray) {
+    const text = new TextDecoder('windows-1252').decode(bytes);
+    const none = [0x81, 0x8d, 0x8f, 0x90, 0x9d];
+    const unknown = bytes.reduce((n, b) => n + (none.includes(b) ? 1 : 0), 0);
+    if (!unknown) return { text };
+    const line = lineOf(bytes, bytes.findIndex((b) => none.includes(b)));
+    // Not shown as what the decoder makes of them: control characters, which cannot be seen.
+    return { text: text.replace(/[\u0081\u008d\u008f\u0090\u009d]/g, '\ufffd'), note: unreadable(unknown, line) };
+  }
   const text = new TextDecoder('utf-8').decode(body);
-  if (!stray) return { text };
-  const line = body.subarray(0, firstStray).reduce((n, b) => n + (b === 0x0a ? 1 : 0), 1);
-  return { text, note: `${stray === 1 ? 'A character' : `${stray} characters`} in the file could not be read (${stray === 1 ? 'on' : 'the first on'} line ${line}) and ${stray === 1 ? 'shows' : 'show'} as “\ufffd”: the file is damaged there. Check ${stray === 1 ? 'that row' : 'those rows'} against the original.` };
+  return bad ? { text, note: unreadable(bad, lineOf(body, firstBad)) } : { text };
 }
+
+const unreadable = (n: number, line: number) => `${countWord(n)} in the file could not be read (${n === 1 ? 'on' : 'the first on'} line ${line}) and ${n === 1 ? 'shows' : 'show'} as “\ufffd”: the file is damaged there. Check ${n === 1 ? 'that row' : 'those rows'} against the original.`;
 
 /** `decodeTextFile`'s text alone. */
 export const decodeText = (bytes: Uint8Array): string => decodeTextFile(bytes).text;

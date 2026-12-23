@@ -29,9 +29,9 @@ const unitKey = (n: number) => Math.round(n * 10_000);
  * value, and the units traded and their price, one row per trade, as a pension provider exports it.
  * A total line per fund (no date) gives the units held: when every fund's rows add up to it, the
  * file is the account's whole history, to the day it was downloaded (`asOf`). Returns null when the
- * file is not one.
+ * file is not one. `left`: takes the rows left out as they could not be read, in words.
  */
-export function parseFundTradesCsv(rows: string[][], opts: { asOf?: ISODate | undefined } = {}): Extraction | null {
+export function parseFundTradesCsv(rows: string[][], opts: { asOf?: ISODate | undefined; left?: string[] } = {}): Extraction | null {
   const headerIndex = rows.findIndex((r) => r.filter(Boolean).length >= 4);
   if (headerIndex < 0) return null;
   const headers = rows[headerIndex]!.map(normHeader);
@@ -58,12 +58,16 @@ export function parseFundTradesCsv(rows: string[][], opts: { asOf?: ISODate | un
     if (!date) {
       // "Overall Total" lines: the units each fund holds now, a check on the rows.
       if (/total/i.test(type) && fund && traded !== null) totals.set(fund, (totals.get(fund) ?? 0) + unitKey(traded));
-      else notes.push(`Row ${headerIndex + i + 2}: no date, left out.`);
+      else {
+        notes.push(`Row ${headerIndex + i + 2}: no date, left out.`);
+        if (row.filter(Boolean).length > 1) opts.left?.push(`row ${headerIndex + i + 2} has no date`);
+      }
       return;
     }
     const amount = parseAmount(row[col.value]);
     if (amount === null) {
       notes.push(`Row ${headerIndex + i + 2}: no value, left out.`);
+      opts.left?.push(`row ${headerIndex + i + 2} has no value`);
       return;
     }
     if (traded !== null) held.set(fund, (held.get(fund) ?? 0) + unitKey(traded));
@@ -129,7 +133,7 @@ const TAX_YEAR_NAME = /tax.?year|year.?to.?date|\bytd\b|this.?year/i;
  * amount, with no dates. They are what was paid in up to the day it was downloaded (`asOf`): this tax
  * year's when its file name says so, else since the start. Returns null when the file is not one.
  */
-export function parseContributionsCsv(rows: string[][], fileName: string, opts: { asOf?: ISODate | undefined } = {}): Extraction | null {
+export function parseContributionsCsv(rows: string[][], fileName: string, opts: { asOf?: ISODate | undefined; left?: string[] } = {}): Extraction | null {
   const headerIndex = rows.findIndex((r) => r.filter(Boolean).length >= 2);
   if (headerIndex < 0) return null;
   const headers = rows[headerIndex]!.map(normHeader);
@@ -149,7 +153,10 @@ export function parseContributionsCsv(rows: string[][], fileName: string, opts: 
     if (row.every((c) => !c)) continue;
     const name = row[who]?.trim() ?? '';
     const amount = parseAmount(row[amountCol]);
-    if (amount === null) continue;
+    if (amount === null) {
+      if (contributor(name)) opts.left?.push(`“${name}” has no amount`);
+      continue;
+    }
     const side = contributor(name);
     if (!side) {
       notes.push(`"${name}" paid ${formatMoney(amount)}: not you or your employer, so it is left out.`);

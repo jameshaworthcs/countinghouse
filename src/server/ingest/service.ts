@@ -766,17 +766,22 @@ export class ImportService extends EventEmitter {
         // What is wrong with the file holds the import back until you have looked.
         const { rows, problems: damage } = table ? { rows: table.rows, problems: [] } : csvRowsOf(bytes);
         const match = findProfile(rows, this.store.csvProfiles);
+        const goingTo = record.hintAccountId ? this.store.account(record.hintAccountId)?.type : undefined;
         // An export with no date in it is as at the day it was downloaded.
         const asOf = exportDate(record.document, record.createdAt.slice(0, 10))?.date;
         // An investment platform's own list of trades, dividends and money in and out.
         const ledger = match ? null : parseInvestmentCsv(rows);
         // A pension or fund provider's trades, with their units and prices.
-        const trades = match || ledger ? null : parseFundTradesCsv(rows, { asOf });
+        const left = { trades: [] as string[], holdings: [] as string[], contributions: [] as string[] };
+        const trades = match || ledger ? null : parseFundTradesCsv(rows, { asOf, left: left.trades });
         // A platform's portfolio export lists holdings, not transactions.
-        const holdings = match || ledger || trades ? null : parseHoldingsCsv(rows, record.document.fileName);
+        const holdings = match || ledger || trades ? null : parseHoldingsCsv(rows, record.document.fileName, left.holdings);
         // A provider's summary of what you and your employer have paid in.
-        const contributions = match || ledger || trades || holdings ? null : parseContributionsCsv(rows, record.document.fileName, { asOf });
+        const contributions = match || ledger || trades || holdings ? null : parseContributionsCsv(rows, record.document.fileName, { asOf, left: left.contributions });
         const own = trades ?? contributions;
+        // Rows of those it left out as they could not be read: they hold it back too.
+        const unread = trades ? left.trades : holdings ? left.holdings : contributions ? left.contributions : [];
+        if (unread.length) damage.push(`${unread.length === 1 ? 'A row is' : `${unread.length} rows are`} not here, as ${unread.length === 1 ? 'it' : 'they'} could not be read (${unread.slice(0, 10).join('; ')}): check the file.`);
         if (holdings) {
           result = { extraction: holdings, warnings: damage, durationMs: Date.now() - started };
           detail = 'holdings export';
@@ -787,15 +792,15 @@ export class ImportService extends EventEmitter {
           result = { extraction: own, warnings: damage, durationMs: Date.now() - started };
           detail = trades ? 'fund trades' : 'contributions summary';
         } else if (match) {
-          const layout = withCardSigns(rows, match, record.hintAccountId ? this.store.account(record.hintAccountId)?.type : undefined);
-          const parsed = parseWithProfile(rows, layout);
+          const layout = withCardSigns(rows, match, goingTo);
+          const parsed = parseWithProfile(rows, layout, goingTo);
           const flipped = layout.profile.amountSign !== match.profile.amountSign;
           result = { extraction: parsed.extraction, warnings: [...(flipped ? [CARD_STYLE_WARNING] : []), ...damage, ...parsed.problems], durationMs: Date.now() - started };
           // Signs chosen for you can be changed on the review page, as with columns worked out.
           if (flipped) mapping = { profile: layout.profile, headers: rows[layout.headerIndex]!, sample: rows.slice(layout.headerIndex + 1).filter((r) => r.length >= 2).slice(0, 8), headerIndex: layout.headerIndex };
           detail = match.profile.id;
         } else {
-          const suggestion = suggestMapping(rows, { accountType: record.hintAccountId ? this.store.account(record.hintAccountId)?.type : undefined });
+          const suggestion = suggestMapping(rows, { accountType: goingTo });
           if (!suggestion) throw new Error(noClaude ?? 'Could not find a date and description column in this CSV.');
           if (!suggestion.confident) {
             await this.locks.run(id, async () => {
@@ -807,7 +812,7 @@ export class ImportService extends EventEmitter {
             });
             return;
           }
-          const parsed = parseWithProfile(rows, { profile: suggestion.profile, headerIndex: suggestion.headerIndex, headerless: false });
+          const parsed = parseWithProfile(rows, { profile: suggestion.profile, headerIndex: suggestion.headerIndex, headerless: false }, goingTo);
           result = {
             extraction: parsed.extraction,
             warnings: [
@@ -1458,12 +1463,13 @@ export class ImportService extends EventEmitter {
       let trades: Extraction | null;
       let ledger: ReturnType<typeof parseInvestmentCsv>;
       let version = CSV_ENGINE_VERSION;
+      const wentTo = ctx.hintAccountId ? this.store.account(ctx.hintAccountId)?.type : undefined;
       if (match) {
-        const signed = withCardSigns(rows, match, ctx.hintAccountId ? this.store.account(ctx.hintAccountId)?.type : undefined);
-        parsed = parseWithProfile(rows, signed);
+        const signed = withCardSigns(rows, match, wentTo);
+        parsed = parseWithProfile(rows, signed, wentTo);
         layout = `the ${match.profile.name} layout${signed.profile.amountSign !== match.profile.amountSign ? ', with card-style signs' : ''}`;
       } else if (own) {
-        parsed = parseWithProfile(rows, own);
+        parsed = parseWithProfile(rows, own, wentTo);
         layout = 'the columns you chose';
       } else if ((ledger = parseInvestmentCsv(rows))) {
         parsed = { extraction: ledger.extraction, rowCount: ledger.extraction.accounts[0]!.transactions.length, skipped: 0, problems: [] };
@@ -1476,9 +1482,9 @@ export class ImportService extends EventEmitter {
       } else {
         if (parseHoldingsCsv(rows, record.document.fileName)) throw new Error('It lists holdings, not transactions: there are no rows to compare.');
         if (parseContributionsCsv(rows, record.document.fileName)) throw new Error('It sums up contributions, not transactions: there are no rows to compare.');
-        const suggestion = suggestMapping(rows, { accountType: ctx.hintAccountId ? this.store.account(ctx.hintAccountId)?.type : undefined });
+        const suggestion = suggestMapping(rows, { accountType: wentTo });
         if (!suggestion) throw new Error('Could not find a date and description column in it.');
-        parsed = parseWithProfile(rows, { profile: suggestion.profile, headerIndex: suggestion.headerIndex, headerless: false });
+        parsed = parseWithProfile(rows, { profile: suggestion.profile, headerIndex: suggestion.headerIndex, headerless: false }, wentTo);
         layout = suggestion.profile.amountSign === 'inverted' ? 'columns worked out afresh, with card-style signs' : 'columns worked out afresh';
       }
       const draft = this.draftOf(ctx, { extraction: parsed.extraction, warnings: [] });
@@ -1961,7 +1967,7 @@ export class ImportService extends EventEmitter {
     const bytes = await this.work.readFile(record.document);
     const { rows, problems } = detectKind(record.document.fileName, bytes) === 'xlsx' ? { rows: (await sheetRowsSafe(bytes)).rows, problems: [] } : csvRowsOf(bytes);
     const headerIndex = record.mapping?.headerIndex ?? 0;
-    const parsed = parseWithProfile(rows, { profile, headerIndex, headerless: false });
+    const parsed = parseWithProfile(rows, { profile, headerIndex, headerless: false }, record.hintAccountId ? this.store.account(record.hintAccountId)?.type : undefined);
     if (!parsed.rowCount) throw new StoreError('No rows could be read with this mapping; check the date and amount columns.');
     if (saveAs) {
       const saved: CsvProfile = {

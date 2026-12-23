@@ -370,6 +370,8 @@ export const BUILTIN_CSV_PROFILES: CsvProfile[] = [
     id: 'date-description-amount',
     name: 'Date / Description / Amount (first direct and others)',
     headerSignature: ['date', 'description', 'amount'],
+    // Any bank's, here or abroad: day first or month first is told from the whole file (./csv.ts).
+    dateOrder: 'auto',
     // A balance after each row, and a currency, when the file has them.
     columns: { date: 'Date', description: ['Description'], amount: 'Amount', balance: 'Balance', currency: 'Currency' },
   }),
