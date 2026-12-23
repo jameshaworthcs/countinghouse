@@ -17,3 +17,9 @@ export const CT_DISCLAIMER =
 
 export const FILING_DISCLAIMER =
   'This sheet is worked out from the company’s books, and the notes and answers you give, to help you prepare its micro-entity accounts for Companies House. It is not accounting or legal advice and can be incomplete or wrong: it is only as good as the coding of every payment, it cannot know of directors, guarantees, commitments or arrangements outside these books, and whether the company qualifies turns on facts only you know. Nothing here is sent to Companies House. Check every figure, note and statement against the company’s records before the directors approve the accounts and you file them. The directors are responsible for the accounts.';
+
+export const DIVIDEND_DISCLAIMER =
+  'This document is made from the dividend recorded and the company’s books, to help its directors keep their papers. It is not legal, tax or accounting advice and can be incomplete or wrong: the reserves are only as good as the books on the day, and the company’s own articles may ask for more. Check every name, share and figure before a director signs it. The directors are responsible for paying a dividend only out of profits available for distribution (Companies Act 2006 s830).';
+
+/** What the salary and dividend model is, on everything that shows it. */
+export const SALARY_DIVIDEND_LABEL = 'arithmetic on your inputs, not tax advice';

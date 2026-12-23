@@ -1263,6 +1263,27 @@ export type CompanyDividendInput = z.infer<typeof CompanyDividendInputSchema>;
 export const CompanyDividendSchema = z.object({ id: z.string().regex(/^div_[0-9a-f]{12}$/), ...dividendShape });
 export type CompanyDividend = z.infer<typeof CompanyDividendSchema>;
 
+const PoundsInputSchema = MoneySchema.refine((v) => v >= 0 && v <= 100_000_000, { message: 'An amount in pounds, not negative' });
+/**
+ * What the salary and dividend model works from (analytics/director-pack.ts): figures typed in, all of
+ * them here, and nothing read from anywhere else. Anything more is refused, so no record can be passed in.
+ */
+export const SalaryDividendInputSchema = z.strictObject({
+  companyProfitBeforeSalary: PoundsInputSchema,
+  /** "2026/27". */
+  taxYear: z.string().regex(/^\d{4}\/\d{2}$/, 'A tax year, such as 2026/27'),
+  directorSalary: PoundsInputSchema,
+  /** Absent: all the profit left after Corporation Tax. */
+  dividendDrawn: PoundsInputSchema.optional(),
+  otherPersonalIncome: PoundsInputSchema.default(0),
+  scottish: z.boolean().default(false),
+  studentLoanPlan: z.enum(['plan1', 'plan2', 'plan4', 'plan5', 'postgraduate']).optional(),
+  employmentAllowanceEligible: z.boolean().default(false),
+  employerPensionContribution: PoundsInputSchema.default(0),
+  associatedCompanies: z.number().int().min(0).max(99).default(0),
+});
+export type SalaryDividendInput = z.infer<typeof SalaryDividendInputSchema>;
+
 /** A company's books without its filings and who set them: what the owner edits and an agent proposes (`set_company_books`). */
 export const CompanyBooksSetupSchema = z.object(companyBooksShape);
 export type CompanyBooksSetup = z.infer<typeof CompanyBooksSetupSchema>;

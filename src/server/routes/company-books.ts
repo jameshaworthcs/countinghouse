@@ -16,17 +16,18 @@
 
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import type { CompanyBooksListItem, CompanyBooksResponse } from '../../shared/api';
-import { accountingPeriodsOf, addedBooksProblems, booksProblems, keptWithBooks, lockAfterFiling, companyDeadlineAlerts, companyDeadlines, ctPeriodsOf, FILING_KIND_LABELS, priorPeriodProblem, VAT_FLAT_RATE_SECTORS, VAT_SCHEME_LABELS, vatPeriodsOf, vatSchemeOn, withinChargeAssumed, withinChargeFrom, withVatSchemesKept } from '../../shared/company-books';
+import type { CompanyBooksListItem, CompanyBooksResponse, CompanyDividendsResponse } from '../../shared/api';
+import { accountingPeriodsOf, addedBooksProblems, booksProblems, keptWithBooks, lockAfterFiling, companyDeadlineAlerts, companyDeadlines, ctPeriodsOf, dividendProblems, FILING_KIND_LABELS, priorPeriodProblem, VAT_FLAT_RATE_SECTORS, VAT_SCHEME_LABELS, vatPeriodsOf, vatSchemeOn, withinChargeAssumed, withinChargeFrom, withVatSchemesKept } from '../../shared/company-books';
 import { formatDate, today } from '../../shared/dates';
-import { AccountsNotesSchema, BalanceSnapshotSchema, BooksCodingSchema, BooksEmployeesSchema, CompanyBooksSchema, CompanyBooksSetupSchema, CompanyFilingInputSchema, CompanyFilingSchema, CompanySchema, ISODateSchema, JournalInputSchema, MICRO_ENTITY_LINES, RuleSchema, SlugSchema, TimestampSchema, VatCorrectionSchema, VatDisclosureSchema, VatSchemeChangeSchema, VAT_SCHEMES, type AccountsNotes, type Company, type CompanyFiling, type Journal, type Rule, type Transaction } from '../../shared/schema';
+import { AccountsNotesSchema, BalanceSnapshotSchema, BooksCodingSchema, BooksEmployeesSchema, CompanyBooksSchema, CompanyBooksSetupSchema, CompanyDividendInputSchema, CompanyDividendSchema, CompanyFilingInputSchema, CompanyFilingSchema, CompanySchema, ISODateSchema, JournalInputSchema, MICRO_ENTITY_LINES, RuleSchema, SalaryDividendInputSchema, SlugSchema, TimestampSchema, VatCorrectionSchema, VatDisclosureSchema, VatSchemeChangeSchema, VAT_SCHEMES, type AccountsNotes, type Company, type CompanyDividend, type CompanyDividendInput, type CompanyFiling, type Journal, type Rule, type Transaction } from '../../shared/schema';
 import { codingPlace, isLinked } from '../../shared/ledger';
-import { autoLinkPatches, bookRulePatches, codingView, companyBookRules, ledgerView } from '../analytics/ledger';
+import { boardMinutes, dividendVouchers, dividendViews, documentHtml, documentText, salaryDividendModel } from '../analytics/director-pack';
+import { autoLinkPatches, bookRulePatches, codingView, companyBookRules, companyLedger, ledgerView, reservesOn } from '../analytics/ledger';
 import { periodAccounts } from '../analytics/period-accounts';
 import { companyVat, vatReturnCsv } from '../analytics/vat-return';
 import { companyCorporationTax, ctComputationCsv } from '../analytics/corporation-tax';
 import { accountsIxbrl, companyFiling, filingCsv, filingJson, ixbrlReadiness } from '../analytics/accounts-filing';
-import { formatMoney } from '../../shared/money';
+import { formatMoney, toMinor } from '../../shared/money';
 import { defaultAccountingReferenceDate, ruleOn } from '../../shared/uk';
 import { companyView } from '../analytics/companies';
 import { agentTokenOf, csvCell, queryDate, readJson, type AppContext } from '../context';
@@ -711,6 +712,105 @@ export function companyBookRoutes(ctx: AppContext): Hono {
     const stamp = nowISO();
     const saved = await store.putJournal({ ...journal, id: `jnl_${randomHex(6)}`, companyId: company.id, createdBy: 'owner', createdAt: stamp, updatedAt: stamp } satisfies Journal, `books: ${company.name} prior-period adjustment ${journal.memo}`);
     return c.json(saved, 201);
+  });
+
+  // ─── Dividends declared, their papers, and salary and dividends (analytics/director-pack.ts) ────────
+
+  const dividendsOf = (company: Company) => dividendViews(company, companyLedger(store, company.id, { until: today() }).postings);
+  const dividendParam = (c: Context, company: Company) => {
+    const d = dividendsOf(company).find((x) => x.id === c.req.param('dividendId'));
+    if (!d) throw new StoreError('No such dividend', 404);
+    return d;
+  };
+  /** A dividend that adds up, naming only rows of this company's own accounts. */
+  const checkDividend = (company: Company, d: CompanyDividendInput) => {
+    const problems = dividendProblems(d, company.books!);
+    for (const id of d.transactionIds ?? []) if (store.account(store.transaction(id)?.accountId ?? '')?.companyId !== company.id) problems.push(`${id} is not a row of ${company.name}’s own accounts.`);
+    if (problems.length) throw new StoreError(problems.join(' '), 422);
+  };
+  /** Write the company's dividends as `change` leaves them. */
+  const writeDividends = (company: Company, change: (now: CompanyDividend[]) => CompanyDividend[], message: string) =>
+    store.updateCompany(
+      company.id,
+      (current) => {
+        if (!current) throw new StoreError('No such company', 404);
+        const { dividends: now, ...books } = booksOr404(current);
+        const dividends = change(now ?? []).sort((a, b) => a.declaredOn.localeCompare(b.declaredOn) || a.id.localeCompare(b.id));
+        return CompanySchema.parse({ ...current, books: { ...books, ...(dividends.length ? { dividends } : {}) }, updatedAt: nowISO() });
+      },
+      message,
+    );
+
+  /** The dividends it declared, newest first, each against the reserves the books show that day (CA 2006 s830) and what they show paid of it. */
+  app.get('/company-books/:companyId/dividends', (c) => {
+    const company = companyParam(c);
+    const now = today();
+    const { postings } = companyLedger(store, company.id, { until: now });
+    const dividends = dividendViews(company, postings);
+    const unpaid = dividends.filter((d) => d.declaredOn <= now).reduce((s, d) => s + Math.max(0, toMinor(d.totalAmount) - toMinor(d.paid.amount)), 0);
+    return c.json({ company: { id: company.id, name: company.name }, dividends, availableToday: reservesOn(postings, now) - unpaid } satisfies CompanyDividendsResponse);
+  });
+
+  /**
+   * Record a dividend the board declared. It posts nothing: its payment (or a journal crediting the
+   * director's loan) does. One the reserves do not cover is recorded, with the warning beside it: it is a
+   * record of what was done, and says it may be unlawful.
+   */
+  app.post('/company-books/:companyId/dividends', async (c) => {
+    ownerOnly(c);
+    const company = companyParam(c);
+    const input = await readJson(c, CompanyDividendInputSchema);
+    checkDividend(company, input);
+    const d = CompanyDividendSchema.parse({ ...input, id: `div_${randomHex(6)}` });
+    await writeDividends(company, (now) => [...now, d], `company: ${company.name} dividend declared ${d.declaredOn}`);
+    return c.json(dividendsOf(companyOr404(company.id)).find((x) => x.id === d.id), 201);
+  });
+
+  app.get('/company-books/:companyId/dividends/:dividendId', (c) => c.json(dividendParam(c, companyParam(c))));
+
+  app.put('/company-books/:companyId/dividends/:dividendId', async (c) => {
+    ownerOnly(c);
+    const company = companyParam(c);
+    const { id } = dividendParam(c, company);
+    const input = await readJson(c, CompanyDividendInputSchema);
+    checkDividend(company, input);
+    await writeDividends(company, (now) => now.map((x) => (x.id === id ? CompanyDividendSchema.parse({ ...input, id }) : x)), `company: ${company.name} dividend ${id} changed`);
+    return c.json(dividendsOf(companyOr404(company.id)).find((x) => x.id === id));
+  });
+
+  app.delete('/company-books/:companyId/dividends/:dividendId', async (c) => {
+    ownerOnly(c);
+    const company = companyParam(c);
+    const { id } = dividendParam(c, company);
+    await writeDividends(company, (now) => now.filter((x) => x.id !== id), `company: ${company.name} dividend ${id} removed`);
+    return c.json({ ok: true });
+  });
+
+  /** A dividend's papers: `format=html` a page to print, `format=text` plain text, else the document as JSON. */
+  const paper = (c: Context, make: typeof dividendVouchers) => {
+    const company = companyParam(c);
+    const { reserves, paid: _p, ...d } = dividendParam(c, company);
+    const doc = make(company, d, reserves);
+    const format = c.req.query('format');
+    const name = `${doc.kind === 'voucher' ? 'dividend-voucher' : 'board-minutes'}-${company.id}-${d.declaredOn}`;
+    if (format === 'html') return new Response(documentHtml(doc), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Disposition': `inline; filename="${name}.html"` } });
+    if (format === 'text') return new Response(documentText(doc), { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}.txt"` } });
+    return c.json(doc);
+  };
+  /** The voucher for each shareholder. */
+  app.get('/company-books/:companyId/dividends/:dividendId/voucher', (c) => paper(c, dividendVouchers));
+  /** The minutes of the board meeting that declared it. */
+  app.get('/company-books/:companyId/dividends/:dividendId/minutes', (c) => paper(c, boardMinutes));
+
+  /**
+   * What a salary and a dividend come to in tax: arithmetic on the figures in the body and nothing else.
+   * The company in the path is only where the page is: neither its books nor any record of yours is read.
+   */
+  app.post('/company-books/:companyId/salary-dividend-model', async (c) => {
+    companyParam(c);
+    const model = salaryDividendModel(await readJson(c, SalaryDividendInputSchema));
+    if ('problem' in model) throw new StoreError(model.problem, 422);
+    return c.json(model);
   });
 
   return app;

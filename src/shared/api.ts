@@ -44,6 +44,8 @@ import type {
   VatTreatment,
   VatBoxes,
   VatScheme,
+  CompanyDividend,
+  SalaryDividendInput,
   AccountsNotes,
   MicroEntityLines,
   OwnerNote,
@@ -2353,6 +2355,91 @@ export interface CompanyVatResponse {
   penalties: VatPenaltyView | null;
   threshold: VatThresholdView;
   disclaimer: string;
+}
+
+// ─── A company's papers for its directors (analytics/director-pack.ts, FORMULAS.md §22, "Dividends declared") ──
+
+/** The profits the books show available for a dividend on the day it was declared (CA 2006 s830), pence. */
+export interface DividendReserves {
+  on: string;
+  /** Before it: the profit and loss reserve, less dividends declared before it and not yet paid (`committed`). */
+  available: number;
+  committed: number;
+  /** What is left after it (negative: it is more than there was). */
+  after: number;
+  sufficient: boolean;
+  /** Set when it is not: what that means, in words. */
+  warning?: string;
+}
+
+/** A dividend declared, against the reserves that day, with what the books show paid of it (pounds). */
+export interface DividendView extends CompanyDividend {
+  reserves: DividendReserves;
+  paid: { amount: number; on?: string };
+}
+
+/** GET /company-books/:companyId/dividends */
+export interface CompanyDividendsResponse {
+  company: { id: string; name: string };
+  /** Newest first. */
+  dividends: DividendView[];
+  /** The profit and loss reserve today, less what is declared and not paid (pence): what the books show could be declared now. */
+  availableToday: number;
+}
+
+/** A dividend's vouchers (a page for each shareholder) or the board's minutes, as rows and paragraphs to lay out. */
+export interface DividendDocument {
+  kind: 'voucher' | 'minutes';
+  title: string;
+  /** The reserves do not cover it: shown above everything. */
+  warning?: string;
+  pages: { heading: string; rows: [string, string][]; paragraphs: string[]; signature: string }[];
+  disclaimer: string;
+}
+
+/** One salary worked through (pounds). Profit = take-home + total tax + student loan + pension + retained. */
+export interface SalaryDividendRow {
+  label: string;
+  /** The row is the salary you gave. */
+  yours?: true;
+  salary: number;
+  /** Before the Employment Allowance, which is beside it. */
+  employerNi: number;
+  employmentAllowance: number;
+  employerPension: number;
+  taxableProfit: number;
+  corporationTax: number;
+  marginalRelief: number;
+  availableForDividend: number;
+  dividend: number;
+  retained: number;
+  employeeNi: number;
+  /** Income tax the salary and dividend add to what your other income alone bears; `dividendTax`, the tax on dividends in it. */
+  incomeTax: number;
+  dividendTax: number;
+  studentLoan: number;
+  /** Corporation Tax, both National Insurances and income tax. */
+  totalTax: number;
+  takeHome: number;
+  /** Total tax as a percentage of the profit before the salary. */
+  effectiveRate: number;
+  /** The salary and its costs are more than the profit: the company makes a loss. */
+  loss?: true;
+  /** You asked for more than there is after tax: the dividend is what there is. */
+  dividendCapped?: true;
+}
+
+/** POST /company-books/:companyId/salary-dividend-model: arithmetic on what you typed in, never on your records. */
+export interface SalaryDividendModel {
+  /** "arithmetic on your inputs, not tax advice". */
+  label: string;
+  taxYear: string;
+  input: SalaryDividendInput;
+  result: SalaryDividendRow;
+  /** The salaries usually compared, and yours, in order. */
+  comparison: SalaryDividendRow[];
+  rates: { secondaryThreshold: number; employerNi: number; employmentAllowance: number; primaryThreshold: number; upperEarningsLimit: number; employeeNi: number; employeeNiUpper: number; personalAllowance: number; dividendAllowance: number; dividendRates: { basic: number; higher: number; additional: number } };
+  assumptions: string[];
 }
 
 // ─── A company's Corporation Tax (analytics/corporation-tax.ts, FORMULAS.md §22, "Corporation Tax") ───
