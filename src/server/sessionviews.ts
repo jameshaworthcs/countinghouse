@@ -94,7 +94,7 @@ function earlierReading(i: { id: string; fileName: string; createdAt: string; en
   };
 }
 
-const ORIGIN_WORDS: Record<ImportRecord['origin'], string> = { upload: 'Uploaded', inbox: 'Dropped in the inbox folder', cli: 'Queued with npm run import' };
+const ORIGIN_WORDS: Record<ImportRecord['origin'], string> = { upload: 'Uploaded', inbox: 'Dropped in the inbox folder', cli: 'Queued with npm run import', feed: 'Read by a live feed' };
 
 /** Every session the page lists, newest first. */
 export async function allSessions(ctx: AppContext): Promise<SessionSummary[]> {

@@ -9,6 +9,7 @@
 import { z } from 'zod';
 import { roundMoney } from '../../shared/money';
 import type { FeedHolding, FeedReading } from '../../shared/feeds';
+import { FeedError } from './driver';
 
 export const T212_BASE_URLS = { live: 'https://live.trading212.com', demo: 'https://demo.trading212.com' } as const;
 export type T212Environment = keyof typeof T212_BASE_URLS;
@@ -34,6 +35,7 @@ const MIN_GAP_MS: Record<string, number> = {
   '/api/v0/equity/account/summary': 5_000,
   '/api/v0/equity/positions': 1_000,
   '/api/v0/equity/history/transactions': 3_000,
+  '/api/v0/equity/history/orders': 3_000,
 };
 
 /** A request's path without its query: the rate limits are per path. */
@@ -66,25 +68,60 @@ const CashMovementSchema = z.object({
 });
 const CashMovementsPageSchema = z.object({ items: z.array(CashMovementSchema), nextPagePath: z.string().nullable().optional() });
 
+/**
+ * One order and its fill (GET /equity/history/orders). The API gives an item for each fill, so an order
+ * filled in parts can be several. Only what is used is checked; the rest is kept as it came (`raw`).
+ * It does not document the sign of a sale's quantity, the currency of a price, or which way round
+ * `fxRate` is, so nothing here relies on any of them (t212-orders.ts).
+ */
+const HistoricalOrderSchema = z.looseObject({
+  order: z.looseObject({
+    id: z.union([z.number().int(), z.string().min(1)]).transform(String),
+    status: z.string(),
+    side: z.string().optional(),
+    type: z.string().optional(),
+    ticker: z.string().optional(),
+    quantity: num.nullish(),
+    filledQuantity: num.nullish(),
+    createdAt: z.string().optional(),
+    currency: z.string().optional(),
+    instrument: z.looseObject({ ticker: z.string().optional(), isin: z.string().nullish(), name: z.string().nullish(), currency: z.string().nullish() }).nullish(),
+  }),
+  fill: z
+    .looseObject({
+      id: z.union([z.number().int(), z.string().min(1)]).transform(String).nullish(),
+      filledAt: z.string().nullish(),
+      type: z.string().nullish(),
+      price: num.nullish(),
+      quantity: num.nullish(),
+      walletImpact: z
+        .looseObject({
+          currency: z.string().nullish(),
+          fxRate: num.nullish(),
+          netValue: num.nullish(),
+          taxes: z.array(z.looseObject({ name: z.string(), quantity: num, currency: z.string().nullish() })).nullish(),
+        })
+        .nullish(),
+    })
+    .nullish(),
+});
+const HistoricalOrdersPageSchema = z.object({ items: z.array(z.unknown()), nextPagePath: z.string().nullable().optional() });
+
+/** An order as checked, beside it as it came. */
+export interface T212HistoricalOrder extends z.infer<typeof HistoricalOrderSchema> {
+  raw: unknown;
+}
+
+export const ORDERS_PATH = '/api/v0/equity/history/orders';
+
+export const readHistoricalOrder = (raw: unknown): T212HistoricalOrder => ({ ...HistoricalOrderSchema.parse(raw), raw });
+
 export type T212CashMovement = z.infer<typeof CashMovementSchema>;
 export type T212Summary = z.infer<typeof SummarySchema>;
 export type T212Position = z.infer<typeof PositionSchema>;
 
 /** A request Trading 212 refused or could not answer, in words fit for Settings (never the key). */
-export class T212Error extends Error {
-  constructor(
-    message: string,
-    readonly status?: number,
-    /** When asking again is allowed (ms since the epoch), when the API said. */
-    readonly retryAt?: number,
-  ) {
-    super(message);
-  }
-  /** The key itself was refused: asking again soon will not help. */
-  get keyRefused(): boolean {
-    return this.status === 401 || this.status === 403;
-  }
-}
+export class T212Error extends FeedError {}
 
 export interface T212ClientOptions {
   fetch?: typeof fetch;
@@ -137,6 +174,21 @@ export class Trading212Client {
     return { items: page.items, next: page.nextPagePath ?? null };
   }
 
+  /**
+   * One page of the account's orders, newest first: the first page, or the one `next` (a previous page's)
+   * points to. A next page anywhere but this list is refused, not followed.
+   */
+  async orders(next?: string): Promise<{ items: T212HistoricalOrder[]; next: string | null }> {
+    if (next !== undefined && next !== ORDERS_PATH && !next.startsWith(`${ORDERS_PATH}?`)) throw new T212Error('Trading 212 gave a next page of orders that is not one of its order pages.');
+    const body = await this.get(next ?? `${ORDERS_PATH}?limit=50`);
+    const parsed = HistoricalOrdersPageSchema.safeParse(body);
+    if (!parsed.success) throw new T212Error('Trading 212 answered with something other than a list of orders.');
+    const page = parsed.data;
+    // Some of its lists give only the query of the next page.
+    const after = page.nextPagePath ? (/^\??(?:limit|cursor|ticker)=/.test(page.nextPagePath) ? `${ORDERS_PATH}?${page.nextPagePath.replace(/^\?/, '')}` : page.nextPagePath) : null;
+    return { items: page.items.map(readHistoricalOrder), next: after };
+  }
+
   private async get(fullPath: string): Promise<unknown> {
     const path = pathOf(fullPath);
     const now = this.now();
@@ -168,6 +220,18 @@ export class Trading212Client {
       throw new T212Error('Trading 212 answered with something that is not JSON.', res.status);
     }
   }
+}
+
+/**
+ * Trading 212's own code for an instrument, as the ticker an exchange knows it by: "AAPL_US_EQ" is AAPL in
+ * the US, "VUSAl_EQ" VUSA in London (the small letter is the exchange). Anything else is given back as it is.
+ */
+export function exchangeTicker(code: string): { ticker: string; market?: 'US' | 'LSE' | 'other' } {
+  const us = /^([A-Z0-9.]+)_US_EQ$/.exec(code);
+  if (us) return { ticker: us[1]!, market: 'US' };
+  const other = /^([A-Z0-9.]+)([a-z])?_EQ$/.exec(code);
+  if (other) return { ticker: other[1]!, ...(other[2] ? { market: other[2] === 'l' ? ('LSE' as const) : ('other' as const) } : {}) };
+  return { ticker: code };
 }
 
 /** The last 4 digits of the account number Trading 212 gives, the only part ever kept. */

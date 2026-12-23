@@ -2237,6 +2237,8 @@ export const ExtractedAccountSchema = z.object({
   /** Totals of money in and money out printed on the statement, unsigned. */
   statedMoneyIn: MoneySchema.nullable().default(null),
   statedMoneyOut: MoneySchema.nullable().default(null),
+  /** It lists trades alone (orders read from a provider's API), so it says nothing of the account's other days or money. */
+  tradesOnly: z.boolean().optional(),
   /** What a running Balance column tracks: the account itself, or only its uninvested cash (an investment account's activity list). */
   runningBalanceOf: z.enum(['account', 'cash']).nullable().default(null),
   /**
@@ -2491,6 +2493,11 @@ export const DraftSectionSchema = z.object({
    * instalments as its loan's movements. They cover no days of it, and have no balance to give.
    */
   fromSchedule: z.boolean().optional(),
+  /**
+   * It lists the account's trades alone (orders read from a provider's API): no deposit, dividend or fee,
+   * so it covers no days of it.
+   */
+  tradesOnly: z.boolean().optional(),
   /** The page of the PDF its balance (or its first row) is printed on, from 1. */
   sourcePage: z.number().int().positive().optional(),
   /** What was read of the account that the PDF's own text does not print, in words: check it. */
@@ -2719,7 +2726,8 @@ export const ImportRecordSchema = z.object({
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
   committedAt: TimestampSchema.optional(),
-  origin: z.enum(['upload', 'inbox', 'cli']).default('upload'),
+  /** `feed`: made from what a live feed read from its provider's API (src/server/feeds/t212-orders.ts). */
+  origin: z.enum(['upload', 'inbox', 'cli', 'feed']).default('upload'),
   /** The account the user said this document belongs to (e.g. dropped onto that account). */
   hintAccountId: SlugSchema.optional(),
   /** The import that filed this document as adding nothing new, which this one opens again. */

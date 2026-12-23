@@ -8,7 +8,7 @@ export function analyticsRoutes(ctx: AppContext): Hono {
   const a = ctx.analytics;
 
   // Today's figures count a live feed's reading that stands for today (FORMULAS.md §9, "Live readings").
-  app.get('/summary', (c) => c.json(a.summary(ctx.imports.counts(), ctx.feeds.liveOverride())));
+  app.get('/summary', (c) => c.json(a.summary(ctx.imports.counts(), ctx.feeds.liveOverrides())));
 
   app.get('/estate', (c) => {
     const grouping = c.req.query('grouping') === 'access' ? 'access' : 'wrapper';
@@ -81,7 +81,7 @@ export function analyticsRoutes(ctx: AppContext): Hono {
     });
   });
 
-  app.get('/investments', (c) => c.json(a.investments(ctx.feeds.liveOverride())));
+  app.get('/investments', (c) => c.json(a.investments(ctx.feeds.liveOverrides())));
   app.get('/monthly', (c) => c.json(a.monthly()));
   /** A month's figures (docs/FORMULAS.md §18): YYYY-MM, not after this month. */
   app.get('/month/:month', (c) => {

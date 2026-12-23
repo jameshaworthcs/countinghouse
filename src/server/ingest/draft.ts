@@ -31,6 +31,7 @@ import { DraftSchema, WorkDetailSchema, type DetailField, type DraftJob, type Em
 import { isPayslipFigure, payeReference, payerKey } from '../analytics/sources';
 import { STATEMENT_CYCLE_DAYS } from '../analytics/coverage';
 import { periodFromRows, sectionSpan } from '../../shared/coverage';
+import { isApiOrder } from '../../shared/feeds';
 import { jobOfFigure, jobOfHmrc, matchEmployment, newEmploymentId, type JobIdentity } from '../employments';
 import { hmrcId, payslipId } from '../ids';
 import { earnedReplaced, inferPayroll } from '../analytics/earned';
@@ -660,6 +661,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       balanceAfter: t.balanceAfter ?? undefined,
       time: t.time && /^\d{2}:\d{2}(:\d{2})?$/.test(t.time) ? t.time : undefined,
       transactionDate: t.transactionDate && t.transactionDate !== t.date ? t.transactionDate : undefined,
+      apiOrder: isApiOrder(t.attributes),
     }));
     const ownDups = classifyDuplicates(
       candidates,
@@ -880,6 +882,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       recordHoldings: holdings.length > 0,
       transactions,
       holdings,
+      ...(acc.tradesOnly ? { tradesOnly: true } : {}),
       ...(cashLedger ? { cashLedger: true } : {}),
       ...(holdingsPartial ? { holdingsPartial: true } : {}),
       ...(extraCopies.length ? { extraCopies } : {}),
@@ -890,7 +893,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       ...(acc.periodStart && periodShown ? { periodStart: acc.periodStart } : {}),
       ...(acc.periodEnd && periodShown ? { periodEnd: acc.periodEnd } : {}),
       // A statement split between two linked accounts covers each part's own rows.
-      ...(split ? {} : coverageBeyondRows(extraction, acc, ctx.document, ctx.uploadedOn)),
+      ...(split || acc.tradesOnly ? {} : coverageBeyondRows(extraction, acc, ctx.document, ctx.uploadedOn)),
       ...(opening !== undefined ? { openingBalance: opening } : acc.openingBalance !== null ? { openingBalance: acc.openingBalance } : {}),
       ...(acc.availableBalance !== null ? { availableBalance: acc.availableBalance } : {}),
       ...(acc.creditLimit !== null ? { creditLimit: acc.creditLimit } : {}),

@@ -3,10 +3,10 @@
 // holdings. They are written straight to data/ and committed without review: the owner's stated
 // exception to "imports are drafts" (docs/DECISIONS.md, 2026-11-09), since they are the provider's
 // own figures from its API, not a reading of a document. A reading that fails the checks is never
-// recorded.
+// recorded. Only a feed the owner approved for it is recorded at all (driver.ts, `recordingOf`).
 
 import { sumMoney, toMinor } from '../../shared/money';
-import type { FeedReading } from '../../shared/feeds';
+import { isRecordedFeed, type FeedReading, type RecordedFeedId } from '../../shared/feeds';
 import type { BalanceSnapshot, Holding, HoldingsSnapshot } from '../../shared/schema';
 import { balanceId, holdingsId } from '../ids';
 import { inMarketHours, londonClock } from './clock';
@@ -33,9 +33,9 @@ export const RECORD_RULES = {
  *   - a move of more than 10% of the value (and £100), beyond the money paid in or out between —
  *     unless the reading held back before it said the same (within 1%): the move was real.
  */
-export function checkReading(r: FeedReading, good: FeedReading | undefined, held: FeedReading | undefined): { ok: boolean; reason?: string } {
-  if (r.totalValue <= 0 && (good?.totalValue ?? 0) > 0) return { ok: false, reason: 'Trading 212 gave a value of nothing' };
-  if (r.investments.value > 1 && r.holdings.length === 0) return { ok: false, reason: 'Trading 212 gave investments but no holdings' };
+export function checkReading(r: FeedReading, good: FeedReading | undefined, held: FeedReading | undefined, name = 'Trading 212'): { ok: boolean; reason?: string } {
+  if (r.totalValue <= 0 && (good?.totalValue ?? 0) > 0) return { ok: false, reason: `${name} gave a value of nothing` };
+  if (r.investments.value > 1 && r.holdings.length === 0) return { ok: false, reason: `${name} gave investments but no holdings` };
   if (!good) return { ok: true };
   const paidBetween = r.contributions !== undefined && good.contributions !== undefined ? toMinor(r.contributions) - toMinor(good.contributions) : 0;
   const moved = toMinor(r.totalValue) - toMinor(good.totalValue) - paidBetween;
@@ -69,6 +69,12 @@ export function dueToRecord(r: FeedReading, last: BalanceSnapshot | undefined): 
   return { due: false, why: 'recorded within the hour' };
 }
 
+/** The feed a recorded reading names: one the owner approved for it, or nothing is recorded. */
+function recordedFeed(r: Pick<FeedReading, 'feed'>): RecordedFeedId {
+  if (!isRecordedFeed(r.feed)) throw new Error(`Readings of the feed "${r.feed}" are not recorded without a review.`);
+  return r.feed;
+}
+
 /** A reading as a valuation: the account's whole value at the moment it was read. */
 export function toBalance(r: FeedReading & { accountId: string }): BalanceSnapshot {
   const date = r.at.slice(0, 10);
@@ -82,7 +88,7 @@ export function toBalance(r: FeedReading & { accountId: string }): BalanceSnapsh
     dateSource: 'feed',
     at: r.at,
     cash: sumMoney([r.cash.free, r.cash.inPies, r.cash.reserved]),
-    source: { feed: r.feed },
+    source: { feed: recordedFeed(r) },
     createdAt: r.at,
   };
   if (r.contributions !== undefined) b.contributions = r.contributions;
@@ -110,7 +116,7 @@ export function toHoldings(r: FeedReading & { accountId: string }): HoldingsSnap
     holdings,
     cash: sumMoney([r.cash.free, r.cash.inPies, r.cash.reserved]),
     totalValue: r.totalValue,
-    source: { feed: r.feed },
+    source: { feed: recordedFeed(r) },
     createdAt: r.at,
   };
 }
@@ -127,17 +133,17 @@ export interface RecordingStore {
  * Record a reading when it is due: its valuation, and its holdings as the day's snapshot (replacing
  * the feed's earlier one that day; a day that has a document's snapshot keeps it, and gets none).
  */
-export async function recordIfDue(store: RecordingStore, r: FeedReading): Promise<{ recorded: boolean; why: string }> {
+export async function recordIfDue(store: RecordingStore, r: FeedReading, name = 'Trading 212'): Promise<{ recorded: boolean; why: string }> {
   if (!r.accountId) return { recorded: false, why: 'not linked to an account' };
   const reading = r as FeedReading & { accountId: string };
   const decision = dueToRecord(reading, lastRecorded(store.balances(reading.accountId)));
   if (!decision.due) return { recorded: false, why: decision.why };
   const time = reading.at.slice(11, 16);
-  await store.addBalances([toBalance(reading)], `Trading 212 feed: valuation at ${time} (${decision.why})`);
+  await store.addBalances([toBalance(reading)], `${name} feed: valuation at ${time} (${decision.why})`);
   const date = reading.at.slice(0, 10);
   const today = store.holdings(reading.accountId).filter((h) => h.date === date);
   if (today.every((h) => h.source.feed === reading.feed)) {
-    await store.addHoldings([toHoldings(reading)], `Trading 212 feed: holdings at ${time}`, today.map((h) => h.id));
+    await store.addHoldings([toHoldings(reading)], `${name} feed: holdings at ${time}`, today.map((h) => h.id));
   }
   return { recorded: true, why: decision.why };
 }

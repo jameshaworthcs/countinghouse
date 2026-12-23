@@ -34,6 +34,7 @@
 
 import { addDays, diffDays } from '../../shared/dates';
 import { descriptionKey, saysNothing } from '../../shared/merchants';
+import { isApiOrder } from '../../shared/feeds';
 import { formatMoney, toMinor } from '../../shared/money';
 import type { Draft, DraftTransaction, ExtraCopy, Transaction } from '../../shared/schema';
 
@@ -47,6 +48,8 @@ export interface DedupCandidate {
   time?: string | undefined;
   /** The day the payment was made, when its source posts it on another (`date`). */
   transactionDate?: string | undefined;
+  /** Its id is the provider's API's number for an order (shared/feeds.ts, `isApiOrder`). */
+  apiOrder?: boolean | undefined;
 }
 
 /** A draft row as dedup sees it: its bank id and time are in its detail. */
@@ -58,6 +61,7 @@ export const candidateOf = (t: Pick<DraftTransaction, 'date' | 'amount' | 'descr
   balanceAfter: t.balanceAfter,
   time: t.detail?.time,
   transactionDate: t.detail?.transactionDate,
+  apiOrder: isApiOrder(t.detail?.attributes),
 });
 
 /** The days a row can be placed on: the day it was posted, and the day it was made when known. */
@@ -142,7 +146,9 @@ export function similarity(a: string, b: string): number {
 export function classifyDuplicates(incoming: DedupCandidate[], existing: Transaction[], fuzzyDays = 3, opts: { sums?: boolean } = {}): DedupResult[] {
   const results: DedupResult[] = incoming.map(() => ({ status: 'new' }));
   const used = new Set<string>();
-  const conflictingIds = (c: DedupCandidate, t: Transaction) => Boolean(c.sourceId && t.sourceId && c.sourceId !== t.sourceId);
+  // Two ids say two payments, unless one is an order's number from the provider's API and the other its
+  // export's: they number one trade each in their own way.
+  const conflictingIds = (c: DedupCandidate, t: Transaction) => Boolean(c.sourceId && t.sourceId && c.sourceId !== t.sourceId && Boolean(c.apiOrder) === isApiOrder(t.attributes));
 
   // 1. Bank transaction ids.
   const bySource = new Map<string, Transaction>();

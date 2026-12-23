@@ -1,10 +1,26 @@
 // Live feeds: an optional connection to a provider's own API that reads an account's value and
-// holdings far more often than statements do (docs/ARCHITECTURE.md, "Live feeds"). Trading 212 is
-// the only one. Readings are kept in the work area, never in data/, so the app runs the same with
-// no feed set up.
+// holdings far more often than statements do (docs/ARCHITECTURE.md, "Live feeds"). Each is a driver
+// (src/server/feeds/driver.ts); Trading 212 is the only one. Readings are kept in the work area,
+// never in data/, so the app runs the same with no feed set up.
 
+/**
+ * The feeds whose readings may be recorded in data/ without a review: the owner's stated exception
+ * (docs/DECISIONS.md, 2026-11-09). A recorded reading names its feed (`source.feed`), and the format
+ * takes no other: a new driver records nothing by itself until the owner says so and it is added here.
+ */
 export const FEED_IDS = ['trading-212'] as const;
-export type FeedId = (typeof FEED_IDS)[number];
+export type RecordedFeedId = (typeof FEED_IDS)[number];
+export type FeedId = RecordedFeedId | (string & {});
+
+export const isRecordedFeed = (id: string): id is RecordedFeedId => (FEED_IDS as readonly string[]).includes(id);
+
+/**
+ * On a row read from a provider's API as an order (`attributes`): the provider's number for the order. Its
+ * exports print another number for the same trade, so a row with this and one without never differ by
+ * their ids alone (src/server/ingest/dedup.ts).
+ */
+export const API_ORDER_ATTRIBUTE = 'trading212.orderId';
+export const isApiOrder = (attributes: Record<string, unknown> | null | undefined): boolean => Boolean(attributes?.[API_ORDER_ATTRIBUTE]);
 
 /** One holding as a reading gives it. Money in the account's currency; `price` in the instrument's. */
 export interface FeedHolding {
@@ -79,10 +95,39 @@ export interface FeedStatus {
   cashMovements?: { count: number; readAt: string; complete: boolean };
   /** Why the latest attempt to read the cash movements failed (the readings go on without it). */
   cashError?: string;
+  /**
+   * What becomes of what it reads: `auto`, about one reading an hour is recorded (Trading 212's, as the
+   * owner approved); `draft`, nothing is recorded but what you commit from a review.
+   */
+  recording?: 'draft' | 'auto';
+  /** It can read the account's filled orders (POST /api/feeds/:id/orders/sync), and how far it has. */
+  orders?: { count: number; readAt?: string; complete: boolean };
 }
 
 export interface FeedsResponse {
   feeds: FeedStatus[];
+}
+
+/**
+ * POST /api/feeds/:id/orders/sync: filled orders put in one import that waits for your review. Nothing
+ * is written to data/ until you commit it.
+ */
+export interface FeedOrdersSyncResponse {
+  /** Orders in the import made now. */
+  created: number;
+  /** Orders read and left out: recorded already, waiting in another import, or never filled. */
+  skipped: number;
+  /** The import to review, when one was made. */
+  importId?: string;
+  /** Why each was left out. */
+  left: { recorded: number; waiting: number; notFilled: number; notTrades: number };
+  /**
+   * Orders that were cancelled or replaced after part of them was filled: their units did move, and they
+   * are not in the import. Take them from Trading 212's own export.
+   */
+  partFilled: { orderId: string; date: string; ticker: string; side: 'buy' | 'sell'; units: number }[];
+  /** There is more history still to read: ask again and it goes on from there. */
+  more: boolean;
 }
 
 /** GET /api/feeds/:id/today: today's readings, oldest first (value and time only). */

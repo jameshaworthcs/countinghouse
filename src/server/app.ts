@@ -42,7 +42,7 @@ import { systemRoutes } from './routes/system';
 import { modelRoutes } from './routes/models';
 import { askRoutes } from './routes/ask';
 import { AskService } from './ask';
-import { LiveFeedService } from './feeds/service';
+import { LiveFeedService, type LiveFeedOptions } from './feeds/service';
 import { feedRoutes } from './routes/feeds';
 import { tokenRoutes } from './routes/tokens';
 import { AgentTokens } from './tokens';
@@ -61,6 +61,8 @@ export interface CreateAppOptions {
   inbox?: boolean;
   /** Queue agent jobs without running them (tests: nothing a test starts can reach Claude). */
   pauseJobs?: boolean;
+  /** Tests only: stand in for Trading 212's API. */
+  feed?: Pick<LiveFeedOptions, 'client' | 'wait'>;
 }
 
 export interface App {
@@ -215,11 +217,13 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
 
   // Optional: live readings of a Trading 212 account (feeds/), only when its key is set in .env.
   // A serving instance takes them by itself; tests and scripts only when asked.
-  const feedActor: AuditActor = { type: 'app', task: 'trading-212 feed' };
+  const feedActor = (feed: string): AuditActor => ({ type: 'app', task: `${feed} feed` });
   const feeds = new LiveFeedService(store, config.workDir, config.trading212, {
     autoRun: config.watch && opts.inbox !== false,
-    asActor: (fn) => runAs(feedActor, fn),
-    onStateChange: ({ ok, message }) => audit.record({ category: 'app', action: ok ? 'feed.ok' : 'feed.failed', outcome: ok ? 'ok' : 'failed', actor: feedActor, summary: message }),
+    imports,
+    ...(opts.feed ?? {}),
+    asActor: (fn, feed) => runAs(feedActor(feed), fn),
+    onStateChange: ({ ok, message, feed }) => audit.record({ category: 'app', action: ok ? 'feed.ok' : 'feed.failed', outcome: ok ? 'ok' : 'failed', actor: feedActor(feed), summary: message }),
   });
   await feeds.init();
 
