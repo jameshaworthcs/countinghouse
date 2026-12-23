@@ -2656,8 +2656,8 @@ export interface RereadRow {
   /** same: recorded as read; changed: recorded with another date, amount or description; added: read now, not recorded; missing: recorded, not read now. */
   kind: 'same' | 'changed' | 'added' | 'missing';
   stored?: { id: string; date: string; amount: number; description: string };
-  /** As read now; `type` (a CSV's transaction type) is filled in on a correction when missing. */
-  read?: { date: string; amount: number; description: string; type?: string };
+  /** As read now; `type` (a CSV's transaction type) is filled in on a correction when missing, and `raw` is an added row's own columns. */
+  read?: { date: string; amount: number; description: string; type?: string; raw?: Record<string, string> };
   changes?: ('date' | 'amount' | 'description')[];
   /** Read now, not recorded by this import, but maybe recorded by another in other words. */
   maybe?: { id: string; date: string; amount: number; description: string };
