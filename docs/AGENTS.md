@@ -323,9 +323,10 @@ dismisses it on the Import page, under "Proposed fixes", change by change. The c
     company in the owner's data: its dates, registrations and period overrides from its documents
     (the certificate of incorporation, a VAT registration certificate, Companies House's page,
     HMRC's notice of its accounting periods), without filings, which stay as they are, as do the
-    average employees and accounts notes the owner confirmed (the owner's alone to set). They pass the
+    average employees, accounts notes and dividends the owner recorded (the owner's alone to set). They pass the
     same checks as the owner's own (no accounting period over 18 months, no Corporation Tax period
-    over 12, in order, only the cash VAT scheme). `withinChargeFrom` is the day it came within the
+    over 12, in order, a flat rate VAT scheme with its sector or percentage). A `vat` given without
+    `schemeHistory` leaves the schemes recorded as they are. `withinChargeFrom` is the day it came within the
     charge to Corporation Tax (business or income, interest included), not the day it started to
     trade; give it only when a document shows it, `null` only when it is dormant for Corporation Tax.
     Its `was` is the books' `updatedAt` from

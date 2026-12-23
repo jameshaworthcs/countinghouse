@@ -189,8 +189,10 @@ general ledger" (`src/shared/ledger.ts`):
 - `covers`: `{from, to}`, the period a cost or income is for (a year's subscription), not ending
   before it starts. On income or an expense the books recognise it over those days (FORMULAS.md §22,
   "Covers"); on any other code it says nothing (a check).
-- `invoicedOn`: beside `covers` only, the day the bill or invoice for it was issued: not yet paid at a
-  period end it is then a trade creditor (a cost) or debtor (income), not an accrual.
+- `invoicedOn`: the day the bill or invoice for it was issued. Beside `covers`, not yet paid at a period
+  end it is then a trade creditor (a cost) or debtor (income), not an accrual. On its own it is the
+  supply's tax point where VAT is counted by tax point, and one paid in a later accounting period than
+  its invoice is a trade debtor or creditor at each period's end between (FORMULAS.md §22, "Invoices").
 - `asset`: `{class, months?, connected?, disposedOn?, residual?, marketValue?, proceeds?, pool?, used?, allowance?}` on a fixed (or intangible) asset's
   cost only, of that code's class (`computer`, `office`, `furniture`, `van`, `motor` (cars), or
   `intangible` on `intangible-assets:cost`), and only on money going out (a debit): it puts the asset on
@@ -503,7 +505,7 @@ which its deadlines are worked out ([FORMULAS.md §22](FORMULAS.md)). They are t
 yours: `GET /api/companies` leaves them out, and only the company's own routes serve them
 (`GET /api/companies/:id/books`, `/api/company-books`, `/api/company-alerts`). Optional and additive
 (no format version). `{incorporatedOn, accountingReferenceDate?, periods, vat?, paye?,
-confirmationStatement?, tradeStartedOn?, ctPeriods, associatedCompanies?, aiaAllocated?, closeInvestmentHolding?, taxBroughtForward?, deadlinesFrom?, ledgerFrom?, policies?, depreciationMonths?, lockedThrough?, filings, employees?, accountsNotes?, setBy, updatedAt}`:
+confirmationStatement?, tradeStartedOn?, ctPeriods, associatedCompanies?, aiaAllocated?, closeInvestmentHolding?, taxBroughtForward?, deadlinesFrom?, ledgerFrom?, policies?, depreciationMonths?, lockedThrough?, filings, employees?, accountsNotes?, dividends?, setBy, updatedAt}`:
 
 - `incorporatedOn`: the day Companies House incorporated it.
 - `accountingReferenceDate`: `"MM-DD"`, its reference date from incorporation. Absent, the default:
@@ -514,8 +516,17 @@ confirmationStatement?, tradeStartedOn?, ctPeriods, associatedCompanies?, aiaAll
   shortened or extended by notice, CA 2006 s392): never over 18 months, in order, not overlapping,
   none before incorporation. The worked-out period before one ends the day before it starts, and
   the next ones run 12 months on from its end.
-- `vat`: `{registeredFrom, scheme, schedule, firstPeriodEnd?, deregisteredOn?}`. `scheme` is
-  `"cash"` (accrual and flat rate are refused as not supported yet). `schedule` is
+- `vat`: `{registeredFrom, scheme, schemeHistory?, schedule, firstPeriodEnd?, deregisteredOn?}`. `scheme`
+  is how it accounted for VAT from registration: `cash`, `standard` (accrual) or `flat-rate`.
+  `schemeHistory` is each change since, in order, one a day: `[{effectiveFrom, scheme, flatRateSector?,
+  flatRatePercent?, limitedCostTrader?, firstYearDiscount?, turnoverMethod?}]`. Only a `flat-rate` row has
+  the fields after `scheme`, and it needs a rate: `flatRateSector` (an id of `VAT_FLAT_RATE_SECTORS`,
+  such as `it-consultancy`), `limitedCostTrader: true` (16.5%), or `flatRatePercent` (per cent, used over
+  the sector's). `firstYearDiscount` takes 1 point off in the first year of registration;
+  `turnoverMethod` is `cash` (absent: the default) or `basic`. One on the Flat Rate Scheme from
+  registration has a row from that day. A form or proposal that gives no `schemeHistory` changes no
+  scheme; set them with `PUT /api/company-books/:companyId/vat/scheme`. Optional and additive.
+  `schedule` is
   `[{from, stagger}]`, how often it makes returns from a day, in order of date: `monthly`,
   `quarterly-1` (quarters to March, June, September, December), `quarterly-2` (April, July,
   October, January), `quarterly-3` (May, August, November, February) or `annual`; the first applies
@@ -606,9 +617,9 @@ confirmationStatement?, tradeStartedOn?, ctPeriods, associatedCompanies?, aiaAll
   s411(1), (3)–(4)): yours to give, one per period, never worked out (FORMULAS.md §22, "Filing the
   accounts"). Optional and additive.
 - `accountsNotes`: `[{periodEnd, offBalanceSheet?, commitments?, directors?, advances?, notExcluded?,
-  previousQualified?, particulars?}]`, what you confirm for a period's micro-entity accounts before filing them, one
-  per period: `offBalanceSheet` (arrangements not on the balance sheet, s410A), `commitments`
-  (financial commitments, guarantees and contingencies not on it, SI 2008/409 Sch 1 para 57) and
+  previousQualified?, particulars?, approvalDate?, signingDirector?, registeredOffice?}]`, what you confirm for a
+  period's micro-entity accounts before filing them, one per period: `offBalanceSheet` (arrangements not
+  on the balance sheet, s410A), `commitments` (financial commitments, guarantees and contingencies not on it, SI 2008/409 Sch 1 para 57) and
   `directors` (advances, credits and guarantees for directors that the books do not hold, s413) are
   each `{none: true}` or `{text, amount?}` (text up to 2,000 characters, `amount` its total in pounds,
   not negative); `advances` is `{interest, conditions, writtenOff?, waived?}`, what the books cannot say
@@ -619,11 +630,23 @@ confirmationStatement?, tradeStartedOn?, ctPeriods, associatedCompanies?, aiaAll
   it that the books do not hold (s396(A1)): `registeredIn` is `england-and-wales`, `wales`, `scotland` or
   `northern-ireland`, `type` `private-limited-by-shares` or `private-limited-by-guarantee`. Optional and
   additive.
-- `employees` and `accountsNotes` are kept whoever sets the books up again (your form, an applied
-  proposal), as the filings are, and set with `PUT /api/companies/:id/accounts-notes` (`{periodEnd,
-  employees?, notes?}`: each `null` takes it away, `notes` is replaced whole); no agent token may use it.
+  The last three are the approval as the accounts to be filed will state it, so that their iXBRL file can
+  be made before they are recorded as filed: the day the board approved them (on or after the balance
+  sheet date), the director who signs and the registered office. They are set on their own with `PUT
+  /api/company-books/:companyId/accounts/:periodId/approval`; notes saved without them leave them.
+- `dividends`: `[{id, declaredOn, paidOn?, shareClass, sharesHeld, ratePerShare, totalAmount,
+  shareholders, directorName, meetingLocation?, interimOrFinal, transactionIds?, note?}]`, the dividends it
+  declared, from which their vouchers and minutes are made (FORMULAS.md §22, "Dividends declared"). `id`
+  is `div_` + 12 hex; `shareholders` is `[{name, shares, amount}]`, adding up to `sharesHeld` and
+  `totalAmount`; `ratePerShare` is pounds a share, not rounded to pence; `interimOrFinal` is `interim` or
+  `final`; `transactionIds` are rows of the company's own accounts that paid it. A record posts nothing in
+  the ledger. The names are kept only here. Set with `POST /api/company-books/:companyId/dividends`, and
+  `PUT` or `DELETE` on one; no token may. Optional and additive.
+- `employees`, `accountsNotes` and `dividends` are kept whoever sets the books up again (your form, an
+  applied proposal), as the filings are; the first two are set with `PUT
+  /api/companies/:id/accounts-notes` (`{periodEnd, employees?, notes?}`: each `null` takes it away, `notes` is replaced whole); no agent token may use it.
 - `setBy`: `owner`, or `agent` when a proposal you applied set them; `updatedAt` changes with every
-  change to the books other than a filing, the employees and the notes.
+  change to the books other than a filing, the employees, the notes and the dividends.
 
 You keep them with `PUT /api/companies/:id/books` (`{books, was, company}`; the filings stay;
 `company`, the page's, must be this one) and record or
@@ -977,7 +1000,7 @@ lives in the work area (`<work>/proposals/`), never here.
 
 A company's journals: the entries in its books that are not payments (shares issued at incorporation,
 a month's pay and its PAYE, a dividend declared), one per line. Optional: no file, none. Each is
-`{id, companyId, date, memo, lines, evidence?, createdBy, createdAt, updatedAt}`:
+`{id, companyId, date, memo, lines, evidence?, opening?, priorPeriodAdjustment?, createdBy, createdAt, updatedAt}`:
 
 - `id`: `jnl_` + 12 hex, set once.
 - `companyId`: a company in companies.json whose books are kept here.
@@ -994,6 +1017,11 @@ a month's pay and its PAYE, a dividend declared), one per line. Optional: no fil
 - `opening`: an opening balance, which posts even before the books' first day (`books.ledgerFrom`). A
   fixed asset on an opening journal is its carrying amount then, with its remaining life in `months`:
   it is depreciated from the books' first day.
+- `priorPeriodAdjustment`: `{forPeriodId, reason}`, a correction of a material error in an earlier
+  accounting period, by its last day, made in the period it was found. It posts on its own day, so nothing
+  filed changes; the accounts restate the period before and the opening reserves (FORMULAS.md §22,
+  "Prior-period adjustments"). Never with `opening`, nor with a line that has `covers`, `asset` or
+  `reduces`. Optional and additive.
 - `memo`: what it is; `evidence`: what shows it (a payroll summary, a board minute).
 - `createdBy`: `owner`, or `agent` when a proposal you applied wrote it.
 
