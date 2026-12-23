@@ -203,13 +203,17 @@ export interface BalanceSheetStatement {
  * 11.1), "year" made "period" for a period other than a year. CA 2006 s475(2)–(4) (audit exemption, the
  * members not requiring an audit under s476, the directors' responsibilities; above the signature),
  * s414(3)(a) (prepared under the micro-entity provisions) and s444(5) (delivered under the small companies
- * regime). A micro-entity need not also say its profit and loss account is not delivered (s444(5C)).
+ * regime). A micro-entity need not also say its profit and loss account is not delivered (s444(5C)). A company
+ * dormant all year claims a dormant company's exemption instead (s480), which Companies House asks of
+ * accounts marked dormant.
  */
-export function balanceSheetStatements(p: { start: ISODate; end: ISODate }): BalanceSheetStatement[] {
+export function balanceSheetStatements(p: { start: ISODate; end: ISODate }, opts: { dormant?: boolean } = {}): BalanceSheetStatement[] {
   const year = isYear(p) ? 'year' : 'period';
   const end = longDate(p.end);
   return [
-    { key: 'audit-exemption', text: `For the ${year} ending ${end} the company was entitled to exemption from audit under section 477 of the Companies Act 2006 relating to small companies.`, source: 'CA 2006 ss475(2), 477' },
+    opts.dormant
+      ? { key: 'audit-exemption', text: `For the ${year} ending ${end} the company was entitled to exemption from audit under section 480 of the Companies Act 2006 relating to dormant companies.`, source: 'CA 2006 ss475(2), 480' }
+      : { key: 'audit-exemption', text: `For the ${year} ending ${end} the company was entitled to exemption from audit under section 477 of the Companies Act 2006 relating to small companies.`, source: 'CA 2006 ss475(2), 477' },
     { key: 'members', text: `The members have not required the company to obtain an audit of its accounts for the ${year} in question in accordance with section 476.`, source: 'CA 2006 s475(3)(a)' },
     { key: 'responsibilities', text: 'The directors acknowledge their responsibilities for complying with the requirements of the Act with respect to accounting records and the preparation of accounts.', source: 'CA 2006 s475(3)(b)' },
     { key: 'micro-entity', text: 'The accounts have been prepared in accordance with the micro-entity provisions and have been delivered in accordance with the provisions applicable to companies subject to the small companies regime.', source: 'CA 2006 ss414(3)(a), 444(5)' },

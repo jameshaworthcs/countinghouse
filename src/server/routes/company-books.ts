@@ -19,13 +19,13 @@ import { z } from 'zod';
 import type { CompanyBooksListItem, CompanyBooksResponse } from '../../shared/api';
 import { accountingPeriodsOf, addedBooksProblems, booksProblems, keptWithBooks, lockAfterFiling, companyDeadlineAlerts, companyDeadlines, ctPeriodsOf, FILING_KIND_LABELS, priorPeriodProblem, VAT_FLAT_RATE_SECTORS, VAT_SCHEME_LABELS, vatPeriodsOf, vatSchemeOn, withinChargeAssumed, withinChargeFrom, withVatSchemesKept } from '../../shared/company-books';
 import { formatDate, today } from '../../shared/dates';
-import { AccountsNotesSchema, BalanceSnapshotSchema, BooksCodingSchema, BooksEmployeesSchema, CompanyBooksSchema, CompanyBooksSetupSchema, CompanyFilingInputSchema, CompanyFilingSchema, CompanySchema, ISODateSchema, JournalInputSchema, MICRO_ENTITY_LINES, RuleSchema, SlugSchema, TimestampSchema, VatCorrectionSchema, VatDisclosureSchema, VatSchemeChangeSchema, VAT_SCHEMES, type Company, type CompanyFiling, type Journal, type Rule, type Transaction } from '../../shared/schema';
+import { AccountsNotesSchema, BalanceSnapshotSchema, BooksCodingSchema, BooksEmployeesSchema, CompanyBooksSchema, CompanyBooksSetupSchema, CompanyFilingInputSchema, CompanyFilingSchema, CompanySchema, ISODateSchema, JournalInputSchema, MICRO_ENTITY_LINES, RuleSchema, SlugSchema, TimestampSchema, VatCorrectionSchema, VatDisclosureSchema, VatSchemeChangeSchema, VAT_SCHEMES, type AccountsNotes, type Company, type CompanyFiling, type Journal, type Rule, type Transaction } from '../../shared/schema';
 import { codingPlace, isLinked } from '../../shared/ledger';
 import { autoLinkPatches, bookRulePatches, codingView, companyBookRules, ledgerView } from '../analytics/ledger';
 import { periodAccounts } from '../analytics/period-accounts';
 import { companyVat, vatReturnCsv } from '../analytics/vat-return';
 import { companyCorporationTax, ctComputationCsv } from '../analytics/corporation-tax';
-import { companyFiling, filingCsv, filingJson } from '../analytics/accounts-filing';
+import { accountsIxbrl, companyFiling, filingCsv, filingJson, ixbrlReadiness } from '../analytics/accounts-filing';
 import { formatMoney } from '../../shared/money';
 import { defaultAccountingReferenceDate, ruleOn } from '../../shared/uk';
 import { companyView } from '../analytics/companies';
@@ -68,6 +68,13 @@ const AccountsFiledBody = z.object({
   lines: z.object(Object.fromEntries(MICRO_ENTITY_LINES.map((l) => [l, z.number().int()])) as Record<(typeof MICRO_ENTITY_LINES)[number], z.ZodNumber>),
 });
 
+/** The approval the accounts to be filed will state, before they are (each null: take it away; absent: as it is). */
+const ApprovalBody = z.object({
+  approvalDate: ISODateSchema.nullable().optional(),
+  signingDirector: AccountsNotesSchema.shape.signingDirector.unwrap().nullable().optional(),
+  registeredOffice: AccountsNotesSchema.shape.registeredOffice.unwrap().nullable().optional(),
+});
+const APPROVAL_FIELDS = ['approvalDate', 'signingDirector', 'registeredOffice'] as const satisfies readonly (keyof AccountsNotes)[];
 /** The schemes a company accounts for VAT by: the one from registration, and each change since (all of them: it replaces the history). */
 const VatSchemeBody = z.object({ scheme: z.enum(VAT_SCHEMES), schemeHistory: z.array(VatSchemeChangeSchema).max(20), /** The books' `updatedAt` it was made against. */ was: TimestampSchema.optional() });
 const PriorPeriodBody = z.object({ journal: JournalInputSchema.required({ priorPeriodAdjustment: true }) });
@@ -357,7 +364,10 @@ export function companyBookRoutes(ctx: AppContext): Hono {
         if (!accountingPeriodsOf(books, today()).some((p) => p.end === body.periodEnd)) throw new StoreError(`${company.name} has no accounting period ending on ${formatDate(body.periodEnd)}.`, 422);
         const others = <T extends { periodEnd: string }>(list: readonly T[] | undefined) => (list ?? []).filter((x) => x.periodEnd !== body.periodEnd);
         const employees = body.employees === undefined ? books.employees : [...others(books.employees), ...(body.employees === null ? [] : [{ periodEnd: body.periodEnd, average: body.employees }])].sort((a, b) => a.periodEnd.localeCompare(b.periodEnd));
-        const notes = body.notes === undefined ? books.accountsNotes : [...others(books.accountsNotes), ...(body.notes === null ? [] : [{ ...body.notes, periodEnd: body.periodEnd }])].sort((a, b) => a.periodEnd.localeCompare(b.periodEnd));
+        // The approval is given on its own (below): notes saved without it leave it as it is.
+        const was = books.accountsNotes?.find((x) => x.periodEnd === body.periodEnd);
+        const approval = Object.fromEntries(APPROVAL_FIELDS.flatMap((f) => (was?.[f] === undefined ? [] : [[f, was[f]]])));
+        const notes = body.notes === undefined ? books.accountsNotes : [...others(books.accountsNotes), ...(body.notes === null ? (Object.keys(approval).length ? [{ ...approval, periodEnd: body.periodEnd }] : []) : [{ ...approval, ...body.notes, periodEnd: body.periodEnd }])].sort((a, b) => a.periodEnd.localeCompare(b.periodEnd));
         const { employees: _e, accountsNotes: _n, ...rest } = books;
         return CompanySchema.parse({ ...company, books: { ...rest, ...(employees?.length ? { employees } : {}), ...(notes?.length ? { accountsNotes: notes } : {}) }, updatedAt: nowISO() });
       },
@@ -576,12 +586,68 @@ export function companyBookRoutes(ctx: AppContext): Hono {
     return c.json({ ok: true, coded });
   });
 
-  // ─── /company-books/:companyId (FORMULAS.md §22: "VAT returns", "Prior-period adjustments") ──
+  // ─── /company-books/:companyId (FORMULAS.md §22: "The iXBRL file", "VAT returns", "Prior-period adjustments") ──
   //
   // What a company's books were given after their first routes, all under its own id. A period
   // (`:periodId`) is an accounting period of its, by its last day.
 
+  /** An accounting period named in a path, by its last day. */
+  const periodParam = (c: Context): string => {
+    const period = queryDate(c.req.param('periodId'));
+    if (!period) throw new StoreError('A period is given by its last day, YYYY-MM-DD.', 400);
+    return period;
+  };
   const companyParam = (c: Context): Company => keptOr404(c.req.param('companyId')!);
+
+  /** Whether the period's accounts can be made into an iXBRL file, and each thing that stops it. */
+  app.get('/company-books/:companyId/accounts/:periodId/ixbrl/readiness', (c) => c.json(ixbrlReadiness(filingOf(companyParam(c), periodParam(c)), today())));
+
+  /**
+   * The period's accounts as an iXBRL file to check and file yourself (Companies House's software filing;
+   * with `?profitAndLoss=1`, the accounts HMRC takes beside a CT600). 422 with what is missing until they
+   * are ready: a file with a mandatory tag missing would be refused. Made here; sent nowhere.
+   */
+  app.get('/company-books/:companyId/accounts/:periodId/ixbrl', (c) => {
+    const company = companyParam(c);
+    const sheet = filingOf(company, periodParam(c));
+    const ready = ixbrlReadiness(sheet, today());
+    if (!ready.ready) return c.json({ error: `The iXBRL file cannot be made yet: ${ready.blockers.map((b) => b.text).join(' ')}`, blockers: ready.blockers }, 422);
+    const profitAndLoss = c.req.query('profitAndLoss') === '1';
+    const name = profitAndLoss ? ready.fileName.replace(/\.xhtml$/, '-with-profit-and-loss.xhtml') : ready.fileName;
+    return new Response(accountsIxbrl(sheet, { profitAndLoss }), { headers: { 'Content-Type': 'application/xhtml+xml; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"` } });
+  });
+
+  /**
+   * The approval the accounts will state, given before they are recorded as filed so their file can be
+   * made: the day the board approved them, the director who signs, the registered office. Yours alone.
+   */
+  app.put('/company-books/:companyId/accounts/:periodId/approval', async (c) => {
+    ownerOnly(c);
+    const company = companyParam(c);
+    const periodEnd = periodParam(c);
+    const body = await readJson(c, ApprovalBody);
+    let saved: Pick<AccountsNotes, (typeof APPROVAL_FIELDS)[number]> = {};
+    await store.updateCompany(
+      company.id,
+      (current) => {
+        if (!current) throw new StoreError('No such company', 404);
+        const books = booksOr404(current);
+        if (!accountingPeriodsOf(books, today()).some((p) => p.end === periodEnd)) throw new StoreError(`${current.name} has no accounting period ending on ${formatDate(periodEnd)}.`, 404);
+        const was = books.accountsNotes?.find((n) => n.periodEnd === periodEnd);
+        const next: Record<string, unknown> = { ...was, periodEnd };
+        for (const f of APPROVAL_FIELDS) if (body[f] === null) delete next[f];
+        else if (body[f] !== undefined) next[f] = body[f];
+        const notes = AccountsNotesSchema.parse(next);
+        saved = Object.fromEntries(APPROVAL_FIELDS.flatMap((f) => (notes[f] === undefined ? [] : [[f, notes[f]]])));
+        const accountsNotes = [...(books.accountsNotes ?? []).filter((n) => n.periodEnd !== periodEnd), notes].sort((a, b) => a.periodEnd.localeCompare(b.periodEnd));
+        const added = addedBooksProblems(books, { ...books, accountsNotes });
+        if (added.length) throw new StoreError(added.join(' '), 422);
+        return CompanySchema.parse({ ...current, books: { ...books, accountsNotes }, updatedAt: nowISO() });
+      },
+      `company: ${company.name} accounts approval to ${periodEnd}`,
+    );
+    return c.json(saved);
+  });
 
   /** How it accounts for VAT: the scheme now and each one used, and the Flat Rate Scheme's sectors with their percentages today. */
   app.get('/company-books/:companyId/vat/scheme', (c) => {

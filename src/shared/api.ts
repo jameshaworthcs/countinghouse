@@ -48,6 +48,7 @@ import type {
   MicroEntityLines,
   OwnerNote,
 } from './schema';
+import type { TradingStatus } from './ixbrl';
 import type { BalanceSheetStatement, DirectorAdvances, QualificationRule, SizeTest } from './accounts-filing';
 import type { AssetRegisterClass, ProfitLine, SheetLine } from './ledger';
 import type { ProviderStatusView } from './providers';
@@ -2032,7 +2033,15 @@ export interface CompanyFilingResponse {
   /** The particulars you confirmed (CA 2006 s396(A1)); the number is the company's, the registered office the filing's. */
   particulars: NonNullable<AccountsNotes['particulars']> | null;
   statements: BalanceSheetStatement[];
-  approval: { line: string };
+  /** The approval line, and what it is made of: as filed, else as you gave it before filing (`accountsNotes`). */
+  approval: { line: string; date?: string; director?: string; registeredOffice?: string };
+  /**
+   * Whether it was dormant all period (CA 2006 s1169), and whether it has ever traded, as the books show:
+   * what its accounts say of themselves in iXBRL.
+   */
+  trading: { dormant: boolean; status: TradingStatus };
+  /** The profit and loss account in whole pounds, each line rounded and the profit their sum: not filed at Companies House, but part of the accounts HMRC takes with a CT600. */
+  profitAndLoss: { line: ProfitLine | 'H'; label: string; whole: number; prior?: number }[];
   /** Accounting policies in words from the books: optional for a micro-entity. */
   policies: string[];
   eligibility: {
@@ -2057,6 +2066,23 @@ export interface CompanyFilingResponse {
   filing?: { filedOn: string; reference?: string; approvedOn?: string; approvedBy?: string; registeredOffice?: string; lines: { line: string; filed: number; computed: number }[]; matches: boolean };
   /** The book value of your shares at the period's end (FORMULAS.md §9): offered, never recorded by itself. */
   bookValue: { asOf: string; netAssets: number; why?: string; shares?: number; shareClass?: string; totalShares?: number; value?: number; caveats: string[]; recorded?: { value: number; netAssets?: number } };
+  disclaimer: string;
+}
+
+/** GET /company-books/:companyId/accounts/:periodId/ixbrl/readiness: whether the period's accounts can be made into an iXBRL file, and what stops it. */
+export interface IxbrlReadiness {
+  company: { id: string; name: string; number?: string };
+  period: { start: string; end: string };
+  ready: boolean;
+  /** Each thing to put right, in words. */
+  blockers: { key: string; text: string }[];
+  /** What to look at that does not stop it. */
+  warnings: string[];
+  /** The FRC taxonomy it would be tagged with. */
+  taxonomy: { suite: string; schemaRef: string };
+  approval: CompanyFilingResponse['approval'];
+  trading: CompanyFilingResponse['trading'];
+  fileName: string;
   disclaimer: string;
 }
 

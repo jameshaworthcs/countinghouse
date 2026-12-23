@@ -1,0 +1,93 @@
+<?xml version="1.0"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:ix="http://www.xbrl.org/2013/inlineXBRL" xmlns:ixt="http://www.xbrl.org/inlineXBRL/transformation/2010-04-20" xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:xbrldi="http://xbrl.org/2006/xbrldi" xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:iso4217="http://www.xbrl.org/2003/iso4217" xmlns:core="http://xbrl.frc.org.uk/fr/2025-01-01/core" xmlns:bus="http://xbrl.frc.org.uk/cd/2025-01-01/business" xmlns:direp="http://xbrl.frc.org.uk/reports/2025-01-01/direp" xml:lang="en">
+<head>
+<meta http-equiv="Content-Type" content="application/xhtml+xml; charset=UTF-8"/>
+<title>Example Studio Ltd: accounts to 31 December 2025</title>
+<style type="text/css">
+body { font-family: Georgia, "Times New Roman", serif; font-size: 11pt; color: #000; background: #fff; margin: 2cm auto; max-width: 17cm; line-height: 1.4; }
+h1 { font-size: 16pt; margin: 0 0 4pt; } h2 { font-size: 13pt; margin: 20pt 0 6pt; }
+table { width: 100%; border-collapse: collapse; } th, td { padding: 3pt 0; text-align: left; vertical-align: bottom; font-weight: normal; }
+.n { text-align: right; width: 3cm; font-variant-numeric: tabular-nums; white-space: nowrap; } th.n { font-weight: bold; }
+.t td { border-top: 0.5pt solid #000; font-weight: bold; } .page { page-break-before: always; }
+</style>
+</head>
+<body>
+<div style="display:none">
+<ix:header>
+<ix:hidden>
+<ix:nonNumeric name="bus:EntityTradingStatus" contextRef="current-period"></ix:nonNumeric>
+<ix:nonNumeric name="bus:EntityDormantTruefalse" contextRef="current-period">false</ix:nonNumeric>
+<ix:nonNumeric name="bus:AccountsStatusAuditedOrUnaudited" contextRef="current-period-unaudited"></ix:nonNumeric>
+<ix:nonNumeric name="bus:AccountsType" contextRef="current-period-full-accounts"></ix:nonNumeric>
+<ix:nonNumeric name="bus:AccountingStandardsApplied" contextRef="current-period-micro-entity"></ix:nonNumeric>
+<ix:nonNumeric name="core:DirectorSigningFinancialStatements" contextRef="current-period-director-1"></ix:nonNumeric>
+<ix:nonNumeric name="bus:NameProductionSoftware" contextRef="current-period">Counting House</ix:nonNumeric>
+</ix:hidden>
+<ix:references>
+<link:schemaRef xlink:type="simple" xlink:href="https://xbrl.frc.org.uk/FRS-102/2025-01-01/FRS-102-2025-01-01.xsd"/>
+</ix:references>
+<ix:resources>
+<xbrli:context id="current-period"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="current-instant"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:instant>2025-12-31</xbrli:instant></xbrli:period></xbrli:context>
+<xbrli:context id="current-period-unaudited"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="bus:AccountsStatusDimension">bus:AuditExempt-NoAccountantsReport</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="current-period-full-accounts"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="bus:AccountsTypeDimension">bus:FullAccounts</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="current-period-micro-entity"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="bus:AccountingStandardsDimension">bus:Micro-entities</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="current-period-director-1"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="bus:EntityOfficersDimension">bus:Director1</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="prior-instant"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:instant>2024-12-31</xbrli:instant></xbrli:period></xbrli:context>
+<xbrli:context id="current-instant-within-one-year"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="core:FinancialInstrumentCurrentNon-currentDimension">core:CurrentFinancialInstruments</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:instant>2025-12-31</xbrli:instant></xbrli:period></xbrli:context>
+<xbrli:context id="prior-instant-within-one-year"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="core:FinancialInstrumentCurrentNon-currentDimension">core:CurrentFinancialInstruments</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:instant>2024-12-31</xbrli:instant></xbrli:period></xbrli:context>
+<xbrli:context id="current-instant-after-one-year"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="core:FinancialInstrumentCurrentNon-currentDimension">core:Non-currentFinancialInstruments</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:instant>2025-12-31</xbrli:instant></xbrli:period></xbrli:context>
+<xbrli:context id="prior-instant-after-one-year"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="core:FinancialInstrumentCurrentNon-currentDimension">core:Non-currentFinancialInstruments</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:instant>2024-12-31</xbrli:instant></xbrli:period></xbrli:context>
+<xbrli:context id="prior-period"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2024-01-01</xbrli:startDate><xbrli:endDate>2024-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:unit id="GBP"><xbrli:measure>iso4217:GBP</xbrli:measure></xbrli:unit>
+<xbrli:unit id="pure"><xbrli:measure>xbrli:pure</xbrli:measure></xbrli:unit>
+</ix:resources>
+</ix:header>
+</div>
+<div>
+<h1><ix:nonNumeric name="bus:EntityCurrentLegalOrRegisteredName" contextRef="current-period">Example Studio Ltd</ix:nonNumeric></h1>
+<p>Registered number <ix:nonNumeric name="bus:UKCompaniesHouseRegisteredNumber" contextRef="current-period">12345678</ix:nonNumeric></p>
+<h2>Unaudited micro-entity accounts</h2>
+<p>For the period from <ix:nonNumeric name="bus:StartDateForPeriodCoveredByReport" contextRef="current-instant" format="ixt:datelonguk">1 January 2025</ix:nonNumeric> to <ix:nonNumeric name="bus:EndDateForPeriodCoveredByReport" contextRef="current-instant" format="ixt:datelonguk">31 December 2025</ix:nonNumeric></p>
+</div>
+<div class="page"><h1>Example Studio Ltd</h1><h2>Balance sheet as at <ix:nonNumeric name="bus:BalanceSheetDate" contextRef="current-instant" format="ixt:datelonguk">31 December 2025</ix:nonNumeric></h2>
+<table>
+<tr><th></th><th class="n">31 December 2025</th><th class="n">31 December 2024</th></tr><tr><th></th><th class="n">£</th><th class="n">£</th></tr>
+<tr><td>Called up share capital not paid</td><td class="n"><ix:nonFraction name="core:CalledUpShareCapitalNotPaidNotExpressedAsCurrentAsset" contextRef="current-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">0</ix:nonFraction></td><td class="n"><ix:nonFraction name="core:CalledUpShareCapitalNotPaidNotExpressedAsCurrentAsset" contextRef="prior-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">100</ix:nonFraction></td></tr>
+<tr><td>Fixed assets</td><td class="n"><ix:nonFraction name="core:FixedAssets" contextRef="current-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">4,250</ix:nonFraction></td><td class="n"><ix:nonFraction name="core:FixedAssets" contextRef="prior-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">5,600</ix:nonFraction></td></tr>
+<tr><td>Current assets</td><td class="n"><ix:nonFraction name="core:CurrentAssets" contextRef="current-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">3,120</ix:nonFraction></td><td class="n"><ix:nonFraction name="core:CurrentAssets" contextRef="prior-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">12,345</ix:nonFraction></td></tr>
+<tr><td>Prepayments and accrued income</td><td class="n"><ix:nonFraction name="core:PrepaymentsAccruedIncomeNotExpressedWithinCurrentAssetSubtotal" contextRef="current-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">480</ix:nonFraction></td><td class="n"><ix:nonFraction name="core:PrepaymentsAccruedIncomeNotExpressedWithinCurrentAssetSubtotal" contextRef="prior-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">0</ix:nonFraction></td></tr>
+<tr><td>Creditors: amounts falling due within one year</td><td class="n"><ix:nonFraction name="core:Creditors" contextRef="current-instant-within-one-year" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">9,875</ix:nonFraction></td><td class="n"><ix:nonFraction name="core:Creditors" contextRef="prior-instant-within-one-year" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">6,010</ix:nonFraction></td></tr>
+<tr class="t"><td>Net current assets (liabilities)</td><td class="n">(<ix:nonFraction name="core:NetCurrentAssetsLiabilities" contextRef="current-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot" sign="-">6,275</ix:nonFraction>)</td><td class="n"><ix:nonFraction name="core:NetCurrentAssetsLiabilities" contextRef="prior-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">6,335</ix:nonFraction></td></tr>
+<tr class="t"><td>Total assets less current liabilities</td><td class="n">(<ix:nonFraction name="core:TotalAssetsLessCurrentLiabilities" contextRef="current-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot" sign="-">2,025</ix:nonFraction>)</td><td class="n"><ix:nonFraction name="core:TotalAssetsLessCurrentLiabilities" contextRef="prior-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">12,035</ix:nonFraction></td></tr>
+<tr><td>Creditors: amounts falling due after more than one year</td><td class="n"><ix:nonFraction name="core:Creditors" contextRef="current-instant-after-one-year" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">1,500</ix:nonFraction></td><td class="n"><ix:nonFraction name="core:Creditors" contextRef="prior-instant-after-one-year" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">0</ix:nonFraction></td></tr>
+<tr><td>Provisions for liabilities</td><td class="n"><ix:nonFraction name="core:ProvisionsForLiabilitiesBalanceSheetSubtotal" contextRef="current-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">0</ix:nonFraction></td><td class="n"><ix:nonFraction name="core:ProvisionsForLiabilitiesBalanceSheetSubtotal" contextRef="prior-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">0</ix:nonFraction></td></tr>
+<tr><td>Accruals and deferred income</td><td class="n"><ix:nonFraction name="core:AccruedLiabilitiesNotExpressedWithinCreditorsSubtotal" contextRef="current-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">900</ix:nonFraction></td><td class="n"><ix:nonFraction name="core:AccruedLiabilitiesNotExpressedWithinCreditorsSubtotal" contextRef="prior-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">750</ix:nonFraction></td></tr>
+<tr class="t"><td>Net assets (liabilities)</td><td class="n">(<ix:nonFraction name="core:NetAssetsLiabilities" contextRef="current-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot" sign="-">4,425</ix:nonFraction>)</td><td class="n"><ix:nonFraction name="core:NetAssetsLiabilities" contextRef="prior-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">11,285</ix:nonFraction></td></tr>
+<tr class="t"><td>Capital and reserves</td><td class="n">(<ix:nonFraction name="core:Equity" contextRef="current-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot" sign="-">4,425</ix:nonFraction>)</td><td class="n"><ix:nonFraction name="core:Equity" contextRef="prior-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">11,285</ix:nonFraction></td></tr>
+</table>
+<p><ix:nonNumeric name="direp:StatementThatCompanyEntitledToExemptionFromAuditUnderSection477CompaniesAct2006RelatingToSmallCompanies" contextRef="current-period">For the year ending 31 December 2025 the company was entitled to exemption from audit under section 477 of the Companies Act 2006 relating to small companies.</ix:nonNumeric></p>
+<p><ix:nonNumeric name="direp:StatementThatMembersHaveNotRequiredCompanyToObtainAnAudit" contextRef="current-period">The members have not required the company to obtain an audit of its accounts for the year in question in accordance with section 476.</ix:nonNumeric></p>
+<p><ix:nonNumeric name="direp:StatementThatDirectorsAcknowledgeTheirResponsibilitiesUnderCompaniesAct" contextRef="current-period">The directors acknowledge their responsibilities for complying with the requirements of the Act with respect to accounting records and the preparation of accounts.</ix:nonNumeric></p>
+<p><ix:nonNumeric name="direp:StatementThatAccountsHaveBeenPreparedInAccordanceWithProvisionsSmallCompaniesRegime" contextRef="current-period">The accounts have been prepared in accordance with the micro-entity provisions and have been delivered in accordance with the provisions applicable to companies subject to the small companies regime.</ix:nonNumeric></p>
+<p>Approved by the board of directors on <ix:nonNumeric name="core:DateAuthorisationFinancialStatementsForIssue" contextRef="current-instant" format="ixt:datelonguk">14 March 2026</ix:nonNumeric> and signed on its behalf by:</p>
+<p><ix:nonNumeric name="bus:NameEntityOfficer" contextRef="current-period-director-1">Jo Example</ix:nonNumeric><br/>Director</p></div>
+<div class="page"><h1>Example Studio Ltd</h1><h2>Notes to the accounts</h2>
+<h2>1. Company information</h2>
+<p>Example Studio Ltd is a private company limited by shares, registered in England and Wales with the number 12345678. Its registered office is 1 Example Street, Exampleton.</p>
+<h2>2. Basis of preparation</h2>
+<p><ix:nonNumeric name="core:StatementComplianceWithApplicableReportingFramework" contextRef="current-period">These accounts have been prepared in accordance with FRS 105, The Financial Reporting Standard applicable to the Micro-entities Regime, and the micro-entity provisions of the Companies Act 2006.</ix:nonNumeric></p>
+<p>The figures in these accounts are rounded to the nearest pound.</p>
+<h2>3. Employees</h2>
+<p>The average number of persons employed by the company in the period was <ix:nonFraction name="core:AverageNumberEmployeesDuringPeriod" contextRef="current-period" unitRef="pure" decimals="1" scale="0" format="ixt:numcommadot">1.5</ix:nonFraction> (period before: <ix:nonFraction name="core:AverageNumberEmployeesDuringPeriod" contextRef="prior-period" unitRef="pure" decimals="0" scale="0" format="ixt:numcommadot">1</ix:nonFraction>).</p>
+<h2>4. Advances and credits to directors, and guarantees on their behalf</h2>
+<p>Owed by the director at the start of the period: £<ix:nonFraction name="direp:AdvancesCreditsDirectors" contextRef="prior-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">0</ix:nonFraction>. Advanced in the period: £<ix:nonFraction name="direp:AdvancesCreditsMadeInPeriodDirectors" contextRef="current-period" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">1,500</ix:nonFraction>. Repaid in the period: £<ix:nonFraction name="direp:AdvancesCreditsRepaidInPeriodDirectors" contextRef="current-period" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">400</ix:nonFraction>. Owed at the end of the period: £<ix:nonFraction name="direp:AdvancesCreditsDirectors" contextRef="current-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">1,100</ix:nonFraction>. Interest: 2.25% a year. Main conditions: unsecured, repayable on demand.</p>
+<p>There were no other advances, credits or guarantees for directors.</p>
+<h2>5. Financial commitments, guarantees and contingencies</h2>
+<p><ix:nonNumeric name="core:DescriptionFinancialCommitmentsOtherThanCapitalCommitments" contextRef="current-period">A lease of equipment.</ix:nonNumeric> Total not included in the balance sheet: £<ix:nonFraction name="core:FinancialCommitmentsOtherThanCapitalCommitments" contextRef="current-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">3,600</ix:nonFraction>.</p>
+<p>Period before: <ix:nonNumeric name="core:DescriptionFinancialCommitmentsOtherThanCapitalCommitments" contextRef="prior-period">A lease of equipment.</ix:nonNumeric> Total: £<ix:nonFraction name="core:FinancialCommitmentsOtherThanCapitalCommitments" contextRef="prior-instant" unitRef="GBP" decimals="0" scale="0" format="ixt:numcommadot">4,800</ix:nonFraction>.</p>
+<h2>6. Arrangements not included in the balance sheet</h2>
+<p>There were no arrangements not included in the balance sheet.</p>
+</div>
+</body>
+</html>

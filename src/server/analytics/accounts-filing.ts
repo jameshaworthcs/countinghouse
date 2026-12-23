@@ -11,13 +11,14 @@
 // your shares it offers is recorded only when you choose to (POST /api/companies/:id/accounts/book-value).
 
 import { accountingPolicies, approvalLine, COMPANY_TYPE_LABELS, REGISTERED_IN_LABELS, balanceSheetStatements, directorAdvances, longDate, monthsOfYear, qualification, ROUNDING_STATEMENT, type Qualification, type YearFigures } from '../../shared/accounts-filing';
-import type { CompanyAccountsResponse, CompanyFilingResponse, EligibilityView, FilingGateItem, FilingSheetLine, ReportCode } from '../../shared/api';
+import type { CompanyAccountsResponse, CompanyFilingResponse, EligibilityView, FilingGateItem, FilingSheetLine, IxbrlReadiness, ReportCode } from '../../shared/api';
 import { accountingPeriodsOf } from '../../shared/company-books';
 import type { ISODate } from '../../shared/dates';
-import { ASSET_REGISTER_CLASSES, type AssetRegisterClass } from '../../shared/ledger';
+import { ASSET_REGISTER_CLASSES, ledgerCode, PROFIT_LINE_LABELS, type AssetRegisterClass } from '../../shared/ledger';
+import { isCompanyNumber, ixbrlProblems, renderIxbrl, sheetProblems, taxonomyFor, type IxbrlAccounts, type IxbrlFigure, type IxbrlSheet, type TradingStatus } from '../../shared/ixbrl';
 import { FILING_DISCLAIMER } from '../../shared/disclaimers';
-import { formatMoney, fromMinor, mulDivRound, toMinor } from '../../shared/money';
-import { MICRO_ENTITY_LINES, type Company, type MicroEntityLines } from '../../shared/schema';
+import { formatMoney, fromMinor, mulDivRound, roundToPounds, toMinor } from '../../shared/money';
+import { MICRO_ENTITY_LINES, type Company, type MicroEntityLines, type OwnerNote } from '../../shared/schema';
 import { ACCOUNTS_FILING_CHANNEL_RULES, COMPANY_SIZE_RULES, companySizeRulesFor, IDENTITY_VERIFICATION, ruleOn, type SizeLimits } from '../../shared/uk';
 import type { BalanceEngine } from './balances';
 import { companyLedger, type Ledger, type LedgerSource } from './ledger';
@@ -91,6 +92,44 @@ export function filingLines(accounts: CompanyAccountsResponse): Required<MicroEn
 function assetsOf(lines: Partial<Record<string, number | undefined>>): number | undefined {
   const given = (['A', 'B', 'C', 'D'] as const).map((l) => lines[l]);
   return given.some((v) => v !== undefined) ? given.reduce<number>((s, v) => s + (v ?? 0), 0) : undefined;
+}
+
+/** What a registrar's fee or the subscribers' shares post to: the transactions that leave a company dormant (CA 2006 s1169(2)–(3)). */
+const DORMANT_LEDGERS: ReadonlySet<string> = new Set(['companies-house-fees']);
+const SUBSCRIBER_LEDGERS: ReadonlySet<string> = new Set(['share-capital', 'share-capital-unpaid']);
+
+/**
+ * Whether a company was dormant all period, and whether it has traded by its end, as its books show:
+ *
+ * - **dormant** (CA 2006 s1169): no significant accounting transaction in the period, which leaves out
+ *   fees to the registrar (s1169(3)(a)) and the shares its subscribers took (s1169(2)(a): only in the
+ *   period it was incorporated in). Anything else in the books, a loan from its director among it, is one;
+ * - **trading** once the day it started to trade has come, or it has a sale; else never traded. That it
+ *   has stopped is not something the books can tell.
+ */
+export function tradingOf(ledger: Pick<Ledger, 'postings'>, books: Pick<NonNullable<Company['books']>, 'incorporatedOn' | 'tradeStartedOn'>, p: { start: ISODate; end: ISODate }): { dormant: boolean; status: TradingStatus } {
+  const sources = new Map<string, Set<string>>();
+  for (const x of ledger.postings) {
+    if (x.date < p.start || x.date > p.end) continue;
+    const key = `${x.source.kind}:${x.source.id}`;
+    (sources.get(key) ?? sources.set(key, new Set()).get(key)!).add(x.ledger);
+  }
+  const first = p.start === books.incorporatedOn;
+  /** Where the money came from or went: said beside what it was for, never by itself. */
+  const isMoney = (code: string) => code === 'directors-loan' || Boolean(ledgerCode(code)?.account);
+  const insignificant = (codes: ReadonlySet<string>) => {
+    const what = [...codes].filter((c) => !isMoney(c));
+    return what.length > 0 && what.every((c) => DORMANT_LEDGERS.has(c) || (first && SUBSCRIBER_LEDGERS.has(c)));
+  };
+  const traded = Boolean(books.tradeStartedOn && books.tradeStartedOn <= p.end) || ledger.postings.some((x) => x.ledger === 'turnover' && x.date <= p.end);
+  return { dormant: [...sources.values()].every(insignificant), status: traded ? 'trading' : 'never-traded' };
+}
+
+/** The profit and loss account in whole pounds: each line rounded, the profit their sum. */
+function wholeProfit(acc: CompanyAccountsResponse): CompanyFilingResponse['profitAndLoss'] {
+  const lines = acc.profitAndLoss.lines.map((l) => ({ line: l.line, label: l.label, whole: roundToPounds(l.amount), ...(l.prior !== undefined ? { prior: roundToPounds(l.prior) } : {}) }));
+  const priors = lines.map((l) => l.prior);
+  return [...lines, { line: 'H' as const, label: PROFIT_LINE_LABELS.H, whole: lines.reduce((s, l) => s + l.whole, 0), ...(priors.every((x) => x !== undefined) ? { prior: priors.reduce((s: number, x) => s + x, 0) } : {}) }];
 }
 
 /**
@@ -224,6 +263,10 @@ export function companyFiling({ src, company, engine, today, period }: CompanyFi
   if (k < 0 && owedToYou > 0) caveats.push(`Your estate counts the ${formatMoney(owedToYou)} it owes you on your director’s loan in full beside these shares at nothing: with its net liabilities, that may overstate by up to ${formatMoney(Math.min(-k, owedToYou))}.`);
   if (unpaid > 0) caveats.push(`Its share capital not paid (${pounds(unpaid)}, line A) is owed to it by its shareholders, you among them: it is in its net assets already.`);
 
+  const trading = tradingOf(ledger, books, p);
+  // The approval as filed, else as you gave it for the accounts to be filed.
+  const approval = filed?.kind === 'accounts' ? { date: filed.approvedOn, director: filed.approvedBy, registeredOffice: filed.registeredOffice } : { date: notes?.approvalDate, director: notes?.signingDirector, registeredOffice: notes?.registeredOffice };
+  const approved = { ...(approval.date ? { date: approval.date } : {}), ...(approval.director ? { director: approval.director } : {}), ...(approval.registeredOffice ? { registeredOffice: approval.registeredOffice } : {}) };
   const channel = ruleOn(ACCOUNTS_FILING_CHANNEL_RULES, today);
   const softwareOnly = ACCOUNTS_FILING_CHANNEL_RULES.find((r) => !r.webFiling)!.from;
   const filedLines = filed?.kind === 'accounts' ? (acc.filing?.lines ?? []) : [];
@@ -233,7 +276,8 @@ export function companyFiling({ src, company, engine, today, period }: CompanyFi
     period: acc.period,
     channel: { webFiling: channel.webFiling, softwareOnlyFrom: softwareOnly, enhancedAuditStatement: channel.enhancedAuditStatement, enhancedStatementFrom: ACCOUNTS_FILING_CHANNEL_RULES.find((r) => r.enhancedAuditStatement)!.from, identity: { ...IDENTITY_VERIFICATION } },
     accounts: { ready: acc.ready, checks: acc.checks.length, ...(acc.lockedThrough ? { lockedThrough: acc.lockedThrough } : {}) },
-    ...(acc.comparative ? { comparative: { start: acc.comparative.start, end: acc.comparative.end, sheet: acc.comparative.sheet } } : {}),
+    ...(acc.comparative ? { comparative: { start: acc.comparative.start, end: acc.comparative.end, sheet: acc.comparative.sheet, ...(acc.comparative.restated ? { restated: true as const } : {}) } } : {}),
+    ...(acc.priorPeriodAdjustments ? { priorPeriodAdjustments: acc.priorPeriodAdjustments } : {}),
     sheet,
     capital,
     lines: filingLines(acc),
@@ -248,8 +292,10 @@ export function companyFiling({ src, company, engine, today, period }: CompanyFi
       advances: { ...advances, loan: Boolean(loan), given: notes?.advances ?? null },
     },
     particulars: particulars ?? null,
-    statements: balanceSheetStatements(p),
-    approval: { line: approvalLine(filed?.kind === 'accounts' ? filed.approvedOn : undefined, filed?.kind === 'accounts' ? filed.approvedBy : undefined) },
+    statements: balanceSheetStatements(p, { dormant: trading.dormant }),
+    approval: { line: approvalLine(approved.date, approved.director), ...approved },
+    trading,
+    profitAndLoss: wholeProfit(acc),
     policies: accountingPolicies({
       lives: policiesInForce(books.policies ?? [], new Set(acc.register.map((a) => a.class)), p),
       ownLives: acc.register.some((a) => a.life === 'asset'),
@@ -358,3 +404,104 @@ export function filingJson(company: Pick<Company, 'name' | 'number'>, v: Company
     disclaimer: v.disclaimer,
   };
 }
+
+// ─── The accounts as an iXBRL file (shared/ixbrl.ts; FORMULAS.md §22, "The iXBRL file") ───────────────
+
+/** The name an iXBRL file says made it (the taxonomy's name of the production software). */
+const SOFTWARE = 'Counting House';
+
+/** The filing sheet as the figures and words an iXBRL file is made from: what is missing is left empty, for `ixbrlProblems` to name. */
+function ixbrlAccounts(v: CompanyFilingResponse, opts: { profitAndLoss?: boolean | undefined }): IxbrlAccounts {
+  const figure = (l: { whole: number; prior?: number }): IxbrlFigure => ({ value: l.whole, ...(l.prior !== undefined ? { prior: l.prior } : {}) });
+  const n = v.notes;
+  const words = (x: OwnerNote | null | undefined, none: string) => (!x || 'none' in x ? none : x.text);
+  const a = n.advances;
+  const given = a.given;
+  const pounds = (amount: number | undefined, what: string) => (amount ? ` ${what}: £${roundToPounds(toMinor(amount)).toLocaleString('en-GB')}.` : '');
+  return {
+    company: { name: v.company.name, number: v.company.number ?? '' },
+    period: { start: v.period.start, end: v.period.end },
+    ...(v.comparative ? { prior: { start: v.comparative.start, end: v.comparative.end, restated: v.comparative.restated } } : {}),
+    particulars: { type: v.particulars ? COMPANY_TYPE_LABELS[v.particulars.type] : '', registeredIn: v.particulars ? REGISTERED_IN_LABELS[v.particulars.registeredIn] : '', registeredOffice: v.approval.registeredOffice ?? '' },
+    sheet: Object.fromEntries(MICRO_ENTITY_LINES.map((l) => [l, figure(v.sheet.find((x) => x.key === l)!)])) as IxbrlSheet,
+    equity: figure(v.capital.find((x) => x.key === 'funds')!),
+    ...(opts.profitAndLoss ? { profitAndLoss: Object.fromEntries(v.profitAndLoss.map((l) => [l.line, figure(l)])) as NonNullable<IxbrlAccounts['profitAndLoss']> } : {}),
+    employees: { average: n.employees.average ?? NaN, ...(n.employees.prior !== undefined && n.employees.prior !== null ? { prior: n.employees.prior } : {}) },
+    dormant: v.trading.dormant,
+    trading: v.trading.status,
+    statements: v.statements.map((s) => ({ key: s.key, text: s.text })),
+    approval: { date: v.approval.date ?? '', director: v.approval.director ?? '' },
+    notes: {
+      rounding: v.rounding,
+      ...(a.any
+        ? {
+            advances: {
+              opening: roundToPounds(a.opening),
+              advanced: roundToPounds(a.advanced),
+              repaid: roundToPounds(a.repaid),
+              closing: roundToPounds(a.closing),
+              terms: given ? `Interest: ${given.interest}. Main conditions: ${given.conditions}.${pounds(given.writtenOff, 'Written off')}${pounds(given.waived, 'Waived')}` : '',
+            },
+          }
+        : {}),
+      directors: words(n.directors, a.any ? 'There were no other advances, credits or guarantees for directors.' : 'There were no advances or credits to directors, and no guarantees on their behalf.'),
+      commitments: {
+        text: words(n.commitments, 'There were no financial commitments, guarantees or contingencies not included in the balance sheet.'),
+        ...(n.commitments && 'text' in n.commitments && n.commitments.amount !== undefined ? { amount: roundToPounds(toMinor(n.commitments.amount)) } : {}),
+        ...(n.commitmentsPrior ? { priorText: words(n.commitmentsPrior, 'none.') } : {}),
+        ...(n.commitmentsPrior && 'text' in n.commitmentsPrior && n.commitmentsPrior.amount !== undefined ? { priorAmount: roundToPounds(toMinor(n.commitmentsPrior.amount)) } : {}),
+      },
+      offBalanceSheet: words(n.offBalanceSheet, 'There were no arrangements not included in the balance sheet.'),
+      ...(v.priorPeriodAdjustments ? { priorPeriod: v.priorPeriodAdjustments.note } : {}),
+    },
+    software: SOFTWARE,
+  };
+}
+
+/**
+ * Whether a period's accounts can be made into an iXBRL file, and what stops them: everything the filing
+ * sheet asks for, the approval (its day, the director who signs and the registered office the accounts
+ * state), and a balance sheet that adds up. Companies House refuses a file with any mandatory tag missing,
+ * so none is made without them all.
+ */
+export function ixbrlReadiness(v: CompanyFilingResponse, today: ISODate): IxbrlReadiness {
+  const a = ixbrlAccounts(v, {});
+  // Recorded as filed, what was confirmed then stands: only what the file itself needs is asked for.
+  const blockers: IxbrlReadiness['blockers'] = v.gate.filter((g) => !g.ok && !(v.filing && (g.key === 'accounts' || g.key === 'notes'))).map((g) => ({ key: g.key, text: `${g.label}: not yet. ${g.detail}` }));
+  const has = (key: string) => blockers.some((b) => b.key === key);
+  const need = (key: string, missing: boolean, text: string) => {
+    if (missing && !has(key)) blockers.push({ key, text });
+  };
+  need('number', !isCompanyNumber(a.company.number), 'The company’s number is not a Companies House number: 8 characters, such as 12345678 or SC123456.');
+  need('approval-date', !a.approval.date, 'Give the day the board approved the accounts, on or after the balance sheet date (CA 2006 s414(1)).');
+  need('signing-director', !a.approval.director, 'Give the director who signs the balance sheet on the board’s behalf (CA 2006 ss414(2), 444(6)).');
+  need('registered-office', !a.particulars.registeredOffice, 'Give the registered office, which the accounts must state (CA 2006 s396(A1)(d); FRS 105 para 3.13A).');
+  if (a.approval.date > today) blockers.push({ key: 'approval-date', text: 'The accounts are to be approved in the future: make the file once the board has approved them.' });
+  const sheet = sheetProblems(a.sheet, a.equity);
+  if (sheet.length) blockers.push({ key: 'balance', text: sheet.join(' ') });
+  // Anything else the file would refuse to be made without.
+  if (!blockers.length) blockers.push(...ixbrlProblems(a).map((text) => ({ key: 'accounts', text })));
+  const tax = taxonomyFor(v.period.end);
+  const priorSheet = sheetProblems(a.sheet, a.equity, 'prior');
+  return {
+    company: v.company,
+    period: { start: v.period.start, end: v.period.end },
+    ready: blockers.length === 0,
+    blockers,
+    warnings: [
+      ...(priorSheet.length ? [`The period before, as filed, does not add up: ${priorSheet.join(' ')}`] : []),
+      ...(v.channel.enhancedAuditStatement ? [`From ${longDate(v.channel.enhancedStatementFrom)} a company claiming audit exemption gives a strengthened statement: the words here are those from before it, so check them against Companies House’s.`] : []),
+      ...(v.trading.dormant ? ['The books show nothing in the period but its shares or Companies House’s fees, so the accounts say it was dormant (CA 2006 s1169) and claim a dormant company’s audit exemption (s480). Check that is so.'] : []),
+      ...(!v.trading.dormant && v.trading.status === 'never-traded' ? ['The books show no sale and no day it started to trade, so the accounts say it has never traded. Give the day in its settings if it has.'] : []),
+      ...(v.filing ? ['These accounts are recorded as filed: this file is worked out from the books as they are now, so it may not be the one that was filed.'] : []),
+    ],
+    taxonomy: { suite: tax.suite, schemaRef: tax.schemaRef },
+    approval: v.approval,
+    trading: v.trading,
+    fileName: `accounts-${v.company.id}-${v.period.end}.xhtml`,
+    disclaimer: v.disclaimer,
+  };
+}
+
+/** A period's accounts as an iXBRL file; `profitAndLoss`: with the profit and loss account, as HMRC takes them beside a CT600. Only when `ixbrlReadiness` says so. */
+export const accountsIxbrl = (v: CompanyFilingResponse, opts: { profitAndLoss?: boolean | undefined } = {}): string => renderIxbrl(ixbrlAccounts(v, opts));

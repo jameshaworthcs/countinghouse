@@ -678,6 +678,7 @@ export function booksProblems(books: BooksToCheck): string[] {
     if (vat.deregisteredOn && froms.some((f) => f > vat.deregisteredOn!)) out.push('A VAT schedule change is after deregistration.');
     out.push(...vatSchemeProblems(books));
   }
+  for (const n of books.accountsNotes ?? []) if (n.approvalDate && n.approvalDate < n.periodEnd) out.push(`The accounts to ${day(n.periodEnd)} are to be approved on ${day(n.approvalDate)}, before the balance sheet date.`);
   const filings = books.filings ?? [];
   const ids = new Set<string>();
   const keys = new Set<string>();

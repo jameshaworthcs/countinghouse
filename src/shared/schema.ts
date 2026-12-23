@@ -1193,6 +1193,14 @@ export const AccountsNotesSchema = z.object({
   /** Whether it qualified as a micro-entity for the period before, used only while the books cannot work that out (s384A(3)). */
   previousQualified: z.boolean().optional(),
   /**
+   * The approval as the accounts to be filed will state it, given before they are filed so their iXBRL
+   * file can be made: the day the board approved them, the director who signed the balance sheet (CA 2006
+   * ss414, 444(6)) and the registered office (s396(A1)(d)). The filing recorded has its own, as filed.
+   */
+  approvalDate: ISODateSchema.optional(),
+  signingDirector: z.string().trim().min(1).max(120).optional(),
+  registeredOffice: z.string().trim().min(1).max(200).optional(),
+  /**
    * The particulars the accounts state that the books do not hold (CA 2006 s396(A1); FRS 105 para
    * 3.13A): the part of the United Kingdom it is registered in, what kind of company it is, and that it
    * is not being wound up (one being wound up is not covered). Its number is the company's own; its
