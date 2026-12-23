@@ -436,7 +436,12 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
   const { section: emptySection, note: emptyNote } = emptyListSection(store, extraction, ctx.emptyList, ctx);
   const empty = emptyNote ? undefined : emptySection;
   if (emptyNote) notes.push(emptyNote);
-  const matchEntry = (acc: ExtractedAccount) => matchAccount({ institutionName: providerOf(acc, extraction), accountName: acc.accountName ?? undefined, accountType: acc.accountType ?? undefined, last4: acc.last4 ?? undefined, currency: acc.currency ?? undefined, recorded: recordedOf(acc) }, store.allAccounts, store.allInstitutions, extraction.accounts.length === 1 ? ctx.hintAccountId : undefined, held);
+  // The account it was uploaded to: the document's one account's, or, of an export split by currency
+  // (./csv.ts), the part in that account's own currency.
+  const hintedCurrency = ctx.hintAccountId ? store.account(ctx.hintAccountId)?.currency : undefined;
+  const perCurrency = extraction.documentType === 'csv_export' && new Set(extraction.accounts.map((a) => a.currency)).size === extraction.accounts.length;
+  const hintFor = (acc: ExtractedAccount) => (extraction.accounts.length === 1 || (perCurrency && acc.currency === hintedCurrency) ? ctx.hintAccountId : undefined);
+  const matchEntry = (acc: ExtractedAccount) => matchAccount({ institutionName: providerOf(acc, extraction), accountName: acc.accountName ?? undefined, accountType: acc.accountType ?? undefined, last4: acc.last4 ?? undefined, currency: acc.currency ?? undefined, recorded: recordedOf(acc) }, store.allAccounts, store.allInstitutions, hintFor(acc), held);
   // Linked accounts share a number, so one that may be misread splits nothing.
   const entries = (empty ? [] : extraction.accounts).flatMap((acc): ReturnType<typeof splitAtLinks> => (notPrinted.has(acc) ? [{ acc }] : splitAtLinks(store, [acc], matchEntry)));
   for (const e of entries) if (e.note) notes.push(e.note);
@@ -466,7 +471,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       last4: acc.last4 ?? undefined,
       currency: acc.currency ?? undefined,
     };
-    const hint = extraction.accounts.length === 1 ? ctx.hintAccountId : undefined;
+    const hint = hintFor(acc);
     const recorded = recordedOf(acc);
     const matchAs = (d: Detected, among: Account[] = store.allAccounts) => matchAccount({ ...d, holdings: acc.holdings.map((h) => h.name), holdingsComplete: !holdingDetail && WHOLE_HOLDINGS.has(extraction.documentType), recorded }, among, store.allInstitutions, hint, held);
     const yours = chosenFor(si)?.target;

@@ -38,8 +38,11 @@ account: a draft you have not changed is drafted again for it, and one you have 
 | Tide CSV (business account) | `tide` | Money in and out in two columns ("Paid in", "Paid out", both positive), date and time in one "Date" column (`YYYY-MM-DD HH:MM:SS`), Tide's "Transaction ID" as the row's id, "Transaction type" (FasterPaymentIn, CardPaymentOut, DirectDebit, Fee…) kept as the type, "Category name" as the bank's category, the description and reference joined. Only rows with Status "Cleared": any other (pending, declined) is left out and counted among the rows skipped. From, To and "Initiated by" stay in the row as read. Current account by default; any account you upload it to |
 | Capital on Tap CSV (business card) | `capital-on-tap` | Purchases positive and repayments negative (signs inverted); the clearance date is the date, as the posting date is for other cards, with the authorisation date kept as the transaction date (a row not yet cleared has no date, and is skipped with a note). "Merchant Name" is the payee, "Original Amount" and "Original Currency" a payment's amount abroad (blank or padded currencies tolerated), "Card Ending" the card's last 4 digits; the cardholder's name stays only in the row as read |
 | Tesco Bank credit card CSV | `tesco-bank-card` | Sign from `Debit/Credit Flag` (a payment is `-£9.99`, `Credit`); posting date is the date, transaction date kept; Windows-1252 |
+| Virgin Money credit card CSV | `virgin-money-card` | Tesco Bank's columns but for "Merchant State" (Tesco has "Merchant County"), read the same way |
+| Wise balance statement CSV | `wise` | "TransferWise ID" as the id, "Payment Reference" as the reference, the running balance of each currency. Every currency in it is an account of its own (below) |
+| Midata CSV (Santander's semicolon-separated export, among other banks') | `midata` | One signed amount column headed "Debit/Credit"; names no bank, and masks who some payments were with. Current account |
 | HSBC CSV (no header) | `hsbc` | Matched by the shape of the first row |
-| first direct and other Date/Description/Amount CSVs | `date-description-amount` | Names no bank, so says nothing about signs: a file for a credit card is read card style on the same rule as an auto-detected mapping (below), with the same warning, and the review page can change the signs back |
+| first direct and other Date/Description/Amount CSVs | `date-description-amount` | A "Balance" and a "Currency" column are read when it has them. Names no bank, so says nothing about signs: a file for a credit card is read card style on the same rule as an auto-detected mapping (below), with the same warning, and the review page can change the signs back |
 | Trading 212 CSV | `trading-212`, `trading-212-utc` | Both layouts: "Time", and the current one with "Time (UTC)", notes, withholding tax, stamp duty and conversion-fee columns. "Total" is the cash moved (fees and tax included); buys and withdrawals are money out; deposits count as contributions, a free-shares promotion as income in the account. UTC times become the UK day and time. A stock split's close and open rows move no cash and are left out. No account type: Invest and Stocks ISA export alike, so the account is the one you upload it to, or your only Trading 212 one |
 | Holdings exports (interactive investor's portfolio export, and any CSV with a name, quantity and value column but no dates) | `holdings-csv` | One holdings snapshot: units, price (pence or pounds), value, book cost and gain per holding, SEDOL or ticker from the symbol; the account's value is what the holdings are worth (cash is not in the file), and its growth the totals line's gain; the wrapper from the file name (`…-ISA.csv`, `…-SIPP.csv`). A "Price Date" (or "Valuation date", "As at") column dates it, when every fund is priced on the same day, and "Unit Price" is a price. With no date in it, it is dated by the date in its file name, else the day the file was saved: an export is made as it is downloaded. It gives no asset classes, so the model takes each fund's from the latest statement that gave one ([FORMULAS.md §1](FORMULAS.md)) |
 | Fund trade histories (a pension provider's "Trade Date, Transaction Type, Fund name, Value, Traded Units, Trade Price") | `pension-csv` | One row per trade, oldest first. The description is the type and the fund ("Contribution · Global Equity Fund"), the type is kept as the type and the fund as the payee, and the units (signed), price and fund as the row's `attributes`. A total line per fund ("Overall Total", no date) gives the units held: the rows are checked against it, and when every fund's rows add up to it the file is the account's whole history, so its period runs to the day it was downloaded (the date in its file name, else the day it was saved) rather than to its last trade. Rows that miss a total are named in a note |
@@ -49,6 +52,35 @@ account: a draft you have not changed is drafted again for it, and one you have 
 | OFX / QFX (1.x SGML and 2.x XML) | `ofx` | Bank and credit-card statements, FITID as id, ledger/available balance; foreign amounts per `<ORIGCURRENCY>` (already converted) or `<CURRENCY>` (converted at CURRATE) |
 | QIF | `qif` | Day/month order detected across the whole file |
 | Santander text export | `santander-txt` | Newest-first, running balances. Santander exports at most 600 transactions: a file with 600 covers from its oldest row, not from the "From" date in its header, and a note says which days to download separately (otherwise the days it lacks would count as covered) |
+
+### What a CSV says as a whole
+
+`src/server/ingest/csv.ts` (`csv-2`) settles four things from the whole file, never row by row:
+
+- **Which way round it is** (`src/server/ingest/order.ts`). Newest first or oldest first is told from
+  its first and last days. Rows of one day, and a file of only one, go by which order makes each
+  running balance follow from the one before; with no balances, by the rows' times, else as listed. The
+  closing balance is the last row's, so the order decides it. Santander's text export is put in order
+  the same way.
+- **Whether its dates are day first or month first** (`detectDateOrder`, `src/shared/dates.ts`), for
+  columns worked out or mapped with the order left to the app. One date that can only be read one way
+  (13/01/2026, 01/13/2026) says how to read them all; with none, day first. When some can only be read
+  each way, the more common wins, the others' rows are left out, and a warning says so.
+- **How many currencies it has.** A file whose currency column names more than one gives an account for
+  each, with its own rows and balances: money in one currency is never added to another. Uploaded to an
+  account, the part in that account's currency goes there. A row that names no currency takes the
+  file's when there is one, else GBP, with a warning.
+- **Whether its quotes are sound.** An opening quote that never closes would swallow every row after
+  it, or join two rows into one. Such a file is read line by line instead: a cell may still run over
+  several lines, and a line that cannot be read with its quotes is read without them when that gives
+  the columns the rest of the file has.
+
+What is wrong with the file is a warning on the import, with the line numbers, so it waits for you and
+is never in "Commit all ready": malformed quotes (rows read without them, and rows that could not be
+read at all, each counted), a row with more values than there are columns, mixed date orders, and
+characters that are not valid text. A text file (CSV, OFX, QIF, Santander's) is UTF-8 when its bytes
+make at least as many UTF-8 characters as they leave stray, else Windows-1252, so one damaged byte shows as
+"�" and leaves every "é" and "£" as it was.
 
 ### Adding a bank's CSV layout
 

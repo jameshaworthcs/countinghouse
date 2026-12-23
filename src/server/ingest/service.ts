@@ -45,10 +45,10 @@ import { linkTransfers } from '../enrich';
 import { BUILTIN_CSV_PROFILES } from './csv-profiles';
 import { candidateOf, classifyDuplicates, recheckDraft } from './dedup';
 import { compareReading, newPrinted } from './reread';
-import { CSV_ENGINE_VERSION, findProfile, parseWithProfile, readCsvRows, suggestMapping, withCardSigns } from './csv';
+import { CSV_ENGINE_VERSION, csvProblemNotes, findProfile, parseWithProfile, readCsvRows, suggestMapping, withCardSigns } from './csv';
 import { HOLDINGS_CSV_VERSION, parseHoldingsCsv } from './holdings-csv';
 import { PENSION_CSV_VERSION, parseContributionsCsv, parseFundTradesCsv } from './pension-csv';
-import { decodeText, detectKind, MAX_UPLOAD_BYTES, mediaTypeFor } from './detect';
+import { decodeTextFile, detectKind, MAX_UPLOAD_BYTES, mediaTypeFor } from './detect';
 import { buildDraft, emptyListDraft, draftIsClean, exportDate, movedTo, rowInAccount, type BatchEvidence, type ChosenAccount } from './draft';
 import { asTransferLeg, checkPlaces, findRow, hasYourLinks, keepLinks, keepLinksAcross, keepYourLinks, linkCandidates, linkedDraft, linkViews, notATransfer, notTwoSides, oppositeAmounts, placesOf, replaceRow, restoreLegs, sameAccount, sectionAccount, withoutLink, yourMatches, type FoundRow, type RowRef, type SectionAccount } from './links';
 import { KeyedLock } from './locks';
@@ -228,6 +228,13 @@ const wasStopped = (err: unknown, signal: AbortSignal | undefined) => Boolean(si
 const failureInWords = (err: NodeJS.ErrnoException) => (err.code && err.syscall ? err.message.split(',')[0]! : err.message);
 
 const amountOf = ({ section, row }: FoundRow) => ({ amount: row.amount, currency: section.currency });
+
+/** A CSV's rows, and what was wrong with the file itself: a character or quotes that could not be read. */
+function csvRowsOf(bytes: Uint8Array): { rows: string[][]; problems: string[] } {
+  const { text, note } = decodeTextFile(bytes);
+  const { rows, problems } = readCsvRows(text);
+  return { rows, problems: [...csvProblemNotes(problems), ...(note ? [note] : [])] };
+}
 
 const newRunId = () => `run_${randomHex(8)}`;
 
@@ -677,7 +684,8 @@ export class ImportService extends EventEmitter {
       } else if (kind === 'csv' || kind === 'xlsx') {
         // A spreadsheet's first table goes through the same profiles and mapping as a CSV.
         const table = kind === 'xlsx' ? (xlsxTable ?? (await sheetRowsSafe(bytes, undefined, { signal: abort.signal }))) : undefined;
-        const { rows } = table ?? readCsvRows(decodeText(bytes));
+        // What is wrong with the file holds the import back until you have looked.
+        const { rows, problems: damage } = table ? { rows: table.rows, problems: [] } : csvRowsOf(bytes);
         const match = findProfile(rows, this.store.csvProfiles);
         // An export with no date in it is as at the day it was downloaded.
         const asOf = exportDate(record.document, record.createdAt.slice(0, 10))?.date;
@@ -689,16 +697,16 @@ export class ImportService extends EventEmitter {
         const contributions = match || trades || holdings ? null : parseContributionsCsv(rows, record.document.fileName, { asOf });
         const own = trades ?? contributions;
         if (holdings) {
-          result = { extraction: holdings, warnings: [], durationMs: Date.now() - started };
+          result = { extraction: holdings, warnings: damage, durationMs: Date.now() - started };
           detail = 'holdings export';
         } else if (own) {
-          result = { extraction: own, warnings: [], durationMs: Date.now() - started };
+          result = { extraction: own, warnings: damage, durationMs: Date.now() - started };
           detail = trades ? 'fund trades' : 'contributions summary';
         } else if (match) {
           const layout = withCardSigns(rows, match, record.hintAccountId ? this.store.account(record.hintAccountId)?.type : undefined);
           const parsed = parseWithProfile(rows, layout);
           const flipped = layout.profile.amountSign !== match.profile.amountSign;
-          result = { extraction: parsed.extraction, warnings: flipped ? [CARD_STYLE_WARNING] : [], durationMs: Date.now() - started };
+          result = { extraction: parsed.extraction, warnings: [...(flipped ? [CARD_STYLE_WARNING] : []), ...damage, ...parsed.problems], durationMs: Date.now() - started };
           // Signs chosen for you can be changed on the review page, as with columns worked out.
           if (flipped) mapping = { profile: layout.profile, headers: rows[layout.headerIndex]!, sample: rows.slice(layout.headerIndex + 1).filter((r) => r.length >= 2).slice(0, 8), headerIndex: layout.headerIndex };
           detail = match.profile.id;
@@ -710,7 +718,7 @@ export class ImportService extends EventEmitter {
               if (this.beingRead(id, runId) !== record) return;
               record.mapping = { profile: suggestion.profile, headers: suggestion.headers, sample: suggestion.sample, headerIndex: suggestion.headerIndex };
               record.status = 'needs_mapping';
-              record.extraction = { ...record.extraction, engine: 'csv', finishedAt: nowISO(), durationMs: Date.now() - started, ...(noClaude ? { warnings: [noClaude] } : {}) };
+              record.extraction = { ...record.extraction, engine: 'csv', finishedAt: nowISO(), durationMs: Date.now() - started, warnings: [...(noClaude ? [noClaude] : []), ...damage] };
               await this.save(record);
             });
             return;
@@ -722,6 +730,8 @@ export class ImportService extends EventEmitter {
               'This CSV layout was not recognised; columns were detected automatically. Check signs and dates carefully, then save the mapping for next time.',
               ...(noClaude ? [noClaude] : []),
               ...(suggestion.profile.amountSign === 'inverted' ? [CARD_STYLE_WARNING] : []),
+              ...damage,
+              ...parsed.problems,
             ],
             durationMs: Date.now() - started,
           };
@@ -735,15 +745,18 @@ export class ImportService extends EventEmitter {
           detail = `sheet “${table.sheet}”${detail ? `, ${detail}` : ''}`;
         }
       } else if (kind === 'ofx') {
-        result = { extraction: parseOfx(decodeText(bytes)), warnings: [], durationMs: Date.now() - started };
+        const { text, note } = decodeTextFile(bytes);
+        result = { extraction: parseOfx(text), warnings: note ? [note] : [], durationMs: Date.now() - started };
         engine = 'ofx';
         engineVersion = OFX_ENGINE_VERSION;
       } else if (kind === 'qif') {
-        result = { extraction: parseQif(decodeText(bytes)), warnings: [], durationMs: Date.now() - started };
+        const { text, note } = decodeTextFile(bytes);
+        result = { extraction: parseQif(text), warnings: note ? [note] : [], durationMs: Date.now() - started };
         engine = 'qif';
         engineVersion = QIF_ENGINE_VERSION;
       } else if (kind === 'santander-txt') {
-        result = { extraction: parseSantanderTxt(decodeText(bytes)), warnings: [], durationMs: Date.now() - started };
+        const { text, note } = decodeTextFile(bytes);
+        result = { extraction: parseSantanderTxt(text), warnings: note ? [note] : [], durationMs: Date.now() - started };
         engine = 'santander-txt';
         engineVersion = SANTANDER_ENGINE_VERSION;
       } else if (kind === 'pdf' && (local = await readTextPdf(this.work.filePath(record.document)))) {
@@ -1349,7 +1362,7 @@ export class ImportService extends EventEmitter {
     try {
       const bytes = await readFile(this.store.documentAbsPath(record.document.path!));
       const table = detectKind(record.document.fileName, bytes) === 'xlsx' ? await sheetRowsSafe(bytes) : undefined;
-      const { rows } = table ?? readCsvRows(decodeText(bytes));
+      const { rows } = table ?? csvRowsOf(bytes);
       const match = findProfile(rows, this.store.csvProfiles);
       const own = !/auto-detected|holdings export/.test(record.extraction.detail ?? '') && record.mapping?.profile ? { profile: record.mapping.profile, headerIndex: record.mapping.headerIndex, headerless: false } : undefined;
       // The account it went to, as if you had pinned the upload to it.
@@ -1366,7 +1379,7 @@ export class ImportService extends EventEmitter {
         parsed = parseWithProfile(rows, own);
         layout = 'the columns you chose';
       } else if ((trades = parseFundTradesCsv(rows, { asOf: exportDate(record.document, record.createdAt.slice(0, 10))?.date }))) {
-        parsed = { extraction: trades, rowCount: trades.accounts[0]!.transactions.length, skipped: 0 };
+        parsed = { extraction: trades, rowCount: trades.accounts[0]!.transactions.length, skipped: 0, problems: [] };
         layout = 'a fund trade history';
       } else {
         if (parseHoldingsCsv(rows, record.document.fileName)) throw new Error('It lists holdings, not transactions: there are no rows to compare.');
@@ -1852,7 +1865,7 @@ export class ImportService extends EventEmitter {
     if (record.status === 'queued' || record.status === 'processing') throw new StoreError('It is being read: map its columns once that is done.', 409);
     const profile = CsvProfileSchema.parse(profileInput);
     const bytes = await this.work.readFile(record.document);
-    const { rows } = detectKind(record.document.fileName, bytes) === 'xlsx' ? await sheetRowsSafe(bytes) : readCsvRows(decodeText(bytes));
+    const { rows, problems } = detectKind(record.document.fileName, bytes) === 'xlsx' ? { rows: (await sheetRowsSafe(bytes)).rows, problems: [] } : csvRowsOf(bytes);
     const headerIndex = record.mapping?.headerIndex ?? 0;
     const parsed = parseWithProfile(rows, { profile, headerIndex, headerless: false });
     if (!parsed.rowCount) throw new StoreError('No rows could be read with this mapping; check the date and amount columns.');
@@ -1868,10 +1881,11 @@ export class ImportService extends EventEmitter {
       await this.store.setCsvProfiles([...this.store.csvProfiles, saved], `csv profile: ${saveAs}`);
     }
     // Drafted afresh from the columns you chose, so the warning about ones worked out automatically
-    // no longer applies.
-    const fresh = this.draftOf(record, { extraction: parsed.extraction, warnings: [] });
+    // no longer applies. What is wrong with the file itself still does.
+    const warnings = [...problems, ...parsed.problems];
+    const fresh = this.draftOf(record, { extraction: parsed.extraction, warnings });
     delete record.draftEditedAt;
-    record.extraction = { ...record.extraction, engine: 'csv', engineVersion: CSV_ENGINE_VERSION, detail: saveAs ?? 'custom mapping', warnings: [], raw: parsed.extraction };
+    record.extraction = { ...record.extraction, engine: 'csv', engineVersion: CSV_ENGINE_VERSION, detail: saveAs ?? 'custom mapping', warnings, raw: parsed.extraction };
     record.mapping = { ...(record.mapping ?? { headers: [], sample: [], headerIndex }), profile };
     // Another reading of the file: rows of the one before are not at the same places in it.
     record.runId = newRunId();

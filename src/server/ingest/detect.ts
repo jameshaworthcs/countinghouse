@@ -48,17 +48,57 @@ function startsWith(bytes: Uint8Array, sig: number[]): boolean {
   return sig.every((b, i) => bytes[i] === b);
 }
 
-/** Decode text exports: UTF-8 (with or without BOM), UTF-16 with BOM, else Windows-1252. */
-export function decodeText(bytes: Uint8Array): string {
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
-  const start = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(start));
-  } catch {
-    return new TextDecoder('windows-1252').decode(bytes);
+/** The multi-byte characters in some bytes read as UTF-8, and the bytes that are not part of any. */
+function utf8Evidence(bytes: Uint8Array): { characters: number; stray: number; firstStray: number } {
+  let characters = 0;
+  let stray = 0;
+  let firstStray = -1;
+  for (let i = 0; i < bytes.length; ) {
+    const b = bytes[i]!;
+    if (b < 0x80) {
+      i++;
+      continue;
+    }
+    const more = b >= 0xc2 && b <= 0xdf ? 1 : b >= 0xe0 && b <= 0xef ? 2 : b >= 0xf0 && b <= 0xf4 ? 3 : 0;
+    const next = bytes[i + 1] ?? 0;
+    // Longer forms than needed, surrogates and what is past the last code point are not UTF-8.
+    const allowed = more > 0 && !(b === 0xe0 && next < 0xa0) && !(b === 0xed && next > 0x9f) && !(b === 0xf0 && next < 0x90) && !(b === 0xf4 && next > 0x8f);
+    let ok = allowed;
+    for (let k = 1; ok && k <= more; k++) ok = ((bytes[i + k] ?? 0) & 0xc0) === 0x80;
+    if (ok) {
+      characters++;
+      i += more + 1;
+      continue;
+    }
+    if (firstStray < 0) firstStray = i;
+    stray++;
+    i++;
   }
+  return { characters, stray, firstStray };
 }
+
+/**
+ * Decode a text export: UTF-8 (with or without BOM), UTF-16 with BOM, else Windows-1252. A UTF-8
+ * file with a damaged byte or two is still UTF-8: reading it as Windows-1252 would turn every "é" and
+ * "£" in it into two wrong characters. In Windows-1252 text, bytes hardly ever happen to make a
+ * UTF-8 character, so a file whose bytes make at least as many of those as they leave stray is UTF-8:
+ * what cannot be read shows as "\ufffd", and `note` says so.
+ */
+export function decodeTextFile(bytes: Uint8Array): { text: string; note?: string } {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return { text: new TextDecoder('utf-16le').decode(bytes.subarray(2)) };
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return { text: new TextDecoder('utf-16be').decode(bytes.subarray(2)) };
+  const marked = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  const body = bytes.subarray(marked ? 3 : 0);
+  const { characters, stray, firstStray } = utf8Evidence(body);
+  if (stray && !marked && characters < stray) return { text: new TextDecoder('windows-1252').decode(bytes) };
+  const text = new TextDecoder('utf-8').decode(body);
+  if (!stray) return { text };
+  const line = body.subarray(0, firstStray).reduce((n, b) => n + (b === 0x0a ? 1 : 0), 1);
+  return { text, note: `${stray === 1 ? 'A character' : `${stray} characters`} in the file could not be read (${stray === 1 ? 'on' : 'the first on'} line ${line}) and ${stray === 1 ? 'shows' : 'show'} as “\ufffd”: the file is damaged there. Check ${stray === 1 ? 'that row' : 'those rows'} against the original.` };
+}
+
+/** `decodeTextFile`'s text alone. */
+export const decodeText = (bytes: Uint8Array): string => decodeTextFile(bytes).text;
 
 export function detectKind(fileName: string, bytes: Uint8Array): FileKind {
   const mt = mediaTypeFor(fileName, bytes);

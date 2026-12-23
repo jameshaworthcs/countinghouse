@@ -10,8 +10,9 @@
 import { formatDate, parseFlexibleDate } from '../../shared/dates';
 import { parseAmount, roundMoney } from '../../shared/money';
 import { ExtractionSchema, type ExtractedTransaction, type Extraction } from '../../shared/schema';
+import { oldestFirst } from './order';
 
-export const SANTANDER_ENGINE_VERSION = 'santander-txt-2';
+export const SANTANDER_ENGINE_VERSION = 'santander-txt-3';
 
 /**
  * Santander's text export holds at most this many transactions. A full file of them stops at its
@@ -38,7 +39,7 @@ export function parseSantanderTxt(text: string): Extraction {
   if (current) records.push(current);
 
   const notes: string[] = [];
-  const txs: ExtractedTransaction[] = [];
+  const listed: ExtractedTransaction[] = [];
   records.forEach((r, i) => {
     const date = parseFlexibleDate(r.date, 'DMY');
     const amount = parseAmount(r.amount?.replace(/GBP/i, ''));
@@ -46,7 +47,7 @@ export function parseSantanderTxt(text: string): Extraction {
       notes.push(`Record ${i + 1}: unreadable date or amount; skipped`);
       return;
     }
-    txs.push({
+    listed.push({
       date,
       description: r.description || '(no description)',
       amount,
@@ -75,8 +76,8 @@ export function parseSantanderTxt(text: string): Extraction {
       uncertain: null,
     });
   });
-  // Santander lists newest first; store chronologically.
-  if (txs.length > 1 && txs[0]!.date > txs[txs.length - 1]!.date) txs.reverse();
+  // Santander lists newest first; store chronologically, one day's rows by their running balances.
+  const txs = oldestFirst(listed, (t) => t);
   const last = txs[txs.length - 1];
   const first = txs[0];
   // A full export covers from its oldest row, not from its header's date: saying otherwise would

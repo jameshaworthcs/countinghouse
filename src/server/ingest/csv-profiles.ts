@@ -1,6 +1,6 @@
 // Built-in CSV layouts for UK banks and platforms. These are data, in the same shape as the profiles
 // you save yourself (data/csv-profiles.json), and are matched by header signature. To support a new
-// bank, add an entry here (and a fixture + test in tests/csv.test.ts), or just map its columns once
+// bank, add an entry here (and a fixture + test in tests/parsers.test.ts), or just map its columns once
 // in the Import screen and save the mapping.
 
 import type { CsvProfile } from '../../shared/schema';
@@ -246,6 +246,58 @@ export const BUILTIN_CSV_PROFILES: CsvProfile[] = [
     negativeWhen: { column: 'Debit/Credit Flag', values: ['Debit'] },
     positiveWhen: { column: 'Debit/Credit Flag', values: ['Credit'] },
   }),
+  // Virgin Money's credit card export: Tesco Bank's columns, but for "Merchant State" where Tesco has
+  // "Merchant County", and the same flag for which way the money went.
+  P({
+    id: 'virgin-money-card',
+    name: 'Virgin Money (credit card)',
+    institutionId: 'virgin-money',
+    accountType: 'credit_card',
+    headerSignature: ['transaction date', 'posting date', 'billing amount', 'merchant', 'merchant state', 'debit/credit flag'],
+    columns: {
+      date: 'Posting Date',
+      transactionDate: 'Transaction Date',
+      description: ['Merchant'],
+      amount: 'Billing Amount',
+      merchantCity: 'Merchant City',
+      merchantPostcode: 'Merchant Postal Code',
+      reference: 'Reference Number',
+    },
+    amountSign: 'inverted',
+    negativeWhen: { column: 'Debit/Credit Flag', values: ['Debit'] },
+    positiveWhen: { column: 'Debit/Credit Flag', values: ['Credit'] },
+  }),
+  // The banks' "midata" export (Santander's semicolon-separated file, among others): a year of a
+  // current account in columns every bank shares, with one signed amount column headed
+  // "Debit/Credit". It names no bank, and masks who some payments were with ("****").
+  P({
+    id: 'midata',
+    name: 'Midata',
+    accountType: 'current',
+    headerSignature: ['date', 'type', 'merchant/description', 'debit/credit', 'balance'],
+    columns: { date: 'Date', type: 'Type', description: ['Merchant/Description'], amount: 'Debit/Credit', balance: 'Balance' },
+  }),
+  // Wise's balance statement: one file can hold several currencies, each an account of its own
+  // (./csv.ts splits any file that names more than one). "Amount" is what left or reached the
+  // balance, its fee included; the exchange columns are of a conversion.
+  P({
+    id: 'wise',
+    name: 'Wise',
+    institutionId: 'wise',
+    accountType: 'current',
+    headerSignature: ['transferwise id', 'date', 'amount', 'currency', 'description', 'payment reference', 'running balance'],
+    columns: {
+      id: 'TransferWise ID',
+      date: 'Date',
+      description: ['Description'],
+      reference: 'Payment Reference',
+      amount: 'Amount',
+      currency: 'Currency',
+      balance: 'Running Balance',
+      payee: 'Merchant',
+      time: 'Date Time',
+    },
+  }),
   // Capital on Tap's card export: purchases positive, repayments negative. The day it cleared is the
   // date, as for the other cards (Tesco Bank's posting date); the day it was authorised is kept beside
   // it. "Card Ending" is the card's last 4 digits; the cardholder's name stays only in the row as read.
@@ -318,6 +370,7 @@ export const BUILTIN_CSV_PROFILES: CsvProfile[] = [
     id: 'date-description-amount',
     name: 'Date / Description / Amount (first direct and others)',
     headerSignature: ['date', 'description', 'amount'],
-    columns: { date: 'Date', description: ['Description'], amount: 'Amount' },
+    // A balance after each row, and a currency, when the file has them.
+    columns: { date: 'Date', description: ['Description'], amount: 'Amount', balance: 'Balance', currency: 'Currency' },
   }),
 ];
