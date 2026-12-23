@@ -3,9 +3,10 @@
 // platforms' lists"). One engine, and a layout for each platform whose exact columns are known.
 // Deterministic, read on this machine.
 //
-// Which way money went is worked out from what each row says it is, so a layout reads its file whole
-// or not at all: one kind of row it does not know, or balances that do not follow, and it gives null,
-// and the columns are mapped as for any other file.
+// Which way money went is the sign printed, and what each row says it is has to agree with it; with no
+// sign printed, it is what the row says it is. So a layout reads its file whole or not at all: one kind of
+// row it does not know, one that could go either way, a sign that is not its kind's, or balances that do
+// not follow, and it gives null, and the columns are mapped as for any other file.
 
 import { parseFlexibleDate, ukDateTimeOfUtc, type ISODate } from '../../shared/dates';
 import { formatMoney, fromMinor, parseAmount, toMinor } from '../../shared/money';
@@ -17,6 +18,11 @@ export const INVESTMENT_CSV_VERSION = 'investment-csv-1';
 
 /** What a row was, for working out gains and income from (`attributes.tradeType`). */
 export type TradeType = 'buy' | 'sell' | 'free-share' | 'dividend' | 'interest' | 'deposit' | 'withdrawal' | 'transfer' | 'fee' | 'tax-relief' | 'reversal' | 'other';
+
+/** What a kind of row does to the cash: takes it out of the account, puts it in, or can do either. */
+type Way = -1 | 0 | 1;
+/** Does the sign printed on a row's amount go against its kind? */
+const goesAgainst = (amount: number, way: Way) => way !== 0 && amount !== 0 && Math.sign(amount) !== way;
 
 /** One row, as every layout gives it. Money is in pounds (or the account's currency), signed. */
 interface LedgerRow {
@@ -119,6 +125,8 @@ function freetrade(rows: string[][]): Ledger | null {
   const out: LedgerRow[] = [];
   let documents = 0;
   const currencies = new Set<string>();
+  /** The signs printed on money that went out. */
+  const outs = new Set<number>();
   for (const { row, cells, raw } of tableAt(rows, headerIndex, undefined, FREETRADE_ALIASES).rows) {
     const type = cells('type').toUpperCase();
     if (FREETRADE_DOCUMENTS.has(type)) {
@@ -133,6 +141,12 @@ function freetrade(rows: string[][]): Ledger | null {
     currencies.add(currency);
     const title = cells('title');
     const side = cells('buy / sell').toUpperCase();
+    // The feed prints its amounts with no sign, and says which way each went by its type and side. A minus on
+    // money coming in is something else (a dividend taken back), and is never made a payment to you.
+    const way: Way = type === 'WITHDRAWAL' || side === 'BUY' ? -1 : 1;
+    if (way === 1 && total < 0) return null;
+    // A share given to you moves nothing.
+    if (way === -1 && total && type !== 'FREESHARE_ORDER') outs.add(Math.sign(total));
     const value = Math.abs(total);
     const base = { row, date: at.date, time: at.time, type, raw, ...(cells('order id') ? { id: cells('order id') } : {}) };
     const security = { name: title, symbol: cells('ticker') || undefined, isin: isinOf(cells('isin')) };
@@ -159,7 +173,7 @@ function freetrade(rows: string[][]): Ledger | null {
     else if (type === 'INTEREST_FROM_CASH') out.push({ ...base, amount: value, description: title || 'Interest', tradeType: 'interest' });
     else return null;
   }
-  if (!out.length || currencies.size !== 1) return null;
+  if (!out.length || currencies.size !== 1 || outs.size > 1) return null;
   return { currency: [...currencies][0]!, rows: out, notes: documents ? [`${documents === 1 ? 'An entry of the feed is a document' : `${documents} entries of the feed are documents`} (a monthly statement or tax certificate), not money, and left out.`] : [], problems: [] };
 }
 
@@ -168,14 +182,14 @@ function freetrade(rows: string[][]): Ledger | null {
 const VANGUARD_CASH = ['date', 'details', 'amount', 'balance'];
 const VANGUARD_TRADES = ['date', 'investmentname', 'transactiondetails', 'quantity', 'price', 'cost'];
 const TRADED = /^(Bought|Sold) ([\d,]*\.?\d+) (.+?)(?:\s*\(([^()]+)\))?$/;
-const VANGUARD_KINDS: [RegExp, TradeType][] = [
-  [/^Reversal of /i, 'reversal'],
-  [/^DIV: /, 'dividend'],
-  [/^Cash Account Interest$/i, 'interest'],
-  [/\b(account fee|dealing fee)\b/i, 'fee'],
-  [/\b(regular deposit|deposit via|deposit for|payment by)\b/i, 'deposit'],
-  [/\bcash transfer\b/i, 'transfer'],
-  [/\bwithdrawal\b/i, 'withdrawal'],
+const VANGUARD_KINDS: [RegExp, TradeType, Way][] = [
+  [/^Reversal of /i, 'reversal', 0],
+  [/^DIV: /, 'dividend', 1],
+  [/^Cash Account Interest$/i, 'interest', 1],
+  [/\b(account fee|dealing fee)\b/i, 'fee', -1],
+  [/\b(regular deposit|deposit via|deposit for|payment by)\b/i, 'deposit', 1],
+  [/\bcash transfer\b/i, 'transfer', 0],
+  [/\bwithdrawal\b/i, 'withdrawal', -1],
 ];
 const isTable = (r: string[], columns: string[]) => {
   const names = r.map(normHeader).filter(Boolean);
@@ -203,7 +217,6 @@ function vanguard(rows: string[][]): Ledger | null {
 
   const out: LedgerRow[] = [];
   let final: number | undefined;
-  let recognised = 0;
   for (const { row, cells, raw, list } of tableAt(rows, cashAt, end).rows) {
     const date = day(cells('date'));
     if (!date) {
@@ -216,16 +229,16 @@ function vanguard(rows: string[][]): Ledger | null {
     const [details, amount, balance] = [cells('details'), parseAmount(cells('amount')), parseAmount(cells('balance'))];
     if (!details || amount === null || balance === null) return null;
     const trade = TRADED.exec(details);
-    const kind = trade ? (trade[1] === 'Bought' ? 'buy' : 'sell') : VANGUARD_KINDS.find(([re]) => re.test(details))?.[1];
-    if (kind) recognised++;
-    if ((kind === 'buy' && amount > 0) || (kind === 'sell' && amount < 0)) return null;
+    const [, kind, way] = trade ? ([undefined, trade[1] === 'Bought' ? 'buy' : 'sell', trade[1] === 'Bought' ? -1 : 1] as const) : (VANGUARD_KINDS.find(([re]) => re.test(details)) ?? []);
+    if (!kind || goesAgainst(amount, way)) return null;
     const known = trades.get(`${date}|${details}`)?.shift();
     // "DIV: VUSA.XLON.GB @ GBP 0.25": the fund it is from.
     const symbol = trade?.[4] ?? /^DIV: ([^.\s]+)\./.exec(details)?.[1];
-    out.push({ row, date, amount, balanceAfter: balance, description: details, tradeType: kind ?? 'other', raw, ...(trade ? { name: trade[3], units: known?.units ?? units(trade[2]!), unitPrice: known?.unitPrice } : {}), ...(symbol ? { symbol } : {}) });
+    out.push({ row, date, amount, balanceAfter: balance, description: details, tradeType: kind, raw, ...(trade ? { name: trade[3], units: known?.units ?? units(trade[2]!), unitPrice: known?.unitPrice } : {}), ...(symbol ? { symbol } : {}) });
   }
-  // The four columns are any bank's too: it is Vanguard's when it says so, or every row is worded its way.
-  const its = tradesAt >= 0 || titled || (recognised === out.length && out.some((r) => ['buy', 'sell', 'dividend'].includes(r.tradeType)));
+  // The four columns are any bank's too, and so are some of its words ("Deposit for…"): it is Vanguard's when
+  // it says so, or has a trade or a dividend as Vanguard words them.
+  const its = tradesAt >= 0 || titled || out.some((r) => ['buy', 'sell', 'dividend'].includes(r.tradeType));
   if (!out.length || !its) return null;
   const ordered = oldestFirst(out, (r) => r);
   if (ordered.some((r, i) => i > 0 && toMinor(ordered[i - 1]!.balanceAfter!) + toMinor(r.amount) !== toMinor(r.balanceAfter!))) return null;
@@ -236,30 +249,57 @@ function vanguard(rows: string[][]): Ledger | null {
 // ─── AJ Bell: its transaction history ────────────────────────────────────────────────────────────
 
 const AJ_BELL = ['date', 'transaction', 'description', 'quantity', 'price', 'amount (gbp)', 'reference'];
-/** What each kind of row does to the cash: out of the account, or into it. */
-const AJ_BELL_KINDS: [RegExp, TradeType, -1 | 1][] = [
+/** What each kind of row is, and what it does to the cash. */
+const AJ_BELL_KINDS: [RegExp, TradeType, Way][] = [
   [/^(purchase|buy|bought)\b/i, 'buy', -1],
   [/^(sale|sell|sold|redemption)\b/i, 'sell', 1],
-  [/\b(dividend|distribution|income)\b/i, 'dividend', 1],
+  [/\b(dividend|distribution)\b|^(fund )?income$/i, 'dividend', 1],
   [/\binterest\b/i, 'interest', 1],
   [/\btax relief\b/i, 'tax-relief', 1],
   [/\b(charge|fee|commission|stamp duty)\b/i, 'fee', -1],
   [/\b(withdrawal|payment out|benefit)\b/i, 'withdrawal', -1],
   [/\b(subscription|contribution|deposit|receipt|payment in|cash in)\b/i, 'deposit', 1],
 ];
+/** Words that turn a kind round, or can: interest charged to you, a dividend spent on more units, tax kept from one, a charge given back. */
+const AJ_BELL_TURNED: [RegExp, TradeType, Way][] = [
+  [/\brefund|\brebate|\brevers|\bcorrect|\badjust|\bcancel|\breturn/i, 'reversal', 0],
+  [/\bre-?invest/i, 'buy', -1],
+  [/\bwith(?:held|holding)\b|\btax\b(?! relief)/i, 'other', -1],
+  [/\b(?:charged|debit)\b/i, 'interest', -1],
+];
+
+interface AjBellKind {
+  tradeType: TradeType;
+  way: Way;
+  /** Only with a sign printed: its words are too easily read the wrong way to go by alone. */
+  signedOnly?: true;
+}
+
+/** What an AJ Bell row is; undefined when not known. */
+function ajBellKind(type: string, name: string): AjBellKind | undefined {
+  const kinds = AJ_BELL_KINDS.filter(([re]) => re.test(type));
+  const [first] = kinds;
+  if (!first) return undefined;
+  const turned = AJ_BELL_TURNED.find(([re]) => re.test(type)) ?? AJ_BELL_TURNED.find(([re]) => /\b(?:withholding tax|tax withheld|refund|reversal|reversed|charged)\b/i.test(name) && re.test(name));
+  if (turned) return { tradeType: turned[1] === 'interest' && first[1] !== 'interest' ? 'other' : turned[1], way: turned[2], signedOnly: true };
+  // "Interest charge" is two kinds, one each way.
+  return kinds.every(([, , way]) => way === first[2]) ? { tradeType: first[1], way: first[2] } : { tradeType: first[1], way: 0, signedOnly: true };
+}
 
 function ajBell(rows: string[][]): Ledger | null {
   const headerIndex = rows.slice(0, 15).findIndex((r) => isTable(r, AJ_BELL));
   if (headerIndex < 0) return null;
-  const read = tableAt(rows, headerIndex).rows.map(({ row, cells, raw }) => ({ row, raw, date: parseFlexibleDate(cells('date'), 'DMY'), type: cells('transaction'), name: cells('description'), amount: parseAmount(cells('amount (gbp)')), units: units(cells('quantity')), price: decimal(cells('price')), reference: cells('reference'), kind: AJ_BELL_KINDS.find(([re]) => re.test(cells('transaction'))) }));
+  const read = tableAt(rows, headerIndex).rows.map(({ row, cells, raw }) => ({ row, raw, date: parseFlexibleDate(cells('date'), 'DMY'), type: cells('transaction'), name: cells('description'), amount: parseAmount(cells('amount (gbp)')), units: units(cells('quantity')), price: decimal(cells('price')), reference: cells('reference'), kind: ajBellKind(cells('transaction'), cells('description')) }));
   if (!read.length || read.some((r) => !r.date || r.amount === null || !r.kind)) return null;
-  // Its amounts are signed, or none is: then what each row is says which way it went.
+  // Its amounts are signed, or none is: then what each row is says which way it went, when that can only be one.
   const signed = read.some((r) => r.amount! < 0);
-  if (signed && read.some((r) => r.amount !== 0 && Math.sign(r.amount!) !== r.kind![2] && (r.kind![1] === 'buy' || r.kind![1] === 'sell'))) return null;
+  if (read.some((r) => (signed ? goesAgainst(r.amount!, r.kind!.way) : r.kind!.signedOnly && r.amount !== 0))) return null;
+  const turned = signed ? [] : read.filter((r) => r.kind!.way === -1 && r.amount !== 0);
+  const problems = turned.length ? [`The file prints no signs. ${turned.length === 1 ? 'A row was' : `${turned.length} rows were`} taken as money out by what ${turned.length === 1 ? 'it says it is' : 'each says it is'} (${[...new Set(turned.map((r) => r.type))].slice(0, 5).join(', ')}), and the rest as money in: check them against the platform.`] : [];
   const out: LedgerRow[] = [];
   for (const r of read) {
-    const [, tradeType, way] = r.kind!;
-    const amount = signed ? r.amount! : way * r.amount!;
+    const { tradeType, way } = r.kind!;
+    const amount = signed || way !== -1 ? r.amount! : -r.amount!;
     let unitPrice: number | undefined;
     if ((tradeType === 'buy' || tradeType === 'sell') && r.units && r.price) {
       // In pounds or in pence: whichever comes to what was paid, within a dealing charge and stamp duty.
@@ -270,7 +310,7 @@ function ajBell(rows: string[][]): Ledger | null {
     }
     out.push({ row: r.row, date: r.date!, amount, description: [r.type, r.name].filter(Boolean).join(' · '), name: r.name || undefined, type: r.type, tradeType, raw: r.raw, ...(r.reference ? { reference: r.reference } : {}), ...(r.units ? { units: r.units } : {}), ...(unitPrice !== undefined ? { unitPrice } : {}) });
   }
-  return { currency: 'GBP', rows: out, notes: [], problems: [] };
+  return { currency: 'GBP', rows: out, notes: [], problems };
 }
 
 const LAYOUTS: { provider: string; detail: string; read: (rows: string[][]) => Ledger | null }[] = [

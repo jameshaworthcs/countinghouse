@@ -88,7 +88,7 @@ export function parseHoldingsCsv(rows: string[][], fileName: string): Extraction
     cost: pick(headers, /^(book cost|cost|total cost|amount invested|cost £|book cost £|cost \(£\)|book cost \(£\))$/),
     gain: pick(headers, /^(gain\/loss|gain \/ loss|profit\/loss|total gain\/loss|gain|gain\/loss £|gain ?\/ ?loss \(£\)|profit\/loss \(£\))$/),
   };
-  // A column headed in pence has every price in pence, whether or not each says so.
+  // A column headed in pence has its prices in pence, whether or not each says so; one that says "£" is in pounds.
   const inPence = col.price >= 0 && /\b(pence|p)\b/.test(headers[col.price]!);
   if (col.name < 0 || col.units < 0 || col.value < 0) return null;
 
@@ -124,7 +124,7 @@ export function parseHoldingsCsv(rows: string[][], fileName: string): Extraction
       ticker: id.ticker ?? null,
       sedol: id.sedol ?? null,
       units: Number.isFinite(units) && units > 0 ? units : null,
-      price: col.price >= 0 ? price(inPence && /\d$/.test(row[col.price] ?? '') ? `${row[col.price]}p` : row[col.price]) : null,
+      price: col.price >= 0 ? price(inPence && /^[^£]*\d$/.test(row[col.price] ?? '') ? `${row[col.price]}p` : row[col.price]) : null,
       value,
       currency: 'GBP',
       assetClass: null,

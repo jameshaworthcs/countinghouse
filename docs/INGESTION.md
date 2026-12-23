@@ -46,7 +46,7 @@ reading failed. Of an export split by currency, the part in that account's curre
 | HSBC CSV (no header) | `hsbc` | Matched by the shape of the first row |
 | first direct and other Date/Description/Amount CSVs | `date-description-amount` | A "Balance" and a "Currency" column are read when it has them. Names no bank, so says nothing about signs: a file for a credit card is read card style on the same rule as an auto-detected mapping (below), with the same warning, and the review page can change the signs back |
 | Trading 212 CSV | `trading-212`, `trading-212-utc` | Both layouts: "Time", and the current one with "Time (UTC)", notes, withholding tax, stamp duty and conversion-fee columns. "Total" is the cash moved (fees and tax included); buys and withdrawals are money out; deposits count as contributions, a free-shares promotion as income in the account. UTC times become the UK day and time. A stock split's close and open rows move no cash and are left out. No account type: Invest and Stocks ISA export alike, so the account is the one you upload it to, or your only Trading 212 one |
-| Holdings exports (interactive investor's portfolio export, Hargreaves Lansdown's account summary, and any CSV with a name, quantity and value column but no dates) | `holdings-csv` | One holdings snapshot: units ("Qty", "Units held"…), price (in pence when a price says "p" or its column is headed "Price (pence)", kept in pounds), value, book cost and gain per holding, SEDOL or ticker from the symbol; the account's value is what the holdings are worth (cash is not in the file), and its growth the totals line's gain. Hargreaves Lansdown's gives its cash, total value and day above the columns: used when cash and holdings come to that total (your name and client number are not kept); the wrapper from the file name (`…-ISA.csv`, `…-SIPP.csv`). A "Price Date" (or "Valuation date", "As at") column dates it, when every fund is priced on the same day, and "Unit Price" is a price. With no date in it, it is dated by the date in its file name, else the day the file was saved: an export is made as it is downloaded. It gives no asset classes, so the model takes each fund's from the latest statement that gave one ([FORMULAS.md §1](FORMULAS.md)) |
+| Holdings exports (interactive investor's portfolio export, Hargreaves Lansdown's account summary, and any CSV with a name, quantity and value column but no dates) | `holdings-csv` | One holdings snapshot: units ("Qty", "Units held"…), price (in pence when a price says "p" or its column is headed "Price (pence)", unless the price itself says "£"; kept in pounds), value, book cost and gain per holding, SEDOL or ticker from the symbol; the account's value is what the holdings are worth (cash is not in the file), and its growth the totals line's gain. Hargreaves Lansdown's gives its cash, total value and day above the columns: used when cash and holdings come to that total (your name and client number are not kept); the wrapper from the file name (`…-ISA.csv`, `…-SIPP.csv`). A "Price Date" (or "Valuation date", "As at") column dates it, when every fund is priced on the same day, and "Unit Price" is a price. With no date in it, it is dated by the date in its file name, else the day the file was saved: an export is made as it is downloaded. It gives no asset classes, so the model takes each fund's from the latest statement that gave one ([FORMULAS.md §1](FORMULAS.md)) |
 | Fund trade histories (a pension provider's "Trade Date, Transaction Type, Fund name, Value, Traded Units, Trade Price") | `pension-csv` | One row per trade, oldest first. The description is the type and the fund ("Contribution · Global Equity Fund"), the type is kept as the type and the fund as the payee, and the units (signed), price and fund as the row's `attributes`. A total line per fund ("Overall Total", no date) gives the units held: the rows are checked against it, and when every fund's rows add up to it the file is the account's whole history, so its period runs to the day it was downloaded (the date in its file name, else the day it was saved) rather than to its last trade. Rows that miss a total are named in a note |
 | Investment platforms' lists: Freetrade's activity feed, Vanguard's cash and investment transactions, AJ Bell's transaction history | `investment-csv` | "Investment platforms' lists", below |
 | Contribution summaries ("Contributor, Contribution Type, Contribution Amount", no dates) | `pension-csv` | What you ("You") and your employer ("Your Employer") paid in, one figure per row (`pension_contribution_employee`, `pension_contribution_employer`), as at the day it was downloaded. A file name that says "tax year to date" (or "ytd", "this year") makes them that tax year's so far (6 April to that day); otherwise they are since the start, with no tax year ([DATA_FORMAT.md](DATA_FORMAT.md)). Uploaded to a pension account, they are its figures |
@@ -91,23 +91,29 @@ A platform's own list of trades, dividends and money in and out, in a layout who
 known (`src/server/ingest/investment-csv.ts`, `investment-csv-1`). A profile you saved for the file goes
 first; one no layout here fits is mapped like any other CSV.
 
-- **Each row is the cash it moved**, signed by what the row says it is, dated by the UK's day. The trade
+- **Each row is the cash it moved**, with the sign the file prints, dated by the UK's day. Where a file
+  prints none, the sign is what the row says it is (below). The trade
   is kept beside it in `attributes`: `tradeType` (`buy`, `sell`, `free-share`, `dividend`, `interest`,
   `deposit`, `withdrawal`, `transfer`, `fee`, `tax-relief`, `reversal`, `other`), `symbol`, `isin` or
   `sedol`, `units` and `unitPrice` (in the account's currency, pence made pounds), `fee` (stamp duty and
   conversion, counted in the amount already) and `taxWithheld`, each only when the file gives it.
-- **A file is read whole or not at all.** A kind of row the layout does not know, an amount that goes the
-  wrong way for its kind, or a balance that does not follow leaves the file to be mapped.
-- **Freetrade**: the activity feed, with its older and newer column names. A share given to you moves no
+- **A file is read whole or not at all.** A kind of row the layout does not know, a printed sign that is not
+  its kind's (a dividend of -£1.20, a charge of +£3.00), or a balance that does not follow leaves the file to
+  be mapped. A printed minus is never dropped.
+- **Freetrade**: the activity feed, with its older and newer column names. It prints no signs, and says which
+  way each entry went in columns of its own (its type, and "Buy / Sell"), so that is no guess and no warning. A share given to you moves no
   cash, so its amount is £0.00, with its price that day kept. Monthly statements and tax certificates in
   the feed are left out, and said. A trade whose units and price do not come to what it moved is a
   warning, so the import waits for you.
 - **Vanguard**: the "Cash Transactions" table, whose balance is the account's cash and must follow row
   by row, with units and prices from the "Investment Transactions" table when the file has it. Its four
   columns (Date, Details, Amount, Balance) are any bank's, so without either title every row must be
-  worded as Vanguard words them.
+  worded as Vanguard words them, with a trade or a dividend among them.
 - **AJ Bell**: Date, Transaction, Description, Quantity, Price, Amount (GBP), Reference, signed or not,
-  with prices in pounds or pence, whichever comes to the amount. Written from its published description,
+  with prices in pounds or pence, whichever comes to the amount. With no signs, money out is worked out from the
+  words of each row, and a warning says so, so the import waits for you. Words that can go either way
+  ("Dividend reinvestment", "Interest charged", "Withholding tax", a refund or a reversal) are never guessed: with
+  no sign on them the file is left to be mapped, and with one it has to be the way they go ("Interest charged" of +£1.50 is not). Written from its published description,
   not yet from a real export: another set of columns is mapped as before.
 
 ### Adding a bank's CSV layout

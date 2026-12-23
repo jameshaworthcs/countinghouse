@@ -59,6 +59,15 @@ describe('Freetrade’s activity feed', () => {
     expect(read(feed(...FEED, gbp({ Title: 'Split', Type: 'STOCK_SPLIT', Timestamp: '2026-06-01T10:00:00.000Z', 'Total Amount': '0' })))).toBeNull();
     expect(read(feed(...FEED).replace('Buy / Sell', 'Side'))).toBeNull();
   });
+
+  it('never makes a minus a payment to you: a sign its kind does not have leaves the file to be mapped', () => {
+    const minus = (what: string) => read(feed(...FEED.map((r) => (r.Type === what || r['Order ID'] === what ? { ...r, 'Total Amount': `-${r['Total Amount']!}` } : r))));
+    for (const what of ['DIVIDEND', 'TOP_UP', 'ord-3']) expect([what, minus(what)]).toEqual([what, null]);
+    expect(read(feed(gbp({ Title: 'Interest', Type: 'INTEREST_FROM_CASH', Timestamp: '2026-07-10T09:00:00.000Z', 'Total Amount': '-0.50' })))).toBeNull();
+    // Money out printed as such is what it says.
+    expect(minus('ord-2')!.extraction.accounts[0]!.transactions[2]!.amount).toBe(-101.05);
+    expect(rowsOf(feed(...FEED, gbp({ Title: 'Withdrawal', Type: 'WITHDRAWAL', Timestamp: '2026-08-02T09:00:00.000Z', 'Total Amount': '-10.00' })))).toBeUndefined();
+  });
 });
 
 const VANGUARD = [
@@ -97,6 +106,15 @@ describe('Vanguard’s transactions', () => {
     expect(read('Date,Details,Amount,Balance\n01/06/2026,SALARY,500.00,500.00\n03/06/2026,SHOP,-5.00,495.00\n')).toBeNull();
   });
 
+  it('are left to be mapped with a kind of row not known, or money going the wrong way for its kind', () => {
+    // Every balance still follows: only the words, or the sign, are not what they should be.
+    expect(read(VANGUARD.replace('Cash Account Interest', 'Something new'))).toBeNull();
+    expect(read(VANGUARD.replace('30/06/2026,Cash Account Interest,0.12,216.32', '30/06/2026,Cash Account Interest,-0.12,216.08').replace('Balance,216.32', 'Balance,216.08'))).toBeNull();
+    expect(read(VANGUARD.replace('30/06/2026,Cash Account Interest,0.12,216.32', '30/06/2026,Reversal of Account Fee,0.12,216.32'))!.extraction.accounts[0]!.transactions.at(-1)!.attributes).toMatchObject({ tradeType: 'reversal' });
+    expect(read('Cash Transactions\nDate,Details,Amount,Balance\n01/06/2026,Something new,-10.00,90.00\n02/06/2026,Regular Deposit,20.00,110.00\n')).toBeNull();
+    expect(read('Date,Details,Amount,Balance\n01/06/2026,CASH WITHDRAWAL,-10.00,90.00\n02/06/2026,DEPOSIT FOR RENT,20.00,110.00\n')).toBeNull();
+  });
+
   it('are left to be mapped when a balance does not follow, or the last is not the one under them', () => {
     expect(read(VANGUARD.replace('-4.00,115.20', '-4.01,115.20'))).toBeNull();
     expect(read(VANGUARD.replace('Balance,216.32', 'Balance,216.33'))).toBeNull();
@@ -126,6 +144,36 @@ describe('AJ Bell’s transaction history', () => {
     expect(read(AJ.replace('258.70', '458.70'))).toBeNull();
     expect(read(AJ.replace('Reference', 'Ref'))).toBeNull();
   });
+
+  const also = (type: string, amount: string, signed = false, name = 'Example Foods plc') => read(`${signed ? AJ.replace('258.70', '-258.70') : AJ}\n26/06/2026,${type},${name},,,${amount},X-1`);
+  const kindOf = (l: ReturnType<typeof read>) => [l?.extraction.accounts[0]!.transactions.at(-1)!.amount, l?.extraction.accounts[0]!.transactions.at(-1)!.attributes!.tradeType];
+  it.each<[string, string, number, string]>([
+    ['Dividend reinvestment', '-12.00', -12, 'buy'],
+    ['Interest charged', '-1.50', -1.5, 'interest'],
+    ['Interest charge', '-1.50', -1.5, 'interest'],
+    ['Withholding tax on dividend', '-1.80', -1.8, 'other'],
+    ['Refund of charge', '3.00', 3, 'reversal'],
+    ['Dividend reversal', '-4.20', -4.2, 'reversal'],
+  ])('“%s” could be money in or out: with no sign it is not guessed, and with one it is what it says', (type, printed, amount, tradeType) => {
+    expect(also(type, printed.replace('-', ''))).toBeNull();
+    expect(kindOf(also(type, printed, true))).toEqual([amount, tradeType]);
+  });
+
+  it('a sign against its kind leaves the file to be mapped, for every kind', () => {
+    for (const [type, amount] of [['Subscription', '-500.00'], ['Dividend', '-4.20'], ['Interest', '-0.10'], ['Charge', '3.00'], ['Withdrawal', '20.00'], ['Interest charged', '1.50'], ['Dividend reinvestment', '12.00'], ['Withholding tax on dividend', '1.80']]) expect([type, also(type!, amount!, true)]).toEqual([type, null]);
+    // Words in what it was for turn it round too; a fund's name does not.
+    expect(also('Dividend', '1.80', false, 'Withholding tax: Example Foods')).toBeNull();
+    expect(kindOf(also('Dividend', '1.80', false, 'Example Absolute Return Fund'))).toEqual([1.8, 'dividend']);
+    // An income payment from a pension is not a fund's income.
+    expect(also('Income drawdown payment', '100.00')).toBeNull();
+  });
+
+  it('says when it worked the signs out, so the import waits for a look', () => {
+    expect(read(AJ)!.problems).toEqual(['The file prints no signs. A row was taken as money out by what it says it is (Purchase), and the rest as money in: check them against the platform.']);
+    expect(read(AJ.replace('258.70', '-258.70'))!.problems).toEqual([]);
+    // All money in, as printed: nothing was turned round.
+    expect(read(AJ.split('\n').filter((l) => !/Purchase/.test(l)).join('\n'))!.problems).toEqual([]);
+  });
 });
 
 describe('Hargreaves Lansdown’s holdings', () => {
@@ -151,6 +199,8 @@ describe('Hargreaves Lansdown’s holdings', () => {
     expect(parse(HL().replace(',250.10,', ',250.10p,')).accounts[0]!.holdings[0]!.price).toBe(2.501);
     expect(parse(HL('Price (£)').replace(',250.10,', ',2.501,')).accounts[0]!.holdings[0]!.price).toBe(2.501);
     expect(parse(HL('Price').replace(',250.10,', ',£2.501,')).accounts[0]!.holdings[0]!.price).toBe(2.501);
+    // A price that says it is in pounds is, whatever its column is headed.
+    expect(parse(HL().replace(',250.10,', ',£2.501,')).accounts[0]!.holdings[0]!.price).toBe(2.501);
   });
 
   it('are the account’s, with the cash, total and day given above them when they add up', () => {
@@ -177,6 +227,8 @@ describe('uploaded', () => {
     expect(r.draft!.sections[0]!.target).toEqual({ mode: 'existing', accountId: 'ft' });
     await app.svc.commit(r.id);
     expect(app.store.transactions('ft').find((t) => t.sourceId === 'ord-2')).toMatchObject({ amount: -101.05, attributes: { tradeType: 'buy', units: 10, unitPrice: 10, fee: 1.05 } });
+    const aj = await app.upload('aj-bell.csv', Buffer.from(AJ));
+    expect(app.svc.readiness(aj).reasons).toContain('warnings from reading the document');
     const v = await app.upload('transactions.csv', Buffer.from(VANGUARD));
     expect(v.draft!.sections[0]).toMatchObject({ target: { mode: 'existing', accountId: 'van' }, cashLedger: true, cash: 216.32 });
     expect(app.svc.readiness(v)).toEqual({ ready: true, reasons: [] });
