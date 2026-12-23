@@ -127,13 +127,19 @@ export const CGT_PROBLEMS = [
   'unknown-cost',
   'missing-rate',
   'rate-fallback',
+  'rate-unverified',
   'split-ratio',
+  'split-not-recorded',
   'corporate-action',
   'unread-trade',
   'identity',
   'units-mismatch',
+  'missing-disposal',
   'window-open',
+  'price-gap',
+  'platform-differs',
   'cost-with-no-holding',
+  'unmatched-record',
 ] as const;
 export type CgtProblemCode = (typeof CGT_PROBLEMS)[number];
 

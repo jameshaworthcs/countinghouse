@@ -2138,13 +2138,16 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   refund in the summer is usually the year before's.
 - **SA108** (shares and funds), needed when gains before losses are over the exempt amount, proceeds (crypto's
   with them) are over £50,000, there is a loss to claim, or you say you sold something else. Boxes 23 to 27
-  come from one of these, the first there is:
-  1. your trades, when every sale of the year is worked out and nothing is left to check (§23). Box 25 is what was
-     sold cost with the costs of buying and selling, so box 24 less box 25 is box 26 less box 27. A platform's own
-     figures are only noted beside them;
-  2. a platform's own figures for the year, always to check: it knows its own account alone;
-  3. the part your trades give, to check, each thing missing said once. A gain that cannot be worked out is left out
+  are your taxable accounts' added up, each by one of these (§23, "A year, account by account"):
+  1. its trades, when every sale of its year is worked out. Box 25 is what was sold cost with the costs of buying and
+     selling, so box 24 less box 25 is box 26 less box 27. Its platform's own figures are only noted beside them;
+  2. else its platform's own figures for the year, always to check: it knows its own account alone;
+  3. else the part its trades give, to check, each thing missing said once. A gain that cannot be worked out is left out
      and said, never put at the whole proceeds, and a box with nothing known in it is empty.
+
+  Box 24 and the limit on proceeds are what every sale raised before the costs of selling, whichever of these its gain is from.
+  A sale missing altogether (a share a platform no longer holds) leaves the page to check, and TR 2's Q7 open, in a year
+  with no other sale too.
 
   When you say you sold something that is not in your records, the page is outside what the app works out until you add those
   sales (`cgt.json`) or give all five boxes yourself.
@@ -3511,18 +3514,25 @@ no crypto account and not a company's. A trade's day is the day it was made (`tr
 - **One pool for each share**, across all those accounts, by its ISIN. A row with none goes by its SEDOL (a UK
   share's is inside its ISIN), its ticker or its name, when another record of yours gives that beside one ISIN; a
   code that goes with two is said, and the gain is not worked out.
-- **A purchase's cost** = the cash that moved, which has its fees and stamp duty in it. A share given to you cost its
-  units at that day's price; with no price, its cost is not known.
-- **A sale's gross proceeds** = the cash + fees + tax. With neither given, its units at their price, when that is
-  over the cash by at most 10%: the rest is the fee. Net proceeds = gross less those costs.
+- **A purchase's cost** = the cash that moved, which has its fees and stamp duty in it.
+- **A share given to you** cost its units at that day's price; with no price, its cost is not known. No money moved, so nothing in
+  the row shows which way round its platform printed its exchange rate. The rate published for the day is taken, and settles
+  it; a platform's more than 5% from that, whichever way round it is read, is to check. With none published, the platform's
+  is taken, the way round nearest to any other rate known (Settings', or a later one), always to check.
+- **A sale's gross proceeds** = the cash + the fees and tax its row gives. Net proceeds = gross less those. A charge is never made
+  up from a price, which may only be rounded: when units at their price are more than £25 and more than 1% from what came
+  in, and no charge is given, what came in is counted and the sale is to check. So is one with a charge in a currency its row gives no rate for.
 - **In pounds**, each at its own day's rate (§2, "Exchange rates"; CG78310). An amount already in pounds for a share
-  priced in dollars is at the platform's own rate that day. No rate: the gain is not known. A rate that is not one
-  published for the day (Settings', or the nearest): worked out, and to check.
+  priced in dollars is at the platform's own rate that day, which the money bears out. No rate: the gain is not known. A published rate
+  stands for a day up to 4 days after its own (a weekend with bank holidays beside it). One carried further, a month's
+  rate among them, or one that is not published for the day at all (Settings', or a later one): worked out, and to check. This is stricter
+  than the 31 days of §2: a return is to be right to the day.
 - **A joint account's** units, gross proceeds, fees and cost are your share, each rounded on its running total, so that
   what was all sold leaves nothing.
-- **Splits**: new units ÷ old, from a platform's two rows as the simplest ratio both allow (3 for 2, 1 for 10; one such as 21
-  for 2 is no split's, and is said). One that several accounts record within 7 days is one split. A share's new
-  ISIN after a consolidation is the same share.
+- **Splits**: new units ÷ old, all of a share's lots on an account and a day added up on each side, as the simplest ratio both allow
+  (3 for 2, 1 for 10; one such as 21 for 2 is no split's, and is said). One that several accounts record within 7 days is one
+  split. A share's new ISIN after a consolidation is the same share. Trading 212 exports imported before `csv-3` left the
+  rows out: those are read from the document kept with the import, counted, and to check until you record them (DATA_FORMAT.md, "Trades").
 
 **Matching** (`matchShares`). A day's purchases are one purchase and its sales one disposal. Then:
 
@@ -3550,10 +3560,35 @@ rounds at.
 | `split-ratio`, `corporate-action` | the units after it are not known, until a split or a `whole` opening holding is given |
 | `identity`, `unread-trade` | a code of two shares; a sale that does not say what or how many |
 
-Worked out, and to check: `rate-fallback`; `units-mismatch` (an account's trades do not come to the units in its last
-holdings snapshot within its rows, by more than 0.005 and 0.1%); `window-open` (the 30 days after a sale are not up);
-`cost-with-no-holding` (a fund's income on a day none was held); an unread purchase, or a platform's figure for an
-account whose sales are not here.
+Worked out, and to check:
+
+| | |
+|---|---|
+| `rate-fallback`, `rate-unverified` | a rate not published for the day or the 4 before it; a platform's own that no money bears out |
+| `price-gap` | a sale's price and what it brought are apart, or a charge on it is in no known money |
+| `missing-disposal` | a platform holds fewer of a share than the account's trades leave, or none: a sale is missing. On every year from when the two last agreed (else the first trade) to that day, whether or not it has another sale |
+| `units-mismatch` | it holds more: a purchase or a split is missing. On what the pool gave since the two last agreed |
+| `window-open` | the 30 days after a sale are not up, or some taxable account's records do not show them |
+| `split-not-recorded` | a split only a stored document shows, or an older export whose file is not there to look in |
+| `cost-with-no-holding`, `unmatched-record` | income you gave on a day none was held; a record of yours of no share here |
+| `platform-differs` | an account's trades and its platform's own figures are more than £1 apart |
+
+- **Held against traded** (`AccountRecords.apart`): for every share an account traded, by its last holdings snapshot no later than its
+  records reach (its last row, or the last day a document or your word covers, §3), at the end of that day or its start, within the
+  greater of 0.005 and 0.1%. A holding listed with no code is the share whose name it is near, else the one traded in just its units. A share not listed is held at none, unless the list comes to under 98% of the account's
+  value that day, so is a part of it. Two accounts apart by the same units opposite ways are a move between them, and agree. With an opening
+  holding or a sale you gave, only where one account alone has the share.
+- **The 30 days** (`notReaching`): once the calendar has passed them, every taxable account open in them must have them covered (§3): a
+  sale can be bought back in any. A later holdings snapshot with just the units its trades come to shows that nothing was
+  bought and kept; an account with no trades at all goes by a later value.
+
+**A year, account by account** (`cgtYear`). An account whose sales in the year all have a gain counts by them, and a platform's own figures
+for it are only compared. One with a sale that has none, or that says nothing of what was sold, counts by its platform's figures for the
+year when there are any, in place of what is known of its sales; so does one with figures and no sales here. The accounts are added
+up: a figure for one never touches another's. A share sold on one day from two of them is shared between them by units. A figure that says
+nothing of which account it is of is counted only when there are no trades to have it already, and is said. All of a share sold on one day is one disposal
+for box 23, a sale you gave with its own cost among them. A platform's figure has no days of its own: in 2024/25 it is taxed as if made
+from 30 October. An ISA's or a pension's figures are left out.
 
 **A year** (`cgtYearTax`), with `G` its gains, `L` its losses, `A` the exempt amount and `B` earlier years' losses:
 
@@ -3575,7 +3610,8 @@ now = `min(loss, max(0, net so far − A))`. A sale of it in the last 30 days is
 back in a taxable account are matched with it. With a gain so far not known, nothing is said to be left.
 
 **Tested** (`tests/cgt.test.ts`, `tests/cgt-sa108.test.ts`, `tests/company-scope.test.ts`): HMRC's examples (HS284, CG51560);
-each rule and its order; splits, before, between and after a sale and what is bought back; every unknown; ISAs, pensions and
+each rule and its order; splits, before, between and after a sale and what is bought back, in lots, and from a stored document; every
+unknown and every check; platforms' figures beside trades, account by account; ISAs, pensions and
 companies apart; rates by leg; joint shares; the boxes, the questions and the triggers; and as properties over any history,
 that every unit and penny is somewhere once, that with all of it sold the gains are what came in less what went out, that the pool
 is touched only when nothing nearer is left, that the order and grouping of rows change nothing, and that a split told in

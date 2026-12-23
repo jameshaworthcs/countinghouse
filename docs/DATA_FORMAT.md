@@ -291,8 +291,12 @@ never guessed.
 - Read trades with `tradeOf(row)`: the one recorded, else what the row's source describes. Imports do not
   write `trade` yet, so a row imported since format v13 has none of its own and reads the same through it.
 - Trading 212 prints a stock split as two rows, both recorded at `amount` 0: `splitPart(raw)` says which has the
-  units before it and which those after, and the ratio is worked out from the two (FORMULAS.md §23). An import
-  from before this left them out; the same export imported again adds them.
+  units before it and which those after, and the ratio is worked out from the two (FORMULAS.md §23).
+- An import from before `csv-3` left those rows out, and nothing needs importing again for them. The Capital Gains
+  Tax working finds them in the document the import kept (`src/server/ingest/archived-splits.ts`), counts them, and
+  says they are not in your records until they are. Reading that document again (Import → History → *Read it
+  again*; for a CSV, on this machine) lists the two rows, and adding them records them with their columns (`raw`).
+  Uploading the same file does nothing: it is one you have already.
 - Capital Gains Tax reads them all, with what you gave in `cgt.json` (below).
 
 ## balances/&lt;account&gt;.jsonl
@@ -764,7 +768,10 @@ hex digits), `createdAt`, `updatedAt`, a `note?`, and by its `kind`:
 | `prior_loss` | `taxYear`, `amountGbp` | an allowable loss of that year that you told HMRC of and had not used by the end of it. One a year; it stands for what your trades show of that year's loss |
 
 "The holding" is `instrumentKey` (an ISIN, a ticker, or a key as the working gives it: `sedol:B0XMPL1`,
-`symbol:EXA`, `name:example fund`), with `isin?` and `name?`. No format change: a new optional file.
+`symbol:EXA`, `name:example fund`) or its whole name, with `isin?` and `name?`. The API keeps it under the key the share
+goes by in your trades and holdings, and refuses a split or a fund's income for one that is not there (422); a
+holding from before or a sale may be of a share nothing else has. A record in the file that is of no share here counts for
+nothing, and the working says so. No format change: a new optional file.
 
 ## earmarks.json
 

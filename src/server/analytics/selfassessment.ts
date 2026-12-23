@@ -317,9 +317,11 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   const crypto = giaSales.filter((t) => store.account(t.accountId)?.type === 'crypto');
   const exempt = toMinor(params.cgtAnnualExemptAmount);
   const proceedsLimit = params.cgtReportingProceeds ?? params.cgtAnnualExemptAmount * 4;
-  const grossMinor = byTrades ? cg.grossMinor + mySumGbp(store, crypto) : mySumGbp(store, giaSales);
+  // Before the costs of selling, whoever's gains are counted: what the limit is on (TMA 1970 s8C).
+  const grossMinor = cg.disposals.length ? cg.grossMinor + mySumGbp(store, crypto) : mySumGbp(store, giaSales);
+  const lacking = cg.disposals.length ? cg.problems : cg.problems.filter((p) => p.code !== 'unread-trade');
   const netMinor = cg.gainsMinor - cg.lossesMinor;
-  if (giaSales.length || cg.disposals.length || cg.basis === 'platform') {
+  if (giaSales.length || cg.disposals.length || lacking.length || cg.basis === 'platform') {
     const done = cg.basis === 'trades' && !crypto.length;
     const past = cgtLossBoxes(store, ty, cg.gainsMinor, cg.lossesMinor);
     const limits = `The annual exempt amount is ${formatMoney(params.cgtAnnualExemptAmount, { decimals: 0 })}; you must report if gains exceed it, or, if you are registered for Self Assessment, if total sale proceeds exceed ${formatMoney(proceedsLimit, { decimals: 0 })}.`;
@@ -335,13 +337,13 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
         ...currencyNotes((id) => id === 'sales' || id === 'gains' || id === 'losses'),
         ...(byTrades
           ? [`${cg.count} ${cg.count === 1 ? 'disposal' : 'disposals'} for ${formatMoney(fromMinor(cg.grossMinor))}: ${formatMoney(fromMinor(cg.gainsMinor))} of gains and ${formatMoney(fromMinor(cg.lossesMinor))} of losses${done ? '' : ' worked out so far'}.`, ...cg.problems.map((p) => p.text), ...(past.check ? [past.check] : []), ...(crypto.length ? ['Gains on crypto are not worked out here.'] : []), limits]
-          : [`Gains are not calculated here${giaSales.length ? ': these sales do not say what was sold and how many units' : ''}. ${limits}`]),
+          : [...lacking.map((p) => p.text), `Gains are not calculated here${giaSales.length ? ': these sales do not say what was sold and how many units' : ''}. ${limits}`]),
       ],
       sources: byTrades
-        ? disposalTraces(store, cg, (d) => d.gain).map((t) => ({ type: 'transaction' as const, id: t.ref?.id ?? t.disposal!.id, date: t.date!, label: t.label, ...(t.amount === undefined ? {} : { amount: t.amount }) }))
+        ? disposalTraces(store, cg, (d) => d.gain, undefined, { gains: true }).map((t) => ({ type: 'transaction' as const, id: t.ref?.id ?? t.disposal!.id, date: t.date!, label: t.label, ...(t.amount === undefined ? {} : { amount: t.amount }) }))
         : giaSales.slice(0, 30).map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: withShareText(t.description, store.account(t.accountId)), amount: myRowPounds(store, t) })),
     });
-    const said = `${formatMoney(fromMinor(cg.gainsMinor))} of gains${cg.lossesMinor ? ` and ${formatMoney(fromMinor(cg.lossesMinor))} of losses` : ''}${cg.basis === 'part' ? ', with some sales not worked out' : cg.basis === 'platform' ? ', by your platform’s own figures' : ''}`;
+    const said = `${formatMoney(fromMinor(cg.gainsMinor))} of gains${cg.lossesMinor ? ` and ${formatMoney(fromMinor(cg.lossesMinor))} of losses` : ''}${cg.basis === 'part' ? `, ${cg.platform.length ? 'some of it by a platform’s own figures, and ' : 'with '}something still to check` : cg.basis === 'platform' ? ', by your platform’s own figures' : ''}`;
     const allowance = formatMoney(params.cgtAnnualExemptAmount, { decimals: 0 });
     if (netMinor > exempt) {
       // Losses of earlier years bring them down to the exempt amount: then there is no tax to tell HMRC of by itself.

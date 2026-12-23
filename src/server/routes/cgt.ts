@@ -7,7 +7,7 @@ import { formatDate, today, type ISODate } from '../../shared/dates';
 import { fromMinor, toMinor } from '../../shared/money';
 import { CgtAdjustmentInputSchema, CgtAdjustmentSchema, type CgtAdjustmentInput } from '../../shared/schema';
 import { parseTaxYear, TAX_YEAR_PARAMS, taxYearOf, taxYearParams, type TaxYear } from '../../shared/uk';
-import { cgtHoldings, cgtView, type CgtIncome } from '../analytics/cgt';
+import { cgtHoldings, cgtShare, cgtView, type CgtIncome } from '../analytics/cgt';
 import { agentTokenOf as tokenOf, readJson, type AppContext } from '../context';
 import { nowISO, randomHex } from '../fsutil';
 import { StoreError } from '../store';
@@ -53,11 +53,25 @@ export function cgtRoutes(ctx: AppContext): Hono {
     return { basicBandLeft: fromMinor(Math.max(0, limit - toMinor(band.taxable))), basis: band.basis };
   };
 
+  /**
+   * A record under the key its share goes by here, whichever way it was named. One of no share here is refused,
+   * but for a holding from before or a sale, which may be all there is of it: it would change nothing, unseen.
+   */
+  const named = (a: CgtAdjustmentInput): CgtAdjustmentInput => {
+    if (a.kind === 'prior_loss') return a;
+    const share = cgtShare(store, a);
+    if (share.known) return { ...a, instrumentKey: share.key, ...(share.isin ? { isin: share.isin } : {}), name: a.name ?? share.name };
+    if (share.problem) throw new StoreError(`${share.problem} Give its ISIN.`, 422);
+    if (a.kind === 'opening_pool' || a.kind === 'manual_disposal') return a;
+    throw new StoreError(`No share in your trades or holdings goes by “${a.instrumentKey}”. Give its ISIN, its ticker or its whole name, or a key GET /api/cgt/adjustments lists.`, 422);
+  };
+
   app.get('/adjustments', (c) => c.json({ adjustments: store.cgtAdjustments, holdings: cgtHoldings(store) } satisfies CgtAdjustmentsResponse));
 
   app.post('/adjustments', async (c) => {
     ownerOnly(c);
-    const input = await readJson(c, CgtAdjustmentInputSchema);
+    const given = await readJson(c, CgtAdjustmentInputSchema);
+    const input = named(given);
     const stamp = nowISO();
     const record = CgtAdjustmentSchema.parse({ id: `cga_${randomHex(6)}`, ...input, createdAt: stamp, updatedAt: stamp });
     await store.updateCgtAdjustments((current) => {
