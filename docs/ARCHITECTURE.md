@@ -123,9 +123,14 @@ The equations are in [FORMULAS.md](FORMULAS.md); the rules for writing these rec
   figure in pounds goes through `fx.ts`:
   - `FxBook` holds each currency's rates by day, from `fx.rates` research, else the one in Settings.
     `fxBookOf(store)` works it out once until the store's research or settings change.
+  - A published rate stands for 31 days after its own; past that a day takes Settings', and no old rate is
+    passed off as the day's.
   - `rowGbp`, `sumGbp` and `figureGbp` give a whole amount at its own day's rate; `myRowGbp`, `mySumGbp` and
     `myFigureGbp` your share of it on a joint account. A figure about you takes the second kind; matching a
     row to something, or money that is one person's (pay, a pension contribution), the first.
+  - `joint-documents.ts` decides whether a joint account's certificate gives all of it or your share, and says
+    what it cannot settle. Documents are held against payments whole and in the account's own currency, and only
+    then turned into pounds and shared.
   - The balance engine gives an account's whole balance in its own currency (`value`) and your share of it in
     pounds at that day's rate (`gbp`).
 - **Research and insights** are written by agent jobs through `records.ts`, with provenance.

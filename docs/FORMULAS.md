@@ -82,45 +82,75 @@ A figure that adds up rows is in pounds, so each row counts at its currency's ra
 | | Rate | Said to be |
 |---|---|---|
 | Pounds | 1 | `gbp` |
-| Published rates recorded (research of kind `fx.rates`), the first on or before *d* | the last on or before *d*: a weekend takes Friday's | `dated`, with the rate's day |
-| Published rates, all after *d* | the first of them | `fallback`, with the rate's day |
-| None published, one in Settings (`settings.fx`) | that one, whatever the day | `fallback` |
-| Neither | none | |
+| A rate published (research of kind `fx.rates`) for *d*, or at most 31 days before it (`FX_RULES.carryDays`) | the last on or before *d*: a weekend takes Friday's, and a monthly series serves | `dated`, with the rate's day |
+| Published ones, all after *d* | the first of them | `fallback`, with the rate's day |
+| None within 31 days before *d*, one in Settings (`settings.fx`) | Settings', whatever the day | `fallback` |
+| None within 31 days before *d*, none in Settings | the last published before *d* | `fallback`, with the rate's day |
+| None published, none in Settings | none | |
 
-- Once a currency has any published rate, the one in Settings is never read for it. So editing today's rate
-  in Settings changes no past figure of that currency: an estate of last June stays what it was.
+- A day a published rate covers never reads Settings. So editing today's rate in Settings changes no figure
+  of such a day: an estate of last June stays what it was.
+- A day long after the last published rate does read it: rates of 2023/24 say nothing of today, and must not
+  hold today's value still. With none in Settings the old one is used, said to be old, and the Overview warns
+  of it when an account in your estate is counted at it today.
 - A day before the first published rate takes the first one, not Settings': it is nearer to the day than
   today's rate is, and does not move. It is not that day's rate, so it is a fallback and says so.
 - A currency has a rate on every day or on none, so what is left out for want of one never depends on dates.
-- On a day two records give, the newer record wins.
+- On a day two records give, the one as of the later day wins (then the one written later): old rates added
+  late never replace newer ones.
+- A document's figure is turned into pounds on the last day it is for, and never after the tax year it is of:
+  a certificate for 2025/26 issued in June is of money paid by 5 April.
 - A row takes its own day's rate, a balance the day it is given for (and a day's opening balance the day
   before's, whose close it is), a price its own day's (§9). So a foreign cash account's change in worth over a
   month is its rows at their days' rates plus what the rate did to the rest of it; in the month's worth split
   that is in the rest (§18).
-- Three places still take Settings' rate alone, whatever is published: Ask's tools (`server/ask-tools.ts`,
-  `inPence`), the month in review's file of payments (`agents/digest.ts`, `monthTransactionsFile`) and the
-  Transactions page's amount bounds (`routes/data.ts`, `filterTransactions`).
+- Two places still take Settings' rate alone, whatever is published: Ask's tools (`server/ask-tools.ts`,
+  `inPence`) and the month in review's file of payments (`agents/digest.ts`, `monthTransactionsFile`).
 
 **Joint accounts** (`shared/ownership.ts`). `Account.ownershipShare` *s* is how much of an account is yours
 (1 when not given; a company's account is always taken whole, and in nothing of yours).
 
 - Your share of an amount is `applyShareMinor(p) = round(p × s)`, half away from zero, of the amount in pounds
-  first. A split payment's lines are rounded cumulatively, so they add up to your share of the row.
+  first.
+- **Rows add up before they are shared.** Each alone, 365 pennies of interest would be £3.65 of yours at a half,
+  or nothing at a third. A total of an account's rows is shared once, when added up (`mySumGbp`). Where each row
+  needs a share of its own (cash flow by month and category), it is what the row adds to your share of the
+  running total of the account's rows of its category, money in and out apart (`sharesOf`). So a stretch of
+  rows of a category is your share of it to a penny, and a row's share is the same in every figure and
+  period. A transfer between your accounts is rounded alone, so its two sides mirror each other. A split
+  payment's lines add up to its row's share.
+- A share that comes to nothing in pence is nothing: never money with no exchange rate.
 - **Your share counts** in: the estate, its groups and history, and an account's value in pounds; income,
   spending, budgets, baselines, regular payments, goals and the month in review; an investment account's value,
   paid in, growth, history and holdings (its return is the same either way); the FSCS check, whose limit is a
   person's; and interest, dividends, sales, gains and losses for the allowances and Self Assessment, where each
   owner is taxed on theirs. Every line of those says "50% share of joint account".
-- A bank's certificate or a platform's statement for a joint account gives all its interest or dividends, and
-  your share of it counts. A dividend voucher naming no account is in your name, so all of it is yours, whatever
-  account it was paid into.
+- **A certificate or statement for a joint account** (`readJoint`, `analytics/joint-documents.ts`) most often
+  gives all its interest or dividends, and your share of it counts; one that gives your share already must not
+  be shared again. An account's documents of one kind are taken together, and settled by the first of these:
+  - its words ("Your 50% share of interest", "your share of"): it is your share, as it is;
+  - the account's payments it is for, within 5p: what they come to is all of it; your share of that is yours
+    already;
+  - less than its payments come to: it cannot be all of it, so it is taken as your share already, and is to
+    check;
+  - otherwise (more than its payments and not your share of them, or no payments to go by): it is taken as all
+    of it, and is to check.
+
+  What is to check is said beside its box on the return, on Self Assessment prep and on Tax → Allowances.
+- **One that names no account** (`jointOwnerOf`), from a provider where an account of yours is joint, is that
+  account's when it is the only one there, else the one whose payments it comes to, whole or your share. Failing
+  that it is not added to payments that count already, and is to check; with no payments there it counts as it
+  is, and says so. Where none is joint, nothing changes.
+- A dividend voucher naming no account is in your name, so all of it is yours, whatever account it was paid
+  into.
 - **The whole amount counts** in: the account's own balance and rows; pay, side income, Child Benefit and Gift
   Aid paid into or out of a joint account, which are one person's; what a joint account pays into your ISA or
   pension, all of which uses your allowance; money set aside (§21), whose pots are made of whole payments;
   matching a row to a document or another row; and lists of rows with their totals (the Transactions page,
   Ask's tools, the To categorise page), which add up the rows they show.
-- Money you move into a joint account leaves the other owner's share of it with them. "Where it went" (§18)
-  says how much, so its items still add up.
+- Money you move into a joint account, or onto a joint mortgage, leaves the other owner's share of it with
+  them, and money out of a joint account into one of yours brings theirs. "Where it went" and the worth split
+  (§18) say how much, so their items still add up.
 - What a joint account pays into your ISA or pension is yours in your share and the rest from outside, in the
   contributions a projection carries on (§3).
 - Invariant (`tests/joint-accounts.test.ts`): a store whose accounts are held half and half gives the figures of
@@ -516,7 +546,7 @@ years), both paths grow at the median:
        account (contributions, trades, fees, income).
      - Prices: research of kind `instrument.prices` for each holding, the last on or before the
        day. A series quoted in another currency is turned into pounds price by price, each at the
-       rate published for its own day (§2), or at most 31 days before it (`rateCarryDays`). A price
+       rate published for its own day (§2), or at most 31 days before it. A price
        with no such rate is left out: at the one rate in Settings it would value the holding wrongly.
        A fund with any prices in pounds goes by those alone. An account in another currency has no
        path. Holdings with no prices may be at most 5% of the value. Good from the latest first
@@ -796,7 +826,9 @@ Deterministic rules with named thresholds (`SIGNAL_RULES` in `analytics/spending
     subscription moves to a new card) is one group; paid from two accounts at once, one per
     account;
   - interval median in a cadence band; ≥ 60% of intervals within ±max(3 days, 35%);
-  - amounts steady (median spread ≤ 25%, or the last three equal);
+  - amounts steady (median spread ≤ 25%, or the last three equal), in the currency they were charged in: the
+    one the merchant charged a card abroad, when every payment has it, else the account's. In pounds a flat $10 a
+    month would change price whenever the dollar moved;
   - active while the last payment is at most 1.6 median intervals old.
 - **Price change:** first and last amounts differ by > 3%, and the last three are equal.
 - **Habit:** ≥ 6 purchases in a category in the last 30 days (≥ 25 of them covered).
@@ -1159,8 +1191,10 @@ employer's form set up to pay into a pension account of yours, checked against t
   the day after it, what is paid in is limited to the money purchase annual allowance, and no earlier
   allowance covers more. In a later year the limit is min(allowance, MPAA). In the year itself it is
   min(allowance, paid in up to that day + MPAA), a statement's yearly total counting as paid after it.
-  Defined benefit pensions, and the alternative annual allowance for them, are not worked out. Until it is
-  set, a note says that the £10,000 applies to anyone who has taken flexible income.
+  Taken on 5 April, nothing in that year came after it: the year keeps its own allowance, whatever a yearly
+  total says, and the limit starts with the next. A day still to come changes nothing until it is here, and a
+  note says when it will. Defined benefit pensions, and the alternative annual allowance for them, are not
+  worked out. Until it is set, a note says that the £10,000 applies to anyone who has taken flexible income.
 
 **Interest that is tax-free** (`taxFreeSavings` in `shared/uk.ts`):
 
@@ -1837,8 +1871,9 @@ From the rows in the month on your cash accounts (current, savings, Premium Bond
   than you paid or lent (a net below nothing), the line reads **Paid back by your company**.
 - **Sent to accounts the app doesn't know**: each part of a row that is not income or spending and
   has no other side among your accounts, by payee (your own Revolut, a transfer to yourself). A transfer
-  between two of your accounts that you own different shares of (into a joint account) is here for the
-  part that became, or was, the other owner's (§2, "Joint accounts").
+  between two of your accounts that you own different shares of (into a joint account, a joint investment
+  account or a joint mortgage, or out of one) is here for the part that became, or was, the other owner's
+  (§2, "Joint accounts"), as "The other owner's share of …"; the item for the other account has your share.
   When more came back from them than went (a withdrawal from an exchange), the net is negative
   and the line reads **Came back from accounts the app doesn't know**.
 - **Not placed**: what is left: a transfer between your accounts whose other side falls in the next
@@ -1875,7 +1910,8 @@ estimated.
 - **The rest** (`other`): the change less the three. It holds borrowing (a loan the estate leaves
   out lent or paid for something), money to or from accounts the app doesn't hold, a transfer whose
   other side falls in another month, what exchange rates did to cash in another currency (§2), and the
-  change in a value resting on a valuation from another time. With only cash accounts, and transfers between them, it is nothing. A row paid for your
+  change in a value resting on a valuation from another time. `otherOwners` is the part of it that moving
+  money into joint accounts left with their other owners (negative), or moving it out brought you. With only cash accounts, and transfers between them, it is nothing. A row paid for your
   company or lent to it is not in left over; its director's loan account (§9) holds it, so the rest
   is nothing for it, and without one it is in the rest (money to an account the app doesn't hold).
 
@@ -2014,9 +2050,13 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   (§2, "Exchange rates"):
   - the one rate in Settings, whatever its day (`q:exchange-rate:USD:0.75`);
   - published rates, each for the payment's own day, with the lowest and highest used, and how old the oldest
-    was when it is more than 5 days (`q:exchange-rate:USD:dated-1a2b3c4d`: the name is of the rates in force in
-    the tax year, so it is asked again when one of them changes, and not when a later one is added);
-  - the first published rate, for payments before it (said to be from after their day).
+    was when it is more than 5 days (`q:exchange-rate:USD:dated-1a2b3c4d`);
+  - the first published rate, for payments before it (`later-…`, said to be from after their day), or an old one
+    with none nearer (`older-…`).
+
+  The name after the kind is of the very rates, and their days, that the year's records are turned into pounds
+  at (`ratesUsed`), whether or not a figure of yours settles some of them. So it is asked again when one of them
+  changes or another is used, never because a rate no figure rests on did, nor as you fill in the return.
 - **Your own figure in its box**, or your answer to its question, settles it: nothing is left out and no rate
   is asked about. No other box does:
   - interest is settled by TR 3 box 2 alone, not by boxes 1 or 3 beside it, and UK dividends by box 4 alone,
@@ -2049,7 +2089,11 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
 - **Foreign dividends on a platform**: each payment carrying an ISIN is split: GB ISINs are UK
   dividends (box 4); the rest go by country, the dividend being the credit plus the withholding tax
   it records (converted at the payment's own exchange rate). Used only when the payments add up to
-  the platform's statement for the year within 5p (or, with no statement, every dividend payment
+  the platform's statement for the year within 5p: whole, and in the account's own currency when the statement
+  is in it, before anything is turned into pounds or shared, since rows rounded or at their own days' rates
+  would no longer come to it. A statement they add up to in a currency with published rates counts by them, each
+  at its own day's rate, here and on Tax → Allowances alike; a joint account's are then your share, on the
+  running total, so the countries add up to it (or, with no statement, every dividend payment
   carries an ISIN and they make up the account's dividends); otherwise they stay in box 4, marked to
   check. With all dividends within £500 they go in TR 3 boxes 6 and 7 (after the foreign tax, which
   is then not credited); above that on the Foreign page (SA106), one row per country, claiming
