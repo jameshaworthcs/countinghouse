@@ -39,6 +39,7 @@ import { spaceMove } from '../../shared/spaces';
 import { hasNumberInDoubt, markNotPrinted, numbersInDoubt } from './account-number';
 import { readEmptyList, readsNothing, type EmptyList } from './empty-list';
 import { GOVUK_ENGINE_VERSION, pdfText, readGovUkPage } from './govuk';
+import { II_PDF_ENGINE_VERSION, readIiTransactions } from './ii-pdf';
 import { PAYSLIP_ENGINE_VERSION, readPayslipPage } from './payslips';
 import { balanceByYou, commitDraft, reuseNewAccounts } from './commit';
 import { linkTransfers } from '../enrich';
@@ -201,12 +202,15 @@ export interface ProcessOptions {
 }
 
 /**
- * A PDF read from its text on this machine: one of HMRC's gov.uk pages (ingest/govuk.ts), or a
- * payslip in a layout known here (ingest/payslips.ts). Null for anything else, which Claude reads.
+ * A PDF read from its text on this machine: one of HMRC's gov.uk pages (ingest/govuk.ts), a payslip in
+ * a layout known here (ingest/payslips.ts), or interactive investor's list of transactions
+ * (ingest/ii-pdf.ts). Null for anything else, which a model reads.
  */
-async function readTextPdf(file: string): Promise<{ extraction: Extraction; engine: 'govuk' | 'payslip'; engineVersion: string; detail: string } | null> {
+async function readTextPdf(file: string): Promise<{ extraction: Extraction; engine: 'govuk' | 'payslip' | 'ii-pdf'; engineVersion: string; detail: string } | null> {
   const text = await pdfText(file, path.dirname(file));
   if (!text) return null;
+  const ii = readIiTransactions(text.layout);
+  if (ii) return { extraction: ii, engine: 'ii-pdf', engineVersion: II_PDF_ENGINE_VERSION, detail: 'interactive investor transactions, read on this machine' };
   const govuk = readGovUkPage(text);
   if (govuk) return { extraction: govuk, engine: 'govuk', engineVersion: GOVUK_ENGINE_VERSION, detail: 'gov.uk page, read on this machine' };
   const payslip = readPayslipPage(text);
@@ -760,7 +764,8 @@ export class ImportService extends EventEmitter {
         engine = 'santander-txt';
         engineVersion = SANTANDER_ENGINE_VERSION;
       } else if (kind === 'pdf' && (local = await readTextPdf(this.work.filePath(record.document)))) {
-        // One of HMRC's gov.uk pages or a known payslip, read from its text on this machine.
+        // Read from its text on this machine. That text is kept, for drafting an empty list's days.
+        await this.readPage(record.document, this.work.filePath(record.document));
         result = { extraction: local.extraction, warnings: [], durationMs: Date.now() - started };
         engine = local.engine;
         engineVersion = local.engineVersion;

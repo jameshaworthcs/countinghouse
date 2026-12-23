@@ -44,11 +44,35 @@ const POSTCODE = /^[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}$/;
 /** Words of a page's controls or its list, in no line of the address: a list filtered or still loading. */
 const NOT_ADDRESS = /\b(LOADING|WAIT|FILTER(S|ED)?|ONLY|SHOW(ING)?|SEARCH|RESULTS?|TRANSACTIONS?|DIVIDENDS?|INTEREST|TRADES?|DEALS?|BUYS?|SELLS?|ORDERS?|TYPE|PENDING|ERROR|PAGE)\b/;
 
-const HEADINGS = 'Date Settlement Date Symbol Sedol Quantity Price Description Reference Debit Credit Running Balance';
-const day = (text: string): ISODate | null => {
+/** The list's column headings, in order. */
+export const HEADINGS = 'Date Settlement Date Symbol Sedol Quantity Price Description Reference Debit Credit Running Balance';
+export const day = (text: string): ISODate | null => {
   const [d, m, y] = text.split('/').map(Number);
   return makeDate(y!, m!, d!);
 };
+
+/** What the lines above a list's headings say, for the page with rows too (./ii-pdf.ts). */
+export type PageHeader = Pick<EmptyList, 'last4' | 'name' | 'currency' | 'from' | 'to' | 'viewedOn'>;
+
+/**
+ * The page's lines from its title to its currency, or null when they are not exactly that: the title,
+ * who it is addressed to, ending on the postcode, then the account, when it was viewed, the range and
+ * the currency. `products`: the account names known.
+ */
+export function readPageHeader(lines: readonly string[], products: readonly string[]): PageHeader | null {
+  if (lines.length < 7 || lines[0] !== 'Transactions') return null;
+  const [accountLine, viewedLine, rangeLine, currencyLine] = lines.slice(-4) as [string, string, string, string];
+  const address = lines.slice(1, -4);
+  if (address.length < 3 || address.length > 7 || !address.every((l) => ADDRESS.test(l) && !NOT_ADDRESS.test(l)) || !POSTCODE.test(address.at(-1)!)) return null;
+  const account = new RegExp(`^\\d*(\\d{4}) ?- ?(${products.join('|')})$`).exec(accountLine);
+  const viewed = /^This page was viewed on (\d{2}\/\d{2}\/\d{4}) \d{1,2}:\d{2} ?[ap]m$/i.exec(viewedLine);
+  const range = /^Date Range: (\d{2}\/\d{2}\/\d{4}) to (\d{2}\/\d{2}\/\d{4})$/.exec(rangeLine);
+  const currency = /^Currency: ([A-Z]{3})$/.exec(currencyLine);
+  if (!account || !viewed || !range || !currency) return null;
+  const [viewedOn, from, to] = [day(viewed[1]!), day(range[1]!), day(range[2]!)];
+  if (!viewedOn || !from || !to || from > to) return null;
+  return { last4: account[1]!, name: account[2]!, currency: currency[1]!, from, to, viewedOn };
+}
 
 /** The page's text as laid out (`pdfText`) → what its empty list says, or null when it is not one. */
 export function readEmptyList(layout: string): EmptyList | null {
@@ -58,19 +82,10 @@ export function readEmptyList(layout: string): EmptyList | null {
     .split(/[\n\f]/)
     .map((l) => l.replace(/\s+/g, ' ').trim())
     .filter(Boolean);
-  if (lines.length < 8 || lines[0] !== 'Transactions') return null;
-  const [accountLine, viewedLine, rangeLine, currencyLine, headings] = lines.slice(-5) as [string, string, string, string, string];
-  // Between the title and the account is only who it is addressed to, ending on the postcode.
-  const address = lines.slice(1, -5);
-  if (headings !== HEADINGS || address.length < 3 || address.length > 7 || !address.every((l) => ADDRESS.test(l) && !NOT_ADDRESS.test(l)) || !POSTCODE.test(address.at(-1)!)) return null;
-  const account = /^\d*(\d{4}) ?- ?(Trading|ISA|SIPP)$/.exec(accountLine);
-  const viewed = /^This page was viewed on (\d{2}\/\d{2}\/\d{4}) \d{1,2}:\d{2} ?[ap]m$/i.exec(viewedLine);
-  const range = /^Date Range: (\d{2}\/\d{2}\/\d{4}) to (\d{2}\/\d{2}\/\d{4})$/.exec(rangeLine);
-  const currency = /^Currency: ([A-Z]{3})$/.exec(currencyLine);
-  if (!account || !viewed || !range || !currency) return null;
-  const [viewedOn, from, to] = [day(viewed[1]!), day(range[1]!), day(range[2]!)];
-  if (!viewedOn || !from || !to || from > to) return null;
-  return { last4: account[1]!, name: account[2]!, type: PRODUCTS[account[2]!]!, currency: currency[1]!, from, to, viewedOn, text: wordsOf(lines.join(' ')) };
+  // The headings end the page: a row, or anything else under them, makes it not one.
+  if (lines.at(-1) !== HEADINGS) return null;
+  const header = readPageHeader(lines.slice(0, -1), Object.keys(PRODUCTS));
+  return header && { ...header, type: PRODUCTS[header.name]!, text: wordsOf(lines.join(' ')) };
 }
 
 /**

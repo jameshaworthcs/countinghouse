@@ -9,7 +9,7 @@ import { z } from 'zod';
 import type { Effort } from './tasks';
 
 /** Deterministic file parsers, offline OCR and sentinel routing values: never a model provider. */
-export const DETERMINISTIC_ENGINES = ['csv', 'ofx', 'qif', 'santander-txt', 'govuk', 'payslip', 'manual'] as const;
+export const DETERMINISTIC_ENGINES = ['csv', 'ofx', 'qif', 'santander-txt', 'govuk', 'payslip', 'ii-pdf', 'manual'] as const;
 export type DeterministicEngine = (typeof DETERMINISTIC_ENGINES)[number];
 
 /** Every built-in non-model engine id stored in data/ or settings.json. */

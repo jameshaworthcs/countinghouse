@@ -2629,7 +2629,7 @@ export type Draft = z.infer<typeof DraftSchema>;
 export const IMPORT_STATUSES = ['queued', 'processing', 'needs_mapping', 'review', 'committed', 'failed', 'discarded'] as const;
 export type ImportStatus = (typeof IMPORT_STATUSES)[number];
 
-export const ENGINE_IDS = ['csv', 'ofx', 'qif', 'santander-txt', 'govuk', 'payslip', 'inference', 'claude-cli', 'claude-api', 'ocr', 'manual'] as const;
+export const ENGINE_IDS = ['csv', 'ofx', 'qif', 'santander-txt', 'govuk', 'payslip', 'ii-pdf', 'inference', 'claude-cli', 'claude-api', 'ocr', 'manual'] as const;
 export const EngineIdSchema = z.union([z.enum(NON_MODEL_ENGINES), ProviderIdSchema]);
 export type EngineId = (typeof ENGINE_IDS)[number] | (string & {});
 

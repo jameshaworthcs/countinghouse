@@ -149,6 +149,37 @@ Claude. A scan, or a layout not known here, goes to Claude as before.
   `tests/fixtures/payslips/` and a test in `tests/payslips.test.ts`. Bump `PAYSLIP_ENGINE_VERSION`
   when a reader changes what it reads.
 
+### interactive investor's transactions
+
+The platform's "Transactions" page saved as a PDF is read by rule from its laid-out text
+(`src/server/ingest/ii-pdf.ts`, engine `ii-pdf`), over any number of pages, for a Trading, ISA or SIPP
+account and a Junior ISA. The page with no rows is read by the same heading checks ("An empty list of
+transactions", below), and neither goes to a model.
+
+- **It is read whole or not at all.** The heading must be exactly the page's own (title, name and
+  address in capitals ending on a postcode, account, when it was viewed, date range, currency), then the
+  eleven column headings. Every row must have each cell under its heading, or "n/a" where there is
+  nothing. An unknown line, a filter, cells run together or another currency's sign gives nothing, and
+  the document goes to a model as before.
+- **Every running balance must follow** from the one beside it by the row's debit or credit, to the
+  penny, oldest first or newest first; so must an opening or closing line. One that does not gives
+  nothing: no half-read page.
+- **A row's date is the "Date" column**, the day the trade was made, never the day it settled. The
+  rest of the trade is kept with the row: `reference`, and in `attributes` the `settlementDate`,
+  `symbol`, `sedol`, `quantity` and `price` (in pounds, whether printed in pounds or pence;
+  `priceCurrency` when it is not the account's). The cells as printed are its `raw`.
+- **Its balance is the cash not invested** (`cash`, with `cashLedger`), never the account's value, which
+  is not on the page: no value is recorded from it.
+- **A wrapped description** is set by the table from the top of its row or level with its middle, so its
+  lines can come before the row's own. Which it is holds for the whole document; when a line could be
+  either row's, nothing is read.
+- **The account** is the number in the page's text, so it is never in doubt ("Account numbers", below).
+  It covers the date range printed, to the day before it was viewed when the range reaches that day,
+  which was not over (or to a row's own day, when one is dated then).
+- The app has no kind of account for a Junior ISA: the draft names it and asks which account it is.
+- A changed layout is a change to `ii-pdf.ts`, with an invented page in `tests/ii-pdf.test.ts`. Bump
+  `II_PDF_ENGINE_VERSION` when it changes what it reads.
+
 ## Documents and screenshots (read by a model)
 
 PDF statements, P60s, interest certificates, pension statements and screenshots of any banking,
@@ -486,6 +517,8 @@ proposes its days (`emptyListSection`, `draft.ts`). One layout is known: interac
   lines before the postcode, in capitals, with none of the words a page's controls or list would
   have): other words in capitals there would be taken for an address. So it is never "ready to
   commit": its days are committed only from its review page, beside the PDF (`ImportService.commit`).
+- **It is read on this machine** (`ii-pdf`, above), with no model. One a model read before that is checked
+  as before:
 - **Every reading kept agrees** (`readsNothing`): no rows, holdings, amounts, tax figures, HMRC
   records, payslips or schedules, at most one account, no other provider, and nothing it says is
   printed that the page's text does not print. The same check is made as it is read, drafted again, and committed.
