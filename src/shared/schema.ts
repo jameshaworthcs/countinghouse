@@ -163,6 +163,13 @@ export const AccountSchema = z.object({
    * rows out of everything personal (docs/ARCHITECTURE.md, "Company accounts"). Absent: yours.
    */
   companyId: SlugSchema.optional(),
+  /**
+   * How much of the account is yours, when it is held jointly: 0.5 for a joint account you own half
+   * of. Absent: all of it. Its balances and rows stay as its documents give them; figures about you
+   * (your estate, your spending, the tax on its interest) count your share (src/shared/ownership.ts,
+   * docs/FORMULAS.md §2, "Joint accounts"). Never on a company's account, which is none of yours.
+   */
+  ownershipShare: z.number().gt(0).lte(1).optional(),
   notes: z.string().optional(),
   attributes: AttributesSchema.optional(),
   createdAt: TimestampSchema,
@@ -380,6 +387,51 @@ export const CompanyLinkSchema = z.object({
 });
 export type CompanyLink = z.infer<typeof CompanyLinkSchema>;
 
+/**
+ * What a row in an investment account did: bought or sold units, was paid a dividend, or changed the
+ * units held with no sale (a split, another corporate action). `fee`: a charge on a named holding.
+ */
+export const TRADE_SIDES = ['buy', 'sell', 'split', 'corporate_action', 'dividend', 'fee'] as const;
+export type TradeSide = (typeof TRADE_SIDES)[number];
+
+/**
+ * A trade in its parts, as its source gives them (docs/DATA_FORMAT.md, "Trades"): what share matching
+ * for Capital Gains Tax reads. Amounts are positive, in the row's own currency; `side` says which way
+ * the units and the money went. The row's `amount` stays the cash that moved: for a purchase it is
+ * `grossAmount` + `fee` + `tax`, for a sale or a dividend `grossAmount` − `fee` − `tax`.
+ */
+export const TradeSchema = z.object({
+  side: z.enum(TRADE_SIDES),
+  /** The ticker or platform symbol, as given. */
+  symbol: z.string().min(1).max(40).optional(),
+  isin: z.string().min(1).max(20).optional(),
+  sedol: z.string().min(1).max(10).optional(),
+  /** The company or fund, as given. */
+  name: z.string().min(1).max(300).optional(),
+  /** Units bought or sold, or that a dividend was paid on: always more than 0. */
+  units: z.number().positive().optional(),
+  /** Price (or dividend) per unit, in `priceCurrency`. */
+  unitPrice: z.number().nonnegative().optional(),
+  /** What `unitPrice` is in. GBX is pence, as London prices are quoted. */
+  priceCurrency: CurrencySchema.optional(),
+  /** Before fees and tax: what the units cost, raised or paid. */
+  grossAmount: MoneySchema.refine((v) => v >= 0, { message: 'A trade’s amounts are not negative' }).optional(),
+  /** Dealing, currency conversion and other fees. */
+  fee: MoneySchema.refine((v) => v >= 0, { message: 'A trade’s amounts are not negative' }).optional(),
+  /** Stamp duty and other taxes on a trade; the tax withheld from a dividend. */
+  tax: MoneySchema.refine((v) => v >= 0, { message: 'A trade’s amounts are not negative' }).optional(),
+  /** The trade's own exchange rate: the row's currency for one unit of `priceCurrency` (0.01 for GBX in pounds). */
+  fxRate: z.number().positive().optional(),
+  /** The day the trade settled; the row's `date` is the day it was made, unless its source gives only this. */
+  settlementDate: ISODateSchema.optional(),
+  /** New units for old, for a split ("4:1"). */
+  splitRatio: z
+    .string()
+    .regex(/^\d+(?:\.\d+)?:\d+(?:\.\d+)?$/, 'Expected new units for old, such as "4:1"')
+    .optional(),
+});
+export type Trade = z.infer<typeof TradeSchema>;
+
 export const TransactionSchema = z.object({
   id: z.string().regex(/^tx_[0-9a-f]{16}$/),
   accountId: SlugSchema,
@@ -423,6 +475,8 @@ export const TransactionSchema = z.object({
   /** Fee charged on this transaction, if reported separately (already included in `amount`). */
   fee: MoneySchema.optional(),
   pending: z.boolean().optional(),
+  /** A row that traded units or was paid on them, in its parts (`TradeSchema`). Read through `tradeOf` (src/shared/trades.ts). */
+  trade: TradeSchema.optional(),
   raw: RawRowSchema.optional(),
   attributes: AttributesSchema.optional(),
   /**
@@ -616,6 +670,8 @@ export const HoldingSchema = z.object({
   costBasis: MoneySchema.optional(),
   /** Gain/loss on this holding as reported. */
   gain: MoneySchema.optional(),
+  /** The part of `gain` that exchange rates made (negative: took), as the provider reports it, for a holding priced in another currency. */
+  fxImpact: MoneySchema.optional(),
   assetClass: z.enum(ASSET_CLASSES).optional(),
   /** Portfolio weight as reported (0-1). */
   weight: z.number().optional(),
@@ -1855,6 +1911,12 @@ export const ProfileSchema = z.object({
   grossSalary: MoneySchema.optional(),
   /** When you plan to stop work: drives the retirement outlook. */
   retirementAge: z.number().int().min(50).max(80).default(67),
+  /**
+   * The day you first took flexible income from a money purchase pension (drawdown income, or a lump
+   * sum that was not all tax-free). From then the money purchase annual allowance applies, with
+   * nothing carried forward (docs/FORMULAS.md §11). Absent: you never have.
+   */
+  pensionFlexiblyAccessedOn: ISODateSchema.optional(),
   /**
    * What you have told the app about an employer's payroll, by the name its payslips give:
    * `payLagMonths` is how many months after the work a timesheet's pay comes (0: the same month).
@@ -3169,6 +3231,16 @@ export const ResearchDataSchemas = {
     listing: z.string().max(200).optional(),
     points: z.array(z.object({ date: ISODateSchema, price: z.number().positive() })).min(1).max(1500),
   }),
+  /**
+   * Published exchange rates on past days: pounds for one unit of `base`, the way round of
+   * `settings.fx`. What an amount in that currency was worth on its own day (docs/FORMULAS.md §2,
+   * "Exchange rates"). Public figures by currency code alone.
+   */
+  'fx.rates': z.object({
+    base: CurrencySchema.refine((c) => c !== 'GBP', { message: 'A rate turns another currency into pounds: the base is not GBP' }),
+    quote: z.literal('GBP'),
+    points: z.array(z.object({ date: ISODateSchema, rate: z.number().positive() })).min(1).max(5000),
+  }),
   /** Interest rates of a provider's savings products. */
   'provider.rates': z.object({
     products: z
@@ -3252,6 +3324,7 @@ export const ResearchInputSchema = z.discriminatedUnion('kind', [
   z.object({ ...researchInputBase, kind: z.literal('instrument.facts'), data: D['instrument.facts'] }),
   z.object({ ...researchInputBase, kind: z.literal('instrument.performance'), data: D['instrument.performance'] }),
   z.object({ ...researchInputBase, kind: z.literal('instrument.prices'), data: D['instrument.prices'] }),
+  z.object({ ...researchInputBase, kind: z.literal('fx.rates'), data: D['fx.rates'] }),
   z.object({ ...researchInputBase, kind: z.literal('provider.rates'), data: D['provider.rates'] }),
   z.object({ ...researchInputBase, kind: z.literal('provider.fees'), data: D['provider.fees'] }),
   z.object({ ...researchInputBase, kind: z.literal('market.outlook'), data: D['market.outlook'] }),
@@ -3262,6 +3335,7 @@ export const ResearchSchema = z.discriminatedUnion('kind', [
   z.object({ ...researchBase, kind: z.literal('instrument.facts'), data: D['instrument.facts'] }),
   z.object({ ...researchBase, kind: z.literal('instrument.performance'), data: D['instrument.performance'] }),
   z.object({ ...researchBase, kind: z.literal('instrument.prices'), data: D['instrument.prices'] }),
+  z.object({ ...researchBase, kind: z.literal('fx.rates'), data: D['fx.rates'] }),
   z.object({ ...researchBase, kind: z.literal('provider.rates'), data: D['provider.rates'] }),
   z.object({ ...researchBase, kind: z.literal('provider.fees'), data: D['provider.fees'] }),
   z.object({ ...researchBase, kind: z.literal('market.outlook'), data: D['market.outlook'] }),

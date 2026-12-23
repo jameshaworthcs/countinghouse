@@ -163,6 +163,11 @@
             "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
             "description": "Stable, human-readable identifier (lowercase-hyphenated)"
           },
+          "ownershipShare": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1
+          },
           "notes": {
             "type": "string"
           },

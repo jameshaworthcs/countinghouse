@@ -32,6 +32,10 @@
       "minimum": 50,
       "maximum": 80
     },
+    "pensionFlexiblyAccessedOn": {
+      "type": "string",
+      "description": "Calendar date, YYYY-MM-DD"
+    },
     "employers": {
       "maxItems": 50,
       "type": "array",
