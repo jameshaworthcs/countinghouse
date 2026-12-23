@@ -2,7 +2,8 @@
 // per-destination owner consent, capability matching, safe same-destination swaps, and Ask presets.
 
 import path from 'node:path';
-import type { AskModel, AskModelOptionView } from '../../shared/ask';
+import { ASK_PROMPT_VERSION, type AskModel, type AskModelOptionView } from '../../shared/ask';
+import { NOT_TESTED, readiness } from '../../shared/eval-gates';
 import type { ModelDescriptor, ProviderMeta, ProviderStatusView } from '../../shared/providers';
 import type { Settings } from '../../shared/schema';
 import { modelFits, providerFitsTask, resolveTask, TASKS, type ProviderSummaryForTask, type TaskKind } from '../../shared/tasks';
@@ -20,6 +21,8 @@ export interface AskPreset extends AskModel {
   destination: string;
   available: boolean;
   why?: string;
+  /** Whether it has passed Ask's evaluation, in words (src/shared/eval-gates.ts). */
+  readiness: string;
 }
 
 /** Built-in destination labels that map to canonical built-in destinationKeys (for readability & v12 compat). */
@@ -208,6 +211,7 @@ export class ModelRegistry {
     const statuses = await this.listStatuses(settings, opts);
     const savedAsk = settings.models.tasks.ask;
     const out: AskPreset[] = [];
+    const add = (...presets: Omit<AskPreset, 'readiness'>[]) => out.push(...presets.map((p) => ({ ...p, readiness: readiness('ask', p, ASK_PROMPT_VERSION).label })));
     for (const s of statuses) {
       if (!providerFitsTask(s, 'ask')) continue;
       const approved = s.personalApproved;
@@ -217,13 +221,13 @@ export class ModelRegistry {
         const available = localConfigured && approved;
         const why = !localConfigured ? 'The local model service is not set up here.' : blockedWhy;
         const destSuffix = s.locality === 'local' ? '' : ` (sends to ${s.destination})`;
-        out.push(
+        add(
           { id: 'local-thinking', label: `Local model, thinking (slower, better)${destSuffix}`, engine: 'inference', model: 'fast-chat', thinking: true, locality: s.locality, destination: s.destination, available, ...(why ? { why } : {}) },
           { id: 'local-quick', label: `Local model, no thinking (quicker)${destSuffix}`, engine: 'inference', model: 'fast-chat', thinking: false, locality: s.locality, destination: s.destination, available, ...(why ? { why } : {}) },
         );
         if (savedAsk?.engine === 'inference' && savedAsk.model && savedAsk.model !== 'fast-chat' && modelFits('ask', 'inference', savedAsk.model)) {
           const desc = s.models.find((m) => m.id === savedAsk.model);
-          out.push({
+          add({
             id: `inference:${savedAsk.model}`,
             label: `${s.label} — ${desc?.label ?? savedAsk.model}${destSuffix}`,
             engine: 'inference',
@@ -241,7 +245,7 @@ export class ModelRegistry {
         const available = s.available && approved;
         const why = !s.available ? 'The claude CLI is not installed or not logged in here.' : blockedWhy;
         const effort = savedAsk?.engine === 'claude-cli' && savedAsk.effort ? savedAsk.effort : 'high';
-        out.push(
+        add(
           { id: 'claude-sonnet', label: `Claude Sonnet (sends what it looks up to ${s.destination})`, engine: 'claude-cli', model: 'sonnet', effort, locality: 'external', destination: s.destination, available, ...(why ? { why } : {}) },
           { id: 'claude-opus', label: `Claude Opus (sends what it looks up to ${s.destination})`, engine: 'claude-cli', model: 'opus', effort, locality: 'external', destination: s.destination, available, ...(why ? { why } : {}) },
         );
@@ -259,9 +263,12 @@ export class ModelRegistry {
       const savedEffort = savedAsk?.engine === s.id && savedAsk.effort ? savedAsk.effort : 'high';
       const savedThinking = savedAsk?.engine === s.id && savedAsk.thinking !== undefined ? savedAsk.thinking : true;
       for (const m of picks) {
-        out.push({
+        // A provider you set up yourself says so when its model has not passed the evaluation.
+        const untested = readiness('ask', { engine: s.id, model: m.id }, ASK_PROMPT_VERSION).state === 'not-tested' ? NOT_TESTED : '';
+        const notes = [s.locality === 'local' ? '' : `sends to ${s.destination}`, untested].filter(Boolean).join('; ');
+        add({
           id: `${s.id}:${m.id}`,
-          label: s.locality === 'local' ? `${s.label} — ${m.label}` : `${s.label} — ${m.label} (sends to ${s.destination})`,
+          label: `${s.label} — ${m.label}${notes ? ` (${notes})` : ''}`,
           engine: s.id,
           model: m.id,
           ...(s.capabilities.reasoning === 'effort' ? { effort: savedEffort } : {}),
@@ -300,6 +307,7 @@ export class ModelRegistry {
       destination: p.destination,
       available: p.available,
       ...(p.why ? { why: p.why } : {}),
+      readiness: p.readiness,
     }));
   }
 

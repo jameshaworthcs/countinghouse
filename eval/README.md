@@ -1,5 +1,10 @@
 # Extraction evaluation
 
+Ask, the month in review and suggestions have evaluations of their own here (`ask-eval.ts`,
+`review-eval.ts`, `suggest-eval.ts`; `npm run eval:ask`, `eval:review`, `eval:suggest`, and
+`eval:status` for which models have passed): [docs/AGENTS.md](../docs/AGENTS.md), "Evaluations". The
+rest of this page is about reading documents.
+
 How well the import pipeline reads documents, measured field by field on a fixed set of synthetic
 documents. Nothing here is real: names, numbers and references are invented, and the documents
 imitate layouts, not any bank's branding.

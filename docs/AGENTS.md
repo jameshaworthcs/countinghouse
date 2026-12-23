@@ -647,3 +647,35 @@ Other behaviour:
 Each job has a `promptVersion` (in `src/server/agents/kinds.ts`), recorded on everything it
 writes. Change the version whenever a prompt or output schema changes, so old output can be told
 apart from new.
+
+## 9. Evaluations
+
+A provider that can do a task by what it declares has not shown that it does it well. Each task with an
+evaluation has a set of cases and the least each score must be (`EVAL_SETS` in
+`src/shared/eval-gates.ts`), and a model that has not passed it is labelled **not tested**
+(`readiness`): in Ask's list of models, and in `npm run eval:status`, which lists every provider set up
+here and calls no model.
+
+| Evaluation | What it asks | Marks |
+|---|---|---|
+| `npm run eval` (`eval/README.md`) | 40 synthetic documents, read by the real pipeline | 99% of fields |
+| `npm run eval:ask` (`ask-demo-1`) | 45 questions, answered through Ask itself | it looked in the right place (90%); every figure asked for, right (95%); nothing made up (all); it said so when it could not answer (all): out of scope, a company's books, no data; no more than two calls over the fewest (80%) |
+| `npm run eval:review` (`review-demo-1`) | the last complete month, with things planted in it, written by the job itself | the review's gates; what was planted found (a category far outside its range, a payment to come, what moved net worth most); no trap fallen for (a maintenance loan called income, a value from another time called flat or growing); every figure traced (all of each) |
+| `npm run eval:suggest` (`categories-demo-1`, `earmarks-demo-1`) | one payment for each payee the demo's rules placed, and descriptions that say nothing; ten payments to a pot, with what their reference shows | right among those suggested (95%); right among those there is an answer to (80%, 70%); none suggested where the words say nothing (90%) |
+
+- **On the demo data only.** The last three make the invented demo data afresh in a throwaway directory
+  (`eval/demo.ts`), so nothing about anyone reaches a model being tried, and a result can be kept in git.
+  The answers are worked out from that data when they run: none is written down to go out of date.
+- **Free unless you name a model.** With no `--engine` they run a script that answers rightly
+  (`eval/scripted.ts`), which checks the harness itself. `-- --engine <provider> --model <model>` tries a
+  real one (`--thinking`, `--effort <level>`): that is a paid or local run, started only by whoever types
+  it. The tests run each harness on scripts that fail in each way it marks.
+- **A pass is recorded by hand.** A run that meets the marks prints a line for `EVAL_PASSES`. Adding it,
+  with the run kept in `eval/results/`, is a change someone reviews. It counts for that model on that
+  prompt: a new prompt version makes it "passed on an earlier prompt", a new set (its `id` moved on) makes
+  it "not tested".
+- **Today** only reading documents has passes recorded. Ask, the month in review and suggestions have been
+  run on no real model since their sets were made, Claude and the local model included. Claude stays the
+  default for the month in review and insights until another passes.
+- `npm run ask:eval` and `npm run review:eval` are other things: the owner's own questions marked wrong,
+  and the owner's own month written again, on a copy of their data.

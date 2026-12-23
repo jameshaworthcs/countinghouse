@@ -149,6 +149,8 @@ export interface AskModelOptionView {
   destination?: string;
   available: boolean;
   why?: string;
+  /** Whether this model has passed Ask's evaluation (src/shared/eval-gates.ts): "not tested" when it has not. */
+  readiness?: string;
 }
 
 export interface AskListResponse {

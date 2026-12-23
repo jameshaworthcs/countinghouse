@@ -93,7 +93,7 @@ describe('the probe, on the demo data', () => {
     walk(known.digest, '');
     // Every number that is not money, by name: a new one in the digest is to be put on one side or the other.
     expect([...keys].filter((k) => !isMoneyField(k)).sort()).toEqual(
-      ['age', 'cashCoverMonths', 'count', 'days', 'daysLeft', 'full', 'growthPct', 'guessedInShare', 'guessedSpendingShare', 'months', 'monthsCounted', 'monthsWithInterest12m', 'monthsWithPayments12m', 'otherPayments', 'paidInUnknown', 'rate', 'retirementAge', 'spendingVsMedianPct', 'typicalRestsOnMonths', 'uncategorisedInShare', 'uncategorisedSpendingShare'].filter((k) => keys.has(k)),
+      ['age', 'cashCoverMonths', 'count', 'days', 'daysLeft', 'full', 'growthPct', 'guessedInShare', 'guessedSpendingShare', 'months', 'monthsCounted', 'monthsWithInterest12m', 'monthsWithPayments12m', 'otherPayments', 'paidInUnknown', 'qualifyingYears', 'rate', 'retirementAge', 'spendingVsMedianPct', 'typicalRestsOnMonths', 'uncategorisedInShare', 'uncategorisedSpendingShare', 'yearsNeeded'].filter((k) => keys.has(k)),
     );
   });
 });
