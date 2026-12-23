@@ -26,7 +26,7 @@ import { inMarketHours } from './clock';
 import { FeedError, recordingOf, type FeedDriver, type FeedReadContext, type FeedRecording } from './driver';
 import { liveOverride, type LiveOverride } from './live';
 import { lastRecorded, recordIfDue, type RecordingStore } from './record';
-import { syncOrders, type OrderDrafts } from './t212-orders';
+import { syncOrders, type FiledImport, type OrderDrafts } from './t212-orders';
 import type { T212Config } from './trading212';
 import { Trading212Driver, type T212Reader } from './trading212-driver';
 
@@ -43,6 +43,8 @@ const MAX_BACKOFF_MS = 60 * 60_000;
 export interface FeedStore extends RecordingStore {
   readonly accounts: Account[];
   transactions(accountId: string): Transaction[];
+  /** The imports filed, to leave alone the orders you have already decided on. */
+  readonly imports?: readonly FiledImport[];
 }
 
 interface RunnerOptions {
@@ -231,7 +233,7 @@ class FeedRunner extends EventEmitter {
     const linked = this.link(this.latest?.accountLast4);
     if (!linked.accountId) throw new FeedError(linked.problem ?? this.lastError ?? `The ${driver.name} feed is not linked to an account here.`, 409);
     const read = await driver.readOrders({ ...this.context(), ...(since ? { since } : {}) });
-    const result = await syncOrders({ read, accountId: linked.accountId, rows: this.store.transactions(linked.accountId), imports, today: nowISO(new Date(this.now())).slice(0, 10) });
+    const result = await syncOrders({ read, accountId: linked.accountId, rows: this.store.transactions(linked.accountId), imports, filed: this.store.imports ?? [], today: nowISO(new Date(this.now())).slice(0, 10) });
     this.emit('status');
     return result;
   }

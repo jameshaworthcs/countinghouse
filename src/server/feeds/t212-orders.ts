@@ -15,17 +15,22 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import Papa from 'papaparse';
-import { diffDays, ukDateTimeOfUtc } from '../../shared/dates';
-import { API_ORDER_ATTRIBUTE, type FeedOrdersSyncResponse } from '../../shared/feeds';
+import { diffDays, formatDate, ukDateTimeOfUtc } from '../../shared/dates';
+import { API_ORDER_ATTRIBUTE, exchangeTicker, orderNumberOf, PART_FILLED_ATTRIBUTE, type FeedOrdersSyncResponse } from '../../shared/feeds';
 import { formatMoney, roundMoney, toMinor } from '../../shared/money';
 import type { DraftTransaction, ExtractedTransaction, Extraction, ImportRecord, Trade, Transaction } from '../../shared/schema';
 import { tradeOf } from '../../shared/trades';
 import { atomicWrite, nowISO } from '../fsutil';
 import { findProfile, normHeader, parseWithProfile, readCsvRows } from '../ingest/csv';
+import { tradePartOf } from '../ingest/dedup';
+import { sameHoldingTraded, splitTrades, type TradePart } from '../ingest/split-trades';
 import { FeedError, type FeedOrder, type FeedOrderLeftOut, type FeedOrdersRead, type FeedReadContext } from './driver';
-import { exchangeTicker, ORDERS_PATH, readHistoricalOrder, type T212HistoricalOrder } from './trading212';
+import type { ImportSummary } from '../store';
+import { ORDERS_PATH, readHistoricalOrder, type T212HistoricalOrder } from './trading212';
 
-export const ORDERS_CSV_VERSION = 't212-orders-1';
+/** `t212-orders-1` had no orders called off part way. */
+const ORDERS_CSV_NAME = 't212-orders-';
+export const ORDERS_CSV_VERSION = `${ORDERS_CSV_NAME}2`;
 
 /** The rules, named. */
 export const ORDER_RULES = {
@@ -58,30 +63,32 @@ export function orderOf(o: T212HistoricalOrder): { order: FeedOrder } | { left: 
   const side = (order.side ? order.side.toUpperCase() === 'SELL' : (fill?.quantity ?? order.quantity ?? 0) < 0) ? ('sell' as const) : ('buy' as const);
   const ticker = order.instrument?.ticker ?? order.ticker ?? '';
   const filled = Boolean(fill && units && fill.price && fill.filledAt && Number.isFinite(Date.parse(fill.filledAt)));
-  const what = filled ? { order: { filledAt: fill!.filledAt!, ticker, side, units } } : {};
-  if (fill?.type && fill.type.toUpperCase() !== 'TRADE') return { left: { id, why: 'not-a-trade', ...what } };
+  if (fill?.type && fill.type.toUpperCase() !== 'TRADE') return { left: { id, why: 'not-a-trade' } };
   const status = order.status.toUpperCase();
-  if (status !== 'FILLED' || !filled) return { left: { id, why: filled && ['CANCELLED', 'REPLACED', 'REJECTED'].includes(status) ? 'part-filled' : 'not-filled', ...what } };
+  // One still working can be filled yet: it comes again when it is done.
+  const over = status === 'FILLED' || ['CANCELLED', 'REPLACED', 'REJECTED'].includes(status);
+  if (!filled || !over) return { left: { id, why: 'not-filled' } };
   const wallet = fill!.walletImpact;
   const priceCurrency = order.instrument?.currency ?? undefined;
-  return {
-    order: {
-      id,
-      filledAt: fill!.filledAt!,
-      side,
-      ticker,
-      ...(order.instrument?.isin ? { isin: order.instrument.isin.toUpperCase() } : {}),
-      ...(order.instrument?.name ? { name: order.instrument.name } : {}),
-      units,
-      price: fill!.price!,
-      ...(priceCurrency ? { priceCurrency } : {}),
-      cash: roundMoney(Math.abs(wallet?.netValue ?? 0)),
-      currency: (wallet?.currency ?? order.currency ?? 'GBP').toUpperCase(),
-      ...(wallet?.fxRate ? { fxRate: wallet.fxRate } : {}),
-      charges: (wallet?.taxes ?? []).filter((t) => t.quantity).map((t) => ({ name: t.name, amount: Math.abs(t.quantity), ...(t.currency ? { currency: t.currency } : {}) })),
-      raw: o.raw,
-    },
+  const asked = Math.abs(order.quantity ?? 0);
+  const it: FeedOrder = {
+    id,
+    filledAt: fill!.filledAt!,
+    side,
+    ticker,
+    ...(order.instrument?.isin ? { isin: order.instrument.isin.toUpperCase() } : {}),
+    ...(order.instrument?.name ? { name: order.instrument.name } : {}),
+    units,
+    price: fill!.price!,
+    ...(priceCurrency ? { priceCurrency } : {}),
+    cash: roundMoney(Math.abs(wallet?.netValue ?? 0)),
+    currency: (wallet?.currency ?? order.currency ?? 'GBP').toUpperCase(),
+    ...(wallet?.fxRate ? { fxRate: wallet.fxRate } : {}),
+    ...(status === 'FILLED' ? {} : { partFilledOf: Math.max(asked, units) }),
+    charges: (wallet?.taxes ?? []).filter((t) => t.quantity).map((t) => ({ name: t.name, amount: Math.abs(t.quantity), ...(t.currency ? { currency: t.currency } : {}) })),
+    raw: o.raw,
   };
+  return status === 'FILLED' ? { order: it } : { left: { id, why: 'part-filled', order: it } };
 }
 
 // ─── The orders read so far ──────────────────────────────────────────────────────────────────────
@@ -240,7 +247,9 @@ const CHARGE_COLUMNS: Record<string, string> = {
 const CHARGES = [...new Set(Object.values(CHARGE_COLUMNS))];
 const PAYLOAD = 'Order payload';
 const ORDER_NUMBER = 'Order number';
-const COLUMNS = ['Action', 'Time (UTC)', 'ISIN', 'Ticker', 'Name', 'Notes', 'ID', 'No. of shares', 'Price / share', 'Currency (Price / share)', 'Exchange rate', 'Total', 'Currency (Total)', ...CHARGES.flatMap((c) => [c, `Currency (${c})`]), ORDER_NUMBER, PAYLOAD];
+/** On an order called off part way: how many units it was for. */
+const PART_FILLED = 'Part filled of';
+const COLUMNS = ['Action', 'Time (UTC)', 'ISIN', 'Ticker', 'Name', 'Notes', 'ID', 'No. of shares', 'Price / share', 'Currency (Price / share)', 'Exchange rate', 'Total', 'Currency (Total)', ...CHARGES.flatMap((c) => [c, `Currency (${c})`]), ORDER_NUMBER, PART_FILLED, PAYLOAD];
 
 /** The words Trading 212's export has for an order: "Market buy", "Stop limit sell". */
 function actionOf(o: FeedOrder): string {
@@ -266,6 +275,7 @@ export function ordersCsv(orders: readonly FeedOrder[]): string {
       Total: o.cash.toFixed(2),
       'Currency (Total)': o.currency,
       [ORDER_NUMBER]: o.id,
+      [PART_FILLED]: o.partFilledOf !== undefined ? String(o.partFilledOf) : '',
       [PAYLOAD]: JSON.stringify(o.raw),
     };
     for (const c of o.charges) {
@@ -309,6 +319,7 @@ export function parseOrdersCsv(rows: string[][]): { extraction: Extraction; prob
   if (match?.profile.id !== 'trading-212-utc') return null;
   const { extraction, problems } = parseWithProfile(rows, match);
   let unsure = 0;
+  const partFilled: string[] = [];
   const accounts = extraction.accounts.map((a) => ({
     ...a,
     // The days it was made of are not a statement's period.
@@ -319,6 +330,11 @@ export function parseOrdersCsv(rows: string[][]): { extraction: Extraction; prob
       const trade = tradeOf({ amount: t.amount, currency: t.currency ?? 'GBP', description: t.description, ...(t.raw ? { raw: t.raw } : {}) });
       const wrong = doubt(t, trade);
       if (wrong) unsure++;
+      // One called off part way: its units moved, so it is shown, and left for you to tick (draft.ts).
+      const asked = t.raw?.[PART_FILLED];
+      const part = asked ? `Only ${trade?.units ?? 'some'} of the ${asked} units ordered were ${trade?.side === 'sell' ? 'sold' : 'bought'} before the order was called off` : undefined;
+      if (part) partFilled.push(`${trade?.units ?? 'some'} of ${asked} units ${trade?.side === 'sell' ? 'sold' : 'bought'} on ${formatDate(t.date)} (${t.description})`);
+      const says = [part && `${part}. They did move: tick it to record them`, wrong && `${wrong[0]!.toUpperCase()}${wrong.slice(1)}`].filter(Boolean).join('. ');
       const ticker = t.raw?.Ticker ?? '';
       const attributes = {
         [API_ORDER_ATTRIBUTE]: t.raw?.[ORDER_NUMBER],
@@ -331,13 +347,15 @@ export function parseOrdersCsv(rows: string[][]): { extraction: Extraction; prob
         fxRate: trade?.fxRate,
         fee: trade?.fee,
         stampDuty: trade?.tax,
+        [PART_FILLED_ATTRIBUTE]: asked ? Number(asked) : undefined,
       };
-      return { ...t, attributes: Object.fromEntries(Object.entries(attributes).filter((e): e is [string, string | number] => e[1] !== undefined && e[1] !== '')), ...(wrong ? { uncertain: `${wrong[0]!.toUpperCase()}${wrong.slice(1)}` } : {}) };
+      return { ...t, attributes: Object.fromEntries(Object.entries(attributes).filter((e): e is [string, string | number] => e[1] !== undefined && e[1] !== '')), ...(says ? { uncertain: says } : {}) };
     }),
   }));
   const notes = [
     ...extraction.notes,
     'Filled orders read from Trading 212’s API. They say nothing of deposits, dividends or fees, so no days are counted as covered.',
+    ...(partFilled.length ? [`${partFilled.length === 1 ? 'An order was' : `${partFilled.length} orders were`} called off after part of ${partFilled.length === 1 ? 'it' : 'each'} was filled: ${partFilled.join('; ')}. Those units and their money did move, so ${partFilled.length === 1 ? 'it is' : 'they are'} here, unticked: tick ${partFilled.length === 1 ? 'it' : 'each'} to record it.`] : []),
     ...(unsure ? [`${unsure === 1 ? 'An order does' : `${unsure} orders do`} not add up: check ${unsure === 1 ? 'it' : 'them'} against Trading 212.`] : []),
   ];
   return { extraction: { ...extraction, accounts, notes }, problems, detail: 'Trading 212 API orders' };
@@ -351,45 +369,68 @@ type TradeRow = Pick<Transaction, 'date' | 'amount' | 'currency' | 'description'
 const minutes = (time: string | undefined): number | undefined => (time ? Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5)) : undefined);
 
 /**
- * The orders these rows already are, by their numbers: the same number, or else the same trade (side,
- * fund, units, and day give or take one), as Trading 212's export numbers a trade in its own way. Each
- * row is one order at most, the nearest in money and time first, so two like orders in a day need two rows.
+ * The orders these rows already are, by their numbers. By the same number; or as the same trade (side, fund,
+ * units, and day give or take one), as Trading 212's export numbers a trade in its own way:
+ * - an order filled in parts, together, as the row or rows whose units and cash come to its own;
+ * - then one for one, the nearest in money and time first;
+ * - then an order the rows have in parts.
+ * Each row is used once, so two like orders in a day need two rows. Units that agree when the cash does not are
+ * enough one for one, and not for a sum: that goes into the draft, which marks it to check (ingest/dedup.ts).
  */
 export function alreadyIn(orders: readonly FeedOrder[], rows: readonly TradeRow[]): Set<string> {
-  const found = new Set<string>();
   const ids = new Set(rows.flatMap((r) => (r.sourceId ? [r.sourceId] : [])));
-  for (const o of orders) if (ids.has(o.id)) found.add(o.id);
+  const found = new Set(orders.flatMap((o) => (ids.has(o.id) ? [o.id] : [])));
   const own = new Set(orders.map((o) => o.id));
-  const pairs: { row: number; id: string; off: number }[] = [];
-  const places = orders.map((o) => ({ o, at: ukDateTimeOfUtc(new Date(o.filledAt).toISOString())! }));
-  rows.forEach((r, row) => {
-    if (r.sourceId && own.has(r.sourceId)) return;
-    const t = tradeOf(r);
-    if (!t?.units || (t.side !== 'buy' && t.side !== 'sell')) return;
-    for (const { o, at } of places) {
-      if (found.has(o.id) || o.side !== t.side || Math.abs(o.units - t.units) > Math.max(1e-6, o.units * 1e-6)) continue;
-      const symbol = (x: string) => exchangeTicker(x).ticker.toUpperCase();
-      if (o.isin && t.isin ? o.isin !== t.isin.toUpperCase() : !t.symbol || symbol(o.ticker) !== symbol(t.symbol)) continue;
-      const days = Math.abs(diffDays(r.date, at.date));
-      if (days > ORDER_RULES.sameTradeDays) continue;
-      const [a, b] = [minutes(r.time), minutes(at.time)];
-      pairs.push({ row, id: o.id, off: days * 1e6 + Math.abs(toMinor(Math.abs(r.amount)) - toMinor(o.cash)) + (a !== undefined && b !== undefined ? Math.abs(a - b) / 1e4 : 0) });
-    }
+  const fills = orders.map((o) => {
+    const at = ukDateTimeOfUtc(new Date(o.filledAt).toISOString())!;
+    return { id: o.id, time: at.time, part: { side: o.side, units: o.units, isin: o.isin, symbol: exchangeTicker(o.ticker).ticker, date: at.date, minor: toMinor(o.cash) } satisfies TradePart };
+  });
+  const traded = rows.flatMap((r) => {
+    const part = r.sourceId && own.has(r.sourceId) ? undefined : tradePartOf(r);
+    return part ? [{ time: r.time, part }] : [];
   });
   const used = new Set<number>();
+  const inParts = (only: (order: string) => boolean) => {
+    const open = fills.filter((f) => !found.has(f.id) && only(orderNumberOf(f.id)));
+    const left = traded.map((r, i) => ({ r, i })).filter(({ i }) => !used.has(i));
+    for (const m of splitTrades(open.map((f) => ({ ...f.part, order: orderNumberOf(f.id) })), left.map(({ r }) => r.part))) {
+      if (!m.certain) continue;
+      for (const i of m.fills) found.add(open[i]!.id);
+      for (const i of m.rows) used.add(left[i]!.i);
+    }
+  };
+  const count = new Map<string, number>();
+  for (const f of fills) count.set(orderNumberOf(f.id), (count.get(orderNumberOf(f.id)) ?? 0) + 1);
+  inParts((order) => count.get(order)! > 1);
+  const pairs: { row: number; id: string; off: number }[] = [];
+  traded.forEach((r, row) => {
+    for (const f of fills) {
+      if (found.has(f.id) || !sameHoldingTraded(f.part, r.part) || Math.abs(f.part.units - r.part.units) > Math.max(1e-6, f.part.units * 1e-6)) continue;
+      const days = Math.abs(diffDays(r.part.date, f.part.date));
+      if (days > ORDER_RULES.sameTradeDays) continue;
+      const [a, b] = [minutes(r.time), minutes(f.time)];
+      pairs.push({ row, id: f.id, off: days * 1e6 + Math.abs(r.part.minor - f.part.minor) + (a !== undefined && b !== undefined ? Math.abs(a - b) / 1e4 : 0) });
+    }
+  });
   for (const p of pairs.sort((a, b) => a.off - b.off)) {
     if (used.has(p.row) || found.has(p.id)) continue;
     used.add(p.row);
     found.add(p.id);
   }
+  inParts(() => true);
   return found;
 }
+
+/** An import you have filed, as the store lists it. */
+export type FiledImport = Pick<ImportSummary, 'id' | 'engineVersion'>;
 
 /** What the sync needs of the imports (`ImportService`). */
 export interface OrderDrafts {
   create(input: { fileName: string; bytes: Buffer; origin: 'feed'; hintAccountId: string }): Promise<{ record?: Pick<ImportRecord, 'id'>; duplicateOf?: { id: string } }>;
   listPending(): ImportRecord[];
   getPending(id: string): Pick<ImportRecord, 'status'> | undefined;
+  /** An import waiting or filed, in full. */
+  get(id: string): Promise<ImportRecord | undefined>;
   readonly work: { readFile(doc: ImportRecord['document']): Promise<Buffer> };
 }
 
@@ -417,33 +458,50 @@ async function settled(imports: OrderDrafts, id: string): Promise<void> {
 }
 
 /**
- * Put the orders that are neither recorded nor waiting in one import for you to review. Asked again it
- * makes no second one of the same orders. Nothing is written to data/.
+ * The orders in imports of orders you have filed, by number: recorded, or left out by you. One you left
+ * out is not offered again. (An import you discarded is gone, and its orders are.)
  */
-export async function syncOrders({ read, accountId, rows, imports, today }: { read: FeedOrdersRead; accountId: string; rows: readonly Transaction[]; imports: OrderDrafts; today: string }): Promise<FeedOrdersSyncResponse> {
-  const recorded = alreadyIn(read.filled, rows);
-  const unrecorded = read.filled.filter((o) => !recorded.has(o.id));
-  const waiting = alreadyIn(unrecorded, await waitingRows(imports, accountId));
-  const fresh = unrecorded.filter((o) => !waiting.has(o.id));
+async function filedOrders(imports: OrderDrafts, filed: readonly FiledImport[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const { id } of filed.filter((i) => i.engineVersion?.startsWith(ORDERS_CSV_NAME))) {
+    const record = await imports.get(id);
+    for (const s of record?.draft?.sections ?? []) for (const t of s.transactions) if (t.detail?.sourceId) out.add(t.detail.sourceId);
+  }
+  return out;
+}
+
+/**
+ * Put the orders that are neither recorded nor waiting in one import for you to review, with those called off
+ * part filled beside them, unticked. Asked again it makes no second one of the same orders. Nothing is
+ * written to data/.
+ */
+export async function syncOrders({ read, accountId, rows, imports, filed, today }: { read: FeedOrdersRead; accountId: string; rows: readonly Transaction[]; imports: OrderDrafts; filed: readonly FiledImport[]; today: string }): Promise<FeedOrdersSyncResponse> {
+  const called = read.leftOut.flatMap((x) => (x.why === 'part-filled' && x.order ? [x.order] : []));
+  const every = [...read.filled, ...called].sort((a, b) => Date.parse(a.filledAt) - Date.parse(b.filledAt) || a.id.localeCompare(b.id));
+  const recorded = alreadyIn(every, rows);
+  const mine = await filedOrders(imports, filed);
+  const decided = new Set(every.flatMap((o) => (!recorded.has(o.id) && mine.has(o.id) ? [o.id] : [])));
+  const undecided = every.filter((o) => !recorded.has(o.id) && !decided.has(o.id));
+  const waiting = alreadyIn(undecided, await waitingRows(imports, accountId));
+  const fresh = undecided.filter((o) => !waiting.has(o.id));
   let importId: string | undefined;
-  let created = 0;
   if (fresh.length) {
     const res = await imports.create({ fileName: `trading-212-orders-${today}.csv`, bytes: Buffer.from(ordersCsv(fresh), 'utf8'), origin: 'feed', hintAccountId: accountId });
     if (res.record) {
-      created = fresh.length;
       importId = res.record.id;
       await settled(imports, importId);
-    }
-    // The same orders were in an import you committed without them: you have decided on these.
+    } else for (const o of fresh) decided.add(o.id);
   }
+  // Counted by what each is, those called off part way among the ones never filled.
+  const whole = (ids: ReadonlySet<string>) => read.filled.filter((o) => ids.has(o.id)).length;
   const why = (w: FeedOrderLeftOut['why']) => read.leftOut.filter((x) => x.why === w).length;
-  const left = { recorded: recorded.size + (fresh.length - created), waiting: waiting.size, notFilled: why('not-filled') + why('part-filled'), notTrades: why('not-a-trade') };
+  const left = { recorded: whole(recorded), waiting: whole(waiting), leftOutByYou: whole(decided), notFilled: why('not-filled') + why('part-filled'), notTrades: why('not-a-trade') };
   return {
-    created,
-    skipped: left.recorded + left.waiting + left.notFilled + left.notTrades,
+    created: importId ? fresh.filter((o) => o.partFilledOf === undefined).length : 0,
+    skipped: left.recorded + left.waiting + left.leftOutByYou + left.notFilled + left.notTrades,
     ...(importId ? { importId } : {}),
     left,
-    partFilled: read.leftOut.flatMap((x) => (x.why === 'part-filled' && x.order ? [{ orderId: x.id, date: ukDateTimeOfUtc(new Date(x.order.filledAt).toISOString())!.date, ticker: x.order.ticker, side: x.order.side, units: x.order.units }] : [])),
+    partFilled: called.filter((o) => !recorded.has(o.id) && !decided.has(o.id)).map((o) => ({ orderId: o.id, date: ukDateTimeOfUtc(new Date(o.filledAt).toISOString())!.date, ticker: o.ticker, side: o.side, units: o.units })),
     more: read.more,
   };
 }

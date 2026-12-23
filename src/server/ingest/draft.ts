@@ -31,14 +31,14 @@ import { DraftSchema, WorkDetailSchema, type DetailField, type DraftJob, type Em
 import { isPayslipFigure, payeReference, payerKey } from '../analytics/sources';
 import { STATEMENT_CYCLE_DAYS } from '../analytics/coverage';
 import { periodFromRows, sectionSpan } from '../../shared/coverage';
-import { isApiOrder } from '../../shared/feeds';
+import { isApiOrder, isPartFilled } from '../../shared/feeds';
 import { jobOfFigure, jobOfHmrc, matchEmployment, newEmploymentId, type JobIdentity } from '../employments';
 import { hmrcId, payslipId } from '../ids';
 import { earnedReplaced, inferPayroll } from '../analytics/earned';
 import type { Store } from '../store';
 import { doubtNote, hasNumberInDoubt, printsEnding, withPrintedNumbers, type OtherReadings } from './account-number';
 import { isTotalsOnly, summaryAgainstRecorded, summaryWords } from './annual-summary';
-import { classifyDuplicates, overlappingRows, storedTwice } from './dedup';
+import { classifyDuplicates, overlappingRows, storedTwice, tradePartOf } from './dedup';
 import { EMPTY_LIST_PROVIDER, readsNothing, type EmptyList } from './empty-list';
 import { saysNothing } from '../../shared/merchants';
 import { isCancelled, isReinvested } from '../../shared/review';
@@ -662,6 +662,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       time: t.time && /^\d{2}:\d{2}(:\d{2})?$/.test(t.time) ? t.time : undefined,
       transactionDate: t.transactionDate && t.transactionDate !== t.date ? t.transactionDate : undefined,
       apiOrder: isApiOrder(t.attributes),
+      trade: tradePartOf({ date: t.date, amount: t.amount, description: t.description, currency: t.currency ?? undefined, raw: t.raw, attributes: t.attributes }),
     }));
     const ownDups = classifyDuplicates(
       candidates,
@@ -679,6 +680,8 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       return twin && twin.status !== 'new' && twin.duplicateOf ? { status: 'possible_duplicate' as const, duplicateOf: twin.duplicateOf } : d;
     });
     const onTwin = dups.filter((d, i) => d !== ownDups[i]).length;
+    // An order and its trade in other parts: which were matched, since the rows alone do not look alike.
+    notes.push(...new Set(dups.flatMap((d) => ('parts' in d && d.parts && d.reason ? [d.reason] : []))));
     if (onTwin) notes.push(`${onTwin === 1 ? 'A row is' : `${onTwin} rows are`} recorded already on ${twins.map((a) => a.name).join(' or ')}, under the same account number: left out, to check. If one account carries on from the other, link them on its account page, and the statement is split between them.`);
     // The account's Spaces, and those this document's own rows show by type: a row cut off above
     // its type still names the Space.
@@ -744,7 +747,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
         // Pending rows are shown but not recorded: the settled row arrives with the next statement.
         // Nor a cancelled one, which never moved money. A move to or from one of the account's
         // Spaces is not money in or out, nor income a fund keeps (shared/review.ts, isReinvested).
-        include: dup.status === 'new' && !t.pending && !space && !isCancelled(t) && !isReinvested(t),
+        include: dup.status === 'new' && !t.pending && !space && !isCancelled(t) && !isReinvested(t) && !isPartFilled(t.attributes),
         status: dup.status,
         date: t.date,
         amount: t.amount,

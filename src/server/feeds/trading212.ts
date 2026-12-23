@@ -222,18 +222,6 @@ export class Trading212Client {
   }
 }
 
-/**
- * Trading 212's own code for an instrument, as the ticker an exchange knows it by: "AAPL_US_EQ" is AAPL in
- * the US, "VUSAl_EQ" VUSA in London (the small letter is the exchange). Anything else is given back as it is.
- */
-export function exchangeTicker(code: string): { ticker: string; market?: 'US' | 'LSE' | 'other' } {
-  const us = /^([A-Z0-9.]+)_US_EQ$/.exec(code);
-  if (us) return { ticker: us[1]!, market: 'US' };
-  const other = /^([A-Z0-9.]+)([a-z])?_EQ$/.exec(code);
-  if (other) return { ticker: other[1]!, ...(other[2] ? { market: other[2] === 'l' ? ('LSE' as const) : ('other' as const) } : {}) };
-  return { ticker: code };
-}
-
 /** The last 4 digits of the account number Trading 212 gives, the only part ever kept. */
 export function last4Of(id: number | undefined): string | undefined {
   if (id === undefined) return undefined;

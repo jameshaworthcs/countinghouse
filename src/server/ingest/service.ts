@@ -60,6 +60,7 @@ import type { EngineResult } from './engines';
 import { normaliseExtraction } from './normalise';
 import { fallbackChoiceOf } from '../agents/run-model';
 import { ORDERS_CSV_VERSION, parseOrdersCsv } from '../feeds/t212-orders';
+import { isPartFilled } from '../../shared/feeds';
 import { isDestinationApproved } from '../models/registry';
 import { isFallbackEligibleError, ModelRuntime } from '../models/runtime';
 import type { ModelAttachment } from '../models/types';
@@ -2473,7 +2474,7 @@ export class ImportService extends EventEmitter {
         const insideAccount = spaceMove(account, { description: t.description, type: t.detail?.type, counterpartyName: t.detail?.counterpartyName })?.slice(0, 80);
         // What it adds is known only for the payment it was matched to before.
         const adds = duplicateOf && duplicateOf === t.duplicateOf ? t.adds : undefined;
-        return rowInAccount(t, { status, include: status === 'new' && !t.pending && !insideAccount && !isCancelled(t) && !isReinvested(t), duplicateOf, adds, insideAccount });
+        return rowInAccount(t, { status, include: status === 'new' && !t.pending && !insideAccount && !isCancelled(t) && !isReinvested(t) && !isPartFilled(t.detail?.attributes), duplicateOf, adds, insideAccount });
       }),
       ...(section.extraCopies ? { extraCopies: account ? section.extraCopies.filter((c) => !c.accountId || c.accountId === account.id) : [] } : {}),
     };

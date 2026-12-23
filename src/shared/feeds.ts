@@ -21,6 +21,23 @@ export const isRecordedFeed = (id: string): id is RecordedFeedId => (FEED_IDS as
  */
 export const API_ORDER_ATTRIBUTE = 'trading212.orderId';
 export const isApiOrder = (attributes: Record<string, unknown> | null | undefined): boolean => Boolean(attributes?.[API_ORDER_ATTRIBUTE]);
+/** The order a fill is of: one filled in parts has "<order>-<fill>" for each. */
+export const orderNumberOf = (id: string): string => id.split('-')[0]!;
+/** On a row of an order called off after part of it was filled: how many units it was for. Its units moved, but it is left for you to tick. */
+export const PART_FILLED_ATTRIBUTE = 'trading212.partFilledOf';
+export const isPartFilled = (attributes: Record<string, unknown> | null | undefined): boolean => attributes?.[PART_FILLED_ATTRIBUTE] !== undefined;
+
+/**
+ * Trading 212's own code for an instrument, as the ticker an exchange knows it by: "AAPL_US_EQ" is AAPL in
+ * the US, "VUSAl_EQ" VUSA in London (the small letter is the exchange). Anything else is given back as it is.
+ */
+export function exchangeTicker(code: string): { ticker: string; market?: 'US' | 'LSE' | 'other' } {
+  const us = /^([A-Z0-9.]+)_US_EQ$/.exec(code);
+  if (us) return { ticker: us[1]!, market: 'US' };
+  const other = /^([A-Z0-9.]+)([a-z])?_EQ$/.exec(code);
+  if (other) return { ticker: other[1]!, ...(other[2] ? { market: other[2] === 'l' ? ('LSE' as const) : ('other' as const) } : {}) };
+  return { ticker: code };
+}
 
 /** One holding as a reading gives it. Money in the account's currency; `price` in the instrument's. */
 export interface FeedHolding {
@@ -113,17 +130,17 @@ export interface FeedsResponse {
  * is written to data/ until you commit it.
  */
 export interface FeedOrdersSyncResponse {
-  /** Orders in the import made now. */
+  /** Filled orders in the import made now. */
   created: number;
-  /** Orders read and left out: recorded already, waiting in another import, or never filled. */
+  /** Orders read and left out: recorded already, waiting in another import, left out by you before, or never filled. */
   skipped: number;
-  /** The import to review, when one was made. */
+  /** The import to review, when one was made: also for orders part filled alone (`partFilled`). */
   importId?: string;
-  /** Why each was left out. */
-  left: { recorded: number; waiting: number; notFilled: number; notTrades: number };
+  /** Why each was left out. `leftOutByYou`: in an import of orders you filed without recording it. */
+  left: { recorded: number; waiting: number; leftOutByYou: number; notFilled: number; notTrades: number };
   /**
-   * Orders that were cancelled or replaced after part of them was filled: their units did move, and they
-   * are not in the import. Take them from Trading 212's own export.
+   * Orders called off after part of them was filled, that nothing records yet: their units did move. They are
+   * in the import too, unticked and marked, for you to tick.
    */
   partFilled: { orderId: string; date: string; ticker: string; side: 'buy' | 'sell'; units: number }[];
   /** There is more history still to read: ask again and it goes on from there. */

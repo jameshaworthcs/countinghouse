@@ -171,7 +171,7 @@ describe('several feeds', () => {
   });
 
   it('a feed with no orders to read says so', async () => {
-    const feeds = new LiveFeedService(spyStore(accounts), dir, undefined, { drivers: [driver('one', 'example-one')], imports: { create: () => Promise.reject(new Error('never')), listPending: () => [], getPending: () => undefined, work: { readFile: () => Promise.reject(new Error('never')) } } });
+    const feeds = new LiveFeedService(spyStore(accounts), dir, undefined, { drivers: [driver('one', 'example-one')], imports: { create: () => Promise.reject(new Error('never')), listPending: () => [], getPending: () => undefined, get: () => Promise.resolve(undefined), work: { readFile: () => Promise.reject(new Error('never')) } } });
     await expect(feeds.syncOrders('one')).rejects.toThrow(/no orders to read/);
     await expect(feeds.syncOrders('two')).rejects.toThrow(/not set up/);
   });

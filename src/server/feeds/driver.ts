@@ -71,6 +71,8 @@ export interface FeedOrder {
   currency: string;
   /** As the provider prints it: which way round it is, is worked out from the money (`tradeOf`). */
   fxRate?: number;
+  /** The order was called off with this many units asked for, and only these filled. */
+  partFilledOf?: number;
   /** Fees and taxes by the provider's own names. */
   charges: { name: string; amount: number; currency?: string }[];
   /** The order as the provider gave it, whole. */
@@ -81,7 +83,8 @@ export interface FeedOrder {
 export interface FeedOrderLeftOut {
   id: string;
   why: 'not-filled' | 'part-filled' | 'not-a-trade';
-  order?: Pick<FeedOrder, 'filledAt' | 'ticker' | 'side' | 'units'>;
+  /** For one called off after part of it was filled: that part, which did move units and money. */
+  order?: FeedOrder;
 }
 
 export interface FeedOrdersRead {

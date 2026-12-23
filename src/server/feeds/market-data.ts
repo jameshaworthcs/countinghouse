@@ -16,7 +16,7 @@
 
 import { z } from 'zod';
 import { addDays, diffDays, isISODate, maxDate, today, type ISODate } from '../../shared/dates';
-import type { MarketDataAsk, MarketDataRefreshResponse, MarketDataStatus } from '../../shared/feeds';
+import { exchangeTicker, type MarketDataAsk, type MarketDataRefreshResponse, type MarketDataStatus } from '../../shared/feeds';
 import { isIsin } from '../../shared/isin';
 import type { Instrument, Research } from '../../shared/schema';
 import { fxBookOf } from '../analytics/fx';
@@ -25,7 +25,6 @@ import { nowISO } from '../fsutil';
 import { applyRecords, researchIdOf, type RecordInput } from '../records';
 import { StoreError, type Store } from '../store';
 import { FeedError } from './driver';
-import { exchangeTicker } from './trading212';
 
 /** The rules, named. */
 export const MARKET_RULES = {
