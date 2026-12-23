@@ -478,6 +478,7 @@ export class AskService extends EventEmitter {
     this.live(c, t, { phase: 'reading', reasoningChars: 0 });
     await this.save(c);
     this.changed(c, t);
+    let done: Pick<AskTurn, 'status' | 'error'>;
     try {
       let model = t.model;
       // Capture Settings' Ask default & fallback before the turn begins so mid-turn edits or manual
@@ -512,18 +513,21 @@ export class AskService extends EventEmitter {
         const stillAllowed = fallbackStands('ask', preChoice, fb, () => this.store.settings, preSummaries);
         await this.run(c, t, model, signal, { fallbackOf: t.sessions.at(-1), fallbackReason: t.fellBack }, stillAllowed);
       }
-      t.status = 'answered';
+      done = { status: 'answered' };
     } catch (err) {
       const stopped = signal.aborted || err instanceof SessionStopped;
-      t.status = stopped ? 'cancelled' : 'failed';
-      t.error = stopped ? `Stopped${t.stoppedBy ? ` by ${t.stoppedBy}` : ''}.` : (err as Error).message.slice(0, 1000);
+      done = { status: stopped ? 'cancelled' : 'failed', error: stopped ? `Stopped${t.stoppedBy ? ` by ${t.stoppedBy}` : ''}.` : (err as Error).message.slice(0, 1000) };
+    }
+    clearTimeout(this.liveTimers.get(t.id));
+    this.liveTimers.delete(t.id);
+    delete t.live;
+    const finishedAt = nowISO();
+    // On disk before anyone is told it is done: a restart in between would find it unfinished, and fail it.
+    try {
+      await this.save({ ...c, updatedAt: finishedAt, turns: c.turns.map((x) => (x === t ? { ...t, ...done, finishedAt } : x)) });
     } finally {
-      clearTimeout(this.liveTimers.get(t.id));
-      this.liveTimers.delete(t.id);
-      delete t.live;
-      t.finishedAt = nowISO();
-      c.updatedAt = t.finishedAt;
-      await this.save(c);
+      Object.assign(t, done, { finishedAt });
+      c.updatedAt = finishedAt;
       this.changed(c, t);
     }
   }
