@@ -24,6 +24,7 @@ import { applyRecords, researchIdOf, type ApplyResult, type RecordBatch, type Re
 import type { Store } from '../store';
 import type { AgentTool } from './claude';
 import { buildDigest, buildMonthDigest, monthTransactionsFile } from './digest';
+import { figureProblems, knownFigures, problemText, type FigureText, type KnownFigures } from './known-figures';
 
 export const JOB_KINDS = ['research-instrument', 'research-provider', 'refresh-assumptions', 'insights-after-import', 'monthly-review', 'interpret-note', 'label-imports'] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
@@ -667,6 +668,8 @@ const MonthReviewOut = z.object({
   followUp: z.array(z.object({ watch: z.string(), outcome: z.enum(['happened', 'not-happened', 'unclear']), note: z.string().nullable() })).max(6),
   proposals: z.array(z.object({ title: z.string(), summary: z.string(), changes: z.array(ReviewChangeOut).max(40) })).max(3),
   insights: z.array(InsightOut).max(3),
+  /** Where each £ figure in the text is from: a place in digest.json, or a payment's id (known-figures.ts looks each up). */
+  figures: z.array(z.object({ figure: z.string(), path: z.string().nullable(), txId: z.string().nullable() })).max(80).default([]),
 });
 
 /** The parts of a month in review, in order (docs/AGENTS.md, "monthly-review"). */
@@ -678,68 +681,35 @@ const MONTH_REVIEW_SHAPE = [
   '   - "coming" (Coming up): what is due in the weeks after that needs preparing for (focus.coming, agreements, a rate ending). Skip it when it is routine.',
 ].join('\n');
 
-/** A pound figure as written in a review ("£1,234.56", "£1,234", "−£12.40"), and words that make one approximate. */
-const POUNDS = /(about|around|roughly|nearly|near|almost|over|under|more than|less than|some|~)?\s*[−-]?£\s?(\d{1,3}(?:,\d{3})*|\d+)(\.\d{1,2})?(?!\s?[km]\b|\d)/gi;
+/** What a review's text says its figures are from, beyond its own list: the evidence it gives, as places in the digest and payments. */
+const sourcesIn = (list: z.infer<typeof EvidenceOut>[]): NonNullable<FigureText['sources']> =>
+  list.flatMap((e): NonNullable<FigureText['sources']> => {
+    if (e.type === 'computed') return e.metric ? [{ path: e.metric, txId: null }] : [];
+    if (e.type !== 'transactions') return [];
+    return (e.ids ?? (e.id ? [e.id] : [])).slice(0, 12).map((txId) => ({ path: null, txId }));
+  });
 
-/** Every amount the review may quote, in pence: the digest's figures, the payments' amounts, and sums and differences of the month's headline figures. */
-async function knownFigures(scratch: string): Promise<{ exact: Set<number>; pounds: Set<number> }> {
-  const exact = new Set<number>();
-  const digest = JSON.parse(await readFile(path.join(scratch, 'digest.json'), 'utf8')) as Record<string, unknown>;
-  const walk = (v: unknown) => {
-    if (typeof v === 'number') exact.add(Math.abs(Math.round(v * 100)));
-    // A figure the digest gives in words ("£210 a month over the last 3 months", an alert's detail).
-    else if (typeof v === 'string' && v.includes('£')) for (const m of v.matchAll(/£\s?(\d{1,3}(?:,\d{3})*|\d+)(\.\d{1,2})?/g)) exact.add(Math.round((Number(m[1]!.replace(/,/g, '')) + Number(m[2] ?? 0)) * 100));
-    else if (Array.isArray(v)) v.forEach(walk);
-    else if (v && typeof v === 'object') Object.values(v).forEach(walk);
-  };
-  walk(digest);
-  const rows = await readFile(path.join(scratch, 'transactions.jsonl'), 'utf8').catch(() => '');
-  for (const line of rows.split('\n')) {
-    const m = /"amount":(-?[\d.]+)/.exec(line);
-    if (m) exact.add(Math.abs(Math.round(Number(m[1]) * 100)));
-  }
-  // The month's headline figures, two at a time: "£850 of the £2,310 went to…" quotes a difference.
-  const headline: number[] = [];
-  const collect = (v: unknown) => {
-    if (typeof v === 'number') headline.push(Math.abs(Math.round(v * 100)));
-    else if (Array.isArray(v)) v.forEach(collect);
-    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) if (k !== 'history' && k !== 'transactions' && k !== 'parts') collect(x);
-  };
-  collect((digest as { focus?: unknown }).focus);
-  const list = [...new Set(headline)].slice(0, 600);
-  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
-    exact.add(list[i]! + list[j]!);
-    exact.add(Math.abs(list[i]! - list[j]!));
-  }
-  // A figure written in whole pounds may round either way (£142 or £143 for £142.40).
-  const pounds = new Set([...exact].flatMap((p) => [Math.floor(p / 100), Math.ceil(p / 100)]));
-  return { exact, pounds };
+/** Everything a review says to the owner that may quote a figure, each with the evidence it stands beside. */
+const reviewTexts = (out: z.infer<typeof MonthReviewOut>): FigureText[] => {
+  const whole = sourcesIn(out.review.evidence);
+  return [
+    { text: out.review.title, sources: whole },
+    ...out.review.keyPoints.map((k) => ({ text: k.text, sources: [...sourcesIn(k.evidence), ...whole] })),
+    ...out.review.sections.map((x) => ({ text: x.body, sources: whole })),
+    ...out.review.caveats.map((text) => ({ text, sources: whole })),
+    ...out.actions.flatMap((a) => [a.what, a.why].map((text) => ({ text, sources: sourcesIn(a.evidence) }))),
+    ...[...out.dropActions.map((d) => d.reason), ...out.watch, ...out.followUp.map((f) => f.note ?? '')].map((text) => ({ text })),
+  ];
+};
+
+/**
+ * The £ figures of a review the app cannot trace (known-figures.ts), each as written, saying when it is
+ * in the data but the review gives no source, or one that says otherwise.
+ */
+export function uncheckedFigures(output: unknown, known: KnownFigures): string[] {
+  const out = MonthReviewOut.parse(output);
+  return figureProblems(reviewTexts(out), out.figures, known).map(problemText);
 }
-
-/** The figures in a review's text the app cannot find: each as written. */
-export function uncheckedFigures(texts: string[], known: { exact: Set<number>; pounds: Set<number> }): string[] {
-  const out = new Set<string>();
-  for (const text of texts) {
-    for (const m of text.matchAll(POUNDS)) {
-      if (m[1]) continue;
-      const whole = Number(m[2]!.replace(/,/g, ''));
-      const ok = m[3] ? known.exact.has(Math.round((whole + Number(m[3])) * 100)) : known.pounds.has(whole) || known.exact.has(whole * 100);
-      if (!ok) out.add(m[0].trim().replace(/^[−-]/, ''));
-    }
-  }
-  return [...out].slice(0, 20);
-}
-
-const reviewTexts = (out: z.infer<typeof MonthReviewOut>) => [
-  out.review.title,
-  ...out.review.keyPoints.map((k) => k.text),
-  ...out.review.sections.map((x) => x.body),
-  ...out.review.caveats,
-  ...out.actions.flatMap((a) => [a.what, a.why]),
-  ...out.dropActions.map((d) => d.reason),
-  ...out.watch,
-  ...out.followUp.map((f) => f.note ?? ''),
-];
 
 /** What a review's actions are checked against: the day it is written, its mode, what was open and decided before it, and the alerts shown. */
 interface ActionsSeen {
@@ -822,7 +792,7 @@ function writtenLater(ctx: Pick<JobContext, 'store' | 'analytics' | 'params'>): 
 
 const monthlyReview: JobKindDef = {
   kind: 'monthly-review',
-  promptVersion: 'monthly-review-8',
+  promptVersion: 'monthly-review-9',
   privacy: 'personal',
   tools: ['Read', 'Grep', 'Glob'],
   label: ({ params }) => `Month in review: ${String(params.month)}${params.catchUp === true ? ' (written later)' : ''}`,
@@ -844,7 +814,7 @@ const monthlyReview: JobKindDef = {
       '',
       'How to write it: the owner reads it once a month, often on a phone.',
       '- About 300 words in all across the title, key points and parts. Short sentences, plain British English.',
-      '- Whole pounds (£1,240, not £1,239.60), except to name one payment. Write "about" before anything rounded further ("about £1,200").',
+      '- Whole pounds (£1,240, not £1,239.60), except to name one payment. "about" only rounds a figure you have a source for ("about £1,200" for £1,212.40).',
       '- People by the payment’s person field (digest.people gives their relation), never a bank’s description in capitals.',
       '- None of the app’s own words: not "scheduled", "one-offs line", "not placed", "couldn’t be placed", "accounts the app doesn’t know" (say "an account not in the app", or name it), "oldValuation", "completeData".',
       '- Never say a thing twice: key points give the takeaways; the parts add the why and the detail without repeating them.',
@@ -866,7 +836,7 @@ const monthlyReview: JobKindDef = {
             '   - Never one that repeats an alert in asOfToday.alertsShown, and never one the owner decided (digest.actions.decided), under any key.',
             'dropActions: every key in digest.actions.open that you do not ask again, with why it no longer applies or is no longer worth asking ("No gym payment since August"). Every open action is either asked again or dropped, never both. One overdue: drop it if the chance has passed, or ask it again with a new date (or null) if it still matters. One stale: drop it unless this month gives a reason to keep asking.',
           ]),
-      'watch: up to 2 lines for next month’s review to check, each about the owner’s money or a decision, measurable from the app’s figures, and saying why it matters ("Whether eating out comes back under its £150 median: three months above adds about £600 a year"). Never something routine with a clean record: a card in digest.cards with payments most months, no interest in 12 months and no promotional rate in digest.terms is paid in full, so do not watch it. Never how the app files or counts something. A line earlier reviews watched that did not happen twice becomes a judgement in "typical", not a line here.',
+      'watch: up to 2 lines for next month’s review to check, each about the owner’s money or a decision, measurable from the app’s figures, and saying why it matters ("Whether eating out comes back under its £150 median: it has been above it three months running"). Never something routine with a clean record: a card in digest.cards with payments most months, no interest in 12 months and no promotional rate in digest.terms is paid in full, so do not watch it. Never how the app files or counts something. A line earlier reviews watched that did not happen twice becomes a judgement in "typical", not a line here.',
       'followUp: for each line in digest.previousReview.watch, "happened" if this month’s figures show it did, "not-happened" if they show it did not, "unclear" if they cannot tell, with a short note citing the figure.',
       'proposals: when you find data that is wrong, propose the fix for the owner to apply or dismiss (up to 3 proposals, each one subject): set_category (transaction id and category id from digest.categories or one the month uses) when a payment is clearly filed wrong; add_rule (a payee or description match and a category) when a payee keeps coming and is filed the same way by hand; set_note to record what a payment was. Each change says why, from the data. Only what the data clearly shows; never a payment with a person (the owner decides those). None is fine.',
       ...(catchUp
@@ -875,18 +845,23 @@ const monthlyReview: JobKindDef = {
             'insights: up to 3 notes for other pages (spending, tax, investments, projections, accounts), never the overview, only where the data supports them and neither the review nor an action says it already: a habit or payee trend worth knowing rather than acting on (digest.payeesYear); investments (total charges, growth, retirement progress); how the month bears on the owner’s plans (digest.ownerContext); pay, HMRC, account terms, agreements, pensions, companies, budgets and goals. Set subject.month to the month for each.',
           ]),
       '',
-      'Quote figures as the digest or the file gives them, in whole pounds or to the penny; write "about" before any sum or rounded figure. Every £ figure you write is checked against them.',
+      'figures: every £ figure you write anywhere in your answer, once each, with where it is from: figure, as you wrote it ("£1,240", "about £900"); and either path, its place in digest.json ("focus.spending.total", "focus.categories.top[groceries].amount", "history[2026-01].spending", "derived.spendingVsMedian": name an entry of a list by its id, month or name in square brackets), or txId, the id of the payment it is; the other null. The app looks each one up, and shows the owner any it cannot trace as unchecked.',
+      'Quote figures as the digest or a payment gives them. Never add up, take away, average, multiply or project a figure yourself, with "about" or without: digest.derived has the differences and sums the app worked out (against the median, the month before and the same month a year before, by category too, and the year). When no figure says it, say it in words. An earlier review’s words are not a source.',
     ].join('\n');
   },
   async check(ctx, raw) {
     const out = MonthReviewOut.parse(raw);
-    return [...uncheckedFigures(reviewTexts(out), await knownFigures(ctx.scratch)), ...actionProblems(ctx.store, out, await actionsSeen(ctx.store, ctx.scratch, String(ctx.params.month)))];
+    return [...uncheckedFigures(out, await knownFigures(ctx.scratch)), ...actionProblems(ctx.store, out, await actionsSeen(ctx.store, ctx.scratch, String(ctx.params.month)))];
   },
   recheck(problems, previous) {
     const figures = problems.filter((p) => !p.startsWith('action: '));
     const actions = problems.filter((p) => p.startsWith('action: ')).map((p) => p.slice('action: '.length));
     return [
-      ...(figures.length ? [`Your answer quoted figures that are not in digest.json or transactions.jsonl: ${figures.join(', ')}. Check each one there. Use the figure as given (in whole pounds or to the penny), or write "about" before any sum or rounded figure.`] : []),
+      ...(figures.length
+        ? [
+            `These figures in your answer could not be traced: ${figures.join(', ')}. One on its own is nowhere in digest.json or transactions.jsonl: look the right figure up, or say it in words without a figure. "no source given": add it to figures with its path or txId. "its source differs": the path or txId you gave holds another amount. Do not look for a place that happens to hold the same amount: the source must be what the sentence is about.`,
+          ]
+        : []),
       ...(actions.length ? [`Your actions break these rules: ${actions.join('; ')}.`] : []),
       'Then give the whole answer again, corrected. Your answer was:',
       JSON.stringify(previous),

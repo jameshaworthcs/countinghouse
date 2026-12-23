@@ -286,6 +286,8 @@ export function buildMonthDigest(store: Store, analytics: Analytics, opts: Month
     accessibleCash: focus.runway.accessibleCash,
   };
 
+  const derived = derivedFigures(focus, history, largestSpending[0]?.amount ?? null);
+
   // Each credit card's year to the month's end: what it charged in interest, and how often you paid it.
   const yearFrom = startOfMonth(addMonths(from, -11));
   const cards = store.accounts
@@ -326,6 +328,7 @@ export function buildMonthDigest(store: Store, analytics: Analytics, opts: Month
     previousReview,
     earlierReviews,
     verdictInputs,
+    derived,
     cards,
     spendingTrends,
     people: store.people.map((x) => ({ name: x.name, relation: x.relation ?? null })),
@@ -347,6 +350,46 @@ export function buildMonthDigest(store: Store, analytics: Analytics, opts: Month
             .map((i) => ({ kind: i.kind, title: i.title, createdAt: i.createdAt.slice(0, 10), feedback: i.feedback?.useful ?? null })),
         }
       : {}),
+  };
+}
+
+/**
+ * The differences and sums a review quotes ("£320 under typical", "£1,200 over the year"), worked out
+ * here in pence, each by name (FORMULAS.md §18, "Derived figures"): the review names the one it means
+ * and never adds up itself. Null when what it compares with is not there.
+ */
+export function derivedFigures(
+  focus: Pick<ReturnType<Analytics['month']>, 'moneyIn' | 'spending' | 'net' | 'worth' | 'categories'>,
+  history: { month: string; completeData: boolean; income: number; spending: number; net: number }[],
+  largestPayment: number | null,
+) {
+  const less = (a: number | null | undefined, b: number | null | undefined) => (a === null || a === undefined || b === null || b === undefined ? null : fromMinor(toMinor(a) - toMinor(b)));
+  // The month before, when every account has data for all of it, and the complete months of the 12.
+  const before = history.at(-2)?.completeData ? history.at(-2) : undefined;
+  const complete = history.filter((h) => h.completeData);
+  const total = (pick: (h: (typeof history)[number]) => number) => (complete.length ? fromMinor(complete.reduce((s, h) => s + toMinor(pick(h)), 0)) : null);
+  const oneOffs = focus.spending.lines.find((l) => l.id === 'one-offs')?.amount;
+  const c = focus.spending.compared;
+  return {
+    about:
+      'Differences and sums the app worked out: quote one by its name here ("derived.spendingVsMedian") rather than adding up or taking away yourself. vsMedian: this month less the median of the complete months before; vsLastMonth: less the month before; vsLastYear: less the same month a year before; Without: less that part. year: the complete months of the 12 up to and including this one, added up.',
+    spendingVsMedian: less(focus.spending.total, c?.median),
+    spendingVsLastMonth: less(focus.spending.total, before?.spending),
+    spendingVsLastYear: less(focus.spending.total, c?.lastYear),
+    spendingWithoutOneOffs: less(focus.spending.total, oneOffs),
+    spendingWithoutLargest: largestPayment === null ? null : less(focus.spending.total, Math.abs(largestPayment)),
+    incomeVsLastMonth: less(focus.moneyIn.income, before?.income),
+    leftOverVsMedian: less(focus.net.amount, focus.net.compared?.median),
+    leftOverVsLastMonth: less(focus.net.amount, before?.net),
+    worthChangeWithoutMarket: less(focus.worth.change, focus.worth.split.market),
+    year: { monthsCounted: complete.length, income: total((h) => h.income), spending: total((h) => h.spending), leftOver: total((h) => h.net) },
+    categories: [...focus.categories.groups, ...focus.categories.top].map((g) => ({
+      id: g.id,
+      name: g.name,
+      vsMedian: less(g.amount, g.compared?.median),
+      vsLastMonth: before ? less(g.amount, g.history.find((h) => h.month === before.month)?.amount) : null,
+      vsLastYear: less(g.amount, g.compared?.lastYear),
+    })),
   };
 }
 
