@@ -85,6 +85,15 @@ function t212Side(action: string): TradeSide | undefined {
   return undefined;
 }
 
+/**
+ * Which half of a split a Trading 212 row is. It prints two, a "Stock split close" with the units held before it
+ * and a "Stock split open" with those after, each beside what the holding was worth: no money moved.
+ */
+export function splitPart(raw: Record<string, string> | undefined): 'before' | 'after' | undefined {
+  const m = raw ? /^stock split\s+(close|open)\b/i.exec(columnsOf(raw).text('Action') ?? '') : null;
+  return m ? (m[1]!.toLowerCase() === 'close' ? 'before' : 'after') : undefined;
+}
+
 /** A rate that makes the units come to the money within this is the row's: the money's own rounding, and a price printed short. */
 const CLOSE = 0.005;
 /** And one that does not come within this of it is no rate for the row, whichever way round it is read. */

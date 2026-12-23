@@ -10,15 +10,17 @@ import { parseAmount, roundMoney } from '../../shared/money';
 import { cardSigns } from '../../shared/review';
 import type { AccountType, CsvProfile, ExtractedAccount, ExtractedTransaction, Extraction } from '../../shared/schema';
 import { ExtractionSchema } from '../../shared/schema';
+import { splitPart } from '../../shared/trades';
 import { BUILTIN_CSV_PROFILES } from './csv-profiles';
 import { balanceSense, oldestFirst } from './order';
 
 /**
+ * csv-3 (2026-12-23): a stock split's rows are kept, at nothing, for what they did to the units held.
  * csv-2 (2026-12-23): malformed quotes are recovered line by line and said; a single day's rows are
  * put in order by their running balances, held or owed; numeric dates are read one way for the whole file;
  * a file of several currencies gives an account for each; a row left out as it could not be read is said.
  */
-export const CSV_ENGINE_VERSION = 'csv-2';
+export const CSV_ENGINE_VERSION = 'csv-3';
 
 /** A line of the file whose quotes are malformed: `kept` when its cells could still be told apart. */
 export interface CsvProblem {
@@ -346,6 +348,15 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
       skipped++;
       return;
     }
+    const raw: Record<string, string> = {};
+    header.forEach((h, j) => {
+      const v = row[j];
+      if (v) raw[h] = v;
+    });
+    // A split changes the units held and moves no money: kept for what it did to them, at nothing, whatever
+    // its "Total" says the holding was worth (shared/trades.ts).
+    const split = splitPart(raw) !== undefined;
+    if (split) amount = 0;
     if (amount === null) {
       skipped++;
       warnings.push(`Row ${lineNo + 1}: no readable amount, skipped`);
@@ -370,11 +381,6 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
     const currency = currencyShown ?? 'GBP';
     const localCurrency = col(profile.columns.localCurrency, row)?.toUpperCase();
     const localAmount = parseAmount(col(profile.columns.localAmount, row));
-    const raw: Record<string, string> = {};
-    header.forEach((h, j) => {
-      const v = row[j];
-      if (v) raw[h] = v;
-    });
     const merchant = {
       ...(col(profile.columns.payee, row) ? { name: col(profile.columns.payee, row)! } : {}),
       ...(col(profile.columns.merchantAddress, row) ? { address: col(profile.columns.merchantAddress, row)! } : {}),
@@ -387,7 +393,7 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
       description: joinDescription(profile.columns.description.map((d) => col(d, row))) || col(profile.columns.payee, row) || '(no description)',
       amount,
       balanceAfter: parseAmount(col(profile.columns.balance, row)),
-      category: null,
+      category: split ? 'trade' : null,
       payee: col(profile.columns.payee, row) || null,
       pending: false,
       currency,
@@ -395,7 +401,8 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
       originalCurrency: localCurrency && localCurrency !== currency && /^[A-Z]{3}$/.test(localCurrency) ? localCurrency : null,
       transactionDate: parseFlexibleDate(col(profile.columns.transactionDate, row), dateOrder),
       time: (uk && profile.columns.time === profile.columns.date ? uk.time : timeOf(col(profile.columns.time, row))) ?? null,
-      sourceId: col(profile.columns.id, row)?.replace(/^'+|'+$/g, '') || null,
+      // Both halves of a split carry the id of the purchase they are of, which is no id of theirs.
+      sourceId: (!split && col(profile.columns.id, row)?.replace(/^'+|'+$/g, '')) || null,
       type: col(profile.columns.type, row) || null,
       reference: col(profile.columns.reference, row) || null,
       counterpartyName: col(profile.columns.counterparty, row) || null,

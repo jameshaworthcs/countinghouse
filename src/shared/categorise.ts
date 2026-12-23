@@ -157,6 +157,8 @@ const PLATFORM_REWARD = /FREE SHARES?\b|\bPROMOTION\b|\bREFERRAL\b|(WELCOME|SIGN
 
 /** Flows inside ISA / pension / investment accounts, recognised from the provider's wording. */
 const WRAPPER_RULES: WrapperRule[] = [
+  // Trading 212's two rows for a split, whatever the fund is called: units, and no money.
+  [/^STOCK SPLIT (?:OPEN|CLOSE)\b/i, 'trade'],
   // A settlement date marks a trade, whatever the fund is called (interactive investor:
   // "12 VANGUARD FTSE GLOB  Del   105.20 S Date 03/02/25").
   [/\bS\s+DATE\s+\d{1,2}\/\d{1,2}\/\d{2,4}\b/i, 'trade', undefined, /^\s*[\d,.]+\s+(.+?)\s+(?:[A-Z]+\s+)?[\d,.]+\s+S\s+DATE\b/i],
