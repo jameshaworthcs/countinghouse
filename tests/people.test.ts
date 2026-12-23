@@ -403,6 +403,8 @@ describe('the To categorise queue', () => {
 
   it('never suggests a rule you answered, one a trip decided, or one the app needs no help with', async () => {
     const ago = (days: number) => addDays(today(), -days);
+    // Three days of one month, whatever today is: counted back from today they could fall in two.
+    const trip = (day: number) => `${ago(200).slice(0, 7)}-${day}`;
     const holiday = { category: 'holidays', categorisedBy: 'user' as const };
     await store.addTransactions(
       [
@@ -413,9 +415,9 @@ describe('the To categorise queue', () => {
         tx('card', ago(28), -30, 'EXAMPLE CABS TRIP', holiday),
         ...[60, 90, 120, 150].map((d) => tx('card', ago(d), -12, 'EXAMPLE CABS TRIP', { category: 'taxis', categorisedBy: 'builtin' })),
         // A café on one trip, three times in one month: not a payee that comes back.
-        tx('card', ago(200), -4, 'EXAMPLE CAFE AMSTERDAM LTD', holiday),
-        tx('card', ago(199), -6, 'EXAMPLE CAFE AMSTERDAM LTD', holiday),
-        tx('card', ago(198), -5, 'EXAMPLE CAFE AMSTERDAM LTD', holiday),
+        tx('card', trip(11), -4, 'EXAMPLE CAFE AMSTERDAM LTD', holiday),
+        tx('card', trip(12), -6, 'EXAMPLE CAFE AMSTERDAM LTD', holiday),
+        tx('card', trip(13), -5, 'EXAMPLE CAFE AMSTERDAM LTD', holiday),
         // You put two in Events and one is left; your rule for it says Hobbies: you answered.
         tx('card', ago(100), -15, 'EXAMPLE CLIMBING WALL LTD', { category: 'events', categorisedBy: 'user' }),
         tx('card', ago(40), -15, 'EXAMPLE CLIMBING WALL LTD', { category: 'events', categorisedBy: 'user' }),

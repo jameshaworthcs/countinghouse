@@ -2,7 +2,7 @@
 // swap, HTTP route authorization (including agent token reprocess), localOnly validation,
 // attempt-level job budget gating, and ImportService extraction via a custom provider.
 
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -200,7 +200,19 @@ describe('HTTP routes & JobRunner with ModelRuntime', () => {
     dir = await mkdtemp(path.join(os.tmpdir(), 'ch-phase2-'));
   });
 
+  /** An upload goes on being read by itself: its last state must reach the disk before the directory goes. */
+  async function importsSettled(): Promise<void> {
+    const pending = path.join(dir, 'work', 'imports');
+    const reading = async (f: string) => ['queued', 'processing'].includes((JSON.parse(await readFile(path.join(pending, f), 'utf8')) as { status?: string }).status ?? '');
+    for (let i = 0; i < 400; i++) {
+      const files = (await readdir(pending).catch(() => [])).filter((f) => f.endsWith('.json'));
+      if (!(await Promise.all(files.map(reading))).includes(true)) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+
   afterEach(async () => {
+    await importsSettled();
     await closeApp?.();
     closeApp = undefined;
     await rm(dir, { recursive: true, force: true, maxRetries: 5 });

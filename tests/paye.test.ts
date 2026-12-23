@@ -68,7 +68,7 @@ describe('PAYE on a month’s pay', () => {
     expect(payeTax({ gross: 1000, payDate: '2026-07-24', code: parseTaxCode('0T M1')! })).toBe(200);
     expect(payeTax({ gross: 1000, payDate: '2026-07-24', code: parseTaxCode('C0T')! })).toBe(200);
     // Any other code numbered 0 keeps the + 9: £0.75 a month.
-    expect(payeTax({ gross: 1000, payDate: '2026-07-24', code: parseTaxCode('0L M1')! })).toBe(199.8);
+    expect(payeTax({ gross: 1100, payDate: '2026-07-24', code: parseTaxCode('0L M1')! })).toBe(219.8);
     // £12,000 − £1,048.25 = £10,951: £3,142 at 20%, to £10,429 (£125,140 ÷ 12) at 40%, £522 at 45%.
     expect(payeTax({ gross: 12000, payDate: '2026-07-24', code: m1 })).toBe(3778.1);
   });

@@ -28,7 +28,8 @@ const CSRF = { 'x-finance-csrf': '1' };
  * The stand-in reader. It streams what the real CLI does with --output-format stream-json: the
  * init, a Read tool call and its result (the file as base64, as the CLI gives a PDF), the output
  * through StructuredOutput, then the result. FAKE_CLAUDE_MODE: "unbalanced" (the first model's
- * reading does not add up, so the checking model reads it again), "fail", "slow".
+ * reading does not add up, so the checking model reads it again), "fail", "slow",
+ * "hang" (it goes on until it is stopped).
  */
 const FAKE_CLAUDE = `#!/usr/bin/env node
 const fs = require('fs');
@@ -51,6 +52,8 @@ const out = (e) => process.stdout.write(JSON.stringify({ ...e, session_id: 'fake
   }
   out({ type: 'system', subtype: 'init', model: full, tools: (arg('--tools') || '').split(',').filter(Boolean), permissionMode: 'dontAsk' });
   if (mode === 'slow') await sleep(1500);
+  // Longer than any test waits, and an end of its own should nothing stop it.
+  if (mode === 'hang') { await sleep(60000); process.exit(1); }
   let output;
   if (schema.properties && schema.properties.labels) {
     output = { labels: [{ ref: 1, label: 'Example Bank current account statement, Sep 2026' }] };
@@ -274,7 +277,7 @@ describe('Claude sessions in the app', () => {
   });
 
   it('a running session can be stopped from its page: the engine stops, and the audit log says who', async () => {
-    process.env.FAKE_CLAUDE_MODE = 'slow';
+    process.env.FAKE_CLAUDE_MODE = 'hang';
     await start();
     const form = new FormData();
     form.append('file', new Blob([textPdf(['Example Bank', 'stop me'])]), 'stop.pdf');
