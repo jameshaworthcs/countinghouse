@@ -38,8 +38,9 @@ describe('a figure is the app’s only as the app gave it', () => {
     expect(computed('−£412.50', rows)).toBe(true);
     expect(computed('£-412.50', rows)).toBe(true);
     expect(computed('£412.50', rows, 'Money in')).toBe(false);
-    // Money out said without its sign, as people say it.
-    expect(computed('£412.50', { moneyOut: -412.5 })).toBe(true);
+    // Money out said without its sign is money out only when the words say so.
+    expect(computed('£412.50', { moneyOut: -412.5 })).toBe(false);
+    expect(computed('£412.50', { moneyOut: -412.5 }, 'Money out')).toBe(true);
     expect(computed('£412.50 spent', rows)).toBe(true);
     // A net or a difference can be either way, so without a sign it says the opposite.
     expect(computed('£412.50', { net: -412.5 }, 'Net')).toBe(false);
@@ -63,24 +64,71 @@ describe('a figure is the app’s only as the app gave it', () => {
     expect(computed('£13', rows)).toBe(false);
     expect(computed('13 payments', { total: 13 })).toBe(false);
     const abroad = { moneyOut: -8.4, byOriginalCurrency: [{ currency: 'MYR', amount: -50, payments: 2 }], rows: [{ amount: -4.2, original: '-25 MYR' }] };
-    expect(computed('MYR 50', abroad)).toBe(true);
-    expect(computed('50 MYR', abroad)).toBe(true);
-    expect(computed('25 MYR', abroad)).toBe(true);
-    expect(computed('£50', abroad)).toBe(false);
-    expect(computed('€50', abroad)).toBe(false);
-    expect(computed('£8.40', abroad)).toBe(true);
+    expect(computed('MYR 50', abroad, 'Spent')).toBe(true);
+    expect(computed('50 MYR', abroad, 'Spent')).toBe(true);
+    expect(computed('-25 MYR', abroad)).toBe(true);
+    expect(computed('£50', abroad, 'Spent')).toBe(false);
+    expect(computed('€50', abroad, 'Spent')).toBe(false);
+    expect(computed('£8.40', abroad, 'Spent')).toBe(true);
   });
 
   it('a date in a figure is checked as a date, and only as one', () => {
-    expect(computed('£412.50 on 25 March 2026', rows)).toBe(true);
-    expect(computed('£412.50 on 26 March 2026', rows)).toBe(false);
+    expect(computed('£412.50 on 25 March 2026', rows, 'Spent')).toBe(true);
+    expect(computed('£412.50 on 26 March 2026', rows, 'Spent')).toBe(false);
     expect(computed('2026-03-25', rows)).toBe(true);
     expect(computed('25th', rows)).toBe(true);
     expect(computed('March 2026', rows)).toBe(true);
     expect(computed('April 2026', rows)).toBe(false);
-    expect(computed('£412.50 in 2026', rows)).toBe(true);
-    expect(computed('£412.50 in 2025', rows)).toBe(false);
+    expect(computed('£412.50 in 2026', rows, 'Spent')).toBe(true);
+    expect(computed('£412.50 in 2025', rows, 'Spent')).toBe(false);
     expect(computed('no figure', rows)).toBe(false);
+  });
+
+  it('an amount beside a month is an amount, not a day: “£25 March 2026” is no payment of 25 March', () => {
+    for (const value of ['£25 March 2026', '£ 25 March 2026', '£25 Mar', 'GBP 25 March 2026', '-£25 March 2026', '€25 March 2026', '£1,025 March 2026', '£25th']) expect(computed(value, rows, 'Spent'), value).toBe(false);
+    // The same words with the amount the app gave are its own.
+    expect(computed('£25 March 2026', { ...rows, total: 25 })).toBe(true);
+    expect(computed('25 March 2026', rows)).toBe(true);
+    expect(computed('the 25 March 2026', rows)).toBe(true);
+  });
+
+  it('a figure is matched with the value it is called: a net is not money out of the same size', () => {
+    const r = { moneyIn: 0, moneyOut: -412.5, net: -412.5, rows: [{ amount: 412.5 }] };
+    expect(computed('£412.50', r, 'Net')).toBe(false);
+    expect(computed('Net: £412.50', r)).toBe(false);
+    expect(computed('-£412.50', r, 'Net')).toBe(true);
+    // The balance, the change and the average each have their own.
+    const more = { total: 80, averagePerMonth: 20, difference: -80, accounts: [{ balance: 500 }], netWorth: { start: 900, end: 1000, change: 100 }, spending: { total: 100 } };
+    expect(computed('£80', more, 'Balance')).toBe(false);
+    expect(computed('£500', more, 'Balance')).toBe(true);
+    expect(computed('£80', more, 'Difference')).toBe(false);
+    expect(computed('£80 less', more, 'Difference')).toBe(true);
+    expect(computed('£80', more, 'Average a month')).toBe(false);
+    expect(computed('£20', more, 'Average a month')).toBe(true);
+    expect(computed('£100', more, 'Net worth')).toBe(true);
+    expect(computed('£1,000', more, 'Change in net worth')).toBe(false);
+    expect(computed('£100', more, 'Change in net worth')).toBe(true);
+    expect(computed('£500', more, 'Net worth')).toBe(false);
+  });
+
+  it('money out is matched only with a minus, or words for money out: not as interest or wages', () => {
+    const r = { moneyIn: 0, moneyOut: -412.5, rows: [{ amount: -412.5 }] };
+    for (const label of ['Interest', 'Wages', 'Total', 'October', 'Interest received', 'Refund']) expect(computed('£412.50', r, label), label).toBe(false);
+    for (const label of ['Money out', 'Spent at Example Shop', 'Interest charged', 'Paid to Example Shop', 'Fees']) expect(computed('£412.50', r, label), label).toBe(true);
+    expect(computed('-£412.50', r, 'October')).toBe(true);
+    // Nor the other way round: money in is not spending.
+    expect(computed('£412.50', { moneyIn: 412.5, moneyOut: 0 }, 'Money out')).toBe(false);
+    expect(computed('£412.50', { moneyIn: 412.5, moneyOut: 0 }, 'Wages')).toBe(true);
+    expect(computed('£412.50', { spent: 412.5 }, 'Income')).toBe(false);
+  });
+
+  it('£2k is £2,000 and £2 million two million: neither is £2.00', () => {
+    for (const value of ['£2k', '£2K', '£2 k', '£2m', '£2 million', '£2bn', '£2 thousand', '£2 billion', '2k', '£2x', '£2 hundred']) expect(computed(value, { total: 2 }), value).toBe(false);
+    expect(computed('£2k', { total: 2000 })).toBe(true);
+    expect(computed('£1.25 million', { total: 1_250_000 })).toBe(true);
+    expect(computed('£2k', { total: 2000.01 })).toBe(false);
+    expect(computed('50p', { total: 0.5 })).toBe(true);
+    expect(computed('50p', { total: 50 })).toBe(false);
   });
 
   it('every number in it, from the one step it names, and never from a step that failed or text that is not whole', () => {

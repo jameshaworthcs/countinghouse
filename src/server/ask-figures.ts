@@ -65,6 +65,8 @@ interface TypedValue {
   currency?: string;
   value: number;
   key: string;
+  /** Where in the result it is: "netWorth.end", "rows.amount". */
+  path: string;
 }
 
 interface Typed {
@@ -79,21 +81,21 @@ const PERCENT_KEY = /percent/i;
 const AMOUNT_TEXT_KEYS = new Set(['original', 'ownCurrency']);
 const DATE_TEXT = /^\d{4}-\d{2}(?:-\d{2})?(?: to \d{4}-\d{2}(?:-\d{2})?)?$/;
 
-function typedOf(value: unknown, key = '', currency = 'GBP', out: Typed = { values: [], dates: [] }): Typed {
+function typedOf(value: unknown, key = '', path = '', currency = 'GBP', out: Typed = { values: [], dates: [] }): Typed {
   if (typeof value === 'number') {
-    if (Number.isFinite(value)) out.values.push(COUNT_KEY.test(key) ? { kind: 'count', value, key } : PERCENT_KEY.test(key) ? { kind: 'percent', value, key } : { kind: 'money', currency, value, key });
+    if (Number.isFinite(value)) out.values.push({ ...(COUNT_KEY.test(key) ? { kind: 'count' as const } : PERCENT_KEY.test(key) ? { kind: 'percent' as const } : { kind: 'money' as const, currency }), value, key, path });
   } else if (typeof value === 'string') {
     if (DATE_TEXT.test(value)) out.dates.push(...value.split(' to '));
     else if (key === 'year' && /^\d{4}$/.test(value)) out.dates.push(value);
     else if (AMOUNT_TEXT_KEYS.has(key)) {
       const m = /^(-?\d+(?:\.\d+)?) ([A-Z]{3})$/.exec(value);
-      if (m) out.values.push({ kind: 'money', currency: m[2]!, value: Number(m[1]), key: 'amount' });
+      if (m) out.values.push({ kind: 'money', currency: m[2]!, value: Number(m[1]), key, path });
     }
-  } else if (Array.isArray(value)) for (const v of value) typedOf(v, key, currency, out);
+  } else if (Array.isArray(value)) for (const v of value) typedOf(v, key, path, currency, out);
   else if (value && typeof value === 'object') {
     // An amount beside its currency is in it.
     const own = 'currency' in value && typeof value.currency === 'string' ? value.currency : currency;
-    for (const [k, v] of Object.entries(value)) typedOf(v, k, own, out);
+    for (const [k, v] of Object.entries(value)) typedOf(v, k, path ? `${path}.${k}` : k, own, out);
   }
   return out;
 }
@@ -131,6 +133,8 @@ const CURRENCIES = new Set(Intl.supportedValuesOf('currency'));
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const MONTH = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 const COUNTED = /^(payments?|transactions?|purchases?|refunds?|rows?|groups?|accounts?|pots?|trips?|times|days?|weeks?|months?|years?)$/i;
+/** What a word or letter after a number makes of it. */
+const MULTIPLIERS: Record<string, number> = { p: 0.01, pence: 0.01, hundred: 100, k: 1000, thousand: 1000, m: 1e6, mn: 1e6, million: 1e6, b: 1e9, bn: 1e9, billion: 1e9 };
 const two = (n: string | number) => String(n).padStart(2, '0');
 const monthNumber = (name: string) => two(MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1);
 
@@ -138,8 +142,13 @@ const monthNumber = (name: string) => two(MONTHS.indexOf(name.slice(0, 3).toLowe
 function partsOf(written: string): FigureParts {
   const dates: FigureParts['dates'] = [];
   let text = written.replace(/[−‒]/g, '-');
+  // Digits right after a currency, or that go on from other digits, are an amount: "£25 March 2026" is £25.
+  const amountBefore = (before: string) => /[£€$¥][+-]?\s?[+-]?$|[\d.,]$/.test(before) || CURRENCIES.has(/(?:^|[^A-Za-z])([A-Z]{3})\s?[+-]?$/.exec(before)?.[1] ?? '');
   const take = (re: RegExp, test: (m: string[]) => (date: string) => boolean) => {
-    text = text.replace(re, (...m) => {
+    text = text.replace(re, (...m: unknown[]) => {
+      const at = m.findIndex((x) => typeof x === 'number');
+      const [whole, offset, all] = [m[0] as string, m[at] as number, m[at + 1] as string];
+      if (/^\d/.test(whole) && amountBefore(all.slice(0, offset))) return whole;
       dates.push(test(m as string[]));
       return ' ';
     });
@@ -157,8 +166,8 @@ function partsOf(written: string): FigureParts {
 
   text = text.replace(/(\d),(?=\d{3}\b)/g, '$1');
   const numbers: FigureNumber[] = [];
-  for (const m of text.matchAll(/(?<![\w£€$¥.])([+-])?\s?(?:([£€$¥])|([A-Z]{3})(?=[ +\-\d]))?\s?([+-])?(\d+(?:\.\d+)?)\s?(%|[A-Za-z]+)?(?: (cent))?/g)) {
-    const [, before, symbol, code, after, digits, unit, cent] = m;
+  for (const m of text.matchAll(/(?<![\w£€$¥.])([+-])?\s?(?:([£€$¥])|([A-Z]{3})(?=[ +\-\d]))?\s?([+-])?(\d+(?:\.\d+)?)(\s*)(%|[A-Za-z]+)?(?: (cent))?/g)) {
+    const [, before, symbol, code, after, digits, gap, unit, cent] = m;
     const sign = before === '-' || after === '-' ? -1 : before === '+' || after === '+' ? 1 : 0;
     const n: FigureNumber = { value: Number(digits), sign };
     if (symbol) Object.assign(n, { kind: 'money', currency: SYMBOLS[symbol] });
@@ -166,30 +175,64 @@ function partsOf(written: string): FigureParts {
     else if (unit === '%' || /^percent$/i.test(unit ?? '') || (/^per$/i.test(unit ?? '') && cent)) n.kind = 'percent';
     else if (unit && /^[A-Z]{3}$/.test(unit) && CURRENCIES.has(unit)) Object.assign(n, { kind: 'money', currency: unit });
     else if (unit && COUNTED.test(unit)) n.kind = 'count';
+    // "£2k" is £2,000, never £2. Any other letters joined to the digits ("2x") are not a figure of the app's.
+    const times = unit ? MULTIPLIERS[unit.toLowerCase()] : undefined;
+    if (times !== undefined) n.value = Math.round(n.value * times * 100) / 100;
+    else if (unit && !gap && !n.kind) n.value = NaN;
+    else if (unit && !gap && symbol) n.value = NaN;
+    if (unit && /^(?:p|pence)$/i.test(unit) && !symbol) Object.assign(n, { kind: 'money', currency: 'GBP' });
     numbers.push(n);
   }
   return { numbers, dates };
 }
 
-const SAYS_OUT = /\b(money out|out|spen[dt]|spending|cost|costs|owed?|owing|debts?|liabilit(?:y|ies)|overdrawn|less|fewer|down|lower|below|decreased?|fell|drop(?:ped)?|shortfall|negative|withdrawn|charged?|fees?|covered)\b/i;
-const SAYS_IN = /\b(money in|paid in|came in|income|received|earned|salary|refund(?:ed|s)?|more|up|higher|above|increased?|rose|surplus|left over|saved|positive)\b/i;
-/** Values that can be either way round, so a negative one written without its sign says the opposite. */
-const EITHER_WAY = /^(net|difference|change|changePercent|balance|start|end|total|spendable|setAside|amountLeft)$/;
+/** Words that say money went out, or is owed. */
+const SAYS_OUT = /\b(money out|out|spen[dt]|spending|overspent|costs?|paid (?:to|out|for)|bought|purchases?|bills?|owed?|owing|debts?|liabilit(?:y|ies)|overdrawn|withdraw(?:n|als?)|charged?|fees?|negative|shortfall)\b/i;
+/** Words that say one amount is under another. */
+const SAYS_LESS = /\b(less|fewer|down|lower|below|decreased?|reduced|fell|fall|drop(?:ped)?|negative|shortfall)\b/i;
+/** Words that say money came in, or one amount is over another. */
+const SAYS_IN = /\b(money in|paid in|came in|income|received|earned|wages?|salary|refund(?:ed|s)?|more|up|higher|above|increased?|rose|surplus|left over|saved|positive)\b/i;
+/** Changes: which way they go is said by "less" and "more", not by money going in or out. */
+const CHANGES = /^(difference|change|changePercent)$/;
+const SAYS_CHANGE = /\b(?:changed?|difference)\b/i;
 
-/** Is this the value the figure gives? The same amount to the penny, of the same kind and currency, the same way round. */
+/**
+ * What a figure is called, and the values that are it: a "Net" of £412.50 is not money out of £412.50 in
+ * the same result. A figure with several of these names may be any of them; one with none, any value.
+ */
+const METRICS: { says: RegExp; is: (v: TypedValue, said: string) => boolean }[] = [
+  { says: /\bnet worth\b/i, is: (v, said) => /(^|\.)(netWorth|estate)\./.test(v.path) && (!SAYS_CHANGE.test(said) || CHANGES.test(v.key)) },
+  { says: /\bnet\b(?! worth)/i, is: (v) => v.key === 'net' },
+  { says: /\bnet (?:spen[dt]|spending)\b|\bspen[dt]ing? net\b/i, is: (v) => v.key === 'spent' || v.key === 'total' },
+  { says: /\bbalances?\b/i, is: (v) => v.key === 'balance' || v.key === 'ownCurrency' || v.key === 'everydayTotal' },
+  { says: SAYS_CHANGE, is: (v) => CHANGES.test(v.key) },
+  { says: /\baverage\b/i, is: (v) => v.key === 'averagePerMonth' || /(^|\.)compared\./.test(v.path) },
+  { says: /\bspendable\b/i, is: (v) => v.key === 'spendable' },
+  { says: /\bset aside\b/i, is: (v) => v.key === 'setAside' || /(^|\.)pots\./.test(v.path) },
+];
+
+/** Is this the value the figure gives? The same amount to the penny, of the same kind and currency, the same way round, and the one it is called. */
 function same(n: FigureNumber, v: TypedValue, said: string): boolean {
   if (n.kind && n.kind !== v.kind) return false;
   // With no unit of its own a figure may be a count or pounds, never per cent or another currency.
   if (!n.kind && (v.kind === 'percent' || (v.kind === 'money' && v.currency !== 'GBP'))) return false;
   if (n.currency && n.currency !== v.currency) return false;
-  if (Math.abs(Math.abs(v.value) - n.value) >= 0.005) return false;
-  if (v.value === 0) return true;
-  if (n.sign) return Math.sign(v.value) === n.sign;
-  if (v.value > 0) return true;
-  // Money out written without its sign ("£412.50" of moneyOut −412.50) is right only as money out.
+  if (!(Math.abs(Math.abs(v.value) - n.value) < 0.005)) return false;
+  if (v.kind === 'money') {
+    const named = METRICS.filter((m) => m.says.test(said));
+    if (named.length && !named.some((m) => m.is(v, said))) return false;
+  }
   const out = SAYS_OUT.test(said);
   const into = SAYS_IN.test(said);
-  return out || (!into && !EITHER_WAY.test(v.key));
+  if (v.value > 0 && !n.sign) {
+    // Money in is not money out, nor spending income, though neither has a sign.
+    if (out && !into && /(^|\.)moneyIn(\.|$)/.test(v.path)) return false;
+    if (into && !out && /(^|\.)(moneyOut|spent|paid|spending)(\.|$)/.test(v.path)) return false;
+  }
+  if (v.value >= 0) return n.sign >= 0 || v.value === 0;
+  if (n.sign) return n.sign < 0;
+  // Below nothing and written with no minus: only when the words say so ("Money out £412.50", "£50 less").
+  return CHANGES.test(v.key) ? SAYS_LESS.test(said) && !into : out && !into;
 }
 
 /**
