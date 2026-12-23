@@ -48,6 +48,7 @@ import { candidateOf, classifyDuplicates, recheckDraft } from './dedup';
 import { compareReading, newPrinted } from './reread';
 import { CSV_ENGINE_VERSION, csvProblemNotes, findProfile, parseWithProfile, readCsvRows, suggestMapping, withCardSigns } from './csv';
 import { HOLDINGS_CSV_VERSION, parseHoldingsCsv } from './holdings-csv';
+import { INVESTMENT_CSV_VERSION, parseInvestmentCsv } from './investment-csv';
 import { PENSION_CSV_VERSION, parseContributionsCsv, parseFundTradesCsv } from './pension-csv';
 import { decodeTextFile, detectKind, MAX_UPLOAD_BYTES, mediaTypeFor } from './detect';
 import { buildDraft, emptyListDraft, draftIsClean, exportDate, movedTo, rowInAccount, type BatchEvidence, type ChosenAccount } from './draft';
@@ -729,7 +730,7 @@ export class ImportService extends EventEmitter {
       if (kind === 'xlsx' && opts.readAs !== 'columns') {
         xlsxTable = await sheetRowsSafe(bytes, undefined, { signal: abort.signal });
         const { rows } = xlsxTable;
-        const known = opts.readAs === 'document' ? false : Boolean(findProfile(rows, this.store.csvProfiles) ?? parseFundTradesCsv(rows) ?? parseHoldingsCsv(rows, record.document.fileName) ?? parseContributionsCsv(rows, record.document.fileName));
+        const known = opts.readAs === 'document' ? false : Boolean(findProfile(rows, this.store.csvProfiles) ?? parseInvestmentCsv(rows) ?? parseFundTradesCsv(rows) ?? parseHoldingsCsv(rows, record.document.fileName) ?? parseContributionsCsv(rows, record.document.fileName));
         if (!known) {
           const all = await workbookSheetsSafe(bytes, { signal: abort.signal });
           if (opts.readAs === 'document' || !looksLikeLedger(suggestMapping(rows, { accountType: record.hintAccountId ? this.store.account(record.hintAccountId)?.type : undefined }), all.length)) {
@@ -751,16 +752,21 @@ export class ImportService extends EventEmitter {
         const match = findProfile(rows, this.store.csvProfiles);
         // An export with no date in it is as at the day it was downloaded.
         const asOf = exportDate(record.document, record.createdAt.slice(0, 10))?.date;
+        // An investment platform's own list of trades, dividends and money in and out.
+        const ledger = match ? null : parseInvestmentCsv(rows);
         // A pension or fund provider's trades, with their units and prices.
-        const trades = match ? null : parseFundTradesCsv(rows, { asOf });
+        const trades = match || ledger ? null : parseFundTradesCsv(rows, { asOf });
         // A platform's portfolio export lists holdings, not transactions.
-        const holdings = match || trades ? null : parseHoldingsCsv(rows, record.document.fileName);
+        const holdings = match || ledger || trades ? null : parseHoldingsCsv(rows, record.document.fileName);
         // A provider's summary of what you and your employer have paid in.
-        const contributions = match || trades || holdings ? null : parseContributionsCsv(rows, record.document.fileName, { asOf });
+        const contributions = match || ledger || trades || holdings ? null : parseContributionsCsv(rows, record.document.fileName, { asOf });
         const own = trades ?? contributions;
         if (holdings) {
           result = { extraction: holdings, warnings: damage, durationMs: Date.now() - started };
           detail = 'holdings export';
+        } else if (ledger) {
+          result = { extraction: ledger.extraction, warnings: [...damage, ...ledger.problems], durationMs: Date.now() - started };
+          detail = ledger.detail;
         } else if (own) {
           result = { extraction: own, warnings: damage, durationMs: Date.now() - started };
           detail = trades ? 'fund trades' : 'contributions summary';
@@ -801,7 +807,7 @@ export class ImportService extends EventEmitter {
           detail = 'auto-detected';
         }
         engine = 'csv';
-        engineVersion = holdings ? HOLDINGS_CSV_VERSION : own ? PENSION_CSV_VERSION : CSV_ENGINE_VERSION;
+        engineVersion = holdings ? HOLDINGS_CSV_VERSION : ledger ? INVESTMENT_CSV_VERSION : own ? PENSION_CSV_VERSION : CSV_ENGINE_VERSION;
         if (table) {
           engineVersion = `${XLSX_ENGINE_VERSION}+${engineVersion}`;
           detail = `sheet “${table.sheet}”${detail ? `, ${detail}` : ''}`;
@@ -1434,6 +1440,8 @@ export class ImportService extends EventEmitter {
       let layout: string;
       let parsed: ReturnType<typeof parseWithProfile>;
       let trades: Extraction | null;
+      let ledger: ReturnType<typeof parseInvestmentCsv>;
+      let version = CSV_ENGINE_VERSION;
       if (match) {
         const signed = withCardSigns(rows, match, ctx.hintAccountId ? this.store.account(ctx.hintAccountId)?.type : undefined);
         parsed = parseWithProfile(rows, signed);
@@ -1441,9 +1449,14 @@ export class ImportService extends EventEmitter {
       } else if (own) {
         parsed = parseWithProfile(rows, own);
         layout = 'the columns you chose';
+      } else if ((ledger = parseInvestmentCsv(rows))) {
+        parsed = { extraction: ledger.extraction, rowCount: ledger.extraction.accounts[0]!.transactions.length, skipped: 0, problems: [] };
+        layout = `the ${ledger.detail} layout`;
+        version = INVESTMENT_CSV_VERSION;
       } else if ((trades = parseFundTradesCsv(rows, { asOf: exportDate(record.document, record.createdAt.slice(0, 10))?.date }))) {
         parsed = { extraction: trades, rowCount: trades.accounts[0]!.transactions.length, skipped: 0, problems: [] };
         layout = 'a fund trade history';
+        version = PENSION_CSV_VERSION;
       } else {
         if (parseHoldingsCsv(rows, record.document.fileName)) throw new Error('It lists holdings, not transactions: there are no rows to compare.');
         if (parseContributionsCsv(rows, record.document.fileName)) throw new Error('It sums up contributions, not transactions: there are no rows to compare.');
@@ -1454,7 +1467,6 @@ export class ImportService extends EventEmitter {
       }
       const draft = this.draftOf(ctx, { extraction: parsed.extraction, warnings: [] });
       const { sections, notes } = compareReading(this.store, record, draft, { byRow: true });
-      const version = layout === 'a fund trade history' ? PENSION_CSV_VERSION : CSV_ENGINE_VERSION;
       await this.saveReread({ ...reread, status: 'done', finishedAt: nowISO(), engine: 'csv', engineVersion: table ? `${XLSX_ENGINE_VERSION}+${version}` : version, layout, sections, notes });
     } catch (err) {
       await this.saveReread({ ...reread, status: 'failed', finishedAt: nowISO(), error: (err as Error).message.slice(0, 500) });
