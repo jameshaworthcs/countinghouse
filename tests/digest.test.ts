@@ -160,6 +160,6 @@ describe('what an insight may cite', () => {
       supersede: false,
       records: [{ type: 'insight' as const, record: { kind: 'anomaly' as const, pages: ['tax' as const], subject: {}, title: 't', body: 'b', confidence: 'low' as const, evidence: [{ type: 'payslip' as const, id: 'pay_ffffffffffffffff' }], expiresOn: '2026-12-31' } }],
     };
-    expect(checkRecords(store, batch as never).join('\n')).toMatch(/unknown payslip "pay_ffffffffffffffff"/);
+    expect(checkRecords(store, batch).join('\n')).toMatch(/unknown payslip "pay_ffffffffffffffff"/);
   });
 });
