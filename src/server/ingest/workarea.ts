@@ -25,6 +25,8 @@ export class WorkArea {
   readonly extractDir: string;
   /** Stored documents read again, and how the reading compares (never committed). */
   readonly rereadsDir: string;
+  /** Pictures of PDFs' pages, a directory for each import waiting: made again whenever they are asked for. */
+  readonly pagesDir: string;
   /** An import's record is written, and taken away, in the order asked for: an older one never lands last. */
   private readonly writes = new KeyedLock();
 
@@ -33,10 +35,14 @@ export class WorkArea {
     this.importsDir = path.join(dir, 'imports');
     this.extractDir = path.join(dir, 'extract');
     this.rereadsDir = path.join(dir, 'rereads');
+    this.pagesDir = path.join(dir, 'pages');
   }
 
   async init(): Promise<void> {
     for (const d of [this.filesDir, this.importsDir, this.extractDir, this.rereadsDir]) await mkdir(d, { recursive: true, mode: 0o700 });
+    // Whatever was drawn before the app stopped: some of it may be of imports that are gone.
+    await rm(this.pagesDir, { recursive: true, force: true, maxRetries: 3 });
+    await mkdir(this.pagesDir, { recursive: true, mode: 0o700 });
   }
 
   async saveReread(reread: Reread): Promise<void> {
@@ -120,9 +126,19 @@ export class WorkArea {
     const id = safeId(record.id);
     await this.writes.run(id, () => rm(path.join(this.importsDir, `${id}.json`), { force: true }));
     await this.clearScratch(id);
+    await this.clearPages(id);
     if (!opts.keepFile && !others.some((o) => o.id !== record.id && o.document.sha256 === record.document.sha256)) {
       await rm(this.filePath(record.document), { force: true });
     }
+  }
+
+  /** Where pictures of an import's pages are kept while it waits. */
+  pagesOf(importId: string): string {
+    return path.join(this.pagesDir, safeId(importId));
+  }
+
+  async clearPages(importId: string): Promise<void> {
+    await rm(this.pagesOf(importId), { recursive: true, force: true, maxRetries: 3 });
   }
 
   /** A fresh, empty scratch directory for one reading: one stopped can still be writing in its own. */

@@ -14,7 +14,7 @@ import { addsAnything, detailToAdd, stillAdds, type DetailFields } from '../../s
 import { hasNumberInDoubt } from './account-number';
 import { candidateOf, classifyDuplicates, type DedupResult } from './dedup';
 import { sameHolding } from './match';
-import { sameMoney, sameText } from './verify';
+import { isEmptySection, sameMoney, sameText } from './verify';
 import { hmrcId, payslipId } from '../ids';
 import { sameTerms, termsOfReading, type TermsContent } from '../../shared/terms';
 
@@ -277,11 +277,14 @@ export function assessNovelty(pending: ImportRecord[], store: Store, cannotCommi
       kept.push(...fresh.map((f) => ({ fact: f.fact, from: r })));
       continue;
     }
+    // Nothing was read of it: it waits for you to enter what it shows.
+    if (draft.sections.length && draft.sections.every(isEmptySection)) continue;
     if (!draft.sections.length && !draft.figures.length && !draft.hmrc?.length && !draft.payslips?.length && !draft.agreements?.length) {
       // Understood, and nothing to record: the reader says what it is. With no such words, it was
       // not understood, and stays a document to look at; so does one that mentions payments already
       // recorded, which its reading had no place for (read it again).
-      if (draft.nothingToRecord && !mentionedPayments(r, store).length) out.set(r.id, { reason: draft.nothingToRecord, coveredBy: [] });
+      // An annual summary mentions payments as its totals and its largest purchase: none is missing.
+      if (draft.nothingToRecord && (draft.documentType === 'annual_summary' || !mentionedPayments(r, store).length)) out.set(r.id, { reason: draft.nothingToRecord, coveredBy: [] });
       continue;
     }
     const used = new Set<number>();

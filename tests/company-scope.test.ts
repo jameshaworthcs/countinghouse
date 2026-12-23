@@ -370,6 +370,7 @@ function urls(routes: readonly string[], ids: { tx: string[] }): string[] {
     ':month': [month, lastMonth, MONTH_LIST[0]!],
     ':key': ['t0'],
     ':name{.+}': ['none'],
+    ':page': ['1'],
   };
   const firstImport = `imp_${MONTH_LIST[0]!.replace('-', '')}01_000000_0001`;
   const byRoute: Record<string, string[]> = {
@@ -380,6 +381,9 @@ function urls(routes: readonly string[], ids: { tx: string[] }): string[] {
     '/api/imports/:id': [firstImport],
     '/api/imports/:id/table': [firstImport],
     '/api/imports/:id/file': [firstImport],
+    '/api/imports/:id/pages': [firstImport],
+    '/api/imports/:id/pages/:page': [firstImport],
+    '/api/imports/:id/pages/:page/lines': [firstImport],
     '/api/imports/:id/reread': [firstImport],
     '/api/feeds/:id/today': ['trading-212'],
   };

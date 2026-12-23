@@ -2583,6 +2583,26 @@
             },
             "error": {
               "type": "string"
+            },
+            "textLayer": {
+              "type": "object",
+              "properties": {
+                "checked": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "instead": {
+                  "type": "string",
+                  "enum": [
+                    "rows",
+                    "totals-only"
+                  ]
+                }
+              },
+              "required": [
+                "checked"
+              ]
             }
           },
           "required": [
@@ -4709,6 +4729,21 @@
               "fromSchedule": {
                 "type": "boolean"
               },
+              "sourcePage": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "notInText": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 120
+                }
+              },
+              "nothingRead": {
+                "type": "boolean"
+              },
               "suggestedAccountId": {
                 "type": "string",
                 "minLength": 1,
@@ -5036,6 +5071,11 @@
                     "uncertain": {
                       "type": "string",
                       "maxLength": 300
+                    },
+                    "sourcePage": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "insideAccount": {
                       "type": "string",
@@ -5590,6 +5630,14 @@
                     ]
                   }
                 }
+              },
+              "sourcePage": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "notInText": {
+                "type": "boolean"
               },
               "duplicateOf": {
                 "type": "string"
@@ -6689,6 +6737,25 @@
             "high",
             "medium",
             "low"
+          ]
+        },
+        "textLayer": {
+          "type": "object",
+          "properties": {
+            "checked": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "found": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "checked",
+            "found"
           ]
         },
         "ocrText": {

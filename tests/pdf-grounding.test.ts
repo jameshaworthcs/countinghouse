@@ -1,0 +1,262 @@
+// What a model reads of a PDF, looked up in the PDF's own text (docs/INGESTION.md, "Figures and the
+// document's own text"), and what that text settles by itself. All data here is invented.
+
+import { execFileSync } from 'node:child_process';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { Grounder, indexText, printsDay, rowsInFull, totalsOnly } from '../src/server/ingest/pdf-grounding';
+import { ExtractionSchema, type Extraction, type ImportRecord } from '../src/shared/schema';
+import { acct, importing, type Importing } from './importing';
+import { linedPdf } from './pdf';
+
+const hasPoppler = (() => {
+  try {
+    for (const bin of ['pdfinfo', 'pdftotext']) execFileSync(bin, ['-v'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+const STATEMENT = [
+  'Example Bank                                         Statement',
+  'Account ending 4321        1 September 2026 to 30 September 2026',
+  '',
+  'Date       Description                 Paid out     Paid in     Balance',
+  '           Balance brought forward                              £1,000.00',
+  '03 Sep     EXAMPLE GROCER                 12.34                   987.66',
+  '           CORNER CAFE                     3.50                   984.16',
+  '14 Sep     EXAMPLE PAYROLL                         1,250.00     2,234.16',
+  '           Balance carried forward                              £2,234.16',
+];
+const text = (...pages: string[][]) => pages.map((p) => `${p.join('\n')}\n\f`).join('');
+const index = indexText(text(STATEMENT));
+const row = (date: string, amount: number, description: string, balanceAfter: number | null = null) => ({ date, amount, description, balanceAfter });
+const look = (layout: string, r: ReturnType<typeof row>) => new Grounder(indexText(layout), true).row(r, 'GBP').missing;
+const missing = (r: ReturnType<typeof row>) => look(text(STATEMENT), r);
+
+describe('looking a figure up', () => {
+  it('finds a row’s amount, day and balance, signed or not, and the page it is on', () => {
+    expect(missing(row('2026-09-03', -12.34, 'EXAMPLE GROCER', 987.66))).toEqual([]);
+    // The day is printed once for its rows.
+    expect(missing(row('2026-09-03', -3.5, 'CORNER CAFE', 984.16))).toEqual([]);
+    const two = new Grounder(indexText(text(['Example Bank: a letter about your account, and nothing that is an amount but £1.00.', '01 Sep OPENED 1.00'], STATEMENT)), true);
+    expect(two.row(row('2026-09-14', 1250, 'EXAMPLE PAYROLL', 2234.16), 'GBP')).toEqual({ sourcePage: 2, missing: [] });
+  });
+
+  it('says what is nowhere in the text, and changes nothing', () => {
+    expect(missing(row('2026-09-03', -12.84, 'EXAMPLE GROCER', 987.66))).toEqual(['its amount (£12.84)']);
+    expect(missing(row('2026-09-08', -12.34, 'EXAMPLE GROCER', 987.16))).toEqual(['the balance after it (£987.16)', 'its date (8 Sep 2026)']);
+  });
+
+  it.each<[string, string, number]>([
+    ['commas for thousands', 'Total £12,345.60 for the month', 12345.6],
+    ['spaces for thousands', 'Total 12 345.60 for the month', 12345.6],
+    ['the continent’s way', 'Total 12.345,60 for the month', 12345.6],
+    ['no pence', 'Total £12,345 for the month', 12345],
+    ['no pence or sign', 'Amount 950 for the month', 950],
+    ['pence in a box of their own', 'Total for year   12345  60', 12345.6],
+    ['CR', 'Balance 45.10CR', 45.1],
+    ['DR', 'Balance 45.10 DR', -45.1],
+    ['parentheses', 'Loss (45.10)', -45.1],
+    ['a minus of another kind', 'Loss −£45.10', -45.1],
+    ['a minus after it', 'Loss 45.10-', -45.1],
+    ['dollars', 'Total $45.10', 45.1],
+  ])('an amount printed with %s', (_how, line, amount) => {
+    expect(look(text([line, 'Dated 3 September 2026']), row('2026-09-03', amount, 'x'))).toEqual([]);
+  });
+
+  it('digits of dates, references and longer amounts are no amount', () => {
+    const line = 'Ref AB12345678 on 12/09/2026 at 10:15, £1,012.34 of £12.345';
+    for (const amount of [12.09, 10.15, 12.34, 12345678]) expect(look(text([line]), row('2026-09-12', amount, 'x'))).toHaveLength(1);
+  });
+
+  it.each(['3 Sep 2026', '03/09/2026', '03.09.26', '3rd September 2026', 'September 3, 2026', '2026-09-03', '03-SEP-26', '03 Sep', '3/9', 'Thu 03Sep26'])('a day printed as “%s”', (printed) => {
+    expect(printsDay(indexText(text([`${printed}  SHOP  12.34`])), '2026-09-03')).toBe(true);
+  });
+
+  it('a day with another year printed is not it; one under its month’s heading is', () => {
+    const on = (lines: string[], day: string) => printsDay(indexText(text(lines)), day);
+    expect(on(['03/09/2025 SHOP 12.34'], '2026-09-03')).toBe(false);
+    expect(on(['September 2026', '3   SHOP 12.34'], '2026-09-03')).toBe(true);
+    expect(on(['September 2026', '3   SHOP 12.34'], '2026-09-04')).toBe(false);
+    // The month's end, for “Statement for September 2026”.
+    expect(on(['Statement for September 2026', 'Balance 12.34'], '2026-09-30')).toBe(true);
+    expect(on(['Today', 'SHOP 12.34'], '2026-09-04')).toBe(true);
+    // An amount beside the day is not its year.
+    expect(on(['12 Sep 25.00'], '2026-09-12')).toBe(true);
+  });
+
+  it('two rows of one amount are each given a place of their own', () => {
+    const g = new Grounder(indexText(text(['A bank with a long enough page to be looked in, one of two', '03 Sep CAFE 3.50'], ['A bank with a long enough page to be looked in, two of two', '03 Sep CAFE 3.50'])), true);
+    expect([1, 2].map(() => g.row(row('2026-09-03', -3.5, 'CAFE'), 'GBP').sourcePage)).toEqual([1, 2]);
+  });
+});
+
+describe('what cannot be looked in', () => {
+  it('a scan, a scan with a footer, a page that is a picture among others, and a page of labels with no amounts', () => {
+    expect(index.searchable).toBe(true);
+    expect(indexText('\f\f').searchable).toBe(false);
+    expect(indexText(text(['Page 1'], ['Page 2'])).searchable).toBe(false);
+    expect(indexText(text(STATEMENT, ['Page 2'])).searchable).toBe(false);
+    expect(indexText(text(['Tax year', 'Pay in this employment', 'Tax deducted in this employment', 'National Insurance contributions', 'Employer name and address'])).searchable).toBe(false);
+  });
+});
+
+describe('totals only', () => {
+  const SUMMARY = ['Example Card: your year in review', 'Your spending from 1 January 2025 to 31 December 2025', 'Groceries            £1,234.50', 'Travel                 £820.25', 'Total spent          £2,054.75', 'Total repayments     £2,000.00', 'Your largest purchase was on 14 March 2025: £250.00'];
+  it('is a page of totals with no row and no balance', () => {
+    expect(totalsOnly(indexText(text(SUMMARY)))).toBe(true);
+    expect(totalsOnly(index)).toBe(false);
+    for (const more of [['14 March 2025  EXAMPLE AIR  £250.00'], ['EXAMPLE AIR 14/03/2025 £250.00', 'EXAMPLE RAIL 15/03/2025 £25.00'], ['Closing balance £54.75'], ['Amount you owe: £54.75']]) expect([more, totalsOnly(indexText(text([...SUMMARY, ...more])))]).toEqual([more, false]);
+    expect(totalsOnly(indexText(text(SUMMARY, ['Page 2'])))).toBe(false);
+  });
+});
+
+describe('rows printed in full', () => {
+  const draft = (rows: [string, number, string][]) => ({ documentType: 'bank_statement' as const, notes: [], figures: [], sections: [{ key: 's0', detected: {}, target: { mode: 'skip' as const }, currency: 'GBP', recordBalance: false, recordHoldings: false, holdings: [], transactions: rows.map(([date, amount, description], i) => ({ key: `s0-t${i}`, include: true, status: 'new' as const, date, amount, description })) }] });
+  const FEED = ['Example Bank: transactions on your account ending 4321', '03/09/2026  EXAMPLE GROCER   -£12.34', '14/09/2026  EXAMPLE PAYROLL   £1,250.00'];
+  const rows: [string, number, string][] = [['2026-09-03', -12.34, 'EXAMPLE GROCER'], ['2026-09-14', 1250, 'EXAMPLE PAYROLL']];
+  const full = (lines: string[], r = rows) => [...rowsInFull(indexText(text(lines)), draft(r))];
+  it('are each on one line, signed, and there are no others', () => {
+    expect(full(FEED)).toEqual(['s0']);
+    // One the reader missed, a sign it had to work out, a row it dated wrongly, or words of another row.
+    expect(full([...FEED, '15/09/2026  CORNER CAFE   -£3.50'])).toEqual([]);
+    expect(full(FEED.map((l) => l.replace('-£', '£')))).toEqual([]);
+    expect(full(FEED, [['2026-09-04', -12.34, 'EXAMPLE GROCER'], rows[1]!])).toEqual([]);
+    expect(full(FEED, [['2026-09-03', -12.34, 'CORNER CAFE'], rows[1]!])).toEqual([]);
+    // All money in, unsigned, could be all money out.
+    expect(full(['Example Card: transactions on your account ending 4321', '14/09/2026  EXAMPLE PAYROLL   £1,250.00'], [rows[1]!])).toEqual([]);
+  });
+});
+
+describe.skipIf(!hasPoppler)('in the app', () => {
+  let app: Importing;
+  /** What each reading asked for gives, in turn: the first, then the check. */
+  let readings: Extraction[];
+  let roles: string[];
+  beforeEach(async () => {
+    app = await importing([acct('everyday', 'current', { last4: '4321', institutionId: 'barclays' }), acct('saver', 'savings')]);
+    roles = [];
+    // The model's part alone is played: what is asked of it, and what is made of its answer, is the app's.
+    const svc = app.svc as unknown as Record<string, unknown> & { models: unknown };
+    delete svc.readDocument;
+    svc.models = {
+      registry: {
+        get: () => ({ meta: { id: 'claude-cli', label: 'Claude', capabilities: { fileMode: 'path', reasoning: 'effort' } } }),
+        summaries: () => Promise.resolve([]),
+        resolveSameDestination: () => Promise.resolve({ meta: { id: 'claude-cli', label: 'Claude' } }),
+      },
+      run: (r: { task: string }) => {
+        roles.push(r.task);
+        return Promise.resolve({ output: readings[Math.min(roles.length, readings.length) - 1], model: `claude-${roles.length === 1 ? 'sonnet' : 'opus'}-5-5`, engine: 'claude-cli', durationMs: 1 });
+      },
+    };
+    (app.svc as unknown as { readChoices: unknown }).readChoices = () => Promise.resolve({ read: { engine: 'claude-cli', model: 'claude-sonnet-5-5', fallback: false, claudeFor: [] }, check: { engine: 'claude-cli', model: 'claude-opus-5-5', fallback: false, claudeFor: [] } });
+  });
+  afterEach(async () => {
+    await app.close();
+  });
+  const statement = (over: { grocer?: number; closing?: number; cafeDate?: string } = {}) =>
+    ExtractionSchema.parse({
+      documentType: 'bank_statement',
+      institutionName: 'Barclays',
+      accounts: [
+        {
+          accountType: 'current', last4: '4321', currency: 'GBP', periodStart: '2026-09-01', periodEnd: '2026-09-30', openingBalance: 1000, closingBalance: over.closing ?? 2234.16, balanceDate: '2026-09-30',
+          transactions: [
+            { date: '2026-09-03', description: 'EXAMPLE GROCER', amount: -(over.grocer ?? 12.34), balanceAfter: 987.66 },
+            { date: over.cafeDate ?? '2026-09-03', description: 'CORNER CAFE', amount: -3.5, balanceAfter: 984.16 },
+            { date: '2026-09-14', description: 'EXAMPLE PAYROLL', amount: 1250, balanceAfter: 2234.16 },
+          ],
+        },
+      ],
+      confidence: 'high',
+    });
+  const upload = async (lines: string[][], ...give: Extraction[]): Promise<ImportRecord> => {
+    readings = give;
+    return app.upload('statement.pdf', linedPdf(lines));
+  };
+
+  it('a statement whose every figure is in its text, and adds up, is read once, with the page each is on', async () => {
+    const r = await upload([STATEMENT], statement());
+    expect(roles).toEqual(['read-document']);
+    // Three rows of an amount, a balance and a day; the opening and closing balances, and its day.
+    expect(r.extraction.verification).toMatchObject({ method: 'checks', reasons: [], textLayer: { checked: 12 } });
+    expect(r.draft!.textLayer).toEqual({ checked: 12, found: 12 });
+    expect(r.draft!.sections[0]).toMatchObject({ sourcePage: 1, transactions: [{ sourcePage: 1 }, { sourcePage: 1 }, { sourcePage: 1 }] });
+    expect(app.svc.readiness(r)).toEqual({ ready: true, reasons: [] });
+  });
+
+  it('a figure that is not in the text has it read again, though everything adds up', async () => {
+    // The day misread: no balance shows it.
+    const r = await upload([STATEMENT], statement({ cafeDate: '2026-09-08' }), statement());
+    expect(roles).toEqual(['read-document', 'check-reading']);
+    expect(r.extraction.verification!.reasons).toEqual([expect.stringMatching(/1 row the reader was unsure of/)]);
+    // The reading that is in the text is the one kept.
+    expect(r.extraction.verification).toMatchObject({ method: 'second-reading', kept: 'second' });
+    expect(r.draft!.sections[0]!.transactions.map((t) => t.date)).toEqual(['2026-09-03', '2026-09-03', '2026-09-14']);
+  });
+
+  it('one neither reading finds there is marked and waits for you, as it was read', async () => {
+    const r = await upload([STATEMENT], statement({ closing: 2284.16 }), statement({ closing: 2284.16 }));
+    const [s] = r.draft!.sections;
+    expect(s!.balance).toBe(2284.16);
+    expect(s!.notInText).toEqual(['the balance (£2,284.16)']);
+    expect(app.svc.readiness(r).reasons).toContain('a figure isn’t in the document’s own text');
+    const row = await upload([[...STATEMENT, 'Another page of the same']], statement({ grocer: 12.84 }), statement({ grocer: 12.84 }));
+    const [first] = row.draft!.sections[0]!.transactions;
+    expect(first).toMatchObject({ amount: -12.84, include: true, uncertain: 'Not in the document’s own text: its amount (£12.84). Check it against the document.' });
+    // Drafted again, it says the same.
+    const before = structuredClone(row.draft);
+    expect((await app.svc.refreshDraft(row.id)).draft).toEqual(before);
+  });
+
+  it('a page that is a picture raises no doubt, and neither does a form', async () => {
+    const r = await upload([['Page 1 of 1']], statement({ grocer: 12.34 }));
+    expect(r.draft!.textLayer).toBeUndefined();
+    expect(r.draft!.sections[0]!.transactions.every((t) => t.uncertain === undefined && t.sourcePage === undefined)).toBe(true);
+    // The same statement with boxes filled in on screen: what is in them may not be in its text.
+    const filled = Buffer.from(linedPdf([[...STATEMENT, 'Signed']]).toString('latin1').replace('/Type /Catalog /Pages 2 0 R', '/Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] >>'), 'latin1');
+    readings = [statement({ grocer: 12.84 }), statement({ grocer: 12.84 })];
+    const form = await app.upload('form.pdf', filled);
+    expect(form.draft!.sections[0]!.transactions[0]!.uncertain).toBeUndefined();
+  });
+
+  it('a balance on its own, and tax figures, are still read twice when the text prints them', async () => {
+    const lone = ExtractionSchema.parse({ documentType: 'savings_statement', accounts: [{ accountType: 'savings', closingBalance: 2234.16, balanceDate: '2026-09-30' }], confidence: 'high' });
+    await upload([STATEMENT], lone, lone);
+    expect(roles).toEqual(['read-document', 'check-reading']);
+    roles.length = 0;
+    const p60 = ExtractionSchema.parse({ documentType: 'p60', figures: [{ kind: 'gross_pay', label: 'Pay', amount: 1250, taxYear: '2026/27', payer: 'Example Ltd' }, { kind: 'tax_deducted', label: 'Tax', amount: 99.99, taxYear: '2026/27', payer: 'Example Ltd' }], confidence: 'high' });
+    const r = await upload([[...STATEMENT, 'and more']], p60, p60);
+    expect(roles).toEqual(['read-document', 'check-reading']);
+    expect(r.draft!.figures.map((f) => [f.sourcePage, f.notInText])).toEqual([[1, undefined], [undefined, true]]);
+    expect(app.svc.readiness(r).reasons).toContain('a tax figure isn’t in the document’s own text');
+  });
+
+  it('rows with no balances are read once when the text prints each in full, signed', async () => {
+    const feed = ExtractionSchema.parse({ documentType: 'bank_statement', accounts: [{ accountType: 'current', last4: '4321', transactions: [{ date: '2026-09-03', description: 'EXAMPLE GROCER', amount: -12.34 }, { date: '2026-09-14', description: 'EXAMPLE PAYROLL', amount: 1250 }] }], confidence: 'high' });
+    const lines = ['Example Bank: transactions on your account ending 4321', '03/09/2026  EXAMPLE GROCER   -£12.34', '14/09/2026  EXAMPLE PAYROLL   £1,250.00'];
+    const r = await upload([lines], feed);
+    expect(roles).toEqual(['read-document']);
+    expect(r.extraction.verification).toMatchObject({ method: 'checks', textLayer: { instead: 'rows' } });
+    roles.length = 0;
+    await upload([[...lines, '15/09/2026  CORNER CAFE  -£3.50']], feed, feed);
+    expect(roles).toEqual(['read-document', 'check-reading']);
+  });
+
+  it('an import already waiting is looked up when the app starts', async () => {
+    const r = await upload([STATEMENT], statement({ cafeDate: '2026-09-08' }));
+    // As an older app left it: with no page and no doubt.
+    const old = structuredClone(r);
+    delete old.draft!.textLayer;
+    for (const t of old.draft!.sections[0]!.transactions) {
+      delete t.sourcePage;
+      delete t.uncertain;
+    }
+    await app.work.saveRecord(old);
+    (app.svc as unknown as { pending: Map<string, unknown> }).pending.clear();
+    await app.svc.init();
+    expect(app.svc.getPending(r.id)!.draft!.sections[0]!.transactions[1]).toMatchObject({ sourcePage: 1, uncertain: expect.stringMatching(/its date \(8 Sep 2026\)/) as unknown });
+  });
+});

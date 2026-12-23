@@ -1,7 +1,7 @@
 // The import pipeline: upload → (queue) → parse or extract → draft → review → commit.
 
 import { EventEmitter } from 'node:events';
-import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
+import { copyFile, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ACCOUNT_TYPE_META, sideOf, slugify } from '../../shared/accounts';
 import { fallbackPayeeOf, type CategoriseResult } from '../../shared/categorise';
@@ -67,6 +67,8 @@ import { captureDate, imageInfo, prepareImage } from './images';
 import { extractWithOcr, OCR_ENGINE_VERSION } from './ocr';
 import { OFX_ENGINE_VERSION, parseOfx } from './ofx';
 import { extractionJsonSchema, readerVersion, systemPrompt, userPrompt } from './prompt';
+import { indexText, rowsInFull, totalsOnly, type TextIndex } from './pdf-grounding';
+import { hasFormFields, pageLines, pdfInfo, renderPage, type PageLine, type PdfInfo } from './pdf-pages';
 import { parseQif, QIF_ENGINE_VERSION } from './qif';
 import { parseSantanderTxt, SANTANDER_ENGINE_VERSION } from './santander';
 import { WorkArea } from './workarea';
@@ -240,6 +242,9 @@ function csvRowsOf(bytes: Uint8Array): { rows: string[][]; problems: string[] } 
   return { rows, problems: [...csvProblemNotes(problems), ...(note ? [note] : [])] };
 }
 
+/** Do a section's own balances or printed totals check its rows? */
+const confirmedByBalances = (s: DraftSection) => sectionChecks(s, { latest: '9999-12-31' }).some((c) => (c.id === 'reconcile' || c.id === 'totals') && c.status === 'ok');
+
 const newRunId = () => `run_${randomHex(8)}`;
 
 /** Why a row of yours is never linked as a transfer with a company's (enrich.ts, "Company accounts"). */
@@ -258,10 +263,11 @@ export class ImportService extends EventEmitter {
   /** Stored documents read again: the latest reading of each, kept in the work area. */
   private rereads = new Map<string, Reread>();
   /**
-   * PDFs' own text, and what it says when they list no transactions, by their file's hash. Kept while
-   * the app runs (it is small): two readings of one file can need it at once.
+   * PDFs' own text, what it says when they list no transactions, and every amount and day on it to look
+   * a reading up in, by their file's hash. Kept while the app runs (it is small): two readings of one
+   * file can need it at once. `form`: it has boxes filled in on screen, whose words may not be in its text.
    */
-  private readonly pages = new Map<string, { text: string; emptyList: EmptyList | null }>();
+  private readonly pages = new Map<string, { text: string; emptyList: EmptyList | null; index: TextIndex; form: boolean }>();
   private readonly limiter: Limiter;
   private readonly aborts = new Map<string, AbortController>();
   /**
@@ -388,6 +394,58 @@ export class ImportService extends EventEmitter {
 
   workFile(record: ImportRecord): string {
     return this.work.filePath(record.document);
+  }
+
+  // ─── A PDF's pages, for the review page to show (./pdf-pages.ts) ─────────────────────────────
+
+  /** An import's PDF: in the work area while it waits, else the document it archived. */
+  private async pdfOf(id: string): Promise<{ record: ImportRecord; file: string; waiting: boolean }> {
+    const record = await this.get(id);
+    if (!record) throw new StoreError('Unknown import', 404);
+    if (record.document.mediaType !== 'application/pdf') throw new StoreError('Not a PDF', 404);
+    const waiting = this.pending.get(id) === record;
+    const file = waiting ? this.workFile(record) : record.document.path ? this.store.documentAbsPath(record.document.path) : undefined;
+    if (!file || !(await stat(file).then((f) => f.isFile(), () => false))) throw new StoreError('Document not available', 404);
+    return { record, file, waiting };
+  }
+
+  /** What `pdfinfo` says of each file's pages, by its hash: asked for with every page shown. */
+  private readonly pdfInfos = new Map<string, PdfInfo>();
+  private async infoOf(record: ImportRecord, file: string): Promise<PdfInfo> {
+    const known = this.pdfInfos.get(record.document.sha256);
+    if (known) return known;
+    const found = await pdfInfo(file);
+    this.pdfInfos.set(record.document.sha256, found);
+    return found;
+  }
+
+  private async pageOf(id: string, page: number) {
+    const found = await this.pdfOf(id);
+    const { pageCount } = await this.infoOf(found.record, found.file);
+    if (!Number.isInteger(page) || page < 1 || page > pageCount) throw new StoreError(`It has ${pageCount === 1 ? '1 page' : `${pageCount} pages`}: there is no page ${page}.`, 404);
+    return found;
+  }
+
+  async pdfPages(id: string): Promise<PdfInfo> {
+    const { record, file } = await this.pdfOf(id);
+    return this.infoOf(record, file);
+  }
+
+  /** A page as a PNG. One of an import waiting is kept until that goes; a committed one's is drawn each time. */
+  async pageImage(id: string, page: number): Promise<Buffer> {
+    const { waiting, file } = await this.pageOf(id, page);
+    const dir = waiting ? this.work.pagesOf(id) : this.work.pagesOf(`${id}_${randomHex(4)}`);
+    try {
+      return await renderPage(file, page, dir);
+    } finally {
+      // Committed or discarded while it was drawn: its pictures went before this one was put there.
+      if (!waiting || !this.pending.has(id)) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  async pageLines(id: string, page: number, query?: string): Promise<PageLine[]> {
+    const { file } = await this.pageOf(id, page);
+    return pageLines(file, page, query);
   }
 
   counts(): Record<string, number> {
@@ -782,7 +840,7 @@ export class ImportService extends EventEmitter {
         // Discarded, or asked for again, while it was read: there is nothing to save it to.
         if (this.beingRead(id, runId) !== record) return false;
         const batch = kind === 'image' ? await this.batchEvidence(record) : undefined;
-        const draft = verified?.draft ?? this.draftOf(record, result, batch);
+        const draft = verified?.draft ?? this.draftOf(record, { ...result, engine }, batch);
         if (result.ocrText) draft.ocrText = result.ocrText;
         if (result.candidates) draft.candidates = result.candidates;
         const { waiting: _waiting, ...extraction } = record.extraction;
@@ -1569,11 +1627,12 @@ export class ImportService extends EventEmitter {
    */
   private freshDraft(record: ImportRecord, batch: BatchEvidence | undefined, chosen?: ChosenAccount): Draft {
     const raw = record.extraction.raw!;
-    const draft = this.draftOf(record, { extraction: raw, warnings: record.extraction.warnings }, batch, record.extraction.alternative, record.extraction.verification?.numbersInDoubt, chosen);
+    const { engine } = record.extraction;
+    const draft = this.draftOf(record, { extraction: raw, warnings: record.extraction.warnings, ...(engine ? { engine } : {}) }, batch, record.extraction.alternative, record.extraction.verification?.numbersInDoubt, chosen);
     const v = record.extraction.verification;
     const other = record.extraction.alternative;
     if (v?.method === 'second-reading' && v.secondModel && other) {
-      const otherDraft = this.draftOf(record, { extraction: other, warnings: [] }, batch, raw, v.numbersInDoubt);
+      const otherDraft = this.draftOf(record, { extraction: other, warnings: [], ...(engine ? { engine } : {}) }, batch, raw, v.numbersInDoubt);
       const [first, second] = [shortModel(v.firstModel), shortModel(v.secondModel)];
       const names = v.kept === 'second' ? { first, second } : { first: second, second: first };
       markDisagreements(draft, compareReadings(otherDraft, draft, names, { first: other, second: raw }).rowNotes);
@@ -2042,8 +2101,12 @@ export class ImportService extends EventEmitter {
   }
 
   /** `other`: the other reading kept, which must agree before a page counts as an empty list, and whose doubts about account numbers are this one's too; `aside`: those only a reading set aside had. */
-  private draftOf(record: ImportRecord, result: Pick<EngineResult, 'extraction' | 'warnings'>, batch?: BatchEvidence, other?: Extraction, aside?: readonly string[], chosen?: ChosenAccount): Draft {
-    return buildDraft(result.extraction, { store: this.store, document: record.document, hintAccountId: record.hintAccountId, uploadedOn: record.createdAt.slice(0, 10), warnings: result.warnings, batch, emptyList: this.emptyListOf(record, [result.extraction, other]), pageText: this.pages.get(record.document.sha256)?.text, otherReadings: { other, aside }, chosen, ...(this.store.imports.some((i) => i.id === record.id) ? {} : { resuming: record.id }) });
+  private draftOf(record: ImportRecord, result: Pick<EngineResult, 'extraction' | 'warnings' | 'engine'>, batch?: BatchEvidence, other?: Extraction, aside?: readonly string[], chosen?: ChosenAccount): Draft {
+    const page = this.pages.get(record.document.sha256);
+    // What a model read is looked up in the PDF's text, unless parts of it are not text at all. What was
+    // read from that text by rule, or by offline OCR, needs no such check: only the pages are given.
+    const grounding = page && { index: page.index, doubt: !page.form && result.engine !== 'ocr' && !isDeterministicEngine(result.engine) };
+    return buildDraft(result.extraction, { store: this.store, grounding, document: record.document, hintAccountId: record.hintAccountId, uploadedOn: record.createdAt.slice(0, 10), warnings: result.warnings, batch, emptyList: this.emptyListOf(record, [result.extraction, other]), pageText: page?.text, otherReadings: { other, aside }, chosen, ...(this.store.imports.some((i) => i.id === record.id) ? {} : { resuming: record.id }) });
   }
 
   /** A draft with the account numbers its PDF's text does not print marked (./account-number.ts). */
@@ -2072,19 +2135,26 @@ export class ImportService extends EventEmitter {
   /** A PDF's own text, for drafting it (`draftOf`): the account numbers it prints, and whether it lists no transactions. */
   private async readPage(document: Pick<ImportRecord['document'], 'sha256'>, file: string): Promise<void> {
     if (this.pages.has(document.sha256)) return;
-    const text = await pdfText(file, path.dirname(file));
-    if (text) this.pages.set(document.sha256, { text: text.layout, emptyList: readEmptyList(text.layout) });
+    const [text, form] = await Promise.all([pdfText(file, path.dirname(file)), hasFormFields(file)]);
+    if (text) this.pages.set(document.sha256, { text: text.layout, emptyList: readEmptyList(text.layout), index: indexText(text.layout), form });
   }
 
-  /** Before drafting a PDF again from its stored reading: only for one its text can check. */
+  /** Before drafting a PDF again from its stored reading: what was read is looked up in its text. */
   private async checkPage(record: ImportRecord): Promise<void> {
-    const { raw, alternative } = record.extraction;
-    const checked = (e: Extraction) => readsNothing(e) || e.accounts.some((a) => a.last4) || e.figures.some((f) => f.accountLast4);
-    if (record.document.mediaType === 'application/pdf' && [raw, alternative].some((e) => e && checked(e))) await this.readPage(record.document, this.work.filePath(record.document));
+    if (record.document.mediaType === 'application/pdf' && record.extraction.raw) await this.readPage(record.document, this.work.filePath(record.document));
+  }
+
+  /** What a PDF's own text settles of a reading by itself (./pdf-grounding.ts), when every figure read is in it. */
+  private textSettles(record: ImportRecord, draft: Draft): { rowsInFull: Set<string>; totalsOnly: boolean } | undefined {
+    const page = this.pages.get(record.document.sha256);
+    if (!page || page.form || !page.index.searchable) return undefined;
+    const all = !draft.textLayer || draft.textLayer.found === draft.textLayer.checked;
+    return { rowsInFull: all ? rowsInFull(page.index, draft) : new Set(), totalsOnly: totalsOnly(page.index) };
   }
 
   private assess(record: ImportRecord, draft: Draft, warnings: string[], sheets?: Sheet[]) {
     return assessReading(draft, {
+      text: this.textSettles(record, draft),
       accountTypeOf: (s) => (s.target.mode === 'existing' ? this.store.account(s.target.accountId)?.type : s.target.mode === 'new' ? s.target.account.type : undefined),
       latest: record.createdAt.slice(0, 10),
       warnings,
@@ -2108,7 +2178,12 @@ export class ImportService extends EventEmitter {
     const firstModel = readerName(opts.read, first);
     const firstInference = first.inference ? { firstInference: first.inference } : {};
     if (!a1.problems.length && !a1.unconfirmed.length) {
-      return { result: first, draft: firstDraft, otherCostUsd: 0, alternative: undefined, verification: { method: 'checks' as const, firstModel, ...firstInference, reasons: [], disagreements: [], kept: 'first' as const } };
+      // What the document's text confirmed, and what it settled that would else have been read again.
+      const checked = firstDraft.textLayer && firstDraft.textLayer.found === firstDraft.textLayer.checked ? firstDraft.textLayer.checked : undefined;
+      const settles = this.textSettles(record, firstDraft);
+      const instead = !firstDraft.sections.length && settles?.totalsOnly ? ('totals-only' as const) : firstDraft.sections.some((s) => settles?.rowsInFull.has(s.key) && !confirmedByBalances(s)) ? ('rows' as const) : undefined;
+      const textLayer = checked !== undefined || instead ? { textLayer: { checked: checked ?? 0, ...(instead ? { instead } : {}) } } : {};
+      return { result: first, draft: firstDraft, otherCostUsd: 0, alternative: undefined, verification: { method: 'checks' as const, firstModel, ...firstInference, ...textLayer, reasons: [], disagreements: [], kept: 'first' as const } };
     }
     const reasons = [...a1.problems, ...a1.unconfirmed.map((u) => `Nothing on the document confirms: ${u}`)];
     let second: EngineResult;
@@ -2389,7 +2464,7 @@ export class ImportService extends EventEmitter {
     if (record.draft.agreements?.some((a) => a.include && a.target.mode === 'new')) reasons.push('a new schedule to check');
     // Payments it mentions, recorded already, that its reading had no place for: read it again.
     const d = record.draft;
-    if (!d.sections.length && !d.figures.length && !d.hmrc?.length && !d.payslips?.length && !d.agreements?.length) {
+    if (!d.sections.length && !d.figures.length && !d.hmrc?.length && !d.payslips?.length && !d.agreements?.length && d.documentType !== 'annual_summary') {
       const mentioned = mentionedPayments(record, this.store);
       if (mentioned.length) reasons.push(`it mentions ${mentioned.length === 1 ? 'a payment' : `${mentioned.length} payments`} already recorded that its reading had no place for: read it again`);
     }

@@ -324,6 +324,76 @@ either way. Six rules are added to the prompt (`prompt.ts`), each with its part 
 - With it on, documents an older reader read are listed as worth reading again (by version
   number).
 
+### Annual summaries
+
+A bank's or card's year in review gives totals (spent by category, spent, repaid) with no payment listed
+and no balance. Its payments are on the account's own statements, so there is nothing in it to record
+(`src/server/ingest/annual-summary.ts`; reader rule 18, `extract-13` and, reading everything,
+`extract-18`).
+
+- The reader calls it `annual_summary`, says what it sums up in `nothingToRecord`, and keeps its headline
+  totals in `printed` and in the account's `statedMoneyOut` and `statedMoneyIn`, with the period. It never makes
+  transactions, a balance or tax figures of them.
+- **It is always "Nothing new"**, to dismiss in one click. When the reader leaves out what it is, the
+  draft says so from its provider, period and totals. One with something to record (a balance, a
+  payment, interest) is read like any other document.
+- **Its totals are compared with what is recorded** for its account on the same days, in a note: "its
+  £2,054.75 out matches the 212 payments out recorded", or what they come to. That never holds it: a
+  refund, or a payment posted either side of the year, makes the two differ.
+- **It is read once when its text shows totals and nothing else**: every page has text, no line starts
+  with a day and has an amount (at most one other has both, a largest purchase), and no amount is a
+  balance, a value or an amount owed. A scan, or a page with any of those, is read again.
+
+### Figures and the document's own text
+
+A PDF a bank makes has its words as text, so what a model reads from it is printed there. Each amount
+and day read is looked up in it (`src/server/ingest/pdf-grounding.ts`): every row's amount, balance after
+it and date; each account's opening and closing balance, its cash, its contribution figures and the balance's date; each tax
+figure.
+
+- **As it is printed**: with or without a currency sign, commas or spaces for thousands, "1.234,56", a
+  minus before or after or of any kind, parentheses, CR or DR, pence left off a whole number or in a
+  box of their own; days in any order, by name or number, with the year or without, or under their
+  month's heading. The sign is not compared: a statement seldom prints it.
+- **What is not there is in doubt, and never changed.** A row says so (`uncertain`), an account's
+  section lists it (`notInText`, with a check on the review page), a tax figure is marked
+  (`notInText`). The document is then read again by the checking model, and what neither reading
+  finds there holds the import for you.
+- **Only where it can be.** Nothing is doubted when a page is a picture or nearly blank (under 40
+  characters), when the pages have under 80 characters each on average, when no amount is written on
+  them, or when the PDF has form fields (what was typed into them may not be in its text). Nor is a
+  nought (often a dash, or nothing), a timesheet's pay (which may be added up), or a payslip read in full (its
+  own arithmetic checks it).
+- **Where each is printed** is kept as `sourcePage` on rows, sections and tax figures, for a document read by rule
+  too, so the page can be shown beside it. Of several places with one amount, it is the one whose line
+  has the day, the balance or the words, and two rows of one amount take a place each.
+- **It saves a second reading** for rows with no balance or total to check them, when the text prints
+  every row in full on a line of its own (day, words, and the amount with its sign) and has no other
+  row. The import's record says so (`verification.textLayer`, with how many figures were looked up). A
+  balance on its own, and tax and contribution figures, are read twice as before: that a figure is
+  printed does not say it is the right one.
+
+An import already waiting is looked up when the app starts, unless you have changed its draft.
+
+### A PDF's pages
+
+The review page can show a PDF's pages as pictures beside what was read
+(`src/server/ingest/pdf-pages.ts`, with Poppler's `pdfinfo`, `pdftoppm` and `pdftotext`). All three are
+reads, by the import's id, open to any token that can read; none writes to `data/`.
+
+| Route | Gives |
+|---|---|
+| `GET /api/imports/:id/pages` | `{ pageCount, pages: [{ width, height }] }`, each page's size in points, upright as it is shown |
+| `GET /api/imports/:id/pages/:page` | the page (from 1) as a PNG at 150 dots an inch, at most 4,000 pixels long |
+| `GET /api/imports/:id/pages/:page/lines` | `{ page, lines: [{ x, y, w, h, text }] }`: each line of words and its place, as fractions (0 to 1) of the page's width and height from its top left. `?q=` keeps the lines with it in, spaces, commas and currency signs aside: an amount finds its row |
+
+A page that is not a whole number is refused (400); one the PDF does not have, a document that is not a
+PDF, or one whose file is gone is a 404; a PDF locked with a password or damaged is a 422. Pictures are
+drawn two at a time and kept in the work area (`pages/<import>/`) while the import waits; they go
+when it is committed, dismissed or discarded, and when the app starts. A committed import's pages are drawn
+from its archived document each time, and not kept. As with every answer under `/api`, no browser
+keeps them.
+
 ### Checking every figure
 
 `src/server/ingest/verify.ts`, after each Claude reading:
@@ -339,14 +409,14 @@ either way. Six rules are added to the prompt (`prompt.ts`), each with its part 
 3. **Otherwise the checking model reads the document again** (Settings → Models, `check-reading`: the
    the local model thinking by default; Opus for a document Claude read). That is when a check failed (balances that don't
    add up, wrong card signs, dates outside the period, rows the reader was unsure of, dropped
-   rows, an account number the PDF's own text does not print), or when some figures have nothing to be checked against:
-   - a feed screenshot with no balances;
+   rows, an account number, amount or date the PDF's own text does not print), or when some figures have nothing to be checked against:
+   - a feed screenshot with no balances (or a PDF's rows with none, unless its text prints each in full, above);
    - a balance on its own;
    - contribution and allowance figures;
    - tax figures;
    - a timesheet's earned pay that its sheets do not confirm (above);
    - a reading that finds nothing to record (a second reader has to find nothing too, or the two
-     disagree and you are asked).
+     disagree and you are asked), but for an annual summary whose text shows totals and nothing else.
 4. **The two readings are compared figure by figure:**
    - each account's balances and dates, and its number when both give one;
    - every row's date, amount, pending flag and running balance;
@@ -1274,8 +1344,9 @@ click, not left looking failed or stuck (`src/server/ingest/novelty.ts`).
 
 - **Nothing to record.** The reader understood it and says what it shows (`nothingToRecord`, in
   its words), with no balance, rows, holdings, figures or schedules. A reading that found nothing and could not
-  say what the document is stays a document to look at ("Nothing was found to record").
-- **Not when it mentions recorded payments.** A reading with nothing to record whose printed values
+  say what the document is stays a document to look at ("Nothing read", below).
+- **Not when it mentions recorded payments** (but for an annual summary, which mentions them as its
+  totals and its largest purchase). A reading with nothing to record whose printed values
   or remarks give a date and an amount that a recorded payment is (exact amount, within 7 days)
   had no place for something real: an older reader kept a schedule only in its remarks. It is not
   "nothing new", and is held back with "it mentions … already recorded … read it again"
@@ -1317,6 +1388,15 @@ puts the document back in review as an import of its own (`reopens`: the filed o
 its stored reading as the app drafts now, with no Claude, so a newer app finds what an older one had
 no place for. The filing stays in History as it was. When the stored reading is not enough, "Read
 it again" on the review page reads the document afresh.
+
+### Nothing read
+
+A reading can find nothing at all and not say what the document is (`nothing extracted`). Its draft then
+has a section to fill in (`nothingRead`), so it is not a dead end with only another model to try: the
+account the document names or was uploaded to, else one to choose, with an empty balance dated by the
+document. Enter the balance it shows and commit, and it is recorded as yours. It sets no account up by
+itself, is never "ready to commit" or "nothing new" while it is empty, and changing the account keeps
+what you entered. A reading that found nothing is still read again by the checking model first.
 
 ## Reading a stored document again
 

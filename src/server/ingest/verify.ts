@@ -10,7 +10,7 @@ import { payslipAddsUp, payslipFigures, payslipProblems } from './payslips';
 import type { TimesheetCheck } from './timesheet';
 
 /** Checks whose failure means a figure was probably misread. */
-const READING_CHECKS = new Set(['reconcile', 'totals', 'period', 'future', 'balance-date', 'card-signs', 'uncertain', 'holdings', 'account-number']);
+const READING_CHECKS = new Set(['reconcile', 'totals', 'period', 'future', 'balance-date', 'card-signs', 'uncertain', 'holdings', 'account-number', 'not-in-text']);
 
 const norm = (s: string) =>
   s
@@ -74,6 +74,9 @@ export interface ReadingAssessment {
   unconfirmed: string[];
 }
 
+/** A section there only for you to fill in, with nothing on it yet (./draft.ts, "Nothing read"). */
+export const isEmptySection = (s: DraftSection) => Boolean(s.nothingRead) && !s.transactions.length && !s.holdings.length && s.balance === undefined;
+
 const labelOf = (s: DraftSection, i: number) => s.detected.accountName ?? s.detected.institutionName ?? `Account ${i + 1}`;
 
 /**
@@ -84,7 +87,15 @@ const labelOf = (s: DraftSection, i: number) => s.detected.accountName ?? s.dete
  */
 export function assessReading(
   draft: Draft,
-  ctx: { accountTypeOf: (s: DraftSection) => AccountType | undefined; latest: string; warnings: string[]; periodFromRows?: boolean; sheetCheck?: TimesheetCheck | undefined },
+  ctx: {
+    accountTypeOf: (s: DraftSection) => AccountType | undefined;
+    latest: string;
+    warnings: string[];
+    periodFromRows?: boolean;
+    sheetCheck?: TimesheetCheck | undefined;
+    /** What the PDF's own text settles by itself (./pdf-grounding.ts). */
+    text?: { rowsInFull: ReadonlySet<string>; totalsOnly: boolean } | undefined;
+  },
 ): ReadingAssessment {
   const problems: string[] = [];
   const unconfirmed: string[] = [];
@@ -98,7 +109,7 @@ export function assessReading(
     for (const c of checks) if (c.status === 'warn' && READING_CHECKS.has(c.id)) problems.push(`${label}: ${c.title.charAt(0).toLowerCase()}${c.title.slice(1)}`);
     const passed = new Set(checks.filter((c) => c.status === 'ok').map((c) => c.id));
     const settled = s.transactions.filter((t) => !t.pending);
-    if (settled.length && !passed.has('reconcile') && !passed.has('totals')) unconfirmed.push(`${label}: no balances or totals to check the rows against`);
+    if (settled.length && !passed.has('reconcile') && !passed.has('totals') && !ctx.text?.rowsInFull.has(s.key)) unconfirmed.push(`${label}: no balances or totals to check the rows against`);
     if (!settled.length && s.balance !== undefined && !(s.holdings.length && passed.has('holdings'))) unconfirmed.push(`${label}: a balance with nothing to check it against`);
     if (s.holdings.length && !passed.has('holdings')) unconfirmed.push(`${label}: holdings with no total to check them against`);
     if ([s.contributions, s.bonusToDate, s.taxYearContributions, s.gain, s.annualIncome].some((v) => v !== undefined)) unconfirmed.push(`${label}: contribution and allowance figures`);
@@ -113,9 +124,10 @@ export function assessReading(
   const unchecked = draft.figures.filter((f) => !ctx.sheetCheck?.confirmed.has(f.key) && !(bySlips && SLIP_KINDS.has(f.kind)));
   if (unchecked.some((f) => f.kind !== 'earned_pay')) unconfirmed.push('Tax figures');
   if (unchecked.some((f) => f.kind === 'earned_pay')) unconfirmed.push('Earned pay');
+  for (const f of draft.figures) if (f.notInText) problems.push(`${f.label}: its amount isn’t in the document’s own text`);
   // Finding nothing to record is a reading too, and a missed balance or row would be dismissed with
-  // it: a second reader has to find nothing as well.
-  if (!draft.sections.length && !draft.figures.length) unconfirmed.push('Nothing to record');
+  // it: a second reader has to find nothing as well, unless the text shows totals and nothing else.
+  if (!draft.sections.some((s) => !isEmptySection(s)) && !draft.figures.length && !(draft.documentType === 'annual_summary' && draft.nothingToRecord && ctx.text?.totalsOnly)) unconfirmed.push('Nothing to record');
   return { problems, unconfirmed };
 }
 
@@ -146,12 +158,13 @@ export function compareReadings(first: Draft, second: Draft, names: { first: str
   const disagreements: string[] = [];
   const rowNotes = new Map<string, string>();
   const note = (key: string, text: string) => rowNotes.set(key, rowNotes.has(key) ? `${rowNotes.get(key)}; ${text}` : text);
-  if (first.sections.length !== second.sections.length) disagreements.push(`${names.first} found ${first.sections.length} account(s), ${names.second} ${second.sections.length}`);
+  const found = (d: Draft) => d.sections.filter((s) => !isEmptySection(s)).length;
+  if (found(first) !== found(second)) disagreements.push(`${names.first} found ${found(first)} account(s), ${names.second} ${found(second)}`);
   const money = (v: number | undefined) => (v === undefined ? 'nothing' : formatMoney(v));
   second.sections.forEach((b, i) => {
     const a = first.sections[i];
     const label = labelOf(b, i);
-    if (!a) return;
+    if (!a || isEmptySection(a) || isEmptySection(b)) return;
     // Only when both give one: a scrolled screen can show it in one part only.
     const [numberA, numberB] = [a.detected.last4 ?? a.numberNotPrinted, b.detected.last4 ?? b.numberNotPrinted];
     const scalars: [string, number | string | undefined, number | string | undefined][] = [

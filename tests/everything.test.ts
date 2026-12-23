@@ -12,7 +12,7 @@ const NI = /[A-Z]{2} ?\d{2} ?\d{2} ?\d{2} ?[A-D]/;
 
 describe('the reader, reading everything', () => {
   it('is a prompt version of its own, with five more rules and their part of the schema', () => {
-    expect([promptVersion(false), promptVersion(true)]).toEqual(['extract-12', 'extract-17']);
+    expect([promptVersion(false), promptVersion(true)]).toEqual(['extract-13', 'extract-18']);
     expect(systemPrompt(false)).not.toMatch(/^20\. payslips/m);
     expect(systemPrompt(false)).not.toMatch(/^24\. schedules/m);
     expect(systemPrompt(true)).toMatch(/^20\. payslips:/m);
@@ -23,6 +23,8 @@ describe('the reader, reading everything', () => {
     expect(keys(extractionJsonSchema(false))).not.toContain('payslips');
     expect(keys(extractionJsonSchema(false))).not.toContain('schedules');
     expect(keys(extractionJsonSchema(true))).toEqual(expect.arrayContaining(['payslips', 'hmrc', 'printed', 'schedules']));
+    // Without it, only an annual summary's headline totals are kept as printed.
+    expect(keys(extractionJsonSchema(false))).toContain('printed');
     // An account's terms: only when reading everything.
     const account = (s: Record<string, unknown>) => ((s.properties as Record<string, { items: Record<string, unknown> }>).accounts!.items);
     expect(keys(account(extractionJsonSchema(false)))).not.toContain('terms');

@@ -36,12 +36,15 @@ import { hmrcId, payslipId } from '../ids';
 import { earnedReplaced, inferPayroll } from '../analytics/earned';
 import type { Store } from '../store';
 import { doubtNote, hasNumberInDoubt, printsEnding, withPrintedNumbers, type OtherReadings } from './account-number';
+import { isTotalsOnly, summaryAgainstRecorded, summaryWords } from './annual-summary';
 import { classifyDuplicates, storedTwice } from './dedup';
 import { EMPTY_LIST_PROVIDER, readsNothing, type EmptyList } from './empty-list';
 import { saysNothing } from '../../shared/merchants';
 import { isCancelled, isReinvested } from '../../shared/review';
 import { dateFromFileName, dateRangeFromFileName } from './images';
+import { isEmptySection } from './verify';
 import { fitsAccount, identifies, matchAccount, onlyKind, proposeAccount, providerBeside, providerShown, rowsRecorded, sameHolding, type AccountMatch, type Detected, type RecordedEvidence } from './match';
+import { Grounder, missingNote, type TextIndex } from './pdf-grounding';
 import { asAgreement, draftAgreements, isStudentFinance, paymentLabel, STUDENT_FINANCE, studentLoanAccount } from './schedules';
 
 export { fitsAccount } from './match';
@@ -58,6 +61,11 @@ export interface DraftContext {
   emptyList?: EmptyList | undefined;
   /** A PDF's own text, when it has some: account numbers it does not print are not used (account-number.ts). */
   pageText?: string | undefined;
+  /**
+   * A PDF's own text, to look what was read up in (./pdf-grounding.ts). `doubt`: a model read it, so
+   * what the text does not print is marked; else only the page each figure is on is kept.
+   */
+  grounding?: { index: TextIndex; doubt: boolean } | undefined;
   /** What other readings of the document gave: a number not printed is in doubt whichever gave it. */
   otherReadings?: OtherReadings | undefined;
   /**
@@ -420,6 +428,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     (txByAmount.get(k) ?? txByAmount.set(k, []).get(k)!).push(t);
   }
   const takenTransfers = new Set<string>();
+  const grounder = ctx.grounding ? new Grounder(ctx.grounding.index, ctx.grounding.doubt && ctx.grounding.index.searchable) : undefined;
   // A National Insurance number the reader copied into its remarks is not kept (shared/privacy.ts).
   const notes = [...extraction.notes.map(withoutNiNumbers), ...(ctx.warnings ?? [])];
   const liveView = isLiveView(extraction.documentType, ctx.document.mediaType);
@@ -698,6 +707,8 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
           categorisedBy = 'transfer';
         }
       }
+      const printed = grounder?.row(t, currency);
+      const uncertain = [t.uncertain, printed?.missing.length ? missingNote(printed.missing) : null].filter(Boolean).join('; ');
       const merchant = { ...(t.merchant ?? {}), ...(t.merchantLocation ? { city: t.merchantLocation } : {}) };
       const detail: NonNullable<DraftTransaction['detail']> = {
         ...(t.sourceId ? { sourceId: t.sourceId } : {}),
@@ -733,7 +744,8 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
         // A foreign amount goes the same way as the sterling one; documents often print it unsigned.
         ...(t.originalAmount !== null && t.originalCurrency ? { original: { amount: t.amount < 0 ? -Math.abs(t.originalAmount) : Math.abs(t.originalAmount), currency: t.originalCurrency.toUpperCase() } } : {}),
         ...(t.pending ? { pending: true } : {}),
-        ...(t.uncertain ? { uncertain: t.uncertain.slice(0, 300) } : {}),
+        ...(uncertain ? { uncertain: uncertain.slice(0, 300) } : {}),
+        ...(printed?.sourcePage !== undefined ? { sourcePage: printed.sourcePage } : {}),
         ...(space ? { insideAccount: space.slice(0, 80) } : {}),
         ...(counterpartyAccountId ? { counterpartyAccountId } : {}),
         ...(transferMatch ? { transferMatch } : {}),
@@ -817,6 +829,8 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     const periodShown = acc.transactions.length > 0 || acc.openingBalance !== null || nothingMoved;
     if (nothingMoved && acc.periodStart && acc.periodEnd) notes.push(`${detected.accountName ?? 'An account'}: no payments in or out from ${formatDate(acc.periodStart)} to ${formatDate(acc.periodEnd)}, as the statement's totals show. Those days are counted as covered; no balance is printed, so none is recorded.`);
     if (!periodShown && acc.periodStart && acc.periodEnd) notes.push(`${detected.accountName ?? 'An account'}: no rows or opening balance for ${formatDate(acc.periodStart)} to ${formatDate(acc.periodEnd)}, so those days are not counted as covered.`);
+    const printed = grounder?.account(acc, currency);
+    const page = printed?.sourcePage ?? transactions.find((t) => t.sourcePage !== undefined)?.sourcePage;
     const section: DraftSection = {
       key: `s${si}`,
       detected: Object.fromEntries(Object.entries(detected).filter(([, v]) => v !== undefined)),
@@ -845,6 +859,8 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
                     ? `New account at ${byBeside.name}, like the ${byBeside.count === 1 ? 'account' : 'accounts'} beside it`
                     : 'New account',
       ...(doubtful ? { numberNotPrinted: doubtful } : {}),
+      ...(page !== undefined ? { sourcePage: page } : {}),
+      ...(printed?.missing.length ? { notInText: printed.missing.map((m) => m.slice(0, 120)) } : {}),
       ...(!yours && sameKind.length === 1 && !doubtful ? { suggestedAccountId: sameKind[0]!.id } : {}),
       currency,
       recordBalance: balance !== undefined,
@@ -944,6 +960,8 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     const work = earned ? workOf(f.work) : undefined;
     const paidBy = earned ? payrolls.get(f.payer ?? '') : undefined;
     const replaced = earned && !dup ? earnedReplaced(store, { kind: f.kind, payer: f.payer ?? undefined, work, periodStart: f.periodStart ?? undefined, periodEnd: f.periodEnd ?? undefined, amount: f.amount }) : undefined;
+    // A payslip's figures are its lines added up, which its own arithmetic checks.
+    const printed = extraction.payslips.length ? undefined : grounder?.figure(f, f.currency ?? 'GBP');
     const taxCode = f.taxCode?.trim().toUpperCase().slice(0, 20);
     return {
       key: `f${fi}`,
@@ -962,6 +980,8 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       ...(f.payerReference && !isNiNumber(f.payerReference) ? { payerReference: f.payerReference } : {}),
       ...(notPrinted.has(f) ? { numberNotPrinted: notPrinted.get(f)! } : {}),
       ...(account ? { accountId: account.id } : {}),
+      ...(printed?.sourcePage !== undefined ? { sourcePage: printed.sourcePage } : {}),
+      ...(printed?.missing.length ? { notInText: true } : {}),
       ...(taxCode && !earned ? { taxCode } : {}),
       ...(paidBy && paidBy !== f.payer ? { paidBy } : {}),
       ...(work ? { work } : {}),
@@ -1018,22 +1038,62 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
   // Whichever part it is of, when there is anything to record. An empty list's account is its page's own.
   const doubted = !empty && (importable.length || figures.length) ? inDoubt : [];
   if (doubted.length) notes.push(doubtNote(doubted));
+  const unprinted = figures.filter((f) => f.notInText);
+  if (unprinted.length) notes.push(missingNote(unprinted.map((f) => `${f.label} (${formatMoney(f.amount, { currency: f.currency })})`)));
+  // A year in review has nothing to record: it is said to be one, whether or not the reader said so.
+  const summary = isTotalsOnly(extraction);
+  const nothingToRecord = extraction.nothingToRecord?.trim() || (summary && !importable.length ? summaryWords(extraction) : '');
+  if (summary) {
+    const id = seen.map(confident).find((x) => x !== undefined) ?? ctx.hintAccountId;
+    const account = id ? store.account(id) : undefined;
+    const against = account ? summaryAgainstRecorded(extraction, account, store.transactions(account.id)) : undefined;
+    if (against) notes.push(against);
+  }
+  const nothing = !ctx.emptyList && !importable.length && !figures.length && !hmrc.length && !payslips.length && !agreements.length && !nothingToRecord;
+  const byHand = nothing ? sectionsToFillIn(sections, ctx, { date: extraction.documentDate ?? ctx.document.capturedOn ?? ctx.uploadedOn, source: extraction.documentDate ? 'document' : (ctx.document.capturedOnSource ?? 'upload') }) : [];
   return DraftSchema.parse({
     ...(doubted.length ? { numbersInDoubt: doubted } : {}),
     documentType: extraction.documentType,
-    sections: importable,
+    sections: nothing ? byHand : importable,
     figures,
     ...(jobs.length ? { jobs } : {}),
     ...(hmrc.length ? { hmrc } : {}),
     ...(payslips.length ? { payslips } : {}),
     ...(agreements.length ? { agreements } : {}),
     notes,
-    ...(extraction.nothingToRecord?.trim() ? { nothingToRecord: extraction.nothingToRecord.trim().slice(0, 300) } : {}),
+    ...(nothingToRecord ? { nothingToRecord: nothingToRecord.slice(0, 300) } : {}),
     ...(batchMatch && importable.some((s) => s.target.mode === 'existing' && s.target.accountId === batchMatch!.accountId) ? { batchMatch } : {}),
     confidence: extraction.confidence,
+    ...(grounder?.checked && ctx.grounding!.doubt && ctx.grounding!.index.searchable ? { textLayer: { checked: grounder.checked, found: grounder.found } } : {}),
     ...(extraction.institutionName ? { institutionName: extraction.institutionName } : {}),
     ...(extraction.documentDate ? { documentDate: extraction.documentDate } : {}),
   });
+}
+
+/**
+ * The sections of a draft nothing was read for, and nothing says what it is: an account to choose, or
+ * the one the document names or was uploaded to, for you to enter what it shows (docs/INGESTION.md,
+ * "Nothing read"). None is set up by it: a new account is yours to choose.
+ */
+function sectionsToFillIn(drafted: readonly DraftSection[], ctx: DraftContext, asAt: { date: string; source: DateSource }): DraftSection[] {
+  const hint = ctx.chosen?.key === 's0' ? ctx.chosen.target : ctx.hintAccountId && ctx.store.account(ctx.hintAccountId) ? { mode: 'existing' as const, accountId: ctx.hintAccountId } : undefined;
+  const blank = (key: string, target: DraftSection['target'], from?: DraftSection): DraftSection => ({
+    key,
+    detected: from?.detected ?? {},
+    target,
+    matchReason: from && target.mode === 'existing' ? from.matchReason : target.mode === 'existing' ? 'You uploaded it to this account' : 'Nothing was read from it: choose the account, then enter the balance it shows',
+    currency: from?.currency ?? (target.mode === 'existing' ? (ctx.store.account(target.accountId)?.currency ?? 'GBP') : 'GBP'),
+    recordBalance: true,
+    readBalance: null,
+    balanceDate: from?.balanceDate ?? asAt.date,
+    balanceDateSource: from?.balanceDateSource ?? asAt.source,
+    recordHoldings: false,
+    transactions: [],
+    holdings: [],
+    nothingRead: true,
+  });
+  if (!drafted.length) return [blank('s0', hint ?? { mode: 'skip' })];
+  return drafted.map((s) => blank(s.key, s.target.mode === 'existing' || ctx.chosen?.key === s.key ? s.target : { mode: 'skip' }, s));
 }
 
 /**
@@ -1153,7 +1213,8 @@ export function movedTo(section: DraftSection, fresh: DraftSection, yourBalance:
   if (out.extraCopies) out.extraCopies = out.extraCopies.map((c) => ({ ...c, remove: section.extraCopies?.find((x) => x.transactionId === c.transactionId && x.keepId === c.keepId)?.remove ?? c.remove }));
   if (!yourBalance) {
     // Unticked by you, it stays so; one there was none of before is recorded as a draft would.
-    out.recordBalance = fresh.balance !== undefined && (section.balance === undefined ? fresh.recordBalance : section.recordBalance);
+    // One nothing was read for is there for you to enter its balance, whichever account you choose first.
+    out.recordBalance = section.nothingRead ? section.recordBalance : fresh.balance !== undefined && (section.balance === undefined ? fresh.recordBalance : section.recordBalance);
     if (fresh.balance === undefined) delete out.balance;
     else out.balance = fresh.balance;
     if (out.balance !== section.balance) delete out.inCredit;
@@ -1308,7 +1369,8 @@ export function draftIsClean(draft: Draft): { clean: boolean; reasons: string[] 
     if (s.transactions.some((t) => t.status === 'possible_duplicate')) reasons.push('possible duplicates to check');
     if (s.balanceDateSource === 'upload') reasons.push('balance date unknown');
   }
-  if (!draft.sections.length && !draft.figures.length && !draft.hmrc?.length && !draft.payslips?.length && !draft.agreements?.length) reasons.push('nothing extracted');
+  if (draft.sections.every((s) => isEmptySection(s)) && !draft.figures.length && !draft.hmrc?.length && !draft.payslips?.length && !draft.agreements?.length) reasons.push('nothing extracted');
+  if (draft.figures.some((f) => f.include && f.notInText)) reasons.push('a tax figure isn’t in the document’s own text');
   if (draft.jobs?.some((j) => j.target.mode === 'new' && [...draft.figures, ...(draft.hmrc ?? []), ...(draft.payslips ?? [])].some((x) => x.include && x.jobKey === j.key))) reasons.push('sets up a new job');
   // The same words as the section check (shared/review.ts), so it is said once.
   if (hasNumberInDoubt(draft)) reasons.push('the account number isn’t in the document’s own text');
