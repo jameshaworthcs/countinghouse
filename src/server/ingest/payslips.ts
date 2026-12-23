@@ -23,6 +23,8 @@ import { hasNiNumber, isNiNumber, withoutNiNumbers } from '../../shared/privacy'
 import { ExtractionSchema, type ExtractedFigure, type ExtractedPayslip, type Extraction, type PayslipLine, type PayslipYtdKey } from '../../shared/schema';
 import { taxYearOf } from '../../shared/uk';
 import { payeReference } from '../analytics/sources';
+import { payslipId } from '../ids';
+import { eachForm, timesOn, together, withoutCopies } from './bundle';
 import type { PageText } from './govuk';
 
 /** Bump when a reader changes what it reads. */
@@ -34,17 +36,24 @@ export interface PayslipReading {
   layout: 'sap' | 'uk' | 'table';
 }
 
-const READERS: { layout: PayslipReading['layout']; read: (page: PageText) => Extraction | null }[] = [
-  { layout: 'sap', read: (page) => readSapPaystub(page.layout) },
-  { layout: 'uk', read: (page) => readUkPayslip(page.raw) },
-  { layout: 'table', read: (page) => readPayslipTable(page.layout) },
+/** Each layout, with what it prints once on every payslip: how many of them are in a PDF (./bundle.ts). */
+const READERS: { layout: PayslipReading['layout']; marks: (page: PageText) => number; read: (page: PageText) => Extraction | null }[] = [
+  { layout: 'sap', marks: timesOn(/\bCUMULATIVES\b/), read: (page) => readSapPaystub(page.layout) },
+  { layout: 'uk', marks: timesOn(/^\s*YEAR TO DATE\b/m), read: (page) => readUkPayslip(page.raw) },
+  { layout: 'table', marks: (page) => page.layout.split('\n').filter(isPaymentsHeading).length, read: (page) => readPayslipTable(page.layout) },
 ];
 
-/** A payslip in a layout known here, read in full and adding up; null when it is not one, or does not. */
-export function readPayslipPage(page: PageText): PayslipReading | null {
-  for (const { layout, read } of READERS) {
-    const extraction = read(page);
-    if (extraction) return extraction.payslips.every(payslipAddsUp) ? { extraction, layout } : null;
+/**
+ * The payslips a PDF holds, in a layout known here, each read in full from its own page and adding up;
+ * null when it has none, or when any of it cannot be read so. The same one printed again is counted once.
+ */
+export function readPayslipPage(text: PageText): PayslipReading | null {
+  for (const { layout, marks, read } of READERS) {
+    const all = eachForm(text, 'payslip', marks, read);
+    if (!all) continue;
+    if (!all.every((e) => e.payslips.every(payslipAddsUp))) return null;
+    const slips = withoutCopies(all, (e) => e.payslips.map(payslipId).join('|'));
+    return slips && { extraction: together(slips, all.length), layout };
   }
   return null;
 }
@@ -391,6 +400,8 @@ const COLUMN_WORDS: [RegExp, 'quantity' | 'rate' | 'amount' | 'toDate'][] = [
   [/^(amount|this period|current|value|total|£|amount £|amount \(£\))$/i, 'amount'],
   [/^(year to date|ytd|to date|ytd amount|year-to-date)$/i, 'toDate'],
 ];
+/** The line that heads a payslip's payments, with its columns: one on each payslip. */
+const isPaymentsHeading = (line: string) => PAYMENTS_HEADING.test(line.trim()) && cellsIn(line).slice(1).some((c) => COLUMN_WORDS.some(([re]) => re.test(c.text)));
 const NUMBER = /(?<![\w.,/])-?£?-?[\d,]*\d(?:\.\d{1,4})?-?(?![\w/]|\.\d)/g;
 /** What ends a table: its own total, the next one's heading, or the totals under them. */
 const TABLE_ENDS = /\b(net pay|this period|year to date|total (?:gross|pay|payments|earnings|deductions|net)|gross pay|employers?['’]?s? (?:contributions?|ni|nic|pension)|taxable (?:pay|gross))\b/i;
@@ -481,7 +492,7 @@ const TD_LABELS: [RegExp, PayslipYtdKey][] = [
 export function readPayslipTable(text: string): Extraction | null {
   const rows = text.replace(/\f/g, '\n').split('\n');
   if (!/\bnet pay\b/i.test(text) || !/\btax code\b/i.test(text)) return null;
-  const start = rows.findIndex((l) => PAYMENTS_HEADING.test(l.trim()) && cellsIn(l).slice(1).some((c) => COLUMN_WORDS.some(([re]) => re.test(c.text))));
+  const start = rows.findIndex(isPaymentsHeading);
   if (start < 0) return null;
   const beside = DEDUCTIONS_HEADING.exec(rows[start]!);
   let payments: ReturnType<typeof tableLines>;

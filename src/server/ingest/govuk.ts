@@ -18,11 +18,12 @@
 // Each has arithmetic of its own, which must hold; else the document goes to the model.
 
 import { runProcess } from './claude-cli';
-import { formatDate, makeDate, type ISODate } from '../../shared/dates';
+import { diffDays, formatDate, makeDate, type ISODate } from '../../shared/dates';
 import { formatMoney } from '../../shared/money';
 import { ExtractionSchema, type Extraction, type ExtractedFigure, type ExtractedHmrc } from '../../shared/schema';
 import { taxYearOf, taxYear as makeTaxYear } from '../../shared/uk';
 import { payeReference } from '../analytics/sources';
+import { eachForm, timesOn, together, withoutCopies } from './bundle';
 
 /** Bump when a reader changes what it reads. */
 export const GOVUK_ENGINE_VERSION = 'govuk-2';
@@ -31,6 +32,16 @@ export const GOVUK_ENGINE_VERSION = 'govuk-2';
 export interface PageText {
   layout: string;
   raw: string;
+  /** The pages (from 1) with a picture on them, whose words are in neither text; not given when that cannot be told. */
+  pictures?: ReadonlySet<number>;
+}
+
+/** The pages of a PDF with a picture on them (`pdfimages -list`); undefined when it cannot be told. */
+async function pagesWithPictures(file: string, cwd: string): Promise<ReadonlySet<number> | undefined> {
+  const r = await runProcess('pdfimages', ['-list', file], { cwd, timeoutMs: 30_000 }).catch(() => undefined);
+  // Its two lines of headings are printed when there are none.
+  if (r?.code !== 0 || !/^page\s+num\s+type\b/.test(r.stdout)) return undefined;
+  return new Set([...r.stdout.matchAll(/^ *(\d+) +\d+ +[a-z]+ /gm)].map((m) => Number(m[1])));
 }
 
 /** The text of a PDF, both ways, or null when it has none (a scan). */
@@ -38,7 +49,8 @@ export async function pdfText(file: string, cwd: string): Promise<PageText | nul
   try {
     const [layout, raw] = await Promise.all([runProcess('pdftotext', ['-layout', file, '-'], { cwd, timeoutMs: 30_000 }), runProcess('pdftotext', ['-raw', file, '-'], { cwd, timeoutMs: 30_000 })]);
     if (layout.code !== 0 || raw.code !== 0 || raw.stdout.replace(/\s/g, '').length < 40) return null;
-    return { layout: layout.stdout, raw: raw.stdout };
+    const pictures = await pagesWithPictures(file, cwd);
+    return { layout: layout.stdout, raw: raw.stdout, ...(pictures ? { pictures } : {}) };
   } catch {
     // No pdftotext here: Claude reads the page as before.
     return null;
@@ -410,6 +422,40 @@ const plainForm = (text: string) => text.replace(/\f/g, '\n').replace(/[‘’]/
 /** The employer named under "…full name and address", never a line of the form's own words. */
 const isName = (s: string | undefined): s is string => Boolean(s && /[A-Za-z]{2}/.test(s) && s.length <= 120 && !/[:£]|\b(postcode|address|employer|employee|date|reference)\b/i.test(s));
 
+/** One table letter's line on a P60: what was earned up to each limit, as printed, and what you paid, in pence. */
+interface NiLine {
+  letter: string;
+  lel: string;
+  toPt: string;
+  toUel: string;
+  paid: number;
+}
+
+/**
+ * A P60's National Insurance table: a line for each table letter, whose last amount is what you paid.
+ * Every line of it is read, or there is no answer (null): what was paid under a letter with an empty
+ * cell, or a refund ("R"), cannot be checked against anything else on the form, and leaving it out would
+ * give less than you paid.
+ */
+function niLines(rows: readonly string[]): NiLine[] | null {
+  // Under the last of its headings, which name the limits, to the next part of the form.
+  const from = rows.findLastIndex((l) => /Earnings Limit|Primary Threshold|\((?:LEL|PT|UEL)\)|contributions due/i.test(l)) + 1;
+  const length = rows.slice(from).findIndex((l) => /\b(statutory|student loan|postgraduate loan|PAYE reference|employer'?s? (?:full )?name|final tax code)\b/i.test(l));
+  const out: NiLine[] = [];
+  for (const [i, l] of rows.entries()) {
+    const inTable = from > 0 && i >= from && (length < 0 || i < from + length);
+    // A letter on its own is a line whose amounts are somewhere else.
+    if (!(inTable ? /\d|^\s*[A-Z]\s*$/ : /^\s*[A-Z]\s+£?\s*[\d,]+\s+£?\s*[\d,]+\b/).test(l)) continue;
+    const m = /^\s*([A-Z])\s+£?\s*([\d,]+)\s+£?\s*([\d,]+)\s+£?\s*([\d,]+)\s+(£?\s*[\d,]+(?:\s*\.\s*|\s+)\d{2})\s*(?:p\s*)?$/.exec(l);
+    const [paid] = m ? formAmounts(m[5]!) : [];
+    if (!m || paid === undefined) return null;
+    out.push({ letter: m[1]!, lel: m[2]!, toPt: m[3]!, toUel: m[4]!, paid });
+  }
+  // Contributions printed in a way this does not read are not left out unsaid; nor is a letter twice.
+  if ((!out.length && /National Insurance contributions|\bNIC\b/i.test(rows.join('\n'))) || new Set(out.map((n) => n.letter)).size !== out.length) return null;
+  return out;
+}
+
 /**
  * A P60. "In previous employment(s)" and "In this employment" must come to "Total for year", for pay and
  * for tax. The figures are this employment's: another's are on its own P45 or P60.
@@ -428,22 +474,18 @@ export function readP60(page: PageText): Extraction | null {
   if (!here || here.length !== 2 || !total || total.length !== 2 || before === undefined || (before.length !== 0 && before.length !== 2)) return null;
   if ([0, 1].some((i) => (before[i] ?? 0) + here[i]! !== total[i]!)) return null;
 
-  // National Insurance, a line for each table letter: the last amount is what you paid.
-  const ni = rows.flatMap((l) => {
-    const m = /^\s*([A-Z])\s+£?\s*([\d,]+)\s+£?\s*([\d,]+)\s+£?\s*([\d,]+)\s+(£?\s*[\d,]+(?:\s*\.\s*|\s+)\d{2})\s*(?:p\s*)?$/.exec(l);
-    const [paid] = m ? formAmounts(m[5]!) : [];
-    return m && paid !== undefined ? [{ letter: m[1]!, lel: m[2]!, toPt: m[3]!, toUel: m[4]!, paid }] : [];
-  });
-  // Contributions printed in a way this does not read are not left out unsaid.
-  if (!ni.length && /National Insurance contributions|\bNIC\b/i.test(text)) return null;
+  const ni = niLines(rows);
+  if (!ni) return null;
   const employer = [/employer'?s? (?:full )?name\s*:?\s{1,}(\S+(?: \S+)*)$/i].map((re) => rows.map((l) => re.exec(l)?.[1]).find(isName)).find(Boolean) ?? underLabel(rows, /(?:your )?employer'?s? (?:full )?name(?: and address)?/i, /postcode/i);
   if (!isName(employer)) return null;
   const ref = /(\d{3})\s*\/\s*([A-Z0-9]{1,10})\b/.exec(rows.find((l) => /PAYE reference/i.test(l)) ?? '') ?? /(\d{3})\s*\/\s*([A-Z0-9]{1,10})\b/.exec(underLabel(rows, /(?:employer )?PAYE reference/i) ?? '');
   const code = FORM_CODE.exec(/(?:final )?tax code\s*:?\s*(.*)$/im.exec(rows.find((l) => /final tax code/i.test(l)) ?? '')?.[1] ?? '');
   const loans = rows.flatMap((l) => {
-    const m = /\b(Student|Postgraduate) Loan deductions\b.*?£?\s*([\d,]+)(?:\.00)?\s*$/i.exec(l);
+    const m = /\b(Student|Postgraduate) Loan deductions\b.*?£?\s*([\d,]+)(?:(?:\.|\s+)00)?\s*$/i.exec(l);
     return m ? [{ label: `${m[1]} Loan deductions`, amount: Number(m[2]!.replace(/,/g, '')) }] : [];
   });
+  // One line for each kind of loan: two of one kind are not both this job's.
+  if (new Set(loans.map((l) => l.label)).size !== loans.length) return null;
   const taxYear = yearLabel(Number(year[1]) - 1);
   const base = { currency: 'GBP', periodStart: null, periodEnd: null, taxYear, payer: employer, payerReference: ref ? payeReference(`${ref[1]}/${ref[2]}`) ?? null : null, accountLast4: null, taxCode: null, work: null };
   const figures: ExtractedFigure[] = [
@@ -468,55 +510,87 @@ export function readP60(page: PageText): Extraction | null {
   });
 }
 
+/** What every part of a P45 prints: the job as it ended, and its totals to that day, in pence. */
+interface P45Boxes {
+  endedOn: ISODate;
+  code: RegExpExecArray;
+  payToDate: number;
+  taxToDate: number;
+  reference: string;
+}
+
+/** What follows a label on its line, or on the next lines in its column. */
+function afterLabel(rows: readonly string[], label: RegExp, is: RegExp): RegExpExecArray | null {
+  for (const [i, line] of rows.entries()) {
+    const m = label.exec(line);
+    if (!m) continue;
+    const beside = is.exec(line.slice(m.index + m[0].length));
+    if (beside) return beside;
+    for (const row of rows.slice(i + 1, i + 3)) {
+      const under = is.exec(row.slice(Math.max(0, m.index - 3)));
+      if (under) return under;
+    }
+  }
+  return null;
+}
+
+const P45_AMOUNT = /£\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\s*\.\s*|\s+)\d{2}(?!\d)/;
+const p45Amount = (rows: readonly string[], label: RegExp) => {
+  const m = afterLabel(rows, label, P45_AMOUNT);
+  return m ? formAmounts(m[0])[0] : undefined;
+};
+
+/** The tax week or month a P45 prints: a number beside its label, or alone under it; undefined when its box is empty. */
+function p45Period(rows: readonly string[], label: RegExp): number | undefined {
+  const line = rows.find((l) => label.test(l));
+  const beside = line && /^\s*(\d{1,2})\b(?![,.]\d)/.exec(line.slice(label.exec(line)!.index + label.exec(line)![0].length))?.[1];
+  const under = beside ? undefined : underLabel(rows, label);
+  const n = beside ?? (under && /^\d{1,2}$/.test(under) ? under : undefined);
+  return n === undefined ? undefined : Number(n);
+}
+
+function p45Boxes(page: PageText): P45Boxes | null {
+  const rows = plainForm(page.layout);
+  if (!/\bP45\b/.test(rows.join('\n'))) return null;
+  const left = afterLabel(rows, /(?<!at )leaving date(?: DD MM YYYY)?/i, /(\d{2})[ /.](\d{2})[ /.](\d{4})/);
+  const endedOn = left ? makeDate(Number(left[3]), Number(left[2]), Number(left[1])) : null;
+  const code = afterLabel(rows, /Tax Code at leaving date/i, FORM_CODE);
+  const [payToDate, taxToDate] = [p45Amount(rows, /Total pay to date/i), p45Amount(rows, /Total tax to date/i)];
+  const ref = afterLabel(rows, /Employer PAYE reference/i, /(\d{3})\s*\/\s*([A-Z0-9]{1,10})\b/) ?? /^\s*(\d{3})\s*\/\s*([A-Z0-9]{1,10})\b/m.exec(rows.join('\n'));
+  if (!endedOn || !code || payToDate === undefined || taxToDate === undefined || !ref || taxToDate > payToDate) return null;
+  // The last pay is in the tax month it ended, or one beside it: 1 is 6 April to 5 May. One paid by the
+  // week has a week in its place, and it is that week or up to four beside it.
+  const month = p45Period(rows, /Month number/i);
+  const taxMonth = ((Number(endedOn.slice(5, 7)) + 8 - (Number(endedOn.slice(8)) < 6 ? 1 : 0)) % 12) + 1;
+  if (month !== undefined && Math.abs(month - taxMonth) > 1) return null;
+  const week = p45Period(rows, /Week number/i);
+  const taxWeek = Math.floor(diffDays(taxYearOf(endedOn).start, endedOn) / 7) + 1;
+  if (week !== undefined && Math.abs(week - taxWeek) > 4) return null;
+  return { endedOn, code, payToDate, taxToDate, reference: payeReference(`${ref[1]}/${ref[2]}`)! };
+}
+
 /**
  * A P45: the job as it ended, and its pay and tax. "This employment" is filled in only when it differs
- * from the total to date (a job before it in the same year), and can be no more than that.
+ * from the total to date (a job before it in the same year), and can be no more than that. The copy for
+ * you, which names the employer: the parts for a new one do not (`readP45s`).
  */
 export function readP45(page: PageText): Extraction | null {
   const rows = plainForm(page.layout);
   const text = rows.join('\n');
-  if (!/\bP45\b/.test(text) || !/Details of employee leaving work/i.test(text)) return null;
-  /** What follows a label on its line, or on the next lines in its column. */
-  const after = (label: RegExp, is: RegExp): RegExpExecArray | null => {
-    for (const [i, line] of rows.entries()) {
-      const m = label.exec(line);
-      if (!m) continue;
-      const beside = is.exec(line.slice(m.index + m[0].length));
-      if (beside) return beside;
-      for (const row of rows.slice(i + 1, i + 3)) {
-        const under = is.exec(row.slice(Math.max(0, m.index - 3)));
-        if (under) return under;
-      }
-    }
-    return null;
-  };
-  const AMOUNT = /£\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\s*\.\s*|\s+)\d{2}(?!\d)/;
-  const amount = (label: RegExp) => {
-    const m = after(label, AMOUNT);
-    return m ? formAmounts(m[0])[0] : undefined;
-  };
-  const left = after(/(?<!at )leaving date(?: DD MM YYYY)?/i, /(\d{2})[ /.](\d{2})[ /.](\d{4})/);
-  const endedOn = left ? makeDate(Number(left[3]), Number(left[2]), Number(left[1])) : null;
-  const code = after(/Tax Code at leaving date/i, FORM_CODE);
-  const [payToDate, taxToDate] = [amount(/Total pay to date/i), amount(/Total tax to date/i)];
-  const [payHere, taxHere] = [amount(/Total pay in this employment/i), amount(/Total tax in this employment/i)];
-  const ref = after(/Employer PAYE reference/i, /(\d{3})\s*\/\s*([A-Z0-9]{1,10})\b/) ?? /^\s*(\d{3})\s*\/\s*([A-Z0-9]{1,10})\b/m.exec(text);
+  const boxes = /Details of employee leaving work/i.test(text) ? p45Boxes(page) : null;
   const employer = underLabel(rows, /Employer name and address/i);
-  if (!endedOn || !code || payToDate === undefined || taxToDate === undefined || !ref || !isName(employer)) return null;
-  // Both of this employment's boxes or neither, and no more than the total; no tax above the pay.
-  if ((payHere === undefined) !== (taxHere === undefined) || (payHere ?? 0) > payToDate || (taxHere ?? 0) > taxToDate || taxToDate > payToDate) return null;
-  const month = after(/Month number/i, /\b(\d{1,2})\b/);
-  // Tax month 1 is 6 April to 5 May: the last pay is in the month it ended, or one beside it.
-  const taxMonth = ((Number(endedOn.slice(5, 7)) + 8 - (Number(endedOn.slice(8)) < 6 ? 1 : 0)) % 12) + 1;
-  if (month && Math.abs(Number(month[1]) - taxMonth) > 1) return null;
+  if (!boxes || !isName(employer)) return null;
+  const { endedOn, code, payToDate, taxToDate, reference } = boxes;
+  const [payHere, taxHere] = [p45Amount(rows, /Total pay in this employment/i), p45Amount(rows, /Total tax in this employment/i)];
+  // Both of this employment's boxes or neither, and no more than the total.
+  if ((payHere === undefined) !== (taxHere === undefined) || (payHere ?? 0) > payToDate || (taxHere ?? 0) > taxToDate) return null;
   const [pay, tax] = [pounds(payHere ?? payToDate), pounds(taxHere ?? taxToDate)];
   const ty = taxYearOf(endedOn);
-  const signed = after(/(?:^|\s)Date(?: DD MM YYYY)?(?=\s)/, /(\d{2})[ /.](\d{2})[ /.](\d{4})/);
+  const signed = afterLabel(rows, /(?:^|\s)Date(?: DD MM YYYY)?(?=\s)/, /(\d{2})[ /.](\d{2})[ /.](\d{4})/);
   const madeOn = signed ? makeDate(Number(signed[3]), Number(signed[2]), Number(signed[1])) : null;
   const asOf = madeOn && madeOn >= endedOn ? madeOn : endedOn;
-  const payroll = after(/Works number\/Payroll number/i, /(?:^|\s)((?=[A-Za-z]*\d)[A-Za-z0-9]{1,20})\s*$/);
+  const payroll = afterLabel(rows, /Works number\/Payroll number/i, /(?:^|\s)((?=[A-Za-z]*\d)[A-Za-z0-9]{1,20})\s*$/);
   const monthly = Boolean(code[2]) || /Week 1\/Month 1\s*X\b/i.test(text);
-  const reference = payeReference(`${ref[1]}/${ref[2]}`)!;
   const base = { currency: 'GBP', periodStart: ty.start, periodEnd: endedOn, taxYear: ty.label, payer: employer, payerReference: reference, accountLast4: null, taxCode: null, work: null };
   return extraction({
     institutionName: employer,
@@ -555,12 +629,14 @@ export function readSa302(page: PageText): Extraction | null {
   // Allowances past the income leave nothing to tax.
   if (Math.max(0, items[income]!.pence - sum(less)) !== items[taxed]!.pence) return null;
 
-  // "Basic rate £37,700.00 at 20%": each band is that much at that rate, to the penny.
+  // "Basic rate £37,700.00 at 20%": each band is that much at that rate. HMRC taxes whole pounds, so most
+  // come to an exact penny; a rate with a fraction of a percent (8.75% on dividends) can be a penny either
+  // way, as it is rounded. The sums below are to the penny.
   const bands = items.slice(taxed + 1).flatMap((x) => {
     const m = /£\s?([\d,]+(?:\.\d{2})?)\s*(?:at|x|@)\s*([\d.]+)\s*%$/i.exec(x.label);
     return m ? [{ ...x, of: Math.round(Number(m[1]!.replace(/,/g, '')) * 100), rate: Number(m[2]) }] : [];
   });
-  if (bands.some((b) => Math.abs(Math.round((b.of * b.rate) / 100) - b.pence) > 100) || sum(bands.map((b) => ({ pence: b.of }))) !== items[taxed]!.pence) return null;
+  if (bands.some((b) => Math.abs(Math.round((b.of * b.rate) / 100) - b.pence) > 1) || sum(bands.map((b) => ({ pence: b.of }))) !== items[taxed]!.pence) return null;
   const charged = at(/^(?:Total )?Income Tax charged$/i, taxed + 1);
   const taken = rows.findIndex((l) => /^(?:minus|less) tax (?:already )?(?:deducted|paid)/i.test(l));
   const end = items.length - 1 - [...items].reverse().findIndex((x) => /\b(?:due|overpaid|repayable|repayment due)$/i.test(x.label));
@@ -587,16 +663,50 @@ export function readSa302(page: PageText): Extraction | null {
   });
 }
 
-const FORMS: { name: string; read: (page: PageText) => Extraction | null }[] = [
-  { name: 'P60', read: readP60 },
-  { name: 'P45', read: readP45 },
-  { name: 'SA302', read: readSa302 },
+/** Each P60: one from each job, or for each year. The same one printed again is counted once. */
+function readP60s(text: PageText): Extraction | null {
+  const all = eachForm(text, 'p60', timesOn(/\bTotal for (?:the )?year\b/i), readP60);
+  // Two of one job and year must agree in everything they say.
+  const forms = all && withoutCopies(all, (e) => [e.institutionName?.toLowerCase(), e.figures[0]!.payerReference, e.figures[0]!.taxYear].join('|'));
+  return forms && together(forms, all.length);
+}
+
+/**
+ * Each P45. One is several pages: your copy (Part 1A), and the parts for a new employer (2 and 3), which
+ * say the same of the job without naming the employer. Each of those must be of a copy read here.
+ */
+function readP45s(text: PageText): Extraction | null {
+  const all = eachForm(text, 'p45', timesOn(/\bTotal pay to date\b/i), (page) => {
+    const boxes = p45Boxes(page);
+    const read = readP45(page);
+    if (!boxes || (!read && /\bEmployer name and address\b/i.test(page.layout))) return null;
+    return { read, says: [boxes.reference, boxes.endedOn, boxes.code[1], boxes.payToDate, boxes.taxToDate].join('|') };
+  });
+  const yours = all?.filter((p) => p.read) ?? [];
+  if (!all || !yours.length || all.some((p) => !yours.some((y) => y.says === p.says))) return null;
+  const read = yours.map((p) => p.read!);
+  // Two of one employer, left on one day, must agree in everything they say.
+  const forms = withoutCopies(read, (e) => [e.figures[0]!.payerReference, e.figures[0]!.periodEnd].join('|'));
+  return forms && together(forms, read.length);
+}
+
+/** Each SA302: one for each year. */
+function readSa302s(text: PageText): Extraction | null {
+  const all = eachForm(text, 'sa302', timesOn(/\bTotal income received\b/i), readSa302);
+  const forms = all && withoutCopies(all, (e) => e.hmrc.map((h) => ('taxYear' in h ? h.taxYear : '')).join('|'));
+  return forms && together(forms, all.length);
+}
+
+const FORMS: { name: string; read: (text: PageText) => Extraction | null }[] = [
+  { name: 'P60', read: readP60s },
+  { name: 'P45', read: readP45s },
+  { name: 'SA302', read: readSa302s },
 ];
 
-/** Read a P60, a P45 or an SA302, or null when it is not one, or its figures do not add up. */
-export function readHmrcForm(page: PageText): { name: string; extraction: Extraction } | null {
+/** Read a PDF of P60s, of P45s or of SA302s, or null when it is not one, or any of it cannot be read (./bundle.ts). */
+export function readHmrcForm(text: PageText): { name: string; extraction: Extraction } | null {
   for (const { name, read } of FORMS) {
-    const e = read(page);
+    const e = read(text);
     if (e) return { name, extraction: e };
   }
   return null;

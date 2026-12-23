@@ -160,12 +160,27 @@ model like any other document.
 
 | Form | Gives | Must hold |
 |---|---|---|
-| P60 | the job's pay, tax, National Insurance and student loan for the year (figures, with its tax code and PAYE reference). Pay in a previous employment and the NI table are kept as printed values, and not counted | this employment and the one before come to the year's total, for pay and for tax; every NI line is read |
-| P45 | the `employment` as it ended (leaving date, pay, tax code, payroll number), and its pay and tax to that day (figures) | a leaving date, code, reference and employer; this employment's boxes, when filled in, no more than the total; the month number is the month it ended, or one beside it |
-| SA302 | the year's `settlement`, as at the date it prints; every line of it as printed values | income less allowances is the income taxed; each band is its amount at its rate, and they come to the tax charged; that less the tax taken already is what is due or overpaid |
+| P60 | the job's pay, tax, National Insurance and student loan for the year (figures, with its tax code and PAYE reference). Pay in a previous employment and the NI table are kept as printed values, and not counted | this employment and the one before come to the year's total, for pay and for tax; every line of the NI table is read (one with an empty cell or a refund, "R", which nothing else on the form can check, leaves it to a model, as leaving the line out would give less than you paid) |
+| P45 | the `employment` as it ended (leaving date, pay, tax code, payroll number), and its pay and tax to that day (figures) | a leaving date, code, reference and employer; this employment's boxes, when filled in, no more than the total; the month number is the month it ended, or one beside it, or, paid by the week, the week number is within four of it |
+| SA302 | the year's `settlement`, as at the date it prints; every line of it as printed values | income less allowances is the income taxed; each band is its amount at its rate, to a penny either way (HMRC taxes whole pounds, so only a rate with a fraction of a percent is rounded), and they come to the tax charged to the penny; that less the tax taken already is what is due or overpaid |
 
 Your name, address and National Insurance number are never kept. The fixtures are
 `tests/fixtures/govuk/*.layout.txt`.
+
+### Several forms in one PDF
+
+One PDF can hold two payslips, a P60 from each of two jobs, or the same P60 printed twice. Forms and
+payslips are read one at a time, each from its own page (`eachForm`, `src/server/ingest/bundle.ts`), so none
+is dropped and none added to another:
+
+- **Two are two**, with their own employer, figures and dates. The same one printed again, the same in
+  every figure, is counted once, and a note says so.
+- **A P45's parts for a new employer** (2 and 3) are of the copy for you (1A) when they give the same job,
+  leaving date, code and totals.
+- **All of the PDF is accounted for, or a model reads it.** That is when one of them cannot be read or does
+  not add up, two are on one page, two of one job and year differ, another kind of form is beside it, or a
+  page no form is read from has an amount or a picture on it (`pdfimages`), which could be another. A
+  blank page or one of notes changes nothing.
 
 ### Payslips read on this machine
 
@@ -186,6 +201,7 @@ layout not known here, or a payslip that does not add up goes to a model as befo
   never kept: only the letter after the number is.
 - **Its tax figures** are what a reader always gave: the total of its payments as gross pay (with the
   tax code), and the tax, NI, pension and student loan lines, each kind added up.
+- **Several in one PDF** are each read ("Several forms in one PDF", above).
 - **Checked against itself** (`payslipAddsUp`). The lines must add up to the totals printed, and the
   totals to the net pay. One that does not is not believed, whichever layout it is in: a model reads it.
 - **Its job** is matched by the payroll number it prints, else its employer's name ("Jobs", below).
