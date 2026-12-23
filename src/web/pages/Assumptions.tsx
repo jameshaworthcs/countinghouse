@@ -1,9 +1,10 @@
 import { Bot, History, Play, Plus, RefreshCw, RotateCcw, Square, Undo2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { formatAssumptionValue } from '../../shared/assumptions';
 import { ASSET_CLASSES, CONTEXT_KINDS, INSTRUMENT_TYPES, type Assumption, type AssumptionScope, type ContextRecord, type Instrument, type Note, type Research } from '../../shared/schema';
 import { SourceTag } from '../components/Intel';
+import { PrivateText } from '../components/Private';
 import { Badge, Button, Callout, Card, Dialog, EmptyState, Field, Input, Loading, PageHeader, Select, StatusBadge, Tabs, Textarea, tableClasses, useToast } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
@@ -164,7 +165,7 @@ function HistoryDialog({ def, scope, onClose }: { def: AssumptionDefView; scope:
                   {a.provenance.model ? ` · ${a.provenance.model}` : ''}
                 </span>
               </div>
-              <div className="mt-1 text-ink-2">{a.rationale}</div>
+              <div className="mt-1 text-ink-2"><PrivateText>{a.rationale}</PrivateText></div>
               <div className="mt-1 text-[12px] text-ink-3">{a.source}</div>
               {a.evidence.length > 0 && (
                 <ul className="mt-1 list-disc pl-5 text-[12px]">
@@ -192,6 +193,11 @@ function HistoryDialog({ def, scope, onClose }: { def: AssumptionDefView; scope:
 
 // ─── Tab: assumptions ────────────────────────────────────────────────────────────────────────────
 
+/** A rate or a share says nothing of you; an amount a year (what you will spend, say) does. */
+function Assumed({ def, children }: { def: AssumptionDefView; children: ReactNode }) {
+  return <div {...(def.unit === 'gbpPerYear' ? { className: 'sensitive' } : { 'data-public': 'true' })}>{children}</div>;
+}
+
 function AssumptionsTab() {
   const q = useApi<AssumptionsView>(['assumptions'], '/assumptions');
   const { data, accountName } = useAppData();
@@ -216,9 +222,15 @@ function AssumptionsTab() {
           <div className="font-medium text-ink">{label ?? def.label}</div>
           {!label && <div className="max-w-md text-[12px] text-ink-3">{def.description}</div>}
         </td>
-        <td className={cn(tableClasses.td, 'text-right')}>
-          <div className="tabular font-semibold text-ink">{fmt(def.key, r.value)}</div>
-          {r.range && <div className="text-[11.5px] text-ink-3">{fmt(def.key, r.range.low)}–{fmt(def.key, r.range.high)}</div>}
+        <td data-cell="value" className={cn(tableClasses.td, 'text-right')}>
+          <Assumed def={def}>
+            <div className="font-semibold text-ink tabular-nums">{fmt(def.key, r.value)}</div>
+            {r.range && (
+              <div className="text-xs whitespace-nowrap text-ink-3 tabular-nums">
+                {fmt(def.key, r.range.low)}–{fmt(def.key, r.range.high)}
+              </div>
+            )}
+          </Assumed>
         </td>
         <td className={tableClasses.td}>
           <div className="flex flex-col items-start gap-0.5">
@@ -251,7 +263,7 @@ function AssumptionsTab() {
         Each value is the first of: your override, an agent’s value from research (with its sources and reasoning), or the app’s fallback. Within each, the most specific scope wins (a fund, then its account, its provider, the account type, the asset class, everything). Every change is kept.
       </Callout>
       <Card title="Economy and your circumstances" padded={false}>
-        <table className={tableClasses.table}>
+        <table className={cn(tableClasses.table, 'table-stack')}>
           <tbody>
             {d.defs
               .filter((def) => !def.key.startsWith('return.') && !def.key.startsWith('fee.') && def.key !== 'interest.rate' && def.scopes.includes('global'))
@@ -260,7 +272,7 @@ function AssumptionsTab() {
         </table>
       </Card>
       <Card title="Expected returns and volatility by asset class" description="Before charges and inflation. Funds are projected from their make-up." padded={false}>
-        <table className={tableClasses.table}>
+        <table className={cn(tableClasses.table, 'table-stack')}>
           <thead>
             <tr>
               <th className={tableClasses.th}>Asset class</th>
@@ -276,7 +288,7 @@ function AssumptionsTab() {
         </table>
       </Card>
       <Card title="Charges and interest" description="Researched fund charges, platform fees and savings rates are used where known; these are the defaults beneath them." padded={false}>
-        <table className={tableClasses.table}>
+        <table className={cn(tableClasses.table, 'table-stack')}>
           <tbody>
             {d.defs.filter((def) => def.key.startsWith('fee.') && def.scopes.includes('global')).map((def) => row(def, d.global.find((g) => g.key === def.key)!, { kind: 'global' }))}
             {d.byType.map((b) => row(d.defs.find((x) => x.key === 'interest.rate')!, b, { kind: 'accountType', accountType: b.accountType as 'savings' }, `Interest: ${TYPE_LABEL[b.accountType!] ?? b.accountType}`))}
@@ -285,7 +297,7 @@ function AssumptionsTab() {
       </Card>
       {scoped.length > 0 && (
         <Card title="Set for a provider, account or fund" padded={false}>
-          <table className={tableClasses.table}>
+          <table className={cn(tableClasses.table, 'table-stack')}>
             <tbody>
               {scoped.map((a) =>
                 row(d.defs.find((x) => x.key === a.key)!, { key: a.key, value: a.value, ...(a.range ? { range: a.range } : {}), source: a.provenance.setBy === 'owner' ? 'owner' : 'agent', recordId: a.id, stale: a.stale }, a.scope, `${d.defs.find((x) => x.key === a.key)?.label}: ${scopeLabel(a.scope, names)}`),
@@ -394,7 +406,7 @@ function ResearchTab() {
         {!instruments.data.length ? (
           <EmptyState title="No funds yet">They appear when a statement or screenshot lists your holdings, or when you add one.</EmptyState>
         ) : (
-          <table className={tableClasses.table}>
+          <table className={cn(tableClasses.table, 'table-stack')}>
             <tbody>
               {instruments.data.map((i) => (
                 <tr key={i.id} id={i.id}>
@@ -420,7 +432,7 @@ function ResearchTab() {
         {!providers.length ? (
           <EmptyState title="No providers yet" />
         ) : (
-          <table className={tableClasses.table}>
+          <table className={cn(tableClasses.table, 'table-stack')}>
             <tbody>
               {providers.map((p) => {
                 const rs = byInstitution(p.id);
@@ -438,7 +450,7 @@ function ResearchTab() {
                         </div>
                       )}
                       {fees && fees.kind === 'provider.fees' && (
-                        <div>
+                        <div data-public="true">
                           Platform fee {fees.data.tiers.map((t) => `${pctOrDash(t.rate)}${t.upToGbp ? ` to £${t.upToGbp.toLocaleString('en-GB')}` : ''}`).join(', then ')}
                           {fees.data.capGbpPerYear !== undefined && `, capped at £${fees.data.capGbpPerYear}`}
                           <span className="text-ink-3"> (as of {formatDate(fees.asOf)})</span>
@@ -470,7 +482,7 @@ function ResearchTab() {
         {!general.length ? (
           <EmptyState title="No outlooks recorded yet">Refreshing the assumptions records the outlooks and indicators they rest on.</EmptyState>
         ) : (
-          <table className={tableClasses.table}>
+          <table className={cn(tableClasses.table, 'table-stack')}>
             <tbody>
               {general.slice(0, 30).map((r) => (
                 <tr key={r.id} id={r.id}>
@@ -552,7 +564,7 @@ function NoteCard({ note }: { note: Note }) {
   return (
     <li className="rounded-lg border border-line px-3.5 py-3">
       <div className="flex items-start gap-2">
-        <p className="min-w-0 flex-1 text-[13.5px] text-ink">“{note.text}”</p>
+        <p className="min-w-0 flex-1 text-[13.5px] text-ink">“<PrivateText>{note.text}</PrivateText>”</p>
         {note.status === 'new' || note.status === 'interpreting' ? (
           <StatusBadge status="pending">Understanding…</StatusBadge>
         ) : note.status === 'failed' ? (
@@ -571,7 +583,7 @@ function NoteCard({ note }: { note: Note }) {
             <label key={p.key} className="flex cursor-pointer gap-2 rounded-md bg-panel-2 px-2.5 py-2 text-[13px]">
               <input type="checkbox" className="mt-0.5" checked={chosen.includes(p.key)} onChange={(e) => setChosen((c) => (e.target.checked ? [...c, p.key] : c.filter((k) => k !== p.key)))} />
               <span>
-                <span className="font-medium text-ink">{p.type === 'context' ? String(p.record.statement) : `Fund: ${String(p.record.name)}`}</span>
+                <span className="font-medium text-ink">{p.type === 'context' ? <PrivateText>{String(p.record.statement)}</PrivateText> : `Fund: ${String(p.record.name)}`}</span>
                 <span className="block text-[12px] text-ink-3">{p.explanation}</span>
               </span>
             </label>
@@ -649,7 +661,9 @@ function AboutTab() {
               <li key={c.id} className={cn('flex items-start gap-2 py-2.5', c.status !== 'active' && 'opacity-60')}>
                 <Badge tone="neutral">{c.kind}</Badge>
                 <div className="min-w-0 flex-1 text-[13px]">
-                  <div className="text-ink">{c.statement}</div>
+                  <div className="text-ink">
+                    <PrivateText>{c.statement}</PrivateText>
+                  </div>
                   <div className="text-[11.5px] text-ink-3">
                     {c.origin.kind === 'note' ? 'From something you told the app' : c.origin.kind === 'document' ? `From ${c.origin.document ?? 'a document you gave'}` : 'Added by you'} · {timeAgo(c.updatedAt)}
                     {c.status !== 'active' && ` · ${c.status}`}
@@ -688,7 +702,7 @@ function JobsTab() {
   return (
     <div className="flex flex-col gap-5">
       {!d.enabled && <Callout tone="neutral">Agents are off: nothing starts by itself. You can still start jobs here. Turn them on in Settings → Agents.</Callout>}
-      <Callout tone={d.budget.open ? 'neutral' : 'warn'} title={`Background budget: $${d.budget.spentTodayUsd.toFixed(2)} of $${d.budget.perDayUsd} today, $${d.budget.spentThisMonthUsd.toFixed(2)} of $${d.budget.perMonthUsd} this month`}>
+      <Callout tone={d.budget.open ? 'neutral' : 'warn'} title={<PrivateText>{`Background budget: $${d.budget.spentTodayUsd.toFixed(2)} of $${d.budget.perDayUsd} today, $${d.budget.spentThisMonthUsd.toFixed(2)} of $${d.budget.perMonthUsd} this month`}</PrivateText>}>
         {d.budget.open
           ? 'Jobs the app starts by itself stop once either limit is reached; jobs you start are not limited. Costs are Claude usage at API prices.'
           : `The ${d.budget.spentTodayUsd >= d.budget.perDayUsd ? 'daily' : 'monthly'} limit is reached, so queued jobs the app started wait for ${d.budget.spentTodayUsd >= d.budget.perDayUsd ? 'tomorrow' : 'next month'}. Run one now to start it anyway, or change the limits in Settings → Agents.`}
@@ -697,13 +711,13 @@ function JobsTab() {
         {!d.suggestions.length ? (
           <div className="px-5 py-4 text-[13px] text-ink-3">Everything is up to date.</div>
         ) : (
-          <table className={tableClasses.table}>
+          <table className={cn(tableClasses.table, 'table-stack')}>
             <tbody>
               {d.suggestions.map((s) => (
                 <tr key={`${s.kind}-${JSON.stringify(s.params)}`}>
                   <td className={tableClasses.td}>
                     <div className="font-medium text-ink">{s.label}</div>
-                    <div className="text-[12px] text-ink-3">{s.reason}</div>
+                    <div className="text-[12px] text-ink-3"><PrivateText>{s.reason}</PrivateText></div>
                   </td>
                   <td className={cn(tableClasses.td, 'text-right')}>
                     <Button size="sm" icon={<Play className="size-3.5" />} onClick={() => start.mutate({ kind: s.kind, params: s.params })}>
@@ -720,7 +734,7 @@ function JobsTab() {
         {!active.length ? (
           <div className="px-5 py-4 text-[13px] text-ink-3">Nothing running.</div>
         ) : (
-          <table className={tableClasses.table}>
+          <table className={cn(tableClasses.table, 'table-stack')}>
             <tbody>
               {active.map((j) => (
                 <tr key={j.id}>
@@ -752,13 +766,13 @@ function JobsTab() {
         {!done.length ? (
           <div className="px-5 py-4 text-[13px] text-ink-3">No jobs have run yet.</div>
         ) : (
-          <table className={tableClasses.table}>
+          <table className={cn(tableClasses.table, 'table-stack')}>
             <tbody>
               {done.slice(0, 50).map((j) => (
                 <tr key={j.id}>
                   <td className={tableClasses.td}>
                     <div className="font-medium text-ink">{j.label}</div>
-                    <div className="text-[12px] text-ink-3">{j.status === 'failed' ? j.error : j.summary}</div>
+                    <div className="text-[12px] text-ink-3">{j.status === 'failed' ? j.error : <PrivateText>{j.summary}</PrivateText>}</div>
                     <div className="text-[11.5px] text-ink-3">
                       {formatDate(j.createdAt.slice(0, 10))} · {j.trigger}
                       {j.durationMs !== undefined && ` · ${Math.round(j.durationMs / 1000)}s`}

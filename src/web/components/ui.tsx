@@ -26,7 +26,7 @@ import type { SortProps } from '../lib/sort';
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'subtle';
 
 const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
-  primary: 'bg-accent text-white hover:bg-accent-hover border border-transparent shadow-sm',
+  primary: 'bg-accent-fill text-white hover:bg-accent-fill-hover border border-transparent shadow-sm',
   secondary: 'bg-panel text-ink border border-line-strong hover:bg-panel-2',
   ghost: 'bg-transparent text-ink-2 hover:bg-panel-2 hover:text-ink border border-transparent',
   danger: 'bg-panel text-bad-ink border border-line-strong hover:bg-bad-soft',
@@ -60,13 +60,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   );
 });
 
-export function IconButton({ label, className, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+export const IconButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & { label: string }>(function IconButton({ label, className, children, ...rest }, ref) {
   return (
-    <button type="button" aria-label={label} title={label} className={cn('inline-flex size-9 items-center justify-center rounded-lg text-ink-2 hover:bg-panel-2 hover:text-ink', className)} {...rest}>
+    <button ref={ref} type="button" aria-label={label} title={label} className={cn('inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-ink-2 hover:bg-panel-2 hover:text-ink disabled:opacity-40 disabled:hover:bg-transparent', className)} {...rest}>
       {children}
     </button>
   );
-}
+});
 
 // ─── Surfaces ────────────────────────────────────────────────────────────────────────────────────
 
@@ -75,14 +75,15 @@ export function Card({ title, description, actions, children, className, padded 
     <section id={id} className={cn('print-plain rounded-xl border border-line bg-panel shadow-card', className)}>
       {(title || actions) && (
         <header className={cn('flex flex-wrap items-start justify-between gap-2', padded ? 'px-5 pt-4' : 'px-5 py-4')}>
-          <div className="min-w-0">
-            {title && <h2 className="text-[15px] font-semibold text-ink">{title}</h2>}
-            {description && <p className="mt-0.5 text-[13px] text-ink-3">{description}</p>}
+          {/* Takes the room beside the actions, which go under it only when less than 16rem is left. */}
+          <div className="min-w-0 flex-[1_1_16rem]">
+            {title && <h2 className="text-[15px] font-semibold [overflow-wrap:anywhere] text-ink">{title}</h2>}
+            {description && <p className="mt-0.5 text-[13px] [overflow-wrap:anywhere] text-ink-3">{description}</p>}
           </div>
-          {actions && <div className="flex items-center gap-2">{actions}</div>}
+          {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}
-      <div className={padded ? 'p-5' : ''}>{children}</div>
+      <div className={padded ? 'p-5' : 'card-flush'}>{children}</div>
     </section>
   );
 }
@@ -91,7 +92,7 @@ export function PageHeader({ title, subtitle, actions }: { title: ReactNode; sub
   return (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="text-[22px] font-semibold tracking-tight text-ink">{title}</h1>
+        <h1 className="text-[22px] font-semibold tracking-tight [overflow-wrap:anywhere] text-ink">{title}</h1>
         {subtitle && <p className="mt-0.5 text-sm text-ink-3">{subtitle}</p>}
       </div>
       {actions && <div className="no-print flex flex-wrap items-center gap-2">{actions}</div>}
@@ -166,7 +167,18 @@ export function Loading({ label = 'Loading…' }: { label?: string }) {
   );
 }
 
-export function EmptyState({ icon, title, children, action, className }: { icon?: ReactNode; title: ReactNode; children?: ReactNode; action?: ReactNode; className?: string }) {
+/** `compact`: a line or two at the left of a card that has more in it, not a page with nothing on it. */
+export function EmptyState({ icon, title, children, action, className, compact = false }: { icon?: ReactNode; title: ReactNode; children?: ReactNode; action?: ReactNode; className?: string; compact?: boolean }) {
+  if (compact)
+    return (
+      <div className={cn('flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[13px]', className)}>
+        <div className="min-w-0 flex-[1_1_16rem]">
+          <div className="font-medium text-ink">{title}</div>
+          {children && <div className="mt-0.5 max-w-[65ch] text-ink-3">{children}</div>}
+        </div>
+        {action}
+      </div>
+    );
   return (
     <div className={cn('flex flex-col items-center justify-center px-6 py-12 text-center', className)}>
       {icon && <div className="mb-3 text-ink-3">{icon}</div>}
@@ -227,7 +239,7 @@ export function ErrorNote({ error }: { error: unknown }) {
 export function Money({ value, currency, compact, sign, colored, className, decimals }: { value: number | null | undefined; currency?: string; compact?: boolean; sign?: boolean; colored?: boolean; className?: string; decimals?: number }) {
   const text = compact ? compactMoney(value) : money(value, { ...(currency ? { currency } : {}), ...(sign ? { sign: true } : {}), ...(decimals !== undefined ? { decimals } : {}) });
   const color = colored && value ? (value > 0 ? 'text-good-ink' : 'text-ink') : '';
-  return <span className={cn('sensitive tabular-nums', color, className)}>{text}</span>;
+  return <span className={cn('sensitive whitespace-nowrap tabular-nums', color, className)}>{text}</span>;
 }
 
 /** Signed change with direction icon; colour = direction × whether up is good. */
@@ -284,10 +296,10 @@ type AmountProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChan
   signed?: boolean;
 };
 
-/** A field for an amount kept as the text typed. */
+/** A field for an amount kept as the text typed. Yours, so privacy mode hides it. */
 export function AmountInput({ value, onText, signed, className, ...rest }: AmountProps & { value: string; onText: (text: string) => void }) {
   const ref = useRef<HTMLInputElement>(null);
-  const input = <Input ref={ref} inputMode="decimal" {...rest} className={cn(signed && 'min-w-0', className)} value={value} onChange={(e) => onText(e.target.value)} />;
+  const input = <Input ref={ref} inputMode="decimal" {...rest} className={cn('sensitive', signed && 'min-w-0', className)} value={value} onChange={(e) => onText(e.target.value)} />;
   if (!signed) return input;
   return (
     <span className="flex items-stretch justify-end gap-1">
@@ -371,7 +383,7 @@ export function Checkbox({ checked, onChange, label, className, disabled, indete
       <input
         id={id}
         type="checkbox"
-        className="size-4 rounded border-line-strong accent-[var(--accent)]"
+        className="size-4 shrink-0 rounded border-line-strong accent-[var(--accent)]"
         checked={checked}
         disabled={disabled}
         ref={(el) => {
@@ -436,10 +448,18 @@ export function Segmented<T extends string>({ value, onChange, options, size = '
 }
 
 export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; onChange: (v: T) => void; tabs: { value: T; label: ReactNode; count?: number }[] }) {
+  const list = useRef<HTMLDivElement>(null);
+  // On a phone the tabs run off the side: the one open is brought into the middle. Only this row
+  // scrolls (scrollIntoView would move the page to it as well).
+  useEffect(() => {
+    const row = list.current;
+    const tab = row?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (row && tab) row.scrollLeft = Math.max(0, tab.offsetLeft - row.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2);
+  }, [value, tabs.length]);
   // The line is an inset shadow the active tab's border paints over. A negative margin would do it
   // too, but overflow-x-auto makes the y axis scroll as well, and it would scroll by that 1px.
   return (
-    <div role="tablist" className="scrollbar-thin mb-4 flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--line)]">
+    <div ref={list} role="tablist" className="scrollbar-thin mb-4 flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--line)]">
       {tabs.map((t) => (
         <button
           key={t.value}
@@ -459,12 +479,49 @@ export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; on
 
 // ─── Dialogs ─────────────────────────────────────────────────────────────────────────────────────
 
+/** What has the focus, to go back to: for a menu's item, which leaves with its menu, the button that opened the menu. */
+function focused(): HTMLElement | null {
+  const el = document.activeElement;
+  const menu = el?.closest('[role="menu"]')?.getAttribute('aria-labelledby');
+  return (menu ? document.getElementById(menu) : el) as HTMLElement | null;
+}
+
+/**
+ * Closing gives the focus back to what opened it. Ours are opened by state, not by a trigger of
+ * Radix's, which would otherwise leave the focus on nothing. Noted as it opens, before a field in it
+ * takes the focus.
+ */
+function useFocusBack(open: boolean): (e: Event) => void {
+  const [was, setWas] = useState(false);
+  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  if (open !== was) {
+    setWas(open);
+    if (open) setOpener(focused());
+  }
+  return (e) => {
+    if (!opener?.isConnected || opener === document.body) return;
+    e.preventDefault();
+    opener.focus();
+  };
+}
+
+/** Opens on the field marked `data-autofocus`, else on the first thing there. A field's own autoFocus comes too soon in a dialog opened from a menu: the menu, still closing, takes the focus back. */
+function openOnField(e: Event): void {
+  const field = (e.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>('[data-autofocus]');
+  if (!field) return;
+  e.preventDefault();
+  field.focus();
+}
+
 export function Dialog({ open, onOpenChange, title, description, children, footer, wide }: { open: boolean; onOpenChange: (o: boolean) => void; title: ReactNode; description?: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+  const focusBack = useFocusBack(open);
   return (
     <RDialog.Root open={open} onOpenChange={onOpenChange}>
       <RDialog.Portal>
         <RDialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
         <RDialog.Content
+          onOpenAutoFocus={openOnField}
+          onCloseAutoFocus={focusBack}
           className={cn(
             'fixed top-1/2 left-1/2 z-50 flex max-h-[90dvh] w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-line bg-panel shadow-xl',
             wide ? 'max-w-3xl' : 'max-w-lg',
@@ -494,11 +551,12 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
  * it) and all of a small one; `flush` leaves the body's padding and scrolling to its children.
  */
 export function Drawer({ open, onOpenChange, title, description, actions, wide, flush, children }: { open: boolean; onOpenChange: (o: boolean) => void; title: ReactNode; description?: ReactNode; actions?: ReactNode; wide?: boolean; flush?: boolean; children: ReactNode }) {
+  const focusBack = useFocusBack(open);
   return (
     <RDialog.Root open={open} onOpenChange={onOpenChange}>
       <RDialog.Portal>
         <RDialog.Overlay className="fixed inset-0 z-40 bg-black/30" />
-        <RDialog.Content className={cn('fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-line bg-panel shadow-xl', wide ? 'lg:max-w-[min(1360px,calc(100vw-48px))]' : 'max-w-xl')}>
+        <RDialog.Content onCloseAutoFocus={focusBack} className={cn('fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-line bg-panel shadow-xl', wide ? 'lg:max-w-[min(1360px,calc(100vw-48px))]' : 'max-w-xl')}>
           <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
             <div className="min-w-0">
               <RDialog.Title className="truncate text-base font-semibold text-ink">{title}</RDialog.Title>
@@ -541,7 +599,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={push}>
       {children}
-      <div className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[min(380px,calc(100vw-32px))] flex-col gap-2" aria-live="polite">
+      <div className="toasts pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[min(380px,calc(100vw-32px))] flex-col gap-2" aria-live="polite">
         {items.map((t) => (
           <div key={t.id} className={cn('pointer-events-auto flex items-center gap-3 rounded-lg border px-3.5 py-2.5 text-[13px] shadow-lg', t.tone === 'bad' ? 'border-transparent bg-bad-soft text-ink' : 'border-line bg-panel text-ink')}>
             {t.tone === 'good' ? <CircleCheck className="size-4 shrink-0 text-good-ink" /> : t.tone === 'bad' ? <CircleAlert className="size-4 shrink-0 text-bad-ink" /> : <Info className="size-4 shrink-0 text-accent" />}
@@ -574,7 +632,7 @@ export function KeyValue({ items, className }: { items: [ReactNode, ReactNode][]
       {items.map(([k, v], i) => (
         <div key={i} className="contents">
           <dt className="text-ink-3">{k}</dt>
-          <dd className="min-w-0 break-words text-ink">{v}</dd>
+          <dd className="min-w-0 [overflow-wrap:anywhere] text-ink">{v}</dd>
         </div>
       ))}
     </dl>
@@ -602,8 +660,33 @@ export function useMediaQuery(q: string): boolean {
   return match;
 }
 
+/**
+ * A table that may be wider than its card: it scrolls sideways inside itself, never the page, with a
+ * shadow at whichever edge has more to see. Scrolls with the keyboard too, once focused. `relative`: a
+ * label for screen readers inside it is placed from here, not from the page, which it would widen.
+ */
+export function TableScroll({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setWide(el.scrollWidth > el.clientWidth + 1);
+    measure();
+    const seen = new ResizeObserver(measure);
+    seen.observe(el);
+    if (el.firstElementChild) seen.observe(el.firstElementChild);
+    return () => seen.disconnect();
+  }, []);
+  return (
+    <div ref={ref} data-scroll-x className={cn('scroll-cue scrollbar-thin relative overflow-x-auto', className)} {...(wide ? { tabIndex: 0, role: 'region', 'aria-label': `${label}, scrolls sideways` } : {})}>
+      {children}
+    </div>
+  );
+}
+
 export const tableClasses = {
-  table: 'w-full border-collapse text-[13px]',
+  table: 'data-table w-full border-collapse text-[13px]',
   th: 'border-b border-line px-3 py-2 text-left text-xs font-medium text-ink-3 whitespace-nowrap',
   td: 'border-b border-line px-3 py-2 align-middle text-ink',
   num: 'text-right tabular-nums whitespace-nowrap',

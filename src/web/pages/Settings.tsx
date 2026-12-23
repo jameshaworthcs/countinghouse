@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronRight, Copy, Eye, GitCommitHorizontal, KeyRound, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { Fragment, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
-import type { AllowancesResponse, DataHealthResponse, EnrichGroup, EnrichPreview, Handover, SystemResponse, TaxDocSource, TaxDocumentsResponse, TokensResponse } from '../../shared/api';
+import type { AllowancesResponse, DataHealthResponse, EnrichGroup, EnrichPreview, Handover, TaxDocSource, TaxDocumentsResponse, TokensResponse } from '../../shared/api';
 import { notCountedText, type WithNotCounted } from '../../shared/not-counted';
 import { formatDate, today } from '../../shared/dates';
 import { FIGURE_KINDS, type Category, type Figure, type Profile, type Rule, type Settings as SettingsT } from '../../shared/schema';
@@ -10,7 +10,7 @@ import { AuditLog } from '../components/Audit';
 import { CoverageGaps, CoverageGrid } from '../components/Coverage';
 import { HandoverText } from '../components/Handover';
 import { CategorySelect } from '../components/TransactionList';
-import { Badge, Button, Callout, Card, Checkbox, Dialog, Field, Input, KeyValue, Loading, Money, NumberInput, PageHeader, Segmented, Select, SortHeader, StatusBadge, Switch, Tabs, tableClasses, useToast } from '../components/ui';
+import { AmountInput, Badge, Button, Callout, Card, Checkbox, Dialog, Field, Input, KeyValue, Loading, Money, NumberInput, PageHeader, Segmented, Select, SortHeader, StatusBadge, Switch, Tabs, TableScroll, tableClasses, useToast } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { bandLabel, cn, money, timeAgo } from '../lib/format';
@@ -19,6 +19,9 @@ import { SessionsLink } from '../components/SessionsLink';
 import { ModelsCard } from '../components/ModelsCard';
 import { LiveFeedsSettings } from '../components/LiveFeed';
 import { EarmarksSettings } from '../components/Earmarks';
+import { useSystem } from '../lib/system';
+import { JobLine } from '../components/JobIds';
+import { PrivateText, PublicFigure } from '../components/Private';
 
 type Section = 'profile' | 'extraction' | 'categories' | 'rules' | 'tax-documents' | 'data' | 'feeds' | 'earmarks' | 'access' | 'audit' | 'health';
 
@@ -115,7 +118,7 @@ function ProfileForm() {
 function ExtractionForm() {
   const { data } = useAppData();
   const toast = useToast();
-  const sys = useApi<SystemResponse>(['system'], '/system');
+  const sys = useSystem();
   const [s, setS] = useState<SettingsT>(data.settings);
   const save = useApiMutation(() => api('/settings', { method: 'PUT', body: s as unknown as Record<string, unknown> }), { onSuccess: () => toast({ tone: 'good', text: 'Settings saved' }) });
   const ex = s.extraction;
@@ -130,7 +133,7 @@ function ExtractionForm() {
           </Field>
         </div>
         <div className="mt-4">
-          <Switch checked={ex.readReceipts} onChange={(v) => setEx({ readReceipts: v })} label="Read receipts" description="When you attach a receipt to a transaction, the model Models gives receipts reads its lines and suggests how to split the payment (the local model takes a minute or two; Claude costs about $0.05 each). Nothing changes until you save the split. Off: receipts are only kept." />
+          <Switch checked={ex.readReceipts} onChange={(v) => setEx({ readReceipts: v })} label="Read receipts" description={<span data-public="true">When you attach a receipt to a transaction, the model Models gives receipts reads its lines and suggests how to split the payment (the local model takes a minute or two; Claude costs about $0.05 each). Nothing changes until you save the split. Off: receipts are only kept.</span>} />
           <Switch checked={ex.rereadDocuments} onChange={(v) => setEx({ rereadDocuments: v })} label="Read stored documents again" description="On a committed import’s page, read its document again with the current reader and see what it finds different from what was recorded (a reading takes what an upload does). You apply each difference yourself." />
           <Switch checked={ex.readEverything} onChange={(v) => setEx({ readEverything: v })} label="Read everything a document prints" description="The agent also keeps what has nowhere else to go: a scanned payslip in full, HMRC’s pages as their records, and every other labelled value (rates, limits, a P60’s NI table). A reading takes a little longer. Off until its evaluation run has passed; your gov.uk pages and known payslip layouts are read in full on this machine either way." />
         </div>
@@ -162,7 +165,7 @@ function ExtractionForm() {
         <Field label="Flag accounts as stale after (days)">
           <Input type="number" min={7} max={365} value={s.staleAfterDays} onChange={(e) => setS({ ...s, staleAfterDays: Number(e.target.value) || 35 })} className="w-32" />
         </Field>
-        <Field label="Exchange rates for foreign-currency accounts" hint='GBP per unit, e.g. USD=0.74, EUR=0.85' className="mt-3">
+        <Field label="Exchange rates for foreign-currency accounts" hint={<span data-public="true">GBP per unit, e.g. USD=0.74, EUR=0.85</span>} className="mt-3">
           <Input
             value={Object.entries(s.fx)
               .map(([k, v]) => `${k}=${v}`)
@@ -425,7 +428,7 @@ function RulesEditor() {
                       <td className={tableClasses.td}>
                         {r.match.field} {r.match.op} <code className="rounded bg-panel-2 px-1">{r.match.value}</code>
                         {r.match.direction && <span className="text-ink-3">, money {r.match.direction}</span>}
-                        {r.match.amountMin !== undefined && r.match.amountMax !== undefined && <span className="text-ink-3">, {money(r.match.amountMin, { decimals: 0 })} to {money(r.match.amountMax, { decimals: 0 })}</span>}
+                        {r.match.amountMin !== undefined && r.match.amountMax !== undefined && <span className="text-ink-3">, <Money value={r.match.amountMin} decimals={0} /> to <Money value={r.match.amountMax} decimals={0} /></span>}
                         {r.match.accountIds?.length ? <div className="text-[12px] text-ink-3">only {r.match.accountIds.map(accountName).join(', ')}</div> : null}
                       </td>
                       <td className={tableClasses.td}>{[r.set.category ? cats.path(r.set.category) : null, r.set.payee ? `payee “${r.set.payee}”` : null, r.set.tags?.length ? `tags ${r.set.tags.join(', ')}` : null].filter(Boolean).join(' · ')}</td>
@@ -820,18 +823,10 @@ function TaxDocuments() {
             <Card
               key={job.key}
               title={job.employer || 'An employer'}
-              description={[
-                job.payeReference ? `PAYE ${job.payeReference}` : '',
-                job.payrollNumbers?.length ? `payroll no. ${job.payrollNumbers.join(', ')}` : '',
-                job.startedOn ? `started ${formatDate(job.startedOn)}` : '',
-                job.endedOn ? `ended ${formatDate(job.endedOn)}` : '',
-                job.names.length > 1 ? `also called ${job.names.filter((n) => n !== job.employer).join(', ')}` : '',
-              ]
-                .filter(Boolean)
-                .join(' · ')}
+              description={<JobLine job={{ ...job, dates: [job.startedOn && `started ${formatDate(job.startedOn)}`, job.endedOn && `ended ${formatDate(job.endedOn)}`] }} />}
               padded={false}
             >
-              <div className="overflow-x-auto border-t border-line">
+              <TableScroll label={`${job.employer || 'An employer'}: figures for the year`} className="border-t border-line">
                 <table className={tableClasses.table}>
                   <thead>
                     <tr>
@@ -867,7 +862,7 @@ function TaxDocuments() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableScroll>
               {(job.payslips.length > 0 || job.hmrcPayments > 0) && (
                 <div className="flex flex-col gap-1 border-t border-line px-5 py-3 text-[12.5px] text-ink-2">
                   {job.payslips.length > 0 && (
@@ -902,7 +897,7 @@ function TaxDocuments() {
           ))}
           {d.other.length > 0 && (
             <Card title="Other tax figures" description="Interest, dividends, pension statements and the rest, as their documents give them." padded={false}>
-              <div className="overflow-x-auto border-t border-line">
+              <TableScroll label="Other tax figures" className="border-t border-line">
                 <table className={tableClasses.table}>
                   <tbody>
                     {d.other.map((group) => (
@@ -949,14 +944,14 @@ function TaxDocuments() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableScroll>
             </Card>
           )}
           {!d.jobs.length && !d.other.length && <Card><div className="text-[13px] text-ink-3">No tax figures for {d.taxYear.label} yet.</div></Card>}
           {yearFigures.length > 0 && (
             <details className="rounded-xl border border-line bg-panel">
               <summary className="cursor-pointer px-5 py-3 text-[13px] font-medium text-ink-2">Every figure stored for {d.taxYear.label} ({yearFigures.length})</summary>
-              <div className="overflow-x-auto border-t border-line">
+              <TableScroll label={`Every figure stored for ${d.taxYear.label}`} className="border-t border-line">
                 <table className={tableClasses.table}>
                   <tbody>
                     {yearFigures.map((f) => (
@@ -982,7 +977,7 @@ function TaxDocuments() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableScroll>
             </details>
           )}
         </>
@@ -1002,7 +997,7 @@ function TaxDocuments() {
             <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Pay" />
           </Field>
           <Field label="Amount">
-            <Input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
+            <AmountInput value={amount} onText={setAmount} />
           </Field>
           <Field label="Tax year">
             <Input value={ty} onChange={(e) => setTy(e.target.value)} placeholder="2025/26" />
@@ -1035,7 +1030,7 @@ function TaxDocuments() {
 function DataAndGit() {
   const { data } = useAppData();
   const toast = useToast();
-  const sys = useApi<SystemResponse>(['system'], '/system');
+  const sys = useSystem();
   const log = useApi<{ hash: string; date: string; subject: string }[]>(['git-log'], '/git/log?limit=25');
   const [s, setS] = useState<SettingsT>(data.settings);
   const save = useApiMutation((next: SettingsT) => api('/settings', { method: 'PUT', body: next as unknown as Record<string, unknown> }), { onSuccess: () => toast({ tone: 'good', text: 'Saved' }) });
@@ -1255,7 +1250,9 @@ function Health() {
                   <Link to={`/accounts/${d.accountId}`} className="font-medium text-accent hover:underline">
                     {w.title}
                   </Link>
-                  <div className="text-ink-2">{w.detail}</div>
+                  <div className="text-ink-2">
+                    <PrivateText>{w.detail}</PrivateText>
+                  </div>
                 </li>
               )),
             )}
@@ -1313,7 +1310,7 @@ function Health() {
                   <td className={cn(tableClasses.td, tableClasses.num)}>
                     <Money value={f.total} decimals={0} />
                   </td>
-                  <td className={tableClasses.td}>{f.over ? <StatusBadge status="warn">over {money(f.limit, { decimals: 0 })}</StatusBadge> : <span className="text-ink-3">within limit</span>}</td>
+                  <td className={tableClasses.td}>{f.over ? <StatusBadge status="warn">over <PublicFigure>{money(f.limit, { decimals: 0 })}</PublicFigure></StatusBadge> : <span className="text-ink-3">within limit</span>}</td>
                 </tr>
               ))}
             </tbody>
@@ -1335,10 +1332,11 @@ const whenTime = (iso: string) => `${formatDate(iso.slice(0, 10))} ${iso.slice(1
 /** Tokens for agents (docs/SELF_HOSTING.md, "Agent access"): made, seen and revoked only here. */
 function AgentAccess() {
   const toast = useToast();
+  const { data } = useAppData();
   const q = useApi<TokensResponse>(['tokens'], '/tokens');
   // Until you type one, a new token is named for the server it is made on.
   const [typed, setName] = useState<string>();
-  const name = typed ?? `Claude Code on ${q.data?.host ?? 'this server'}`;
+  const name = typed ?? `Claude Code on ${data.demo ? 'this server' : (q.data?.host ?? 'this server')}`;
   const [scopes, setScopes] = useState<string[]>(['imports']);
   const [days, setDays] = useState('90');
   const [made, setMade] = useState<{ token: string; name: string } | null>(null);
@@ -1414,7 +1412,7 @@ function AgentAccess() {
         {d.tokens.length === 0 ? (
           <p className="border-t border-line px-5 py-4 text-[13px] text-ink-3">No tokens yet.</p>
         ) : (
-          <div className="overflow-x-auto border-t border-line">
+          <TableScroll label="Tokens" className="border-t border-line">
             <Sorted rows={d.tokens} columns={{ name: { value: (t) => t.name }, can: { value: (t) => t.scopes.map((s) => SCOPE_NAMES[s] ?? s).join(', ') }, expires: { value: (t) => t.expiresAt }, used: { value: (t) => t.lastUsedAt, first: 'desc' } }}>
               {({ rows, sortProps }) => (
                 <table className={tableClasses.table}>
@@ -1449,14 +1447,14 @@ function AgentAccess() {
                 </table>
               )}
             </Sorted>
-          </div>
+          </TableScroll>
         )}
       </Card>
       <Card title="Recent uses" description={<>The latest 30 requests made with a token, including refused ones. Each agent’s activity, request by request: <SessionsLink>Agent sessions</SessionsLink>.</>} padded={false}>
         {d.uses.length === 0 ? (
           <p className="border-t border-line px-5 py-4 text-[13px] text-ink-3">No token has been used yet.</p>
         ) : (
-          <div className="overflow-x-auto border-t border-line">
+          <TableScroll label="Recent uses" className="border-t border-line">
             <Sorted rows={d.uses} columns={{ when: { value: (u) => u.at, first: 'desc' }, token: { value: (u) => u.name }, request: { value: (u) => `${u.path} ${u.method}` }, answer: { value: (u) => u.status }, from: { value: (u) => u.from } }}>
               {({ rows, sortProps }) => (
                 <table className={tableClasses.table}>
@@ -1485,7 +1483,7 @@ function AgentAccess() {
                 </table>
               )}
             </Sorted>
-          </div>
+          </TableScroll>
         )}
       </Card>
     </div>

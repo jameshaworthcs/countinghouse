@@ -17,7 +17,8 @@ import { api, useApi, useApiMutation } from '../lib/api';
 import { cn } from '../lib/format';
 import { CheckEverything } from './CheckEverything';
 import { CHECK_TITLES, checkLine } from './CompanyLedger';
-import { Badge, Button, Callout, Card, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberInput, Select, StatusBadge, tableClasses, useToast } from './ui';
+import { Badge, Button, Callout, Card, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberInput, Select, StatusBadge, TableScroll, tableClasses, useToast } from './ui';
+import { PrivateText, PublicFigure } from './Private';
 
 /** Pence as money. */
 const Pence = ({ value, className }: { value: number | null; className?: string }) => <Money value={value === null ? null : fromMinor(value)} className={cn('sensitive tabular', className)} />;
@@ -53,7 +54,7 @@ function Net({ value }: { value: number | null }) {
   if (value === 0) return <span className="tabular">nil</span>;
   return (
     <span>
-      <Pence value={Math.abs(value)} /> <span className="text-[12px] text-ink-3">{value > 0 ? 'to pay' : 'to reclaim'}</span>
+      <Pence value={Math.abs(value)} /> <span className="text-xs text-ink-2">{value > 0 ? 'to pay' : 'to reclaim'}</span>
     </span>
   );
 }
@@ -197,7 +198,9 @@ function ReturnCard({ ret, companyId }: { ret: VatReturnView; companyId: string 
                   {g.lines.length > 0 && (
                     <ul className="mt-1 flex flex-col gap-0.5 pl-4 text-ink-2">
                       {g.lines.slice(0, 30).map((l, i) => (
-                        <li key={i}>{l}</li>
+                        <li key={i}>
+                          {typeof l === 'string' ? <PrivateText rules>{l}</PrivateText> : l}
+                        </li>
                       ))}
                       {g.lines.length > 30 && <li className="text-ink-3">and {g.lines.length - 30} more</li>}
                     </ul>
@@ -208,7 +211,7 @@ function ReturnCard({ ret, companyId }: { ret: VatReturnView; companyId: string 
           </div>
         )}
       </div>
-      <div className="relative mt-3 overflow-x-auto">
+      <TableScroll label="VAT return boxes" className="mt-3">
         <table className={tableClasses.table}>
           <thead>
             <tr>
@@ -223,13 +226,15 @@ function ReturnCard({ ret, companyId }: { ret: VatReturnView; companyId: string 
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
       <div className="flex flex-col gap-2 px-5 py-3 text-[12.5px] text-ink-2">
         <p>
           Box 5: <Pence value={box5.value} /> {ret.direction === 'pay' ? 'to pay to HMRC' : ret.direction === 'reclaim' ? 'to reclaim from HMRC' : '(nothing to pay or reclaim)'}. Boxes 1 to 5 are in pounds and pence; boxes 6 to 9 in whole pounds, the pence left out.
         </p>
         {ret.notes.map((n) => (
-          <p key={n}>{n}</p>
+          <p key={n}>
+            <PrivateText rules>{n}</PrivateText>
+          </p>
         ))}
         {ret.latePayment && <LatePayment l={ret.latePayment} />}
         {leftOut.size > 0 && (
@@ -272,7 +277,7 @@ function FiledCard({ filed }: { filed: VatFiledComparison }) {
   const corrected = filed.corrections.length > 0;
   return (
     <Card title="As filed" description={`Filed on ${formatDate(filed.filedOn)}${filed.reference ? `, ${filed.reference}` : ''}${filed.late ? ', after its due day' : ''}. Each box filed against what the books give: the filing is never changed here.`} padded={false}>
-      <div className="relative overflow-x-auto">
+      <TableScroll label="As filed">
         <table className={tableClasses.table}>
           <thead>
             <tr>
@@ -303,7 +308,7 @@ function FiledCard({ filed }: { filed: VatFiledComparison }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
       <div className="flex flex-col gap-1.5 px-5 py-3 text-[12.5px] text-ink-2">
         {corrected && (
           <p>
@@ -317,7 +322,7 @@ function FiledCard({ filed }: { filed: VatFiledComparison }) {
             (in box 1 when VAT was due to HMRC, box 4 when due to the company).
           </p>
         )}
-        {filed.matches ? <p className="text-good-ink">Every box filed is what the books give.</p> : filed.causes.length ? filed.causes.map((c) => <p key={c}>{c}</p>) : <p>The boxes differ: check the coding of the period, and what was filed.</p>}
+        {filed.matches ? <p className="text-good-ink">Every box filed is what the books give.</p> : filed.causes.length ? filed.causes.map((c) => <p key={c}><PrivateText rules>{c}</PrivateText></p>) : <p>The boxes differ: check the coding of the period, and what was filed.</p>}
       </div>
     </Card>
   );
@@ -327,7 +332,7 @@ function PeriodsCard({ periods, current, onPick }: { periods: VatPeriodRow[]; cu
   const rows = [...periods].reverse();
   return (
     <Card title="VAT periods" description="Each return from registration to the period running, its due day and state, and its net VAT for its own period as the books give it and as filed (less any corrections of earlier returns the filing included)." padded={false} className="no-print">
-      <div className="relative overflow-x-auto">
+      <TableScroll label="VAT periods">
         <table className={tableClasses.table}>
           <thead>
             <tr>
@@ -367,7 +372,7 @@ function PeriodsCard({ periods, current, onPick }: { periods: VatPeriodRow[]; cu
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </Card>
   );
 }
@@ -474,7 +479,7 @@ function CorrectionsCard({ c, companyId, filings }: { c: VatCorrectionsView; com
           <EmptyState title="No errors found">Every return filed that the books cover whole has the net VAT the books give, after the corrections recorded.</EmptyState>
         </div>
       ) : (
-        <div className="relative overflow-x-auto">
+        <TableScroll label="Errors on returns filed">
           <table className={tableClasses.table}>
             <thead>
               <tr>
@@ -527,19 +532,21 @@ function CorrectionsCard({ c, companyId, filings }: { c: VatCorrectionsView; com
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
       <div className="flex flex-col gap-1.5 px-5 py-3 text-[12.5px] text-ink-2">
         {c.method !== 'none' && (
           <p className="font-medium text-ink">
             Net of the errors left: <Pence value={c.net} /> {c.net > 0 ? 'due to HMRC' : 'due to the company'}.{' '}
-            {c.method === 'next-return'
-              ? `It may be corrected on the current return${c.on ? ` (for ${formatSpan(c.on.start, c.on.end)})` : ''}, in box ${c.net > 0 ? 1 : 4}${c.limit === 'box6' ? `: above ${pounds(c.rules.limit)}, but within ${c.rules.box6Percent}% of its box 6 and ${pounds(c.rules.upperLimit)}` : ''}.`
-              : 'It is over the limit for the current return: report it to HMRC separately (method 2: online or in writing).'}
+            <PrivateText rules>
+              {c.method === 'next-return'
+                ? `It may be corrected on the current return${c.on ? ` (for ${formatSpan(c.on.start, c.on.end)})` : ''}, in box ${c.net > 0 ? 1 : 4}${c.limit === 'box6' ? `: above ${pounds(c.rules.limit)}, but within ${c.rules.box6Percent}% of its box 6 and ${pounds(c.rules.upperLimit)}` : ''}.`
+                : 'It is over the limit for the current return: report it to HMRC separately (method 2: online or in writing).'}
+            </PrivateText>
           </p>
         )}
         <p>
-          A net error of up to {pounds(c.rules.limit)}, or up to {pounds(c.rules.upperLimit)} when that is no more than {c.rules.box6Percent}% of box 6 of the return for the period it is found in{c.on ? ` (${formatSpan(c.on.start, c.on.end)}: box 6 so far £${c.on.box6.toLocaleString('en-GB')}${c.on.provisional ? ', provisional' : ''})` : ''}, may be corrected on that return (method 1); anything more, or any error made deliberately, is reported separately (method 2: online or in writing, form VAT652 having been withdrawn), which may be chosen for any error. Each part of an error is corrected within {c.rules.years} years: output tax, and input tax claimed too much, from the end of its period; input tax under-claimed from the return’s due day (VAT Notice 700/45 sections 4.2–4.7).
+          A net error of up to <PublicFigure>{pounds(c.rules.limit)}</PublicFigure>, or up to <PublicFigure>{pounds(c.rules.upperLimit)}</PublicFigure> when that is no more than {c.rules.box6Percent}% of box 6 of the return for the period it is found in<PrivateText>{c.on ? ` (${formatSpan(c.on.start, c.on.end)}: box 6 so far £${c.on.box6.toLocaleString('en-GB')}${c.on.provisional ? ', provisional' : ''})` : ''}</PrivateText>, may be corrected on that return (method 1); anything more, or any error made deliberately, is reported separately (method 2: online or in writing, form VAT652 having been withdrawn), which may be chosen for any error. Each part of an error is corrected within {c.rules.years} years: output tax, and input tax claimed too much, from the end of its period; input tax under-claimed from the return’s due day (VAT Notice 700/45 sections 4.2–4.7).
         </p>
       </div>
       {editing && <CorrectionDialog companyId={companyId} error={editing} filings={filings} onClose={() => setEditing(null)} />}
@@ -556,7 +563,7 @@ function PenaltiesCard({ p }: { p: VatPenaltyView }) {
       {p.late.length === 0 ? (
         <div className="p-5 text-[13px] text-ink-2">No return here was filed late, or is overdue.</div>
       ) : (
-        <div className="relative overflow-x-auto">
+        <TableScroll label="Late submission penalty points">
           <table className={tableClasses.table}>
             <thead>
               <tr>
@@ -582,7 +589,7 @@ function PenaltiesCard({ p }: { p: VatPenaltyView }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
       <div className="flex flex-col gap-1.5 px-5 py-3 text-[12.5px] text-ink-2">
         <p className="font-medium text-ink">
@@ -606,7 +613,7 @@ function ThresholdCard({ t }: { t: VatThresholdView }) {
   return (
     <Card
       title="Taxable turnover and the thresholds"
-      description={`Taxable turnover in the 12 months to ${formatDate(t.to)}, from the books, against the VAT registration and deregistration thresholds in force (${pounds(t.registration)} and ${pounds(t.deregistration)} from ${formatDate(t.thresholdsFrom)}). Information only.`}
+      description={<span data-public="true">{`Taxable turnover in the 12 months to ${formatDate(t.to)}, from the books, against the VAT registration and deregistration thresholds in force (${pounds(t.registration)} and ${pounds(t.deregistration)} from ${formatDate(t.thresholdsFrom)}). Information only.`}</span>}
     >
       <div className="flex flex-col gap-2 text-[13px] text-ink-2">
         <div className="text-[22px] font-semibold text-ink">
@@ -616,7 +623,7 @@ function ThresholdCard({ t }: { t: VatThresholdView }) {
           Taxable sales <Pence value={t.parts.sales} />, sales with no VAT treatment counted as taxable <Pence value={t.parts.untreated} />, services received from abroad under the reverse charge <Pence value={t.parts.reverseCharge} />. Exempt sales, interest, sales outside the scope or supplied outside the UK, and the sale of the company’s own fixed assets are left out. The law counts supplies when they are made (their tax point); the books count them when paid, so sales on credit not yet paid are missing, and for a company not registered the figure can be too low.
           {t.partial && ' The books start within these 12 months: what came before is not in them.'}
         </p>
-        <p>
+        <p data-public="true">
           {t.registered
             ? t.taxable < toMinor(t.deregistration)
               ? `The last 12 months were below the deregistration threshold (${pounds(t.deregistration)}). That is a hint, not the test: a registered business may cancel when HMRC are satisfied its taxable supplies in the year ahead will not exceed it (VATA 1994 Sch 1 para 4).`
@@ -627,7 +634,7 @@ function ThresholdCard({ t }: { t: VatThresholdView }) {
         </p>
         {t.registered && (
           <p>
-            Cash accounting: taxable supplies with the sale of capital assets, <Pence value={t.cash.turnover} /> in these 12 months, against {pounds(t.cash.join)} to join and {pounds(t.cash.leave)} to leave (VAT Notice 731 paras 2.1 and 2.5).{' '}
+            Cash accounting: taxable supplies with the sale of capital assets, <Pence value={t.cash.turnover} /> in these 12 months, against <PublicFigure>{pounds(t.cash.join)}</PublicFigure> to join and <PublicFigure>{pounds(t.cash.leave)}</PublicFigure> to leave (VAT Notice 731 paras 2.1 and 2.5).{' '}
             {t.cash.over ? 'Over the limit for leaving: the scheme ends with the current period, and the VAT on everything outstanding is due then.' : 'Within the scheme.'} Supplies the scheme excludes (payment not due within 6 months, or invoiced before the supply: VAT Regulations 1995 reg 58(2)) are not detected.
           </p>
         )}
@@ -638,7 +645,7 @@ function ThresholdCard({ t }: { t: VatThresholdView }) {
           </Button>
         </div>
         {open && (
-          <div className="relative overflow-x-auto">
+          <TableScroll label="Taxable turnover and the thresholds">
             <table className={tableClasses.table}>
               <thead>
                 <tr>
@@ -654,12 +661,12 @@ function ThresholdCard({ t }: { t: VatThresholdView }) {
                     <td className={cn(tableClasses.td, tableClasses.num)}>
                       <Pence value={m.taxable} />
                     </td>
-                    <td className={cn(tableClasses.td, tableClasses.num, 'hidden sm:table-cell')}>{pounds(m.registration)}</td>
+                    <td className={cn(tableClasses.td, tableClasses.num, 'hidden sm:table-cell')}><PublicFigure>{pounds(m.registration)}</PublicFigure></td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         )}
       </div>
     </Card>

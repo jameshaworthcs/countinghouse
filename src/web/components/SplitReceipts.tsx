@@ -10,7 +10,8 @@ import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money } from '../lib/format';
 import { CategorySelect } from './TransactionList';
-import { Badge, Button, Callout, Input, Money, useToast } from './ui';
+import { PrivateText } from './Private';
+import { AmountInput, Badge, Button, Callout, Money, useToast } from './ui';
 import { SessionsLink } from './SessionsLink';
 
 type Line = { category: string | undefined; amount: string; note: string };
@@ -61,7 +62,7 @@ export function SplitSection({ tx, proposal, onProposalUsed }: { tx: Transaction
               <li key={i} className="flex items-baseline justify-between gap-3">
                 <span className="min-w-0 truncate">
                   {cats.path(l.category)}
-                  {l.note && <span className="text-ink-3"> · {l.note}</span>}
+                  {l.note && <span className="text-ink-3"> · <PrivateText>{l.note}</PrivateText></span>}
                 </span>
                 <Money value={l.amount} className="tabular" />
               </li>
@@ -83,7 +84,7 @@ export function SplitSection({ tx, proposal, onProposalUsed }: { tx: Transaction
           {lines.map((l, i) => (
             <div key={i} className="grid grid-cols-[1fr_6.5rem_auto] items-center gap-2">
               <CategorySelect value={l.category} onChange={(v) => set(i, { category: v })} placeholder="Category…" />
-              <Input value={l.amount} onChange={(e) => set(i, { amount: e.target.value })} inputMode="decimal" placeholder="£" aria-label="Amount" />
+              <AmountInput value={l.amount} onText={(amount) => set(i, { amount })} placeholder="£" aria-label="Amount" />
               <button className="rounded p-1.5 text-ink-3 hover:bg-panel-2 disabled:opacity-40" disabled={lines.length <= 2} onClick={() => setEditing(lines.filter((_, j) => j !== i))} aria-label="Remove line">
                 <Trash2 className="size-4" />
               </button>
@@ -91,7 +92,7 @@ export function SplitSection({ tx, proposal, onProposalUsed }: { tx: Transaction
           ))}
           <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
             <span className={cn(left === 0 ? 'text-good-ink' : 'text-ink-2')}>
-              {left === 0 ? 'Adds up to the payment' : left > 0 ? `${formatMoney(fromMinor(left))} left to split` : `${formatMoney(fromMinor(-left))} more than the payment`}
+              <PrivateText>{left === 0 ? 'Adds up to the payment' : left > 0 ? `${formatMoney(fromMinor(left))} left to split` : `${formatMoney(fromMinor(-left))} more than the payment`}</PrivateText>
             </span>
             <span className="flex gap-2">
               {left > 0 && (
@@ -173,13 +174,13 @@ export function ReceiptsSection({ tx, onPropose }: { tx: Transaction; onPropose:
                 <div className="text-[12px] text-ink-3">
                   Read by {r.reading.engine === 'inference' || (!r.reading.engine && r.reading.inference) ? 'the local model, on this machine' : `${r.reading.engine && r.reading.engine !== 'claude-cli' && r.reading.engine !== 'claude-api' ? `${r.reading.engine} ` : 'the agent '}(${r.reading.model.replace(/^claude-/, '')})`}: {r.reading.merchant ?? 'shop not read'}
                   {r.reading.date ? `, ${formatDate(r.reading.date)}` : ''}
-                  {r.reading.total !== null ? `, total ${money(r.reading.total)}` : ''}. A reading, not a record: nothing changes until you save a split. <SessionsLink of={r.id}>What the agent did</SessionsLink>
+                  <PrivateText>{r.reading.total !== null ? `, total ${money(r.reading.total)}` : ''}</PrivateText>. A reading, not a record: nothing changes until you save a split. <SessionsLink of={r.id}>What the agent did</SessionsLink>
                 </div>
                 <ul className="flex flex-col gap-0.5">
                   {r.reading.lines.map((l, i) => (
                     <li key={i} className="flex items-baseline justify-between gap-3 text-[12.5px]">
                       <span className="min-w-0 truncate">
-                        {l.description} <span className="text-ink-3">· {l.category ? cats.name(l.category) : 'no category'}</span>
+                        <PrivateText>{l.description}</PrivateText> <span className="text-ink-3">· {l.category ? cats.name(l.category) : 'no category'}</span>
                       </span>
                       <Money value={l.amount} className="tabular" />
                     </li>

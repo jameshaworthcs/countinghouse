@@ -109,7 +109,7 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
         <Field label="Name" className="sm:col-span-2">
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Vanguard Stocks & Shares ISA" autoFocus />
         </Field>
-        <Field label="Type" hint={meta.description} className="sm:col-span-2">
+        <Field label="Type" hint={<span data-public="true">{meta.description}</span>} className="sm:col-span-2">
           <AccountTypeSelect value={type} onChange={setType} />
         </Field>
         <Field label="Provider">
@@ -121,7 +121,7 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
           </datalist>
         </Field>
         <Field label="Last 4 digits" hint="Used to match statements to this account">
-          <Input value={last4} onChange={(e) => setLast4(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" />
+          <Input className="sensitive" value={last4} onChange={(e) => setLast4(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" />
         </Field>
         <Field label="Currency">
           <Input value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase().slice(0, 3))} />
@@ -273,12 +273,12 @@ export function BalanceDialog({ open, onOpenChange, account }: { open: boolean; 
         </Field>
         {meta.balanceMode === 'market' && !forecast && (
           <Field label="Total paid in (optional)">
-            <Input value={contributions} onChange={(e) => setContributions(e.target.value)} inputMode="decimal" />
+            <AmountInput value={contributions} onText={setContributions} />
           </Field>
         )}
         {forecast && (
           <Field label="Forecast income per year">
-            <Input value={annualIncome} onChange={(e) => setAnnualIncome(e.target.value)} inputMode="decimal" />
+            <AmountInput value={annualIncome} onText={setAnnualIncome} />
           </Field>
         )}
         <Field label="Note" className="sm:col-span-2">

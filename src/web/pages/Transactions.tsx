@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Download, Search, StickyNote, Tag, X } from 'lucide-react';
+import { Download, Search, SlidersHorizontal, StickyNote, Tag, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import type { TransactionsResponse } from '../../shared/api';
@@ -8,11 +8,12 @@ import type { Transaction } from '../../shared/schema';
 import { formatSortParam, parseSortParam, type SortDir } from '../../shared/sort';
 import { taxYearOf } from '../../shared/uk';
 import { CategorySelect, COMPANY_MARK_HINT, CompanyMarkSelect, NoteDialog, parseMark, SelectionBar, TAG_LIST_ID, TagOptions, TAGS_HINT, TransactionDrawer, useCompanies } from '../components/TransactionList';
-import { Button, Checkbox, EmptyState, ErrorNote, Input, Loading, Money, PageHeader, Segmented, Select, SortHeader, useDebounced, useToast } from '../components/ui';
+import { Button, Checkbox, EmptyState, ErrorNote, Input, Loading, Money, PageHeader, Segmented, Select, SortHeader, useDebounced, useMediaQuery, useToast } from '../components/ui';
 import { NotCounted } from '../components/NotCounted';
+import { usePrivateTitle } from '../components/Private';
 import { api, qs, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
-import { cn, formatDate, money, plural } from '../lib/format';
+import { cn, formatDate, plural } from '../lib/format';
 import { useRowSelection } from '../lib/useSelection';
 import type { SortProps } from '../lib/sort';
 
@@ -35,6 +36,7 @@ export default function Transactions() {
   const [params, setParams] = useSearchParams();
   const { data, cats, accountName, accountsById } = useAppData();
   const toast = useToast();
+  const hide = usePrivateTitle();
   const [search, setSearch] = useState(params.get('q') ?? '');
   const q = useDebounced(search);
   const period = params.get('period') ?? (params.get('from') ? 'custom' : 'all');
@@ -92,7 +94,12 @@ export default function Transactions() {
     return () => window.removeEventListener('keydown', onKey);
   }, [selected.size, open, noteFor, clearSelection]);
   const parentRef = useRef<HTMLDivElement>(null);
-  const virtual = useVirtualizer({ count: items.length, getScrollElement: () => parentRef.current, estimateSize: () => 52, overscan: 12 });
+  // On a phone a row is two lines, the name with its amount and under them the date and category, and
+  // the filters after the first two are behind a button.
+  const phone = useMediaQuery('(max-width: 767px)');
+  const [filtering, setFiltering] = useState(false);
+  const virtual = useVirtualizer({ count: items.length, getScrollElement: () => parentRef.current, estimateSize: () => (phone ? 60 : 52), overscan: 12 });
+  useEffect(() => virtual.measure(), [phone, virtual]);
   const allSelected = items.length > 0 && selected.size === items.length;
   const selectedItems = useMemo(() => items.filter((t) => selected.has(t.id)), [items, selected]);
   // Pay and dividends are offered only when every chosen row is loaded here and is money in; otherwise
@@ -113,13 +120,22 @@ export default function Transactions() {
   useEffect(() => {
     parentRef.current?.scrollTo({ top: 0 });
   }, [filters.sort]);
+  const secondary = [filters.accounts, filters.categories, filters.direction, filters.transfers].filter(Boolean).length;
   const active = [filters.accounts, filters.categories, filters.direction, filters.transfers, filters.tag, filters.source, filters.currency, q].some(Boolean);
 
   return (
     <div>
       <PageHeader
         title="Transactions"
-        subtitle={query.data ? `${plural(query.data.total, 'transaction')} · in ${money(query.data.sum.in)} · out ${money(query.data.sum.out)}` : ' '}
+        subtitle={
+          query.data ? (
+            <>
+              {plural(query.data.total, 'transaction')} · in <Money value={query.data.sum.in} /> · out <Money value={Math.abs(query.data.sum.out)} />
+            </>
+          ) : (
+            ' '
+          )
+        }
         actions={
           <a href={exportHref}>
             <Button icon={<Download className="size-4" />}>Export CSV</Button>
@@ -132,7 +148,7 @@ export default function Transactions() {
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" />
           <Input value={search} onChange={(e) => { setSearch(e.target.value); set('q', e.target.value || undefined); }} placeholder="Search description, payee, notes, amount" className="pl-9" aria-label="Search" />
         </div>
-        <Select value={period} onChange={(e) => set('period', e.target.value)} className="w-40" aria-label="Period">
+        <Select value={period} onChange={(e) => set('period', e.target.value)} className="min-w-0 flex-1 sm:w-40 sm:flex-none" aria-label="Period">
           {PERIODS.map((p) => (
             <option key={p.id} value={p.id}>
               {p.label}
@@ -140,7 +156,11 @@ export default function Transactions() {
           ))}
           {period === 'custom' && <option value="custom">{from} – {to ?? 'today'}</option>}
         </Select>
-        <Select value={filters.accounts ?? ''} onChange={(e) => set('accounts', e.target.value || undefined)} className="w-48" aria-label="Account">
+        <Button className="sm:hidden" icon={<SlidersHorizontal className="size-4" />} aria-expanded={filtering} aria-controls="more-filters" onClick={() => setFiltering((f) => !f)}>
+          Filters{secondary > 0 ? ` (${secondary})` : ''}
+        </Button>
+        <div id="more-filters" className={cn('w-full grid-cols-2 gap-2 sm:contents', filtering ? 'grid' : 'hidden')}>
+        <Select value={filters.accounts ?? ''} onChange={(e) => set('accounts', e.target.value || undefined)} className="sm:w-48" aria-label="Account">
           <option value="">All accounts</option>
           {data.accounts.map((a) => (
             <option key={a.id} value={a.id}>
@@ -150,12 +170,12 @@ export default function Transactions() {
           {/* A company's account, opened from its own page: never among yours, but named here. */}
           {filters.accounts && !filters.accounts.includes(',') && !accountsById.has(filters.accounts) && <option value={filters.accounts}>{accountName(filters.accounts)}</option>}
         </Select>
-        <div className="w-52">
-          <CategorySelect value={filters.categories} onChange={(v) => set('categories', v)} placeholder="All categories" leading={[{ value: 'uncategorised', label: 'Uncategorised' }]} />
+        <div className="sm:w-52">
+          <CategorySelect ariaLabel="Category" value={filters.categories} onChange={(v) => set('categories', v)} placeholder="All categories" leading={[{ value: 'uncategorised', label: 'Uncategorised' }]} />
         </div>
         <Segmented<'all' | 'uncategorised'>
           label="Categorisation filter"
-          className="h-9 items-center"
+          className="h-9 items-center max-sm:hidden"
           value={filters.categories === 'uncategorised' ? 'uncategorised' : 'all'}
           onChange={(v) => set('categories', v === 'uncategorised' ? 'uncategorised' : undefined)}
           options={[
@@ -163,16 +183,17 @@ export default function Transactions() {
             { value: 'uncategorised', label: 'Uncategorised' },
           ]}
         />
-        <Select value={filters.direction ?? ''} onChange={(e) => set('direction', e.target.value || undefined)} className="w-32" aria-label="Direction">
+        <Select value={filters.direction ?? ''} onChange={(e) => set('direction', e.target.value || undefined)} className="sm:w-32" aria-label="Direction">
           <option value="">In and out</option>
           <option value="out">Money out</option>
           <option value="in">Money in</option>
         </Select>
-        <Select value={filters.transfers ?? ''} onChange={(e) => set('transfers', e.target.value || undefined)} className="w-40" aria-label="Transfers">
+        <Select value={filters.transfers ?? ''} onChange={(e) => set('transfers', e.target.value || undefined)} className="sm:w-40" aria-label="Transfers">
           <option value="">With transfers</option>
           <option value="exclude">Hide transfers</option>
           <option value="only">Only transfers</option>
         </Select>
+        </div>
         {active && (
           <Button size="sm" variant="ghost" icon={<X className="size-3.5" />} onClick={() => { setSearch(''); setParams(new URLSearchParams({ ...(period !== 'all' ? { period } : {}), ...(filters.sort ? { sort: filters.sort } : {}) }), { replace: true }); }}>
             Clear
@@ -197,20 +218,20 @@ export default function Transactions() {
       )}
       {query.error && <ErrorNote error={query.error} />}
       <div className="print-plain overflow-hidden rounded-xl border border-line bg-panel shadow-card">
-        <div className="grid grid-cols-[28px_84px_1fr_108px] items-center gap-3 border-b border-line px-4 py-2 text-xs font-medium text-ink-3 md:grid-cols-[28px_92px_1fr_180px_200px_120px]">
+        <div className="flex items-center gap-3 border-b border-line px-4 py-2 text-xs font-medium text-ink-3 md:grid md:grid-cols-[28px_92px_1fr_180px_200px_120px]">
           <Checkbox checked={allSelected} indeterminate={selected.size > 0 && !allSelected} onChange={(v) => (v ? setSelected(order) : clearSelection())} ariaLabel="Select all" />
           <SortHeader as="div" label="Date" sort={sortProps('date')} />
           <SortHeader as="div" label="Description" sort={sortProps('payee')} />
           <SortHeader as="div" label="Account" sort={sortProps('account')} className="hidden md:block" />
           <SortHeader as="div" label="Category" sort={sortProps('category')} className="hidden md:block" />
-          <SortHeader as="div" label="Amount" sort={sortProps('amount')} numeric />
+          <SortHeader as="div" label="Amount" sort={sortProps('amount')} numeric className="max-md:ml-auto" />
         </div>
         {!query.data ? (
           <Loading />
         ) : items.length === 0 ? (
           <EmptyState title="No transactions match">Try a longer period or clear the filters.</EmptyState>
         ) : (
-          <div ref={parentRef} data-scroll-top className={cn('scrollbar-thin h-[calc(100dvh-300px)] min-h-[360px] overflow-y-auto', query.isFetching ? 'opacity-60' : '')}>
+          <div ref={parentRef} data-scroll-top className={cn('scrollbar-thin h-[calc(100dvh-270px)] min-h-[360px] md:h-[calc(100dvh-300px)] overflow-y-auto', query.isFetching ? 'opacity-60' : '')}>
             <div style={{ height: virtual.getTotalSize(), position: 'relative' }}>
               {virtual.getVirtualItems().map((row) => {
                 const t = items[row.index]!;
@@ -218,13 +239,13 @@ export default function Transactions() {
                 return (
                   <div
                     key={t.id}
-                    className={cn('group absolute inset-x-0 grid grid-cols-[28px_84px_1fr_108px] items-center gap-3 border-b border-line px-4 md:grid-cols-[28px_92px_1fr_180px_200px_120px]', checked ? 'bg-accent-soft' : 'hover:bg-panel-2')}
+                    className={cn('group absolute inset-x-0 grid grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-3 border-b border-line px-4 md:grid-cols-[28px_92px_1fr_180px_200px_120px]', checked ? 'bg-accent-soft' : 'hover:bg-panel-2')}
                     style={{ top: row.start, height: row.size }}
                     // Shift-clicking rows chooses them, so it must not select their text.
                     onMouseDown={(e) => e.shiftKey && e.preventDefault()}
                   >
                     <Checkbox checked={checked} onChange={(_, mods) => click(t.id, mods)} ariaLabel={`Select ${t.payee ?? t.description}`} />
-                    <div className="text-xs leading-tight text-ink-3 tabular-nums">
+                    <div className="hidden text-xs leading-tight text-ink-3 tabular-nums md:block">
                       {formatDate(t.date)}
                       {/* When the card was used, where it posted later: a statement dates it on posting, an app on the day. */}
                       {t.transactionDate && t.transactionDate !== t.date && (
@@ -237,7 +258,7 @@ export default function Transactions() {
                       <div className="flex min-w-0 items-center gap-1">
                         <button
                           type="button"
-                          className="min-w-0 truncate text-left text-[13px] font-medium text-ink"
+                          className="min-w-0 truncate text-left text-sm font-medium text-ink md:text-[13px]"
                           // With Shift or Ctrl/⌘ a click chooses the row, as in a file list; without, it opens it.
                           onClick={(e) => (e.shiftKey || e.ctrlKey || e.metaKey ? click(t.id, e) : setOpen(t))}
                         >
@@ -250,14 +271,18 @@ export default function Transactions() {
                           // Without a note it shows on hover (and to the keyboard); on a phone, notes are in the drawer.
                           className={cn('shrink-0 rounded p-0.5 text-ink-3 hover:bg-panel-2 hover:text-ink focus:opacity-100', t.notes ? '' : 'hidden opacity-0 group-hover:opacity-100 md:inline-flex')}
                           aria-label={t.notes ? 'Edit note' : 'Add a note'}
-                          title={t.notes ? `Note: ${t.notes}` : 'Add a note'}
+                          title={t.notes ? hide(`Note: ${t.notes}`) : 'Add a note'}
                         >
                           <StickyNote className="size-3.5" />
                         </button>
                       </div>
-                      <div className="flex min-w-0 items-center gap-1.5 text-xs text-ink-3">
+                      <div className="truncate text-xs text-ink-3 tabular-nums md:hidden">
+                        {formatDate(t.date)} · <span className={t.category ? '' : 'text-warn-ink'}>{t.category ? cats.name(t.category) : 'Uncategorised'}</span>
+                        {!filters.accounts && ` · ${accountName(t.accountId)}`}
+                      </div>
+                      <div className="hidden min-w-0 items-center gap-1.5 text-xs text-ink-3 md:flex">
                         {t.payee && t.payee.toLowerCase() !== t.description.toLowerCase() && <span className="min-w-0 shrink truncate">{t.description}</span>}
-                        {t.notes && <span className="sensitive hidden min-w-0 shrink truncate text-ink-2 italic md:inline" title={t.notes}>{t.notes.split('\n')[0]}</span>}
+                        {t.notes && <span className="sensitive hidden min-w-0 shrink truncate text-ink-2 italic md:inline" title={hide(t.notes)}>{t.notes.split('\n')[0]}</span>}
                         {t.tags?.map((tag) => (
                           <button key={tag} type="button" className="shrink-0 text-accent hover:underline" onClick={() => set('tag', tag)} title={`Show everything tagged “${tag}”`}>
                             #{tag}
@@ -270,10 +295,11 @@ export default function Transactions() {
                       <CategorySelect
                         value={t.category}
                         onChange={(v) => recategorise.mutate({ id: t.id, category: v })}
+                        ariaLabel={`Category of ${t.payee ?? t.description}, ${formatDate(t.date)}`}
                         className={cn('h-8 text-[13px]', !t.category ? 'border-warn text-warn-ink' : '')}
                       />
                     </div>
-                    <Money value={t.amount} className={cn('text-right text-[13px] font-medium', t.amount > 0 ? 'text-good-ink' : 'text-ink')} />
+                    <Money value={t.amount} currency={t.currency} className={cn('text-right text-sm font-medium md:text-[13px]', t.amount > 0 ? 'text-good-ink' : 'text-ink')} />
                   </div>
                 );
               })}
@@ -288,7 +314,7 @@ export default function Transactions() {
         hint={<>Shift-click chooses a range; let go of Shift and hold it again for another group. Ctrl/⌘-click adds or removes one. Esc lets go.</>}
       >
         <div className="w-48">
-          <CategorySelect value={bulkCategory} onChange={setBulkCategory} placeholder="Choose category" />
+          <CategorySelect value={bulkCategory} onChange={setBulkCategory} placeholder="Choose category" ariaLabel="Category for those selected" />
         </div>
         <Button size="sm" variant="primary" disabled={!bulkCategory} loading={bulk.isPending} onClick={() => bulk.mutate({ ids: [...selected], category: bulkCategory })}>
           Set category

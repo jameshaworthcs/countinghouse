@@ -10,6 +10,7 @@ import { COMPANY_MARKS, type CompanyMarkKind, type Rule, type Transaction } from
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money } from '../lib/format';
+import { PrivateText } from './Private';
 import { AmountInput, Badge, Button, Callout, Dialog, Drawer, Field, Input, KeyValue, Money, Select, Textarea, useToast } from './ui';
 import { ReceiptsSection, SplitSection, type SplitLineDraft } from './SplitReceipts';
 import { EarmarkSection } from './Earmarks';
@@ -258,7 +259,7 @@ export function TransactionList({ items, compact = false, showAccount = true }: 
                   {t.notes && <StickyNote className="ml-1 inline size-3" aria-label="Has notes" />}
                 </div>
               </div>
-              <Money value={t.amount} className={cn('shrink-0 text-sm font-medium', t.amount > 0 ? 'text-good-ink' : 'text-ink')} />
+              <Money value={t.amount} currency={t.currency} className={cn('shrink-0 text-sm font-medium', t.amount > 0 ? 'text-good-ink' : 'text-ink')} />
             </button>
           </li>
         ))}
@@ -294,7 +295,7 @@ function RuleFromTransaction({ tx, category, onDone }: { tx: Transaction; catego
   );
   if (!category || !similar.data) return null;
   return (
-    <div className="rounded-lg border border-line bg-panel-2 p-3">
+    <div className="border-t border-line pt-4">
       <div className="mb-2 flex items-center gap-2 text-[13px] font-medium text-ink">
         <Wand2 className="size-4 text-accent" /> Always categorise like this?
       </div>
@@ -311,6 +312,17 @@ function RuleFromTransaction({ tx, category, onDone }: { tx: Transaction; catego
     </div>
   );
 }
+
+/** Who or what gave a payment its category, in words. */
+const CATEGORISED_BY: Record<NonNullable<Transaction['categorisedBy']>, string> = {
+  user: 'you',
+  rule: 'a rule of yours',
+  builtin: 'the app’s list of known merchants',
+  bank: 'the bank’s own category',
+  ai: 'an agent',
+  transfer: 'its link as a transfer',
+  agreement: 'an agreement it is part of',
+};
 
 export function TransactionDrawer({ tx, onClose }: { tx: Transaction; onClose: () => void }) {
   const { cats, accountName, accountsById } = useAppData();
@@ -366,19 +378,19 @@ export function TransactionDrawer({ tx, onClose }: { tx: Transaction; onClose: (
   if (tx.place) detail.push(['Where', tx.place]);
   if (tx.merchant && Object.keys(tx.merchant).length) detail.push([tx.place ? 'Merchant, as printed' : 'Merchant', Object.values(tx.merchant).filter((v) => typeof v === 'string').join(' · ')]);
   if (tx.bankCategory) detail.push(["Bank's category", tx.bankCategory]);
-  if (tx.original) detail.push(['Original amount', money(tx.original.amount, { currency: tx.original.currency })]);
-  if (tx.fee) detail.push(['Fee', money(tx.fee)]);
-  if (tx.balanceAfter !== undefined) detail.push(['Balance after', <Money value={tx.balanceAfter} />]);
+  if (tx.original) detail.push(['Original amount', <Money value={tx.original.amount} currency={tx.original.currency} />]);
+  if (tx.fee) detail.push(['Fee', <Money value={tx.fee} currency={tx.currency} />]);
+  if (tx.balanceAfter !== undefined) detail.push(['Balance after', <Money value={tx.balanceAfter} currency={tx.currency} />]);
   if (tx.cardLast4) detail.push(['Card', `•••• ${tx.cardLast4}`]);
   if (tx.sourceId) detail.push(['Bank id', <span className="font-mono text-[12px]">{tx.sourceId}</span>]);
   if (other) detail.push(['Transfer with', <Link to={`/accounts/${other.id}`} className="inline-flex items-center gap-1 text-accent hover:underline"><Link2 className="size-3.5" />{other.name}</Link>]);
-  detail.push(['Categorised by', tx.categorisedBy ?? '—']);
+  detail.push(['Categorised by', tx.categorisedBy ? CATEGORISED_BY[tx.categorisedBy] : 'nothing yet']);
 
   return (
     <Drawer open onOpenChange={(o) => !o && onClose()} title={tx.payee ?? tx.description}>
       <div className="flex flex-col gap-5">
         <div>
-          <Money value={tx.amount} className={cn('text-[22px] font-semibold tracking-tight', tx.amount > 0 ? 'text-good-ink' : 'text-ink')} />
+          <Money value={tx.amount} currency={tx.currency} className={cn('text-[22px] font-semibold tracking-tight', tx.amount > 0 ? 'text-good-ink' : 'text-ink')} />
           <div className="mt-1">{categoryBadge(tx, cats.path(tx.category), marks)}</div>
         </div>
         <form
@@ -442,14 +454,7 @@ export function TransactionDrawer({ tx, onClose }: { tx: Transaction; onClose: (
         {tx.corrections?.length ? <CorrectionTrail tx={tx} /> : null}
         {tx.seenIn?.length ? <SeenInTrail tx={tx} /> : null}
         <CorrectSource tx={tx} onDone={onClose} />
-        {tx.raw && (
-          <details className="rounded-lg border border-line">
-            <summary className="cursor-pointer px-3 py-2 text-[13px] font-medium text-ink-2">Original row, exactly as imported</summary>
-            <div className="border-t border-line px-3 py-2">
-              <KeyValue items={Object.entries(tx.raw).map(([k, v]) => [k, <span className="font-mono text-[12px]">{v}</span>])} />
-            </div>
-          </details>
-        )}
+        {tx.raw && <OriginalRow raw={tx.raw} />}
         {tx.source.importId && (
           <div className="flex flex-wrap gap-2 text-[13px]">
             <Link to={`/import/${tx.source.importId}`} className="inline-flex items-center gap-1 text-accent hover:underline">
@@ -475,6 +480,18 @@ function correctionValue(field: keyof typeof CORRECTION_LABEL, v: string | numbe
   return String(v);
 }
 
+/** The row as the document has it, cell by cell. Any of them can be an amount, a balance or an account's number, so privacy mode hides them all. */
+export function OriginalRow({ raw }: { raw: Record<string, string> }) {
+  return (
+    <details className="rounded-lg border border-line">
+      <summary className="cursor-pointer px-3 py-2 text-[13px] font-medium text-ink-2">Original row, exactly as imported</summary>
+      <div className="border-t border-line px-3 py-2">
+        <KeyValue items={Object.entries(raw).map(([k, v]) => [k, <span className="sensitive font-mono text-[12px]">{v}</span>])} />
+      </div>
+    </details>
+  );
+}
+
 /** What you corrected, oldest first: the document's reading is kept alongside your value. */
 function CorrectionTrail({ tx }: { tx: Transaction }) {
   return (
@@ -485,9 +502,9 @@ function CorrectionTrail({ tx }: { tx: Transaction }) {
       <ul className="flex flex-col gap-1.5 text-[13px] text-ink-2">
         {(tx.corrections ?? []).map((c, i) => (
           <li key={i}>
-            <span className="font-medium text-ink">{CORRECTION_LABEL[c.field]}</span> was {correctionValue(c.field, c.from)}, now {correctionValue(c.field, c.to)}
+            <span className="font-medium text-ink">{CORRECTION_LABEL[c.field]}</span> <PrivateText>{`was ${correctionValue(c.field, c.from)}, now ${correctionValue(c.field, c.to)}`}</PrivateText>
             <span className="text-ink-3 tabular-nums"> · {formatDate(c.at.slice(0, 10))}</span>
-            {c.note && <div className="text-ink-3">{c.note}</div>}
+            {c.note && <div className="text-ink-3"><PrivateText>{c.note}</PrivateText></div>}
           </li>
         ))}
       </ul>
@@ -561,12 +578,12 @@ function CorrectSource({ tx, onDone }: { tx: Transaction; onDone: () => void }) 
     },
   });
   return (
-    <details className="rounded-lg border border-line">
-      <summary className="flex cursor-pointer items-center gap-1.5 px-3 py-2 text-[13px] font-medium text-ink-2">
+    <details className="border-t border-line">
+      <summary className="flex cursor-pointer items-center gap-1.5 pt-3 pb-1 text-[13px] font-medium text-ink-2">
         <PencilLine className="size-3.5" /> Correct a misread date, amount or description
       </summary>
       <form
-        className="flex flex-col gap-3 border-t border-line px-3 py-3"
+        className="flex flex-col gap-3 py-3"
         onSubmit={(e) => {
           e.preventDefault();
           save.mutate(undefined);

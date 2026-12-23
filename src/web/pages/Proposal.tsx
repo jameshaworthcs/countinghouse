@@ -11,15 +11,14 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import type { ProposalCheckResponse, ProposalDecision, ProposalView } from '../../shared/api';
 import type { ProposedChange } from '../../shared/schema';
 import { CHANGE_LABELS, ChangeBody, DecidedNotice, ProposalStatusBadge, proposedBy, useProposals, type DecidedHandoff, type DecidedState } from '../components/Proposals';
+import { PrivateText } from '../components/Private';
 import { Badge, Button, Callout, Card, Checkbox, Dialog, ErrorNote, Field, Kbd, Loading, PageHeader, StatusBadge, Textarea } from '../components/ui';
 import { api, useApiMutation, type ApiError } from '../lib/api';
+import { useArmed } from '../lib/arrival';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money, plural, timeAgo } from '../lib/format';
 
 const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
-
-/** How long the next proposal's buttons wait after it opens on a decision: a second click meant for the last one lands on nothing. */
-const ARRIVAL_PAUSE_MS = 1200;
 
 /** The changes you left out of each proposal, kept while you look at the others (this tab only). */
 const leftOutKey = (id: string) => `finance.proposal.leftOut.${id}`;
@@ -121,9 +120,9 @@ function ChangeItem({ change: c, index: i, view, pending, superseded, leaveOut, 
           </div>
           <p className="mt-2 text-[12.5px] leading-relaxed text-ink-3">
             <span className="font-medium text-ink-2">Why: </span>
-            {c.why}
+            <PrivateText>{c.why}</PrivateText>
           </p>
-          {r?.problem && <p className="mt-1 text-[12.5px] text-bad-ink">{r.problem}</p>}
+          {r?.problem && <p className="mt-1 text-[12.5px] text-bad-ink"><PrivateText>{r.problem}</PrivateText></p>}
         </div>
       </div>
     </li>
@@ -177,7 +176,7 @@ function CategoryTable({ block, view, pending, superseded, leaveOut, applied, re
           )}
           <p className="mt-2 text-[12.5px] leading-relaxed text-ink-3">
             <span className="font-medium text-ink-2">Why: </span>
-            {block.why}
+            <PrivateText>{block.why}</PrivateText>
           </p>
           <div className="mt-2.5 overflow-hidden rounded-lg border border-line">
             <table className="w-full table-fixed text-[12.5px]">
@@ -212,7 +211,7 @@ function CategoryTable({ block, view, pending, superseded, leaveOut, applied, re
                         <div className="sensitive truncate" title={row?.description}>
                           {row?.missing ? 'No longer in your data' : row?.description}
                         </div>
-                        {r?.problem && <div className="text-[11.5px] text-bad-ink">{r.problem}</div>}
+                        {r?.problem && <div className="text-[11.5px] text-bad-ink"><PrivateText>{r.problem}</PrivateText></div>}
                         {r?.alreadySo && <div className="text-[11.5px] text-ink-3">Already so</div>}
                       </td>
                       <td className={cn('sensitive px-2 py-1.5 text-right align-top whitespace-nowrap tabular-nums', row && row.amount > 0 && 'text-good-ink')}>{row && !row.missing ? money(row.amount, { currency: row.currency, sign: true }) : ''}</td>
@@ -308,7 +307,7 @@ function ProposalPage({ id }: { id: string }) {
   });
   // Opened after you decided another: what you did, until you hide it or move on.
   const [decided, setDecided] = useState(() => (location.state as DecidedState | null)?.decided);
-  const [armed, setArmed] = useState(!decided);
+  const armed = useArmed(Boolean(decided));
   const [leaving, setLeaving] = useState(false);
   const [leaveOut, setLeaveOutState] = useState(() => readLeftOut(id));
   const [dismissing, setDismissing] = useState(false);
@@ -329,11 +328,6 @@ function ProposalPage({ id }: { id: string }) {
     // A reload does not show the note again.
     if (location.state) void navigate(`${location.pathname}${location.search}${location.hash}`, { replace: true, state: null });
   }, [location, navigate]);
-  useEffect(() => {
-    if (armed) return;
-    const t = setTimeout(() => setArmed(true), ARRIVAL_PAUSE_MS);
-    return () => clearTimeout(t);
-  }, [armed]);
 
   // Those waiting, less the ones you just decided (the list catches up a moment later).
   const gone = new Set([decided?.id, ...(decided?.alsoDone ?? []).map((d) => d.id)]);
@@ -460,7 +454,7 @@ function ProposalPage({ id }: { id: string }) {
       )}
 
       <Card title="What the agent found" className="mb-5">
-        <p className="text-[14px] leading-relaxed whitespace-pre-line text-ink-2">{p.summary}</p>
+        <p className="text-[14px] leading-relaxed whitespace-pre-line text-ink-2"><PrivateText>{p.summary}</PrivateText></p>
       </Card>
 
       {pending && (left.length ? check.data?.earmarks : view.earmarks) && <EarmarkEffect effect={(left.length ? check.data?.earmarks : view.earmarks)!} />}

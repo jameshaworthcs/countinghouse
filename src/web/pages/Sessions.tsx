@@ -6,13 +6,14 @@
 import { ArrowLeft, ChevronDown, ChevronRight, CircleStop } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import type { SystemResponse } from '../../shared/api';
 import { actorName, type AuditEntry } from '../../shared/audit';
 import type { SessionDetail, SessionListResponse, SessionSearchResponse, SessionSummary, SessionTotalsResponse, SessionTotalsRow, TranscriptResponse } from '../../shared/sessions';
 import { when } from '../components/Audit';
-import { Badge, Button, Callout, Card, Checkbox, Field, Input, KeyValue, Loading, PageHeader, Select, StatusBadge, tableClasses, useDebounced } from '../components/ui';
+import { PrivateText } from '../components/Private';
+import { Badge, Button, Callout, Card, Checkbox, Field, Input, KeyValue, Loading, PageHeader, Select, StatusBadge, TableScroll, tableClasses, useDebounced } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn, fileSize, plural } from '../lib/format';
+import { useDemoText, useSystem } from '../lib/system';
 
 const KIND_NAMES: Record<SessionSummary['kind'], string> = { job: 'Agent job', reading: 'Import reading', reread: 'Read again', receipt: 'Receipt', ask: 'Question (Ask)', token: 'Agent with a token' };
 /** What a session belongs to, in a word. */
@@ -21,7 +22,7 @@ const ROLE_NAMES = { first: 'first reading', second: 'second reading (the check)
 const ENGINE_NAMES: Record<string, string> = { inference: 'Local model service (this machine)', 'claude-cli': 'Claude Code CLI', 'claude-api': 'Claude API', antigravity: 'Antigravity' };
 
 function useProviderNames(): Record<string, string> {
-  const sys = useApi<SystemResponse>(['system'], '/system');
+  const sys = useSystem();
   return useMemo(() => {
     const map: Record<string, string> = { ...ENGINE_NAMES };
     for (const p of sys.data?.providers ?? []) map[p.id] = p.label;
@@ -58,10 +59,10 @@ function Facts({ s }: { s: SessionSummary }) {
       <span className="whitespace-nowrap tabular-nums">{when(s.startedAt)}</span>
       <span className="font-medium text-ink-2">{KIND_NAMES[s.kind]}</span>
       <span>{s.startedBy}</span>
-      {s.model && <span className="font-mono">{s.model}</span>}
+      {s.model && <span className="min-w-0 font-mono [overflow-wrap:anywhere]">{s.model}</span>}
       {s.promptVersion && <span className="font-mono">{s.promptVersion}</span>}
       {s.durationMs !== undefined && <span>{duration(s.durationMs)}</span>}
-      {s.costUsd !== undefined && <span className="tabular">{cost(s.costUsd)}</span>}
+      {s.costUsd !== undefined && <span className="sensitive tabular">{cost(s.costUsd)}</span>}
       {s.requests && (
         <span>
           {plural(s.requests.total, 'request')}
@@ -104,7 +105,7 @@ function Totals() {
       }
       padded={false}
     >
-      <div className="overflow-x-auto">
+      <TableScroll label="Sessions by kind of work">
         <table className={tableClasses.table}>
           <thead>
             <tr>
@@ -125,7 +126,7 @@ function Totals() {
                 <td className={num}>{r.sessions}</td>
                 <td className={num}>{r.failed || r.cancelled ? `${r.failed} / ${r.cancelled}` : ''}</td>
                 <td className={num}>{r.inputTokens || r.outputTokens ? `${r.inputTokens.toLocaleString()} / ${r.outputTokens.toLocaleString()}` : ''}</td>
-                <td className={num}>{r.costUsd ? cost(r.costUsd) : ''}</td>
+                <td className={cn(num, 'sensitive')}>{r.costUsd ? cost(r.costUsd) : ''}</td>
                 <td className={num}>{r.gpuMs ? duration(r.gpuMs) : ''}</td>
               </tr>
             ))}
@@ -135,28 +136,29 @@ function Totals() {
               <td className={num}>{sum('sessions')}</td>
               <td className={num}>{`${sum('failed')} / ${sum('cancelled')}`}</td>
               <td className={num}>{`${sum('inputTokens').toLocaleString()} / ${sum('outputTokens').toLocaleString()}`}</td>
-              <td className={num}>{cost(sum('costUsd'))}</td>
+              <td className={cn(num, 'sensitive')}>{cost(sum('costUsd'))}</td>
               <td className={num}>{duration(sum('gpuMs'))}</td>
             </tr>
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </Card>
   );
 }
 
 function Row({ s, snippet }: { s: SessionSummary; snippet?: string | undefined }) {
+  const demoText = useDemoText();
   return (
     <li className="border-t border-line">
       <Link to={`/sessions/${s.id}`} className="flex items-start gap-3 px-5 py-3 hover:bg-panel-2/60">
         <ChevronRight className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden />
         <span className="min-w-0 flex-1">
-          <span className="block text-[13px] break-words text-ink">
-            {s.title}
+          <span className="block text-[13px] [overflow-wrap:anywhere] text-ink">
+            {demoText(s.title)}
             {s.role && <span className="text-ink-3"> · {ROLE_NAMES[s.role]}</span>}
           </span>
           <Facts s={s} />
-          {snippet && <span className="sensitive mt-1 block font-mono text-[11.5px] break-words text-ink-3">{snippet}</span>}
+          {snippet && <span className="sensitive mt-1 block font-mono text-[11.5px] [overflow-wrap:anywhere] text-ink-3">{demoText(snippet)}</span>}
         </span>
       </Link>
     </li>
@@ -275,7 +277,14 @@ function SessionList() {
 type Ev = Record<string, unknown>;
 
 function Pre({ children, className }: { children: ReactNode; className?: string }) {
-  return <pre className={cn('sensitive max-h-[32rem] overflow-auto rounded-md bg-panel-2 p-2.5 font-mono text-[12px] whitespace-pre-wrap break-words text-ink', className)}>{children}</pre>;
+  const demoText = useDemoText();
+  return <pre className={cn('sensitive max-h-[32rem] overflow-auto rounded-md bg-panel-2 p-2.5 font-mono text-[12px] whitespace-pre-wrap [overflow-wrap:anywhere] text-ink', className)}>{typeof children === 'string' ? demoText(children) : children}</pre>;
+}
+
+/** A sentence from a transcript: its amounts are hidden with the rest, and on demo data so is the machine it ran on. */
+function Said({ children }: { children: string }) {
+  const demoText = useDemoText();
+  return <PrivateText>{demoText(children)}</PrivateText>;
 }
 
 /** Text for any value from a transcript. */
@@ -464,7 +473,7 @@ function Event({ e }: { e: Ev }) {
       return (
         <Step label={`Permission: ${str(e.decision)}`} at={at} tone={e.decision === 'deny' ? 'bad' : 'muted'}>
           <div className="text-[12.5px] text-ink-2">
-            <span className="font-mono">{str(e.tool)}</span> — {str(e.reason)}
+            <span className="font-mono">{str(e.tool)}</span> — <Said>{str(e.reason)}</Said>
           </div>
         </Step>
       );
@@ -596,9 +605,7 @@ function Event({ e }: { e: Ev }) {
         <Step label={`Step ${str(e.step)}: ${str(e.tool)}`} at={at} tone={e.error ? 'bad' : 'accent'}>
           <div className="flex flex-col gap-1.5">
             <span className="text-ink-2">
-              {str(e.why)}
-              {e.summary ? ` → ${str(e.summary)} (computed by the app)` : ''}
-              {e.error ? ` → failed: ${str(e.error)}` : ''}
+              <Said>{[str(e.why), e.summary ? `→ ${str(e.summary)} (computed by the app)` : '', e.error ? `→ failed: ${str(e.error)}` : ''].filter(Boolean).join(' ')}</Said>
             </span>
             {typeof e.href === 'string' && (
               <Link to={e.href} className="text-[12.5px] text-accent hover:underline">
@@ -725,13 +732,14 @@ function Output({ events, s }: { events: Ev[]; s: SessionSummary }) {
 
 function Transcript({ d, events, error }: { d: SessionDetail; events: Ev[]; error?: string | undefined }) {
   const r = d.record;
+  const demoText = useDemoText();
   const [all, setAll] = useState(false);
   if (!r || r.transcript.removed) return null;
   const hidden = events.filter(housekeeping).length;
   const shown = all ? events : events.filter((e) => !housekeeping(e));
   return (
-    <Card title="Transcript" description={`${plural(r.transcript.events, 'event')}, ${fileSize(r.transcript.bytes)}${r.transcript.truncated ? ': cut at its size cap (the final result is still in it)' : ''}. Kept in the work area at ${r.transcript.path}.`} padded={false}>
-      {error && <Callout tone="bad" className="mx-5 mb-4">{error}</Callout>}
+    <Card title="Transcript" description={`${plural(r.transcript.events, 'event')}, ${fileSize(r.transcript.bytes)}${r.transcript.truncated ? ': cut at its size cap (the final result is still in it)' : ''}. Kept in the work area at ${demoText(r.transcript.path)}.`} padded={false}>
+      {error && <Callout tone="bad" className="mx-5 mb-4">{demoText(error)}</Callout>}
       {hidden > 0 && (
         <div className="px-5 pb-3">
           <Checkbox checked={all} onChange={setAll} label={`Show the engine’s bookkeeping too (${plural(hidden, 'event')}: screen refreshes, token estimates, rate limits)`} />
@@ -754,13 +762,14 @@ function Transcript({ d, events, error }: { d: SessionDetail; events: Ev[]; erro
 // ─── One session ─────────────────────────────────────────────────────────────────────────────────
 
 function AuditRows({ entries }: { entries: AuditEntry[] }) {
+  const demoText = useDemoText();
   if (!entries.length) return <p className="border-t border-line px-5 py-4 text-[13px] text-ink-3">No rows in the audit log.</p>;
   return (
     <ul>
       {entries.map((e) => (
         <li key={e.seq} className="border-t border-line px-5 py-2.5">
           <Link to={`/settings?audit=${encodeURIComponent(`#${e.seq}`)}#audit`} className="block text-[13px] break-words text-accent hover:underline">
-            {e.summary}
+            <PrivateText>{demoText(e.summary)}</PrivateText>
           </Link>
           <span className="mt-0.5 flex flex-wrap gap-x-2 text-[12px] text-ink-3">
             <span className="whitespace-nowrap">{when(e.at)}</span>
@@ -801,13 +810,14 @@ function timings(r: NonNullable<SessionDetail['record']>): string | undefined {
 }
 
 function StopButton({ id }: { id: string }) {
+  const demoText = useDemoText();
   const stop = useApiMutation(() => api(`/sessions/${encodeURIComponent(id)}/stop`, { method: 'POST' }));
   return (
     <div className="flex flex-col items-end gap-1">
       <Button variant="danger" icon={<CircleStop className="size-4" />} loading={stop.isPending} disabled={stop.isSuccess} onClick={() => confirm('Stop this session? Nothing it would have produced is applied; its transcript is kept.') && stop.mutate(undefined)}>
         {stop.isSuccess ? 'Stopping…' : 'Stop'}
       </Button>
-      {stop.error && <span className="text-[12px] text-bad-ink">{stop.error.message}</span>}
+      {stop.error && <span className="text-[12px] text-bad-ink">{demoText(stop.error.message)}</span>}
     </div>
   );
 }
@@ -823,6 +833,7 @@ function SessionView({ d }: { d: SessionDetail }) {
   const providerNames = useProviderNames();
   const s = d.session;
   const r = d.record;
+  const demoText = useDemoText();
   const { events, error } = useTranscript(s.id, r && !r.transcript.removed ? r.transcript.events : undefined);
   const items: [ReactNode, ReactNode][] = [
     ['Kind', `${KIND_NAMES[s.kind]}${s.jobKind ? `: ${s.jobKind}` : ''}${s.role ? `, ${ROLE_NAMES[s.role]}` : ''}`],
@@ -858,7 +869,7 @@ function SessionView({ d }: { d: SessionDetail }) {
         <Link to={`/sessions/${r.fallbackOf}`} className="font-mono text-[12px] text-accent hover:underline">
           {r.fallbackOf}
         </Link>
-        {r.fallbackReason ? `: the primary model could not (${r.fallbackReason})` : ''}
+        {r.fallbackReason ? `: the primary model could not (${demoText(r.fallbackReason)})` : ''}
       </span>,
     ]);
   if (d.related.some((x) => x.fallbackOf === s.id))
@@ -886,13 +897,13 @@ function SessionView({ d }: { d: SessionDetail }) {
   if (r?.data) items.push(['Data it ran on', <span key="da" className="font-mono text-[12px]">{[r.data.commit ? `commit ${r.data.commit.slice(0, 10)}` : 'no git commit', r.data.uncommitted ? `${plural(r.data.uncommitted, 'file')} not yet committed` : '', r.data.format !== undefined ? `format v${r.data.format}` : ''].filter(Boolean).join(' · ')}</span>]);
   if (r?.transcript.sha256) items.push(['Transcript SHA-256', <span key="sh" className="font-mono text-[12px] break-all">{r.transcript.sha256}</span>]);
   items.push(['Session id', <span key="id" className="font-mono text-[12px]">{s.id}</span>]);
-  if (r?.error) items.push(['Error', <span key="e" className="text-bad-ink">{r.error}</span>]);
+  if (r?.error) items.push(['Error', <span key="e" className="text-bad-ink"><PrivateText>{demoText(r.error)}</PrivateText></span>]);
   return (
     <div>
       <Link to="/sessions" className="mb-3 inline-flex items-center gap-1 text-[13px] text-ink-3 hover:text-ink">
         <ArrowLeft className="size-3.5" aria-hidden /> Agent sessions
       </Link>
-      <PageHeader title={s.title} subtitle={s.source === 'token' ? 'An agent outside the app, seen by its requests' : s.source === 'earlier' ? 'From before transcripts were kept' : undefined} actions={s.source === 'recorded' && s.status === 'running' ? <StopButton id={s.id} /> : undefined} />
+      <PageHeader title={demoText(s.title)} subtitle={s.source === 'token' ? 'An agent outside the app, seen by its requests' : s.source === 'earlier' ? 'From before transcripts were kept' : undefined} actions={s.source === 'recorded' && s.status === 'running' ? <StopButton id={s.id} /> : undefined} />
       <div className="flex flex-col gap-5">
         <Card>
           <KeyValue items={items} />
@@ -914,13 +925,13 @@ function SessionView({ d }: { d: SessionDetail }) {
                   <li key={i} className="flex flex-wrap items-baseline gap-x-2 border-t border-line px-5 py-2.5 text-[13px]">
                     <span className="text-xs font-medium text-ink-3">{o.type}</span>
                     {o.href ? (
-                      <Link to={o.href} className="sensitive min-w-0 break-words text-accent hover:underline">
+                      <Link to={o.href} className="sensitive min-w-0 [overflow-wrap:anywhere] text-accent hover:underline">
                         {o.label}
                       </Link>
                     ) : (
-                      <span className="sensitive min-w-0 break-words">{o.label}</span>
+                      <span className="sensitive min-w-0 [overflow-wrap:anywhere]">{o.label}</span>
                     )}
-                    {o.note && <span className="text-[12px] text-ink-3">{o.note}</span>}
+                    {o.note && <span className="text-[12px] text-ink-3"><PrivateText>{demoText(o.note)}</PrivateText></span>}
                   </li>
                 ))}
               </ul>
@@ -949,7 +960,7 @@ function SessionView({ d }: { d: SessionDetail }) {
             <ul>
               {r.inputs.files.map((f) => (
                 <li key={f.name} className="flex flex-wrap items-baseline gap-x-3 border-t border-line px-5 py-2 text-[12.5px]">
-                  <span className="font-mono">{f.name}</span>
+                  <span className="min-w-0 font-mono break-all">{f.name}</span>
                   <span className="text-ink-3">{fileSize(f.bytes)}</span>
                   {!r.inputs!.removed && (
                     <>
@@ -965,7 +976,7 @@ function SessionView({ d }: { d: SessionDetail }) {
               ))}
               {r.inputs.skipped?.map((f) => (
                 <li key={f.name} className="border-t border-line px-5 py-2 text-[12.5px] text-ink-3">
-                  <span className="font-mono">{f.name}</span> ({fileSize(f.bytes)}): not kept, over the size cap
+                  <span className="font-mono break-all">{f.name}</span> ({fileSize(f.bytes)}): not kept, over the size cap
                 </li>
               ))}
             </ul>

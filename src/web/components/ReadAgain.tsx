@@ -9,7 +9,9 @@ import type { ImportRecord } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money } from '../lib/format';
-import { Badge, Button, Callout, Card, StatusBadge, tableClasses } from './ui';
+import { useDemoText } from '../lib/system';
+import { PrivateText } from './Private';
+import { Badge, Button, Callout, Card, StatusBadge, TableScroll, tableClasses } from './ui';
 import { PrintedList } from './PrintedValues';
 import { SessionsLink } from './SessionsLink';
 
@@ -23,12 +25,13 @@ const KIND: Record<RereadRow['kind'], { label: string; tone: 'good' | 'warn' | '
 const rowText = (r: { date: string; amount: number; description: string }) => (
   <>
     <span className="whitespace-nowrap">{formatDate(r.date)}</span> · <span className="sensitive tabular">{money(r.amount)}</span>
-    <div className="truncate text-[11.5px] text-ink-3">{r.description}</div>
+    <div className="truncate text-[11.5px] text-ink-3"><PrivateText>{r.description}</PrivateText></div>
   </>
 );
 
 export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; currentVersion: string | null }) {
   const { data } = useAppData();
+  const demoText = useDemoText();
   const q = useApi<Reread | null>(['reread', rec.id], `/imports/${rec.id}/reread`, { refetchInterval: 4000 });
   const start = useApiMutation(() => api<Reread>(`/imports/${rec.id}/reread`, { method: 'POST' }));
   const apply = useApiMutation((key: string) => api<Reread>(`/imports/${rec.id}/reread/apply`, { body: { key } }));
@@ -60,8 +63,8 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
           Off: reading stored documents again runs the model that reads uploads (using your configured provider). Turn it on in <Link to="/settings#extraction" className="text-accent hover:underline">Settings → Models & import</Link>.
         </p>
       )}
-      {start.error && <Callout tone="bad">{start.error.message}</Callout>}
-      {r?.status === 'failed' && <Callout tone="bad" title="It could not be read again">{r.error}</Callout>}
+      {start.error && <Callout tone="bad"><PrivateText>{demoText(start.error.message)}</PrivateText></Callout>}
+      {r?.status === 'failed' && <Callout tone="bad" title="It could not be read again"><PrivateText>{demoText(r.error)}</PrivateText></Callout>}
       {r?.status === 'done' && (
         <div className="flex flex-col gap-3">
           <div className="text-[12.5px] text-ink-2">
@@ -77,7 +80,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
           </div>
           {r.notes.map((n) => (
             <Callout key={n} tone="neutral" className="text-[12.5px]">
-              {n}
+              <PrivateText>{n}</PrivateText>
             </Callout>
           ))}
           {r.sections.map((s) => (
@@ -86,13 +89,13 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
               {s.balance?.changed && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-panel-2 px-3 py-2 text-[13px]">
                   <span>
-                    Balance: recorded {s.balance.stored ? `${money(s.balance.stored.balance)} on ${formatDate(s.balance.stored.date)}` : 'none'}; read now {s.balance.read ? `${money(s.balance.read.balance)} on ${formatDate(s.balance.read.date)}` : 'none'}
+                    Balance: recorded <PrivateText>{s.balance.stored ? `${money(s.balance.stored.balance)} on ${formatDate(s.balance.stored.date)}` : 'none'}</PrivateText>; read now <PrivateText>{s.balance.read ? `${money(s.balance.read.balance)} on ${formatDate(s.balance.read.date)}` : 'none'}</PrivateText>
                   </span>
                   {s.balance.read && (s.balance.applied ? <Badge tone="muted">Applied</Badge> : <Button size="sm" loading={apply.isPending && apply.variables === `balance:${s.accountId}`} onClick={() => apply.mutate(`balance:${s.accountId}`)}>Use the new reading</Button>)}
                 </div>
               )}
               {s.rows.some((x) => x.kind !== 'same') ? (
-                <div className="overflow-x-auto rounded-lg border border-line">
+                <TableScroll label="What reads differently now" className="rounded-lg border border-line">
                   <table className={tableClasses.table}>
                     <thead>
                       <tr>
@@ -139,7 +142,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
                         ))}
                     </tbody>
                   </table>
-                </div>
+                </TableScroll>
               ) : (
                 <div className="text-[12.5px] text-ink-3">{s.rows.length} row{s.rows.length === 1 ? '' : 's'}, all as recorded.</div>
               )}

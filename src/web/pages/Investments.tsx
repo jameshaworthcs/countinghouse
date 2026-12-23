@@ -8,10 +8,11 @@ import { ChartFrame, SERIES } from '../components/charts/common';
 import { TimeChart } from '../components/charts/TimeChart';
 import { formatAssumptionValue } from '../../shared/assumptions';
 import { AssumptionsLink, InsightsPanel, SourceTag } from '../components/Intel';
-import { Callout, Card, EmptyState, KeyValue, Loading, Money, PageHeader, Select, SortHeader, Stat, tableClasses } from '../components/ui';
+import { Callout, Card, EmptyState, KeyValue, Loading, Money, PageHeader, Select, SortHeader, Stat, TableScroll, tableClasses } from '../components/ui';
 import { useApi } from '../lib/api';
 import { cn, money, pct } from '../lib/format';
 import { Sorted } from '../lib/sort';
+import { PrivateText, PublicFigure, usePrivateTitle } from '../components/Private';
 
 const ASSET_LABELS: Record<string, string> = {
   equity: 'Shares',
@@ -82,6 +83,7 @@ function StatePensionCard({ r }: { r: InvestmentsResponse['retirement'] }) {
 }
 
 export default function Investments() {
+  const hide = usePrivateTitle();
   const q = useApi<InvestmentsResponse>(['investments'], '/investments');
   const [selected, setSelected] = useState<string>('');
   const d = q.data;
@@ -112,7 +114,7 @@ export default function Investments() {
       </div>
 
       <Card title="Accounts" padded={false} className="mb-5">
-        <div className="overflow-x-auto">
+        <TableScroll label="Accounts">
           <Sorted rows={d.accounts} columns={{ account: { value: (a) => a.name }, value: { value: (a) => a.value }, paidIn: { value: (a) => a.contributions }, growth: { value: (a) => a.growth }, xirr: { value: (a) => a.xirr }, charges: { value: (a) => a.charges.rate }, drag: { value: (a) => a.charges.drag }, asOf: { value: (a) => a.asOf, first: 'desc' } }}>
             {({ rows, sortProps }) => (
               <table className={tableClasses.table}>
@@ -156,7 +158,7 @@ export default function Investments() {
                         )}
                       </td>
                       <td className={cn(tableClasses.td, tableClasses.num, 'tabular-nums')}>{a.xirr !== null ? pct(a.xirr, 1, true) : '—'}</td>
-                      <td className={cn(tableClasses.td, 'text-right')} title={`Fund: ${a.params.fundFee.basis}\nPlatform: ${a.params.platformFee.basis}`}>
+                      <td className={cn(tableClasses.td, 'text-right')} title={hide(`Fund: ${a.params.fundFee.basis}\nPlatform: ${a.params.platformFee.basis}`)}>
                         <div className="tabular-nums">{formatAssumptionValue('fee.fund', a.charges.rate)}</div>
                         <div className="inline-flex items-center gap-1 text-xs text-ink-3">
                           <Money value={a.charges.annual} decimals={0} /> a year <SourceTag value={a.params.fundFee.source === 'fallback' ? a.params.platformFee : a.params.fundFee} />
@@ -173,7 +175,7 @@ export default function Investments() {
               </table>
             )}
           </Sorted>
-        </div>
+        </TableScroll>
       </Card>
 
       <div className="mb-5 grid gap-5 lg:grid-cols-[1.4fr_1fr]">
@@ -243,7 +245,7 @@ export default function Investments() {
 
       {funds.length > 0 && (
         <Card title="Your funds" description="Each holding’s charge and make-up, and where each figure came from" padded={false} className="mb-5">
-          <div className="overflow-x-auto">
+          <TableScroll label="Your funds">
             <Sorted rows={funds} columns={{ name: { value: (h) => h.name }, account: { value: (h) => h.account }, value: { value: (h) => h.value }, fee: { value: (h) => h.fundFee.value } }}>
               {({ rows, sortProps }) => (
                 <table className={tableClasses.table}>
@@ -267,7 +269,7 @@ export default function Investments() {
                         <td className={cn(tableClasses.td, tableClasses.num)}>
                           <Money value={h.value} decimals={0} />
                         </td>
-                        <td className={cn(tableClasses.td, 'text-right')} title={h.fundFee.basis}>
+                        <td className={cn(tableClasses.td, 'text-right')} title={hide(h.fundFee.basis)}>
                           <span className="inline-flex items-center gap-1.5">
                             <span className="tabular-nums">{formatAssumptionValue('fee.fund', h.fundFee.value)}</span> <SourceTag value={h.fundFee} />
                           </span>
@@ -279,7 +281,7 @@ export default function Investments() {
                 </table>
               )}
             </Sorted>
-          </div>
+          </TableScroll>
         </Card>
       )}
 
@@ -335,12 +337,14 @@ export default function Investments() {
                 ),
               ],
               ...(r.dbIncome ? ([['Defined-benefit pensions', <span><Money value={r.dbIncome} decimals={0} /> a year</span>]] as [string, React.ReactNode][]) : []),
-              ['Tax-free cash', `Usually ${Math.round(r.taxFreeCash.share * 100)}% of each pot${r.taxFreeCash.lumpSumAllowance ? `, up to £${r.taxFreeCash.lumpSumAllowance.toLocaleString('en-GB')} in all` : ''}`],
+              ['Tax-free cash', <PublicFigure>{`Usually ${Math.round(r.taxFreeCash.share * 100)}% of each pot${r.taxFreeCash.lumpSumAllowance ? `, up to £${r.taxFreeCash.lumpSumAllowance.toLocaleString('en-GB')} in all` : ''}`}</PublicFigure>],
             ]}
           />
           <ul className="mt-3 list-disc pl-5 text-xs text-ink-3">
             {r.notes.map((n) => (
-              <li key={n}>{n}</li>
+              <li key={n}>
+                <PrivateText rules>{n}</PrivateText>
+              </li>
             ))}
             <li>
               Change the assumptions on <AssumptionsLink />.
@@ -359,7 +363,7 @@ export default function Investments() {
                   ['Value', <Money value={a.value} />],
                   ['Bonus received', <Money value={a.lisa!.bonusToDate} />],
                   ['If withdrawn early', <span><Money value={a.lisa!.penaltyAdjustedValue} /> <span className="text-ink-3">after the 25% charge</span></span>],
-                  ['Penalty-free from', a.lisa!.penaltyFreeFrom ? `${formatDate(a.lisa!.penaltyFreeFrom)} (age 60), or for a first home up to £450,000` : 'Age 60, or for a first home up to £450,000'],
+                  ['Penalty-free from', <PublicFigure>{a.lisa!.penaltyFreeFrom ? `${formatDate(a.lisa!.penaltyFreeFrom)} (age 60), or for a first home up to £450,000` : 'Age 60, or for a first home up to £450,000'}</PublicFigure>],
                 ]}
               />
             ))}

@@ -320,7 +320,7 @@ function RuleEditor({
   const text = rule.text ?? { field: 'description' as const, op: 'contains' as const, value: '', caseSensitive: false };
   const portionKind = !rule.portion ? 'all' : 'percent' in rule.portion ? 'percent' : 'upTo';
   return (
-    <li className="rounded-lg border border-line p-3">
+    <li className="border-t border-line py-4 first:border-t-0 first:pt-0">
       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_14rem_auto]">
         <Field label="Name">
           <Input value={rule.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} />

@@ -14,7 +14,7 @@ import { COMPANY_FILING_KINDS, MICRO_ENTITY_LINES, type CompanyBooks, type Compa
 import { financialYearOf, VAT_STAGGERS, type VatStagger } from '../../shared/uk';
 import { ASSOCIATED_TEST, CIHC_TEST } from '../../shared/corporation-tax';
 import { ASSET_REGISTER_CLASSES, FIXED_ASSET_CLASS_META } from '../../shared/ledger';
-import { Badge, Button, Callout, Card, Checkbox, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberInput, PageHeader, Select, StatusBadge, Tabs, tableClasses, useToast } from '../components/ui';
+import { Badge, Button, Callout, Card, Checkbox, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberInput, PageHeader, Select, StatusBadge, Tabs, TableScroll, tableClasses, useToast } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { KeepBooks } from '../components/KeepBooks';
 import { BooksTab } from '../components/CompanyLedger';
@@ -37,7 +37,7 @@ function DeadlineBadge({ d }: { d: CompanyDeadline }) {
     );
   if (d.status === 'overdue') return <StatusBadge status="bad">Overdue</StatusBadge>;
   if (d.status === 'due-soon') return <StatusBadge status={d.days <= DEADLINE_WARN_DAYS ? 'warn' : 'info'}>{d.days === 0 ? 'Due today' : `Due in ${d.days} day${d.days === 1 ? '' : 's'}`}</StatusBadge>;
-  return <Badge tone="neutral">Upcoming</Badge>;
+  return <span className="text-xs text-ink-3">In {d.days} days</span>;
 }
 
 /** Its period has ended, so a filing for it can be recorded. */
@@ -119,7 +119,7 @@ function DeadlinesCard({ view, onRecord }: { view: CompanyBooksResponse; onRecor
           <EmptyState title="No deadlines">Its periods begin after today.</EmptyState>
         </div>
       ) : (
-        <div className="relative overflow-x-auto">
+        <TableScroll label="Deadlines">
           <table className={tableClasses.table}>
             <thead>
               <tr>
@@ -150,7 +150,7 @@ function DeadlinesCard({ view, onRecord }: { view: CompanyBooksResponse; onRecor
               </Button>
             </div>
           )}
-        </div>
+        </TableScroll>
       )}
     </Card>
   );
@@ -857,7 +857,7 @@ function FilingsCard({ view, onRecord }: { view: CompanyBooksResponse; onRecord:
           <EmptyState title="Nothing recorded yet">Record its accounts, confirmation statements, CT600s, Corporation Tax paid and VAT returns as they are filed.</EmptyState>
         </div>
       ) : (
-        <div className="relative overflow-x-auto">
+        <TableScroll label="Filings">
           <table className={tableClasses.table}>
             <thead>
               <tr>
@@ -891,7 +891,7 @@ function FilingsCard({ view, onRecord }: { view: CompanyBooksResponse; onRecord:
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
       {remove.error && <p className="px-5 pb-3 text-[12px] text-bad-ink">{remove.error.message}</p>}
     </Card>

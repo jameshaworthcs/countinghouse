@@ -2,6 +2,7 @@ import { ArrowRight, CircleAlert, Info, TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router';
 import type { Alert } from '../../shared/api';
 import { cn } from '../lib/format';
+import { PrivateText } from './Private';
 
 const ALERT_ICON = { info: Info, warning: TriangleAlert, critical: CircleAlert };
 
@@ -16,8 +17,14 @@ export function AlertList({ alerts }: { alerts: Alert[] }) {
           <li key={a.id} className={cn('flex items-center gap-3 rounded-lg border px-3.5 py-2.5 text-[13px]', a.level === 'critical' ? 'border-transparent bg-bad-soft' : a.level === 'warning' ? 'border-transparent bg-warn-soft' : 'border-line bg-panel')}>
             <Icon className={cn('size-4 shrink-0', a.level === 'critical' ? 'text-bad-ink' : a.level === 'warning' ? 'text-warn-ink' : 'text-accent')} />
             <div className="min-w-0 flex-1">
-              <span className="font-medium text-ink">{a.title}</span>
-              {a.detail && <span className="ml-2 text-ink-3">{a.detail}</span>}
+              <span className="font-medium text-ink">
+                <PrivateText>{a.title}</PrivateText>
+              </span>
+              {a.detail && (
+                <span className="ml-2 text-ink-3">
+                  <PrivateText>{a.detail}</PrivateText>
+                </span>
+              )}
             </div>
             {a.action && (
               <Link to={a.action.href} className="inline-flex shrink-0 items-center gap-1 font-medium text-accent hover:underline">

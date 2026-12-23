@@ -13,6 +13,8 @@ import { Badge, Button, Callout, Card, Checkbox, Input, KeyValue, Loading, Money
 import { api, qs, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { bandLabel, cn, money } from '../lib/format';
+import { Dotted, PayeReference } from '../components/JobIds';
+import { PrivateText, PublicFigure, usePrivateTitle } from '../components/Private';
 
 function Lines({ lines }: { lines: AllowanceLine[] }) {
   const { accountName } = useAppData();
@@ -27,10 +29,10 @@ function Lines({ lines }: { lines: AllowanceLine[] }) {
               <td className="py-1 pr-2 text-ink-2">
                 {l.accountId ? (
                   <Link to={`/accounts/${l.accountId}`} className="hover:underline">
-                    {l.label || accountName(l.accountId)}
+                    <PrivateText>{l.label || accountName(l.accountId)}</PrivateText>
                   </Link>
                 ) : (
-                  l.label
+                  <PrivateText>{l.label}</PrivateText>
                 )}
                 <span className="ml-1.5 text-ink-3">{l.source === 'provider' ? '· reported by provider' : l.source === 'figure' ? '· from a document' : l.source === 'estimate' ? '· estimate' : ''}</span>
               </td>
@@ -50,7 +52,9 @@ function Notes({ notes }: { notes: string[] }) {
   return (
     <ul className="mt-2 flex flex-col gap-1 text-xs text-ink-3">
       {notes.map((n) => (
-        <li key={n}>{n}</li>
+        <li key={n} className="max-w-[75ch]">
+          <PrivateText rules>{n}</PrivateText>
+        </li>
       ))}
     </ul>
   );
@@ -98,7 +102,7 @@ function Incomplete({ what, note, missing }: { what: string; note: string | null
           </div>
         </div>
       ) : (
-        <span>{note}</span>
+        <span><PrivateText rules>{note}</PrivateText></span>
       )}
     </div>
   );
@@ -123,7 +127,7 @@ function ConfirmedNil({ what, list }: { what: string; list: ConfirmedNilView[] }
                 {c.name}
               </Link>
               : {formatSpan(c.from, c.to)}
-              {c.note && <span className="text-ink-3"> · “{c.note}”</span>}
+              {c.note && <span className="text-ink-3"> · “<PrivateText>{c.note}</PrivateText>”</span>}
             </li>
           ))}
         </ul>
@@ -187,6 +191,7 @@ function TaxBandBreakdown({ t }: { t: TaxBandEstimate }) {
 }
 
 function Allowances({ a }: { a: AllowancesResponse }) {
+  const hide = usePrivateTitle();
   return (
     <div className="grid gap-5 lg:grid-cols-2">
       <Card title="ISA allowance" description="All ISAs together, including the LISA">
@@ -202,7 +207,11 @@ function Allowances({ a }: { a: AllowancesResponse }) {
         <Notes notes={a.isa.notes} />
       </Card>
       {a.lisa ? (
-        <Card title="Lifetime ISA" description="Counts within the £20,000 ISA allowance">
+        <Card title="Lifetime ISA" description={
+            <>
+              Counts within the <PublicFigure>{money(a.isa.allowance, { decimals: 0 })}</PublicFigure> ISA allowance
+            </>
+          }>
           <Meter label="Contributions" used={a.lisa.contributed} limit={a.lisa.allowance} atLeast={a.lisa.incomplete !== null} />
           <Incomplete what="contributions" note={a.lisa.incomplete} missing={a.lisa.missing} />
           <ConfirmedNil what="contributions" list={a.lisa.confirmedNil} />
@@ -241,13 +250,13 @@ function Allowances({ a }: { a: AllowancesResponse }) {
               {a.pension.carryForward.map((c) => (
                 <li key={c.taxYear} className="flex justify-between text-ink-3">
                   <span>{c.taxYear}</span>
-                  <span title={c.basis}>{c.unused === null ? 'not known' : <Money value={c.unused} decimals={0} />}</span>
+                  <span title={hide(c.basis)}>{c.unused === null ? 'not known' : <Money value={c.unused} decimals={0} />}</span>
                 </li>
               ))}
             </ul>
             {[...new Set(a.pension.carryForward.filter((c) => c.unused === null).map((c) => c.basis))].map((b) => (
               <p key={b} className="mt-1 text-[12px] text-ink-3">
-                {b}
+                <PrivateText rules>{b}</PrivateText>
               </p>
             ))}
           </div>
@@ -271,7 +280,9 @@ function Allowances({ a }: { a: AllowancesResponse }) {
         <Callout tone="neutral" title="Rule changes around this tax year" className="lg:col-span-2">
           <ul className="list-disc pl-4">
             {a.ruleNotes.map((n) => (
-              <li key={n}>{n}</li>
+              <li key={n} data-public="true">
+                {n}
+              </li>
             ))}
           </ul>
         </Callout>
@@ -303,7 +314,7 @@ function SaDeadlines({ sa }: { sa: SelfAssessmentResponse }) {
           <li key={i} className={cn('flex gap-3', d.passed || d.done ? 'text-ink-3' : d === next ? 'font-medium text-ink' : 'text-ink-2')}>
             <span className="w-28 shrink-0 tabular">{formatDate(d.date)}</span>
             <span>
-              {d.what}
+              <PrivateText rules>{d.what}</PrivateText>
               {d.done ? ' (done, as you told the app)' : d.passed && ' (passed)'}
             </span>
           </li>
@@ -364,7 +375,7 @@ function SaStatusCard({ sa }: { sa: SelfAssessmentResponse }) {
 }
 
 /** One SA102 page per job: what goes on each, from the source that counts. */
-function EmploymentPages({ sa }: { sa: SelfAssessmentResponse }) {
+export function EmploymentPages({ sa }: { sa: SelfAssessmentResponse }) {
   if (!sa.employments.length) return null;
   return (
     <Card title="Employment pages (SA102): one per job" description="Each job’s page, as its figures stand. A P60 (or a P45 for a job you left) gives the figures to enter; check each against it." padded={false}>
@@ -374,7 +385,9 @@ function EmploymentPages({ sa }: { sa: SelfAssessmentResponse }) {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="font-medium text-ink">{e.employer}</div>
-                <div className="text-xs text-ink-3">{[e.payeReference ? `PAYE reference ${e.payeReference}` : 'PAYE reference not known', e.startedOn ? `started ${formatDate(e.startedOn)}` : '', e.endedOn ? `left ${formatDate(e.endedOn)}` : ''].filter(Boolean).join(' · ')}</div>
+                <div className="text-xs text-ink-3">
+                  <Dotted facts={[e.payeReference ? <PayeReference label="PAYE reference" value={e.payeReference} /> : 'PAYE reference not known', e.startedOn && `started ${formatDate(e.startedOn)}`, e.endedOn && `left ${formatDate(e.endedOn)}`]} />
+                </div>
               </div>
               {e.final ? <StatusBadge status="good">The year’s figures</StatusBadge> : <StatusBadge status="warn">So far</StatusBadge>}
             </div>
@@ -459,7 +472,9 @@ function SaSectionCard({ section, items }: { section: SelfAssessmentResponse['se
                 <div className="text-right text-base font-semibold text-ink">{item.amount !== null ? <Money value={item.amount} /> : <span className="text-ink-3">—</span>}</div>
               </div>
             </div>
-            <div className="mt-1 text-[13px] text-ink-2">Basis: {item.basis}</div>
+            <div className="mt-1 text-[13px] text-ink-2">
+              Basis: <PrivateText rules>{item.basis}</PrivateText>
+            </div>
             <Notes notes={item.notes} />
             {item.sources.length > 0 && (
               <details className="mt-2 text-[13px]">
@@ -537,7 +552,12 @@ function SelfAssessment({ sa, taxYear }: { sa: SelfAssessmentResponse; taxYear: 
               <li key={m.reason} className="flex gap-2">
                 <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn-ink" />
                 <span>
-                  <span className="font-medium text-ink">{m.reason}.</span> <span className="text-ink-3">{m.detail}</span>
+                  <span className="font-medium text-ink">
+                    <PrivateText rules>{m.reason}</PrivateText>.
+                  </span>{' '}
+                  <span className="text-ink-3">
+                    <PrivateText rules>{m.detail}</PrivateText>
+                  </span>
                 </span>
               </li>
             ))}
@@ -571,7 +591,11 @@ function SelfAssessment({ sa, taxYear }: { sa: SelfAssessmentResponse; taxYear: 
               {c.done ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-good-ink" /> : <CircleDashed className="mt-0.5 size-4 shrink-0 text-ink-3" />}
               <span>
                 <span className={cn('font-medium', c.done ? 'text-ink-2' : 'text-ink')}>{c.label}</span>
-                {c.detail && !c.done && <span className="block text-ink-3">{c.detail}</span>}
+                {c.detail && !c.done && (
+                  <span className="block text-ink-3">
+                    <PrivateText rules>{c.detail}</PrivateText>
+                  </span>
+                )}
               </span>
             </li>
           ))}
@@ -628,7 +652,6 @@ export default function TaxYear() {
           Preparing a Self Assessment return? <ChevronRight className="size-4" />
         </Link>
       )}
-      <div className="sr-only">{money(0)}</div>
     </div>
   );
 }

@@ -56,10 +56,11 @@ export function qs(params: Record<string, string | number | boolean | undefined 
 
 /** GET with caching; keeps the previous data on screen while refetching (no layout jump). */
 /** `refetchInterval` may depend on the data: refetch while something is still under way. */
-export function useApi<T>(key: QueryKey, path: string | null, opts: { refetchInterval?: number | false | ((data: T | undefined) => number | false); enabled?: boolean } = {}) {
+/** `body`: asked for by POST, for a question too long for the address (a rule's preview). */
+export function useApi<T>(key: QueryKey, path: string | null, opts: { body?: Json; refetchInterval?: number | false | ((data: T | undefined) => number | false); enabled?: boolean } = {}) {
   return useQuery<T, ApiError>({
     queryKey: key,
-    queryFn: ({ signal }) => api<T>(path!, { signal }),
+    queryFn: ({ signal }) => api<T>(path!, { signal, ...(opts.body ? { body: opts.body } : {}) }),
     enabled: path !== null && opts.enabled !== false,
     placeholderData: keepPreviousData,
     ...(opts.refetchInterval !== undefined ? { refetchInterval: typeof opts.refetchInterval === 'function' ? (q: { state: { data: T | undefined } }) => (opts.refetchInterval as (d: T | undefined) => number | false)(q.state.data) : opts.refetchInterval } : {}),
@@ -85,3 +86,35 @@ export function useApiMutation<TVars, TResult = unknown>(fn: (vars: TVars) => Pr
       : {}),
   });
 }
+
+// ─── A PDF's pages, drawn by the server (GET /imports/:id/pages) ─────────────────────────────────
+// Typed here until the routes are in shared/api.ts. A server without them, a document that is not a
+// PDF, and a PDF it cannot draw all answer with an error: the viewer then shows the file itself.
+
+export interface DocumentPages {
+  pageCount: number;
+  /** Each page's size, in points: only its shape is used. */
+  pages: { width: number; height: number }[];
+}
+
+/** Lines of a page's text that hold what was asked for, as fractions (0 to 1) of the page. */
+export interface PageLines {
+  page: number;
+  lines: { x: number; y: number; w: number; h: number; text: string }[];
+}
+
+/** What the reader may say of a draft's row beside what schema.ts has. */
+export interface SourceHints {
+  /** The page it was read from, counted from 1. */
+  sourcePage?: number;
+  /** Its figures that are not in the PDF's own text (or simply that some are not). */
+  notInText?: string[] | boolean;
+}
+
+/** What the reader may say of a whole draft: that it read nothing, and how many of the figures it looked for are in the PDF's own text. */
+export interface DraftHints {
+  nothingRead?: boolean;
+  textLayer?: { checked: number; found: number };
+}
+
+export const pageImage = (id: string, page: number) => `/api/imports/${id}/pages/${page}`;

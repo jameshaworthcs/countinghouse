@@ -1,7 +1,7 @@
 import { Archive, ChevronRight, CircleCheck, CircleDashed, CopyCheck, FileImage, FileSpreadsheet, FileText, FolderInput, LoaderCircle, Search, Sparkles, Trash2, TriangleAlert, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router';
-import type { CaptureAskView, CaptureItemView, CaptureResponse, ImportHistoryResponse, ImportListResponse, MonthlyChecklistResponse, SystemResponse } from '../../shared/api';
+import type { CaptureAskView, CaptureItemView, CaptureResponse, ImportHistoryResponse, ImportListResponse, MonthlyChecklistResponse } from '../../shared/api';
 import { coveredSpans } from '../../shared/coverage';
 import type { ImportRecord } from '../../shared/schema';
 import { resolveFallbackTarget, resolveTask } from '../../shared/tasks';
@@ -13,7 +13,11 @@ import { api, qs, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, fileSize, formatDate, formatMonth, money, plural, timeAgo } from '../lib/format';
 import { readerOf, readingLine } from '../lib/import-status';
+import { DiscardDialog } from '../components/DiscardImport';
+import { PrivateText } from '../components/Private';
 import { OlderReadings } from '../components/ReadAgain';
+import { demoPath } from '../lib/demo-mask';
+import { useDemoText, useSystem } from '../lib/system';
 
 type Pending = ImportListResponse['pending'][number];
 
@@ -49,13 +53,14 @@ export function importStatus(r: Pick<ImportRecord, 'status'> & { nothingNew?: un
   }
 }
 
+/** What it holds, in a line: its amounts in the currency of the account they are for. */
 function describeDraft(p: Pending, accountName: (id: string) => string): string {
   if (!p.draft) return '';
   const { documentType } = p.draft;
   const parts = p.draft.sections.map((s) => {
     const name = s.target.mode === 'existing' ? accountName(s.target.accountId) : s.target.mode === 'new' ? `new: ${s.target.account.name}` : 'skipped';
     const n = s.transactions.filter((t) => t.include).length;
-    const bits = [n ? plural(n, 'transaction') : '', s.recordBalance && s.balance !== undefined ? money(s.balance) : ''].filter(Boolean);
+    const bits = [n ? plural(n, 'transaction') : '', s.recordBalance && s.balance !== undefined ? money(s.balance, { currency: s.currency }) : ''].filter(Boolean);
     // With nothing else to record, the days it covers.
     if (!bits.length) bits.push(...coveredSpans({ documentType, sections: [s] }).map((span) => `covers ${span}`));
     return `${name}${bits.length ? ` (${bits.join(', ')})` : ''}`;
@@ -65,47 +70,42 @@ function describeDraft(p: Pending, accountName: (id: string) => string): string 
 }
 
 function QueueItem({ p }: { p: Pending }) {
+  const demoText = useDemoText();
   const { accountName, data } = useAppData();
   const toast = useToast();
-  const sys = useApi<SystemResponse>(['system'], '/system');
+  const sys = useSystem();
   // What is committed or filed is the import as this row shows it: changed since, it is refused. The
   // list is asked for again either way, so the row shows it as it is now.
   const seen = { importId: p.id, revision: p.revision ?? 0 };
   const refresh = { onError: () => undefined };
   const commit = useApiMutation(() => api(`/imports/${p.id}/commit`, { body: seen }), { ...refresh, onSuccess: () => toast({ tone: 'good', text: `${p.document.fileName} committed` }) });
   const discard = useApiMutation(() => api(`/imports/${p.id}`, { method: 'DELETE' }), { ...refresh, onSuccess: () => toast({ tone: 'neutral', text: `${p.document.fileName} discarded` }) });
+  const [discarding, setDiscarding] = useState(false);
   const dismiss = useApiMutation(() => api(`/imports/${p.id}/dismiss`, { body: seen }), { ...refresh, onSuccess: () => toast({ tone: 'good', text: `${p.document.fileName} filed with your documents; nothing recorded` }) });
   const busy = p.status === 'processing' || p.status === 'queued';
   const nothingNew = p.status === 'review' ? p.nothingNew : undefined;
   return (
-    <li className="flex flex-col gap-2 px-5 py-3 sm:flex-row sm:items-center sm:gap-3">
+    <li className="px-5 py-3">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
       <div className="flex min-w-0 flex-1 items-start gap-3">
       {busy ? <LoaderCircle className="mt-0.5 size-5 shrink-0 animate-spin text-accent" /> : <FileIcon mediaType={p.document.mediaType} className="mt-0.5" />}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <Link to={`/import/${p.id}`} className="truncate text-[14px] font-medium text-ink hover:underline">
+          <Link to={`/import/${p.id}`} className="truncate text-sm font-medium text-ink hover:underline">
             {p.document.fileName}
           </Link>
           {importStatus(p)}
         </div>
-        <div className={cn('text-[12.5px] text-ink-3', nothingNew ? 'line-clamp-2' : 'truncate')}>
+        <div className={cn('text-[13px] text-ink-3', nothingNew ? 'line-clamp-2' : 'truncate')}>
           {busy
             ? `${fileSize(p.document.size)} · ${readingLine(p, readerOf(p.readOptions, data.settings, sys.data?.providers))}`
             : p.status === 'failed'
-              ? p.extraction.error
+              ? <PrivateText>{demoText(p.extraction.error)}</PrivateText>
               : nothingNew
-                ? nothingNew.reason
-                : describeDraft(p, accountName)}
+                ? <PrivateText>{nothingNew.reason}</PrivateText>
+                : <PrivateText>{describeDraft(p, accountName)}</PrivateText>}
         </div>
-        {p.status === 'review' && p.readiness && !p.readiness.ready && !nothingNew && <div className="text-[12px] text-ink-3">Needs a look: {p.readiness.reasons.join(', ')}</div>}
-        {[commit.error && `Not committed: ${commit.error.message}`, dismiss.error && `Not filed: ${dismiss.error.message}`, discard.error && `Not discarded: ${discard.error.message}`].map(
-          (error) =>
-            error && (
-              <div key={error} className="text-[12px] text-bad-ink" role="alert">
-                {error}
-              </div>
-            ),
-        )}
+        {p.status === 'review' && p.readiness && !p.readiness.ready && !nothingNew && <div className="text-xs text-ink-3">Needs a look: {p.readiness.reasons.join(', ')}</div>}
       </div>
       </div>
       <div className="flex items-center justify-end gap-2">
@@ -126,16 +126,31 @@ function QueueItem({ p }: { p: Pending }) {
             </Button>
           </Link>
         )}
-        <button className="rounded-lg p-2 text-ink-3 hover:bg-panel-2 hover:text-bad-ink" aria-label={`Discard ${p.document.fileName}`} disabled={discard.isPending} onClick={() => confirm(`Discard ${p.document.fileName}? The file is removed from the work area, with anything you changed on its draft.`) && discard.mutate(undefined)}>
+        <button className="rounded-lg p-2 text-ink-3 hover:bg-panel-2 hover:text-bad-ink" aria-label={`Discard ${p.document.fileName}`} title="Discard" disabled={discard.isPending} onClick={() => setDiscarding(true)}>
           <Trash2 className="size-4" />
         </button>
       </div>
+      </div>
+      {/* What it could not do is said across the row, and stays until it is tried again. */}
+      {[
+        { title: 'It was not committed', error: commit.error },
+        { title: 'It was not filed', error: dismiss.error },
+        { title: 'It was not discarded', error: discarding ? null : discard.error },
+      ].map(
+        ({ title, error }) =>
+          error && (
+            <Callout key={title} tone="bad" title={title} className="mt-2">
+              <PrivateText>{error.message}</PrivateText>
+            </Callout>
+          ),
+      )}
+      <DiscardDialog fileName={p.document.fileName} open={discarding} onOpenChange={setDiscarding} onDiscard={() => discard.mutate(undefined)} discarding={discard.isPending} error={discard.error} />
     </li>
   );
 }
 
 function EngineLine() {
-  const sys = useApi<SystemResponse>(['system'], '/system');
+  const sys = useSystem();
   const { data } = useAppData();
   if (!sys.data) return null;
   const providers = sys.data.providers ?? [];
@@ -150,7 +165,7 @@ function EngineLine() {
   const fbProvider = fb ? providers.find((p) => p.id === fb.engine) : undefined;
   const fbName = fbProvider ? (fbProvider.id === 'claude-cli' || fbProvider.id === 'claude-api' ? 'Claude' : fbProvider.label) : fb?.engine;
   return (
-    <p className="text-[12.5px] text-ink-3">
+    <p className="text-[13px] text-ink-3">
       <Sparkles className="mr-1 inline size-3.5 align-[-2px] text-accent" />
       PDFs and screenshots are read by{' '}
       {read.engine === 'ocr' ? (
@@ -187,14 +202,14 @@ function CaptureAskRow({ itemId, ask }: { itemId: string; ask: CaptureAskView })
       {byData ? (
         <CircleCheck className="mt-0.5 size-4 shrink-0 text-good-ink" aria-label="Done: your data shows it" />
       ) : (
-        <Checkbox className="mt-0.5" checked={ask.state === 'done'} disabled={tick.isPending} onChange={(v) => tick.mutate(v)} />
+        <Checkbox className="mt-0.5" checked={ask.state === 'done'} disabled={tick.isPending} onChange={(v) => tick.mutate(v)} ariaLabel={`Collected: ${ask.what}`} />
       )}
       <div className="min-w-0 flex-1 text-[13px]">
-        <div className={cn('text-ink', ask.state === 'done' && 'text-ink-3 line-through decoration-ink-3/40')}>{ask.what}</div>
-        {ask.state !== 'done' && ask.how && <div className="mt-0.5 text-[12.5px] text-ink-3">{ask.how}</div>}
-        {ask.state !== 'done' && ask.why && <div className="mt-0.5 text-[12.5px] text-ink-3">Why: {ask.why}</div>}
-        {ask.progress && <div className={cn('mt-0.5 text-[12px]', ask.state === 'partial' ? 'text-warn-ink' : 'text-ink-3')}>{ask.progress}</div>}
-        {ask.state !== 'done' && ask.checkedByData && <div className="mt-0.5 text-[11.5px] text-ink-3">Ticks itself once imported.</div>}
+        <div className={cn('text-ink', ask.state === 'done' && 'text-ink-3 line-through decoration-ink-3/40')}><PrivateText>{ask.what}</PrivateText></div>
+        {ask.state !== 'done' && ask.how && <div className="mt-0.5 text-[13px] text-ink-3"><PrivateText>{ask.how}</PrivateText></div>}
+        {ask.state !== 'done' && ask.why && <div className="mt-0.5 text-[13px] text-ink-3">Why: <PrivateText>{ask.why}</PrivateText></div>}
+        {ask.progress && <div className={cn('mt-0.5 text-xs', ask.state === 'partial' ? 'text-warn-ink' : 'text-ink-3')}><PrivateText>{ask.progress}</PrivateText></div>}
+        {ask.state !== 'done' && ask.checkedByData && <div className="mt-0.5 text-xs text-ink-3">Ticks itself once imported.</div>}
       </div>
     </li>
   );
@@ -210,17 +225,17 @@ function CaptureItemRow({ item }: { item: CaptureItemView }) {
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             {item.accountId ? (
-              <Link to={`/accounts/${item.accountId}`} className="text-[14px] font-medium text-ink hover:underline">
+              <Link to={`/accounts/${item.accountId}`} className="text-sm font-medium text-ink hover:underline">
                 {item.title}
               </Link>
             ) : (
-              <span className="text-[14px] font-medium text-ink">{item.title}</span>
+              <span className="text-sm font-medium text-ink">{item.title}</span>
             )}
             {item.priority === 'high' && !item.done && !item.skipped && <Badge tone="accent">first</Badge>}
             {item.skipped && <Badge tone="muted">skipped</Badge>}
-            {!item.done && !item.skipped && <span className="text-[12px] text-ink-3">{plural(left, 'thing')} left</span>}
+            {!item.done && !item.skipped && <span className="text-xs text-ink-3">{plural(left, 'thing')} left</span>}
           </div>
-          {item.note && !item.done && <div className="mt-0.5 text-[12.5px] text-ink-3">{item.note}</div>}
+          {item.note && !item.done && <div className="mt-0.5 text-[13px] text-ink-3"><PrivateText>{item.note}</PrivateText></div>}
         </div>
         <div className="flex items-center gap-2">
           {!item.done && !item.skipped && (
@@ -306,13 +321,12 @@ function Monthly() {
             {i.due ? <TriangleAlert className={cn('size-4 shrink-0', i.status === 'due' ? 'text-ink-3' : 'text-warn-ink')} /> : <CircleCheck className="size-4 shrink-0 text-good-ink" />}
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <Link to={`/accounts/${i.accountId}`} className="text-[14px] font-medium text-ink hover:underline">
+                <Link to={`/accounts/${i.accountId}`} className="text-sm font-medium text-ink hover:underline">
                   {i.name}
                 </Link>
-                <Badge tone="muted">{i.want}</Badge>
-                <span className="text-[12px] text-ink-3">{i.lastData ? `latest data ${formatDate(i.lastData)} (${timeAgo(i.lastData)})` : 'no data yet'}</span>
+                <span className="text-xs text-ink-3">{i.want} · {i.lastData ? `latest data ${formatDate(i.lastData)} (${timeAgo(i.lastData)})` : 'no data yet'}</span>
               </div>
-              {i.due && <div className="mt-0.5 text-[12.5px] text-ink-3">{i.tip}</div>}
+              {i.due && <div className="mt-0.5 text-[13px] text-ink-3">{i.tip}</div>}
             </div>
             {i.due && (
               <FilePickerButton accountId={i.accountId} size="sm" icon={<Upload className="size-3.5" />}>
@@ -403,7 +417,7 @@ function History() {
                     <span className={c.label ? 'line-clamp-2 sm:truncate' : 'truncate'}>{c.label?.text ?? c.fileName}</span>
                     {c.label?.setBy === 'agent' && <Sparkles className="size-3 shrink-0 text-ink-3" aria-label="Named by the agent" />}
                   </Link>
-                  {c.label && <div className="truncate text-[12px] text-ink-3">{c.fileName}</div>}
+                  {c.label && <div className="truncate text-xs text-ink-3">{c.fileName}</div>}
                 </div>
                 <span className="hidden text-ink-3 sm:inline">
                   {c.result?.nothingNew ? 'filed, nothing new' : c.result ? [c.result.transactionsAdded ? `+${plural(c.result.transactionsAdded, 'transaction')}` : '', c.result.balancesAdded ? 'balance' : '', c.result.holdingsAdded ? 'holdings' : '', c.result.figuresAdded ? plural(c.result.figuresAdded, 'figure') : ''].filter(Boolean).join(', ') : ''}
@@ -439,6 +453,7 @@ const needALook = (r: Outcomes) => (r.skipped.length ? `, ${r.skipped.length} ${
 
 /** Imports that failed when several were done at once, and why. */
 function NotDone({ title, failed }: { title: string; failed: Outcomes['failed'] }) {
+  const demoText = useDemoText();
   if (!failed.length) return null;
   return (
     <Callout tone="bad" className="mx-5 mb-3" title={title}>
@@ -448,7 +463,7 @@ function NotDone({ title, failed }: { title: string; failed: Outcomes['failed'] 
             <Link to={`/import/${f.id}`} className="text-accent hover:underline">
               {f.fileName}
             </Link>
-            : {f.error}
+            : <PrivateText>{demoText(f.error)}</PrivateText>
           </li>
         ))}
       </ul>
@@ -524,7 +539,7 @@ export default function Import() {
         <CaptureList />
         <Monthly />
         <Callout tone="neutral" title="Inbox folder" action={<FolderInput className="size-5 text-ink-3" />}>
-          Files saved into <code className="rounded bg-panel px-1">{data.inboxDir}</code> are imported automatically. Point a Syncthing or cloud-sync folder that your phone saves screenshots to at it, and your monthly screenshots arrive here on their own.
+          Files saved into <code className="rounded bg-panel px-1">{data.demo ? demoPath(data.inboxDir) : data.inboxDir}</code> are imported automatically. Point a Syncthing or cloud-sync folder that your phone saves screenshots to at it, and your monthly screenshots arrive here on their own.
         </Callout>
         <History />
         <OlderReadings />

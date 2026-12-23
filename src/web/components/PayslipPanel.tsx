@@ -10,6 +10,7 @@ import { formatMonth } from '../../shared/dates';
 import type { PayslipRecord, PayslipYtdKey } from '../../shared/schema';
 import { useApi } from '../lib/api';
 import { cn, formatDate } from '../lib/format';
+import { PrivateText } from './Private';
 import { Badge, Button, Drawer, IconButton, KeyValue, Loading, Money, StatusBadge, tableClasses, useMediaQuery } from './ui';
 
 export const STATUS: Record<PayMonth['status'], { tone: 'good' | 'warn' | 'bad' | 'info' | 'pending'; label: string } | null> = {
@@ -128,7 +129,7 @@ function Reading({ m, record, loading }: { m: PayMonth; record: PayslipRecord | 
     ...(m.periodStart && m.periodEnd ? ([['Period', `${formatDate(m.periodStart)} – ${formatDate(m.periodEnd)}${record?.periodNumber ? ` (month ${record.periodNumber})` : ''}`]] as [string, string][]) : []),
     ...(m.taxCode ? ([['Tax code', m.taxCode]] as [string, string][]) : []),
     ...(m.niLetter ? ([['NI letter', m.niLetter]] as [string, string][]) : []),
-    ...(record?.payrollNumber ? ([['Payroll no.', record.payrollNumber]] as [string, string][]) : []),
+    ...(record?.payrollNumber ? ([['Payroll no.', <span className="sensitive">{record.payrollNumber}</span>]] as [string, ReactNode][]) : []),
     ...(record?.department ? ([['Department', record.department]] as [string, string][]) : []),
     ...(record?.payMethod ? ([['Paid by', record.payMethod]] as [string, string][]) : []),
   ];
@@ -199,9 +200,9 @@ function Reading({ m, record, loading }: { m: PayMonth; record: PayslipRecord | 
         </div>
         <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-ink-2">
           {s ? <StatusBadge status={s.tone}>{s.label}</StatusBadge> : <Badge tone="muted">{QUIET[m.status]}</Badge>}
-          {m.note && <span>{m.note}.</span>}
+          {m.note && <span><PrivateText>{m.note}</PrivateText>.</span>}
         </div>
-        {m.check && <p className="text-[12.5px] text-warn-ink">{m.check.note}.</p>}
+        {m.check && <p className="text-[12.5px] text-warn-ink"><PrivateText>{m.check.note}</PrivateText>.</p>}
         {m.hmrc && (
           <p className="sensitive text-[12.5px] text-ink-2">
             HMRC’s record of this pay date: <Money value={m.hmrc.taxablePay} /> taxable, <Money value={m.hmrc.tax} /> tax

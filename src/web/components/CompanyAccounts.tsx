@@ -13,7 +13,7 @@ import { FIXED_ASSET_CLASS_META, ledgerName, PROFIT_LINE_LABELS } from '../../sh
 import { fromMinor } from '../../shared/money';
 import { useApi } from '../lib/api';
 import { cn } from '../lib/format';
-import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Field, Loading, Money, Select, StatusBadge, tableClasses } from './ui';
+import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Field, Loading, Money, Select, StatusBadge, TableScroll, tableClasses } from './ui';
 import { CHECK_TITLES, checkLine } from './CompanyLedger';
 
 /** Pence as money. */
@@ -79,7 +79,7 @@ function ProfitCard({ pl, codes, prior }: { pl: ProfitAndLoss; codes: boolean; p
     ) : null;
   return (
     <Card title="Profit and loss account" description="The micro-entity format, for the period. Income adds to the profit; charges, shown negative, take from it." padded={false}>
-      <div className="relative overflow-x-auto">
+      <TableScroll label="Profit and loss account">
         <table className={tableClasses.table}>
           <thead>
             <tr>
@@ -95,7 +95,7 @@ function ProfitCard({ pl, codes, prior }: { pl: ProfitAndLoss; codes: boolean; p
             {row(`H. ${PROFIT_LINE_LABELS.H}`, pl.profit, pl.prior?.profit, true)}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
       <p className="px-5 py-3 text-[12px] text-ink-3">
         Line G holds only a Corporation Tax charge written in a journal: the Corporation Tax tab works the tax out from the books, but posts nothing.
         {prior && !prior.profit && ` The period before (${formatSpan(prior.start, prior.end)}) is not in these books, so its profit and loss is not shown beside it.`}
@@ -137,7 +137,7 @@ function SheetCard({ sheet, codes, filed, prior }: { sheet: BalanceSheet; codes:
       description="The micro-entity format 1 at the period’s last day, exact and in whole pounds: Companies House takes whole pounds, and a total on the accounts is the total of what they show, so F, G and K (and B and C from their sub-lines) are worked out here from the rounded figures, never rounded themselves."
       padded={false}
     >
-      <div className="relative overflow-x-auto">
+      <TableScroll label="Balance sheet">
         <table className={tableClasses.table}>
           <thead>
             <tr>
@@ -220,7 +220,7 @@ function SheetCard({ sheet, codes, filed, prior }: { sheet: BalanceSheet; codes:
             )}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
       <p className="px-5 py-3 text-[12px] text-ink-3">
         {sheet.balances ? 'Net assets (K) are capital and reserves, to the penny.' : 'Net assets (K) are not capital and reserves: please report this.'} In whole pounds the profit and loss account is K less the share capital and other reserves, so they add up to K. The accounts state that their figures are rounded to the nearest pound (FRS 105 para 3.13(d)).
         {prior && ` The period before (to ${formatDate(prior.end)}) is ${prior.sheet === 'filed' ? 'as filed' : 'as these books work it out'}.`}
@@ -243,7 +243,7 @@ function TrialBalanceCard({ tb, accountName }: { tb: TrialBalance; accountName: 
       }
     >
       {open && (
-        <div className="relative overflow-x-auto">
+        <TableScroll label="Trial balance">
           <table className={tableClasses.table}>
             <thead>
               <tr>
@@ -271,7 +271,7 @@ function TrialBalanceCard({ tb, accountName }: { tb: TrialBalance; accountName: 
               </tr>
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
     </Card>
   );
@@ -285,7 +285,7 @@ function RegisterCard({ register }: { register: RegisterRow[] }) {
           <EmptyState title="No fixed assets">A payment coded to a fixed asset’s cost, with its life, is listed here.</EmptyState>
         </div>
       ) : (
-        <div className="relative overflow-x-auto">
+        <TableScroll label="Fixed asset register">
           <table className={tableClasses.table}>
             <thead>
               <tr>
@@ -337,7 +337,7 @@ function RegisterCard({ register }: { register: RegisterRow[] }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
     </Card>
   );
@@ -347,7 +347,7 @@ function LoanCard({ loan }: { loan: NonNullable<CompanyAccountsResponse['directo
   const sideOf = (v: number) => (v < 0 ? '(you owe it)' : v > 0 ? '(it owes you)' : '');
   return (
     <Card title="Your director’s loan" description="Its movements in the period, from the books, signed from your side: what the company owes you grows positive. In the company’s books a credit." padded={false}>
-      <div className="relative overflow-x-auto">
+      <TableScroll label="Your director’s loan">
         <table className={tableClasses.table}>
           <tbody>
             <tr className="font-medium">
@@ -375,7 +375,7 @@ function LoanCard({ loan }: { loan: NonNullable<CompanyAccountsResponse['directo
             </tr>
           </tbody>
         </table>
-      </div>
+      </TableScroll>
       <p className="px-5 py-3 text-[12px] text-ink-3">
         In the company’s books (debit positive): <Pence value={loan.books.opening} /> at the start, <Pence value={loan.books.closing} /> at the end.
       </p>
@@ -399,7 +399,7 @@ function ReconciliationCard({ list }: { list: BankReconciliation[] }) {
           <EmptyState title="No accounts of its own">Add the company’s bank account on the Accounts page, saying it is the company’s.</EmptyState>
         </div>
       ) : (
-        <div className="relative overflow-x-auto">
+        <TableScroll label="Bank reconciliation">
           <table className={tableClasses.table}>
             <thead>
               <tr>
@@ -435,7 +435,7 @@ function ReconciliationCard({ list }: { list: BankReconciliation[] }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
     </Card>
   );

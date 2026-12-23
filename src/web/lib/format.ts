@@ -25,7 +25,7 @@ export function matchWords(m: Rule['match']): string {
 }
 
 /** £12.3k style, for axes and tiles. */
-export const compact = (v: number | null | undefined) => (v === null || v === undefined ? '—' : formatMoney(v, { compact: true }));
+export const compact = (v: number | null | undefined, currency?: string) => (v === null || v === undefined ? '—' : formatMoney(v, { compact: true, ...(currency ? { currency } : {}) }));
 
 export const pct = (v: number | null | undefined, decimals = 1, sign = false) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : formatPercent(v, decimals, sign));
 

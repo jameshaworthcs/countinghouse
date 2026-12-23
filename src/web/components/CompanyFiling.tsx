@@ -17,7 +17,8 @@ import { COMPANY_TYPES, REGISTERED_IN, type OwnerNote } from '../../shared/schem
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn } from '../lib/format';
 import { CheckEverything } from './CheckEverything';
-import { Badge, Button, Callout, Card, Checkbox, Dialog, ErrorNote, Field, Input, Loading, Money, NumberInput, Select, StatusBadge, Textarea, tableClasses, useToast } from './ui';
+import { Badge, Button, Callout, Card, Checkbox, Dialog, ErrorNote, Field, Input, Loading, Money, NumberInput, Select, StatusBadge, Textarea, TableScroll, tableClasses, useToast } from './ui';
+import { PrivateText, PublicFigure } from './Private';
 
 /** Whole pounds as money, no pence. */
 const Pounds = ({ value }: { value: number }) => <Money value={value} decimals={0} className="sensitive tabular" />;
@@ -93,7 +94,7 @@ function SheetRows({ lines, withPrior, trace }: { lines: FilingSheetLine[]; with
               {l.label}
               {(l.working || l.note) && (
                 <div className="text-[11.5px] font-normal text-ink-3">
-                  {l.working ? `Worked out: ${l.working}.` : ''} {l.note}
+                  <PrivateText>{l.working ? `Worked out: ${l.working}.` : ''}</PrivateText> <PrivateText>{l.note}</PrivateText>
                 </div>
               )}
             </td>
@@ -194,7 +195,7 @@ function SheetCard({ v, companyId }: { v: CompanyFilingResponse; companyId: stri
         </div>
       }
     >
-      <div className="relative overflow-x-auto">
+      <TableScroll label="Balance sheet">
         <table className={tableClasses.table}>
           <thead>
             <tr>
@@ -213,7 +214,7 @@ function SheetCard({ v, companyId }: { v: CompanyFilingResponse; companyId: stri
             <SheetRows lines={v.capital} withPrior={withPrior} trace={trace} />
           </tbody>
         </table>
-      </div>
+      </TableScroll>
       <div className="flex flex-col gap-3 px-5 py-4 text-[13px] text-ink-2">
         {v.comparative && <p className="text-[12px] text-ink-3">The period before ({formatSpan(v.comparative.start, v.comparative.end)}) is {v.comparative.sheet === 'filed' ? 'as filed: its fixed and current assets’ breakdown was not recorded, so give it as filed, or leave the breakdown out for both years' : 'as the books work it out'}. The form asks for it, as it does unless there is no period before.</p>}
         <p className="text-[12px] text-ink-3">{v.rounding} (FRS 105 para 3.13(d))</p>
@@ -254,7 +255,7 @@ function SheetCard({ v, companyId }: { v: CompanyFilingResponse; companyId: stri
           <ul className="mt-1 flex flex-col gap-1">
             {v.statements.map((s) => (
               <li key={s.key}>
-                {s.text} <span className="text-[12px] text-ink-3">({s.source})</span>
+                <PrivateText rules>{s.text}</PrivateText> <span className="text-[12px] text-ink-3">({s.source})</span>
               </li>
             ))}
           </ul>
@@ -292,7 +293,7 @@ function GateCard({ v }: { v: CompanyFilingResponse }) {
           <li key={g.key} className="flex items-start gap-2">
             <span className="shrink-0">{g.ok ? <StatusBadge status="good">Done</StatusBadge> : <StatusBadge status="warn">To do</StatusBadge>}</span>
             <span className="min-w-0">
-              <span className="font-medium text-ink">{g.label}</span> <span className="text-ink-3">{g.detail}</span>
+              <span className="font-medium text-ink">{g.label}</span> <span className="text-ink-3"><PrivateText rules>{g.detail}</PrivateText></span>
             </span>
           </li>
         ))}
@@ -320,7 +321,7 @@ function SizeTable({ e }: { e: EligibilityView }) {
       </span>
     );
   return (
-    <div className="relative overflow-x-auto">
+    <TableScroll label="Company size, year by year">
       <table className={tableClasses.table}>
         <thead>
           <tr>
@@ -351,7 +352,7 @@ function SizeTable({ e }: { e: EligibilityView }) {
             ))}
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   );
 }
 
@@ -397,7 +398,7 @@ function EligibilityCard({ v, draft, set, dirty, save }: { v: CompanyFilingRespo
           Save
         </Button>
       }
-      description={`By its size: two or more of turnover (pro-rated for a period other than a year), balance sheet total (its assets, A to D) and average employees within the limits, ${pounds(e.micro.limits.turnover)}, ${pounds(e.micro.limits.balanceSheet)} and ${e.micro.limits.employees}, for financial years beginning from ${formatDate(e.from)} (CA 2006 s384A(4); the years before judged by the same limits, SI 2024/1303 reg 3).`}
+      description={<span data-public="true">{`By its size: two or more of turnover (pro-rated for a period other than a year), balance sheet total (its assets, A to D) and average employees within the limits, ${pounds(e.micro.limits.turnover)}, ${pounds(e.micro.limits.balanceSheet)} and ${e.micro.limits.employees}, for financial years beginning from ${formatDate(e.from)} (CA 2006 s384A(4); the years before judged by the same limits, SI 2024/1303 reg 3).`}</span>}
     >
       <div className="flex flex-col gap-4 text-[13px] text-ink-2">
         {save.error && <p className="text-bad-ink">{save.error}</p>}
@@ -408,7 +409,7 @@ function EligibilityCard({ v, draft, set, dirty, save }: { v: CompanyFilingRespo
         <SizeTable e={e.micro} />
         {e.earlier.length > 0 && <EarlierEmployees v={v} />}
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium text-ink">Small company</span> (the small companies regime and audit exemption, s382 and s477; limits {pounds(e.small.limits.turnover)}, {pounds(e.small.limits.balanceSheet)}, {e.small.limits.employees}): {verdict(e.small)}
+          <span className="font-medium text-ink">Small company</span> (the small companies regime and audit exemption, s382 and s477; limits <PublicFigure>{pounds(e.small.limits.turnover)}</PublicFigure>, <PublicFigure>{pounds(e.small.limits.balanceSheet)}</PublicFigure>, {e.small.limits.employees}): {verdict(e.small)}
         </div>
         {e.askPrevious && (
           <Field label="Did it qualify as a micro-entity for the period before?" hint="The books cannot settle it: its figures before them are not known. Its accounts for that period say, if they were prepared as micro-entity accounts and its size did not change.">
@@ -424,7 +425,7 @@ function EligibilityCard({ v, draft, set, dirty, save }: { v: CompanyFilingRespo
           <ul className="mt-1 flex list-disc flex-col gap-0.5 pl-5">
             {e.exclusions.map((x) => (
               <li key={x.key}>
-                {x.text} <span className="text-[12px] text-ink-3">({x.source})</span>
+                <PrivateText rules>{x.text}</PrivateText> <span className="text-[12px] text-ink-3">({x.source})</span>
               </li>
             ))}
           </ul>
@@ -656,7 +657,7 @@ function BookValueCard({ v, companyId }: { v: CompanyFilingResponse; companyId: 
             Recorded: <Money value={b.recorded.value} className="sensitive tabular" /> at {formatDate(b.asOf)}.
           </p>
         ) : b.why ? (
-          <p className="text-ink-3">{b.why}</p>
+          <p className="text-ink-3"><PrivateText rules>{b.why}</PrivateText></p>
         ) : (
           <>
             <p>
@@ -672,7 +673,7 @@ function BookValueCard({ v, companyId }: { v: CompanyFilingResponse; companyId: 
             </p>
             {b.caveats.map((c) => (
               <p key={c} className="text-warn-ink">
-                {c}
+                <PrivateText rules>{c}</PrivateText>
               </p>
             ))}
             <Checkbox checked={oneClass} onChange={setOneClass} label={`It has issued ${b.shareClass ?? 'these'} shares only, every share ranking alike for capital`} />

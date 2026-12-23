@@ -4063,3 +4063,15 @@ has a test of the case it gave.
 - **Evaluations on demo data** for Ask, the month in review and suggestions,
   with marks to reach. A model with no recorded pass is "not tested". None has
   been run on a real model yet.
+
+## 2026-12-23: Privacy mode hides amounts wherever they are written
+
+- **Free text goes through `PrivateText`**, which blurs its amounts and keeps its
+  words; amounts are typed in `AmountInput`; hover titles drop their amounts; raw
+  imported rows, printed labels, fund units, PAYE references, payroll numbers and
+  the last digits of account numbers are hidden too. Public statutory limits are
+  marked `data-public`, so a page check can tell a limit from a leak.
+- **Fast Review layout:** new rows appear first, possible duplicates second, and
+  already-imported rows sit collapsed; laptop widths give rows the full table while
+  wide viewports (≥1440px) put the server-rendered PDF page viewer beside two-line
+  rows, with `Commit & next`, arrival-paused `⌘Enter` and list-scoped `j`/`k`.

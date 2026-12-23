@@ -13,6 +13,7 @@ import { Badge, Button, Callout, Card, Checkbox, EmptyState, Field, Input, Loadi
 import { api, qs, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, matchWords, money, plural } from '../lib/format';
+import { PrivateText } from '../components/Private';
 
 type Tab = 'people' | 'rules' | 'payees' | 'guesses';
 type Period = '12m' | 'all';
@@ -269,7 +270,7 @@ function PersonCard({ group, saved }: { group: PersonGroup; saved: Person[] }) {
         <div className="px-5 py-4">
           <p className="mb-2 text-[12.5px] text-ink-3">Not a person: give all {plural(group.rows.length, 'payment')} one category, as for any payee.</p>
           <div className="flex flex-wrap items-center gap-2">
-            <CategorySelect value={single} onChange={setSingle} placeholder="Choose a category…" className="w-full sm:w-64" />
+            <CategorySelect value={single} onChange={setSingle} placeholder="Choose a category…" className="w-full sm:w-64" ariaLabel={`Category for ${group.names[0] ?? group.name}`} />
             <Checkbox checked={always} onChange={setAlways} label={`Always: a rule for “${group.names[0] ?? group.name}”`} />
             <Button variant="primary" size="sm" disabled={!single} loading={asPayee.isPending} onClick={() => asPayee.mutate(undefined)}>
               Categorise {group.rows.length}
@@ -310,13 +311,13 @@ function PersonCard({ group, saved }: { group: PersonGroup; saved: Person[] }) {
                   {r.suggestion && (
                     <div className={cn('text-[12px]', r.suggestion.strong ? 'text-ink-2' : 'text-ink-3')}>
                       {r.suggestion.strong ? 'Says itself: ' : 'Maybe: '}
-                      {r.suggestion.reason}
+                      <PrivateText>{r.suggestion.reason}</PrivateText>
                     </div>
                   )}
                 </div>
                 <Money value={r.amount} className={cn('tabular pt-0.5 text-[13px] font-medium', r.amount > 0 ? 'text-good-ink' : 'text-ink')} />
                 <div className="col-span-3 sm:col-span-1">
-                  <CategorySelect value={chosen(r)} onChange={(v) => setChoice((c) => ({ ...c, [r.id]: v }))} placeholder="Choose…" className="w-full" direction={r.amount >= 0 ? 'in' : 'out'} />
+                  <CategorySelect value={chosen(r)} onChange={(v) => setChoice((c) => ({ ...c, [r.id]: v }))} placeholder="Choose…" className="w-full" direction={r.amount >= 0 ? 'in' : 'out'} ariaLabel={`Category for the payment on ${formatDate(r.date)}`} />
                 </div>
               </li>
             ))}
@@ -523,7 +524,7 @@ function RuleCard({ rule }: { rule: RuleSuggestion }) {
           </div>
         ) : (
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <CategorySelect value={category} onChange={setCategory} allowEmpty={false} className="w-full sm:w-64" />
+            <CategorySelect value={category} onChange={setCategory} allowEmpty={false} className="w-full sm:w-64" ariaLabel="Category" />
             <Button variant="primary" size="sm" disabled={!category} loading={make.isPending} onClick={() => make.mutate(undefined)}>
               Make this rule
             </Button>
@@ -549,7 +550,7 @@ function Examples({ items, more }: { items: QueueExample[]; more: number }) {
         <li key={e.id} className="flex items-baseline gap-3">
           <span className="w-20 shrink-0 text-ink-3">{formatDate(e.date)}</span>
           <span className="min-w-0 flex-1 truncate text-ink-2" title={e.description}>
-            {e.description} <span className="text-ink-3">· {accountName(e.accountId)}</span>
+            <PrivateText>{e.description}</PrivateText> <span className="text-ink-3">· {accountName(e.accountId)}</span>
           </span>
           <Money value={e.amount} className="tabular shrink-0" />
         </li>
@@ -640,7 +641,7 @@ function PayeeRow({ group }: { group: PayeeGroup }) {
       </div>
       {open && <Examples items={group.examples} more={group.count - group.examples.length} />}
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 pl-[1.375rem]">
-        <CategorySelect value={category} onChange={setCategory} placeholder="Choose a category…" className="w-full sm:w-64" direction={group.direction} />
+        <CategorySelect value={category} onChange={setCategory} placeholder="Choose a category…" className="w-full sm:w-64" direction={group.direction} ariaLabel="Category for these payments" />
         <Checkbox checked={always} onChange={setAlways} label={`Always (a rule: ${matchWords(group.match)})`} />
         <Button variant="primary" size="sm" disabled={!category} loading={save.isPending} onClick={() => save.mutate(undefined)}>
           Categorise {group.count}
@@ -729,7 +730,7 @@ function GuessRow({ group }: { group: GuessGroup }) {
       <div className="pl-[1.375rem] text-[12px] text-ink-3">{guessWords(group)}</div>
       {open && <Examples items={group.examples} more={group.count - group.examples.length} />}
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 pl-[1.375rem]">
-        <CategorySelect value={category} onChange={setCategory} allowEmpty={false} className="w-full sm:w-64" direction={group.direction} />
+        <CategorySelect value={category} onChange={setCategory} allowEmpty={false} className="w-full sm:w-64" direction={group.direction} ariaLabel="Category for these payments" />
         <Checkbox checked={always} onChange={setAlways} label={`Always (a rule: ${matchWords(group.match)})`} />
         <Button variant="primary" size="sm" disabled={!category} loading={save.isPending} onClick={() => save.mutate(undefined)}>
           {same ? `Right: confirm ${group.count}` : `Categorise ${group.count}`}

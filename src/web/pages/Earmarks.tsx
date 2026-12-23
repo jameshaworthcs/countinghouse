@@ -28,7 +28,7 @@ export default function EarmarksPage() {
   const setEditing = (on: boolean) => navigate({ hash: on ? 'setup' : '' });
   if (editing && (!data.earmarks.length || q.data)) {
     return (
-      <div className="mx-auto max-w-6xl">
+      <div>
         <PageHeader title={data.earmarks.length ? 'Change Set aside' : 'Set up Set aside'} subtitle="Which accounts are everyday and which hold set-aside money, and the rules that say what each payment does. An agent can propose the same for you to apply." />
         <EarmarkSetupForm current={q.data?.setup ?? null} onDone={() => setEditing(false)} />
       </div>
@@ -36,7 +36,7 @@ export default function EarmarksPage() {
   }
   if (!data.earmarks.length) {
     return (
-      <div className="mx-auto max-w-5xl">
+      <div>
         <PageHeader title="Set aside" />
         <EmptyState icon={<HandCoins className="size-6" />} title="Nothing is set aside" action={<Button variant="primary" onClick={() => setEditing(true)}>Set one up</Button>}>
           Set aside is for money already in your everyday accounts that’s spoken for: tax to pay, money you hold for someone, a loan meant for rent. Goals are for saving towards something. Set it up here, or an agent can propose it for you to apply on the Import page.
@@ -48,7 +48,7 @@ export default function EarmarksPage() {
   if (!q.data) return <Loading />;
   const { setup, result, problems } = q.data;
   return (
-    <div className="mx-auto max-w-5xl">
+    <div>
       <PageHeader
         title="Set aside"
         subtitle="Money in your everyday accounts that’s spoken for, and what’s yours to spend. Worked out from your payments and balances."
@@ -378,6 +378,7 @@ function OverTime({ result: r }: { result: EarmarksResult }) {
           { id: 'total', label: 'In your everyday accounts', color: 'var(--ink-2)', values: r.series.map((p) => p.total), kind: 'line', dashed: true },
         ]}
         height={240}
+        curve="step"
         ariaLabel="Spendable and set aside over time"
       />
     </ChartFrame>

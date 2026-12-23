@@ -17,7 +17,8 @@ import { CIHC_TEST } from '../../shared/corporation-tax';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn } from '../lib/format';
 import { CheckEverything } from './CheckEverything';
-import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Field, Loading, Money, Select, StatusBadge, tableClasses, useToast } from './ui';
+import { PrivateText } from './Private';
+import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Field, Loading, Money, Select, StatusBadge, TableScroll, tableClasses, useToast } from './ui';
 
 /** Pence as money. */
 const Pence = ({ value, className }: { value: number | null; className?: string }) => <Money value={value === null ? null : fromMinor(value)} className={cn('sensitive tabular', className)} />;
@@ -160,7 +161,7 @@ function ComputationCard({ v, companyId }: { v: CtComputationView; companyId: st
           <Figure label="To pay" value={<Pence value={v.payable} />} />
         </div>
       </div>
-      <div className="relative mt-3 overflow-x-auto">
+      <TableScroll label="How the taxable profit is worked out" className="mt-3">
         <table className={tableClasses.table}>
           <tbody>
             <Row
@@ -209,14 +210,14 @@ function ComputationCard({ v, companyId }: { v: CtComputationView; companyId: st
             {v.s455 && <Row label="Tax on loans to participators (CTA 2010 s455; box 480)" value={<Pence value={v.s455.tax} />} sub={<>on <Pence value={v.s455.outstanding} /> lent in the period and owed at its end, less relief for <Pence value={v.s455.relief} /> repaid by {formatDate(v.s455.due)}{v.s455.provisional ? ' (so far)' : ''}: paid with the Corporation Tax</>} />}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
       <TaxParts v={v} />
       {v.notes.length > 0 && (
         <ul className="flex flex-col gap-1.5 px-5 py-4 text-[12.5px]">
           {v.notes.map((n, i) => (
             <li key={i} className={cn(n.level === 'warn' ? 'text-warn-ink' : 'text-ink-2')}>
               {n.level === 'warn' ? 'Check: ' : ''}
-              {n.text}
+              <PrivateText rules>{n.text}</PrivateText>
             </li>
           ))}
         </ul>
@@ -238,7 +239,7 @@ function TaxParts({ v }: { v: CtComputationView }) {
   if (!v.tax.parts.length) return null;
   const band = { small: 'small profits rate', marginal: 'main rate, marginal relief', main: 'main rate', single: 'the year’s rate' } as const;
   return (
-    <div className="relative overflow-x-auto border-t border-line">
+    <TableScroll label="Tax by financial year" className="border-t border-line">
       <table className={tableClasses.table}>
         <thead>
           <tr>
@@ -290,7 +291,7 @@ function TaxParts({ v }: { v: CtComputationView }) {
         Profits shared between financial years by days. The limits are the small profits limits for the period: divided by one more than its {v.settings.associatedCompanies} associated compan{v.settings.associatedCompanies === 1 ? 'y' : 'ies'}
         {v.settings.associatedSaid ? '' : ' (none said)'}, reduced for a period shorter than 12 months.
       </p>
-    </div>
+    </TableScroll>
   );
 }
 
@@ -298,9 +299,9 @@ function AllowancesCard({ ca, trading }: { ca: CtCapitalAllowances; trading: boo
   if (!trading && !ca.deferred.length && !ca.disposals.length) return null;
   const rows = trading ? ca.assets : ca.deferred;
   return (
-    <Card title="Capital allowances" description={trading ? `Plant and machinery (CAA 2001 Part 2): the annual investment allowance first (this period’s limit ${fmt(ca.aiaLimit.period)}${ca.aiaLimit.allocated ? ', as allocated' : ''}), then full expensing or 50% where available, the rest to its pool, written down each period.` : 'Plant bought before the trade started waits for its first day (CAA 2001 s12): nothing is allowed before it.'} padded={false}>
+    <Card title="Capital allowances" description={<span data-public="true">{trading ? `Plant and machinery (CAA 2001 Part 2): the annual investment allowance first (this period’s limit ${fmt(ca.aiaLimit.period)}${ca.aiaLimit.allocated ? ', as allocated' : ''}), then full expensing or 50% where available, the rest to its pool, written down each period.` : 'Plant bought before the trade started waits for its first day (CAA 2001 s12): nothing is allowed before it.'}</span>} padded={false}>
       {rows.length > 0 && (
-        <div className="relative overflow-x-auto">
+        <TableScroll label="Capital allowances">
           <table className={tableClasses.table}>
             <thead>
               <tr>
@@ -327,7 +328,7 @@ function AllowancesCard({ ca, trading }: { ca: CtCapitalAllowances; trading: boo
                     </div>
                     {a.notes.map((n, i) => (
                       <div key={i} className="text-[11.5px] text-ink-3">
-                        {n}
+                        <PrivateText rules>{n}</PrivateText>
                       </div>
                     ))}
                   </td>
@@ -348,10 +349,10 @@ function AllowancesCard({ ca, trading }: { ca: CtCapitalAllowances; trading: boo
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
       {ca.disposals.length > 0 && (
-        <div className="relative overflow-x-auto border-t border-line">
+        <TableScroll label="Assets that left" className="border-t border-line">
           <table className={tableClasses.table}>
             <thead>
               <tr>
@@ -370,7 +371,7 @@ function AllowancesCard({ ca, trading }: { ca: CtCapitalAllowances; trading: boo
                     </div>
                     {d.notes.map((n, i) => (
                       <div key={i} className="text-[11.5px] text-ink-3">
-                        {n}
+                        <PrivateText rules>{n}</PrivateText>
                       </div>
                     ))}
                   </td>
@@ -384,10 +385,10 @@ function AllowancesCard({ ca, trading }: { ca: CtCapitalAllowances; trading: boo
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
       {ca.pools.length > 0 && (
-        <div className="relative overflow-x-auto border-t border-line">
+        <TableScroll label="Capital allowance pools" className="border-t border-line">
           <table className={tableClasses.table}>
             <thead>
               <tr>
@@ -430,7 +431,7 @@ function AllowancesCard({ ca, trading }: { ca: CtCapitalAllowances; trading: boo
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
       {trading && (
         <p className="px-5 py-3 text-[12.5px] text-ink-2">
@@ -511,7 +512,7 @@ function BoxesCard({ boxes, form }: { boxes: Ct600BoxView[]; form: CompanyCtResp
       }
       padded={false}
     >
-      <div className="relative overflow-x-auto">
+      <TableScroll label="The CT600’s boxes">
         <table className={tableClasses.table}>
           <tbody>
             {sections.map((s) => (
@@ -532,7 +533,7 @@ function BoxesCard({ boxes, form }: { boxes: Ct600BoxView[]; form: CompanyCtResp
                             {b.label}
                             {b.column && <span className="text-ink-3"> · {b.column.toLowerCase()}</span>}
                           </button>
-                          {open === b.box && <div className="mt-1 text-[12px] text-ink-3">{b.working}</div>}
+                          {open === b.box && <div className="mt-1 text-[12px] text-ink-3"><PrivateText rules>{b.working}</PrivateText></div>}
                         </td>
                         <td className={cn(tableClasses.td, tableClasses.num, 'align-top')}>
                           <BoxValue b={b} />
@@ -544,7 +545,7 @@ function BoxesCard({ boxes, form }: { boxes: Ct600BoxView[]; form: CompanyCtResp
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </Card>
   );
 }
@@ -553,7 +554,7 @@ function PeriodsCard({ periods, current, next, onPick }: { periods: CtPeriodRow[
   const rows = [...periods].reverse();
   return (
     <Card title="Corporation Tax periods" description="Each period from when it came within the charge to the one running, its return’s and payment’s due days, its state, and the tax the books give for it." padded={false} className="no-print">
-      <div className="relative overflow-x-auto">
+      <TableScroll label="Corporation Tax periods">
         <table className={tableClasses.table}>
           <thead>
             <tr>
@@ -570,7 +571,7 @@ function PeriodsCard({ periods, current, next, onPick }: { periods: CtPeriodRow[
                   <button type="button" className="text-left text-accent-ink hover:underline" onClick={() => onPick(p.end)} aria-current={p.end === current ? 'true' : undefined}>
                     {formatSpan(p.start, p.end)}
                   </button>
-                  <div className="text-[12px] text-ink-3">
+                  <div className="text-xs text-ink-2">
                     {p.phase === 'pre-trading' ? 'before the trade started' : 'trading'}
                     {p.end === next ? ' · next' : ''}
                     <span className="sm:hidden"> · CT600 due {formatDate(p.returnDue)}</span>
@@ -589,7 +590,7 @@ function PeriodsCard({ periods, current, next, onPick }: { periods: CtPeriodRow[
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </Card>
   );
 }
