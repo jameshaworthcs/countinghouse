@@ -310,6 +310,36 @@ export async function renderPdf(browser: Browser, html: string): Promise<Buffer>
 }
 
 /**
+ * A paper document put through a scanner: a PDF of one picture, a little grey and not quite straight,
+ * with no text in it. One page's worth.
+ */
+export async function renderScan(browser: Browser, html: string): Promise<Buffer> {
+  const p = await browser.newPage();
+  await p.setViewport({ width: 794, height: 1123, deviceScaleFactor: 2 });
+  await p.setContent(html, { waitUntil: 'load' });
+  // The page's margins, which only printing gives it.
+  await p.addStyleTag({ content: 'body { padding: 56px 48px; }' });
+  const png = Buffer.from(await p.screenshot({ type: 'png', fullPage: true })).toString('base64');
+  await p.close();
+  return renderPdf(browser, `<!doctype html><style>@page { size: A4; margin: 0; } body { margin: 0; background: #f4f3f0; } img { width: 100%; max-height: 296mm; object-fit: contain; filter: grayscale(1) contrast(0.92); transform: rotate(0.4deg); }</style><img src="data:image/png;base64,${png}">`);
+}
+
+/** interactive investor's "Transactions" page as it is saved: who it is for, the account, the range, then the table. */
+export function iiTransactionsHtml(opts: { account: string; viewed: string; range: string; currency: string; rows: string[][] }): string {
+  const heads = ['Date', 'Settlement Date', 'Symbol', 'Sedol', 'Quantity', 'Price', 'Description', 'Reference', 'Debit', 'Credit', 'Running Balance'];
+  const css = `
+@page { size: A4 landscape; margin: 10mm; }
+body { font-size: 9px; }
+h1 { font-size: 16px; font-weight: 600; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid #ddd; white-space: nowrap; }
+td:nth-child(7) { white-space: normal; width: 24%; }
+tr { break-inside: avoid; }`;
+  const above = ['MX ALEX TAYLOR', 'FLAT 4B', '22 EXAMPLE LANE', 'ZZ1 1ZZ', opts.account, `This page was viewed on ${opts.viewed}`, `Date Range: ${opts.range}`, `Currency: ${opts.currency}`];
+  return page(css, `<h1>Transactions</h1>${above.map((l) => `<p>${esc(l)}</p>`).join('')}<table><thead><tr>${heads.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${opts.rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`);
+}
+
+/**
  * A phone screenshot: 390pt wide at 3x, one screen tall (844pt), or longer when the content is (a
  * long scrolling capture). Every row in the document is visible, so every expected row can be read.
  */

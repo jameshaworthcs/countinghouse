@@ -1308,7 +1308,7 @@ describe('what an agent token may do to an import waiting', () => {
     const svc = app.ctx.imports;
     const rec = await upload('current', -500);
     await app.ctx.store.addTransactions([{ id: 'tx_00000000000000f1', accountId: 'saver', date: '2026-09-02', amount: 500, currency: 'GBP', description: 'CREDIT', source: {}, createdAt: stamp }], 'test');
-    const { draft, revision } = structuredClone(rec);
+    const { draft, revision, runId } = structuredClone(rec);
     const [s0] = draft!.sections;
     const made = { ...s0!.transactions[0]!, transferMatch: 'tx_00000000000000f1', transferMatchBy: 'user' as const };
     for (const sections of [[{ ...s0!, transactions: [...s0!.transactions, { ...made, key: 's0-t7' }] }], [{ ...s0!, transactions: [...s0!.transactions, made] }], [s0!, { ...s0!, key: 's7', transactions: [] }], [s0!, s0!]]) {
@@ -1319,7 +1319,7 @@ describe('what an agent token may do to an import waiting', () => {
     // On rows from an earlier reading, which cannot be checked here, no link that is sent is taken.
     await svc.reprocess(rec.id);
     await until(() => (svc.getPending(rec.id)!.status === 'review' ? true : undefined), 'read again');
-    const kept = await svc.updateDraft(rec.id, { ...draft!, sections: [{ ...s0!, transactions: [{ ...made, key: 's0-t7' }, { ...s0!.transactions[1]!, transferMatch: 'tx_00000000000000f1' }] }] }, { runId: rec.runId });
+    const kept = await svc.updateDraft(rec.id, { ...draft!, sections: [{ ...s0!, transactions: [{ ...made, key: 's0-t7' }, { ...s0!.transactions[1]!, transferMatch: 'tx_00000000000000f1' }] }] }, { runId });
     for (const t of kept.draft!.sections[0]!.transactions) for (const k of ['transferMatch', 'transferMatchBy', 'pendingLink']) expect(t).not.toHaveProperty(k);
   });
 });

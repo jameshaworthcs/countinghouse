@@ -107,3 +107,30 @@ describe('eval scorer', () => {
     }
   });
 });
+
+describe('the evaluation’s cases', () => {
+  const cases = buildCases();
+  it('have the documents that are hard to read, each with a result of its own, all under one id', () => {
+    const ids = cases.map((c) => c.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toEqual(expect.arrayContaining(['pdf-scanned-statement', 'pdf-account-number-alike', 'pdf-p45', 'pdf-p11d', 'pdf-dividend-voucher', 'pdf-ii-transactions', 'pdf-annual-summary']));
+    // Only a PDF can be a scan of one.
+    expect(cases.filter((c) => c.file.scan).map((c) => [c.id, c.file.kind])).toEqual([['pdf-scanned-statement', 'pdf']]);
+  });
+
+  it('expect rows that come to the balances they expect', () => {
+    for (const c of cases.filter((x) => ['pdf-scanned-statement', 'pdf-account-number-alike', 'pdf-ii-transactions'].includes(x.id))) {
+      const [s] = c.expected.sections;
+      const pence = (v: number) => Math.round(v * 100);
+      expect([c.id, s!.transactions!.reduce((x, t) => x + pence(t.amount), pence(s!.openingBalance!))]).toEqual([c.id, pence((s!.balance ?? s!.cash)!)]);
+      expect(s!.transactions!.length).toBeGreaterThan(5);
+    }
+  });
+
+  it('an annual summary scores only as adding nothing new', () => {
+    const expected = cases.find((c) => c.id === 'pdf-annual-summary')!.expected;
+    const none = { documentType: 'annual_summary' as const, sections: [], figures: [], notes: [], nothingToRecord: 'A year in review.' };
+    expect(scoreCase(expected, none, { nothingNew: true }).score).toBe(1);
+    expect(scoreCase(expected, none, { nothingNew: false }).score).toBe(0);
+  });
+});
