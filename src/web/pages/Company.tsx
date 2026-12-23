@@ -119,7 +119,7 @@ function DeadlinesCard({ view, onRecord }: { view: CompanyBooksResponse; onRecor
           <EmptyState title="No deadlines">Its periods begin after today.</EmptyState>
         </div>
       ) : (
-        <TableScroll label="No deadlines">
+        <TableScroll label="Deadlines">
           <table className={tableClasses.table}>
             <thead>
               <tr>
@@ -857,7 +857,7 @@ function FilingsCard({ view, onRecord }: { view: CompanyBooksResponse; onRecord:
           <EmptyState title="Nothing recorded yet">Record its accounts, confirmation statements, CT600s, Corporation Tax paid and VAT returns as they are filed.</EmptyState>
         </div>
       ) : (
-        <TableScroll label="Nothing recorded yet">
+        <TableScroll label="Filings">
           <table className={tableClasses.table}>
             <thead>
               <tr>

@@ -29,7 +29,7 @@ export function CoverageGrid({ cov, only }: { cov: CoverageResponse; only?: stri
   return (
     // Positioned, so the cells' screen-reader labels (absolutely placed) scroll with the grid
     // instead of widening the page on a phone.
-    <TableScroll label="Table">
+    <TableScroll label="Data coverage by month">
       <table className="border-separate border-spacing-[2px] text-[12px]">
         <thead>
           <tr>

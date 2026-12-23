@@ -13,8 +13,14 @@ const PATHS = /(?:~|\b[A-Za-z]:|(?<![\w.:/]))[\\/](?:[\w.@+-]+[\\/])+[\w.@+-]*/g
 /** A host: a URL's, an address, a name with a port, or a name of several parts (never a version, all digits). */
 const HOSTS = /\bhttps?:\/\/[^\s/),]+|\[[0-9a-f:]+\](?::\d+)?|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*:\d{2,5}\b|\b(?=[a-z0-9.-]*[a-z])[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+\b/gi;
 
-export const withoutPaths = (text: string): string => text.replace(PATHS, demoPath);
-export const withoutHosts = (text: string): string => text.replace(HOSTS, DEMO_HOST);
+/** A file's name, and the public sites the app itself names: dotted like a host, but not one of anyone's. */
+const NOT_A_HOST = /\.(?:pdf|csv|tsv|xlsx?|ods|txt|json|jsonl|md|png|jpe?g|webp|heic|html?|qif|ofx|qfx|zip|gz|[cm]?[jt]sx?|py|sh)$|^(?:https?:\/\/)?(?:[\w-]+\.)*(?:gov\.uk|anthropic\.com|claude\.ai)$/i;
+
+/** The app's own addresses (/api/imports/…) are not folders of a machine. */
+export const withoutPaths = (text: string): string => text.replace(PATHS, (p) => (p.startsWith('/api/') ? p : demoPath(p)));
+export const withoutHosts = (text: string): string => text.replace(HOSTS, (h) => (NOT_A_HOST.test(h) ? h : DEMO_HOST));
+/** An error, a log line or a transcript: it says what went wrong, not on whose machine. */
+export const withoutMachine = (text: string): string => withoutHosts(withoutPaths(text));
 
 /** The same answer with this machine's folders, hosts and sign-in taken out of what is shown. Ids and keys are kept: things are chosen by them. */
 export function maskedSystem(s: SystemResponse): SystemResponse {

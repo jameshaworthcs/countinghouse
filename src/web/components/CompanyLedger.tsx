@@ -12,6 +12,7 @@ import { fromMinor, toMinor } from '../../shared/money';
 import { VAT_TREATMENTS, type BooksCoding, type BooksLine, type Journal, type JournalInput, type JournalLine, type Rule, type VatTreatment } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn, matchWords } from '../lib/format';
+import { usePrefs } from '../lib/prefs';
 import { Badge, Button, Callout, Card, Checkbox, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberInput, Select, StatusBadge, TableScroll, tableClasses, useToast } from './ui';
 import { PublicFigure } from './Private';
 
@@ -197,14 +198,16 @@ function LineFields({ d, set, row, vatRegistered, vatFrom, showAmount, assets }:
 }
 
 /** Money back on a fixed asset's cost (a supplier's part refund, a cost moved off it): the asset whose cost it reduces. */
-function ReducesField({ value, onChange, assets }: { value: string; onChange: (v: string) => void; assets: CompanyCodingResponse['assets'] }) {
+export function ReducesField({ value, onChange, assets }: { value: string; onChange: (v: string) => void; assets: CompanyCodingResponse['assets'] }) {
+  const { privacy } = usePrefs();
   return (
     <Field label="Reduces the cost of" className="sm:col-span-2" hint="A credit to a fixed asset’s cost reduces one asset on the register: its net book value is then written down over what is left of its life. Without one, the books ask.">
       <Select value={value} onChange={(e) => onChange(e.target.value)} aria-label="The asset it reduces">
         <option value="">Choose an asset…</option>
         {assets.map((a) => (
           <option key={a.id} value={a.id}>
-            {a.memo} · {formatDate(a.acquired)} · {formatMoneyPlain(fromMinor(a.cost))}
+            {/* An option cannot blur part of itself: with amounts hidden, its name and day tell assets apart. */}
+            {[a.memo, formatDate(a.acquired), privacy ? '' : formatMoneyPlain(fromMinor(a.cost))].filter(Boolean).join(' · ')}
           </option>
         ))}
       </Select>
@@ -1014,7 +1017,7 @@ function PostingsCard({ ledger }: { ledger: CompanyLedgerResponse }) {
         </div>
       ) : !open ? null : (
         <>
-          <TableScroll label="No postings in these dates">
+          <TableScroll label="Postings">
             <table className={tableClasses.table}>
               <thead>
                 <tr>
@@ -1058,7 +1061,7 @@ function PostingsCard({ ledger }: { ledger: CompanyLedgerResponse }) {
           {ledger.totals.length > 0 && (
             <details className="border-t border-line">
               <summary className="cursor-pointer px-3 py-2.5 text-[12.5px] font-medium text-ink-2">By ledger, in these dates</summary>
-              <TableScroll label="Table">
+              <TableScroll label="Totals by ledger">
                 <table className={tableClasses.table}>
                   <thead>
                     <tr>

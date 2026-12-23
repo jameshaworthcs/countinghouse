@@ -11,7 +11,7 @@ import { CLAUDE_MODELS, INFERENCE_ALIASES, providerFitsTask, resolveFallbackTarg
 import { api, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { isReadByModel, readerOf, readingLine } from '../lib/import-status';
-import { useSystem } from '../lib/system';
+import { useDemoText, useSystem } from '../lib/system';
 import { Button, Callout, Card, Field, Select } from './ui';
 
 /** Are documents read by a local model (Settings → Models)? */
@@ -66,6 +66,7 @@ export function ReadWithOther({ rec }: { rec: ImportView }) {
 /** A reading under way: how long it takes, and why it waits when the local model cannot take it. */
 export function Reading({ rec }: { rec: ImportView }) {
   const { data } = useAppData();
+  const demoText = useDemoText();
   const sys = useSystem();
   const reader = readerOf(rec.readOptions, data.settings, sys.data?.providers);
   const { local } = reader;
@@ -81,7 +82,7 @@ export function Reading({ rec }: { rec: ImportView }) {
           </div>
           {w && (
             <Callout tone="warn" title={`Waiting since ${new Date(w.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}>
-              {w.reason}
+              {demoText(w.reason)}
               {w.until ? `; it says to try again at ${new Date(w.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}. It keeps trying for up to 12 hours.
             </Callout>
           )}

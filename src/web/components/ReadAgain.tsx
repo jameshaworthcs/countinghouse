@@ -93,7 +93,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
                 </div>
               )}
               {s.rows.some((x) => x.kind !== 'same') ? (
-                <TableScroll label="It could not be read again" className="rounded-lg border border-line">
+                <TableScroll label="What reads differently now" className="rounded-lg border border-line">
                   <table className={tableClasses.table}>
                     <thead>
                       <tr>

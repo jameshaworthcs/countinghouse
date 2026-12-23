@@ -285,7 +285,7 @@ function RegisterCard({ register }: { register: RegisterRow[] }) {
           <EmptyState title="No fixed assets">A payment coded to a fixed asset’s cost, with its life, is listed here.</EmptyState>
         </div>
       ) : (
-        <TableScroll label="No fixed assets">
+        <TableScroll label="Fixed asset register">
           <table className={tableClasses.table}>
             <thead>
               <tr>
@@ -399,7 +399,7 @@ function ReconciliationCard({ list }: { list: BankReconciliation[] }) {
           <EmptyState title="No accounts of its own">Add the company’s bank account on the Accounts page, saying it is the company’s.</EmptyState>
         </div>
       ) : (
-        <TableScroll label="No accounts of its own">
+        <TableScroll label="Bank reconciliation">
           <table className={tableClasses.table}>
             <thead>
               <tr>

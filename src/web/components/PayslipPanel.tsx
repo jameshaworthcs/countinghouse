@@ -129,7 +129,7 @@ function Reading({ m, record, loading }: { m: PayMonth; record: PayslipRecord | 
     ...(m.periodStart && m.periodEnd ? ([['Period', `${formatDate(m.periodStart)} – ${formatDate(m.periodEnd)}${record?.periodNumber ? ` (month ${record.periodNumber})` : ''}`]] as [string, string][]) : []),
     ...(m.taxCode ? ([['Tax code', m.taxCode]] as [string, string][]) : []),
     ...(m.niLetter ? ([['NI letter', m.niLetter]] as [string, string][]) : []),
-    ...(record?.payrollNumber ? ([['Payroll no.', record.payrollNumber]] as [string, string][]) : []),
+    ...(record?.payrollNumber ? ([['Payroll no.', <span className="sensitive">{record.payrollNumber}</span>]] as [string, ReactNode][]) : []),
     ...(record?.department ? ([['Department', record.department]] as [string, string][]) : []),
     ...(record?.payMethod ? ([['Paid by', record.payMethod]] as [string, string][]) : []),
   ];

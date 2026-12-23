@@ -20,6 +20,7 @@ import { ModelsCard } from '../components/ModelsCard';
 import { LiveFeedsSettings } from '../components/LiveFeed';
 import { EarmarksSettings } from '../components/Earmarks';
 import { useSystem } from '../lib/system';
+import { JobLine } from '../components/JobIds';
 import { PrivateText, PublicFigure } from '../components/Private';
 
 type Section = 'profile' | 'extraction' | 'categories' | 'rules' | 'tax-documents' | 'data' | 'feeds' | 'earmarks' | 'access' | 'audit' | 'health';
@@ -822,18 +823,10 @@ function TaxDocuments() {
             <Card
               key={job.key}
               title={job.employer || 'An employer'}
-              description={[
-                job.payeReference ? `PAYE ${job.payeReference}` : '',
-                job.payrollNumbers?.length ? `payroll no. ${job.payrollNumbers.join(', ')}` : '',
-                job.startedOn ? `started ${formatDate(job.startedOn)}` : '',
-                job.endedOn ? `ended ${formatDate(job.endedOn)}` : '',
-                job.names.length > 1 ? `also called ${job.names.filter((n) => n !== job.employer).join(', ')}` : '',
-              ]
-                .filter(Boolean)
-                .join(' · ')}
+              description={<JobLine job={{ ...job, dates: [job.startedOn && `started ${formatDate(job.startedOn)}`, job.endedOn && `ended ${formatDate(job.endedOn)}`] }} />}
               padded={false}
             >
-              <TableScroll label="Table" className="border-t border-line">
+              <TableScroll label={`${job.employer || 'An employer'}: figures for the year`} className="border-t border-line">
                 <table className={tableClasses.table}>
                   <thead>
                     <tr>
@@ -958,7 +951,7 @@ function TaxDocuments() {
           {yearFigures.length > 0 && (
             <details className="rounded-xl border border-line bg-panel">
               <summary className="cursor-pointer px-5 py-3 text-[13px] font-medium text-ink-2">Every figure stored for {d.taxYear.label} ({yearFigures.length})</summary>
-              <TableScroll label="Table" className="border-t border-line">
+              <TableScroll label={`Every figure stored for ${d.taxYear.label}`} className="border-t border-line">
                 <table className={tableClasses.table}>
                   <tbody>
                     {yearFigures.map((f) => (

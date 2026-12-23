@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { SystemResponse } from '../src/shared/api';
 import { figureParts, withoutFigures } from '../src/web/lib/privacy';
 import { isStatutory } from '../src/web/lib/statutory';
-import { demoPath, maskedSystem, withoutHosts, withoutPaths } from '../src/web/lib/demo-mask';
+import { demoPath, maskedSystem, withoutHosts, withoutMachine, withoutPaths } from '../src/web/lib/demo-mask';
 
 const figures = (text: string) => figureParts(text).flatMap((p) => (p.figure ? [p.text.trim()] : []));
 
@@ -56,6 +56,12 @@ describe('the demo and the machine it runs on', () => {
     expect(withoutHosts('Inference service (http://192.0.2.7:8080/v1)')).toBe('Inference service (model-service.example/v1)');
     expect(withoutHosts('10.0.0.4 is not reachable')).toBe('model-service.example is not reachable');
     expect(withoutHosts('version 2.1 of vision-extract')).toBe('version 2.1 of vision-extract');
+  });
+
+  it('takes the machine out of an error, and leaves files, routes and public sites', () => {
+    expect(withoutMachine('POST http://gpu-box.example.net:8080/v1/chat failed: connect ECONNREFUSED 192.0.2.7:8080')).toBe('POST model-service.example/v1/chat failed: connect ECONNREFUSED model-service.example');
+    expect(withoutMachine('ENOENT: no such file, open \'/home/someone/x/.work/imports/a.pdf\'')).toBe("ENOENT: no such file, open '…/a.pdf'");
+    for (const text of ['statement-oct.pdf could not be read', 'GET /api/imports/imp_1 answered 404', 'read from www.gov.uk', 'extract-17 gave no rows']) expect(withoutMachine(text), text).toBe(text);
   });
 
   it('masks what /system shows and keeps the ids and keys things are chosen by', () => {

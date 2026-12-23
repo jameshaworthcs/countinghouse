@@ -17,7 +17,7 @@ import { DiscardDialog } from '../components/DiscardImport';
 import { PrivateText } from '../components/Private';
 import { OlderReadings } from '../components/ReadAgain';
 import { demoPath } from '../lib/demo-mask';
-import { useSystem } from '../lib/system';
+import { useDemoText, useSystem } from '../lib/system';
 
 type Pending = ImportListResponse['pending'][number];
 
@@ -70,6 +70,7 @@ function describeDraft(p: Pending, accountName: (id: string) => string): string 
 }
 
 function QueueItem({ p }: { p: Pending }) {
+  const demoText = useDemoText();
   const { accountName, data } = useAppData();
   const toast = useToast();
   const sys = useSystem();
@@ -99,7 +100,7 @@ function QueueItem({ p }: { p: Pending }) {
           {busy
             ? `${fileSize(p.document.size)} · ${readingLine(p, readerOf(p.readOptions, data.settings, sys.data?.providers))}`
             : p.status === 'failed'
-              ? p.extraction.error
+              ? <PrivateText>{demoText(p.extraction.error)}</PrivateText>
               : nothingNew
                 ? <PrivateText>{nothingNew.reason}</PrivateText>
                 : <PrivateText>{describeDraft(p, accountName)}</PrivateText>}

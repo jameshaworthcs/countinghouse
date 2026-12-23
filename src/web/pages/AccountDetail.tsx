@@ -19,7 +19,7 @@ import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Loading, Money, Pa
 import { NotCounted } from '../components/NotCounted';
 import { FilePickerButton } from '../components/Upload';
 import { api, qs, useApi, useApiMutation } from '../lib/api';
-import { cn, formatDate, money, pct, timeAgo } from '../lib/format';
+import { cn, compact, formatDate, money, pct, timeAgo } from '../lib/format';
 import { Sorted } from '../lib/sort';
 import { LiveAccountValue, LiveSub } from '../components/LiveFeed';
 
@@ -223,7 +223,7 @@ function LinkDirectorLoan({ accountId }: { accountId: string }) {
 function MovementsTable({ view }: { view: DirectorLoanView }) {
   if (!view.movements.length) return <EmptyState title="No movements yet">Mark a payment of yours as paid for the company or lent to it: open it on the Transactions page and choose “Your company”.</EmptyState>;
   return (
-    <TableScroll label="No movements yet">
+    <TableScroll label="Director’s loan movements">
       <table className={tableClasses.table}>
         <thead>
           <tr>
@@ -385,6 +385,8 @@ export default function AccountDetail() {
   const lastBal = balances[balances.length - 1];
   const points = series.filter((p) => p.value !== null);
   const snapshotDates = new Set(balances.map((b) => b.date));
+  /** An amount in the account's own currency, as its balance is. */
+  const own = (v: number | null) => money(v, { currency: account.currency });
   const empty = !summary.transactionCount && !balances.length && !loan?.movements.length;
 
   return (
@@ -423,7 +425,7 @@ export default function AccountDetail() {
         />
         <Stat label="Last updated" value={summary.asOf ? timeAgo(summary.asOf) : '—'} sub={summary.stale ? <span className="inline-flex items-center gap-1 text-warn-ink"><TriangleAlert className="size-3.5" /> needs new data</span> : 'up to date'} />
         {market && paidIn ? (
-          <Stat label="Paid in" value={<Money value={paidIn.amount} />} sub={summary.balance !== null ? <span>growth <Money value={summary.balance - paidIn.amount - (lastBal?.bonusToDate ?? 0)} sign /> ({pct((summary.balance - paidIn.amount - (lastBal?.bonusToDate ?? 0)) / Math.max(1, paidIn.amount + (lastBal?.bonusToDate ?? 0)))})</span> : undefined} />
+          <Stat label="Paid in" value={<Money value={paidIn.amount} currency={account.currency} />} sub={summary.balance !== null ? <span>growth <Money value={summary.balance - paidIn.amount - (lastBal?.bonusToDate ?? 0)} currency={account.currency} sign /> ({pct((summary.balance - paidIn.amount - (lastBal?.bonusToDate ?? 0)) / Math.max(1, paidIn.amount + (lastBal?.bonusToDate ?? 0)))})</span> : undefined} />
         ) : loan ? (
           <Stat label="Movements" value={loan.movements.length.toLocaleString()} sub={loan.movements[0] ? `latest ${formatDate(loan.movements[0].date)}` : 'none marked yet'} />
         ) : (
@@ -445,7 +447,7 @@ export default function AccountDetail() {
           <ul className="mt-1 list-disc pl-5">
             {gaps.slice(0, 5).map((g) => (
               <li key={g.from + g.to}>
-                {formatDate(g.from)} to {formatDate(g.to)}: <span className="sensitive">{money(g.difference)}</span> unexplained
+                {formatDate(g.from)} to {formatDate(g.to)}: <span className="sensitive">{own(g.difference)}</span> unexplained
               </li>
             ))}
           </ul>
@@ -469,7 +471,7 @@ export default function AccountDetail() {
             className="mb-5"
             title={market ? 'Value over time' : 'Balance over time'}
             subtitle={market ? 'Dots are recorded valuations; between them, contributions are added' : loan ? 'Worked out from the payments you marked and the balances you recorded' : 'Rebuilt from statements and transactions'}
-            table={{ columns: ['Date', 'Balance'], rows: [...points].reverse().map((p) => [formatDate(p.date), money(p.value)]) }}
+            table={{ columns: ['Date', 'Balance'], rows: [...points].reverse().map((p) => [formatDate(p.date), own(p.value)]) }}
           >
             <TimeChart
               dates={series.map((p) => p.date)}
@@ -478,6 +480,8 @@ export default function AccountDetail() {
                 ...(market ? [{ id: 'snaps', label: 'Recorded value', color: 'var(--s1)', values: series.map((p) => (snapshotDates.has(p.date) ? p.value : null)), kind: 'line' as const, markers: true, quiet: true }] : []),
               ]}
               height={240}
+              format={own}
+              axisFormat={(v) => compact(v, account.currency)}
               curve={market ? 'straight' : 'step'}
               ariaLabel={`${account.name} balance over time`}
             />
@@ -534,7 +538,7 @@ export default function AccountDetail() {
       )}
       {tab === 'balances' && (
         <Card padded={false}>
-          <TableScroll label="No transactions">
+          <TableScroll label={market ? 'Valuations' : 'Balances'}>
             <Sorted rows={[...balances].reverse()} columns={{ date: { value: (b) => `${b.date} ${b.at && b.at.slice(0, 10) === b.date ? b.at.slice(11, 19) : '24'}`, first: 'desc' }, balance: { value: (b) => b.balance }, paidIn: { value: (b) => b.contributions }, source: { value: (b) => b.kind } }}>
               {({ rows, sortProps }) => (
                 <table className={tableClasses.table}>
@@ -554,7 +558,7 @@ export default function AccountDetail() {
                         <td className={cn(tableClasses.td, tableClasses.num)}>
                           <Money value={b.balance} currency={b.currency} />
                         </td>
-                        {market && <td className={cn(tableClasses.td, tableClasses.num)}>{b.contributions !== undefined ? <Money value={b.contributions} /> : '—'}</td>}
+                        {market && <td className={cn(tableClasses.td, tableClasses.num)}>{b.contributions !== undefined ? <Money value={b.contributions} currency={b.currency} /> : '—'}</td>}
                         <td className={cn(tableClasses.td, 'text-ink-3')}>
                           {b.approximate ? <Badge tone="muted">approximate</Badge> : b.kind === 'feed' ? 'Trading 212 feed' : b.kind}
                           {b.enteredBy === 'user' && b.kind !== 'manual' ? ' · entered by you' : ''}
@@ -583,7 +587,7 @@ export default function AccountDetail() {
       )}
       {tab === 'holdings' && latestHoldings && (
         <Card title={`Holdings on ${formatDate(latestHoldings.date)}`} padded={false}>
-          <TableScroll label="Table">
+          <TableScroll label="Holdings">
             <Sorted rows={latestHoldings.holdings} columns={{ name: { value: (h) => h.name }, units: { value: (h) => h.units }, price: { value: (h) => h.price }, value: { value: (h) => h.value }, weight: { value: (h) => h.value } }}>
               {({ rows, sortProps }) => (
                 <table className={tableClasses.table}>

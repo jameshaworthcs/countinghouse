@@ -3,7 +3,11 @@
 // document again").
 
 import type { ImportRecord, PrintedValue } from '../../shared/schema';
-import { formatDate } from '../lib/format';
+import { cn, formatDate } from '../lib/format';
+import { PrivateText } from './Private';
+
+/** A value up to this long is kept on one line: an amount or a date is never broken in the middle. */
+const SHORT = 24;
 
 export function PrintedList({ printed }: { printed: PrintedValue[] }) {
   const sections = [...new Set(printed.map((p) => p.section ?? ''))];
@@ -11,14 +15,16 @@ export function PrintedList({ printed }: { printed: PrintedValue[] }) {
     <div className="flex flex-col gap-3">
       {sections.map((section) => (
         <div key={section}>
-          {section && <div className="mb-1 text-[12px] font-medium text-ink-3">{section}</div>}
+          {section && <div className="mb-1 text-[12px] font-medium text-ink-3"><PrivateText>{section}</PrivateText></div>}
           <dl className="grid grid-cols-1 gap-x-6 gap-y-0.5 text-[13px] sm:grid-cols-2">
             {printed
               .filter((p) => (p.section ?? '') === section)
               .map((p, i) => (
                 <div key={i} className="flex justify-between gap-3">
-                  <dt className="min-w-0 text-ink-2">{p.label}</dt>
-                  <dd className="sensitive text-right [overflow-wrap:anywhere]">{p.value}</dd>
+                  <dt className="min-w-0 text-ink-2">
+                    <PrivateText>{p.label}</PrivateText>
+                  </dt>
+                  <dd className={cn('sensitive text-right tabular-nums', p.value.length <= SHORT ? 'shrink-0 whitespace-nowrap' : 'min-w-0 [overflow-wrap:anywhere]')}>{p.value}</dd>
                 </div>
               ))}
           </dl>

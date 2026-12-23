@@ -454,14 +454,7 @@ export function TransactionDrawer({ tx, onClose }: { tx: Transaction; onClose: (
         {tx.corrections?.length ? <CorrectionTrail tx={tx} /> : null}
         {tx.seenIn?.length ? <SeenInTrail tx={tx} /> : null}
         <CorrectSource tx={tx} onDone={onClose} />
-        {tx.raw && (
-          <details className="rounded-lg border border-line">
-            <summary className="cursor-pointer px-3 py-2 text-[13px] font-medium text-ink-2">Original row, exactly as imported</summary>
-            <div className="border-t border-line px-3 py-2">
-              <KeyValue items={Object.entries(tx.raw).map(([k, v]) => [k, <span className="font-mono text-[12px]">{v}</span>])} />
-            </div>
-          </details>
-        )}
+        {tx.raw && <OriginalRow raw={tx.raw} />}
         {tx.source.importId && (
           <div className="flex flex-wrap gap-2 text-[13px]">
             <Link to={`/import/${tx.source.importId}`} className="inline-flex items-center gap-1 text-accent hover:underline">
@@ -485,6 +478,18 @@ function correctionValue(field: keyof typeof CORRECTION_LABEL, v: string | numbe
   if (field === 'amount' && typeof v === 'number') return money(v);
   if (field === 'date' && typeof v === 'string') return formatDate(v);
   return String(v);
+}
+
+/** The row as the document has it, cell by cell. Any of them can be an amount, a balance or an account's number, so privacy mode hides them all. */
+export function OriginalRow({ raw }: { raw: Record<string, string> }) {
+  return (
+    <details className="rounded-lg border border-line">
+      <summary className="cursor-pointer px-3 py-2 text-[13px] font-medium text-ink-2">Original row, exactly as imported</summary>
+      <div className="border-t border-line px-3 py-2">
+        <KeyValue items={Object.entries(raw).map(([k, v]) => [k, <span className="sensitive font-mono text-[12px]">{v}</span>])} />
+      </div>
+    </details>
+  );
 }
 
 /** What you corrected, oldest first: the document's reading is kept alongside your value. */

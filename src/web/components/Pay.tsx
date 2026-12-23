@@ -11,6 +11,7 @@ import { useAppData } from '../lib/data';
 import { cn, formatDate, money } from '../lib/format';
 import { useSort } from '../lib/sort';
 import { OpenPayslip, PayslipPanel, QUIET, STATUS } from './PayslipPanel';
+import { PayeReference, PayrollNumber } from './JobIds';
 import { PrivateText, usePrivateTitle } from './Private';
 import { Badge, Callout, Card, EmptyState, Money, Select, SortHeader, StatusBadge, TableScroll, tableClasses, useMediaQuery } from './ui';
 
@@ -257,16 +258,8 @@ function EarnedSection({ w, choices, months, onOpen }: { w: EarnedPayroll; choic
 function JobFacts({ e }: { e: PayEmployer }) {
   const code = (c: NonNullable<PayEmployer['codes']>[number]) => `${c.code}${c.cumulative ? '' : ' M1'} from ${formatDate(c.date)}`;
   const facts: ReactNode[] = [
-    e.payeReference && (
-      <>
-        PAYE <span className="sensitive">{e.payeReference}</span>
-      </>
-    ),
-    e.payrollNumbers?.length ? (
-      <>
-        payroll no. <span className="sensitive">{e.payrollNumbers.join(', ')}</span>
-      </>
-    ) : null,
+    e.payeReference && <PayeReference value={e.payeReference} />,
+    e.payrollNumbers?.length ? <PayrollNumber value={e.payrollNumbers} /> : null,
     e.startedOn && `started ${formatDate(e.startedOn)}`,
     e.endedOn && `ended ${formatDate(e.endedOn)}`,
     e.codes?.length ? `tax code${e.codes.length === 1 ? '' : 's'} ${e.codes.map(code).join(', ')}` : null,

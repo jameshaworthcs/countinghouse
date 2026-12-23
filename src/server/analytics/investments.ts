@@ -231,7 +231,7 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
     notes.push(`Pension pots grow at their own expected returns after charges, with ${fmtPct(inflation)} inflation taken off to show today's money. The range is the 10th to 90th percentile.`);
     notes.push(
       baseline.available
-        ? `Contributions carry on at £${Math.round(monthlyPersonal + monthlyExternal).toLocaleString('en-GB')} a month (from ${baseline.basis.kind === 'months' ? `${baseline.basis.months.length} complete month${baseline.basis.months.length > 1 ? 's' : ''}` : `${baseline.basis.days} days`} of data), rising with the contribution-growth assumption, until you retire.`
+        ? `Contributions carry on at ${Math.round(monthlyPersonal + monthlyExternal).toLocaleString('en-GB')} a month (from ${baseline.basis.kind === 'months' ? `${baseline.basis.months.length} complete month${baseline.basis.months.length > 1 ? 's' : ''}` : `${baseline.basis.days} days`} of data), rising with the contribution-growth assumption, until you retire.`
         : 'Contributions are not known yet (they need a month of data for every account), so the pots grow from today’s values with nothing more paid in: a floor, not a forecast.',
     );
     notes.push(`Income is the pots × a ${fmtPct(withdrawal.value)} sustainable withdrawal rate (${withdrawal.source === 'fallback' ? 'fallback' : withdrawal.source === 'owner' ? 'your figure' : 'researched'}), rising with inflation.`);

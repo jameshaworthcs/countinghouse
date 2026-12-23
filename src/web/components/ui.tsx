@@ -77,8 +77,8 @@ export function Card({ title, description, actions, children, className, padded 
         <header className={cn('flex flex-wrap items-start justify-between gap-2', padded ? 'px-5 pt-4' : 'px-5 py-4')}>
           {/* Takes the room beside the actions, which go under it only when less than 16rem is left. */}
           <div className="min-w-0 flex-[1_1_16rem]">
-            {title && <h2 className="text-[15px] font-semibold text-ink">{title}</h2>}
-            {description && <p className="mt-0.5 text-[13px] text-ink-3">{description}</p>}
+            {title && <h2 className="text-[15px] font-semibold [overflow-wrap:anywhere] text-ink">{title}</h2>}
+            {description && <p className="mt-0.5 text-[13px] [overflow-wrap:anywhere] text-ink-3">{description}</p>}
           </div>
           {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
         </header>
@@ -92,7 +92,7 @@ export function PageHeader({ title, subtitle, actions }: { title: ReactNode; sub
   return (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="text-[22px] font-semibold tracking-tight text-ink">{title}</h1>
+        <h1 className="text-[22px] font-semibold tracking-tight [overflow-wrap:anywhere] text-ink">{title}</h1>
         {subtitle && <p className="mt-0.5 text-sm text-ink-3">{subtitle}</p>}
       </div>
       {actions && <div className="no-print flex flex-wrap items-center gap-2">{actions}</div>}
@@ -479,12 +479,49 @@ export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; on
 
 // ─── Dialogs ─────────────────────────────────────────────────────────────────────────────────────
 
+/** What has the focus, to go back to: for a menu's item, which leaves with its menu, the button that opened the menu. */
+function focused(): HTMLElement | null {
+  const el = document.activeElement;
+  const menu = el?.closest('[role="menu"]')?.getAttribute('aria-labelledby');
+  return (menu ? document.getElementById(menu) : el) as HTMLElement | null;
+}
+
+/**
+ * Closing gives the focus back to what opened it. Ours are opened by state, not by a trigger of
+ * Radix's, which would otherwise leave the focus on nothing. Noted as it opens, before a field in it
+ * takes the focus.
+ */
+function useFocusBack(open: boolean): (e: Event) => void {
+  const [was, setWas] = useState(false);
+  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  if (open !== was) {
+    setWas(open);
+    if (open) setOpener(focused());
+  }
+  return (e) => {
+    if (!opener?.isConnected || opener === document.body) return;
+    e.preventDefault();
+    opener.focus();
+  };
+}
+
+/** Opens on the field marked `data-autofocus`, else on the first thing there. A field's own autoFocus comes too soon in a dialog opened from a menu: the menu, still closing, takes the focus back. */
+function openOnField(e: Event): void {
+  const field = (e.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>('[data-autofocus]');
+  if (!field) return;
+  e.preventDefault();
+  field.focus();
+}
+
 export function Dialog({ open, onOpenChange, title, description, children, footer, wide }: { open: boolean; onOpenChange: (o: boolean) => void; title: ReactNode; description?: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+  const focusBack = useFocusBack(open);
   return (
     <RDialog.Root open={open} onOpenChange={onOpenChange}>
       <RDialog.Portal>
         <RDialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
         <RDialog.Content
+          onOpenAutoFocus={openOnField}
+          onCloseAutoFocus={focusBack}
           className={cn(
             'fixed top-1/2 left-1/2 z-50 flex max-h-[90dvh] w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-line bg-panel shadow-xl',
             wide ? 'max-w-3xl' : 'max-w-lg',
@@ -514,11 +551,12 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
  * it) and all of a small one; `flush` leaves the body's padding and scrolling to its children.
  */
 export function Drawer({ open, onOpenChange, title, description, actions, wide, flush, children }: { open: boolean; onOpenChange: (o: boolean) => void; title: ReactNode; description?: ReactNode; actions?: ReactNode; wide?: boolean; flush?: boolean; children: ReactNode }) {
+  const focusBack = useFocusBack(open);
   return (
     <RDialog.Root open={open} onOpenChange={onOpenChange}>
       <RDialog.Portal>
         <RDialog.Overlay className="fixed inset-0 z-40 bg-black/30" />
-        <RDialog.Content className={cn('fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-line bg-panel shadow-xl', wide ? 'lg:max-w-[min(1360px,calc(100vw-48px))]' : 'max-w-xl')}>
+        <RDialog.Content onCloseAutoFocus={focusBack} className={cn('fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-line bg-panel shadow-xl', wide ? 'lg:max-w-[min(1360px,calc(100vw-48px))]' : 'max-w-xl')}>
           <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
             <div className="min-w-0">
               <RDialog.Title className="truncate text-base font-semibold text-ink">{title}</RDialog.Title>
@@ -594,7 +632,7 @@ export function KeyValue({ items, className }: { items: [ReactNode, ReactNode][]
       {items.map(([k, v], i) => (
         <div key={i} className="contents">
           <dt className="text-ink-3">{k}</dt>
-          <dd className="min-w-0 break-words text-ink">{v}</dd>
+          <dd className="min-w-0 [overflow-wrap:anywhere] text-ink">{v}</dd>
         </div>
       ))}
     </dl>

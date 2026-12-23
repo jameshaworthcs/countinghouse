@@ -204,6 +204,18 @@
   font-variant-numeric: tabular-nums;
 }
 
+/*
+  On a tint the lightest ink is under 4.5:1 in light mode (4.27 on bad, 4.4 on accent), so there it is
+  the next one up. Once here, for a notice, a chosen row or a badge alike.
+*/
+.bg-accent-soft,
+.bg-good-soft,
+.bg-warn-soft,
+.bg-bad-soft,
+.bg-panel-3 {
+  --ink-3: var(--ink-2);
+}
+
 /* Privacy mode: every sensitive value is blurred for screen sharing. */
 [data-privacy='on'] .sensitive {
   filter: blur(7px);

@@ -161,7 +161,7 @@ function ComputationCard({ v, companyId }: { v: CtComputationView; companyId: st
           <Figure label="To pay" value={<Pence value={v.payable} />} />
         </div>
       </div>
-      <TableScroll label="The CT600 filed differs from the books" className="mt-3">
+      <TableScroll label="How the taxable profit is worked out" className="mt-3">
         <table className={tableClasses.table}>
           <tbody>
             <Row
@@ -239,7 +239,7 @@ function TaxParts({ v }: { v: CtComputationView }) {
   if (!v.tax.parts.length) return null;
   const band = { small: 'small profits rate', marginal: 'main rate, marginal relief', main: 'main rate', single: 'the year’s rate' } as const;
   return (
-    <TableScroll label="Table" className="border-t border-line">
+    <TableScroll label="Tax by financial year" className="border-t border-line">
       <table className={tableClasses.table}>
         <thead>
           <tr>
@@ -352,7 +352,7 @@ function AllowancesCard({ ca, trading }: { ca: CtCapitalAllowances; trading: boo
         </TableScroll>
       )}
       {ca.disposals.length > 0 && (
-        <TableScroll label="Table" className="border-t border-line">
+        <TableScroll label="Assets that left" className="border-t border-line">
           <table className={tableClasses.table}>
             <thead>
               <tr>
@@ -388,7 +388,7 @@ function AllowancesCard({ ca, trading }: { ca: CtCapitalAllowances; trading: boo
         </TableScroll>
       )}
       {ca.pools.length > 0 && (
-        <TableScroll label="Table" className="border-t border-line">
+        <TableScroll label="Capital allowance pools" className="border-t border-line">
           <table className={tableClasses.table}>
             <thead>
               <tr>

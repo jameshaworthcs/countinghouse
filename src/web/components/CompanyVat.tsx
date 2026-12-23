@@ -211,7 +211,7 @@ function ReturnCard({ ret, companyId }: { ret: VatReturnView; companyId: string 
           </div>
         )}
       </div>
-      <TableScroll label="Before these books" className="mt-3">
+      <TableScroll label="VAT return boxes" className="mt-3">
         <table className={tableClasses.table}>
           <thead>
             <tr>
@@ -479,7 +479,7 @@ function CorrectionsCard({ c, companyId, filings }: { c: VatCorrectionsView; com
           <EmptyState title="No errors found">Every return filed that the books cover whole has the net VAT the books give, after the corrections recorded.</EmptyState>
         </div>
       ) : (
-        <TableScroll label="No errors found">
+        <TableScroll label="Errors on returns filed">
           <table className={tableClasses.table}>
             <thead>
               <tr>

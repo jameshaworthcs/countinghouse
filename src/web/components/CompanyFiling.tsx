@@ -195,7 +195,7 @@ function SheetCard({ v, companyId }: { v: CompanyFilingResponse; companyId: stri
         </div>
       }
     >
-      <TableScroll label="Table">
+      <TableScroll label="Balance sheet">
         <table className={tableClasses.table}>
           <thead>
             <tr>
@@ -321,7 +321,7 @@ function SizeTable({ e }: { e: EligibilityView }) {
       </span>
     );
   return (
-    <TableScroll label="Table">
+    <TableScroll label="Company size, year by year">
       <table className={tableClasses.table}>
         <thead>
           <tr>

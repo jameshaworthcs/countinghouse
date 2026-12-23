@@ -7,6 +7,7 @@ import { actorName, type AuditActor, type AuditEntry, type AuditResponse, type A
 import { formatDate } from '../../shared/dates';
 import { api, qs, useApi } from '../lib/api';
 import { cn, fileSize, plural } from '../lib/format';
+import { useDemoText } from '../lib/system';
 import { PrivateText } from './Private';
 import { Badge, Button, Callout, Card, Checkbox, Field, Input, KeyValue, Loading, Select, StatusBadge, useDebounced } from './ui';
 
@@ -134,6 +135,7 @@ function actorRows(a: AuditActor, onSearch: (q: string) => void): [ReactNode, Re
 }
 
 function EntryDetails({ e, onSearch, onRequest }: { e: AuditEntry; onSearch: (q: string) => void; onRequest: (id: string) => void }) {
+  const demoText = useDemoText();
   const items: [ReactNode, ReactNode][] = [['When', `${when(e.at)} (entry #${e.seq})`], ...actorRows(e.actor, onSearch), ['Action', <span key="a" className="font-mono text-[12px]">{e.action}</span>]];
   if (e.request) {
     const r = e.request;
@@ -145,8 +147,8 @@ function EntryDetails({ e, onSearch, onRequest }: { e: AuditEntry; onSearch: (q:
         {r.bytes !== undefined && r.contentType && !r.body ? ` (${r.contentType}, ${fileSize(r.bytes)})` : ''}
       </span>,
     ]);
-    if (r.error) items.push(['Answer', r.error]);
-    if (r.body !== undefined) items.push(['Sent', <pre key="b" className="sensitive max-h-60 overflow-auto rounded-md bg-panel-2 p-2 font-mono text-[12px] whitespace-pre-wrap">{JSON.stringify(r.body, null, 2)}</pre>]);
+    if (r.error) items.push(['Answer', <PrivateText>{demoText(r.error)}</PrivateText>]);
+    if (r.body !== undefined) items.push(['Sent', <pre key="b" className="sensitive max-h-60 overflow-auto rounded-md bg-panel-2 p-2 font-mono text-[12px] whitespace-pre-wrap">{demoText(JSON.stringify(r.body, null, 2))}</pre>]);
   }
   if (e.changes?.length) {
     items.push([
@@ -154,23 +156,23 @@ function EntryDetails({ e, onSearch, onRequest }: { e: AuditEntry; onSearch: (q:
       <ol key="c" className="flex list-decimal flex-col gap-1 pl-4">
         {e.changes.map((c) => (
           <li key={c.seq}>
-            <PrivateText>{c.summary}</PrivateText>
+            <PrivateText>{demoText(c.summary)}</PrivateText>
             {c.commit && (
               <>
                 {' '}
                 <span className="font-mono text-xs text-ink-3">commit {c.commit}</span>
               </>
             )}
-            {c.paths && <div className="font-mono text-[12px] break-all text-ink-3">{c.paths.join(', ')}</div>}
+            {c.paths && <div className="font-mono text-[12px] break-all text-ink-3">{demoText(c.paths.join(', '))}</div>}
           </li>
         ))}
       </ol>,
     ]);
   }
-  if (e.paths?.length) items.push(['Files', <span key="p" className="font-mono text-[12px] break-all">{e.paths.join(', ')}</span>]);
+  if (e.paths?.length) items.push(['Files', <span key="p" className="font-mono text-[12px] break-all">{demoText(e.paths.join(', '))}</span>]);
   if (e.commit) items.push(['Git commit', <Find key="g" q={e.commit} onSearch={onSearch} mono>{e.commit}</Find>]);
   if (e.diff) items.push(['Changed', <Diff key="d" diff={e.diff} onSearch={onSearch} />]);
-  if (e.details) items.push(['Details', <pre key="x" className="sensitive max-h-60 overflow-auto rounded-md bg-panel-2 p-2 font-mono text-[12px] whitespace-pre-wrap">{JSON.stringify(e.details, null, 2)}</pre>]);
+  if (e.details) items.push(['Details', <pre key="x" className="sensitive max-h-60 overflow-auto rounded-md bg-panel-2 p-2 font-mono text-[12px] whitespace-pre-wrap">{demoText(JSON.stringify(e.details, null, 2))}</pre>]);
   if (e.targets?.length)
     items.push([
       'Concerns',
@@ -205,13 +207,14 @@ function EntryDetails({ e, onSearch, onRequest }: { e: AuditEntry; onSearch: (q:
 }
 
 function Row({ e, open, onToggle, onSearch, onRequest }: { e: AuditEntry; open: boolean; onToggle: () => void; onSearch: (q: string) => void; onRequest: (id: string) => void }) {
+  const demoText = useDemoText();
   const where = place(e.actor);
   return (
     <li className="border-t border-line">
       <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-start gap-3 px-5 py-3 text-left hover:bg-panel-2/60">
         {open ? <ChevronDown className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden /> : <ChevronRight className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden />}
         <span className="min-w-0 flex-1">
-          <span className="block text-[13px] break-words text-ink"><PrivateText>{e.summary}</PrivateText></span>
+          <span className="block text-[13px] break-words text-ink"><PrivateText>{demoText(e.summary)}</PrivateText></span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-3">
             <span className="whitespace-nowrap tabular-nums">{when(e.at)}</span>
             <span>{actorName(e.actor)}</span>
@@ -230,6 +233,7 @@ function Row({ e, open, onToggle, onSearch, onRequest }: { e: AuditEntry; open: 
 }
 
 export function AuditLog() {
+  const demoText = useDemoText();
   // Opened from elsewhere (a Claude session's rows): Settings?audit=<search>#audit.
   const [params] = useSearchParams();
   const [text, setText] = useState(params.get('audit') ?? '');
@@ -304,12 +308,12 @@ export function AuditLog() {
             {(d.status.failures > 0 || d.status.unwritten > 0) && (
               <Callout tone="bad" title="Some entries could not be written">
                 {d.status.unwritten > 0 ? `${plural(d.status.unwritten, 'entry', 'entries')} waiting to be written; the app keeps trying. ` : ''}
-                {d.status.lastError ? `Last error: ${d.status.lastError}` : 'Writing works again.'}
+                {d.status.lastError ? `Last error: ${demoText(d.status.lastError)}` : 'Writing works again.'}
               </Callout>
             )}
           </div>
         ) : res.error ? (
-          <Callout tone="bad">{res.error.message}</Callout>
+          <Callout tone="bad">{demoText(res.error.message)}</Callout>
         ) : (
           <Loading />
         )}

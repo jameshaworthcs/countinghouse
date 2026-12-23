@@ -13,6 +13,7 @@ import { Badge, Button, Callout, Card, Checkbox, Input, KeyValue, Loading, Money
 import { api, qs, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { bandLabel, cn, money } from '../lib/format';
+import { Dotted, PayeReference } from '../components/JobIds';
 import { PrivateText, PublicFigure, usePrivateTitle } from '../components/Private';
 
 function Lines({ lines }: { lines: AllowanceLine[] }) {
@@ -374,7 +375,7 @@ function SaStatusCard({ sa }: { sa: SelfAssessmentResponse }) {
 }
 
 /** One SA102 page per job: what goes on each, from the source that counts. */
-function EmploymentPages({ sa }: { sa: SelfAssessmentResponse }) {
+export function EmploymentPages({ sa }: { sa: SelfAssessmentResponse }) {
   if (!sa.employments.length) return null;
   return (
     <Card title="Employment pages (SA102): one per job" description="Each job’s page, as its figures stand. A P60 (or a P45 for a job you left) gives the figures to enter; check each against it." padded={false}>
@@ -384,7 +385,9 @@ function EmploymentPages({ sa }: { sa: SelfAssessmentResponse }) {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="font-medium text-ink">{e.employer}</div>
-                <div className="text-xs text-ink-3">{[e.payeReference ? `PAYE reference ${e.payeReference}` : 'PAYE reference not known', e.startedOn ? `started ${formatDate(e.startedOn)}` : '', e.endedOn ? `left ${formatDate(e.endedOn)}` : ''].filter(Boolean).join(' · ')}</div>
+                <div className="text-xs text-ink-3">
+                  <Dotted facts={[e.payeReference ? <PayeReference label="PAYE reference" value={e.payeReference} /> : 'PAYE reference not known', e.startedOn && `started ${formatDate(e.startedOn)}`, e.endedOn && `left ${formatDate(e.endedOn)}`]} />
+                </div>
               </div>
               {e.final ? <StatusBadge status="good">The year’s figures</StatusBadge> : <StatusBadge status="warn">So far</StatusBadge>}
             </div>
