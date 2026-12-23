@@ -28,6 +28,7 @@ import { trips } from './agents/digest';
 import type { Analytics } from './analytics';
 import { markFigures } from './ask-figures';
 import { ASK_TOOLS, runTool, TOOL_ARGS_SCHEMA, TOOL_HELP, toolsFor, type AskTool, type ToolResult } from './ask-tools';
+import { captionOf, labelsFor, withoutLabels } from './ask-labels';
 import { currentActor, currentRequestId, type AuditLog } from './audit';
 import type { Config } from './config';
 import { atomicWrite, nowISO, randomHex } from './fsutil';
@@ -47,9 +48,9 @@ const HISTORY_CHARS = 60_000;
 const SWEEP_EVERY_MS = 6 * 3600_000;
 const LIVE_EVERY_MS = 1000;
 
-// ─── The prompt (ask-4) ──────────────────────────────────────────────────────────────────────────
+// ─── The prompt (ask-5) ──────────────────────────────────────────────────────────────────────────
 
-/** `tools`: the tools this question may use (set_aside only when something is set aside). */
+/** `tools`: the tools this question may use (`toolsFor`: those with something to give). */
 export function systemPrompt(maxToolCalls: number, tools: readonly AskTool[] = ASK_TOOLS): string {
   return `You answer the owner's questions about their money, for a private UK personal-finance app. You look things up with the app's tools: the app runs them on its own data and gives you the results.
 
@@ -62,8 +63,8 @@ ${tools.map((t) => `- ${TOOL_HELP[t]}`).join('\n')}
 
 Rules:
 - Every figure in your answer is from a tool's result, quoted as the result gives it, with the number of the step it came from (figures[].step). Never add up, subtract, average, project or estimate a figure yourself, not even months into a year: the tools give totals (total, byYear, averagePerMonth, difference, changePercent). When you need a total no result gives, make the call that gives it: sum with the ids, compare for two periods, or find_transactions or spending_by with filters that select exactly those rows.
-- To compare periods ("more or less", "than last year", "has it changed"), call compare. Read its verdict and difference; when the periods differ in length or one is not complete, say so, and compare averagePerMonth or the same dates instead. Never forecast the rest of a period.
-- Your headline must agree with the figures you give.
+- To compare periods ("more or less", "than last year", "has it changed"), call compare. Read its verdict and difference; when the periods differ in length or one is not complete, say so, and compare averagePerMonth or the same dates instead. Never forecast the rest of a period yourself.
+${tools.includes('projection') || tools.includes('plans') ? `- The future: ${tools.includes('projection') ? 'net worth on a day to come is projection’s' : ''}${tools.includes('projection') && tools.includes('plans') ? ', ' : ''}${tools.includes('plans') ? 'when a goal is reached is plans’' : ''}, and anything under projected. Say "projected", or "if … carried on": never that it will be so. What no tool projects (what one shop will cost next year, an investment to buy) you cannot answer.\n` : ''}${tools.some((t) => ['investments', 'tax_year', 'self_assessment', 'pay', 'projection', 'commitments', 'plans'].includes(t)) ? '- The tools with sections give a summary first, which is most often enough. Ask for a section only for what the summary does not give. A tool not listed here has nothing recorded for it.\n' : ''}- Your headline must agree with the figures you give.
 - Look before you say you cannot answer. A country rarely appears in a payment's description: look for its currency (currency: MYR, EUR, THB…), its towns, the Holidays category, or trips. A shop or service: text. A kind of spending: spending_by or categories.
 - Use the ids from the lists you are given for accounts and categories.
 - When the results cannot answer it, set cannotAnswer and say what is missing; coverage says which days have no data.
@@ -541,7 +542,7 @@ export class AskService extends EventEmitter {
         { role: 'assistant' as const, content: s.said },
         { role: 'user' as const, content: s.resultText },
       ]),
-      { role: 'assistant' as const, content: JSON.stringify({ step: 'answer', why: 'Answered', ...x.answer, figures: x.answer!.figures.map((f) => ({ label: f.label, value: f.value, step: f.step })) }) },
+      { role: 'assistant' as const, content: JSON.stringify({ step: 'answer', why: 'Answered', ...withoutLabels(x.answer!), figures: x.answer!.figures.map((f) => ({ label: f.label, value: f.value, step: f.step })) }) },
     ];
     let out = earlier.flatMap((x, i) => whole(x, i));
     if (out.reduce((n, m) => n + m.content.length, 0) > HISTORY_CHARS) {
@@ -556,7 +557,7 @@ export class AskService extends EventEmitter {
   /** One turn on one engine, as a session: steps until it answers, or the tool calls run out. */
   private async run(c: AskConversation, t: AskTurn, model: AskModel, signal: AbortSignal, fallback?: { fallbackOf?: string | undefined; fallbackReason: string }, stillAllowed?: () => void): Promise<void> {
     const maxCalls = this.store.settings.ask.maxToolCalls;
-    const tools = toolsFor(this.store);
+    const tools = toolsFor(this.store, this.analytics);
     const system = systemPrompt(maxCalls, tools);
     const history = this.history(c, t);
     const first = history.length ? questionText(t, this.store) : `${c.context}\n\n${questionText(t, this.store)}`;
@@ -638,7 +639,8 @@ export class AskService extends EventEmitter {
           },
         },
       );
-      t.answer = toAnswer(StepOut.parse(ran.answer), t.steps);
+      const earlier = c.turns.slice(0, c.turns.indexOf(t)).flatMap((x) => x.steps);
+      t.answer = toAnswer(StepOut.parse(ran.answer), t.steps, earlier);
       sink.write({ type: 'finance.answer', answer: t.answer });
     };
     await session.run(runSteps, signal);
@@ -648,13 +650,16 @@ export class AskService extends EventEmitter {
 /**
  * The answer as the page shows it. A figure the app cannot find in what it gave the model is the
  * model's own: the answer's confidence is then low whatever the model said, and a caveat says why
- * (the first live question summed months itself, wrongly, with high confidence).
+ * (the first live question summed months itself, wrongly, with high confidence). What the app must say
+ * of Self Assessment and of projections it says itself, first (`labelsFor`); `earlier`: the calls of the
+ * questions before it in the conversation.
  */
-export function toAnswer(step: StepOut, steps: AskStep[]): AskAnswer {
+export function toAnswer(step: StepOut, steps: AskStep[], earlier: readonly AskStep[] = []): AskAnswer {
   const figures = markFigures(step.figures, steps);
-  const own = figures.filter((f) => !f.computed).length;
+  const own = figures.filter((f) => !f.computed && !f.projected).length;
   const said = step.confidence ?? 'low';
-  const caveats = (step.caveats ?? []).slice(0, 8).map((x) => x.slice(0, 500));
+  const labels = labelsFor(steps, earlier, figures);
+  const caveats = [...labels.map(captionOf), ...(step.caveats ?? []).slice(0, 8).map((x) => x.slice(0, 500))];
   return {
     answer: (step.answer ?? '').trim() || 'It gave no answer.',
     figures,
@@ -662,6 +667,7 @@ export function toAnswer(step: StepOut, steps: AskStep[]): AskAnswer {
     ...(own && said !== 'low' ? { modelConfidence: said } : {}),
     caveats: own ? [`${own === 1 ? 'One figure is' : `${own} figures are`} not in what the app gave the model: worked out by the model itself, so check ${own === 1 ? 'it' : 'them'}.`, ...caveats] : caveats,
     cannotAnswer: Boolean(step.cannotAnswer),
+    ...(labels.length ? { labels } : {}),
   };
 }
 

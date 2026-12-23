@@ -120,7 +120,7 @@ export interface ToolLoopResult {
  * can reach: a tool made elsewhere and passed in runs nowhere until then.
  */
 export const HOST_TOOLS: Partial<Record<TaskKind, readonly string[]>> = {
-  ask: ['find_transactions', 'spending_by', 'compare', 'trips', 'month', 'balances', 'coverage', 'sum', 'set_aside'],
+  ask: ['find_transactions', 'spending_by', 'compare', 'trips', 'month', 'balances', 'coverage', 'sum', 'set_aside', 'investments', 'tax_year', 'self_assessment', 'pay', 'projection', 'commitments', 'plans'],
   'monthly-review': ['list_files', 'read_section', 'search_payments'],
   'insights-after-import': ['list_files', 'read_section'],
 };

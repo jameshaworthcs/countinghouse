@@ -69,26 +69,29 @@ interface TypedValue {
   path: string;
   /** What the whole result is about, when it is one or the other: its totals are spending, or money in. */
   about?: 'spending' | 'income';
+  /** Of a day still to come: under a `projected` field, or in the projection tool's result. */
+  projected?: true;
 }
 
 interface Typed {
   values: TypedValue[];
   /** Days, months and years the result gives as such: "2026-03-25", "2026-03", "2026". */
-  dates: string[];
+  dates: { date: string; projected?: true }[];
 }
 
-const COUNT_KEY = /^(count|payments|months|monthsComplete|monthsCounted|listed|of|.*LeftOut|.*[dD]ays|notInPounds)$/;
+const COUNT_KEY = /^(count|payments|months|monthsComplete|monthsCounted|listed|of|.*Count|.*LeftOut|.*[dD]ays|daysLeft|years|units|notInPounds)$/;
 const PERCENT_KEY = /percent/i;
 /** Text the tools give as an amount in its own currency: "-25 MYR". */
 const AMOUNT_TEXT_KEYS = new Set(['original', 'ownCurrency']);
 const DATE_TEXT = /^\d{4}-\d{2}(?:-\d{2})?(?: to \d{4}-\d{2}(?:-\d{2})?)?$/;
 
 function typedOf(value: unknown, key = '', path = '', currency = 'GBP', out: Typed = { values: [], dates: [] }): Typed {
+  const ahead = /(^|\.)projected(\.|$)/.test(path) ? { projected: true as const } : {};
   if (typeof value === 'number') {
-    if (Number.isFinite(value)) out.values.push({ ...(COUNT_KEY.test(key) ? { kind: 'count' as const } : PERCENT_KEY.test(key) ? { kind: 'percent' as const } : { kind: 'money' as const, currency }), value, key, path });
+    if (Number.isFinite(value)) out.values.push({ ...(COUNT_KEY.test(key) ? { kind: 'count' as const } : PERCENT_KEY.test(key) ? { kind: 'percent' as const } : { kind: 'money' as const, currency }), value, key, path, ...ahead });
   } else if (typeof value === 'string') {
-    if (DATE_TEXT.test(value)) out.dates.push(...value.split(' to '));
-    else if (key === 'year' && /^\d{4}$/.test(value)) out.dates.push(value);
+    if (DATE_TEXT.test(value)) out.dates.push(...value.split(' to ').map((date) => ({ date, ...ahead })));
+    else if (key === 'year' && /^\d{4}$/.test(value)) out.dates.push({ date: value, ...ahead });
     else if (AMOUNT_TEXT_KEYS.has(key)) {
       const m = /^(-?\d+(?:\.\d+)?) ([A-Z]{3})$/.exec(value);
       if (m) out.values.push({ kind: 'money', currency: m[2]!, value: Number(m[1]), key, path });
@@ -103,7 +106,7 @@ function typedOf(value: unknown, key = '', path = '', currency = 'GBP', out: Typ
 }
 
 /** The result a step was given, from its text ("Result of step 1 (month):" and its JSON). Nothing when it is not whole JSON. */
-function resultOf(text: string): Typed {
+function resultOf({ tool, resultText: text }: Pick<AskStep, 'tool' | 'resultText'>): Typed {
   const at = text.indexOf('{');
   if (at < 0) return { values: [], dates: [] };
   try {
@@ -112,6 +115,8 @@ function resultOf(text: string): Typed {
     // `spending_by` says what it groups spending by; `compare` says its measure.
     const about = result.measure === 'money in' ? 'income' : result.measure === 'spending' || typeof result.by === 'string' ? 'spending' : undefined;
     if (about) for (const v of typed.values) v.about = about;
+    // A projection starts from today's figures and is one all the same: balances gives what is so today.
+    if (tool === 'projection') for (const v of [...typed.values, ...typed.dates]) v.projected = true;
     return typed;
   } catch {
     return { values: [], dates: [] };
@@ -208,12 +213,12 @@ const SAYS_CHANGE = /\b(?:changed?|difference)\b/i;
  * the same result. A figure with several of these names may be any of them; one with none, any value.
  */
 const METRICS: { says: RegExp; is: (v: TypedValue, said: string) => boolean }[] = [
-  // The estate's net worth is its total: its assets and its debts are not.
+  // The estate's net worth is its total: its assets and its debts are not. A projection's is its median, low or high.
   { says: /\bnet worth\b/i, is: (v, said) => /(^|\.)(netWorth\.|estate\.total$)/.test(v.path) && (!SAYS_CHANGE.test(said) || CHANGES.test(v.key)) },
   { says: /\bnet\b(?! (?:worth|of)\b)/i, is: (v) => v.key === 'net' },
   // "Net spending", "Spent, net of refunds": what was spent less its refunds, not what was paid before them.
   { says: /\bnet (?:spen[dt]|spending)\b|\bspen(?:t|d|ding) net\b|\bnet of refunds?\b/i, is: (v) => v.key === 'spent' || v.key === 'total' },
-  { says: /\bbalances?\b/i, is: (v) => v.key === 'balance' || v.key === 'ownCurrency' || v.key === 'everydayTotal' },
+  { says: /\bbalances?\b/i, is: (v) => ['balance', 'ownCurrency', 'everydayTotal', 'balanceAtIt', 'dueBack', 'leftToPay'].includes(v.key) || /(^|\.)accounts\.value$/.test(v.path) },
   { says: SAYS_CHANGE, is: (v) => CHANGES.test(v.key) },
   { says: /\baverage\b/i, is: (v) => v.key === 'averagePerMonth' || /(^|\.)compared\./.test(v.path) },
   { says: /\bspendable\b/i, is: (v) => v.key === 'spendable' },
@@ -247,19 +252,28 @@ function same(n: FigureNumber, v: TypedValue, said: string): boolean {
   return CHANGES.test(v.key) ? SAYS_LESS.test(said) && !into : out && !into;
 }
 
+/** Words that say already that a figure is not of now. */
+const SAYS_AHEAD = /\b(project(?:ed|ion)|forecast|estimated?|expected|would|could)\b/i;
+
 /**
  * Which figures the app computed: each number and date in the figure is one the result of the step it
- * names gave (any step, when it names none).
+ * names gave (any step, when it names none). One found only among projected values is `projected`, never
+ * computed, and its label says so.
  */
 export function markFigures(figures: { label: string; value: string; step: number | null }[] | null, steps: AskStep[]): AskFigure[] {
   const results = new Map<AskStep, Typed>();
-  const typed = (s: AskStep) => results.get(s) ?? results.set(s, resultOf(s.resultText)).get(s)!;
+  const typed = (s: AskStep) => results.get(s) ?? results.set(s, resultOf(s)).get(s)!;
   return (figures ?? []).slice(0, 20).map((f) => {
     const parts = partsOf(f.value);
     const from = f.step !== null ? steps.filter((s) => s.n === f.step) : steps;
     const said = `${f.label} ${f.value}`;
     const any = parts.numbers.length + parts.dates.length > 0;
-    const found = any ? from.find((s) => !s.error && parts.numbers.every((n) => typed(s).values.some((v) => same(n, v, said))) && parts.dates.every((is) => typed(s).dates.some(is))) : undefined;
-    return { label: f.label.slice(0, 200), value: f.value.slice(0, 100), step: f.step, computed: Boolean(found), ...(found?.href ? { href: found.href } : {}) };
+    const givenBy = (ahead: boolean) =>
+      any ? from.find((s) => !s.error && parts.numbers.every((n) => typed(s).values.some((v) => (ahead || !v.projected) && same(n, v, said))) && parts.dates.every((is) => typed(s).dates.some((d) => (ahead || !d.projected) && is(d.date)))) : undefined;
+    const now = givenBy(false);
+    const found = now ?? givenBy(true);
+    const projected = Boolean(found && !now);
+    const label = projected && !SAYS_AHEAD.test(said) ? `${f.label.slice(0, 180)} (projected)` : f.label.slice(0, 200);
+    return { label, value: f.value.slice(0, 100), step: f.step, computed: Boolean(now), ...(projected ? { projected: true as const } : {}), ...(found?.href ? { href: found.href } : {}) };
   });
 }

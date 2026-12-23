@@ -1,0 +1,321 @@
+// Ask 5 (src/server/ask-views.ts, ask-labels.ts): the seven tools that give a page's own figures. Each is
+// offered only when it has something, stays within what Ask gives a model, says what the app says, and
+// never names an identifier or a company's books; and the app itself says what an answer must carry: the
+// Self Assessment disclaimer, and that a projection is one. The demo's invented data only; no model.
+
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { openDemo, type Demo } from '../eval/demo';
+import { askAnswer, askCall } from '../eval/ask-eval';
+import { only, useModel } from '../eval/harness';
+import { scripted, scriptedMeta } from '../eval/scripted';
+import { AskService, stepSchema, systemPrompt, toAnswer } from '../src/server/ask';
+import { fitResult, markFigures } from '../src/server/ask-figures';
+import { captionOf, labelsFor } from '../src/server/ask-labels';
+import { ASK_TOOLS, runTool, TOOL_ARGS_SCHEMA, TOOL_HELP, toolsFor } from '../src/server/ask-tools';
+import { runView, SECTIONS, VIEW_TOOLS, type ViewTool } from '../src/server/ask-views';
+import { Analytics } from '../src/server/analytics';
+import { transactionId } from '../src/server/ids';
+import { checkHostTools, HOST_TOOLS, HostToolError } from '../src/server/models/tool-loop';
+import type { UnifiedModelRequest } from '../src/server/models/types';
+import { SessionLog } from '../src/server/sessions';
+import { Store } from '../src/server/store';
+import type { AskStep } from '../src/shared/ask';
+import { addDays, addMonths, today } from '../src/shared/dates';
+import { CHECK_EVERYTHING_TITLE, SA_DISCLAIMER } from '../src/shared/disclaimers';
+import { sumMoney } from '../src/shared/money';
+import { AccountSchema, TransactionSchema } from '../src/shared/schema';
+
+const LIMIT = 12_000;
+const each = VIEW_TOOLS.flatMap((tool) => SECTIONS[tool].map((section) => [tool, section] as const));
+
+let demo: Demo;
+beforeAll(async () => {
+  demo = await openDemo();
+}, 60_000);
+afterAll(() => demo?.close());
+
+const result = <T = Record<string, never>>(tool: ViewTool, args: Record<string, unknown> = {}) => runTool(demo.store, demo.analytics, tool, args).result as T;
+const step = (tool: string, result: unknown, o: Partial<AskStep> = {}): AskStep => ({ n: 1, at: '', why: '', tool, args: {}, ms: 0, said: '', resultText: `Result of step 1 (${tool}):\n${JSON.stringify(result)}`, ...o });
+
+// ─── What the model may call ─────────────────────────────────────────────────────────────────────
+
+describe('the tools', () => {
+  it('are seven more, on Ask’s own list and no other task’s', () => {
+    expect([...VIEW_TOOLS]).toEqual(['investments', 'tax_year', 'self_assessment', 'pay', 'projection', 'commitments', 'plans']);
+    expect(HOST_TOOLS.ask).toEqual([...ASK_TOOLS]);
+    for (const name of VIEW_TOOLS) {
+      expect(() => checkHostTools([{ name }], 'ask')).not.toThrow();
+      for (const task of ['monthly-review', 'insights-after-import', 'read-document'] as const) expect(() => checkHostTools([{ name }], task), `${name} for ${task}`).toThrow(/not one of the app's tools/);
+    }
+  });
+
+  it('take flat arguments, every one there and null when not used, as a local model’s grammar needs', () => {
+    const props = TOOL_ARGS_SCHEMA.properties as Record<string, { type: string[]; enum?: unknown[]; items?: { type: string } }>;
+    expect([...TOOL_ARGS_SCHEMA.required].sort()).toEqual(Object.keys(props).sort());
+    for (const [k, p] of Object.entries(props)) {
+      expect(p.type, k).toContain('null');
+      expect(p.type, k).not.toContain('object');
+      if (p.items) expect(p.items.type, k).toBe('string');
+    }
+    expect(props.section!.enum).toEqual(expect.arrayContaining(['summary', 'holdings', 'isa', 'boxes', 'payslips', 'assumptions', 'recurring', 'goals', null]));
+    expect(JSON.stringify(stepSchema())).toContain('"self_assessment"');
+  });
+
+  it('are offered only when there is something to give', async () => {
+    expect(toolsFor(demo.store, demo.analytics)).toEqual([...ASK_TOOLS]);
+    const store = await Store.open(path.join(demo.dir, 'empty'), { watch: false });
+    try {
+      expect(toolsFor(store).filter((t) => (VIEW_TOOLS as readonly string[]).includes(t))).toEqual([]);
+      const prompt = systemPrompt(8, toolsFor(store));
+      for (const t of VIEW_TOOLS) expect(prompt).not.toContain(TOOL_HELP[t]);
+      expect(prompt).not.toMatch(/The future:|tools with sections/);
+      await store.setBudgets(demo.store.budgets.slice(0, 1), 'a budget');
+      expect(store.budgets).toHaveLength(1);
+      expect(toolsFor(store).filter((t) => (VIEW_TOOLS as readonly string[]).includes(t))).toEqual(['plans']);
+    } finally {
+      store.stopWatching();
+    }
+  });
+
+  it('say what is wrong with a call, for the model to put right', () => {
+    const bad = (tool: ViewTool, args: Record<string, unknown>, says: RegExp) => {
+      expect(() => runTool(demo.store, demo.analytics, tool, args), `${tool} ${JSON.stringify(args)}`).toThrow(HostToolError);
+      expect(() => runTool(demo.store, demo.analytics, tool, args)).toThrow(says);
+    };
+    bad('plans', { section: 'boxes' }, /plans has the sections summary, budgets, goals, not "boxes"/);
+    bad('tax_year', { taxYear: 'last year' }, /must be a tax year, like "2025\/26"/);
+    bad('pay', { taxYear: '2025/28' }, /must be a tax year/);
+    bad('projection', { on: addDays(today(), -1) }, /must be a day after today/);
+    bad('projection', { on: '2999-01-01' }, /40 years at most/);
+    bad('projection', { scenario: 'best' }, /scenario must be one of "recent"/);
+    bad('plans', { month: addMonths(today(), 2).slice(0, 7) }, /not after this one/);
+    bad('investments', { accounts: ['current-account'] }, /None of these accounts is an investment/);
+    bad('investments', { accounts: ['no-such'] }, /No account with the id/);
+  });
+});
+
+// ─── What they give ──────────────────────────────────────────────────────────────────────────────
+
+describe('what they give', () => {
+  it.each(each)('%s, %s: a summary line, a page to check it on, and whole within the limit', (tool, section) => {
+    const r = runTool(demo.store, demo.analytics, tool, { section });
+    const text = JSON.stringify(r.result);
+    expect(text.length).toBeLessThan(LIMIT);
+    // Ask has nothing left to cut.
+    expect(fitResult(r.result, LIMIT)).toBe(text);
+    expect(r.summary).toMatch(/\S/);
+    expect(r.href).toMatch(/^\/(investments|accounts|tax|assumptions|projections|spending)/);
+    expect(text).not.toMatch(/undefined|NaN|\[object/);
+  });
+
+  it('the summary is what comes with no section', () => {
+    for (const tool of VIEW_TOOLS) expect(result(tool)).toEqual(result(tool, { section: 'summary' }));
+  });
+
+  it('is what the app’s own pages work out', () => {
+    const { analytics } = demo;
+    const inv = analytics.investments();
+    expect(result('investments')).toMatchObject({ totals: { value: inv.totals.value, paidIn: inv.totals.contributions, growth: inv.totals.growth, annualCharges: inv.totals.annualCharges } });
+    const isa = inv.accounts.find((a) => a.id === 'stocks-isa')!;
+    expect(result('investments', { accounts: ['stocks-isa'], section: 'returns' })).toMatchObject({ totals: { value: isa.value, growth: isa.growth }, accounts: [{ id: 'stocks-isa', growth: isa.growth, yearlyReturnPercent: Math.round(isa.xirr! * 10_000) / 100 }] });
+    const al = analytics.allowances();
+    expect(result('tax_year')).toMatchObject({ taxYear: al.taxYear.label, isa: { used: al.isa.used, remaining: al.isa.remaining }, pension: { remaining: al.pension.remaining }, savings: { interest: al.savings.interest } });
+    const sa = analytics.selfAssessment(result<{ taxYear: string }>('self_assessment').taxYear);
+    const owed = sa.taxReturn!.owed;
+    expect(sa.taxYear.end < today()).toBe(true);
+    expect(result('self_assessment')).toMatchObject({ finished: true, tax: { forTheYear: owed.liability, takenOffAlready: owed.deductedAtSource, balance: owed.balance }, stillNeededCount: sa.taxReturn!.readiness.blockers.length });
+    const pay = analytics.pay();
+    const months = pay.employers.flatMap((e) => e.months.filter((m) => m.status !== 'no-payslip'));
+    expect(result('pay')).toMatchObject({ totals: { payslipsCount: months.length, gross: sumMoney(months.map((m) => m.gross ?? 0)), tax: sumMoney(months.map((m) => m.tax ?? 0)) } });
+    const active = analytics.recurring().filter((r) => r.active);
+    expect(result('commitments')).toMatchObject({ regularPaymentsCount: active.length, costPerMonth: sumMoney(active.map((r) => r.monthlyCost)) });
+    const budgets = analytics.budgets();
+    expect(result<{ budgets: { name: string; spent: number; left: number }[] }>('plans').budgets.map((b) => [b.name, b.spent, b.left])).toEqual(budgets.lines.map((l) => [l.name, l.spent, l.left]));
+  });
+
+  it('a projection is on the day asked for, or five years on, with its low, high and every assumption', () => {
+    const on = addMonths(today(), 24);
+    const p = result<{ projected: { on: string; netWorth: { median: number; low: number; high: number } }; assumptions: { label: string }[]; today: { netWorth: { total: number } } }>('projection', { on, scenario: 'recent' });
+    expect(p.projected.on >= on && p.projected.on <= addDays(on, 31)).toBe(true);
+    expect(p.projected.netWorth.low).toBeLessThan(p.projected.netWorth.median);
+    expect(p.projected.netWorth.high).toBeGreaterThan(p.projected.netWorth.median);
+    expect(p.assumptions.map((a) => a.label)).toEqual(demo.analytics.projections({ months: 60 }).assumptions.map((a) => a.label));
+    const five = result<{ projected: { on: string } }>('projection').projected.on;
+    expect(Math.abs(Date.parse(five) - Date.parse(addMonths(today(), 60)))).toBeLessThan(45 * 86_400_000);
+  });
+
+  it('gives no identifier: not a PAYE reference, a payroll or account number, nor a document’s id', () => {
+    const { store } = demo;
+    const secrets = [
+      ...store.employments.flatMap((e) => [e.payeReference, ...(e.payrollNumbers ?? [])]),
+      ...store.figures.map((f) => f.payerReference),
+      ...store.agreements.map((a) => a.reference),
+      ...store.imports.map((i) => i.documentId),
+      ...store.allAccounts.map((a) => a.last4 && `"${a.last4}"`),
+    ].filter((x): x is string => Boolean(x));
+    expect(secrets.length).toBeGreaterThan(3);
+    for (const [tool, section] of each) {
+      const text = JSON.stringify(result(tool, { section }));
+      for (const s of new Set(secrets)) expect(text.includes(s), `${s} in ${tool} ${section}`).toBe(false);
+      expect(text, `${tool} ${section}`).not.toMatch(/\b(?:tx|doc|fig|res|asm|bal|hld|imp)_[0-9a-f]{8}/);
+    }
+  });
+
+  it('however much there is, stays within the limit by whole rows, with what is left out counted', () => {
+    // The demo's own figures with every list forty times as long: more than anyone has.
+    const longer = <T,>(v: T, key = ''): T => {
+      if (Array.isArray(v)) {
+        const list = v.map((x) => longer(x as unknown));
+        return (list.length && typeof list[0] === 'object' && !['scenarios', 'series', 'points'].includes(key) ? Array.from({ length: 40 }, () => list).flat() : list) as T;
+      }
+      if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, longer(x as unknown, k)])) as T;
+      return v;
+    };
+    const a = demo.analytics;
+    const analytics = {
+      engine: a.engine,
+      investments: () => longer(a.investments()),
+      allowances: (y?: string) => longer(a.allowances(y)),
+      selfAssessment: (y?: string) => longer(a.selfAssessment(y)),
+      pay: (y?: string) => longer(a.pay(y)),
+      earned: () => a.earned(),
+      projections: (o: object) => longer(a.projections(o)),
+      recurring: () => longer({ list: a.recurring() }).list,
+      budgets: (m?: string) => longer(a.budgets(m)),
+      goals: () => longer(a.goals()),
+    } as unknown as Analytics;
+    let counted = 0;
+    for (const [tool, section] of each) {
+      const { result: r } = runView(demo.store, analytics, tool, { section }, undefined);
+      const text = fitResult(r, LIMIT);
+      expect(text.length, `${tool} ${section}`).toBeLessThanOrEqual(LIMIT);
+      expect(() => JSON.parse(text) as unknown).not.toThrow();
+      if (/LeftOut":\d|"cut":\[/.test(text)) counted++;
+      // Its totals are there whatever was left out.
+      for (const k of ['totals', 'isa', 'tax', 'projected', 'costPerMonth']) if (k in r) expect(JSON.parse(text)).toHaveProperty(k);
+    }
+    expect(counted).toBeGreaterThan(10);
+  });
+});
+
+// ─── Yours alone ─────────────────────────────────────────────────────────────────────────────────
+
+it('a company’s own account changes nothing any of them says', async () => {
+  const other = await openDemo();
+  try {
+    const company = other.store.companies[0]!.id;
+    const all = () => each.map(([tool, section]) => JSON.stringify(runTool(other.store, other.analytics, tool, { section }).result));
+    const before = all();
+    const stamp = '2026-01-01T00:00:00+00:00';
+    await other.store.upsertAccount(AccountSchema.parse({ id: 'studio-second', name: 'Studio Second Account', type: 'savings', companyId: company, includeInNetWorth: false, institutionId: 'example-bank', createdAt: stamp, updatedAt: stamp }));
+    const row = (date: string, amount: number, description: string, category: string) => TransactionSchema.parse({ id: transactionId('studio-second', date, amount, description, 0), accountId: 'studio-second', date, amount, currency: 'GBP', description, category, categorisedBy: 'user', source: {}, createdAt: stamp });
+    await other.store.addTransactions(Array.from({ length: 12 }, (_, i) => addMonths(`${today().slice(0, 7)}-01`, -i)).flatMap((d) => [row(d, -777.77, 'STUDIO HOSTING LTD', 'software'), row(d, 333.33, 'GROSS INTEREST', 'interest'), row(d, 5555.55, 'EXAMPLE STUDIO LTD SALARY', 'salary')]), 'company rows');
+    expect(all()).toEqual(before);
+    expect(() => runTool(other.store, other.analytics, 'investments', { accounts: ['studio-second'] })).toThrow(/No account with the id/);
+  } finally {
+    await other.close();
+  }
+}, 60_000);
+
+// ─── What the app says itself ────────────────────────────────────────────────────────────────────
+
+describe('a projected figure', () => {
+  const projection = () => step('projection', result('projection'));
+  const median = () => result<{ projected: { netWorth: { median: number } } }>('projection').projected.netWorth.median;
+  const written = (n: number) => `£${n.toLocaleString('en-GB')}`;
+
+  it('is never marked computed, and says it is projected; nor is today’s, as a projection gives it', () => {
+    const now = result<{ today: { cash: number } }>('projection').today.cash;
+    const [a, b, c] = markFigures([{ label: 'Net worth in five years', value: written(median()), step: 1 }, { label: 'Projected net worth', value: written(median()), step: 1 }, { label: 'Cash', value: written(now), step: 1 }], [projection()]);
+    expect(a).toMatchObject({ computed: false, projected: true, label: 'Net worth in five years (projected)' });
+    expect(b).toMatchObject({ computed: false, projected: true, label: 'Projected net worth' });
+    expect(c).toMatchObject({ computed: false, projected: true });
+    // One the app did not give is the model's own still.
+    expect(markFigures([{ label: 'Net worth', value: '£1', step: 1 }], [projection()])[0]).toEqual({ label: 'Net worth', value: '£1', step: 1, computed: false });
+  });
+
+  it('under a projected field of any other tool is one too, dates and all, beside figures that are computed', () => {
+    const goals = result<{ goals: { name: string; saved: number; projected: { reachedBy?: string } }[] }>('plans', { section: 'goals' });
+    const g = goals.goals.find((x) => x.projected.reachedBy)!;
+    const [saved, by] = markFigures([{ label: 'Saved', value: `£${g.saved}`, step: 1 }, { label: 'Reached', value: g.projected.reachedBy!, step: 1 }], [step('plans', goals)]);
+    expect(saved).toMatchObject({ computed: true });
+    expect(saved!.projected).toBeUndefined();
+    expect(by).toMatchObject({ computed: false, projected: true, label: 'Reached (projected)' });
+  });
+
+  it('that another step computes is computed, when the answer does not say which it is from', () => {
+    const f = markFigures([{ label: 'Saved', value: '£500', step: null }], [step('projection', { today: { cash: 500 } }), step('plans', { goals: [{ saved: 500 }] }, { n: 2 })]);
+    expect(f[0]).toMatchObject({ computed: true });
+  });
+
+  it('labels the answer with the assumptions it rests on, and is not taken for one the model made up', () => {
+    const a = toAnswer({ step: 'answer', why: '', tool: null, args: null, answer: 'About that much.', figures: [{ label: 'Net worth', value: written(median()), step: 1 }], confidence: 'high', caveats: ['Its own caveat.'], cannotAnswer: false }, [projection()]);
+    expect(a.confidence).toBe('high');
+    expect(a.caveats.join()).not.toMatch(/worked out by the model itself/);
+    const label = a.labels!.find((l) => l.kind === 'projection')!;
+    expect(label.title).toBe('A projection, not a fact');
+    expect(label.assumptions!.map((x) => x.label)).toEqual(expect.arrayContaining(['Inflation (CPI)']));
+    expect(label.text).toMatch(/Inflation \(CPI\) [\d.]+% \(/);
+    expect(a.caveats).toEqual([captionOf(label), 'Its own caveat.']);
+  });
+
+  it('labels an answer that quotes one from another tool, and not one that quotes none', () => {
+    const goals = step('plans', result('plans', { section: 'goals' }));
+    expect(labelsFor([goals], [], [])).toEqual([]);
+    expect(labelsFor([goals], [], [{ projected: true }])).toMatchObject([{ kind: 'projection', text: expect.stringMatching(/Assumptions page/) as string }]);
+    expect(labelsFor([step('balances', { on: today() })])).toEqual([]);
+  });
+});
+
+describe('through Ask itself', () => {
+  /** Asks questions one after another in a conversation, of a model that follows a script and never mentions a disclaimer. */
+  async function ask(questions: string[], answer: (req: UnifiedModelRequest, call: number) => unknown) {
+    const provider = scripted(scriptedMeta(), answer);
+    await useModel(demo, 'ask', provider, { model: 'script' });
+    const workDir = path.join(demo.dir, `work-${Math.random().toString(36).slice(2)}`);
+    const sessions = new SessionLog(workDir);
+    await sessions.init({ sweep: false });
+    const service = new AskService(demo.store, demo.analytics, { ...demo.config, workDir }, sessions, undefined, only(provider));
+    await service.init({ sweep: false });
+    try {
+      let id = '';
+      for (const question of questions) {
+        id = (id ? await service.ask(id, { question }) : await service.start({ question })).id;
+        while (['queued', 'running'].includes(service.get(id)!.turns.at(-1)!.status)) await new Promise((r) => setTimeout(r, 5));
+      }
+      const turns = service.get(id)!.turns;
+      expect(turns.map((t) => t.error)).toEqual(turns.map(() => undefined));
+      return { turns, seen: provider.seen };
+    } finally {
+      service.stop();
+      sessions.stop();
+    }
+  }
+
+  it('the Self Assessment disclaimer is on every answer from the call on, whatever the model says or leaves out', async () => {
+    const plain = askAnswer('You are due some tax back.', []);
+    const { turns, seen } = await ask(['Do I owe tax for last year?', 'And is that everything?', 'What is in my current account?'], (_req, call) => [askCall('balances', {}), askCall('self_assessment', {}), plain, askCall('coverage', {}), plain, askCall('balances', {}), plain][call - 1]);
+    for (const t of turns) {
+      expect(t.answer!.labels, t.question).toMatchObject([{ kind: 'self-assessment', title: CHECK_EVERYTHING_TITLE, text: SA_DISCLAIMER }]);
+      expect(t.answer!.caveats[0]).toBe(`${CHECK_EVERYTHING_TITLE}. ${SA_DISCLAIMER}`);
+    }
+    // The model is not given back what the app added, to repeat or to argue with.
+    expect(JSON.stringify(seen.at(-1)!.history)).not.toContain('You are responsible for your return');
+  });
+
+  it('is there when the call failed, or the model says it cannot answer', async () => {
+    const { turns } = await ask(['What is my tax return like?'], (_req, call) => (call === 1 ? askCall('self_assessment', { taxYear: 'soon' }) : askAnswer('I cannot say.', [], { cannotAnswer: true })));
+    expect(turns[0]!.steps[0]!.error).toMatch(/must be a tax year/);
+    expect(turns[0]!.answer!.labels).toMatchObject([{ kind: 'self-assessment' }]);
+  });
+
+  it('a projection says it is one, and an ordinary question carries no label at all', async () => {
+    const { turns } = await ask(['What will I be worth in ten years?'], (_req, call) => (call === 1 ? askCall('projection', { on: addMonths(today(), 120) }) : askAnswer('A good deal more.', [])));
+    expect(turns[0]!.answer!.labels).toMatchObject([{ kind: 'projection' }]);
+    expect(turns[0]!.answer!.labels![0]!.assumptions!.length).toBeGreaterThan(2);
+    const usual = await ask(['What is in my accounts?'], (_req, call) => (call === 1 ? askCall('balances', {}) : askAnswer('Some money.', [])));
+    expect(usual.turns[0]!.answer!.labels).toBeUndefined();
+    expect(usual.turns[0]!.answer!.caveats).toEqual([]);
+  });
+});
