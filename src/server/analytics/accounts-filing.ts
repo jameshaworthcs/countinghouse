@@ -94,7 +94,7 @@ function assetsOf(lines: Partial<Record<string, number | undefined>>): number | 
   return given.some((v) => v !== undefined) ? given.reduce<number>((s, v) => s + (v ?? 0), 0) : undefined;
 }
 
-/** What a registrar's fee or the subscribers' shares post to: the transactions that leave a company dormant (CA 2006 s1169(2)–(3)). */
+/** What a registrar's fee or the subscribers' shares post to: the transactions that leave a company dormant (CA 2006 s1169(3)). */
 const DORMANT_LEDGERS: ReadonlySet<string> = new Set(['companies-house-fees']);
 const SUBSCRIBER_LEDGERS: ReadonlySet<string> = new Set(['share-capital', 'share-capital-unpaid']);
 
@@ -102,8 +102,9 @@ const SUBSCRIBER_LEDGERS: ReadonlySet<string> = new Set(['share-capital', 'share
  * Whether a company was dormant all period, and whether it has traded by its end, as its books show:
  *
  * - **dormant** (CA 2006 s1169): no significant accounting transaction in the period, which leaves out
- *   fees to the registrar (s1169(3)(a)) and the shares its subscribers took (s1169(2)(a): only in the
- *   period it was incorporated in). Anything else in the books, a loan from its director among it, is one;
+ *   the shares its subscribers took (s1169(3)(a): only in the period it was incorporated in) and fees to
+ *   the registrar (s1169(3)(b)). Anything else in the books, a loan from its director among it, is one; so
+ *   is a penalty for late accounts, which the Act leaves out too but the books do not tell from others;
  * - **trading** once the day it started to trade has come, or it has a sale; else never traded. That it
  *   has stopped is not something the books can tell.
  */
