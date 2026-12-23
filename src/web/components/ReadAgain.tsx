@@ -9,7 +9,7 @@ import type { ImportRecord } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money } from '../lib/format';
-import { Badge, Button, Callout, Card, StatusBadge, tableClasses } from './ui';
+import { Badge, Button, Callout, Card, StatusBadge, TableScroll, tableClasses } from './ui';
 import { PrintedList } from './PrintedValues';
 import { SessionsLink } from './SessionsLink';
 
@@ -92,7 +92,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
                 </div>
               )}
               {s.rows.some((x) => x.kind !== 'same') ? (
-                <div className="overflow-x-auto rounded-lg border border-line">
+                <TableScroll label="It could not be read again" className="rounded-lg border border-line">
                   <table className={tableClasses.table}>
                     <thead>
                       <tr>
@@ -139,7 +139,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
                         ))}
                     </tbody>
                   </table>
-                </div>
+                </TableScroll>
               ) : (
                 <div className="text-[12.5px] text-ink-3">{s.rows.length} row{s.rows.length === 1 ? '' : 's'}, all as recorded.</div>
               )}

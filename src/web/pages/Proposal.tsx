@@ -13,13 +13,11 @@ import type { ProposedChange } from '../../shared/schema';
 import { CHANGE_LABELS, ChangeBody, DecidedNotice, ProposalStatusBadge, proposedBy, useProposals, type DecidedHandoff, type DecidedState } from '../components/Proposals';
 import { Badge, Button, Callout, Card, Checkbox, Dialog, ErrorNote, Field, Kbd, Loading, PageHeader, StatusBadge, Textarea } from '../components/ui';
 import { api, useApiMutation, type ApiError } from '../lib/api';
+import { useArmed } from '../lib/arrival';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money, plural, timeAgo } from '../lib/format';
 
 const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
-
-/** How long the next proposal's buttons wait after it opens on a decision: a second click meant for the last one lands on nothing. */
-const ARRIVAL_PAUSE_MS = 1200;
 
 /** The changes you left out of each proposal, kept while you look at the others (this tab only). */
 const leftOutKey = (id: string) => `finance.proposal.leftOut.${id}`;
@@ -308,7 +306,7 @@ function ProposalPage({ id }: { id: string }) {
   });
   // Opened after you decided another: what you did, until you hide it or move on.
   const [decided, setDecided] = useState(() => (location.state as DecidedState | null)?.decided);
-  const [armed, setArmed] = useState(!decided);
+  const armed = useArmed(Boolean(decided));
   const [leaving, setLeaving] = useState(false);
   const [leaveOut, setLeaveOutState] = useState(() => readLeftOut(id));
   const [dismissing, setDismissing] = useState(false);
@@ -329,11 +327,6 @@ function ProposalPage({ id }: { id: string }) {
     // A reload does not show the note again.
     if (location.state) void navigate(`${location.pathname}${location.search}${location.hash}`, { replace: true, state: null });
   }, [location, navigate]);
-  useEffect(() => {
-    if (armed) return;
-    const t = setTimeout(() => setArmed(true), ARRIVAL_PAUSE_MS);
-    return () => clearTimeout(t);
-  }, [armed]);
 
   // Those waiting, less the ones you just decided (the list catches up a moment later).
   const gone = new Set([decided?.id, ...(decided?.alsoDone ?? []).map((d) => d.id)]);

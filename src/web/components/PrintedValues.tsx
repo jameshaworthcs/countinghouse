@@ -18,7 +18,7 @@ export function PrintedList({ printed }: { printed: PrintedValue[] }) {
               .map((p, i) => (
                 <div key={i} className="flex justify-between gap-3">
                   <dt className="min-w-0 text-ink-2">{p.label}</dt>
-                  <dd className="text-right [overflow-wrap:anywhere]">{p.value}</dd>
+                  <dd className="sensitive text-right [overflow-wrap:anywhere]">{p.value}</dd>
                 </div>
               ))}
           </dl>

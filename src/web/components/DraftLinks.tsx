@@ -3,14 +3,12 @@
 // it to. A link between two imports waiting for review becomes a transfer once both are committed.
 
 import { ArrowLeftRight, Link2, Unlink } from 'lucide-react';
-import { useState } from 'react';
 import { Link } from 'react-router';
 import type { DraftLinkView, LinkCandidate } from '../../shared/api';
 import { formatDate } from '../../shared/dates';
 import { toMinor } from '../../shared/money';
 import type { DraftTransaction, ImportRecord } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
-import { cn } from '../lib/format';
 import { Badge, Button, Callout, Dialog, EmptyState, Loading, Money } from './ui';
 
 function Other({ v, importId }: { v: DraftLinkView | LinkCandidate; importId: string }) {
@@ -84,7 +82,7 @@ export function LinkLine({ importId, row, view, onChanged }: { importId: string;
 }
 
 /** Choose what a row is the other leg of: a row waiting for review, or a recorded transaction. */
-function LinkDialog({ importId, row, onClose, onLinked }: { importId: string; row: DraftTransaction; onClose: () => void; onLinked: (r: ImportRecord) => void }) {
+export function LinkDialog({ importId, row, onClose, onLinked }: { importId: string; row: DraftTransaction; onClose: () => void; onLinked: (r: ImportRecord) => void }) {
   const q = useApi<{ candidates: LinkCandidate[] }>(['import-links', importId, row.key], `/imports/${importId}/rows/${row.key}/links`);
   const link = useApiMutation((c: LinkCandidate) => api<ImportRecord>(`/imports/${importId}/rows/${row.key}/link`, { body: c.kind === 'pending' ? { importId: c.importId, key: c.key } : { transactionId: c.transactionId } }), {
     onSuccess: (r) => {
@@ -143,19 +141,5 @@ function LinkDialog({ importId, row, onClose, onLinked }: { importId: string; ro
       )}
       {link.error && <Callout tone="bad">{link.error.message}</Callout>}
     </Dialog>
-  );
-}
-
-/** The row's button for linking it as one leg of a transfer. */
-export function LinkButton({ importId, row, linked, onLinked }: { importId: string; row: DraftTransaction; linked: boolean; onLinked: (r: ImportRecord) => void }) {
-  const [open, setOpen] = useState(false);
-  if (row.status === 'duplicate') return null;
-  return (
-    <>
-      <button type="button" className={cn('rounded p-1 hover:bg-panel-2', linked ? 'text-accent' : 'text-ink-3')} onClick={() => setOpen(true)} aria-label={linked ? 'Link to something else' : 'Link the other side of a transfer'} title={linked ? 'Link to something else' : 'Link the other side of a transfer'}>
-        <Link2 className="size-3.5" />
-      </button>
-      {open && <LinkDialog importId={importId} row={row} onClose={() => setOpen(false)} onLinked={onLinked} />}
-    </>
   );
 }
