@@ -304,6 +304,45 @@ describe('through Ask itself', () => {
     expect(JSON.stringify(seen.at(-1)!.history)).not.toContain('You are responsible for your return');
   });
 
+  it('an answer is kept whole when something else is saved while it is: a restart finds both', async () => {
+    const provider = scripted(scriptedMeta(), (_req, call) => (call % 2 ? askCall('balances', {}) : askAnswer('Fine.', [])));
+    await useModel(demo, 'ask', provider, { model: 'script' });
+    const workDir = path.join(demo.dir, 'work-race');
+    const sessions = new SessionLog(workDir);
+    await sessions.init({ sweep: false });
+    const open = async () => {
+      const s = new AskService(demo.store, demo.analytics, { ...demo.config, workDir }, sessions, undefined, only(provider));
+      await s.init({ sweep: false });
+      return s;
+    };
+    const service = await open();
+    const done = async (id: string) => {
+      while (['queued', 'running'].includes(service.get(id)!.turns.at(-1)!.status)) await new Promise((r) => setTimeout(r, 2));
+    };
+    const { id } = await service.start({ question: 'What is in my accounts?' });
+    await done(id);
+    // As the second answer is being written down, the first is marked wrong.
+    const inner = service as unknown as { save(c: { turns: { answer?: unknown }[] }): Promise<void> };
+    const save = inner.save.bind(service);
+    const others: Promise<unknown>[] = [];
+    let asked = false;
+    inner.save = (c) => {
+      const saving = save(c);
+      if (asked || !c.turns[1]?.answer) return saving;
+      asked = true;
+      others.push(service.feedback(id, service.get(id)!.turns[0]!.id, { wrong: true, note: 'An example note' }));
+      return saving;
+    };
+    await service.ask(id, { question: 'And what else is there?' });
+    await done(id);
+    await Promise.all(others);
+    expect(others).toHaveLength(1);
+    const again = await open();
+    expect(again.get(id)!.turns.map((t) => [t.status, t.error, Boolean(t.answer), t.feedback?.note])).toEqual([['answered', undefined, true, 'An example note'], ['answered', undefined, true, undefined]]);
+    for (const s of [service, again]) s.stop();
+    sessions.stop();
+  });
+
   it('is there when the call failed, or the model says it cannot answer', async () => {
     const { turns } = await ask(['What is my tax return like?'], (_req, call) => (call === 1 ? askCall('self_assessment', { taxYear: 'soon' }) : askAnswer('I cannot say.', [], { cannotAnswer: true })));
     expect(turns[0]!.steps[0]!.error).toMatch(/must be a tax year/);

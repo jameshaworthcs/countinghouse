@@ -208,6 +208,10 @@ export class AskService extends EventEmitter {
   private queue: { conversationId: string; turnId: string }[] = [];
   private running?: Running | undefined;
   private liveTimers = new Map<string, NodeJS.Timeout>();
+  /** Each conversation's latest save, which the next waits for. */
+  private readonly saves = new WeakMap<AskConversation, Promise<void>>();
+  /** Turns that are over, and how they ended, until that is on disk and shown (`answer`). */
+  private readonly ending = new Map<AskTurn, Pick<AskTurn, 'status' | 'error' | 'finishedAt'>>();
   private sweepTimer?: NodeJS.Timeout | undefined;
   readonly dir: string;
   /** Tests only: stand in for the network. */
@@ -433,9 +437,28 @@ export class AskService extends EventEmitter {
     return removed;
   }
 
-  private async save(c: AskConversation): Promise<void> {
-    const kept = { ...c, turns: c.turns.map(({ live: _live, ...t }) => t) };
-    await atomicWrite(path.join(this.dir, `${c.id}.json`), JSON.stringify(kept, null, 1), 0o600);
+  /**
+   * Write a conversation down. Its saves are made one after another, each with the conversation as it is when
+   * its own turn comes, so an older copy never lands on a newer one. A turn that is over is written as over by
+   * every save from when that is known (`ending`), whoever asked for the save.
+   */
+  private save(c: AskConversation): Promise<void> {
+    const write = async () => {
+      // Gone meanwhile (its retention ended): not to be brought back.
+      if (this.conversations.get(c.id) !== c) return;
+      const kept = {
+        ...c,
+        turns: c.turns.map((t) => {
+          const { live: _live, ...own } = t;
+          return { ...own, ...this.ending.get(t) };
+        }),
+      };
+      await atomicWrite(path.join(this.dir, `${c.id}.json`), JSON.stringify(kept, null, 1), 0o600);
+    };
+    // One that failed was its caller's to hear of: the next is made all the same.
+    const mine = (this.saves.get(c) ?? Promise.resolve()).then(write, write);
+    this.saves.set(c, mine);
+    return mine;
   }
 
   private changed(c: AskConversation, t?: AskTurn): void {
@@ -524,11 +547,13 @@ export class AskService extends EventEmitter {
     delete t.live;
     const finishedAt = nowISO();
     // On disk before anyone is told it is done: a restart in between would find it unfinished, and fail it.
+    this.ending.set(t, { ...done, finishedAt });
+    c.updatedAt = finishedAt;
     try {
-      await this.save({ ...c, updatedAt: finishedAt, turns: c.turns.map((x) => (x === t ? { ...t, ...done, finishedAt } : x)) });
+      await this.save(c);
     } finally {
       Object.assign(t, done, { finishedAt });
-      c.updatedAt = finishedAt;
+      this.ending.delete(t);
       this.changed(c, t);
     }
   }
