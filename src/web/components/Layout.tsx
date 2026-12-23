@@ -1,4 +1,5 @@
 import { ArrowLeftRight, Building2, ChartPie, Eye, EyeOff, HandCoins, Landmark, LayoutDashboard, Library, LogOut, Menu, MessageCircleQuestion, Monitor, Moon, ScrollText, Settings, Sun, Telescope, TrendingUp, Upload, Wallet, X } from 'lucide-react';
+import { Dialog } from 'radix-ui';
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 import type { CompanyBooksListItem, ImportListResponse } from '../../shared/api';
@@ -10,7 +11,7 @@ import { usePrefs } from '../lib/prefs';
 import { scrollToTop } from '../lib/scroll';
 import { useProposals } from './Proposals';
 import { GlobalDrop, GlobalPaste } from './Upload';
-import { IconButton } from './ui';
+import { IconButton, useMediaQuery } from './ui';
 
 const NAV: { to: string; label: string; icon: ReactNode; end?: boolean }[] = [
   { to: '/', label: 'Overview', icon: <LayoutDashboard className="size-[18px]" />, end: true },
@@ -86,7 +87,7 @@ function NavList({ reviewCount, running, onNavigate }: { reviewCount: number; ru
               {kept.reduce((x, c) => x + c.overdue, 0)}
             </span>
           )}
-          {n.to === '/import' && reviewCount > 0 && <span className="rounded-full bg-accent px-1.5 text-xs leading-5 font-semibold text-white tabular-nums">{reviewCount}</span>}
+          {n.to === '/import' && reviewCount > 0 && <span className="rounded-full bg-accent-fill px-1.5 text-xs leading-5 font-semibold text-white tabular-nums">{reviewCount}</span>}
           {n.to === '/sessions' && running > 0 && (
             <span className="flex items-center gap-1 text-xs text-ink-3" title={`${running} agent session${running === 1 ? '' : 's'} running`}>
               <span className="size-2 motion-safe:animate-pulse rounded-full bg-accent" aria-hidden />
@@ -106,6 +107,8 @@ export function Layout() {
   const { data } = useAppData();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
+  // Turned or widened to where the sidebar shows, there is no menu to hold the focus.
+  const sidebar = useMediaQuery('(min-width: 1024px)');
   const imports = useApi<ImportListResponse>(['imports'], '/imports', { refetchInterval: 15_000 });
   const proposals = useProposals();
   // Claude at work (a reading, a job): the live stream refreshes it as sessions start and end.
@@ -147,9 +150,33 @@ export function Layout() {
 
       {/* Top bar (mobile / tablet) */}
       <header className="no-print sticky top-0 z-30 flex items-center gap-2 border-b border-line bg-canvas/95 px-3 py-2 backdrop-blur lg:hidden">
-        <IconButton label="Menu" onClick={() => setMenuOpen(true)}>
-          <Menu className="size-5" />
-        </IconButton>
+        {/* The menu holds the focus while it is open; Escape, or a tap outside, closes it and gives it back. */}
+        <Dialog.Root open={menuOpen && !sidebar} onOpenChange={setMenuOpen}>
+          <Dialog.Trigger asChild>
+            <IconButton label="Menu">
+              <Menu className="size-5" />
+            </IconButton>
+          </Dialog.Trigger>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40 lg:hidden" />
+            <Dialog.Content aria-describedby={undefined} className="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[calc(100vw-48px)] flex-col overflow-y-auto bg-canvas px-3 py-3 shadow-xl focus:outline-none lg:hidden">
+              <div className="mb-3 flex items-center justify-between px-1">
+                <Dialog.Title className="font-semibold text-ink">Counting House</Dialog.Title>
+                <Dialog.Close asChild>
+                  <IconButton label="Close menu">
+                    <X className="size-5" />
+                  </IconButton>
+                </Dialog.Close>
+              </div>
+              <NavList reviewCount={reviewCount} running={running} onNavigate={() => setMenuOpen(false)} />
+              {data.user && (
+                <button className="mt-auto flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-ink-2 hover:bg-panel-2" onClick={() => void logout()}>
+                  <LogOut className="size-4 shrink-0" /> Sign out
+                </button>
+              )}
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
         <div className="flex items-center gap-2">
           <img src="/favicon.svg" alt="" className="size-6" />
           <span className="font-semibold text-ink">Counting House</span>
@@ -159,26 +186,6 @@ export function Layout() {
           <ThemeButton />
         </div>
       </header>
-      {menuOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
-          <div className="absolute inset-0 bg-black/40" onClick={() => setMenuOpen(false)} />
-          <div className="absolute inset-y-0 left-0 flex w-72 flex-col bg-canvas px-3 py-3 shadow-xl">
-            <div className="mb-3 flex items-center justify-between px-1">
-              <span className="font-semibold text-ink">Counting House</span>
-              <IconButton label="Close menu" onClick={() => setMenuOpen(false)}>
-                <X className="size-5" />
-              </IconButton>
-            </div>
-            <NavList reviewCount={reviewCount} running={running} onNavigate={() => setMenuOpen(false)} />
-            {data.user && (
-              <button className="mt-auto flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-ink-2 hover:bg-panel-2" onClick={() => void logout()}>
-                <LogOut className="size-4" /> Sign out
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
       <main className="px-4 pt-5 pb-16 sm:px-6 lg:ml-60 lg:px-8 lg:pt-7">
         <div className="mx-auto max-w-[1280px]">
           {/* Demo data says so on every page, so no screenshot of it can pass for anyone's real finances. */}

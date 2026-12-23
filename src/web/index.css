@@ -22,6 +22,9 @@
   --accent: #256abf;
   --accent-hover: #1c5cab;
   --accent-soft: #e6effb;
+  /* Behind white text (a primary button, a count): its own step, as the dark accent is too light for it. */
+  --accent-fill: #256abf;
+  --accent-fill-hover: #1c5cab;
   --good: #0ca30c;
   --good-ink: #006300;
   --good-soft: #e3f4e3;
@@ -48,6 +51,15 @@
   --seq-5: #256abf;
   --seq-6: #184f95;
   --seq-7: #0d366b;
+  /* The ink on each step of the ramp, at 4.5:1 or better. */
+  --seq-ink-1: #0b0b0b;
+  --seq-ink-2: #0b0b0b;
+  --seq-ink-3: #0b0b0b;
+  --seq-ink-4: #0b0b0b;
+  --seq-ink-5: #ffffff;
+  --seq-ink-6: #ffffff;
+  --seq-ink-7: #ffffff;
+  --scroll-shade: rgba(11, 11, 11, 0.16);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.04);
 }
 
@@ -65,9 +77,11 @@
   --ink-2: #c3c2b7;
   --ink-3: #9a998f;
   --ink-inverse: #0b0b0b;
-  --accent: #3987e5;
-  --accent-hover: #5598e7;
+  --accent: #5598e7;
+  --accent-hover: #6da7ec;
   --accent-soft: #16263a;
+  --accent-fill: #256abf;
+  --accent-fill-hover: #2a70c8;
   --good: #0ca30c;
   --good-ink: #3ecf3e;
   --good-soft: #10260f;
@@ -94,6 +108,14 @@
   --seq-5: #3987e5;
   --seq-6: #6da7ec;
   --seq-7: #9ec5f4;
+  --seq-ink-1: #ffffff;
+  --seq-ink-2: #ffffff;
+  --seq-ink-3: #ffffff;
+  --seq-ink-4: #000000;
+  --seq-ink-5: #000000;
+  --seq-ink-6: #000000;
+  --seq-ink-7: #000000;
+  --scroll-shade: rgba(0, 0, 0, 0.7);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
 }
 
@@ -115,6 +137,8 @@
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
   --color-accent-soft: var(--accent-soft);
+  --color-accent-fill: var(--accent-fill);
+  --color-accent-fill-hover: var(--accent-fill-hover);
   --color-good: var(--good);
   --color-good-ink: var(--good-ink);
   --color-good-soft: var(--good-soft);
@@ -197,6 +221,77 @@
 
 .scrollbar-thin {
   scrollbar-width: thin;
+}
+
+/* Over a bar of actions at the foot of the page (a review's Commit), a message sits above it, never on its buttons. */
+:root:has([data-action-bar]) .toasts {
+  bottom: 9.5rem;
+}
+
+/*
+  More to see sideways: a shadow at an edge with something past it. Two covers the colour of the
+  panel move with the content and hide the shadow at an end, so no script watches the scrolling.
+*/
+.scroll-cue {
+  background:
+    linear-gradient(to right, var(--panel) 30%, transparent) left / 36px 100% no-repeat local,
+    linear-gradient(to left, var(--panel) 30%, transparent) right / 36px 100% no-repeat local,
+    linear-gradient(to right, var(--scroll-shade), transparent) left / 12px 100% no-repeat scroll,
+    linear-gradient(to left, var(--scroll-shade), transparent) right / 12px 100% no-repeat scroll;
+}
+
+/* A table that runs to its card's edges lines its first and last columns up with the card's title. */
+.card-flush > .data-table > * > tr > :first-child,
+.card-flush > .overflow-x-auto > .data-table > * > tr > :first-child {
+  padding-left: 20px;
+}
+.card-flush > .data-table > * > tr > :last-child,
+.card-flush > .overflow-x-auto > .data-table > * > tr > :last-child {
+  padding-right: 20px;
+}
+
+/*
+  A table whose rows stack on a phone: the name with its value beside it, then everything else at the
+  full width under them, so nothing is cut off and nothing scrolls sideways. Wider screens are unchanged.
+*/
+@media (max-width: 639px) {
+  .table-stack,
+  .table-stack tbody {
+    display: block;
+  }
+  .table-stack thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .table-stack tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+    border-top: 1px solid var(--line);
+    padding: 12px 20px;
+  }
+  .table-stack > * > tr > :first-child,
+  .table-stack > * > tr > :last-child,
+  .table-stack > * > tr > td {
+    padding: 0 !important;
+  }
+  .table-stack td {
+    grid-column: 1 / -1;
+    min-width: 0;
+    border: 0;
+    text-align: left;
+    white-space: normal;
+  }
+  .table-stack tr:has(> [data-cell='value']) > td:first-child {
+    grid-column: 1;
+  }
+  .table-stack td[data-cell='value'] {
+    grid-column: 2;
+    text-align: right;
+  }
 }
 
 @media print {
