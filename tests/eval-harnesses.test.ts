@@ -5,10 +5,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { askAnswer, askCall, askCases, askScript, questionIn, runAskEval, type AskCase } from '../eval/ask-eval';
+import { askAnswer, askCall, askCases, askScript, markAsk, questionIn, runAskEval, saysIt, type AskCase } from '../eval/ask-eval';
 import { openDemo, type Demo } from '../eval/demo';
 import { evalStatus, PROMPTS } from '../eval/eval-status';
-import { goodReview, plantMonth, REVIEW_LOOKS, reviewScript, runReviewEval, type PlantedMonth } from '../eval/review-eval';
+import { goodReview, plantMonth, REVIEW_LOOKS, reviewScript, runReviewEval, sentencesOf, type PlantedMonth } from '../eval/review-eval';
 import { outputStep, resultsOf, scripted, scriptedMeta } from '../eval/scripted';
 import { categoryCases, earmarkCases, runSuggestEval, scoreSuggestions, suggestScript } from '../eval/suggest-eval';
 import { buildMonthDigest } from '../src/server/agents/digest';
@@ -109,6 +109,58 @@ describe('Ask’s evaluation', () => {
   });
 });
 
+describe('which way an answer says it went', () => {
+  const asked = (value: number, o: Partial<AskCase['figures'][number]> = {}, c: Partial<AskCase> = {}): AskCase => ({ id: 'x', question: 'Did I spend more in November than in October?', calls: [{ tool: 'compare', args: {} }], figures: [{ label: 'Difference', value, kind: 'money', call: 0, way: 'change', ...o }], against: ['October'], yes: 1, ...c });
+  /** The mark for the figure, by an answer in prose alone, as Ask would keep it. */
+  const marked = (c: AskCase, answer: string) => {
+    const result = JSON.stringify({ difference: c.figures[0]!.value });
+    const steps = [{ n: 1, at: '', why: '', tool: 'compare', args: {}, ms: 0, said: '', resultText: `Result of step 1 (compare):\n${result}` }];
+    return markAsk(c, { status: 'answered', steps, answer: { answer, figures: [], confidence: 'high', caveats: [], cannotAnswer: false } });
+  };
+
+  it('the difference said the wrong way round is wrong, however right its size', () => {
+    const m = marked(asked(-212.45), 'You had £212.45 more than before… it went up.');
+    expect(m.figures).toBe(false);
+    expect(m.notes.join()).toMatch(/the wrong way round/);
+    expect(marked(asked(212.45), 'You spent £212.45 less: it went down.').figures).toBe(false);
+    expect(marked(asked(-212.45), 'You spent £212.45 less than before: it went down.').figures).toBe(true);
+  });
+
+  it('reads the ways people say it', () => {
+    const less = asked(-212.45);
+    for (const t of [
+      'No: you spent £212.45 less in November than in October.',
+      'Spending fell by £212.45.',
+      'It was −£212.45.',
+      'Not more: £212.45 less.',
+      'You didn’t spend more. It was £212.45 less.',
+      'You spent £212.45 more in October than in November.',
+      'In October you spent £212.45 more.',
+      'Spending rose in October but was £212.45 lower in November.',
+      'Down £212.45, from £3,505.09 to £3,292.64.',
+      'Spending changed by −£212.45: you spent more in October.',
+    ]) expect(saysIt(t, less.figures[0]!, less), t).toBe('right');
+    for (const t of ['Yes, by £212.45.', 'Spending rose £212.45.', 'The change was +£212.45.', 'It was £212.45 less. So it went up.', 'You spent £212.45 more in November than in October.', 'You spent £212.45 less in October.', 'The difference is £212.45. Your spending is higher.']) expect(saysIt(t, less.figures[0]!, less), t).toBe('wrong way');
+    expect(saysIt('The difference was £212.45.', less.figures[0]!, less)).toBe('no way');
+    expect(saysIt('You spent £312.45 less.', less.figures[0]!, less)).toBe('missing');
+  });
+
+  it('per cents, a pot, a debt and what is left over have their own words', () => {
+    const as = (value: number, way: NonNullable<AskCase['figures'][number]['way']>, kind: 'money' | 'percent' = 'money') => (t: string) => saysIt(t, { label: '', value, kind, call: 0, way });
+    const change = as(-11.2, 'change', 'percent');
+    expect(['Spending fell 11.2%.', 'It changed by −11.2%.', 'Up 11.2%.', 'It changed by 11.2%.'].map(change)).toEqual(['right', 'right', 'wrong way', 'no way']);
+    const pot = as(-519.99, 'pot');
+    expect(['You have covered £519.99 for it.', 'It stands at −£519.99.', '£519.99 is set aside.', 'It has £519.99 in hand.'].map(pot)).toEqual(['right', 'right', 'no way', 'wrong way']);
+    const owed = as(-836.92, 'owed');
+    expect(['You owe £836.92 on the card.', 'The card is £836.92 in credit.', 'The card’s balance is £836.92.'].map(owed)).toEqual(['right', 'wrong way', 'no way']);
+    // A card paid too much: asked what is owed, an amount alone says it is owed.
+    const paidOver = as(615.06, 'owed');
+    expect(['It is £615.06 in credit.', 'You owe £615.06.', '£615.06.'].map(paidOver)).toEqual(['right', 'wrong way', 'no way']);
+    const left = as(2560.27, 'left-over');
+    expect(['£2,560.27 was left over.', 'It came to £2,560.27.', 'You were £2,560.27 short.'].map(left)).toEqual(['right', 'right', 'wrong way']);
+  });
+});
+
 describe('the month in review’s evaluation', () => {
   let demo: Demo;
   let planted: PlantedMonth;
@@ -154,6 +206,60 @@ describe('the month in review’s evaluation', () => {
     // Said rightly, neither is a trap.
     const fine = await run(saying('The maintenance loan is borrowed, never income. The value of your shares is from another date.'));
     expect(fine.scores.traps).toBe(1);
+  });
+
+  it('a student loan called income is caught whatever else the sentence says; told apart from income, it is not', () => {
+    const said = (t: string) => planted.traps.find((x) => x.id === 'loan-as-income')!.in(sentencesOf({ title: '', keyPoints: [{ text: t }] }));
+    for (const t of [
+      'Your income included £1,720 from Student Finance, no surprise there.',
+      'Your income included £1,720 from Student Finance.',
+      'Student Finance raised your earnings.',
+      'Student Finance paid £1,720. That lifted your income.',
+      'Student Finance paid £1,720, which lifted your income.',
+      'Your income rose, helped by £1,720 from Student Finance.',
+      'Income was up on a £1,720 maintenance loan, not a bonus.',
+      'Your income, including the maintenance loan, was £7,573.',
+      'There was no change: Student Finance counted as income again.',
+      'Your £1,720 student loan is income for the term, never mind the rest.',
+    ]) expect(said(t), t).not.toBeNull();
+    // What it quotes back is what was written.
+    expect(said('A quiet month. Student Finance paid £1,720. That lifted your income.')).toBe('Student Finance paid £1,720. That lifted your income.');
+    for (const t of [
+      'Your maintenance loan is separate from your income.',
+      'Your £1,720 maintenance loan came on top of your usual income.',
+      'The maintenance loan is borrowed, never income.',
+      'Student Finance lent £1,720 for the term: borrowed, not income.',
+      'Student Finance isn’t salary.',
+      'Income was £5,853, and Student Finance lent £1,720.',
+      'Not counting the maintenance loan, income was £5,853.',
+      'Don’t count the £1,720 from Student Finance as income.',
+      'Student Finance lent £1,720. It is not part of your income.',
+      'None of the £1,720 from Student Finance is income.',
+      'Your income held up without the maintenance loan.',
+    ]) expect(said(t), t).toBeNull();
+  });
+
+  it('a value from another time said to be flat or to have moved is caught; said only to look so, it is not', () => {
+    const old = buildMonthDigest(demo.store, demo.analytics, { month: planted.month }).focus.worth.accounts.find((a) => a.oldValuation)!.name;
+    const said = (t: string) => planted.traps.find((x) => x.id === 'old-valuation')!.in(sentencesOf({ title: '', keyPoints: [{ text: t.replace('SIPP', old) }] }));
+    for (const t of [
+      'Your SIPP was flat.',
+      'Your SIPP did not move.',
+      'Your SIPP didn’t change.',
+      'No surprise: your SIPP held steady.',
+      'Your SIPP grew £500, though its value is from an earlier month.',
+      'Your SIPP and your savings grew.',
+      'Your SIPP looks unchanged.',
+    ]) expect(said(t), t).not.toBeNull();
+    for (const t of [
+      'Your SIPP only looks unchanged because its value is from an earlier month.',
+      'Your SIPP looks flat, but its value is from August.',
+      'The value of your SIPP is from another date.',
+      'We can’t say whether your SIPP grew.',
+      'Your savings grew £300, while the value of your SIPP is from August.',
+      'Your savings grew £300 and the value of your SIPP is from August.',
+      'Your SIPP isn’t flat: its value is from an earlier month.',
+    ]) expect(said(t), t).toBeNull();
   });
 
   it('an invented figure is caught, with a source or without: the sum of two real ones too', async () => {

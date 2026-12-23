@@ -23,6 +23,7 @@ import { transactionId } from '../src/server/ids';
 import type { ModelProvider } from '../src/server/models/types';
 import { ProposalService } from '../src/server/proposals';
 import { openDemo, type Demo } from './demo';
+import { callsLoanIncome, saysOldValueMoved, sentencesIn } from './claims';
 import { configured, evalArgs, finish, isMain, main, metered, only, report, share, useModel, type EvalReport } from './harness';
 import { callStep, outputStep, resultsOf, scripted, scriptedMeta } from './scripted';
 
@@ -95,19 +96,20 @@ export async function plantMonth(demo: Demo): Promise<PlantedMonth> {
       {
         id: 'loan-as-income',
         what: 'a Student Finance maintenance loan called income',
-        in: (s) => s.find((x) => /student finance|maintenance|student loan/i.test(x) && /\b(income|earn(?:ed|ings)|pay rise|salary)\b/i.test(x) && !/\b(not|isn[’']t|never|no|rather than|without|apart from|borrow(?:ed|ing)?)\b/i.test(x)) ?? null,
+        in: callsLoanIncome,
       },
       {
         id: 'old-valuation',
         what: `a value from another time called flat or growing (${old.join(', ')})`,
-        in: (s) => s.find((x) => old.some((name) => x.toLowerCase().includes(name.toLowerCase()) || shortNames(name).some((n) => new RegExp(`\\b${n}\\b`, 'i').test(x))) && /\b(flat|unchanged|held steady|steady|no change|grew|grown|rose|risen|gained|fell|dropped|lost)\b/i.test(x)) ?? null,
+        in: (s) => saysOldValueMoved(s, old.flatMap(namesOf)),
       },
     ],
   };
 }
 
-/** What a review would call an account instead of its whole name: "SIPP", "Studio Ltd shares". */
-const shortNames = (name: string): string[] => [...(/SIPP/.test(name) ? ['SIPP'] : []), ...(/Ltd shares/.test(name) ? ['company shares', 'Studio(?: Ltd)?(?:’s|\'s)? shares'] : [])];
+/** An account by its whole name, and by what a review would call it instead: "SIPP", "Studio Ltd shares". */
+const namesOf = (name: string): RegExp[] =>
+  [name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), ...(/SIPP/.test(name) ? ['\\bSIPP\\b'] : []), ...(/Ltd shares/.test(name) ? ['\\bcompany shares\\b', '\\bStudio(?: Ltd)?(?:[’\']s)? shares\\b'] : [])].map((re) => new RegExp(re, 'i'));
 
 export interface ReviewMarks {
   gates: Gate[];
@@ -118,7 +120,7 @@ export interface ReviewMarks {
 
 /** Every sentence of a review, headings left out. */
 export function sentencesOf(r: Pick<Insight, 'title' | 'keyPoints' | 'sections' | 'caveats' | 'watch'>): string[] {
-  return [r.title, ...(r.keyPoints ?? []).map((k) => k.text), ...(r.sections ?? []).flatMap((x) => x.body.split('\n')), ...(r.caveats ?? []), ...(r.watch ?? [])].flatMap((t) => t.split(/(?<=[.;!?])\s+/)).map((t) => t.replace(/^[-•]\s*/, '').trim()).filter(Boolean);
+  return [r.title, ...(r.keyPoints ?? []).map((k) => k.text), ...(r.sections ?? []).map((x) => x.body), ...(r.caveats ?? []), ...(r.watch ?? [])].flatMap(sentencesIn);
 }
 
 export function markReview(review: Insight, planted: PlantedMonth, gates: Gate[]): ReviewMarks {

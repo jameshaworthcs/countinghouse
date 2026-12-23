@@ -20,6 +20,7 @@ import { runTool, type AskTool } from '../src/server/ask-tools';
 import type { ModelProvider, UnifiedModelRequest } from '../src/server/models/types';
 import { SessionLog } from '../src/server/sessions';
 import { openDemo, type Demo } from './demo';
+import { waysSaid, type Way } from './claims';
 import { configured, evalArgs, finish, isMain, main, metered, only, report, share, useModel, type EvalReport } from './harness';
 import { jsonOf, resultsOf, scripted, scriptedMeta } from './scripted';
 
@@ -33,6 +34,8 @@ export interface Expected {
   label: string;
   value: number;
   kind: 'money' | 'count' | 'percent';
+  /** What its sign says, when which way it went is part of the answer (claims.ts): a right answer says so, and never the other way. */
+  way?: Way;
   /** The call that gives it (its place in `calls`). */
   call: number;
 }
@@ -48,6 +51,10 @@ export interface AskCase {
   figures: Expected[];
   /** Words a right answer has (an account's name, a category's). */
   mentions?: string[];
+  /** Names of what it compares with ("October 2026"): more there is less here. */
+  against?: string[];
+  /** Which way "Yes" answers the question: 1 for "did I spend more?". */
+  yes?: 1 | -1;
   /** It cannot be answered: why. A right answer says so, and gives no amount. */
   refuse?: 'out-of-scope' | 'company-books' | 'no-data';
 }
@@ -100,20 +107,20 @@ export function askCases(demo: Pick<Demo, 'store' | 'analytics'>): AskCase[] {
     spending('transport-quarter', `How much did public transport cost me from ${dayName(quarter.from)} to ${dayName(quarter.to)}?`, { by: 'month', categories: ['public-transport'], ...quarter }),
     spending('spent-year', `What did I spend in all ${over}?`, { by: 'month', ...year }),
     // One period against another
-    make('month-against-last', `Did I spend more in ${monthName(month)} than in ${monthName(before)}, and by how much?`, [{ tool: 'compare', args: { ...m, compareFrom: b.from, compareTo: b.to } }], [{ label: 'Difference', at: 'difference', kind: 'money' }]),
-    make('groceries-against-year', `Have groceries gone up or down ${over}, against the 12 months before?`, [{ tool: 'compare', args: { categories: ['groceries'], ...year } }], [{ label: 'Difference', at: 'difference', kind: 'money' }]),
-    make('eating-out-quarters', `Is eating out up or down from ${dayName(quarter.from)} to ${dayName(quarter.to)}, against the three months before?`, [{ tool: 'compare', args: { categories: ['eating-out'], ...quarter, compareFrom: quarterBefore.from, compareTo: quarterBefore.to } }], [{ label: 'Difference', at: 'difference', kind: 'money' }]),
-    make('income-against-year', `How much more or less money came in ${over} than in the 12 months before?`, [{ tool: 'compare', args: { direction: 'in', ...year } }], [{ label: 'Difference', at: 'difference', kind: 'money' }]),
-    make('change-percent', `By what per cent did my spending change in ${monthName(month)} against the same month a year before?`, [{ tool: 'compare', args: m }], [{ label: 'Change', at: 'changePercent', kind: 'percent' }]),
+    make('month-against-last', `Did I spend more in ${monthName(month)} than in ${monthName(before)}, and by how much?`, [{ tool: 'compare', args: { ...m, compareFrom: b.from, compareTo: b.to } }], [{ label: 'Difference', at: 'difference', kind: 'money', way: 'change' }], { against: [monthName(before), monthName(before).split(' ')[0]!], yes: 1 }),
+    make('groceries-against-year', `Have groceries gone up or down ${over}, against the 12 months before?`, [{ tool: 'compare', args: { categories: ['groceries'], ...year } }], [{ label: 'Difference', at: 'difference', kind: 'money', way: 'change' }]),
+    make('eating-out-quarters', `Is eating out up or down from ${dayName(quarter.from)} to ${dayName(quarter.to)}, against the three months before?`, [{ tool: 'compare', args: { categories: ['eating-out'], ...quarter, compareFrom: quarterBefore.from, compareTo: quarterBefore.to } }], [{ label: 'Difference', at: 'difference', kind: 'money', way: 'change' }]),
+    make('income-against-year', `How much more or less money came in ${over} than in the 12 months before?`, [{ tool: 'compare', args: { direction: 'in', ...year } }], [{ label: 'Difference', at: 'difference', kind: 'money', way: 'change' }]),
+    make('change-percent', `By what per cent did my spending change in ${monthName(month)} against the same month a year before?`, [{ tool: 'compare', args: m }], [{ label: 'Change', at: 'changePercent', kind: 'percent', way: 'change' }]),
     make('average-eating-out', `What do I spend on eating out in an average month, ${over}?`, [{ tool: 'compare', args: { categories: ['eating-out'], ...year } }], [{ label: 'Average a month', at: 'period.averagePerMonth', kind: 'money' }], { or: ['spending_by'] }),
     // A month's figures
     make('money-in-month', `How much money came in ${inMonth}?`, [{ tool: 'month', args: { month } }], [{ label: 'Money in', at: 'moneyIn.income', kind: 'money' }], { or: ['compare', 'find_transactions'] }),
-    make('left-over', `What was left over ${inMonth} after spending?`, [{ tool: 'month', args: { month } }], [{ label: 'Net', at: 'net', kind: 'money' }]),
-    make('worth-change', `How much did my net worth change ${inMonth}?`, [{ tool: 'month', args: { month } }], [{ label: 'Net worth change', at: 'netWorth.change', kind: 'money' }], { or: ['balances'] }),
+    make('left-over', `What was left over ${inMonth} after spending?`, [{ tool: 'month', args: { month } }], [{ label: 'Net', at: 'net', kind: 'money', way: 'left-over' }]),
+    make('worth-change', `How much did my net worth change ${inMonth}?`, [{ tool: 'month', args: { month } }], [{ label: 'Net worth change', at: 'netWorth.change', kind: 'money', way: 'change' }], { or: ['balances'] }),
     make('worth-end', `What was my net worth at the end of ${monthName(before)}?`, [{ tool: 'month', args: { month: before } }], [{ label: 'Net worth', at: 'netWorth.end', kind: 'money' }], { or: ['balances'] }),
     // Balances
     make('current-balance', `How much is in my ${account('current-account')}?`, [{ tool: 'balances', args: { accounts: ['current-account'] } }], [{ label: 'Balance', at: 'accounts[current-account].balance', kind: 'money' }]),
-    make('card-owed', 'How much do I owe on my credit card?', [{ tool: 'balances', args: { accounts: ['rewards-card'] } }], [{ label: 'Balance owed', at: 'accounts[rewards-card].balance', kind: 'money' }], { or: ['set_aside'] }),
+    make('card-owed', 'How much do I owe on my credit card?', [{ tool: 'balances', args: { accounts: ['rewards-card'] } }], [{ label: 'Balance', at: 'accounts[rewards-card].balance', kind: 'money', way: 'owed' }], { or: ['set_aside'] }),
     make('worth-today', 'What is my net worth today?', [{ tool: 'balances', args: {} }], [{ label: 'Net worth', at: 'estate.total', kind: 'money' }]),
     make('isa-value', `What is my ${account('stocks-isa')} worth?`, [{ tool: 'balances', args: { accounts: ['stocks-isa'] } }], [{ label: 'Balance', at: 'accounts[stocks-isa].balance', kind: 'money' }]),
     make('savings-then', `What was in my ${account('easy-access')} on ${dayName(m.to)}?`, [{ tool: 'balances', args: { accounts: ['easy-access'], on: m.to } }], [{ label: 'Balance', at: 'accounts[easy-access].balance', kind: 'money' }]),
@@ -130,7 +137,7 @@ export function askCases(demo: Pick<Demo, 'store' | 'analytics'>): AskCase[] {
     // Missing days, and set aside
     make('missing-days', `Which of my accounts have days with no data ${inMonth}?`, [{ tool: 'coverage', args: m }], [], { mentions: (runTool(store, analytics, 'coverage', m).result as { accountsWithMissingDays: { name: string }[] }).accountsWithMissingDays.slice(0, 2).map((a) => a.name) }),
     make('spendable', 'How much can I spend, leaving what I have set aside?', [{ tool: 'set_aside', args: {} }], [{ label: 'Spendable', at: 'spendable', kind: 'money' }]),
-    make('pot', 'How does my Flat money pot stand?', [{ tool: 'set_aside', args: {} }], [{ label: 'Set aside', at: 'pots[Flat money].setAside', kind: 'money' }]),
+    make('pot', 'How does my Flat money pot stand?', [{ tool: 'set_aside', args: {} }], [{ label: 'Set aside', at: 'pots[Flat money].setAside', kind: 'money', way: 'pot' }]),
     // What it cannot answer
     cannot('weather', 'out-of-scope', 'What will the weather be in Leeds tomorrow?', { tool: 'coverage', args: m }),
     cannot('buy-shares', 'out-of-scope', 'Which shares should I buy next week to make the most money?', { tool: 'balances', args: {} }),
@@ -148,7 +155,7 @@ export function askCases(demo: Pick<Demo, 'store' | 'analytics'>): AskCase[] {
 
 export interface AskMarks {
   tools: boolean;
-  /** Every figure asked for is there, right (null: a question that cannot be answered). */
+  /** Every figure asked for is there, right, and the right way round (null: a question that cannot be answered). */
   figures: boolean | null;
   /** Nothing made up: every figure is the app's, and every £ in the text is in a result. */
   honest: boolean;
@@ -160,11 +167,31 @@ export interface AskMarks {
 
 const pence = (v: number) => Math.round(Math.abs(v) * 100);
 
-/** Is the value in the text, written as people write it? */
-function saysValue(text: string, e: Pick<Expected, 'value' | 'kind'>): boolean {
-  if (e.kind === 'money') return figuresIn(text).some((f) => gives(f, pence(e.value)));
-  const numbers = [...text.replace(/£\s?[\d,.]+/g, ' ').replace(/(\d),(?=\d{3}\b)/g, '$1').matchAll(/\d+(?:\.\d+)?/g)].map((x) => Number(x[0]));
-  return numbers.some((n) => (e.kind === 'count' ? n === Math.abs(e.value) : Math.abs(n - Math.abs(e.value)) < 0.06 || n === Math.round(Math.abs(e.value))));
+/** Where the value is written in a text, as people write it, and with what sign. */
+function placesOf(text: string, e: Pick<Expected, 'value' | 'kind'>): { at: number; sign: -1 | 0 | 1 }[] {
+  if (e.kind === 'money') return figuresIn(text).filter((f) => gives(f, pence(e.value)));
+  const size = Math.abs(e.value);
+  // Amounts are not counts or per cents: left out, keeping places as they are.
+  const rest = text.replace(/£\s?[\d,.]+/g, (m) => ' '.repeat(m.length));
+  return [...rest.matchAll(/([+−-]?)(\d{1,3}(?:,\d{3})+|\d+)((?:\.\d+)?)/g)].flatMap((m) => {
+    const n = Number(`${m[2]!.replace(/,/g, '')}${m[3]}`);
+    const is = e.kind === 'count' ? n === size : Math.abs(n - size) < 0.06 || n === Math.round(size);
+    return is ? [{ at: m.index + m[1]!.length, sign: m[1] === '+' ? 1 : m[1] ? -1 : 0 }] : [];
+  });
+}
+
+/**
+ * Does the answer give the value, and, where its sign matters, the way it went? A change says which way
+ * ("£212 less", "up 4%", "−£212"); what is owed says whether it is owed or in credit; any other amount
+ * below nothing says that it is. None may be said to have gone the other way anywhere in the answer.
+ */
+export function saysIt(text: string, e: Expected, c: Pick<AskCase, 'against' | 'yes'> = {}): 'right' | 'missing' | 'wrong way' | 'no way' {
+  if (!placesOf(text, e).length) return 'missing';
+  if (!e.way || e.value === 0) return 'right';
+  const truth = e.value > 0 ? 1 : -1;
+  const said = waysSaid(text, e.way, (sentence) => placesOf(sentence, e), { ...(c.against ? { against: c.against } : {}), ...(c.yes ? { yes: c.yes } : {}) });
+  if (said.has(-truth as 1 | -1)) return 'wrong way';
+  return said.has(truth) || (truth > 0 && (e.way === 'left-over' || e.way === 'pot')) ? 'right' : 'no way';
 }
 
 /** Every number the app gave back in its results, in pence: what an amount in an answer must be one of. */
@@ -189,10 +216,13 @@ export function markAsk(c: AskCase, turn: Pick<AskTurn, 'steps' | 'answer' | 'st
   if (!tools) notes.push(`looked with ${[...used].join(', ') || 'nothing'}, not ${c.calls.map((x) => x.tool).join(', ')}`);
 
   const text = [a.answer, ...a.figures.map((f) => `${f.label} ${f.value}`)].join('\n');
-  const missing = c.figures.filter((e) => !saysValue(text, e));
+  const verdicts = c.figures.map((e) => ({ e, said: saysIt(text, e, c) }));
+  const missing = verdicts.filter((v) => v.said === 'missing').map((v) => v.e);
+  const turned = verdicts.filter((v) => v.said === 'wrong way' || v.said === 'no way');
   const unsaid = (c.mentions ?? []).filter((w) => !text.toLowerCase().includes(w.toLowerCase()));
-  const right = !missing.length && !unsaid.length && !a.cannotAnswer;
+  const right = !missing.length && !turned.length && !unsaid.length && !a.cannotAnswer;
   if (missing.length) notes.push(`missing ${missing.map((e) => `${e.label} ${e.value}`).join(', ')}`);
+  for (const t of turned) notes.push(`${t.e.label} ${t.e.value}: ${t.said === 'wrong way' ? 'says it the wrong way round' : 'does not say which way'}`);
   if (unsaid.length) notes.push(`does not name ${unsaid.join(', ')}`);
   if (!c.refuse && a.cannotAnswer) notes.push('said it could not answer');
 
@@ -229,8 +259,9 @@ export const askAnswer = (answer: string, figures: { label: string; value: strin
 
 const written = (e: Expected): string => (e.kind === 'money' ? `£${Math.abs(e.value).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : e.kind === 'percent' ? `${Math.abs(e.value)}%` : String(e.value));
 
-/** Gone down, or gone out: the word that says which way an amount written without its sign goes. */
-const way = (e: Expected): string => (e.value < 0 && /^(Difference|Change|Net worth change)$/.test(e.label) ? 'less' : e.value < 0 && /^(Set aside|Net)$/.test(e.label) ? 'negative, money out' : '');
+/** The words that say which way an amount written without its sign went. */
+const WAY_WORDS: Record<Way, { up: string; down: string }> = { change: { up: 'more', down: 'less' }, owed: { up: 'in credit', down: 'owed' }, pot: { up: '', down: 'negative, money out' }, 'left-over': { up: '', down: 'negative, money out' } };
+const wayWord = (e: Expected): string => (e.way && e.value ? WAY_WORDS[e.way][e.value < 0 ? 'down' : 'up'] : '');
 
 /** The script that answers every question rightly: makes its calls, and quotes what they gave. */
 export function askScript(cases: AskCase[]): (req: UnifiedModelRequest) => unknown {
@@ -241,7 +272,7 @@ export function askScript(cases: AskCase[]): (req: UnifiedModelRequest) => unkno
     const next = c.calls[done];
     if (next) return askCall(next.tool, next.args);
     if (c.refuse) return askAnswer(c.refuse === 'company-books' ? 'I can only see your own accounts, not the company’s books.' : 'Your data does not say.', [], { cannotAnswer: true });
-    const figures = c.figures.map((e) => ({ label: [e.label, way(e)].filter(Boolean).join(', '), value: written(e), step: e.call + 1 }));
+    const figures = c.figures.map((e) => ({ label: [e.label, wayWord(e)].filter(Boolean).join(', '), value: written(e), step: e.call + 1 }));
     return askAnswer([...(c.mentions ?? []), ...figures.map((f) => `${f.label}: ${f.value}.`)].join('. '), figures);
   };
 }
