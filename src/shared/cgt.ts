@@ -1,0 +1,602 @@
+// UK Capital Gains Tax on shares and funds (docs/FORMULAS.md §23, docs/UK_RULES.md "Capital gains"): which
+// shares a sale is of, what they cost, and the tax on a year's gains. Pure: the store's side, which reads
+// trades, exchange rates and your own records into it, is src/server/analytics/cgt.ts.
+//
+// Units are integers (`UNIT_SCALE` to one share) and money integer pence, so a fraction of a share never
+// drifts however often it is split or matched. A figure is rounded once, where a cost is divided by units.
+//
+// Nothing is guessed. Units with no recorded purchase, a purchase with no known cost or a change to a
+// holding that cannot be read leave the gain unknown (null), never a cost of £0.
+
+import { addDays, formatDate, type ISODate } from './dates';
+import { taxYearParams, type TaxYear } from './uk';
+
+// ─── Units ───────────────────────────────────────────────────────────────────────────────────────
+
+/** Units of a holding, as an integer: ten decimal places, as many as any platform prints (Trading 212). */
+export type Units = bigint;
+const UNIT_PLACES = 10;
+export const UNIT_SCALE: Units = 10n ** BigInt(UNIT_PLACES);
+
+/** A number of units, by its decimal digits as printed and never through a multiplication: 0.1 is exactly a tenth. */
+export function toUnits(n: number): Units {
+  if (!Number.isFinite(n) || Math.abs(n) >= 1e15) throw new RangeError(`Not a number of units (${n})`);
+  const plain = Math.abs(n).toString();
+  const [whole = '0', fraction = ''] = (plain.includes('e') ? Math.abs(n).toFixed(20) : plain).split('.');
+  const kept = BigInt(whole + fraction.slice(0, UNIT_PLACES).padEnd(UNIT_PLACES, '0')) + (Number(fraction[UNIT_PLACES] ?? 0) >= 5 ? 1n : 0n);
+  return n < 0 ? -kept : kept;
+}
+
+/** Units as a decimal number in words: "12.5". */
+export function unitsText(u: Units): string {
+  const digits = (u < 0n ? -u : u).toString().padStart(UNIT_PLACES + 1, '0');
+  const fraction = digits.slice(-UNIT_PLACES).replace(/0+$/, '');
+  return `${u < 0n ? '-' : ''}${digits.slice(0, -UNIT_PLACES)}${fraction ? `.${fraction}` : ''}`;
+}
+export const fromUnits = (u: Units): number => Number(unitsText(u));
+
+/** round(a × b ÷ c), half away from zero, whatever their size. `c` is more than 0. */
+function mulDiv(a: bigint, b: bigint, c: bigint): bigint {
+  if (c <= 0n) throw new RangeError('mulDiv takes a divisor more than 0');
+  const n = a * b;
+  const [abs, sign] = n < 0n ? [-n, -1n] : [n, 1n];
+  return (sign * (2n * abs + c)) / (2n * c);
+}
+
+/** What `u` of `of` units come to of an amount in pence, to the nearest penny. */
+export const partOf = (minor: number, u: Units, of: Units): number => Number(mulDiv(BigInt(minor), u, of)) || 0;
+
+/** Units at a split's ratio. */
+const atRatio = (u: Units, to: bigint, from: bigint): Units => mulDiv(u, to, from);
+
+/** Your share of units on a joint account (0.5 for half). */
+export const shareOfUnits = (u: Units, share: number): Units => (share === 1 ? u : mulDiv(u, toUnits(share), UNIT_SCALE));
+
+/**
+ * How far short of a sale the units held may be for it to be of all of them: what rounding units to the last
+ * place printed leaves, a millionth of the sale and never more than a millionth of a share.
+ */
+const dustOf = (u: Units): Units => {
+  const part = u / 1_000_000n;
+  return part < UNIT_DUST ? part : UNIT_DUST;
+};
+export const UNIT_DUST: Units = UNIT_SCALE / 1_000_000n;
+
+/**
+ * The ratio of a split from the units before and after it, as whole numbers: the simplest that both numbers
+ * allow, given the last places they were rounded at. 0.3333333333 becoming 1.3333333332 is 4 for 1. Undefined
+ * for one that is no split's (105 shares becoming 10, with the half paid in cash): nobody splits 21 for 2.
+ */
+export function splitRatio(before: number, after: number): { to: number; from: number } | undefined {
+  if (!(before > 0) || !(after > 0)) return undefined;
+  const slack = 5e-9;
+  const [low, high] = [(after - slack) / (before + slack), (after + slack) / Math.max(before - slack, before / 2)];
+  for (let from = 1; from <= SPLIT_LIMIT; from++) {
+    const to = Math.max(1, Math.ceil(low * from - 1e-12));
+    if (to <= high * from + 1e-12) return from === 1 || to === 1 || Math.max(to, from) <= SPLIT_ODD ? { to, from } : undefined;
+  }
+  return undefined;
+}
+/** No consolidation is of more shares than this into one, and one that is not n for 1 or 1 for n is of small numbers (3 for 2). */
+const SPLIT_LIMIT = 5000;
+const SPLIT_ODD = 20;
+
+// ─── Rates ───────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The main rates of Capital Gains Tax on shares and funds, by the day of disposal: within the basic rate band
+ * income leaves, and above it (TCGA 1992 s1H; Autumn Budget 2024 raised them for disposals on or after
+ * 30 October 2024). `cgtRates` in uk.ts has one pair for each year, and none for 2024/25, which has two.
+ */
+export const CGT_RATES: readonly { from: ISODate; lower: number; higher: number }[] = [
+  { from: '2016-04-06', lower: 0.1, higher: 0.2 },
+  { from: '2024-10-30', lower: 0.18, higher: 0.24 },
+];
+
+export interface CgtRatePeriod {
+  from: ISODate;
+  to: ISODate;
+  lower: number;
+  higher: number;
+}
+
+export interface CgtRules {
+  /** The exempt amount and the limit on proceeds are the year's in uk.ts, as is the relief's rate. */
+  annualExemptAmount: number;
+  /** Total proceeds over which disposals go on a return, whatever they gained (TMA 1970 s8C). */
+  reportingProceeds: number;
+  badrRate: number;
+  /** The rates, each for the days of the year it covers: two in 2024/25. Empty before 2016/17, which is not modelled. */
+  periods: CgtRatePeriod[];
+}
+
+export function cgtRules(ty: TaxYear): CgtRules {
+  const p = taxYearParams(ty);
+  const periods = CGT_RATES.flatMap((r, i) => {
+    const until = CGT_RATES[i + 1] ? addDays(CGT_RATES[i + 1]!.from, -1) : ty.end;
+    const [from, to] = [r.from > ty.start ? r.from : ty.start, until < ty.end ? until : ty.end];
+    return from <= to ? [{ from, to, lower: r.lower, higher: r.higher }] : [];
+  });
+  return { annualExemptAmount: p.cgtAnnualExemptAmount, reportingProceeds: p.cgtReportingProceeds ?? p.cgtAnnualExemptAmount * 4, badrRate: p.badrRate, periods: periods[0]?.from === ty.start ? periods : [] };
+}
+
+// ─── Which shares a sale is of ───────────────────────────────────────────────────────────────────
+
+export const CGT_PROBLEMS = [
+  'missing-cost',
+  'unknown-cost',
+  'missing-rate',
+  'rate-fallback',
+  'split-ratio',
+  'corporate-action',
+  'unread-trade',
+  'identity',
+  'units-mismatch',
+  'window-open',
+  'cost-with-no-holding',
+] as const;
+export type CgtProblemCode = (typeof CGT_PROBLEMS)[number];
+
+export interface CgtProblem {
+  code: CgtProblemCode;
+  /** What is wrong and what settles it, in words. */
+  text: string;
+  /** `unknown`: the gain cannot be worked out. `check`: it is worked out, resting on something to check. */
+  effect: 'unknown' | 'check';
+}
+
+/** Shares bought in one row, in pence with fees and stamp duty in the cost (TCGA 1992 s38). A cost not known is null, never 0. */
+export interface CgtPurchase {
+  id: string;
+  date: ISODate;
+  units: Units;
+  costMinor: number | null;
+  problems?: readonly CgtProblem[];
+}
+
+/** Shares sold in one row: what they raised before the costs of selling them, and those costs. */
+export interface CgtSale {
+  id: string;
+  date: ISODate;
+  units: Units;
+  grossMinor: number | null;
+  feesMinor: number;
+  problems?: readonly CgtProblem[];
+}
+
+/** Everything that happened to one class of share or unit in your taxable accounts, whichever it was in. */
+export interface CgtHistory {
+  purchases: readonly CgtPurchase[];
+  sales: readonly CgtSale[];
+  /** New units for old, from the start of `date`: trades that day are in new units. */
+  splits?: readonly { date: ISODate; to: bigint; from: bigint }[];
+  /**
+   * A holding from before the records, at the start of `date`. `whole`: it is all there was then, so what the
+   * records say of the days before is inside it; otherwise it adds to them.
+   */
+  openings?: readonly { date: ISODate; units: Units; costMinor: number; whole?: boolean }[];
+  /** Income a fund kept that was taxed as yours (a notional distribution, excess reportable income): more cost, and no more units. */
+  additions?: readonly { id: string; date: ISODate; amountMinor: number }[];
+  /** From the start of `date` the units held are not known (a merger, a split whose ratio cannot be read), until a `whole` opening says. */
+  doubts?: readonly { date: ISODate; problem: CgtProblem }[];
+}
+
+export type CgtRule = 'same-day' | 'thirty-day' | 'section-104';
+
+/** Part of a disposal, and the shares it was matched with. */
+export interface CgtLeg {
+  rule: CgtRule;
+  /** In the units of the day of the sale. */
+  units: Units;
+  proceedsMinor: number | null;
+  costMinor: number | null;
+  /** The purchases matched, for the same day and the 30 days after: the day, how many of the units bought then, and the rows. */
+  acquired?: { date: ISODate; units: Units; ids: readonly string[] };
+  /** The pool before it, for what came out of that. */
+  pool?: { units: Units; costMinor: number };
+}
+
+/** All of one class of share sold on one day: one disposal (TCGA 1992 s105(1)(a)). */
+export interface CgtDisposal {
+  date: ISODate;
+  ids: readonly string[];
+  units: Units;
+  /** What it raised before the costs of selling: what the limit on proceeds and SA108 box 24 take. */
+  grossMinor: number | null;
+  feesMinor: number;
+  legs: CgtLeg[];
+  /** Units with no recorded purchase behind them. */
+  missingUnits: Units;
+  /** What the shares sold cost, without the costs of selling them. Null when any of it is not known. */
+  costMinor: number | null;
+  gainMinor: number | null;
+  problems: CgtProblem[];
+}
+
+export interface CgtPoolChange {
+  date: ISODate;
+  kind: 'opening' | 'purchase' | 'split' | 'addition' | 'disposal';
+  units: Units;
+  costMinor: number;
+  after: { units: Units; costMinor: number };
+  /** The rows bought, for a purchase. */
+  ids?: readonly string[];
+}
+
+export interface CgtMatching {
+  disposals: CgtDisposal[];
+  pool: { units: Units; costMinor: number; problems: CgtProblem[]; changes: CgtPoolChange[] };
+  /** Additions to the cost of a pool that held nothing that day: they count for nothing. */
+  unapplied: string[];
+}
+
+/** The days after a sale whose purchases it is matched with before the pool (TCGA 1992 s106A(5)). */
+export const THIRTY_DAYS = 30;
+
+const byDate = <T extends { date: ISODate }>(a: T, b: T) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+/** Each problem once, however many shares it came with. */
+export const distinctProblems = (list: readonly CgtProblem[]): CgtProblem[] => [...new Map(list.map((p) => [`${p.code}|${p.text}`, p])).values()];
+
+interface BoughtDay {
+  date: ISODate;
+  units: Units;
+  costMinor: number | null;
+  ids: string[];
+  problems: CgtProblem[];
+  taken: Units;
+}
+interface SoldDay {
+  date: ISODate;
+  units: Units;
+  grossMinor: number | null;
+  feesMinor: number;
+  ids: string[];
+  problems: CgtProblem[];
+  left: Units;
+  legs: CgtLeg[];
+  missing: Units;
+}
+
+function dayOf<T extends { date: ISODate }>(days: Map<ISODate, T>, date: ISODate, make: () => T): T {
+  return days.get(date) ?? days.set(date, make()).get(date)!;
+}
+const plus = (a: number | null, b: number | null): number | null => (a === null || b === null ? null : a + b);
+
+/**
+ * Each sale matched with the shares it was of, in the order the law sets (HS284): purchases the same day
+ * (TCGA 1992 s105), purchases in the 30 days after it, the earliest first (s106A), then the pool of the rest
+ * at its average cost (s104). All of a day's purchases are one purchase and all its sales one sale; an earlier
+ * sale is matched before a later one; and a share is matched once, so what the first two take never enters the
+ * pool. A sale of more than the pool holds is short of a purchase: it is not matched with one made later, as
+ * for a sale of shares not yet owned, since far likelier the records do not go back to it.
+ */
+export function matchShares(history: CgtHistory): CgtMatching {
+  const splits = [...(history.splits ?? [])].sort(byDate);
+  const doubts = [...(history.doubts ?? [])].sort(byDate);
+  /** New units for old between two days: the splits after the first, to the second. */
+  const ratio = (after: ISODate, to: ISODate) => splits.reduce((r, s) => (s.date > after && s.date <= to ? { to: r.to * s.to, from: r.from * s.from } : r), { to: 1n, from: 1n });
+
+  const boughtOn = new Map<ISODate, BoughtDay>();
+  for (const p of history.purchases) {
+    const d = dayOf(boughtOn, p.date, () => ({ date: p.date, units: 0n, costMinor: 0, ids: [], problems: [], taken: 0n }));
+    d.units += p.units;
+    d.costMinor = plus(d.costMinor, p.costMinor);
+    d.ids.push(p.id);
+    d.problems.push(...(p.problems ?? []));
+  }
+  const soldOn = new Map<ISODate, SoldDay>();
+  for (const s of history.sales) {
+    const d = dayOf(soldOn, s.date, () => ({ date: s.date, units: 0n, grossMinor: 0, feesMinor: 0, ids: [], problems: [], left: 0n, legs: [], missing: 0n }));
+    d.units += s.units;
+    d.left += s.units;
+    d.grossMinor = plus(d.grossMinor, s.grossMinor);
+    d.feesMinor += s.feesMinor;
+    d.ids.push(s.id);
+    d.problems.push(...(s.problems ?? []));
+  }
+  const bought = [...boughtOn.values()].filter((d) => d.units > 0n).sort(byDate);
+  const sold = [...soldOn.values()].filter((d) => d.units > 0n).sort(byDate);
+
+  /** The cost of the next `u` units of a day's purchases: by running total, so the parts add up to the whole. */
+  const take = (d: BoughtDay, u: Units): number | null => {
+    const before = d.taken;
+    d.taken += u;
+    return d.costMinor === null ? null : partOf(d.costMinor, d.taken, d.units) - partOf(d.costMinor, before, d.units);
+  };
+
+  // 1. The same day, every day first: it comes before the 30 days of any earlier sale (s106A(9)).
+  for (const s of sold) {
+    const b = boughtOn.get(s.date);
+    if (!b || b.units <= 0n) continue;
+    const u = s.left < b.units ? s.left : b.units;
+    s.legs.push({ rule: 'same-day', units: u, proceedsMinor: null, costMinor: take(b, u), acquired: { date: b.date, units: u, ids: b.ids } });
+    s.left -= u;
+    s.problems.push(...b.problems);
+  }
+
+  // 2. The 30 days after, the earliest sale and the earliest purchase first.
+  for (const s of sold) {
+    const until = addDays(s.date, THIRTY_DAYS);
+    for (const b of bought) {
+      if (s.left <= 0n) break;
+      if (b.date <= s.date || b.date > until || b.taken >= b.units) continue;
+      const r = ratio(s.date, b.date);
+      const free = b.units - b.taken;
+      const wanted = atRatio(s.left, r.to, r.from);
+      // Bought after a split, in new units: what is left of the sale in those, or all there is in the sale's.
+      const [mine, theirs] = wanted <= free ? [s.left, wanted] : [atRatio(free, r.from, r.to), free];
+      const units = mine < s.left ? mine : s.left;
+      if (units <= 0n || theirs <= 0n) continue;
+      const crossed = doubts.filter((d) => d.date > s.date && d.date <= b.date).map((d) => d.problem);
+      const cost = take(b, theirs);
+      s.legs.push({ rule: 'thirty-day', units, proceedsMinor: null, costMinor: crossed.length ? null : cost, acquired: { date: b.date, units: theirs, ids: b.ids } });
+      s.left -= units;
+      s.problems.push(...b.problems, ...crossed);
+    }
+  }
+
+  // 3. The pool, day by day: what the day starts with, what was bought and not matched, then what was sold.
+  const pool = { units: 0n, costMinor: 0 };
+  const changes: CgtPoolChange[] = [];
+  const unapplied: string[] = [];
+  /** What a cost in the pool rests on: gone once the pool is empty. */
+  let costProblems: CgtProblem[] = [];
+  /** Units that may be there and are not known: until you say what the whole holding was. */
+  let unitProblems: CgtProblem[] = [];
+  const log = (date: ISODate, kind: CgtPoolChange['kind'], units: Units, costMinor: number, ids?: readonly string[]) => changes.push({ date, kind, units, costMinor, after: { ...pool }, ...(ids ? { ids } : {}) });
+  const openings = history.openings ?? [];
+  const additions = history.additions ?? [];
+  const days = [...new Set([...bought, ...sold, ...splits, ...doubts, ...openings, ...additions].map((x) => x.date))].sort();
+  for (const date of days) {
+    for (const s of splits) {
+      if (s.date !== date || pool.units <= 0n) continue;
+      const next = atRatio(pool.units, s.to, s.from);
+      const more = next - pool.units;
+      pool.units = next;
+      log(date, 'split', more, 0);
+    }
+    for (const d of doubts) if (d.date === date) unitProblems.push(d.problem);
+    for (const o of openings.filter((x) => x.date === date).sort((a, b) => Number(b.whole ?? false) - Number(a.whole ?? false))) {
+      if (o.whole) {
+        pool.units = 0n;
+        pool.costMinor = 0;
+        costProblems = [];
+        unitProblems = [];
+      }
+      pool.units += o.units;
+      pool.costMinor += o.costMinor;
+      log(date, 'opening', o.units, o.costMinor);
+    }
+    const b = boughtOn.get(date);
+    if (b && b.units > b.taken) {
+      const units = b.units - b.taken;
+      const cost = take(b, units);
+      pool.units += units;
+      pool.costMinor += cost ?? 0;
+      costProblems.push(...b.problems);
+      log(date, 'purchase', units, cost ?? 0, b.ids);
+    }
+    for (const a of additions) {
+      if (a.date !== date) continue;
+      if (pool.units <= 0n) {
+        unapplied.push(a.id);
+        continue;
+      }
+      pool.costMinor += a.amountMinor;
+      log(date, 'addition', 0n, a.amountMinor);
+    }
+    const s = soldOn.get(date);
+    if (!s || s.left <= 0n) continue;
+    const before = { ...pool };
+    const short = s.left - pool.units;
+    if (pool.units > 0n) {
+      const all = short >= -dustOf(s.units);
+      const units = short > 0n && short > dustOf(s.units) ? pool.units : s.left;
+      const cost = all ? pool.costMinor : partOf(pool.costMinor, s.left, pool.units);
+      s.legs.push({ rule: 'section-104', units, proceedsMinor: null, costMinor: cost, pool: before });
+      s.problems.push(...costProblems, ...unitProblems);
+      pool.units = all ? 0n : pool.units - s.left;
+      pool.costMinor -= cost;
+      s.left -= units;
+      log(date, 'disposal', -(before.units - pool.units), -cost);
+      if (pool.units === 0n) costProblems = [];
+    } else {
+      s.problems.push(...unitProblems);
+      // The last place of a purchase and a sale rounded apart: of the shares it was matched with already.
+      const last = s.legs.at(-1);
+      if (last && s.left <= dustOf(s.units)) {
+        last.units += s.left;
+        s.left = 0n;
+      }
+    }
+    if (s.left > 0n) {
+      s.missing = s.left;
+      s.left = 0n;
+      const problem = missingCost(s.missing, date);
+      s.problems.push(problem);
+      // There may have been more of them: whatever is sold after rests on the same gap.
+      unitProblems.push(problem);
+      // And they were held all along, so the average cost of what the pool gave before was not the whole pool's.
+      const since = openings.reduce<ISODate>((d, o) => (o.whole && o.date <= date && o.date > d ? o.date : d), '');
+      for (const e of sold) if (e.date < date && e.date >= since && e.legs.some((l) => l.rule === 'section-104')) e.problems.push({ ...problem, effect: 'check' });
+    }
+  }
+
+  const disposals = sold.map((s): CgtDisposal => {
+    const problems = distinctProblems(s.problems);
+    const net = s.grossMinor === null ? null : s.grossMinor - s.feesMinor;
+    let units = 0n;
+    for (const leg of s.legs) {
+      const before = units;
+      units += leg.units;
+      if (net !== null) leg.proceedsMinor = partOf(net, units, s.units) - partOf(net, before, s.units);
+    }
+    const unknown = s.missing > 0n || problems.some((p) => p.effect === 'unknown') || s.legs.some((l) => l.costMinor === null);
+    const costMinor = unknown ? null : s.legs.reduce((sum, l) => sum + l.costMinor!, 0);
+    return { date: s.date, ids: s.ids, units: s.units, grossMinor: s.grossMinor, feesMinor: s.feesMinor, legs: s.legs, missingUnits: s.missing, costMinor, gainMinor: costMinor === null || net === null ? null : net - costMinor, problems };
+  });
+  return { disposals, pool: { ...pool, problems: distinctProblems([...costProblems, ...unitProblems]), changes }, unapplied };
+}
+
+const missingCost = (units: Units, date: ISODate): CgtProblem => ({
+  code: 'missing-cost',
+  effect: 'unknown',
+  text: `${unitsText(units)} of the units sold on ${formatDate(date, { year: true })} have no purchase in your records, so what they cost is not known. Import the statements they were bought on, or add the holding you had before your records start.`,
+});
+
+// ─── A year's gains, losses and tax ──────────────────────────────────────────────────────────────
+
+/** Tax at a rate on pence, down to the penny, as HMRC's calculation takes each band's (taxcalc.ts). */
+const taxAt = (minor: number, rate: number): number => Math.floor((minor * Math.round(rate * 100)) / 100);
+
+export interface CgtYearInput {
+  ty: TaxYear;
+  /** Each gain, and the day it was made. */
+  gains: readonly { date: ISODate; minor: number }[];
+  /** The year's losses added up: a positive number. */
+  lossesMinor: number;
+  /** Losses of earlier years not used yet. */
+  broughtForwardMinor?: number;
+  /** What the year's income leaves of the basic rate band. */
+  basicBandLeftMinor?: number;
+}
+
+export interface CgtYearTax {
+  gainsMinor: number;
+  lossesMinor: number;
+  /** Gains less the year's losses: negative when it lost. */
+  netMinor: number;
+  exemptAmountMinor: number;
+  exemptUsedMinor: number;
+  broughtForwardUsedMinor: number;
+  taxableMinor: number;
+  /** Each stretch of the year with rates of its own. */
+  periods: (CgtRatePeriod & { gainsMinor: number; deductedMinor: number; taxableMinor: number; atLowerMinor: number; atHigherMinor: number; taxMinor: number })[];
+  taxMinor: number;
+  /**
+   * For a year whose rates changed in it: the tax less what the rates it began with would come to. HMRC's
+   * calculation of a 2024/25 return uses only those, so the difference goes in its SA108 box 51.
+   */
+  adjustmentMinor: number | null;
+}
+
+/**
+ * A year's tax (TCGA 1992 ss1H to 1K). The year's losses come off its gains first, all of them, whether or not
+ * the exempt amount would have covered the gains anyway; then the exempt amount; and losses of earlier years
+ * only down to it, so they never waste it. With two sets of rates in a year, what comes off goes against the
+ * gains taxed most (after 30 October 2024), and the basic rate band to those it saves most on (before it, 10
+ * points against 6): the split that leaves the least tax, as s1I and s1K let you choose.
+ */
+export function cgtYearTax(input: CgtYearInput): CgtYearTax {
+  const rules = cgtRules(input.ty);
+  const gainsMinor = input.gains.reduce((s, g) => s + g.minor, 0);
+  const netMinor = gainsMinor - input.lossesMinor;
+  const exemptAmountMinor = rules.annualExemptAmount * 100;
+  const exemptUsedMinor = Math.min(exemptAmountMinor, Math.max(0, netMinor));
+  const broughtForwardUsedMinor = lossesUsable(netMinor, exemptAmountMinor, input.broughtForwardMinor ?? 0);
+  const taxableMinor = Math.max(0, netMinor) - exemptUsedMinor - broughtForwardUsedMinor;
+
+  const periods = rules.periods.map((p) => ({ ...p, gainsMinor: input.gains.reduce((s, g) => (g.date >= p.from && g.date <= p.to ? s + g.minor : s), 0), deductedMinor: 0, taxableMinor: 0, atLowerMinor: 0, atHigherMinor: 0, taxMinor: 0 }));
+  let off = gainsMinor - taxableMinor;
+  for (const p of [...periods].sort((a, b) => b.higher - a.higher)) {
+    p.deductedMinor = Math.min(off, p.gainsMinor);
+    p.taxableMinor = p.gainsMinor - p.deductedMinor;
+    off -= p.deductedMinor;
+  }
+  const band = Math.max(0, input.basicBandLeftMinor ?? 0);
+  let left = band;
+  for (const p of [...periods].sort((a, b) => b.higher - b.lower - (a.higher - a.lower))) {
+    p.atLowerMinor = Math.min(left, p.taxableMinor);
+    p.atHigherMinor = p.taxableMinor - p.atLowerMinor;
+    p.taxMinor = taxAt(p.atLowerMinor, p.lower) + taxAt(p.atHigherMinor, p.higher);
+    left -= p.atLowerMinor;
+  }
+  const taxMinor = periods.reduce((s, p) => s + p.taxMinor, 0);
+  const first = rules.periods[0];
+  const atFirst = first ? taxAt(Math.min(band, taxableMinor), first.lower) + taxAt(Math.max(0, taxableMinor - band), first.higher) : 0;
+  return { gainsMinor, lossesMinor: input.lossesMinor, netMinor, exemptAmountMinor, exemptUsedMinor, broughtForwardUsedMinor, taxableMinor, periods, taxMinor, adjustmentMinor: rules.periods.length > 1 ? taxMinor - atFirst : null };
+}
+
+/** How much of earlier years' losses a year can use: only what brings its net gain down to the exempt amount. */
+export const lossesUsable = (netMinor: number, exemptAmountMinor: number, available: number): number => Math.min(Math.max(0, available), Math.max(0, netMinor - exemptAmountMinor));
+
+/** What a tax year left of a loss, and how it is known: you said so, or your trades come to it. */
+export interface CgtLoss {
+  /** The year it was made in. */
+  startYear: number;
+  minor: number;
+  basis: 'stated' | 'worked-out';
+}
+
+export interface CgtLossYear {
+  startYear: number;
+  /** What it began with, oldest first. */
+  broughtForward: CgtLoss[];
+  usedMinor: number;
+  /** What came of a loss only your trades show: HMRC counts one only once it is told of it. */
+  usedWorkedOutMinor: number;
+  /** What it leaves for later years, its own loss among it. */
+  carriedForward: CgtLoss[];
+}
+
+export const lossTotal = (list: readonly CgtLoss[]): number => list.reduce((s, l) => s + l.minor, 0);
+
+/**
+ * Losses carried from year to year. A loss you gave for a year stands for what your trades show of it. Each
+ * year uses what you gave before what is only worked out, and only down to its exempt amount.
+ */
+export function carryLosses(years: readonly { startYear: number; netMinor: number; exemptAmountMinor: number }[], stated: readonly { startYear: number; minor: number }[]): CgtLossYear[] {
+  const said = new Map(stated.map((s) => [s.startYear, s.minor]));
+  const all = [...new Set([...years.map((y) => y.startYear), ...said.keys()])].sort((a, b) => a - b);
+  const out: CgtLossYear[] = [];
+  let pool: CgtLoss[] = [];
+  for (const startYear of all) {
+    const y = years.find((x) => x.startYear === startYear);
+    const broughtForward = pool.map((l) => ({ ...l }));
+    let need = y ? lossesUsable(y.netMinor, y.exemptAmountMinor, lossTotal(pool)) : 0;
+    const usedMinor = need;
+    let usedWorkedOutMinor = 0;
+    for (const basis of ['stated', 'worked-out'] as const) {
+      for (const l of pool) {
+        if (l.basis !== basis) continue;
+        const part = Math.min(need, l.minor);
+        l.minor -= part;
+        need -= part;
+        if (basis === 'worked-out') usedWorkedOutMinor += part;
+      }
+    }
+    pool = pool.filter((l) => l.minor > 0);
+    const own = said.get(startYear);
+    if (own !== undefined) pool.push({ startYear, minor: own, basis: 'stated' });
+    else if (y && y.netMinor < 0) pool.push({ startYear, minor: -y.netMinor, basis: 'worked-out' });
+    out.push({ startYear, broughtForward, usedMinor, usedWorkedOutMinor, carriedForward: pool.map((l) => ({ ...l })) });
+  }
+  return out;
+}
+
+// ─── What a sale now would realise ───────────────────────────────────────────────────────────────
+
+export interface CgtHeadroom {
+  /** The value less the pool's cost: negative for a loss. */
+  gainMinor: number;
+  /** The most units whose gain is within what is left of the exempt amount, what they are worth and the gain on them. All of them when it covers the lot. */
+  units: Units;
+  valueMinor: number;
+  realisedMinor: number;
+}
+
+/** What selling some of a holding at its value now would realise against `leftMinor` of the exempt amount: arithmetic, not advice. */
+export function cgtHeadroom(pool: { units: Units; costMinor: number }, valueMinor: number, leftMinor: number): CgtHeadroom {
+  const gainMinor = valueMinor - pool.costMinor;
+  const left = Math.max(0, leftMinor);
+  const of = (units: Units): CgtHeadroom => {
+    const value = partOf(valueMinor, units, pool.units);
+    return { gainMinor, units, valueMinor: value, realisedMinor: value - partOf(pool.costMinor, units, pool.units) };
+  };
+  if (gainMinor <= left) return of(pool.units);
+  let units = (pool.units * BigInt(left)) / BigInt(gainMinor);
+  // Rounding both amounts to a penny can take the gain one over: a penny's worth fewer.
+  const penny = pool.units / BigInt(Math.max(1, gainMinor)) + 1n;
+  while (units > 0n && of(units).realisedMinor > left) units = units > penny ? units - penny : 0n;
+  return of(units);
+}

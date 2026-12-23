@@ -1,0 +1,502 @@
+// Which shares a sale is of, what they cost, and the tax on a year's gains (src/shared/cgt.ts, FORMULAS.md
+// §23): HMRC's own examples first (HS284 for 2026, CG51560), then the rules one by one, then properties that
+// hold for any history. Every other name and figure is invented.
+
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import {
+  carryLosses,
+  CGT_RATES,
+  cgtHeadroom,
+  cgtRules,
+  cgtYearTax,
+  fromUnits,
+  lossesUsable,
+  matchShares,
+  partOf,
+  splitRatio,
+  toUnits,
+  UNIT_DUST,
+  UNIT_SCALE,
+  unitsText,
+  type CgtHistory,
+  type CgtMatching,
+  type CgtPurchase,
+  type CgtSale,
+} from '../src/shared/cgt';
+import { addDays, diffDays } from '../src/shared/dates';
+import { taxYear, taxYearParams } from '../src/shared/uk';
+
+let n = 0;
+const buy = (date: string, units: number, cost: number | null, extra: Partial<CgtPurchase> = {}): CgtPurchase => ({ id: `b${n++}`, date, units: toUnits(units), costMinor: cost === null ? null : Math.round(cost * 100), ...extra });
+const sell = (date: string, units: number, gross: number, fees = 0): CgtSale => ({ id: `s${n++}`, date, units: toUnits(units), grossMinor: Math.round(gross * 100), feesMinor: Math.round(fees * 100) });
+const match = (purchases: CgtPurchase[], sales: CgtSale[], rest: Partial<CgtHistory> = {}) => matchShares({ purchases, sales, ...rest });
+/** Each disposal's legs in short: the rule, the units, what they cost and the day they were bought. */
+const legs = (m: CgtMatching) => m.disposals.map((d) => d.legs.map((l) => [l.rule, fromUnits(l.units), l.costMinor === null ? null : l.costMinor / 100, ...(l.acquired ? [l.acquired.date] : [])]));
+const gains = (m: CgtMatching) => m.disposals.map((d) => (d.gainMinor === null ? null : d.gainMinor / 100));
+const codes = (m: CgtMatching) => m.disposals.map((d) => d.problems.map((p) => [p.code, p.effect]));
+const pool = (m: CgtMatching) => [fromUnits(m.pool.units), m.pool.costMinor / 100];
+
+describe('units', () => {
+  it('are exact to ten places, however they are written', () => {
+    expect(toUnits(1)).toBe(UNIT_SCALE);
+    expect(toUnits(0.1) + toUnits(0.2)).toBe(toUnits(0.3));
+    expect(toUnits(1e-7)).toBe(1000n);
+    expect(toUnits(12.3456789012)).toBe(123456789012n);
+    expect(toUnits(0.00000000005)).toBe(1n);
+    expect(toUnits(-2.5)).toBe(-25000000000n);
+    expect([unitsText(toUnits(1234.5)), unitsText(toUnits(-0.00000001)), unitsText(0n)]).toEqual(['1234.5', '-0.00000001', '0']);
+    expect(() => toUnits(NaN)).toThrow();
+  });
+
+  it('come back as they went in, to eight places', () => {
+    fc.assert(fc.property(fc.integer({ min: 1, max: 2_000_000_000 }), (k) => {
+      expect(fromUnits(toUnits(k / 1e8))).toBe(k / 1e8);
+    }));
+  });
+
+  it('a split’s ratio is the simplest its two rows allow', () => {
+    expect(splitRatio(1, 4)).toEqual({ to: 4, from: 1 });
+    expect(splitRatio(0.3333333333, 1.3333333332)).toEqual({ to: 4, from: 1 });
+    expect(splitRatio(125, 12.5)).toEqual({ to: 1, from: 10 });
+    expect(splitRatio(7.1234567, 10.68518505)).toEqual({ to: 3, from: 2 });
+    expect(splitRatio(300, 1)).toEqual({ to: 1, from: 300 });
+    // Consolidated 10 into 1 with the half share paid in cash: no split is 2 for 21.
+    expect(splitRatio(105, 10)).toBeUndefined();
+    expect(splitRatio(0, 4)).toBeUndefined();
+  });
+});
+
+describe('HMRC’s worked examples', () => {
+  it('HS284 (2026), Example 3: a pool of two purchases, sold from twice', () => {
+    // 1,000 at 400p with £150 of costs; 500 at 410p with £80; 700 sold for £3,360 less £100; 400 for £2,080 less £105.
+    const m = match([buy('2017-04-10', 1000, 4150), buy('2020-09-10', 500, 2130)], [sell('2025-05-12', 700, 3360, 100), sell('2026-02-12', 400, 2080, 105)]);
+    expect(legs(m)).toEqual([[['section-104', 700, 2930.67]], [['section-104', 400, 1674.67]]]);
+    // HMRC works in whole pounds: £329 and £300.
+    expect(gains(m)).toEqual([329.33, 300.33]);
+    expect(m.disposals[0]!.legs[0]!.pool).toEqual({ units: toUnits(1500), costMinor: 628_000 });
+    expect(pool(m)).toEqual([400, 1674.66]);
+  });
+
+  it('HS284 (2026), Example 2: 500 of 4,000 sold are those bought 12 days later', () => {
+    // 9,500 held; £6,000 for 4,000 on 30 August; £850 for 500 on 11 September. The pool's cost is invented.
+    const m = match([buy('2015-06-01', 9500, 9500), buy('2025-09-11', 500, 850)], [sell('2025-08-30', 4000, 6000)]);
+    expect(legs(m)).toEqual([[['thirty-day', 500, 850, '2025-09-11'], ['section-104', 3500, 3500]]]);
+    expect(m.disposals[0]!.legs.map((l) => l.proceedsMinor)).toEqual([75_000, 525_000]);
+    // The £100 loss HMRC works out on the 500, and the rest.
+    expect(m.disposals[0]!.legs[0]!.proceedsMinor! - m.disposals[0]!.legs[0]!.costMinor!).toBe(-10_000);
+    expect(gains(m)).toEqual([1650]);
+    expect(pool(m)).toEqual([6000, 6000]);
+  });
+
+  it('CG51560: 30 days after is within the rule, and 31 is not', () => {
+    const [a, b, c] = [
+      match([buy('2005-01-10', 1000, 1000), buy('2011-07-31', 1000, 1300)], [sell('2011-07-01', 1000, 1500)]),
+      match([buy('2005-01-10', 2500, 2500), buy('2012-03-30', 500, 600)], [sell('2012-03-27', 1700, 3400)]),
+      match([buy('2005-01-10', 10_000, 10_000), buy('2009-03-31', 3000, 6000)], [sell('2009-02-28', 2000, 3000)]),
+    ];
+    expect(legs(a)).toEqual([[['thirty-day', 1000, 1300, '2011-07-31']]]);
+    expect(pool(a)).toEqual([1000, 1000]);
+    expect(legs(b)).toEqual([[['thirty-day', 500, 600, '2012-03-30'], ['section-104', 1200, 1200]]]);
+    expect(fromUnits(b.pool.units)).toBe(1300);
+    expect(legs(c)).toEqual([[['section-104', 2000, 2000]]]);
+    expect(pool(c)).toEqual([11_000, 14_000]);
+  });
+});
+
+describe('the order shares are matched in', () => {
+  it('the same day first, whichever row came first, then 30 days, then the pool', () => {
+    const m = match([buy('2025-01-10', 100, 500), buy('2025-06-02', 30, 240), buy('2025-06-20', 20, 180)], [sell('2025-06-02', 60, 600)]);
+    expect(legs(m)).toEqual([[['same-day', 30, 240, '2025-06-02'], ['thirty-day', 20, 180, '2025-06-20'], ['section-104', 10, 50]]]);
+    expect(gains(m)).toEqual([130]);
+    expect(pool(m)).toEqual([90, 450]);
+  });
+
+  it('a day’s purchases are one purchase and its sales one sale', () => {
+    const m = match([buy('2025-01-10', 50, 100), buy('2025-06-02', 10, 100), buy('2025-06-02', 10, 140)], [sell('2025-06-02', 6, 90), sell('2025-06-02', 4, 60, 5)]);
+    expect(m.disposals).toHaveLength(1);
+    expect(m.disposals[0]).toMatchObject({ units: toUnits(10), grossMinor: 15_000, feesMinor: 500, costMinor: 12_000, gainMinor: 2_500 });
+    // The other half of the day's purchases, at their average, in the pool.
+    expect(pool(m)).toEqual([60, 220]);
+  });
+
+  it('a purchase goes to a sale on its own day before one in the 30 days before it', () => {
+    const m = match([buy('2025-01-10', 100, 100), buy('2025-06-20', 40, 200)], [sell('2025-06-01', 50, 300), sell('2025-06-20', 30, 210)]);
+    expect(legs(m)).toEqual([[['thirty-day', 10, 50, '2025-06-20'], ['section-104', 40, 40]], [['same-day', 30, 150, '2025-06-20']]]);
+    expect(pool(m)).toEqual([60, 60]);
+  });
+
+  it('several sales and purchases within 30 days: the earliest of each first, and no share twice', () => {
+    const m = match([buy('2025-01-10', 100, 1000), buy('2025-06-10', 15, 180), buy('2025-06-25', 20, 260), buy('2025-07-08', 50, 700)], [sell('2025-06-02', 20, 240), sell('2025-06-09', 25, 325)]);
+    expect(legs(m)).toEqual([
+      [['thirty-day', 15, 180, '2025-06-10'], ['thirty-day', 5, 65, '2025-06-25']],
+      // 8 July is 29 days after 9 June, and too late for 2 June.
+      [['thirty-day', 15, 195, '2025-06-25'], ['thirty-day', 10, 140, '2025-07-08']],
+    ]);
+    expect(pool(m)).toEqual([140, 1560]);
+  });
+
+  it('shares bought back within 30 days never enter the pool', () => {
+    const m = match([buy('2025-01-10', 100, 1000), buy('2025-06-10', 40, 900)], [sell('2025-06-02', 40, 800)]);
+    expect(m.pool.changes.map((c) => [c.date, c.kind])).toEqual([['2025-01-10', 'purchase']]);
+    expect(gains(m)).toEqual([-100]);
+    expect(pool(m)).toEqual([100, 1000]);
+  });
+
+  it('a purchase before a sale is in the pool, however recent', () => {
+    expect(legs(match([buy('2025-01-10', 100, 1000), buy('2025-06-01', 100, 3000)], [sell('2025-06-02', 50, 800)]))).toEqual([[['section-104', 50, 1000]]]);
+  });
+});
+
+describe('a cost that is not known is never nothing', () => {
+  it('more sold than was ever bought leaves the gain unknown, and says how many', () => {
+    const m = match([buy('2025-01-10', 60, 600)], [sell('2025-06-02', 100, 2000)]);
+    expect(m.disposals[0]).toMatchObject({ missingUnits: toUnits(40), costMinor: null, gainMinor: null, grossMinor: 200_000 });
+    expect(m.disposals[0]!.problems).toEqual([{ code: 'missing-cost', effect: 'unknown', text: expect.stringContaining('40 of the units sold on 2 Jun 2025 have no purchase in your records') as string }]);
+    // What there was is still said: 60 from the pool.
+    expect(legs(m)).toEqual([[['section-104', 60, 600]]]);
+  });
+
+  it('nothing bought at all is no gain of the whole proceeds', () => {
+    expect(gains(match([], [sell('2025-06-02', 100, 2000)]))).toEqual([null]);
+  });
+
+  it('nor is a sale matched with shares bought long after it, as if sold short', () => {
+    expect(gains(match([buy('2025-09-02', 100, 900)], [sell('2025-06-02', 100, 2000)]))).toEqual([null]);
+  });
+
+  it('the gap is there for the sales after it, and casts doubt on those before', () => {
+    const m = match([buy('2025-01-10', 60, 600), buy('2025-08-01', 100, 2000)], [sell('2025-02-02', 10, 150), sell('2025-06-02', 90, 2000), sell('2025-10-02', 10, 300)]);
+    expect(gains(m)).toEqual([50, null, null]);
+    expect(codes(m)).toEqual([[['missing-cost', 'check']], [['missing-cost', 'unknown']], [['missing-cost', 'unknown']]]);
+    // What the whole holding was settles what comes after it, and only that.
+    const said = match([buy('2025-01-10', 60, 600), buy('2025-08-01', 100, 2000)], [sell('2025-02-02', 10, 150), sell('2025-06-02', 90, 2000), sell('2025-10-02', 10, 300)], { openings: [{ date: '2025-07-01', units: toUnits(100), costMinor: 100_000, whole: true }] });
+    expect(gains(said)).toEqual([50, null, 150]);
+  });
+
+  it('a purchase with no known cost makes what it is matched with unknown, until the pool is empty', () => {
+    const problem = { code: 'unknown-cost' as const, effect: 'unknown' as const, text: 'No price.' };
+    const m = match([buy('2025-01-10', 10, 100), buy('2025-03-10', 10, null, { problems: [problem] }), buy('2025-07-10', 5, 60)], [sell('2025-01-20', 5, 80), sell('2025-05-20', 15, 300), sell('2025-08-20', 5, 90)]);
+    expect(gains(m)).toEqual([30, null, 30]);
+  });
+
+  it('a merger, or a split of no known ratio, until you say what the whole holding was', () => {
+    const problem = { code: 'corporate-action' as const, effect: 'unknown' as const, text: 'Merged.' };
+    const history = [[buy('2025-01-10', 100, 1000), buy('2025-06-12', 10, 150)], [sell('2025-02-01', 10, 120), sell('2025-06-01', 20, 260), sell('2025-09-01', 10, 200)]] as const;
+    const doubts = [{ date: '2025-06-10', problem }];
+    // The 30-day match across it is unknown too: the units after are not known to be those before.
+    expect(gains(match([...history[0]], [...history[1]], { doubts }))).toEqual([20, null, null]);
+    expect(gains(match([...history[0]], [...history[1]], { doubts, openings: [{ date: '2025-06-11', units: toUnits(200), costMinor: 90_000, whole: true }] }))).toEqual([20, null, 155]);
+  });
+
+  it('a rate to check leaves the gain worked out, and to check', () => {
+    const problem = { code: 'rate-fallback' as const, effect: 'check' as const, text: 'Settings’ rate.' };
+    const m = match([buy('2025-01-10', 10, 100, { problems: [problem] })], [sell('2025-03-20', 5, 80)]);
+    expect(gains(m)).toEqual([30]);
+    expect(codes(m)).toEqual([[['rate-fallback', 'check']]]);
+  });
+});
+
+describe('what no trade says', () => {
+  it('a holding from before the records seeds the pool, beside what they show', () => {
+    const m = match([buy('2025-05-01', 50, 750)], [sell('2025-06-02', 75, 1500)], { openings: [{ date: '2025-04-06', units: toUnits(100), costMinor: 75_000 }] });
+    expect(legs(m)).toEqual([[['section-104', 75, 750]]]);
+    expect(pool(m)).toEqual([75, 750]);
+  });
+
+  it('is there for a sale on its own day', () => {
+    expect(gains(match([], [sell('2025-04-06', 10, 150)], { openings: [{ date: '2025-04-06', units: toUnits(10), costMinor: 10_000 }] }))).toEqual([50]);
+  });
+
+  it('a split changes the units and not the cost', () => {
+    const splits = [{ date: '2025-05-01', to: 4n, from: 1n }];
+    const m = match([buy('2025-01-10', 10, 400)], [sell('2025-06-02', 20, 300)], { splits });
+    expect(legs(m)).toEqual([[['section-104', 20, 200]]]);
+    expect(pool(m)).toEqual([20, 200]);
+    // Ten old shares into one new.
+    expect(legs(match([buy('2025-01-10', 105, 420)], [sell('2025-06-02', 5, 300)], { splits: [{ date: '2025-05-01', to: 1n, from: 10n }] }))).toEqual([[['section-104', 5, 200]]]);
+    // A trade on the day is in the new shares.
+    expect(pool(match([buy('2025-01-10', 10, 400), buy('2025-05-01', 4, 44)], [], { splits }))).toEqual([44, 444]);
+  });
+
+  it('a split between a sale and shares bought back: 10 old are 40 new', () => {
+    const splits = [{ date: '2025-06-10', to: 4n, from: 1n }];
+    const m = match([buy('2025-01-10', 100, 4000), buy('2025-06-20', 60, 660)], [sell('2025-06-02', 10, 450)], { splits });
+    expect(legs(m)).toEqual([[['thirty-day', 10, 440, '2025-06-20']]]);
+    expect(m.disposals[0]!.legs[0]!.acquired!.units).toBe(toUnits(40));
+    expect(pool(m)).toEqual([420, 4220]);
+    // Fewer bought back than sold: 20 new are 5 of the 10.
+    expect(legs(match([buy('2025-01-10', 100, 4000), buy('2025-06-20', 20, 220)], [sell('2025-06-02', 10, 450)], { splits }))).toEqual([[['thirty-day', 5, 220, '2025-06-20'], ['section-104', 5, 200]]]);
+    // And consolidated, 1 for 10.
+    expect(legs(match([buy('2025-01-10', 100, 400), buy('2025-06-20', 3, 135)], [sell('2025-06-02', 50, 250)], { splits: [{ date: '2025-06-10', to: 1n, from: 10n }] }))).toEqual([[['thirty-day', 30, 135, '2025-06-20'], ['section-104', 20, 80]]]);
+  });
+
+  it('income a fund kept adds to the cost and not to the units, so it is not taxed twice', () => {
+    const add = (date: string) => ({ additions: [{ id: 'a1', date, amountMinor: 5_000 }] });
+    const trades = [[buy('2025-01-10', 100, 1000)], [sell('2025-06-02', 50, 700)]] as const;
+    const m = match([...trades[0]], [...trades[1]], add('2025-05-31'));
+    expect(gains(m)).toEqual([175]);
+    expect(pool(m)).toEqual([50, 525]);
+    // After the sale it is what is left that cost more.
+    expect(gains(match([...trades[0]], [...trades[1]], add('2025-06-30')))).toEqual([200]);
+    // On its day, the shares sold that day had it.
+    expect(gains(match([...trades[0]], [...trades[1]], add('2025-06-02')))).toEqual([175]);
+    // With none held, it adds to nothing, and is said.
+    expect(match([...trades[0]], [sell('2025-06-02', 100, 1400)], add('2025-06-30')).unapplied).toEqual(['a1']);
+  });
+});
+
+describe('fractions of a share', () => {
+  it('to eight places leave nothing behind and drift by nothing', () => {
+    // A thousand purchases of an awkward fraction, all sold in one.
+    const each = 0.12345679;
+    const m = match(Array.from({ length: 1000 }, (_, i) => buy(addDays('2020-01-01', i), each, 1.37)), [sell('2025-06-02', 123.45679, 2000)]);
+    expect(m.pool).toMatchObject({ units: 0n, costMinor: 0 });
+    expect(gains(m)).toEqual([630]);
+  });
+
+  it('a sale short by the last place printed is of the whole pool, not of shares never bought', () => {
+    const m = match([buy('2025-01-10', 3.3333333333, 100)], [sell('2025-06-02', 3.3333333334, 150)]);
+    expect(m.disposals[0]).toMatchObject({ missingUnits: 0n, gainMinor: 5_000, problems: [] });
+    // A thousandth of a share is a share short.
+    expect(gains(match([buy('2025-01-10', 3.333, 100)], [sell('2025-06-02', 3.334, 150)]))).toEqual([null]);
+  });
+});
+
+// ─── Any history ─────────────────────────────────────────────────────────────────────────────────
+
+// A failure is shown as it was found: shrinking one prints a history's worth of BigInts at every step.
+fc.configureGlobal({ endOnFailure: true });
+
+const START = '2024-01-01';
+const event = fc.record({ day: fc.integer({ min: 0, max: 120 }), units: fc.integer({ min: 1, max: 50_000_000 }), pence: fc.integer({ min: 1, max: 5_000_000 }), fees: fc.integer({ min: 0, max: 500 }), sale: fc.boolean() });
+const historyOf = (events: { day: number; units: number; pence: number; fees: number; sale: boolean }[]) => {
+  // To five places, so that no two holdings are within the last places a platform rounds at (`UNIT_DUST`).
+  const units = (e: { units: number }) => BigInt(e.units) * 100_000n;
+  return {
+    purchases: events.filter((e) => !e.sale).map((e, i): CgtPurchase => ({ id: `b${i}`, date: addDays(START, e.day), units: units(e), costMinor: e.pence })),
+    sales: events.filter((e) => e.sale).map((e, i): CgtSale => ({ id: `s${i}`, date: addDays(START, e.day), units: units(e), grossMinor: e.pence, feesMinor: Math.min(e.fees, e.pence) })),
+  };
+};
+const sumBig = (list: readonly bigint[]) => list.reduce((a, b) => a + b, 0n);
+const sumOf = (list: readonly number[]) => list.reduce((a, b) => a + b, 0);
+
+describe('any history of trades', () => {
+  const histories = fc.array(event, { minLength: 1, maxLength: 40 }).map(historyOf);
+
+  it('every unit and every penny is somewhere, once', () => {
+    fc.assert(
+      fc.property(histories, (h) => {
+        const m = matchShares(h);
+        const taken = m.disposals.flatMap((d) => d.legs);
+        // Units: each disposal is its legs and what is missing; what was bought was sold or is left.
+        for (const d of m.disposals) expect(sumBig(d.legs.map((l) => l.units)) + d.missingUnits).toBe(d.units);
+        expect(sumBig(taken.map((l) => l.units)) + m.pool.units).toBe(sumBig(h.purchases.map((p) => p.units)));
+        // Pence: every purchase's cost is in one leg or the pool.
+        expect(sumOf(taken.map((l) => l.costMinor!)) + m.pool.costMinor).toBe(sumOf(h.purchases.map((p) => p.costMinor!)));
+        for (const d of m.disposals) if (!d.missingUnits) expect(sumOf(d.legs.map((l) => l.proceedsMinor!))).toBe(d.grossMinor! - d.feesMinor);
+        expect(m.pool.units >= 0n && m.pool.costMinor >= 0).toBe(true);
+      }),
+      { numRuns: 400 },
+    );
+  });
+
+  it('to eight places, nothing is lost but the last places a sale is short or over by', () => {
+    const near = fc.constantFrom(1_000_000_000n, 999_999_999n, 1_000_000_001n, 1_234_567_891n, 333_333_333n);
+    fc.assert(
+      fc.property(fc.array(fc.tuple(fc.integer({ min: 0, max: 120 }), near, fc.boolean(), fc.integer({ min: 1, max: 100_000 })), { minLength: 2, maxLength: 20 }), (list) => {
+        const rows = list.map(([d, u, sale, pence], i) => ({ id: String(i), date: addDays(START, d), units: u * 100n, sale, pence }));
+        const h = { purchases: rows.filter((r) => !r.sale).map((r) => ({ ...r, costMinor: r.pence })), sales: rows.filter((r) => r.sale).map((r) => ({ ...r, grossMinor: r.pence, feesMinor: 0 })) };
+        const m = matchShares(h);
+        for (const d of m.disposals) expect(sumBig(d.legs.map((l) => l.units)) + d.missingUnits).toBe(d.units);
+        const lost = sumBig(m.disposals.flatMap((d) => d.legs.map((l) => l.units))) + m.pool.units - sumBig(h.purchases.map((p) => p.units));
+        expect((lost < 0n ? -lost : lost) <= UNIT_DUST * BigInt(m.disposals.length)).toBe(true);
+        // Of the money, not a penny.
+        expect(sumOf(m.disposals.flatMap((d) => d.legs.map((l) => l.costMinor!))) + m.pool.costMinor).toBe(sumOf(h.purchases.map((p) => p.costMinor)));
+      }),
+      { numRuns: 300 },
+    );
+  });
+
+  it('with all of it sold, the gains are what came in less what went out', () => {
+    fc.assert(
+      fc.property(histories, fc.integer({ min: 1, max: 9_000_000 }), (h, last) => {
+        const before = matchShares(h);
+        fc.pre(before.pool.units > 0n && before.disposals.every((d) => !d.missingUnits));
+        const m = matchShares({ ...h, sales: [...h.sales, { id: 'end', date: addDays(START, 400), units: before.pool.units, grossMinor: last, feesMinor: 0 }] });
+        expect(sumOf(m.disposals.map((d) => d.gainMinor!))).toBe(sumOf(h.sales.map((s) => s.grossMinor! - s.feesMinor)) + last - sumOf(h.purchases.map((p) => p.costMinor!)));
+        expect(m.pool).toMatchObject({ units: 0n, costMinor: 0 });
+      }),
+      { numRuns: 300 },
+    );
+  });
+
+  it('keeps to the order: the pool only once nothing bought that day or in the 30 after is left', () => {
+    fc.assert(
+      fc.property(histories, (h) => {
+        const m = matchShares(h);
+        const used = new Map<string, bigint>();
+        for (const l of m.disposals.flatMap((d) => d.legs)) if (l.acquired) used.set(l.acquired.date, (used.get(l.acquired.date) ?? 0n) + l.acquired.units);
+        const boughtOn = (date: string) => sumBig(h.purchases.filter((p) => p.date === date).map((p) => p.units));
+        for (const [date, u] of used) expect(u <= boughtOn(date)).toBe(true);
+        for (const d of m.disposals) {
+          expect(d.legs.map((l) => ['same-day', 'thirty-day', 'section-104'].indexOf(l.rule))).toEqual(d.legs.map((l) => ['same-day', 'thirty-day', 'section-104'].indexOf(l.rule)).sort());
+          for (const l of d.legs) if (l.rule === 'thirty-day') expect(diffDays(d.date, l.acquired!.date) >= 1 && diffDays(d.date, l.acquired!.date) <= 30).toBe(true);
+          if (!d.missingUnits && !d.legs.some((l) => l.rule === 'section-104')) continue;
+          for (let i = 0; i <= 30; i++) expect(used.get(addDays(d.date, i)) ?? 0n).toBe(boughtOn(addDays(d.date, i)));
+        }
+      }),
+      { numRuns: 300 },
+    );
+  });
+
+  it('the order of the rows, and a day’s rows added up or apart, change nothing', () => {
+    fc.assert(
+      fc.property(histories, (h) => {
+        const said = (m: CgtMatching) => [m.disposals.map((d) => [d.date, d.units, d.costMinor, d.gainMinor, d.missingUnits]), m.pool.units, m.pool.costMinor];
+        const daily = <T extends { date: string; units: bigint }>(rows: T[], add: (a: T, b: T) => T) => [...rows.reduce((by, r) => by.set(r.date, by.has(r.date) ? add(by.get(r.date)!, r) : r), new Map<string, T>()).values()];
+        expect(said(matchShares({ purchases: [...h.purchases].reverse(), sales: [...h.sales].reverse() }))).toEqual(said(matchShares(h)));
+        expect(said(matchShares({ purchases: daily(h.purchases, (a, b) => ({ ...a, units: a.units + b.units, costMinor: a.costMinor! + b.costMinor! })), sales: daily(h.sales, (a, b) => ({ ...a, units: a.units + b.units, grossMinor: a.grossMinor! + b.grossMinor!, feesMinor: a.feesMinor + b.feesMinor })) }))).toEqual(said(matchShares(h)));
+      }),
+      { numRuns: 200 },
+    );
+  });
+
+  it('a split told of in the units of either side gives the same gains', () => {
+    fc.assert(
+      fc.property(histories, fc.integer({ min: 1, max: 120 }), fc.integer({ min: 2, max: 20 }), (h, on, k) => {
+        const date = addDays(START, on);
+        const after = <T extends { date: string; units: bigint }>(r: T) => (r.date >= date ? { ...r, units: r.units * BigInt(k) } : r);
+        const [one, two] = [matchShares(h), matchShares({ purchases: h.purchases.map(after), sales: h.sales.map(after), splits: [{ date, to: BigInt(k), from: 1n }] })];
+        expect(two.disposals.map((d) => [d.date, d.gainMinor])).toEqual(one.disposals.map((d) => [d.date, d.gainMinor]));
+        expect(two.pool.costMinor).toBe(one.pool.costMinor);
+      }),
+      { numRuns: 200 },
+    );
+  });
+});
+
+// ─── The tax ─────────────────────────────────────────────────────────────────────────────────────
+
+const [Y23, Y24, Y25] = [taxYear(2023), taxYear(2024), taxYear(2025)];
+const tax = (ty: typeof Y24, list: [string, number][], rest: { losses?: number; past?: number; band?: number } = {}) => cgtYearTax({ ty, gains: list.map(([date, g]) => ({ date, minor: g * 100 })), lossesMinor: (rest.losses ?? 0) * 100, broughtForwardMinor: (rest.past ?? 0) * 100, basicBandLeftMinor: (rest.band ?? 0) * 100 });
+
+describe('rates', () => {
+  it('each year’s, by the day of the sale: two in 2024/25', () => {
+    expect(cgtRules(Y23)).toMatchObject({ annualExemptAmount: 6_000, reportingProceeds: 50_000, badrRate: 0.1, periods: [{ from: '2023-04-06', to: '2024-04-05', lower: 0.1, higher: 0.2 }] });
+    expect(cgtRules(Y24)).toMatchObject({
+      annualExemptAmount: 3_000,
+      badrRate: 0.1,
+      periods: [
+        { from: '2024-04-06', to: '2024-10-29', lower: 0.1, higher: 0.2 },
+        { from: '2024-10-30', to: '2025-04-05', lower: 0.18, higher: 0.24 },
+      ],
+    });
+    for (const y of [2025, 2026, 2027]) expect(cgtRules(taxYear(y))).toMatchObject({ annualExemptAmount: 3_000, periods: [{ lower: 0.18, higher: 0.24 }] });
+    expect([2025, 2026, 2027].map((y) => cgtRules(taxYear(y)).badrRate)).toEqual([0.14, 0.18, 0.18]);
+    // Not modelled before the first.
+    expect(cgtRules(taxYear(2015)).periods).toEqual([]);
+  });
+
+  it('are those of uk.ts in every year it has one pair for', () => {
+    for (let y = 2016; y <= 2030; y++) {
+      const { cgtRates } = taxYearParams(y);
+      const { periods } = cgtRules(taxYear(y));
+      expect(periods.map((p) => ({ lower: p.lower, higher: p.higher })), String(y)).toEqual(cgtRates ? [cgtRates] : [CGT_RATES[0], CGT_RATES[1]].map((r) => ({ lower: r!.lower, higher: r!.higher })));
+    }
+  });
+});
+
+describe('a year’s tax', () => {
+  it('GOV.UK’s example: £12,600 of gains with the band to spare', () => {
+    expect(tax(Y25, [['2025-07-01', 12_600]], { band: 17_700 })).toMatchObject({ exemptUsedMinor: 300_000, taxableMinor: 960_000, taxMinor: 172_800, adjustmentMinor: null });
+  });
+
+  it('2024/25: the exempt amount and losses go against gains taxed at 24% first', () => {
+    const r = tax(Y24, [['2024-10-29', 10_000], ['2024-10-30', 10_000]], { losses: 4_000 });
+    // £7,000 off the later £10,000: £10,000 at 20% and £3,000 at 24%.
+    expect(r.periods.map((p) => [p.gainsMinor, p.deductedMinor, p.taxableMinor, p.taxMinor])).toEqual([[1_000_000, 0, 1_000_000, 200_000], [1_000_000, 700_000, 300_000, 72_000]]);
+    // HMRC's calculation takes all £13,000 at 20%: box 51 has the rest.
+    expect([r.taxMinor, r.adjustmentMinor]).toEqual([272_000, 12_000]);
+  });
+
+  it('2024/25: the basic rate band goes to the gains before 30 October, where it saves 10 points', () => {
+    const r = tax(Y24, [['2024-06-01', 5_000], ['2024-12-01', 11_000]], { band: 7_000 });
+    expect(r.periods.map((p) => [p.atLowerMinor, p.atHigherMinor])).toEqual([[500_000, 0], [200_000, 600_000]]);
+    expect(r.taxMinor).toBe(50_000 + 36_000 + 144_000);
+  });
+
+  it('the split leaves the least tax there is', () => {
+    const pound = fc.integer({ min: 0, max: 60 });
+    fc.assert(
+      fc.property(pound, pound, pound, pound, (g1, g2, l, b) => {
+        // In thousands: every way of taking £3,000 and the losses off, and of giving the band out.
+        const off = Math.min(g1 + g2, l + 3);
+        let least = Infinity;
+        for (let a2 = Math.max(0, off - g1); a2 <= Math.min(off, g2); a2++) {
+          const [t1, t2] = [g1 - (off - a2), g2 - a2];
+          for (let b1 = 0; b1 <= Math.min(b, t1); b1++) {
+            const b2 = Math.min(b - b1, t2);
+            least = Math.min(least, b1 * 10 + (t1 - b1) * 20 + b2 * 18 + (t2 - b2) * 24);
+          }
+        }
+        expect(tax(Y24, [['2024-05-01', g1 * 1000], ['2025-01-01', g2 * 1000]], { losses: l * 1000, band: b * 1000 }).taxMinor).toBe(least * 1000);
+      }),
+      { numRuns: 300 },
+    );
+  });
+
+  it('the year’s own losses come off whatever is left, and earlier ones never waste the exempt amount', () => {
+    // £2,500 net is within £3,000: nothing of the £9,000 is used.
+    expect(tax(Y25, [['2025-07-01', 5_000]], { losses: 2_500, past: 9_000 })).toMatchObject({ exemptUsedMinor: 250_000, broughtForwardUsedMinor: 0, taxableMinor: 0, taxMinor: 0 });
+    expect(tax(Y25, [['2025-07-01', 10_000]], { past: 9_000 })).toMatchObject({ exemptUsedMinor: 300_000, broughtForwardUsedMinor: 700_000, taxableMinor: 0 });
+    expect(tax(Y25, [['2025-07-01', 10_000]], { past: 2_000 })).toMatchObject({ broughtForwardUsedMinor: 200_000, taxableMinor: 500_000, taxMinor: 120_000 });
+    expect(tax(Y25, [['2025-07-01', 1_000]], { losses: 4_000 })).toMatchObject({ netMinor: -300_000, exemptUsedMinor: 0, taxMinor: 0 });
+    fc.assert(fc.property(fc.integer({ min: -1e7, max: 1e7 }), fc.integer({ min: 0, max: 1e7 }), (net, past) => {
+      const used = lossesUsable(net, 300_000, past);
+      expect(used === 0 || net - used >= 300_000).toBe(true);
+      expect(used).toBeLessThanOrEqual(past);
+    }));
+  });
+});
+
+describe('losses from year to year', () => {
+  const y = (startYear: number, net: number) => ({ startYear, netMinor: net * 100, exemptAmountMinor: 300_000 });
+  it('are used down to the exempt amount, those you gave first, and the rest carried on', () => {
+    const out = carryLosses([y(2024, -1_000), y(2025, 5_500), y(2026, 9_000)], [{ startYear: 2022, minor: 200_000 }]);
+    expect(out.map((r) => [r.startYear, r.usedMinor, r.usedWorkedOutMinor, r.carriedForward.map((l) => [l.startYear, l.minor, l.basis])])).toEqual([
+      [2022, 0, 0, [[2022, 200_000, 'stated']]],
+      [2024, 0, 0, [[2022, 200_000, 'stated'], [2024, 100_000, 'worked-out']]],
+      [2025, 250_000, 50_000, [[2024, 50_000, 'worked-out']]],
+      [2026, 50_000, 50_000, []],
+    ]);
+  });
+
+  it('a loss you gave stands for what the trades show of that year', () => {
+    expect(carryLosses([y(2024, -1_000), y(2025, 0)], [{ startYear: 2024, minor: 80_000 }]).at(-1)!.carriedForward).toEqual([{ startYear: 2024, minor: 80_000, basis: 'stated' }]);
+  });
+});
+
+describe('what is left of the exempt amount', () => {
+  it('how much of a holding could be sold with its gain inside it', () => {
+    const h = cgtHeadroom({ units: toUnits(100), costMinor: 500_000 }, 1_500_000, 300_000);
+    expect(h).toMatchObject({ gainMinor: 1_000_000, units: toUnits(30), valueMinor: 450_000, realisedMinor: 300_000 });
+    // All of it, when that covers the lot; none of it, with nothing left.
+    expect(cgtHeadroom({ units: toUnits(100), costMinor: 500_000 }, 700_000, 300_000).units).toBe(toUnits(100));
+    expect(cgtHeadroom({ units: toUnits(100), costMinor: 500_000 }, 700_000, 0).units).toBe(0n);
+    expect(cgtHeadroom({ units: toUnits(100), costMinor: 500_000 }, 400_000, 0)).toMatchObject({ gainMinor: -100_000, units: toUnits(100), realisedMinor: -100_000 });
+  });
+
+  it('never a penny over it, and never short by more than a few', () => {
+    fc.assert(
+      fc.property(fc.bigInt({ min: UNIT_SCALE, max: 10n ** 15n }), fc.integer({ min: 0, max: 10_000_000 }), fc.integer({ min: 1, max: 20_000_000 }), fc.integer({ min: 0, max: 2_000_000 }), (units, costMinor, valueMinor, left) => {
+        const h = cgtHeadroom({ units, costMinor }, valueMinor, left);
+        expect(h.realisedMinor).toBeLessThanOrEqual(left);
+        expect(h.units >= 0n && h.units <= units).toBe(true);
+        expect(h.realisedMinor).toBe(partOf(valueMinor, h.units, units) - partOf(costMinor, h.units, units));
+        if (h.gainMinor > left) expect(h.realisedMinor).toBeGreaterThanOrEqual(left - 4);
+      }),
+      { numRuns: 500 },
+    );
+  });
+});

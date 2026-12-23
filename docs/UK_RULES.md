@@ -65,13 +65,59 @@ Other parameters:
   - before that, £50,000 and £60,000.
 - **Trading and property allowances:** £1,000 each (from 2017/18). Gross trading income above
   £1,000 must be reported; above £2,500 you must register for Self Assessment.
-- **Capital gains:**
-  - The annual exempt amount is £3,000.
+- **Capital gains** (shares and funds: "Capital Gains Tax on shares", below):
+  - The annual exempt amount is £6,000 for 2023/24 and £3,000 from 2024/25 (to 2027/28 in Budget 2026's Annex A).
   - **Business Asset Disposal Relief** (`badrRate`): 10% on disposals to 5 April 2025, 14% in 2025/26,
     18% from 6 April 2026. The return only names the rate: it does not work the relief out.
   - If you are registered for Self Assessment, gains must be reported when total disposal
-    proceeds exceed £50,000, even with no tax due. Before 2023/24 the threshold was 4 × the
-    exempt amount.
+    proceeds exceed £50,000, even with no tax due (TMA 1970 s8C: the "amount or value of the consideration",
+    so before the costs of selling). Before 2023/24 the threshold was 4 × the exempt amount.
+
+### Capital Gains Tax on shares
+
+The working is [FORMULAS.md](FORMULAS.md) §23. The rates are dated by the day of disposal in `CGT_RATES`
+(`src/shared/cgt.ts`), as 2024/25 has two sets; the exempt amount, the limit on proceeds and the relief's rate
+are the year's in `src/shared/uk.ts`, and a test holds the two files to the same rates.
+
+| Disposals | Within the basic rate band | Above it | Exempt amount | BADR |
+|---|---|---|---|---|
+| 2016/17 to 2022/23 | 10% | 20% | by year, above | 10% |
+| 2023/24 | 10% | 20% | £6,000 | 10% |
+| 6 April to 29 October 2024 | 10% | 20% | £3,000 for the year | 10% |
+| 30 October 2024 to 5 April 2025 | 18% | 24% | | 10% |
+| 2025/26 | 18% | 24% | £3,000 | 14% |
+| 2026/27 and 2027/28 | 18% | 24% | £3,000 | 18% |
+
+- **Which shares were sold** (HS284), in this order:
+  1. those bought the same day: all of a day's purchases are one purchase and its sales one sale (TCGA 1992 s105(1));
+  2. those bought in the 30 days after, the earliest sale and the earliest purchase first (s106A(4) and (5)).
+     30 days after is within it and 31 is not (CG51560);
+  3. the section 104 pool, at its average cost (s104).
+
+  The last step HS284 gives, matching what is left with purchases later still, is for shares sold before they
+  were owned. The app does not take it: a sale of more than it can find was far likelier of shares bought before
+  the records start, so its cost is said to be missing.
+- **An ISA's shares are apart.** The ISA Regulations 1998 reg. 34 treat them as held "in a capacity other than
+  that in which he holds any other securities of the same class", so a purchase in an ISA is not matched with a
+  sale outside it: "bed and ISA" makes the gain or loss real. A pension's are its trustees', and exempt (TCGA 1992 s271).
+- **What counts as cost:** what was paid, with fees and stamp duty (s38). A platform's currency conversion fee is
+  recorded with its dealing fees and counted with them; s38 does not name it, so check a large one.
+- **Other currencies:** each purchase in pounds at the rate on its own day and each sale at the rate on its own
+  (CG78310): never the gain worked out in the other currency and converted.
+- **Income a fund kept** is cost once it has been taxed as yours: a notional distribution (CG57707, HS284), and an
+  offshore reporting fund's excess reportable income, on its fund distribution date, six months after its
+  period ends (SI 2009/3001 regs 94 and 99). For units sold before that date, it counts just before the sale (reg. 99(5)).
+- **Losses:** the year's own come off first, all of them; then the exempt amount; then earlier years' losses, only
+  down to it (s1K). A loss counts only once HMRC has been told of it (s16(2A)), within 4 years of the end of its tax year.
+- **2024/25:** the exempt amount, losses and the unused basic rate band may each go where they save most (s1K(5),
+  s1I). HMRC's calculation of that year's return uses only the rates from before 30 October, so the difference
+  goes in SA108 box 51.
+- **When they go on a return** (TMA 1970 s8C; the SA108 notes): gains "before taking off any losses" over the
+  exempt amount, proceeds over £50,000, or a loss to claim.
+- **SA108:** all of one class of share sold on a day is one disposal (box 23); box 24 is before costs.
+
+Not worked out: crypto, takeovers and other reorganisations, equalisation, gifts and transfers between spouses,
+shares held on 31 March 1982, any relief, and purchases while not resident in the UK (s106A(5A)).
 
 ### Payroll: PAYE and employee NI
 
@@ -961,8 +1007,8 @@ payments on account on the second. 2025/26 figures:
   Postgraduate Loan £21,000 at 6%; unearned income counts in full once over £2,000. No Plan 5
   repayments are due through the 2025/26 return (they start from April 2026).
 - Class 4 NI: 6% on profits from £12,570 to £50,270, 2% above.
-- Capital gains tax: 18% and 24% on all gains from 6 April 2025 (`cgtRates`); 2024/25's rates
-  changed on 30 October 2024, so its tax is not worked out here.
+- Capital gains tax: 18% and 24% on all gains from 6 April 2025 (`cgtRates`). 2024/25's rates changed
+  on 30 October 2024: there is no return for that year here, and its tax is worked out at `/api/cgt/2024-25`.
 - Payments on account: none if the income tax and Class 4 left after tax taken off is under
   £1,000, or under 20% of the year's; capital gains tax and student loans never count. A balance
   under £3,000 coded out leaves none.
@@ -1053,6 +1099,12 @@ powers); FRS 105 (September 2024) paras 1.3, 3.2, 3.7, 3.10, 3.13–3.14, 6.1–
 House's WebFiling micro-entity accounts help, "Preparing and filing Companies House accounts" (updated 23
 October 2026, §§9.1–9.4, 10, 11 and 11.1) and its news of 23 October 2026; GOV.UK's "Audit exemption for
 private limited companies" and the closure of the joint filing service.
+
+Checked 23 December 2026 (Capital Gains Tax on shares):
+
+- legislation.gov.uk, TCGA 1992 [s1H](https://www.legislation.gov.uk/ukpga/1992/12/section/1H), [s1I](https://www.legislation.gov.uk/ukpga/1992/12/section/1I), [s1K](https://www.legislation.gov.uk/ukpga/1992/12/section/1K), [s16](https://www.legislation.gov.uk/ukpga/1992/12/section/16), [s38](https://www.legislation.gov.uk/ukpga/1992/12/section/38), [s104](https://www.legislation.gov.uk/ukpga/1992/12/section/104), [s105](https://www.legislation.gov.uk/ukpga/1992/12/section/105) and [s106A](https://www.legislation.gov.uk/ukpga/1992/12/section/106A); [TMA 1970 s8C](https://www.legislation.gov.uk/ukpga/1970/9/section/8C); [ISA Regulations 1998 reg. 34](https://www.legislation.gov.uk/uksi/1998/1870/regulation/34); [Offshore Funds (Tax) Regulations 2009 reg. 94](https://www.legislation.gov.uk/uksi/2009/3001/regulation/94) and [reg. 99](https://www.legislation.gov.uk/uksi/2009/3001/regulation/99); [Finance Act 2025 s7](https://www.legislation.gov.uk/ukpga/2025/8/section/7) and [Sch. 1](https://www.legislation.gov.uk/ukpga/2025/8/schedule/1)
+- HMRC, [HS284 Shares and Capital Gains Tax 2026](https://www.gov.uk/government/publications/shares-and-capital-gains-tax-hs284-self-assessment-helpsheet/hs284-shares-and-capital-gains-tax-2026) and its [Example 3](https://assets.publishing.service.gov.uk/media/69c14ad87e02b81c0d1c7669/HS284-Example-3-2026.pdf); [CG51560](https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51560), [CG57707](https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg57707) and [CG78310](https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg78310); the SA108 notes 2026 (below)
+- GOV.UK, [Capital Gains Tax rates and allowances](https://www.gov.uk/guidance/capital-gains-tax-rates-and-allowances), [Budget 2026, Annex A](https://www.gov.uk/government/publications/budget-2026-overview-of-tax-legislation-and-rates-ootlar/annex-a-rates-and-allowances) (18%, 24% and £3,000 in 2026/27 and 2027/28), [Work out your Capital Gains Tax adjustment for 2024 to 2025](https://www.gov.uk/guidance/work-out-your-capital-gains-tax-adjustment-for-the-2024-to-2025-tax-year) and [Capital losses](https://www.gov.uk/capital-gains-tax/losses)
 
 Checked 26 November 2026 (companies: a director's loan):
 
