@@ -585,8 +585,8 @@ the task allows.
 | Check a reading (`check-reading`) | local `vision-extract`, thinking (Claude, Opus, for a document Claude read) | batch | as above |
 | Read receipts (`read-receipt`) | local `vision-extract` | batch | a proposal you accept; not measured on receipts |
 | Name imports, understand notes (`label-imports`, `interpret-note`) | local `fast-chat` | batch, normal | short answers |
-| Suggest categories (`suggest-categories`) | local `fast-chat`, local only | batch | one payment description per request, as a proposal |
-| Suggest set-aside decisions (`suggest-earmarks`) | local `fast-chat`, thinking, local only | normal | one payment to check per request, as a proposal; shown in Settings → Models only when something is set aside |
+| Suggest categories (`suggest-categories`) | local `fast-chat`; an outside provider only when you allow it for this task | batch | one payment description per request, as a proposal |
+| Suggest set-aside decisions (`suggest-earmarks`) | local `fast-chat`, thinking; an outside provider only when you allow it for this task | normal | one payment to check per request, as a proposal; shown in Settings → Models only when something is set aside |
 | Answer questions (`ask`) | local `fast-chat`, thinking | interactive | someone is waiting |
 | Month in review, insights after imports | Claude (CLI), Opus | batch | Claude until another passes the evaluation (AGENTS.md, "Evaluations"); any provider that answers in a schema can be picked, and reads with the app's own tools |
 | Research (funds, providers, assumptions) | Claude (CLI), Opus | — | they need the web, which the local model does not have |
@@ -634,6 +634,14 @@ the task allows.
   (`fallbackChoiceOf`), for a job, a receipt, an import and a question alike: cleared or changed to none
   while the first model worked, nothing stands in. Its destination is checked then too. Not chosen, or not
   approved, the first failure stands and nothing is sent.
+- **Suggestions stay local unless you say otherwise.** Suggesting categories and set-aside decisions
+  (`localByDefault` in `src/shared/tasks.ts`) reads many payments at once, so an outside provider needs
+  two things: `allowExternal: true` on that very task (`settings.models.tasks`; not set: no), and its
+  destination approved for personal data, as for any task. Both are asked again before every question
+  (`ModelRuntime.assertAuthorized`). Without the first, one picked as the task's provider is refused
+  with the reason, in Settings and when it would run; one picked to stand in gets nothing, and the run
+  says why it stopped. The local model never quietly takes the place of one you picked. A proposal names
+  the provider and model that suggested it.
 
 ### The app's own tool loop
 

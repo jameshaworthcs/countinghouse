@@ -3,20 +3,20 @@
 // caller/session/shutdown abort signals, and tears down active runs cleanly on shutdown.
 
 import type { Settings } from '../../shared/schema';
-import { canUseHostTools, providerFitsTask, TASKS, type TaskKind } from '../../shared/tasks';
+import { canUseHostTools, needsExternalOptIn, providerFitsTask, resolveTask, TASKS, type TaskKind } from '../../shared/tasks';
 import type { Config } from '../config';
 import { InferenceFailed, InferenceUnavailable } from '../inference';
 import { stopSignal } from '../sessions';
 import { isDestinationApproved, ModelRegistry } from './registry';
 import { checkHostTools, runToolLoop, type ToolLoopOptions, type ToolLoopResult } from './tool-loop';
-import { DestinationNotApprovedError, ProviderFailedError, ProviderUnavailableError, type UnifiedModelRequest, type UnifiedModelResult } from './types';
+import { DestinationNotApprovedError, ExternalNotAllowedError, ProviderFailedError, ProviderUnavailableError, type UnifiedModelRequest, type UnifiedModelResult } from './types';
 
 type ModelSettings = Pick<Settings, 'models'>;
 
 /** Is this error a retryable/fallback-eligible provider failure (not a user cancel or consent error)? */
 export function isFallbackEligibleError(err: unknown, signal?: AbortSignal): boolean {
   if (signal?.aborted) return false;
-  if (err instanceof DestinationNotApprovedError) return false;
+  if (err instanceof DestinationNotApprovedError || err instanceof ExternalNotAllowedError) return false;
   return err instanceof InferenceUnavailable || err instanceof InferenceFailed || err instanceof ProviderUnavailableError || err instanceof ProviderFailedError;
 }
 
@@ -42,7 +42,10 @@ export class ModelRuntime {
     const provider = this.registry.get(providerId);
     if (!provider) throw new ProviderUnavailableError(`Model provider "${providerId}" is not configured on this server.`);
     const def = TASKS[task];
-    if (!providerFitsTask(provider.meta, task)) {
+    // The task's own opt-in first, then what the provider can do, then its destination: all must hold.
+    const choice = settings.models.tasks[task];
+    if (needsExternalOptIn(provider.meta, task, choice)) throw new ExternalNotAllowedError(def.label, provider.meta);
+    if (!providerFitsTask(provider.meta, task, choice)) {
       throw new ProviderFailedError(`Provider "${provider.meta.label}" does not meet the requirements for ${def.label.toLowerCase()}.`);
     }
     if (def.privacy === 'personal' && !isDestinationApproved(provider.meta, settings)) {
@@ -99,8 +102,25 @@ export class ModelRuntime {
     );
   }
 
-  hasLocalProviderFor(task: TaskKind): boolean {
-    return this.registry.hasLocalProviderFor(task);
+  /**
+   * Why a task cannot start with the provider Settings → Models gives it, or null when it can: said
+   * before anything runs. An outside provider picked for a task that is local by default, and not
+   * allowed for it, is named rather than quietly replaced by the local one.
+   */
+  whyNot(task: TaskKind, settings: ModelSettings): { message: string; status: 403 | 503 } | null {
+    const picked = settings.models.tasks[task]?.engine;
+    const pickedMeta = picked ? this.registry.get(picked)?.meta : undefined;
+    const id = pickedMeta && needsExternalOptIn(pickedMeta, task, settings.models.tasks[task]) ? pickedMeta.id : resolveTask(task, settings.models.tasks, this.registry.cachedSummaries()).engine;
+    const provider = this.registry.get(id);
+    if (!provider?.configured()) {
+      return { status: 503, message: `${TASKS[task].label}: ${id === 'inference' ? 'it runs on the local model service, which is not set up here (INFERENCE_BASE_URL and INFERENCE_API_KEY in .env)' : `${provider?.meta.label ?? id} is not set up here`}.` };
+    }
+    try {
+      this.assertAuthorized(id, task, settings);
+      return null;
+    } catch (err) {
+      return { status: 403, message: (err as Error).message };
+    }
   }
 
   async close(): Promise<void> {

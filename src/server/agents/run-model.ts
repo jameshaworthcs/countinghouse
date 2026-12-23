@@ -213,7 +213,8 @@ export function sessionEngine(c: TaskChoice, tools: AgentTool[], meta?: Provider
  */
 export function fallbackChoiceOf(task: TaskKind, c: TaskChoice, settings?: Pick<Settings, 'models'>, summaries?: ProviderSummaryForTask[]): TaskChoice | null {
   if (!c.fallback) return null;
-  const target = fallbackTargetFor(task, c.engine, settings?.models.tasks[task], summaries?.length ? summaries : undefined);
+  const input = settings?.models.tasks[task];
+  const target = fallbackTargetFor(task, c.engine, input, summaries?.length ? summaries : undefined);
   if (!target) return null;
   if (summaries?.length) {
     const resolved = resolveTask(
@@ -224,10 +225,13 @@ export function fallbackChoiceOf(task: TaskKind, c: TaskChoice, settings?: Pick<
           ...(target.model ? { model: target.model } : {}),
           ...(target.effort ? { effort: target.effort } : {}),
           ...(target.thinking !== undefined ? { thinking: target.thinking } : {}),
+          ...(input?.allowExternal !== undefined ? { allowExternal: input.allowExternal } : {}),
         },
       },
       summaries,
     );
+    // Only the one chosen: a task's own default is never a stand-in for it.
+    if (resolved.engine !== target.engine) return null;
     return { ...resolved, fallback: false, claudeFor: [] };
   }
   const def = TASKS[task];

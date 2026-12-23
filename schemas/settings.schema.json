@@ -195,6 +195,9 @@
                     "engine"
                   ]
                 }
+              },
+              "allowExternal": {
+                "type": "boolean"
               }
             }
           }

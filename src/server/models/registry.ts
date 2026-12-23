@@ -168,11 +168,6 @@ export class ModelRegistry {
     );
   }
 
-  /** True when any local provider is configured and capable of running `task`. */
-  hasLocalProviderFor(task: TaskKind): boolean {
-    return this.list().some((p) => p.meta.locality === 'local' && p.configured() && providerFitsTask(p.meta, task));
-  }
-
   /**
    * When `requestedId` is unavailable, substitute ONLY within verified built-in vendor pairs
    * (`claude-cli` <-> `claude-api`) that share the exact same destinationKey and support the

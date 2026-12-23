@@ -1,5 +1,6 @@
-// The local model's own work (src/shared/tasks.ts): suggesting categories for the payments the rules
-// leave (Ask has routes of its own: routes/ask.ts). Yours to start, signed in; no agent token can.
+// Suggesting categories for the payments the rules leave (src/shared/tasks.ts), on the local model
+// unless you allow an outside provider for it (Ask has routes of its own: routes/ask.ts). Yours to
+// start, signed in; no agent token can.
 
 import { Hono, type Context } from 'hono';
 import { agentTokenOf, type AppContext } from '../context';
@@ -19,11 +20,12 @@ export function modelRoutes(ctx: AppContext): Hono {
   /** How many payment descriptions the rules leave, and the last run's outcome. */
   app.get('/suggest-categories', (c) => c.json({ waiting: leftUncategorised(ctx.store).length, running, last: last ?? null }));
 
-  /** Start a run: the local model reads each description, and what it suggests becomes a proposal. */
+  /** Start a run: the model reads each description, and what it suggests becomes a proposal. */
   app.post('/suggest-categories', (c) => {
     yours(c);
     if (running) throw new StoreError('Categories are being suggested already.', 409);
-    if (!ctx.models.hasLocalProviderFor('suggest-categories')) throw new StoreError('Suggesting categories runs on a local model provider, which is not set up here.', 503);
+    const blocked = ctx.models.whyNot('suggest-categories', ctx.store.settings);
+    if (blocked) throw new StoreError(blocked.message, blocked.status);
     running = true;
     void suggestCategories(ctx.store, ctx.config, ctx.proposals, { sessions: ctx.sessions, models: ctx.models })
       .then((r) => (last = { ...r, at: new Date().toISOString() }))
