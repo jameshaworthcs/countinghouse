@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import type { Denylist, Extras } from './denylist.ts';
 import { scanPatterns } from './patterns.ts';
-import { bounded, globToRegExp, lineAt, lineStarts, mask, normalise, tokenKey, trieSource } from './text.ts';
+import { bounded, globToRegExp, lineAt, lineStarts, mask, normalise, splitCamel, stripInvisible, trieSource, wordKey } from './text.ts';
 
 export interface Finding {
   /** A file path, or `commit <sha>` for a commit message or identity. */
@@ -46,8 +46,8 @@ export class Allowlist {
       const line = raw.trim();
       if (!line || line.startsWith('#')) continue;
       const m = /^([^\s:]+):(.+)$/.exec(line);
-      if (m) this.scoped.push({ term: tokenKey(m[2]!), glob: globToRegExp(m[1]!) });
-      else this.global.add(tokenKey(line));
+      if (m) this.scoped.push({ term: wordKey(m[2]!), glob: globToRegExp(m[1]!) });
+      else this.global.add(wordKey(line));
     }
   }
 
@@ -61,7 +61,7 @@ export class Allowlist {
   }
 
   allows(value: string, filePath: string): boolean {
-    const key = tokenKey(value);
+    const key = wordKey(value);
     if (this.global.has(key)) return true;
     // The allowlist may name its own terms.
     if (filePath === ALLOW_FILE) return this.scoped.some((e) => e.term === key);
@@ -105,10 +105,15 @@ export class Scanner {
     this.options = options;
     this.allow = options.allow ?? new Allowlist();
     const skip = this.allow.terms;
-    for (const [key, category] of options.denylist?.tokens ?? []) if (!skip.has(key)) this.categories.set(key, `denylist/${category}`);
+    // By their words, however those are written apart; the first to claim them names the rule.
+    for (const [token, category] of options.denylist?.tokens ?? []) {
+      const key = wordKey(token);
+      if (key && !skip.has(key) && !this.categories.has(key)) this.categories.set(key, `denylist/${category}`);
+    }
     for (const t of options.extras?.tokens ?? []) {
       if (options.history && t.head) continue;
-      if (t.key && !this.categories.has(t.key)) this.categories.set(t.key, 'extra/token');
+      const key = wordKey(t.key);
+      if (key && !this.categories.has(key)) this.categories.set(key, 'extra/token');
     }
     const source = trieSource(this.categories.keys());
     this.tokenRe = source ? new RegExp(bounded(source), 'gu') : undefined;
@@ -125,7 +130,7 @@ export class Scanner {
    */
   scanText(filePath: string, text: string, firstLine = 1, label = filePath): Finding[] {
     const out: Finding[] = [];
-    const nfkc = text.normalize('NFKC');
+    const nfkc = stripInvisible(text).normalize('NFKC');
     const norm = normalise(text);
     const nfkcStarts = lineStarts(nfkc);
     const normStarts = lineStarts(norm);
@@ -138,9 +143,13 @@ export class Scanner {
     };
 
     if (this.tokenRe) {
-      for (const m of norm.matchAll(this.tokenRe)) {
-        const [category, rule] = (this.categories.get(m[0].replace(/\s+/g, ' ')) ?? 'denylist/token').split('/') as [string, string];
-        push(category, rule, m[0], normStarts, m.index);
+      const named = (found: string) => (this.categories.get(wordKey(found)) ?? 'denylist/token').split('/') as [string, string];
+      for (const m of norm.matchAll(this.tokenRe)) push(...named(m[0]), m[0], normStarts, m.index);
+      // Again with camelCase names as separate words, for what only shows then.
+      const split = splitCamel(nfkc);
+      for (const m of split ? normalise(split.text).matchAll(this.tokenRe) : []) {
+        const from = split!.origin(m.index);
+        push(...named(m[0]), nfkc.slice(from, split!.origin(m.index + m[0].length)), nfkcStarts, from);
       }
     }
     for (const re of this.extraRes) {

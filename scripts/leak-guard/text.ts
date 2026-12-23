@@ -1,14 +1,54 @@
 // Text helpers for the leak guard: normalising text the same way for tokens and for what is
 // scanned, a regular expression for a whole list of tokens, masking, globs and line numbers.
 
-/** NFKC, lower case, and ’ ‘ ʼ read as '. Lengths may change; line breaks never do. */
+/** Characters that show nothing (zero-width spaces and joiners, a byte order mark, a soft hyphen): a name with one inside is still the name. */
+const INVISIBLE = /[\u200b-\u200d\u2060\ufeff\u00ad]/g;
+export const stripInvisible = (text: string): string => text.replace(INVISIBLE, '');
+
+/** NFKC, lower case, nothing invisible, and ’ ‘ ʼ read as '. Lengths may change; line breaks never do. */
 export function normalise(text: string): string {
-  return text.normalize('NFKC').toLowerCase().replace(/[‘’ʼ]/g, "'");
+  return stripInvisible(text).normalize('NFKC').toLowerCase().replace(/[‘’ʼ]/g, "'");
 }
 
 /** A token as it is stored and looked up: normalised, trimmed, with each run of whitespace as one space. */
 export function tokenKey(token: string): string {
   return normalise(token).trim().replace(/\s+/g, ' ');
+}
+
+/** What stands between the words of a name: spaces, or how a slug, an identifier or a URL writes them ("jo-bloggs", "jo_bloggs", "jo+bloggs", "jo%20bloggs"). */
+const SEPARATOR = '(?:[\\s_+\\-]|%20)+';
+const SEPARATORS = new RegExp(SEPARATOR, 'gu');
+
+/** A token key with every separator as one space: the same for each way of writing the words apart. */
+export const wordKey = (token: string): string => tokenKey(token).replace(SEPARATORS, ' ').trim();
+
+/**
+ * The text with the words of camelCase names apart ("joBloggsPot" as "jo Bloggs Pot"), and where each
+ * offset in it came from. Undefined when there are none.
+ */
+export function splitCamel(text: string): { text: string; origin: (offset: number) => number } | undefined {
+  const at: number[] = [];
+  for (const m of text.matchAll(/(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu)) at.push(m.index);
+  if (!at.length) return undefined;
+  let out = '';
+  let from = 0;
+  for (const i of at) {
+    out += `${text.slice(from, i)} `;
+    from = i;
+  }
+  out += text.slice(from);
+  // The k-th added space is at at[k] + k in the result: count those before an offset.
+  const origin = (offset: number) => {
+    let lo = 0;
+    let hi = at.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (at[mid]! + mid < offset) lo = mid + 1;
+      else hi = mid;
+    }
+    return offset - lo;
+  };
+  return { text: out, origin };
 }
 
 const SYNTAX = new Set(['\\', '^', '$', '.', '*', '+', '?', '(', ')', '[', ']', '{', '}', '|', '/']);
@@ -22,7 +62,7 @@ interface TrieNode {
 function emit(node: TrieNode): string {
   const parts: string[] = [];
   for (const [ch, child] of [...node.next].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    parts.push((ch === ' ' ? '\\s+' : escapeChar(ch)) + emit(child));
+    parts.push((ch === ' ' ? SEPARATOR : escapeChar(ch)) + emit(child));
   }
   if (!parts.length) return '';
   const body = parts.length === 1 && !node.end ? parts[0]! : `(?:${parts.join('|')})`;
@@ -31,13 +71,14 @@ function emit(node: TrieNode): string {
 
 /**
  * One regular expression source for every token, shaped as a trie so that matching costs about the
- * same for ten tokens as for ten thousand. Spaces in a token match any run of whitespace. Tokens
- * must already be token keys.
+ * same for ten tokens as for ten thousand. The words of a token match with any separators between
+ * them (`SEPARATOR`). Tokens must already be token keys.
  */
 export function trieSource(tokens: Iterable<string>): string | undefined {
   const root: TrieNode = { end: false, next: new Map() };
   let count = 0;
-  for (const token of tokens) {
+  for (const raw of tokens) {
+    const token = wordKey(raw);
     if (!token) continue;
     let node = root;
     for (const ch of token) {
@@ -51,8 +92,8 @@ export function trieSource(tokens: Iterable<string>): string | undefined {
   return count ? emit(root) : undefined;
 }
 
-/** Bounded on both sides by something that is not a letter or a digit. */
-export const bounded = (source: string) => `(?<![\\p{L}\\p{N}])(?:${source})(?![\\p{L}\\p{N}])`;
+/** Bounded on both sides by something that is not a letter or a digit (the end of a URL's %-escape, "%3Djo", is a bound too). */
+export const bounded = (source: string) => `(?:(?<![\\p{L}\\p{N}])|(?<=%[0-9a-f]{2}))(?:${source})(?![\\p{L}\\p{N}])`;
 
 /**
  * Mask a match for output: the first character of each word stays and the rest become `*`, keeping

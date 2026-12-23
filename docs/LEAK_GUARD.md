@@ -16,7 +16,8 @@ logs and Claude transcripts stay clean.
    data in this order: the `--data` option, `dataDir` in `~/.config/finance/leak-guard.json`, then
    `FINANCE_DATA_DIR`. With none, it runs on patterns and extras only, and says so. It collects:
    - from `profile.json`: your name, your surname, and your date of birth in the usual formats;
-   - from `people.json`: every name and alias;
+   - from `people.json`: every name and alias, and a surname on its own when it is in no dictionary
+     ("Jones" and "Baker" would find everyone);
    - from `accounts.json`: names and aliases that are not just a provider and a product ("Chase
      Saver" is left out), and last-4s;
    - from `employments.json`, payslips, figures and HMRC's records: employers and their aliases
@@ -43,6 +44,13 @@ logs and Claude transcripts stay clean.
    - from transactions: payees that are not on the public lists (`src/shared/merchants.ts` and
      `src/shared/institutions.ts`) and not plain bank wording, with their places; and, for a payee
      seen at most three times, its descriptions and references;
+   - from what you wrote yourself: the names, purposes, rules and reasons of money set aside
+     (`earmarks.json`); your rules' names, payees and the words they match (`rules.json`; a pattern's are
+     left out); your notes and what was proposed from them (`notes.jsonl`); your plans and facts
+     (`context.jsonl`); what receipts say (`receipts.jsonl`: the shop, its lines and notes); and your
+     return's answers (`returns.json`). A short phrase is taken whole. From any of them, a capitalised
+     word that no dictionary, name list or public list has is taken alone, and so is a distinctive
+     amount written with a £;
    - amounts that are distinctive (£100 or more with pence, or £1,000 or more in whole pounds that
      is not a multiple of £50 or a year, and not a placeholder such as 9999 or 999.99), from every
      record that holds money, except figures the UK rules make public (`src/shared/uk.ts`,
@@ -50,7 +58,8 @@ logs and Claude transcripts stay clean.
 
    Words the system dictionary (`/usr/share/dict`) knows in lower case count as plain wording for
    payees, descriptions and places; an initial ("J Smith") keeps a name a name. A town a payment
-   was made in is not an employer's word: a city may show.
+   was made in is not an employer's word: a city may show. With no dictionary installed, surnames and
+   words in what you wrote are not taken alone, and the guard says so when it builds the list.
    The denylist is cached in `~/.cache/finance/leak-denylist.json` (0600) and rebuilt when a file
    in the data directory changes. The guard refuses to write the cache inside a git repository.
 2. **Extras**, `~/.config/finance/leak-extra.txt` (0600): what the data cannot supply, such as your
@@ -79,9 +88,12 @@ logs and Claude transcripts stay clean.
    `tests/fixtures/`, `eval/`, `docs/images/` and `src/web/public/`; an image carrying GPS or camera
    (EXIF) metadata; and, as a warning, any file over 1 MB.
 
-Text is NFKC-normalised and lower-cased. A token must be bounded by something that is not a letter
-or a digit; a token of several words matches any whitespace between them, so one wrapped across
-lines is found; ’ and ' are the same. An amount is found however it is written (`-£1,234.56`,
+Text is NFKC-normalised and lower-cased, and characters that show nothing (zero-width spaces and
+joiners, a byte order mark, a soft hyphen) are taken out. A token must be bounded by something that is
+not a letter or a digit. The words of a token match however they are joined: any whitespace, so one
+wrapped across lines is found; a slug or an identifier (`jo-bloggs`, `jo_bloggs`); a URL
+(`jo+bloggs`, `jo%20bloggs`); or camelCase, inside a longer name too (`getJoBloggsPot`). An allowed
+term is allowed in each of those forms. ’ and ' are the same. An amount is found however it is written (`-£1,234.56`,
 `1234.5`), and an integer of six or more digits is read as pence with `--pence`. A last-4 counts
 only within 24 characters after "ending", "last 4", `**`, `xx`, `•`, "account" or "card".
 

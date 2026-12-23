@@ -20,7 +20,7 @@
 
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { configDir, loadDenylist, loadExtras, resolveDataDir, type BuildStats, type Denylist, type Extras } from './leak-guard/denylist.ts';
+import { configDir, hasWordList, loadDenylist, loadExtras, resolveDataDir, type BuildStats, type Denylist, type Extras } from './leak-guard/denylist.ts';
 import { commitAdded, commitInfo, catBlobs, diffAdded, git, historyIndex, isCombined, isPrivatePath, repoRoot, revList, treeFiles, tryGit, ZERO, type FileChange, type AddedBlock } from './leak-guard/git.ts';
 import { fileRules } from './leak-guard/patterns.ts';
 import { ALLOW_FILE, Allowlist, describe, Scanner, type Finding } from './leak-guard/scan.ts';
@@ -83,6 +83,7 @@ async function loadSources(args: Args, quiet: boolean): Promise<{ denylist?: Den
   }
   const { denylist, built, stats } = await loadDenylist(dataDir, { rebuild: args.rebuild });
   if (built && !quiet) warn(`built the denylist from ${dataDir} (${denylist.tokens.length} tokens, ${denylist.amounts.length} amounts)`);
+  if (built && !quiet && !hasWordList()) warn('no word list in /usr/share/dict (the wbritish package, say): surnames and names in your notes are only found whole');
   return { denylist, extras, stats };
 }
 

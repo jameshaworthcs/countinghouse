@@ -10,7 +10,7 @@ import path from 'node:path';
 import { tokenKey } from './text.ts';
 
 /** Bump when the build changes what it collects, so caches are rebuilt. */
-const BUILDER_VERSION = 18;
+const BUILDER_VERSION = 19;
 
 export interface Denylist {
   version: number;
@@ -118,13 +118,20 @@ export const GENERIC_WORDS = new Set(
     'government national insurance ni hmrc paye employer employee contribution contributions top up ' +
     'visa mastercard amex contactless apple google pay standing order direct debit faster fpi fpo bacs chaps atm ' +
     'giro cheque cheques paid received sent incoming outgoing transaction transactions adjustment reversal counter ' +
-    'branch post office cashback'
+    'branch post office cashback ' +
+    // interactive investor's own name for itself.
+    'ii'
   ).split(/\s+/),
 );
 
 /** Words of names this code base already makes public: the institution catalogue and the merchant list. */
-export async function publicVocabulary(): Promise<{ words: Set<string>; names: Set<string>; merchantPatterns: RegExp[] }> {
+export async function publicVocabulary(): Promise<{ words: Set<string>; names: Set<string>; merchantPatterns: RegExp[]; patternWords: Set<string> }> {
   const words = new Set(GENERIC_WORDS);
+  /** Words the public patterns are written with ("DODL", "WORKSPACE"): in this repository already. */
+  const patternWords = new Set<string>();
+  const addPattern = (pattern: string) => {
+    for (const w of tokenKey(pattern.replace(/\\[a-z]/gi, ' ')).split(/[^\p{L}\p{N}]+/u)) if (w.length > 1) patternWords.add(w);
+  };
   const names = new Set<string>();
   const merchantPatterns: RegExp[] = [];
   const { INSTITUTION_CATALOG } = await import('../../src/shared/institutions.ts');
@@ -133,13 +140,15 @@ export async function publicVocabulary(): Promise<{ words: Set<string>; names: S
     names.add(tokenKey(i.name));
     for (const w of tokenKey(i.name).split(/[^\p{L}\p{N}]+/u)) if (w) words.add(w);
     merchantPatterns.push(new RegExp(i.match, 'i'));
+    addPattern(i.match);
   }
   for (const [pattern, payee] of MERCHANTS) {
     names.add(tokenKey(payee));
     for (const w of tokenKey(payee).split(/[^\p{L}\p{N}]+/u)) if (w) words.add(w);
     merchantPatterns.push(new RegExp(pattern, 'i'));
+    addPattern(pattern);
   }
-  return { words, names, merchantPatterns };
+  return { words, names, merchantPatterns, patternWords };
 }
 
 /** A name made only of generic and public words (and small numbers or years): "Chase Saver". */
@@ -169,6 +178,24 @@ export function commonWords(): Set<string> | undefined {
   return words.size ? words : undefined;
 }
 
+/**
+ * Every word the system word list has, names too ("Jones", "London"): what is not in it is distinctive.
+ * With no list nothing can be told apart, so no word is taken by itself (`hasWordList`).
+ */
+function knownWords(): Set<string> | undefined {
+  const words = new Set<string>();
+  for (const file of DICTIONARY_FILES) {
+    try {
+      for (const w of readFileSync(file, 'utf8').split('\n')) if (w) words.add(w.toLowerCase().replace(/'s$/, ''));
+    } catch {
+      // Not installed.
+    }
+  }
+  return words.size ? words : undefined;
+}
+
+export const hasWordList = (): boolean => DICTIONARY_FILES.some((f) => existsSync(f));
+
 /** The given names src/shared/people.ts knows (read as text: that module needs the bundler's imports). */
 export function givenNames(): Set<string> {
   try {
@@ -195,7 +222,9 @@ const MONEY_KEYS = new Set(
     // A company's books for Corporation Tax: an asset's market value and what it fetched, and the tax figures brought forward.
     'marketValue proceeds mainPool specialPool tradingLosses nonTradingDeficits preTradingExpenditure tradingLossesBefore2017 nonTradingDeficitsBefore2017 ' +
     // A company's accounts notes: an advance to a director written off or waived.
-    'writtenOff waived'
+    'writtenOff waived ' +
+    // Money set aside (earmarks.json): what a pot opened with, what was checked, and a rule's most.
+    'opening setAside spendable upTo'
   ).split(/\s+/),
 );
 
@@ -387,7 +416,7 @@ export interface BuildStats {
 }
 
 export async function buildDenylist(dataDir: string): Promise<{ denylist: Denylist; stats: BuildStats }> {
-  const { words, names: publicNameSet, merchantPatterns } = await publicVocabulary();
+  const { words, names: publicNameSet, merchantPatterns, patternWords } = await publicVocabulary();
   const file = (name: string) => path.join(dataDir, name);
   const given = givenNames();
   const dictionary = commonWords();
@@ -434,9 +463,16 @@ export async function buildDenylist(dataDir: string): Promise<{ denylist: Denyli
   }
 
   // People, accounts, jobs, companies, agreements.
+  const known = knownWords();
+  /** A word that could only be someone's or somewhere's: in no dictionary, name list or public list. */
+  const distinctive = (w: string) => !!known && w.length >= 4 && !/\d/.test(w) && !words.has(w) && !given.has(w) && !known.has(w) && !patternWords.has(w) && !towns.has(w);
   for (const p of list(readJson(file('people.json')), 'people')) {
-    add('person', str(p.name), { generic: false });
-    for (const n of strings(p.names)) add('person', n, { generic: false });
+    for (const n of [str(p.name), ...strings(p.names)]) {
+      add('person', n, { generic: false });
+      // A surname no dictionary has finds them on its own; "Jones" or "Baker" would find everyone.
+      const parts = tokenKey(n ?? '').split(/[^\p{L}\p{N}']+/u).filter(Boolean);
+      if (parts.length > 1 && distinctive(parts.at(-1)!)) add('person', parts.at(-1), { generic: false });
+    }
   }
   const last4 = new Set<string>();
   for (const a of list(readJson(file('accounts.json')), 'accounts')) {
@@ -592,6 +628,81 @@ export async function buildDenylist(dataDir: string): Promise<{ denylist: Denyli
     add('journal', str(j.evidence), { min: 10, generic: 'words' });
     addIdentifier(str(j.evidence));
   }
+  // What you wrote yourself: money set aside, your rules, notes, plans and return, and what receipts say.
+  const publicWords = new Set([...words, ...patternWords]);
+  /** Words of yours: whole when they are a phrase of their own, the names in them, and the amounts. */
+  const addWritten = (category: string, value: unknown) => {
+    const text = str(value);
+    if (!text) return;
+    if (text.length <= 200 && (known || /\s/.test(text)) && !isPublic(text) && !genericName(tokenKey(text), publicWords, dictionary)) add(category, text, { min: 6, generic: 'words' });
+    // Only words written as names are: a dictionary does not have every ordinary word either.
+    for (const m of text.normalize('NFKC').matchAll(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}']+/gu)) {
+      const w = tokenKey(m[0]).replace(/'s?$/, '');
+      if (distinctive(w)) add(category, w, { generic: false });
+    }
+    for (const m of text.matchAll(/£\s?(\d[\d,]*(?:\.\d{1,2})?)/g)) {
+      const a = distinctiveAmount(Number(m[1]!.replace(/,/g, '')));
+      if (a) amounts.add(a);
+    }
+  };
+  /** What a rule matches: its words, unless they are a chain's or a pattern. */
+  const addMatch = (category: string, match: unknown) => {
+    if (isObject(match) && match.op !== 'regex') addWritten(category, match.value);
+  };
+
+  const earmarks = readJson(file('earmarks.json'));
+  collectAmounts(earmarks, amounts, units);
+  for (const p of list(earmarks, 'pots')) {
+    addWritten('earmark', p.name);
+    addWritten('earmark', p.purpose);
+    if (isObject(p.carried)) collectAmounts(Object.values(p.carried).map((amount) => ({ amount })), amounts, units);
+    for (const r of list(p, 'rules')) {
+      for (const v of [r.name, r.note]) addWritten('earmark', v);
+      addMatch('earmark', r.text);
+    }
+  }
+  if (isObject(earmarks) && isObject(earmarks.decisions)) for (const d of Object.values(earmarks.decisions).filter(isObject)) addWritten('earmark', d.reason);
+
+  const rules = readJson(file('rules.json'));
+  collectAmounts(rules, amounts, units);
+  for (const r of list(rules, 'rules')) {
+    addWritten('rule', r.name);
+    addMatch('rule', r.match);
+    if (isObject(r.set)) addWritten('rule', r.set.payee);
+  }
+
+  const notes = readJsonl(file('notes.jsonl')).filter(isObject);
+  const plans = readJsonl(file('context.jsonl')).filter(isObject);
+  collectAmounts(notes, amounts, units);
+  collectAmounts(plans, amounts, units);
+  for (const n of notes) {
+    addWritten('note', n.text);
+    // What an agent proposed to record from it: the same shape as a plan or fact you confirmed.
+    for (const p of list(n, 'proposals')) if (isObject(p.record)) addWritten('note', p.record.statement);
+  }
+  for (const c of plans) {
+    addWritten('context', c.statement);
+    for (const o of objects(c.detail)) for (const [k, v] of Object.entries(o)) if (IDENTIFIER_KEYS.test(k)) addIdentifier(str(v));
+  }
+
+  for (const r of readJsonl(file('receipts.jsonl')).filter(isObject)) {
+    collectAmounts(r, amounts, units);
+    if (!isObject(r.reading)) continue;
+    addWritten('receipt', r.reading.merchant);
+    for (const l of list(r.reading, 'lines')) if ((str(l.description) ?? '').length >= 10) add('receipt', str(l.description), { min: 10, generic: 'words' });
+    for (const n of strings(r.reading.notes)) addWritten('receipt', n);
+  }
+
+  // Your return's answers and figures: a figure is a money value here whatever its box.
+  for (const r of list(readJson(file('returns.json')), 'returns')) {
+    for (const e of Object.values(isObject(r.entries) ? r.entries : {}).filter(isObject)) {
+      collectAmounts(e, amounts, units);
+      addWritten('return', e.value);
+      addWritten('return', e.note);
+      addIdentifier(/^[\w /-]{5,30}$/.test(str(e.value) ?? '') && !/^\d{4}-\d{2}-\d{2}$/.test(str(e.value)!) ? str(e.value) : undefined);
+    }
+  }
+
   for (const a of publicAmounts()) amounts.delete(a);
   stats.amount = amounts.size;
   stats.last4 = last4.size;

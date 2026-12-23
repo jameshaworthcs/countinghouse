@@ -7,10 +7,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildDenylist, distinctiveAmount, distinctiveCompanyAmount, parseExtras, type Denylist } from '../scripts/leak-guard/denylist.ts';
+import { buildDenylist, distinctiveAmount, distinctiveCompanyAmount, hasWordList, parseExtras, type Denylist } from '../scripts/leak-guard/denylist.ts';
 import { ibanValid, luhn, scanPatterns } from '../scripts/leak-guard/patterns.ts';
 import { Allowlist, Scanner } from '../scripts/leak-guard/scan.ts';
-import { globToRegExp, mask, tokenKey, trieSource, bounded } from '../scripts/leak-guard/text.ts';
+import { globToRegExp, mask, splitCamel, tokenKey, trieSource, bounded, wordKey } from '../scripts/leak-guard/text.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GUARD = path.join(ROOT, 'scripts/leak-guard.ts');
@@ -50,7 +50,7 @@ function writePersona(dir: string): void {
   };
   w('meta.json', { format: 'finance', version: 7 });
   w('profile.json', { name: OWNER, dateOfBirth: '1991-03-07' });
-  w('people.json', { people: [{ id: 'tamsin', name: FRIEND, names: ['T KERRIDGE'], createdAt: stamp, updatedAt: stamp }] });
+  w('people.json', { people: [{ id: 'tamsin', name: FRIEND, names: ['T KERRIDGE'], createdAt: stamp, updatedAt: stamp }, { id: 'jo', name: 'Jo Baker', names: ['MR J JONES'], createdAt: stamp, updatedAt: stamp }] });
   w('accounts.json', {
     accounts: [
       { id: 'joint', name: 'Monzo Current Account', type: 'current', last4: LAST4, aliases: ['Penhallow Household Pot'], createdAt: stamp, updatedAt: stamp },
@@ -108,6 +108,25 @@ function writePersona(dir: string): void {
       tx('tx_0000000000000004', '2026-01-05', -45.67, 'SMALL THING'),
     ].join('\n') + '\n',
   );
+  // What the owner wrote: money set aside, rules, notes, plans, receipts and a return's answers.
+  w('earmarks.json', {
+    everyday: ['joint'],
+    setAside: [],
+    pots: [{ id: 'flat', name: 'Half of the Brackenridge deposit', purpose: 'Held for Osgood Thistlewick', start: '2026-01-01', opening: 1234.56, carried: { one: 871.13 }, checks: [{ at: stamp, setAside: 1467.89, spendable: 20 }], rules: [{ id: 'one', name: 'Rent', effect: 'use', text: { field: 'description', op: 'contains', value: 'EXAMPLE LETTINGS ZORVEL' }, portion: { upTo: 613.37 }, note: 'Agreed with Ptolemy Wexcombe' }] }],
+    decisions: { tx_0000000000000001: { pot: 'flat', parts: [{ effect: 'use', amount: 407.31 }], reason: 'Paid back to Isolde Marchbanksy', seen: { accountId: 'joint', date: '2026-01-02', amount: -3141.59 }, decidedAt: stamp } },
+    updatedAt: stamp,
+  });
+  w('rules.json', {
+    rules: [
+      { id: 'rule_a', name: 'Exercise', match: { field: 'description', op: 'contains', value: 'ZEPHYRINE PILATES' }, set: { category: 'fitness', payee: 'Zephyrine Studio' } },
+      { id: 'rule_b', match: { field: 'description', op: 'contains', value: 'TESCO STORES' }, set: { category: 'groceries' } },
+      { id: 'rule_c', match: { field: 'description', op: 'regex', value: '^QUX(ZORB|LANT)' }, set: { category: 'groceries', payee: 'Google Workspace' } },
+    ],
+  });
+  w('notes.jsonl', `${JSON.stringify({ id: 'note_0000000000000001', text: 'I lent Peregrine Vantongeren £2,460.75 for the unrefactored boat.', proposals: [{ key: 'a', type: 'context', record: { kind: 'fact', statement: 'Lent to Vantongeren of Skelderwick', detail: { amount: 2460.75 } }, explanation: 'x' }] })}\n`);
+  w('context.jsonl', `${JSON.stringify({ id: 'ctx_0000000000000001', kind: 'plan', statement: 'We plan to move to Little Quernmoor', detail: { annualAmount: 31873, attributes: { policyNumber: 'ZX-90417' } } })}\n`);
+  w('receipts.jsonl', `${JSON.stringify({ id: 'rct_0000000000000001', transactionId: 'tx_0000000000000001', reading: { model: 'm', merchant: 'Obadiah Fenwright Joinery', total: 2347.18, lines: [{ description: 'Oak staircase for Drumlacken House', amount: -1919.45 }], notes: ['Signed by Fenwright'] } })}\n`);
+  w('returns.json', { returns: [{ id: '2025-26', taxYear: '2025/26', entries: { 'TR1:utr': { value: '55501 ' + '73920', updatedAt: stamp }, 'SA102:1': { value: 28417, note: 'From Halloran Wimpole', updatedAt: stamp }, 'q:one': { value: true, updatedAt: stamp } }, updatedAt: stamp }] });
   w('holdings/joint.jsonl', JSON.stringify({ id: 'hld_0000000000000001', accountId: 'joint', date: '2026-01-31', holdings: [{ name: 'Example Global Index', units: 123.4567, value: 4321.0 }], totalValue: 4321.0, createdAt: stamp }) + '\n');
 }
 
@@ -187,6 +206,15 @@ describe('matching text', () => {
     expect(mask('Orla Penhallow')).toBe('O*** P********');
     expect(mask('£23,456.78')).toBe('£2*,***.**');
     expect(mask('AB 12 34 56 C')).toBe('A* ** ** ** *');
+  });
+
+  it('knows a name by its words, and camelCase by where each part came from', () => {
+    expect(['Jo-Bloggs', 'jo_bloggs', 'jo%20bloggs', ' jo +  bloggs '].map(wordKey)).toEqual(Array.from({ length: 4 }, () => 'jo bloggs'));
+    const text = 'x joBloggsPAYERef y';
+    const split = splitCamel(text)!;
+    expect(split.text).toBe('x jo Bloggs PAYE Ref y');
+    for (const word of ['x', 'jo', 'Bloggs', 'PAYE', 'Ref', 'y']) expect(text.slice(split.origin(split.text.indexOf(word))).startsWith(word), word).toBe(true);
+    expect(splitCamel('plain words, SHOUTING')).toBeUndefined();
   });
 
   it('reads globs with ** across directories', () => {
@@ -277,6 +305,40 @@ describe('the denylist', () => {
     expect(has('June pay')).toBeUndefined();
   });
 
+  it.skipIf(!hasWordList())('collects a surname no dictionary has on its own, and leaves out one that is also a word or everyone’s', () => {
+    expect(has('Kerridge')).toBe('person');
+    expect(has('Jo Baker')).toBe('person');
+    for (const common of ['Baker', 'Jones']) expect(has(common), common).toBeUndefined();
+  });
+
+  // One word is only taken when a dictionary can say it is not an ordinary one.
+  it.skipIf(!hasWordList())('collects the names in what you wrote, and no ordinary or public word', () => {
+    for (const w of ['Brackenridge', 'Thistlewick', 'Zorvel', 'Wexcombe', 'Marchbanksy']) expect(has(w), w).toBe('earmark');
+    for (const w of ['Vantongeren', 'Skelderwick']) expect(has(w), w).toBe('note');
+    expect([has('Quernmoor'), has('Fenwright'), has('Wimpole')]).toEqual(['context', 'receipt', 'return']);
+    for (const v of ['Exercise', 'Workspace', 'unrefactored', 'Deposit']) expect(has(v), v).toBeUndefined();
+  });
+
+  it('collects what you wrote: money set aside, rules, notes, plans, receipts and a return', () => {
+    expect(has('Half of the Brackenridge deposit')).toBe('earmark');
+    expect(denylist.amounts).toEqual(expect.arrayContaining(['1234.56', '871.13', '1467.89', '613.37', '407.31']));
+
+    expect(has('ZEPHYRINE PILATES')).toBe('rule');
+    expect(has('Zephyrine Studio')).toBe('rule');
+    // A chain's, a pattern's or a public name's words are no one's.
+    for (const v of ['TESCO STORES', 'Google Workspace', '^QUX(ZORB|LANT)']) expect(has(v), v).toBeUndefined();
+
+    expect(has('ZX-90417')).toBe('identifier');
+    expect(denylist.amounts).toEqual(expect.arrayContaining(['2460.75', '31873.00']));
+
+    expect(has('Obadiah Fenwright Joinery')).toBe('receipt');
+    expect(has('Oak staircase for Drumlacken House')).toBe('receipt');
+    expect(denylist.amounts).toEqual(expect.arrayContaining(['2347.18', '1919.45']));
+
+    expect(has('55501 ' + '73920')).toBeDefined();
+    expect(denylist.amounts).toContain('28417.00');
+  });
+
   it('keeps distinctive amounts only', () => {
     expect(denylist.amounts).toEqual(expect.arrayContaining(['3141.59', '2718.28', '1618.03', '4321.00']));
     expect(distinctiveAmount(-45.67)).toBeUndefined();
@@ -295,6 +357,36 @@ describe('the denylist', () => {
 describe('scanning', () => {
   const scanner = () => new Scanner({ denylist, allow: new Allowlist('') });
   const rules = (text: string, s = scanner(), file = 'src/x.ts') => s.scanText(file, text).map((f) => `${f.line}:${f.category}/${f.rule}`);
+
+  it('finds a name however its words are joined: a slug, an identifier, a URL', () => {
+    const forms = ['tamsin-kerridge', 'tamsin_kerridge', 'TAMSIN_KERRIDGE_ID', 'tamsinKerridge', 'getTamsinKerridgePot()', 'TamsinKerridge', '?q=Tamsin%20Kerridge', '?q=tamsin+kerridge', 'name%3DTamsin%20Kerridge', 'Tamsin  -  Kerridge', 'tamsin\nkerridge'];
+    for (const f of forms) expect(rules(`const a = 1;\nx = "${f}"`), f).toContain('2:denylist/person');
+    for (const f of ['orla-penhallow', 'orlaPenhallow', 'moorgate_fishery', 'moorgateFishery', 'quillfeather-analytics-ltd', 'Zephyrine%20Pilates']) expect(rules(f), f).not.toEqual([]);
+    // One finding for one place, masked as it was written.
+    const [found, ...more] = scanner().scanText('src/x.ts', 'const pot = moorgateFishery;');
+    expect([found!.masked, more]).toEqual(['m**************', []]);
+    expect(scanner().scanText('src/x.ts', 'a\nb\nlet joBakerPot = 1;')[0]).toMatchObject({ line: 3, masked: 'j******' });
+  });
+
+  it('is not put off by characters that show nothing', () => {
+    for (const z of ['\u200b', '\u200c', '\u200d', '\ufeff', '\u2060', '\u00ad']) {
+      expect(rules(`one\nTamsin${z} Kerridge`), JSON.stringify(z)).toContain('2:denylist/person');
+      expect(rules(`Penh${z}allow`), JSON.stringify(z)).toEqual(['1:denylist/owner-name']);
+      expect(rules(`31${z}41.59`), JSON.stringify(z)).toEqual(['1:denylist/amount']);
+    }
+  });
+
+  it('leaves words alone that only have a name’s letters, or some of its words', () => {
+    for (const text of ['Tamsin', 'jo_bakery', 'joBakery', 'moorgate line, fishery', 'moorgate/fishery', 'kerridges', 'pilates-class', 'a deposit for the flat']) expect(rules(text), text).toEqual([]);
+  });
+
+  it('allows a term however it is written, by the same words', () => {
+    const allow = new Allowlist('Moorgate Fishery\ndocs/**:Jo Baker\n');
+    const s = new Scanner({ denylist, allow });
+    expect(rules('moorgateFishery moorgate-fishery Moorgate Fishery', s)).toEqual([]);
+    expect(rules('jo-baker', s, 'docs/a.md')).toEqual([]);
+    expect(rules('jo-baker', s, 'src/a.ts')).toEqual(['1:denylist/person']);
+  });
 
   it('finds amounts however they are written, but not inside other numbers', () => {
     expect(rules('a = 3141.59\nb = "£3,141.59"\nc = -3141.59\nd = 2718.28')).toEqual(['1:denylist/amount', '2:denylist/amount', '3:denylist/amount', '4:denylist/amount']);
