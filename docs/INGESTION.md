@@ -389,9 +389,13 @@ and no balance. Its payments are on the account's own statements, so there is no
 - **Its totals are compared with what is recorded** for its account on the same days, in a note: "its
   £2,054.75 out matches the 212 payments out recorded", or what they come to. That never holds it: a
   refund, or a payment posted either side of the year, makes the two differ.
-- **It is read once when its text shows totals and nothing else**: every page has text, no line starts
-  with a day and has an amount (at most one other has both, a largest purchase), and no amount is a
-  balance, a value or an amount owed. A scan, or a page with any of those, is read again.
+- **It is read once only when its text shows that it is one** (`totalsOnly`, `ingest/pdf-grounding.ts`), as a
+  statement called a summary by mistake would be put aside with its payments. Every page has text; it calls
+  itself a review or summary of a year or of spending; and it has a headline total and two categories at
+  least, each with its amount. Nothing on it is anything else: no amount on a line with a day (but one
+  largest purchase, or a total for a range of days), none under a day's heading, none signed, and none
+  that is a balance, a value on a day ("Savings at 5 April 2025") or interest, tax or a contribution, with its label beside it,
+  over it or under it. Anything short of that, or a scan, is read again.
 
 ### Figures and the document's own text
 
@@ -415,10 +419,19 @@ figure.
   own arithmetic checks it).
 - **Where each is printed** is kept as `sourcePage` on rows, sections and tax figures, for a document read by rule
   too, so the page can be shown beside it. Of several places with one amount, it is the one whose line
-  has the day, the balance or the words, and two rows of one amount take a place each.
+  has the day, the balance or the words, and two rows of one amount take a place each. A tax figure's is on a
+  page that names who paid it, when several forms print the same amount.
 - **It saves a second reading** for rows with no balance or total to check them, when the text prints
-  every row in full on a line of its own (day, words, and the amount with its sign) and has no other
-  row. The import's record says so (`verification.textLayer`, with how many figures were looked up). A
+  every row in full on a line of its own (day, words, and the amount) and:
+  - **the sign is printed on that amount**: "-", "+", CR or DR. An amount with none does not say which way
+    money went, whatever the others print. On a debt (a card's bill prints a refund as "-£20.00") or an
+    account not known yet, "-" and "+" do not either: only CR and DR do. Nor does any sign on a page with
+    a column for money out and one for money in, where a reversal is signed against its column;
+  - **every amount printed is one of those rows'**, or the balance after it. Another, with a day beside it or
+    not (a day printed once for its rows, a description over two lines, a total), could be a row the
+    reader left out; so could a line that begins with a day and says more.
+
+  The import's record says so (`verification.textLayer`, with how many figures were looked up). A
   balance on its own, and tax and contribution figures, are read twice as before: that a figure is
   printed does not say it is the right one.
 
@@ -459,7 +472,7 @@ keeps them.
    the local model thinking by default; Opus for a document Claude read). That is when a check failed (balances that don't
    add up, wrong card signs, dates outside the period, rows the reader was unsure of, dropped
    rows, an account number, amount or date the PDF's own text does not print), or when some figures have nothing to be checked against:
-   - a feed screenshot with no balances (or a PDF's rows with none, unless its text prints each in full, above);
+   - a feed screenshot with no balances (or a PDF's rows with none, unless its text prints each in full, signed, and nothing more, above);
    - a balance on its own;
    - contribution and allowance figures;
    - tax figures;

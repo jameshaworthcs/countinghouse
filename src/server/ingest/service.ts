@@ -2179,13 +2179,22 @@ export class ImportService extends EventEmitter {
     const page = this.pages.get(record.document.sha256);
     if (!page || page.form || !page.index.searchable) return undefined;
     const all = !draft.textLayer || draft.textLayer.found === draft.textLayer.checked;
-    return { rowsInFull: all ? rowsInFull(page.index, draft) : new Set(), totalsOnly: totalsOnly(page.index) };
+    const yours = (s: DraftSection) => {
+      const type = this.typeOf(s) ?? s.detected.accountType;
+      return type !== undefined && !ACCOUNT_TYPE_META[type].liability;
+    };
+    return { rowsInFull: all ? rowsInFull(page.index, draft, yours) : new Set(), totalsOnly: totalsOnly(page.index) };
+  }
+
+  /** The kind of account a section goes to; undefined when none is chosen for it. */
+  private typeOf({ target }: DraftSection): AccountType | undefined {
+    return target.mode === 'existing' ? this.store.account(target.accountId)?.type : target.mode === 'new' ? target.account.type : undefined;
   }
 
   private assess(record: ImportRecord, draft: Draft, warnings: string[], sheets?: Sheet[]) {
     return assessReading(draft, {
       text: this.textSettles(record, draft),
-      accountTypeOf: (s) => (s.target.mode === 'existing' ? this.store.account(s.target.accountId)?.type : s.target.mode === 'new' ? s.target.account.type : undefined),
+      accountTypeOf: (s) => this.typeOf(s),
       latest: record.createdAt.slice(0, 10),
       warnings,
       sheetCheck: sheets ? checkEarnedPay(draft.figures, sheets) : undefined,

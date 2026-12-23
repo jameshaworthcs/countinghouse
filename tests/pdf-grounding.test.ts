@@ -92,6 +92,35 @@ describe('looking a figure up', () => {
   });
 });
 
+describe('a document that prints one amount thousands of times', () => {
+  const N = 2000;
+  const day = (i: number) => String((i % 28) + 1).padStart(2, '0');
+  const statement = (line: (i: number) => string) => indexText(text(...Array.from({ length: N / 50 }, (_, p) => ['Example Bank March 2026 statement of your account', ...Array.from({ length: 50 }, (_x, i) => line(p * 50 + i))])));
+  /** Milliseconds to look every row up; the best of three, as another test can be running. */
+  const timed = (index: ReturnType<typeof statement>, rowAt: (i: number) => ReturnType<typeof row>) =>
+    Math.min(
+      ...[1, 2, 3].map(() => {
+        const g = new Grounder(index, true);
+        const from = performance.now();
+        const placed = Array.from({ length: N }, (_, i) => g.row(rowAt(i), 'GBP'));
+        const took = performance.now() - from;
+        // Each row still has a place of its own.
+        const pages = new Map<number, number>();
+        for (const p of placed) pages.set(p.sourcePage!, (pages.get(p.sourcePage!) ?? 0) + 1);
+        expect([...pages.values()].every((n) => n === 50)).toBe(true);
+        return took;
+      }),
+    );
+  // 15 seconds before; under 50 ms on a desktop with nothing else to do. The limit is for one with a lot.
+  it.each<[string, (i: number) => string, (i: number) => ReturnType<typeof row>]>([
+    ['with their days and words', (i) => `${day(i)}/03/2026  EXAMPLE TRAVEL CHARGE   -£2.80`, (i) => row(`2026-03-${day(i)}`, -2.8, 'EXAMPLE TRAVEL CHARGE')],
+    ['on one day, in other words', () => '02/03/2026  EXAMPLE TRAVEL CHARGE   -£2.80', () => row('2026-03-02', -2.8, 'ANOTHER NAME FOR IT')],
+    ['on days it does not print', (i) => `${day(i)}/03/2026  EXAMPLE TRAVEL CHARGE   -£2.80`, () => row('2026-04-30', -2.8, 'ANOTHER NAME FOR IT')],
+  ])('is looked through quickly: %s', (_what, line, rowAt) => {
+    expect(timed(statement(line), rowAt)).toBeLessThan(1500);
+  });
+});
+
 describe('what cannot be looked in', () => {
   it('a scan, a scan with a footer, a page that is a picture among others, and a page of labels with no amounts', () => {
     expect(index.searchable).toBe(true);
@@ -107,16 +136,36 @@ describe('totals only', () => {
   it('is a page of totals with no row and no balance', () => {
     expect(totalsOnly(indexText(text(SUMMARY)))).toBe(true);
     expect(totalsOnly(index)).toBe(false);
+    // As a card's own is laid out, with what it says of itself under it.
+    expect(totalsOnly(indexText(text(['Example Card', 'Your year in review: 1 January 2025 to 31 December 2025', 'Your year at a glance', 'Total spent   £9,412.66', 'Total repayments   £9,380.00', 'Purchases made   412', 'Category   Purchases   Total   Share', 'Groceries   143   £3,204.18   34%', 'Travel   64   £2,190.75   23%', 'It is not a statement, and shows no balance.'])))).toBe(true);
     for (const more of [['14 March 2025  EXAMPLE AIR  £250.00'], ['EXAMPLE AIR 14/03/2025 £250.00', 'EXAMPLE RAIL 15/03/2025 £25.00'], ['Closing balance £54.75'], ['Amount you owe: £54.75']]) expect([more, totalsOnly(indexText(text([...SUMMARY, ...more])))]).toEqual([more, false]);
     expect(totalsOnly(indexText(text(SUMMARY, ['Page 2'])))).toBe(false);
+  });
+
+  it.each<[string, string[]]>([
+    ['a balance under its label', ['Example Savings: your year', 'Your current balance', '£12,345.67', 'Interest rate 4.10%', 'Thank you for saving with us, here is your annual summary']],
+    ['a balance over its label', [...SUMMARY, '£12,345.67', 'Current balance']],
+    ['a balance under its label and the account’s name', [...SUMMARY, 'Current balance', 'Everyday account 4321', '£12,345.67']],
+    ['payments under the day they were made', ['Example Bank: transactions on your account', 'Friday 3 January 2025', 'EXAMPLE GROCER          -£12.34', 'CORNER CAFE             -£3.50', 'Monday 6 January 2025', 'EXAMPLE PAYROLL       £1,250.00']],
+    ['payments under a day, in what calls itself a summary', [...SUMMARY, '3 January 2025', 'EXAMPLE GROCER', '£12.34']],
+    ['one payment', ['Example Bank: transactions on your account ending 4321', 'EXAMPLE PAYROLL  14/03/2025  £1,250.00', 'Date  Description  Amount']],
+    ['one payment, in what calls itself a summary', [...SUMMARY.slice(0, 6), 'EXAMPLE PAYROLL  14/03/2025  £1,250.00']],
+    ['a value on a day', ['Example Savings: annual summary for your account', 'Savings at 5 April 2025: £12,345.67', 'Interest paid in the year £345.67', 'Thank you for saving with us']],
+    ['a value on a day, beside a year’s spending', [...SUMMARY, 'Savings at 5 April 2025: £12,345.67']],
+    ['interest', [...SUMMARY, 'Interest paid in the year £345.67']],
+    ['a signed amount', [...SUMMARY, 'EXAMPLE GROCER   -£12.34']],
+    ['totals, and nothing that says it is a year’s', ['Example Bank: transactions on your account', 'Groceries            £1,234.50', 'Travel                 £820.25', 'Total spent          £2,054.75']],
+    ['one category', ['Example Card: your year in review', 'Groceries            £1,234.50', 'Total spent          £1,234.50']],
+  ])('is not a page with %s', (_what, lines) => {
+    expect(totalsOnly(indexText(text(lines)))).toBe(false);
   });
 });
 
 describe('rows printed in full', () => {
   const draft = (rows: [string, number, string][]) => ({ documentType: 'bank_statement' as const, notes: [], figures: [], sections: [{ key: 's0', detected: {}, target: { mode: 'skip' as const }, currency: 'GBP', recordBalance: false, recordHoldings: false, holdings: [], transactions: rows.map(([date, amount, description], i) => ({ key: `s0-t${i}`, include: true, status: 'new' as const, date, amount, description })) }] });
-  const FEED = ['Example Bank: transactions on your account ending 4321', '03/09/2026  EXAMPLE GROCER   -£12.34', '14/09/2026  EXAMPLE PAYROLL   £1,250.00'];
+  const FEED = ['Example Bank: transactions on your account ending 4321', '03/09/2026  EXAMPLE GROCER   -£12.34', '14/09/2026  EXAMPLE PAYROLL   +£1,250.00'];
   const rows: [string, number, string][] = [['2026-09-03', -12.34, 'EXAMPLE GROCER'], ['2026-09-14', 1250, 'EXAMPLE PAYROLL']];
-  const full = (lines: string[], r = rows) => [...rowsInFull(indexText(text(lines)), draft(r))];
+  const full = (lines: string[], r = rows, yours = true) => [...rowsInFull(indexText(text(lines)), draft(r), () => yours)];
   it('are each on one line, signed, and there are no others', () => {
     expect(full(FEED)).toEqual(['s0']);
     // One the reader missed, a sign it had to work out, a row it dated wrongly, or words of another row.
@@ -126,6 +175,35 @@ describe('rows printed in full', () => {
     expect(full(FEED, [['2026-09-03', -12.34, 'CORNER CAFE'], rows[1]!])).toEqual([]);
     // All money in, unsigned, could be all money out.
     expect(full(['Example Card: transactions on your account ending 4321', '14/09/2026  EXAMPLE PAYROLL   £1,250.00'], [rows[1]!])).toEqual([]);
+  });
+
+  it('are not when an amount is no row’s: one with no day by it, or on the line its description runs on to', () => {
+    expect(full([FEED[0]!, FEED[1]!, '            CORNER CAFE      -£3.50', FEED[2]!])).toEqual([]);
+    expect(full([FEED[0]!, FEED[1]!, '10/09/2026  A PAYEE WITH A LONG NAME THAT WRAPS', '            ONTO ANOTHER LINE     -£703.50', FEED[2]!])).toEqual([]);
+    // A row whose amount does not look like money, and a total nothing here accounts for.
+    expect(full([...FEED, '15/09/2026  EXAMPLE RAIL   250'])).toEqual([]);
+    expect(full([...FEED, 'Total paid out £15.84'])).toEqual([]);
+    // Two rows on one line of the page, of which one was read.
+    expect(full([FEED[0]!, `${FEED[1]!}    04/09/2026  CORNER CAFE  -£3.50`, FEED[2]!])).toEqual([]);
+    // The balance after a row is that row's, and a line saying only which days it covers is no row.
+    expect(full([...FEED, '1 September 2026 to 30 September 2026'])).toEqual(['s0']);
+  });
+
+  it('are not when a sign was worked out, not read, whatever the other rows print', () => {
+    expect(full(FEED.map((l) => l.replace('+£', '£')))).toEqual([]);
+    // Two columns: a reversal in the first is money in, though it prints a minus.
+    expect(full([FEED[0]!, 'Date  Description  Paid out  Paid in', ...FEED.slice(1)])).toEqual([]);
+    // On a card a refund is printed “-£20.00”: only CR and DR say which way money went.
+    expect(full(FEED, rows, false)).toEqual([]);
+    const marked = ['Example Card: transactions on your card ending 9876', '03/09/2026  EXAMPLE GROCER   12.34 DR', '14/09/2026  EXAMPLE PAYROLL   1,250.00 CR'];
+    expect(full(marked, rows, false)).toEqual(['s0']);
+    expect(full(marked, [['2026-09-03', 12.34, 'EXAMPLE GROCER'], rows[1]!], false)).toEqual([]);
+  });
+
+  it('are not when a day is only theirs read month first', () => {
+    const april = [FEED[0]!, 'Nothing here is a balance.', '03/04/2026  EXAMPLE GROCER   -£12.34'];
+    expect(full(april, [['2026-04-03', -12.34, 'EXAMPLE GROCER']])).toEqual(['s0']);
+    expect(full(april, [['2026-03-04', -12.34, 'EXAMPLE GROCER']])).toEqual([]);
   });
 });
 
@@ -236,12 +314,36 @@ describe.skipIf(!hasPoppler)('in the app', () => {
 
   it('rows with no balances are read once when the text prints each in full, signed', async () => {
     const feed = ExtractionSchema.parse({ documentType: 'bank_statement', accounts: [{ accountType: 'current', last4: '4321', transactions: [{ date: '2026-09-03', description: 'EXAMPLE GROCER', amount: -12.34 }, { date: '2026-09-14', description: 'EXAMPLE PAYROLL', amount: 1250 }] }], confidence: 'high' });
-    const lines = ['Example Bank: transactions on your account ending 4321', '03/09/2026  EXAMPLE GROCER   -£12.34', '14/09/2026  EXAMPLE PAYROLL   £1,250.00'];
+    const lines = ['Example Bank: transactions on your account ending 4321', '03/09/2026  EXAMPLE GROCER   -£12.34', '14/09/2026  EXAMPLE PAYROLL   +£1,250.00'];
     const r = await upload([lines], feed);
     expect(roles).toEqual(['read-document']);
     expect(r.extraction.verification).toMatchObject({ method: 'checks', textLayer: { instead: 'rows' } });
     roles.length = 0;
     await upload([[...lines, '15/09/2026  CORNER CAFE  -£3.50']], feed, feed);
+    expect(roles).toEqual(['read-document', 'check-reading']);
+  });
+
+  const feedOf = (rows: [string, string, number][], account: Record<string, unknown> = { accountType: 'current', last4: '4321' }) => ExtractionSchema.parse({ documentType: 'bank_statement', documentDate: '2026-09-30', accounts: [{ ...account, transactions: rows.map(([date, description, amount]) => ({ date, description, amount })) }], confidence: 'high' });
+
+  it.each<[string, string[], [string, string, number][], Record<string, unknown>?]>([
+    ['left out a row with no day by it', ['Example Bank: transactions on your account ending 4321', '03/09/2026  EXAMPLE GROCER   -£12.34', '            CORNER CAFE      -£3.50', '14/09/2026  EXAMPLE PAYROLL   +£1,250.00'], [['2026-09-03', 'EXAMPLE GROCER', -12.34], ['2026-09-14', 'EXAMPLE PAYROLL', 1250]]],
+    ['took a card’s purchase for money in, and its refund for money out', ['Example Card: transactions on your card ending 9876', '03/09/2026  EXAMPLE GROCER   £12.34', '14/09/2026  EXAMPLE SHOP REFUND   -£20.00'], [['2026-09-03', 'EXAMPLE GROCER', 12.34], ['2026-09-14', 'EXAMPLE SHOP REFUND', -20]], { accountType: 'credit_card', last4: '9876' }],
+    ['took what was paid out for money in', ['Example Bank: account ending 4321', 'Date  Description  Paid out  Paid in', '03/09/2026  EXAMPLE GROCER   12.34', '05/09/2026  EXAMPLE PAYROLL            1,250.00', '14/09/2026  CASH FEE REVERSAL   -20.00'], [['2026-09-03', 'EXAMPLE GROCER', 12.34], ['2026-09-05', 'EXAMPLE PAYROLL', 1250], ['2026-09-14', 'CASH FEE REVERSAL', -20]]],
+  ])('a reading that %s is read again', async (_what, lines, rows, account) => {
+    await app.store.setAccounts([...app.store.accounts, acct('card', 'credit_card', { last4: '9876', institutionId: 'tesco-bank' })]);
+    const r = await upload([lines], feedOf(rows, account), feedOf(rows, account));
+    expect(roles).toEqual(['read-document', 'check-reading']);
+    expect(r.extraction.verification!.method).toBe('second-reading');
+  });
+
+  it.each<[string, string[]]>([
+    ['a balance under its label', ['Example Savings: your year', 'Your current balance', '£12,345.67', 'Interest rate 4.10%', 'Thank you for saving with us, here is your annual summary']],
+    ['payments under their days', ['Example Bank: transactions on your account', 'Friday 3 January 2025', 'EXAMPLE GROCER          -£12.34', 'CORNER CAFE             -£3.50', 'Monday 6 January 2025', 'EXAMPLE PAYROLL       £1,250.00']],
+    ['one payment', ['Example Bank: transactions on your account ending 4321', 'EXAMPLE PAYROLL  14/03/2025  £1,250.00', 'Date  Description  Amount']],
+    ['savings at a day', ['Example Savings: annual summary for your account', 'Savings at 5 April 2025: £12,345.67', 'Interest paid in the year £345.67', 'Thank you for saving with us']],
+  ])('one called an annual summary that prints %s is read again', async (_what, lines) => {
+    const summary = ExtractionSchema.parse({ documentType: 'annual_summary', institutionName: 'Example Bank', accounts: [], nothingToRecord: 'A year in review.', confidence: 'high' });
+    await upload([lines], summary, summary);
     expect(roles).toEqual(['read-document', 'check-reading']);
   });
 
