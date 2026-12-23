@@ -6,7 +6,7 @@
 //
 // Pure: it works on the text `pdftotext -layout` gives, one form feed after each page.
 
-import { formatDate, makeDate, type ISODate } from '../../shared/dates';
+import { addDays, endOfMonth, formatDate, makeDate, type ISODate } from '../../shared/dates';
 import { formatMoney, toMinor } from '../../shared/money';
 import type { Draft, DraftSection, ExtractedAccount, ExtractedFigure, ExtractedTransaction } from '../../shared/schema';
 
@@ -22,8 +22,12 @@ interface PrintedMoney {
   /** In pence, without its sign. */
   pence: number;
   sign: 'minus' | 'plus' | null;
-  /** Its sign is CR or DR, which says whose money it is on any account; "-" on a card's bill can be money back. */
-  marked?: true;
+  /**
+   * The sign is certainly this amount's, and how: `symbol` for a "-" or "+" set against it ("-£12.34"), never one with
+   * a space after it (a dash between two things) or on the end of a word ("DISNEY+ £7.99"); `mark` for CR or DR
+   * on its own after it, which says whose money it is on any account ("-" on a card's bill can be money back).
+   */
+  sure?: 'symbol' | 'mark';
   /** Written as money (pence, a currency sign, thousands commas), not a bare whole number. */
   certain: boolean;
 }
@@ -35,6 +39,8 @@ interface PrintedDay {
   year?: number;
   /** "03/04/2026" as 4 March: the way it is seldom meant here. */
   monthFirst?: true;
+  /** Its year has four digits, or is set against its month ("03/09/26"): never a number that comes after it. */
+  sureOfYear?: true;
 }
 
 interface TextLine {
@@ -57,6 +63,11 @@ export interface TextIndex {
   numbers: ReadonlySet<number>;
   /** "September 2026", as "2026-09". */
   months: ReadonlySet<string>;
+  /**
+   * The first and last days it prints with a year that is certainly one (a month is all its days): what a day with
+   * none is of. "12 Sep 25" can be the 12th and £25, so it says nothing here.
+   */
+  span?: { from: ISODate; to: ISODate };
   /** "Today" or "Yesterday": days worked out from when it was made. */
   relative: boolean;
   /** Every line of every page, in order: the numbers above are places in it. */
@@ -86,7 +97,7 @@ function daysOn(text: string, line: number): PrintedDay[] {
   const out: PrintedDay[] = [];
   for (const { re, read } of DAY_PATTERNS) {
     for (const m of text.matchAll(re)) {
-      for (const [d, mo, y, monthFirst] of read(m)) if (makeDate(y ?? 2024, mo, d) && !(monthFirst && d === mo)) out.push({ line, monthDay: `${pad(mo)}-${pad(d)}`, ...(y !== undefined ? { year: y } : {}), ...(monthFirst ? { monthFirst } : {}) });
+      for (const [d, mo, y, monthFirst] of read(m)) if (makeDate(y ?? 2024, mo, d) && !(monthFirst && d === mo)) out.push({ line, monthDay: `${pad(mo)}-${pad(d)}`, ...(y !== undefined ? { year: y } : {}), ...(monthFirst ? { monthFirst } : y !== undefined && /\d{4}|[/.-]\d{2}$/.test(m[0]) ? { sureOfYear: true as const } : {}) });
     }
   }
   return out;
@@ -96,7 +107,16 @@ function daysOn(text: string, line: number): PrintedDay[] {
 const withoutDays = (text: string) =>
   [/(?<!\d)\d{4}-\d{1,2}-\d{1,2}(?!\d)/g, /(?<![\d.,])\d{1,2} ?([/.-]) ?\d{1,2} ?\1 ?(?:\d{4}|\d{2})(?![\d,]|\.\d)/g, /(?<![\d.,])\d{1,2}\/\d{1,2}(?![\d/])/g, /(?<![\d:])\d{1,2}:\d{2}(?::\d{2})?(?!\d)/g].reduce((t, re) => t.replace(re, (s) => ' '.repeat(s.length)), text);
 
-const AMOUNT = /([-(]?) ?([£$€]?) ?(-?)(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)(?![\d])(\)| ?-(?![\d\w]))?(?: ?(CR|DR|OD|D|C)\b)?/g;
+const AMOUNT = /([£$€]?) ?(-?)(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)(?!\d)/g;
+/** What is set against an amount, or stands after it: "-£12.34", "£-12.34", "(12.34)", "12.34-", "12.34 CR". */
+function signOf(before: string, after: string): Pick<PrintedMoney, 'sign' | 'sure'> {
+  // CR and DR on their own: at the end of the line, or before another column or amount, never before a word ("£650.00 CR SMITH").
+  const mark = /^ ?(CR|DR|OD)(?= *$| {2,}| [-+£$€]?\d)/.exec(after)?.[1];
+  if (mark) return { sign: mark === 'CR' ? 'plus' : 'minus', ...(mark === 'OD' ? {} : { sure: 'mark' }) };
+  const against = /(?:^|\s)(?:([-+])[£$€]?|[£$€]([-+]))$/.exec(before);
+  if (against) return { sign: (against[1] ?? against[2]) === '-' ? 'minus' : 'plus', sure: 'symbol' };
+  return { sign: (/\( ?[£$€]?$/.test(before) && /^ ?\)/.test(after)) || /^-(?=\s|$)/.test(after) ? 'minus' : null };
+}
 /** Other ways the same digits are laid out: spaces for thousands, 1.234,56, pence in a box of their own. */
 const LOOSE: [RegExp, (m: RegExpMatchArray) => number][] = [
   [/(?<![\d.,])\d{1,3}(?: \d{3})+(?:\.\d{2})?(?!\d)/g, (m) => Number(m[0].replace(/ /g, ''))],
@@ -113,6 +133,7 @@ export function indexText(layout: string): TextIndex {
   const days = new Map<string, Set<number | undefined>>();
   const numbers = new Set<number>();
   const months = new Set<string>();
+  const dated: ISODate[] = [];
   const lines: TextLine[] = [];
   const add = (value: number, at: Omit<PrintedMoney, 'pence'>) => {
     if (!Number.isFinite(value)) return;
@@ -130,26 +151,27 @@ export function indexText(layout: string): TextIndex {
         lines[line]!.days.push(d);
         (days.get(d.monthDay) ?? days.set(d.monthDay, new Set()).get(d.monthDay)!).add(d.year);
       }
+      for (const d of lines[line]!.days) if (d.sureOfYear && d.year! >= 1990 && d.year! <= 2100) dated.push(`${d.year}-${d.monthDay}`);
+      for (const m of text.matchAll(new RegExp(`\\b${MONTH}\\.?,? ((?:19|20)\\d{2})(?![\\d.,]\\d|\\d)`, 'gi'))) dated.push(`${m[2]}-${pad(monthOf(m[1]!))}-01`, endOfMonth(`${m[2]}-${pad(monthOf(m[1]!))}-01`));
       for (const m of text.matchAll(/(?<![\d.,/£$€])\d{1,2}(?![\d.,/])/g)) numbers.add(Number(m[0]));
       for (const m of text.matchAll(new RegExp(`\\b${MONTH}\\.?,? '?(\\d{4}|\\d{2})(?!\\d)`, 'gi'))) months.add(`${fullYear(m[2])}-${pad(monthOf(m[1]!))}`);
       const rest = withoutDays(text);
       for (const m of rest.matchAll(AMOUNT)) {
-        const [, before, symbol, inside, digits, after, marker] = m;
+        const [, symbol, , digits] = m;
         const start = m.index + m[0].indexOf(digits!);
         // Digits inside a longer number or word (a reference, a decimal cut short) are no amount.
         if (/[\w.,/]/.test(rest[start - 1] ?? '') || /^[./]\d/.test(rest.slice(start + digits!.length))) {
           if (!symbol) continue;
         }
-        const minus = before === '-' || before === '(' || inside === '-' || after?.trim() === '-' || /^(DR|OD|D)$/.test(marker ?? '');
-        const plus = /\+ ?[£$€]?$/.test(rest.slice(0, start)) || /^(CR|C)$/.test(marker ?? '');
         const certain = Boolean(symbol) || /\.\d{2}$|,\d{3}/.test(digits!);
         if (certain) written++;
-        add(Number(digits!.replace(/,/g, '')), { page: p.page, line, sign: minus ? 'minus' : plus ? 'plus' : null, ...(/^(CR|DR|C|D)$/.test(marker ?? '') ? { marked: true as const } : {}), certain });
+        add(Number(digits!.replace(/,/g, '')), { page: p.page, line, ...signOf(rest.slice(0, start), rest.slice(start + digits!.length)), certain });
       }
       for (const [re, read] of LOOSE) for (const m of rest.matchAll(re)) add(read(m), { page: p.page, line, sign: null, certain: false });
     }
   }
   const characters = pages.reduce((n, p) => n + p.characters, 0);
+  dated.sort();
   return {
     pages,
     searchable: written > 0 && pages.every((p) => p.characters >= PAGE_CHARACTERS) && characters / pages.length >= DOCUMENT_CHARACTERS,
@@ -157,6 +179,7 @@ export function indexText(layout: string): TextIndex {
     days,
     numbers,
     months,
+    ...(dated.length ? { span: { from: dated[0]!, to: dated.at(-1)! } } : {}),
     relative: /\b(today|yesterday)\b/i.test(layout),
     lines,
   };
@@ -164,11 +187,36 @@ export function indexText(layout: string): TextIndex {
 
 const words = (s: string) => new Set(s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2));
 
-/** Is this day printed: with this year or none, or as a day under its month's heading? */
+/** A statement can print rows made a little before its period, or due a little after it. */
+const YEAR_SLACK_DAYS = 45;
+
+/** The years a day printed without one can be of, by the days printed with theirs; none when there are none. */
+function yearsOf(index: TextIndex, monthDay: string): number[] {
+  if (!index.span) return [];
+  const [from, to] = [addDays(index.span.from, -YEAR_SLACK_DAYS), addDays(index.span.to, YEAR_SLACK_DAYS)];
+  const out: number[] = [];
+  for (let y = Number(from.slice(0, 4)); y <= Number(to.slice(0, 4)); y++) {
+    const day = makeDate(y, Number(monthDay.slice(0, 2)), Number(monthDay.slice(3)));
+    if (day && day >= from && day <= to) out.push(y);
+  }
+  return out;
+}
+
+/** Is a date outside all the days a document prints with their year, while the same day of another year is inside them? "03 Sep" on a statement for September 2026 is not of 2025. */
+function ofAnotherYear(index: TextIndex, date: ISODate): boolean {
+  if (!index.span || (date >= index.span.from && date <= index.span.to)) return false;
+  for (let y = Number(index.span.from.slice(0, 4)); y <= Number(index.span.to.slice(0, 4)); y++) {
+    const day = makeDate(y, Number(date.slice(5, 7)), Number(date.slice(8)));
+    if (day && day >= index.span.from && day <= index.span.to) return true;
+  }
+  return false;
+}
+
+/** Is this day printed: with this year, or none and nothing to say it is of another, or as a day under its month's heading? */
 export function printsDay(index: TextIndex, date: ISODate): boolean {
   const [year, monthDay, month] = [Number(date.slice(0, 4)), date.slice(5), date.slice(0, 7)];
   const years = index.days.get(monthDay);
-  if (years?.has(year) || years?.has(undefined)) return true;
+  if (years?.has(year) || (years?.has(undefined) && !ofAnotherYear(index, date))) return true;
   if (index.relative) return true;
   if (!index.months.has(month)) return false;
   const day = Number(date.slice(8));
@@ -345,65 +393,88 @@ const besideDays = (text: string) => DAY_PATTERNS.reduce((t, { re }) => t.replac
 const isMoney = (m: PrintedMoney) => m.certain && m.pence !== 0;
 const hasMoney = (l: TextLine | undefined) => Boolean(l?.money.some(isMoney));
 
-/** A label of something to record: what an account holds or owes, or a tax figure. */
-const RECORD_WORDS = /\b(balance|valuation|account value|total value|current value|value of (?:your|the)|worth|holdings?|amount (?:owed|outstanding|due)|you owe|owing|outstanding|arrears|overdrawn|in credit|brought forward|carried forward|interest|dividends?|bonus|contributions?|pension|tax)\b/i;
-/** "Savings at 5 April 2025": what there was on a day. */
-const AS_AT = new RegExp(`\\b(?:at|as of|as on)\\s+(?:close (?:of business )?on\\s+)?(?:\\d{1,2}(?:st|nd|rd|th)?[ -]?${MONTH}\\b|\\d{1,2}[/.-]\\d{1,2}[/.-]\\d{2,4}|\\d{4}-\\d{2}-\\d{2}|${MONTH}\\.? \\d{1,2}\\b)`, 'i');
-/** What a year in review calls itself, and its headline totals. */
+/** What a year in review calls itself. */
 const SUMMARY_TITLE = /\b(?:annual|yearly|year[- ]end) (?:\w+ ){0,3}(?:summary|review)\b|\b(?:year|20\d{2}) in review\b|\byour (?:\w+ )?(?:year|20\d{2})\b|\bspending (?:summary|review|report)\b|\bsummary of (?:your )?(?:\w+ )?(?:year|spending)\b|\b20\d{2} (?:\w+ )?(?:summary|review)\b/i;
-const HEADLINE = /\btotals?\b|\bspen[dt]\b|\bspending\b|\b(?:money|paid|payments?) (?:in|out)\b/i;
+const wordList = (s: string) => new Set(s.split(/\s+/));
+/** The words a headline total is made of: "Total spent in 2025", "Total repayments", "Payments you made". */
+const HEADLINE_WORDS = wordList('total totals spent spend spending repaid repayment repayments purchase purchases payment payments paid money out in');
+/** And those of a category of spending. A label with any other word (a shop, an account, "left to repay") is neither. */
+const CATEGORY_WORDS = wordList('groceries supermarket supermarkets food drink eating dining out restaurant restaurants takeaway takeaways cafes coffee pubs travel transport trains taxis flights fuel petrol motoring car parking shopping retail online clothes clothing fashion electronics entertainment leisure sport sports hobbies holiday holidays hotels bills utilities energy phone broadband household home garden furniture health beauty medical pharmacy personal care gifts charity donations subscriptions subscription education school family children childcare pets services general other everything else miscellaneous cash withdrawals refunds cashback earned');
+const JOINING_WORDS = wordList('and the your you a an on of for in made by category all year this to');
+const YEAR = /\b20\d{2}\b/g;
 /** The one payment a year in review can name: "Your largest purchase, 14 March 2025: £250.00". */
-const SUPERLATIVE = /\b(?:largest|biggest|highest|smallest|most expensive)\b/i;
+const LARGEST = /\b(?:largest|biggest|highest|smallest|most expensive)\b.*\b(?:purchase|payment|transaction|spend)\b/i;
+/** Never of a payment, whatever else is said. */
+const RECORD_WORDS = /\b(balance|valuation|worth|holdings?|owed?|owing|outstanding|arrears|overdrawn|credit|savings?|interest|dividends?|bonus|contributions?|pension|tax|isa|loan|mortgage)\b/i;
+
+/** What an amount on a year in review is labelled as: a headline total, a category, its largest payment, or nothing it would be (undefined). */
+function summaryLabel(l: TextLine): 'headline' | 'category' | 'largest' | undefined {
+  const days = daysAt(l);
+  if (LARGEST.test(l.text)) return RECORD_WORDS.test(l.text) || days.size > 1 ? undefined : 'largest';
+  // "Total spent 1 January 2025 to 31 December 2025": a range of days, never one.
+  if (days.size && days.size !== 2) return undefined;
+  const text = (days.size ? besideDays(l.text) : l.text).replace(/\bcouncil tax\b/gi, 'bills').replace(YEAR, ' ');
+  // It begins with its label: a number first is a day, or a count of something else.
+  if (!/^\s*[a-z]/i.test(text)) return undefined;
+  const said = text.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  const of = (list: ReadonlySet<string>) => said.some((w) => list.has(w));
+  if (!said.every((w) => HEADLINE_WORDS.has(w) || CATEGORY_WORDS.has(w) || JOINING_WORDS.has(w))) return undefined;
+  if (said.includes('total') || said.includes('totals') || (of(HEADLINE_WORDS) && !of(CATEGORY_WORDS))) return 'headline';
+  return days.size ? undefined : of(CATEGORY_WORDS) ? 'category' : undefined;
+}
 
 /**
  * Does a document's own text show that it is totals only (a year's spending by category)? Then a reading
- * that found nothing to record has nothing for a second one to find. It has to say so itself, and
- * nothing on it may be anything else, as a statement called a summary by mistake would be put aside with
- * its payments or its balance:
- * - every page has text; it calls itself a review or summary of a year or of spending; and it has a
- *   headline total and two categories at least, each with its amount;
- * - no amount is a payment's: none is on a line with a day (but a largest purchase, or the total for a
- *   range of days), under a day's heading, or signed;
- * - no amount is a balance, a value on a day or a tax figure, with its label beside it, above it or below it.
+ * that found nothing to record has nothing for a second one to find. A statement called a summary by mistake
+ * would be put aside with its payments or its balance, so what it may have is listed, not what it may not:
+ * - every page has text, and it calls itself a review or summary of a year or of spending;
+ * - every amount is beside its label, and that is a headline total, a category of spending in plain words
+ *   (one at least of the first, two of the second), or one largest payment. Any other label (a shop's name, a kind of
+ *   account, "left to repay"), or an amount with none, has it read again;
+ * - no amount is signed, or under a day, "Today" or "Yesterday" heading it, whatever else that line says.
  */
 export function totalsOnly(index: TextIndex): boolean {
   if (!index.searchable) return false;
   const lines = index.lines.filter((l) => l.text.trim());
   if (!lines.some((l) => SUMMARY_TITLE.test(l.text)) || lines.some((l) => l.money.some((m) => isMoney(m) && m.sign !== null))) return false;
-  let ofADay = 0;
-  let headlines = 0;
+  const count = { headline: 0, category: 0, largest: 0 };
   const categories = new Set<string>();
   for (const [i, l] of lines.entries()) {
-    const days = daysAt(l);
     if (!hasMoney(l)) {
-      // The amount of a label can be under it, or over it on a line of its own.
-      const under = lines.slice(i + 1, i + 3).filter((x) => x.page === l.page);
-      const over = lines[i - 1]?.page === l.page ? lines[i - 1] : undefined;
-      const alone = (x: TextLine | undefined) => hasMoney(x) && !/[a-z]{3}/i.test(x!.text);
-      if ((RECORD_WORDS.test(l.text) || AS_AT.test(l.text)) && (hasMoney(under[0]) || alone(under[1]) || alone(over))) return false;
-      // A day on its own heads the payments of that day.
-      if (days.size === 1 && BEGINS_WITH_DAY.test(l.text) && !/[a-z]{3}|\d/i.test(besideDays(l.text)) && lines.slice(i + 1, i + 5).some(hasMoney)) return false;
+      const heads = (daysAt(l).size === 1 && BEGINS_WITH_DAY.test(l.text)) || /^\s*(?:today|yesterday)\b/i.test(l.text);
+      if (heads && lines.slice(i + 1, i + 5).some(hasMoney)) return false;
       continue;
     }
-    if (RECORD_WORDS.test(l.text) || AS_AT.test(l.text)) return false;
-    if (days.size) {
-      if (BEGINS_WITH_DAY.test(l.text) || !(SUPERLATIVE.test(l.text) || (days.size > 1 && HEADLINE.test(l.text)))) return false;
-      ofADay++;
-    } else if (HEADLINE.test(l.text)) headlines++;
-    else if (/[a-z]{3}/i.test(l.text)) categories.add(l.text.replace(/[^a-z]+/gi, ' ').trim().toLowerCase());
+    const label = summaryLabel(l);
+    if (!label) return false;
+    count[label]++;
+    if (label === 'category') categories.add(l.text.replace(/[^a-z]+/gi, ' ').trim().toLowerCase());
   }
-  return ofADay <= 1 && headlines > 0 && categories.size > 1;
+  return count.largest <= 1 && count.headline > 0 && categories.size > 1;
 }
 
 /** Headings of a column for money out and one for money in: which one an amount is under is not known here. */
 const OUT_COLUMN = /\b(?:paid|money|payments?) out\b|\bdebits?\b|\bwithdrawn\b|\bwithdrawals?\b/i;
 const IN_COLUMN = /\b(?:paid|money|payments?) in\b|\bcredits?\b|\bdeposits?\b|\breceipts?\b/i;
+/** Two columns' headings: on one line, or cells of their own ("In   Out", or the second line of "Paid   Paid" over "out   in"). */
+function twoColumns(l: TextLine): boolean {
+  if (hasMoney(l)) return false;
+  if (OUT_COLUMN.test(l.text) && IN_COLUMN.test(l.text)) return true;
+  const cells = l.text.trim().split(/ {2,}/);
+  return cells.some((c) => /(?:^|\s)out\b[^a-z]*$/i.test(c)) && cells.some((c) => /(?:^|\s)in\b[^a-z]*$/i.test(c));
+}
+
+/** Numbers signed or with a currency sign on them, however they are written ("-3", "-3,50", "-1 250", "£0.00"). */
+const MARKED_NUMBER = /(?:^|\s)\(?(?:[-+][£$€]?|[£$€][-+]?)\s?\d/g;
+/** A line with a number in a column of its own at its end: a row's amount, with no pence. */
+const ENDS_IN_NUMBER = /\S {2,}\d[\d ,.]*$/;
 
 /**
  * The sections whose rows the text prints in full, for rows no balance or total can check:
- * - every row's day, words and amount are on one line of it, signed as they were read. The sign has to be
- *   printed on that amount: "12.34" does not say which way money went, whatever the others say, and nor
- *   does "-" on money you owe (a card's bill has a refund as "-£20.00"), where only CR and DR do;
+ * - every row's day (one on its line, of the only year it can be of), words and amount are on one line of it, signed
+ *   as they were read. The sign has to be set against that amount: "12.34" does not say which way money went,
+ *   whatever the others say, and nor does "-" on money you owe (a card's bill has a refund as "-£20.00"), where only CR
+ *   and DR do;
  * - and every amount printed is one of those rows', or the balance after it. One that is not, on a line
  *   with a day or without (a day printed once for its rows, a description over two lines), could be a
  *   row the reader left out.
@@ -411,7 +482,7 @@ const IN_COLUMN = /\b(?:paid|money|payments?) in\b|\bcredits?\b|\bdeposits?\b|\b
  */
 export function rowsInFull(index: TextIndex, draft: Draft, yours: (s: DraftSection) => boolean): Set<string> {
   const none = new Set<string>();
-  if (!index.searchable || index.lines.some((l) => !hasMoney(l) && OUT_COLUMN.test(l.text) && IN_COLUMN.test(l.text))) return none;
+  if (!index.searchable || index.lines.some(twoColumns)) return none;
   const places = new Map<string, PrintedMoney[]>();
   for (const [pence, list] of index.money) {
     for (const m of list) if (m.certain) for (const day of daysAt(index.lines[m.line]!)) (places.get(`${pence}|${day}`) ?? places.set(`${pence}|${day}`, []).get(`${pence}|${day}`)!).push(m);
@@ -419,21 +490,27 @@ export function rowsInFull(index: TextIndex, draft: Draft, yours: (s: DraftSecti
   const taken = new Map<number, Draft['sections'][number]['transactions'][number]>();
   const wordsOn = new Map<number, ReadonlySet<string>>();
   const wordsAt = (line: number) => wordsOn.get(line) ?? wordsOn.set(line, words(index.lines[line]!.text)).get(line)!;
+  const years = new Map<string, number[]>();
+  const yearsAt = (monthDay: string) => years.get(monthDay) ?? years.set(monthDay, yearsOf(index, monthDay)).get(monthDay)!;
   const out = new Set<string>();
   for (const s of draft.sections) {
     const own = yours(s);
     if (s.transactions.length) out.add(s.key);
     for (const t of s.transactions) {
       const said = [...words(t.description)];
-      const year = Number(t.date.slice(0, 4));
-      const list = places.get(`${Math.abs(toMinor(t.amount))}|${t.date.slice(5)}`) ?? [];
+      const [year, monthDay] = [Number(t.date.slice(0, 4)), t.date.slice(5)];
+      const list = places.get(`${Math.abs(toMinor(t.amount))}|${monthDay}`) ?? [];
       const at = list.findIndex((m) => {
         const line = index.lines[m.line]!;
+        const [day, another] = line.days.filter((d) => !d.monthFirst);
         return (
           !taken.has(m.line) &&
-          (m.marked || own) &&
+          (m.sure === 'mark' || (own && m.sure === 'symbol')) &&
           m.sign === (t.amount < 0 ? 'minus' : 'plus') &&
-          line.days.some((d) => !d.monthFirst && d.monthDay === t.date.slice(5) && (d.year === undefined || d.year === year)) &&
+          // Of two days on a line (made, posted), which is the row's is the reader's guess.
+          day?.monthDay === monthDay &&
+          !another &&
+          (day.year !== undefined ? day.year === year : yearsAt(monthDay).length === 1 && yearsAt(monthDay)[0] === year) &&
           (said.length ? said.filter((w) => wordsAt(m.line).has(w)).length * 2 >= said.length : line.text.toLowerCase().includes(t.description.trim().toLowerCase()))
         );
       });
@@ -445,15 +522,19 @@ export function rowsInFull(index: TextIndex, draft: Draft, yours: (s: DraftSecti
   }
   for (const [i, l] of index.lines.entries()) {
     const t = taken.get(i);
-    const its = t ? [t.amount, t.balanceAfter, t.original?.amount].flatMap((v) => (v === undefined ? [] : [Math.abs(toMinor(v))])) : [];
-    for (const m of l.money.filter(isMoney)) {
+    const its = t ? [t.amount, t.balanceAfter, t.original?.amount].flatMap((v) => (v === undefined ? [] : [{ pence: Math.abs(toMinor(v)), sign: v < 0 ? 'minus' : 'plus' }])) : [];
+    const printed = l.money.filter((m) => m.certain);
+    for (const m of printed) {
       // Each stands for one: two rows side by side can be of one amount.
-      const place = its.indexOf(m.pence);
+      const place = its.findIndex((x) => x.pence === m.pence && (m.sign === null || m.sign === x.sign));
       if (place < 0) return none;
       its.splice(place, 1);
     }
-    // A line that begins with a day and says more than the days or the time is a row too, whatever its amount looks like.
-    if (!t && BEGINS_WITH_DAY.test(l.text) && /[a-z]{2}|\d/i.test(besideDays(l.text).replace(/\d{1,2}:\d{2}(?::\d{2})?|\bto\b/gi, ' '))) return none;
+    const text = withoutDays(l.text).trimEnd();
+    if ([...text.matchAll(MARKED_NUMBER)].length > printed.length) return none;
+    // A line that begins with a day and says more than the days or the time is a row too, whatever its amount
+    // looks like, and so is one with a number at its end, in a column of its own.
+    if (!t && (ENDS_IN_NUMBER.test(text) || (BEGINS_WITH_DAY.test(l.text) && /[a-z]{2}|\d/i.test(besideDays(l.text).replace(/\d{1,2}:\d{2}(?::\d{2})?|\bto\b/gi, ' '))))) return none;
   }
   return out;
 }

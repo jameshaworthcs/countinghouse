@@ -86,6 +86,18 @@ describe('looking a figure up', () => {
     expect(on(['12 Sep 25.00'], '2026-09-12')).toBe(true);
   });
 
+  it('a day with no year is not of one the document’s own days rule out', () => {
+    const on = (lines: string[], day: string) => printsDay(indexText(text(lines)), day);
+    const september = ['1 September 2026 to 30 September 2026', '03 Sep SHOP 12.34'];
+    expect([on(september, '2026-09-03'), on(september, '2025-09-03')]).toEqual([true, false]);
+    expect(on(['September 2026', '03 Sep SHOP 12.34'], '2025-09-03')).toBe(false);
+    // Rows made before the days it prints, over a new year too, and a number that is no year, are no reason to doubt one.
+    expect(on(['Statement date 5 January 2027', '28 Dec SHOP 12.34'], '2026-12-28')).toBe(true);
+    expect(on(['Statement date 5 January 2027', '28 Nov SHOP 12.34'], '2026-11-28')).toBe(true);
+    expect(on(['12 Sep 25', '14 Sep SHOP 12.34'], '2026-09-14')).toBe(true);
+    expect(on(['03 Sep SHOP 12.34'], '2025-09-03')).toBe(true);
+  });
+
   it('two rows of one amount are each given a place of their own', () => {
     const g = new Grounder(indexText(text(['A bank with a long enough page to be looked in, one of two', '03 Sep CAFE 3.50'], ['A bank with a long enough page to be looked in, two of two', '03 Sep CAFE 3.50'])), true);
     expect([1, 2].map(() => g.row(row('2026-09-03', -3.5, 'CAFE'), 'GBP').sourcePage)).toEqual([1, 2]);
@@ -135,6 +147,8 @@ describe('totals only', () => {
   const SUMMARY = ['Example Card: your year in review', 'Your spending from 1 January 2025 to 31 December 2025', 'Groceries            £1,234.50', 'Travel                 £820.25', 'Total spent          £2,054.75', 'Total repayments     £2,000.00', 'Your largest purchase was on 14 March 2025: £250.00'];
   it('is a page of totals with no row and no balance', () => {
     expect(totalsOnly(indexText(text(SUMMARY)))).toBe(true);
+    // Nor need it stop at the plainest: a share of each, last year's total, and nothing charged.
+    for (const more of ['Eating out and takeaways   121   £620.25   30%', 'Council tax   £1,800.00', 'Total spent in 2024   £1,900.00', 'Total spent 1 January 2025 to 31 December 2025: £2,054.75', 'Interest charged   £0.00', 'Cashback earned   £23.53']) expect([more, totalsOnly(indexText(text([...SUMMARY, more])))]).toEqual([more, true]);
     expect(totalsOnly(index)).toBe(false);
     // As a card's own is laid out, with what it says of itself under it.
     expect(totalsOnly(indexText(text(['Example Card', 'Your year in review: 1 January 2025 to 31 December 2025', 'Your year at a glance', 'Total spent   £9,412.66', 'Total repayments   £9,380.00', 'Purchases made   412', 'Category   Purchases   Total   Share', 'Groceries   143   £3,204.18   34%', 'Travel   64   £2,190.75   23%', 'It is not a statement, and shows no balance.'])))).toBe(true);
@@ -155,6 +169,16 @@ describe('totals only', () => {
     ['interest', [...SUMMARY, 'Interest paid in the year £345.67']],
     ['a signed amount', [...SUMMARY, 'EXAMPLE GROCER   -£12.34']],
     ['totals, and nothing that says it is a year’s', ['Example Bank: transactions on your account', 'Groceries            £1,234.50', 'Travel                 £820.25', 'Total spent          £2,054.75']],
+    ['payments under their month, by the number of the day', ['Example Bank: your year in review', 'March 2025', '3   EXAMPLE GROCER   £12.34', '4   CORNER CAFE   £3.50', '14  EXAMPLE RAIL   £25.00', 'Total paid out   £40.84']],
+    ['payments with a weekday and a number', [...SUMMARY, 'Mon 3   EXAMPLE GROCER   £12.34']],
+    ['payments under a day and how many there are', [...SUMMARY, '3 March 2025 (2 payments)', 'Groceries   £12.34']],
+    ['payments under “Today”', [...SUMMARY, 'Today', 'Groceries   £12.34']],
+    ['payments whose days are somewhere else', [...SUMMARY, 'EXAMPLE GROCER   £12.34']],
+    ['what accounts are worth', ['Example Invest: your 2025 summary', 'Stocks and Shares ISA     £23,456.78', 'Cash ISA                  £10,000.00', 'Total                     £33,456.78']],
+    ['what pots hold', ['Example Savings: annual summary', 'Easy access   £2,345.67', 'Premium Bonds   £10,000.00', 'Total savings   £12,345.67']],
+    ['what is left on a loan', ['Example Loans: your annual summary', 'Payments you made   £2,400.00', 'Fees   £12.00', 'Total paid   £2,412.00', 'Left to repay   £4,321.00']],
+    ...['Cash ISA   £10,000.00', 'Left to repay   £4,321.00', 'Mortgage left to pay   £112,345.67', 'Available to spend   £345.67', 'Your portfolio   £12,345.67', 'You have £12,345.67 saved with us', '£12,345.67', 'Your highest balance   £12,345.67', 'Your largest savings pot   £12,345.67', 'January 2025   £180.00'].map((line): [string, string[]] => [`“${line}”`, [...SUMMARY, line]]),
+    ['a value on a day over its amount', [...SUMMARY, 'Savings on 5 April 2025', '£12,345.67']],
     ['one category', ['Example Card: your year in review', 'Groceries            £1,234.50', 'Total spent          £1,234.50']],
   ])('is not a page with %s', (_what, lines) => {
     expect(totalsOnly(indexText(text(lines)))).toBe(false);
@@ -202,6 +226,50 @@ describe('rows printed in full', () => {
     const marked = ['Example Card: transactions on your card ending 9876', '03/09/2026  EXAMPLE GROCER   12.34 DR', '14/09/2026  EXAMPLE PAYROLL   1,250.00 CR'];
     expect(full(marked, rows, false)).toEqual(['s0']);
     expect(full(marked, [['2026-09-03', 12.34, 'EXAMPLE GROCER'], rows[1]!], false)).toEqual([]);
+  });
+
+  it.each<[string, string, number, string]>([
+    ['a dash between two things', '14/09/2026 PAYROLL - £1,250.00', -1250, 'PAYROLL'],
+    ['a longer dash', '14/09/2026 – PAYROLL – £1,250.00', -1250, 'PAYROLL'],
+    ['a “+” that is a name’s', '14/09/2026 DISNEY+ £7.99', 7.99, 'DISNEY+'],
+    ['a “+” that is a name’s, a column before', '14/09/2026  DISNEY+  £7.99', 7.99, 'DISNEY+'],
+    ['a “-” that is a word’s', '14/09/2026 PRE- £7.99', -7.99, 'PRE-'],
+    ['an initial after it', '14/09/2026 £650.00 C SMITH RENT', 650, 'C SMITH RENT'],
+    ['another initial', '14/09/2026 £650.00 D JONES RENT', -650, 'D JONES RENT'],
+    ['CR that begins a name', '14/09/2026 £650.00 CR SMITH RENT', 650, 'CR SMITH RENT'],
+    ['a bracket that closes later', '14/09/2026 SHOP (£20.00 refunded)', -20, 'SHOP refunded'],
+    ['a dash after it', '14/09/2026 REFUND £12.34 - ref A', -12.34, 'REFUND'],
+  ])('are not signed by %s', (_what, line, amount, description) => {
+    const lines = [FEED[0]!, 'Nothing here is a balance.', line];
+    // Read either way, on an account or a card: the text does not say which.
+    for (const way of [amount, -amount]) for (const yours of [true, false]) expect(full(lines, [['2026-09-14', way, description]], yours)).toEqual([]);
+  });
+
+  it('are signed by what is set against the amount, on either side of its currency', () => {
+    for (const [printed, amount] of [['-£12.34', -12.34], ['£-12.34', -12.34], ['−£12.34', -12.34], ['-12.34', -12.34], ['+£12.34', 12.34], ['12.34 CR', 12.34], ['£12.34DR', -12.34]] as const) expect([printed, full([FEED[0]!, 'Nothing here is a balance.', `03/09/2026  EXAMPLE GROCER   ${printed}`], [['2026-09-03', amount, 'EXAMPLE GROCER']])]).toEqual([printed, ['s0']]);
+  });
+
+  it.each([['no pence', 'CORNER CAFE   -3'], ['no sign or pence', 'CORNER CAFE   3'], ['a comma for its point', 'CORNER CAFE   -3,50'], ['a space for thousands', 'EXAMPLE RENT   -1 250'], ['a day’s number', '4  CORNER CAFE   -3'], ['nothing taken', 'EXAMPLE TRIAL   £0.00']])('are not beside a row left out with %s', (_what, line) => {
+    expect(full([...FEED, `            ${line}`])).toEqual([]);
+  });
+
+  it('are not when which day, or which year, is the reader’s guess', () => {
+    // Made on one day, posted on another.
+    expect(full([FEED[0]!, '03/09/2026  05/09/2026  EXAMPLE GROCER   -£12.34'], [['2026-09-05', -12.34, 'EXAMPLE GROCER']])).toEqual([]);
+    const plain = '03 Sep  EXAMPLE GROCER   -£12.34';
+    const [right, wrong]: [string, number, string][][] = [[['2026-09-03', -12.34, 'EXAMPLE GROCER']], [['2025-09-03', -12.34, 'EXAMPLE GROCER']]];
+    // No year anywhere; then a period, a month, and a statement's day that say which.
+    expect(full([FEED[0]!, 'Nothing here is a balance.', plain], right)).toEqual([]);
+    for (const period of ['1 September 2026 to 30 September 2026', 'Statement for September 2026', 'Statement date: 30/09/2026']) {
+      expect([period, full([FEED[0]!, period, plain], right)]).toEqual([period, ['s0']]);
+      expect([period, full([FEED[0]!, period, plain], wrong)]).toEqual([period, []]);
+    }
+    // Over two Septembers, either.
+    expect(full([FEED[0]!, '1 September 2025 to 30 September 2026', plain], right)).toEqual([]);
+  });
+
+  it('are not under headings for money out and in, wherever those are', () => {
+    for (const heads of [['Date  Description  In  Out'], ['Date  Description  Paid     Paid', '                   out      in'], ['Date  Description  Withdrawn  Paid in'], ['Date  Description  Debit (£)  Credit (£)']]) expect([heads, full([FEED[0]!, ...heads, '03/09/2026  CHARGEBACK   -£12.34'], [['2026-09-03', -12.34, 'CHARGEBACK']])]).toEqual([heads, []]);
   });
 
   it('are not when a day is only theirs read month first', () => {
