@@ -244,6 +244,40 @@ describe('a projected figure', () => {
     expect(by).toMatchObject({ computed: false, projected: true, label: 'Reached (projected)' });
   });
 
+  it('that is also a figure of now is still projected, when it speaks of a time to come', () => {
+    const later = new Date().getFullYear() + 5;
+    const now = step('balances', { netWorth: { total: 250_000 } }, { href: '/accounts' });
+    const then = step('projection', { today: { netWorth: { total: 240_000 } }, projected: { on: `${later}-12-23`, netWorth: { median: 250_000, low: 1, high: 2 } } }, { n: 2, href: '/projections' });
+    const mark = (label: string, at: number | null, value = '£250,000') => markFigures([{ label, value, step: at }], [now, then])[0]!;
+    for (const label of [`Projected net worth in ${later}`, 'Net worth in five years', `Net worth by 23 December ${later}`, 'Expected net worth']) {
+      expect(mark(label, null), label).toMatchObject({ computed: false, projected: true, href: '/projections' });
+    }
+    // Named the wrong step, one that says it is projected is found where it is projected.
+    expect(mark(`Projected net worth in ${later}`, 1)).toMatchObject({ computed: false, projected: true, href: '/projections' });
+    expect(mark('Net worth', null)).toMatchObject({ computed: true });
+    expect(mark('Net worth today', 1)).toMatchObject({ computed: true });
+    // Said to be a projection where nothing projects it, it is the model's own, never the app's.
+    const own = markFigures([{ label: 'Forecast net worth', value: '£250,000', step: 1 }], [now])[0]!;
+    expect(own).toMatchObject({ computed: false });
+    expect(own.projected).toBeUndefined();
+  });
+
+  it('a budget all spent already, and a goal that needs what is going in, are projected when they say so', () => {
+    const plans = step('plans', { month: today().slice(0, 7), budgets: [{ name: 'Rent', budget: 900, spent: 850, left: 50, projected: { monthEnd: 850 } }], goals: [{ name: 'Flat', saved: 1000, goingInPerMonth: 200, projected: { neededMorePerMonth: 200 } }] });
+    const mark = (label: string, value: string) => markFigures([{ label, value, step: 1 }], [plans])[0]!;
+    for (const [label, value] of [['Projected rent at the end of the month', '£850.00'], ['Rent by the end of the month', '£850'], ['Projected extra needed a month', '£200']] as const) expect(mark(label, value), label).toMatchObject({ computed: false, projected: true });
+    expect(mark('Rent spent so far', '£850')).toMatchObject({ computed: true });
+    expect(mark('Going in each month', '£200')).toMatchObject({ computed: true });
+    const a = toAnswer({ step: 'answer', why: '', tool: null, args: null, answer: 'Rent is projected to end the month at £850.', figures: [{ label: 'Projected rent at the end of the month', value: '£850.00', step: 1 }], confidence: 'high', caveats: [], cannotAnswer: false }, [plans]);
+    expect(a).toMatchObject({ confidence: 'high', labels: [{ kind: 'projection' }] });
+  });
+
+  it('a payment due on a day to come is no projection: the app has it, so it is computed', () => {
+    const due = `${new Date().getFullYear() + 1}-01-31`;
+    const f = markFigures([{ label: `Tax due on 31 January ${due.slice(0, 4)}`, value: '£1,234.50', step: 1 }], [step('self_assessment', { payments: { januaryDue: 1234.5, januaryOn: due } })])[0]!;
+    expect(f).toMatchObject({ computed: true });
+  });
+
   it('that another step computes is computed, when the answer does not say which it is from', () => {
     const f = markFigures([{ label: 'Saved', value: '£500', step: null }], [step('projection', { today: { cash: 500 } }), step('plans', { goals: [{ saved: 500 }] }, { n: 2 })]);
     expect(f[0]).toMatchObject({ computed: true });
@@ -265,6 +299,21 @@ describe('a projected figure', () => {
     expect(labelsFor([goals], [], [])).toEqual([]);
     expect(labelsFor([goals], [], [{ projected: true }])).toMatchObject([{ kind: 'projection', text: expect.stringMatching(/Assumptions page/) as string }]);
     expect(labelsFor([step('balances', { on: today() })])).toEqual([]);
+  });
+});
+
+describe('a projection in the answer’s words', () => {
+  const inv = () => result<{ totals: { value: number }; projected: { on: string; pensionPot: { median: number } } }>('investments');
+  const say = (answer: string, steps = [step('investments', inv())], earlier: AskStep[] = []) => toAnswer({ step: 'answer', why: '', tool: null, args: null, answer, figures: [], confidence: 'high', caveats: [], cannotAnswer: false }, steps, earlier).labels?.map((l) => l.kind);
+  it('is labelled, to the pound or rounded, with no figure listed', () => {
+    const pot = inv().projected.pensionPot.median;
+    for (const text of [`The pot comes to £${pot.toLocaleString('en-GB')}.`, `That is about £${(pot / 1e6).toFixed(2)} million.`, `Roughly £${Math.round(pot / 1000)}k.`, 'You could retire on a good deal more.', `Your pensions would be worth far more by ${inv().projected.on.slice(0, 4)}.`]) expect(say(text), text).toEqual(['projection']);
+    // A follow-up that quotes what an earlier question found is, too.
+    expect(say(`As before, £${pot.toLocaleString('en-GB')}.`, [], [step('investments', inv())])).toEqual(['projection']);
+  });
+  it('and an answer that uses none of it is not', () => {
+    expect(say(`Your investments are worth £${inv().totals.value.toLocaleString('en-GB', { minimumFractionDigits: 2 })} today.`)).toBeUndefined();
+    expect(say('Your pension pot would be larger.', [step('balances', { accounts: [] })])).toBeUndefined();
   });
 });
 

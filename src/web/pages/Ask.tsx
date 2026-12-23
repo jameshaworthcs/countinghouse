@@ -6,7 +6,7 @@
 import { ArrowLeft, ChevronDown, ChevronRight, CircleStop, MessageCircleQuestion, Send, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import type { AskConversation, AskListResponse, AskTurn } from '../../shared/ask';
+import type { AskConversation, AskFigure, AskListResponse, AskTurn } from '../../shared/ask';
 import { addDays, today } from '../../shared/dates';
 import { SessionsLink } from '../components/SessionsLink';
 import { Badge, Button, Callout, Card, Checkbox, EmptyState, Field, Input, Loading, PageHeader, Select, StatusBadge, Textarea } from '../components/ui';
@@ -334,6 +334,41 @@ function Feedback({ c, t }: { c: AskConversation; t: AskTurn }) {
   );
 }
 
+/** Where a figure of an answer is from: worked out by the app, projected by it, or the model's own. */
+function FigureSource({ figure: f }: { figure: AskFigure }) {
+  if (!f.computed && !f.projected) return <span className="text-warn-ink">the model’s figure: not in what the app gave it</span>;
+  return (
+    <span className="text-ink-3">
+      {f.computed ? 'computed by the app' : 'projected by the app’s model: it rests on assumptions'}
+      {f.step ? ` (step ${f.step})` : ''}
+      {f.href && (
+        <>
+          {' · '}
+          <Link to={f.href} className="text-accent hover:underline">
+            check it
+          </Link>
+        </>
+      )}
+    </span>
+  );
+}
+
+/** The figures an answer gives, each with where it is from. */
+export function AnswerFigures({ figures }: { figures: AskFigure[] }) {
+  return (
+    <ul className="flex flex-col gap-1 text-[12.5px]">
+      {figures.map((f, i) => (
+        <li key={i} className="flex flex-wrap items-baseline gap-x-2">
+          <span className="sensitive text-ink">
+            {f.label}: <span className="font-medium tabular-nums">{f.value}</span>
+          </span>
+          <FigureSource figure={f} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function TurnCard({ c, t, list }: { c: AskConversation; t: AskTurn; list: AskListResponse | undefined }) {
   const stop = useApiMutation(() => api(`/ask/${c.id}/cancel`, { body: { turnId: t.id } }));
   const label = list?.models.find((m) => m.id === t.model.id)?.label.replace(/ \(.*\)$/, '') ?? t.model.model;
@@ -375,30 +410,7 @@ function TurnCard({ c, t, list }: { c: AskConversation; t: AskTurn; list: AskLis
             </div>
             <p className="sensitive whitespace-pre-line text-ink">{t.answer.answer}</p>
             {t.answer.figures.length > 0 && (
-              <ul className="flex flex-col gap-1 text-[12.5px]">
-                {t.answer.figures.map((f, i) => (
-                  <li key={i} className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="sensitive text-ink">
-                      {f.label}: <span className="font-medium tabular-nums">{f.value}</span>
-                    </span>
-                    {f.computed ? (
-                      <span className="text-ink-3">
-                        computed by the app{f.step ? ` (step ${f.step})` : ''}
-                        {f.href && (
-                          <>
-                            {' · '}
-                            <Link to={f.href} className="text-accent hover:underline">
-                              check it
-                            </Link>
-                          </>
-                        )}
-                      </span>
-                    ) : (
-                      <span className="text-warn-ink">the model’s figure: not in what the app gave it</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
+              <AnswerFigures figures={t.answer.figures} />
             )}
             {t.answer.caveats.length > 0 && <div className="sensitive text-[12.5px] text-ink-3">{t.answer.caveats.join(' ')}</div>}
             <Feedback c={c} t={t} />

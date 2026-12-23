@@ -6,6 +6,7 @@
 //   digits that happen to be in a date, an id or a description.
 
 import type { AskFigure, AskStep } from '../shared/ask';
+import { today } from '../shared/dates';
 
 // ─── Fitting a result ────────────────────────────────────────────────────────────────────────────
 
@@ -218,7 +219,8 @@ const METRICS: { says: RegExp; is: (v: TypedValue, said: string) => boolean }[] 
   { says: /\bnet\b(?! (?:worth|of)\b)/i, is: (v) => v.key === 'net' },
   // "Net spending", "Spent, net of refunds": what was spent less its refunds, not what was paid before them.
   { says: /\bnet (?:spen[dt]|spending)\b|\bspen(?:t|d|ding) net\b|\bnet of refunds?\b/i, is: (v) => v.key === 'spent' || v.key === 'total' },
-  { says: /\bbalances?\b/i, is: (v) => ['balance', 'ownCurrency', 'everydayTotal', 'balanceAtIt', 'dueBack', 'leftToPay'].includes(v.key) || /(^|\.)accounts\.value$/.test(v.path) },
+  // A projected pot can be called a balance: it is marked projected whatever it is called.
+  { says: /\bbalances?\b/i, is: (v) => v.projected === true || ['balance', 'ownCurrency', 'everydayTotal', 'balanceAtIt', 'dueBack', 'leftToPay'].includes(v.key) || /(^|\.)accounts\.value$/.test(v.path) },
   { says: SAYS_CHANGE, is: (v) => CHANGES.test(v.key) },
   { says: /\baverage\b/i, is: (v) => v.key === 'averagePerMonth' || /(^|\.)compared\./.test(v.path) },
   { says: /\bspendable\b/i, is: (v) => v.key === 'spendable' },
@@ -252,28 +254,81 @@ function same(n: FigureNumber, v: TypedValue, said: string): boolean {
   return CHANGES.test(v.key) ? SAYS_LESS.test(said) && !into : out && !into;
 }
 
-/** Words that say already that a figure is not of now. */
-const SAYS_AHEAD = /\b(project(?:ed|ion)|forecast|estimated?|expected|would|could)\b/i;
+/** Words that say a figure is a projection: it is one then, or the model's own, and never computed. */
+const SAYS_PROJECTED = /\b(?:project(?:ed|ion|ions|s)?|forecasts?|forecasted|predict(?:ed|ion|s)?)\b/i;
+const NUMBER_WORD = '(?:\\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty)';
+/** Words that speak of a time still to come: "in five years", "by the end of the month", "at retirement". */
+const SAYS_LATER = new RegExp(
+  `\\b(?:expect(?:ed|s)?|would|could|will|at retirement|when (?:you|i) retire|(?:month|year)[- ]end|(?:the )?end of (?:the|this|next) (?:month|year)|next (?:month|year)|on track|(?:in|within|after|over) (?:the next )?${NUMBER_WORD} (?:more )?(?:days?|weeks?|months?|years?)|${NUMBER_WORD} (?:months?|years?)[’']? (?:time|from now|ahead|on))\\b`,
+  'i',
+);
+const LONG_MONTH = '(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)';
+
+/** Whether a text names a day, month or year after today. An amount ("£2,031") is none. */
+function namesLater(text: string, now: string): boolean {
+  const after = (y: string, m?: string, d?: string) => `${y}${m ? `-${m}` : ''}${d ? `-${two(d)}` : ''}` > now.slice(0, d ? 10 : m ? 7 : 4);
+  if ([...text.matchAll(/\b(20\d{2})-(\d{2})(?:-(\d{2}))?\b/g)].some((m) => after(m[1]!, m[2], m[3]))) return true;
+  if ([...text.matchAll(new RegExp(`(?:\\b(\\d{1,2})(?:st|nd|rd|th)? )?\\b${LONG_MONTH}\\.? (20\\d{2})\\b`, 'gi'))].some((m) => after(m[3]!, monthNumber(m[2]!), m[1]))) return true;
+  return [...text.matchAll(/(?<![\d£€$¥.,/-])(20\d{2})\b(?![,/.-]\d)/g)].some((m) => after(m[1]!));
+}
+
+/** Whether a text speaks of what has not happened yet. */
+export const speaksAhead = (text: string, now: string = today()): boolean => SAYS_PROJECTED.test(text) || SAYS_LATER.test(text) || namesLater(text, now);
+
+/** A result's projected amounts, in its currency's main unit, that are not among its figures of now too. */
+export function projectedAmounts(step: Pick<AskStep, 'tool' | 'resultText' | 'error'>): number[] {
+  if (step.error) return [];
+  const { values } = resultOf(step);
+  const money = values.filter((v) => v.kind === 'money');
+  const now = new Set(money.filter((v) => !v.projected).map((v) => Math.abs(v.value)));
+  return money.filter((v) => v.projected && v.value !== 0 && !now.has(Math.abs(v.value))).map((v) => Math.abs(v.value));
+}
+/** Whether a result has anything projected in it at all. */
+export function hasProjected(step: Pick<AskStep, 'tool' | 'resultText' | 'error'>): boolean {
+  if (step.error) return false;
+  const { values, dates } = resultOf(step);
+  return [...values, ...dates].some((v) => v.projected);
+}
 
 /**
  * Which figures the app computed: each number and date in the figure is one the result of the step it
- * names gave (any step, when it names none). One found only among projected values is `projected`, never
- * computed, and its label says so.
+ * names gave (any step, when it names none).
+ *
+ * One the app projected is `projected`, never computed, and its label says so. The same amount can be both
+ * (a rent paid already is what the month is heading for), so the words decide:
+ * - a figure that speaks of a time to come ("in five years", "by 2031") is looked for among the projected
+ *   values first, and among those of now only when it is none of them (a payment due next month is no
+ *   projection);
+ * - one that says it is a projection is never computed: it is projected when any step projects it, whichever
+ *   it names, and the model's own otherwise;
+ * - any other is of now, when it is given for now.
  */
 export function markFigures(figures: { label: string; value: string; step: number | null }[] | null, steps: AskStep[]): AskFigure[] {
   const results = new Map<AskStep, Typed>();
   const typed = (s: AskStep) => results.get(s) ?? results.set(s, resultOf(s)).get(s)!;
+  const now = today();
   return (figures ?? []).slice(0, 20).map((f) => {
     const parts = partsOf(f.value);
     const from = f.step !== null ? steps.filter((s) => s.n === f.step) : steps;
     const said = `${f.label} ${f.value}`;
     const any = parts.numbers.length + parts.dates.length > 0;
-    const givenBy = (ahead: boolean) =>
-      any ? from.find((s) => !s.error && parts.numbers.every((n) => typed(s).values.some((v) => (ahead || !v.projected) && same(n, v, said))) && parts.dates.every((is) => typed(s).dates.some((d) => (ahead || !d.projected) && is(d.date)))) : undefined;
-    const now = givenBy(false);
-    const found = now ?? givenBy(true);
-    const projected = Boolean(found && !now);
-    const label = projected && !SAYS_AHEAD.test(said) ? `${f.label.slice(0, 180)} (projected)` : f.label.slice(0, 200);
-    return { label, value: f.value.slice(0, 100), step: f.step, computed: Boolean(now), ...(projected ? { projected: true as const } : {}), ...(found?.href ? { href: found.href } : {}) };
+    type Match = { ok: boolean; projected: boolean };
+    /** Every part found in a step; `projected` when one of them is found only as such, or first (`ahead`). */
+    const inStep = (s: AskStep, ahead: boolean): Match => {
+      const pick = (hits: { projected?: true }[]): Match => ({ ok: hits.length > 0, projected: ahead ? hits.some((h) => h.projected) : hits.every((h) => h.projected) });
+      const found = [...parts.numbers.map((n) => pick(typed(s).values.filter((v) => same(n, v, said)))), ...parts.dates.map((is) => pick(typed(s).dates.filter((d) => is(d.date))))];
+      return { ok: found.every((x) => x.ok), projected: found.some((x) => x.projected) };
+    };
+    const lookIn = (list: readonly AskStep[], ahead: boolean, projected: boolean) => (any ? list.find((s) => { const m = s.error ? undefined : inStep(s, ahead); return m?.ok && m.projected === projected; }) : undefined);
+    const claims = SAYS_PROJECTED.test(said);
+    const later = claims || speaksAhead(said, now);
+    const as = (step: AskStep | undefined, projected: boolean) => step && { step, projected };
+    const found = claims
+      ? (as(lookIn(from, true, true), true) ?? as(lookIn(steps, true, true), true))
+      : later
+        ? (as(lookIn(from, true, true), true) ?? as(lookIn(from, false, false), false))
+        : (as(lookIn(from, false, false), false) ?? as(lookIn(from, false, true), true));
+    const label = found?.projected && !claims && !/\b(?:expected|would|could)\b/i.test(said) ? `${f.label.slice(0, 180)} (projected)` : f.label.slice(0, 200);
+    return { label, value: f.value.slice(0, 100), step: f.step, computed: Boolean(found && !found.projected), ...(found?.projected ? { projected: true as const } : {}), ...(found?.step.href ? { href: found.step.href } : {}) };
   });
 }

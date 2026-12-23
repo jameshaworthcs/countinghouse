@@ -683,7 +683,7 @@ export function toAnswer(step: StepOut, steps: AskStep[], earlier: readonly AskS
   const figures = markFigures(step.figures, steps);
   const own = figures.filter((f) => !f.computed && !f.projected).length;
   const said = step.confidence ?? 'low';
-  const labels = labelsFor(steps, earlier, figures);
+  const labels = labelsFor(steps, earlier, figures, [step.answer ?? '', ...figures.map((f) => `${f.label} ${f.value}`)].join('\n'));
   const caveats = [...labels.map(captionOf), ...(step.caveats ?? []).slice(0, 8).map((x) => x.slice(0, 500))];
   return {
     answer: (step.answer ?? '').trim() || 'It gave no answer.',
