@@ -3790,3 +3790,36 @@ which symlinks to `/run`). `deploy/finance.service.in` now sets `InaccessiblePat
 which masks the socket inside the unit's mount namespace when present at service start while still
 allowing the unit to start on hosts without Docker. Dedicated-user isolation remains a separate
 follow-up (the unit still runs as the host user with writable `$HOME`).
+
+## 2026-12-23: Pounds across currencies, pension carry-forward, 2027/28 income tax, and what Ask calls computed
+
+An audit of the tax, currency and Ask code. Figures were wrong in ways the page could not show, so each
+now has a test that fails on the old code.
+
+- **Rows are turned into pounds one by one** (FORMULAS.md §2). ¥10,000 of spending counted as £10,000.
+  A row with no rate counts for nothing, as its balance already did, and is said on Tax → Allowances.
+  Considered: keeping totals per currency (every page would need them); turning totals into pounds once
+  (a month's lines would no longer add up to its total).
+- **An investment account's growth and return are worked out in its own currency first**, then given
+  in pounds at its one rate. What a rate did over time is not known, so it is not shown as growth.
+- **Published prices in another currency are left out** until exchange rates have a history.
+- **The carry-forward is a ledger** (`pensionCarryForward`). Each earlier year was looked at alone, so
+  £20,000 a later year had already used was offered again. An unknown year covers nothing: that can
+  understate what is left, never overstate it.
+- **The taper uses the year's income**, not only a note. The day flexible income was taken is an
+  input for now: a profile field for it is to come.
+- **Low pay leaves more interest tax-free than the Personal Savings Allowance.** It counts only when the
+  year's pay is known or estimated. A half-known year would otherwise show £18,570 of room.
+- **2027/28 is in the tables** as `allowanceOrdering` and `propertyTaxRates`. Every year to 2026/27 takes
+  the old path in the code, and 40,000 random cases gave the same result to the penny before and after.
+- **Scotland's proposed 2027/28 rates are not used.** They wait for a rate resolution. Its property rates
+  would be higher than the rates for pay used meanwhile.
+- **Ask compares typed values, not digits.** The £30 in an answer matched the 30th of a month. Written
+  without its sign, money out still matches (people say "£412.50 spent"), but a net or a balance does not.
+- **Ask's long results lose whole entries**, the earliest months first. Cutting the text lost `byYear`,
+  which came last. The prompt is unchanged (`ask-4`).
+- **`sum` finds your rows only.** It looked up any id, a company's too.
+- **A provider's own capabilities decide thinking and fallback.** They were tied to the built-in local
+  service, so another local model could not think or be stood in for. An older yes/no fallback still means
+  Claude for a local model only, so no other provider's work starts going to Anthropic.
+- **No format change.**
