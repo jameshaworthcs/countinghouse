@@ -3790,3 +3790,40 @@ which symlinks to `/run`). `deploy/finance.service.in` now sets `InaccessiblePat
 which masks the socket inside the unit's mount namespace when present at service start while still
 allowing the unit to start on hosts without Docker. Dedicated-user isolation remains a separate
 follow-up (the unit still runs as the host user with writable `$HOME`).
+
+## 2026-12-23: Security hardening after an audit
+
+An audit of the guards, with a probe for each finding. What was chosen where there was a choice:
+
+- **A spreadsheet is read by the cells it has** (`src/server/ingest/xlsx.ts`), not the range it claims: one
+  stray value at Z200000 held the server for 4 seconds, and at the last cell would for hours, again at
+  every start. Rows come out the same, so `xlsx-1` stays. Caps, and an unpacked size checked by unpacking
+  (what a zip says of itself is not believed). Considered: a worker thread with a timeout. The callers are
+  synchronous, and with the caps the worst case is a few seconds.
+- **Signing out ends every session, on every device.** One number for all of them, not a list of sessions
+  to revoke: there is one user, and a list would have to be kept, pruned and trusted. Idle time went from
+  30 days to 14, so that 30 days from signing in could be the most. Existing sessions end once.
+- **Bodies are read after the guards, not before.** The audit log used to read a request's JSON before anyone
+  had been let in, trusting Content-Length. It now takes it afterwards, so a refused request's is neither
+  read nor kept, and the log no longer shows what a refused caller sent.
+- **A flood of refusals is counted, not listed**: 20 to an address in 15 minutes, then one entry with the
+  number. A crash loses the count in hand, not the entries.
+- **The end of the audit log is checked against git**, which names the newest entry in each data commit. It
+  only shows a log that ends before that: one cut and then written past the same number is not caught by
+  this, though its commits' entries would be other ones.
+- **Plain http to a model provider is refused outside your own network.** A name that may be local is let
+  through when the file is read and refused when used if DNS says it is not.
+- **The ACP canary must see a file read, a command and a web search each refused** (policy version 3, so
+  every earlier pass is checked again). Only a denial from the hook, or a permission request turned down
+  here, counts, by the tool's own name. A tool that merely failed does not: it could have failed for any
+  reason. If an `agy` version never reaches the hook for one of them, personal work on it stops, with an
+  error that names which.
+- **The leak guard takes a word alone only if a dictionary does not have it**, so a surname such as "Jones"
+  is still found only as part of a name. Words this repository's own public lists use are never taken.
+- **The unit's ceilings are 3 GB and 512 tasks**, not the 1 to 2 GB and 128 first suggested. Tasks are
+  threads: the server had 30 and each `claude` or `agy` run 18 to 24, at 200 to 300 MB, so four readings, a
+  job and Ask together would have hit 128.
+- **A deploy installs the unit of the commit it deploys**, and a rollback puts the previous unit back. It
+  took the template from the checkout it was run in, and rolled back only the code.
+- **Hiding the home directory and a user of its own are written down, not done**
+  (docs/SELF_HOSTING.md, "Hardening and isolation"): both need the owner to log `claude` in again.
