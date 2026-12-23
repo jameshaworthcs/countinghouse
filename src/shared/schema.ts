@@ -2647,7 +2647,7 @@ export const ImportRecordSchema = z.object({
   document: DocumentRefSchema,
   /** When you last saved changes to the draft: it is never drafted again by itself after that. */
   draftEditedAt: TimestampSchema.optional(),
-  // The next five are kept only while it waits in the work area, never on a committed import
+  // The next six are kept only while it waits in the work area, never on a committed import
   // (docs/INGESTION.md, "Changes at the same time").
   /** Goes up with every change saved: a change made from an older one is refused. */
   revision: z.number().int().nonnegative().optional(),
@@ -2669,6 +2669,11 @@ export const ImportRecordSchema = z.object({
       readAs: z.enum(['document', 'columns']).optional(),
     })
     .optional(),
+  /**
+   * Recorded payments rows of it were linked to by you, and are not any more: recorded as one side of
+   * a transfer, they go back to what the rules say when you commit, dismiss or discard it, not before.
+   */
+  legsToRestore: z.array(z.string().max(80)).optional(),
   /** Its draft from before it was read again, for the links you made on it, until the new reading is in. */
   previousDraft: DraftSchema.optional(),
   /**
@@ -2796,7 +2801,7 @@ export const ImportRecordSchema = z.object({
 export type ImportRecord = z.infer<typeof ImportRecordSchema>;
 
 /** An import as `data/imports/` has it: without what is kept only while it waits in the work area. */
-export const CommittedImportSchema = ImportRecordSchema.omit({ revision: true, runId: true, draftRunId: true, readOptions: true, previousDraft: true });
+export const CommittedImportSchema = ImportRecordSchema.omit({ revision: true, runId: true, draftRunId: true, readOptions: true, legsToRestore: true, previousDraft: true });
 
 // ─── Proposed fixes ──────────────────────────────────────────────────────────────────────────────
 // Changes an agent found reasons for in your data, each with its reason (docs/AGENTS.md, "Proposing

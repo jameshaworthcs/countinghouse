@@ -9,10 +9,12 @@ import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp, type App } from '../src/server/app';
 import { findUnbalancedTransferGroups } from '../src/server/analytics/transfer-health';
+import { hashPassword } from '../src/server/auth';
 import { loadConfig } from '../src/server/config';
 import { nowISO, sha256 } from '../src/server/fsutil';
 import { documentId } from '../src/server/ids';
 import { commitDraft } from '../src/server/ingest/commit';
+import { restoreLegs } from '../src/server/ingest/links';
 import { KeyedLock } from '../src/server/ingest/locks';
 import { ImportConflict, ImportService, type ProcessOptions } from '../src/server/ingest/service';
 import { WorkArea } from '../src/server/ingest/workarea';
@@ -635,12 +637,22 @@ describe('imports waiting, when several things happen at once', () => {
       const reset = async () => {
         await until(() => first().categorisedBy !== 'transfer', 'the first side as the rules have it');
         expect(first().counterpartyAccountId).toBeUndefined();
-        await store.deleteTransactions([first().id], 'test');
+        await store.deleteTransactions(store.transactions().map((t) => t.id), 'test');
         for (const r of svc.listPending()) await svc.discard(r.id);
       };
       await inTurn(begin, async (b) => svc.discard(b), reset);
-      await inTurn(begin, async (b) => void (await svc.unlinkRow({ importId: b, key: rows(b)[0]!.key })), reset);
-      await inTurn(begin, async (b) => void (await readAgainAs(b, ['2026-09-03', 51, 'FASTER PAYMENT IN'])), reset);
+      // Unlinked, or read again without it, nothing recorded changes until its import leaves the queue.
+      for (const change of [async (b: string) => void (await svc.unlinkRow({ importId: b, key: rows(b)[0]!.key })), async (b: string) => void (await readAgainAs(b, ['2026-09-03', 51, 'FASTER PAYMENT IN']))]) {
+        for (const leave of [async (b: string) => svc.discard(b), async (b: string) => void (await svc.commit(b))]) {
+          const left = async (b: string) => {
+            await change(b);
+            expect(of(b).legsToRestore).toEqual([first().id]);
+            expect(first()).toMatchObject({ categorisedBy: 'transfer', counterpartyAccountId: 'saver' });
+            await leave(b);
+          };
+          await inTurn(begin, left, reset);
+        }
+      }
       const change = (b: string, to: Partial<Draft['sections'][number]['transactions'][number]>): Draft => ({ ...of(b).draft!, sections: of(b).draft!.sections.map((s) => ({ ...s, transactions: s.transactions.map((t) => ({ ...t, ...to })) })) });
       await inTurn(begin, async (b) => void (await svc.commit(b, change(b, { amount: 432.1 }))), reset);
       await inTurn(begin, async (b) => void (await svc.commit(b, change(b, { include: false }))), reset);
@@ -653,6 +665,49 @@ describe('imports waiting, when several things happen at once', () => {
       await store.updateTransactions([{ id: first().id, patch: { category: 'savings-transfer', categorisedBy: 'user' } }], 'test');
       await svc.discard(b);
       expect(first()).toMatchObject({ category: 'savings-transfer', categorisedBy: 'user' });
+    });
+
+    it('made again to the same payment leave nothing to put back', async () => {
+      const { a, b } = await linkedPair();
+      await svc.commit(a);
+      const [paid] = store.transactions('current');
+      const ref = { importId: b, key: rows(b)[0]!.key };
+      await svc.linkRow(ref, { transactionId: paid!.id });
+      expect(of(b)).not.toHaveProperty('legsToRestore');
+      await svc.unlinkRow(ref);
+      expect(of(b).legsToRestore).toEqual([paid!.id]);
+      await svc.linkRow(ref, { transactionId: paid!.id });
+      expect(of(b)).not.toHaveProperty('legsToRestore');
+      const done = await svc.commit(b);
+      expect(done).not.toHaveProperty('legsToRestore');
+      expect(store.transactions('saver')[0]!.transferGroup).toBe(store.transactions('current')[0]!.transferGroup);
+      expect(store.transactions('current')[0]).toMatchObject({ category: 'savings-transfer', categorisedBy: 'transfer' });
+    });
+
+    it('whose other side never comes leave a category you give the first side meanwhile, and all of a company’s locked rows', async () => {
+      await store.setCompanies([companyOf('studio')]);
+      await store.setAccounts([...store.accounts, acct('studio-current', 'current', { companyId: 'studio', includeInNetWorth: false }), acct('studio-saver', 'savings', { companyId: 'studio', includeInNetWorth: false })]);
+      const leg = { category: 'savings-transfer', categorisedBy: 'transfer' as const };
+      await store.addTransactions(
+        [
+          tx('tx_00000000000000d1', 'current', -10, { ...leg, counterpartyAccountId: 'saver' }),
+          tx('tx_00000000000000d2', 'current', -11, { ...leg, counterpartyAccountId: 'saver' }),
+          tx('tx_00000000000000d3', 'studio-current', -12, { ...leg, counterpartyAccountId: 'studio-saver', date: '2026-03-01' }),
+          tx('tx_00000000000000d4', 'studio-current', -13, { ...leg, counterpartyAccountId: 'studio-saver', date: '2026-05-01' }),
+        ],
+        'test',
+      );
+      await store.setCompanies([{ ...companyOf('studio'), books: { incorporatedOn: '2024-04-02', accountingReferenceDate: '03-31', periods: [], ctPeriods: [], filings: [], setBy: 'owner', updatedAt: stamp, lockedThrough: '2026-03-31' } }]);
+      const locked = structuredClone(store.transaction('tx_00000000000000d3'));
+      // Yours is asked for first, and still being written as the other is asked for.
+      const yours = store.updateTransactions([{ id: 'tx_00000000000000d1', patch: { category: 'gifts', categorisedBy: 'user' } }], 'test');
+      const legs = restoreLegs(store, ['tx_00000000000000d1', 'tx_00000000000000d2', 'tx_00000000000000d3', 'tx_00000000000000d4', 'tx_00000000000000dd'], 'test');
+      await Promise.all([yours, legs]);
+      expect(await legs).toBe(2);
+      expect(store.transaction('tx_00000000000000d1')).toMatchObject({ category: 'gifts', categorisedBy: 'user', counterpartyAccountId: 'saver' });
+      expect(store.transaction('tx_00000000000000d2')!.categorisedBy).not.toBe('transfer');
+      expect(store.transaction('tx_00000000000000d3')).toEqual(locked);
+      for (const k of ['category', 'categorisedBy', 'counterpartyAccountId']) expect(store.transaction('tx_00000000000000d4')).not.toHaveProperty(k);
     });
 
     it('are never between two currencies, however the numbers match', async () => {
@@ -802,6 +857,36 @@ describe('imports waiting, when several things happen at once', () => {
       await svc.commit(b);
       expect(store.transactions('saver')[0]!.transferGroup).toBe(store.transaction(paid.id)!.transferGroup);
       expect(store.transactions('saver')[0]!.transferGroup).toBeDefined();
+    });
+
+    it('stopped part way, waits for you when what it recorded is not on the draft any more', async () => {
+      const id = await waiting(reading([{ rows: [['2026-09-01', -5, 'SHOP'], ['2026-09-02', -6, 'CAFE']], periodStart: '2026-08-15', periodEnd: '2026-09-14', openingBalance: 106, closingBalance: 95 }]), 'current');
+      await start();
+      const save = store.saveImport.bind(store);
+      store.saveImport = () => Promise.reject(new Error('stopped part way'));
+      await expect(svc.commit(id)).rejects.toThrow('stopped part way');
+      store.saveImport = save;
+      const recorded = structuredClone(store.allTransactions());
+      expect(recorded).toHaveLength(2);
+      const asRecorded = of(id).draft!;
+      const change = (section: Partial<Draft['sections'][number]>, row: Partial<Draft['sections'][number]['transactions'][number]> = {}): Draft => ({ ...asRecorded, sections: asRecorded.sections.map((s) => ({ ...s, ...section, transactions: s.transactions.map((t, i) => (i ? t : { ...t, ...row })) })) });
+      for (const [what, draft, says] of [
+        ['a date moved', change({}, { date: '2026-09-03' }), /after recording -£5\.00 “SHOP” on 2026-09-01 in current/],
+        ['an amount changed', change({}, { amount: -5.5 }), /-£5\.00 “SHOP”/],
+        ['a row left out', change({}, { include: false }), /-£5\.00 “SHOP”/],
+        ['another account', change({ target: { mode: 'existing', accountId: 'saver' } }), /“SHOP” on 2026-09-01 in current; .*“CAFE”/],
+        ['a balance’s day', change({ balanceDate: '2026-09-13' }), /a balance of £95\.00 on 2026-09-14 in current/],
+      ] as const) {
+        await expect(svc.commit(id, draft), what).rejects.toMatchObject({ status: 409, message: expect.stringMatching(says) as string });
+        expect(store.allTransactions(), what).toEqual(recorded);
+        expect(store.balances('current'), what).toHaveLength(1);
+        expect(store.balances('saver'), what).toEqual([]);
+      }
+      // As it was, it finishes; or changed, once what was recorded is taken away.
+      await store.deleteTransactions([recorded.find((t) => t.description === 'SHOP')!.id], 'test');
+      const done = await svc.commit(id, change({}, { date: '2026-09-03' }));
+      expect(done.result).toMatchObject({ transactionsAdded: 2, balancesAdded: 1 });
+      expect(store.transactions('current').map((t) => [t.date, t.description])).toEqual([['2026-09-02', 'CAFE'], ['2026-09-03', 'SHOP']]);
     });
 
     it('is checked against one being committed beside it: a row on both is recorded once', async () => {
@@ -1120,6 +1205,120 @@ describe('the imports API, when several things happen at once', () => {
     expect(done.status).toBe(200);
     expect((await send('POST', `/api/imports/${rec.id}/commit`)).status).toBe(409);
     expect((await send('POST', '/api/imports/imp_20260920_120000_0001/commit')).status).toBe(404);
+  });
+});
+
+describe('what an agent token may do to an import waiting', () => {
+  let app: App;
+  let dir: string;
+  const root = () => path.join(dir, 'data');
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'finance-integrity-token-'));
+    const env = { FINANCE_USERNAME: 'owner', FINANCE_PASSWORD_HASH: await hashPassword('correct horse') };
+    const config = loadConfig({ FINANCE_DATA_DIR: root(), FINANCE_WORK_DIR: path.join(dir, 'work'), FINANCE_WATCH: '0', FINANCE_ALLOWED_HOSTS: 'finance.example.test', ...env });
+    config.webDist = path.join(dir, 'no-web');
+    app = await createApp(config, { version: 'test', env, inbox: false });
+    await app.ctx.store.setCategories(defaultCategories());
+    await app.ctx.store.setAccounts([acct('current', 'current'), acct('saver', 'savings')]);
+  });
+  afterEach(async () => {
+    await app.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  /** Every file in the data directory, by what is in it. */
+  const data = async (): Promise<Record<string, string>> => {
+    const files = (await readdir(root(), { recursive: true, withFileTypes: true })).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name));
+    return Object.fromEntries((await Promise.all(files.sort().map(async (f) => [path.relative(root(), f), sha256(await readFile(f))] as const))));
+  };
+  const upload = async (accountId: string, amount: number) => {
+    const svc = app.ctx.imports;
+    const { record } = await svc.create({ fileName: `${accountId}.csv`, bytes: Buffer.from(`Date,Description,Amount\n01/09/2026,MISC ${accountId.toUpperCase()} 0042,${amount}\n02/09/2026,OTHER,-1.00\n`), origin: 'upload', hintAccountId: accountId });
+    return until(() => (svc.getPending(record!.id)?.status === 'review' ? svc.getPending(record!.id) : undefined), 'read');
+  };
+
+  it('never changes a file of your data, whatever it does to a draft and its links; only you committing, filing or discarding it does', async () => {
+    const svc = app.ctx.imports;
+    const { store } = app.ctx;
+    const authorization = `Bearer ${(await app.ctx.tokens.create({ name: 'upkeep', scopes: ['imports'], days: 30 })).token}`;
+    const send = async (method: string, p: string, body?: unknown): Promise<Response> =>
+      app.app.request(`http://finance.example.test/api/imports${p}`, { method, headers: { host: 'finance.example.test', 'x-forwarded-for': '100.64.0.2', 'x-forwarded-proto': 'https', 'x-finance-csrf': '1', authorization, 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    // The state every write below could reach: one side recorded as a transfer, the other waiting.
+    const [a, b] = [await upload('current', -500), await upload('saver', 500)];
+    const key = 's0-t0';
+    await svc.linkRow({ importId: a.id, key }, { importId: b.id, key });
+    await svc.commit(a.id);
+    const paid = store.transactions('current').find((t) => t.amount === -500)!;
+    expect(paid).toMatchObject({ categorisedBy: 'transfer', counterpartyAccountId: 'saver' });
+    const row = () => svc.getPending(b.id)!.draft!.sections[0]!.transactions[0]!;
+    expect(row().transferMatch).toBe(paid.id);
+    const read = () => until(() => (svc.getPending(b.id)!.status === 'review' ? true : undefined), 'read again');
+    const before = await data();
+    const sent = (change: Partial<Draft['sections'][number]>, rowChange: Partial<Draft['sections'][number]['transactions'][number]> = {}): Draft => {
+      const d = structuredClone(svc.getPending(b.id)!.draft!);
+      return { ...d, sections: d.sections.map((s) => ({ ...s, ...change, transactions: s.transactions.map((t, i) => (i ? t : { ...t, ...rowChange })) })) };
+    };
+    const extra = () => {
+      const d = sent({});
+      d.sections[0]!.transactions.push({ ...d.sections[0]!.transactions[0]!, key: 's0-t99', transferMatch: paid.id, transferMatchBy: 'user' });
+      return d;
+    };
+    const link = `/${b.id}/rows/${key}/link`;
+    const steps: [string, () => Promise<Response>, number][] = [
+      ['a draft saved', () => send('PUT', `/${b.id}/draft`, sent({}, { category: 'gifts', categorisedBy: 'user' })), 200],
+      ['a row moved to the account the other side is in', () => send('PUT', `/${b.id}/draft`, sent({ target: { mode: 'existing', accountId: 'current' } })), 200],
+      ['a row that is not on it, linked', () => send('PUT', `/${b.id}/draft`, extra()), 400],
+      ['back again', () => send('PUT', `/${b.id}/draft`, sent({ target: { mode: 'existing', accountId: 'saver' } })), 200],
+      ['a link', () => send('POST', link, { transactionId: paid.id }), 200],
+      ['a link again', () => send('POST', link, { transactionId: paid.id }), 200],
+      ['a link taken away', () => send('DELETE', link), 200],
+      ['a link', () => send('POST', link, { transactionId: paid.id }), 200],
+      ['rows said to be from another reading, linked', () => send('PUT', `/${b.id}/draft`, { runId: 'run_made_up', draft: extra() }), 200],
+      ['drafted again', () => send('POST', `/${b.id}/refresh`), 200],
+      ['a link', () => send('POST', link, { transactionId: paid.id }), 200],
+      ['another account chosen', () => send('POST', `/${b.id}/hint`, { accountId: 'current' }), 200],
+      ['and back', () => send('POST', `/${b.id}/hint`, { accountId: 'saver' }), 200],
+      ['a link', () => send('POST', link, { transactionId: paid.id }), 200],
+      ['read again', () => send('POST', `/${b.id}/reprocess`, {}), 200],
+      // What is yours alone.
+      ['a section checked', () => send('POST', `/${b.id}/sections/redraft`, { section: sent({}).sections[0] }), 403],
+      ['mapped', () => send('POST', `/${b.id}/mapping`, {}), 403],
+      ['committed', () => send('POST', `/${b.id}/commit`), 403],
+      ['filed', () => send('POST', `/${b.id}/dismiss`), 403],
+      ['discarded', () => send('DELETE', `/${b.id}`), 403],
+      ['all committed', () => send('POST', '/commit-ready'), 403],
+      ['all filed', () => send('POST', '/dismiss-nothing-new'), 403],
+    ];
+    for (const [what, step, status] of steps) {
+      const res = await step();
+      expect([what, res.status, res.status === status ? '' : await res.text()]).toEqual([what, status, '']);
+      await read();
+      expect(await data(), what).toEqual(before);
+    }
+    // Its last link is taken away, so the side recorded first stays as it is until you decide.
+    expect((await send('DELETE', link)).status).toBe(200);
+    expect(await data()).toEqual(before);
+    expect(svc.getPending(b.id)!.legsToRestore).toEqual([paid.id]);
+    await svc.discard(b.id);
+    expect(store.transaction(paid.id)!.categorisedBy).not.toBe('transfer');
+    expect(await data()).not.toEqual(before);
+  });
+
+  it('a row or an account a draft does not have, or has once, is refused, and a link said to be on one goes nowhere', async () => {
+    const svc = app.ctx.imports;
+    const rec = await upload('current', -500);
+    await app.ctx.store.addTransactions([{ id: 'tx_00000000000000f1', accountId: 'saver', date: '2026-09-02', amount: 500, currency: 'GBP', description: 'CREDIT', source: {}, createdAt: stamp }], 'test');
+    const { draft, revision } = structuredClone(rec);
+    const [s0] = draft!.sections;
+    const made = { ...s0!.transactions[0]!, transferMatch: 'tx_00000000000000f1', transferMatchBy: 'user' as const };
+    for (const sections of [[{ ...s0!, transactions: [...s0!.transactions, { ...made, key: 's0-t7' }] }], [{ ...s0!, transactions: [...s0!.transactions, made] }], [s0!, { ...s0!, key: 's7', transactions: [] }], [s0!, s0!]]) {
+      await expect(svc.updateDraft(rec.id, { ...draft!, sections })).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/rows the import does not/) as string });
+      await expect(svc.commit(rec.id, { ...draft!, sections })).rejects.toMatchObject({ status: 400 });
+    }
+    expect(svc.getPending(rec.id)!.revision).toBe(revision);
+    // On rows from another reading, which cannot be checked here, no link that is sent is taken.
+    const kept = await svc.updateDraft(rec.id, { ...draft!, sections: [{ ...s0!, transactions: [{ ...made, key: 's0-t7' }, { ...s0!.transactions[1]!, transferMatch: 'tx_00000000000000f1' }] }] }, { runId: 'run_before' });
+    for (const t of kept.draft!.sections[0]!.transactions) for (const k of ['transferMatch', 'transferMatchBy', 'pendingLink']) expect(t).not.toHaveProperty(k);
   });
 });
 

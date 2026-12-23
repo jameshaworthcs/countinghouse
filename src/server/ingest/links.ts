@@ -11,14 +11,14 @@
 
 import type { DraftLinkView, LinkCandidate } from '../../shared/api';
 import { sideOf } from '../../shared/accounts';
-import { transferLegCategory } from '../../shared/categorise';
+import { transferLegCategory, type Categoriser } from '../../shared/categorise';
 import { diffDays } from '../../shared/dates';
 import { descriptionKey } from '../../shared/merchants';
 import { formatMoney, toMinor } from '../../shared/money';
 import type { AccountType, Draft, DraftSection, DraftTransaction, ImportRecord } from '../../shared/schema';
 import { categoriserFor } from '../categoriser';
 import { rederive } from '../enrich';
-import type { Store } from '../store';
+import { StoreError, type Store, type TransactionUpdate } from '../store';
 
 /** How far apart in days the two legs of a transfer may be dated to be offered as a pair. */
 export const LINK_WINDOW_DAYS = 14;
@@ -138,19 +138,29 @@ export function yourMatches(draft: Draft | undefined): Set<string> {
  * The legs of links that came to nothing, back to what the rules say of them. The first leg of a
  * linked pair is recorded with a transfer's category and the other account before the other leg is;
  * when that one never comes (its import is discarded, or it is unlinked, moved or changed), it is a
- * payment like any other. Not one in a transfer, nor one whose category is yours.
+ * payment like any other. Not one in a transfer, nor one you have said something of (its category, or
+ * that it is money with a company), nor any part of one within a company's lock.
+ *
+ * It writes to the data, so only what is yours alone to do calls it: committing, dismissing and
+ * discarding an import. Never a change to a draft, which a token may make (tokens.ts).
  */
 export async function restoreLegs(store: Store, ids: Iterable<string>, message: string): Promise<number> {
-  const categoriser = categoriserFor(store);
-  const updates = [...new Set(ids)].flatMap((id) => {
-    const t = store.transaction(id);
-    if (!t || t.transferGroup || t.categorisedBy !== 'transfer') return [];
-    // A company's row is not categorised (enrich.ts, "Company accounts").
-    const patch = store.account(t.accountId)?.companyId ? { category: undefined, categorisedBy: undefined, ruleId: undefined, counterpartyAccountId: undefined } : rederive(categoriser, t, ['type']);
-    return Object.keys(patch).length ? [{ id, patch }] : [];
-  });
-  if (updates.length) await store.updateTransactions(updates, message, { locked: 'skip' });
-  return updates.length;
+  const wanted = [...new Set(ids)];
+  if (!wanted.length) return 0;
+  // Decided as it is written: a category you give one meanwhile is not written over.
+  const updates = () => {
+    const categoriser = categoriserFor(store);
+    return wanted.flatMap((id) => restoredLeg(store, categoriser, id));
+  };
+  return (await store.updateTransactions(updates, message, { locked: 'leave' })).length;
+}
+
+function restoredLeg(store: Store, categoriser: Categoriser, id: string): TransactionUpdate[] {
+  const t = store.transaction(id);
+  if (!t || t.transferGroup || t.categorisedBy !== 'transfer' || t.company || t.companyLink?.rows.length || t.books?.setBy === 'user') return [];
+  // A company's row is not categorised (enrich.ts, "Company accounts").
+  const patch = store.account(t.accountId)?.companyId ? { category: undefined, categorisedBy: undefined, ruleId: undefined, counterpartyAccountId: undefined } : rederive(categoriser, t, ['type']);
+  return Object.keys(patch).length ? [{ id, patch }] : [];
 }
 
 /** The draft an import's links are on: the one being reviewed, or, while it is read again, the one it had. */
@@ -202,14 +212,29 @@ export function followRows(before: Draft, after: Draft, keys: Iterable<string>):
   return out;
 }
 
+/** Every section and row of a draft, by its key: its place in the reading. */
+export const placesOf = (draft: Draft) => draft.sections.flatMap((s) => [s.key, ...s.transactions.map((t) => `${s.key} ${t.key}`)]);
+
+/** Refuse a draft with a section or row the import does not have (`server`, its draft from the same reading), or the same one twice. */
+export function checkPlaces(server: Draft | undefined, draft: Draft): void {
+  const places = placesOf(draft);
+  const known = server && new Set(placesOf(server));
+  const odd = places.filter((p, i) => (known && !known.has(p)) || places.indexOf(p) !== i);
+  if (odd.length) throw new StoreError(`This draft has rows the import does not (${odd.slice(0, 3).join(', ')}${odd.length > 3 ? '…' : ''}), so it was not saved: open the import again and change it as it is now.`, 400);
+}
+
+/** A draft with no links of any kind: one that says it has them is not how a row is linked. */
+const bareRow = ({ pendingLink: _p, transferMatch: _t, transferMatchBy: _b, ...row }: DraftTransaction): DraftTransaction => row;
+
 /**
  * A draft sent by the review page (or a token), with each row's links as the server has them: they
- * change only by linking and unlinking, which can happen from the other import's page meanwhile. In
+ * change only by linking and unlinking, which can happen from the other import's page meanwhile. A
+ * row the server does not have (`checkPlaces` refuses one) has none. In
  * a section moved to another account, a match the draft found itself was for the account it was in:
  * the one sent, found for the account chosen, is kept (commit checks it again).
  */
 export function keepLinks(server: Draft | undefined, draft: Draft): Draft {
-  if (!server) return draft;
+  if (!server) return { ...draft, sections: draft.sections.map((s) => ({ ...s, transactions: s.transactions.map(bareRow) })) };
   const rows = new Map(server.sections.flatMap((s) => s.transactions.map((t) => [t.key, { t, target: JSON.stringify(s.target) }] as const)));
   return {
     ...draft,
@@ -217,7 +242,8 @@ export function keepLinks(server: Draft | undefined, draft: Draft): Draft {
       ...s,
       transactions: s.transactions.map((t) => {
         const there = rows.get(t.key);
-        return !there || (there.target !== JSON.stringify(s.target) && !yourLink(there.t) && !yourLink(t)) ? t : copyLinks(there.t, t);
+        if (!there) return bareRow(t);
+        return there.target !== JSON.stringify(s.target) && !yourLink(there.t) && !yourLink(t) ? t : copyLinks(there.t, t);
       }),
     })),
   };
@@ -268,13 +294,12 @@ export function keepYourLinks(before: Draft | undefined, fresh: Draft, pointedAt
 /**
  * A draft whose rows are from an earlier reading than the server's (you kept your changes when a new
  * reading came in): your links as the server has them now, on the same payments, and no others. A
- * row whose link is not among them is `unlinked`: the category and account the link gave it go too.
+ * row whose link is not among them is `unlinked`: the category and account the link gave it go too. So
+ * is one matched by itself: which row of yours that was cannot be checked here, and commit finds it again.
  */
 export function keepLinksAcross(server: Draft, draft: Draft, pointedAt: Iterable<string>, unlinked: (section: DraftSection, row: DraftTransaction) => DraftTransaction): { draft: Draft; moved: Map<string, string> } {
   const bare = (s: DraftSection, t: DraftTransaction): DraftTransaction => {
-    if (!yourLink(t)) return t;
-    const { transferMatchBy: _by, ...row } = unlinked(s, t);
-    return row;
+    return yourLink(t) || t.transferMatch ? bareRow(unlinked(s, t)) : t;
   };
   return keepYourLinks(server, { ...draft, sections: draft.sections.map((s) => ({ ...s, transactions: s.transactions.map((t) => bare(s, t)) })) }, pointedAt);
 }

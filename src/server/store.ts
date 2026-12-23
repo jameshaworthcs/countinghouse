@@ -137,6 +137,12 @@ export interface ImportSummary {
   path: string;
 }
 
+/** A change to a recorded transaction: `undefined` in the patch clears the field. */
+export interface TransactionUpdate {
+  id: string;
+  patch: Partial<Transaction>;
+}
+
 /** A proposed fix you applied or dismissed (data/proposals/<yyyy>/<id>.json). */
 export interface DecidedProposalSummary {
   id: string;
@@ -1041,6 +1047,12 @@ export class Store extends EventEmitter {
     return this.rowsOf(this.state.holdings, () => true);
   }
 
+  /** What was recorded from an import, in any account: a lookup by its id, as `transaction(id)` is. */
+  recordedFrom(importId: string): { transactions: Transaction[]; balances: BalanceSnapshot[]; holdings: HoldingsSnapshot[]; figures: Figure[] } {
+    const from = <T extends { source: { importId?: string | undefined } }>(list: readonly T[]) => list.filter((x) => x.source.importId === importId);
+    return { transactions: from([...this.txById.values()]), balances: from([...this.state.balances.values()].flat()), holdings: from([...this.state.holdings.values()].flat()), figures: from(this.state.figures) };
+  }
+
   async readImport(id: string): Promise<ImportRecord | undefined> {
     const summary = this.state.imports.find((i) => i.id === id);
     if (!summary) return undefined;
@@ -1546,9 +1558,13 @@ export class Store extends EventEmitter {
    * Apply patches to existing transactions (enrichment or corrections). A company's lock
    * (books.lockedThrough) refuses a write that would change its postings on or before it; with
    * `locked: 'skip'` (enrichment, book rules, automatic links) what would is left out of the patches
-   * instead: rows dated within the lock keep their coding, links, marks and pairing.
+   * instead: rows dated within the lock keep their coding, links, marks and pairing. With
+   * `locked: 'leave'` those rows are left as they are altogether, never half changed.
+   *
+   * `updates` as a function is asked while nothing else can be written, so what it reads of a row to
+   * decide its patch (a category that is not yours, say) is still so when the patch is applied.
    */
-  updateTransactions(updates: { id: string; patch: Partial<Transaction> }[], message: string, opts: { locked?: 'refuse' | 'skip' } = {}): Promise<Transaction[]> {
+  updateTransactions(updates: TransactionUpdate[] | (() => TransactionUpdate[]), message: string, opts: { locked?: 'refuse' | 'skip' | 'leave' } = {}): Promise<Transaction[]> {
     return this.exclusive(async () => {
       const touched = new Map<string, Set<string>>();
       const out: Transaction[] = [];
@@ -1580,14 +1596,16 @@ export class Store extends EventEmitter {
         }
         return { staged, plan };
       };
-      let list = updates;
-      if (opts.locked === 'skip') list = this.unlocked(list, (c) => this.txInLock(c));
+      let list = typeof updates === 'function' ? updates() : updates;
+      const whole = opts.locked === 'leave';
+      const lenient = whole || opts.locked === 'skip';
+      if (lenient) list = this.unlocked(list, (c) => this.txInLock(c), whole);
       let { staged, plan } = stageAll(list);
       let tripped = this.lockTripped(staged);
-      if (tripped.length && opts.locked === 'skip') {
+      if (tripped.length && lenient) {
         // Still moving a locked period (a link to a row of yours within it): leave that company's rows out whole.
         const blocked = new Set(tripped.map((c) => c.id));
-        list = this.unlocked(list, (t) => this.companiesOfRow(t).some((id) => blocked.has(id)));
+        list = this.unlocked(list, (t) => this.companiesOfRow(t).some((id) => blocked.has(id)), whole);
         ({ staged, plan } = stageAll(list));
         tripped = this.lockTripped(staged);
       }
@@ -1660,18 +1678,20 @@ export class Store extends EventEmitter {
   /**
    * Patches without what would move a company's postings (`POSTING_FIELDS`) on the rows `skip` says,
    * before or after the patch: both legs of a pair go together, so a transfer is never half made.
+   * `whole`: nothing of the patches of those rows is kept.
    */
-  private unlocked(updates: { id: string; patch: Partial<Transaction> }[], skip: (t: Transaction) => boolean): { id: string; patch: Partial<Transaction> }[] {
+  private unlocked(updates: TransactionUpdate[], skip: (t: Transaction) => boolean, whole = false): TransactionUpdate[] {
     const hit = (id: string, patch: Partial<Transaction>) => {
       const t = this.txById.get(id);
       return t !== undefined && (skip(t) || skip({ ...t, ...patch }));
     };
     const groups = new Set(updates.filter((u) => u.patch.transferGroup && hit(u.id, u.patch)).map((u) => u.patch.transferGroup!));
-    return updates.map((u) => {
-      if (!hit(u.id, u.patch) && !(u.patch.transferGroup && groups.has(u.patch.transferGroup))) return u;
+    return updates.flatMap((u) => {
+      if (!hit(u.id, u.patch) && !(u.patch.transferGroup && groups.has(u.patch.transferGroup))) return [u];
+      if (whole) return [];
       const patch = { ...u.patch };
       for (const k of POSTING_FIELDS) delete patch[k];
-      return { id: u.id, patch };
+      return [{ id: u.id, patch }];
     });
   }
 

@@ -3837,5 +3837,17 @@ for one. [INGESTION.md](INGESTION.md), "Changes at the same time", has what is b
   - a balance you typed that was the figure read could be made negative again;
   - a commit finished on a second try said it had added nothing;
   - a disk with no room could leave an import "being read" with nothing reading it.
+- **A draft's changes never write to the data.** Putting back the side of a transfer recorded first was
+  at first done as soon as its link was taken away. That let a token with import upkeep change a
+  recorded transaction, by unlinking a row or having an import read again, against what
+  [SELF_HOSTING.md](SELF_HOSTING.md) promises. Checking who asked would not do: a reading a token asks
+  for ends as the app's own work. So the import only keeps which payments they are, and committing,
+  dismissing or discarding it puts them back, before anything it records is paired. A test makes every
+  request such a token may make, and checks that no file in `data/` changes.
+- **What a write depends on is read as it is written.** `updateTransactions` takes a function, asked
+  while nothing else can be written, so a category you give a payment meanwhile is not written over.
+  Rows in a company's locked period are left out whole (`locked: 'leave'`).
+- **A commit that stopped part way and was changed since waits for you**, rather than taking away what
+  it had recorded: deleting recorded payments by itself was the greater risk.
 - **An import the app stopped in the middle of reading is not read again by itself.** It was, but a
   file that stops the app would then stop it at every start. One still waiting its turn is.

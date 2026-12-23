@@ -36,6 +36,11 @@ export interface CommitInput {
    * and nothing else is written, not even the last digits an account could learn from it.
    */
   nothingNew?: string | undefined;
+  /**
+   * Recorded payments its rows were linked to: one that makes no transfer now goes back to what the
+   * rules say (./links.ts, `restoreLegs`).
+   */
+  legsToRestore?: readonly string[];
   /** Filled in with the transaction each recorded row became (row key → transaction id). */
   rowIds?: Map<string, string>;
   /**
@@ -131,7 +136,7 @@ export function reuseNewAccounts(store: Store, draft: Draft, record: Pick<Import
 export async function commitDraft(store: Store, input: CommitInput): Promise<ImportRecord> {
   const { nothingNew } = input;
   // Kept only while it waited (`ImportRecord.revision` and after): not part of what was imported.
-  const { revision: _revision, runId: _runId, draftRunId: _draftRunId, readOptions: _readOptions, previousDraft: _previousDraft, ...record } = input.record;
+  const { revision: _revision, runId: _runId, draftRunId: _draftRunId, readOptions: _readOptions, legsToRestore: _legsToRestore, previousDraft: _previousDraft, ...record } = input.record;
   const draft = reuseNewAccounts(store, DraftSchema.parse(input.draft), record);
   const stamp = nowISO();
   const source = { importId: record.id, documentId: record.document.id };
@@ -575,6 +580,23 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
   for (const f of figures) FigureSchema.parse(f);
   for (const e of jobsToWrite.values()) EmploymentSchema.parse(e);
 
+  // An attempt that stopped part way (no record of this import is stored) wrote some of it already.
+  // That is this import's, under the same ids, and counts as what it added. What it wrote that is not
+  // on the draft now (a date or an amount changed since, a row left out) would be recorded beside what
+  // takes its place, so that is yours to settle first.
+  const resuming = !nothingNew && !store.imports.some((i) => i.id === record.id);
+  if (resuming) {
+    const before = store.recordedFrom(record.id);
+    const kept = new Set([...newTx, ...balances, ...holdings, ...figures].map((x) => x.id).concat(replacedHoldings));
+    const odd = [
+      ...before.transactions.filter((t) => !kept.has(t.id)).map((t) => `${formatMoney(t.amount, { currency: t.currency })} “${t.description}” on ${t.date} in ${store.account(t.accountId)?.name ?? t.accountId}`),
+      ...before.balances.filter((b) => !kept.has(b.id)).map((b) => `a balance of ${formatMoney(b.balance, { currency: b.currency })} on ${b.date} in ${store.account(b.accountId)?.name ?? b.accountId}`),
+      ...before.holdings.filter((h) => !kept.has(h.id)).map((h) => `holdings on ${h.date} in ${store.account(h.accountId)?.name ?? h.accountId}`),
+      ...before.figures.filter((f) => !kept.has(f.id)).map((f) => `${f.label}, ${formatMoney(f.amount, { currency: f.currency })}`),
+    ];
+    if (odd.length) throw new StoreError(`Committing this stopped part way before, after recording ${odd.slice(0, 3).join('; ')}${odd.length > 3 ? ` and ${odd.length - 3} more` : ''}, which the draft no longer has. Nothing more was recorded. Put that back on the draft as it was, or delete what was recorded, then commit it again.`, 409);
+  }
+
   // 4. Write.
   for (const account of toLearn) await store.upsertAccount(account);
   for (const { account, institution } of toCreate) {
@@ -582,10 +604,11 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
     if (!store.account(account.id)) await store.upsertAccount(account);
   }
   const label = record.document.fileName;
+  // Before any row is paired by what it says: a payment still marked as going to the other account
+  // would be paired with the row you took it from.
+  const alone = [...(input.legsToRestore ?? []), ...left].filter((id) => !transferLinks.some((l) => l.otherId === id));
+  await restoreLegs(store, alone, `import: ${label} (payments no longer one side of a transfer)`);
   const removed = removals.length ? await store.deleteTransactions(removals.map((t) => t.id), `import: ${label} (−${removals.length} recorded twice)`) : 0;
-  // An attempt that stopped part way (no record of this import is stored) wrote some of it already.
-  // That is this import's, under the same ids, and counts as what it added.
-  const resuming = !nothingNew && !store.imports.some((i) => i.id === record.id);
   const written = (mine: readonly { id: string }[], stored: (id: string) => { source: { importId?: string | undefined } } | undefined) => (resuming ? mine.filter((x) => stored(x.id)?.source.importId === record.id).length : 0);
   const earlier = {
     transactions: written(newTx, (id) => store.transaction(id)),
@@ -609,7 +632,8 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
   }
   if (transferLinks.length) {
     await store.updateTransactions(
-      transferLinks.map(({ newId, otherId, account }) => {
+      // Asked as it is written, so a category you give the other side meanwhile stays.
+      () => transferLinks.map(({ newId, otherId, account }) => {
         const other = store.transaction(otherId)!;
         const otherAccount = store.account(other.accountId)!;
         const patch: Partial<Transaction> = { transferGroup: transferGroupId(newId, otherId), counterpartyAccountId: account.id };
@@ -626,7 +650,6 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
       `import: link ${transferLinks.length} transfer(s)`,
     );
   }
-  await restoreLegs(store, left, `import: ${label} (${left.length} no longer one side of a transfer)`);
   // The other leg of a transfer may already be stored, from another account's statement: link it.
   await linkTransfers(
     store,

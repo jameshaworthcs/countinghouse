@@ -796,8 +796,8 @@ number. Its pay, tax, NI, pension and student loan for the period are also tax f
   opens again.
 - `draftEditedAt`: when you last saved changes to a pending draft; such a draft is never redrafted
   by itself.
-- `revision`, `runId`, `draftRunId`, `readOptions` and `previousDraft` are only on an import waiting in the work
-  area, never here ([INGESTION.md](INGESTION.md), "Changes at the same time").
+- `revision`, `runId`, `draftRunId`, `readOptions`, `legsToRestore` and `previousDraft` are only on an
+  import waiting in the work area, never here ([INGESTION.md](INGESTION.md), "Changes at the same time").
 - `label` (optional, committed imports): the name History shows and searches in place of the file
   name, `{text, provenance, at}`. `text` is 1 to 120 characters. Claude gives it (`provenance.setBy:
   agent`, with the `label-imports` job's model, prompt version and job id), or you do (`owner`),

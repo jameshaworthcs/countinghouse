@@ -50,7 +50,7 @@ import { HOLDINGS_CSV_VERSION, parseHoldingsCsv } from './holdings-csv';
 import { PENSION_CSV_VERSION, parseContributionsCsv, parseFundTradesCsv } from './pension-csv';
 import { decodeText, detectKind, MAX_UPLOAD_BYTES, mediaTypeFor } from './detect';
 import { buildDraft, emptyListDraft, draftIsClean, exportDate, movedTo, rowInAccount, type BatchEvidence, type ChosenAccount } from './draft';
-import { asTransferLeg, findRow, hasYourLinks, keepLinks, keepLinksAcross, keepYourLinks, linkCandidates, linkedDraft, linkViews, notATransfer, notTwoSides, oppositeAmounts, replaceRow, restoreLegs, sameAccount, sectionAccount, withoutLink, yourMatches, type FoundRow, type RowRef, type SectionAccount } from './links';
+import { asTransferLeg, checkPlaces, findRow, hasYourLinks, keepLinks, keepLinksAcross, keepYourLinks, linkCandidates, linkedDraft, linkViews, notATransfer, notTwoSides, oppositeAmounts, placesOf, replaceRow, restoreLegs, sameAccount, sectionAccount, withoutLink, yourMatches, type FoundRow, type RowRef, type SectionAccount } from './links';
 import { KeyedLock } from './locks';
 import { assessNovelty, mentionedPayments, type NothingNew } from './novelty';
 import { assessReading, chooseReading, compareReadings, shortModel } from './verify';
@@ -554,8 +554,10 @@ export class ImportService extends EventEmitter {
         return !already;
       }
       if (record.draftEditedAt) {
-        if (record.draft.sections.length === 1) record.draft = { ...record.draft, sections: record.draft.sections.map((s) => this.redraftSection({ ...s, target: { mode: 'existing', accountId } }, id)) };
-        await this.save(record);
+        const own = record.draft;
+        const { draft: possible, broken } = this.withPossibleLinks(record, own.sections.length === 1 ? { ...own, sections: own.sections.map((s) => this.redraftSection({ ...s, target: { mode: 'existing', accountId } }, id)) } : own);
+        this.setLinkedDraft(record, possible);
+        await this.saveAll([record, ...this.breakLinksTo(record, broken)]);
       } else {
         const batch = await this.batchEvidence(record);
         await this.checkPage(record);
@@ -815,12 +817,16 @@ export class ImportService extends EventEmitter {
     const before = linkedDraft(record);
     const { draft, moved } = keepYourLinks(before, fresh, this.pointedAt(record.id));
     const { draft: possible, broken } = this.withPossibleLinks(record, draft);
+    // Its rows are not all where the draft it takes the place of had them (a statement split between
+    // two accounts linked since, or an earlier reading's rows): a page still showing that one is told
+    // apart, as after another reading.
+    if (record.draft && (record.draftRunId !== undefined || placesOf(record.draft).join() !== placesOf(possible).join())) record.runId = newRunId();
+    this.noteLegs(record, before, possible);
     record.draft = possible;
     delete record.previousDraft;
     // From the latest reading, whichever the last one was from.
     delete record.draftRunId;
     await this.saveAll([record, ...this.moveLinks(record, moved), ...this.breakLinksTo(record, broken)]);
-    await this.restoreLegs(before, possible);
   }
 
   /**
@@ -862,18 +868,33 @@ export class ImportService extends EventEmitter {
   }
 
   /**
-   * Recorded legs that rows of this import were linked to by you, and are not any more, back to what
-   * the rules say (./links.ts, `restoreLegs`), but for one a row waiting is still linked to. What was
-   * asked for is done whatever happens here.
+   * Keep which recorded payments rows of an import were linked to by you and are not any more
+   * (`legsToRestore`), before its draft changes from `before` to `after`. Linked again, they are not.
+   * Nothing recorded changes here: a token may change a draft, and no token may change the data.
    */
-  private async restoreLegs(before: Draft | undefined, after?: Draft): Promise<void> {
-    const kept = new Set([...yourMatches(after), ...[...this.pending.values()].flatMap((r) => [...yourMatches(linkedDraft(r))])]);
-    const ids = [...yourMatches(before)].filter((id) => !kept.has(id));
-    if (!ids.length) return;
+  private noteLegs(record: ImportRecord, before: Draft | undefined, after: Draft): void {
+    const now = yourMatches(after);
+    const left = [...new Set([...(record.legsToRestore ?? []), ...yourMatches(before)])].filter((id) => !now.has(id));
+    if (left.length) record.legsToRestore = left;
+    else delete record.legsToRestore;
+  }
+
+  /** Recorded payments an import's rows are, or were, linked to by you (and `more`), but for one a row of another still waiting is linked to. */
+  private legsLeft(record: ImportRecord, more: readonly string[]): string[] {
+    const wanted = new Set([...this.pending.values()].flatMap((r) => (r === record ? [] : [...yourMatches(linkedDraft(r))])));
+    return [...(record.legsToRestore ?? []), ...yourMatches(linkedDraft(record)), ...more].filter((id) => !wanted.has(id));
+  }
+
+  /**
+   * An import has left the queue: recorded payments it leaves alone (`legsLeft`, and `more`) that made
+   * no transfer go back to what the rules say (./links.ts, `restoreLegs`). Only for committing, dismissing and discarding, which are yours alone:
+   * nothing a token may do writes to the data. It is gone whatever happens here.
+   */
+  private async restoreLegs(record: ImportRecord, more: readonly string[] = []): Promise<void> {
     try {
-      await restoreLegs(this.store, ids, 'transaction: no longer one side of a transfer (its link was taken away)');
+      await restoreLegs(this.store, this.legsLeft(record, more), `import: ${record.document.fileName} (payments no longer one side of a transfer)`);
     } catch (err) {
-      console.warn(`[imports] payments whose transfer link was taken away keep its category: ${(err as Error).message}`);
+      console.warn(`[imports] ${record.id}: payments whose transfer link was taken away keep its category: ${(err as Error).message}`);
     }
   }
 
@@ -919,6 +940,7 @@ export class ImportService extends EventEmitter {
   }
 
   private setLinkedDraft(record: ImportRecord, draft: Draft): void {
+    this.noteLegs(record, linkedDraft(record), draft);
     if (record.draft) record.draft = draft;
     else record.previousDraft = draft;
   }
@@ -1598,11 +1620,12 @@ export class ImportService extends EventEmitter {
       this.setReading(r, seen);
       const next = this.markNotPrinted(r, possible);
       // An empty list's draft keeps only what committing it would record (draft.ts).
-      r.draft = this.emptyListDraft(r, next).draft ?? next;
+      const kept = this.emptyListDraft(r, next).draft ?? next;
+      this.noteLegs(r, before, kept);
+      r.draft = kept;
       // Yours now: it is never drafted again by itself.
       r.draftEditedAt = nowISO();
       await this.saveAll([r, ...(moved ? this.moveLinks(r, moved) : []), ...this.breakLinksTo(r, broken)]);
-      await this.restoreLegs(before, r.draft);
       return r;
     });
     await this.refreshBatch(record);
@@ -1616,11 +1639,9 @@ export class ImportService extends EventEmitter {
    */
   private withItsLinks(record: ImportRecord, sent: Draft, seen: Seen): { draft: Draft; moved?: Map<string, string> } {
     const draft = DraftSchema.parse(sent);
-    // One reading drafted again can place its rows otherwise too (a statement split between two
-    // accounts linked since): the same keys are the same rows only when they are all there.
-    const keys = (d: Draft) => d.sections.flatMap((s) => s.transactions.map((t) => t.key)).join();
-    const sameRows = !record.draft || keys(record.draft) === keys(draft);
-    if (!record.draft || seen.runId === undefined || (seen.runId === readingOf(record) && sameRows)) return { draft: keepLinks(record.draft, draft) };
+    const sameReading = seen.runId === undefined || seen.runId === readingOf(record);
+    checkPlaces(sameReading ? record.draft : undefined, draft);
+    if (!record.draft || sameReading) return { draft: keepLinks(record.draft, draft) };
     return keepLinksAcross(record.draft, draft, this.pointedAt(record.id), (section, row) => this.unlinked(section, row));
   }
 
@@ -1657,16 +1678,15 @@ export class ImportService extends EventEmitter {
 
   /** Change rows of imports waiting for review (several at once, maybe in one import), saving each import once. */
   private async changeRows(changes: { importId: string; row: DraftTransaction }[]): Promise<void> {
-    const before = new Map<ImportRecord, Draft>();
+    const touched = new Set<ImportRecord>();
     for (const { importId, row } of changes) {
       const record = this.pending.get(importId);
       const draft = linkedDraft(record);
       if (!record || !draft) continue;
-      if (!before.has(record)) before.set(record, draft);
       this.setLinkedDraft(record, replaceRow(draft, row));
+      touched.add(record);
     }
-    await this.saveAll([...before.keys()]);
-    for (const [record, draft] of before) await this.restoreLegs(draft, linkedDraft(record));
+    await this.saveAll([...touched]);
   }
 
   /**
@@ -1764,10 +1784,11 @@ export class ImportService extends EventEmitter {
    * An import left the queue (committed, dismissed or discarded): rows of imports still waiting that
    * were linked to its rows now link to the transactions they recorded, to be linked as a transfer
    * when they are committed. A link to a row it did not record, or that cannot be its other leg (moved
-   * to the same account or across the line, or its amount changed), goes, with a note saying so. Their
-   * locks are held.
+   * to the same account or across the line, or its amount changed), goes, with a note saying so.
+   * Returns the transactions it recorded as one side of a transfer whose other side will not come now
+   * (`restoreLegs`). Their locks are held.
    */
-  private async settleLinks(goneId: string, fileName: string, how: 'committed' | 'dismissed' | 'discarded', rowIds: ReadonlyMap<string, string> = new Map()): Promise<void> {
+  private async settleLinks(goneId: string, fileName: string, how: 'committed' | 'dismissed' | 'discarded', rowIds: ReadonlyMap<string, string> = new Map()): Promise<string[]> {
     const settled: ImportRecord[] = [];
     const alone: string[] = [];
     for (const record of this.pending.values()) {
@@ -1799,8 +1820,7 @@ export class ImportService extends EventEmitter {
       settled.push(record);
     }
     await this.saveAll(settled);
-    // Recorded as one side of a transfer whose other side will not come.
-    if (alone.length) await restoreLegs(this.store, alone, `import: ${fileName} (${alone.length} no longer one side of a transfer)`).catch((err: Error) => console.warn(`[imports] ${goneId}: a payment whose transfer link was taken away keeps its category: ${err.message}`));
+    return alone;
   }
 
   async setHint(id: string, accountId: string | undefined, seen: Seen = {}): Promise<ImportRecord> {
@@ -1942,7 +1962,7 @@ export class ImportService extends EventEmitter {
       asked = linked;
       if (moved) {
         // Its rows are from an earlier reading: the rows linked to them follow before any is recorded.
-        record.draft = linked;
+        this.setLinkedDraft(record, linked);
         this.setReading(record, seen);
         record.draftEditedAt = nowISO();
         await this.saveAll([record, ...this.moveLinks(record, moved)]);
@@ -1958,7 +1978,7 @@ export class ImportService extends EventEmitter {
     const finalDraft = this.markNotPrinted(record, asked);
     /** Your draft, marked with something to check, kept as the import's for the page to show. */
     const keep = async (kept: Draft, why: string) => {
-      record.draft = kept;
+      this.setLinkedDraft(record, kept);
       if (draft) {
         record.draftEditedAt = nowISO();
         this.setReading(record, seen);
@@ -1992,13 +2012,11 @@ export class ImportService extends EventEmitter {
     // An empty list's days are all it records, in one write, so a payment cannot come in between.
     const check = empty.page ? () => this.emptyListDraft(record, checked.draft).problem : undefined;
     const rowIds = new Map<string, string>();
-    const committed = await commitDraft(this.store, { record, draft: empty.draft, workFile: this.work.filePath(record.document), rowIds, check });
+    const legsToRestore = this.legsLeft(record, [...yourMatches(before), ...yourMatches(asked)]);
+    const committed = await commitDraft(this.store, { record, draft: empty.draft, workFile: this.work.filePath(record.document), rowIds, check, legsToRestore });
     await this.putAway(record);
     // Rows of other imports linked to this one's now link to what it recorded.
-    await this.settleLinks(id, record.document.fileName, 'committed', rowIds);
-    // Rows of yours it was linked to and did not make a transfer with: left out, or refused.
-    await this.restoreLegs(before);
-    await this.restoreLegs(asked);
+    await this.restoreLegs(record, await this.settleLinks(id, record.document.fileName, 'committed', rowIds));
     return committed;
   }
 
@@ -2196,8 +2214,7 @@ export class ImportService extends EventEmitter {
     };
     const filed = await commitDraft(this.store, { record, draft, workFile: this.work.filePath(record.document), nothingNew: nothing.reason });
     await this.putAway(record);
-    await this.settleLinks(id, record.document.fileName, 'dismissed');
-    await this.restoreLegs(record.draft);
+    await this.restoreLegs(record, await this.settleLinks(id, record.document.fileName, 'dismissed'));
     return filed;
   }
 
@@ -2394,8 +2411,7 @@ export class ImportService extends EventEmitter {
       if (!r) throw this.notWaiting(id);
       this.pending.delete(id);
       await this.work.remove(r, [...this.pending.values()]);
-      await this.settleLinks(id, r.document.fileName, 'discarded');
-      await this.restoreLegs(linkedDraft(r));
+      await this.restoreLegs(r, await this.settleLinks(id, r.document.fileName, 'discarded'));
       return r;
     });
     this.emit('update', { ...record, status: 'discarded' });

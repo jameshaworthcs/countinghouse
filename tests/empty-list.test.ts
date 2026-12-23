@@ -359,9 +359,12 @@ describe('with a store', () => {
     it('records nothing but its days, whatever else the draft says', async () => {
       const svc = await service();
       const draft = svc.getPending(id)!.draft!;
-      await svc.commit(id, {
-        ...changed(draft, { coversFrom: undefined, coversTo: undefined, periodStart: '2024-01-01', periodEnd: '2024-12-31', recordBalance: true, balance: 10, balanceDate: '2026-03-09', transactions: [{ key: 't', include: true, status: 'new', date: '2024-02-01', amount: 5, description: 'Added' }] }),
-      });
+      const says = { coversFrom: undefined, coversTo: undefined, periodStart: '2024-01-01', periodEnd: '2024-12-31', recordBalance: true, balance: 10, balanceDate: '2026-03-09' };
+      // A row its reading does not have is refused, with the draft it is on.
+      await expect(svc.commit(id, changed(draft, { ...says, transactions: [{ key: 't', include: true, status: 'new', date: '2024-02-01', amount: 5, description: 'Added' }] }))).rejects.toMatchObject({ status: 400 });
+      expect(store.imports).toEqual([]);
+      expect(store.transactions('trading')).toEqual([]);
+      await svc.commit(id, changed(draft, says));
       expect(days()).toEqual([]);
       expect(store.transactions('trading')).toEqual([]);
       expect(store.balances('trading')).toEqual([]);

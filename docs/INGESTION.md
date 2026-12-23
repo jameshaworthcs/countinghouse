@@ -945,8 +945,10 @@ the page shows it, and committing that is your answer. Nothing committed changes
     note, and their category goes back to what the rules say.
   - The first side is recorded with a transfer's category before the other is. When the other never
     comes (its import is discarded or dismissed, or the row is unlinked, moved, changed or left out),
-    the recorded one goes back to what the rules say too (`restoreLegs`), unless its category is
-    yours.
+    the recorded one goes back to what the rules say too (`restoreLegs`). That is a change to your
+    data, so it is made only when you commit, dismiss or discard the import. Until then the import
+    keeps which payments those are (`legsToRestore`), and linking one again takes it off the list. One
+    whose category you set by then, or in a company's locked period, is left as it is.
   - `findUnbalancedTransferGroups` (`src/server/analytics/transfer-health.ts`) lists recorded transfers
     that do not come to nothing, or that link two sides, with whose each is, and changes nothing.
   - An import dismissed or discarded, or committed without the linked row, takes the link away from
@@ -1032,7 +1034,9 @@ the page shows it, and committing that is your answer. Nothing committed changes
   is still there to be kept. Transaction ids include the import id, so committing the same import
   again adds nothing twice. What an attempt that stopped part way recorded is the import's own when it
   is committed again: it is not taken for another import's, it counts in what the import added, and
-  its links hold.
+  its links hold. When the draft no longer has it (a date or an amount changed since, a row left out,
+  another account chosen), the commit is refused and says what was recorded: put it back on the draft,
+  or delete what was recorded, so it is not recorded twice.
 - **Rows recorded meanwhile.** A draft's rows are checked against what was stored when it was
   drafted. At commit they are checked again against the account's rows, which catches two cases:
   another import recorded them since (scrolled screens of one list share a row or two), or you
@@ -1164,6 +1168,12 @@ import's page, the inbox, a restart half way. What keeps them apart (`ImportServ
 - **`runId`** says which reading is the import's. Asking for it to be read again makes a new one, so a
   reading that was stopped, replaced or discarded saves nothing, whenever it ends. Asked for again
   while it waits its turn, it is read once, the way last asked for. So does mapping its columns again.
+- **A draft sent has the sections and rows the import has**, by their keys, each once. One with others
+  is refused (400). A link sent with a draft is not taken: links change only by linking and unlinking,
+  except a match found for a section you moved to another account, which commit checks again.
+- **No token changes your data through an import.** A token with import upkeep may change a draft, link
+  its rows and have it read again, all of which stay in the work area. Everything that writes to
+  `data/` is in committing, dismissing and discarding, which are yours alone.
 - **`draftRunId`** says which reading the draft's rows are from, when you kept your changes over a later
   one. A row's key is only its place in its reading, so links are then matched by the payment, and a
   section moved to another account is checked against it as it stands: nothing is taken from the
