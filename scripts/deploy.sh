@@ -17,8 +17,8 @@
 #
 # A deploy checks out the commit in LIVE_DIR, installs dependencies if the lockfile changed, builds
 # the UI, refreshes the systemd unit if that commit's template changed it, restarts, and waits for
-# /api/health to report the new commit. If any of it fails it rolls back to the previous commit, and to
-# the unit file that was installed before (kept as finance.service.previous).
+# /api/health to report the new commit. If any of it fails, or it is interrupted, it rolls back to the
+# previous commit, and to the unit file that was installed before (kept as finance.service.previous).
 set -euo pipefail
 
 REPO="$(git -C "$(dirname "${BASH_SOURCE[0]}")/.." rev-parse --show-toplevel)"
@@ -48,7 +48,7 @@ render_unit() {
 
 UNIT_REPLACED=0
 
-# These two run where a failure is handled (`if ! …`), where bash does not stop at the first one: each
+# These run where a failure is handled (`… || rollback`), where bash does not stop at the first one: each
 # step says so itself.
 install_unit_if_changed() {
   local rendered
@@ -150,22 +150,36 @@ SHORT="$(git -C "$REPO" rev-parse --short "$NEXT")"
 [[ -z "$(git -C "$LIVE_DIR" status --porcelain --untracked-files=no)" ]] || die "$LIVE_DIR has local changes; the live worktree must stay clean"
 
 say "Deploying $(git -C "$REPO" log -1 --format='%h %s' "$NEXT") (was $(git -C "$REPO" rev-parse --short "$PREV"))"
-git -C "$LIVE_DIR" checkout --quiet --detach "$NEXT"
-if ! build_live "$PREV" "$NEXT"; then
-  say "Build failed; restoring $PREV"
-  git -C "$LIVE_DIR" checkout --quiet --detach "$PREV"
-  build_live "$NEXT" "$PREV" || true
-  die "build failed; the live site is unchanged"
-fi
-if install_unit_if_changed && sudo systemctl restart finance.service && wait_healthy "$SHORT"; then
+# Put the live site back as it was, and stop. Whatever goes wrong or comes up here, it goes on to the end:
+# no step stops it, nor a second Ctrl-C, nor a terminal that has gone (nothing left to print to).
+SERVICE_TOUCHED=0
+rollback() {
+  trap '' INT HUP TERM PIPE
+  set +e
+  say "$1; rolling back to $(git -C "$REPO" rev-parse --short "$PREV")"
+  # The unit first: it is what the next restart, or a reboot, would start from.
+  restore_unit || say "warning: the previous unit could not be put back; it is at $UNIT.previous"
+  if [[ $SERVICE_TOUCHED == 1 ]]; then sudo journalctl -u finance -n 20 --no-pager; fi
+  # --force: the worktree was clean when this began, so anything changed in it since is this deploy's.
+  git -C "$LIVE_DIR" checkout --quiet --force --detach "$PREV" || say "warning: $LIVE_DIR could not be put back to $PREV; do it by hand: git -C $LIVE_DIR checkout --force --detach $PREV"
+  build_live "$NEXT" "$PREV" || say "warning: the previous version did not build cleanly"
+  if [[ $SERVICE_TOUCHED == 1 || $UNIT_REPLACED == 1 ]]; then
+    sudo systemctl restart finance.service
+    wait_healthy "$(git -C "$REPO" rev-parse --short "$PREV")" || say "warning: the previous version is not healthy either"
+    die "deploy of $SHORT failed and was rolled back"
+  fi
+  die "deploy of $SHORT failed; the live site is unchanged"
+}
+# From here until it is live, being stopped (Ctrl-C, a closed terminal, a kill) is a failure like any other.
+trap 'rollback "Interrupted"' INT HUP TERM
+
+git -C "$LIVE_DIR" checkout --quiet --detach "$NEXT" || rollback "$LIVE_DIR could not be moved to $SHORT"
+build_live "$PREV" "$NEXT" || rollback "The build failed"
+install_unit_if_changed || rollback "The unit could not be installed"
+SERVICE_TOUCHED=1
+if sudo systemctl restart finance.service && wait_healthy "$SHORT"; then
+  trap - INT HUP TERM
   say "Live at $SHORT"
   exit 0
 fi
-say "The new version did not become healthy; rolling back to $(git -C "$REPO" rev-parse --short "$PREV")"
-sudo journalctl -u finance -n 20 --no-pager || true
-git -C "$LIVE_DIR" checkout --quiet --detach "$PREV"
-build_live "$NEXT" "$PREV" || say "warning: the previous version did not build cleanly"
-restore_unit || say "warning: the previous unit could not be put back; it is at $UNIT.previous"
-sudo systemctl restart finance.service || true
-wait_healthy "$(git -C "$REPO" rev-parse --short "$PREV")" || say "warning: the previous version is not healthy either"
-die "deploy of $SHORT failed and was rolled back"
+rollback "The new version did not become healthy"

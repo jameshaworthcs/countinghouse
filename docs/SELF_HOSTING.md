@@ -53,8 +53,9 @@ until you deploy.
     `deploy/finance.service.in` changed it (never this checkout's copy, which may be on another
     branch), and restarts.
   - It waits for `/api/health` to report the new commit, and rolls back to the previous commit
-    if the build, the restart or the health check fails. The unit it replaced is kept as
-    `finance.service.previous` beside it, and put back (with a `daemon-reload`) by a rollback.
+    if the build, the restart or the health check fails, or if it is interrupted (Ctrl-C, a closed
+    terminal). The unit it replaced is kept as `finance.service.previous` beside it, and a rollback
+    puts it back first (with a `daemon-reload`).
 - **Check** what is live with `npm run deploy -- --status`; **roll back** with
   `npm run deploy -- <previous commit>`.
 - **Restart** with `sudo systemctl restart finance`. It does not rebuild: it restarts the deployed
@@ -117,6 +118,7 @@ live worktree, the user and the home directory, and installs it as
     `claude` or `agy` run 20 to 25, with 200 to 300 MB. `OOMPolicy=continue` keeps the service up when a
     reading, not the server, is what ran out. Change them in a drop-in (`sudo systemctl edit
     finance`), which a deploy leaves alone.
+  - `LimitCORE=0`: a crash leaves no copy of the memory, with your finances in it, on the disk.
 - `Restart=on-failure`; logs go to the journal: `journalctl -u finance -f`.
 
 ## Hardening and isolation (Options B and C)
@@ -449,7 +451,9 @@ each changed.
 
 Work you set to the local model in Settings → Models goes to an OpenAI-compatible service of your
 own (`src/server/inference.ts`): `INFERENCE_BASE_URL` and `INFERENCE_API_KEY` in the live `.env`
-(and the code checkout's, for `npm run eval`). Nothing sent to it should leave your machines.
+(and the code checkout's, for `npm run eval`). Nothing sent to it should leave your machines. Plain
+`http://` is only for an address on them (loopback, private or tailnet, or a name that resolves to one);
+anywhere else it must be `https://`, or nothing is sent.
 Without them, that work waits, and Settings → Models says why.
 
 ## Antigravity and extra model providers (optional)

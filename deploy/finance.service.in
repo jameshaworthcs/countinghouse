@@ -66,6 +66,8 @@ SystemCallErrorNumber=EPERM
 MemoryMax=3G
 TasksMax=512
 OOMPolicy=continue
+# A crash leaves no copy of the memory, with your finances in it, on the disk.
+LimitCORE=0
 
 [Install]
 WantedBy=multi-user.target
