@@ -8,7 +8,7 @@ import type { ModelDescriptor, ProviderMeta } from '../../../shared/providers';
 import { INFERENCE_ALIASES, TASKS } from '../../../shared/tasks';
 import { chat, inferenceHealth, SERVING_STATES, type ContentPart, type InferenceConfig } from '../../inference';
 import { renderPdfPages } from '../../ingest/inference-read';
-import { classifyUrlLocality, originDestinationKey, resolveUrlLocality, type LookupAllFn } from '../config';
+import { classifyUrlLocality, insecureTransport, originDestinationKey, resolveUrlLocality, type LookupAllFn } from '../config';
 import { ProviderUnavailableError, type ModelProvider, type ProviderStatus, type UnifiedModelRequest, type UnifiedModelResult } from '../types';
 
 const LOCALITY_TTL_MS = 60_000;
@@ -87,6 +87,14 @@ export class LocalInferenceProvider implements ModelProvider {
     this.localityResolvedAt = Date.now();
   }
 
+  /** Why nothing may be sent there: plain http, to somewhere DNS does not put on the owner's own machines. */
+  private async refusedTransport(): Promise<string | undefined> {
+    if (!this.cfg || new URL(this.cfg.baseUrl).protocol === 'https:') return undefined;
+    await this.resolveLocality();
+    const why = insecureTransport(this.cfg.baseUrl, this.meta.locality);
+    return why && `INFERENCE_BASE_URL is refused: ${why}`;
+  }
+
   configured(): boolean {
     return Boolean(this.cfg);
   }
@@ -101,7 +109,10 @@ export class LocalInferenceProvider implements ModelProvider {
       };
     }
     await this.resolveLocality(Boolean(opts.force));
-    const health = await inferenceHealth(this.cfg);
+    // Before the health check, which sends the key.
+    const refused = await this.refusedTransport();
+    if (refused) return { available: false, detail: refused };
+    const health = await inferenceHealth(this.cfg, this.lookupFn ? { lookup: this.lookupFn } : {});
     if (!health) {
       return { available: false, detail: `${new URL(this.cfg.baseUrl).host} is not answering; work for it waits until it does` };
     }
@@ -140,6 +151,8 @@ export class LocalInferenceProvider implements ModelProvider {
           : 'The local model service is not set up here.',
       );
     }
+    const refused = await this.refusedTransport();
+    if (refused) throw new ProviderUnavailableError(refused);
     const def = TASKS[req.task];
     const content: ContentPart[] = [];
     for (const att of req.attachments ?? []) {

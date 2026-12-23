@@ -3,15 +3,18 @@
 // and declarative FINANCE_PROVIDERS_FILE validation & security invariants.
 
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer, type RequestListener } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { inferenceHealth } from '../src/server/inference';
 import { buildProvidersFromEntries, classifyUrlLocality, loadProvidersFile, originDestinationKey, ProvidersFileSchema, resolveUrlLocality } from '../src/server/models/config';
 import { LocalInferenceProvider } from '../src/server/models/drivers/inference';
 import { OpenAiCompatProvider } from '../src/server/models/drivers/openai-compat';
 import { ModelRegistry } from '../src/server/models/registry';
 import { ModelRuntime } from '../src/server/models/runtime';
-import { DestinationNotApprovedError, ProviderFailedError } from '../src/server/models/types';
+import { DestinationNotApprovedError, ProviderFailedError, ProviderUnavailableError } from '../src/server/models/types';
 import { providerFitsTask } from '../src/shared/tasks';
 
 describe('URL-derived locality classification', () => {
@@ -124,6 +127,67 @@ describe('plain http', () => {
     expect(sent).toBe(0);
     expect((await provider('100.64.0.2').run(req)).text).toBe('hello');
     expect(sent).toBe(1);
+  });
+});
+
+describe('plain http to INFERENCE_BASE_URL', () => {
+  const outside = () => Promise.resolve([{ address: '203.0.113.9', family: 4 }]);
+  const tailnet = () => Promise.resolve([{ address: '100.64.0.2', family: 4 }]);
+  const answer = () => new Response(JSON.stringify({ status: 'ok', aliases: { 'fast-chat': { state: 'ready' } }, choices: [{ message: { content: 'hello' }, finish_reason: 'stop' }], usage: {} }), { headers: { 'content-type': 'application/json' } });
+  const req = { providerId: 'inference', model: 'fast-chat', task: 'label-imports', privacy: 'personal', systemPrompt: 's', prompt: 'p' } as const;
+  let sent: { url: string; init: RequestInit }[];
+  const recording = ((url: string | URL | Request, init: RequestInit = {}) => {
+    sent.push({ url: url as string, init });
+    return Promise.resolve(answer());
+  }) as typeof fetch;
+  beforeEach(() => {
+    sent = [];
+    vi.stubGlobal('fetch', recording);
+  });
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it('is refused outside your own machines, by status() and run(), and nothing is sent: not the key either', async () => {
+    const nowhere = () => Promise.reject(new Error('no such name'));
+    for (const [baseUrl, lookup] of [['http://inference.example.com/v1', outside], ['http://box.example.ts.net/v1', outside], ['http://box.example.ts.net/v1', nowhere], ['http://203.0.113.9/v1', outside]] as const) {
+      const provider = () => new LocalInferenceProvider({ baseUrl, apiKey: 'k' }, { lookup });
+      expect(await provider().status(), baseUrl).toMatchObject({ available: false, detail: expect.stringMatching(/^INFERENCE_BASE_URL is refused: .* must be reached over https/) as string });
+      await expect(provider().run({ ...req, fetch: recording }), baseUrl).rejects.toThrow(ProviderUnavailableError);
+      await expect(provider().run({ ...req, fetch: recording }), baseUrl).rejects.toThrow(/must be reached over https/);
+      expect(await inferenceHealth({ baseUrl, apiKey: 'k' }, { lookup })).toBeNull();
+    }
+    expect(sent).toEqual([]);
+  });
+
+  it('is allowed on them, https is allowed anywhere, and neither follows a redirect', async () => {
+    for (const [baseUrl, lookup] of [['http://127.0.0.1:18080/v1', outside], ['http://192.168.1.50/v1', outside], ['http://box.example.ts.net/v1', tailnet], ['https://inference.example.com/v1', outside]] as const) {
+      sent = [];
+      const provider = new LocalInferenceProvider({ baseUrl, apiKey: 'k' }, { lookup });
+      expect(await provider.status(), baseUrl).toMatchObject({ available: true });
+      expect((await provider.run({ ...req, fetch: recording })).text).toBe('hello');
+      expect(sent.map((s) => s.url)).toEqual([baseUrl.replace(/\/v1$/, '/health'), `${baseUrl}/chat/completions`]);
+      expect(sent.map((s) => s.init.redirect)).toEqual(['error', 'error']);
+    }
+  });
+
+  it('does not take what it was sent to another address the service names', async () => {
+    const got: string[] = [];
+    const listen = async (handler: RequestListener) => {
+      const server = createServer(handler);
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+      return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+    };
+    const other = await listen((r, res) => (got.push(r.url!), res.end('{}')));
+    const first = await listen((r, res) => (r.resume(), res.writeHead(307, { location: `${other.url}/taken` }).end()));
+    vi.unstubAllGlobals();
+    try {
+      const provider = new LocalInferenceProvider({ baseUrl: `${first.url}/v1`, apiKey: 'k' });
+      await expect(provider.run(req)).rejects.toThrow(/refused the request \(307\)/);
+      expect((await provider.status()).available).toBe(false);
+      expect(got).toEqual([]);
+    } finally {
+      first.server.close();
+      other.server.close();
+    }
   });
 });
 

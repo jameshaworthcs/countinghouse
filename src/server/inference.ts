@@ -16,6 +16,7 @@ import { request as httpsRequest } from 'node:https';
 import type { InferenceProvenance } from '../shared/schema';
 import type { Priority } from '../shared/tasks';
 import { stopSignal, type TranscriptSink } from './sessions';
+import { insecureTransport, resolveUrlLocality, type LookupAllFn } from './models/locality';
 
 export interface InferenceConfig {
   baseUrl: string;
@@ -311,6 +312,8 @@ export async function chat(cfg: InferenceConfig | undefined, req: ChatRequest): 
       const res = await inTurn(req.priority, signal, () =>
         doFetch(`${cfg.baseUrl}/chat/completions`, {
           method: 'POST',
+          // What is sent goes to the address set, never on to one it names.
+          redirect: 'error',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}`, 'X-Inference-Priority': req.priority },
           body: payload,
           signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(attemptMs)]) : AbortSignal.timeout(attemptMs),
@@ -394,9 +397,13 @@ export interface InferenceHealth {
   gpu?: { resident?: string; home?: string; lease?: { state: string; until?: string } };
 }
 
-/** The service's /health, read with the key (each alias's state, and who holds the GPU); null when it does not answer. */
-export async function inferenceHealth(cfg: InferenceConfig, opts: { fetch?: typeof fetch; timeoutMs?: number } = {}): Promise<InferenceHealth | null> {
+/**
+ * The service's /health, read with the key (each alias's state, and who holds the GPU); null when it does
+ * not answer, or may not be asked: the key goes over plain http only to the owner's own machines.
+ */
+export async function inferenceHealth(cfg: InferenceConfig, opts: { fetch?: typeof fetch; timeoutMs?: number; lookup?: LookupAllFn } = {}): Promise<InferenceHealth | null> {
   try {
+    if (new URL(cfg.baseUrl).protocol !== 'https:' && insecureTransport(cfg.baseUrl, await resolveUrlLocality(cfg.baseUrl, opts.lookup))) return null;
     const res = await (opts.fetch ?? fetch)(`${cfg.baseUrl.replace(/\/v1$/, '')}/health`, {
       redirect: 'error',
       headers: { Authorization: `Bearer ${cfg.apiKey}` },
