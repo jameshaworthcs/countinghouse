@@ -526,7 +526,8 @@ now, and about one reading an hour is recorded as a valuation.
 1. **Make a key** in the Trading 212 app: Settings → API → Generate API key. Tick only the
    permissions for reading account data, the portfolio and the history (no orders, no pies), and
    limit it to your server's public IP address. You get a key and a secret. Without the history
-   permission the feed still reads the value, but not what was paid in.
+   permission the feed still reads the value, but not what was paid in. Reading your filled orders for
+   review needs the history of orders too: permission to see them, never to place one.
 2. **Put them in the live `.env`** and restart the service:
 
    ```bash
@@ -563,6 +564,8 @@ How it reads:
   account's value today: in the estate value on the Overview ("Includes … live"), on the account's
   page (with the recorded value beside it), in Accounts and on Investments. Past days, charts,
   agents and Ask use the recorded values.
+- **Your filled orders**, only when you ask (`POST /api/feeds/trading-212/orders/sync`), become an import
+  that waits for your review: nothing of them is recorded until you commit it.
 - Failures back off up to an hour; a refused key waits an hour; a rate limit waits for its reset.
   Settings → Live feeds shows the last error, and the audit log records when the feed starts
   working or fails.
