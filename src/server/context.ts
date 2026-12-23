@@ -86,10 +86,11 @@ export function queryDate(value: string | undefined): string | undefined {
 /**
  * One CSV cell: quoted when needed, with spreadsheet formula injection neutralised. Only text that is
  * a plain number from end to end keeps a leading sign ("-12.34"); "-2+3+cmd|…" starts like one and is
- * a formula.
+ * a formula. A line break or a tab before one is skipped by some spreadsheets, and the full-width signs
+ * (＝ ＋ － ＠) are read as the plain ones by others.
  */
 export function csvCell(v: string | number | null | undefined): string {
   const s = v === undefined || v === null ? '' : String(v);
-  const safe = typeof v !== 'number' && /^[=+\-@\t\r]/.test(s) && !/^-?\d+(?:\.\d+)?$/.test(s) ? `'${s}` : s;
+  const safe = typeof v !== 'number' && /^[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/.test(s) && !/^-?\d+(?:\.\d+)?$/.test(s) ? `'${s}` : s;
   return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }

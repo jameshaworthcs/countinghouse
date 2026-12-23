@@ -378,7 +378,7 @@ describe('the audit log against git', () => {
     const data = path.join(repo, 'data');
     execFileSync('mkdir', [data]);
     const committer = await GitCommitter.create(data, () => true, 10, 'main');
-    expect(await committer.lastAudit()).toBeUndefined();
+    expect(await committer.auditCommits()).toEqual([]);
 
     const log = AuditLog.open(path.join(dir, 'log'));
     for (const n of [1, 2, 3, 4]) {
@@ -390,8 +390,9 @@ describe('the audit log against git', () => {
     log.close();
     // A code commit after it, and one that only talks about the log, change nothing.
     git('commit', '-q', '--allow-empty', '-m', 'docs: the log', '-m', 'Audit: #99');
-    const committed = await committer.lastAudit();
-    expect(committed).toEqual({ seq: 4, hash: git('log', '-1', '--format=%h', '--', 'data').trim() });
+    const committed = await committer.auditCommits();
+    expect(committed.map((c) => c.entries)).toEqual([[[1, 2]], [[3, 3]], [[4, 4]]]);
+    expect(committed.at(-1)!.hash).toBe(git('log', '-1', '--format=%h', '--', 'data').trim());
     expect(await AuditLog.open(path.join(dir, 'log')).verify(committed)).toMatchObject({ ok: true, entries: 4 });
 
     const file = path.join(dir, 'log', readdirSync(path.join(dir, 'log'))[0]!);
@@ -401,8 +402,88 @@ describe('the audit log against git', () => {
     expect((await cut.verify()).ok).toBe(true);
     const check = await cut.verify(committed);
     expect(check.ok).toBe(false);
-    expect(check.problems[0]).toMatchObject({ seq: 4, problem: expect.stringMatching(/ends at #2, but data commit [0-9a-f]+ names entry #4/) as string });
+    expect(check.problems[0]).toMatchObject({ seq: 3, problem: expect.stringMatching(/name 2 entries that are not in the log, which ends at #2 \(the first is #3, in [0-9a-f]+\)/) as string });
   });
+
+  /** A data repository and a log, with `change()` writing to both as the app does. */
+  async function recorded() {
+    const repo = path.join(dir, 'repo');
+    const data = path.join(repo, 'data');
+    const logDir = path.join(dir, 'log');
+    execFileSync('mkdir', ['-p', data]);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
+    git('init', '-q', '-b', 'main');
+    for (const [k, v] of [['user.email', 'test@example.test'], ['user.name', 'Test'], ['commit.gpgsign', 'false']] as const) git('config', k, v);
+    git('commit', '-q', '--allow-empty', '-m', 'start');
+    const committer = await GitCommitter.create(data, () => true, 10, 'main');
+    let log = AuditLog.open(logDir);
+    let n = 0;
+    const app = { type: 'app', task: 'test' } as const;
+    return {
+      git,
+      committer,
+      entry: () => log.record({ category: 'app', action: 'app.start', summary: 'Started', actor: app }),
+      change: async (flush = true) => {
+        const { seq } = log.record({ category: 'data', action: 'data.change', summary: `change ${++n}`, actor: app });
+        writeFileSync(path.join(data, 'rules.json'), `{"n":${n}}\n`);
+        committer.queue({ message: `rules: ${n}`, paths: ['rules.json'], auditSeq: seq });
+        if (flush) await committer.flush();
+      },
+      /** Keep the first `keep` entries, and start again as the app would. */
+      cut: (keep: number) => {
+        log.close();
+        const file = path.join(logDir, readdirSync(logDir)[0]!);
+        writeFileSync(file, `${readFileSync(file, 'utf8').trim().split('\n').slice(0, keep).join('\n')}\n`);
+        log = AuditLog.open(logDir);
+      },
+      verify: async () => log.verify(await committer.auditCommits()),
+    };
+  }
+
+  it('goes on saying so however much is written after the cut, by commits or not', async () => {
+    const r = await recorded();
+    for (let i = 0; i < 10; i++) await r.change();
+    expect((await r.verify()).ok).toBe(true);
+    r.cut(5);
+    expect((await r.verify()).problems[0]!.problem).toMatch(/5 entries that are not in the log, which ends at #5/);
+    await r.change();
+    let check = await r.verify();
+    expect(check.ok).toBe(false);
+    expect(check.problems.map((p) => p.problem).join('\n')).toMatch(/names entry #6 after [0-9a-f]+ had named #10/);
+    // Past where it was cut, nothing is missing, and it is still said.
+    for (let i = 0; i < 6; i++) await r.change();
+    check = await r.verify();
+    expect([check.ok, check.entries]).toEqual([false, 12]);
+    expect(check.problems.map((p) => p.problem).join('\n')).not.toMatch(/not in the log/);
+  }, 40_000);
+
+  it('knows an entry put in place of one a commit named, though every number is there and in order', async () => {
+    const r = await recorded();
+    for (let i = 0; i < 4; i++) await r.change();
+    r.cut(2);
+    for (let i = 0; i < 3; i++) r.entry();
+    await r.change();
+    const check = await r.verify();
+    expect(check.ok).toBe(false);
+    expect(check.problems.map((p) => p.problem)).toEqual([expect.stringMatching(/Entry #3 is not the change data commit [0-9a-f]+ named: it is no data change/)]);
+  }, 40_000);
+
+  it('is not put out by a commit that failed and left its entries to the next', async () => {
+    const r = await recorded();
+    await r.change();
+    const hook = path.join(dir, 'repo', '.git', 'hooks', 'pre-commit');
+    execFileSync('mkdir', ['-p', path.dirname(hook)]);
+    // Fails once. The second is asked for before the first has failed.
+    writeFileSync(hook, '#!/bin/sh\nrm "$0"\nexit 1\n', { mode: 0o755 });
+    await r.change(false);
+    const first = r.committer.flush();
+    await r.change(false);
+    await Promise.all([first, r.committer.flush()]);
+    await r.change();
+    const check = await r.verify();
+    expect(check.problems).toEqual([]);
+    expect((await r.committer.auditCommits()).flatMap((c) => c.entries).flat()).toEqual([1, 1, 2, 3, 4, 4]);
+  }, 40_000);
 });
 
 describe('identifiers in the audit log', () => {
@@ -419,6 +500,13 @@ describe('identifiers in the audit log', () => {
       ['3782-822463-10005', '••••0005'],
       ['12-34-56 12345678', '••••5678'],
       ['12345678', '••••5678'],
+      // A date beside a number is neither part of it nor a reason to leave it.
+      ['2026-12-01 4929-1234-5678-9012', '2026-12-01 ••••9012'],
+      ['4929-1234-5678-9012 2026-12-01', '••••9012 2026-12-01'],
+      ['3782-822463-10005 2026-12-01', '••••0005 2026-12-01'],
+      ['2026-12-01 4929 1234 5678 9012 2026-12-23', '2026-12-01 ••••9012 2026-12-23'],
+      ['2026-12-01 12-34-56 12345678', '2026-12-01 ••••5678'],
+      ['2026-12-01 12345678 2026-12-02', '2026-12-01 ••••5678 2026-12-02'],
       ['QQ 12 34 56 C', '[NI number]'],
     ];
     for (const [text, want] of masked) expect(maskIdentifiers(text), text).toBe(want);
@@ -448,7 +536,7 @@ describe('a cell in an export', () => {
   it('is never a formula, and a number stays one', () => {
     for (const n of ['-12.34', '-100', '12.34', '0']) expect(csvCell(n)).toBe(n);
     expect([csvCell(-12.34), csvCell(1e-7), csvCell(-1e-7), csvCell(null)]).toEqual(['-12.34', '1e-7', '-1e-7', '']);
-    for (const s of ['=1+1', '+44 20 7946 0000', '-2+3+cmd|x', '-1-1', '-12.34.5', '-5\n=1', '@SUM(A1)', '-']) expect(csvCell(s).replace(/^"/, ''), s).toMatch(/^'/);
+    for (const s of ['=1+1', '+44 20 7946 0000', '-2+3+cmd|x', '-1-1', '-12.34.5', '-5\n=1', '@SUM(A1)', '-', '\n=1', '\r\n=1', '\uFF1D1+1', '\uFF0B1', '\uFF0D1', '\uFF20SUM(A1)']) expect(csvCell(s).replace(/^"/, ''), s).toMatch(/^'/);
     expect(csvCell("-2+3+cmd|' /C calc'!A0")).toBe("'-2+3+cmd|' /C calc'!A0");
     expect(csvCell('\t=1')).toBe("'\t=1");
     // A bare carriage return ends a row too, so it is quoted wherever it is.

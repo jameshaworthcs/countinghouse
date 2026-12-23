@@ -53,7 +53,7 @@ export function auditRoutes(ctx: AppContext): Hono {
     return c.json({ ...page, status: ctx.audit.status() } satisfies AuditResponse);
   });
 
-  app.get('/verify', async (c) => c.json(await ctx.audit.verify(await ctx.git.lastAudit())));
+  app.get('/verify', async (c) => c.json(await ctx.audit.verify(await ctx.git.auditCommits())));
 
   /** The matching entries as JSON lines, newest first: for a spreadsheet, jq or another tool. */
   app.get('/export', async (c) => {

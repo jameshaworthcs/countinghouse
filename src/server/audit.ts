@@ -12,7 +12,7 @@
 // - A refused request's body is never read or kept, and refusals of one address that is not signed in
 //   are listed 20 to a quarter of an hour, then counted (`recordFrom`).
 // - Each entry carries sha256(previous hash + itself): a removed or altered entry breaks the chain,
-//   which Settings checks on request, with the entries git's data commits name (none may be missing).
+//   which Settings checks on request, against the entries git's data commits name (none may be missing, or be another one now).
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
@@ -96,11 +96,16 @@ export interface AuditQuery {
   about?: string[];
 }
 
-/** The newest data commit that names audit entries, and the last it names (git.ts). */
-export interface CommittedAudit {
-  seq: number;
+/** A data commit and the audit entries it names (git.ts): runs of their numbers, first to last. */
+export interface AuditCommit {
   hash: string;
+  /** When it was committed (ms since 1970, to the second). */
+  at: number;
+  entries: [from: number, to: number][];
 }
+
+/** How much later than its commit an entry may say it is: git keeps whole seconds, and clocks are put right. */
+const COMMIT_SLACK_MS = 6000;
 
 /**
  * Refusals of someone not signed in: this many from one address are written in full in each window,
@@ -413,16 +418,18 @@ export class AuditLog {
 
   /**
    * Walk the whole log, oldest first, checking that every entry is whole and the chain unbroken. Entries
-   * cut off the end leave a chain that is whole as far as it goes, so `committed` (what git says the log
-   * reached) is checked against where it ends.
+   * cut off the end leave a chain that is whole as far as it goes, and goes on from there; so what git's
+   * data commits say of the log (`commits`, oldest first) is checked against it too (`againstCommits`).
    */
-  async verify(committed?: CommittedAudit): Promise<AuditVerifyResponse> {
+  async verify(commits: AuditCommit[] = []): Promise<AuditVerifyResponse> {
     const files = (await readdir(this.dir).catch(() => [] as string[])).filter((f) => FILE_RE.test(f)).sort();
     const problems: AuditVerifyResponse['problems'] = [];
     let prev = GENESIS;
     let seq = 0;
     let entries = 0;
     let unreadable = 0;
+    /** When each data change was, and 0 for any other entry. */
+    const changes = new Map<number, number>();
     for (const f of files) {
       const lines = (await readFile(path.join(this.dir, f), 'utf8')).split('\n');
       for (let i = 0; i < lines.length; i++) {
@@ -440,17 +447,53 @@ export class AuditLog {
         if (hashed(prev, rest) !== hash && problems.length < 50) problems.push({ file: f, line: i + 1, seq: e.seq, problem: 'Its hash does not match: the entry, or one before it, was changed or removed' });
         prev = hash;
         seq = e.seq;
+        changes.set(e.seq, e.action === 'data.change' ? Date.parse(e.at) : 0);
       }
     }
-    if (committed && committed.seq > seq) {
-      problems.unshift({
-        file: files.at(-1) ?? 'the log',
-        seq: committed.seq,
-        problem: `The log ends at #${seq}, but data commit ${committed.hash} names entry #${committed.seq}: the entries after #${seq} are missing (cut off, or the work area was put back from an older copy)`,
-      });
-    }
+    problems.unshift(...againstCommits(changes, seq, commits).map((p) => ({ file: files.at(-1) ?? 'the log', ...p })));
     return { ok: problems.length === 0, entries, files: files.length, unreadable, problems };
   }
+}
+
+/**
+ * What git's data commits say of the log that it does not bear out. Each names the entries of its
+ * changes, once, in order, after they were written. So a log cut short is found while it is shorter than
+ * a commit says, and for good after that: the numbers cut off are used again, by other entries, later
+ * than the commits that named them, and named again by later commits. (Putting the work area back from an
+ * older copy looks the same, and is the same loss.)
+ */
+function againstCommits(changes: ReadonlyMap<number, number>, last: number, commits: AuditCommit[]): { seq: number; problem: string }[] {
+  const out: { seq: number; problem: string }[] = [];
+  const why = 'the log was cut short, or put back from an older copy';
+  let missing = 0;
+  let first: { seq: number; hash: string } | undefined;
+  let highest = { seq: 0, hash: '' };
+  let reused: { seq: number; problem: string } | undefined;
+  let other: { seq: number; problem: string } | undefined;
+  for (const { hash, at, entries } of commits) {
+    for (const [from, to] of entries) {
+      if (!reused && from <= highest.seq) reused = { seq: from, problem: `Data commit ${hash} names entry #${from} after ${highest.hash} had named #${highest.seq}: ${why}, then went on from there` };
+      for (let s = from; s <= Math.min(to, last); s++) {
+        const written = changes.get(s);
+        if (written === undefined) {
+          missing++;
+          if (!first || s < first.seq) first = { seq: s, hash };
+        } else if (!other && (written === 0 || written > at + COMMIT_SLACK_MS)) {
+          other = { seq: s, problem: `Entry #${s} is not the change data commit ${hash} named: it is ${written === 0 ? 'no data change' : 'later than the commit'}, so ${why}, then went on from there` };
+        }
+      }
+      if (to > last) {
+        missing += to - Math.max(last, from - 1);
+        const s = Math.max(last + 1, from);
+        if (!first || s < first.seq) first = { seq: s, hash };
+      }
+      if (to > highest.seq) highest = { seq: to, hash };
+    }
+  }
+  if (first) out.push({ seq: first.seq, problem: `Data commits name ${missing === 1 ? 'an entry that is' : `${missing} entries that are`} not in the log, which ends at #${last} (the first is #${first.seq}, in ${first.hash}): ${why}` });
+  if (reused) out.push(reused);
+  if (other) out.push(other);
+  return out;
 }
 
 /** Whether an entry concerns one of these ids: a target, or the job or token that acted. */
@@ -527,10 +570,16 @@ const last4 = (m: string) => `••••${m.replace(/[^A-Z0-9]/gi, '').slice(-
 const IBAN = /\b([A-Z]{2})\d{2}(?:[A-Z0-9]{10,30}|(?: [A-Z0-9]{4}){2,7}(?: [A-Z0-9]{1,3})?)\b/gi;
 /** A UK VAT number: GB and nine digits (twelve for a branch), which the digits alone would not find. */
 const VAT = /\bGB ?(\d{3} ?\d{4} ?\d{2}(?: ?\d{3})?)\b/gi;
+const ISO_DATE = '(?<!\\d)(?:19|20)\\d\\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])(?!\\d)';
+/**
+ * A run of digits with these separators between, stepping over dates: two of them ("2026-12-01
+ * 2026-12-23") have as many digits as a card, and one before or after a number is not part of it.
+ */
+const digitRun = (separator: string, min: number, max: number | '') => new RegExp(`${ISO_DATE}|(\\b\\d(?:(?:${separator}(?!${ISO_DATE}))?\\d){${min},${max}}\\b)`, 'g');
 /** A card number (13 to 19 digits), or a sort code and account number, with hyphens or spaces between. */
-const HYPHENATED = /\b\d(?:[ -]?\d){12,18}\b/g;
-/** Dates in a row ("2026-12-01 2026-12-23") have as many digits as a card. */
-const ISO_DATE = /(?<!\d)(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)/;
+const HYPHENATED = digitRun('[ -]', 12, 18);
+/** An account number: 8 digits or more, together or spaced. */
+const SPACED = digitRun(' ', 7, '');
 
 /** The IBAN check (mod 97), so a word and some digits that only look like another country's is left alone. */
 function ibanValid(iban: string): boolean {
@@ -550,8 +599,8 @@ export function maskIdentifiers(s: string): string {
       return is ? last4(m) : m;
     })
     .replace(VAT, (_m, digits: string) => `GB${last4(digits)}`)
-    .replace(HYPHENATED, (m) => (ISO_DATE.test(m) ? m : last4(m)))
-    .replace(/\b\d(?: ?\d){7,}\b/g, last4);
+    .replace(HYPHENATED, (m, digits?: string) => (digits ? last4(digits) : m))
+    .replace(SPACED, (m, digits?: string) => (digits ? last4(digits) : m));
 }
 
 /** A value with secrets and identifiers taken out and long parts cut. */

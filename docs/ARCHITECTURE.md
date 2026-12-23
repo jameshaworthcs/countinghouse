@@ -386,8 +386,10 @@ waiting for review, jobs, proposals waiting for you, tokens), sign-ins and refus
 - **Tamper-evident.** Each entry has a sequence number and `hash = sha256(previous hash + the
   entry)`. *Check the chain* walks the log and names any entry altered, removed or out of order.
   It shows tampering after the fact; it cannot stop someone with the files from rewriting the whole
-  chain. Entries cut off the end leave a whole chain, so the check also asks git for the newest data
-  commit's `Audit: #N`: a log that ends before it is reported.
+  chain. Entries cut off the end leave a whole chain, so the check also reads every data commit's
+  `Audit: #N` from git. Each names its changes' entries once, in order, after they were written: one
+  missing from the log, named again later, or now another entry, means the log was cut short (or the
+  work area put back from an older copy). It is said from then on, however much is written after.
 - **Searched** on the server (`GET /api/audit`): any words (every field but the hash, plus the git
   commit), who, what, outcome and dates, newest first. By default one line per action: a request's
   writes are folded into its entry; *Each step separately* shows them all. `GET /api/audit/export`

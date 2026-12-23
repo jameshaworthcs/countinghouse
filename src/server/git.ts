@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import type { AuditCommit } from './audit';
 import { parseRemotes, remoteWarning, type DataRemote } from './datarepo';
 import type { ChangeEvent } from './store';
 
@@ -111,15 +112,21 @@ export class GitCommitter {
   /** Commit anything pending now. */
   flush(extraMessage?: string): Promise<void> {
     clearTimeout(this.timer);
-    const messages = [...this.messages, ...(extraMessage ? [extraMessage] : [])];
-    const seqs = this.auditSeqs;
-    this.messages = [];
-    this.auditSeqs = [];
-    this.committing = this.committing.then(() => this.commit(messages, seqs)).catch((err: Error) => {
-      this.lastError = err.message;
-      console.error(`[git] ${err.message}`);
-      // The changes stay on disk for the next commit; so do the audit entries that name them.
-      this.auditSeqs.unshift(...seqs);
+    this.committing = this.committing.then(async () => {
+      // Taken when its turn comes, not when it was asked for: one that fails before it leaves its audit
+      // entries to it, so commits always name them in order (AuditLog.verify counts on it).
+      const messages = [...this.messages, ...(extraMessage ? [extraMessage] : [])];
+      const seqs = this.auditSeqs;
+      this.messages = [];
+      this.auditSeqs = [];
+      try {
+        await this.commit(messages, seqs);
+      } catch (err) {
+        this.lastError = (err as Error).message;
+        console.error(`[git] ${(err as Error).message}`);
+        // The changes stay on disk for the next commit; so do the audit entries that name them.
+        this.auditSeqs.unshift(...seqs);
+      }
     });
     return this.committing;
   }
@@ -210,13 +217,26 @@ export class GitCommitter {
     return status;
   }
 
-  /** The newest data commit that names audit entries, with the last it names: the log must reach it. */
-  async lastAudit(): Promise<{ seq: number; hash: string } | undefined> {
-    if (!this.repoRoot) return undefined;
-    const out = await git(this.repoRoot, ['log', '-n1', '--extended-regexp', '--grep=^Audit: #[0-9]', '--format=%h%x1f%b', '--', this.dataRel], true);
-    const [hash = '', body = ''] = out.trim().split('\x1f');
-    const named = /^Audit: (.+)$/m.exec(body)?.[1]?.match(/\d+/g)?.map(Number) ?? [];
-    return hash && named.length ? { seq: Math.max(...named), hash } : undefined;
+  /**
+   * Every data commit of the app's that names audit entries, oldest first, with those it names: what the
+   * log must still hold. Fails when git does, rather than say there are none.
+   */
+  async auditCommits(): Promise<AuditCommit[]> {
+    if (!this.repoRoot || !(await git(this.repoRoot, ['rev-parse', '--verify', '--quiet', 'HEAD'], true)).trim()) return [];
+    const out = await git(this.repoRoot, ['log', '--topo-order', '--reverse', '--extended-regexp', '--grep=^Audit: #[0-9]', '--format=%h%x1f%ct%x1f%b%x1e', '--', this.dataRel]);
+    const commits: AuditCommit[] = [];
+    for (const chunk of out.split('\x1e')) {
+      const [hash = '', at = '', body = ''] = chunk.trim().split('\x1f');
+      // The app's own last lines, not a message that only talks of them.
+      const named = /^Committed by the finance app\.\nAudit: (#\d+(?:–#\d+)?(?:, #\d+(?:–#\d+)?)*)$/m.exec(body)?.[1];
+      if (!named) continue;
+      const entries = named.split(', ').map((run): [number, number] => {
+        const [from = 0, to = from] = run.match(/\d+/g)!.map(Number);
+        return [from, to];
+      });
+      commits.push({ hash, at: Number(at) * 1000, entries });
+    }
+    return commits;
   }
 
   async log(limit = 50): Promise<GitLogEntry[]> {
