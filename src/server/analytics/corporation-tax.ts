@@ -132,9 +132,11 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
   };
 
   // Profit and loss postings (the tax charge left out: the computation starts from profit before tax).
+  // A prior-period adjustment is no part of the period it is made in: the accounts take it to opening
+  // reserves, and its tax belongs to the return of the period it corrects (said below, never moved here).
   const pl = ledger.postings.filter((p) => {
     const t = treatmentOf(p.ledger);
-    return t !== undefined && t !== 'tax';
+    return t !== undefined && t !== 'tax' && !p.adjusts;
   });
   /** A loan relationship's credit or debit: interest received or paid. */
   const isLoanRelationship = (p: Pick<LedgerPosting, 'ledger'>) => {
@@ -508,6 +510,13 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
     const s455 = s455Of(c);
     if (s455) notes.push({ level: 'warn', text: `At the period’s end you owed the company ${money(s455.owedAtEnd)} on your director’s loan, ${money(s455.outstanding)} of it lent in this period: tax under CTA 2010 s455 of ${money(s455.charge)} is due on that (at the rate for the tax year each part was lent), less relief for what is repaid by ${formatDate(s455.due)} (s458): ${money(s455.relief)} repaid so far, so ${money(s455.tax)}${s455.provisional ? ', so far' : ''}. It goes in box 480 (from the CT600A, which the return needs while a loan to a participator is outstanding at the period’s end) and is paid with the Corporation Tax. Matching repayments to loans oldest first; the rules on borrowing again (s464C, s464ZA) are not worked out.` });
     if (phase === 'trading' && lines.some((l) => l.treatment === 'loan-relationship')) notes.push({ level: 'info', text: 'Interest paid is taken as a trading loan relationship debit, a deduction from the trading profit (CTA 2009 s297): if the borrowing was not for the trade, it is non-trading (s301) instead.' });
+    // Prior-period adjustments: out of the period they are made in, and to be taken to the one they correct.
+    const adjusted = (test: (p: LedgerPosting) => boolean) => ledger.postings.filter((p) => p.adjusts && treatmentOf(p.ledger) !== undefined && test(p)).reduce((x, p) => x + profitOf(p), 0);
+    const byWords = (x: number) => `${x < 0 ? 'less' : 'more'} profit by ${money(Math.abs(x))}`;
+    const madeHere = adjusted((p) => p.date >= c.start && p.date <= c.end);
+    const ofHere = adjusted((p) => p.adjusts! >= c.start && p.adjusts! <= c.end);
+    if (madeHere) notes.push({ level: 'warn', text: `Prior-period adjustments made in this period, ${byWords(madeHere)}, are not in it: they belong to the periods they correct, whose returns may need amending (within 12 months of their filing date: FA 1998 Sch 18 para 15) or the error telling to HMRC.` });
+    if (ofHere) notes.push({ level: 'warn', text: `A later prior-period adjustment corrects this period’s accounts, ${byWords(ofHere)}: this computation is as the books stood, so work out whether its return needs amending.` });
     if (lines.some((l) => l.ledger === 'donations')) notes.push({ level: 'info', text: 'Qualifying charitable donations (CTA 2010 Part 6, CT600 box 305) are not worked out: a donation is only added back here.' });
 
     const settings = { associatedCompanies: associated, associatedByYear: tax.parts.length > 1 ? byYear : [associated], associatedSaid: Boolean(assoc), aiaAllocated: books!.aiaAllocated?.find((a) => a.periodEnd === c.end)?.amount ?? null, closeInvestmentHolding: cihc };

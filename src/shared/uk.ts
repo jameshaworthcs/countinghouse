@@ -1302,6 +1302,22 @@ export const VAT_DEREGISTRATION_ASSETS_RULES: readonly { from: ISODate; limit: n
 export const VAT_CASH_ACCOUNTING_RULES: readonly { from: ISODate; join: number; leave: number }[] = [{ from: '2007-04-01', join: 1_350_000, leave: 1_600_000 }];
 
 /**
+ * The Flat Rate Scheme's rules (VAT Notice 733, updated 18 December 2025; VAT Regulations 1995 regs
+ * 55A–55V), by the day they apply to: a business may join when it expects taxable turnover of £150,000
+ * or less, VAT left out, in the next year (paras 2.5 and 3.1), and must leave when, at the anniversary
+ * of joining, its total income in the year then ending is more than £230,000, VAT included and sales of
+ * capital assets left out (para 12.2(a)). A limited cost business pays 16.5% whatever its sector (para
+ * 4.4, from 1 April 2017): one whose relevant goods, VAT included, cost less than 2% of its flat rate
+ * turnover, or more than 2% but less than £1,000 a year (£250 a quarter). In its first year of VAT
+ * registration a business takes 1 percentage point off its rate, until the day before the first
+ * anniversary of registering (para 4.7). VAT is reclaimed only on a single purchase of capital
+ * expenditure goods of £2,000 or more, VAT included (para 15.2). Before the first row: not covered.
+ */
+export const VAT_FLAT_RATE_RULES: readonly { from: ISODate; join: number; leave: number; limitedCostPercent: number; limitedCostTurnoverPercent: number; limitedCostYearly: number; firstYearPoints: number; capitalGoodsFrom: number }[] = [
+  { from: '2017-04-01', join: 150_000, leave: 230_000, limitedCostPercent: 16.5, limitedCostTurnoverPercent: 2, limitedCostYearly: 1_000, firstYearPoints: 1, capitalGoodsFrom: 2_000 },
+];
+
+/**
  * Late payment penalties for VAT (Finance Act 2021 Sch 26; GOV.UK, "How late payment penalties work if
  * you pay VAT late", updated 10 July 2025), for VAT periods starting on or after 1 January 2023: none
  * when paid within 15 days of the due day; then 3% of what was unpaid on day 15, and a further 3% of what
@@ -1403,3 +1419,40 @@ export const LOSS_DEDUCTIONS_ALLOWANCE = 5_000_000;
 
 /** Losses of periods beginning on or after this day are carried forward under CTA 2010 s45A (against total profits, by claim); earlier ones under s45 (against the same trade's profits, automatically). */
 export const FLEXIBLE_LOSSES_FROM: ISODate = '2017-04-01';
+
+// ─── Companies: a director's pay (docs/UK_RULES.md, "A director's salary and dividends") ─────────
+//
+// What the salary and dividend arithmetic (analytics/director-pack.ts) uses beside the tax-year table
+// above: the employer's National Insurance, and a director's yearly earnings period.
+
+/**
+ * Employer's (secondary) Class 1 National Insurance, category A, and the Employment Allowance, by the
+ * tax year they start in (GOV.UK, "Rates and thresholds for employers" for 2024 to 2025, 2025 to 2026
+ * and 2026 to 2027): 13.8% above £9,100 a year in 2024/25, the allowance £5,000 and only for employers
+ * whose liability was £100,000 or less the year before; 15% above £5,000 from 6 April 2025, the
+ * allowance £10,500 with no such limit (National Insurance Contributions (Secondary Class 1
+ * Contributions) Act 2025). 2026/27 and 2027/28 are the same: the threshold is set until 5 April 2028,
+ * and later frozen beyond it. Years before 2024/25, whose employee rates changed part-way, and years
+ * after `throughYear` are not covered.
+ */
+export const EMPLOYER_NI_RULES: readonly { from: number; secondaryThreshold: number; rate: number; employmentAllowance: number; allowanceLiabilityLimit: number | null }[] = [
+  { from: 2024, secondaryThreshold: 9_100, rate: 0.138, employmentAllowance: 5_000, allowanceLiabilityLimit: 100_000 },
+  { from: 2025, secondaryThreshold: 5_000, rate: 0.15, employmentAllowance: 10_500, allowanceLiabilityLimit: null },
+];
+/** The last tax year (by its first calendar year) whose employer's National Insurance has been checked: 2027/28. */
+export const EMPLOYER_NI_THROUGH = 2027;
+
+/** The employer's National Insurance rules for a tax year, or undefined for one not covered. */
+export function employerNiFor(ty: TaxYear): (typeof EMPLOYER_NI_RULES)[number] | undefined {
+  if (ty.startYear > EMPLOYER_NI_THROUGH) return undefined;
+  return EMPLOYER_NI_RULES.filter((r) => r.from <= ty.startYear).at(-1);
+}
+
+/**
+ * The thresholds a director's own Class 1 National Insurance is worked out on: a director has a yearly
+ * earnings period however often they are paid (Social Security (Contributions) Regulations 2001 reg 8;
+ * HMRC's CA44), so the primary threshold and the upper earnings limit are the year's, £12,570 and
+ * £50,270, not twelve times the month's. The rates are `TaxYearParams.employeeNi`'s.
+ */
+export const DIRECTOR_NI_LIMITS: readonly { from: number; primaryThreshold: number; upperEarningsLimit: number }[] = [{ from: 2024, primaryThreshold: 12_570, upperEarningsLimit: 50_270 }];
+export const directorNiLimitsFor = (ty: TaxYear): (typeof DIRECTOR_NI_LIMITS)[number] | undefined => DIRECTOR_NI_LIMITS.filter((r) => r.from <= ty.startYear).at(-1);

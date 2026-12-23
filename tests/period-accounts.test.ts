@@ -357,7 +357,8 @@ describe('postings at a period’s end', () => {
       const atYearEnd = byLedger(companyLedger(memory([fees, late, after]), CO).postings, upTo('2024-12-31'));
       expect(atYearEnd).toMatchObject({ 'creditors:trade': -36_000, 'debtors:trade': 62_000, accruals: -12_000 });
       expect(atYearEnd['accrued-income']).toBeUndefined();
-      expect(codingProblems(-10, { ledger: 'travel', invoicedOn: '2024-12-31' }, 'company')[0]).toMatch(/beside the period it covers/);
+      // The day it was invoiced stands on its own too: its VAT's tax point (tests/vat-schemes.test.ts).
+      expect(codingProblems(-10, { ledger: 'travel', invoicedOn: '2024-12-31' }, 'company')).toEqual([]);
     });
 
     it('defers income received ahead, and accrues income received late', () => {

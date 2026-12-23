@@ -17,9 +17,9 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { CompanyBooksListItem, CompanyBooksResponse } from '../../shared/api';
-import { accountingPeriodsOf, addedBooksProblems, booksProblems, keptWithBooks, lockAfterFiling, companyDeadlineAlerts, companyDeadlines, ctPeriodsOf, FILING_KIND_LABELS, vatPeriodsOf, withinChargeAssumed, withinChargeFrom } from '../../shared/company-books';
+import { accountingPeriodsOf, addedBooksProblems, booksProblems, keptWithBooks, lockAfterFiling, companyDeadlineAlerts, companyDeadlines, ctPeriodsOf, FILING_KIND_LABELS, priorPeriodProblem, VAT_FLAT_RATE_SECTORS, VAT_SCHEME_LABELS, vatPeriodsOf, vatSchemeOn, withinChargeAssumed, withinChargeFrom, withVatSchemesKept } from '../../shared/company-books';
 import { formatDate, today } from '../../shared/dates';
-import { AccountsNotesSchema, BalanceSnapshotSchema, BooksCodingSchema, BooksEmployeesSchema, CompanyBooksSchema, CompanyBooksSetupSchema, CompanyFilingInputSchema, CompanyFilingSchema, CompanySchema, ISODateSchema, JournalInputSchema, MICRO_ENTITY_LINES, RuleSchema, SlugSchema, TimestampSchema, VatCorrectionSchema, VatDisclosureSchema, type Company, type CompanyFiling, type Journal, type Rule, type Transaction } from '../../shared/schema';
+import { AccountsNotesSchema, BalanceSnapshotSchema, BooksCodingSchema, BooksEmployeesSchema, CompanyBooksSchema, CompanyBooksSetupSchema, CompanyFilingInputSchema, CompanyFilingSchema, CompanySchema, ISODateSchema, JournalInputSchema, MICRO_ENTITY_LINES, RuleSchema, SlugSchema, TimestampSchema, VatCorrectionSchema, VatDisclosureSchema, VatSchemeChangeSchema, VAT_SCHEMES, type Company, type CompanyFiling, type Journal, type Rule, type Transaction } from '../../shared/schema';
 import { codingPlace, isLinked } from '../../shared/ledger';
 import { autoLinkPatches, bookRulePatches, codingView, companyBookRules, ledgerView } from '../analytics/ledger';
 import { periodAccounts } from '../analytics/period-accounts';
@@ -27,7 +27,7 @@ import { companyVat, vatReturnCsv } from '../analytics/vat-return';
 import { companyCorporationTax, ctComputationCsv } from '../analytics/corporation-tax';
 import { companyFiling, filingCsv, filingJson } from '../analytics/accounts-filing';
 import { formatMoney } from '../../shared/money';
-import { defaultAccountingReferenceDate } from '../../shared/uk';
+import { defaultAccountingReferenceDate, ruleOn } from '../../shared/uk';
 import { companyView } from '../analytics/companies';
 import { agentTokenOf, csvCell, queryDate, readJson, type AppContext } from '../context';
 import { nowAfter, nowISO, randomHex } from '../fsutil';
@@ -67,6 +67,10 @@ const AccountsFiledBody = z.object({
   registeredOffice: z.string().trim().min(1).max(200),
   lines: z.object(Object.fromEntries(MICRO_ENTITY_LINES.map((l) => [l, z.number().int()])) as Record<(typeof MICRO_ENTITY_LINES)[number], z.ZodNumber>),
 });
+
+/** The schemes a company accounts for VAT by: the one from registration, and each change since (all of them: it replaces the history). */
+const VatSchemeBody = z.object({ scheme: z.enum(VAT_SCHEMES), schemeHistory: z.array(VatSchemeChangeSchema).max(20), /** The books' `updatedAt` it was made against. */ was: TimestampSchema.optional() });
+const PriorPeriodBody = z.object({ journal: JournalInputSchema.required({ priorPeriodAdjustment: true }) });
 
 const SetupBody = z.object({ books: CompanyBooksSetupSchema, was: TimestampSchema.nullable().optional(), /** The company the page was showing: refused when it is not this one. */ company: SlugSchema.optional() });
 
@@ -140,7 +144,8 @@ export function companyBookRoutes(ctx: AppContext): Hono {
       (company) => {
         if (!company) throw new StoreError('No such company', 404);
         if (was !== undefined && was !== (company.books?.updatedAt ?? null)) throw new StoreError(`${company.name}’s books changed since you opened them (an applied proposal, or another tab): reload and make your change again.`, 409);
-        const next = CompanyBooksSchema.parse({ ...books, ...keptWithBooks(company.books), setBy: 'owner', updatedAt: nowAfter(company.books?.updatedAt) });
+        // A form that does not know of the VAT schemes changes none of them.
+        const next = CompanyBooksSchema.parse({ ...withVatSchemesKept(books, company.books), ...keptWithBooks(company.books), setBy: 'owner', updatedAt: nowAfter(company.books?.updatedAt) });
         // Only problems this change adds: one a hand edit left can be put right a step at a time.
         const added = addedBooksProblems(company.books, next);
         if (added.length) throw new StoreError(added.join(' '), 422);
@@ -487,11 +492,18 @@ export function companyBookRoutes(ctx: AppContext): Hono {
     return c.json({ changed: patches.length });
   });
 
+  /** A prior-period adjustment names an earlier accounting period of the company's (FORMULAS.md §22, "Prior-period adjustments"). */
+  const checkPriorPeriod = (company: Company, journal: Pick<Journal, 'date' | 'lines' | 'opening' | 'priorPeriodAdjustment'>) => {
+    const problem = priorPeriodProblem(company.books!, journal);
+    if (problem) throw new StoreError(problem, 422);
+  };
+
   /** Write a journal. */
   app.post('/companies/:id/journals', async (c) => {
     ownerOnly(c);
     const company = keptOr404(c.req.param('id'));
     const { journal } = await readJson(c, JournalBody);
+    checkPriorPeriod(company, journal);
     const stamp = nowISO();
     const saved = await store.putJournal({ ...journal, id: `jnl_${randomHex(6)}`, companyId: company.id, createdBy: 'owner', createdAt: stamp, updatedAt: stamp } satisfies Journal, `books: ${company.name} journal ${journal.memo}`);
     return c.json(saved, 201);
@@ -504,6 +516,7 @@ export function companyBookRoutes(ctx: AppContext): Hono {
     const was = store.journal(c.req.param('jid'));
     if (!was || was.companyId !== company.id) throw new StoreError('No such journal', 404);
     const body = await readJson(c, JournalBody);
+    checkPriorPeriod(company, body.journal);
     // What the form gives, whole (evidence it leaves out is taken away), on the journal's own id and company.
     const saved = await store.putJournal({ ...body.journal, id: was.id, companyId: was.companyId, createdBy: 'owner', createdAt: was.createdAt, updatedAt: nowAfter(was.updatedAt) }, `books: ${company.name} journal ${body.journal.memo}`, body.was ? { was: body.was } : {});
     return c.json(saved);
@@ -561,6 +574,77 @@ export function companyBookRoutes(ctx: AppContext): Hono {
     await store.setBookRules(company.id, rules.filter((r) => r.id !== was.id), `books: ${company.name} rule removed ${was.name ?? was.match.value}`);
     const coded = await applyBookRules(company, `${was.name ?? was.match.value} (removed)`);
     return c.json({ ok: true, coded });
+  });
+
+  // ─── /company-books/:companyId (FORMULAS.md §22: "VAT returns", "Prior-period adjustments") ──
+  //
+  // What a company's books were given after their first routes, all under its own id. A period
+  // (`:periodId`) is an accounting period of its, by its last day.
+
+  const companyParam = (c: Context): Company => keptOr404(c.req.param('companyId')!);
+
+  /** How it accounts for VAT: the scheme now and each one used, and the Flat Rate Scheme's sectors with their percentages today. */
+  app.get('/company-books/:companyId/vat/scheme', (c) => {
+    const vat = companyParam(c).books!.vat;
+    const now = today();
+    return c.json({
+      registeredFrom: vat?.registeredFrom ?? null,
+      scheme: vat?.scheme ?? null,
+      schemeHistory: vat?.schemeHistory ?? [],
+      now: vat ? vatSchemeOn(vat, now) : null,
+      schemes: VAT_SCHEMES.map((id) => ({ id, label: VAT_SCHEME_LABELS[id] })),
+      sectors: VAT_FLAT_RATE_SECTORS.map((s) => ({ id: s.id, label: s.label, percent: ruleOn(s.rates, now).percent })),
+    });
+  });
+
+  /**
+   * Set how it accounts for VAT, whole: the scheme from registration and every change since. A return is
+   * worked out by the scheme of its own period, so a change leaves the returns before it as they were.
+   */
+  app.put('/company-books/:companyId/vat/scheme', async (c) => {
+    ownerOnly(c);
+    const company = companyParam(c);
+    const { scheme, schemeHistory, was } = await readJson(c, VatSchemeBody);
+    let updatedAt = '';
+    await store.updateCompany(
+      company.id,
+      (current) => {
+        if (!current) throw new StoreError('No such company', 404);
+        const books = booksOr404(current);
+        if (was !== undefined && was !== books.updatedAt) throw new StoreError(`${current.name}’s books changed since you opened them: reload and make your change again.`, 409);
+        if (!books.vat) throw new StoreError(`${current.name} is not registered for VAT here: give its registration in its settings first.`, 422);
+        const { schemeHistory: _h, ...vat } = books.vat;
+        const next = CompanyBooksSchema.parse({ ...books, vat: { ...vat, scheme, ...(schemeHistory.length ? { schemeHistory } : {}) }, setBy: 'owner', updatedAt: nowAfter(books.updatedAt) });
+        const added = addedBooksProblems(books, next);
+        if (added.length) throw new StoreError(added.join(' '), 422);
+        updatedAt = next.updatedAt;
+        return CompanySchema.parse({ ...current, books: next, updatedAt: nowISO() });
+      },
+      `company: ${company.name} VAT scheme`,
+    );
+    return c.json({ ok: true, updatedAt });
+  });
+
+  /** The errors of earlier periods corrected in one (`?period=<its last day>`; absent: the latest ended), with what they did to its opening reserves; null when there are none. */
+  app.get('/company-books/:companyId/prior-period-adjustments', (c) => {
+    const company = companyParam(c);
+    const wanted = c.req.query('period');
+    const period = queryDate(wanted);
+    if (wanted && !period) throw new StoreError('A period is given by its last day, YYYY-MM-DD.', 400);
+    const accounts = periodAccounts({ src: store, company, engine: ctx.analytics.companyEngine(company.id), today: today(), period });
+    if (!accounts) throw new StoreError(`${company.name} has no such accounting period in its books.`, 404);
+    return c.json({ period: { start: accounts.period.start, end: accounts.period.end }, comparative: accounts.comparative ?? null, adjustments: accounts.priorPeriodAdjustments ?? null });
+  });
+
+  /** Correct an earlier period's error: a journal in the period it was found, saying which period it corrects and why. What was filed stays as it was. */
+  app.post('/company-books/:companyId/prior-period-adjustments', async (c) => {
+    ownerOnly(c);
+    const company = companyParam(c);
+    const { journal } = await readJson(c, PriorPeriodBody);
+    checkPriorPeriod(company, journal);
+    const stamp = nowISO();
+    const saved = await store.putJournal({ ...journal, id: `jnl_${randomHex(6)}`, companyId: company.id, createdBy: 'owner', createdAt: stamp, updatedAt: stamp } satisfies Journal, `books: ${company.name} prior-period adjustment ${journal.memo}`);
+    return c.json(saved, 201);
   });
 
   return app;

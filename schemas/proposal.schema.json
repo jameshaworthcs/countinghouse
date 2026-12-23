@@ -1975,7 +1975,61 @@
                       },
                       "scheme": {
                         "type": "string",
-                        "const": "cash"
+                        "enum": [
+                          "cash",
+                          "standard",
+                          "flat-rate"
+                        ]
+                      },
+                      "schemeHistory": {
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "effectiveFrom": {
+                              "type": "string",
+                              "description": "Calendar date, YYYY-MM-DD"
+                            },
+                            "scheme": {
+                              "type": "string",
+                              "enum": [
+                                "cash",
+                                "standard",
+                                "flat-rate"
+                              ]
+                            },
+                            "flatRateSector": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64,
+                              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+                              "description": "Stable, human-readable identifier (lowercase-hyphenated)"
+                            },
+                            "flatRatePercent": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 100
+                            },
+                            "limitedCostTrader": {
+                              "type": "boolean"
+                            },
+                            "firstYearDiscount": {
+                              "type": "boolean"
+                            },
+                            "turnoverMethod": {
+                              "type": "string",
+                              "enum": [
+                                "cash",
+                                "basic"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "effectiveFrom",
+                            "scheme"
+                          ]
+                        }
                       },
                       "schedule": {
                         "minItems": 1,
@@ -3210,6 +3264,24 @@
                   },
                   "opening": {
                     "type": "boolean"
+                  },
+                  "priorPeriodAdjustment": {
+                    "type": "object",
+                    "properties": {
+                      "forPeriodId": {
+                        "type": "string",
+                        "description": "Calendar date, YYYY-MM-DD"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "required": [
+                      "forPeriodId",
+                      "reason"
+                    ]
                   }
                 },
                 "required": [
@@ -5559,7 +5631,61 @@
                       },
                       "scheme": {
                         "type": "string",
-                        "const": "cash"
+                        "enum": [
+                          "cash",
+                          "standard",
+                          "flat-rate"
+                        ]
+                      },
+                      "schemeHistory": {
+                        "maxItems": 20,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "effectiveFrom": {
+                              "type": "string",
+                              "description": "Calendar date, YYYY-MM-DD"
+                            },
+                            "scheme": {
+                              "type": "string",
+                              "enum": [
+                                "cash",
+                                "standard",
+                                "flat-rate"
+                              ]
+                            },
+                            "flatRateSector": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64,
+                              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+                              "description": "Stable, human-readable identifier (lowercase-hyphenated)"
+                            },
+                            "flatRatePercent": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 100
+                            },
+                            "limitedCostTrader": {
+                              "type": "boolean"
+                            },
+                            "firstYearDiscount": {
+                              "type": "boolean"
+                            },
+                            "turnoverMethod": {
+                              "type": "string",
+                              "enum": [
+                                "cash",
+                                "basic"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "effectiveFrom",
+                            "scheme"
+                          ]
+                        }
                       },
                       "schedule": {
                         "minItems": 1,
@@ -6468,6 +6594,114 @@
                       ]
                     }
                   },
+                  "dividends": {
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^div_[0-9a-f]{12}$"
+                        },
+                        "declaredOn": {
+                          "type": "string",
+                          "description": "Calendar date, YYYY-MM-DD"
+                        },
+                        "paidOn": {
+                          "type": "string",
+                          "description": "Calendar date, YYYY-MM-DD"
+                        },
+                        "shareClass": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 60
+                        },
+                        "sharesHeld": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "ratePerShare": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 10000000
+                        },
+                        "totalAmount": {
+                          "type": "number",
+                          "description": "Amount in major units (e.g. pounds), at most 2 dp. Positive increases net worth."
+                        },
+                        "shareholders": {
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 120
+                              },
+                              "shares": {
+                                "type": "number",
+                                "exclusiveMinimum": 0
+                              },
+                              "amount": {
+                                "type": "number",
+                                "description": "Amount in major units (e.g. pounds), at most 2 dp. Positive increases net worth."
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "shares",
+                              "amount"
+                            ]
+                          }
+                        },
+                        "directorName": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 120
+                        },
+                        "meetingLocation": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "interimOrFinal": {
+                          "type": "string",
+                          "enum": [
+                            "interim",
+                            "final"
+                          ]
+                        },
+                        "transactionIds": {
+                          "maxItems": 30,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^tx_[0-9a-f]{16}$"
+                          }
+                        },
+                        "note": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 500
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "declaredOn",
+                        "shareClass",
+                        "sharesHeld",
+                        "ratePerShare",
+                        "totalAmount",
+                        "shareholders",
+                        "directorName",
+                        "interimOrFinal"
+                      ]
+                    }
+                  },
                   "setBy": {
                     "default": "owner",
                     "type": "string",
@@ -6684,6 +6918,24 @@
               },
               "opening": {
                 "type": "boolean"
+              },
+              "priorPeriodAdjustment": {
+                "type": "object",
+                "properties": {
+                  "forPeriodId": {
+                    "type": "string",
+                    "description": "Calendar date, YYYY-MM-DD"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "forPeriodId",
+                  "reason"
+                ]
               },
               "id": {
                 "type": "string",

@@ -43,6 +43,7 @@ import type {
   Earmarks,
   VatTreatment,
   VatBoxes,
+  VatScheme,
   AccountsNotes,
   MicroEntityLines,
   OwnerNote,
@@ -1674,8 +1675,10 @@ export interface LedgerPosting {
   asset?: { class: AssetRegisterClass; months?: number; connected?: boolean; disposedOn?: string; residual?: number; marketValue?: number; proceeds?: number; pool?: 'main' | 'special'; used?: boolean; allowance?: 'aia' | 'first-year' | 'none' };
   /** On a credit to a fixed asset's cost: the asset on the register whose cost it reduces. */
   reduces?: string;
-  /** Beside `covers`: the day it was invoiced (an amount not yet paid at a period end is then a trade creditor or debtor). */
+  /** The day it was invoiced: for VAT its tax point under standard accounting; not yet paid at a period end, it is then a trade creditor or debtor. */
   invoicedOn?: string;
+  /** From a prior-period adjustment: the accounting period it corrects, by its last day. It posts on its own day; the accounts present it in that period. */
+  adjusts?: string;
   memo: string;
 }
 
@@ -1901,6 +1904,38 @@ export type AccountsCheck =
   /** The accounts filed for the period give lines that the books no longer work out to. */
   | { kind: 'drift'; lines: { line: string; filed: number; computed: number }[] };
 
+/** The period before, as the accounts show it beside theirs. `restated`: a prior-period adjustment made in this period changed it from what was filed (or worked out then). */
+export interface AccountsComparative {
+  start: string;
+  end: string;
+  sheet: 'filed' | 'computed';
+  profit: boolean;
+  restated?: true;
+  /** "Restated", to head the column with. */
+  label?: 'Restated';
+  /** What it was before: its balance sheet lines in whole pounds, and its profit (pence) when that is in these books. */
+  before?: { lines: { line: string; whole: number }[]; profit?: number };
+}
+
+/** The errors of earlier periods corrected in this one (FRS 105 Section 8), pence. */
+export interface PriorPeriodAdjustmentsView {
+  /** The profit and loss reserve at the period's start: as first stated, the adjustments, and as restated. */
+  openingReserves: { original: number; adjustment: number; restated: number };
+  journals: {
+    journalId: string;
+    date: string;
+    memo: string;
+    reason: string;
+    /** The period it corrects, by its last day. */
+    forPeriodId: string;
+    /** What it did to reserves: positive, more. */
+    reserves: number;
+    lines: { ledger: string; name: string; amount: number }[];
+  }[];
+  /** The note the accounts carry, in words. */
+  note: string;
+}
+
 /** GET /companies/:id/accounts?period=<end>: a company's accounts for one accounting period, worked out from its ledger. */
 export interface CompanyAccountsResponse {
   company: { id: string; name: string };
@@ -1908,7 +1943,9 @@ export interface CompanyAccountsResponse {
   periods: AccountsPeriodChoice[];
   period: AccountsPeriodChoice & { first: boolean };
   /** The period before, shown beside it (FRS 105 para 3.7): its balance sheet as filed when its accounts are recorded with lines (a line left blank as worked out), else worked out; its profit and loss when it is in these books. */
-  comparative?: { start: string; end: string; sheet: 'filed' | 'computed'; profit: boolean };
+  comparative?: AccountsComparative;
+  /** The prior-period adjustments made in this period, and what they did to its opening reserves (FORMULAS.md §22, "Prior-period adjustments"). */
+  priorPeriodAdjustments?: PriorPeriodAdjustmentsView;
   /** The books are locked through this day (books.lockedThrough). */
   lockedThrough?: string;
   profitAndLoss: ProfitAndLoss;
@@ -1974,7 +2011,8 @@ export interface CompanyFilingResponse {
   /** How accounts reach Companies House on the day: WebFiling until software-only filing begins (`ACCOUNTS_FILING_CHANNEL_RULES`). */
   channel: { webFiling: boolean; softwareOnlyFrom: string; enhancedAuditStatement: boolean; enhancedStatementFrom: string; identity: { directorsFrom: string; presentersNotBefore: string } };
   accounts: { ready: boolean; checks: number; lockedThrough?: string };
-  comparative?: { start: string; end: string; sheet: 'filed' | 'computed' };
+  comparative?: { start: string; end: string; sheet: 'filed' | 'computed'; restated?: true };
+  priorPeriodAdjustments?: PriorPeriodAdjustmentsView;
   /** Lines A–K and the sub-lines of B and C, in the form's order. */
   sheet: FilingSheetLine[];
   capital: FilingSheetLine[];
@@ -2037,7 +2075,8 @@ export interface VatBoxLine {
    * Why it is in this return though its day is not in the period: a claim of VAT from before
    * registration (`reg111`, the first return), or a reverse charge's tax point (`tax-point`, VAT
    * Regulations 1995 reg 82: the end of the period it covers when that comes before it was paid, or a
-   * year's end for a continuous supply neither paid nor invoiced).
+   * year's end for a continuous supply neither paid nor invoiced), or the day it was invoiced under
+   * standard accounting, or a change of scheme that brought it to account before it was paid.
    */
   counted?: 'reg111' | 'tax-point';
   ledger: string;
@@ -2069,6 +2108,49 @@ export interface VatBoxView {
 export interface VatLeftOut extends VatBoxLine {
   reason: 'outside' | 'not-a-supply' | 'untreated';
   side: 'sales' | 'purchases';
+}
+
+/** The part of a VAT period's turnover at one flat rate percentage (Notice 733 para 4.12: a calculation for each). */
+export interface VatFlatRateSegment {
+  /** The first and last days its supplies are counted on. */
+  start: string;
+  end: string;
+  /** Per cent: what it charges, what that is before any first-year reduction, and the reduction. */
+  percent: number;
+  basePercent: number;
+  discount: number;
+  from: 'percent' | 'limited-cost' | 'sector';
+  sector?: string;
+  /** Flat rate turnover, VAT included, and the VAT on it (pence). */
+  turnover: number;
+  vat: number;
+}
+
+/** What a return under the Flat Rate Scheme is worked out from (FORMULAS.md §22, "The Flat Rate Scheme"; VAT Notice 733). Pence. */
+export interface VatFlatRateView {
+  /** Turnover by payments received, or by tax point. */
+  turnoverMethod: 'cash' | 'basic';
+  segments: VatFlatRateSegment[];
+  turnover: number;
+  vat: number;
+  /** Accounted for outside the scheme: the VAT on capital goods sold whose input VAT was reclaimed, and their value before VAT. */
+  outside: { vat: number; value: number };
+  /** Single purchases of capital goods, and whether their VAT is reclaimed (£2,000 or more, VAT included). */
+  capitalGoods: { source: LedgerPosting['source']; memo: string; gross: number; vat: number; reclaimed: boolean }[];
+  /** Input VAT on everything else bought, which the flat rate already allows for. */
+  notReclaimed: number;
+  /** The limited cost test (para 4.4): the most the books could count as relevant goods, against 2% of turnover and the period's share of £1,000 a year. */
+  limitedCost: { goods: number; percentOfTurnover: number; share: number; below: boolean; flagged: boolean };
+  /** Income in the 12 months to the period's end, VAT included and capital assets left out, against the limit for leaving (para 12.2). */
+  exit: { income: number; limit: number; over: boolean };
+  /** What the books' VAT for the period comes to beyond what the return declares: the scheme's gain (negative: its cost), and the journal that would take it off the VAT owed. Never posted by itself. */
+  difference: number;
+  journal?: { date: string; memo: string; lines: { ledger: string; amount: number }[] };
+  /** That journal is in the books already. */
+  journalPosted?: boolean;
+  warnings: string[];
+  /** What stops the return being worked out (no percentage set). */
+  problems: string[];
 }
 
 /** What stops a VAT return being ready to file. */
@@ -2146,6 +2228,9 @@ export interface VatReturnView {
   leftOut: VatLeftOut[];
   /** What it does not cover, in words (a final return's stock and assets, say). */
   notes: string[];
+  /** The scheme in force at the period's end; for the Flat Rate Scheme, at any time in it, its working. */
+  scheme: VatScheme;
+  flatRate?: VatFlatRateView;
   filed?: VatFiledComparison;
   /**
    * For a return with VAT to pay (box 5), the late payment penalties if none of it were paid by its due
@@ -2231,7 +2316,8 @@ export interface VatThresholdView {
 /** GET /companies/:id/vat?period=<end>: a company's VAT returns from its books. */
 export interface CompanyVatResponse {
   company: { id: string; name: string };
-  registration: { registeredFrom: string; scheme: string; deregisteredOn?: string; stagger: VatStagger } | null;
+  /** `scheme`: the one in force now; `schemes`: each used, from its day. */
+  registration: { registeredFrom: string; scheme: string; schemes: { from: string; scheme: VatScheme }[]; deregisteredOn?: string; stagger: VatStagger } | null;
   periods: VatPeriodRow[];
   /** The return to file next: the earliest ended and not filed, else the one running. */
   next?: string;

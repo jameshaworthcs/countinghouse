@@ -329,9 +329,11 @@ export const AssetIdSchema = z.string().regex(/^(row|personal):tx_[0-9a-f]{16}(:
 
 /**
  * What a credit to a fixed asset's cost is, beside a period it covers: `reduces`, the asset on the
- * register whose cost it reduces (a supplier's part refund, a cost moved off it); and with `covers`,
- * `invoicedOn`, the day the bill or invoice for it was issued, so an amount not yet paid at a period end is
- * a trade creditor or debtor rather than an accrual (docs/FORMULAS.md §22, "Covers").
+ * register whose cost it reduces (a supplier's part refund, a cost moved off it); and `invoicedOn`, the
+ * day the bill or invoice for it was issued. Beside `covers`, an amount not yet paid at a period end is
+ * then a trade creditor or debtor rather than an accrual (docs/FORMULAS.md §22, "Covers"). On its own it
+ * is the supply's tax point for VAT under standard accounting (FORMULAS.md §22, "VAT returns"), and one
+ * paid after an accounting period it was invoiced in is a trade debtor or creditor at that period's end.
  */
 const lineExtras = {
   reduces: AssetIdSchema.optional(),
@@ -981,12 +983,48 @@ export const CompanyFilingSchema = z.discriminatedUnion('kind', filingKinds({ id
 export type CompanyFiling = z.infer<typeof CompanyFilingSchema>;
 
 /**
- * A company's VAT registration: from when, its accounting scheme (the cash scheme only, for now), and
- * how often it makes returns, which can change from a date (`schedule`). The VAT number is not kept.
+ * How a company accounts for VAT: `cash` (VAT Notice 731: on payment), `standard` (accrual, VAT Notice
+ * 700: at the tax point) or `flat-rate` (VAT Notice 733: a percentage of its turnover, VAT included).
+ */
+export const VAT_SCHEMES = ['cash', 'standard', 'flat-rate'] as const;
+export type VatScheme = (typeof VAT_SCHEMES)[number];
+const VatSchemeSchema = z.enum(VAT_SCHEMES, { error: (iss) => (iss.input === 'accrual' ? 'Accrual accounting for VAT is "standard".' : 'The VAT accounting scheme is "cash", "standard" or "flat-rate".') });
+
+/**
+ * A change of VAT scheme (or of what the Flat Rate Scheme charges) from a day on, the first of a VAT
+ * period. For the Flat Rate Scheme: its trade sector (`VAT_FLAT_RATE_SECTORS`, shared/company-books.ts),
+ * or a percentage HMRC gave that no sector here has; whether it is a limited cost business (16.5%
+ * whatever its sector); whether it takes the first-year reduction; and how it counts its turnover.
+ */
+export const VatSchemeChangeSchema = z.object({
+  effectiveFrom: ISODateSchema,
+  scheme: VatSchemeSchema,
+  flatRateSector: SlugSchema.optional(),
+  /** Per cent, before any first-year reduction: it is used over the sector's. */
+  flatRatePercent: z
+    .number()
+    .min(0)
+    .max(100)
+    .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, { message: 'At most two decimal places' })
+    .optional(),
+  limitedCostTrader: z.boolean().optional(),
+  /** Take 1 percentage point off until the day before the first anniversary of registering for VAT (Notice 733 para 4.7). */
+  firstYearDiscount: z.boolean().optional(),
+  /** Flat rate turnover by payments received (`cash`, the default: Notice 733 section 9) or by tax point (`basic`: section 8). */
+  turnoverMethod: z.enum(['cash', 'basic']).optional(),
+});
+export type VatSchemeChange = z.infer<typeof VatSchemeChangeSchema>;
+
+/**
+ * A company's VAT registration: from when, its accounting scheme and its changes, and how often it
+ * makes returns, which can change from a date (`schedule`). The VAT number is not kept.
  */
 export const CompanyVatSchema = z.object({
   registeredFrom: ISODateSchema,
-  scheme: z.literal('cash', { error: (iss) => (iss.input === 'accrual' || iss.input === 'flat-rate' ? 'Accrual and flat rate VAT are not supported yet: only the cash accounting scheme is.' : 'The VAT accounting scheme is "cash".') }),
+  /** The scheme from registration, until `schemeHistory` says otherwise. */
+  scheme: VatSchemeSchema,
+  /** The schemes used since, each from its day: a return is worked out by the scheme in force in its own period. */
+  schemeHistory: z.array(VatSchemeChangeSchema).max(20).optional(),
   /** How often it makes returns, from a date: the first from registration, a later one when HMRC changed it. */
   schedule: z.array(z.object({ from: ISODateSchema, stagger: z.enum(VAT_STAGGERS) })).min(1).max(20),
   /** The end of its first VAT period, when HMRC set one other than its stagger's. */
@@ -1184,6 +1222,39 @@ export const BooksEmployeesSchema = z.object({
 });
 export type BooksEmployees = z.infer<typeof BooksEmployeesSchema>;
 
+/**
+ * A dividend a company declared (docs/DATA_FORMAT.md, companies.json `books.dividends`): what its voucher
+ * and the board's minutes are made from. It posts nothing: the payment, or a journal crediting the
+ * director's loan, does. Its shareholders are the company's register's, kept here only.
+ */
+export const DividendShareholderSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  shares: z.number().positive(),
+  amount: MoneySchema.refine((v) => v > 0, { message: 'A dividend is more than nothing' }),
+});
+const dividendShape = {
+  /** The day the board declared it (an interim one: resolved to pay it), and the day it was or will be paid. */
+  declaredOn: ISODateSchema,
+  paidOn: ISODateSchema.optional(),
+  shareClass: z.string().trim().min(1).max(60),
+  /** Shares of the class the dividend is paid on. */
+  sharesHeld: z.number().positive(),
+  /** Pounds a share: to a hundred-thousandth of a penny, so a round total can be shared exactly enough. */
+  ratePerShare: z.number().positive().max(10_000_000),
+  totalAmount: MoneySchema.refine((v) => v > 0, { message: 'A dividend is more than nothing' }),
+  shareholders: z.array(DividendShareholderSchema).min(1).max(100),
+  directorName: z.string().trim().min(1).max(120),
+  meetingLocation: z.string().trim().min(1).max(200).optional(),
+  interimOrFinal: z.enum(['interim', 'final']),
+  /** The company account's rows that paid it, when they are here. */
+  transactionIds: z.array(z.string().regex(/^tx_[0-9a-f]{16}$/)).max(30).optional(),
+  note: z.string().trim().min(1).max(500).optional(),
+};
+export const CompanyDividendInputSchema = z.object(dividendShape);
+export type CompanyDividendInput = z.infer<typeof CompanyDividendInputSchema>;
+export const CompanyDividendSchema = z.object({ id: z.string().regex(/^div_[0-9a-f]{12}$/), ...dividendShape });
+export type CompanyDividend = z.infer<typeof CompanyDividendSchema>;
+
 /** A company's books without its filings and who set them: what the owner edits and an agent proposes (`set_company_books`). */
 export const CompanyBooksSetupSchema = z.object(companyBooksShape);
 export type CompanyBooksSetup = z.infer<typeof CompanyBooksSetupSchema>;
@@ -1206,6 +1277,12 @@ export const CompanyBooksSchema = z.object({
     .array(AccountsNotesSchema)
     .max(60)
     .refine((l) => new Set(l.map((e) => e.periodEnd)).size === l.length, { message: 'One set of notes per period' })
+    .optional(),
+  /** The dividends it declared (`CompanyDividendSchema`), kept with the filings. */
+  dividends: z
+    .array(CompanyDividendSchema)
+    .max(500)
+    .refine((l) => new Set(l.map((d) => d.id)).size === l.length, { message: 'One dividend per id' })
     .optional(),
   /** Who set it up last: you, or an agent's proposal you applied (a proposal never changes yours). */
   setBy: z.enum(['owner', 'agent']).default('owner'),
@@ -1272,6 +1349,13 @@ export const JournalInputSchema = z.object({
   evidence: z.string().trim().min(1).max(500).optional(),
   /** An opening balance: it posts even before the ledger's first day (`books.ledgerFrom`). */
   opening: z.boolean().optional(),
+  /**
+   * A correction of a material error in an earlier accounting period (FRS 105 Section 8), made in the
+   * period it was found: the period it corrects, by its last day, and why. It posts on its own day, so
+   * nothing filed changes; the accounts show it as a restatement of the period before and of the opening
+   * reserves, never in this period's profit (docs/FORMULAS.md §22, "Prior-period adjustments").
+   */
+  priorPeriodAdjustment: z.object({ forPeriodId: ISODateSchema, reason: z.string().trim().min(1).max(500) }).optional(),
 });
 export type JournalInput = z.infer<typeof JournalInputSchema>;
 
