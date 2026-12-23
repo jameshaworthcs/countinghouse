@@ -236,6 +236,7 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
       typeLabel: meta.label,
       value,
       estimated: mine ? false : (latest?.estimated ?? false),
+      ...(!mine && latest?.estimatedFrom ? { estimatedFrom: latest.estimatedFrom } : {}),
       asOf: mine ? now : engine.lastDataDate(a.id),
       contributions,
       contributionsSource,

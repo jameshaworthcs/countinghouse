@@ -200,6 +200,7 @@ export function accountSummary(store: Store, engine: BalanceEngine, account: Acc
     balance: latest?.value ?? null,
     balanceGBP: latest?.gbp ?? null,
     estimated: latest?.estimated ?? false,
+    ...(!mine && recorded?.estimatedFrom ? { estimatedFrom: recorded.estimatedFrom } : {}),
     asOf,
     staleDays,
     stale: account.status === 'open' && (staleDays === null || staleDays > staleAfterDays(account.type, store.settings.staleAfterDays)),

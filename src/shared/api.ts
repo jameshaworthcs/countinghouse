@@ -76,6 +76,8 @@ export interface AccountSummary {
   balance: number | null;
   balanceGBP: number | null;
   estimated: boolean;
+  /** Estimated at prices published since its last valuation: the day of the holdings it is worked out from (docs/FORMULAS.md §9, "After the last valuation"). */
+  estimatedFrom?: string;
   /** Newest date with any data. */
   asOf: string | null;
   staleDays: number | null;
@@ -691,8 +693,10 @@ export interface InvestmentAccountSummary {
   type: Account['type'];
   typeLabel: string;
   value: number | null;
-  /** The value is an estimate: an approximate figure you gave, or one rolled back from data. */
+  /** The value is an estimate: an approximate figure you gave, one rolled back from data, or the last holdings at prices published since. */
   estimated: boolean;
+  /** Estimated at prices published since its last valuation: the day of the holdings it is worked out from. */
+  estimatedFrom?: string;
   asOf: string | null;
   /** Total paid in: as the provider reports it, or summed from contributions that go back to the start. */
   contributions: number | null;
@@ -2881,7 +2885,7 @@ export interface BalanceBasis {
   after?: true;
   /** Estimated between this valuation and the next, on this day (docs/FORMULAS.md §9, "Between valuations"). */
   to?: string;
-  /** Shaped by the holdings' published prices, not shared out evenly by days. */
+  /** Shaped by the holdings' published prices: between two valuations, or, with no `to`, after the last. */
   prices?: true;
 }
 
