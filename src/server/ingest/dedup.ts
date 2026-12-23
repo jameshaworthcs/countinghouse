@@ -303,6 +303,35 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
   return results;
 }
 
+interface ListedRow {
+  date: string;
+  amount: number;
+  description: string;
+  time?: string | null | undefined;
+  balanceAfter?: number | null | undefined;
+}
+
+/**
+ * Does a run of rows, counted once, take the balance from the row before it in the list to the row after it?
+ * Every balance there has to follow from the one beside it, the list oldest first or newest first, the
+ * balance held or owed; and one of them by the amount of a row of the run, or it says nothing of that.
+ */
+function stepsOnce(before: ListedRow | undefined, run: readonly ListedRow[], after: ListedRow | undefined): boolean {
+  const list = [...(before ? [before] : []), ...run, ...(after ? [after] : [])];
+  return [false, true].some((newestFirst) =>
+    [1, -1].some((sense) => {
+      let shown = false;
+      for (let i = 1; i < list.length; i++) {
+        const [earlier, later] = newestFirst ? [list[i]!, list[i - 1]!] : [list[i - 1]!, list[i]!];
+        if (earlier.balanceAfter == null || later.balanceAfter == null) continue;
+        if (toMinor(earlier.balanceAfter) + sense * toMinor(later.amount) !== toMinor(later.balanceAfter)) return false;
+        if (run.includes(later)) shown = true;
+      }
+      return shown;
+    }),
+  );
+}
+
 /** As many rows as the part two pictures of a long screenshot share can hold. */
 const OVERLAP_ROWS = 8;
 
@@ -310,11 +339,12 @@ const OVERLAP_ROWS = 8;
  * Rows read twice where two parts of a long screenshot overlap (./images.ts, `prepareImage`): a run of
  * rows with the same run straight after it, by day, amount and words (and time, when both have one).
  * `again` are the places of the second run's rows:
- * - `proven`, when each has the balance its twin has and the run moves money: a payment made twice moves
- *   the balance twice;
- * - else only possible (two coffees on one day read the same), and never when the balances differ.
+ * - `proven`, when each has the balance its twin has, the run moves money, and the balances around it show
+ *   that they move with each payment (`stepsOnce`): a payment made twice moves such a balance twice;
+ * - else only possible (two coffees on one day read the same), and never when the balances differ. Some
+ *   lists print the balance at the end of the day on each of its rows: two coffees have the same one there.
  */
-export function overlappingRows(rows: readonly { date: string; amount: number; description: string; time?: string | null | undefined; balanceAfter?: number | null | undefined }[]): { at: number; proven: boolean }[] {
+export function overlappingRows(rows: readonly ListedRow[]): { at: number; proven: boolean }[] {
   const out: { at: number; proven: boolean }[] = [];
   const twins = (a: (typeof rows)[number], b: (typeof rows)[number]) =>
     a.date === b.date && toMinor(a.amount) === toMinor(b.amount) && (!a.time || !b.time || a.time.slice(0, 5) === b.time.slice(0, 5)) && (a.description === b.description || similarity(a.description, b.description) >= 0.8) && !(a.balanceAfter != null && b.balanceAfter != null && toMinor(a.balanceAfter) !== toMinor(b.balanceAfter));
@@ -327,7 +357,7 @@ export function overlappingRows(rows: readonly { date: string; amount: number; d
     }
     const pairs = Array.from({ length: run }, (_, j) => [rows[i + j]!, rows[i + run + j]!] as const);
     const moved = pairs.reduce((s, [a]) => s + toMinor(a.amount), 0);
-    const proven = moved !== 0 && pairs.every(([a, b]) => a.balanceAfter != null && b.balanceAfter != null);
+    const proven = moved !== 0 && pairs.every(([a, b]) => a.balanceAfter != null && b.balanceAfter != null) && stepsOnce(rows[i - 1], rows.slice(i, i + run), rows[i + 2 * run]);
     for (let j = 0; j < run; j++) out.push({ at: i + run + j, proven });
     i += 2 * run;
   }

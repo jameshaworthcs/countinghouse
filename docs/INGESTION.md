@@ -590,9 +590,11 @@ on every import):
 - **Overlapping tiles.** Long scrolling screenshots are cut into overlapping tiles, and rows in the
   overlaps are reported once. A reader can still give one twice, so on a screenshot read in parts a run
   of rows with the same run straight after it (day, amount, words, and time when shown;
-  `overlappingRows`, `ingest/dedup.ts`) is looked at: with the same balance after each, it is one row read
-  twice, left out the second time with a note naming it; with different balances, two payments; with
-  no balances, it is marked for you to check, and nothing is left out (two coffees in a day read the same).
+  `overlappingRows`, `ingest/dedup.ts`) is looked at. With the same balance after each, and balances
+  around them that show each payment moving it once, it is one row read
+  twice, left out the second time with a note naming it. With different balances, it is two payments. With
+  no balances, or ones that do not show that (some lists print the day's closing balance on each of its rows, so two
+  coffees in a day have the same one), it is marked for you to check, and nothing is left out.
 - **Only this account's movements** (`extract-9`). Apps have lists with dates and amounts that are
   not the account's movements: a history of prizes, interest, dividends or bonuses, bond or
   certificate numbers, scheduled payments, payees. Such a list usually repeats what the account's

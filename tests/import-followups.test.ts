@@ -123,10 +123,27 @@ describe('the seam in a long screenshot', () => {
     expect(at(b!, c!, a!, b!)).toEqual([]);
     // Two of one payment move the balance twice; one read twice has the same balance after it.
     expect(at(['2026-09-02', 'CORNER CAFE', -3.5, 96.5], ['2026-09-02', 'CORNER CAFE', -3.5, 93])).toEqual([]);
-    expect(at(['2026-09-02', 'CORNER CAFE', -3.5, 96.5], ['2026-09-02', 'CORNER CAFÉ', -3.5, 96.5])).toEqual([[1, true]]);
+    const [grocer, cafe, again, rail]: [Row, Row, Row, Row] = [['2026-09-01', 'EXAMPLE GROCER', -12.5, 100], ['2026-09-02', 'CORNER CAFE', -3.5, 96.5], ['2026-09-02', 'CORNER CAFÉ', -3.5, 96.5], ['2026-09-03', 'EXAMPLE RAIL', -20, 76.5]];
+    expect(at(grocer, cafe, again)).toEqual([[2, true]]);
+    expect(at(rail, cafe, again, grocer)).toEqual([[2, true]]);
+    expect(at(cafe, rail, again, rail)).toEqual([[2, true], [3, true]]);
+    // What is owed on a card goes up as it is spent on.
+    expect(at(['2026-09-01', 'EXAMPLE GROCER', -12.5, 100], ['2026-09-02', 'CORNER CAFE', -3.5, 103.5], ['2026-09-02', 'CORNER CAFE', -3.5, 103.5])).toEqual([[2, true]]);
     // In and out again, twice, comes back to the same balances: not proven.
     expect(at(['2026-09-02', 'IN', 5, 105], ['2026-09-02', 'OUT', -5, 100], ['2026-09-02', 'IN', 5, 105], ['2026-09-02', 'OUT', -5, 100])).toEqual([[2, false], [3, false]]);
     expect(overlappingRows([{ ...rows(b!)[0]!, time: '09:00' }, { ...rows(b!)[0]!, time: '14:30' }])).toEqual([]);
+  });
+
+  it('is not proven by a balance that is the day’s, not the row’s: two coffees have the same one', () => {
+    const at = (...list: Row[]) => overlappingRows(rows(...list)).map((x) => [x.at, x.proven]);
+    const [grocer, cafe, rail]: [Row, Row, Row] = [['2026-09-01', 'EXAMPLE GROCER', -12.5, 103.5], ['2026-09-02', 'CORNER CAFE', -3.5, 96.5], ['2026-09-03', 'EXAMPLE RAIL', -20, 76.5]];
+    expect(at(grocer, cafe, cafe, rail)).toEqual([[2, false]]);
+    expect(at(rail, cafe, cafe, grocer)).toEqual([[2, false]]);
+    // The row after it follows from the day's balance as it would from the row's: that shows nothing.
+    expect(at(cafe, cafe, rail)).toEqual([[1, false]]);
+    expect(at(cafe, cafe)).toEqual([[1, false]]);
+    // Another payment of that day has its balance too.
+    expect(at(['2026-09-01', 'EXAMPLE GROCER', -12.5, 110], ['2026-09-02', 'CORNER CAFE', -3.5, 96.5], ['2026-09-02', 'CORNER CAFE', -3.5, 96.5], ['2026-09-02', 'CORNER SHOP', -6.5, 96.5])).toEqual([[2, false]]);
   });
 
   const long = (height: number, shade: string) => sharp({ create: { width: 100, height, channels: 3, background: shade } }).png().toBuffer();
@@ -140,6 +157,14 @@ describe('the seam in a long screenshot', () => {
     expect(app.svc.readiness(r).reasons).toContain('1 row the reader was unsure of');
     const short = await app.upload('IMG_0002.png', await long(200, '#222'), 'everyday');
     expect(short.draft!.sections[0]!.transactions.every((t) => t.uncertain === undefined)).toBe(true);
+  });
+
+  it('two payments of a day whose balance is on each of its rows are both kept, and marked for you', async () => {
+    reading = shows(['2026-09-01', 'EXAMPLE GROCER', -12.5, 103.5], ['2026-09-02', 'CORNER CAFE', -3.5, 96.5], ['2026-09-02', 'CORNER CAFE', -3.5, 96.5], ['2026-09-03', 'EXAMPLE RAIL', -20, 76.5]);
+    const r = await app.upload('IMG_0001.png', await long(400, '#111'), 'everyday');
+    expect(r.draft!.sections[0]!.transactions.map((t) => [t.description, t.include, Boolean(t.uncertain)])).toEqual([['EXAMPLE GROCER', true, false], ['CORNER CAFE', true, false], ['CORNER CAFE', true, true], ['EXAMPLE RAIL', true, false]]);
+    expect(r.draft!.notes.join(' ')).not.toMatch(/read twice/);
+    expect(app.svc.readiness(r).ready).toBe(false);
   });
 
   it('a row its balance proves was read twice is left out, and said, however often it is drafted', async () => {
