@@ -8,7 +8,7 @@ import path from 'node:path';
 import type { AbstractTool, ProviderMeta } from '../../shared/providers';
 import type { InferenceProvenance, Settings } from '../../shared/schema';
 import type { SessionRecord } from '../../shared/sessions';
-import { claudeChoice, reasoningOf, resolveFallbackTarget, resolveTask, TASKS, type ProviderSummaryForTask, type TaskChoice, type TaskKind } from '../../shared/tasks';
+import { fallbackTargetFor, reasoningOf, resolveTask, TASKS, type ProviderSummaryForTask, type TaskChoice, type TaskKind } from '../../shared/tasks';
 import type { InferenceConfig } from '../inference';
 import { isDestinationApproved, ModelRegistry } from '../models/registry';
 import { isFallbackEligibleError, ModelRuntime } from '../models/runtime';
@@ -124,11 +124,15 @@ export function sessionEngine(c: TaskChoice, tools: AgentTool[], meta?: Provider
   return { engine: c.engine, model: c.model, ...(reasoning === 'toggle' ? { thinking: c.thinking } : reasoning === 'none' ? {} : { effort: c.effort }), tools: tools.filter((t) => abstractToolsOf([t]).every((a) => can.includes(a))) };
 }
 
-/** Resolve the TaskChoice for a task's configured fallback target, if any. */
+/**
+ * The model that stands in for a task's own, as Settings → Models has it now, or null. `c` is what the
+ * work started with; the owner may have changed or cleared the fallback since, and then nothing stands in:
+ * work never goes to a provider that is not chosen at the moment it would be sent.
+ */
 export function fallbackChoiceOf(task: TaskKind, c: TaskChoice, settings?: Pick<Settings, 'models'>, summaries?: ProviderSummaryForTask[]): TaskChoice | null {
   if (!c.fallback) return null;
-  const target = resolveFallbackTarget(task, settings?.models.tasks[task]);
-  if (!target) return claudeChoice(task);
+  const target = fallbackTargetFor(task, c.engine, settings?.models.tasks[task], summaries?.length ? summaries : undefined);
+  if (!target) return null;
   if (summaries?.length) {
     const resolved = resolveTask(
       task,

@@ -478,7 +478,9 @@ export class AskService extends EventEmitter {
       try {
         await this.run(c, t, model, signal);
       } catch (err) {
-        const fb = preFallback;
+        // Still chosen: cleared or changed while the question ran, nothing stands in.
+        const live = preFallback ? fallbackChoiceOf('ask', preChoice, this.store.settings, preSummaries) : null;
+        const fb = live && preFallback && live.engine === preFallback.engine && live.model === preFallback.model ? preFallback : null;
         const fbProvider = fb ? this.models.registry.get(fb.engine) : undefined;
         const fbOk = Boolean(
           fb &&

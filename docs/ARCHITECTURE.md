@@ -619,8 +619,10 @@ the task allows.
   What a provider declares decides what it is offered and what is recorded: thinking or effort, the
   tools it is given, what its session says, and which other providers can stand in for it
   (`fallbackTargetFor`: any other that fits the task, for any primary). An older yes/no fallback means
-  Claude, for a local primary only. A stand-in's destination is checked when it runs, against the
-  settings as they are then; not approved, the first failure stands and nothing is sent.
+  Claude, for a local primary only. The stand-in is the one the settings have when it would run
+  (`fallbackChoiceOf`), for a job, a receipt, an import and a question alike: cleared or changed to none
+  while the first model worked, nothing stands in. Its destination is checked then too. Not chosen, or not
+  approved, the first failure stands and nothing is sent.
 
 ## Ingestion pipeline
 
