@@ -429,24 +429,53 @@ function History() {
   );
 }
 
+/** What became of the imports that several at once did not do (`Outcomes` in ingest/service.ts). */
+interface Outcomes {
+  skipped: { id: string; reasons: string[] }[];
+  failed: { id: string; fileName: string; error: string }[];
+}
+
+const needALook = (r: Outcomes) => (r.skipped.length ? `, ${r.skipped.length} ${r.skipped.length === 1 ? 'needs' : 'need'} a look` : '');
+
+/** Imports that failed when several were done at once, and why. */
+function NotDone({ title, failed }: { title: string; failed: Outcomes['failed'] }) {
+  if (!failed.length) return null;
+  return (
+    <Callout tone="bad" className="mx-5 mb-3" title={title}>
+      <ul className="list-disc pl-4">
+        {failed.map((f) => (
+          <li key={f.id}>
+            <Link to={`/import/${f.id}`} className="text-accent hover:underline">
+              {f.fileName}
+            </Link>
+            : {f.error}
+          </li>
+        ))}
+      </ul>
+    </Callout>
+  );
+}
+
 export default function Import() {
   const q = useApi<ImportListResponse>(['imports'], '/imports', { refetchInterval: 5000 });
   const { data } = useAppData();
   const toast = useToast();
-  const commitReady = useApiMutation(() => api<{ committed: string[]; skipped: { id: string }[]; failed: { id: string; fileName: string; error: string }[] }>('/imports/commit-ready', { method: 'POST' }), {
+  const commitReady = useApiMutation(() => api<{ committed: string[] } & Outcomes>('/imports/commit-ready', { method: 'POST' }), {
     onSuccess: (r) =>
       toast({
         tone: r.failed.length ? 'bad' : 'good',
-        text: `${plural(r.committed.length, 'import')} committed${r.skipped.length ? `, ${r.skipped.length} ${r.skipped.length === 1 ? 'needs' : 'need'} a look` : ''}${r.failed.length ? `, ${r.failed.length} could not be committed` : ''}`,
+        text: `${plural(r.committed.length, 'import')} committed${needALook(r)}${r.failed.length ? `, ${r.failed.length} could not be committed` : ''}`,
       }),
     onError: () => undefined,
   });
   // Said until they are tried again: which could not be committed, and why. Each still waits below.
-  const failed = commitReady.data?.failed.filter((f) => q.data?.pending.some((p) => p.id === f.id)) ?? [];
-  const dismissAll = useApiMutation(() => api<{ dismissed: string[] }>('/imports/dismiss-nothing-new', { method: 'POST' }), {
-    onSuccess: (r) => toast({ tone: 'good', text: `${plural(r.dismissed.length, 'file')} with nothing new filed with your documents` }),
+  const still = (f: { id: string }) => q.data?.pending.some((p) => p.id === f.id);
+  const failed = commitReady.data?.failed.filter(still) ?? [];
+  const dismissAll = useApiMutation(() => api<{ dismissed: string[] } & Outcomes>('/imports/dismiss-nothing-new', { method: 'POST' }), {
+    onSuccess: (r) => toast({ tone: r.failed.length ? 'bad' : 'good', text: `${plural(r.dismissed.length, 'file')} with nothing new filed with your documents${needALook(r)}${r.failed.length ? `, ${r.failed.length} could not be filed` : ''}` }),
     onError: () => undefined,
   });
+  const notFiled = dismissAll.data?.failed.filter(still) ?? [];
   const pending = q.data?.pending ?? [];
   const ready = pending.filter((p) => p.readiness?.ready).length;
   const nothingNew = pending.filter((p) => p.status === 'review' && p.nothingNew).length;
@@ -477,22 +506,11 @@ export default function Import() {
               ) : undefined
             }
           >
-            {(failed.length > 0 || commitReady.error || dismissAll.error) && (
-              <Callout tone="bad" className="mx-5 mb-3" title={failed.length ? `${plural(failed.length, 'import')} could not be committed` : commitReady.error ? 'Not every import was committed' : 'Not every file was filed'}>
-                {failed.length > 0 ? (
-                  <ul className="list-disc pl-4">
-                    {failed.map((f) => (
-                      <li key={f.id}>
-                        <Link to={`/import/${f.id}`} className="text-accent hover:underline">
-                          {f.fileName}
-                        </Link>
-                        : {f.error}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  `${(commitReady.error ?? dismissAll.error)!.message} What is still waiting is below.`
-                )}
+            <NotDone title={`${plural(failed.length, 'import')} could not be committed`} failed={failed} />
+            <NotDone title={`${plural(notFiled.length, 'file')} could not be filed`} failed={notFiled} />
+            {(commitReady.error ?? dismissAll.error) && (
+              <Callout tone="bad" className="mx-5 mb-3" title={commitReady.error ? 'Not every import was committed' : 'Not every file was filed'}>
+                {(commitReady.error ?? dismissAll.error)!.message} What is still waiting is below.
               </Callout>
             )}
             <ul className="divide-y divide-line border-t border-line">

@@ -14,7 +14,7 @@ import { choose, chosen, edit, editSection, EMPTY_REVIEW, isChecking, isDirty, k
 const row = (key: string, amount: number, extra: Partial<DraftTransaction> = {}): DraftTransaction => ({ key, include: true, status: 'new', date: '2026-09-01', amount, description: `ROW ${key}`, ...extra });
 const section = (extra: Partial<DraftSection> = {}): DraftSection => ({ key: 's0', detected: {}, target: { mode: 'skip' }, currency: 'GBP', recordBalance: true, balance: 250, readBalance: 250, balanceDate: '2026-09-20', recordHoldings: false, holdings: [], transactions: [row('s0-t0', -5), row('s0-t1', -6)], ...extra });
 const draft = (...sections: DraftSection[]): Draft => DraftSchema.parse({ documentType: 'bank_statement', sections, figures: [], notes: [] });
-const copy = (revision: number, d: Draft | undefined, runId = 'run_1', status: ServerCopy['status'] = 'review'): ServerCopy => ({ status, revision, runId, ...(d ? { draft: d } : {}) });
+const copy = (revision: number, d: Draft | undefined, runId = 'run_1', status: ServerCopy['status'] = 'review', draftRunId?: string): ServerCopy => ({ status, revision, runId, ...(draftRunId !== undefined ? { draftRunId } : {}), ...(d ? { draft: d } : {}) });
 const to = (accountId: string): DraftSection['target'] => ({ mode: 'existing', accountId });
 const s0 = (s: ReviewState) => s.draft!.sections[0]!;
 
@@ -50,6 +50,10 @@ describe('the review page’s copy of a draft', () => {
     // Its rows are still the earlier reading's, which the server is told.
     expect(kept.readingId).toBe('run_1');
     expect(receive(kept, fresh)).toBe(kept);
+    // Saved, they still are: only the import says so, as the latest reading is the other one.
+    const saved = savedAs(kept, copy(8, kept.draft!, 'run_2', 'review', 'run_1'), kept.edits);
+    expect([isDirty(saved), saved.readingId, saved.base!.runId]).toEqual([false, 'run_1', 'run_2']);
+    expect(load(shown, copy(9, server, 'run_2', 'review', '')).readingId).toBe('');
     // Changed elsewhere, with the same reading: asked too.
     expect(receive(mine, copy(5, draft(section({ balance: 1 }))))).toMatchObject({ newer: 'draft', base: { revision: 4 } });
   });

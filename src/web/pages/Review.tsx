@@ -555,7 +555,7 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
               <Checkbox checked={section.recordBalance} onChange={(v) => set({ recordBalance: v })} label={<span className="font-medium text-ink">Record the {market ? 'value' : 'balance'}</span>} />
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <Field label={market ? 'Value' : 'Balance'} hint={type && ACCOUNT_TYPE_META[type].liability ? 'Money owed is negative' : undefined}>
-                  <NumberInput signed value={section.balance} onValue={(v) => set({ balance: v, inCredit: undefined })} placeholder={section.transactions.length ? 'Balance shown in your app' : ''} />
+                  <NumberInput signed value={section.balance} onValue={(v) => onChange((s) => (v === s.balance ? s : { ...s, balance: v, balanceSetBy: 'user', inCredit: undefined }))} placeholder={section.transactions.length ? 'Balance shown in your app' : ''} />
                 </Field>
                 <Field label="On" hint={section.balanceDateSource ? DATE_SOURCE_LABEL[section.balanceDateSource] : undefined} error={section.balanceDateSource === 'upload' ? 'The date could not be read; set the date the screenshot was taken' : undefined}>
                   <Input type="date" value={section.balanceDate ?? ''} onChange={(e) => set({ balanceDate: e.target.value, balanceDateSource: 'manual' })} />
@@ -1290,7 +1290,8 @@ function MappingEditor({ rec, onApplied }: { rec: Rec; onApplied?: (r: ImportRec
   const [open, setOpen] = useState(!drafted);
   const [profile, setProfile] = useState<CsvProfile>(mapping.profile);
   const [saveAs, setSaveAs] = useState('');
-  const apply = useApiMutation(() => api<ImportRecord>(`/imports/${rec.id}/mapping`, { body: { profile, ...(saveAs.trim() ? { saveAs: saveAs.trim() } : {}) } }), {
+  const apply = useApiMutation(() => api<ImportRecord>(`/imports/${rec.id}/mapping`, { body: { importId: rec.id, revision: rec.revision ?? 0, profile, ...(saveAs.trim() ? { saveAs: saveAs.trim() } : {}) } }), {
+    onError: () => undefined,
     onSuccess: (r) => {
       toast({ tone: 'good', text: 'Mapping applied' });
       setOpen(false);
@@ -1549,8 +1550,9 @@ function Reading({ rec }: { rec: Rec }) {
 
 function Retry({ rec }: { rec: Rec }) {
   const sys = useApi<SystemResponse>(['system'], '/system');
-  const [engine, setEngine] = useState('auto');
-  const [model, setModel] = useState('');
+  // As it was asked for last time: one interrupted, or that failed, is asked for again the same way.
+  const [engine, setEngine] = useState<string>(rec.readOptions?.engine ?? 'auto');
+  const [model, setModel] = useState(rec.readOptions?.model ?? '');
   const sheetRead = /spreadsheet|ms-excel/.test(rec.document.mediaType) && byModel(rec.extraction.engine);
   const retry = useApiMutation(() => api(`/imports/${rec.id}/reprocess`, { body: { engine, ...(model ? { model } : {}), ...(sheetRead ? { readAs: 'document' } : {}) } }));
   const isDoc = rec.document.mediaType.startsWith('image/') || rec.document.mediaType === 'application/pdf' || sheetRead;
@@ -1672,13 +1674,13 @@ function Review({ id }: { id: string }) {
     const request = ++requests.current;
     const sent = { ...section, target };
     setReview((s) => choose(s, section.key, target, request));
-    void api<DraftSection>(`/imports/${id}/sections/redraft`, { body: { importId: id, section: sent } }).then(
+    void api<DraftSection>(`/imports/${id}/sections/redraft`, { body: { importId: id, runId: review.readingId, section: sent } }).then(
       (answer) => setReview((s) => accountChecked(s, section.key, request, sent, answer)),
       (err: Error) => setReview((s) => notChecked(s, section.key, request, err.message)),
     );
   };
   /** The draft as you have it, for the copy of this import, and the reading of it, you made it from. */
-  const sent = () => ({ importId: id, revision: review.base?.revision ?? 0, ...(review.readingId ? { runId: review.readingId } : {}), draft });
+  const sent = () => ({ importId: id, revision: review.base?.revision ?? 0, runId: review.readingId, draft });
   const commit = useApiMutation((_edits: number) => api<ImportRecord>(`/imports/${id}/commit`, { body: sent() }), {
     onSuccess: (r) => {
       toast({ tone: 'good', text: `Committed: ${r.result?.transactionsAdded ?? 0} transactions${r.result?.transactionsDetailed?.length ? `, details on ${plural(r.result.transactionsDetailed.length, 'recorded payment')}` : ''}${r.result?.balancesAdded ? ', balance' : ''}${r.result?.holdingsAdded ? ', holdings' : ''}` });

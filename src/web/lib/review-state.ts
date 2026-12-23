@@ -5,12 +5,12 @@
 
 import type { Draft, DraftSection, DraftTransaction, ImportRecord } from '../../shared/schema';
 
-export type ServerCopy = Pick<ImportRecord, 'status' | 'revision' | 'runId' | 'draft'>;
+export type ServerCopy = Pick<ImportRecord, 'status' | 'revision' | 'runId' | 'draftRunId' | 'draft'>;
 
 export interface ReviewState {
   draft: Draft | null;
-  /** The reading `draft`'s rows are from. */
-  readingId: string | undefined;
+  /** The reading `draft`'s rows are from: the latest, unless you kept your changes over it (empty: from before readings had ids). */
+  readingId: string;
   /** The server's copy `draft` was made from, or was last checked against. */
   base: { revision: number; runId: string | undefined; draft: Draft } | null;
   /** How many changes you have made, and how many of them are saved. */
@@ -24,7 +24,10 @@ export interface ReviewState {
   unchecked: Record<string, string>;
 }
 
-export const EMPTY_REVIEW: ReviewState = { draft: null, readingId: undefined, base: null, edits: 0, saved: 0, newer: null, checking: {}, unchecked: {} };
+export const EMPTY_REVIEW: ReviewState = { draft: null, readingId: '', base: null, edits: 0, saved: 0, newer: null, checking: {}, unchecked: {} };
+
+/** The reading the server's draft has its rows from. */
+const readingOf = (rec: ServerCopy) => rec.draftRunId ?? rec.runId ?? '';
 
 export const isDirty = (s: ReviewState) => s.edits !== s.saved;
 
@@ -67,7 +70,7 @@ export function withServerLinks(local: Draft, server: Draft, base: Draft): Draft
 /** The server's copy, in place of this one and any changes to it. Answers still on their way are for the old one. */
 export function load(s: ReviewState, rec: ServerCopy): ReviewState {
   if (!rec.draft) return s;
-  return { draft: rec.draft, readingId: rec.runId, base: { revision: rec.revision ?? 0, runId: rec.runId, draft: rec.draft }, edits: s.edits, saved: s.edits, newer: null, checking: {}, unchecked: {} };
+  return { draft: rec.draft, readingId: readingOf(rec), base: { revision: rec.revision ?? 0, runId: rec.runId, draft: rec.draft }, edits: s.edits, saved: s.edits, newer: null, checking: {}, unchecked: {} };
 }
 
 /**
@@ -86,7 +89,7 @@ export function receive(s: ReviewState, rec: ServerCopy): ReviewState {
   if (revision === s.base.revision) return s;
   if (rec.runId !== s.base.runId) return { ...s, newer: 'reading' };
   // With the links it has now, is the copy these changes were made on the server's?
-  if (same(withServerLinks(s.base.draft, rec.draft, s.base.draft), rec.draft)) return { ...keepMine(s, rec), draft: s.readingId === rec.runId ? withServerLinks(s.draft, rec.draft, s.base.draft) : s.draft };
+  if (same(withServerLinks(s.base.draft, rec.draft, s.base.draft), rec.draft)) return { ...keepMine(s, rec), draft: s.readingId === readingOf(rec) ? withServerLinks(s.draft, rec.draft, s.base.draft) : s.draft };
   return { ...s, newer: 'draft' };
 }
 
@@ -110,7 +113,7 @@ export function editSection(s: ReviewState, key: string, change: (x: DraftSectio
 export function savedAs(s: ReviewState, rec: ServerCopy, edits: number): ReviewState {
   if (!rec.draft) return s;
   if (s.edits === edits) return load(s, rec);
-  return { ...keepMine(s, rec), readingId: rec.runId, saved: edits };
+  return { ...keepMine(s, rec), readingId: readingOf(rec), saved: edits };
 }
 
 /** Refused, but your draft was kept with something marked on it: the server's copy is yours, and comes in as it is. */
