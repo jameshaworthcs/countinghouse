@@ -164,6 +164,31 @@ function expandYear(y: number, pivotYear?: number): number {
   return candidates.reduce((best, c) => (Math.abs(c - pivot) < Math.abs(best - pivot) ? c : best));
 }
 
+/** A date written as three numbers with the year last: "03/04/2026", "3-4-26", "03.04.2026 10:15". */
+const NUMERIC_DATE = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?:\s.*)?$/;
+
+/**
+ * Which way round a file writes its numeric dates, decided once for all of them: a file is day first
+ * or month first throughout, so one date that can only be read one way (13/01/2026, 01/13/2026) says
+ * how to read the rest ("03/04/2026" beside "01/13/2026" is 4 March). Day first when none can tell.
+ * `conflicts` counts dates that can only be read the other way: the file mixes the two, or is damaged.
+ */
+export function detectDateOrder(values: Iterable<string | null | undefined>): { order: 'DMY' | 'MDY'; ambiguous: boolean; conflicts: number } {
+  let numeric = 0;
+  let dayFirst = 0;
+  let monthFirst = 0;
+  for (const v of values) {
+    const m = NUMERIC_DATE.exec((v ?? '').replace(/\u00a0/g, ' ').trim());
+    if (!m) continue;
+    numeric++;
+    const [a, b] = [+m[1]!, +m[2]!];
+    if (a > 12 && b <= 12) dayFirst++;
+    else if (b > 12 && a <= 12) monthFirst++;
+  }
+  const order = monthFirst > dayFirst ? 'MDY' : 'DMY';
+  return { order, ambiguous: numeric > 0 && !dayFirst && !monthFirst, conflicts: order === 'MDY' ? dayFirst : monthFirst };
+}
+
 /**
  * Parse the date formats UK banks and apps actually use. Day-first by default: "03/04/2026" is
  * 3 April, never 4 March, unless `order` says otherwise.
@@ -208,7 +233,8 @@ export function parseFlexibleDate(
     if (order === 'MDY') return makeDate(year, a, b);
     if (order === 'YMD') return makeDate(expandYear(a, opts.pivotYear), b, c);
     // DMY (UK). In auto mode, if the first number can't be a day-of-month-with-this-month
-    // combination but the swap can, accept the swap (e.g. 09/26/2026 from a US-format export).
+    // combination but the swap can, accept the swap (e.g. 09/26/2026 from a US-format export). Only
+    // for a date on its own: a file's are read one way throughout (`detectDateOrder`).
     const dmy = makeDate(year, b, a);
     if (dmy) return dmy;
     return order === 'auto' ? makeDate(year, a, b) : null;

@@ -7,7 +7,7 @@
 
 import { ChevronDown, ChevronRight, Ellipsis, FileSearch, Link2, Pencil, TriangleAlert, Wand2 } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { DraftLinkView } from '../../shared/api';
 import { describeDetail, describeDifference } from '../../shared/detail';
 import { isReinvested } from '../../shared/review';
@@ -19,8 +19,9 @@ import { applyRule, categoriseTicked, groupRows, recordedLine, rowsOnScreen, sug
 import { nextSelection, type Anchor } from '../lib/selection';
 import { useShiftHold } from '../lib/useSelection';
 import { LinkDialog, LinkLine } from './DraftLinks';
+import { PrivateText } from './Private';
 import { CategorySelect } from './TransactionList';
-import { Button, Callout, Checkbox, Dialog, Field, Input, Kbd, Money, NumberInput, tableClasses, useMediaQuery, useToast, type ClickModifiers } from './ui';
+import { Button, Callout, Checkbox, Dialog, Field, Input, Kbd, Money, NumberInput, tableClasses, useToast, type ClickModifiers } from './ui';
 
 /** What a section's rows need to show and change their transfer links (components/DraftLinks.tsx). */
 export interface Linking {
@@ -121,7 +122,7 @@ function RuleDialog({ row, onClose, onMade }: { row: DraftTransaction; onClose: 
         }}
       >
         <Field label="When the description holds" hint={<span className="sensitive">{row.description}</span>} error={words && !inRow ? 'This row’s description does not hold that' : undefined}>
-          <Input value={value} onChange={(e) => setValue(e.target.value)} maxLength={200} className="sensitive" />
+          <Input value={value} onChange={(e) => setValue(e.target.value)} maxLength={200} className="sensitive" data-autofocus />
         </Field>
         <Field label="Give it">
           <CategorySelect value={category} onChange={setCategory} allowEmpty={!category} placeholder="Choose a category" direction={row.amount > 0 ? 'in' : 'out'} />
@@ -230,6 +231,8 @@ const ROW_FOCUS = 'scroll-mt-4 scroll-mb-32 focus-visible:-outline-offset-2';
 function TxRow({ t, currency, flags, categorised, linking, onChange, onTick, onRule, onLook, current, onFocus, wide, showYear }: RowProps) {
   const [editing, setEditing] = useState(false);
   const name = t.payee ?? t.description;
+  /** The document's own words, where the payee is not them already. */
+  const said = Boolean(t.payee) && t.payee!.toLowerCase() !== t.description.toLowerCase();
   // A row that fills in a recorded payment is doing something, though it is not recorded again.
   const muted = !t.include && !t.adds?.include;
   const tick = <Checkbox checked={t.include} onChange={(_, mods) => onTick(mods)} ariaLabel={`Record ${name}, ${formatDate(t.date)}`} className="py-1" />;
@@ -257,11 +260,23 @@ function TxRow({ t, currency, flags, categorised, linking, onChange, onTick, onR
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline justify-between gap-3">
             <span className={cn('min-w-0 truncate text-sm font-medium', muted ? 'text-ink-3' : 'text-ink')}>{name}</span>
-            {!editing && amount}
+            <span className="flex shrink-0 items-baseline gap-3">
+              {t.balanceAfter !== undefined && (
+                <span className="hidden text-xs text-ink-3 sm:inline">
+                  balance <Money value={t.balanceAfter} currency={currency} />
+                </span>
+              )}
+              {!editing && amount}
+            </span>
           </div>
           <div className="mt-1 flex items-center gap-2">
-            <span className="shrink-0 text-xs text-ink-3 tabular-nums">{formatDate(t.date, { year: showYear })}</span>
-            <div className="min-w-0 flex-1">{category}</div>
+            <span className="shrink-0 text-xs text-ink-3 tabular-nums">
+              {formatDate(t.date, { year: showYear })}
+              {t.detail?.time && <span className="hidden sm:inline"> {t.detail.time.slice(0, 5)}</span>}
+            </span>
+            {/* With room beside a document, the words it prints are there to check too; on a phone the category has the line. */}
+            <span className="hidden min-w-0 flex-1 truncate text-xs text-ink-3 sm:block">{said && <PrivateText>{t.description}</PrivateText>}</span>
+            <div className="min-w-0 flex-1 sm:w-60 sm:flex-none">{category}</div>
             <div className="-mr-2">{menu}</div>
           </div>
           {editing && (
@@ -291,7 +306,11 @@ function TxRow({ t, currency, flags, categorised, linking, onChange, onTick, onR
         </td>
         <td className={cn(cell, 'pt-3 [overflow-wrap:anywhere]')}>
           <div className={cn('font-medium', muted ? 'text-ink-3' : 'text-ink')}>{name}</div>
-          {t.payee && t.payee.toLowerCase() !== t.description.toLowerCase() && <div className="text-xs text-ink-3">{t.description}</div>}
+          {said && (
+            <div className="text-xs text-ink-3">
+              <PrivateText>{t.description}</PrivateText>
+            </div>
+          )}
           <RowNotes t={t} flags={flags} linking={linking} />
         </td>
         <td className={cell}>{category}</td>
@@ -342,8 +361,27 @@ function GroupLine({ wide, children }: { wide: boolean; children: ReactNode }) {
   );
 }
 
+/** A table from this width of its own room: under it a description breaks mid-word, so each row takes two lines. */
+const TABLE_FROM = 760;
+
+/** Whether an element has at least this much room, whatever the window's size: it may be beside a document. Null until measured. */
+function useRoom(from: number): [React.RefObject<HTMLDivElement | null>, boolean | null] {
+  const ref = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState<boolean | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setRoom(el.getBoundingClientRect().width >= from);
+    measure();
+    const seen = new ResizeObserver(measure);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [from]);
+  return [ref, room];
+}
+
 export function ReviewRows({ section, flags, categorised, linking, onChange, onLook, focusFirst = false }: { /** Arrived by the keyboard: its first row has the focus, ready for j and k. */ focusFirst?: boolean; section: DraftSection; flags: Map<string, string[]>; categorised: boolean; linking: Linking; onChange: (change: (s: DraftSection) => DraftSection) => void; onLook: ((t: Row) => void) | undefined }) {
-  const wide = useMediaQuery('(min-width: 768px)');
+  const [pane, wide] = useRoom(TABLE_FROM);
   const [open, setOpen] = useState(false);
   const [bulk, setBulk] = useState<string | undefined>();
   const [rule, setRule] = useState<DraftTransaction | null>(null);
@@ -398,10 +436,11 @@ export function ReviewRows({ section, flags, categorised, linking, onChange, onL
 
   const first = useRef(focusFirst);
   useEffect(() => {
-    if (!first.current) return;
+    // Not before the rows are laid out: a row drawn again as a table's loses the focus.
+    if (!first.current || wide === null) return;
     first.current = false;
     list.current?.querySelector<HTMLElement>('[data-row]')?.focus({ preventScroll: true });
-  }, []);
+  }, [wide]);
 
   const row = (t: Row) => (
     <TxRow
@@ -417,7 +456,7 @@ export function ReviewRows({ section, flags, categorised, linking, onChange, onL
       onLook={onLook && t.sourcePage !== undefined ? () => onLook(t) : undefined}
       current={t.key === current}
       onFocus={() => setAt(t.key)}
-      wide={wide}
+      wide={Boolean(wide)}
       showYear={showYear}
     />
   );
@@ -425,7 +464,7 @@ export function ReviewRows({ section, flags, categorised, linking, onChange, onL
     <>
       {groups.fresh.map(row)}
       {groups.possible.length > 0 && (
-        <GroupLine wide={wide}>
+        <GroupLine wide={Boolean(wide)}>
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-warn-ink">
             <TriangleAlert className="size-3.5 shrink-0" aria-hidden />
             {plural(groups.possible.length, 'possible duplicate')}: tick one only if it is a payment of its own
@@ -434,7 +473,7 @@ export function ReviewRows({ section, flags, categorised, linking, onChange, onL
       )}
       {groups.possible.map(row)}
       {groups.recorded.length > 0 && (
-        <GroupLine wide={wide}>
+        <GroupLine wide={Boolean(wide)}>
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
             <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="inline-flex items-center gap-1 py-0.5 text-[13px] font-medium text-ink-2 hover:text-ink">
               {open ? <ChevronDown className="size-4 text-ink-3" aria-hidden /> : <ChevronRight className="size-4 text-ink-3" aria-hidden />}
@@ -457,8 +496,20 @@ export function ReviewRows({ section, flags, categorised, linking, onChange, onL
       {open && groups.recorded.map(row)}
     </>
   );
+  const every = (label?: ReactNode) => (
+    <Checkbox
+      checked={visible.every((t) => t.include)}
+      indeterminate={visible.some((t) => t.include) && !visible.every((t) => t.include)}
+      onChange={(v) => {
+        anchor.current = undefined;
+        const shown = new Set(keys);
+        setRows((t) => (shown.has(t.key) ? ticked(t, v) : t));
+      }}
+      {...(label ? { label } : { ariaLabel: 'Record every row shown' })}
+    />
+  );
   return (
-    <div>
+    <div ref={pane}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="text-[13px] text-ink-2">
           <span className="font-semibold text-ink">{groups.fresh.length ? plural(groups.fresh.length, 'new transaction') : 'No new transactions'}</span>
@@ -468,7 +519,7 @@ export function ReviewRows({ section, flags, categorised, linking, onChange, onL
               · {formatDate(section.periodStart)} – {formatDate(section.periodEnd)}
             </span>
           )}
-          {wide && visible.length > 1 && (
+          {visible.length > 1 && (
             <span className="ml-2 hidden text-xs text-ink-3 pointer-fine:inline">
               <Kbd>j</Kbd> <Kbd>k</Kbd> move, <Kbd>Space</Kbd> ticks
             </span>
@@ -507,16 +558,7 @@ export function ReviewRows({ section, flags, categorised, linking, onChange, onL
               <thead>
                 <tr>
                   <th className={cn(tableClasses.th, 'px-2 pl-5')}>
-                    <Checkbox
-                      checked={visible.every((t) => t.include)}
-                      indeterminate={visible.some((t) => t.include) && !visible.every((t) => t.include)}
-                      onChange={(v) => {
-                        anchor.current = undefined;
-                        const shown = new Set(keys);
-                        setRows((t) => (shown.has(t.key) ? ticked(t, v) : t));
-                      }}
-                      ariaLabel="Record every row shown"
-                    />
+                    {every()}
                   </th>
                   <th className={cn(tableClasses.th, 'px-2')}>Date</th>
                   <th className={cn(tableClasses.th, 'px-2')}>Description</th>
@@ -530,8 +572,11 @@ export function ReviewRows({ section, flags, categorised, linking, onChange, onL
             )}
             <tbody>{body}</tbody>
           </table>
-        ) : (
-          <ul className="divide-y divide-line border-b border-line">{body}</ul>
+        ) : wide === null ? null : (
+          <ul className="divide-y divide-line border-b border-line">
+            {visible.length > 1 && <li className="px-5 py-1.5 text-[13px] text-ink-2">{every('Record every row shown')}</li>}
+            {body}
+          </ul>
         )}
       </div>
       {rule && <RuleDialog row={rule} onClose={() => setRule(null)} onMade={(r) => onChange((s) => applyRule(s, r))} />}

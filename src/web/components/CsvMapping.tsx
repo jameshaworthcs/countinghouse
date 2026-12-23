@@ -2,12 +2,12 @@
 // with its first rows read by them as you do.
 
 import { Pencil, TriangleAlert } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { ImportView } from '../../shared/api';
 import { isModelEngine } from '../../shared/providers';
 import type { CsvProfile, ImportRecord } from '../../shared/schema';
 import { api, useApiMutation } from '../lib/api';
-import { missingColumns, previewRows } from '../lib/csv-preview';
+import { missingColumns, previewDateOrder, previewRows } from '../lib/csv-preview';
 import { cn, formatDate, plural } from '../lib/format';
 import { Button, Callout, Card, Field, Input, Money, Select, TableScroll, tableClasses, useToast } from './ui';
 
@@ -45,6 +45,7 @@ const ROLE_LABELS: [Exclude<keyof CsvProfile['columns'], 'description'>, string]
 /** The first rows as the columns chosen would have them read, changing with each choice. */
 function Preview({ mapping, profile }: { mapping: NonNullable<ImportRecord['mapping']>; profile: CsvProfile }) {
   const rows = useMemo(() => previewRows(mapping.headers, mapping.sample, profile), [mapping, profile]);
+  const dates = useMemo(() => previewDateOrder(mapping.headers, mapping.sample, profile), [mapping, profile]);
   if (!rows.length) return null;
   const unread = rows.filter((r) => r.problem).length;
   const balances = rows.some((r) => r.balance !== null);
@@ -57,6 +58,7 @@ function Preview({ mapping, profile }: { mapping: NonNullable<ImportRecord['mapp
             <TriangleAlert className="size-3.5 shrink-0" aria-hidden /> {unread} of {plural(rows.length, 'row')} can’t be read this way
           </span>
         )}
+        {dates.unsure && <p className="w-full text-ink-3">These dates could be day or month first. They are shown day first, unless a later row in the file settles it: choose the date format if you know it.</p>}
       </div>
       <TableScroll label="The first rows as they will be read">
         <table className={tableClasses.table}>
@@ -86,6 +88,19 @@ function Preview({ mapping, profile }: { mapping: NonNullable<ImportRecord['mapp
       </TableScroll>
     </div>
   );
+}
+
+/**
+ * A select for each column of the description, and one to add another. Each is known by its place, not
+ * by what is chosen in it, so choosing keeps the keyboard where it is.
+ */
+export function descriptionSelects(parts: readonly string[], options: (taken: readonly string[]) => ReactNode, onChange: (i: number, value: string) => void): React.ReactElement[] {
+  return [...parts, ''].map((p, i) => (
+    <Select key={i} value={p} onChange={(e) => onChange(i, e.target.value)} aria-label={i ? `Description, column ${i + 1}` : 'Description'}>
+      <option value="">{i < parts.length ? 'Take this one out' : parts.length ? 'And another column…' : 'Choose a column'}</option>
+      {options(parts.filter((x) => x !== p))}
+    </Select>
+  ));
 }
 
 /**
@@ -157,12 +172,7 @@ export function CsvMapping({ rec, onApplied }: { rec: ImportView; onApplied?: (r
             ))}
             <div role="group" aria-label="Description" className="flex flex-col gap-1">
               <span className="text-[13px] font-medium text-ink-2">Description</span>
-              {[...parts, ''].map((p, i) => (
-                <Select key={`${i}-${p}`} value={p} onChange={(e) => setPart(i, e.target.value)} aria-label={i ? `Description, column ${i + 1}` : 'Description'}>
-                  <option value="">{i < parts.length ? 'Take this one out' : parts.length ? 'And another column…' : 'Choose a column'}</option>
-                  {options(parts.filter((x) => x !== p))}
-                </Select>
-              ))}
+              {descriptionSelects(parts, options, setPart)}
               {parts.length > 1 && <span className="text-xs text-ink-3">Joined in this order; what one repeats of another is said once.</span>}
             </div>
             {ROLE_LABELS.slice(1).map(([role, label]) => (

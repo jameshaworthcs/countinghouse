@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ComponentType, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BootstrapResponse, Signal } from '../src/shared/api';
 import type { Transaction } from '../src/shared/schema';
 
@@ -15,13 +15,20 @@ const web = (path: string) => {
   const file = `../src/web/${path}`;
   return import(/* @vite-ignore */ file) as Promise<Record<string, Component>>;
 };
-const [{ Meter }, { SignalList }, { PrivateText }, { TransactionList }, { AmountInput, Checkbox, EmptyState, Money }, { DataProvider }] = await Promise.all([
+const [{ Meter }, { SignalList }, { PrivateText }, { OriginalRow, TransactionList }, { AmountInput, Checkbox, EmptyState, Money }, { DataProvider }, { PrintedList }, { JobLine }, { EmploymentPages }, { TextCheck }, { descriptionSelects }, { ReducesField }, { PrefsProvider }] = await Promise.all([
   web('components/charts/bars'),
   web('components/Intel'),
   web('components/Private'),
   web('components/TransactionList'),
   web('components/ui'),
   web('lib/data'),
+  web('components/PrintedValues'),
+  web('components/JobIds'),
+  web('pages/TaxYear'),
+  web('pages/Review'),
+  web('components/CsvMapping'),
+  web('components/CompanyLedger'),
+  web('lib/prefs'),
 ]);
 
 const h = (component: Component | undefined, props: Record<string, unknown>, children?: ReactNode) => createElement(component!, props, ...(children === undefined ? [] : [children]));
@@ -78,6 +85,93 @@ describe('amounts', () => {
     const html = renderToStaticMarkup(h(PrivateText, { rules: true, children: say }));
     expect(readable(html)).toBe('You paid in ▒ of the £20,000 allowance');
     expect(html).toMatch(/data-public="true"[^>]*>£20,000</);
+  });
+});
+
+describe('what a document prints, in privacy mode', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('hides every cell of the original row, and keeps their names', () => {
+    const html = renderToStaticMarkup(h(OriginalRow, { raw: { Date: '05/10/2026', 'Money out': '1234.56', Balance: '£9,876.54', Notes: 'card 12345678' } }));
+    expect(readable(html)).toMatch(/Date.*Money out.*Balance.*Notes/);
+    expect(readable(html)).not.toMatch(/1234|9,876|05\/10/);
+  });
+
+  it('hides the amounts in a printed label, and never breaks a value in the middle', () => {
+    const html = renderToStaticMarkup(
+      h(PrintedList, {
+        printed: [
+          { section: 'Tax on £45,000.00', label: 'Higher rate £9,730.00 at 40%', value: '£3892.00' },
+          { label: 'Address', value: '1 Example Street, Example Town, Exampleshire' },
+        ],
+      }),
+    );
+    const words = html.replace(/<(span|dd) class="[^"]*\bsensitive\b[^"]*">[^<]*<\/\1>/g, '▒').replace(/<[^>]+>/g, '');
+    expect(words).toContain('Higher rate ▒ at 40%');
+    expect(words).toContain('Tax on ▒');
+    expect(words).not.toMatch(/9,730|3892|45,000|Example Street/);
+    expect(html).toMatch(/<dd class="[^"]*whitespace-nowrap[^"]*">£3892\.00</);
+    // A long one still wraps, or it would run off a phone.
+    expect(html).toMatch(/<dd class="(?![^"]*whitespace-nowrap)[^"]*">1 Example Street/);
+  });
+
+  it('leaves an asset’s cost out of a list to choose from, where it could not be blurred', () => {
+    const list = (privacy: 'on' | 'off') => {
+      vi.stubGlobal('localStorage', { getItem: (k: string) => (k === 'finance.privacy' ? privacy : null) });
+      vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+      return text(renderToStaticMarkup(h(PrefsProvider, {}, h(ReducesField, { value: '', onChange: () => undefined, assets: [{ id: 'a', memo: 'Example laptop', acquired: '2026-02-03', cost: 123_456 }] }))));
+    };
+    expect(list('off')).toContain('Example laptop · 3 Feb 2026 · £1234.56');
+    expect(list('on')).toContain('Example laptop · 3 Feb 2026');
+    expect(list('on')).not.toContain('1234');
+  });
+
+  it('hides a job’s PAYE reference and payroll number wherever the job is described', () => {
+    const line = renderToStaticMarkup(h(JobLine, { job: { employer: 'Example Ltd', payeReference: '123/AB456', payrollNumbers: ['0042', '0077'], dates: ['started 1 Sep 2025', undefined], names: ['Example Ltd', 'Example Group'] } }));
+    expect(readable(line)).toBe('PAYE ▒ · payroll no. ▒ · started 1 Sep 2025 · also called Example Group');
+    const employment = { key: 'a', employer: 'Example Ltd', payeReference: '123/AB456', startedOn: '2025-09-01', endedOn: null, final: true, pay: 12_000, tax: 1200, studentLoan: null, basis: 'its P60' };
+    const page = renderToStaticMarkup(h(EmploymentPages, { sa: { employments: [employment, { ...employment, key: 'b', payeReference: null }] } }));
+    expect(readable(page)).toContain('PAYE reference ▒ · started 1 Sep 2025');
+    expect(readable(page)).toContain('PAYE reference not known');
+    expect(readable(page)).not.toContain('123/AB456');
+  });
+});
+
+describe('reading a document', () => {
+  it('says how many figures were found of those looked for, and marks a shortfall', () => {
+    const say = (checked: number, found: number) => renderToStaticMarkup(h(TextCheck, { checked, found }));
+    expect(text(say(14, 12))).toContain('12 of 14 figures');
+    expect(say(14, 12)).toContain('text-warn-ink');
+    expect(text(say(14, 14))).toContain('all 14 figures');
+    expect(say(14, 14)).not.toContain('text-warn-ink');
+    expect(say(0, 0)).toBe('');
+  });
+
+  it('knows each description column by its place, so choosing another keeps the keyboard there', () => {
+    const selects = descriptionSelects as unknown as (parts: string[], options: () => null, onChange: () => void) => { key: string | null }[];
+    const keys = (parts: string[]) => selects(parts, () => null, () => undefined).map((s) => s.key);
+    expect(keys(['Who', 'What'])).toEqual(keys(['Who', 'Where']));
+    // One more, or one fewer, leaves the ones before it as they were.
+    expect(keys(['Who', 'What']).slice(0, 2)).toEqual(keys(['Who']));
+    expect(new Set(keys(['Who', 'What'])).size).toBe(3);
+  });
+});
+
+describe('tables', () => {
+  it('are named by what is in them, not “Table”, nor what is said when there is nothing', async () => {
+    const { readdir, readFile } = await import('node:fs/promises');
+    const root = new URL('../src/web/', import.meta.url);
+    const wrong: string[] = [];
+    let seen = 0;
+    for (const f of (await readdir(root, { recursive: true })).filter((x) => x.endsWith('.tsx'))) {
+      const source = await readFile(new URL(f, root), 'utf8');
+      for (const [, label] of source.matchAll(/<TableScroll label="([^"]+)"/g)) {
+        seen++;
+        if (/^(Table|Figures|Totals)$|^(No|Nothing|It could not)\b/.test(label!) || source.includes(`<EmptyState title="${label}"`)) wrong.push(`${f}: ${label}`);
+      }
+    }
+    expect(seen).toBeGreaterThan(30);
+    expect(wrong).toEqual([]);
   });
 });
 

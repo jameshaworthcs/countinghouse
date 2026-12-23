@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { CsvProfile, DraftSection, DraftTransaction } from '../src/shared/schema';
 import { CsvProfileSchema } from '../src/shared/schema';
 import { parseWithProfile } from '../src/server/ingest/csv';
-import { missingColumns, previewRows } from '../src/web/lib/csv-preview';
+import { missingColumns, previewDateOrder, previewRows } from '../src/web/lib/csv-preview';
 import { applyRule, categoriseTicked, groupRows, lookFor, nextWaiting, recordedLine, rowsOnScreen, suggestedMatch, tickedTotals } from '../src/web/lib/review-rows';
 import { nextSelection } from '../src/web/lib/selection';
 import { turnedBox, turnedShape, type Box } from '../src/web/lib/rotate';
@@ -145,6 +145,27 @@ describe('the CSV preview', () => {
       expect(shown.map((r) => [r.date, r.description, r.amount, r.currency])).toEqual(read.map((t) => [t.date, t.description, t.amount, t.currency]));
       if (c.columns.balance) expect(shown.map((r) => r.balance)).toEqual(read.map((t) => t.balanceAfter));
     }
+  });
+
+  it('works out day or month first once for the whole file, never row by row', () => {
+    const days = (dates: string[], more: Partial<CsvProfile> = { dateOrder: 'auto' }) => previewRows(['Date', 'Name', 'Amount'], dates.map((d) => [d, 'Example Shop', '1.00']), profile({ amount: 'Amount' }, more)).map((r) => r.date);
+    // 01/15 can only be month first, so 01/05 is 5 January too, whichever comes first.
+    expect(days(['01/05/2026', '01/15/2026'])).toEqual(['2026-01-05', '2026-01-15']);
+    expect(days(['01/15/2026', '01/05/2026'])).toEqual(['2026-01-15', '2026-01-05']);
+    expect(days(['01/05/2026', '15/05/2026'])).toEqual(['2026-05-01', '2026-05-15']);
+    // Nothing to tell by: day first, as in the UK.
+    expect(days(['01/05/2026', '02/05/2026'])).toEqual(['2026-05-01', '2026-05-02']);
+    // An order chosen is kept to, whatever the rows look like.
+    expect(days(['01/05/2026', '01/15/2026'], { dateOrder: 'DMY' })).toEqual(['2026-05-01', null]);
+    expect(days(['01/05/2026', '02/05/2026'], { dateOrder: 'MDY' })).toEqual(['2026-01-05', '2026-02-05']);
+  });
+
+  it('says when its rows could be read either way, and tells by the day of the payment too', () => {
+    const order = (row: string[], more: Partial<CsvProfile> = { dateOrder: 'auto' }) => previewDateOrder(['Date', 'Made on', 'Amount'], [row], profile({ amount: 'Amount', transactionDate: 'Made on' }, more));
+    expect(order(['01/05/2026', '01/05/2026', '1'])).toEqual({ order: 'DMY', unsure: true });
+    expect(order(['01/05/2026', '12/31/2025', '1'])).toEqual({ order: 'MDY', unsure: false });
+    expect(order(['01/05/2026', '01/05/2026', '1'], { dateOrder: 'DMY' })).toEqual({ order: 'DMY', unsure: false });
+    expect(order(['2026-01-05', '', '1'])).toEqual({ order: 'DMY', unsure: false });
   });
 
   it('joins several description columns, saying a repeated part once', () => {

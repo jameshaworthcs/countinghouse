@@ -35,7 +35,7 @@ export function FiguresEditor({ draft, onChange }: { draft: Draft; onChange: (ch
         </div>
       )}
       {/* On a phone the label and tax year go under what it is, so the table fits. */}
-      <TableScroll label="Figures">
+      <TableScroll label="Tax figures">
         <table className={tableClasses.table}>
           <thead>
             <tr>
@@ -64,7 +64,7 @@ export function FiguresEditor({ draft, onChange }: { draft: Draft; onChange: (ch
                     <Checkbox checked={f.include} onChange={(v) => set(f.key, { include: v })} ariaLabel={`Record ${f.label}`} />
                   </td>
                   <td className={tableClasses.td}>
-                    <Select value={f.kind} onChange={(e) => set(f.key, { kind: e.target.value as typeof f.kind })} className="h-8 text-[13px]" aria-label={`What ${f.label} is`}>
+                    <Select value={f.kind} onChange={(e) => set(f.key, { kind: e.target.value as typeof f.kind })} className="h-8 min-w-48 text-[13px]" aria-label={`What ${f.label} is`}>
                       {FIGURE_KINDS.map((k) => (
                         <option key={k} value={k}>
                           {k.replace(/_/g, ' ')}
@@ -384,7 +384,7 @@ export function AgreementsEditor({ draft, onChange }: { draft: Draft; onChange: 
                   <CategorySelect value={a.category} onChange={(v) => v && set(d.key, { record: { ...a, category: v } })} className="h-8 text-[13px]" ariaLabel={`Category of ${a.name}`} />
                 </div>
               </div>
-              <TableScroll label="Figures" className="mt-2">
+              <TableScroll label="Scheduled payments" className="mt-2">
                 <table className={tableClasses.table}>
                   <thead>
                     <tr>
@@ -450,7 +450,7 @@ export function HmrcEditor({ draft, onChange }: { draft: Draft; onChange: (chang
   return (
     <Card title="HMRC’s records" description="What HMRC’s pages show, kept as HMRC’s own record: each payment an employer reported, tax codes, job details and events, a year settled, your National Insurance record and State Pension forecast." padded={false}>
       {/* On a phone the date goes under what it is, and long names wrap, so the table fits. */}
-      <TableScroll label="Figures">
+      <TableScroll label="HMRC’s records">
         <table className={tableClasses.table}>
           <thead>
             <tr>
@@ -529,7 +529,7 @@ export function EarnedEditor({ draft, onChange }: { draft: Draft; onChange: (cha
           );
         })}
       </div>
-      <TableScroll label="Figures">
+      <TableScroll label="Pay earned">
         <table className={tableClasses.table}>
           <thead>
             <tr>

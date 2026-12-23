@@ -60,9 +60,14 @@ function Sheet({ src, alt, shape, zoom, turn, marks = [], onShape }: { src: stri
   const quarter = turn % 180 !== 0;
   const mark = useRef<HTMLDivElement>(null);
   const first = marks[0];
+  // The marked row in the middle of the box, and again when zooming or turning moves it. Only the box scrolls, never the page.
   useEffect(() => {
-    mark.current?.scrollIntoView({ block: 'center', inline: 'nearest' });
-  }, [first?.x, first?.y, src]);
+    const at = mark.current?.getBoundingClientRect();
+    const box = mark.current?.closest('[data-document-box]');
+    if (!at || !box) return;
+    const room = box.getBoundingClientRect();
+    box.scrollBy({ top: at.top + at.height / 2 - room.top - room.height / 2, left: at.left + at.width / 2 - room.left - room.width / 2 });
+  }, [first?.x, first?.y, src, zoom, turn]);
   return (
     <div className="relative mx-auto" style={{ width: `${zoom * 100}%`, ...(box ? { aspectRatio: `${box.width} / ${box.height}` } : {}) }}>
       <img
@@ -210,7 +215,7 @@ export function DocumentViewer({ rec, look = null, bar = true, className }: { re
           </div>
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-auto bg-panel-2" tabIndex={0} role="group" aria-label="The document’s contents">
+      <div data-document-box className="min-h-0 flex-1 overflow-auto bg-panel-2" tabIndex={0} role="group" aria-label="The document’s contents">
         {image ? (
           <Sheet src={url} alt={rec.document.fileName} shape={natural} zoom={ZOOMS[zoom]!} turn={turn} onShape={setNatural} />
         ) : pages ? (

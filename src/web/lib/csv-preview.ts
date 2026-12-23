@@ -3,7 +3,7 @@
 // form can set: the dates, the signs, money in and out, and several description columns joined.
 // Applying the columns reads the whole file on the server, which has the last word.
 
-import { parseFlexibleDate, type ISODate } from '../../shared/dates';
+import { detectDateOrder, parseFlexibleDate, type ISODate } from '../../shared/dates';
 import { parseAmount, roundMoney } from '../../shared/money';
 import type { CsvProfile } from '../../shared/schema';
 
@@ -33,15 +33,35 @@ function joined(values: (string | undefined)[]): string {
   return parts.join(' · ');
 }
 
-export function previewRows(headers: readonly string[], rows: readonly (readonly string[])[], profile: Pick<CsvProfile, 'columns' | 'dateOrder' | 'amountSign'>): PreviewRow[] {
+type Row = readonly string[];
+
+/** A row's cell by its column's name, as the reader finds it. */
+function cells(headers: readonly string[]): (row: Row, name: string | undefined) => string | undefined {
   const index = new Map<string, number>();
   headers.forEach((h, i) => {
     if (!index.has(norm(h))) index.set(norm(h), i);
   });
+  return (row, name) => (name === undefined ? undefined : row[index.get(norm(name)) ?? -1]);
+}
+
+/**
+ * Day or month first, for "Work it out": one answer for the whole file, as the reader has it, never row
+ * by row. `unsure`: these rows could be read either way, so a later one in the file may say otherwise.
+ */
+export function previewDateOrder(headers: readonly string[], rows: readonly Row[], profile: Pick<CsvProfile, 'columns' | 'dateOrder'>): { order: CsvProfile['dateOrder']; unsure: boolean } {
+  if (profile.dateOrder !== 'auto') return { order: profile.dateOrder, unsure: false };
+  const at = cells(headers);
+  const { order, ambiguous } = detectDateOrder(rows.flatMap((r) => [at(r, profile.columns.date), at(r, profile.columns.transactionDate)]));
+  return { order, unsure: ambiguous };
+}
+
+export function previewRows(headers: readonly string[], rows: readonly Row[], profile: Pick<CsvProfile, 'columns' | 'dateOrder' | 'amountSign'>): PreviewRow[] {
+  const at = cells(headers);
   const { columns } = profile;
+  const { order } = previewDateOrder(headers, rows, profile);
   return rows.map((row) => {
-    const cell = (name: string | undefined) => (name === undefined ? undefined : row[index.get(norm(name)) ?? -1]);
-    const date = parseFlexibleDate(cell(columns.date), profile.dateOrder);
+    const cell = (name: string | undefined) => at(row, name);
+    const date = parseFlexibleDate(cell(columns.date), order);
     let amount: number | null = null;
     if (columns.amount) {
       amount = parseAmount(cell(columns.amount));

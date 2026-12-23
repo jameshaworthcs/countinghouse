@@ -111,10 +111,10 @@ export interface SourceHints {
   notInText?: string[] | boolean;
 }
 
-/** What the reader may say of a whole draft: that it read nothing, and how many figures it found in the PDF's own text. */
+/** What the reader may say of a whole draft: that it read nothing, and how many of the figures it looked for are in the PDF's own text. */
 export interface DraftHints {
   nothingRead?: boolean;
-  textLayer?: { checked: boolean; found: number };
+  textLayer?: { checked: number; found: number };
 }
 
 export const pageImage = (id: string, page: number) => `/api/imports/${id}/pages/${page}`;

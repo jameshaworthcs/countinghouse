@@ -2,7 +2,7 @@
 // original, each account's rows and balance, and what else it holds. Its parts are components of
 // their own (ReviewSection, ReviewRows, ReviewCards, CsvMapping, DocumentViewer, ReadDocument).
 
-import { Archive, ArrowLeft, ArrowRight, CopyCheck, FileText, Pencil, Sparkles, Trash2 } from 'lucide-react';
+import { Archive, ArrowLeft, ArrowRight, CopyCheck, FileText, Pencil, Sparkles, Trash2, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useBlocker, useLocation, useNavigate, useParams } from 'react-router';
 import type { ImportListResponse, ImportView, NothingNewView } from '../../shared/api';
@@ -27,6 +27,7 @@ import { Badge, Button, Callout, Drawer, ErrorNote, IconButton, Input, Kbd, KeyV
 import { api, useApi, useApiMutation, type DraftHints, type SourceHints } from '../lib/api';
 import { useArmed } from '../lib/arrival';
 import { useAppData } from '../lib/data';
+import { useDemoText } from '../lib/system';
 import { cn, money, plural } from '../lib/format';
 import { lookFor, nextWaiting, tickedTotals } from '../lib/review-rows';
 import { choose, chosen as accountChecked, edit, editSection, EMPTY_REVIEW, isChecking, isDirty, keepMine, keptByServer, load, notChecked, receive, savedAs, type ReviewState } from '../lib/review-state';
@@ -243,6 +244,17 @@ export default function ReviewById() {
   return <Review key={id} id={id} />;
 }
 
+/** How many of its figures are in the PDF's own text, of those looked for: one that is not may be misread. */
+export function TextCheck({ checked, found }: NonNullable<DraftHints['textLayer']>) {
+  if (!checked) return null;
+  if (found >= checked) return <span>· {checked === 1 ? 'its figure is' : `all ${checked} figures are`} in the PDF’s own text</span>;
+  return (
+    <span className="inline-flex items-center gap-1 text-warn-ink">
+      <TriangleAlert className="size-3.5 shrink-0" aria-hidden /> {found} of {checked} figures are in the PDF’s own text
+    </span>
+  );
+}
+
 /** Before the import has loaded, there is no PDF of it to ask for. */
 const NO_DOCUMENT = { id: '', document: { mediaType: '' } } as Pick<ImportView, 'id' | 'document'>;
 
@@ -251,6 +263,7 @@ function Review({ id }: { id: string }) {
   const navigate = useNavigate();
   const location = useLocation();
   const toast = useToast();
+  const demoText = useDemoText();
   // Opened after another was committed: what was, and a moment before anything here can be pressed.
   const [arrived] = useState(() => (location.state as ArrivedState | null)?.arrived);
   const armed = useArmed(Boolean(arrived));
@@ -258,7 +271,8 @@ function Review({ id }: { id: string }) {
     // A reload does not show the note again.
     if (location.state) void navigate(`${location.pathname}${location.search}${location.hash}`, { replace: true, state: null });
   }, [location, navigate]);
-  const beside = useMediaQuery('(min-width: 1280px)');
+  // On a laptop the rows have the page: side by side there, a description had 100px and broke mid-word.
+  const beside = useMediaQuery('(min-width: 1440px)');
   const [showing, setShowing] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const [look, setLook] = useState<LookAt | null>(null);
@@ -419,7 +433,7 @@ function Review({ id }: { id: string }) {
             {rec.extraction.costUsd !== undefined && <span data-public="true">· ~${rec.extraction.costUsd.toFixed(3)}</span>}
             {(isModelEngine(rec.extraction.engine) || rec.status === 'processing' || rec.status === 'failed') && <SessionsLink of={rec.id}>{rec.status === 'processing' ? 'Watch the agent read it' : 'What the agent did'}</SessionsLink>}
             {draft?.confidence && (draft.confidence === 'low' ? <Badge tone="warn">low confidence</Badge> : <span>· {draft.confidence} confidence</span>)}
-            {hints.textLayer?.checked && <span>· {plural(hints.textLayer.found, 'figure')} found in the PDF’s own text</span>}
+            {hints.textLayer && <TextCheck {...hints.textLayer} />}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -440,7 +454,7 @@ function Review({ id }: { id: string }) {
       </div>
       {discard.error && !discarding && (
         <Callout tone="bad" className="mb-4" title="It was not discarded">
-          {discard.error.message}
+          {demoText(discard.error.message)}
         </Callout>
       )}
       <DiscardDialog fileName={rec.document.fileName} open={discarding} onOpenChange={setDiscarding} onDiscard={() => discard.mutate(undefined)} discarding={discard.isPending} error={discard.error} />
@@ -454,8 +468,8 @@ function Review({ id }: { id: string }) {
       {(rec.status === 'processing' || rec.status === 'queued') && <Reading rec={rec} />}
       {rec.status === 'failed' && (
         <Callout tone="bad" title="Couldn’t read this file">
-          {rec.extraction.error}
-          <div className="mt-1 text-ink-3">Try reading it again, perhaps with another engine or model, or discard it.</div>
+          <PrivateText>{demoText(rec.extraction.error)}</PrivateText>
+          <div className="mt-1">Try reading it again, perhaps with another engine or model, or discard it.</div>
           {readsLocally(data.settings) && (
             <div className="mt-2">
               <ReadWithOther rec={rec} />
