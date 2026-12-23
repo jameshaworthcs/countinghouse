@@ -4021,3 +4021,22 @@ has a test of the case it gave.
 - **An investment row is dated by its trade day**, with the settlement day beside it, and a running
   balance on such a list is cash, never the account's value.
 - **A reading that finds nothing gives a section to fill in**, not a dead end.
+
+## 2026-12-23: Trades in parts, exchange rates by day, joint shares (format v13)
+
+- **A trade's parts are source facts on its row** (`Transaction.trade`), filled in from `raw` or
+  `attributes`, never guessed. `tradeOf` reads the same from a row with none. Considered: working
+  them out only when needed (every reader would parse exports again).
+- **Published rates are research** (`fx.rates`), through the validated write path. Considered: dated
+  rates in Settings (no source or history).
+- **Published rates carry forward up to 31 days**; past that limit, Settings' rate stands in as a
+  labelled fallback so backfilling a past tax year never freezes today's value, while days covered by
+  published rates never move when Settings changes.
+- **A price in another currency needs a published rate for its day**, at most 31 days old. At
+  Settings' one rate it would value a holding wrongly.
+- **A foreign gain is split at the opening rate**: underlying is the local gain at it, currency is
+  the rest, so they add up to the penny.
+- **A joint share applies to what the account earns and holds, not to what is one person's.**
+  Interest, dividends, gains, spending and the estate count your share. Pay, Gift Aid and pension
+  or ISA payments count whole. Rows and balances stay as their documents give them.
+- **A company's account takes no share**: none of it is yours.

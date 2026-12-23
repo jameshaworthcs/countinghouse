@@ -9,12 +9,13 @@ import type { Alert, MissingDaysView, SaEmployment, SaItem, SaPaymentLink, SaSec
 import { diffDays, formatDate, formatSpan, today, type ISODate } from '../../shared/dates';
 import { formatMoney, fromMinor, subMoney, toMinor } from '../../shared/money';
 import { notCountedAmounts, notCountedText } from '../../shared/not-counted';
+import { withShareText } from '../../shared/ownership';
 import type { Figure, FigureKind, HmrcRecord, SaStatus } from '../../shared/schema';
 import { parseTaxYear, personalSavingsAllowance, saDeadlines, taxYearOf, taxYearParams, untaxedIncomeNoticeBy, type SaDeadline, type TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
 import { allowances, dividendsOf, giftAid, incomeRecords, interestOf, pensionTotals, reliefAtSource, unplacedText, type Unplaced } from './allowances';
 import type { BalanceEngine } from './balances';
-import { rowPounds, sumFiguresGbp, sumGbp } from './fx';
+import { mySumFiguresGbp, myRowPounds, rowPounds, sumFiguresGbp, sumGbp } from './fx';
 import { employerYears, jobSlug, type PaySource } from './sources';
 import { jobStartedOn } from './pay';
 import { rateKey, ratesOf, rateText, taxCurrencies } from './tax-currencies';
@@ -182,9 +183,10 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
     );
   }
   // With what is in none of it: for want of an exchange rate, or for you to check first.
-  const [interestUnsure, dividendsUnsure] = [interestOf(store, ty).unsure, dividendsOf(store, ty).unsure];
-  const interestCurrency = [...currencyNotes((id) => id === 'interest' || id === 'interest-tax'), ...interestUnsure.map(unplacedText)];
-  const dividendCurrency = [...currencyNotes((id) => /^dividends(:|$)/.test(id)), ...dividendsUnsure.map(unplacedText)];
+  const [interestFound, dividendsFound] = [interestOf(store, ty), dividendsOf(store, ty)];
+  const [interestUnsure, dividendsUnsure] = [interestFound.unsure, dividendsFound.unsure];
+  const interestCurrency = [...currencyNotes((id) => id === 'interest' || id === 'interest-tax'), ...interestUnsure.map(unplacedText), ...interestFound.doubts];
+  const dividendCurrency = [...currencyNotes((id) => /^dividends(:|$)/.test(id)), ...dividendsUnsure.map(unplacedText), ...dividendsFound.doubts];
   if (interestCurrency.length) interestStatus = 'check';
   interestItemNotes.push(...interestCurrency);
   const savingsItems: SaItem[] = [
@@ -320,7 +322,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
         ...currencyNotes((id) => id === 'sales' || id === 'gains' || id === 'losses'),
         `Gains are not calculated here. The annual exempt amount is ${formatMoney(params.cgtAnnualExemptAmount, { decimals: 0 })}; you must report if gains exceed it, or, if you are registered for Self Assessment, if total sale proceeds exceed ${formatMoney(params.cgtReportingProceeds ?? params.cgtAnnualExemptAmount * 4, { decimals: 0 })}.`,
       ],
-      sources: giaSales.slice(0, 30).map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: t.description, amount: rowPounds(store, t) })),
+      sources: giaSales.slice(0, 30).map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: withShareText(t.description, store.account(t.accountId)), amount: myRowPounds(store, t) })),
     });
   }
   if (other.length) sections.push({ id: 'other', title: 'Other income and charges', description: 'Only shown when something in your data suggests it applies.', items: other });
@@ -348,7 +350,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
     );
   }
   // Documents in none of that: with them it could be over.
-  const couldPass = (list: Unplaced[], counted: number, allowance: number) => list.length > 0 && (list.some((u) => u.noRate) || toMinor(counted) + sumFiguresGbp(store, list.map((u) => u.figure)) > toMinor(allowance));
+  const couldPass = (list: Unplaced[], counted: number, allowance: number) => list.length > 0 && (list.some((u) => u.noRate) || toMinor(counted) + mySumFiguresGbp(store, list.map((u) => u.figure)) > toMinor(allowance));
   if (couldPass(interestUnsure, allow.savings.interest, allow.savings.allowance)) mayNeedToFile.push({ reason: 'Interest to check', detail: interestUnsure.map(unplacedText).join(' '), requiresNotice: false });
   if (couldPass(dividendsUnsure, allow.dividends.amount, allow.dividends.allowance)) mayNeedToFile.push({ reason: 'Dividends to check', detail: dividendsUnsure.map(unplacedText).join(' '), requiresNotice: true });
   // Pay from abroad with no document: no less to tell HMRC of once it has an exchange rate (below, without one).
@@ -374,7 +376,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   const entries = store.taxReturn(ty.label)?.entries ?? {};
   const rates = ratesOf(currencies);
   const onReturn = rates.length ? ratesOf(taxCurrencies(store, ty, entries)) : [];
-  for (const r of rates) checklist.push({ id: `exchange-rate-${r.currency.toLowerCase()}`, done: entries[rateKey(r)]?.value === true || !onReturn.some((x) => x.currency === r.currency), label: `Exchange rate for ${r.currency} checked`, detail: rateText(r) });
+  for (const r of rates) checklist.push({ id: `exchange-rate-${r.currency.toLowerCase()}${r.from === 'settings' ? '' : `-${r.from}`}`, done: entries[rateKey(r)]?.value === true || !onReturn.some((x) => rateKey(x) === rateKey(r)), label: `Exchange rate${r.from === 'dated' ? 's' : ''} for ${r.currency} checked`, detail: rateText(r) });
   if (childBenefit.length) mayNeedToFile.push({ reason: 'Child Benefit received', detail: `You may owe the High Income Child Benefit Charge if your or your partner's income is over £${params.hicbc.threshold.toLocaleString('en-GB')}.`, requiresNotice: false });
   checklist.push({
     id: 'band',

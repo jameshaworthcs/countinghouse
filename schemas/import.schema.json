@@ -5407,6 +5407,10 @@
                       "type": "number",
                       "description": "Amount in major units (e.g. pounds), at most 2 dp. Positive increases net worth."
                     },
+                    "fxImpact": {
+                      "type": "number",
+                      "description": "Amount in major units (e.g. pounds), at most 2 dp. Positive increases net worth."
+                    },
                     "assetClass": {
                       "type": "string",
                       "enum": [

@@ -25,12 +25,13 @@ import { ACCOUNT_TYPE_META, balanceModeOf } from '../../shared/accounts';
 import { EXTERNAL_FLOW_CATEGORIES } from '../../shared/categories';
 import { addDays, diffDays, today, type ISODate } from '../../shared/dates';
 import { fromMinor, toMinor } from '../../shared/money';
+import { applyShareMinor, isJoint } from '../../shared/ownership';
 import { parseTaxYear, taxYearOf } from '../../shared/uk';
 import type { BalanceBasis } from '../../shared/api';
 import type { Account, BalanceEvidence, BalanceSnapshot, Figure, HoldingsSnapshot, Transaction } from '../../shared/schema';
 import type { Store } from '../store';
 import { directorLoanRows } from './director-loan';
-import { atRate, fxRate } from './fx';
+import { atRate, fxBookOf, type FxBook } from './fx';
 import { covers, holdingsPath, indexNear, PriceBook, type HoldingsPath, type PriceIndex } from './prices';
 
 /** What the engine reads: a store, or a store as a proposal would leave it; holdings and prices when it has them. */
@@ -118,7 +119,6 @@ interface AccountData {
   lastDate: ISODate | null;
   lastSnapshot: ISODate | null;
   lastTransaction: ISODate | null;
-  fx: number | null;
   /** Market accounts: the external flows go back to the account's start (flowsFromStart). */
   fromStart: boolean;
   /** Market accounts: the external flows, each dated from when the value holds it (`insideValuations`). */
@@ -210,10 +210,12 @@ export function flowsFromStart(
 }
 
 export interface BalancePoint {
-  /** Balance in the account's own currency. */
+  /** Balance in the account's own currency: the whole account's, whoever owns it. */
   value: number;
-  /** Converted to GBP (null when no FX rate is configured). */
+  /** What of it is yours in pounds, at the rate for its day (docs/FORMULAS.md §2): null with no exchange rate. */
   gbp: number | null;
+  /** The whole account's in pounds, when only a share of it is yours (`Account.ownershipShare`). */
+  wholeGbp?: number | null;
   estimated: boolean;
   /** The balance or valuation it is worked out from; none for a running sum of rows alone, or a closed account. */
   basis?: BalanceBasis;
@@ -377,8 +379,6 @@ export function ledgerDates<T extends { date: ISODate; balanceAfter?: number | u
   return out.sort((a, b) => (a.countsFrom < b.countsFrom ? -1 : a.countsFrom > b.countsFrom ? 1 : 0));
 }
 
-export { fxRate };
-
 /**
  * Newest date with any data for an account, for "last updated" and staleness: its balance data, or
  * HMRC's State Pension forecast on it, which is a yearly update with no balance (docs/FORMULAS.md §9).
@@ -392,12 +392,15 @@ export function lastUpdated(store: Pick<Store, 'hmrc'>, engine: BalanceEngine, a
 export class BalanceEngine {
   private readonly data = new Map<string, AccountData>();
   private readonly usable = new Map<string, Anchor[]>();
-  private readonly prices: PriceBook | undefined;
+  /** Each currency's exchange rates by day. */
+  private readonly fx: FxBook;
+  /** Published prices by the currency they are wanted in, each built when first needed. */
+  private readonly prices = new Map<string, PriceBook | undefined>();
   private readonly indexes = new Map<string, PriceIndex | null>();
   private readonly paths = new Map<string, HoldingsPath | null>();
 
   constructor(private readonly store: BalanceSource) {
-    this.prices = store.research && store.instruments && store.holdings ? new PriceBook(store.research) : undefined;
+    this.fx = fxBookOf(store);
     const confirmedByAccount = new Map<string, { from: ISODate; to: ISODate }[]>();
     for (const c of store.coverageConfirmations ?? []) (confirmedByAccount.get(c.accountId) ?? confirmedByAccount.set(c.accountId, []).get(c.accountId)!).push({ from: c.from, to: c.to });
     const statementsByAccount = new Map<string, { from: ISODate; to: ISODate }[]>();
@@ -479,7 +482,6 @@ export class BalanceEngine {
         lastDate,
         lastSnapshot,
         lastTransaction: lastTx,
-        fx: fxRate(account.currency, store.settings),
         fromStart,
         flowRows: flows.map((t) => ({ id: t.id, date: t.date, amount: t.amount })),
       });
@@ -599,7 +601,20 @@ export class BalanceEngine {
       }
     }
     const value = fromMinor(minor);
-    return { value, gbp: d.fx === null ? null : fromMinor(atRate(minor, d.fx)), estimated, ...(basis ? { basis } : {}) };
+    return { value, ...this.inPounds(account, minor, date), estimated, ...(basis ? { basis } : {}) };
+  }
+
+  /** An amount on an account in pounds at a day's rate: your share of it, and the whole when that is not all yours. */
+  private inPounds(account: Account, minor: number, date: ISODate): { gbp: number | null; wholeGbp?: number | null } {
+    const rate = this.fx.rateOn(account.currency, date);
+    const whole = rate ? atRate(minor, rate.rate) : null;
+    return { gbp: whole === null ? null : fromMinor(applyShareMinor(whole, account)), ...(isJoint(account) ? { wholeGbp: whole === null ? null : fromMinor(whole) } : {}) };
+  }
+
+  /** Published prices in a currency, from the store's research; none without research, holdings and instruments. */
+  private pricesIn(currency: string): PriceBook | undefined {
+    if (!this.prices.has(currency)) this.prices.set(currency, this.store.research && this.store.instruments && this.store.holdings ? new PriceBook(this.store.research, this.fx, currency) : undefined);
+    return this.prices.get(currency);
   }
 
   /**
@@ -607,16 +622,16 @@ export class BalanceEngine {
    * holdings snapshot nearest the later day that has one good for them all.
    */
   private pathFor(d: AccountData, from: ISODate, to: ISODate): HoldingsPath | undefined {
-    if (!this.prices || !this.store.holdings || !this.store.instruments) return undefined;
-    // Published prices are in pounds (PriceBook): units at them do not value an account kept in another currency.
-    if (d.account.currency !== 'GBP') return undefined;
+    // Only for an account in pounds: one in another currency takes its prices' movement alone (`indexFor`).
+    const prices = d.account.currency === 'GBP' ? this.pricesIn('GBP') : undefined;
+    if (!prices || !this.store.holdings || !this.store.instruments) return undefined;
     const snaps = [...this.store.holdings(d.account.id)].sort((a, b) => Math.abs(diffDays(a.date, to)) - Math.abs(diffDays(b.date, to)) || b.date.localeCompare(a.date));
     for (const snap of snaps) {
       let path = this.paths.get(snap.id);
       if (path === undefined) {
         // Its cash: as the snapshot gives it, else a balance of that day or the next.
         const cash = snap.cash ?? this.store.balances(d.account.id).find((b) => b.cash !== undefined && (b.date === snap.date || b.date === addDays(snap.date, 1)))?.cash;
-        path = holdingsPath(snap, cash, d.rows, this.store.instruments, this.prices) ?? null;
+        path = holdingsPath(snap, cash, d.rows, this.store.instruments, prices) ?? null;
         this.paths.set(snap.id, path);
       }
       if (path && path.from <= from && diffDays(path.to, to) <= PRICES_END_SLACK_DAYS) return path;
@@ -627,13 +642,15 @@ export class BalanceEngine {
   /**
    * A market account's price index for valuing days from `from` to `to`: weighted by its holdings
    * nearest the later day, when its prices cover them all (docs/FORMULAS.md §9, "Between valuations").
+   * In the account's own currency, so what exchange rates did is counted once, when it is put in pounds.
    */
   private indexFor(d: AccountData, from: ISODate, to: ISODate): PriceIndex | undefined {
-    if (!this.prices || !this.store.holdings || !this.store.instruments) return undefined;
+    const prices = this.pricesIn(d.account.currency);
+    if (!prices || !this.store.holdings || !this.store.instruments) return undefined;
     const key = `${d.account.id}|${to}`;
     let index = this.indexes.get(key);
     if (index === undefined) {
-      index = indexNear(this.store.holdings(d.account.id), to, this.store.instruments, this.prices) ?? null;
+      index = indexNear(this.store.holdings(d.account.id), to, this.store.instruments, prices) ?? null;
       this.indexes.set(key, index);
     }
     return index && covers(index, from, addDays(to, -PRICES_END_SLACK_DAYS)) ? index : undefined;
@@ -660,7 +677,8 @@ export class BalanceEngine {
 
   /**
    * A ledger account's balance at the start of `day`: its close that day less the rows that count
-   * on it (`ledgerDates`). Null for a valued account, or before its data.
+   * on it (`ledgerDates`). In pounds at the rate for the day before, whose close it is. Null for a
+   * valued account, or before its data.
    */
   openingOn(accountId: string, day: ISODate): BalancePoint | null {
     const d = this.data.get(accountId);
@@ -668,7 +686,7 @@ export class BalanceEngine {
     const close = this.balanceOn(accountId, day);
     if (!close) return null;
     const minor = toMinor(close.value) - (sumTo(d.tx, day) - sumTo(d.tx, addDays(day, -1)));
-    return { value: fromMinor(minor), gbp: d.fx === null ? null : fromMinor(atRate(minor, d.fx)), estimated: close.estimated };
+    return { value: fromMinor(minor), ...this.inPounds(d.account, minor, addDays(day, -1)), estimated: close.estimated };
   }
 
   latest(accountId: string, on: ISODate = today()): (BalancePoint & { asOf: ISODate | null }) | null {
@@ -677,7 +695,7 @@ export class BalanceEngine {
     return { ...p, asOf: this.lastDataDate(accountId) };
   }
 
-  /** Balances at each date (null where unknown). */
+  /** Balances at each date in pounds, your share of each (null where unknown). */
   series(accountId: string, dates: ISODate[]): (number | null)[] {
     return dates.map((d) => this.balanceOn(accountId, d)?.gbp ?? null);
   }

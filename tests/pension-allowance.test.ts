@@ -157,6 +157,51 @@ describe('on Tax → Allowances', () => {
     expect(pension('2024/25', { flexiblyAccessedOn: '2025-11-03' })).toMatchObject({ annualAllowance: 60_000, remaining: 50_000 });
   });
 
+  it('the day in your profile is the one, with nothing passed in: £10,000 from then on, on the return’s advice too', async () => {
+    await store.addFigures([paid(10_000, '2024/25'), paid(5000, '2025/26'), paid(12_000, '2026/27')], 'test');
+    const before = pension();
+    expect(before.annualAllowance).toBe(60_000);
+    expect(left(before)['2024/25']).toBe(50_000);
+    await store.setProfile({ ...store.profile, pensionFlexiblyAccessedOn: '2025-11-03' });
+    const p = pension();
+    expect(p).toMatchObject({ annualAllowance: 10_000, total: 12_000, remaining: 0 });
+    expect(left(p)).toEqual({ '2023/24': null, '2024/25': 0, '2025/26': 0 });
+    expect(p).toEqual(pension('2026/27', { flexiblyAccessedOn: '2025-11-03' }));
+    expect(p.notes.join(' ')).not.toContain('That is not known here');
+    // A year that ended before it is as it was, and one passed in still wins.
+    expect(pension('2024/25')).toMatchObject({ annualAllowance: 60_000 });
+    expect(pension('2025/26', { flexiblyAccessedOn: '2027-01-01' })).toMatchObject({ annualAllowance: 60_000 });
+  });
+
+  it('a day still to come changes nothing yet, and says so', async () => {
+    await store.addFigures([paid(25_000, '2025/26'), paid(8000, '2026/27')], 'test');
+    const before = pension();
+    // NOW is 20 December 2026.
+    await store.setProfile({ ...store.profile, pensionFlexiblyAccessedOn: '2027-01-01' });
+    const p = pension();
+    expect(p).toMatchObject({ annualAllowance: 60_000, remaining: 52_000, carryForward: before.carryForward });
+    expect(p.notes.join(' ')).toContain('Your profile says you will take flexible income from a pension on 1 Jan 2027. Nothing changes until then');
+    expect(p.notes.join(' ')).not.toContain('You took flexible income');
+    // On the day itself it has been taken.
+    await store.setProfile({ ...store.profile, pensionFlexiblyAccessedOn: NOW });
+    expect(pension().notes.join(' ')).toContain('You took flexible income from a pension on 20 Dec 2026');
+  });
+
+  it('taken on 5 April, what a statement says went in that year came before it: its own allowance stands, and the limit starts the next day', async () => {
+    await store.addFigures([paid(5000, '2024/25'), paid(25_000, '2025/26'), paid(8000, '2026/27')], 'test');
+    await store.setProfile({ ...store.profile, pensionFlexiblyAccessedOn: '2026-04-05' });
+    const year = pension('2025/26');
+    expect(year).toMatchObject({ annualAllowance: 60_000, total: 25_000, remaining: 35_000 });
+    expect(left(year)['2024/25']).toBe(55_000);
+    expect(year.notes).toContain('You took flexible income from a pension on 5 Apr 2026, the last day of 2025/26. What was paid in earlier in the year came before it, so the year’s own allowance applies to it. From 2026/27, only £10,000 a year can go into money purchase pensions, with nothing carried forward.');
+    expect(pension('2026/27')).toMatchObject({ annualAllowance: 10_000, remaining: 2000 });
+    expect(left(pension('2026/27'))['2025/26']).toBe(0);
+    // A day earlier, a yearly total cannot say what came after, so all of it counts, and that is said.
+    await store.setProfile({ ...store.profile, pensionFlexiblyAccessedOn: '2026-04-04' });
+    expect(pension('2025/26')).toMatchObject({ annualAllowance: 10_000, remaining: 0 });
+    expect(pension('2025/26').notes).toContain('A statement gives one total for the year, so all of it is counted as paid in after that day.');
+  });
+
   it('in the year of the withdrawal, only what is paid in after it counts against the £10,000', async () => {
     await store.addTransactions([tx('pension', '2026-05-10', 20_000, 'employer-contribution'), tx('pension', '2026-09-01', 1000, 'employer-contribution'), tx('pension', '2026-10-10', 4000, 'employer-contribution')], 'test');
     // Paid on the day itself is before: £20,000 and £1,000, then £4,000 of the £10,000.

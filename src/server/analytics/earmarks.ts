@@ -558,6 +558,9 @@ export function decisionProblem(setup: Earmarks, potId: string, t: Transaction |
   return null;
 }
 
+/** Pots are made of whole payments, so they are set against the whole account, a joint one's too: in pounds where there is a rate. */
+const wholePounds = (p: import('./balances').BalancePoint): number => (p.wholeGbp !== undefined ? p.wholeGbp : p.gbp) ?? p.value;
+
 /** Set aside's headline figures for a setup and the rows as they are (or as a change would leave them). */
 export function earmarkFigures(
   store: Pick<import('../store').Store, 'accounts' | 'categories'>,
@@ -573,7 +576,7 @@ export function earmarkFigures(
     transactions,
     balanceOn: (id, d) => {
       const p = engine.balanceOn(id, d);
-      return p ? (p.gbp ?? p.value) : null;
+      return p ? wholePounds(p) : null;
     },
     lastDataOf: (id) => engine.lastDataDate(id),
     firstDataOf: (id) => engine.firstDataDate(id),
@@ -599,7 +602,7 @@ export function earmarks(
     transactions: through ? store.transactions().filter((t) => t.date <= through) : store.transactions(),
     balanceOn: (id, d) => {
       const p = engine.balanceOn(id, d);
-      return p ? (p.gbp ?? p.value) : null;
+      return p ? wholePounds(p) : null;
     },
     lastDataOf: (id) => engine.lastDataDate(id),
     firstDataOf: (id) => engine.firstDataDate(id),

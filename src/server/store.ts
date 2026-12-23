@@ -101,7 +101,7 @@ import { diffById, DiffCollector, diffFields, listed } from './auditdiff';
 import { atomicWrite, Mutex, nowISO, readTextIfExists, sha256 } from './fsutil';
 
 /** Bump when the on-disk format changes, and add a migration in migrations.ts. */
-export const FORMAT_VERSION = 12;
+export const FORMAT_VERSION = 13;
 
 export interface DataIssue {
   file: string;
@@ -552,6 +552,7 @@ export class Store extends EventEmitter {
     for (const a of next.accounts) {
       if (a.companyId && !companyIds.has(a.companyId)) issues.push({ file: 'accounts.json', severity: 'warning', message: `Account "${a.id}" names unknown company "${a.companyId}"` });
       if (a.companyId && a.includeInNetWorth) issues.push({ file: 'accounts.json', severity: 'warning', message: `Account "${a.id}" is a company's (${a.companyId}) but says it counts in your estate: it never does` });
+      if (a.companyId && a.ownershipShare !== undefined && a.ownershipShare !== 1) issues.push({ file: 'accounts.json', severity: 'warning', message: `Account "${a.id}" is a company's (${a.companyId}) but gives a share of it as yours: the share counts for nothing` });
       const older = a.continues ? accountsById.get(a.continues.accountId) : undefined;
       if (older && sideOf(older) !== sideOf(a)) issues.push({ file: 'accounts.json', severity: 'warning', message: `Account "${a.id}" carries on from "${older.id}" across the line between your money and a company's: link accounts on one side only` });
     }
@@ -2180,6 +2181,7 @@ export function checkCompanyAccounts(next: readonly Account[], before: readonly 
       const company = companies.find((c) => c.id === a.companyId);
       if (!company) throw new StoreError(`${a.name} names a company that is not in your data ("${a.companyId}").`);
       if (a.includeInNetWorth) throw new StoreError(`${a.name} is ${company.name}'s account: its money is the company's, so it is never counted in your estate.`);
+      if (a.ownershipShare !== undefined && a.ownershipShare !== 1) throw new StoreError(`${a.name} is ${company.name}'s account: none of it is yours, so it takes no share of a joint account.`);
       if (companies.some((c) => c.accountId === a.id)) throw new StoreError(`${a.name} carries your shares in a company in your estate: it is yours, not the company's.`);
     }
     if (older && sideOf(older) !== sideOf(a)) throw new StoreError(`${a.name} cannot carry on from ${older.name}: one is a company's account and the other is not, or they are two companies'.`);

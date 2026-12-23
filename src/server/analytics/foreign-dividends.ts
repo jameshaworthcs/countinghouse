@@ -7,11 +7,13 @@
 import type { AllowanceLine, ReturnTrace } from '../../shared/api';
 import { isinsIn } from '../../shared/isin';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
+import { applyShareMinor, withShareText } from '../../shared/ownership';
 import type { Account, Figure, ReturnEntry, Transaction } from '../../shared/schema';
 import type { TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
 import type { Dividends, Records, Unplaced } from './allowances';
-import { fxRate, gbpMinor, rowGbp, sumGbp } from './fx';
+import { figureGbp, fxBookOf, gbpMinor, hasRate, mySumGbp, rowGbp } from './fx';
+import { DOCUMENT_TOLERANCE } from './joint-documents';
 
 const inYear = (d: string | undefined, ty: TaxYear) => Boolean(d && d >= ty.start && d <= ty.end);
 
@@ -41,6 +43,19 @@ function taxTaken(t: Transaction, account: Account): { amount: number; currency:
   return { amount: rate > 0 ? wht * rate : 0, currency: account.currency };
 }
 
+/**
+ * A payment with the tax taken off it, all of it whoever's account it is: in its account's own currency, and
+ * in pounds at the rate for the day it was paid.
+ */
+export function grossOf(store: Store, t: Transaction, account: Account): { own: number; pounds: number; taxPounds: number; taxInPounds: boolean } {
+  const tax = taxTaken(t, account);
+  const taxMinor = toMinor(tax.amount);
+  const taxPounds = gbpMinor({ amount: tax.amount, date: t.date }, tax, store) ?? 0;
+  const rate = fxBookOf(store).rateOn(account.currency, t.date)?.rate;
+  const ownTax = tax.currency === account.currency ? taxMinor : rate ? Math.round(taxMinor / rate) : 0;
+  return { own: toMinor(t.amount) + ownTax, pounds: rowGbp(store, t) + taxPounds, taxPounds, taxInPounds: tax.currency === 'GBP' };
+}
+
 export interface ForeignRow {
   country: string;
   isins: string[];
@@ -58,6 +73,8 @@ export interface ForeignRow {
   stated: { rows: Transaction[]; by: string[] };
   /** Documents for you to check, in none of it. */
   unsure: Unplaced[];
+  /** What is not settled about documents that are in it (a joint account's). */
+  doubts: string[];
 }
 
 /** Whether some of a country's dividends are not in pounds here: how much they come to is not known. */
@@ -79,7 +96,7 @@ export function foreignDividends(store: Store, ty: TaxYear, dividends: Dividends
   /** The lines split by country: the UK part of each. */
   const split = new Map<AllowanceLine, { ukMinor: number; uk: Transaction[] }>();
   const rows = new Map<string, ForeignRow>();
-  const rowOf = (country: string) => rows.get(country) ?? rows.set(country, { country, isins: [], grossMinor: 0, taxMinor: 0, trace: [], counted: { rows: [], figures: [] }, taxed: [], left: { rows: [], figures: [] }, leftTax: [], stated: { rows: [], by: [] }, unsure: [] }).get(country)!;
+  const rowOf = (country: string) => rows.get(country) ?? rows.set(country, { country, isins: [], grossMinor: 0, taxMinor: 0, trace: [], counted: { rows: [], figures: [] }, taxed: [], left: { rows: [], figures: [] }, leftTax: [], stated: { rows: [], by: [] }, unsure: [], doubts: [] }).get(country)!;
   const named = (row: ForeignRow, isin: string) => {
     if (!row.isins.includes(isin)) row.isins.push(isin);
   };
@@ -101,6 +118,7 @@ export function foreignDividends(store: Store, ty: TaxYear, dividends: Dividends
       row.counted.rows.push(...dividends.counted[i]!.rows);
       row.counted.figures.push(...dividends.counted[i]!.figures);
       row.trace.push({ label: l.label, amount: l.amount, ...(l.date ? { date: l.date } : {}), ref: { type: 'figure', id: document!.id } });
+      if (dividends.counted[i]!.doubt) row.doubts.push(dividends.counted[i]!.doubt);
       split.set(l, { ukMinor: 0, uk: [] });
       placed.add(document!);
       continue;
@@ -109,52 +127,69 @@ export function foreignDividends(store: Store, ty: TaxYear, dividends: Dividends
     if (!account || seen.has(account.id)) continue;
     seen.add(account.id);
     // Each line of the account once: a statement stands for its payments, else the payments are the line.
+    const c = dividends.counted[i]!;
     const ofAccount = lines.filter((x) => x.accountId === account.id);
     const lineTotal = ofAccount.reduce((a, x) => a + toMinor(x.amount), 0);
     const credits = store.transactions(account.id).filter((t) => inYear(t.date, ty) && t.amount > 0 && /^dividend/i.test(String(t.raw?.['Action'] ?? t.description)));
     const paid = credits.filter(isinOfRow);
     if (account.type !== 'gia' && !paid.length) continue;
     // A statement with no exchange rate counts by its payments, so they are the line.
-    const statement = ofAccount.some((x) => x.source === 'figure') && !dividends.counted[i]!.rows.length;
-    const isinNet = sumGbp(store, paid);
-    if (paid.length && fxRate(account.currency, store.settings) === null) {
+    const statement = ofAccount.some((x) => x.source === 'figure') && (!c.rows.length || c.byPayment === true);
+    if (paid.length && !hasRate(store, account.currency)) {
       unsplit.push(`${formatMoney(fromMinor(lineTotal))} of dividends in ${account.name} could not be split by country, as its payments are in ${account.currency}, which has no exchange rate in Settings`);
       continue;
     }
-    if (!paid.length || ofAccount.length > 1 || (!statement && (paid.length !== credits.length || isinNet !== lineTotal))) {
+    if (!paid.length || ofAccount.length > 1 || (!statement && (paid.length !== credits.length || mySumGbp(store, paid) !== lineTotal))) {
       unsplit.push(`${formatMoney(fromMinor(lineTotal))} of dividends in ${account.name} could not be split by the country of the company that paid them`);
       continue;
     }
-    const pounds = (t: Transaction) => {
-      const tax = taxTaken(t, account);
-      const taxMinor = gbpMinor(tax, tax, store.settings) ?? 0;
-      return { paidIn: rowGbp(store, t), taxMinor, gross: rowGbp(store, t) + taxMinor, inPounds: tax.currency === 'GBP' };
-    };
-    const total = paid.reduce((x, t) => x + pounds(t).gross, 0);
-    // Only when the payments are the statement's dividends (or there is no statement): else leave the line as it is.
-    if (statement && Math.abs(total - toMinor(l.amount)) > 5) {
-      unsplit.push(`${account.name}: its payments add up to ${formatMoney(fromMinor(total))} with the tax taken off them, not the statement’s ${formatMoney(l.amount)}, so its dividends are not split by country`);
-      continue;
+    const payments = paid.map((t) => ({ t, country: foreignCountry(isinOfRow(t)), ...grossOf(store, t, account) }));
+    if (statement) {
+      // Only when the payments are the statement's dividends: else leave the line as it is. Whole, and in the
+      // account's own money when the statement is: in pounds each would be rounded, or at its own day's rate.
+      const f = c.document!;
+      const own = f.currency === account.currency;
+      const whole = payments.reduce((x, p) => x + (own ? p.own : p.pounds), 0);
+      const total = c.yours ? applyShareMinor(whole, account) : whole;
+      const stated = own ? toMinor(f.amount) : figureGbp(store, f);
+      const money = (minor: number) => formatMoney(fromMinor(minor), own ? { currency: f.currency } : {});
+      if (Math.abs(total - stated) > DOCUMENT_TOLERANCE) {
+        unsplit.push(`${account.name}: its payments add up to ${money(total)} with the tax taken off them, not the statement’s ${money(stated)}, so its dividends are not split by country`);
+        continue;
+      }
+      if (total !== stated) note = `${account.name}: its payments add up to ${money(total)} with the tax taken off them, the statement says ${money(stated)}; the difference is rounding`;
     }
-    if (statement && total !== toMinor(l.amount)) note = `${account.name}: its payments add up to ${formatMoney(fromMinor(total))} with the tax taken off them, the statement says ${formatMoney(l.amount)}; the difference is rounding`;
-    const uk = paid.filter((t) => !foreignCountry(isinOfRow(t)));
-    split.set(l, { ukMinor: uk.reduce((x, t) => x + pounds(t).gross, 0), uk });
-    for (const t of paid) {
-      const country = foreignCountry(isinOfRow(t));
-      if (!country) continue;
-      const { paidIn, taxMinor, gross, inPounds } = pounds(t);
-      const row = rowOf(country);
+    // Then your share of each on a joint account, on the running total, country by country: so they add up to
+    // your share of it all, and none is out by more than a penny.
+    const order = [...new Set([undefined, ...payments.map((p) => p.country)])];
+    const running = { gross: 0, tax: 0 };
+    const next = (key: 'gross' | 'tax', minor: number) => {
+      const before = applyShareMinor(running[key], account);
+      running[key] += minor;
+      return applyShareMinor(running[key], account) - before;
+    };
+    let ukMinor = 0;
+    for (const p of order.flatMap((country) => payments.filter((x) => x.country === country))) {
+      const [gross, taxMinor] = [next('gross', p.pounds), next('tax', p.taxPounds)];
+      if (!p.country) {
+        ukMinor += gross;
+        continue;
+      }
+      const { t } = p;
+      const row = rowOf(p.country);
       named(row, isinOfRow(t)!);
       row.grossMinor += gross;
       row.taxMinor += taxMinor;
       row.counted.rows.push(t);
-      if (taxMinor && !inPounds) row.taxed.push(t);
-      row.trace.push({ label: `${t.description.replace(/^Dividend[^·]*·\s*/, '')}: ${formatMoney(fromMinor(paidIn))} paid in${taxMinor ? ` + ${formatMoney(fromMinor(taxMinor))} tax` : ''}`, amount: fromMinor(gross), date: t.date, ref: { type: 'transaction', id: t.id, accountId: t.accountId } });
+      if (taxMinor && !p.taxInPounds) row.taxed.push(t);
+      if (c.doubt && !row.doubts.includes(c.doubt)) row.doubts.push(c.doubt);
+      row.trace.push({ label: withShareText(`${t.description.replace(/^Dividend[^·]*·\s*/, '')}: ${formatMoney(fromMinor(gross - taxMinor))} paid in${taxMinor ? ` + ${formatMoney(fromMinor(taxMinor))} tax` : ''}`, account), amount: fromMinor(gross), date: t.date, ref: { type: 'transaction', id: t.id, accountId: t.accountId } });
     }
+    split.set(l, { ukMinor, uk: payments.flatMap((p) => (p.country ? [] : [p.t])) });
   }
 
   // ── In a currency with no exchange rate.
-  const box4: { left: Records; unsure: Unplaced[] } = { left: { rows: [], figures: [] }, unsure: [] };
+  const box4: { left: Records; unsure: Unplaced[]; doubts: string[] } = { left: { rows: [], figures: [] }, unsure: [], doubts: lines.flatMap((l, i) => (dividends.counted[i]!.doubt && (split.get(l)?.ukMinor ?? 1) ? [dividends.counted[i]!.doubt] : [])) };
   const alone = new Set(dividends.left.rows);
   /** The documents payments are in, but for those that are their country's already. */
   const inDocuments = [...dividends.held].flatMap(([f, held]) => (placed.has(f) ? [] : held.map((t) => [t, f] as const)));
@@ -167,7 +202,7 @@ export function foreignDividends(store: Store, ty: TaxYear, dividends: Dividends
   };
   for (const [t, document] of [...[...alone].map((x) => [x, undefined] as const), ...inDocuments]) {
     const account = store.account(t.accountId);
-    if (!account || fxRate(account.currency, store.settings) !== null) continue;
+    if (!account || hasRate(store, account.currency)) continue;
     const country = foreignCountry(isinOfRow(t));
     if (!country) {
       if (alone.has(t)) box4.left.rows.push(t);

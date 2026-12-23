@@ -5,7 +5,7 @@ import type { RecurringItem } from '../../shared/api';
 import { CategoryIndex } from '../../shared/categories';
 import { addDays, diffDays, today } from '../../shared/dates';
 import { cleanPayee } from '../../shared/merchants';
-import { fromMinor } from '../../shared/money';
+import { fromMinor, toMinor } from '../../shared/money';
 import type { Store } from '../store';
 import { flows, type FlowTx } from './cashflow';
 
@@ -42,6 +42,20 @@ function median(values: number[]): number {
   const s = [...values].sort((a, b) => a - b);
   const mid = s.length >> 1;
   return s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
+}
+
+/**
+ * What each payment was, in the currency it is charged in, when they are all in one: a card's payment abroad
+ * in the currency the merchant charged (`original`), else its account's. Pounds would make a flat $10 a
+ * month a new price whenever the exchange rate moved. Undefined when they are not all in one currency.
+ */
+function charged(store: Store, list: readonly FlowTx[]): number[] | undefined {
+  const of = (f: FlowTx, abroad: boolean) => (abroad && f.t.original && !f.t.splits?.length ? { currency: f.t.original.currency, amount: f.t.original.amount } : { currency: store.account(f.t.accountId)?.currency ?? 'GBP', amount: f.t.amount });
+  for (const abroad of [true, false]) {
+    const all = list.map((f) => of(f, abroad));
+    if (all.every((x) => x.currency === all[0]!.currency && x.amount !== 0)) return all.map((x) => Math.abs(toMinor(x.amount)));
+  }
+  return undefined;
 }
 
 const byDate = (a: FlowTx, b: FlowTx) => (a.t.date < b.t.date ? -1 : a.t.date > b.t.date ? 1 : 0);
@@ -87,9 +101,11 @@ export function detectRecurring(store: Store, on: string = today()): RecurringIt
     if (!cadence) continue;
     const onTime = intervals.filter((iv) => Math.abs(iv - m) <= Math.max(R.minSlackDays, m * R.slack)).length / intervals.length;
     if (onTime < R.minOnTime) continue;
-    const amounts = list.map((f) => f.minor);
+    const pounds = list.map((f) => f.minor);
+    const typical = median(pounds.slice(-3));
+    // Whether it is steady, and whether its price changed, go by what was charged; what it costs, by pounds.
+    const amounts = charged(store, list) ?? pounds;
     const recent = amounts.slice(-3);
-    const typical = median(recent);
     const spread = median(amounts.map((a) => Math.abs(a - median(amounts)))) / Math.max(1, median(amounts));
     if (spread > R.maxSpread && new Set(recent).size > 1) continue;
     const first = list[0]!;
@@ -100,8 +116,10 @@ export function detectRecurring(store: Store, on: string = today()): RecurringIt
     const lastAmount = amounts[amounts.length - 1]!;
     let priceChange: RecurringItem['priceChange'];
     if (cadence.id !== 'weekly' && Math.abs(lastAmount - firstAmount) / Math.max(1, firstAmount) > R.priceChange && new Set(recent).size === 1) {
-      const changedAt = [...list].reverse().find((f) => f.minor !== lastAmount);
-      priceChange = { from: fromMinor(firstAmount), to: fromMinor(lastAmount), date: changedAt ? addDays(changedAt.t.date, 1) : last.t.date };
+      const changedAt = list.findLast((_, i) => amounts[i] !== lastAmount);
+      // Both in pounds as the last was: the change in price alone.
+      const now = pounds[pounds.length - 1]!;
+      priceChange = { from: fromMinor(Math.round((now * firstAmount) / lastAmount)), to: fromMinor(now), date: changedAt ? addDays(changedAt.t.date, 1) : last.t.date };
     }
     const payee = last.t.payee ?? cleanPayee(last.t.description);
     out.push({

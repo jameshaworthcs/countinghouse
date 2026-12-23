@@ -98,6 +98,7 @@ export function toHoldings(r: FeedReading & { accountId: string }): HoldingsSnap
   const holdings: Holding[] = r.holdings.map((h) => {
     const out: Holding = { name: h.name ?? h.ticker, ticker: h.ticker, units: h.units, value: h.value, currency: r.currency, costBasis: h.cost, gain: h.gain };
     if (h.isin) out.isin = h.isin;
+    if (h.fxImpact !== undefined) out.fxImpact = h.fxImpact;
     if (h.priceCurrency === r.currency) out.price = h.price;
     else if (h.priceCurrency === 'GBX' && r.currency === 'GBP') out.price = h.price / 100;
     return out;

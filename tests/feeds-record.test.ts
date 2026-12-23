@@ -19,7 +19,7 @@ import { accountSummary, estateOn } from '../src/server/analytics/estate';
 import { investments } from '../src/server/analytics/investments';
 import { addDays } from '../src/shared/dates';
 import type { FeedReading } from '../src/shared/feeds';
-import { AccountSchema, type Account, type BalanceSnapshot, type Transaction } from '../src/shared/schema';
+import { AccountSchema, HoldingsSnapshotSchema, type Account, type BalanceSnapshot, type Transaction } from '../src/shared/schema';
 
 const T0 = '2027-03-03T12:00:00+00:00'; // a Wednesday, GMT
 
@@ -110,6 +110,14 @@ describe('when a reading is recorded', () => {
     expect(h.holdings[0]).toMatchObject({ name: 'Example Global Fund', units: 10, price: 99, value: 990, currency: 'GBP', costBasis: 900 });
     expect(h.holdings[1]!.price).toBeUndefined();
     expect(h).toMatchObject({ cash: 10, totalValue: 1000, source: { feed: 'trading-212' } });
+  });
+
+  it('keep what exchange rates did to a holding, when the feed gives it, and nothing when it does not', () => {
+    const abroad = { ticker: 'EXUS_US_EQ', units: 2, price: 120.5, priceCurrency: 'USD', value: 180, cost: 150, gain: 30 };
+    const h = toHoldings(reading({ holdings: [...reading().holdings, { ...abroad, fxImpact: -4.2 }, { ...abroad, ticker: 'EXAU_US_EQ', fxImpact: 0 }] }) as FeedReading & { accountId: string });
+    expect(h.holdings[0]).not.toHaveProperty('fxImpact');
+    expect(h.holdings.slice(1).map((x) => x.fxImpact)).toEqual([-4.2, 0]);
+    expect(HoldingsSnapshotSchema.parse(h)).toEqual(h);
   });
 });
 

@@ -181,8 +181,9 @@ Used only to estimate the deductions on pay that is owed and not yet paid ([FORM
   over its own allowance has already used some of what the years before it left. A tapered year leaves
   what is unused of its tapered allowance.
 - **Money purchase annual allowance:** £10,000 since 2023/24, for what is paid into money purchase
-  pensions after you first take flexible income from one. Unused allowance from earlier years cannot
-  add to it.
+  pensions after you first take flexible income from one: from the day after it (FA 2004 s227F(3)), so
+  what went in earlier that tax year has the year's own allowance. Unused allowance from earlier years
+  cannot add to it.
 - Relief at source: a net £80 personal contribution is grossed up to £100. Higher and additional
   rate relief is claimed through Self Assessment.
 - **Normal minimum pension age** rises from **55 to 57 on 6 April 2028**. The app uses 55 if you

@@ -19,9 +19,10 @@ import { figureId, hmrcId, payslipId, termsId } from './ids';
 import { Employers, PAY_KINDS, payerKey } from './analytics/sources';
 import { pdfText, readGovUkPage } from './ingest/govuk';
 import { readPayslipPage } from './ingest/payslips';
-import { EmploymentSchema, HmrcRecordSchema, PayslipRecordSchema, TermsSchema, type AccountType, type Employment, type PayslipRecord, type Terms } from '../shared/schema';
+import { EmploymentSchema, HmrcRecordSchema, PayslipRecordSchema, TermsSchema, TRADE_SIDES, type Account, type AccountType, type Employment, type PayslipRecord, type Terms, type Trade, type TradeSide, type Transaction } from '../shared/schema';
 import { learnFromPayslip } from './employments';
 import { sameTerms, termsOfReading } from '../shared/terms';
+import { holdsInvestments, readTrade } from '../shared/trades';
 import { toMinor } from '../shared/money';
 import { parseTaxYear, taxYearOf } from '../shared/uk';
 import { ACCOUNT_TYPE_META } from '../shared/accounts';
@@ -615,7 +616,58 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    from: 12,
+    description: 'A trade keeps its parts (Transaction.trade: side, units, price, fees, tax), backfilled from the export row or the statement detail kept with it',
+    async run(ctx) {
+      const accounts = ((await ctx.readJson('accounts.json')) as { accounts?: Pick<Account, 'id' | 'type' | 'balanceMode'>[] } | undefined)?.accounts ?? [];
+      // Only an account that holds investments trades: a shop's receipt on a current account can have a quantity and a price.
+      const investments = new Set(accounts.filter((a) => a.type in ACCOUNT_TYPE_META && holdsInvestments(a)).map((a) => a.id));
+      const filled = new Map<TradeSide, number>();
+      let had = 0;
+      await ctx.mapJsonl('transactions', (t) => {
+        if (!investments.has(String(t.accountId))) return null;
+        // One already there is never rewritten, nor any other field of the row.
+        if (t.trade !== undefined) {
+          had++;
+          return null;
+        }
+        const trade = tradeOfStored(t);
+        if (!trade) return null;
+        filled.set(trade.side, (filled.get(trade.side) ?? 0) + 1);
+        return { ...t, trade };
+      });
+      const total = [...filled.values()].reduce((s, n) => s + n, 0);
+      const kinds = TRADE_SIDES.flatMap((side) => (filled.get(side) ? [`${side.replace('_', ' ')} ${filled.get(side)}`] : [])).join(', ');
+      ctx.log(`[migrate] trade details filled in on ${total} transaction${total === 1 ? '' : 's'}${kinds ? ` (${kinds})` : ''}${had ? `; ${had} already had theirs` : ''}`);
+    },
+  },
 ];
+
+/**
+ * Format v13: the trade a stored row's own source fields describe (`readTrade`), from the row as it is
+ * on disk, whatever is in it. A row whose amount or description is not one says nothing.
+ */
+function tradeOfStored(t: Record<string, unknown>): Trade | undefined {
+  if (typeof t.amount !== 'number' || !Number.isFinite(t.amount) || typeof t.description !== 'string') return undefined;
+  const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
+  const record = <T>(v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as T) : undefined);
+  try {
+    return readTrade({
+      amount: t.amount,
+      currency: text(t.currency) ?? 'GBP',
+      description: t.description,
+      category: text(t.category),
+      type: text(t.type),
+      payee: text(t.payee),
+      raw: record<Record<string, string>>(t.raw),
+      attributes: record<NonNullable<Transaction['attributes']>>(t.attributes),
+    });
+  } catch {
+    // Source text can be anything: a row that cannot be read keeps what it has.
+    return undefined;
+  }
+}
 
 /**
  * Format v12: convert legacy per-task `fallback: boolean` and `claudeFor: string[]` into structured

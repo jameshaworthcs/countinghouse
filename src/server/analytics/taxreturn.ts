@@ -11,6 +11,7 @@ import { movesDirectorLoan } from '../../shared/company';
 import type { ReturnBoxView, ReturnCheck, ReturnPageView, ReturnQuestion, ReturnTrace, TaxReturnView } from '../../shared/api';
 import { formatDate, today, type ISODate } from '../../shared/dates';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
+import { withShareText } from '../../shared/ownership';
 import { saFormsFor, type SaBoxDef, type SaFormSet } from '../../shared/saforms';
 import { notCountedAmounts } from '../../shared/not-counted';
 import type { Figure, ReturnEntry, Transaction } from '../../shared/schema';
@@ -20,7 +21,7 @@ import type { Store } from '../store';
 import { allowances, dividendsOf, giftAid, interestBox, interestOf, pensionTotals, reliefAtSource, unplacedText } from './allowances';
 import type { BalanceEngine } from './balances';
 import { dividendBoxes, foreignDividends } from './foreign-dividends';
-import { figureGbp, rowPounds, sumFiguresGbp, sumGbp, unconverted } from './fx';
+import { figureAccount, myFigureGbp, myRowPounds, mySumFiguresGbp, mySumGbp, rowPounds, sumFiguresGbp, sumGbp, unconverted } from './fx';
 import { employerYears, jobSlug, payerKey, type EmployerYear, type PaySource } from './sources';
 import { ownerStatusOf } from './selfassessment';
 import { leftOutText, notInBox, rateKey, ratesOf, rateText, taxCurrencies } from './tax-currencies';
@@ -293,7 +294,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   for (const c of allow.savings.confirmedNil) interestNotes.push(`${c.name}: ${formatDate(c.from)} – ${formatDate(c.to)} counted as no interest on your confirmation${c.note ? ` (“${c.note}”)` : ''}.`);
   const interest = interestOf(store, ty);
   const interestLeft = [notCounted('interest'), ...interest.unsure.map(unplacedText)].filter(Boolean).join(' ');
-  if (interestLeft) interestCheck = [interestCheck, interestLeft].filter(Boolean).join(' ');
+  if (interestLeft || interest.doubts.length) interestCheck = [interestCheck, interestLeft, ...interest.doubts].filter(Boolean).join(' ');
   box(tr3, '1', { editable: true, basis: 'Interest paid after tax was taken off (the net amount): rare now, most is paid gross. Interest you put here must come out of box 2' });
   const untaxed = box(tr3, '2', {
     records: allow.savings.interest > 0 ? allow.savings.interest : allow.savings.lines.length || !missing.length || interestLeft ? 0 : undefined,
@@ -325,7 +326,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     basis: 'Dividends outside ISAs and pensions: vouchers, and the UK part of a platform’s dividends',
     notes: ['Dividends from a close company you are a director of go here too, and again in that job’s box 7.3.'],
     editable: true,
-    check: [...(foreign.unsplit.length ? [`${foreign.unsplit.join('; ')}: if any of it was paid by companies abroad, it belongs on the Foreign page instead.`] : []), ...(notCounted('dividends') ? [notCounted('dividends')] : []), ...foreign.box4.unsure.map(unplacedText)].join(' ') || undefined,
+    check: [...(foreign.unsplit.length ? [`${foreign.unsplit.join('; ')}: if any of it was paid by companies abroad, it belongs on the Foreign page instead.`] : []), ...(notCounted('dividends') ? [notCounted('dividends')] : []), ...foreign.box4.unsure.map(unplacedText), ...foreign.box4.doubts].join(' ') || undefined,
     ...(dividendBox.uk.noneRefused ? { nil: 'refused' as const } : {}),
   });
   box(tr3, '5', { editable: true, basis: 'Distributions from unit trusts, OEICs and investment trusts held outside ISAs: none found in your records' });
@@ -351,7 +352,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const foreignSources: ForeignSource[] = [];
   let foreignTaxable = 0;
   // What is still to give of a country's dividends, or of any, in words.
-  const openOf = new Map(foreign.rows.map((row) => [row.country, [notCounted(`dividends:${row.country}`), notCounted(`dividends-stated:${row.country}`), ...row.unsure.map(unplacedText)].filter(Boolean).join(' ')] as const));
+  const openOf = new Map(foreign.rows.map((row) => [row.country, [notCounted(`dividends:${row.country}`), notCounted(`dividends-stated:${row.country}`), ...row.unsure.map(unplacedText), ...row.doubts].filter(Boolean).join(' ')] as const));
   const foreignOpen = [...openOf].filter(([country, text]) => text && entry(`SA106:${country}:B`) === undefined).map(([, text]) => text).join(' ');
   if (foreign.rows.length) {
     if (foreignOnTr3) {
@@ -479,11 +480,12 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
 
   // ─── Capital gains (SA108) ───────────────────────────────────────────────────────────────────
   const gainsFig = store.figures.filter((f) => (f.kind === 'capital_gain' || f.kind === 'capital_loss') && (f.taxYear === ty.label || (f.periodStart === ty.start && f.periodEnd === ty.end) || (!f.taxYear && inYear(f.periodEnd ?? f.date, ty))));
-  const gainsRec = fromMinor(sumFiguresGbp(store, gainsFig.filter((f) => f.kind === 'capital_gain')));
-  const lossesRec = fromMinor(gainsFig.filter((f) => f.kind === 'capital_loss').reduce((s, f) => s + Math.abs(figureGbp(store, f)), 0));
+  // On a joint account, your share: each owner has their own part of the gain and of what the sale raised.
+  const gainsRec = fromMinor(mySumFiguresGbp(store, gainsFig.filter((f) => f.kind === 'capital_gain')));
+  const lossesRec = fromMinor(gainsFig.filter((f) => f.kind === 'capital_loss').reduce((s, f) => s + Math.abs(myFigureGbp(store, f)), 0));
   const sales = store.accounts.filter((a) => a.type === 'gia' || a.type === 'crypto').flatMap((a) => store.transactions(a.id).filter((t) => inYear(t.date, ty) && t.category === 'trade' && t.amount > 0));
   const crypto = sales.some((t) => store.account(t.accountId)?.type === 'crypto');
-  const proceeds = fromMinor(sumGbp(store, sales));
+  const proceeds = fromMinor(mySumGbp(store, sales));
   const disposals = new Set(sales.map((t) => `${t.date}|${t.description.replace(/^.*·\s*/, '')}`)).size;
   // Sales, gains or losses in a currency with no exchange rate: what they come to in pounds, and so whether the
   // page is needed, is not known until you say. The page is there for you to: `cgOpen` is what you have yet to give.
@@ -512,7 +514,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     if (cgNeeded || cgLeft) {
       const sa108 = newPage(forms, 'SA108');
       box(sa108, '23', { records: sales.length ? disposals : undefined, basis: 'Sales on different days, or of different shares, count separately', editable: true, required: cgNeeded });
-      box(sa108, '24', { ...whole(sales.length ? proceeds : undefined, 'sales'), trace: sales.slice(0, 50).map((t) => txTrace(t, rowPounds(store, t))), basis: 'What the sales raised', editable: true, required: cgNeeded, ...(salesLeft.length ? { nil: 'refused' as const } : {}) });
+      box(sa108, '24', { ...whole(sales.length ? proceeds : undefined, 'sales'), trace: sales.slice(0, 50).map((t) => ({ ...txTrace(t, myRowPounds(store, t)), label: withShareText(t.payee ?? t.description, store.account(t.accountId)) })), basis: 'What the sales raised', editable: true, required: cgNeeded, ...(salesLeft.length ? { nil: 'refused' as const } : {}) });
       const g = num(box(sa108, '26', { ...whole(gainsFig.length ? gainsRec : undefined, 'gains', cgNeeded ? 'A platform works out gains on its own account only: shares of the same company held elsewhere, and the 30-day rule, change them.' : undefined), trace: figureTrace(store, gainsFig.filter((f) => f.kind === 'capital_gain')), basis: 'The platform’s realised gains for the year', editable: true, required: cgNeeded }));
       const l = num(box(sa108, '27', { ...whole(gainsFig.length ? lossesRec : undefined, 'losses'), trace: figureTrace(store, gainsFig.filter((f) => f.kind === 'capital_loss')), basis: 'The platform’s realised losses for the year', editable: true, required: cgNeeded }));
       box(sa108, '25', { records: sales.length && gainsFig.length && !cgLeft ? fromMinor(toMinor(proceeds) - toMinor(gainsRec) + toMinor(lossesRec)) : undefined, basis: 'Proceeds less gains plus losses', editable: true, required: cgNeeded });
@@ -554,7 +556,8 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   });
 
   // ─── Exchange rates ─────────────────────────────────────────────────────────────────────────
-  // What is in the boxes at one rate for the year is yours to check: your Yes settles it, for that rate.
+  // What is in the boxes at one rate for the year, or at each day's published one, is yours to check: your
+  // Yes settles it, for that rate or that set of them.
   for (const r of ratesOf(currencies)) if (ask(rateKey(r), `Have you checked what is in ${r.currency} against the exchange rates a return needs?`, { coverage: 'covered', help: rateText(r) }) === false) blockers.push({ key: rateKey(r), kind: 'check', text: rateText(r) });
 
   // ─── The calculation, from the boxes ────────────────────────────────────────────────────────
@@ -799,7 +802,7 @@ function sourceTrace(store: Store, s: PaySource, what: string): ReturnTrace[] {
 }
 
 function figureTrace(store: Store, list: Figure[]): ReturnTrace[] {
-  return list.map((f) => ({ label: `${f.label}${f.payer ? `, ${f.payer}` : ''}`, amount: fromMinor(figureGbp(store, f)), ...(f.date ?? f.periodEnd ? { date: (f.date ?? f.periodEnd)! } : {}), ref: { type: 'figure' as const, id: f.id } }));
+  return list.map((f) => ({ label: withShareText(`${f.label}${f.payer ? `, ${f.payer}` : ''}`, figureAccount(store, f)), amount: fromMinor(myFigureGbp(store, f)), ...(f.date ?? f.periodEnd ? { date: (f.date ?? f.periodEnd)! } : {}), ref: { type: 'figure' as const, id: f.id } }));
 }
 
 function txTrace(t: Transaction, amount: number): ReturnTrace {

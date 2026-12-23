@@ -13,7 +13,7 @@ import type { WithNotCounted } from '../../shared/not-counted';
 import type { Account, Transaction } from '../../shared/schema';
 import type { Store } from '../store';
 import { Coverage } from './coverage';
-import { gbpParts, unconverted, withNotCounted } from './fx';
+import { myRowParts, unconverted, withNotCounted } from './fx';
 
 export type FlowClass = 'income' | 'spending' | 'excluded';
 
@@ -41,7 +41,8 @@ export interface FlowTx {
   cls: 'income' | 'spending';
   /**
    * Income: amount received. Spending: amount spent (refunds negative). In pence, whatever the
-   * account's currency (`gbpParts`); `t.amount` stays in the account's own.
+   * account's currency, at the rate for the row's day, and your share of it on a joint account
+   * (`myRowParts`); `t.amount` stays the whole row's, in the account's own.
    */
   minor: number;
 }
@@ -77,8 +78,8 @@ export function scanFlows(store: Store, from: string, to: string, accountIds?: S
     if (accountIds && !accountIds.has(whole.accountId)) continue;
     const account = accounts.get(whole.accountId);
     const lines = categoryLines(whole, store);
-    // Pounds for each line; none when the account's currency has no rate (§2): the row is left out, and said.
-    const gbp = gbpParts(lines, account, store.settings);
+    // Pounds for each line, your share of them; none when the account's currency has no rate (§2): the row is left out, and said.
+    const gbp = myRowParts(store, whole, lines);
     if (!gbp) {
       if (lines.some((t) => classifyFlow(t, cats, account, store) !== 'excluded')) left.push(whole);
       continue;

@@ -21,8 +21,8 @@ point at them with `"$schema"` so editors validate as you type.
 ```
 data/
   meta.json            format + version + base currency
-  profile.json         you: date of birth, region, salary, retirement age (the tax band is computed), and `employers`: how many months after the work a payroll with no job yet pays a timesheet (`[{name, payLagMonths}]`, optional; a job keeps its own); and `selfAssessment` (optional): `{sendsReturns?, years?: {"2025/26": {status: not-needed | told-hmrc | registered | filed | paid, updatedAt, note?}}}`, what you told the app on Tax → Self Assessment prep (FORMULAS.md §11, "Self Assessment alerts")
-  settings.json        models per task (`models.tasks`: the engine, model, thinking or effort, and Claude fallback for each task in src/shared/tasks.ts), Ask (`ask.maxToolCalls`: tool calls for one question, 8 by default; optional), extraction (reading receipts or stored documents again, both off by default; reading everything), agents (off by default; with the background budget, and `labelImports`: names for imports, and `earmarkSuggest`: the local model suggesting set-aside decisions, both off by default), git behaviour, stale threshold, FX rates
+  profile.json         you: date of birth, region, salary, retirement age (the tax band is computed), `pensionFlexiblyAccessedOn` (optional: the day you first took flexible income from a money purchase pension; FORMULAS.md §11), and `employers`: how many months after the work a payroll with no job yet pays a timesheet (`[{name, payLagMonths}]`, optional; a job keeps its own); and `selfAssessment` (optional): `{sendsReturns?, years?: {"2025/26": {status: not-needed | told-hmrc | registered | filed | paid, updatedAt, note?}}}`, what you told the app on Tax → Self Assessment prep (FORMULAS.md §11, "Self Assessment alerts")
+  settings.json        models per task (`models.tasks`: the engine, model, thinking or effort, and Claude fallback for each task in src/shared/tasks.ts), Ask (`ask.maxToolCalls`: tool calls for one question, 8 by default; optional), extraction (reading receipts or stored documents again, both off by default; reading everything), agents (off by default; with the background budget, and `labelImports`: names for imports, and `earmarkSuggest`: the local model suggesting set-aside decisions, both off by default), git behaviour, stale threshold, FX rates (`fx`: pounds for one unit, today's; used for a day no `fx.rates` research covers)
   institutions.json    { institutions: [...] }   banks, platforms, providers (+ FSCS group)
   accounts.json        { accounts: [...] }
   categories.json      { categories: [...] }     editable taxonomy (system ones drive calculations)
@@ -77,6 +77,13 @@ data/
 | `flexibleIsa`, `interestRate`, `maturesOn`, `pension{employer,method}`, `notes`, `attributes` | optional | |
 | `continues` | `{accountId, from}`? | the account this one carries on from, from that day: a product change under one account number (a fixed rate maturing into easy access). A statement that runs across the day is split between the two ([INGESTION.md](INGESTION.md), "Linked accounts"). Only between two accounts on one side (both yours, or both one company's) |
 | `companyId` | slug? | → companies.json. A company's own account (its bank account, its card), not yours: its money is the company's. Absent: yours |
+| `ownershipShare` | number? | how much of a joint account is yours: more than 0, at most 1 (`0.5` for half). Absent: all of it |
+
+**A joint account** (`ownershipShare` under 1) keeps its rows, balances and holdings as its documents
+give them, for the whole account. Figures about you count your share ([FORMULAS.md §2](FORMULAS.md),
+"Joint accounts"). It is set with `POST` or `PATCH /api/accounts` (`null` or `1`: all yours again). The store
+refuses a share on a company's account, none of which is yours; reading the data warns of one a hand edit put
+there, and it counts for nothing.
 
 **A company's own account** (`companyId` set) is never in your estate: `includeInNetWorth` is always
 `false`. Every write that would make it `true` is refused (a 400), whoever writes (the Accounts page,
@@ -131,6 +138,7 @@ depend on).
 | `balanceAfter`? | running balance printed by the bank |
 | `original`?, `exchangeRate`?, `fee`? | foreign amount `{amount, currency}`; FX; fee included in `amount` |
 | `pending`? | |
+| `trade`? | a row that bought or sold units, or was paid on them, in its parts ("Trades", below) |
 | `raw`? | the source row verbatim (every CSV column, OFX tag or QIF field) |
 | `attributes`? | anything else, namespaced keys welcome. A fund trade history's rows keep `units` (signed: units sold are negative), `price` and `fund`. A platform's list of transactions keeps the trade beside its cash ([INGESTION.md](INGESTION.md), "Investment platforms' lists"): `tradeType`, `symbol`, `isin` or `sedol`, `units` (never signed), `unitPrice`, `fee` and `taxWithheld`; interactive investor's page keeps `settlementDate`, `symbol`, `sedol`, `quantity`, `price` and `priceCurrency` |
 
@@ -247,6 +255,42 @@ Adding `books` and `companyLink` needed no format change: each is new and option
 |---|---|
 | `seenIn`? | other documents that showed this payment and filled in source fields it lacked, oldest first: `[{importId?, documentId?, row?, at, added, said?}]`. `added` names the fields filled in (`pending` when the document showed settled a payment recorded while it was pending: that field is taken away); `said` keeps what that document said where the record says something else (its own `description`, another `time`). The source fields above hold what the first document said, and what later ones filled in only where they were empty ([INGESTION.md](INGESTION.md), "Adding detail to a recorded payment") |
 
+### Trades
+
+`trade` is what a row in an investment account did, in parts a program can add up: what share matching for
+Capital Gains Tax reads. Every part but `side` is optional, and one its source does not give is left out,
+never guessed.
+
+| Field | Notes |
+|---|---|
+| `side` | `buy` `sell` `dividend` `split` `corporate_action` (units changed with no sale) `fee` (a charge on a named holding) |
+| `symbol`, `isin`, `sedol`, `name` | the holding, as given. A row that names none is no trade |
+| `units` | bought or sold, or that a dividend was paid on: always more than 0, `side` says which way they went |
+| `unitPrice`, `priceCurrency` | the price of one, and what it is in: `GBX` is pence, as London prices are quoted |
+| `grossAmount`, `fee`, `tax` | never negative, in the row's own currency. `fee`: dealing, currency conversion and other fees. `tax`: stamp duty and the like; on a dividend, the tax withheld |
+| `fxRate` | the trade's own exchange rate: the row's currency for one unit of `priceCurrency` (0.8 for dollars, 0.01 for pence in pounds). Absent when they are the same |
+| `settlementDate` | when it settled |
+| `splitRatio` | new units for old (`4:1`) |
+
+- The row's `amount` is still the cash that moved. When `grossAmount` is there, a purchase's |`amount`| is
+  `grossAmount` + `fee` + `tax`, and a sale's or a dividend's is `grossAmount` − `fee` − `tax`.
+- `src/shared/trades.ts` reads one from a row: a Trading 212 export's columns (`raw`), or what a reader kept of
+  a statement's (`attributes`): interactive investor's symbol, SEDOL, quantity, price and settlement date; a
+  pension's fund, units and price; and a platform's list's `tradeType`, codes, `units`, `unitPrice`, `fee` and
+  `taxWithheld` (Freetrade, Vanguard, AJ Bell), with the fund's name from the row where it prints no code.
+- Trading 212 prints a trade's rate as the price's currency for one of the account's and a dividend's the other
+  way round. The way that makes the units, less the row's own charges and withheld tax, come to the money is
+  taken; a rate that fits neither way is left out. Pence are always 0.01 of a pound, whatever is printed. With
+  tax withheld in a currency the row gives no rate for, the money cannot tell, so the way it prints a dividend's
+  is kept, and `tax` and `grossAmount` are left out.
+- A share given to you (`free-share`) is a `buy` with no money: `amount` 0 and no `grossAmount`, and its units at
+  `unitPrice` are what it cost for tax.
+- Only an account that holds investments has trades (`holdsInvestments`): the migration fills them in on no
+  other, since a receipt on a current account can have a quantity and a price too.
+- Read trades with `tradeOf(row)`: the one recorded, else what the row's source describes. Imports do not
+  write `trade` yet, so a row imported since format v13 has none of its own and reads the same through it.
+- Trading 212's stock split rows move no cash and are left out of imports, so no `split` is recorded from them.
+
 ## balances/&lt;account&gt;.jsonl
 
 A balance or valuation at the end of `date`, or at `at` on it when that is known:
@@ -308,7 +352,10 @@ for the account that day are not recorded again. An agent sets a document's term
 
 ## holdings/&lt;account&gt;.jsonl
 
-`{ id, accountId, date, holdings: [{ name, isin?, ticker?, sedol?, units?, price?, value, currency, costBasis?, gain?, assetClass?, weight?, attributes? }], cash?, totalValue, source, createdAt }`
+`{ id, accountId, date, holdings: [{ name, isin?, ticker?, sedol?, units?, price?, value, currency, costBasis?, gain?, fxImpact?, assetClass?, weight?, attributes? }], cash?, totalValue, source, createdAt }`
+
+`fxImpact` is the part of `gain` that exchange rates made (negative: took), as the provider reports it for a
+holding priced in another currency: the Trading 212 feed gives it.
 
 One snapshot per account and day. A document showing only part of the holdings (a list split over
 screens, one fund's own page) merges into that day's snapshot when committed:
@@ -690,7 +737,8 @@ Assessment prep; FORMULAS.md §20). Optional: a missing file is no answers.
 | `updatedAt` | timestamp | |
 
 `q:exchange-rate:USD:0.75` is your answer to having checked what is in dollars, at that rate (FORMULAS.md
-§20, "Other currencies"); another rate has a question of its own.
+§20, "Other currencies"); another rate has a question of its own. With published rates the name goes on to say
+which rates or days it was of (`…:USD:dated-1a2b3c4d`).
 
 An entry wins over the records' figure for its box, as a category you set does. Keys are checked
 against the year's return when set: only a box or question it has, with a value of its kind.
@@ -1064,13 +1112,18 @@ One record per line, **append-only**, content-addressed (the same findings get t
 | Field | Notes |
 |---|---|
 | `id` | `res_` + 16 hex |
-| `kind` | `instrument.facts` `instrument.performance` `instrument.prices` `provider.rates` `provider.fees` `market.outlook` `economy.indicator` |
+| `kind` | `instrument.facts` `instrument.performance` `instrument.prices` `fx.rates` `provider.rates` `provider.fees` `market.outlook` `economy.indicator` |
 | `subject` | `{instrumentId?, institutionId?, assetClass?, topic?}` |
 | `data` | per kind: see `ResearchDataSchemas` in `src/shared/schema.ts` and [AGENTS.md §3](AGENTS.md) |
 | `asOf` | the date the facts describe |
 | `sources` | at least one |
 | `confidence` | `high` `medium` `low` |
 | `notes`, `provenance`, `createdAt` | |
+
+`fx.rates` is a currency's published exchange rates by day: `data` is `{base: "USD", quote: "GBP", points:
+[{date, rate}]}`, with 1 to 5,000 points, each the pounds for one unit of `base` (the way round of
+`settings.fx`). Its subject is a topic, `fx:USD` by convention; `data.base` is what counts. On a day two
+records give, the one with the later `asOf` wins. What they are used for: [FORMULAS.md §2](FORMULAS.md), "Exchange rates".
 
 ### insights.jsonl
 
@@ -1205,6 +1258,7 @@ it still matters, and is gone after 90 (`src/shared/actions.ts`).
 | 10 | Models per task (DECISIONS 2026-10-04). `settings.extraction.engine`, `model`, `verifyModel` and `effort`, and `settings.agents.model` and `effort`, are removed; `settings.models.tasks` holds a choice per task over the defaults in `src/shared/tasks.ts`, which give import names and notes to the local model service, and since 2026-10-05 documents and receipts too (NS&I's documents by Claude; a choice's `claudeFor` lists such providers). Kept as choices: the Claude API or offline OCR for documents, another reading or checking model or effort (receipts take the reading model's), checking turned off, and an agents' model or effort other than Opus/high for the jobs that stay on Claude. Added the optional `extraction.inference`, `extraction.waiting`, `verification.firstInference`/`secondInference`/`byClaude`, a receipt reading's `inference`, the `inference` engine, and a provenance's `engine` and `inference` | `from: 9` in `src/server/migrations.ts` |
 | 11 | A student loan's interest. Balances gain `taxYearInterest` (with `taxYear`), the readings `taxYearInterest` and the drafts' sections `taxYearInterest`. Backfilled for each student loan balance from the reading that recorded it: its printed "Interest added" in a summary of the balance's tax year, else a note that gives it with that year | `from: 10` in `src/server/migrations.ts` |
 | 12 | Multi-provider model support (DECISIONS 2026-11-28). Opens engine identifiers across settings, provenance, imports, receipts, jobs and sessions to any valid provider slug (`ProviderIdSchema`). Adds `settings.models.allowedDestinations` (seeded with `["Anthropic"]` when any existing task or fallback uses Claude, else `[]`), structured `fallback: { engine, model, effort } | null` targets, and structured `overrides: [{ institutions, engine, model, effort }]` replacing legacy boolean `fallback` and `claudeFor` | `from: 11` in `src/server/migrations.ts` |
+| 13 | Trades in their parts. Transactions gain `trade` ("Trades", above), filled in on accounts that hold investments, from each row's own `raw` (Trading 212's columns) or `attributes` (interactive investor's, a platform's list's, a pension's fund trades). One already there is kept, no other field changes, and a row that cannot be read is left as it was. Also new, all optional and needing no migration: the `fx.rates` research kind, a holding's `fxImpact`, `profile.pensionFlexiblyAccessedOn` and an account's `ownershipShare` | `from: 12` in `src/server/migrations.ts` |
 
 Data written by a newer version of the app than the one running is read-only until the app is
 updated.

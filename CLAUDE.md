@@ -83,6 +83,11 @@ and [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md) before touching data or schemas.
     - the optional Trading 212 live feed (`src/server/feeds/`, approved 2026-11-09), only when its
       key is set in `.env`. It only reads (an account's summary, positions and cash movements); the
       key is all that goes there, and it is never logged. The app must run the same without it.
+    - public market data (approved by the owner on 2026-12-23), opt-in and off unless the owner turns
+      it on: daily exchange rates, asked for by currency code, and daily fund and ETF prices, asked
+      for by ISIN or ticker. The code is all a request carries: never a balance, units held, an
+      account number, a name or any other personal record. What comes back is stored as research
+      (`fx.rates`, `instrument.prices`). The app must run the same without it.
   - Local model services (`inference` via `INFERENCE_BASE_URL`, or local HTTP providers in
     `FINANCE_PROVIDERS_FILE` whose URL resolves to loopback, private RFC 1918, or tailnet
     addresses) are not third parties: personal data may go to them, and nothing sent to them leaves
