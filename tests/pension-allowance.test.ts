@@ -157,6 +157,22 @@ describe('on Tax → Allowances', () => {
     expect(pension('2024/25', { flexiblyAccessedOn: '2025-11-03' })).toMatchObject({ annualAllowance: 60_000, remaining: 50_000 });
   });
 
+  it('the day in your profile is the one, with nothing passed in: £10,000 from then on, on the return’s advice too', async () => {
+    await store.addFigures([paid(10_000, '2024/25'), paid(5000, '2025/26'), paid(12_000, '2026/27')], 'test');
+    const before = pension();
+    expect(before.annualAllowance).toBe(60_000);
+    expect(left(before)['2024/25']).toBe(50_000);
+    await store.setProfile({ ...store.profile, pensionFlexiblyAccessedOn: '2025-11-03' });
+    const p = pension();
+    expect(p).toMatchObject({ annualAllowance: 10_000, total: 12_000, remaining: 0 });
+    expect(left(p)).toEqual({ '2023/24': null, '2024/25': 0, '2025/26': 0 });
+    expect(p).toEqual(pension('2026/27', { flexiblyAccessedOn: '2025-11-03' }));
+    expect(p.notes.join(' ')).not.toContain('That is not known here');
+    // A year that ended before it is as it was, and one passed in still wins.
+    expect(pension('2024/25')).toMatchObject({ annualAllowance: 60_000 });
+    expect(pension('2025/26', { flexiblyAccessedOn: '2027-01-01' })).toMatchObject({ annualAllowance: 60_000 });
+  });
+
   it('in the year of the withdrawal, only what is paid in after it counts against the £10,000', async () => {
     await store.addTransactions([tx('pension', '2026-05-10', 20_000, 'employer-contribution'), tx('pension', '2026-09-01', 1000, 'employer-contribution'), tx('pension', '2026-10-10', 4000, 'employer-contribution')], 'test');
     // Paid on the day itself is before: £20,000 and £1,000, then £4,000 of the £10,000.

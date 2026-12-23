@@ -1323,7 +1323,7 @@ function pensionAllowanceNotes(
 
 /** What you told the app that no document gives, for the figures here (each optional: a figure without it is as before). */
 export interface AllowanceInputs {
-  /** The day you first took flexible income from a money purchase pension: from then, the money purchase annual allowance. */
+  /** The day you first took flexible income from a money purchase pension: from then, the money purchase annual allowance. Your profile's (`pensionFlexiblyAccessedOn`) when not given. */
   flexiblyAccessedOn?: ISODate | undefined;
 }
 
@@ -1452,7 +1452,7 @@ export function allowances(store: Store, label?: string, now: ISODate = today(),
   const pensionAccounts = pensionAccountsOf(store);
   const earlier = earlierPensionYears(store, ty, now, pensionAccounts);
   const ledger = pensionCarryForward(earlier.map((y) => ({ startYear: y.ty.startYear, allowance: toMinor(y.allowance), used: y.used })));
-  const access = inputs.flexiblyAccessedOn;
+  const access = inputs.flexiblyAccessedOn ?? store.profile.pensionFlexiblyAccessedOn;
   const flexible = access !== undefined && access <= ty.end ? access : undefined;
   // After a flexible withdrawal, what is paid in counts against the money purchase annual allowance,
   // which no earlier year's unused allowance adds to.
