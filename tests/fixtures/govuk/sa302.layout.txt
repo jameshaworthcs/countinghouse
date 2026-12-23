@@ -1,0 +1,19 @@
+Tax calculation 2025-26
+14 January 2027
+
+ Total income received                                                          £60,000.00
+ Pay from all employments                                                       £50,000.00
+ Profit from self-employment                                                    £10,000.00
+ minus Personal Allowance                                                       £12,570.00
+ Total income on which tax is due                                               £47,430.00
+ How we have worked out your Income Tax
+ Pay, pensions, profit etc. (UK rate for England, Wales and Northern Ireland)
+ Basic rate £37,700.00 at 20%                                                    £7,540.00
+ Higher rate £9,730.00 at 40%                                                    £3,892.00
+ Income Tax charged                                                             £11,432.00
+ plus Class 4 National Insurance contributions                                       £0.00
+ Income Tax and Class 4 National Insurance contributions due                    £11,432.00
+ minus Tax deducted
+ From all employments, UK pensions and state benefits                            £7,486.00
+ Income Tax due                                                                  £3,946.00
+

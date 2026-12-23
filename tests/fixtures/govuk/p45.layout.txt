@@ -1,0 +1,36 @@
+P45 Part 1A
+Details of employee leaving work
+
+Copy for employee
+
+ 1 Employer PAYE reference                                   5 Student Loan deductions
+ Office number Reference number                              Student Loan deductions to continue
+ 123 / AB456
+ 2 Employee’s National Insurance number                      6 Tax Code at leaving date
+ QQ 12 34 56 C                                               1257L
+ 3 Title                                                     If week 1 or month 1 applies, enter ‘X’
+                                                             in the box below.
+ MX                                                          Week 1/Month 1
+ Surname or family name                                      7 Last entries on P11 Deductions
+                                                             Working Sheet
+ OTHER                                                       Week number Month number 5
+ First given name(s)                                         Total pay to date
+ AN                                                          £ 13,000 . 00 p
+ 4 Leaving date DD MM YYYY                                   Total tax to date
+ 31 08 2026                                                  £ 1,452 . 00 p
+ 8 This employment pay and tax. Leave blank if the           12 Employee’s private address
+ Tax Code is cumulative
+ Total pay in this employment                                1 Example Street
+ £p
+ Total tax in this employment
+ £p
+ 9 Works number/Payroll number and Department or
+ branch (if any)
+                                                     50021
+ 14 I certify that the details entered in items 1 to 11 on
+ this form are correct.
+ Employer name and address
+ Larchwood Data Ltd
+ 1 Example Street
+ Date DD MM YYYY 02 09 2026
+

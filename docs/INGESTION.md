@@ -149,16 +149,33 @@ The same record read twice (two printouts of one page) is stored once. To read a
 reader in `govuk.ts`, an invented fixture in `tests/fixtures/govuk/` and a test in
 `tests/govuk.test.ts`. Bump `GOVUK_ENGINE_VERSION` when a reader changes what it reads.
 
+### P60, P45 and SA302
+
+Three forms have one official layout, whoever makes the PDF, and are read by rule from their laid-out
+text by the same engine (`readHmrcForm`, `govuk.ts`). Pounds and pence can be in boxes of their own
+("3,286 00"). Each has arithmetic of its own, and one that fails it, or lacks something needed, goes to a
+model like any other document.
+
+| Form | Gives | Must hold |
+|---|---|---|
+| P60 | the job's pay, tax, National Insurance and student loan for the year (figures, with its tax code and PAYE reference). Pay in a previous employment and the NI table are kept as printed values, and not counted | this employment and the one before come to the year's total, for pay and for tax; every NI line is read |
+| P45 | the `employment` as it ended (leaving date, pay, tax code, payroll number), and its pay and tax to that day (figures) | a leaving date, code, reference and employer; this employment's boxes, when filled in, no more than the total; the month number is the month it ended, or one beside it |
+| SA302 | the year's `settlement`, as at the date it prints; every line of it as printed values | income less allowances is the income taxed; each band is its amount at its rate, and they come to the tax charged; that less the tax taken already is what is due or overpaid |
+
+Your name, address and National Insurance number are never kept. The fixtures are
+`tests/fixtures/govuk/*.layout.txt`.
+
 ### Payslips read on this machine
 
 A payroll prints the same layout every month, so a payslip PDF in a layout known here is read by
-rule from its text (`src/server/ingest/payslips.ts`, engine `payslip`), in full, and never goes to
-Claude. A scan, or a layout not known here, goes to Claude as before.
+rule from its text (`src/server/ingest/payslips.ts`, engine `payslip`), in full, and goes to no model. A scan, a
+layout not known here, or a payslip that does not add up goes to a model as before.
 
 | Layout | How it is told | Read from |
 |---|---|---|
 | SAP paystub | a boxed table: `PAYMENTS` and `DEDUCTIONS`, then `CUMULATIVES`; `Week/Month No.`; amounts as `1.234,56`, with a trailing minus for a negative | the page laid out (`pdftotext -layout`), cell by cell |
 | The classic UK payslip | `EMPLOYER`, `DATE`, `TAX CODE`, `PAY METHOD` and `PERIOD` headings; a `YEAR TO DATE` column; `EMPLOYERS N.I.`; `NET PAY` | its text in drawing order (`pdftotext -raw`): the year-to-date lines come first, then the payment and deduction lines. A line with two amounts is a payment and a deduction; a line with one is a deduction when its words say so (tax, NI, pension, student loan, a scheme or loan…), else a payment |
+| Payments and deductions in tables (Sage, BrightPay, Xero and others) | a "Payments" or "Earnings" heading over columns of units, rate and amount, a "Deductions" one beside or under it, `Tax Code` and `Net Pay` | the page laid out, cut where the second table starts. Each number is told by its column's heading ("This Period", "Year to Date"); every other value by its label, beside it or under it. The employer is the one labelled so, else the one company named. A line with fewer numbers than its headings need is not guessed |
 
 - **Everything printed is kept** (`payslips.jsonl`): every payment and deduction line with its sign,
   quantity and rate; the totals; the net pay; what the employer paid on top; the tax code and its
@@ -167,13 +184,17 @@ Claude. A scan, or a layout not known here, goes to Claude as before.
   never kept: only the letter after the number is.
 - **Its tax figures** are what a reader always gave: the total of its payments as gross pay (with the
   tax code), and the tax, NI, pension and student loan lines, each kind added up.
-- **Checked against itself.** The lines must add up to the totals printed, and the totals to the net
-  pay. A payslip that does not is read with medium confidence, and a note says which total.
+- **Checked against itself** (`payslipAddsUp`). The lines must add up to the totals printed, and the
+  totals to the net pay. One that does not is not believed, whichever layout it is in: a model reads it.
 - **Its job** is matched by the payroll number it prints, else its employer's name ("Jobs", below).
   The same payslip read twice is one record (its id is what identifies it), and is left unticked.
 - To read another layout: a reader in `payslips.ts`, an invented fixture in
   `tests/fixtures/payslips/` and a test in `tests/payslips.test.ts`. Bump `PAYSLIP_ENGINE_VERSION`
   when a reader changes what it reads.
+
+**Reading one of these another way.** "Read again" reads it by rule again; choosing an engine or a model by
+name has that read it instead, as for any document (where it may go is still your approval, Settings →
+Models).
 
 ### interactive investor's transactions
 

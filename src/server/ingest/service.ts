@@ -38,7 +38,7 @@ import { coveredSpans } from '../../shared/coverage';
 import { spaceMove } from '../../shared/spaces';
 import { hasNumberInDoubt, markNotPrinted, numbersInDoubt } from './account-number';
 import { readEmptyList, readsNothing, type EmptyList } from './empty-list';
-import { GOVUK_ENGINE_VERSION, pdfText, readGovUkPage } from './govuk';
+import { GOVUK_ENGINE_VERSION, pdfText, readGovUkPage, readHmrcForm } from './govuk';
 import { II_PDF_ENGINE_VERSION, readIiTransactions } from './ii-pdf';
 import { PAYSLIP_ENGINE_VERSION, readPayslipPage } from './payslips';
 import { balanceByYou, commitDraft, reuseNewAccounts } from './commit';
@@ -205,7 +205,7 @@ export interface ProcessOptions {
 }
 
 /**
- * A PDF read from its text on this machine: one of HMRC's gov.uk pages (ingest/govuk.ts), a payslip in
+ * A PDF read from its text on this machine: one of HMRC's gov.uk pages, a P60, a P45 or an SA302 (ingest/govuk.ts), a payslip in
  * a layout known here (ingest/payslips.ts), or interactive investor's list of transactions
  * (ingest/ii-pdf.ts). Null for anything else, which a model reads.
  */
@@ -216,10 +216,15 @@ async function readTextPdf(file: string): Promise<{ extraction: Extraction; engi
   if (ii) return { extraction: ii, engine: 'ii-pdf', engineVersion: II_PDF_ENGINE_VERSION, detail: 'interactive investor transactions, read on this machine' };
   const govuk = readGovUkPage(text);
   if (govuk) return { extraction: govuk, engine: 'govuk', engineVersion: GOVUK_ENGINE_VERSION, detail: 'gov.uk page, read on this machine' };
+  const form = readHmrcForm(text);
+  if (form) return { extraction: form.extraction, engine: 'govuk', engineVersion: GOVUK_ENGINE_VERSION, detail: `${form.name}, read on this machine` };
   const payslip = readPayslipPage(text);
   if (payslip) return { extraction: payslip.extraction, engine: 'payslip', engineVersion: PAYSLIP_ENGINE_VERSION, detail: `${payslip.layout === 'sap' ? 'SAP paystub' : 'payslip'}, read on this machine` };
   return null;
 }
+
+/** An engine or model asked for by name reads the document, whatever could be read of it by rule: you saw that reading, and want another. */
+const askedForEngine = (opts: ProcessOptions) => Boolean((opts.engine && opts.engine !== 'auto') || opts.model);
 
 /** What of a request to read it is kept with the import, for a restart to ask for again. */
 function readOptionsOf(opts: ProcessOptions): NonNullable<ImportRecord['readOptions']> | undefined {
@@ -827,7 +832,7 @@ export class ImportService extends EventEmitter {
         result = { extraction: parseSantanderTxt(text), warnings: note ? [note] : [], durationMs: Date.now() - started };
         engine = 'santander-txt';
         engineVersion = SANTANDER_ENGINE_VERSION;
-      } else if (kind === 'pdf' && (local = await readTextPdf(this.work.filePath(record.document)))) {
+      } else if (kind === 'pdf' && !askedForEngine(opts) && (local = await readTextPdf(this.work.filePath(record.document)))) {
         // Read from its text on this machine. That text is kept, for drafting an empty list's days.
         await this.readPage(record.document, this.work.filePath(record.document));
         result = { extraction: local.extraction, warnings: [], durationMs: Date.now() - started };

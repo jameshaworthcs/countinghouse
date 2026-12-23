@@ -3,37 +3,50 @@
 // is read the same way every time, in full: every payment and deduction line, the totals, the codes
 // and the year-to-date column. A payslip in another layout, or a scan, goes to Claude as before.
 //
-// Two layouts are known:
+// Three layouts are known, each a reader below (`READERS`):
 //   SAP paystubs (a boxed table: PAYMENTS | DEDUCTIONS, then CUMULATIVES; amounts as 1.234,56 with
 //     a trailing minus for a negative), read from the page laid out;
 //   the classic UK payslip (EMPLOYER, DATE, TAX CODE, PAY METHOD, PERIOD headings; a YEAR TO DATE
-//     column; EMPLOYERS N.I.; NET PAY), read in the order its text was drawn.
+//     column; EMPLOYERS N.I.; NET PAY), read in the order its text was drawn;
+//   a table of payments and one of deductions, side by side or one under the other, as Sage,
+//     BrightPay, Xero and others print them, read by their labels and columns.
+//
+// A payslip checks itself, so none is believed that does not: its lines must come to the totals it
+// prints, and those to its net pay (`payslipAddsUp`), else it goes to the model.
 //
 // Your name and National Insurance number are on both and are never kept: only the NI category
 // letter is.
 
-import { endOfMonth, makeDate, type ISODate } from '../../shared/dates';
+import { endOfMonth, makeDate, parseFlexibleDate, type ISODate } from '../../shared/dates';
 import { fromMinor, toMinor } from '../../shared/money';
-import { hasNiNumber, withoutNiNumbers } from '../../shared/privacy';
+import { hasNiNumber, isNiNumber, withoutNiNumbers } from '../../shared/privacy';
 import { ExtractionSchema, type ExtractedFigure, type ExtractedPayslip, type Extraction, type PayslipLine, type PayslipYtdKey } from '../../shared/schema';
 import { taxYearOf } from '../../shared/uk';
+import { payeReference } from '../analytics/sources';
 import type { PageText } from './govuk';
 
 /** Bump when a reader changes what it reads. */
-export const PAYSLIP_ENGINE_VERSION = 'payslip-1';
+export const PAYSLIP_ENGINE_VERSION = 'payslip-2';
 
 /** Which reader read it, for the import's record. */
 export interface PayslipReading {
   extraction: Extraction;
-  layout: 'sap' | 'uk';
+  layout: 'sap' | 'uk' | 'table';
 }
 
-/** A payslip in a layout known here, read in full; null when it is not one. */
+const READERS: { layout: PayslipReading['layout']; read: (page: PageText) => Extraction | null }[] = [
+  { layout: 'sap', read: (page) => readSapPaystub(page.layout) },
+  { layout: 'uk', read: (page) => readUkPayslip(page.raw) },
+  { layout: 'table', read: (page) => readPayslipTable(page.layout) },
+];
+
+/** A payslip in a layout known here, read in full and adding up; null when it is not one, or does not. */
 export function readPayslipPage(page: PageText): PayslipReading | null {
-  const sap = readSapPaystub(page.layout);
-  if (sap) return { extraction: sap, layout: 'sap' };
-  const uk = readUkPayslip(page.raw);
-  return uk ? { extraction: uk, layout: 'uk' } : null;
+  for (const { layout, read } of READERS) {
+    const extraction = read(page);
+    if (extraction) return extraction.payslips.every(payslipAddsUp) ? { extraction, layout } : null;
+  }
+  return null;
 }
 
 /** "1.234,56" → 1234.56, "172,39-" → -172.39; null when it is not an amount. */
@@ -358,4 +371,212 @@ export function readUkPayslip(text: string): Extraction | null {
     yearToDate,
   };
   return finish(p, 'UK');
+}
+
+// ─── A table of payments and one of deductions (Sage, BrightPay, Xero and others) ────────────────
+
+/** A piece of a laid-out line: words a single space apart, and where they start. */
+interface Cell {
+  text: string;
+  start: number;
+}
+const cellsIn = (line: string): Cell[] => [...line.matchAll(/\S+(?: \S+)*/g)].map((m) => ({ text: m[0], start: m.index }));
+
+const PAYMENTS_HEADING = /^(payments?|earnings|pay (?:and allowances|elements|items)|additions)\b/i;
+const DEDUCTIONS_HEADING = /\bdeductions\b/i;
+/** The headings of a table's columns of numbers, and what each is. */
+const COLUMN_WORDS: [RegExp, 'quantity' | 'rate' | 'amount' | 'toDate'][] = [
+  [/^(units?|hours|hrs|qty|quantity|days)$/i, 'quantity'],
+  [/^(rate|unit rate)$/i, 'rate'],
+  [/^(amount|this period|current|value|total|£|amount £|amount \(£\))$/i, 'amount'],
+  [/^(year to date|ytd|to date|ytd amount|year-to-date)$/i, 'toDate'],
+];
+const NUMBER = /(?<![\w.,/])-?£?-?[\d,]*\d(?:\.\d{1,4})?-?(?![\w/]|\.\d)/g;
+/** What ends a table: its own total, the next one's heading, or the totals under them. */
+const TABLE_ENDS = /\b(net pay|this period|year to date|total (?:gross|pay|payments|earnings|deductions|net)|gross pay|employers?['’]?s? (?:contributions?|ni|nic|pension)|taxable (?:pay|gross))\b/i;
+const COMPANY = /\b(ltd|limited|plc|llp|cic|university|college|council|school|trust)\.?$/i;
+
+interface TableLine {
+  label: string;
+  amount: number;
+  toDate?: number;
+  quantity?: number;
+  rate?: number;
+}
+
+/**
+ * The lines under a heading, from the part of each line between two columns of the page. Each number is
+ * told by its column's heading: the last are the amount, and the year to date where the table has
+ * one; before them a quantity and a rate, kept when both are there. Null when a line has fewer
+ * numbers than its headings need, as which one is missing cannot be told.
+ */
+function tableLines(rows: readonly string[], heading: string): { lines: TableLine[]; total?: TableLine } | null {
+  // "Payments  Units  Rate  Amount": the table's own name first, then its columns.
+  const roles = cellsIn(heading).slice(1).flatMap((c) => COLUMN_WORDS.find(([re]) => re.test(c.text))?.[1] ?? []);
+  const last = roles.includes('toDate') ? (['amount', 'toDate'] as const) : (['amount'] as const);
+  if (roles.includes('toDate') && roles.indexOf('toDate') < roles.indexOf('amount')) return null;
+  const lines: TableLine[] = [];
+  for (const row of rows) {
+    const numbers = [...row.matchAll(NUMBER)];
+    // A number inside the label ("Student Loan Plan 2") has no pence and only a space before the next.
+    const money = numbers.filter((m) => /\.\d{2,4}-?$/.test(m[0]));
+    const label = row.slice(0, money[0]?.index ?? row.length).replace(/\s+/g, ' ').trim();
+    if (!money.length) {
+      if (label && TABLE_ENDS.test(label)) break;
+      continue;
+    }
+    if (!label || money.length < last.length) return null;
+    const values = money.map((m) => Number(m[0].replace(/[£,-]/g, '')) * (m[0].includes('-') ? -1 : 1));
+    const own = values.slice(-last.length);
+    const before = values.slice(0, -last.length);
+    const line: TableLine = { label, amount: fromMinor(toMinor(own[0]!)), ...(own[1] !== undefined ? { toDate: fromMinor(toMinor(own[1])) } : {}), ...(before.length === 2 ? { quantity: before[0]!, rate: before[1]! } : {}) };
+    if (TABLE_ENDS.test(label)) return { lines, total: line };
+    lines.push(line);
+  }
+  return { lines };
+}
+
+/**
+ * The value printed for a label: after it on its line ("Tax Code: 1257L"), else under it, where its
+ * column is. `is`: what the value must look like, so a label with nothing by it takes no other's.
+ */
+function labelled(rows: readonly string[], label: RegExp, is: RegExp): string | undefined {
+  for (const [i, row] of rows.entries()) {
+    for (const m of row.matchAll(new RegExp(label.source, `${label.flags.replace('g', '')}g`))) {
+      const beside = /^\s*:?\s?(\S+(?: \S+)*)/.exec(row.slice(m.index + m[0].length))?.[1];
+      if (beside && is.test(beside)) return is.exec(beside)![0];
+      const under = rows.slice(i + 1).find((l) => l.trim());
+      const cell = under ? cellsIn(under).find((c) => Math.abs(c.start - m.index) <= 2) : undefined;
+      if (cell && is.test(cell.text)) return is.exec(cell.text)![0];
+    }
+  }
+  return undefined;
+}
+
+/** An amount printed after a label on its line: the first, which is this period's. */
+function amountAfterLabel(rows: readonly string[], label: RegExp): number | undefined {
+  for (const row of rows) {
+    const m = new RegExp(`${label.source}\\s*:?\\s*£?\\s*(-?[\\d,]+\\.\\d{2})(?!\\d)`, 'i').exec(row);
+    if (m) return Number(m.at(-1)!.replace(/,/g, ''));
+  }
+  return undefined;
+}
+
+const DAY = /\d{1,2}[ /.-](?:\d{1,2}|[A-Za-z]{3,9})[ /.-]\d{2,4}/;
+const PERIOD = new RegExp(`(${DAY.source})\\s*(?:-|–|to)\\s*(${DAY.source})`);
+const TAX_CODE = /^(?:[SC]?(?:K?\d{1,4}[LMNTP]?|BR|D[0-3]|NT|0T))(?:\s*(?:\/|\s)?\s*(?:M1|W1|X|W1\/M1|WK1\/MTH1))?\b/i;
+/** The year to date, as a list of labels ending "TD" (Sage) gives it. */
+const TD_LABELS: [RegExp, PayslipYtdKey][] = [
+  [/Total Gross Pay TD/, 'gross'],
+  [/Gross for Tax TD/, 'taxable'],
+  [/Tax paid TD/, 'tax'],
+  [/Earnings for NI TD/, 'niablePay'],
+  [/National Insurance TD/, 'ni'],
+  [/Employee Pension TD/, 'pension'],
+  [/Employer Pension TD/, 'pensionEmployer'],
+  [/Student Loan TD/, 'studentLoan'],
+];
+
+/** A payslip with a table of payments and one of deductions, from its laid-out text; null when it is not one, or does not add up. */
+export function readPayslipTable(text: string): Extraction | null {
+  const rows = text.replace(/\f/g, '\n').split('\n');
+  if (!/\bnet pay\b/i.test(text) || !/\btax code\b/i.test(text)) return null;
+  const start = rows.findIndex((l) => PAYMENTS_HEADING.test(l.trim()) && cellsIn(l).slice(1).some((c) => COLUMN_WORDS.some(([re]) => re.test(c.text))));
+  if (start < 0) return null;
+  const beside = DEDUCTIONS_HEADING.exec(rows[start]!);
+  let payments: ReturnType<typeof tableLines>;
+  let deductions: ReturnType<typeof tableLines>;
+  if (beside) {
+    // Side by side: the page is cut where the second table's heading starts.
+    const at = beside.index;
+    const under = rows.slice(start + 1);
+    const end = under.findIndex((l) => TABLE_ENDS.test(l));
+    const both = under.slice(0, end < 0 ? undefined : end);
+    // A label or number across the cut would be read as two.
+    if (both.some((l) => /\S/.test(l[at - 1] ?? ' ') && /\S/.test(l[at] ?? ' '))) return null;
+    payments = tableLines(both.map((l) => l.slice(0, at)), rows[start]!.slice(0, at));
+    deductions = tableLines(both.map((l) => l.slice(at)), rows[start]!.slice(at));
+  } else {
+    const next = rows.findIndex((l, i) => i > start && DEDUCTIONS_HEADING.test(cellsIn(l)[0]?.text ?? '') && !/total/i.test(l));
+    if (next < 0) return null;
+    payments = tableLines(rows.slice(start + 1, next), rows[start]!);
+    deductions = tableLines(rows.slice(next + 1), rows[next]!);
+  }
+  if (!payments?.lines.length || !deductions) return null;
+
+  const total = payments.total?.amount ?? amountAfterLabel(rows, /\b(?:total gross pay|total payments|total earnings|total pay|gross pay)\b(?! TD)/);
+  const net = amountAfterLabel(rows, /\bnet pay\b/);
+  const taken = deductions.total && /deductions/i.test(deductions.total.label) ? deductions.total.amount : amountAfterLabel(rows, /\btotal deductions\b/);
+  const sumOf = (list: readonly TableLine[]) => list.reduce((x, l) => x + toMinor(l.amount), 0);
+  // Its deductions come to what is between its pay and its net pay, whether or not it prints their total.
+  if (total === undefined || net === undefined || sumOf(payments.lines) !== toMinor(total) || toMinor(total) - sumOf(deductions.lines) !== toMinor(net)) return null;
+
+  const payDate = parseFlexibleDate(labelled(rows, /\b(?:pay(?:ment)? date|date paid|paid on|process date)\b/i, DAY), 'DMY');
+  if (!payDate) return null;
+  // The employer by its label, else the one line above or below the tables that is a company's name.
+  const outside = [...rows.slice(0, start), ...rows.slice(start + 1).filter((l) => !/\d\.\d{2}/.test(l))];
+  const named = labelled(rows, /(?:^|\s{2,})(?:employer|company)(?: name)?(?=\s*:)/i, /^[A-Za-z0-9].*$/);
+  const companies = [...new Set(outside.flatMap((l) => cellsIn(l).map((c) => c.text)).filter((t) => COMPANY.test(t) && !/:/.test(t)))];
+  const employer = named ?? (companies.length === 1 ? companies[0] : undefined);
+  if (!employer) return null;
+
+  const period = PERIOD.exec(rows.find((l) => /\bperiod\b/i.test(l) && PERIOD.test(l)) ?? '');
+  const [from, to] = [parseFlexibleDate(period?.[1], 'DMY'), parseFlexibleDate(period?.[2], 'DMY')];
+  const often = /\b(fortnightly|four.?weekly|weekly|monthly)\b/i.exec(labelled(rows, /\b(?:pay(?:ment)? (?:period|frequency)|frequency)\b/i, /^[A-Za-z -]*(?:weekly|monthly|fortnightly)\b/i) ?? '')?.[1]?.toLowerCase().replace(/^four.?weekly$/, 'four-weekly');
+  const frequency = often as ExtractedPayslip['frequency'];
+  const dates = from && to && from <= to ? { periodStart: from, periodEnd: to } : frequency === 'monthly' ? (monthOf(payDate) ?? {}) : {};
+  const periodNumber = Number(labelled(rows, /\b(?:tax (?:period|month|week)|period (?:number|no\.?)|month (?:number|no\.?)|week (?:number|no\.?))\b/i, /^(?:month |week )?\d{1,2}\b/i)?.replace(/\D/g, '') ?? NaN);
+  const code = taxCodeOf(labelled(rows, /\btax code\b/i, TAX_CODE));
+  const letter = labelled(rows, /\bNI (?:table|category|code|letter)(?: letter)?\b/i, /^[A-Z]\b(?! ?\w)/);
+  const payroll = labelled(rows, /\b(?:payroll|employee|works) (?:number|no\.?|ref(?:erence)?)(?=\W|$)/i, /^(?=[A-Za-z]*\d)[A-Za-z0-9]{1,20}\b/);
+  const paye = payeReference(labelled(rows, /\bPAYE ref(?:erence)?\.?/i, /^\d{3} ?\/ ?[A-Za-z0-9]{1,10}/));
+  const method = labelled(rows, /\bpay(?:ment)? method\b/i, /^[A-Za-z][A-Za-z ]{1,38}/);
+
+  // The year to date: a list of its own, else the tables' own column. Employer's costs, from theirs.
+  const yearToDate: ExtractedPayslip['yearToDate'] = {};
+  for (const [re, key] of TD_LABELS) {
+    const v = amountAfterLabel(rows, re);
+    if (v !== undefined) yearToDate[key] = v;
+  }
+  const toDate = (list: readonly TableLine[], re: RegExp) => {
+    const of = list.filter((l) => re.test(l.label) && l.toDate !== undefined);
+    return of.length ? fromMinor(of.reduce((x, l) => x + toMinor(l.toDate!), 0)) : undefined;
+  };
+  const employers = rows.flatMap((l) => {
+    const m = /^\s*(employers?['’]?s? (?:NI|NIC|national insurance|pension)\b[^\d£]*)£?([\d,]+\.\d{2})(?:\s+£?([\d,]+\.\d{2}))?\s*$/i.exec(l);
+    // One headed "TD" is the year to date, not this period's.
+    return m && !/\bTD\b|to date/i.test(m[1]!) ? [{ label: m[1]!.trim(), amount: ukAmount(m[2]!)!, ...(m[3] ? { toDate: ukAmount(m[3])! } : {}) }] : [];
+  });
+  const [ownNi, ownPension] = [employers.find((l) => !/pension/i.test(l.label)), employers.find((l) => /pension/i.test(l.label))];
+  const column: [PayslipYtdKey, number | undefined][] = [
+    ['gross', payments.total?.toDate],
+    ['tax', toDate(deductions.lines, IS_TAX)],
+    ['ni', toDate(deductions.lines, IS_NI)],
+    ['pension', toDate(deductions.lines, IS_PENSION)],
+    ['studentLoan', toDate(deductions.lines, IS_STUDENT_LOAN)],
+    ['niEmployer', ownNi?.toDate],
+    ['pensionEmployer', ownPension?.toDate],
+  ];
+  for (const [key, v] of column) if (v !== undefined && yearToDate[key] === undefined) yearToDate[key] = v;
+
+  const line = (l: TableLine): PayslipLine => ({ label: withoutNiNumbers(l.label), amount: l.amount, ...(l.quantity ? { quantity: l.quantity } : {}), ...(l.rate ? { rate: l.rate } : {}) });
+  const p: ExtractedPayslip = {
+    employer: withoutNiNumbers(employer),
+    otherNames: [],
+    ...(paye ? { payeReference: paye } : {}),
+    ...(payroll && !isNiNumber(payroll) ? { payrollNumber: payroll } : {}),
+    payDate,
+    ...dates,
+    ...(Number.isInteger(periodNumber) && periodNumber >= 1 && periodNumber <= 56 ? { periodNumber } : {}),
+    ...(frequency ? { frequency } : {}),
+    ...(code ?? {}),
+    ...(letter ? { niLetter: letter.trim() } : {}),
+    ...(method ? { payMethod: method.trim() } : {}),
+    payments: payments.lines.map(line),
+    deductions: deductions.lines.map(line),
+    totals: { payments: total, ...(taken !== undefined ? { deductions: taken } : {}), net },
+    employerCosts: { ...(ownNi ? { ni: ownNi.amount } : {}), ...(ownPension ? { pension: ownPension.amount } : {}) },
+    yearToDate,
+  };
+  return payslipAddsUp(p) ? finish(p, 'UK') : null;
 }

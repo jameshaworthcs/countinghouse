@@ -35,7 +35,7 @@ export interface PdfText {
 
 /** A PDF of several A4 landscape pages (842 × 595 points) with text where it is put, in Courier. */
 export function placedPdf(pages: PdfText[][], opts: { rotate?: number } = {}): Buffer {
-  const esc = (t: string) => t.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)').replace(/[^\x20-\x7e]/g, (c) => (c === '£' ? '\\243' : '?'));
+  const esc = (t: string) => t.replace(/’/g, "'").replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)').replace(/[^\x20-\x7e]/g, (c) => (c === '£' ? '\\243' : '?'));
   const font = 3 + pages.length * 2;
   const objects = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${pages.map((_, i) => `${3 + i * 2} 0 R`).join(' ')}] /Count ${pages.length} >>`];
   for (const [i, texts] of pages.entries()) {

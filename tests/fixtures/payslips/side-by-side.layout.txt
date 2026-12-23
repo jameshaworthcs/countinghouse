@@ -1,0 +1,19 @@
+Employee No.      Employee Name        Process Date      National Insurance Number
+               12 A N Other            28/08/2026        QQ123456C
+Payments      Units      Rate            Amount      Deductions               Amount
+Salary           1.0000       2,500.0000    2,500.00 PAYE Tax                   290.40
+Overtime         4.0000          25.0000      100.00 National Insurance         124.16
+                                                     Pension                    130.00
+A N Other            This Period                   Year To Date
+1 Example Street     Total Gross Pay      2,600.00 Total Gross Pay TD          13,000.00
+Example Town         Gross for Tax        2,470.00 Gross for Tax TD            12,350.00
+                     Earnings For NI      2,600.00 Tax paid TD                  1,452.00
+                                                   Earnings For NI TD          13,000.00
+                                                    National Insurance TD         620.80
+                                                    Employee Pension TD           650.00
+                                                    Employer Pension TD           390.00
+Larchwood Data Ltd     Tax Code:        NI Table:    Payment Period:        Tax Period:
+                       1257L            A            Monthly                5
+Payment Method:                                      Net Pay                    2,055.44
+BACS
+

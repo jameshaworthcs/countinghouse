@@ -15,7 +15,7 @@ import { selfAssessment } from '../src/server/analytics/selfassessment';
 import { createApp, type App } from '../src/server/app';
 import { loadConfig } from '../src/server/config';
 import { payslipId, transactionId } from '../src/server/ids';
-import { readSapPaystub, readUkPayslip, sapAmount } from '../src/server/ingest/payslips';
+import { readPayslipPage, readPayslipTable, readSapPaystub, readUkPayslip, sapAmount } from '../src/server/ingest/payslips';
 import { runMigrations } from '../src/server/migrations';
 import { Store } from '../src/server/store';
 import type { TaxDocumentsResponse } from '../src/shared/api';
@@ -135,6 +135,79 @@ describe('payslips read on this machine', () => {
   });
 });
 
+describe('a payslip with a table of payments and one of deductions', () => {
+  const read = async (name: string, ...pairs: [string, string][]) => {
+    let text = await fixture(name);
+    for (const [a, b] of pairs) {
+      expect(text).toContain(a);
+      text = text.replace(a, b);
+    }
+    return readPayslipTable(text);
+  };
+
+  it('side by side, with its values under their labels and its year to date in a list', async () => {
+    const e = (await read('side-by-side.layout.txt'))!;
+    expect(e).toMatchObject({ documentType: 'payslip', institutionName: 'Larchwood Data Ltd', confidence: 'high' });
+    expect(e.payslips[0]).toEqual({
+      employer: 'Larchwood Data Ltd',
+      otherNames: [],
+      payDate: '2026-08-28',
+      periodNumber: 5,
+      frequency: 'monthly',
+      taxCode: '1257L',
+      niLetter: 'A',
+      payMethod: 'BACS',
+      payments: [{ label: 'Salary', amount: 2500, quantity: 1, rate: 2500 }, { label: 'Overtime', amount: 100, quantity: 4, rate: 25 }],
+      deductions: [{ label: 'PAYE Tax', amount: 290.4 }, { label: 'National Insurance', amount: 124.16 }, { label: 'Pension', amount: 130 }],
+      totals: { payments: 2600, net: 2055.44 },
+      employerCosts: {},
+      yearToDate: { gross: 13000, taxable: 12350, tax: 1452, niablePay: 13000, ni: 620.8, pension: 650, pensionEmployer: 390 },
+    });
+    expect(e.figures.map((f) => [f.kind, f.amount])).toEqual([['gross_pay', 2600], ['tax_deducted', 290.4], ['national_insurance', 124.16], ['pension_contribution_employee', 130]]);
+    expect(JSON.stringify(e)).not.toMatch(NI);
+    expect(JSON.stringify(e)).not.toMatch(/A N Other/);
+  });
+
+  it('one under the other, each with this period and the year to date', async () => {
+    const e = (await read('stacked.layout.txt'))!;
+    expect(e.payslips[0]).toMatchObject({
+      employer: 'Larchwood Data Ltd',
+      payeReference: '123/AB456',
+      payrollNumber: '50021',
+      periodStart: '2026-08-01',
+      periodEnd: '2026-08-31',
+      cumulative: false,
+      deductions: [{ label: 'PAYE Tax', amount: 290.4 }, { label: 'Employee NI', amount: 124.16 }, { label: 'Employee Pension', amount: 130 }, { label: 'Student Loan Plan 2', amount: 20 }],
+      totals: { payments: 2600, deductions: 564.56, net: 2035.44 },
+      employerCosts: { ni: 300.1, pension: 78 },
+      yearToDate: { gross: 12600, tax: 1452, ni: 620.8, pension: 650, studentLoan: 100, niEmployer: 1500.5, pensionEmployer: 390 },
+    });
+    expect(JSON.stringify(e)).not.toMatch(NI);
+  });
+
+  it.each<[string, string, [string, string][]]>([
+    ['a line that does not come to the total', 'stacked.layout.txt', [['  124.16', '  124.17']]],
+    ['a net pay that is not what is left', 'stacked.layout.txt', [['2,035.44', '2,035.45']]],
+    ['deductions that do not leave the net pay, with no total to say so', 'side-by-side.layout.txt', [['130.00', '131.00']]],
+    ['no pay date', 'stacked.layout.txt', [['Pay Date: 28 Aug 2026', '']]],
+    ['no employer', 'stacked.layout.txt', [['Employer: Larchwood Data Ltd', '']]],
+    ['a number missing under one of two headings', 'stacked.layout.txt', [['290.40                     1,452.00', '                           1,452.00']]],
+  ])('is not believed with %s', async (_what, name, pairs) => {
+    expect(await read(name, ...pairs)).toBeNull();
+  });
+
+  it('no layout is believed when it does not add up: the document goes to the model', async () => {
+    const page = (text: string) => ({ layout: text, raw: text });
+    const uk = await fixture('uk-payslip.raw.txt');
+    expect(readPayslipPage(page(uk))?.layout).toBe('uk');
+    expect(readPayslipPage(page(uk.replace('Cycle Scheme 40.00', 'Cycle Scheme 4.00')))).toBeNull();
+    const sap = await fixture('sap-paystub.layout.txt');
+    expect(readPayslipPage(page(sap))?.layout).toBe('sap');
+    expect(readPayslipPage(page(sap.replace('1.795,28', '1.795,29')))).toBeNull();
+    expect(readPayslipPage(page(await fixture('stacked.layout.txt')))?.layout).toBe('table');
+  });
+});
+
 const slip = (p: Partial<PayslipRecord> & { payDate: string }): PayslipRecord =>
   PayslipRecordSchema.parse({ employer: 'Larchwood Data Ltd', employmentId: 'larchwood', taxYear: '2026/27', payments: [], deductions: [], totals: {}, employerCosts: {}, yearToDate: {}, source: {}, createdAt: stamp, ...p, id: payslipId({ employer: 'Larchwood Data Ltd', totals: {}, ...p }) });
 
@@ -193,7 +266,7 @@ describe('payslips uploaded', () => {
   withPdf('are read on this machine and kept in full under their job; the net they print is the pay looked for', async () => {
     const lines = (await fixture('uk-payslip.raw.txt')).trim().split('\n');
     const rec = await upload('payslip-sep.pdf', lines);
-    expect(rec.extraction).toMatchObject({ engine: 'payslip', engineVersion: 'payslip-1', detail: 'payslip, read on this machine' });
+    expect(rec.extraction).toMatchObject({ engine: 'payslip', engineVersion: 'payslip-2', detail: 'payslip, read on this machine' });
     expect(rec.draft!.payslips).toMatchObject([{ key: 's0', include: true, jobKey: 'j0' }]);
     expect(rec.draft!.jobs).toMatchObject([{ key: 'j0', target: { mode: 'new', employment: { id: 'larchwood-data' } } }]);
     expect((await req(`/api/imports/${rec.id}/commit`, { method: 'POST', headers: CSRF })).status).toBe(200);
