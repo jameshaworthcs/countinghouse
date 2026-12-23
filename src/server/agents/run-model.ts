@@ -53,7 +53,7 @@ export interface ModelRunOptions {
   reads?: JobReads | undefined;
   /** What is wrong with an output, or null: in the app's tool loop the model is told, and answers again. */
   checkOutput?: ((output: unknown) => string | null) | undefined;
-  /** Throws when the run may no longer go on (`fallbackStands`): asked before anything is sent. */
+  /** Throws when the run may no longer go on (`primaryStands`, `fallbackStands`): asked before anything is sent. */
   stillAllowed?: (() => void) | undefined;
   /** Each call's cost as it comes: a run that fails half way has still cost something. */
   onCost?: ((usd: number) => void) | undefined;
@@ -245,15 +245,32 @@ export function fallbackChoiceOf(task: TaskKind, c: TaskChoice, settings?: Pick<
   };
 }
 
+type LiveSettings = () => Pick<Settings, 'models'> | undefined;
+const labelOf = (engine: string, summaries?: ProviderSummaryForTask[]) => summaries?.find((x) => x.meta.id === engine)?.meta.label ?? engine;
+
+/**
+ * A check for the run of a task's own provider, asked before each thing it sends: an outside one goes on
+ * only while Settings → Models still gives it the task, so switching the task back to this machine stops
+ * it at its next step. A local one goes on: nothing it is given leaves. Another model of the same
+ * provider stops nothing either: it would send the same things to the same place.
+ */
+export function primaryStands(task: TaskKind, c: TaskChoice, settings: LiveSettings, summaries?: ProviderSummaryForTask[]): () => void {
+  return () => {
+    const meta = summaries?.find((x) => x.meta.id === c.engine)?.meta;
+    if (meta ? meta.locality === 'local' : c.engine === 'inference') return;
+    if (resolveTask(task, settings()?.models.tasks, summaries).engine !== c.engine) throw new NoLongerChosenError(labelOf(c.engine, summaries));
+  };
+}
+
 /**
  * A check for a stand-in's run, asked before each thing it sends: it goes on only while it is still the
  * one chosen (`fallbackChoiceOf`), so clearing the fallback in Settings stops it at its next step.
  */
-export function fallbackStands(task: TaskKind, primary: TaskChoice, fb: TaskChoice, settings: () => Pick<Settings, 'models'> | undefined, summaries?: ProviderSummaryForTask[]): () => void {
+export function fallbackStands(task: TaskKind, primary: TaskChoice, fb: TaskChoice, settings: LiveSettings, summaries?: ProviderSummaryForTask[]): () => void {
   return () => {
     // With the providers' models as they were when it was chosen: only what the owner changed counts.
     const now = fallbackChoiceOf(task, primary, settings(), summaries);
-    if (now?.engine !== fb.engine || now.model !== fb.model) throw new NoLongerChosenError(summaries?.find((x) => x.meta.id === fb.engine)?.meta.label ?? fb.engine);
+    if (now?.engine !== fb.engine || now.model !== fb.model) throw new NoLongerChosenError(labelOf(fb.engine, summaries));
   };
 }
 
@@ -272,7 +289,8 @@ async function once(opts: ModelRunOptions, c: TaskChoice, started: { id?: string
 export async function runModel(opts: ModelRunOptions): Promise<ModelRunResult> {
   const first: { id?: string } = {};
   try {
-    return await once(opts, opts.choice, first);
+    const stands = opts.getSettings ? primaryStands(opts.task, opts.choice, opts.getSettings, opts.models?.registry.cachedSummaries()) : undefined;
+    return await once({ ...opts, ...(stands ? { stillAllowed: stands } : {}) }, opts.choice, first);
   } catch (err) {
     const settings = opts.getSettings?.() ?? opts.settings;
     const summaries = opts.models?.registry.cachedSummaries();

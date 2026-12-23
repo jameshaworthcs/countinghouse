@@ -16,32 +16,34 @@ import { jobHostTools, readDeclared } from '../src/server/agents/host-tools';
 import { JobRunner, type JobRecord } from '../src/server/agents/jobs';
 import { JOB_DEFS } from '../src/server/agents/kinds';
 import { AskService } from '../src/server/ask';
+import { ASK_TOOLS } from '../src/server/ask-tools';
 import { AcpProvider } from '../src/server/models/drivers/acp';
 import { AnthropicApiProvider } from '../src/server/models/drivers/anthropic';
 import { LocalInferenceProvider } from '../src/server/models/drivers/inference';
 import { OpenAiCompatProvider } from '../src/server/models/drivers/openai-compat';
 import { ModelRegistry } from '../src/server/models/registry';
 import { isFallbackEligibleError, ModelRuntime } from '../src/server/models/runtime';
-import { argsSchemaOf, checkHostTools, HostToolError, type HostTool, type ToolLoopOptions } from '../src/server/models/tool-loop';
+import { argsSchemaOf, checkHostTools, HOST_TOOLS, HostToolError, type HostTool, type ToolLoopOptions } from '../src/server/models/tool-loop';
 import { DestinationNotApprovedError, NoLongerChosenError, ProviderFailedError, ProviderUnavailableError, type ModelProvider } from '../src/server/models/types';
 import { ProposalService } from '../src/server/proposals';
 import { SessionLog, type TranscriptSink } from '../src/server/sessions';
 import type { Settings } from '../src/shared/schema';
-import { providerFitsTask, resolveTask } from '../src/shared/tasks';
+import { providerFitsTask, resolveTask, TASK_KINDS, TASKS, type TaskKind } from '../src/shared/tasks';
 
 type Models = Pick<Settings, 'models'>;
 const allow = (...destinations: string[]): Models => ({ models: { tasks: {}, allowedDestinations: destinations } });
 
+// Named as the app's own are, since no other name may run (HOST_TOOLS): what they do here is the test's.
 const echo: HostTool = {
-  name: 'echo',
-  description: 'echo(say): gives it back.',
+  name: 'read_section',
+  description: 'read_section(say): gives it back.',
   argsSchema: { type: 'object', additionalProperties: false, required: ['say'], properties: { say: { type: 'string' } } },
   run: (args, ctx) => {
     ctx.describe({ summary: 'Echoed' });
     return { said: args.say };
   },
 };
-const rows: HostTool = { name: 'rows', description: 'rows(): many rows.', argsSchema: { type: 'object', additionalProperties: false, required: [], properties: {} }, run: () => ({ count: 500, list: Array.from({ length: 500 }, (_, i) => ({ n: i })) }) };
+const rows: HostTool = { name: 'search_payments', description: 'search_payments(): many rows.', argsSchema: { type: 'object', additionalProperties: false, required: [], properties: {} }, run: () => ({ count: 500, list: Array.from({ length: 500 }, (_, i) => ({ n: i })) }) };
 
 const LIMITS = { maxSteps: 4, maxResultChars: 2000, maxTotalChars: 8000 };
 const request = (providerId: string, transcript?: TranscriptSink) => ({ providerId, model: 'script', task: 'monthly-review' as const, systemPrompt: 'System', prompt: 'Look, then answer.', schema: { name: 'output', schema: { type: 'object', required: ['ok'], properties: { ok: { type: 'boolean' } } } }, ...(transcript ? { transcript } : {}) });
@@ -52,19 +54,19 @@ const text = (list: { content: string }[]) => list.map((m) => m.content).join('\
 describe('the loop', () => {
   it('runs the tool a step names, gives back its result, and returns the answer; the model never gets a tool', async () => {
     const events: Record<string, unknown>[] = [];
-    const p = scripted(scriptedMeta(), (_req, n) => (n === 1 ? callStep('echo', { say: 'hello' }, 'Try it') : outputStep({ ok: true })), { costUsd: 0.02, usage: { inputTokens: 10, outputTokens: 5 } });
+    const p = scripted(scriptedMeta(), (_req, n) => (n === 1 ? callStep('read_section', { say: 'hello' }, 'Try it') : outputStep({ ok: true })), { costUsd: 0.02, usage: { inputTokens: 10, outputTokens: 5 } });
     const r = await loop(p, { firstStep: 'call' }, { write: (e) => void events.push(e) });
     expect(r).toMatchObject({ answer: { output: { ok: true } }, turns: 2, costUsd: 0.04, usage: { inputTokens: 20, outputTokens: 10 } });
-    expect(r.steps).toMatchObject([{ n: 1, tool: 'echo', args: { say: 'hello' }, why: 'Try it', summary: 'Echoed', resultText: 'Result of step 1 (echo):\n{"said":"hello"}' }]);
+    expect(r.steps).toMatchObject([{ n: 1, tool: 'read_section', args: { say: 'hello' }, why: 'Try it', summary: 'Echoed', resultText: 'Result of step 1 (read_section):\n{"said":"hello"}' }]);
     expect(p.seen.map((x) => x.tools)).toEqual([[], []]);
     expect(p.seen.map((x) => x.privacy)).toEqual(['personal', 'personal']);
-    expect(p.seen[1]!.prompt).toBe('Result of step 1 (echo):\n{"said":"hello"}');
+    expect(p.seen[1]!.prompt).toBe('Result of step 1 (read_section):\n{"said":"hello"}');
     expect(p.seen[1]!.history).toHaveLength(2);
     // The first step can only be a call; after that, either.
     const steps = p.seen.map((x) => (x.schema!.schema.properties as { step: { enum: string[] }; tool: { enum: unknown[] } }).step.enum);
     expect(steps).toEqual([['call'], ['call', 'answer']]);
     // Each call and its result are in the transcript as Ask's are.
-    expect(events).toEqual([{ type: 'finance.tool', step: 1, tool: 'echo', why: 'Try it', args: { say: 'hello' }, summary: 'Echoed', ms: expect.any(Number) as number, result: 'Result of step 1 (echo):\n{"said":"hello"}' }]);
+    expect(events).toEqual([{ type: 'finance.tool', step: 1, tool: 'read_section', why: 'Try it', args: { say: 'hello' }, summary: 'Echoed', ms: expect.any(Number) as number, result: 'Result of step 1 (read_section):\n{"said":"hello"}' }]);
   });
 
   it('refuses a tool that reaches the web, by any spelling, before anything is sent', async () => {
@@ -73,10 +75,27 @@ describe('the loop', () => {
       await expect(loop(p, { tools: [echo, { ...echo, name }] }), name).rejects.toThrow(/web tool/);
       expect(p.seen, name).toEqual([]);
     }
-    expect(() => checkHostTools([{ name: 'read_section' }, { name: 'search_payments' }, { name: 'list_files' }])).not.toThrow();
-    expect(() => checkHostTools([])).toThrow(/at least one/);
-    expect(() => checkHostTools([{ name: 'a' }, { name: 'a' }])).toThrow(/Two tools/);
-    expect(() => checkHostTools([{ name: '../x' }])).toThrow(/not a tool name/);
+    expect(() => checkHostTools([], 'monthly-review')).toThrow(/at least one/);
+    expect(() => checkHostTools([{ name: 'list_files' }, { name: 'list_files' }], 'monthly-review')).toThrow(/Two tools/);
+  });
+
+  it('refuses any tool not written down for the task, whatever it is called, before anything is sent', async () => {
+    for (const name of ['open_page', 'get_page', 'visit_site', 'navigate', 'call_api', 'geturl', 'openurl', 'gethttp', 'httpget', 'network_request', 'post_data', 'send_email', 'exa_search', 'wikipedia', 'remote_lookup', 'shell', 'run_command', 'exec', 'read_file', 'socket_open', 'upload_file', 'search', 'request', 'READ_SECTION', 'read_section2', 'read section', '../x', '', '__proto__', 'find_transactions']) {
+      const p = scripted(scriptedMeta(), () => outputStep({ ok: true }));
+      await expect(loop(p, { tools: [echo, { ...echo, name }] }), name).rejects.toThrow(/is not one of the app's tools for this task|is a web tool/);
+      expect(p.seen, name).toEqual([]);
+    }
+    // One of another task's is not this one's: insights after imports have no payments to search.
+    expect(() => checkHostTools([{ name: 'search_payments' }], 'monthly-review')).not.toThrow();
+    expect(() => checkHostTools([{ name: 'search_payments' }], 'insights-after-import')).toThrow(/for this task \(list_files, read_section\)/);
+    expect(() => checkHostTools([{ name: 'read_section' }], 'research')).toThrow(/it has none/);
+  });
+
+  it('the tools written down are the ones there are, and only for tasks that use them', () => {
+    expect(HOST_TOOLS.ask).toEqual([...ASK_TOOLS]);
+    for (const kind of ['monthly-review', 'insights-after-import'] as const) expect([...HOST_TOOLS[kind]!].sort()).toEqual(jobHostTools('/nowhere', JOB_DEFS[kind].reads!.files).map((t) => t.name).sort());
+    expect(Object.keys(HOST_TOOLS).sort()).toEqual(TASK_KINDS.filter((t) => TASKS[t].hostTools).sort());
+    for (const [task, names] of Object.entries(HOST_TOOLS)) expect(() => checkHostTools(names.map((name) => ({ name })), task as TaskKind), task).not.toThrow();
   });
 
   it('is only for a task that says it uses them, on a provider that says it can', async () => {
@@ -94,7 +113,7 @@ describe('the loop', () => {
     let settings = allow('origin:https://cloud.example');
     const cloud = scripted(scriptedMeta({ id: 'cloud', locality: 'external' }), () => {
       settings = allow();
-      return callStep('echo', { say: 'more' });
+      return callStep('read_section', { say: 'more' });
     });
     const ran = vi.fn();
     await expect(loop(cloud, { settings: () => settings, onStep: (e) => void (e.type === 'called' && ran()) })).rejects.toBeInstanceOf(DestinationNotApprovedError);
@@ -109,7 +128,7 @@ describe('the loop', () => {
 
   it('reads the settings after finding where the provider is, not before', async () => {
     // A name that resolved to this machine, and now does not: consent is asked of where it is now.
-    const p = scripted(scriptedMeta({ id: 'box' }), () => callStep('echo', { say: 'x' }));
+    const p = scripted(scriptedMeta({ id: 'box' }), () => callStep('read_section', { say: 'x' }));
     let looked = 0;
     p.resolveLocality = () => {
       if (++looked === 2) Object.assign(p.meta, { locality: 'external', destination: 'Elsewhere', destinationKey: 'origin:https://elsewhere.example' });
@@ -123,7 +142,7 @@ describe('the loop', () => {
     let stands = true;
     const p = scripted(scriptedMeta(), () => {
       stands = false;
-      return callStep('echo', { say: 'x' });
+      return callStep('read_section', { say: 'x' });
     });
     const stillAllowed = () => {
       if (!stands) throw new NoLongerChosenError('Scripted');
@@ -135,21 +154,21 @@ describe('the loop', () => {
   });
 
   it('after its last call allowed, takes only an answer', async () => {
-    const p = scripted(scriptedMeta(), (_r, n) => (n <= 4 ? callStep('echo', { say: String(n) }) : outputStep({ ok: true })));
+    const p = scripted(scriptedMeta(), (_r, n) => (n <= 4 ? callStep('read_section', { say: String(n) }) : outputStep({ ok: true })));
     const r = await loop(p);
     expect(r.steps).toHaveLength(4);
     expect(p.seen).toHaveLength(5);
     expect((p.seen[4]!.schema!.schema.properties as { step: { enum: string[] } }).step.enum).toEqual(['answer']);
     expect(p.seen[4]!.prompt).toMatch(/answer now from what you have/);
     // One that goes on calling is asked for its answer once more, then failed: it cannot run on.
-    const never = scripted(scriptedMeta(), (_r, n) => callStep('echo', { say: String(n) }));
+    const never = scripted(scriptedMeta(), (_r, n) => callStep('read_section', { say: String(n) }));
     await expect(loop(never, { checkAnswer: (s) => (s.output ? null : 'output is empty') })).rejects.toThrow(/not in the form asked for/);
     expect(never.seen).toHaveLength(6);
   });
 
   it('cuts a result to size by whole entries, and refuses one it cannot cut', async () => {
-    const blob: HostTool = { ...rows, name: 'blob', run: () => ({ text: 'x'.repeat(5000) }) };
-    const p = scripted(scriptedMeta(), (_r, n) => (n === 1 ? callStep('rows') : n === 2 ? callStep('blob') : outputStep({ ok: true })));
+    const blob: HostTool = { ...rows, name: 'list_files', run: () => ({ text: 'x'.repeat(5000) }) };
+    const p = scripted(scriptedMeta(), (_r, n) => (n === 1 ? callStep('search_payments') : n === 2 ? callStep('list_files') : outputStep({ ok: true })));
     const r = await loop(p, { tools: [rows, blob] });
     const [first, second] = r.steps;
     expect(first!.resultText.length).toBeLessThanOrEqual(2000 + 40);
@@ -161,9 +180,9 @@ describe('the loop', () => {
   });
 
   it('stops giving results at the total, whatever calls are left', async () => {
-    const each: HostTool[] = ['rows', 'rows_b'].map((name) => ({ ...rows, name }));
+    const each: HostTool[] = ['search_payments', 'list_files'].map((name) => ({ ...rows, name }));
     let turn = 0;
-    const alternate = scripted(scriptedMeta(), (req) => ((req.schema!.schema.properties as { step: { enum: string[] } }).step.enum.includes('call') ? callStep(turn++ % 2 ? 'rows' : 'rows_b') : outputStep({ ok: true })));
+    const alternate = scripted(scriptedMeta(), (req) => ((req.schema!.schema.properties as { step: { enum: string[] } }).step.enum.includes('call') ? callStep(turn++ % 2 ? 'search_payments' : 'list_files') : outputStep({ ok: true })));
     const r = await loop(alternate, { tools: each, maxSteps: 30, maxResultChars: 1500, maxTotalChars: 4000 });
     const given = r.steps.reduce((s, x) => s + x.resultText.length, 0);
     expect(given).toBeLessThanOrEqual(4000 + r.steps.length * 40);
@@ -171,12 +190,12 @@ describe('the loop', () => {
   });
 
   it('tells the model what is wrong with a call, and goes on; an error of the app’s own ends it', async () => {
-    const other: HostTool = { ...echo, name: 'other', argsSchema: { type: 'object', additionalProperties: false, required: ['at'], properties: { at: { type: 'string' } } } };
-    const p = scripted(scriptedMeta(), (_r, n) => [callStep('nothing'), callStep('echo', { say: 'a', at: 'b' }), callStep('echo', { say: 'a' }), callStep('echo', { say: 'a' }), outputStep({ ok: true })][n - 1]);
+    const other: HostTool = { ...echo, name: 'list_files', argsSchema: { type: 'object', additionalProperties: false, required: ['at'], properties: { at: { type: 'string' } } } };
+    const p = scripted(scriptedMeta(), (_r, n) => [callStep('nothing'), callStep('read_section', { say: 'a', at: 'b' }), callStep('read_section', { say: 'a' }), callStep('read_section', { say: 'a' }), outputStep({ ok: true })][n - 1]);
     const r = await loop(p, { tools: [echo, other] });
-    expect(r.steps.map((s) => s.error)).toEqual(['Choose one of the tools: echo, other.', 'echo takes say, not at.', undefined, 'You made this same call in the step before: use its result, or change the call.']);
+    expect(r.steps.map((s) => s.error)).toEqual(['Choose one of the tools: read_section, list_files.', 'read_section takes say, not at.', undefined, 'You made this same call in the step before: use its result, or change the call.']);
     const broken: HostTool = { ...echo, run: () => Promise.reject(new Error('disk')) };
-    await expect(loop(scripted(scriptedMeta(), () => callStep('echo', { say: 'a' })), { tools: [broken] })).rejects.toThrow('disk');
+    await expect(loop(scripted(scriptedMeta(), () => callStep('read_section', { say: 'a' })), { tools: [broken] })).rejects.toThrow('disk');
   });
 
   it('an answer not in the form asked for is asked for once more, saying why', async () => {
@@ -194,13 +213,13 @@ describe('the loop', () => {
     const stop = new AbortController();
     const p = scripted(scriptedMeta(), () => {
       stop.abort();
-      return callStep('echo', { say: 'x' });
+      return callStep('read_section', { say: 'x' });
     });
     const ran = vi.fn(() => ({}));
     await expect(loop(p, { tools: [{ ...echo, run: ran }] }, { write: () => undefined, signal: stop.signal })).rejects.toThrow('Cancelled');
     expect(p.seen).toHaveLength(1);
     expect(ran).not.toHaveBeenCalled();
-    const slow = scripted(scriptedMeta(), (_r, n) => callStep('echo', { say: String(n) }), { durationMs: 40_000 });
+    const slow = scripted(scriptedMeta(), (_r, n) => callStep('read_section', { say: String(n) }), { durationMs: 40_000 });
     await expect(loop(slow, { totalMs: 60_000 })).rejects.toThrow(/did not answer within 1 minutes/);
     expect(slow.seen.map((x) => x.timeoutMs)).toEqual([60_000, 20_000]);
   });
@@ -270,7 +289,7 @@ describe('the files a job’s tools may read', () => {
   it('the tools: only the declared files are listed; a tool is there only for a file that is', async () => {
     const tools = jobHostTools(scratch, DECLARED);
     expect(tools.map((t) => t.name)).toEqual(['list_files', 'read_section', 'search_payments']);
-    expect(() => checkHostTools(tools)).not.toThrow();
+    expect(() => checkHostTools(tools, 'monthly-review')).not.toThrow();
     expect(jobHostTools(scratch, ['digest.json']).map((t) => t.name)).toEqual(['list_files', 'read_section']);
     const ctx = { step: 1, maxChars: 1500, describe: () => undefined };
     const listed = (await tools[0]!.run({}, ctx)) as { files: { file: string }[] };
@@ -574,6 +593,41 @@ describe('the month in review and insights after imports, with the app’s tools
     expect(back.seen).toEqual([]);
   });
 
+  it('the task given to another provider while it works: an outside one stops at its next step, whatever is still approved', async () => {
+    const here = scripted(scriptedMeta({ id: 'here' }), (req) => reviewScript()[resultsOf(req).length]);
+    const give = (engine: string) => demo.store.setSettings({ ...demo.store.settings, models: { ...demo.store.settings.models, tasks: { 'monthly-review': { engine, model: 'script' } } } });
+    const cloud: ScriptedProvider = scripted(scriptedMeta({ id: 'cloud', locality: 'external' }), async () => {
+      await give('here');
+      return LOOK[0];
+    });
+    const job = await runJob('monthly-review', cloud, 'script', ['origin:https://cloud.example'], { extra: [here] });
+    expect(job).toMatchObject({ status: 'failed', error: expect.stringMatching(/no longer chosen for this task/) as string });
+    expect([cloud.seen.length, here.seen.length]).toEqual([1, 0]);
+    expect(demo.store.settings.models.allowedDestinations).toEqual(['origin:https://cloud.example']);
+
+    // One on this machine goes on: nothing it is given leaves. So does another model of the same provider.
+    const local: ScriptedProvider = scripted(scriptedMeta({ id: 'here' }), async (req) => {
+      await give('cloud');
+      return reviewScript()[resultsOf(req).length];
+    });
+    expect((await runJob('monthly-review', local, 'script', ['origin:https://cloud.example'], { extra: [cloud] })).status).toBe('succeeded');
+    const same: ScriptedProvider = scripted(scriptedMeta({ id: 'cloud', locality: 'external' }), async (req) => {
+      await demo.store.setSettings({ ...demo.store.settings, models: { ...demo.store.settings.models, tasks: { 'monthly-review': { engine: 'cloud', model: 'another' } } } });
+      return reviewScript()[resultsOf(req).length];
+    });
+    expect((await runJob('monthly-review', same, 'script', ['origin:https://cloud.example'])).status).toBe('succeeded');
+  });
+
+  it('Claude, in one run of its own, is not asked again once the task is another’s: its second answer is not sent for', async () => {
+    const claude: ScriptedProvider = scripted(scriptedMeta({ id: 'claude-cli', locality: 'external', destination: 'Anthropic', destinationKey: 'anthropic', capabilities: { tools: ['scratch-read', 'scratch-search'], reasoning: 'effort' } }), async () => {
+      await demo.store.setSettings({ ...demo.store.settings, models: { ...demo.store.settings.models, tasks: { 'monthly-review': { engine: 'here', model: 'script' } } } });
+      return review({ body: '- A sofa took £7,777.' });
+    });
+    const job = await runJob('monthly-review', claude, 'opus', ['Anthropic'], { extra: [scripted(scriptedMeta({ id: 'here' }), () => review())] });
+    expect(job).toMatchObject({ status: 'failed', error: expect.stringMatching(/no longer chosen for this task/) as string });
+    expect(claude.seen).toHaveLength(1);
+  });
+
   it('a fallback cleared while it works stops at its next step', async () => {
     const first = scripted(scriptedMeta({ id: 'first' }), () => Promise.reject(new ProviderUnavailableError('It is down.')));
     const spare: ScriptedProvider = scripted(scriptedMeta({ id: 'spare', locality: 'external' }), async () => {
@@ -617,6 +671,23 @@ describe('the month in review and insights after imports, with the app’s tools
     expect(asks.get(c.id)!.turns[0]).toMatchObject({ status: 'failed', error: expect.stringMatching(/is not enabled/) as string });
     expect(asks.get(c.id)!.turns[0]!.steps).toHaveLength(1);
     expect([cloud.seen.length, spare.seen.length]).toEqual([1, 0]);
+  });
+
+  it('a step in no form at all is the provider’s failure: its fallback takes over, for a job and for a question', async () => {
+    const lost = () => scripted(scriptedMeta({ id: 'first' }), () => ({ nonsense: 1 }));
+    const spare = scripted(scriptedMeta({ id: 'spare' }), (req) => reviewScript()[resultsOf(req).length]);
+    const first = lost();
+    expect(await runJob('monthly-review', first, 'script', [], { extra: [spare], fallback: { engine: 'spare', model: 'script' } })).toMatchObject({ status: 'succeeded', engine: 'spare' });
+    expect(first.seen).toHaveLength(1);
+    const blank = { answer: null, figures: null, confidence: null, caveats: null, cannotAnswer: null };
+    const answers = scripted(scriptedMeta({ id: 'spare' }), (req) => (resultsOf(req).length ? { step: 'answer', why: '', tool: null, args: null, ...blank, answer: 'Nothing to say.', figures: [], confidence: 'high', caveats: [], cannotAnswer: true } : { ...callStep('balances'), ...blank }));
+    await demo.store.setSettings({ ...demo.store.settings, models: { allowedDestinations: [], tasks: { ask: { engine: 'first', model: 'script', fallback: { engine: 'spare', model: 'script' } } } } });
+    const asks = new AskService(demo.store, demo.analytics, { ...demo.config, workDir: path.join(demo.dir, 'work') }, sessions, undefined, runtime(lost(), answers));
+    await asks.init({ sweep: false });
+    const c = await asks.start({ question: 'What is there?' });
+    for (let i = 0; i < 500 && ['queued', 'running'].includes(asks.get(c.id)!.turns[0]!.status); i++) await new Promise((r) => setTimeout(r, 10));
+    asks.stop();
+    expect(asks.get(c.id)!.turns[0]).toMatchObject({ status: 'answered', fellBack: expect.stringMatching(/not in the form asked for/) as string });
   });
 
   it('Claude keeps its own file tools, and its prompt says so', async () => {

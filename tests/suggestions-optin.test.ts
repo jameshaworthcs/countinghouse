@@ -127,6 +127,8 @@ describe('running a suggestion', () => {
   for (const [what, choice, approved] of [
     ['the opt-in', { engine: 'cloud', model: 'script' }, [CLOUD]],
     ['its destination’s approval', { engine: 'cloud', model: 'script', allowExternal: true }, []],
+    // Still allowed, and still approved: the task is simply the local model's again.
+    ['the task', { engine: 'inference', allowExternal: true }, [CLOUD]],
   ] as [string, TaskChoiceInput, string[]][]) {
     it(`${what} taken back while it runs: the next question is not sent, and what it found is still proposed`, async () => {
       await set({ engine: 'cloud', model: 'script', allowExternal: true }, [CLOUD]);
@@ -136,7 +138,7 @@ describe('running a suggestion', () => {
       });
       const here = scripted(local, () => yes);
       const r = await run(here, there);
-      expect(r).toMatchObject({ asked: 1, suggested: 1, stopped: expect.stringMatching(/stays on your own machines|is not enabled/) as string });
+      expect(r).toMatchObject({ asked: 1, suggested: 1, stopped: expect.stringMatching(/stays on your own machines|is not enabled|is no longer chosen for this task/) as string });
       expect([here.seen.length, there.seen.length]).toEqual([0, 1]);
     });
   }
@@ -146,8 +148,22 @@ describe('running a suggestion', () => {
     const there = scripted(outside, () => yes);
     await set({ fallback: { engine: 'cloud', model: 'script' } }, [CLOUD]);
     const r = await run(down, there);
-    expect(r).toMatchObject({ asked: 1, suggested: 1, stopped: expect.stringMatching(/^It is down\. Suggest categories: this stays on your own machines/) as string });
+    expect(r).toMatchObject({ asked: 1, suggested: 1, stopped: expect.stringMatching(/^It is down\. Example cloud did not stand in\. Suggest categories: this stays on your own machines/) as string });
     expect(there.seen).toEqual([]);
+  });
+
+  it('one allowed for the task and not approved, or not there, gets nothing either, and the run says which', async () => {
+    const down = () => scripted(local, () => Promise.reject(new ProviderUnavailableError('It is down.')));
+    const there = scripted(outside, () => yes);
+    await set({ fallback: { engine: 'cloud', model: 'script' }, allowExternal: true }, []);
+    expect(await run(down(), there)).toMatchObject({ asked: 0, stopped: expect.stringMatching(/^It is down\. Example cloud did not stand in\. .*Example cloud.* is not enabled\. Allow it in Settings/) as string });
+    await set({ fallback: { engine: 'cloud', model: 'script' }, allowExternal: true }, [CLOUD]);
+    there.status = () => Promise.resolve({ available: false, detail: 'no key is set' });
+    expect(await run(down(), there)).toMatchObject({ asked: 0, stopped: 'It is down. Example cloud did not stand in. It is not available: no key is set' });
+    expect(there.seen).toEqual([]);
+    // None chosen: only why it stopped.
+    await set({}, [CLOUD]);
+    expect(await run(down(), there)).toMatchObject({ asked: 0, stopped: 'It is down.' });
   });
 
   it('allowed and approved, it goes on where the first stopped, as a session of its own, and both are named', async () => {

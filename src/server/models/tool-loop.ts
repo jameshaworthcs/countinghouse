@@ -7,8 +7,9 @@
 //
 // What keeps it safe, for every caller:
 // - The model never gets a tool: each call is made with `tools: []`, and what it asks for is only a
-//   name and arguments this loop looks up in a fixed list. No tool here may reach the web
-//   (`checkHostTools`, before anything is sent).
+//   name and arguments this loop looks up in a fixed list. A task may use only the tools written down
+//   for it here (`HOST_TOOLS`), each of them read-only and none reaching out of this machine; any other
+//   is refused before anything is sent (`checkHostTools`).
 // - Every step is authorised again, with the settings as they are at that moment, before anything is
 //   sent (the `call` the runtime passes in): consent taken back mid-run stops the next step.
 // - It ends: at most `maxSteps` tool calls, then an answer; each result at most `maxResultChars`, all
@@ -16,6 +17,7 @@
 
 import { z } from 'zod';
 import type { InferenceProvenance } from '../../shared/schema';
+import type { TaskKind } from '../../shared/tasks';
 import { fitResult } from '../ask-figures';
 import { nowISO } from '../fsutil';
 import { stopSignal, type TranscriptSink } from '../sessions';
@@ -112,17 +114,28 @@ export interface ToolLoopResult {
 
 // ─── The tools allowed ───────────────────────────────────────────────────────────────────────────
 
-const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
-/** A word in a tool's name that says it reaches out of this machine. */
-const REACHES_OUT = /^(?:web\w*|\w*fetch\w*|https?|urls?|browse\w*|curl|wget|internet|online|download\w*|google|bing|crawl\w*|scrape\w*)$/;
+/**
+ * The app's own tools each task may use, by name: all there are. Each reads the owner's data on this
+ * machine and does nothing else. A new one is added here on purpose, by someone who has looked at what it
+ * can reach: a tool made elsewhere and passed in runs nowhere until then.
+ */
+export const HOST_TOOLS: Partial<Record<TaskKind, readonly string[]>> = {
+  ask: ['find_transactions', 'spending_by', 'compare', 'trips', 'month', 'balances', 'coverage', 'sum', 'set_aside'],
+  'monthly-review': ['list_files', 'read_section', 'search_payments'],
+  'insights-after-import': ['list_files', 'read_section'],
+};
+
+/** A word in a tool's name that says it reaches out of this machine: refused even were it written down above. */
+const REACHES_OUT = /^(?:web\w*|\w*fetch\w*|\w*https?\w*|\w*urls?|browse\w*|curl|wget|internet|online|download\w*|upload\w*|google|bing|crawl\w*|scrape\w*)$/;
 
 /**
- * Refuse, before anything is sent, a list of tools the loop may not run: one that reaches the web by
- * its name (`web_search`, `WebFetch`, `fetch`, `search-web`…), one not named in plain snake case, or
- * two of a name. The app has no web tool to give: research runs on a provider with its own.
+ * Refuse, before anything is sent, tools the task may not use: any not in its list above, two of a name,
+ * and, whatever the list says, one that reaches the web by its name (`web_search`, `WebFetch`, `fetch`…).
+ * The app has no web tool to give: research runs on a provider with its own.
  */
-export function checkHostTools(tools: readonly Pick<HostTool, 'name'>[]): void {
+export function checkHostTools(tools: readonly Pick<HostTool, 'name'>[], task: TaskKind): void {
   if (!tools.length) throw new Error('The tool loop needs at least one tool.');
+  const allowed = HOST_TOOLS[task] ?? [];
   const seen = new Set<string>();
   for (const { name } of tools) {
     const words = name
@@ -130,7 +143,7 @@ export function checkHostTools(tools: readonly Pick<HostTool, 'name'>[]): void {
       .toLowerCase()
       .split(/[^a-z0-9]+/);
     if (words.some((w) => REACHES_OUT.test(w))) throw new Error(`"${name}" is a web tool: the app's own tools never reach the web.`);
-    if (!NAME.test(name) || name.length > 40) throw new Error(`"${name}" is not a tool name (lower case words joined by _).`);
+    if (!allowed.includes(name)) throw new Error(`"${name}" is not one of the app's tools for this task (${allowed.join(', ') || 'it has none'}).`);
     if (seen.has(name)) throw new Error(`Two tools are called ${name}.`);
     seen.add(name);
   }
@@ -226,7 +239,7 @@ function fitted(result: unknown, max: number): string {
  * sends anything. `shutdown` ends it with the server.
  */
 export async function runToolLoop(req: UnifiedModelRequest, opts: ToolLoopOptions, call: (req: UnifiedModelRequest) => Promise<UnifiedModelResult>, shutdown?: AbortSignal): Promise<ToolLoopResult> {
-  checkHostTools(opts.tools);
+  checkHostTools(opts.tools, req.task);
   if (req.tools?.length) throw new Error('The tool loop gives a model no tools of its own.');
   if (!(opts.maxSteps >= 1) || !(opts.maxResultChars >= 1) || !(opts.maxTotalChars >= 1)) throw new Error('The tool loop needs its limits.');
   const output = req.schema?.schema ?? { type: 'object' };

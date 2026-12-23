@@ -116,9 +116,9 @@ export class ExternalNotAllowedError extends ProviderFailedError {
   }
 }
 
-/** The stand-in was cleared or changed in Settings while it worked: it stops before its next step, and nothing stands in for it. */
+/** The task was given to another provider in Settings while this one worked, or the stand-in cleared: it stops before its next step, and nothing stands in for it. */
 export class NoLongerChosenError extends Error {
   constructor(providerLabel: string) {
-    super(`${providerLabel} is no longer chosen to stand in for this task (Settings → Models): stopped, and nothing more was sent.`);
+    super(`${providerLabel} is no longer chosen for this task (Settings → Models): stopped, and nothing more was sent.`);
   }
 }

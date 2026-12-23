@@ -640,8 +640,9 @@ the task allows.
   destination approved for personal data, as for any task. Both are asked again before every question
   (`ModelRuntime.assertAuthorized`). Without the first, one picked as the task's provider is refused
   with the reason, in Settings and when it would run; one picked to stand in gets nothing, and the run
-  says why it stopped. The local model never quietly takes the place of one you picked. A proposal names
-  the provider and model that suggested it.
+  says why it stopped, whichever of the two was missing. Giving the task back to this machine while an
+  outside provider works on it stops that at its next question. The local model never quietly takes the
+  place of one you picked. A proposal names the provider and model that suggested it.
 
 ### The app's own tool loop
 
@@ -660,9 +661,11 @@ tool on this machine and gives back the result as the next message.
   still passes its canary first, and any tool it tries is refused. A task that can use the app's tools
   says so with `hostTools` (`src/shared/tasks.ts`), and only a task that sees your data can.
 - **Consent, at every step.** Before each step is sent, the provider is authorised again with the
-  settings as they are then. Approval taken back, or a fallback cleared, stops the run at its next step
-  with nothing more sent, and no other provider stands in for that.
-- **No web.** A tool whose name says it reaches the web is refused before anything is sent.
+  settings as they are then. Approval taken back, a fallback cleared, or the task given to another
+  provider stops an outside one at its next step with nothing more sent, and no other provider stands in
+  for that.
+- **Only the tools written down.** `HOST_TOOLS` lists each task's tools by name. Any other is refused
+  before anything is sent, and so is one whose name says it reaches the web.
 - **Limits.** The most calls, the most characters of one result (cut by whole entries of its longest
   lists, saying so) and of all of them. Past a limit the model must answer. What is wrong with a call is
   told to the model; an answer not in the form asked for is asked for once more, then the run fails.

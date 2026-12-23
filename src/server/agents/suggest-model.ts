@@ -2,17 +2,18 @@
 // each payment, asked in turn of the provider Settings → Models gives the task. Both tasks stay on the
 // owner's own machines unless they allow an outside provider for that very task
 // (`TaskChoiceInput.allowExternal`) and approve its destination: both are asked again before every
-// question is sent, and without them the run says so and sends nothing.
+// question is sent, as is whether the task is still that provider's. Without them the run says so and
+// sends nothing.
 
 import type { Provenance } from '../../shared/schema';
 import type { SessionRecord } from '../../shared/sessions';
-import { needsExternalOptIn, reasoningOf, resolveFallbackTarget, resolveTask, TASKS, type TaskChoice } from '../../shared/tasks';
+import { reasoningOf, resolveFallbackTarget, resolveTask, TASKS, type TaskChoice } from '../../shared/tasks';
 import { currentActor } from '../audit';
 import { isFallbackEligibleError, type ModelRuntime } from '../models/runtime';
 import { DestinationNotApprovedError, ExternalNotAllowedError, NoLongerChosenError } from '../models/types';
 import type { SessionLog, TranscriptSink } from '../sessions';
 import { StoreError, type Store } from '../store';
-import { fallbackChoiceOf, fallbackStands } from './run-model';
+import { fallbackChoiceOf, fallbackStands, primaryStands } from './run-model';
 
 export interface SuggestQuestion {
   system: string;
@@ -44,14 +45,6 @@ export interface SuggestOptions {
 /** Who suggested, as a proposal says it: the provider and the model asked of it. */
 export const suggestedBy = (label: string, model: string): string => `${label} / ${model}`;
 
-/** Said when the provider that would have stood in may not: which it was, and what allows it. */
-function whyNoStandIn(store: Store, models: ModelRuntime, run: Pick<SuggestRun<unknown, unknown>, 'task'>): string {
-  const input = store.settings.models.tasks[run.task];
-  const target = resolveFallbackTarget(run.task, input);
-  const meta = target ? models.registry.get(target.engine)?.meta : undefined;
-  return meta && needsExternalOptIn(meta, run.task, input) ? ` ${new ExternalNotAllowedError(TASKS[run.task].label, meta).message}` : '';
-}
-
 export async function runSuggestions<T, R>(store: Store, models: ModelRuntime, run: SuggestRun<T, R>, opts: SuggestOptions = {}): Promise<R> {
   const { task } = run;
   const blocked = models.whyNot(task, store.settings);
@@ -65,22 +58,28 @@ export async function runSuggestions<T, R>(store: Store, models: ModelRuntime, r
   let asked = 0;
   let standIn: { choice: TaskChoice; reason: string } | undefined;
 
-  /** The provider that may take over now, or null: chosen, allowed for this task and approved, as things stand. */
-  const mayTakeOver = async (): Promise<TaskChoice | null> => {
-    const fb = fallbackChoiceOf(task, choice, store.settings, summaries);
-    if (!fb) return null;
+  /** The provider that may take over now: chosen, allowed for this task and approved, as things stand. Or why the one chosen may not. */
+  const takeOver = async (): Promise<{ by: TaskChoice } | { why: string }> => {
+    const target = resolveFallbackTarget(task, store.settings.models.tasks[task]);
+    const meta = target && target.engine !== choice.engine ? models.registry.get(target.engine)?.meta : undefined;
+    if (!meta) return { why: '' };
+    const no = (why: string) => ({ why: ` ${meta.label} did not stand in. ${why}` });
     try {
-      models.assertAuthorized(fb.engine, task, store.settings);
-    } catch {
-      return null;
+      models.assertAuthorized(meta.id, task, store.settings);
+    } catch (err) {
+      return no((err as Error).message);
     }
-    return (await models.registry.statusOf(fb.engine)).available ? fb : null;
+    const st = await models.registry.statusOf(meta.id);
+    if (!st.available) return no(`It is not available: ${st.detail}`);
+    const by = fallbackChoiceOf(task, choice, store.settings, summaries);
+    return by ? { by } : { why: '' };
   };
 
   const attempt = async (c: TaskChoice, fallback?: Pick<SessionRecord, 'fallbackOf' | 'fallbackReason'>): Promise<{ id?: string; done?: R }> => {
     const meta = models.registry.get(c.engine)?.meta;
     const name = suggestedBy(meta?.label ?? c.engine, c.model);
-    const stands = fallback ? fallbackStands(task, choice, c, () => store.settings, summaries) : undefined;
+    const now = () => store.settings;
+    const stands = fallback ? fallbackStands(task, choice, c, now, summaries) : primaryStands(task, c, now, summaries);
     const reasoning = reasoningOf(c.engine, meta);
     const session = await opts.sessions?.start({
       kind: 'job',
@@ -124,7 +123,7 @@ export async function runSuggestions<T, R>(store: Store, models: ModelRuntime, r
               ...(opts.fetch ? { fetch: opts.fetch } : {}),
             },
             () => {
-              stands?.();
+              stands();
               return store.settings;
             },
           );
@@ -137,15 +136,15 @@ export async function runSuggestions<T, R>(store: Store, models: ModelRuntime, r
           const message = (err as Error).message;
           if (isFallbackEligibleError(err, opts.signal)) {
             // Another provider goes on from here, as a session of its own.
-            const fb = fallback ? null : await mayTakeOver();
-            if (fb) {
-              standIn = { choice: fb, reason: message };
+            const other = fallback ? { why: '' } : await takeOver();
+            if ('by' in other) {
+              standIn = { choice: other.by, reason: message };
               throw err;
             }
-            stopped = `${message}${fallback ? '' : whyNoStandIn(store, models, run)}`;
+            stopped = `${message}${other.why}`;
             break;
           }
-          // Consent, or the opt-in, taken back meanwhile: nothing more is sent, and what it found is kept.
+          // Consent, the opt-in or the task itself taken back meanwhile: nothing more is sent, and what it found is kept.
           if (asked > 0 && (err instanceof DestinationNotApprovedError || err instanceof ExternalNotAllowedError || err instanceof NoLongerChosenError)) {
             stopped = message;
             break;

@@ -23,7 +23,7 @@ import { actorName, type AuditActor } from '../shared/audit';
 import { CategoryIndex } from '../shared/categories';
 import { addDays, addMonths, isISODate, startOfMonth, today } from '../shared/dates';
 import { resolveTask, TASKS } from '../shared/tasks';
-import { fallbackChoiceOf } from './agents/run-model';
+import { fallbackChoiceOf, fallbackStands } from './agents/run-model';
 import { trips } from './agents/digest';
 import type { Analytics } from './analytics';
 import { markFigures } from './ask-figures';
@@ -34,7 +34,7 @@ import { atomicWrite, nowISO, randomHex } from './fsutil';
 import { isDestinationApproved } from './models/registry';
 import { isFallbackEligibleError, ModelRuntime } from './models/runtime';
 import { stepSchemaOf, type HostTool } from './models/tool-loop';
-import { NoLongerChosenError, ProviderUnavailableError } from './models/types';
+import { ProviderUnavailableError } from './models/types';
 import { SessionStopped, type Session, type SessionLog, type TranscriptSink } from './sessions';
 import { StoreError, type Store } from './store';
 
@@ -509,10 +509,7 @@ export class AskService extends EventEmitter {
         const fbId = fb.engine === 'claude-cli' ? (fb.model === 'opus' ? 'claude-opus' : 'claude-sonnet') : `${fb.engine}:${fb.model}`;
         model = { id: fbId, engine: fb.engine, model: fb.model, effort: fb.effort, ...(fb.thinking ? { thinking: fb.thinking } : {}) };
         // Cleared or changed while it answers, it stops at its next step: nothing more is sent.
-        const stillAllowed = () => {
-          const now = fallbackChoiceOf('ask', preChoice, this.store.settings, preSummaries);
-          if (now?.engine !== fb.engine || now.model !== fb.model) throw new NoLongerChosenError(fbProvider!.meta.label);
-        };
+        const stillAllowed = fallbackStands('ask', preChoice, fb, () => this.store.settings, preSummaries);
         await this.run(c, t, model, signal, { fallbackOf: t.sessions.at(-1), fallbackReason: t.fellBack }, stillAllowed);
       }
       t.status = 'answered';

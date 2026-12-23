@@ -516,9 +516,17 @@ tools, one for the app's) and its limits. The rules are tested (`tests/tool-loop
 
 - Only a declared file, by its plain name, inside the job's directory: a path, a link of either kind
   (even one leading back inside) or an undeclared file is refused.
-- No tool that reaches the web, refused by name before anything is sent.
-- The provider is authorised again before every step, with the settings as they are then: consent taken
-  back, or a fallback cleared, stops the run there.
+- Only the tools written down for the task (`HOST_TOOLS`, `src/server/models/tool-loop.ts`): these three
+  for the month in review, the first two for insights, and Ask's own for a question. Any other name is
+  refused before anything is sent, so a new tool runs nowhere until someone adds it there, having looked
+  at what it can reach. One that says it reaches the web is refused even were it listed.
+- The provider is authorised again before every step, with the settings as they are then. Consent taken
+  back, a fallback cleared, or the task given to another provider stops the run there. The last is for an
+  outside provider: a local one goes on, since nothing it is given leaves. Changing only the model of the
+  same provider stops nothing. A question keeps the model it was asked of.
+- A step that is not in the form asked for at all (not an object, no `step`) is the provider's failure:
+  the run ends, and a fallback, when one is chosen and approved, takes over from the start: for a
+  question too. A job's answer in the wrong form is asked for once more first.
 - Every call and its result go into the session's transcript (`finance.tool`), as Ask's do.
 - A run that fails part way still counts what its steps cost.
 

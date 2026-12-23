@@ -28,7 +28,7 @@ import { ModelRuntime } from '../models/runtime';
 import type { ProposalService } from '../proposals';
 import { SessionStopped, type SessionLog } from '../sessions';
 import type { Store } from '../store';
-import { callModel, fallbackChoiceOf, fallbackStands, mayFallBack, sessionEngine } from './run-model';
+import { callModel, fallbackChoiceOf, fallbackStands, mayFallBack, primaryStands, sessionEngine } from './run-model';
 import { ProviderIdSchema } from '../../shared/providers';
 import { resolveTask, taskOfJob, type TaskChoice } from '../../shared/tasks';
 import type { TranscriptSink } from '../sessions';
@@ -413,7 +413,8 @@ export class JobRunner extends EventEmitter implements JobQueue {
           // Every call's cost as it comes, so a run that fails at a later step still counts what it spent.
           let accumulatedCost: number | undefined;
           const onCost = (n: number) => (accumulatedCost = (accumulatedCost ?? 0) + n);
-          const stillAllowed = fallback ? fallbackStands(task, choice, c, () => this.store.settings, summaries) : undefined;
+          const now = () => this.store.settings;
+          const stillAllowed = fallback ? fallbackStands(task, choice, c, now, summaries) : primaryStands(task, c, now, summaries);
           const ask = (text: string, transcript: TranscriptSink | undefined) => callModel({ ...call, onCost, stillAllowed }, c, transcript, text);
           // An answer the app can check that is wrong is asked for once more, with what is wrong.
           const runOnce = async (transcript: TranscriptSink | undefined) => {

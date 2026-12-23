@@ -81,13 +81,13 @@ export class ModelRuntime {
     opts: ToolLoopOptions & {
       /** The settings now: asked before every step. */
       settings: () => ModelSettings;
-      /** Throws when the run may no longer go on (a fallback cleared since): asked before every step too. */
+      /** Throws when the run may no longer go on (the task given to another provider since, a fallback cleared): asked before every step too. */
       stillAllowed?: (() => void) | undefined;
     },
   ): Promise<ToolLoopResult> {
-    checkHostTools(opts.tools);
     const def = TASKS[req.task];
     if (!def.hostTools || def.privacy !== 'personal') throw new ProviderFailedError(`${def.label} does not run with the app's own tools.`);
+    checkHostTools(opts.tools, req.task);
     const provider = this.registry.get(req.providerId);
     if (provider && !canUseHostTools(provider.meta)) throw new ProviderFailedError(`Provider "${provider.meta.label}" cannot run the app's own tools: it does not answer in a schema.`);
     return runToolLoop(
