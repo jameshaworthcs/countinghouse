@@ -44,7 +44,7 @@ const PRICE = /^[£$€]?\d{1,3}(?:,?\d{3})*(?:\.\d+)?p?$/;
 const SIGNS: Record<string, string> = { '£': 'GBP', $: 'USD', '€': 'EUR' };
 /** A line that carries the balance, not a payment. */
 const BALANCE_LINE = /^(opening|closing|start|end(ing)?) ?balance$|^balance (brought|carried) forward$|^(balance )?(b\/f|c\/f|brought forward|carried forward)$/i;
-const PAGE_NUMBER = /^(?:page )?\d+ ?(?:of|\/) ?\d+$|^page \d+$/i;
+const PAGE_NUMBER = /^(?:page )?(\d+) ?(?:of|\/) ?(\d+)$|^page (\d+)$/i;
 /** How far a cell can sit from its heading, in characters of the laid-out text. */
 const SLACK = 2;
 
@@ -274,17 +274,23 @@ function emptyPage(layout: string): Extraction | null {
   });
 }
 
-/** interactive investor's Transactions page, from its laid-out text; null when any of it is in doubt. */
-export function readIiTransactions(layout: string): Extraction | null {
+/**
+ * interactive investor's Transactions page, from its laid-out text; null when any of it is in doubt.
+ * `pictures`: the pages with a picture on them (./govuk.ts, `pdfText`). A list with no rows in its text
+ * can have them as a picture, so it is empty only when it is known to have none.
+ */
+export function readIiTransactions(layout: string, pictures?: ReadonlySet<number>): Extraction | null {
   const empty = emptyPage(layout);
-  if (empty) return empty;
-  const texts = layout.replace(/\f\s*$/, '').split('\f');
+  if (empty) return pictures?.size === 0 ? empty : null;
+  // Each page ends with a form feed. A page with no words on it is one still: its rows could be a picture.
+  const texts = layout.replace(/\f[^\S\f]*$/, '').split('\f');
+  if (texts.some((t, i) => !t.trim() && (!pictures || pictures.has(i + 1)))) return null;
   let header: PageHeader | null = null;
   let headerLines: string[] = [];
   const pages: Page[] = [];
   /** Balances printed on a line of their own, with no date: checked against the rows. */
   const stated: { opening: boolean; balance: number }[] = [];
-  for (const text of texts) {
+  for (const [p, text] of texts.entries()) {
     const lines = text.split('\n').filter((l) => l.trim());
     const plain = lines.map((l) => l.replace(/\s+/g, ' ').trim());
     let i = 0;
@@ -304,8 +310,12 @@ export function readIiTransactions(layout: string): Extraction | null {
     const out: Line[] = [];
     for (; i < lines.length; i++) {
       if (PAGE_NUMBER.test(plain[i]!)) {
-        // Only at the foot of a page.
-        if (plain.slice(i + 1).some((l) => !PAGE_NUMBER.test(l))) return null;
+        // Only at the foot of a page, and each one's own number of all there are: with a page left out of
+        // the file, the days its rows were on would count as covered.
+        for (const l of plain.slice(i)) {
+          const [, page, of, alone] = PAGE_NUMBER.exec(l) ?? [];
+          if (Number(page ?? alone) !== p + 1 || (of !== undefined && Number(of) !== texts.length)) return null;
+        }
         break;
       }
       const tokens = tokensOf(lines[i]!);

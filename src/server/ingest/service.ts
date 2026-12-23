@@ -221,7 +221,7 @@ export interface ProcessOptions {
 async function readTextPdf(file: string): Promise<{ extraction: Extraction; engine: 'govuk' | 'payslip' | 'ii-pdf'; engineVersion: string; detail: string } | null> {
   const text = await pdfText(file, path.dirname(file));
   if (!text) return null;
-  const ii = readIiTransactions(text.layout);
+  const ii = readIiTransactions(text.layout, text.pictures);
   if (ii) return { extraction: ii, engine: 'ii-pdf', engineVersion: II_PDF_ENGINE_VERSION, detail: 'interactive investor transactions, read on this machine' };
   const govuk = readGovUkPage(text);
   if (govuk) return { extraction: govuk, engine: 'govuk', engineVersion: GOVUK_ENGINE_VERSION, detail: 'gov.uk page, read on this machine' };

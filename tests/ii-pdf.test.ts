@@ -4,6 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { readIiTransactions } from '../src/server/ingest/ii-pdf';
+import { ExtractionSchema } from '../src/shared/schema';
 import { acct, importing, type Importing } from './importing';
 import { linedPdf } from './pdf';
 
@@ -139,6 +140,28 @@ describe('several pages', () => {
   });
 });
 
+describe('a file with a page left out', () => {
+  const numbered = (...pages: [Row[], string][]) => text(pages.map(([rows, foot], i) => [...(i ? [] : header()), HEAD, ...rows.flatMap((r) => lines(r)), foot]));
+  it('is not taken for the whole list, whose days would count as covered', () => {
+    expect(readIiTransactions(numbered([ROWS.slice(0, 2), 'Page 1 of 3']))).toBeNull();
+    expect(readIiTransactions(numbered([ROWS.slice(0, 2), 'Page 1 of 3'], [ROWS.slice(2), 'Page 3 of 3']))).toBeNull();
+    expect(readIiTransactions(numbered([ROWS.slice(0, 2), 'Page 1 of 3'], [ROWS.slice(2), 'Page 2 of 3']))).toBeNull();
+    expect(readIiTransactions(numbered([ROWS, '1/2']))).toBeNull();
+    expect(readIiTransactions(numbered([ROWS, 'Page 2']))).toBeNull();
+    // Every page there is.
+    expect(account(numbered([ROWS, 'Page 1 of 1']))!.transactions).toHaveLength(4);
+    expect(account(numbered([ROWS.slice(0, 2), 'Page 1 of 2'], [ROWS.slice(2), 'Page 2 of 2']))!.transactions).toHaveLength(4);
+    expect(account(numbered([ROWS.slice(0, 2), 'Page 1'], [ROWS.slice(2), 'Page 2']))!.transactions).toHaveLength(4);
+  });
+
+  it('nor one with a page of no words, unless it is known to be blank', () => {
+    const blank = `${numbered([ROWS, ''])}\f`;
+    expect(readIiTransactions(blank)).toBeNull();
+    expect(readIiTransactions(blank, new Set([2]))).toBeNull();
+    expect(readIiTransactions(blank, new Set())!.accounts[0]!.transactions).toHaveLength(4);
+  });
+});
+
 describe('any doubt leaves the page to the model', () => {
   const changed = (row: number, column: number, value: string) => page(ROWS.map((r, i) => (i === row ? (r.map((c, j) => (j === column ? value : c)) as Row) : r)));
 
@@ -166,11 +189,14 @@ describe('any doubt leaves the page to the model', () => {
 describe('the page with no rows', () => {
   it('is an empty list by the same checks as before, and nothing short of them', () => {
     const plain = [...header(), COLUMNS.join(' ')];
-    const e = readIiTransactions(text([plain]))!;
+    const e = readIiTransactions(text([plain]), new Set())!;
     expect(e.accounts[0]).toMatchObject({ last4: '4567', accountType: 'stocks_isa', periodStart: '2025-03-10', periodEnd: '2026-03-10', transactions: [], cashBalance: null });
     expect(e.nothingToRecord).toMatch(/none on it/);
-    for (const more of [['Loading…'], ['No results for this filter']]) expect(readIiTransactions(text([[...plain, ...more]]))).toBeNull();
-    expect(readIiTransactions(text([plain, ['']]))).toBeNull();
+    for (const more of [['Loading…'], ['No results for this filter']]) expect(readIiTransactions(text([[...plain, ...more]]), new Set())).toBeNull();
+    expect(readIiTransactions(text([plain, ['']]), new Set())).toBeNull();
+    // Its rows can be a picture: with one on the page, or when that cannot be told, the model looks.
+    expect(readIiTransactions(text([plain]), new Set([1]))).toBeNull();
+    expect(readIiTransactions(text([plain]))).toBeNull();
   });
 });
 
@@ -211,6 +237,13 @@ describe.skipIf(!hasPdftotext)('a real PDF, uploaded', () => {
     const r = await app.upload('Transactions.pdf', file([[...header(), HEAD, ...ROWS.map((x, i) => (i === 1 ? ([...x.slice(0, 10), '£741.67'] as Row) : x)).flatMap((x) => lines(x))]]));
     expect(app.asked).toEqual(['Transactions.pdf']);
     expect(r.status).toBe('failed');
+  });
+
+  it('with a page left out of it, or its rows only as a picture, goes to the model', async () => {
+    app = await importing(isa(), () => Promise.resolve(ExtractionSchema.parse({ documentType: 'investment_statement', nothingToRecord: 'Read by a model.' })));
+    await app.upload('part.pdf', file([[...header(), HEAD, ...ROWS.slice(0, 2).flatMap((x) => lines(x)), 'Page 1 of 3']]));
+    await app.upload('picture.pdf', linedPdf([[...header(), COLUMNS.join(' ')]], { pictures: [1] }));
+    expect(app.asked).toEqual(['part.pdf', 'picture.pdf']);
   });
 
   it('with no rows gives the days it covers, for you to look at', async () => {

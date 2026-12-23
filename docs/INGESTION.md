@@ -229,6 +229,9 @@ transactions", below), and neither goes to a model.
 - **Every running balance must follow** from the one beside it by the row's debit or credit, to the
   penny, oldest first or newest first; so must an opening or closing line. One that does not gives
   nothing: no half-read page.
+- **Every page must be there.** Balances follow on one page of three as well as on all of them, so a page
+  number has to be that page's own, and its total the pages the file has ("Page 1 of 3" on a file of one gives nothing). A
+  page with no words is blank only when `pdfimages` finds no picture on it.
 - **A row's date is the "Date" column**, the day the trade was made, never the day it settled. The
   rest of the trade is kept with the row: `reference`, and in `attributes` the `settlementDate`,
   `symbol`, `sedol`, `quantity` and `price` (in pounds, whether printed in pounds or pence;
@@ -669,8 +672,9 @@ proposes its days (`emptyListSection`, `draft.ts`). One layout is known: interac
   lines before the postcode, in capitals, with none of the words a page's controls or list would
   have): other words in capitals there would be taken for an address. So it is never "ready to
   commit": its days are committed only from its review page, beside the PDF (`ImportService.commit`).
-- **It is read on this machine** (`ii-pdf`, above), with no model. One a model read before that is checked
-  as before:
+- **It is read on this machine** (`ii-pdf`, above), with no model, when the page is known to have no picture
+  on it (`pdfimages`): its rows could be drawn as one, which its text does not show. With a picture, or no
+  way to tell, a model reads it. One a model read is checked as before:
 - **Every reading kept agrees** (`readsNothing`): no rows, holdings, amounts, tax figures, HMRC
   records, payslips or schedules, at most one account, no other provider, and nothing it says is
   printed that the page's text does not print. The same check is made as it is read, drafted again, and committed.
