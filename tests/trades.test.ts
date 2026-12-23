@@ -11,7 +11,7 @@ import { runMigrations } from '../src/server/migrations';
 import { FORMAT_VERSION, Store } from '../src/server/store';
 import { fromMinor, toMinor } from '../src/shared/money';
 import { TradeSchema, TransactionSchema, type Transaction } from '../src/shared/schema';
-import { readTrade, tradeOf, type TradeRow } from '../src/shared/trades';
+import { holdsInvestments, readTrade, tradeOf, type TradeRow } from '../src/shared/trades';
 
 const row = (amount: number, extra: Partial<TradeRow> = {}): TradeRow => ({ amount, currency: 'GBP', description: 'A row', ...extra });
 const t212 = (amount: number, raw: Record<string, string>, extra: Partial<TradeRow> = {}): TradeRow => row(amount, { raw: { Total: String(Math.abs(amount)), 'Currency (Total)': 'GBP', ...raw }, ...extra });
@@ -39,6 +39,43 @@ describe('a Trading 212 export row', () => {
     const base = { ISIN: 'US00EXAMPLE2', 'Currency (Price / share)': 'USD', 'Exchange rate': '0.8' };
     expect(readTrade(t212(10, { ...base, Action: 'Dividend (Ordinary)' }))?.fxRate).toBe(0.8);
     expect(readTrade(t212(-10, { ...base, Action: 'Market buy' }))?.fxRate).toBe(1.25);
+  });
+
+  it('a dividend on an account in dollars keeps its rate’s way round, however much tax was withheld', () => {
+    const dividend = (cash: number, currency: string, price: string, rate: string, tax: string, extra: Record<string, string> = {}) =>
+      readTrade(t212(cash, { Action: 'Dividend (Dividend)', ISIN: 'DE000EXAMPL1', 'No. of shares': '10', 'Price / share': '1', 'Currency (Price / share)': price, 'Exchange rate': rate, 'Withholding tax': tax, 'Currency (Withholding tax)': price, ...extra }, { currency }));
+    // €10 less 26.375%, at 1.17 dollars to the euro.
+    expect(dividend(8.61, 'USD', 'EUR', '1.17', '2.6375')).toMatchObject({ fxRate: 1.17, grossAmount: 11.7, tax: 3.09 });
+    expect(dividend(9.36, 'EUR', 'GBP', '1.17', '2')).toMatchObject({ fxRate: 1.17, grossAmount: 11.7, tax: 2.34 });
+    expect(dividend(5.72, 'GBP', 'CHF', '0.88', '3.5')).toMatchObject({ fxRate: 0.88, grossAmount: 8.8, tax: 3.08 });
+    // Printed the other way round, as trades are.
+    expect(dividend(8.61, 'USD', 'EUR', String(1 / 1.17), '2.6375')?.fxRate).toBeCloseTo(1.17, 6);
+  });
+
+  it('finds the rate whichever way it is printed, whatever tax was withheld or fee charged', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 5000 }), fc.integer({ min: 100, max: 90_000 }), fc.integer({ min: 30, max: 300 }).filter((r) => Math.abs(r - 100) > 8), fc.integer({ min: 0, max: 35 }), fc.constantFrom('Market buy', 'Market sell', 'Dividend (Dividend)'), fc.boolean(), fc.boolean(), (units, pence, percent, off, Action, asPrinted, own) => {
+        const [price, rate] = [pence / 100, percent / 100];
+        const value = units * price * rate;
+        const taken = Action.startsWith('Dividend') ? off / 100 : off / 2000;
+        const tax = own ? Math.round(value * taken * 100) / 100 : (value * taken) / rate;
+        const cash = Math.round((value + (Action === 'Market buy' ? 1 : -1) * (own ? tax : tax * rate)) * 100) / 100;
+        fc.pre(cash > 5);
+        const name = Action.startsWith('Dividend') ? 'Withholding tax' : 'Transaction fee';
+        const trade = readTrade(t212(Action === 'Market buy' ? -cash : cash, { Action, ISIN: 'DE000EXAMPL1', 'No. of shares': String(units), 'Price / share': String(price), 'Currency (Price / share)': 'EUR', 'Exchange rate': String(asPrinted ? rate : 1 / rate), [name]: String(tax), [`Currency (${name})`]: own ? 'GBP' : 'EUR' }));
+        expect(trade?.fxRate).toBeCloseTo(rate, 6);
+      }),
+      { numRuns: 400 },
+    );
+  });
+
+  it('pence are a hundredth of a pound whatever rate is printed, and a rate that fits neither way is left out', () => {
+    for (const printed of ['100', '0.01', '1.00', 'Not available', '']) expect(readTrade(t212(-50.25, { ...PENCE_BUY, 'Exchange rate': printed })), printed).toMatchObject({ fxRate: 0.01, grossAmount: 50 });
+    // Pence on an account in dollars, at dollars for a pound.
+    expect(readTrade(t212(-63.5, { ...PENCE_BUY, 'Stamp duty reserve tax': '', 'Exchange rate': '1.27' }, { currency: 'USD' }))?.fxRate).toBeCloseTo(0.0127, 6);
+    const odd = readTrade(t212(-32.05, { ...DOLLAR_BUY, 'Exchange rate': '7.5' }));
+    expect(odd).not.toHaveProperty('fxRate');
+    expect(odd).toMatchObject({ units: 1, unitPrice: 40, grossAmount: 32 });
   });
 
   it('a split moves units and no money', () => {
@@ -88,6 +125,21 @@ describe('what a reader kept of a statement’s columns', () => {
     expect(readTrade(row(-612, { type: 'Switch Out', attributes: { units: -60, price: 10.2, fund } }))).toMatchObject({ side: 'sell', units: 60 });
   });
 
+  it('a platform’s list says what each row was, with its fee and the tax withheld (Freetrade, Vanguard, AJ Bell)', () => {
+    const buy = { tradeType: 'buy', units: 100, unitPrice: 10 };
+    expect(readTrade(row(-1006.5, { category: 'trade', description: 'Buy · Example', payee: 'Example', attributes: { ...buy, symbol: 'EXA', isin: 'GB00EXAMPLE1', fee: 6.5 } }))).toEqual({ side: 'buy', symbol: 'EXA', isin: 'GB00EXAMPLE1', name: 'Example', units: 100, unitPrice: 10, priceCurrency: 'GBP', grossAmount: 1000, fee: 6.5 });
+    expect(readTrade(row(8.5, { category: 'investment-income', description: 'Dividend · Example', attributes: { tradeType: 'dividend', symbol: 'EXUS', units: 10, taxWithheld: 1.5 } }))).toEqual({ side: 'dividend', symbol: 'EXUS', name: 'Example', units: 10, grossAmount: 10, tax: 1.5 });
+    // No code for the fund: its name, from the row or who it was with.
+    expect(readTrade(row(-1000, { category: 'trade', description: 'Bought 100 Example Fund', payee: 'Example Fund', attributes: buy }))).toMatchObject({ side: 'buy', name: 'Example Fund', grossAmount: 1000 });
+    // A charge the list does not give: what the units cost before it is not known.
+    const hidden = readTrade(row(-1010, { category: 'trade', description: 'Purchase · Example Fund', attributes: buy }));
+    expect(hidden).toMatchObject({ side: 'buy', name: 'Example Fund', units: 100 });
+    expect(hidden).not.toHaveProperty('grossAmount');
+    // The type is what the row was, whatever its money: a share given to you is bought for nothing.
+    expect(readTrade(row(0, { category: 'trade', description: 'Free share · Example', attributes: { tradeType: 'free-share', symbol: 'EXA', units: 1, unitPrice: 10 } }))).toMatchObject({ side: 'buy', units: 1, unitPrice: 10 });
+    for (const tradeType of ['interest', 'deposit', 'withdrawal', 'transfer', 'tax-relief', 'reversal', 'other', 'constructor']) expect(readTrade(row(10, { category: 'trade', description: 'Row · Example', attributes: { tradeType, symbol: 'EXA', units: 1 } })), tradeType).toBeUndefined();
+  });
+
   it('a platform’s monthly fee, and a card payment with details of its own, are no trades', () => {
     expect(readTrade(row(-5.99, { category: 'investment-fee', description: 'Total Monthly Fee', attributes: { reference: 'ABC' } }))).toBeUndefined();
     expect(readTrade(row(-20, { description: 'EXAMPLE SHOP', attributes: { quantity: 2 } }))).toBeUndefined();
@@ -119,6 +171,11 @@ describe('any row', () => {
         expect(buy ? of(trade.grossAmount) + of(trade.fee) + of(trade.tax) : of(trade.grossAmount) - of(trade.fee) - of(trade.tax)).toBe(cash);
       }),
     );
+  });
+
+  it('only an account that holds investments has any', () => {
+    expect((['gia', 'stocks_isa', 'lisa', 'sipp', 'workplace_pension', 'crypto'] as const).every((type) => holdsInvestments({ type }))).toBe(true);
+    expect((['current', 'savings', 'cash_isa', 'credit_card', 'property', 'other_asset', 'state_pension', 'db_pension'] as const).some((type) => holdsInvestments({ type }))).toBe(false);
   });
 
   it('the trade recorded on a row is the one, over what its source says', () => {
@@ -166,7 +223,12 @@ describe('format v13 migration', () => {
       tx('broker', '2026-02-07', -10, { raw: { ...PENCE_BUY }, trade: mine as Transaction['trade'] }),
       tx('broker', '2026-02-08', -10, { raw: { Action: 'Market buy', Ticker: 'EXA', 'No. of shares': '∞', 'Price / share': '{}' } }),
     ];
-    const current = [tx('current', '2026-02-02', -4.2, { description: 'EXAMPLE CAFE', category: 'coffee' })];
+    const current = [
+      tx('current', '2026-02-02', -4.2, { description: 'EXAMPLE CAFE', category: 'coffee' }),
+      // A receipt's lines read off a card statement are no trades, filed as shopping or as nothing yet.
+      tx('current', '2026-02-03', -20, { category: 'shopping', attributes: { symbol: 'SKU1', quantity: 2, price: 10 } }),
+      tx('current', '2026-02-04', -20, { attributes: { symbol: 'SKU1', quantity: 2, price: 10 } }),
+    ];
     // A line that is not JSON stays as it is, as it always has.
     await v12({ broker: [...broker, 'not json'], current });
     const before = { broker: await linesOf('broker'), current: await linesOf('current') };
@@ -198,7 +260,7 @@ describe('format v13 migration', () => {
       mine,
       { side: 'buy', symbol: 'EXA', grossAmount: 10 },
     ]);
-    expect(store.transactions('current')[0]).not.toHaveProperty('trade');
+    for (const t of store.transactions('current')) expect(t).not.toHaveProperty('trade');
 
     // Again: nothing to do, whether the version says so or not.
     const settled = await linesOf('broker');

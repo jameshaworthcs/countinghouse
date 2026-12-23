@@ -4,14 +4,16 @@
 // read, is left out, and a row that names no holding is not a trade.
 //
 // The format v13 migration writes these onto the rows already recorded. A row recorded since with no
-// `trade` of its own reads the same through `tradeOf`, so read trades through it.
+// `trade` of its own reads the same through `tradeOf`, so read trades through it: on the rows of an account
+// that holds investments (`holdsInvestments`), the only ones that have any.
 
+import { balanceModeOf } from './accounts';
 import { isISODate } from './dates';
 import { fromMinor, roundMoney, toMinor } from './money';
-import { TradeSchema, type Trade, type TradeSide, type Transaction } from './schema';
+import { TradeSchema, type Account, type Trade, type TradeSide, type Transaction } from './schema';
 
 /** What of a row says it was a trade. */
-export type TradeRow = Pick<Transaction, 'amount' | 'currency' | 'description'> & Partial<Pick<Transaction, 'category' | 'type' | 'raw' | 'attributes' | 'trade'>>;
+export type TradeRow = Pick<Transaction, 'amount' | 'currency' | 'description'> & Partial<Pick<Transaction, 'category' | 'type' | 'payee' | 'raw' | 'attributes' | 'trade'>>;
 
 /** A trade's parts as they are put together: a part not known is not there. */
 type Parts = { -readonly [K in keyof Trade]?: Trade[K] | undefined };
@@ -83,21 +85,27 @@ function t212Side(action: string): TradeSide | undefined {
   return undefined;
 }
 
+/** A rate that makes the units come to the money within this is the row's: the money's own rounding, and a price printed short. */
+const CLOSE = 0.005;
+/** And one that does not come within this of it is no rate for the row, whichever way round it is read. */
+const FAR = 0.1;
+
 /**
- * The row's currency for one unit of the price's, from the rate the export prints. It prints a trade's
- * as the price's currency for one of the account's (1.25 dollars to the pound, 100 pence to the pound)
- * and a dividend's the other way round, so the way that makes the units come to the money is the one:
- * whichever is nearer, and, with no units or price to tell, the way that kind of row is printed.
+ * The row's currency for one unit of the price's, from the rate the export prints. It prints a trade's as the
+ * price's currency for one of the account's (1.25 dollars to the pound, 100 pence to the pound) and a
+ * dividend's the other way round, and a price in pence with a rate in pounds. `cash`: what each reading of the
+ * rate would make of the units, with the row's own charges and withheld tax, against what moved. The usual way
+ * is taken when it comes to that; else whichever does; and none when neither does, or a rate for the wrong
+ * thing would be kept as the trade's.
  */
-function ownRate(side: TradeSide, printed: number | undefined, units: number | undefined, price: number | undefined, cash: number): number | undefined {
+function ownRate(side: TradeSide, printed: number | undefined, pence: 'pounds' | 'abroad' | undefined, off: ((rate: number) => number) | undefined): number | undefined {
+  // Pence are always a hundredth of a pound, whatever is printed beside them.
+  if (pence === 'pounds') return !off || off(0.01) <= FAR ? 0.01 : undefined;
   if (!printed || printed <= 0) return undefined;
-  const [as, inverse] = [printed, 1 / printed];
-  let rate = side === 'dividend' ? as : inverse;
-  if (units && price && cash > 0) {
-    const off = (r: number) => Math.abs(Math.log((units * price * r) / cash));
-    rate = off(as) < off(inverse) ? as : inverse;
-  }
-  return Number(rate.toPrecision(12));
+  const usual = side === 'dividend' ? [printed, 1 / printed] : [1 / printed, printed];
+  const ways = pence ? [...usual, ...usual.map((r) => r / 100)] : usual;
+  const pick = !off ? usual[0]! : (ways.find((r) => off(r) <= CLOSE) ?? ways.map((r) => ({ r, off: off(r) })).sort((a, b) => a.off - b.off).find((x) => x.off <= FAR)?.r);
+  return pick === undefined ? undefined : Number(pick.toPrecision(12));
 }
 
 function fromTrading212(t: TradeRow, raw: Record<string, string>): Trade | undefined {
@@ -111,23 +119,33 @@ function fromTrading212(t: TradeRow, raw: Record<string, string>): Trade | undef
   const unitPrice = col.number('Price / share');
   const priceCurrency = col.currency('Price / share');
   const abroad = priceCurrency !== undefined && priceCurrency !== t.currency;
-  const fxRate = abroad ? ownRate(side, col.number('Exchange rate'), units, unitPrice, Math.abs(t.amount)) : undefined;
-  /** A column of money in the row's currency, in pence: null when it is in one the row gives no rate for. */
-  const own = (name: string): number | null => {
-    const v = Math.abs(col.number(name) ?? 0);
-    const currency = col.currency(name) ?? t.currency;
-    if (!v || currency === t.currency) return toMinor(v);
-    if (currency === 'GBX' && t.currency === 'GBP') return toMinor(v / 100);
-    return currency === priceCurrency && fxRate ? toMinor(v * fxRate) : null;
-  };
-  /** Several added up; undefined when any of them cannot be put in the row's currency. */
-  const total = (names: string[]): number | undefined => {
-    const parts = names.map(own);
-    return parts.includes(null) ? undefined : parts.reduce<number>((s, v) => s + v!, 0);
-  };
-  const [fee, tax] = [total(T212_FEES), total(T212_TAXES)];
-  const cash = Math.abs(toMinor(t.amount));
   const priced = side === 'buy' || side === 'sell' || side === 'dividend';
+  const cash = Math.abs(toMinor(t.amount));
+  /** Several columns of money added up in the row's currency, in pence, at a rate; undefined when one is in a currency the row gives none for. */
+  const total = (names: string[], rate: number | undefined): number | undefined => {
+    let sum = 0;
+    for (const name of names) {
+      const v = Math.abs(col.number(name) ?? 0);
+      const currency = col.currency(name) ?? t.currency;
+      if (!v) continue;
+      if (currency === t.currency) sum += toMinor(v);
+      else if (currency === 'GBX' && t.currency === 'GBP') sum += toMinor(v / 100);
+      else if (currency === priceCurrency && rate) sum += toMinor(v * rate);
+      else return undefined;
+    }
+    return sum;
+  };
+  const beforeTax = units && unitPrice ? units * unitPrice : undefined;
+  /** How far a rate is from making this row's units come to its money, as a share of it: with what was taken off, or with a price given after tax. */
+  const off = (rate: number): number => {
+    const [fee, tax] = [total(T212_FEES, rate) ?? 0, total(T212_TAXES, rate) ?? 0];
+    const value = beforeTax! * rate * 100;
+    const ways = side === 'buy' ? [value + fee + tax] : side === 'dividend' ? [value - fee - tax, value - fee] : [value - fee - tax];
+    // Within a penny is the money's own rounding.
+    return Math.min(...ways.map((v) => Math.max(0, Math.abs(v - cash) - 1) / cash));
+  };
+  const fxRate = abroad ? ownRate(side, col.number('Exchange rate'), priceCurrency === 'GBX' ? (t.currency === 'GBP' ? 'pounds' : 'abroad') : undefined, priced && beforeTax && cash > 0 ? off : undefined) : undefined;
+  const [fee, tax] = [total(T212_FEES, fxRate), total(T212_TAXES, fxRate)];
   const gross = priced && cash > 0 && fee !== undefined && tax !== undefined ? (side === 'buy' ? cash - fee - tax : cash + fee + tax) : undefined;
   return finish({
     side,
@@ -151,19 +169,30 @@ const DIVIDEND_WORDS = /^\s*(?:div|dividend|distribution)s?\b/i;
 /** How far units × price may be from the cash that moved for the price to be in that unit: its charges, and the price's own rounding. */
 const PRICE_UNIT_TOLERANCE = 0.1;
 
+/** What a platform's list says a row was (`attributes.tradeType`): the ones that are about a holding. A share given to you is one bought for nothing: its price that day is kept, as what it cost for tax. */
+const TRADE_TYPES: Record<string, TradeSide> = { buy: 'buy', 'free-share': 'buy', sell: 'sell', dividend: 'dividend', fee: 'fee' };
+/** What a row in an investment account is filed under when it is about a holding. */
+const HOLDING_CATEGORIES = new Set(['trade', 'investment-income', 'dividends', 'investment-fee']);
+
 function fromAttributes(t: TradeRow, attributes: Record<string, unknown>): Trade | undefined {
   const by = new Map(Object.entries(attributes).map(([k, v]) => [k.toLowerCase().replace(/[^a-z]/g, ''), v]));
   const pick = (...names: string[]) => names.map((n) => by.get(n)).find((v) => v !== undefined && v !== null && v !== '');
   const signed = numberIn(pick('units', 'quantity', 'shares', 'noofshares'));
   const code = (v: unknown) => {
     const s = textIn(v)?.toUpperCase();
-    return s && !/^(?:N\/?A|-+)$/.test(s) ? s : undefined;
+    return s && /^[A-Z0-9][A-Z0-9.:-]*$/.test(s) && !/^(?:N\/?A|-+)$/.test(s) ? s : undefined;
   };
   const [symbol, sedol, isin] = [code(pick('symbol', 'ticker', 'epic')), code(pick('sedol')), code(pick('isin'))];
+  const tradeType = textIn(pick('tradetype'))?.toLowerCase();
   const fund = textIn(pick('fund', 'fundname', 'security', 'investment'));
-  if (!symbol && !sedol && !isin && !(fund && signed)) return undefined;
+  // A platform's list that prints no code for a fund names it: in the row's words, or as who it was with.
+  const name = fund ?? (tradeType ? (textIn(/ · (.+)$/.exec(t.description)?.[1]) ?? textIn(t.payee)) : undefined);
+  if (!symbol && !sedol && !isin && !(name && (signed || tradeType === 'dividend'))) return undefined;
   const units = signed ? Math.abs(signed) : undefined;
   const side = ((): TradeSide | undefined => {
+    if (tradeType) return TRADE_TYPES[tradeType];
+    // Filed as something else, it is that: a shop's receipt can have a quantity and a price too.
+    if (t.category && !HOLDING_CATEGORIES.has(t.category) && !fund) return undefined;
     if (t.category === 'investment-fee') return 'fee';
     if (t.category === 'investment-income' || t.category === 'dividends' || (t.category !== 'trade' && t.amount > 0 && [t.type ?? '', t.description].some((x) => DIVIDEND_WORDS.test(x)))) return 'dividend';
     if (!units) return undefined;
@@ -174,27 +203,37 @@ function fromAttributes(t: TradeRow, attributes: Record<string, unknown>): Trade
     return t.amount < 0 ? 'buy' : 'sell';
   })();
   if (!side) return undefined;
-  const unitPrice = numberIn(pick('price', 'unitprice', 'dealprice', 'tradeprice'));
+  const unitPrice = numberIn(pick('unitprice', 'price', 'dealprice', 'tradeprice'));
+  const cash = Math.abs(t.amount);
   // A price is given with no currency: pounds or pence, whichever makes the units come to the money.
-  const near = (v: number) => Math.abs(v - Math.abs(t.amount)) <= Math.max(1, Math.abs(t.amount)) * PRICE_UNIT_TOLERANCE;
+  const near = (v: number) => Math.abs(v - cash) <= Math.max(1, cash) * PRICE_UNIT_TOLERANCE;
   const priceCurrency =
     currencyIn(pick('pricecurrency')) ??
+    // A platform's list gives it in the account's own.
+    (tradeType && unitPrice !== undefined ? t.currency : undefined) ??
     (units && unitPrice && t.amount !== 0 && side !== 'dividend' ? (near(units * unitPrice) ? t.currency : t.currency === 'GBP' && near((units * unitPrice) / 100) ? 'GBX' : undefined) : undefined);
   const charge = (v: unknown) => {
     const n = numberIn(v);
     return n ? roundMoney(Math.abs(n)) : undefined;
   };
+  const fee = charge(pick('fee', 'commission', 'dealingfee', 'charges'));
+  const tax = charge(pick('taxwithheld', 'withholdingtax', 'stampduty'));
+  // A list gives every charge it took off, so what is left is the units' own: said when they come to it.
+  const [taken, moved] = [toMinor(fee ?? 0) + toMinor(tax ?? 0), toMinor(cash)];
+  const gross = moved && tradeType ? (side === 'buy' ? moved - taken : moved + taken) : 0;
+  const comes = side === 'dividend' || Boolean(units && unitPrice && Math.abs(units * unitPrice * 100 - gross) <= Math.max(5, gross * CLOSE));
   return finish({
     side,
     symbol,
     sedol,
     isin,
-    name: fund,
+    name,
     units,
     unitPrice,
     priceCurrency,
-    fee: charge(pick('commission', 'dealingfee', 'charges')),
-    tax: charge(pick('stampduty', 'withholdingtax')),
+    grossAmount: gross > 0 && comes ? fromMinor(gross) : undefined,
+    fee,
+    tax,
     settlementDate: dayIn(pick('settlementdate', 'settledate', 'settled')),
   });
 }
@@ -205,6 +244,10 @@ export function readTrade(t: TradeRow): Trade | undefined {
   const fromRaw = raw && Object.keys(raw).some((k) => /^(?:isin|ticker|no\. of shares)$/i.test(k.trim())) ? fromTrading212(t, raw) : undefined;
   return fromRaw ?? (t.attributes && typeof t.attributes === 'object' ? fromAttributes(t, t.attributes) : undefined);
 }
+
+/** Whether an account can hold units of anything: one valued at market, but for a house, another thing you own and a pension that is an income. */
+export const holdsInvestments = (a: Pick<Account, 'type'> & Partial<Pick<Account, 'balanceMode'>>): boolean =>
+  a.type === 'gia' || a.type === 'crypto' || (balanceModeOf(a) === 'market' && !['property', 'other_asset', 'state_pension', 'db_pension'].includes(a.type));
 
 /** A row's trade: the one recorded on it, else what its source describes (a row recorded before its reader wrote trades). */
 export const tradeOf = (t: TradeRow): Trade | undefined => t.trade ?? readTrade(t);

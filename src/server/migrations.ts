@@ -19,10 +19,10 @@ import { figureId, hmrcId, payslipId, termsId } from './ids';
 import { Employers, PAY_KINDS, payerKey } from './analytics/sources';
 import { pdfText, readGovUkPage } from './ingest/govuk';
 import { readPayslipPage } from './ingest/payslips';
-import { EmploymentSchema, HmrcRecordSchema, PayslipRecordSchema, TermsSchema, TRADE_SIDES, type AccountType, type Employment, type PayslipRecord, type Terms, type Trade, type TradeSide, type Transaction } from '../shared/schema';
+import { EmploymentSchema, HmrcRecordSchema, PayslipRecordSchema, TermsSchema, TRADE_SIDES, type Account, type AccountType, type Employment, type PayslipRecord, type Terms, type Trade, type TradeSide, type Transaction } from '../shared/schema';
 import { learnFromPayslip } from './employments';
 import { sameTerms, termsOfReading } from '../shared/terms';
-import { readTrade } from '../shared/trades';
+import { holdsInvestments, readTrade } from '../shared/trades';
 import { toMinor } from '../shared/money';
 import { parseTaxYear, taxYearOf } from '../shared/uk';
 import { ACCOUNT_TYPE_META } from '../shared/accounts';
@@ -620,9 +620,13 @@ export const MIGRATIONS: Migration[] = [
     from: 12,
     description: 'A trade keeps its parts (Transaction.trade: side, units, price, fees, tax), backfilled from the export row or the statement detail kept with it',
     async run(ctx) {
+      const accounts = ((await ctx.readJson('accounts.json')) as { accounts?: Pick<Account, 'id' | 'type' | 'balanceMode'>[] } | undefined)?.accounts ?? [];
+      // Only an account that holds investments trades: a shop's receipt on a current account can have a quantity and a price.
+      const investments = new Set(accounts.filter((a) => a.type in ACCOUNT_TYPE_META && holdsInvestments(a)).map((a) => a.id));
       const filled = new Map<TradeSide, number>();
       let had = 0;
       await ctx.mapJsonl('transactions', (t) => {
+        if (!investments.has(String(t.accountId))) return null;
         // One already there is never rewritten, nor any other field of the row.
         if (t.trade !== undefined) {
           had++;
@@ -655,6 +659,7 @@ function tradeOfStored(t: Record<string, unknown>): Trade | undefined {
       description: t.description,
       category: text(t.category),
       type: text(t.type),
+      payee: text(t.payee),
       raw: record<Record<string, string>>(t.raw),
       attributes: record<NonNullable<Transaction['attributes']>>(t.attributes),
     });
