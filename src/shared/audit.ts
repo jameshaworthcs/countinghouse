@@ -104,7 +104,8 @@ export interface AuditVerifyResponse {
   files: number;
   /** Lines that are not a whole entry (a write cut off by a crash). */
   unreadable: number;
-  problems: { file: string; line: number; seq?: number; problem: string }[];
+  /** `line` is left out for entries missing from the end. */
+  problems: { file: string; line?: number; seq?: number; problem: string }[];
 }
 
 /** Who, in a few words: "You", "Token “Claude Code on my-server”", "Job research-instrument". */

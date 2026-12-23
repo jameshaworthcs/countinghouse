@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Lock, LogIn } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { safeNext } from '../../shared/next';
 import { api, ApiError, useApi } from '../lib/api';
 import { Button, Callout, Field, Input, Loading } from '../components/ui';
 
@@ -45,8 +46,7 @@ export function Login() {
   const [params] = useSearchParams();
   const status = useApi<AuthStatus>(['auth-status'], '/auth/status');
   const navigate = useNavigate();
-  const next = params.get('next');
-  const target = next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
+  const target = safeNext(params.get('next'));
   const signedIn = Boolean(status.data?.user) && !status.isFetching;
 
   useEffect(() => {

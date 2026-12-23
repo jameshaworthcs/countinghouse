@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import type { AuditActor, AuditOutcome } from '../../shared/audit';
+import { safeNext } from '../../shared/next';
 import { whoFrom } from '../audit';
 import { readJson, type AppContext } from '../context';
 import { OidcError, type OidcFlow } from '../oidc';
@@ -11,12 +12,6 @@ import { clientAddress, isDirectLocal, isHttps } from '../security';
 const FLOW_COOKIE = 'finance_oidc';
 const FLOW_PATH = '/api/auth/oidc';
 const FLOW_SECONDS = 10 * 60;
-
-/** Only a path on this site, and not an API call: anything else becomes "/". */
-export function safeNext(next: string | undefined | null): string {
-  if (!next || !next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\') || next.startsWith('/api/')) return '/';
-  return next;
-}
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
@@ -27,7 +22,7 @@ export function authRoutes(ctx: AppContext): Hono {
   const audit = async (c: Context, action: string, outcome: AuditOutcome, summary: string, user: string | null, details: Record<string, unknown> = {}) => {
     const who = await whoFrom(c, ctx.devices);
     const actor: AuditActor = user ? { type: 'owner', user, via: 'session', ...who } : { type: 'anonymous', ...who };
-    ctx.audit.record({ category: 'auth', action, outcome, actor, summary, details });
+    ctx.audit.recordFrom({ category: 'auth', action, outcome, actor, summary, details });
   };
 
   app.get('/status', (c) => {
@@ -63,9 +58,13 @@ export function authRoutes(ctx: AppContext): Hono {
     return c.json({ error: 'Wrong username or password.' }, 401);
   });
 
+  // Signing out ends every session, on every device: a cookie copied from this browser stops working too.
   app.post('/logout', async (c) => {
     const user = ctx.auth.sessionFrom(c)?.user;
-    if (user) await audit(c, 'auth.sign-out', 'ok', 'Signed out', user);
+    if (user) {
+      const saved = await ctx.auth.revokeSessions();
+      await audit(c, 'auth.sign-out', saved ? 'ok' : 'failed', saved ? 'Signed out, on every device' : 'Signed out, but that could not be saved: a restart would let earlier sessions back in', user);
+    }
     ctx.auth.clearSessionCookie(c, isHttps(c));
     return c.json({ ok: true });
   });

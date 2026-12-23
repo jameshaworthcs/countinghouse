@@ -4,7 +4,7 @@ import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import type { SystemResponse } from '../../shared/api';
 import type { ImportRecord } from '../../shared/schema';
-import type { AppContext } from '../context';
+import { agentTokenOf, type AppContext } from '../context';
 import { detectEngines } from '../ingest/engines';
 import { resolveTask } from '../../shared/tasks';
 import { FORMAT_VERSION } from '../store';
@@ -65,8 +65,13 @@ export function systemRoutes(ctx: AppContext): Hono {
   app.get('/events', (c) =>
     streamSSE(c, async (stream) => {
       let closed = false;
+      // A stream outlives the check that let it in: one opened by a session that has since been signed
+      // out, or has run out, is told nothing more.
+      const bySession = Boolean(ctx.auth.sessionFrom(c)) && !agentTokenOf(c);
       const send = (event: string, data: unknown) => {
-        if (!closed) void stream.writeSSE({ event, data: JSON.stringify(data) });
+        if (closed) return;
+        if (bySession && !ctx.auth.sessionFrom(c)) return stop();
+        void stream.writeSSE({ event, data: JSON.stringify(data) });
       };
       const onData = () => send('data', { version: ctx.store.version });
       const onImport = (r: ImportRecord) => send('import', { id: r.id, status: r.status });
@@ -84,7 +89,7 @@ export function systemRoutes(ctx: AppContext): Hono {
       ctx.ask?.on('update', onAsk);
       ctx.feeds.on('reading', onFeed);
       ctx.feeds.on('status', onFeed);
-      stream.onAbort(() => {
+      const stop = () => {
         closed = true;
         ctx.store.off('change', onData);
         ctx.store.off('reload', onData);
@@ -95,7 +100,8 @@ export function systemRoutes(ctx: AppContext): Hono {
         ctx.ask?.off('update', onAsk);
         ctx.feeds.off('reading', onFeed);
         ctx.feeds.off('status', onFeed);
-      });
+      };
+      stream.onAbort(stop);
       send('hello', { version: ctx.store.version });
       while (!closed) {
         await stream.sleep(25_000);

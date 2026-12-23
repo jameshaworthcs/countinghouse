@@ -9,8 +9,10 @@
 //   its records' fields before and after, imports, jobs, proposals, tokens and sign-ins.
 // - Kept: append-only JSONL in the work area (audit/<yyyy-mm>.jsonl, 0600), written and synced
 //   before the request answers. A write that fails is retried with the next entry and reported.
+// - A refused request's body is never read or kept, and refusals of one address that is not signed in
+//   are listed 20 to a quarter of an hour, then counted (`recordFrom`).
 // - Each entry carries sha256(previous hash + itself): a removed or altered entry breaks the chain,
-//   which Settings checks on request.
+//   which Settings checks on request, with the entries git's data commits name (none may be missing).
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
@@ -33,6 +35,8 @@ interface Scope {
   requestId?: string;
   /** What the request did, for its own entry. */
   children?: AuditChild[];
+  /** What the request sent, once it has been let in (auditBodies). */
+  sent?: unknown;
   /** The request has answered: work it started later keeps its actor but not its request. */
   closed?: boolean;
 }
@@ -92,6 +96,30 @@ export interface AuditQuery {
   about?: string[];
 }
 
+/** The newest data commit that names audit entries, and the last it names (git.ts). */
+export interface CommittedAudit {
+  seq: number;
+  hash: string;
+}
+
+/**
+ * Refusals of someone not signed in: this many from one address are written in full in each window,
+ * and the rest are counted and written as one entry when it ends, so a flood cannot fill the disk.
+ */
+const REFUSALS_IN_FULL = 20;
+const REFUSAL_WINDOW_MS = 15 * 60_000;
+/** Addresses counted apart; any more in the same window are counted together. */
+const REFUSAL_ADDRESSES = 500;
+const OTHER_ADDRESSES = 'other addresses';
+
+interface Refusals {
+  since: number;
+  written: number;
+  held: number;
+  firstHeld: string;
+  lastHeld: string;
+}
+
 const GENESIS = '0'.repeat(64);
 const FILE_RE = /^(\d{4}-\d{2})\.jsonl$/;
 const RETRY_MS = 5000;
@@ -128,6 +156,8 @@ export class AuditLog {
   private retry?: NodeJS.Timeout | undefined;
   private failures = 0;
   private lastError?: string | undefined;
+  private readonly refusals = new Map<string, Refusals>();
+  private sweep?: NodeJS.Timeout | undefined;
 
   private constructor(readonly dir: string) {}
 
@@ -205,6 +235,55 @@ export class AuditLog {
     return entry;
   }
 
+  /**
+   * `record`, for what a caller asked: one who is not signed in is written in full only so often from one
+   * address (`REFUSALS_IN_FULL`), then counted. Undefined when this one was only counted.
+   */
+  recordFrom(input: AuditInput & { actor: AuditActor }): AuditEntry | undefined {
+    if (input.actor.type !== 'anonymous') return this.record(input);
+    const now = Date.now();
+    this.writeHeld(now);
+    const address = this.refusals.has(input.actor.ip) || this.refusals.size < REFUSAL_ADDRESSES ? input.actor.ip : OTHER_ADDRESSES;
+    let r = this.refusals.get(address);
+    if (!r) this.refusals.set(address, (r = { since: now, written: 0, held: 0, firstHeld: '', lastHeld: '' }));
+    this.scheduleSweep();
+    if (r.written < REFUSALS_IN_FULL) {
+      r.written++;
+      return this.record(input);
+    }
+    r.held++;
+    r.lastHeld = new Date(now).toISOString();
+    r.firstHeld ||= r.lastHeld;
+    return undefined;
+  }
+
+  /** One entry for each address's refusals counted in a window that has ended (every one, on closing). */
+  private writeHeld(now: number): void {
+    for (const [ip, r] of this.refusals) {
+      if (now - r.since < REFUSAL_WINDOW_MS) continue;
+      this.refusals.delete(ip);
+      if (!r.held) continue;
+      this.record({
+        category: 'request',
+        action: 'request.suppressed',
+        outcome: 'refused',
+        actor: { type: 'anonymous', ip },
+        requestId: undefined,
+        summary: `Refused ${r.held} more request${r.held === 1 ? '' : 's'} from ${ip}, not signed in: counted, not listed one by one`,
+        details: { requests: r.held, from: r.firstHeld, to: r.lastHeld },
+      });
+    }
+  }
+
+  /** A window that ends with nothing more asked still has its count written. */
+  private scheduleSweep(): void {
+    this.sweep ??= setTimeout(() => {
+      this.sweep = undefined;
+      this.writeHeld(Date.now());
+      if (this.refusals.size) this.scheduleSweep();
+    }, REFUSAL_WINDOW_MS + 1000).unref();
+  }
+
   private drain(): void {
     while (this.unwritten.length) {
       const { month, line } = this.unwritten[0]!;
@@ -246,6 +325,9 @@ export class AuditLog {
   }
 
   close(): void {
+    clearTimeout(this.sweep);
+    this.sweep = undefined;
+    this.writeHeld(Infinity);
     clearTimeout(this.retry);
     this.drain();
     if (this.fd !== undefined) closeSync(this.fd);
@@ -329,8 +411,12 @@ export class AuditLog {
     }
   }
 
-  /** Walk the whole log, oldest first, checking that every entry is whole and the chain unbroken. */
-  async verify(): Promise<AuditVerifyResponse> {
+  /**
+   * Walk the whole log, oldest first, checking that every entry is whole and the chain unbroken. Entries
+   * cut off the end leave a chain that is whole as far as it goes, so `committed` (what git says the log
+   * reached) is checked against where it ends.
+   */
+  async verify(committed?: CommittedAudit): Promise<AuditVerifyResponse> {
     const files = (await readdir(this.dir).catch(() => [] as string[])).filter((f) => FILE_RE.test(f)).sort();
     const problems: AuditVerifyResponse['problems'] = [];
     let prev = GENESIS;
@@ -356,9 +442,15 @@ export class AuditLog {
         seq = e.seq;
       }
     }
+    if (committed && committed.seq > seq) {
+      problems.unshift({
+        file: files.at(-1) ?? 'the log',
+        seq: committed.seq,
+        problem: `The log ends at #${seq}, but data commit ${committed.hash} names entry #${committed.seq}: the entries after #${seq} are missing (cut off, or the work area was put back from an older copy)`,
+      });
+    }
     return { ok: problems.length === 0, entries, files: files.length, unreadable, problems };
   }
-
 }
 
 /** Whether an entry concerns one of these ids: a target, or the job or token that acted. */
@@ -430,9 +522,36 @@ export function isAudited(method: string, pathname: string): boolean {
   return !SAFE_METHODS.has(method) && pathname.startsWith('/api/') && !OWN_ENTRIES.test(pathname) && !LOOK_ONLY.some((re) => re.test(pathname));
 }
 
-/** Account and card numbers (8 digits or more) keep their last 4, as the data does; NI numbers go. */
+const last4 = (m: string) => `••••${m.replace(/[^A-Z0-9]/gi, '').slice(-4)}`;
+/** GB and other countries' IBANs, run together or in the printed groups of four. */
+const IBAN = /\b([A-Z]{2})\d{2}(?:[A-Z0-9]{10,30}|(?: [A-Z0-9]{4}){2,7}(?: [A-Z0-9]{1,3})?)\b/gi;
+/** A UK VAT number: GB and nine digits (twelve for a branch), which the digits alone would not find. */
+const VAT = /\bGB ?(\d{3} ?\d{4} ?\d{2}(?: ?\d{3})?)\b/gi;
+/** A card number (13 to 19 digits), or a sort code and account number, with hyphens or spaces between. */
+const HYPHENATED = /\b\d(?:[ -]?\d){12,18}\b/g;
+/** Dates in a row ("2026-12-01 2026-12-23") have as many digits as a card. */
+const ISO_DATE = /(?<!\d)(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)/;
+
+/** The IBAN check (mod 97), so a word and some digits that only look like another country's is left alone. */
+function ibanValid(iban: string): boolean {
+  const s = (iban.slice(4) + iban.slice(0, 4)).toUpperCase();
+  let rem = 0;
+  for (const ch of s) for (const d of /\d/.test(ch) ? ch : String(ch.charCodeAt(0) - 55)) rem = (rem * 10 + Number(d)) % 97;
+  return rem === 1;
+}
+
+/** Account, card, IBAN and VAT numbers (8 digits or more) keep their last 4, as the data does; NI numbers go. */
 export function maskIdentifiers(s: string): string {
-  return withoutNiNumbers(s).replace(/\b\d(?: ?\d){7,}\b/g, (m) => `••••${m.replace(/ /g, '').slice(-4)}`);
+  return withoutNiNumbers(s)
+    .replace(IBAN, (m, country: string) => {
+      // One with a digit wrong is still an account at a UK bank, so a GB one is not checked, only counted.
+      const compact = m.replace(/ /g, '');
+      const is = country.toUpperCase() === 'GB' ? (compact.match(/\d/g) ?? []).length >= 8 : ibanValid(compact);
+      return is ? last4(m) : m;
+    })
+    .replace(VAT, (_m, digits: string) => `GB${last4(digits)}`)
+    .replace(HYPHENATED, (m) => (ISO_DATE.test(m) ? m : last4(m)))
+    .replace(/\b\d(?: ?\d){7,}\b/g, last4);
 }
 
 /** A value with secrets and identifiers taken out and long parts cut. */
@@ -461,24 +580,39 @@ export function shape(v: unknown, depth = 0): unknown {
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shape(x, depth + 1)]));
 }
 
-async function captureBody(c: Context): Promise<Pick<NonNullable<AuditEntry['request']>, 'contentType' | 'bytes' | 'body'>> {
-  const type = c.req.header('content-type') ?? '';
-  const length = Number(c.req.header('content-length'));
-  const out: Pick<NonNullable<AuditEntry['request']>, 'contentType' | 'bytes' | 'body'> = {};
-  if (type) out.contentType = type.split(';')[0]!.trim();
-  if (Number.isFinite(length)) out.bytes = length;
+type Sent = Pick<NonNullable<AuditEntry['request']>, 'contentType' | 'bytes'>;
+
+/** What a request says it is sending: from its headers, so nothing is read of one that may be refused. */
+function sentHeaders(c: Context): Sent {
+  const type = c.req.header('content-type')?.split(';')[0]!.trim().slice(0, 100);
+  const length = Number(c.req.header('content-length') ?? NaN);
+  return { ...(type ? { contentType: type } : {}), ...(Number.isFinite(length) ? { bytes: length } : {}) };
+}
+
+/** A request's JSON as the log keeps it: secrets and identifiers out, long parts cut. */
+async function captureBody(c: Context): Promise<unknown> {
   // Uploads are not read here: the import's own entries name the file, its size and hash.
-  if (!type.includes('application/json') || length > MAX_BODY_READ) return out;
+  if (!(c.req.header('content-type') ?? '').includes('application/json') || Number(c.req.header('content-length')) > MAX_BODY_READ) return undefined;
   try {
     // Hono keeps the text, so the route reads the same body after this.
-    const parsed = JSON.parse(await c.req.text()) as unknown;
-    let body = SHAPE_ONLY.some((re) => re.test(c.req.path)) ? shape(parsed) : redact(parsed);
-    if (JSON.stringify(body).length > MAX_BODY_KEPT) body = shape(parsed);
-    out.body = body;
+    const text = await c.req.text();
+    if (text.length > MAX_BODY_READ) return undefined;
+    const parsed = JSON.parse(text) as unknown;
+    const body = SHAPE_ONLY.some((re) => re.test(c.req.path)) ? shape(parsed) : redact(parsed);
+    return JSON.stringify(body).length > MAX_BODY_KEPT ? shape(parsed) : body;
   } catch {
-    // not JSON after all: the route says so
+    // Not JSON after all, or over its limit (bodylimit.ts): the route says so.
+    return undefined;
   }
-  return out;
+}
+
+/** Keeps what a request sent for its entry. It goes after the guards, so only a request let in is read. */
+export function auditBodies(): MiddlewareHandler {
+  return async (c, next) => {
+    const scope = scopes.getStore();
+    if (scope?.requestId && !scope.closed) scope.sent = await captureBody(c);
+    await next();
+  };
 }
 
 /** Where a request came from: address, device and browser. */
@@ -551,7 +685,7 @@ export function auditRequests(audit: AuditLog, deps: { auth: Auth; tokens: Agent
     if (!isAudited(c.req.method, c.req.path)) return next();
     const started = Date.now();
     const who = await whoFrom(c, deps.devices);
-    const body = await captureBody(c);
+    const sent = sentHeaders(c);
     const requestId = `req_${randomHex(6)}`;
     const children: AuditChild[] = [];
     const scope: Scope = { requestId, children, actor: () => actorOf(c, who, deps.auth, deps.tokens) };
@@ -562,14 +696,15 @@ export function auditRequests(audit: AuditLog, deps: { auth: Auth; tokens: Agent
       const status = c.res.status;
       const outcome: AuditOutcome = status < 400 ? 'ok' : status === 401 || status === 403 || status === 429 ? 'refused' : 'failed';
       const error = status >= 400 ? await errorOf(c.res) : undefined;
-      audit.record({
+      const body = outcome === 'refused' ? undefined : scope.sent;
+      audit.recordFrom({
         category: 'request',
         action: 'request',
         outcome,
         actor: scope.actor(),
         requestId,
         summary: requestSummary(c.req.method, c.req.path, children, outcome, error),
-        request: { method: c.req.method, path: c.req.path, status, ms: Date.now() - started, ...body, ...(error ? { error } : {}) },
+        request: { method: c.req.method, path: c.req.path, status, ms: Date.now() - started, ...sent, ...(body !== undefined ? { body } : {}), ...(error ? { error } : {}) },
         changes: children,
         targets: idsIn(c.req.path),
       });

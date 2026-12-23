@@ -8,6 +8,9 @@
 // - Otherwise a password (scrypt hash in .env, set with `npm run set-password`): the demo, the
 //   screenshot run and any server without an OIDC client.
 //
+// A session ends after 14 days unused, 30 days after signing in, or when you sign out: that ends every
+// session on the server (`SessionGeneration`), so a copied cookie is worth nothing afterwards.
+//
 // Without either the app only answers direct local requests (Host: localhost and no proxy headers),
 // which keeps development frictionless and a misconfigured deployment closed.
 
@@ -16,6 +19,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+import { atomicWrite, Mutex, readTextIfExists } from './fsutil';
 
 function scrypt(password: string, salt: Buffer, keylen: number, options: ScryptOptions): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -50,7 +54,11 @@ export async function verifyPassword(password: string, encoded: string): Promise
 }
 
 export const SESSION_COOKIE = 'finance_session';
-const SESSION_DAYS = 30;
+const DAY = 86_400;
+/** A session ends after this long unused… */
+export const SESSION_IDLE_SECONDS = 14 * DAY;
+/** …and this long after signing in, however much it is used: then you sign in again. */
+export const SESSION_MAX_SECONDS = 30 * DAY;
 
 export type AuthMethod = 'oidc' | 'password';
 
@@ -63,11 +71,63 @@ export interface AuthConfig {
    */
   oidcIdentity?: string | undefined;
   secret: Buffer;
+  /** Which sessions still count; signing out moves it on. Without one (tests), it lives in memory. */
+  generation?: SessionGeneration | undefined;
 }
 
 export interface Session {
   user: string;
   expiresAt: number;
+  /** When the password or the provider was last asked: carried through each refresh. */
+  signedInAt: number;
+}
+
+/**
+ * The number every session cookie carries, kept in the work area (0600). Signing out moves it on, and
+ * a cookie with another number is refused, so sessions end on the server and not only in the browser.
+ *
+ * It counts in seconds since 1970, so a lost file never brings a signed-out session back: the number
+ * made in its place is later than any before it (and everyone signs in once more).
+ */
+export class SessionGeneration {
+  private readonly saving = new Mutex();
+
+  constructor(
+    private value = Math.floor(Date.now() / 1000),
+    private readonly file?: string,
+  ) {}
+
+  static async open(workDir: string): Promise<SessionGeneration> {
+    const file = path.join(workDir, 'session-generation');
+    const text = (await readTextIfExists(file))?.trim() ?? '';
+    if (/^\d{1,15}$/.test(text)) return new SessionGeneration(Number(text), file);
+    const made = new SessionGeneration(undefined, file);
+    await made.save();
+    return made;
+  }
+
+  get current(): number {
+    return this.value;
+  }
+
+  /** End every session so far. At once here; false when it could not be written for after a restart. */
+  async advance(): Promise<boolean> {
+    this.value = Math.max(this.value + 1, Math.floor(Date.now() / 1000));
+    try {
+      await this.save();
+      return true;
+    } catch (err) {
+      console.error(`[auth] signing out could not be saved: ${(err as Error).message}`);
+      return false;
+    }
+  }
+
+  /** One write at a time, each of the latest number, so two sign-outs together never leave the older one. */
+  private save(): Promise<void> {
+    return this.saving.run(async () => {
+      if (this.file) await atomicWrite(this.file, `${this.value}\n`, 0o600);
+    });
+  }
 }
 
 /** Load (or create) the HMAC secret used to sign session cookies. */
@@ -86,11 +146,25 @@ export async function loadSessionSecret(env: NodeJS.ProcessEnv, workDir: string)
   return secret;
 }
 
-export class Auth {
-  private failures = new Map<string, number[]>();
-  private globalFailures: number[] = [];
+/** A password attempt that counts against the limit: from before it is checked until 15 minutes on. */
+interface Attempt {
+  at: number;
+  /** Still being checked: it counts as a failure until it turns out not to be one. */
+  checking: boolean;
+}
 
-  constructor(private readonly cfg: AuthConfig) {}
+const THROTTLE_MS = 15 * 60_000;
+const MAX_PER_CLIENT = 10;
+const MAX_OVERALL = 50;
+
+export class Auth {
+  private readonly attempts = new Map<string, Attempt[]>();
+  private overall: Attempt[] = [];
+  private readonly generation: SessionGeneration;
+
+  constructor(private readonly cfg: AuthConfig) {
+    this.generation = cfg.generation ?? new SessionGeneration();
+  }
 
   /** How this server signs people in, or null when it has no login (local access only). */
   get method(): AuthMethod | null {
@@ -120,64 +194,86 @@ export class Auth {
     return createHmac('sha256', this.cfg.secret).update(`${payload}.${this.epoch}`).digest('base64url');
   }
 
-  issue(user: string, now = Date.now()): string {
-    const exp = Math.floor(now / 1000) + SESSION_DAYS * 86400;
-    const payload = `v1.${Buffer.from(user).toString('base64url')}.${exp}`;
+  /** When a session signed in at `signedInAt` (seconds) ends, if it is used now. */
+  private expiry(signedInAt: number, now: number): number {
+    return Math.min(Math.floor(now / 1000) + SESSION_IDLE_SECONDS, signedInAt + SESSION_MAX_SECONDS);
+  }
+
+  /** A session cookie: for signing in now, or (`signedInAt`, ms) for carrying a session on. */
+  issue(user: string, now = Date.now(), signedInAt = now): string {
+    const iat = Math.floor(signedInAt / 1000);
+    const payload = `v2.${Buffer.from(user).toString('base64url')}.${this.expiry(iat, now)}.${iat}.${this.generation.current}`;
     return `${payload}.${this.sign(payload)}`;
   }
 
   verify(token: string | undefined, now = Date.now()): Session | null {
     if (!token) return null;
     const parts = token.split('.');
-    if (parts.length !== 4 || parts[0] !== 'v1') return null;
-    const payload = parts.slice(0, 3).join('.');
-    const given = Buffer.from(parts[3]!, 'base64url');
+    if (parts.length !== 6 || parts[0] !== 'v2') return null;
+    const payload = parts.slice(0, 5).join('.');
+    const given = Buffer.from(parts[5]!, 'base64url');
     const expected = Buffer.from(this.sign(payload), 'base64url');
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
     const exp = Number(parts[2]) * 1000;
+    const signedInAt = Number(parts[3]) * 1000;
     if (!Number.isFinite(exp) || exp < now) return null;
+    if (!Number.isFinite(signedInAt) || signedInAt + SESSION_MAX_SECONDS * 1000 < now) return null;
+    if (Number(parts[4]) !== this.generation.current) return null;
     const user = Buffer.from(parts[1]!, 'base64url').toString('utf8');
     if (this.cfg.username && user !== this.cfg.username) return null;
-    return { user, expiresAt: exp };
+    return { user, expiresAt: exp, signedInAt };
   }
 
-  /** Throttle: 10 failures per client per 15 minutes, 50 overall. */
+  /** Sign every session out, now and after a restart (false when it could not be saved for then). */
+  revokeSessions(): Promise<boolean> {
+    return this.generation.advance();
+  }
+
+  /** Throttle: 10 failures per client per 15 minutes, 50 overall, counting attempts still being checked. */
   isThrottled(clientKey: string, now = Date.now()): boolean {
-    const windowStart = now - 15 * 60_000;
-    const recent = (this.failures.get(clientKey) ?? []).filter((t) => t > windowStart);
-    this.failures.set(clientKey, recent);
-    this.globalFailures = this.globalFailures.filter((t) => t > windowStart);
-    return recent.length >= 10 || this.globalFailures.length >= 50;
-  }
-
-  private recordFailure(clientKey: string, now = Date.now()): void {
-    const list = this.failures.get(clientKey) ?? [];
-    list.push(now);
-    this.failures.set(clientKey, list);
-    this.globalFailures.push(now);
+    const recent = (list: Attempt[]) => list.filter((a) => a.checking || a.at > now - THROTTLE_MS);
+    const mine = recent(this.attempts.get(clientKey) ?? []);
+    if (mine.length) this.attempts.set(clientKey, mine);
+    else this.attempts.delete(clientKey);
+    this.overall = recent(this.overall);
+    return mine.length >= MAX_PER_CLIENT || this.overall.length >= MAX_OVERALL;
   }
 
   async login(username: string, password: string, clientKey: string): Promise<'ok' | 'invalid' | 'throttled' | 'not-configured' | 'use-oidc'> {
     if (this.method === 'oidc') return 'use-oidc';
     if (this.method !== 'password') return 'not-configured';
     if (this.isThrottled(clientKey)) return 'throttled';
-    const userOk = timingSafeEqualStr(username, this.cfg.username!);
-    const passOk = await verifyPassword(password, this.cfg.passwordHash!);
-    if (userOk && passOk) {
-      this.failures.delete(clientKey);
+    // Counted before the check, which takes a while: attempts sent together would otherwise all be
+    // let in before the first had failed. Nothing is awaited between the look above and this.
+    const attempt: Attempt = { at: Date.now(), checking: true };
+    this.attempts.set(clientKey, [...(this.attempts.get(clientKey) ?? []), attempt]);
+    this.overall.push(attempt);
+    try {
+      const userOk = timingSafeEqualStr(username, this.cfg.username!);
+      const passOk = await verifyPassword(password, this.cfg.passwordHash!);
+      if (!userOk || !passOk) return 'invalid';
+      // Right: this attempt was no failure, and the client's earlier ones are forgiven. Those still
+      // being checked go on counting.
+      this.overall = this.overall.filter((a) => a !== attempt);
+      const checking = (this.attempts.get(clientKey) ?? []).filter((a) => a !== attempt && a.checking);
+      if (checking.length) this.attempts.set(clientKey, checking);
+      else this.attempts.delete(clientKey);
       return 'ok';
+    } finally {
+      attempt.checking = false;
     }
-    this.recordFailure(clientKey);
-    return 'invalid';
   }
 
-  setSessionCookie(c: Context, user: string, secure: boolean): void {
-    setCookie(c, SESSION_COOKIE, this.issue(user), {
+  /** Set the cookie: for signing in, or (`from`) to carry a session on without signing in again. */
+  setSessionCookie(c: Context, user: string, secure: boolean, from?: Session): void {
+    const now = Date.now();
+    const signedInAt = from?.signedInAt ?? now;
+    setCookie(c, SESSION_COOKIE, this.issue(user, now, signedInAt), {
       httpOnly: true,
       secure,
       sameSite: 'Strict',
       path: '/',
-      maxAge: SESSION_DAYS * 86400,
+      maxAge: this.expiry(Math.floor(signedInAt / 1000), now) - Math.floor(now / 1000),
     });
   }
 
@@ -214,9 +310,10 @@ export class Auth {
     return this.verify(getCookie(c, SESSION_COOKIE));
   }
 
-  /** Re-issue the cookie when less than half its lifetime remains. */
+  /** Re-issue the cookie when less than half its unused time remains, unless it is as late as it can be. */
   shouldRefresh(session: Session, now = Date.now()): boolean {
-    return session.expiresAt - now < (SESSION_DAYS / 2) * 86400_000;
+    const last = session.signedInAt + SESSION_MAX_SECONDS * 1000;
+    return session.expiresAt < last && session.expiresAt - now < (SESSION_IDLE_SECONDS / 2) * 1000;
   }
 }
 

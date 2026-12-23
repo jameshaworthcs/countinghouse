@@ -6,7 +6,7 @@ import { createApp, type App } from '../src/server/app';
 import { hashPassword } from '../src/server/auth';
 import { loadConfig } from '../src/server/config';
 import { oidcSettingsFromEnv } from '../src/server/oidc';
-import { safeNext } from '../src/server/routes/auth';
+import { safeNext } from '../src/shared/next';
 import { startMockIdp, type MockIdp } from './mock-idp';
 
 const HOST = 'finance.example.test';
@@ -48,6 +48,31 @@ describe('OIDC settings', () => {
   it('only follows on to a path on this site', () => {
     expect(safeNext('/accounts?x=1')).toBe('/accounts?x=1');
     for (const bad of [null, '', 'https://evil.example', '//evil.example', '/\\evil.example', '/api/summary']) expect(safeNext(bad)).toBe('/');
+    expect(safeNext('/transactions?q=a%20b&from=2026-10-01#row-3')).toBe('/transactions?q=a%20b&from=2026-10-01#row-3');
+  });
+
+  it('is not talked round by characters a browser drops or rereads', () => {
+    const tab = new URLSearchParams('next=/%09/evil.example').get('next')!;
+    expect(new URL(tab, 'https://finance.example.test').host).toBe('evil.example'); // what a browser makes of it
+    const bad = [
+      tab,
+      '/%09/evil.example',
+      '/\n/evil.example',
+      '/\r\n/evil.example',
+      '/\t\\evil.example',
+      '/%5Cevil.example',
+      '/\u0000/evil.example',
+      '/\u0085/evil.example',
+      '/ /evil.example',
+      '/.//evil.example',
+      '/a/..//evil.example',
+      '///evil.example',
+      '/x/../api/summary',
+      '/api',
+      'javascript:alert(1)',
+      'evil.example',
+    ];
+    for (const next of bad) expect(safeNext(next), JSON.stringify(next)).toBe('/');
   });
 });
 

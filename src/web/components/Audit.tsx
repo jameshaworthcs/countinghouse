@@ -291,7 +291,8 @@ export function AuditLog() {
                   <ul className="mt-2 list-disc pl-5">
                     {verify.problems.map((p, i) => (
                       <li key={i}>
-                        {p.file} line {p.line}
+                        {p.file}
+                        {p.line !== undefined ? ` line ${p.line}` : ''}
                         {p.seq !== undefined ? ` (#${p.seq})` : ''}: {p.problem}
                       </li>
                     ))}

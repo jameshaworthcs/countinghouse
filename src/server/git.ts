@@ -210,6 +210,15 @@ export class GitCommitter {
     return status;
   }
 
+  /** The newest data commit that names audit entries, with the last it names: the log must reach it. */
+  async lastAudit(): Promise<{ seq: number; hash: string } | undefined> {
+    if (!this.repoRoot) return undefined;
+    const out = await git(this.repoRoot, ['log', '-n1', '--extended-regexp', '--grep=^Audit: #[0-9]', '--format=%h%x1f%b', '--', this.dataRel], true);
+    const [hash = '', body = ''] = out.trim().split('\x1f');
+    const named = /^Audit: (.+)$/m.exec(body)?.[1]?.match(/\d+/g)?.map(Number) ?? [];
+    return hash && named.length ? { seq: Math.max(...named), hash } : undefined;
+  }
+
   async log(limit = 50): Promise<GitLogEntry[]> {
     if (!this.repoRoot) return [];
     const out = await git(this.repoRoot, ['log', `-n${limit}`, '--format=%h%x1f%an%x1f%aI%x1f%s%x1f%b%x1e', '--', this.dataRel], true);

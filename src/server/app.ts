@@ -7,8 +7,9 @@ import { Hono, type Context } from 'hono';
 import { ZodError } from 'zod';
 import { JobRunner, type JobRecord } from './agents/jobs';
 import { Analytics } from './analytics';
-import { AuditLog, auditRequests, DeviceNames, runAs } from './audit';
-import { Auth, hashPassword, loadSessionSecret } from './auth';
+import { AuditLog, auditBodies, auditRequests, DeviceNames, runAs } from './audit';
+import { Auth, hashPassword, loadSessionSecret, SessionGeneration } from './auth';
+import { BodyTooLargeError, limitBodies, tooLarge } from './bodylimit';
 import { codespaceRefusal, codespaceRequested, newDemoLogin, type DemoLogin } from './codespace';
 import { categoriseInvestmentRows, refreshPlaces, separateSides } from './enrich';
 import type { Config } from './config';
@@ -28,7 +29,7 @@ import { SessionLog, sessionLimitsFromEnv } from './sessions';
 import { analyticsRoutes } from './routes/analytics';
 import { earmarkRoutes } from './routes/earmarks';
 import { companyBookRoutes } from './routes/company-books';
-import { authRoutes, safeNext } from './routes/auth';
+import { authRoutes } from './routes/auth';
 import { dataRoutes } from './routes/data';
 import { documentRoutes, importRoutes } from './routes/imports';
 import { jobRoutes } from './routes/jobs';
@@ -47,6 +48,7 @@ import { tokenRoutes } from './routes/tokens';
 import { AgentTokens } from './tokens';
 import { authGate, csrfGuard, hostGuard, isPageRequest, securityHeaders } from './security';
 import type { AuditActor } from '../shared/audit';
+import { safeNext } from '../shared/next';
 import type { ImportRecord, Proposal } from '../shared/schema';
 import { Store, StoreError, type ChangeEvent } from './store';
 
@@ -167,6 +169,7 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
     passwordHash: demoLogin ? await hashPassword(demoLogin.password) : env.FINANCE_PASSWORD_HASH,
     oidcIdentity: oidcSettings ? [oidcSettings.issuer, oidcSettings.clientId, ...oidcSettings.allowedEmails].join(' ') : undefined,
     secret: await loadSessionSecret(env, config.workDir),
+    generation: await SessionGeneration.open(config.workDir),
   });
   // Local access without a login is for throwaway data only (demo-data, temporary directories).
   // Real data, tracked in git, always needs a login, even on loopback: other local accounts (the
@@ -228,8 +231,12 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
   app.use('*', hostGuard(secOpts));
   // Before the guards, so what they refuse is recorded too.
   app.use('/api/*', auditRequests(audit, { auth, tokens, devices }));
+  // Before anything reads a body; the guards after it read none.
+  app.use('/api/*', limitBodies());
   app.use('/api/*', csrfGuard({ codespace: Boolean(demoLogin) }));
   app.use('/api/*', authGate(auth, tokens));
+  // What a request sent is only for the log once it has been let in.
+  app.use('/api/*', auditBodies());
   // With OIDC, opening any page signed out goes straight to the provider. (The SPA does the same for
   // the pages Vite serves in development.) /login stays reachable: it explains failed sign-ins.
   if (oidc) {
@@ -290,6 +297,7 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
   }
 
   app.onError((err, c) => {
+    if (err instanceof BodyTooLargeError) return tooLarge(c, err);
     if (err instanceof ProposalProblems) return c.json({ error: err.message, problems: err.problems }, err.status as 400);
     if (err instanceof DestinationNotApprovedError) return c.json({ error: err.message }, 403);
     if (err instanceof ProviderUnavailableError) return c.json({ error: err.message }, 503);

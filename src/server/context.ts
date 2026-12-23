@@ -6,6 +6,7 @@ import type { JobRunner } from './agents/jobs';
 import type { Analytics } from './analytics';
 import type { AuditLog, DeviceNames } from './audit';
 import type { Auth } from './auth';
+import { BodyTooLargeError } from './bodylimit';
 import type { Config } from './config';
 import type { GitCommitter } from './git';
 import type { InboxWatcher } from './ingest/inbox';
@@ -67,7 +68,8 @@ export async function readJson<T>(c: Context, schema: z.ZodType<T>): Promise<T> 
   let raw: unknown;
   try {
     raw = await c.req.json();
-  } catch {
+  } catch (err) {
+    if (err instanceof BodyTooLargeError) throw err;
     throw new StoreError('Request body must be JSON', 400);
   }
   const parsed = schema.safeParse(raw);
@@ -81,9 +83,13 @@ export function queryDate(value: string | undefined): string | undefined {
   return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
 }
 
-/** One CSV cell: quoted when needed, with spreadsheet formula injection neutralised. */
+/**
+ * One CSV cell: quoted when needed, with spreadsheet formula injection neutralised. Only text that is
+ * a plain number from end to end keeps a leading sign ("-12.34"); "-2+3+cmd|…" starts like one and is
+ * a formula.
+ */
 export function csvCell(v: string | number | null | undefined): string {
   const s = v === undefined || v === null ? '' : String(v);
-  const safe = /^[=+\-@\t\r]/.test(s) && !/^-?\d/.test(s) ? `'${s}` : s;
-  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  const safe = typeof v !== 'number' && /^[=+\-@\t\r]/.test(s) && !/^-?\d+(?:\.\d+)?$/.test(s) ? `'${s}` : s;
+  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }

@@ -68,10 +68,15 @@ export function loadDotEnv(root = PROJECT_ROOT): void {
   }
 }
 
-const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const LOOPBACK = new Set(['localhost', '::1', '[::1]']);
+const OCTET = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
+const LOOPBACK_IPV4 = new RegExp(`^127(?:\\.${OCTET}){3}$`);
+
+/** An address in 127.0.0.0/8, whole: "127.evil.example" is a name anyone can point here. */
+export const isLoopbackIpv4 = (host: string): boolean => LOOPBACK_IPV4.test(host);
 
 export function isLoopbackHost(host: string): boolean {
-  return LOOPBACK.has(host) || host.startsWith('127.');
+  return LOOPBACK.has(host) || isLoopbackIpv4(host);
 }
 
 const inside = (child: string, parent: string) => {

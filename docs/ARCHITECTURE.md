@@ -60,6 +60,7 @@ Source layout:
 | `src/server/agents/` | Agent jobs: the CLI runner, job kinds and prompts, the digest, the queue |
 | `src/server/models/` | Unified model provider layer: `ModelRegistry`, `ModelRuntime` (destination consent + capability gateway), CLI env hygiene (`env.ts`), canonical transcript emitters (`transcript.ts`), declarative provider config (`config.ts`), and protocol drivers (`drivers/inference.ts`, `claude-cli.ts`, `anthropic.ts`, `acp.ts`, `openai-compat.ts`) |
 | `src/server/records.ts` | The validated write path for agent-maintained records |
+| `src/server/bodylimit.ts` | How much of a request's body is read, counted as it arrives: nothing before sign-in but the sign-in itself |
 | `src/server/audit.ts` | The audit log: who is acting (carried through async work), the request middleware, the hash-chained log, search and the chain check; `auditdiff.ts` says what a write changed, record by record |
 | `src/server/sessions.ts` | Agent sessions: each run's record and transcript in the work area, their caps and retention; `sessionviews.ts` lists them (with earlier ones and agents with tokens) and says what each produced |
 | `src/server/proposals.ts` | Fixes agents propose to your data, checked against it and applied only by you ([AGENTS.md §5](AGENTS.md)) |
@@ -356,8 +357,13 @@ waiting for review, jobs, proposals waiting for you, tokens), sign-ins and refus
     except previews and checks), refused ones too, with method, path, answer, time taken, what it
     did (`changes`) and the JSON it sent. Secrets (`password`, `token`, `secret`…) are redacted,
     NI numbers removed, account and card numbers cut to their last 4 digits, long values cut, and
-    an import's draft kept only as its shape, never its contents. Uploads
-    are not read; the import's own entries name the file, its size and its SHA-256.
+    an import's draft kept only as its shape, never its contents. IBANs, UK VAT numbers and cards
+    written with hyphens are cut the same way. Uploads
+    are not read; the import's own entries name the file, its size and its SHA-256. What a refused
+    request sent is not read or kept, only its type and size as it gave them.
+  - Refusals of someone not signed in (failed sign-ins too) are listed 20 to an address in 15 minutes.
+    The rest are counted, and one entry (`request.suppressed`) says how many when the 15 minutes are up
+    or the app stops, so a flood cannot fill the disk.
   - `data`: each store write (`data.change`) with its files and what it changed: records added
     and removed, and each changed record's fields before → after (the first 50 records; counts
     cover the rest); a single file such as settings field by field. Also `data.external`,
@@ -380,7 +386,8 @@ waiting for review, jobs, proposals waiting for you, tokens), sign-ins and refus
 - **Tamper-evident.** Each entry has a sequence number and `hash = sha256(previous hash + the
   entry)`. *Check the chain* walks the log and names any entry altered, removed or out of order.
   It shows tampering after the fact; it cannot stop someone with the files from rewriting the whole
-  chain.
+  chain. Entries cut off the end leave a whole chain, so the check also asks git for the newest data
+  commit's `Audit: #N`: a log that ends before it is reported.
 - **Searched** on the server (`GET /api/audit`): any words (every field but the hash, plus the git
   commit), who, what, outcome and dates, newest first. By default one line per action: a request's
   writes are folded into its entry; *Each step separately* shows them all. `GET /api/audit/export`
@@ -806,6 +813,13 @@ figures are in [FORMULAS.md](FORMULAS.md) §9, "Live readings", and §12, "Paid 
   `Host` (`X-Forwarded-Host` through the local proxy). The session cookie is `SameSite=Strict`.
   The demo in a codespace (`FINANCE_DEMO_CODESPACE`, untracked demo data only; SELF_HOSTING.md)
   also accepts the `http://localhost:<port>` Origin GitHub's port forwarding writes.
+- **Bodies** (`src/server/bodylimit.ts`). A body is counted as it arrives, so one sent in chunks with no
+  size is held to the same limit: 16 KB to sign in, 8 MB of JSON, 64 MB for an import's draft, 256 MB for
+  files. Nothing reads one before the CSRF check and the auth gate, so a signed-out caller's is never
+  buffered. Over the limit is a 413.
+- **After signing in** you only go to a path on this site that is not an API call (`safeNext`,
+  `src/shared/next.ts`, used by the server and the sign-in page): it is parsed as a browser would, and
+  control characters and backslashes are refused.
 - **Auth.** One user (`FINANCE_USERNAME`), signed in one of two ways; a server uses exactly one.
   - **OIDC** (`src/server/oidc.ts`, when `FINANCE_OIDC_CLIENT_ID` is set, with the provider's
     `FINANCE_OIDC_ISSUER`; `FINANCE_OIDC_NAME` is what the sign-in page calls it):
@@ -822,10 +836,14 @@ figures are in [FORMULAS.md](FORMULAS.md) §9, "Live readings", and §12, "Paid 
       to explain a failed sign-in, and after signing out it waits for a click;
     - password sign-in is refused.
   - **Password** otherwise: a scrypt hash in `.env`, throttled at 10 failures per client and 50 in
-    total per 15 minutes.
-  - The session cookie is an HMAC-signed `v1.user.expiry.sig`, keyed by a secret plus an epoch:
-    the password hash, or the OIDC issuer, client and allowed addresses. Changing either,
-    or switching method, signs everyone out.
+    total per 15 minutes. An attempt counts from before it is checked, so many at once are held to it.
+  - The session cookie is an HMAC-signed `v2.user.expiry.signed-in.generation.sig`, keyed by a secret
+    plus an epoch: the password hash, or the OIDC issuer, client and allowed addresses. Changing
+    either, or switching method, signs everyone out.
+    - It ends after 14 days unused (carried on while it is used) and 30 days after signing in.
+    - Signing out moves on the generation (`session-generation` in the work area, 0600), which ends every
+      session on the server. An open event stream is told nothing more. A lost or damaged file starts a
+      later generation, so it signs people out and never back in.
   - Client IP and `https` are trusted from `X-Forwarded-*` only when the peer is loopback (Caddy).
 - **Agent tokens** (`src/server/tokens.ts`; SELF_HOSTING.md, "Agent access") let an agent use the API
   without a session.

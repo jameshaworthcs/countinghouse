@@ -4,7 +4,7 @@
 import { getConnInfo } from '@hono/node-server/conninfo';
 import type { Context, MiddlewareHandler } from 'hono';
 import type { Auth } from './auth';
-import { isLoopbackHost } from './config';
+import { isLoopbackHost, isLoopbackIpv4 } from './config';
 import { maskIdentifiers } from './audit';
 import { nowISO } from './fsutil';
 import { AGENT_SESSION_HEADER, isAgentSessionId } from '../shared/sessions';
@@ -35,7 +35,7 @@ export function peerAddress(c: Context): string {
 
 function peerIsLoopback(c: Context): boolean {
   const a = peerAddress(c);
-  return a === '' || a === '::1' || a.startsWith('127.') || a === '::ffff:127.0.0.1';
+  return a === '' || a === '::1' || isLoopbackIpv4(a.replace(/^::ffff:/i, ''));
 }
 
 /** True when the request came through the local reverse proxy (Caddy). */
@@ -66,7 +66,7 @@ export function hostGuard(opts: SecurityOptions): MiddlewareHandler {
   const allowed = new Set([...LOCAL_HOSTS, ...opts.allowedHosts.map((h) => h.toLowerCase())]);
   return async (c, next) => {
     const host = hostname(c.req.header('host'));
-    if (!allowed.has(host) && !host.startsWith('127.')) {
+    if (!allowed.has(host) && !isLoopbackIpv4(host)) {
       return c.text(`Host "${host}" is not allowed. Add it to FINANCE_ALLOWED_HOSTS.`, 421);
     }
     await next();
@@ -179,7 +179,7 @@ export function authGate(auth: Auth, tokens?: AgentTokens): MiddlewareHandler {
     }
     const session = auth.sessionFrom(c);
     if (!session) return c.json({ error: 'Not signed in', code: 'unauthenticated' }, 401);
-    if (auth.shouldRefresh(session)) auth.setSessionCookie(c, session.user, isHttps(c));
+    if (auth.shouldRefresh(session)) auth.setSessionCookie(c, session.user, isHttps(c), session);
     c.set('user' as never, session.user as never);
     await next();
   };
