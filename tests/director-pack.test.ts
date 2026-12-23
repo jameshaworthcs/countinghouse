@@ -160,6 +160,12 @@ describe('the salary and dividend model', () => {
     // (100,000 − 5,000) × 15% = 14,250, less £10,500.
     expect(model({ companyProfitBeforeSalary: 200_000, directorSalary: 100_000, employmentAllowanceEligible: true }).result).toMatchObject({ employerNi: 14_250, employmentAllowance: 10_500, taxableProfit: 96_250 });
   });
+  it('says who cannot claim it: a liability of £100,000 or more the year before, for 2024/25 alone', () => {
+    const said = (taxYear: string) => model({ taxYear, employmentAllowanceEligible: true }).assumptions.find((a) => a.startsWith('The Employment Allowance'))!;
+    expect(said('2024/25')).toContain('was £100,000 or more the year before');
+    expect(said('2025/26')).toContain('only director is its only employee');
+    expect(said('2025/26')).not.toContain('the year before');
+  });
   it('leaves out a halfpenny or less of National Insurance (SI 2001/1004 reg 12)', () => {
     // 10p at 15% is 1.5p: a penny. 11p is 1.65p: 2p.
     expect(model({ directorSalary: 5_000.1 }).result.employerNi).toBe(0.01);

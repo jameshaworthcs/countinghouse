@@ -1429,7 +1429,7 @@ export const FLEXIBLE_LOSSES_FROM: ISODate = '2017-04-01';
  * Employer's (secondary) Class 1 National Insurance, category A, and the Employment Allowance, by the
  * tax year they start in (GOV.UK, "Rates and thresholds for employers" for 2024 to 2025, 2025 to 2026
  * and 2026 to 2027): 13.8% above £9,100 a year in 2024/25, the allowance £5,000 and only for employers
- * whose liability was £100,000 or less the year before; 15% above £5,000 from 6 April 2025, the
+ * whose liability was less than £100,000 the year before; 15% above £5,000 from 6 April 2025, the
  * allowance £10,500 with no such limit (National Insurance Contributions (Secondary Class 1
  * Contributions) Act 2025). 2026/27 and 2027/28 are the same: the threshold is set until 5 April 2028,
  * and later frozen beyond it. Years before 2024/25, whose employee rates changed part-way, and years
