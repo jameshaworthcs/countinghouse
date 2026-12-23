@@ -26,6 +26,7 @@
 import { ACCOUNT_TYPE_META, balanceModeOf } from '../../shared/accounts';
 import { EXTERNAL_FLOW_CATEGORIES } from '../../shared/categories';
 import { addDays, diffDays, minDate, today, type ISODate } from '../../shared/dates';
+import { isApiOrder } from '../../shared/feeds';
 import { fromMinor, toMinor } from '../../shared/money';
 import { applyShareMinor, isJoint } from '../../shared/ownership';
 import { parseTaxYear, taxYearOf } from '../../shared/uk';
@@ -474,7 +475,10 @@ export class BalanceEngine {
       const statements = mode === 'ledger' ? (statementsByAccount.get(account.id) ?? []) : [];
       const confirmedFromOpening = Boolean(firstData && account.openedOn && account.openedOn < firstData && confirmedThrough([...confirmed, ...statements], account.openedOn, addDays(firstData, -1)));
       const firstDate = confirmedFromOpening ? account.openedOn! : firstData;
-      const lastDate = [lastTx, lastSnapshot].filter(Boolean).sort().reverse()[0] ?? null;
+      // Orders read from a provider's API are trades alone, with none of the account's other rows and no value:
+      // they say nothing of how up to date a valued account is.
+      const lastRow = mode === 'market' ? txs.findLast((t) => !isApiOrder(t.attributes))?.date : lastTx;
+      const lastDate = [lastRow, lastSnapshot].filter(Boolean).sort().reverse()[0] ?? null;
       this.data.set(account.id, {
         account,
         mode,

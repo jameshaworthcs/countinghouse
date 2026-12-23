@@ -15,6 +15,7 @@
 import { ACCOUNT_TYPE_META, balanceModeOf } from '../../shared/accounts';
 import type { CoverageResponse } from '../../shared/api';
 import { addDays, diffDays, eachMonth, endOfMonth, maxDate, minDate, startOfMonth, today, type ISODate } from '../../shared/dates';
+import { isApiOrder } from '../../shared/feeds';
 import { toMinor } from '../../shared/money';
 import type { Account, BalanceEvidence } from '../../shared/schema';
 import type { Store } from '../store';
@@ -159,7 +160,8 @@ export function isTransactionAccount(a: Account): boolean {
  * its first row to its last.
  */
 export function coveredIntervals(store: Store, account: Account): Interval[] {
-  const txs = store.transactions(account.id);
+  // Orders read from a provider's API list trades alone: the days they are on are not covered by them.
+  const txs = store.transactions(account.id).filter((t) => !isApiOrder(t.attributes));
   // The account's own confirmations, whoever's account it is (a company's has its own page).
   const confirmed = store.coverageConfirmationsOf(account.id).map((c) => ({ from: c.from, to: c.to }));
   const fromImports = importIntervals(store, account.id);

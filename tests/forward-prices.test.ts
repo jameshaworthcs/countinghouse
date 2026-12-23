@@ -128,6 +128,33 @@ describe('after the last valuation', () => {
     expect(on(e, 1).value).toBe(1700);
   });
 
+  it('a sale that cannot be followed ends the estimate from its day: what was sold is never still counted', () => {
+    const research = [prices('alpha', [[D0, 100], [day(1), 100], [day(4), 110]]), prices('beta', [[D0, 25], [day(1), 25], [day(4), 25]])];
+    const sold = (r: Transaction) => engineOf({ ...base, research, rows: [r] });
+    const whole = { category: 'trade' };
+    for (const r of [
+      row(day(2), 1000, 'sell alpha', { ...whole, trade: { side: 'sell', symbol: 'ALPHA' } }),
+      row(day(2), 1000, 'Sale of units', whole),
+      row(day(2), 1000, 'SOLD EXAMPLE FUND'),
+      trade(day(2), 'sell', 'gamma', 10, 1000),
+      row(day(2), 0, 'Stock split', { ...whole, trade: { side: 'split', symbol: 'ALPHA', units: 20 } }),
+      row(day(2), 0, 'Units changed', whole),
+    ]) {
+      const e = sold(r);
+      expect(on(e, 1), r.description).toMatchObject({ value: 1600, estimated: true });
+      expect(on(e, 4), r.description).toEqual({ value: 1600, gbp: 1600, estimated: false, basis: { date: D0, kind: 'balance' } });
+    }
+    // Money paid out since still counts, from the valuation.
+    expect(on(engineOf({ ...base, research, rows: [row(day(2), 1000, 'Sale of units', whole), row(day(3), -1000, 'Withdrawal', { category: 'withdrawal' })] }), 4)).toMatchObject({ value: 600, estimated: false });
+  });
+
+  it('a purchase that gives no units is worth what it cost, and selling it again sells nothing of the rest', () => {
+    const research = [prices('alpha', [[D0, 100], [day(4), 110]]), prices('beta', [[D0, 25], [day(4), 25]])];
+    const from = (...rows: Transaction[]) => on(engineOf({ ...base, research, rows }), 4);
+    expect(from(row(day(1), -90, 'Purchase of units', { category: 'trade' }))).toMatchObject({ value: 1700, estimated: true });
+    expect(from(trade(day(1), 'buy', 'gamma', 4, 80), trade(day(2), 'sell', 'gamma', 4, 80))).toMatchObject({ value: 1700, estimated: true });
+  });
+
   it('a fund with no prices stays as it was valued, and too little priced is nothing to go on', () => {
     const some = engineOf({ ...base, research: [prices('alpha', [[D0, 100], [day(1), 110]])] });
     expect(on(some, 1)).toMatchObject({ value: 1700, estimated: true });
