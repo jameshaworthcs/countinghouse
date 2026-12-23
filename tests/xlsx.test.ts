@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp, type App } from '../src/server/app';
 import { loadConfig } from '../src/server/config';
 import { detectKind } from '../src/server/ingest/detect';
-import { sheetRows } from '../src/server/ingest/xlsx';
+import { SHEET_LIMITS, sheetRows, workbookSheets } from '../src/server/ingest/xlsx';
 import type { ImportRecord } from '../src/shared/schema';
 
 const CSRF = { 'x-finance-csrf': '1' };
@@ -50,6 +50,70 @@ describe('reading a spreadsheet', () => {
       ['01/09/2026', 'TESCO', '-12.50'],
     ]);
     expect(() => sheetRows(XLSX.write(XLSX.utils.book_new(), { type: 'buffer', bookType: 'xlsx' }) as Buffer)).toThrow();
+  });
+});
+
+/** SheetJS's zip reader and writer, which its types leave untyped. */
+const CFB = XLSX.CFB as unknown as {
+  read(bytes: Uint8Array, opts: { type: 'buffer' }): object;
+  write(cfb: object, opts: { type: 'buffer'; fileType: 'zip'; compression: boolean }): Uint8Array;
+  utils: { cfb_add(cfb: object, name: string, content: Uint8Array): void };
+};
+
+describe('a spreadsheet that claims to be enormous', () => {
+  const header: Record<string, XLSX.CellObject> = { A1: { t: 's', v: 'Date' }, B1: { t: 's', v: 'Amount' }, A2: { t: 's', v: '01/09/2026' }, B2: { t: 'n', v: -12.5 } };
+  const written = (ws: XLSX.WorkSheet) => XLSX.write({ SheetNames: ['S'], Sheets: { S: ws } }, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+  /** A small table with one stray cell far away. */
+  const withStray = (ref: string) => written({ ...header, [ref]: { t: 's', v: 'stray' }, '!ref': `A1:${ref}` });
+
+  it('reads a sheet with a stray cell at Z200000 in no time, and keeps every value', () => {
+    const bytes = withStray('Z200000');
+    sheetRows(withStray('Z3')); // SheetJS warmed up: the time measured is the sheet's.
+    const started = performance.now();
+    const { rows } = sheetRows(bytes);
+    const took = performance.now() - started;
+    expect(rows).toEqual([['Date', 'Amount'], ['01/09/2026', '-12.5'], [...new Array<string>(25).fill(''), 'stray']]);
+    expect(took).toBeLessThan(100);
+    const again = performance.now();
+    expect(workbookSheets(bytes)[0]!.rows.map((r) => [r.r, r.cells.map((c) => c.ref)])).toEqual([[1, ['A1', 'B1']], [2, ['A2', 'B2']], [200000, ['Z200000']]]);
+    expect(performance.now() - again).toBeLessThan(100);
+  });
+
+  it('keeps the columns where they are when a sheet starts part-way across, with gaps in its rows', () => {
+    const ws = { C3: { t: 's', v: 'Date' }, D3: { t: 's', v: 'In' }, E3: { t: 's', v: 'Out' }, E4: { t: 'n', v: 5 }, C4: { t: 's', v: '02/09/2026' }, '!ref': 'B2:F9' } as unknown as XLSX.WorkSheet;
+    expect(sheetRows(written(ws)).rows).toEqual([['', 'Date', 'In', 'Out'], ['', '02/09/2026', '', '5']]);
+  });
+
+  it('says why when there is too much in it', () => {
+    expect(() => sheetRows(withStray('ZZ2'))).toThrow(/too big to read: sheet "S" has a value in cell ZZ2, past column SR.*CSV/);
+    const { rows, cells, text } = SHEET_LIMITS;
+    try {
+      SHEET_LIMITS.rows = 1;
+      expect(() => sheetRows(written({ ...header, '!ref': 'A1:B2' }))).toThrow(/more than 1 rows/);
+      SHEET_LIMITS.rows = rows;
+      SHEET_LIMITS.cells = 3;
+      expect(() => workbookSheets(written({ ...header, '!ref': 'A1:B2' }))).toThrow(/more than 3 cells with a value/);
+      SHEET_LIMITS.cells = cells;
+      SHEET_LIMITS.text = 10;
+      expect(() => sheetRows(written({ ...header, '!ref': 'A1:B2' }))).toThrow(/more than 10 characters/);
+    } finally {
+      Object.assign(SHEET_LIMITS, { rows, cells, text });
+    }
+  });
+
+  it('refuses a small file that unpacks to an enormous one, whatever sizes it gives', () => {
+    const cfb = CFB.read(written({ ...header, '!ref': 'A1:B2' }), { type: 'buffer' });
+    CFB.utils.cfb_add(cfb, '/xl/media/blank.bin', Buffer.alloc(4 * 1024 * 1024));
+    const bytes = Buffer.from(CFB.write(cfb, { type: 'buffer', fileType: 'zip', compression: true }));
+    const { unpackedBytes } = SHEET_LIMITS;
+    try {
+      expect(sheetRows(bytes).rows).toHaveLength(2);
+      SHEET_LIMITS.unpackedBytes = 2 * 1024 * 1024;
+      expect(bytes.length).toBeLessThan(SHEET_LIMITS.unpackedBytes);
+      expect(() => sheetRows(bytes)).toThrow(/unpacks to more than 2 MB/);
+    } finally {
+      SHEET_LIMITS.unpackedBytes = unpackedBytes;
+    }
   });
 });
 
