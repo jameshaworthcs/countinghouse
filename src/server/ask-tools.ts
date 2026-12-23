@@ -11,11 +11,13 @@ import { z } from 'zod';
 import { CategoryIndex } from '../shared/categories';
 import { addDays, addMonths, diffDays, eachMonth, endOfMonth, isISODate, maxDate, minDate, today, type ISODate } from '../shared/dates';
 import { formatMoney, fromMinor, toMinor } from '../shared/money';
+import type { Transaction } from '../shared/schema';
 import { trips } from './agents/digest';
 import type { Analytics } from './analytics';
 import { flows, type FlowTx } from './analytics/cashflow';
 import { estateOn } from './analytics/estate';
 import { isTransactionAccount, missingDays } from './analytics/coverage';
+import { gbpMinor } from './analytics/fx';
 import { filterTransactions } from './routes/data';
 import type { Store } from './store';
 
@@ -108,6 +110,19 @@ const ROWS_DEFAULT = 30;
 const ROWS_MAX = 100;
 const GROUPS_MAX = 40;
 const pounds = (minor: number) => `£${(Math.abs(minor) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Said when some rows are on an account whose currency has no exchange rate. */
+const NO_RATE = 'these are on an account in a currency with no exchange rate in Settings: counted, but in none of the totals';
+
+/** A row's amount in pence, from its account's currency; null when that has no exchange rate. */
+const inPence = (store: Store, t: Transaction): number | null => gbpMinor(t, store.account(t.accountId), store.settings);
+
+/** A row's amount in pounds, and in its account's own currency when that is another. */
+function amountOf(store: Store, t: Transaction): { amount: number | null; ownCurrency?: string } {
+  const account = store.account(t.accountId);
+  const pence = inPence(store, t);
+  return { amount: pence === null ? null : fromMinor(pence), ...(account && account.currency !== 'GBP' ? { ownCurrency: `${t.amount} ${account.currency}` } : {}) };
+}
 
 function date(v: string | null | undefined, field: string): ISODate | undefined {
   if (v === null || v === undefined || v === '') return undefined;
@@ -235,15 +250,18 @@ export function runTool(store: Store, analytics: Analytics, tool: AskTool, raw: 
       const rows = filterTransactions({ store }, q).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
       let inMinor = 0;
       let outMinor = 0;
+      let noRate = 0;
       const byCurrency = new Map<string, { minor: number; payments: number }>();
       const byYear = new Map<string, { in: number; out: number; payments: number }>();
       for (const t of rows) {
-        const m = toMinor(t.amount);
-        if (m >= 0) inMinor += m;
-        else outMinor += m;
+        // In pounds, whatever the account is in; one with no exchange rate is counted and left out of the totals.
+        const m = inPence(store, t);
+        if (m === null) noRate++;
+        if ((m ?? 0) >= 0) inMinor += m ?? 0;
+        else outMinor += m ?? 0;
         const y = byYear.get(t.date.slice(0, 4)) ?? { in: 0, out: 0, payments: 0 };
-        if (m >= 0) y.in += m;
-        else y.out += m;
+        if ((m ?? 0) >= 0) y.in += m ?? 0;
+        else y.out += m ?? 0;
         y.payments++;
         byYear.set(t.date.slice(0, 4), y);
         if (t.original) {
@@ -264,20 +282,21 @@ export function runTool(store: Store, analytics: Analytics, tool: AskTool, raw: 
           net: fromMinor(inMinor + outMinor),
           ...(byYear.size > 1 ? { byYear: [...byYear.entries()].sort().map(([year, y]) => ({ year, moneyIn: fromMinor(y.in), moneyOut: fromMinor(y.out), net: fromMinor(y.in + y.out), payments: y.payments })) } : {}),
           ...(byCurrency.size ? { byOriginalCurrency: [...byCurrency.entries()].map(([currency, c]) => ({ currency, amount: fromMinor(c.minor), payments: c.payments })) } : {}),
+          ...(noRate ? { notInPounds: noRate, notInPoundsNote: NO_RATE } : {}),
+          ...(rows.length > shown.length ? { rowsLeftOut: rows.length - shown.length, note: 'count and the totals cover every match; only the newest rows are listed' } : {}),
           rows: shown.map((t) => ({
             id: t.id,
             date: t.date,
             account: accountName(t.accountId),
             description: t.description,
             ...(t.payee && t.payee !== t.description ? { payee: t.payee } : {}),
-            amount: t.amount,
+            ...amountOf(store, t),
             ...(t.original ? { original: `${t.original.amount} ${t.original.currency}` } : {}),
             category: t.category ? (cats.get(t.category)?.name ?? t.category) : null,
             ...(t.transferGroup ? { transfer: true } : {}),
             // Money with your company: what it was, and whose (not your spending or income when paid for it or a loan).
             ...(t.company && markCounts(t, store) ? { company: { name: store.company(t.company.id)?.name ?? t.company.id, as: t.company.as } } : {}),
           })),
-          ...(rows.length > shown.length ? { rowsLeftOut: rows.length - shown.length, note: 'count and the totals cover every match; only the newest rows are listed' } : {}),
         },
         summary: `${rows.length} payment${rows.length === 1 ? '' : 's'} found${outMinor ? `, money out ${pounds(outMinor)}` : ''}${inMinor ? `, money in ${pounds(inMinor)}` : ''}`,
         href: transactionsHref(q),
@@ -328,12 +347,12 @@ export function runTool(store: Store, analytics: Analytics, tool: AskTool, raw: 
           refunds: all.refunds,
           payments: all.payments,
           ...(by === 'month'
-            ? { months: monthRows, byYear, note: 'spent is net of refunds: a negative month had more refunds than payments. byYear gives each year’s totals: quote them, do not add months up.' }
+            ? { byYear, note: 'spent is net of refunds: a negative month had more refunds than payments. byYear gives each year’s totals: quote them, do not add months up.', dataUntil: dataUntil(store, analytics, accounts), months: monthRows }
             : {
-                groups: sorted.slice(0, GROUPS_MAX).map((g) => ({ ...(by === 'category' || by === 'account' ? { id: g.key } : {}), label: g.label, spent: g.total, paid: g.paid, refunds: g.refunds, payments: g.payments })),
                 ...(sorted.length > GROUPS_MAX ? { groupsLeftOut: sorted.length - GROUPS_MAX, note: 'the totals cover every group' } : {}),
+                dataUntil: dataUntil(store, analytics, accounts),
+                groups: sorted.slice(0, GROUPS_MAX).map((g) => ({ ...(by === 'category' || by === 'account' ? { id: g.key } : {}), label: g.label, spent: g.total, paid: g.paid, refunds: g.refunds, payments: g.payments })),
               }),
-          dataUntil: dataUntil(store, analytics, accounts),
         },
         summary: `Spending by ${by}: ${by === 'month' ? `${months.length} month${months.length === 1 ? '' : 's'}` : `${sorted.length} group${sorted.length === 1 ? '' : 's'}`}, ${pounds(toMinor(all.total))} in all`,
         href: `/spending?from=${from}&to=${to}`,
@@ -469,17 +488,26 @@ export function runTool(store: Store, analytics: Analytics, tool: AskTool, raw: 
     case 'sum': {
       const ids = args.ids ?? [];
       if (!ids.length) throw new ToolError('Give the ids of the transactions to add up.');
-      const found = ids.map((id) => store.transaction(id)).filter((t) => t !== undefined);
-      const missing = ids.filter((id) => !store.transaction(id));
+      // Your accounts' rows only, as find_transactions finds: a lookup by id would find a company's too.
+      const yours = new Set(store.accounts.map((a) => a.id));
+      const mine = (id: string) => {
+        const t = store.transaction(id);
+        return t && yours.has(t.accountId) ? t : undefined;
+      };
+      const found = ids.map(mine).filter((t) => t !== undefined);
+      const missing = ids.filter((id) => !mine(id));
+      if (!found.length) throw new ToolError('None of these ids is a transaction of the owner’s: use the ids find_transactions gives.');
+      let noRate = 0;
       let inMinor = 0;
       let outMinor = 0;
       for (const t of found) {
-        const m = toMinor(t.amount);
-        if (m >= 0) inMinor += m;
+        const m = inPence(store, t);
+        if (m === null) noRate++;
+        else if (m >= 0) inMinor += m;
         else outMinor += m;
       }
       return {
-        result: { count: found.length, moneyIn: fromMinor(inMinor), moneyOut: fromMinor(outMinor), net: fromMinor(inMinor + outMinor), ...(missing.length ? { notFound: missing } : {}) },
+        result: { count: found.length, moneyIn: fromMinor(inMinor), moneyOut: fromMinor(outMinor), net: fromMinor(inMinor + outMinor), ...(noRate ? { notInPounds: noRate, notInPoundsNote: NO_RATE } : {}), ...(missing.length ? { notFound: missing } : {}) },
         summary: `${found.length} payment${found.length === 1 ? '' : 's'} added up: net ${inMinor + outMinor < 0 ? '−' : ''}${pounds(inMinor + outMinor)}`,
       };
     }

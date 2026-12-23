@@ -18,7 +18,7 @@ import { mkdirSync } from 'node:fs';
 import { readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { ASK_MODEL_OPTIONS, ASK_PROMPT_VERSION, type AskAnswer, type AskConversation, type AskConversationSummary, type AskDefaults, type AskFeedbackItem, type AskFigure, type AskLive, type AskModel, type AskModelId, type AskStep, type AskTurn } from '../shared/ask';
+import { ASK_MODEL_OPTIONS, ASK_PROMPT_VERSION, type AskAnswer, type AskConversation, type AskConversationSummary, type AskDefaults, type AskFeedbackItem, type AskLive, type AskModel, type AskModelId, type AskStep, type AskTurn } from '../shared/ask';
 import { actorName, type AuditActor } from '../shared/audit';
 import { CategoryIndex } from '../shared/categories';
 import { addDays, addMonths, isISODate, startOfMonth, today } from '../shared/dates';
@@ -26,18 +26,20 @@ import { resolveTask, TASKS } from '../shared/tasks';
 import { fallbackChoiceOf } from './agents/run-model';
 import { trips } from './agents/digest';
 import type { Analytics } from './analytics';
+import { fitResult, markFigures } from './ask-figures';
 import { ASK_TOOLS, runTool, TOOL_ARGS_SCHEMA, TOOL_HELP, ToolError, toolsFor, type AskTool } from './ask-tools';
 import { currentActor, currentRequestId, type AuditLog } from './audit';
 import type { Config } from './config';
 import { atomicWrite, nowISO, randomHex } from './fsutil';
 import { isDestinationApproved } from './models/registry';
 import { isFallbackEligibleError, ModelRuntime } from './models/runtime';
+import { ProviderUnavailableError } from './models/types';
 import { SessionStopped, type Session, type SessionLog, type TranscriptSink } from './sessions';
 import { StoreError, type Store } from './store';
 
-export { ASK_PROMPT_VERSION };
+export { ASK_PROMPT_VERSION, markFigures };
 
-/** A tool result is cut to this many characters (its counts and totals cover every row). */
+/** A tool result is cut to this many characters, whole entries at a time (`fitResult`; its counts and totals cover every row). */
 const RESULT_CHARS = 12_000;
 /** Earlier turns past this many characters are given as their questions and answers only. */
 const HISTORY_CHARS = 60_000;
@@ -162,21 +164,6 @@ function questionText(turn: Pick<AskTurn, 'question' | 'defaults'>, store: Store
     d.accounts?.length ? `the accounts ${d.accounts.map((id) => `${id} (${store.account(id)?.name ?? id})`).join(', ')}` : '',
   ].filter(Boolean);
   return [`The owner asks:`, '"""', turn.question, '"""', ...(defaults.length ? [`They chose ${defaults.join(' and ')}: the tools use these when you give no period or accounts.`] : [])].join('\n');
-}
-
-/** The numbers in a figure ("£1,234.56", "13 payments", "-42.5"), as numbers. */
-function numbersIn(s: string): number[] {
-  return [...s.replace(/(\d),(?=\d{3}\b)/g, '$1').matchAll(/-?\d+(?:\.\d+)?/g)].map((m) => Math.abs(Number(m[0])));
-}
-
-/** A figure is the app's when its number is in the result of the step it names (or of any step, when it names none). */
-export function markFigures(figures: StepOut['figures'], steps: AskStep[]): AskFigure[] {
-  return (figures ?? []).slice(0, 20).map((f) => {
-    const want = numbersIn(f.value);
-    const from = f.step !== null ? steps.filter((s) => s.n === f.step) : steps;
-    const found = want.length > 0 && from.find((s) => !s.error && want.every((n) => numbersIn(s.resultText).some((x) => Math.abs(x - n) < 0.005)));
-    return { label: f.label.slice(0, 200), value: f.value.slice(0, 100), step: f.step, computed: Boolean(found), ...(found && found.href ? { href: found.href } : {}) };
-  });
 }
 
 /** The answer, or the text so far of the field being written, from a step's JSON as it streams. */
@@ -556,7 +543,7 @@ export class AskService extends EventEmitter {
     if (!provider) throw new Error(`Model provider "${model.engine}" is not configured here.`);
     if (provider.meta.locality !== 'local') {
       const st = await this.models.registry.statusOf(model.engine);
-      if (!st.available) throw new Error(`${provider.meta.label} is not available here: ask another model instead.`);
+      if (!st.available) throw new ProviderUnavailableError(`${provider.meta.label} is not available here: ask another model instead.`);
     }
     const actor = t.askedBy ?? currentActor();
     const session = await this.sessions.start({
@@ -566,7 +553,7 @@ export class AskService extends EventEmitter {
       turnId: t.id,
       engine: model.engine,
       model: model.model,
-      ...(provider.meta.locality === 'local' ? { thinking: Boolean(model.thinking) } : { effort: model.effort ?? 'high' }),
+      ...(provider.meta.capabilities.reasoning === 'toggle' ? { thinking: Boolean(model.thinking) } : provider.meta.capabilities.reasoning === 'none' ? {} : { effort: model.effort ?? 'high' }),
       promptVersion: ASK_PROMPT_VERSION,
       tools: [...tools],
       privacy: 'personal',
@@ -611,9 +598,7 @@ export class AskService extends EventEmitter {
           if (!tool || !tools.includes(tool)) throw new ToolError(`Choose one of the tools: ${tools.join(', ')}.`);
           if (key === lastCall) throw new ToolError('You made this same call in the step before: use its result, or change the call.');
           const r = runTool(this.store, this.analytics, tool, step.args ?? {}, t.defaults);
-          let json = JSON.stringify(r.result);
-          if (json.length > RESULT_CHARS) json = `${json.slice(0, RESULT_CHARS)}… [cut here: the counts and totals above cover every row]`;
-          resultText = `Result of step ${n} (${tool}):\n${json}`;
+          resultText = `Result of step ${n} (${tool}):\n${fitResult(r.result, RESULT_CHARS)}`;
           Object.assign(s, { summary: r.summary, ...(r.href ? { href: r.href } : {}) });
         } catch (err) {
           if (!(err instanceof ToolError) && !(err instanceof z.ZodError)) throw err;
