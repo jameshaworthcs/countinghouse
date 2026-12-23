@@ -1147,7 +1147,8 @@ employer's form set up to pay into a pension account of yours, checked against t
   they can be nothing else in it. Money that might be counted twice, or in the wrong year, never is:
   - one counts when it is for a span of days, all of them from 6 April to 5 April of the year, and none of
     them is in another document's, or has payments, of an account it may be about. Two documents may be about
-    one account unless what both say (the account, the provider, the bank's name) tells them apart;
+    one account unless what both say (the account, the provider, the bank's name) tells them apart. Another
+    currency does not: a certificate for $100 may be for £75 of interest that is counted;
   - a copy adds nothing and is not said: the same account, currency and amount, to the same day (a certificate
     that names the year and no days is for all of it); so is one that comes to exactly its account's own
     payments in its days. A dividend voucher is a copy by its company, amount and day;
@@ -1157,7 +1158,7 @@ employer's form set up to pay into a pension account of yours, checked against t
     date, which may be the day it was issued; its days are also in another document's (a year so far given
     twice: neither counts); or payments that are counted may be the same money. Your figure in the box settles
     it. In a currency with no exchange rate it is left out as any other is (§20), once: not again for
-    something here that it may repeat.
+    something here in that currency that it may repeat.
 - The allowance is for your tax band, which is worked out, not set (below).
 - A minimum while a ledger account outside ISAs (not a debt) without an interest certificate for
   the year has days of it missing (§3, **Missing days**). The ISA and LISA figures follow the same
@@ -1967,11 +1968,17 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   is then not credited); above that on the Foreign page (SA106), one row per country, claiming
   Foreign Tax Credit Relief where tax was taken off (column F = column B; without the claim, B less
   C). Column C over 15% of B is marked to check (most treaties credit no more). Column F and box 6
-  follow the final B, C and E. A voucher that prints one ISIN is that country's.
+  follow the final B, C and E. A document that gives its share's ISIN, or prints one alone, is that
+  country's. A code is an ISIN only with a country's two letters and a right check digit (ISO 6166,
+  `shared/isin.ts`), and never when it is `INV`, `REF` or the like and nine digits: a voucher's number has the
+  same shape, and one in ten the right digit by chance.
   - **With no exchange rate** they are split the same way (`foreignDividends`): every payment with a foreign
     ISIN is its country's, whatever statement it is in, and its row is there for you to give columns B (with
     the tax: US$17,000 paid in after US$3,000 is US$20,000) and C in pounds. A statement its payments add up to
-    is those payments; one they do not explain, and what has no ISIN, is left to box 4.
+    is those payments; one they do not explain, and what has no ISIN, is left to box 4. Payments a statement
+    in pounds stands for are counted with it in box 4, and are said to be: B takes them out of there.
+  - A document to check is beside its own country's column B, and holds the return back there; a statement passed
+    over for its payments, beside each box they are in.
   - While any dividend has no rate, or a foreign one is to check, the £500 is not known to be met: foreign
     dividends go on the Foreign page, and stay there once you have given yours. TR 2's Q5 is Yes with that page,
     and open while dividends with no rate do not say which country they are from.

@@ -3884,3 +3884,12 @@ has a test of the case it gave.
 - **"None" is no answer to money with no rate**, unless the box beside it has a figure.
 - **Bonuses count in the band as salary received does**, in pounds too. They had been in no figure at all.
 - **A statement passed over for its account's payments is said**, since a rate would have it replace them.
+
+### After a fifth review (the same day)
+
+- **Each box to check is listed by itself.** One had been skipped as said already when its words were those of
+  the Foreign page's total, so £10,000 to check left a return ready. A test now makes up documents and
+  payments, and no return with one to check is ever ready.
+- **An ISIN is checked before it is believed.** A voucher's number had put a UK dividend on the Foreign page.
+  The check digit alone lets one number in ten through, so the usual prefixes of a reference are refused too.
+  Considered: reading ISINs only from a field of their own (documents print them in the text).

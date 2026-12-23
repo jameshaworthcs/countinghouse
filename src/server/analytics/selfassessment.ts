@@ -46,7 +46,8 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   // What the year holds in other currencies, and the notes on one thing: what is left out, and the rate the rest is at.
   // Every figure here is the records', so nothing you put on the return settles any of it here: what you gave
   // there is not in these figures, and what HMRC may need to hear of is no less for having a box of its own.
-  const currencies = taxCurrencies(store, ty, {});
+  // What is in a statement in pounds is counted here, by which country or not.
+  const currencies = taxCurrencies(store, ty, {}).filter((c) => !c.statedBy);
   const about = (match: (id: string) => boolean) => currencies.filter((c) => match(c.id));
   const isLeft = (match: (id: string) => boolean) => about(match).some((c) => c.left.length > 0);
   const currencyNotes = (match: (id: string) => boolean) => [...about(match).flatMap((c) => c.left.map((n) => `${c.what}: ${notCountedText(n).replace(/^N/, 'n')}`)), ...ratesOf(about(match)).map(rateText)];

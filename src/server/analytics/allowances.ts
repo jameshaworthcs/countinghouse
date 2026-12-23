@@ -362,7 +362,8 @@ function mayBeOne(a: Whose, b: Whose): boolean {
 /**
  * The documents of one kind that name no tax year, but have days in it (FORMULAS.md §11, "Documents that name
  * no tax year"). Only one that cannot be anything else here is `sure`: its days are all in the year, and none
- * of them is another document's or has payments of an account it may be about. A copy of another document, or
+ * of them is another document's or has payments of an account it may be about, in whatever currency (a dollar
+ * certificate may be for interest paid in pounds). A copy of another document, or
  * one that comes to exactly its account's payments, adds nothing and is not said. The rest are `unsure`, and
  * `left` those in a currency with no exchange rate that nothing else here stands for.
  *
@@ -406,13 +407,16 @@ function datedDocuments(store: Store, ty: TaxYear, kind: YearKind, rowsOf: RowsO
     }
     const own = mine.account ? (rowsOf.get(mine.account) ?? []).filter(within) : [];
     if (own.length && !spans && store.account(mine.account!)?.currency === f.currency && own.reduce((x, t) => x + toMinor(t.amount), 0) === toMinor(f.amount)) continue;
-    const others = [...named, ...dated].filter((o) => o !== f && o.currency === f.currency && overlap(daysOf(o), days) && mayBeOne(who(o), mine));
+    const others = [...named, ...dated].filter((o) => o !== f && overlap(daysOf(o), days) && mayBeOne(who(o), mine));
     const other = others[0];
+    const accounts = mine.account ? [] : store.accounts.filter((a) => (rowsOf.get(a.id) ?? []).some(within) && mayBeOne({ account: a.id, institution: a.institutionId }, { ...mine, payer: undefined }));
     const paid = mine.account
       ? own.length
         ? store.account(mine.account)
         : undefined
-      : store.accounts.find((a) => a.currency === f.currency && (rowsOf.get(a.id) ?? []).some(within) && mayBeOne({ account: a.id, institution: a.institutionId }, { ...mine, payer: undefined }));
+      : accounts.sort((a, b) => Number(b.currency === f.currency) - Number(a.currency === f.currency))[0];
+    // With no rate it is counted nowhere, so it is said as the other currency it is, but once: not beside the same money.
+    const repeated = Boolean(own.length) || paid?.currency === f.currency || others.some((o) => o.currency === f.currency && (named.includes(o) || out.left.includes(o)));
     const why = spans
       ? 'it names no tax year, and its days are in more than one'
       : !forPeriod(f)
@@ -426,7 +430,7 @@ function datedDocuments(store: Store, ty: TaxYear, kind: YearKind, rowsOf: RowsO
             : undefined;
     if (!why) out.sure.push(f);
     else if (gbpMinor(f, f, store.settings) !== null) out.unsure.push({ figure: f, why });
-    else if (paid || others.some((o) => named.includes(o) || out.left.includes(o))) out.unsure.push({ figure: f, why, noRate: true });
+    else if (repeated) out.unsure.push({ figure: f, why, noRate: true });
     else out.left.push(f);
   }
   return out;
@@ -1091,9 +1095,9 @@ const shareOfYear = (ty: TaxYear, asOf: ISODate) => Math.min(1, Math.max(1, diff
  * The band, and the most the year's income could come to when its pay is known only in part (`atMost`):
  * pay to a date carried on at that pace for the year, and pay known only after tax grossed up as if all
  * of it was taxed at the top rates of tax and NI, and what was paid in that may be taxed. The same as the
- * total when all of it is known. `missing`: income there is no knowing the most of.
+ * total when all of it is known. `missing`: income there is no knowing the most of; `maybe`: income there is.
  */
-function bandOf(store: Store, ty: TaxYear, now: ISODate, found: InvestmentIncome): { estimate: TaxBandEstimate; atMost: number; missing: string[] } {
+function bandOf(store: Store, ty: TaxYear, now: ISODate, found: InvestmentIncome): { estimate: TaxBandEstimate; atMost: number; missing: string[]; maybe: string[] } {
   const params = taxYearParams(ty);
   const lines: TaxBandEstimate['lines'] = [];
   const notes: string[] = [];
@@ -1162,6 +1166,7 @@ function bandOf(store: Store, ty: TaxYear, now: ISODate, found: InvestmentIncome
     estimate: { band: r.band, basis, lines, total: r.total, personalAllowance: r.personalAllowance, taxable: r.taxable, higherFrom: r.higherFrom, additionalFrom: r.additionalFrom, notes },
     atMost: fromMinor(toMinor(r.total) + Math.round(more) + unknown.reduce((x, u) => x + (u.atMost ?? 0), 0)),
     missing: unknown.filter((u) => u.atMost === undefined).map((u) => u.what),
+    maybe: unknown.filter((u) => u.atMost !== undefined).map((u) => u.what),
   };
 }
 
@@ -1176,11 +1181,13 @@ interface YearAllowance {
   basis: TaxBandEstimate['basis'];
   /**
    * The income found, and the least the allowance could be: lower than `allowance` when what is not known
-   * could bring a (further) taper. `missing`: income of no known amount, which always could.
+   * could bring a (further) taper. `missing`: income of no known amount, which always could; `maybe`: income
+   * of a known amount, which may not be any of the year's.
    */
   income: number;
   least: number;
   missing: string[];
+  maybe: string[];
 }
 
 /**
@@ -1206,19 +1213,21 @@ export function pensionTaperIncome(store: Pick<Store, 'account' | 'profile'>, ba
 }
 
 function yearAllowance(store: Store, ty: TaxYear, now: ISODate, pen: ReturnType<typeof pensionTotals>): YearAllowance {
-  const { estimate: band, atMost, missing } = bandOf(store, ty, now, investmentIncome(store, ty, interestOf(store, ty), dividendsOf(store, ty)));
+  const { estimate: band, atMost, missing, maybe } = bandOf(store, ty, now, investmentIncome(store, ty, interestOf(store, ty), dividendsOf(store, ty)));
   const income = pensionTaperIncome(store, band, pen);
   const allowance = pensionAnnualAllowance(ty, income);
   const least = missing.length ? taxYearParams(ty).pensionTaperMinimum : pensionAnnualAllowance(ty, pensionTaperIncome(store, { basis: band.basis, total: atMost }, pen));
-  return { ...income, allowance, tapered: allowance < taxYearParams(ty).pensionAnnualAllowance, basis: band.basis, income: band.total, least: Math.min(least, allowance), missing };
+  return { ...income, allowance, tapered: allowance < taxYearParams(ty).pensionAnnualAllowance, basis: band.basis, income: band.total, least: Math.min(least, allowance), missing, maybe };
 }
 
 /** Why a year's allowance is not certain: what is known of its income, and what would settle it. */
 function incomeGap(own: YearAllowance, whose: 'its' | 'your'): string {
   const known = `at least ${formatMoney(own.income, { decimals: 0 })}`;
   const pay = own.basis === 'minimum';
-  const settle = [...(pay ? [`${whose === 'its' ? 'Import its' : 'Import your'} P60`] : []), ...(own.missing.length ? [`${pay ? 'give' : 'Give'} the rest in pounds on its return, or add its exchange rate,`] : [])].join(' and ');
-  return own.missing.length ? `${whose} income is not all known (${known}, without ${own.missing.join('; ')}). ${settle} to settle it.` : `${whose} income is known only in part (${known}). ${settle} to settle it.`;
+  const rest = [...own.missing, ...own.maybe];
+  const give = own.missing.length ? 'the rest in pounds on its return, or add its exchange rate,' : 'the rest in pounds on its return';
+  const settle = [...(pay ? [`${whose === 'its' ? 'Import its' : 'Import your'} P60`] : []), ...(rest.length ? [`${pay ? 'give' : 'Give'} ${give}`] : [])].join(' and ');
+  return rest.length ? `${whose} income is not all known (${known}, without ${rest.join('; ')}). ${settle} to settle it.` : `${whose} income is known only in part (${known}). ${settle} to settle it.`;
 }
 
 /** An earlier tax year for the carry-forward ledger: its allowance, and what was paid in (pence; null when not known, `basis` saying why). */

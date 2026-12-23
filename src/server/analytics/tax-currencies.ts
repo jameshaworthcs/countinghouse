@@ -32,6 +32,8 @@ export interface TaxCurrencyItem {
   left: NotCounted[];
   /** In them at the one rate in Settings. */
   rates: { currency: string; rate: number }[];
+  /** `left` is counted, with the rest of these statements in pounds, but in another box: which part of them it is, is not known. */
+  statedBy?: string[];
 }
 
 type Entries = Record<string, ReturnEntry>;
@@ -47,7 +49,7 @@ export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = stor
   const no = (key: string) => entries[key]?.value === false;
   const out: TaxCurrencyItem[] = [];
   /** `counted` and `left` are told apart by the working when it says so; else by whether each has a rate. */
-  const add = (item: Pick<TaxCurrencyItem, 'id' | 'what' | 'settle'> & { many?: boolean; group?: CurrencyGroup; notice?: boolean; settled: boolean }, of: Partial<Records>, left: Partial<Records> = of) => {
+  const add = (item: Pick<TaxCurrencyItem, 'id' | 'what' | 'settle'> & { many?: boolean; group?: CurrencyGroup; notice?: boolean; statedBy?: string[]; settled: boolean }, of: Partial<Records>, left: Partial<Records> = of) => {
     if (item.settled) return;
     const { settled: _settled, ...rest } = item;
     const found = { left: unconverted(store, left.rows ?? [], left.figures ?? []), rates: ratesUsed(store, of.rows ?? [], of.figures ?? []) };
@@ -86,6 +88,7 @@ export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = stor
   for (const { row, settled, taxSettled } of boxes.countries) {
     const at = boxes.onIncomePage ? ['TR 3 box 6', 'TR 3 box 7'] : [`column B for ${row.country} on the Foreign page`, `column C for ${row.country} on the Foreign page`];
     add({ id: `dividends:${row.country}`, what: `Dividends from ${row.country}`, many: true, settle: `enter them${boxes.onIncomePage ? '' : ', before the tax taken off,'} in pounds in ${at[0]}`, settled }, row.counted, row.left);
+    add({ id: `dividends-stated:${row.country}`, what: `Dividends from ${row.country}`, many: true, statedBy: row.stated.by, settle: `enter them, before the tax taken off, in pounds in ${at[0]}, and take them out of TR 3 box 4`, settled }, {}, { rows: row.stated.rows });
     add({ id: `dividend-tax:${row.country}`, what: `Tax taken off dividends from ${row.country}`, group: 'other', settle: `enter it in pounds in ${at[1]}`, settled: taxSettled }, { rows: row.taxed }, { rows: row.leftTax });
   }
 
@@ -118,10 +121,14 @@ export function ratesOf(items: readonly TaxCurrencyItem[]): { currency: string; 
 }
 
 /** Something that is in no figure, why, and what to do about it. */
-export const leftOutText = (i: Pick<TaxCurrencyItem, 'what' | 'many' | 'settle'>, n: NotCounted): string => `${i.what} in ${n.currency} (${notCountedAmounts(n)}) ${i.many ? 'are' : 'is'} in none of these figures: ${n.currency} has no exchange rate in Settings. Add one, or ${i.settle}.`;
+export const leftOutText = (i: Pick<TaxCurrencyItem, 'what' | 'many' | 'settle' | 'statedBy'>, n: NotCounted): string =>
+  i.statedBy
+    ? `${i.what} in ${n.currency} (${notCountedAmounts(n)}) are counted in TR 3 box 4, with the rest of the statement they are in (${i.statedBy.join('; ')}), and belong on the Foreign page. ${n.currency} has no exchange rate in Settings to say how much of it they are. Add one, or ${i.settle}.`
+    : `${i.what} in ${n.currency} (${notCountedAmounts(n)}) ${i.many ? 'are' : 'is'} in none of these figures: ${n.currency} has no exchange rate in Settings. Add one, or ${i.settle}.`;
 
 /** The same beside the box it would be in. */
-export const notInBox = (n: NotCounted): string => `${notCountedAmounts(n)}: not in this box, as ${n.currency} has no exchange rate in Settings.`;
+export const notInBox = (i: Pick<TaxCurrencyItem, 'statedBy'>, n: NotCounted): string =>
+  i.statedBy ? `${notCountedAmounts(n)}: not in this box but in TR 3 box 4, with the rest of the statement they are in (${i.statedBy.join('; ')}), as ${n.currency} has no exchange rate in Settings.` : `${notCountedAmounts(n)}: not in this box, as ${n.currency} has no exchange rate in Settings.`;
 
 /** What one rate for the whole year means for a return. */
 export const rateText = (r: { currency: string; rate: number; sales?: boolean }): string => `Check the exchange rate: amounts in ${r.currency} are turned into pounds at the one rate in Settings (${r.rate}), whatever their day. A return needs the rate for the day each was paid, or HMRC’s average for the year where its notes allow that.${r.sales ? ' For what you sold, it needs two: what it cost at the rate on the day you bought it, and what it raised at the rate on the day you sold it (HMRC’s CG78310).' : ''}`;

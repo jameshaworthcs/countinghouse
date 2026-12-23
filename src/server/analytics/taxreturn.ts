@@ -119,7 +119,10 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   // What the year holds in other currencies that no figure of yours settles, and the words beside a box for
   // what is not in it. A box with something left out is to check: never a nil, nor a figure that looks whole.
   const currencies = taxCurrencies(store, ty, entries);
-  const notCounted = (id: string): string | undefined => currencies.find((c) => c.id === id)?.left.map(notInBox).join(' ') || undefined;
+  const notCounted = (id: string): string | undefined => {
+    const item = currencies.find((c) => c.id === id);
+    return item?.left.map((n) => notInBox(item, n)).join(' ') || undefined;
+  };
   const whole = <T extends Value | undefined>(records: T, id: string, check?: string): { records: T | null; check?: string } => {
     const left = notCounted(id);
     return { records: left && !records ? null : records, ...(check || left ? { check: [check, left].filter(Boolean).join(' ') } : {}) };
@@ -348,7 +351,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const foreignSources: ForeignSource[] = [];
   let foreignTaxable = 0;
   // What is still to give of a country's dividends, or of any, in words.
-  const openOf = new Map(foreign.rows.map((row) => [row.country, [notCounted(`dividends:${row.country}`), ...row.unsure.map(unplacedText)].filter(Boolean).join(' ')] as const));
+  const openOf = new Map(foreign.rows.map((row) => [row.country, [notCounted(`dividends:${row.country}`), notCounted(`dividends-stated:${row.country}`), ...row.unsure.map(unplacedText)].filter(Boolean).join(' ')] as const));
   const foreignOpen = [...openOf].filter(([country, text]) => text && entry(`SA106:${country}:B`) === undefined).map(([, text]) => text).join(' ');
   if (foreign.rows.length) {
     if (foreignOnTr3) {
@@ -635,13 +638,15 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
 
   // ─── Readiness ──────────────────────────────────────────────────────────────────────────────
   // A box to check only for what is left out of it is listed already, as that.
-  const listed = new Set([...currencies.filter((i) => i.left.length).map((i) => notCounted(i.id)), foreignOpen]);
+  const listed = new Set(currencies.filter((i) => i.left.length).map((i) => notCounted(i.id)));
+  // Column F and its total follow each country's B, which is listed itself.
+  const follows = (page: ReturnPageView, b: ReturnBoxView) => page.id === 'SA106' && (b.box === 'F' || b.box === '6');
   for (const page of pages)
     for (const b of page.boxes) {
       // TR 2's boxes follow the questions, which are listed already.
       if (page.id === 'TR2') continue;
       if (b.state === 'missing') blockers.push({ key: b.key, kind: 'missing', text: `${page.form} ${page.page}${page.instance ? ` (${page.instance})` : ''} box ${b.box}: ${b.label.replace(/ [–-] .*$/, '')}` });
-      else if (b.state === 'check' && !listed.has(b.check)) blockers.push({ key: b.key, kind: 'check', text: `${page.form} ${page.page}${page.instance ? ` (${page.instance})` : ''} box ${b.box}: ${b.check ?? 'check this figure'}` });
+      else if (b.state === 'check' && !listed.has(b.check) && !follows(page, b)) blockers.push({ key: b.key, kind: 'check', text: `${page.form} ${page.page}${page.instance ? ` (${page.instance})` : ''} box ${b.box}: ${b.check ?? 'check this figure'}` });
     }
   if (!finished) blockers.unshift({ key: 'year', kind: 'not-covered', text: `The tax year ends on ${formatDate(ty.end)}: these are the figures so far.` });
   if (!found.own) blockers.unshift({ key: 'forms', kind: 'not-covered', text: `HMRC has not published the ${ty.label} forms yet: the boxes are those of the ${forms.taxYear} forms.` });

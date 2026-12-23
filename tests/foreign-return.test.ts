@@ -5,6 +5,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { allowances, dividendsOf, interestOf, otherIncomeOf } from '../src/server/analytics/allowances';
 import { selfAssessment, selfAssessmentAlerts } from '../src/server/analytics/selfassessment';
@@ -13,7 +14,8 @@ import { createApp, type App } from '../src/server/app';
 import { markFigures } from '../src/server/ask-figures';
 import { loadConfig } from '../src/server/config';
 import type { Store } from '../src/server/store';
-import type { Account, Figure, Transaction } from '../src/shared/schema';
+import { isIsin } from '../src/shared/isin';
+import type { Account, Figure, ReturnEntry, Transaction } from '../src/shared/schema';
 import { parseTaxYear } from '../src/shared/uk';
 
 const stamp = '2026-01-01T00:00:00+00:00';
@@ -117,7 +119,7 @@ describe('a figure in one box settles that box’s money only', () => {
 
   it('a country’s row on the Foreign page settles its own dividends, and box 4 only the UK ones', async () => {
     await rate(0.75);
-    await store.addTransactions([platformDividend('US0000000001', '2025-07-01', 850, 150), platformDividend('CA0000000001', '2025-08-01', 400), platformDividend('GB0000000001', '2025-09-01', 200)], 'test');
+    await store.addTransactions([platformDividend('US0000000002', '2025-07-01', 850, 150), platformDividend('CA0000000004', '2025-08-01', 400), platformDividend('GB0000000009', '2025-09-01', 200)], 'test');
     expect([box('SA106:USA:B')!.value, box('SA106:USA:C')!.value, box('SA106:CAN:B')!.value, box('TR3:4')!.value]).toEqual([750, 112.5, 300, 150]);
     // None of these is the last of it, in whatever order: the tax taken off is at the rate too.
     for (const [key, value] of [['TR3:4', 148], ['TR3:5', 10], ['SA106:USA:B', 741], ['SA106:CAN:B', 296]] as const) {
@@ -130,7 +132,7 @@ describe('a figure in one box settles that box’s money only', () => {
 
   it('one country’s row leaves another’s, and UK dividends, resting on the rate', async () => {
     await rate(0.75);
-    await store.addTransactions([platformDividend('US0000000001', '2025-07-01', 900), platformDividend('CA0000000001', '2025-08-01', 400), platformDividend('GB0000000001', '2025-09-01', 200)], 'test');
+    await store.addTransactions([platformDividend('US0000000002', '2025-07-01', 900), platformDividend('CA0000000004', '2025-08-01', 400), platformDividend('GB0000000009', '2025-09-01', 200)], 'test');
     await put('SA106:USA:B', 670);
     await put('TR3:4', 148);
     expect(rateAsked()).toBe(true);
@@ -140,7 +142,7 @@ describe('a figure in one box settles that box’s money only', () => {
 
   it('small foreign dividends are settled in TR 3 boxes 6 and 7, where they are', async () => {
     await rate(0.75);
-    await store.addTransactions([platformDividend('US0000000001', '2025-07-01', 85, 15)], 'test');
+    await store.addTransactions([platformDividend('US0000000002', '2025-07-01', 85, 15)], 'test');
     expect([box('TR3:6')!.value, box('TR3:7')!.value]).toEqual([63.75, 11.25]);
     await put('TR3:4', null);
     expect(rateAsked()).toBe(true);
@@ -151,7 +153,7 @@ describe('a figure in one box settles that box’s money only', () => {
   });
 
   it('a country’s row takes all of that country’s dividends, on a platform in pounds and one in dollars, and no other’s', async () => {
-    await store.addTransactions([tx('platform', '2025-07-01', 600, { category: 'investment-income', description: 'Dividend · US0000000001', raw: { Action: 'Dividend (Dividend)', ISIN: 'US0000000001', 'Withholding tax': '0' } }), platformDividend('US0000000002', '2025-07-02', 20_000), platformDividend('CA0000000001', '2025-07-02', 300)], 'test');
+    await store.addTransactions([tx('platform', '2025-07-01', 600, { category: 'investment-income', description: 'Dividend · US0000000002', raw: { Action: 'Dividend (Dividend)', ISIN: 'US0000000002', 'Withholding tax': '0' } }), platformDividend('US0000000010', '2025-07-02', 20_000), platformDividend('CA0000000004', '2025-07-02', 300)], 'test');
     expect(box('SA106:USA:B')).toMatchObject({ state: 'check', value: 600, check: expect.stringContaining('US$20,000.00 in, broker: not in this box') as string });
     await put('SA106:USA:B', 15_600);
     expect(leftOut()).toEqual(['dividends:CAN']);
@@ -411,7 +413,7 @@ describe('dividends of foreign companies with no exchange rate', () => {
   it('US$17,000 with US$3,000 taken off is settled by the USA’s row on the Foreign page, never by TR 3 box 4', async () => {
     await only(acct('broker', 'gia', 'USD', { openedOn: ty.start }));
     await interest();
-    await store.addTransactions([platformDividend('US0000000001', '2025-07-01', 17_000, 3000)], 'test');
+    await store.addTransactions([platformDividend('US0000000002', '2025-07-01', 17_000, 3000)], 'test');
     await answerAll();
     const open = ['dividends:USA', 'dividend-tax:USA'];
     expect(leftOut()).toEqual(open);
@@ -444,7 +446,7 @@ describe('dividends of foreign companies with no exchange rate', () => {
     await only(acct('broker', 'gia', 'USD', { openedOn: ty.start }), acct('euro', 'gia', 'EUR', { openedOn: ty.start }));
     await interest();
     await rate(0.75);
-    await store.addTransactions([platformDividend('US0000000001', '2025-07-01', 85, 15), euros('DE0000000001', '2025-08-01', 10_000)], 'test');
+    await store.addTransactions([platformDividend('US0000000002', '2025-07-01', 85, 15), euros('DE0000000009', '2025-08-01', 10_000)], 'test');
     await answerAll();
     await put('q:exchange-rate:USD:0.75', true);
     // £75 is within £500, but not known to be with what the euros come to.
@@ -459,7 +461,7 @@ describe('dividends of foreign companies with no exchange rate', () => {
   });
 
   it('a statement in dollars is split by its payments: the UK part is box 4’s, and the rest each country’s', async () => {
-    await store.addTransactions([platformDividend('US0000000001', '2025-07-01', 850, 150), platformDividend('GB0000000001', '2025-08-01', 200)], 'test');
+    await store.addTransactions([platformDividend('US0000000002', '2025-07-01', 850, 150), platformDividend('GB0000000009', '2025-08-01', 200)], 'test');
     await store.addFigures([fig('dividends_paid', 1200, { accountId: 'broker', ...whole })], 'test');
     expect(leftOut()).toEqual(['dividends', 'dividends:USA', 'dividend-tax:USA']);
     expect(box('TR3:4')!.check).toBe('US$200.00 in, broker: not in this box, as USD has no exchange rate in Settings.');
@@ -468,7 +470,7 @@ describe('dividends of foreign companies with no exchange rate', () => {
   });
 
   it('a statement its payments do not explain is still said, beside the country they name', async () => {
-    await store.addTransactions([platformDividend('US0000000001', '2025-07-01', 1000)], 'test');
+    await store.addTransactions([platformDividend('US0000000002', '2025-07-01', 1000)], 'test');
     await store.addFigures([fig('dividends_paid', 50_000, { accountId: 'broker', ...whole })], 'test');
     await put('SA106:USA:B', 750);
     expect(leftOut()).toEqual(['dividends']);
@@ -476,7 +478,7 @@ describe('dividends of foreign companies with no exchange rate', () => {
   });
 
   it('a voucher that prints its share’s ISIN is that country’s, with a rate or without', async () => {
-    await store.addFigures([fig('dividends_paid', 700, { payer: 'Example Holdings', label: 'Dividend on US0000000001', date: '2025-07-01' })], 'test');
+    await store.addFigures([fig('dividends_paid', 700, { payer: 'Example Holdings', label: 'Dividend on US0000000002', date: '2025-07-01' })], 'test');
     expect(leftOut()).toEqual(['dividends:USA']);
     await put('TR3:4', 525);
     expect(leftOut()).toEqual(['dividends:USA']);
@@ -488,13 +490,13 @@ describe('dividends of foreign companies with no exchange rate', () => {
   });
 
   it('UK dividends in dollars are box 4’s, and nothing foreign is in doubt', async () => {
-    await store.addTransactions([platformDividend('GB0000000001', '2025-07-01', 200)], 'test');
+    await store.addTransactions([platformDividend('GB0000000009', '2025-07-01', 200)], 'test');
     expect(leftOut()).toEqual(['dividends']);
     expect(box('TR2:Q5')).toMatchObject({ value: false, basis: 'No foreign income needing the Foreign pages' });
   });
 
   it('£75 of US dividends go on the Foreign page while a dividend of no known country has no rate', async () => {
-    await store.addTransactions([tx('platform', '2025-07-01', 75, { category: 'investment-income', description: 'Dividend · US0000000001', raw: { Action: 'Dividend (Dividend)', ISIN: 'US0000000001' } })], 'test');
+    await store.addTransactions([tx('platform', '2025-07-01', 75, { category: 'investment-income', description: 'Dividend · US0000000002', raw: { Action: 'Dividend (Dividend)', ISIN: 'US0000000002' } })], 'test');
     expect(box('TR3:6')).toMatchObject({ value: 75 });
     await store.addFigures([fig('dividends_paid', 700, { payer: 'Example Holdings', date: '2025-07-01' })], 'test');
     expect([box('TR3:6'), box('SA106:USA:B')!.value]).toEqual([undefined, 75]);
@@ -667,6 +669,13 @@ describe('a statement with no exchange rate beside its account’s payments', ()
     expect(box('TR3:4')!.check).toContain('US$3,000.00');
     expect(notices()).toEqual([['Dividends to check', true]]);
   });
+
+  it('is said beside the box its payments are in: a country’s, not box 4', async () => {
+    await store.addTransactions([tx('platform', '2025-07-01', 600, { category: 'investment-income', description: 'Dividend · US0000000002', raw: { Action: 'Dividend (Dividend)', ISIN: 'US0000000002' } })], 'test');
+    await store.addFigures([fig('dividends_paid', 3000, { accountId: 'platform', ...whole })], 'test');
+    expect(box('SA106:USA:B')).toMatchObject({ state: 'check', value: 600, check: expect.stringContaining('US$3,000.00') as string });
+    expect(box('TR3:4')!.check).toBeUndefined();
+  });
 });
 
 it('“None” in TR 3 box 2 is no answer to US$9,000 of interest, until box 1 or box 3 has it', async () => {
@@ -725,7 +734,7 @@ describe('the pension allowance and the band', () => {
 
   it('and so do those of a foreign company, until its country’s row has yours', async () => {
     await pay();
-    await store.addTransactions([platformDividend('US0000000001', '2025-07-01', 500_000)], 'test');
+    await store.addTransactions([platformDividend('US0000000002', '2025-07-01', 500_000)], 'test');
     await put('TR3:4', null);
     expect(taper()).toHaveLength(1);
     await put('SA106:USA:B', 375_000);
@@ -768,6 +777,195 @@ describe('the pension allowance and the band', () => {
     // One a job’s P60 covers is in its pay, not beside it.
     await store.addFigures([p60('gross_pay', 40_000, { currency: 'GBP', payer: 'Example Ltd' })], 'test');
     expect(lines().map((l) => l.amount)).toEqual([40_000, 300_000]);
+  });
+});
+
+describe('a country’s dividends with a document to check', () => {
+  const alone = async () => {
+    await store.setAccounts([acct('platform', 'gia', 'GBP', { openedOn: ty.start })]);
+    await store.addFigures([dated('dividends_paid', 10_000, { currency: 'GBP', payer: 'Example Holdings Inc', label: 'Dividend US0000000002', date: '2025-07-01' })], 'test');
+    await answerAll();
+  };
+  const blockers = () => ret().readiness.blockers.map((b) => b.key);
+  const inPounds = (isin: string, date: string, amount: number) => tx('platform', date, amount, { category: 'investment-income', description: `Dividend · ${isin}`, raw: { Action: 'Dividend (Dividend)', ISIN: isin } });
+
+  it('£10,000 of US dividends whose payment is not in the data hold the return back, said once', async () => {
+    await alone();
+    expect(box('SA106:USA:B')).toMatchObject({ state: 'check', value: null, check: expect.stringContaining('£10,000.00 (Dividend US0000000002, Example Holdings Inc, 1 Jul 2025) is not counted') as string });
+    expect(ret().readiness.ready).toBe(false);
+    expect(blockers()).toEqual(['SA106:USA:B']);
+    await put('SA106:USA:B', 10_000);
+    expect(ret().readiness.ready).toBe(true);
+  });
+
+  it('and beside £600 that is counted, or once another country’s is given', async () => {
+    await alone();
+    await store.addTransactions([inPounds('US0000000002', '2025-08-01', 600)], 'test');
+    expect(box('SA106:USA:B')).toMatchObject({ state: 'check', value: 600 });
+    expect(blockers()).toEqual(['SA106:USA:B']);
+    await store.addFigures([dated('dividends_paid', 700, { currency: 'GBP', payer: 'Example AG', label: 'Dividend DE0000000009', date: '2025-07-01' })], 'test');
+    expect(blockers()).toEqual(['SA106:USA:B', 'SA106:DEU:B']);
+    await put('SA106:DEU:B', 700);
+    expect(blockers()).toEqual(['SA106:USA:B']);
+  });
+});
+
+describe('whose dividend a voucher is', () => {
+  const voucher = async (extra: Partial<Figure>) => {
+    for (const f of [...store.figures]) await store.deleteFigure(f.id, 'test');
+    await store.addFigures([fig('dividends_paid', 10_000, { currency: 'GBP', payer: 'Example Studio Ltd', date: '2025-07-01', ...extra })], 'test');
+    return { uk: box('TR3:4')!.value, foreign: ret().pages.flatMap((p) => p.boxes).filter((b) => /^SA106:.*:B$/.test(b.key)).map((b) => b.key), q5: box('TR2:Q5')!.value };
+  };
+  const uk = { uk: 10_000, foreign: [], q5: false };
+
+  it('its number is no ISIN, wherever it is printed: the dividend stays in TR 3 box 4', async () => {
+    // INV202507009 has a right check digit, by chance, and IN is India.
+    for (const ref of ['DIV202507001', 'INV202507001', 'INV202507009', 'EXAMPLE-07']) {
+      expect(await voucher({ payerReference: ref }), ref).toEqual(uk);
+      expect(await voucher({ label: `Dividend voucher ${ref}` }), ref).toEqual(uk);
+      expect(await voucher({ attributes: { voucher: ref } }), ref).toEqual(uk);
+    }
+    // Nor is a code of the right shape with a wrong check digit, or two letters that are no country's.
+    for (const code of ['US0000000001', 'ZZ0000000004']) expect(await voucher({ label: `Dividend ${code}` }), code).toEqual(uk);
+  });
+
+  it('an ISIN is: the one it gives as that, over any other printed', async () => {
+    const of = (country: string) => ({ uk: null, foreign: [`SA106:${country}:B`], q5: true });
+    expect(await voucher({ label: 'Dividend US0000000002', payerReference: 'INV202507001' })).toEqual(of('USA'));
+    expect(await voucher({ payerReference: 'CA0000000004' })).toEqual(of('CAN'));
+    expect(await voucher({ label: 'Dividend US0000000002', attributes: { isin: 'DE0000000009' } })).toEqual(of('DEU'));
+    expect(await voucher({ label: 'Dividend GB0000000009' })).toEqual(uk);
+    // One on an account, for some days, is about its share all the same.
+    expect(await voucher({ label: 'Dividend US0000000002', accountId: 'platform', periodStart: '2025-04-06', periodEnd: '2025-07-01' })).toEqual(of('USA'));
+    // Two, and neither given as the share’s own: it does not say.
+    expect(await voucher({ label: 'US0000000002 and DE0000000009' })).toEqual(uk);
+  });
+
+  it('isIsin takes a country, nine letters or digits, and the check digit they give', () => {
+    // The standard’s own worked example has letters throughout.
+    for (const good of ['AU0000XVGZA3', 'US0000000002', 'CA0000000004', 'DE0000000009', 'GB0000000009']) expect(isIsin(good), good).toBe(true);
+    for (const bad of ['AU0000XVGZA4', 'US0000000001', 'DIV202507001', 'DIV202507000', 'us0000000002', 'US000000002', 'US00000000022', '']) expect(isIsin(bad), bad).toBe(false);
+    fc.assert(
+      fc.property(fc.constantFrom('US', 'FR', 'JP', 'KY'), fc.stringMatching(/^[A-Z0-9]{9}$/), (country, body) => {
+        expect([...'0123456789'].filter((d) => isIsin(country + body + d))).toHaveLength(1);
+      }),
+      { seed: 20261223 },
+    );
+  });
+});
+
+it('a certificate in dollars may be for interest paid in pounds: it is not added to it', async () => {
+  await store.setAccounts([acct('saver', 'savings', 'GBP', { openedOn: ty.start })]);
+  await store.addTransactions([tx('saver', '2025-07-01', 75, { category: 'interest' })], 'test');
+  await store.addFigures([dated('interest_paid', 100, { payer: 'Example Bank', ...whole })], 'test');
+  // With no rate it is in no figure, and said as that.
+  expect(interestOf(store, ty)).toMatchObject({ minor: 7500, unsure: [], left: { figures: [{ amount: 100 }] } });
+  expect(leftOut()).toEqual(['interest']);
+  await rate(0.75);
+  expect(interestOf(store, ty).minor).toBe(7500);
+  expect(box('TR3:2')).toMatchObject({ state: 'check', value: 75, check: expect.stringContaining('US$100.00 (interest_paid, Example Bank, 6 Apr 2025 – 5 Apr 2026) is not counted: it names no tax year and no account, and may be for payments on saver that are in your data') as string });
+  // Beside a statement in pounds that may be the same account’s, too.
+  await store.addFigures([fig('interest_paid', 75, { currency: 'GBP', accountId: 'saver', ...whole })], 'test');
+  expect(interestOf(store, ty)).toMatchObject({ minor: 7500, unsure: [{ figure: { amount: 100 } }] });
+});
+
+it('dollar payments a statement in pounds stands for are said to be counted with it, not left out', async () => {
+  await store.setAccounts([acct('broker', 'gia', 'USD', { openedOn: ty.start })]);
+  await store.addTransactions([platformDividend('US0000000002', '2025-07-01', 2000), platformDividend('GB0000000009', '2025-07-02', 100)], 'test');
+  await store.addFigures([fig('dividends_paid', 1050, { currency: 'GBP', accountId: 'broker', label: 'Dividends for the year', ...whole })], 'test');
+  await answerAll();
+  expect(box('TR3:4')).toMatchObject({ state: 'check', value: 1050 });
+  const text = ret().readiness.blockers.find((b) => b.key.startsWith('currency:'))!.text;
+  expect(text).toBe('Dividends from USA in USD (US$2,000.00 in, broker) are counted in TR 3 box 4, with the rest of the statement they are in (Dividends for the year, £1,050.00), and belong on the Foreign page. USD has no exchange rate in Settings to say how much of it they are. Add one, or enter them, before the tax taken off, in pounds in column B for USA on the Foreign page, and take them out of TR 3 box 4.');
+  expect(box('SA106:USA:B')!.check).toBe('US$2,000.00 in, broker: not in this box but in TR 3 box 4, with the rest of the statement they are in (Dividends for the year, £1,050.00), as USD has no exchange rate in Settings.');
+  // They are in the year’s dividends: nothing else is not counted, here or in the band.
+  expect(sa().mayNeedToFile.map((m) => m.reason)).toEqual(['Dividends over the dividend allowance']);
+  expect(allowances(store, YEAR, NOW).taxBand.notes.join(' ')).not.toContain('dividends in USD');
+  expect(JSON.stringify([ret().readiness, sa().sections, sa().checklist])).not.toContain('none of these figures');
+  await put('SA106:USA:B', 1000);
+  expect(ret().readiness.blockers.map((b) => b.key)).toEqual(['TR3:4']);
+  await put('TR3:4', 50);
+  expect(ret().readiness.ready).toBe(true);
+});
+
+it('the pension note says what is not counted and how to settle it, in whole sentences', async () => {
+  const note = () => allowances(store, YEAR, NOW).pension.notes.find((x) => x.includes('The tapered annual allowance may apply'))!;
+  const start = 'The tapered annual allowance may apply (down to £10,000) if the rest of your income takes you over the £200,000 threshold: your income is';
+  await store.addFigures([p60('gross_pay', 190_000, { currency: 'GBP' }), dated('interest_paid', 90_000, { currency: 'GBP', payer: 'Example Bank', date: '2025-07-01' })], 'test');
+  expect(note()).toBe(`${start} not all known (at least £190,000, without interest on a document to check). Give the rest in pounds on its return to settle it.`);
+  await store.addFigures([fig('other_income', 500)], 'test');
+  expect(note()).toBe(`${start} not all known (at least £190,000, without income in USD, which has no exchange rate; interest on a document to check). Give the rest in pounds on its return, or add its exchange rate, to settle it.`);
+});
+
+describe('whatever documents and payments there are', () => {
+  /** The store with other figures, payments, rates and answers, in memory. */
+  const scene = (x: { figures: Figure[]; rows: Transaction[]; fx: Record<string, number>; entries: Record<string, ReturnEntry> }): Store =>
+    new Proxy(store, {
+      get(target, key) {
+        if (key === 'figures') return x.figures;
+        if (key === 'transactions') return (id?: string) => (id ? x.rows.filter((t) => t.accountId === id) : x.rows);
+        if (key === 'settings') return { ...target.settings, fx: x.fx };
+        if (key === 'taxReturn') return (label: string) => (label === YEAR ? { id: '2025-26', taxYear: YEAR, entries: x.entries, updatedAt: stamp } : undefined);
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === 'function' ? (value.bind(target) as unknown) : value;
+      },
+    });
+  const mine = (value: ReturnEntry['value']): ReturnEntry => ({ value, updatedAt: stamp });
+  const COUNTRY: Record<string, string> = { US0000000002: 'USA', DE0000000009: 'DEU' };
+  const dividendBox = (isin: string | undefined) => (COUNTRY[isin ?? ''] ? `SA106:${COUNTRY[isin!]}:B` : 'TR3:4');
+  const homeOfRow = (t: Transaction) => dividendBox(String(t.raw?.['ISIN']));
+  const homeOf = (f: Figure) => (f.kind === 'interest_paid' ? 'TR3:2' : dividendBox(/[A-Z]{2}\d{10}/.exec(f.label)?.[0]));
+
+  const day = fc.constantFrom('2025-03-01', '2025-04-05', '2025-04-06', '2025-06-30', '2025-07-01', '2025-09-30', '2025-12-31', '2026-04-05', '2026-04-06', '2026-06-30');
+  const days = fc.oneof(
+    { weight: 2, arbitrary: day.map((date): Partial<Figure> => ({ date })) },
+    { weight: 3, arbitrary: fc.tuple(day, day).map(([a, b]): Partial<Figure> => (a === b ? { date: a } : { periodStart: a < b ? a : b, periodEnd: a < b ? b : a })) },
+    { weight: 1, arbitrary: fc.constant<Partial<Figure>>(whole) },
+  );
+  const currency = fc.constantFrom('GBP', 'GBP', 'USD');
+  const document = fc.record({ kind: fc.constantFrom('interest_paid' as const, 'dividends_paid' as const, 'dividends_paid' as const), amount: fc.constantFrom(600, 900, 1300, 10_000), currency, isin: fc.constantFrom('US0000000002', 'DE0000000009', 'GB0000000009', 'INV202507009', ''), account: fc.constantFrom(undefined, undefined, 'platform', 'broker'), payer: fc.constantFrom('Example Alpha', 'Example Beta'), named: fc.boolean(), days }).map(
+    (d) => (d.named ? fig : dated)(d.kind, d.amount, { currency: d.currency, payer: d.payer, label: d.kind === 'interest_paid' ? 'Interest' : `Dividend ${d.isin}`, ...(d.account ? { accountId: d.account } : {}), ...d.days }),
+  );
+  const payment = fc.record({ dollars: fc.boolean(), interest: fc.boolean(), date: fc.constantFrom('2025-04-06', '2025-07-01', '2025-12-31', '2026-04-05'), amount: fc.constantFrom(600, 900), isin: fc.constantFrom('US0000000002', 'GB0000000009') }).map((r) =>
+    tx(r.dollars ? 'broker' : 'platform', r.date, r.amount, { currency: r.dollars ? 'USD' : 'GBP', category: 'investment-income', ...(r.interest ? { description: 'INTEREST ON CASH' } : { description: `Dividend · ${r.isin}`, raw: { Action: 'Dividend (Dividend)', ISIN: r.isin } }) }),
+  );
+  const given = fc.uniqueArray(fc.constantFrom('TR3:2', 'TR3:4', 'TR3:5', 'SA106:USA:B', 'SA106:USA:C', 'SA106:DEU:B'), { maxLength: 6 });
+
+  it('no return is ready with a document to check, or money with no rate, that no box of its own has your figure for', async () => {
+    await store.setAccounts([acct('platform', 'gia', 'GBP', { openedOn: ty.start }), acct('broker', 'gia', 'USD', { openedOn: ty.start })]);
+    const seen = { held: 0, settled: 0, clear: 0 };
+    fc.assert(
+      fc.property(fc.array(document, { minLength: 1, maxLength: 3 }), fc.array(payment, { maxLength: 3 }), fc.boolean(), given, (figures, rows, hasRate, boxes) => {
+        const entries: Record<string, ReturnEntry> = Object.fromEntries(boxes.map((k) => [k, mine(250)]));
+        const s = scene({ figures, rows, fx: hasRate ? { USD: 0.75 } : {}, entries });
+        const view = () => taxReturn(s, YEAR, undefined, NOW)!;
+        for (let k = 0; k < 3; k++) for (const q of view().questions) if (q.state === 'unanswered') entries[q.key] = mine(q.choices ? q.choices[0]!.value : q.key.startsWith('q:exchange-rate'));
+        const r = view();
+        const [interest, dividends] = [interestOf(s, ty), dividendsOf(s, ty)];
+        const open = [
+          ...interest.unsure.map((u) => homeOf(u.figure)),
+          // One passed over for its payments is wherever they are.
+          ...dividends.unsure.flatMap((u) => dividends.held.get(u.figure)?.map(homeOfRow) ?? [homeOf(u.figure)]),
+          ...interest.left.figures.map(homeOf),
+          ...interest.left.rows.map(() => 'TR3:2'),
+          // A statement whose payments say whose it is is theirs.
+          ...dividends.left.figures.filter((f) => !dividends.held.has(f)).map(homeOf),
+          ...dividends.left.rows.map(homeOfRow),
+        ];
+        const waiting = open.filter((k) => !boxes.includes(k as (typeof boxes)[number]));
+        if (waiting.length) {
+          seen.held++;
+          expect(r.readiness.ready, `waiting for ${waiting.join(', ')}`).toBe(false);
+        }
+        if (r.readiness.ready) {
+          seen[open.length ? 'settled' : 'clear']++;
+          expect(r.pages.filter((p) => p.id !== 'TR2').flatMap((p) => p.boxes).filter((b) => b.state === 'check' || b.state === 'missing').map((b) => b.key)).toEqual([]);
+        }
+      }),
+      { seed: 20261223, numRuns: 600 },
+    );
+    // Each outcome was tried, so none of this holds for want of a case.
+    for (const [what, count] of Object.entries(seen)) expect(count, what).toBeGreaterThan(20);
   });
 });
 
