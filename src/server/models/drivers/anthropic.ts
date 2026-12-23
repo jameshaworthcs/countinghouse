@@ -8,7 +8,7 @@ import type { ModelDescriptor, ProviderMeta } from '../../../shared/providers';
 import { CLAUDE_MODELS, EFFORTS } from '../../../shared/tasks';
 import { apiModelId } from '../../ingest/claude-api';
 import { stopSignal } from '../../sessions';
-import { originDestinationKey, resolveUrlLocality, type LookupAllFn } from '../config';
+import { insecureTransport, originDestinationKey, resolveUrlLocality, type LookupAllFn } from '../config';
 import { ProviderFailedError, ProviderUnavailableError, type ModelProvider, type ProviderStatus, type UnifiedModelRequest, type UnifiedModelResult } from '../types';
 
 const DEFAULT_PRICES_USD_PER_MTOK: Record<string, [number, number]> = {
@@ -81,7 +81,11 @@ export class AnthropicApiProvider implements ModelProvider {
   }
 
   async status(opts: { force?: boolean } = {}): Promise<ProviderStatus> {
-    if (this.baseUrl) await this.resolveLocality(Boolean(opts.force));
+    if (this.baseUrl) {
+      await this.resolveLocality(Boolean(opts.force));
+      const refused = insecureTransport(this.baseUrl, this.meta.locality);
+      if (refused) return { available: false, detail: refused };
+    }
     if (this.apiKey) {
       return { available: true, detail: this.baseUrl ? `Configured at ${new URL(this.baseUrl).host}` : 'ANTHROPIC_API_KEY is set' };
     }
@@ -105,6 +109,11 @@ export class AnthropicApiProvider implements ModelProvider {
 
   async run(req: UnifiedModelRequest): Promise<UnifiedModelResult> {
     if (!this.apiKey) throw new ProviderUnavailableError('No ANTHROPIC_API_KEY is set for the Claude API.');
+    if (this.baseUrl && new URL(this.baseUrl).protocol !== 'https:') {
+      await this.resolveLocality();
+      const refused = insecureTransport(this.baseUrl, this.meta.locality);
+      if (refused) throw new ProviderUnavailableError(`${this.meta.label}: ${refused}`);
+    }
     const baseFetch = req.fetch ?? globalThis.fetch;
     // Reject HTTP redirects (307/308) so prompts and attachments never leave the approved origin.
     const safeFetch: typeof fetch = (input, init) => baseFetch(input, { ...init, redirect: 'error' });

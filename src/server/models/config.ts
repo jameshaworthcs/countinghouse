@@ -13,6 +13,9 @@
 // - Derives external `destinationKey` from the normalized URL origin (`origin:<host>`), never from
 //   operator-supplied display labels, and reserves built-in destination labels/keys so declarative
 //   entries can never inherit another destination's consent or same-destination swaps.
+// - Refuses plain `http://` to anywhere outside the owner's own machines: what is sent, and the key it is
+//   sent with, could be read on the way. A name that may be local (`isLocalName`) is allowed here and
+//   refused when used if DNS says otherwise (`insecureTransport`, the drivers).
 // - Declarative `acp` entries have `personalEligible: false` until hardened isolation is verified.
 
 import { lookup as dnsLookup } from 'node:dns/promises';
@@ -93,6 +96,24 @@ export async function resolveUrlLocality(urlStr: string, lookupFn: LookupAllFn =
   } catch {
     return 'external';
   }
+}
+
+/** Names only a private network gives out, so whether one is local is for DNS to say when it is used. */
+const LOCAL_NAME = /^[^.]+$|\.(?:local|localhost|lan|internal|home\.arpa|ts\.net)$/i;
+const isLocalName = (host: string) => !isIP(host) && LOCAL_NAME.test(host.replace(/\.$/, ''));
+
+/** Why this endpoint may not be used: plain http to an address that is not the owner's own. */
+export function insecureTransport(urlStr: string, locality: 'local' | 'external'): string | undefined {
+  const url = new URL(urlStr);
+  if (locality === 'local' || url.protocol === 'https:') return undefined;
+  return `${url.host} is not on this machine or your own network, so it must be reached over https (http is only for loopback, private and tailnet addresses).`;
+}
+
+/** The same when the providers file is read, before any DNS: a name that may be local waits until it is used. */
+function assertSecureTransport(urlStr: string, locality: 'local' | 'external'): void {
+  if (isLocalName(new URL(urlStr).hostname.replace(/^\[|\]$/g, ''))) return;
+  const why = insecureTransport(urlStr, locality);
+  if (why) throw new Error(`Provider baseUrl refused: ${why}`);
 }
 
 export function originDestinationKey(urlStr: string, locality: 'local' | 'external'): string {
@@ -256,6 +277,7 @@ export function buildProvidersFromEntries(entries: ProviderConfigEntry[], env: N
       assertSafeHeaders(entry.headers);
       assertSafeEnvName(entry.apiKeyEnv);
       const locality = classifyUrlLocality(entry.baseUrl);
+      assertSecureTransport(entry.baseUrl, locality);
       const host = new URL(entry.baseUrl).host;
       const destination = locality === 'local' ? 'this machine' : (entry.destination ?? host);
       const destinationKey = originDestinationKey(entry.baseUrl, locality);
@@ -292,6 +314,7 @@ export function buildProvidersFromEntries(entries: ProviderConfigEntry[], env: N
       assertSafeDestinationLabel(entry.destination);
       assertSafeEnvName(entry.apiKeyEnv);
       const locality = classifyUrlLocality(entry.baseUrl);
+      assertSecureTransport(entry.baseUrl, locality);
       const host = new URL(entry.baseUrl).host;
       const destination = locality === 'local' ? 'this machine' : (entry.destination ?? host);
       const destinationKey = originDestinationKey(entry.baseUrl, locality);

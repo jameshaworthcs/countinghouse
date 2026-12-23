@@ -83,6 +83,50 @@ describe('URL-derived locality classification', () => {
   });
 });
 
+describe('plain http', () => {
+  const entry = (baseUrl: string) => ({ id: 'gpu', label: 'GPU', driver: 'openai-compat', baseUrl }) as const;
+  const anthropic = (baseUrl: string) => ({ id: 'gateway', label: 'Gateway', driver: 'anthropic', baseUrl, apiKeyEnv: 'TEST_KEY' }) as const;
+
+  it('is refused in the providers file for anywhere outside your own machines', () => {
+    for (const url of ['http://api.example.com/v1', 'http://93.184.216.34/v1', 'http://169.254.169.254/v1', 'http://ts.net.example.com/v1', 'http://[2001:db8::1]/v1']) {
+      expect(() => buildProvidersFromEntries([entry(url)]), url).toThrow(/must be reached over https/);
+      expect(() => buildProvidersFromEntries([anthropic(url)]), url).toThrow(/must be reached over https/);
+    }
+    for (const url of ['https://api.example.com/v1', 'http://127.0.0.1:11434/v1', 'http://localhost:8000/v1', 'http://10.0.0.5/v1', 'http://192.168.1.50/v1', 'http://100.64.0.2:8080/v1', 'http://[fd00::1]:8080/v1']) {
+      expect(buildProvidersFromEntries([entry(url), anthropic(url)]), url).toHaveLength(2);
+    }
+    // A name only your own network gives out is for DNS to settle.
+    for (const url of ['http://workstation:8080/v1', 'http://workstation.local/v1', 'http://gpu.example.ts.net/v1']) expect(buildProvidersFromEntries([entry(url)]), url).toHaveLength(1);
+  });
+
+  it('is refused when used if a local-looking name turns out not to be', async () => {
+    let sent = 0;
+    const provider = (address: string | null) =>
+      new OpenAiCompatProvider({
+        id: 'gpu',
+        label: 'GPU',
+        destination: 'gpu',
+        destinationKey: 'origin:http://gpu.example.ts.net',
+        locality: 'external',
+        billing: 'local',
+        baseUrl: 'http://gpu.example.ts.net/v1',
+        lookup: () => (address ? Promise.resolve([{ address, family: 4 }]) : Promise.reject(new Error('no such name'))),
+        fetch: () => {
+          sent++;
+          return Promise.resolve(new Response(JSON.stringify({ data: [], choices: [{ message: { content: 'hello' } }] }), { headers: { 'content-type': 'application/json' } }));
+        },
+      });
+    const req = { providerId: 'gpu', model: 'm', task: 'research', privacy: 'public', systemPrompt: 's', prompt: 'p' } as const;
+    for (const address of ['93.184.216.34', null]) {
+      expect(await provider(address).status()).toMatchObject({ available: false, detail: expect.stringContaining('must be reached over https') as string });
+      await expect(provider(address).run(req)).rejects.toThrow(/must be reached over https/);
+    }
+    expect(sent).toBe(0);
+    expect((await provider('100.64.0.2').run(req)).text).toBe('hello');
+    expect(sent).toBe(1);
+  });
+});
+
 describe('FINANCE_PROVIDERS_FILE validation and security invariants', () => {
   let dir: string;
 

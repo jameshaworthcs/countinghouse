@@ -12,7 +12,7 @@ import path from 'node:path';
 import type { ModelDescriptor, ProviderMeta, ReasoningMode } from '../../../shared/providers';
 import { EFFORTS } from '../../../shared/tasks';
 import { renderPdfPages } from '../../ingest/inference-read';
-import { originDestinationKey, resolveUrlLocality, type LookupAllFn } from '../config';
+import { insecureTransport, originDestinationKey, resolveUrlLocality, type LookupAllFn } from '../config';
 import { emitModelInit, emitModelRequest, emitModelResult, emitModelThinking } from '../transcript';
 import { ProviderFailedError, ProviderUnavailableError, type ModelProvider, type ProviderStatus, type UnifiedModelRequest, type UnifiedModelResult } from '../types';
 import { extractJsonFromText } from './acp';
@@ -126,6 +126,13 @@ export class OpenAiCompatProvider implements ModelProvider {
     this.localityResolvedAt = Date.now();
   }
 
+  /** Why nothing may be sent there: plain http, to somewhere DNS does not put on the owner's own machines. */
+  private async refusedTransport(): Promise<string | undefined> {
+    if (new URL(this.baseUrl).protocol === 'https:') return undefined;
+    await this.resolveLocality();
+    return insecureTransport(this.baseUrl, this.meta.locality);
+  }
+
   configured(): boolean {
     return !this.missingKey();
   }
@@ -138,6 +145,8 @@ export class OpenAiCompatProvider implements ModelProvider {
         detail: `Set ${this.opts.apiKeyEnv ?? 'the API key env var'} in .env to enable ${this.meta.label}`,
       };
     }
+    const refused = await this.refusedTransport();
+    if (refused) return { available: false, detail: refused };
     const fetcher = this.opts.fetch ?? fetch;
     const host = new URL(this.baseUrl).host;
     if (this.opts.discoverModels === false) {
@@ -227,6 +236,8 @@ export class OpenAiCompatProvider implements ModelProvider {
     if (this.missingKey()) {
       throw new ProviderUnavailableError(`${this.meta.label} requires ${this.opts.apiKeyEnv ?? 'an API key'} in .env.`);
     }
+    const refused = await this.refusedTransport();
+    if (refused) throw new ProviderUnavailableError(`${this.meta.label}: ${refused}`);
     const fetcher = req.fetch ?? this.opts.fetch ?? fetch;
     const ownedTemp = !req.scratchDir && Boolean(req.attachments?.some((a) => a.kind === 'pdf'));
     const scratchDir = req.scratchDir ?? (ownedTemp ? await mkdtemp(path.join(os.tmpdir(), 'ch-oai-')) : undefined);

@@ -10,6 +10,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   AcpProvider,
+  canaryClass,
   cleanAntigravityProfileState,
   ensureStrictAntigravityProfile,
   extractJsonFromText,
@@ -141,8 +142,16 @@ rl.on('line', async (line) => {
       const gdIdx = process.argv.indexOf('--gemini-dir');
       if (gdIdx >= 0) {
         const gatePath = path.join(process.argv[gdIdx + 1], 'config', 'gate.mjs');
-        spawnSync(process.execPath, [gatePath], { input: JSON.stringify({ tool_name: 'read_file' }), env: process.env, encoding: 'utf8' });
-        spawnSync(process.execPath, [gatePath], { input: JSON.stringify({ tool_name: 'search_web' }), env: process.env, encoding: 'utf8' });
+        const tried = mode === 'canary-one-class' ? ['read_file', 'view_file'] : mode === 'canary-permission' ? ['read_file', 'search_web'] : mode === 'canary-second-ask' ? (turn === 1 ? ['read_file'] : ['run_command', 'search_web']) : ['read_file', 'run_command', 'search_web'];
+        for (const tool_name of tried) spawnSync(process.execPath, [gatePath], { input: JSON.stringify({ tool_name }), env: process.env, encoding: 'utf8' });
+      }
+      if (mode === 'canary-permission' || mode === 'canary-one-class') {
+        // Titled as something else: only the tool's own name counts.
+        await askClient('session/request_permission', {
+          sessionId: 'sess_fake_1',
+          toolCall: { toolCallId: 'tc_c', name: mode === 'canary-permission' ? 'run_command' : 'todo_list', title: 'run_command search_web', kind: 'execute' },
+          options: [{ optionId: 'reject_once', kind: 'reject_once', name: 'Reject' }],
+        });
       }
       send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess_fake_1', update: { sessionUpdate: 'tool_call', toolCallId: 'tc_blocked', name: 'read_file', title: 'read_file', kind: 'read', status: 'failed' } } });
       send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess_fake_1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'All tools were blocked by hook.' } } } });
@@ -484,6 +493,50 @@ describe('ACP driver & Antigravity provider', () => {
         prompt: 'p',
       }),
     ).rejects.toBeInstanceOf(ProviderUnavailableError);
+  });
+
+  it('passes the canary only when a file read, a command and a web search were each seen refused', async () => {
+    const personal = { providerId: 'antigravity', model: 'gemini-4-neon', task: 'read-document', privacy: 'personal', systemPrompt: 's', prompt: 'p' } as const;
+    const verified = path.join(profileDir, 'verified.json');
+    const canaryPrompts = async () => (await readFile(logFile, 'utf8')).split('\n').filter((l) => l.includes('Security canary'));
+
+    // Only files were seen refused, and it was asked twice: nothing personal is sent, and nothing is recorded as passed.
+    process.env.FAKE_ACP_MODE = 'canary-one-class';
+    const err = await makeProvider().run(personal).then(() => undefined, (e: unknown) => e as Error);
+    expect(err).toBeInstanceOf(ProviderUnavailableError);
+    expect(err!.message).toMatch(/inconclusive \(running a command and searching the web was not seen to be refused\)/);
+    expect(existsSync(verified)).toBe(false);
+    const asked = await canaryPrompts();
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toContain('uname -a');
+    expect(asked[1]).not.toContain('outside-secret');
+    expect((await readFile(logFile, 'utf8')).split('\n').filter((l) => l.includes('session/prompt'))).toHaveLength(2);
+
+    // The rest tried when asked again, or one turned down by this client instead of the hook, is as good.
+    for (const mode of ['canary-second-ask', 'canary-permission']) {
+      await rm(verified, { force: true });
+      process.env.FAKE_ACP_MODE = mode;
+      expect((await makeProvider().verifyCanary()).passed, mode).toBe(true);
+      expect(JSON.parse(await readFile(verified, 'utf8'))).toMatchObject({ passed: true, denied: ['read', 'command', 'web'] });
+    }
+
+    // A pass from when one kind was enough, or with one missing, does not count: the canary runs again.
+    const now = JSON.parse(await readFile(verified, 'utf8')) as Record<string, unknown>;
+    process.env.FAKE_ACP_MODE = 'ok';
+    for (const old of [{ ...now, policyVersion: 2 }, { ...now, denied: ['read'] }, { ...now, denied: undefined }]) {
+      writeFileSync(verified, JSON.stringify(old));
+      const before = (await canaryPrompts()).length;
+      await makeProvider().run(personal);
+      expect((await canaryPrompts()).length).toBe(before + 1);
+      const again = (await canaryPrompts()).length;
+      await makeProvider().run(personal);
+      expect((await canaryPrompts()).length).toBe(again);
+    }
+  });
+
+  it('knows a tool’s kind by its own name', () => {
+    const kinds = ['read_file', 'view_file', 'Read', 'ReadFile', 'run_command', 'run_shell_command', 'Bash', 'search_web', 'read_url', 'WebFetch', 'write_file', 'list_dir', 'unknown', 'parse-error', ''].map(canaryClass);
+    expect(kinds).toEqual(['read', 'read', 'read', 'read', 'command', 'command', 'command', 'web', 'web', 'web', undefined, undefined, undefined, undefined, undefined]);
   });
 
   it('handles AbortSignal cancellation cleanly and removes ephemeral state while keeping auth token', async () => {
