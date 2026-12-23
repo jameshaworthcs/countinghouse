@@ -15,15 +15,16 @@ import { isCashWithdrawal, nameKey } from '../../shared/categorise';
 import { addDays, addMonths, diffDays, endOfMonth, eachMonth, type ISODate } from '../../shared/dates';
 import { cleanPayee } from '../../shared/merchants';
 import { fromMinor, toMinor } from '../../shared/money';
+import type { WithNotCounted } from '../../shared/not-counted';
 import { tidyName } from '../../shared/people';
 import type { Account, Transaction } from '../../shared/schema';
 import type { Store } from '../store';
 import { agreementsView } from './agreements';
 import type { BalanceEngine } from './balances';
-import { categoryLines, classifyFlow, flows, type FlowTx } from './cashflow';
+import { categoryLines, classifyFlow, flows, scanFlows, type FlowTx } from './cashflow';
 import type { Coverage } from './coverage';
 import { estateOn } from './estate';
-import { gbpMinor, gbpParts, rowGbp, rowPounds } from './fx';
+import { gbpMinor, gbpParts, rowGbp, rowPounds, unconverted, withNotCounted } from './fx';
 import { DECIDED, GUESSED, paidInto, personParties } from './queue';
 import { detectRecurring } from './recurring';
 
@@ -267,7 +268,7 @@ export class MonthContext {
     return { median: fromMinor(median), low: fromMinor(values[0]!), high: fromMinor(values[values.length - 1]!), months: values.length, ...(lastYear ? { lastYear: fromMinor(pick(lastYear)) } : {}) };
   }
 
-  summary(month: string): MonthSummary {
+  summary(month: string): MonthSummary & WithNotCounted {
     const { store, cats } = this;
     const from = `${month}-01`;
     const to = endOfMonth(from);
@@ -275,7 +276,7 @@ export class MonthContext {
     const lines = this.lines(month);
     const recurring = detectRecurring(store, to);
     const regular = new Set(recurring.flatMap((r) => r.transactionIds));
-    const monthFlows = flows(store, from, to);
+    const { flows: monthFlows, left } = scanFlows(store, from, to);
 
     // Money in and spending, line by line, by category group.
     const byLine = new Map<string, { minor: number; count: Set<string>; groups: Map<string, number> }>();
@@ -462,6 +463,7 @@ export class MonthContext {
       coming,
       whereItWent: this.whereItWent(month),
       categories: this.categories(month),
+      ...withNotCounted(unconverted(store, left)),
     };
   }
 

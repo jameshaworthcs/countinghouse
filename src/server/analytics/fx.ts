@@ -4,7 +4,8 @@
 // is already in pounds (`amount`), whatever its `original` says, and is left as it is.
 
 import { fromMinor, toMinor } from '../../shared/money';
-import type { Account, Settings } from '../../shared/schema';
+import type { NotCounted, WithNotCounted } from '../../shared/not-counted';
+import type { Account, Figure, Settings } from '../../shared/schema';
 
 /** Pounds for one unit of a currency: 1 for GBP, the rate in Settings for another, null with none. */
 export function fxRate(currency: string, settings: Pick<Settings, 'fx'>): number | null {
@@ -59,7 +60,7 @@ export function toGbp(amount: number, account: InCurrency, fx: Rates): number | 
 
 /** The store, as adding up rows across its accounts needs it. */
 interface RowSource {
-  account(id: string): InCurrency | undefined;
+  account(id: string): (InCurrency & Pick<Account, 'name'>) | undefined;
   settings: Rates;
 }
 
@@ -72,7 +73,39 @@ export const rowPounds = (store: RowSource, t: { amount: number; accountId: stri
 /** The total of rows on any of a store's accounts, in pence. */
 export const sumGbp = (store: RowSource, rows: readonly { amount: number; accountId: string }[]): number => rows.reduce((s, t) => s + rowGbp(store, t), 0);
 
-/** Accounts in a currency Settings has no rate for: nothing on them counts in a figure in pounds. */
-export function withoutRate<T extends InCurrency>(accounts: readonly T[], fx: Rates): T[] {
-  return accounts.filter((a) => fxRate(a.currency, fx) === null);
+/** What a document's figure comes to in pence, from its own currency; 0 when that has no rate (`unconverted` says so). */
+export const figureGbp = (store: Pick<RowSource, 'settings'>, f: Pick<Figure, 'amount' | 'currency'>): number => gbpMinor(f, f, store.settings) ?? 0;
+
+/** The total of documents' figures, in pence. */
+export const sumFiguresGbp = (store: Pick<RowSource, 'settings'>, figures: readonly Pick<Figure, 'amount' | 'currency'>[]): number => figures.reduce((s, f) => s + figureGbp(store, f), 0);
+
+/** The rows and figures a figure in pounds leaves out, by currency: those Settings has no exchange rate for. */
+export function unconverted(store: RowSource, rows: readonly { amount: number; accountId: string }[], figures: readonly Pick<Figure, 'amount' | 'currency' | 'payer' | 'label'>[] = []): NotCounted[] {
+  const by = new Map<string, { count: number; in: number; out: number; where: Set<string> }>();
+  const add = (currency: string, amount: number, where: string) => {
+    if (fxRate(currency, store.settings) !== null) return;
+    const e = by.get(currency) ?? by.set(currency, { count: 0, in: 0, out: 0, where: new Set() }).get(currency)!;
+    e.count++;
+    if (amount >= 0) e.in += toMinor(amount);
+    else e.out += toMinor(amount);
+    e.where.add(where);
+  };
+  for (const t of rows) {
+    const account = store.account(t.accountId);
+    if (account) add(account.currency, t.amount, account.name);
+  }
+  for (const f of figures) add(f.currency, f.amount, f.payer ?? f.label);
+  return [...by].sort(([a], [b]) => a.localeCompare(b)).map(([currency, e]) => ({ currency, count: e.count, in: fromMinor(e.in), out: fromMinor(e.out), where: [...e.where] }));
+}
+
+/** For a response: the list when something is left out, nothing at all when not. */
+export const withNotCounted = (list: NotCounted[]): WithNotCounted => (list.length ? { notCounted: list } : {});
+
+/** The other currencies rows and figures are in that do have a rate: turned into pounds at that one rate, whatever their day. */
+export function ratesUsed(store: RowSource, rows: readonly { accountId: string }[], figures: readonly Pick<Figure, 'currency'>[] = []): { currency: string; rate: number }[] {
+  const currencies = new Set([...rows.map((t) => store.account(t.accountId)?.currency ?? 'GBP'), ...figures.map((f) => f.currency)]);
+  return [...currencies].sort().flatMap((currency) => {
+    const rate = currency === 'GBP' ? null : fxRate(currency, store.settings);
+    return rate === null ? [] : [{ currency, rate }];
+  });
 }

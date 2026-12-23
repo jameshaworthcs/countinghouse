@@ -21,7 +21,8 @@ Other parameters:
 
 - **Personal Savings Allowance:** £1,000 basic, £500 higher, £0 additional (since 2016/17).
 - **Starting rate for savings:** £5,000. It shrinks by £1 for every £1 of other income above the
-  personal allowance, and is gone at £17,570. It is kept at £5,000 to 2030/31.
+  personal allowance, and is gone at £17,570. Other income is all that is "not from savings or dividends"
+  (HMRC's technical note of 26 November 2025): pay, pensions, profits and rent. It is kept at £5,000 to 2030/31.
 - **Personal allowance:** £12,570 (from 2021/22). It tapers by £1 for every £2 of income over
   £100,000, and is frozen to 2030/31 (Budget 2025).
 - **Income tax (England, Wales, Northern Ireland), 2026/27:**
@@ -45,12 +46,12 @@ Other parameters:
   - from 2026/27, 10.75% basic, 35.75% higher and 39.35% additional (unchanged).
   - The dividend allowance is £500.
 - **Savings income tax rates:** from 2027/28, 24% basic, 44% higher, 49% additional, across the UK.
-  Budget 2025 had set 22%, 42% and 47% (Finance Act 2026 s7); Budget 2026 raised them two points more,
-  to be legislated in Finance Bill 2026-27.
+  Budget 2025 had set 22%, 42% and 47%, which Finance Act 2026 legislated; Budget 2026 raised them two
+  points more. The 24%, 44% and 49% await Finance Bill 2026-27.
 - **Property income** (`propertyTaxRates`):
   - to 2026/27, taxed with pay at the same rates;
   - from 2027/28, 24% basic, 44% higher, 49% additional in England, Wales and Northern Ireland (Budget
-    2026, as for savings). It is stacked above other non-savings income and below savings and dividends;
+    2026, as for savings, and awaiting Finance Bill 2026-27: Finance Act 2026 s7 has 22%, 42% and 47%). It is stacked above other non-savings income and below savings and dividends;
   - Scotland and Wales can set their own. The Scottish Budget of 3 December 2026 proposed 25%, 26%, 27%,
     48%, 51% and 54% for 2027/28. Until they are resolved the app keeps a Scottish taxpayer's property
     income at the Scottish rates for pay, which would be too low if they pass;
@@ -1003,7 +1004,8 @@ Checked 23 December 2026:
 - gov.scot, [Scottish Income Tax rates and bands: 2026 to 2027](https://www.gov.scot/publications/scottish-income-tax-rates-and-bands/pages/2026-to-2027/) and [2027 to 2028](https://www.gov.scot/publications/scottish-income-tax-rates-and-bands/pages/2027-to-2028/) (proposed, with separate rates for property income)
 - GOV.UK, [Business Asset Disposal Relief](https://www.gov.uk/business-asset-disposal-relief) (10%, 14% and 18% by the day of disposal)
 - GOV.UK, [Work out your tapered annual allowance](https://www.gov.uk/guidance/pension-schemes-work-out-your-tapered-annual-allowance) (threshold and adjusted income), [Check if you have unused annual allowances](https://www.gov.uk/guidance/check-if-you-have-unused-annual-allowances-on-your-pension-savings) (three years, the earliest first) and [Money purchase annual allowance](https://www.gov.uk/guidance/money-purchase-annual-allowance-split-pension-input-periods) (£10,000, with no carry-forward)
-- Not on the pages read: that an earlier year's own excess draws on the years before it, and that the year's own allowance goes first, rest on FA 2004 s228A as known; whether property income uses up the starting rate for savings rests on ITA 2007 s12 as known (it is not savings income). Worth a check against the current text
+- legislation.gov.uk, [FA 2004 s228A(3)–(7)](https://www.legislation.gov.uk/ukpga/2004/12/section/228A) and HMRC's [PTM055100](https://www.gov.uk/hmrc-internal-manuals/pensions-tax-manual/ptm055100): the current year's allowance first, then the earliest year's; an earlier year's own excess has already used up what came before it; a year counts only if you were a member of a scheme in it; a tapered year's unused amount is of its reduced allowance. The technical note above gives the starting rate for savings to those with "up to £17,570 of income not from savings or dividends", so rent uses it up. Both rules were also confirmed by the specialist review of this change
+- legislation.gov.uk, [Finance Act 2026 s7](https://www.legislation.gov.uk/ukpga/2026/11/section/7) (property rates for 2027/28 as enacted: 22%, 42% and 47%, until Finance Bill 2026-27 raises them) and [s8](https://www.legislation.gov.uk/ukpga/2026/11/section/8) (Scottish and Welsh property rates)
 
 Checked 26 November 2026 (companies: periods and deadlines):
 

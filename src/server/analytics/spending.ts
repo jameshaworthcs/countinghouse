@@ -5,10 +5,12 @@ import { CategoryIndex } from '../../shared/categories';
 import { addDays, addMonths, diffDays, endOfMonth, formatDate, monthKey, startOfMonth, today, weekday, eachMonth, type ISODate } from '../../shared/dates';
 import { cleanPayee } from '../../shared/merchants';
 import { formatMoney, formatPercent, fromMinor } from '../../shared/money';
+import type { WithNotCounted } from '../../shared/not-counted';
 import { taxYearOf } from '../../shared/uk';
 import type { Store } from '../store';
-import { categoryBreakdown, flows } from './cashflow';
+import { categoryBreakdown, flows, scanFlows } from './cashflow';
 import { Coverage, type JointCoverage } from './coverage';
+import { unconverted, withNotCounted } from './fx';
 import { detectRecurring } from './recurring';
 
 /** Thresholds for the computed signals (docs/FORMULAS.md §10). */
@@ -93,10 +95,11 @@ export function monthToDate(store: Store, coverage: Coverage, now: ISODate): Sum
   return { spending: cov.days > 0 ? fromMinor(spent) : null, change: comparable ? fromMinor(current - previous) : null, note };
 }
 
-export function spending(store: Store, from: string, to: string, coverage: Coverage = new Coverage(store)): SpendingResponse {
+export function spending(store: Store, from: string, to: string, coverage: Coverage = new Coverage(store)): SpendingResponse & WithNotCounted {
   const cats = new CategoryIndex(store.categories);
   const { from: previousFrom, to: previousTo } = previousPeriod(from, to);
-  const list = flows(store, from, to).filter((f) => f.cls === 'spending');
+  const scan = scanFlows(store, from, to);
+  const list = scan.flows.filter((f) => f.cls === 'spending');
   const prev = flows(store, previousFrom, previousTo).filter((f) => f.cls === 'spending');
   const total = list.reduce((s, f) => s + f.minor, 0);
   const previousTotal = prev.reduce((s, f) => s + f.minor, 0);
@@ -201,6 +204,7 @@ export function spending(store: Store, from: string, to: string, coverage: Cover
     small: { threshold: threshold / 100, count: smallList.length, total: fromMinor(smallList.reduce((s, f) => s + f.minor, 0)) },
     signals,
     recurring,
+    ...withNotCounted(unconverted(store, scan.left)),
   };
 }
 

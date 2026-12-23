@@ -19,14 +19,21 @@ import { Coverage } from '../src/server/analytics/coverage';
 import { gbpMinor, gbpParts } from '../src/server/analytics/fx';
 import { investments } from '../src/server/analytics/investments';
 import { PriceBook } from '../src/server/analytics/prices';
+import { companiesView } from '../src/server/analytics/companies';
+import { selfAssessment, selfAssessmentAlerts } from '../src/server/analytics/selfassessment';
 import { spending } from '../src/server/analytics/spending';
 import { taxReturn } from '../src/server/analytics/taxreturn';
+import { createApp, type App } from '../src/server/app';
+import { runTool } from '../src/server/ask-tools';
+import { loadConfig } from '../src/server/config';
+import { filterTransactions } from '../src/server/routes/data';
 import { Store } from '../src/server/store';
 import { AssumptionSet } from '../src/shared/assumptions';
 import { defaultCategories } from '../src/shared/categories';
 import { addMonths, addYears, today } from '../src/shared/dates';
 import { fromMinor, toMinor } from '../src/shared/money';
-import type { Account, BalanceSnapshot, Budget, Research, Transaction } from '../src/shared/schema';
+import type { EnrichPreview } from '../src/shared/api';
+import type { Account, BalanceSnapshot, Budget, Figure, Research, Transaction } from '../src/shared/schema';
 
 const stamp = '2026-01-01T00:00:00+00:00';
 const acct = (id: string, type: Account['type'], currency = 'GBP', extra: Partial<Account> = {}): Account => ({ id, name: id, type, currency, status: 'open', aliases: [], includeInNetWorth: true, createdAt: stamp, updatedAt: stamp, ...extra });
@@ -181,7 +188,7 @@ describe('a store in another currency', () => {
     expect(cashflow(store, '2026-08-01', '2026-08-31').totals.income).toBe(5);
     const { savings } = allowances(store, '2026/27', NOW);
     expect(savings.interest).toBe(5);
-    expect(savings.notes).toContain('Not counted: yen is in JPY, which has no exchange rate in Settings.');
+    expect(savings.notes).toContain('Not counted: JP¥10,000.00 in, yen. JPY has no exchange rate in Settings.');
   });
 
   it('puts yen side income and Child Benefit on the return in pounds', async () => {
@@ -315,5 +322,170 @@ describe('published prices', () => {
     } as unknown as BalanceSource);
     // A fifth up on the day: $1,200. Not 10 units at £90 with £900 taken for dollars.
     expect(engine.balanceOn('us', '2026-02-01')).toMatchObject({ value: 1200, gbp: 900 });
+  });
+});
+
+/** Money in a currency Settings has no rate for: left out of every total in pounds, and always said to be. */
+describe('money with no exchange rate is never shown as nothing', () => {
+  let dir: string;
+  let app: App;
+  const get = async <T,>(p: string) => (await (await app.app.request(`http://127.0.0.1/api${p}`, { headers: { host: '127.0.0.1' } })).json()) as T;
+  const post = async <T,>(p: string, body: unknown = {}) => (await (await app.app.request(`http://127.0.0.1/api${p}`, { method: 'POST', headers: { host: '127.0.0.1', 'x-finance-csrf': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) })).json()) as T;
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'finance-norate-'));
+    dirs.push(dir);
+    app = await createApp(loadConfig({ FINANCE_DATA_DIR: path.join(dir, 'data'), FINANCE_WORK_DIR: path.join(dir, 'work'), FINANCE_WATCH: '0' }), { version: 'test', env: {}, inbox: false });
+    await app.ctx.store.setAccounts([acct('current', 'current'), acct('dollars', 'savings', 'USD', { name: 'Example Dollars' }), acct('broker', 'gia', 'USD', { name: 'Example Broker' }), acct('yen', 'savings', 'JPY')]);
+  });
+  afterEach(async () => {
+    await app.close();
+  });
+  const usd = (accountId: string, date: string, amount: number, extra: Partial<Transaction> = {}) => tx(accountId, date, amount, { currency: 'USD', ...extra });
+  const fig = (kind: Figure['kind'], amount: number, currency: string, extra: Partial<Figure> = {}): Figure => ({ id: `fig_${hex()}`, kind, label: kind, amount, currency, taxYear: '2025/26', source: {}, createdAt: stamp, ...extra });
+
+  it('$9,000 of side income and $90,000 of share sales stop the return being ready, and may mean one is needed', async () => {
+    const { store } = app.ctx;
+    await store.addTransactions([usd('dollars', '2025-09-01', 9000, { category: 'side-income' }), usd('broker', '2025-10-01', 90_000, { category: 'trade', description: 'Sale 100 EXAMPLE FUND' })], 'test');
+    const r = taxReturn(store, '2025/26', undefined, '2026-11-25')!;
+    expect(r.readiness.ready).toBe(false);
+    const text = (key: string) => r.readiness.blockers.find((b) => b.key === key);
+    expect(text('currency:income:USD')).toMatchObject({ kind: 'missing', text: 'Income in USD (US$9,000.00 in, Example Dollars) is in none of these figures: USD has no exchange rate in Settings. Add one, or enter the figures in pounds yourself.' });
+    expect(text('currency:sales:USD')).toMatchObject({ kind: 'missing', text: expect.stringContaining('US$90,000.00 in, Example Broker') as string });
+    expect(text('q:capital-gains')!.text).toContain('on US$90,000.00 in, Example Broker of sales');
+    // Asked about, not taken for none; and the page's own question is open, not "No".
+    expect(r.questions.find((q) => q.key === 'q:self-employment')!.inferred).toMatchObject({ answer: true, why: 'US$9,000.00 in, Example Dollars of side income in your records' });
+    expect(r.questions.find((q) => q.key === 'q:capital-gains')!.help).toContain('1 disposals worth US$90,000.00 in, Example Broker');
+    expect(r.pages.flatMap((p) => p.boxes).find((b) => b.key === 'TR2:Q7')).toMatchObject({ state: 'missing', value: null });
+
+    const sa = selfAssessment(store, '2025/26');
+    expect(sa.mayNeedToFile.filter((m) => m.requiresNotice).map((m) => m.reason)).toEqual(['Income in USD not counted', 'Sales in USD not counted']);
+    expect(sa.sections.flatMap((s) => s.items).find((i) => i.id === 'self-employment')).toMatchObject({ amount: null, status: 'check', notes: expect.arrayContaining(['Not counted: US$9,000.00 in, Example Dollars. USD has no exchange rate in Settings.']) as string[] });
+    expect(sa.checklist.find((c) => c.id === 'currency')).toMatchObject({ done: false, label: 'Exchange rate for USD set' });
+    // So the Overview warns, as it would for the same money in pounds.
+    expect(selfAssessmentAlerts(sa, '2026-09-25')[0]).toMatchObject({ level: 'warning', detail: expect.stringContaining('US$9,000.00') as string });
+    // Allowances says it too, and does not take low pay for granted.
+    expect(allowances(store, '2025/26', NOW).taxBand.notes.join(' ')).toContain('income in USD, which has no exchange rate');
+  });
+
+  it('a document’s figure in dollars is never read as pounds, nor dropped unsaid', async () => {
+    const { store } = app.ctx;
+    await store.addFigures([fig('dividends_paid', 700, 'USD', { payer: 'Example Holdings', date: '2025-07-01' }), fig('interest_paid', 400, 'USD', { payer: 'Example Bank US' }), fig('capital_gain', 5000, 'USD', { payer: 'Example Broker' })], 'test');
+    const a = allowances(store, '2025/26', NOW);
+    expect([a.dividends.amount, a.savings.interest]).toEqual([0, 0]);
+    // The accounts are all in pounds or empty: the notes come from the figures alone.
+    const said = a.savings.notes.find((x) => x.startsWith('Not counted: US$1,100.00 in, '))!;
+    expect(said).toContain('Example Holdings');
+    expect(said).toContain('Example Bank US');
+    const r = taxReturn(store, '2025/26', undefined, '2026-11-25')!;
+    const box = (key: string) => r.pages.flatMap((p) => p.boxes).find((b) => b.key === key)!;
+    expect(box('TR3:2')).toMatchObject({ state: 'check', check: expect.stringContaining('US$400.00') as string });
+    expect(box('TR3:4')).toMatchObject({ state: 'check', check: expect.stringContaining('US$700.00') as string });
+    expect(r.readiness.blockers.find((b) => b.key === 'currency:income:USD')!.text).toContain('US$6,100.00');
+    // With a rate they count, in pounds.
+    await store.setSettings({ ...store.settings, fx: { USD: 0.75 } });
+    const b = allowances(store, '2025/26', NOW);
+    expect([b.dividends.amount, b.savings.interest]).toEqual([525, 300]);
+    expect(b.savings.notes.join(' ')).not.toContain('Not counted');
+  });
+
+  it('converted at Settings’ one rate, the return says to check it', async () => {
+    const { store } = app.ctx;
+    await store.setSettings({ ...store.settings, fx: { USD: 0.75 } });
+    await store.addTransactions([usd('dollars', '2025-09-01', 9000, { category: 'side-income' }), usd('broker', '2025-10-01', 90_000, { category: 'trade', description: 'Sale 100 EXAMPLE FUND' })], 'test');
+    const note = 'Check the exchange rate: amounts in USD are turned into pounds at the one rate in Settings (0.75), whatever their day. A return needs the rate for the day each was paid, or HMRC’s average for the year where its notes allow that.';
+    const r = taxReturn(store, '2025/26', undefined, '2026-11-25')!;
+    expect(r.readiness.blockers.find((b) => b.key === 'exchange-rate:USD')).toEqual({ key: 'exchange-rate:USD', kind: 'check', text: note });
+    expect(r.readiness.blockers.some((b) => b.key.startsWith('currency:'))).toBe(false);
+    expect(r.pages.flatMap((p) => p.boxes).find((b) => b.key === 'TR2:Q7')).toMatchObject({ value: true });
+    const sa = selfAssessment(store, '2025/26');
+    expect(sa.checklist.find((c) => c.id === 'exchange-rate-usd')).toMatchObject({ done: false, detail: note });
+    for (const id of ['self-employment', 'capital-gains']) expect(sa.sections.flatMap((s) => s.items).find((i) => i.id === id)!.notes, id).toContain(note);
+    // A year all in pounds has neither.
+    expect(taxReturn(store, '2024/25', undefined, '2026-11-25')?.readiness.blockers.some((b) => /exchange/.test(b.key)) ?? false).toBe(false);
+  });
+
+  it('cash flow, spending, the month, budgets and the transaction totals each say what they leave out', async () => {
+    const { store } = app.ctx;
+    await store.addTransactions([tx('current', '2026-08-03', -20, { category: 'groceries' }), usd('dollars', '2026-08-04', -70, { category: 'groceries' }), usd('dollars', '2026-08-05', 9000, { category: 'side-income' }), usd('dollars', '2026-08-06', -500, { category: 'savings-transfer' })], 'test');
+    const left = [{ currency: 'USD', count: 2, in: 9000, out: -70, where: ['Example Dollars'] }];
+    const cf = await get<{ totals: unknown; notCounted: unknown }>('/cashflow?from=2026-08-01&to=2026-08-31');
+    expect(cf).toMatchObject({ totals: { income: 0, spending: 20 }, notCounted: left });
+    expect(await get('/spending?from=2026-08-01&to=2026-08-31')).toMatchObject({ total: 20, notCounted: left });
+    expect(await get('/month/2026-08')).toMatchObject({ spending: { total: 20 }, notCounted: left });
+    expect(budgets(store, '2026-08', NOW).note).toContain('Not counted: US$9,000.00 in and US$70.00 out, Example Dollars.');
+    // The list's totals are of every row listed, the transfer too.
+    expect(await get('/transactions')).toMatchObject({ total: 4, sum: { in: 0, out: -20, net: -20 }, notCounted: [{ currency: 'USD', count: 3, in: 9000, out: -570 }] });
+    // Ask is told the same.
+    expect(runTool(store, app.ctx.analytics, 'spending_by', { by: 'category', from: '2026-08-01', to: '2026-08-31' }).result).toMatchObject({ total: 20, notInPounds: 1 });
+    expect(runTool(store, app.ctx.analytics, 'compare', { from: '2026-08-01', to: '2026-08-31' }).result).toMatchObject({ period: { total: 20, notInPounds: 1 } });
+    expect(runTool(store, app.ctx.analytics, 'month', { month: '2026-08' }).result).toMatchObject({ notInPounds: 2 });
+    // With nothing left out, nothing is said.
+    await store.setSettings({ ...store.settings, fx: { USD: 0.75 } });
+    expect(await get('/cashflow?from=2026-08-01&to=2026-08-31')).not.toHaveProperty('notCounted');
+    expect(await get('/transactions')).not.toHaveProperty('notCounted');
+  });
+
+  it('a row left behind on an account that is gone breaks nothing', async () => {
+    const { store } = app.ctx;
+    await store.addTransactions([usd('dollars', '2025-09-01', 9000, { category: 'interest' })], 'test');
+    await store.setAccounts(store.accounts.filter((a) => a.id !== 'dollars'));
+    for (const route of ['/self-assessment?taxYear=2025/26', '/allowances?taxYear=2025/26', '/cashflow?from=2025-08-01&to=2025-09-30', '/transactions', '/month/2025-09', '/spending?from=2025-08-01&to=2025-09-30']) expect((await app.app.request(`http://127.0.0.1/api${route}`, { headers: { host: '127.0.0.1' } })).status, route).toBe(200);
+  });
+
+  it('min and max are pounds: ¥1,000 is £5, not over £100', async () => {
+    const { store, analytics } = app.ctx;
+    await store.setSettings({ ...store.settings, fx: { JPY: 0.005 } });
+    const rows = [tx('yen', '2026-08-01', -1000, { currency: 'JPY' }), tx('yen', '2026-08-02', -30_000, { currency: 'JPY' }), tx('current', '2026-08-03', -120), usd('dollars', '2026-08-04', -500)];
+    await store.addTransactions(rows, 'test');
+    const ids = (q: Record<string, string>) => filterTransactions({ store }, q).map((t) => t.date.slice(-2)).sort();
+    expect(ids({ min: '100' })).toEqual(['02', '03']);
+    expect(ids({ max: '100' })).toEqual(['01']);
+    expect(ids({ min: '5', max: '5' })).toEqual(['01']);
+    // The dollars have no rate, so they are in no range of pounds, and Ask is told there were some.
+    expect(runTool(store, analytics, 'find_transactions', { min: 100 }).result).toMatchObject({ count: 2, moneyOut: -270, notInPounds: 1 });
+  });
+
+  it('the previews of rules and of re-applying categories, a proposed rule and a company’s dividends add up in pounds', async () => {
+    const { store, proposals } = app.ctx;
+    await store.setSettings({ ...store.settings, fx: { JPY: 0.005, USD: 0.75 } });
+    await store.addTransactions([tx('yen', '2026-08-01', -10_000, { currency: 'JPY', description: 'EXAMPLE CAFE', payee: 'Example Cafe', category: 'coffee' }), tx('current', '2026-08-02', -4, { description: 'EXAMPLE CAFE', payee: 'Example Cafe', category: 'coffee' })], 'test');
+    const match = { field: 'payee' as const, op: 'equals' as const, value: 'Example Cafe', caseSensitive: false };
+    const preview = await post<{ moves: { amount: number; count: number }[] }>('/rules/preview', { match, set: { category: 'eating-out' } });
+    expect(preview.moves).toEqual([{ category: 'coffee', count: 2, amount: -54 }]);
+    const proposed = await proposals.create({ title: 'Cafes', summary: 'Cafes are eating out.', changes: [{ kind: 'add_rule', why: 'Most weeks.', rule: { match, category: 'eating-out' } }] }, { setBy: 'agent' }, { dryRun: true });
+    expect(proposed.changes[0]!.rule).toMatchObject({ count: 2, amount: -54 });
+    await store.setRules([{ id: 'rule_cafes', enabled: true, priority: 100, match: { field: 'payee', op: 'equals', value: 'Example Cafe', caseSensitive: false }, set: { category: 'eating-out' }, createdAt: stamp, updatedAt: stamp }]);
+    const again = await post<EnrichPreview>('/enrich/preview');
+    expect(again.groups).toMatchObject([{ from: 'coffee', to: 'eating-out', count: 2, amount: 54, payees: [{ payee: 'Example Cafe', amount: 54 }] }]);
+
+    // A dollar dividend, and its voucher in dollars, paid into a sterling account.
+    await store.setCompanies([{ id: 'example-inc', name: 'Example Holdings', holdings: [], valuations: [], createdBy: 'owner', createdAt: stamp, updatedAt: stamp }]);
+    await store.addFigures([fig('dividends_paid', 100, 'USD', { payer: 'Example Holdings', date: '2025-07-01', periodEnd: '2025-07-01' })], 'test');
+    await store.addTransactions([tx('current', '2025-07-04', 68.4, { description: 'EXAMPLE HOLDINGS DIVIDEND', category: 'dividends' })], 'test');
+    const [c] = companiesView(store);
+    expect(c).toMatchObject({ dividendsTotal: 75, dividends: [{ amount: 75, paidIn: { accountId: 'current' } }] });
+  });
+
+  it('a dollar voucher paid into a sterling account is one dividend, not two', async () => {
+    const { store } = app.ctx;
+    await store.setSettings({ ...store.settings, fx: { USD: 0.75 } });
+    await store.addFigures([fig('dividends_paid', 100, 'USD', { payer: 'Example Holdings', date: '2025-07-01', periodEnd: '2025-07-01' })], 'test');
+    // The bank's rate that day, after tax taken off abroad: near £75, not it.
+    await store.addTransactions([tx('current', '2025-07-04', 68.4, { description: 'EXAMPLE HOLDINGS DIVIDEND', category: 'dividends' })], 'test');
+    expect(allowances(store, '2025/26', NOW).dividends).toMatchObject({ amount: 75, lines: [{ amount: 75, label: 'Example Holdings (voucher, paid into current on 4 Jul 2025)' }] });
+    // One far from it is another dividend, and so is a second of the same size.
+    await store.addTransactions([tx('current', '2025-07-05', 300, { description: 'EXAMPLE HOLDINGS DIVIDEND', category: 'dividends' }), tx('current', '2025-07-06', 70, { description: 'EXAMPLE HOLDINGS DIVIDEND', category: 'dividends' })], 'test');
+    expect(allowances(store, '2025/26', NOW).dividends.amount).toBe(75 + 300 + 68.4);
+    // In one currency it is still to the penny.
+    await store.addFigures([fig('dividends_paid', 200, 'GBP', { payer: 'Example Second', date: '2025-08-01' })], 'test');
+    await store.addTransactions([tx('current', '2025-08-01', 199, { description: 'EXAMPLE SECOND DIVIDEND', category: 'dividends' })], 'test');
+    expect(allowances(store, '2025/26', NOW).dividends.amount).toBe(75 + 300 + 68.4 + 200 + 199);
+  });
+
+  it('with no rate the voucher is worth what was paid in, not nothing', async () => {
+    const { store } = app.ctx;
+    await store.addFigures([fig('dividends_paid', 100, 'USD', { payer: 'Example Holdings', date: '2025-07-01', periodEnd: '2025-07-01' })], 'test');
+    await store.addTransactions([tx('current', '2025-07-04', 68.4, { description: 'EXAMPLE HOLDINGS DIVIDEND', category: 'dividends' })], 'test');
+    expect(allowances(store, '2025/26', NOW).dividends.amount).toBe(68.4);
   });
 });

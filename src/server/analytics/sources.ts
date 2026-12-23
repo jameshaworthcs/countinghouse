@@ -17,6 +17,7 @@ import { fromMinor, toMinor } from '../../shared/money';
 import type { Figure, FigureKind, HmrcRecord } from '../../shared/schema';
 import type { TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
+import { sumFiguresGbp } from './fx';
 import { yearSoFar } from './payslips';
 
 /** An employer's name reduced for comparing: "Larchwood Data Ltd" and "LARCHWOODDATA" are one. */
@@ -162,7 +163,8 @@ export interface EmployerYear {
   sources: Partial<Record<PayKind, PaySource[]>>;
 }
 
-const sum = (figures: Figure[]) => fromMinor(figures.reduce((s, f) => s + toMinor(f.amount), 0));
+/** Figures added up in pounds, each from its own currency (fx.ts). */
+const sum = (store: Store, figures: Figure[]) => fromMinor(sumFiguresGbp(store, figures));
 const latest = (dates: (string | undefined)[]) => dates.filter((d): d is string => Boolean(d)).sort().at(-1);
 
 /** The amount an HMRC payment record gives for a kind of pay figure (taxable pay, tax, NI). */
@@ -189,11 +191,11 @@ export function candidateSources(store: Store, figures: Figure[], ty: TaxYear, e
   const payslips = figures.filter((f) => isPayslipFigure(store, f));
   if (payslips.length) {
     const periods = new Set(payslips.map((f) => `${f.periodStart ?? ''}|${f.periodEnd ?? f.date ?? ''}`)).size;
-    out.push({ kind: 'payslips', label: `${periods} payslip${periods === 1 ? '' : 's'}, so far`, asOf: latest(payslips.map((f) => f.date ?? f.periodEnd)) ?? ty.end, final: false, amount: sum(payslips), figures: payslips });
+    out.push({ kind: 'payslips', label: `${periods} payslip${periods === 1 ? '' : 's'}, so far`, asOf: latest(payslips.map((f) => f.date ?? f.periodEnd)) ?? ty.end, final: false, amount: sum(store, payslips), figures: payslips });
   }
   // A figure you typed for the year (Settings → Tax documents): not a payslip, from no document.
   const yours = figures.filter((f) => !f.source.importId && !isPayslipFigure(store, f));
-  if (yours.length) out.push({ kind: 'yours', label: 'your figure', asOf: latest(yours.map((f) => f.periodEnd)) ?? ty.end, final: true, amount: sum(yours), figures: yours });
+  if (yours.length) out.push({ kind: 'yours', label: 'your figure', asOf: latest(yours.map((f) => f.periodEnd)) ?? ty.end, final: true, amount: sum(store, yours), figures: yours });
   const byImport = new Map<string, Figure[]>();
   for (const f of figures) if (f.source.importId && !isPayslipFigure(store, f)) (byImport.get(f.source.importId) ?? byImport.set(f.source.importId, []).get(f.source.importId)!).push(f);
   for (const [importId, list] of byImport) {
@@ -205,7 +207,7 @@ export function candidateSources(store: Store, figures: Figure[], ty: TaxYear, e
       label: p60 ? 'P60' : whole ? 'the whole year' : `to ${formatDate(end)}`,
       asOf: whole ? ty.end : end,
       final: whole || Boolean(ended && end >= ended),
-      amount: sum(list),
+      amount: sum(store, list),
       figures: list,
       importId,
     });

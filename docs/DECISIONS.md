@@ -3823,3 +3823,25 @@ now has a test that fails on the old code.
   service, so another local model could not think or be stood in for. An older yes/no fallback still means
   Claude for a local model only, so no other provider's work starts going to Anthropic.
 - **No format change.**
+
+### After review (the same day)
+
+An independent review of the code and the tax rules found the engine right and these around it wrong. Each
+has a test of the case it gave.
+
+- **Rent, other income and pensions received count as other income.** They were left out, so rent of £10,000
+  still showed £4,570 of interest as tax-free, and £80,000 of it did not taper the pension allowance. They
+  have the line kind `self-employment` in the band's working, which now stands for every income that is not
+  pay, savings or dividends (no new kind, to keep the response as it was).
+- **Income with no amount leaves only the Personal Savings Allowance.** Considered: ignoring a Yes on the
+  return with no figure (it says there is income), and counting benefits paid in as taxed (many are not).
+- **What has no exchange rate is always said.** Leaving it out was right, but a return could look ready with
+  $90,000 of sales in no box.
+- **One rate for a year is not a return's rate**, so the return asks for it to be checked. A history of rates
+  comes later.
+- **A fallback cleared while a model works is no fallback.** The code then took "none" for the older yes, and
+  sent the work to Claude.
+- **Part-known pay makes the pension allowance uncertain, not full.** The most it could be is worked out, not
+  guessed at with a set threshold.
+- **A figure is matched with what it is called.** Being strict costs some of the app's own figures their mark
+  when an answer words them loosely. A figure wrongly marked as computed is worse.

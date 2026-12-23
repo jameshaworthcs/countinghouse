@@ -15,6 +15,7 @@ import { InsightsPanel } from '../components/Intel';
 import { TermsCard } from '../components/Terms';
 import { TransactionList } from '../components/TransactionList';
 import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Loading, Money, PageHeader, Select, SortHeader, Stat, Tabs, tableClasses, useToast } from '../components/ui';
+import { NotCounted } from '../components/NotCounted';
 import { FilePickerButton } from '../components/Upload';
 import { api, qs, useApi, useApiMutation } from '../lib/api';
 import { cn, formatDate, money, pct, timeAgo } from '../lib/format';
@@ -330,6 +331,7 @@ function CompanyCard({ accountId }: { accountId: string }) {
           <div className="mb-1 text-[12px] font-medium text-ink-3">
             Dividends it paid you: <Money value={v.dividendsTotal} />
           </div>
+          <NotCounted of={v} className="mb-2" />
           <ul className="flex flex-col gap-0.5 text-[13px]">
             {v.dividends.map((d, i) => (
               <li key={i} className="flex flex-wrap justify-between gap-x-3">

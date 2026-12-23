@@ -2,20 +2,23 @@
 // shows where each one came from, and flags gaps. It is an aid for filling the return yourself, not
 // tax advice; every figure must be checked against your own records before you submit.
 
+import { ACCOUNT_TYPE_META } from '../../shared/accounts';
 import { movesDirectorLoan } from '../../shared/company';
 import { DEADLINE_LEAD_DAYS, DEADLINE_WARN_DAYS } from '../../shared/deadlines';
 import { SA_DISCLAIMER } from '../../shared/disclaimers';
 import type { Alert, MissingDaysView, SaEmployment, SaItem, SaPaymentLink, SaSection, SaSource, SelfAssessmentResponse } from '../../shared/api';
 import { diffDays, formatDate, formatSpan, today, type ISODate } from '../../shared/dates';
 import { formatMoney, fromMinor, subMoney, toMinor } from '../../shared/money';
-import type { Figure, FigureKind, HmrcRecord, SaStatus } from '../../shared/schema';
+import { notCountedText } from '../../shared/not-counted';
+import type { Figure, FigureKind, HmrcRecord, SaStatus, Transaction } from '../../shared/schema';
 import { parseTaxYear, personalSavingsAllowance, saDeadlines, taxYearOf, taxYearParams, untaxedIncomeNoticeBy, type SaDeadline, type TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
 import { allowances, giftAid, pensionTotals, reliefAtSource } from './allowances';
 import type { BalanceEngine } from './balances';
-import { rowPounds, sumGbp } from './fx';
+import { ratesUsed, rowPounds, sumFiguresGbp, sumGbp, unconverted } from './fx';
 import { employerYears, type PaySource } from './sources';
 import { jobStartedOn } from './pay';
+import { leftOutText, rateText, taxCurrencies } from './tax-currencies';
 import { taxReturn } from './taxreturn';
 
 export { SA_DISCLAIMER };
@@ -26,8 +29,8 @@ function figuresOf(store: Store, ty: TaxYear, kind: FigureKind): Figure[] {
   return store.figures.filter((f) => f.kind === kind && (f.taxYear === ty.label || (!f.taxYear && inYear(f.periodEnd ?? f.date, ty))));
 }
 
-function sumFigures(list: Figure[]): number {
-  return fromMinor(list.reduce((s, f) => s + toMinor(f.amount), 0));
+function sumFigures(store: Store, list: Figure[]): number {
+  return fromMinor(sumFiguresGbp(store, list));
 }
 
 function figureSources(list: Figure[]): SaSource[] {
@@ -117,7 +120,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
       id: 'bik',
       label: 'Benefits in kind',
       where: 'SA102 Employment: benefits from your P11D',
-      amount: bik.length ? sumFigures(bik) : null,
+      amount: bik.length ? sumFigures(store, bik) : null,
       status: bik.length ? 'check' : 'not-applicable',
       basis: bik.length ? 'P11D figures' : 'None recorded',
       notes: bik.length ? ['Enter each benefit in its own box as it appears on your P11D.'] : [],
@@ -127,7 +130,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
       id: 'student-loan',
       label: 'Student loan repayments deducted by employer',
       where: 'SA100 page TR 2: Student loan repayments deducted by your employer',
-      amount: slDeducted.length ? sumFigures(slDeducted) : null,
+      amount: slDeducted.length ? sumFigures(store, slDeducted) : null,
       status: slDeducted.length ? 'ready' : store.accounts.some((a) => a.type === 'student_loan') ? 'check' : 'not-applicable',
       basis: slDeducted.length ? 'P60 figures' : 'Not found',
       notes: slDeducted.length ? [] : store.accounts.some((a) => a.type === 'student_loan') ? ['You have a student loan account; the deductions are on your P60.'] : [],
@@ -165,6 +168,17 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
         : `This is within ${taxFree}. You still enter it if you file a return.`,
     );
   }
+  // What these hold in other currencies: left out for want of a rate, or at one rate for the year.
+  const currencyNotes = (rows: readonly Transaction[], figures: readonly Figure[]) => [...unconverted(store, rows, figures).map(notCountedText), ...ratesUsed(store, rows, figures).map(rateText)];
+  const paidIn = store.transactions().filter((t) => inYear(t.date, ty) && t.amount > 0);
+  const outside = (t: Transaction) => {
+    const account = store.account(t.accountId);
+    return Boolean(account && !ACCOUNT_TYPE_META[account.type].taxFreeInterest);
+  };
+  const interestCurrency = currencyNotes(paidIn.filter((t) => outside(t) && t.category === 'interest'), figuresOf(store, ty, 'interest_paid'));
+  const dividendCurrency = currencyNotes(paidIn.filter((t) => outside(t) && (t.category === 'dividends' || t.category === 'investment-income')), figuresOf(store, ty, 'dividends_paid'));
+  if (interestCurrency.length) interestStatus = 'check';
+  interestItemNotes.push(...interestCurrency);
   const savingsItems: SaItem[] = [
     {
       id: 'interest',
@@ -181,9 +195,9 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
       label: 'Dividends from UK companies',
       where: 'SA100 page TR 3: Dividends from UK companies',
       amount: allow.dividends.amount || null,
-      status: allow.dividends.amount > 0 ? 'check' : 'not-applicable',
+      status: allow.dividends.amount > 0 || dividendCurrency.length ? 'check' : 'not-applicable',
       basis: 'Dividends outside ISAs and pensions',
-      notes: allow.dividends.amount > 0 ? ['Foreign dividends go on SA106 instead. Check each against its dividend voucher.'] : [],
+      notes: [...(allow.dividends.amount > 0 || dividendCurrency.length ? ['Foreign dividends go on SA106 instead. Check each against its dividend voucher.'] : []), ...dividendCurrency],
       sources: allow.dividends.lines.map((l) => ({ type: l.source === 'figure' ? 'figure' : 'account', id: l.accountId ?? l.label, label: l.label, amount: l.amount })),
     },
   ];
@@ -247,7 +261,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   const childBenefit = store.transactions().filter((t) => inYear(t.date, ty) && t.amount > 0 && /CHILD BENEFIT/i.test(t.description));
   const cbFigures = figuresOf(store, ty, 'child_benefit');
   if (childBenefit.length || cbFigures.length) {
-    const cb = fromMinor(sumGbp(store, childBenefit)) + sumFigures(cbFigures);
+    const cb = fromMinor(sumGbp(store, childBenefit) + sumFiguresGbp(store, cbFigures));
     other.push({
       id: 'hicbc',
       label: 'Child Benefit received (High Income Child Benefit Charge)',
@@ -261,17 +275,21 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   }
   const side = store.transactions().filter((t) => inYear(t.date, ty) && t.category === 'side-income' && t.amount > 0 && !movesDirectorLoan(t, store));
   const sideFigures = figuresOf(store, ty, 'self_employment_income');
-  const sideTotal = fromMinor(sumGbp(store, side)) + sumFigures(sideFigures);
-  if (sideTotal > 0) {
+  const sideTotal = fromMinor(sumGbp(store, side) + sumFiguresGbp(store, sideFigures));
+  const sideCurrency = currencyNotes(side, sideFigures);
+  if (sideTotal > 0 || unconverted(store, side, sideFigures).length) {
     other.push({
       id: 'self-employment',
       label: 'Self-employment / side income (turnover)',
       where: 'SA103S Self-employment (short)',
-      amount: sideTotal,
+      amount: sideTotal || null,
       status: 'check',
       basis: 'Transactions categorised "Side income"',
       notes: [
-        params.tradingAllowance && sideTotal <= params.tradingAllowance
+        ...sideCurrency,
+        unconverted(store, side, sideFigures).length
+          ? `The rest is ${formatMoney(sideTotal)}. The trading allowance covers up to £${params.tradingAllowance.toLocaleString('en-GB')} of it all together.`
+          : params.tradingAllowance && sideTotal <= params.tradingAllowance
           ? `Under £${params.tradingAllowance.toLocaleString('en-GB')}: the trading allowance may mean you do not need to declare it.`
           : `Over the £${params.tradingAllowance.toLocaleString('en-GB')} trading allowance: record expenses as well (or deduct the allowance instead of expenses). Above £2,500 you must register for Self Assessment.`,
       ],
@@ -291,6 +309,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
       status: 'check',
       basis: 'Sales in general investment or crypto accounts',
       notes: [
+        ...currencyNotes(giaSales, [...figuresOf(store, ty, 'capital_gain'), ...figuresOf(store, ty, 'capital_loss')]),
         `Gains are not calculated here. The annual exempt amount is ${formatMoney(params.cgtAnnualExemptAmount, { decimals: 0 })}; you must report if gains exceed it, or, if you are registered for Self Assessment, if total sale proceeds exceed ${formatMoney(params.cgtReportingProceeds ?? params.cgtAnnualExemptAmount * 4, { decimals: 0 })}.`,
       ],
       sources: giaSales.slice(0, 30).map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: t.description, amount: rowPounds(store, t) })),
@@ -323,6 +342,13 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   if (rasPersonalGross > 0 && (band === 'higher' || band === 'additional')) {
     mayNeedToFile.push({ reason: 'Higher-rate relief on pension contributions', detail: 'Claim the extra relief on relief-at-source contributions via your return (or by contacting HMRC).', requiresNotice: false });
   }
+  // Income or sales in a currency with no exchange rate: in no figure above, so what they mean for a return is not known.
+  const currencies = taxCurrencies(store, ty);
+  for (const n of currencies.income) mayNeedToFile.push({ reason: `Income in ${n.currency} not counted`, detail: `${leftOutText('Income', n)} It may mean you need to send a return.`, requiresNotice: currencies.needsNotice });
+  for (const n of currencies.sales) mayNeedToFile.push({ reason: `Sales in ${n.currency} not counted`, detail: `${leftOutText('Sales of investments', n)} They may be over the limits for reporting capital gains.`, requiresNotice: true });
+  const noRate = [...new Set([...currencies.income, ...currencies.sales].map((n) => n.currency))];
+  if (noRate.length) checklist.push({ id: 'currency', done: false, label: `Exchange rate for ${noRate.join(' and ')} set`, detail: 'Money in a currency with no rate in Settings is in none of these figures.' });
+  for (const r of currencies.rates) checklist.push({ id: `exchange-rate-${r.currency.toLowerCase()}`, done: false, label: `Exchange rate for ${r.currency} checked`, detail: rateText(r) });
   if (childBenefit.length) mayNeedToFile.push({ reason: 'Child Benefit received', detail: `You may owe the High Income Child Benefit Charge if your or your partner's income is over £${params.hicbc.threshold.toLocaleString('en-GB')}.`, requiresNotice: false });
   checklist.push({
     id: 'band',

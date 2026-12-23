@@ -14,7 +14,7 @@ import { formatMoney, fromMinor, toMinor } from '../shared/money';
 import type { Transaction } from '../shared/schema';
 import { trips } from './agents/digest';
 import type { Analytics } from './analytics';
-import { flows, type FlowTx } from './analytics/cashflow';
+import { classifyFlow, scanFlows, type FlowTx } from './analytics/cashflow';
 import { estateOn } from './analytics/estate';
 import { isTransactionAccount, missingDays } from './analytics/coverage';
 import { gbpMinor } from './analytics/fx';
@@ -112,7 +112,7 @@ const GROUPS_MAX = 40;
 const pounds = (minor: number) => `£${(Math.abs(minor) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** Said when some rows are on an account whose currency has no exchange rate. */
-const NO_RATE = 'these are on an account in a currency with no exchange rate in Settings: counted, but in none of the totals';
+const NO_RATE = 'these are on an account in a currency with no exchange rate in Settings: and in none of the totals';
 
 /** A row's amount in pence, from its account's currency; null when that has no exchange rate. */
 const inPence = (store: Store, t: Transaction): number | null => gbpMinor(t, store.account(t.accountId), store.settings);
@@ -164,17 +164,23 @@ function transactionsHref(q: Record<string, string | undefined>): string {
   return `/transactions?${p.toString()}`;
 }
 
-/** Spending (or money in) over a period, as the Spending page counts it, narrowed as asked. */
-function flowsFor(store: Store, cats: CategoryIndex, o: { from: ISODate; to: ISODate; accounts?: string[] | undefined; categories?: string[] | undefined; text?: string | null | undefined; cls?: 'spending' | 'income' }): FlowTx[] {
+/**
+ * Spending (or money in) over a period, as the Spending page counts it, narrowed as asked; and how many
+ * rows that fit are in none of it, on an account whose currency has no exchange rate.
+ */
+function flowsFor(store: Store, cats: CategoryIndex, o: { from: ISODate; to: ISODate; accounts?: string[] | undefined; categories?: string[] | undefined; text?: string | null | undefined; cls?: 'spending' | 'income' }): { list: FlowTx[]; left: { notInPounds?: number; notInPoundsNote?: string } } {
   const words = o.text?.trim().toLowerCase().split(/\s+/).filter(Boolean) ?? [];
-  return flows(store, o.from, o.to, o.accounts ? new Set(o.accounts) : undefined).filter((f) => {
-    if (f.cls !== (o.cls ?? 'spending')) return false;
-    const cat = f.t.category ?? 'uncategorised';
+  const fits = (t: Transaction) => {
+    const cat = t.category ?? 'uncategorised';
     if (o.categories && !o.categories.some((c) => c === cat || cats.groupOf(cat)?.id === c)) return false;
     if (!words.length) return true;
-    const hay = `${f.t.description} ${f.t.payee ?? ''} ${f.t.merchant?.name ?? ''} ${f.t.notes ?? ''}`.toLowerCase();
+    const hay = `${t.description} ${t.payee ?? ''} ${t.merchant?.name ?? ''} ${t.notes ?? ''}`.toLowerCase();
     return words.every((w) => hay.includes(w));
-  });
+  };
+  const scan = scanFlows(store, o.from, o.to, o.accounts ? new Set(o.accounts) : undefined);
+  const cls = o.cls ?? 'spending';
+  const left = scan.left.filter((t) => classifyFlow(t, cats, store.account(t.accountId), store) === cls && fits(t)).length;
+  return { list: scan.flows.filter((f) => f.cls === cls && fits(f.t)), left: left ? { notInPounds: left, notInPoundsNote: NO_RATE } : {} };
 }
 
 /**
@@ -250,7 +256,8 @@ export function runTool(store: Store, analytics: Analytics, tool: AskTool, raw: 
       const rows = filterTransactions({ store }, q).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
       let inMinor = 0;
       let outMinor = 0;
-      let noRate = 0;
+      // Bounds are pounds: an amount with no exchange rate is in no range, so it is not a match, and is counted here.
+      let noRate = q.min || q.max ? filterTransactions({ store }, { ...q, min: undefined, max: undefined }).filter((t) => inPence(store, t) === null).length : 0;
       const byCurrency = new Map<string, { minor: number; payments: number }>();
       const byYear = new Map<string, { in: number; out: number; payments: number }>();
       for (const t of rows) {
@@ -307,7 +314,7 @@ export function runTool(store: Store, analytics: Analytics, tool: AskTool, raw: 
       const { from, to } = period(args, defaults, 365);
       const accounts = accountsOf(store, args, defaults);
       const categories = categoriesOf(store, args.categories);
-      const list = flowsFor(store, cats, { from, to, accounts, categories, text: args.text });
+      const { list, left } = flowsFor(store, cats, { from, to, accounts, categories, text: args.text });
       const groups = new Map<string, { label: string; flows: FlowTx[] }>();
       for (const f of list) {
         const cat = f.t.category ?? 'uncategorised';
@@ -346,6 +353,7 @@ export function runTool(store: Store, analytics: Analytics, tool: AskTool, raw: 
           paid: all.paid,
           refunds: all.refunds,
           payments: all.payments,
+          ...left,
           ...(by === 'month'
             ? { byYear, note: 'spent is net of refunds: a negative month had more refunds than payments. byYear gives each year’s totals: quote them, do not add months up.', dataUntil: dataUntil(store, analytics, accounts), months: monthRows }
             : {
@@ -370,11 +378,11 @@ export function runTool(store: Store, analytics: Analytics, tool: AskTool, raw: 
       const categories = categoriesOf(store, args.categories);
       const cls = direction === 'in' ? ('income' as const) : ('spending' as const);
       const side = (from: ISODate, to: ISODate) => {
-        const list = flowsFor(store, cats, { from, to, accounts, categories, text: args.text, cls });
+        const { list, left } = flowsFor(store, cats, { from, to, accounts, categories, text: args.text, cls });
         const t = totals(list);
         const span = monthsIn(from, minDate(to, today())!);
         const missing = missingIn(store, accounts, from, to);
-        return { list, summary: { from, to, total: t.total, paid: t.paid, refunds: t.refunds, payments: t.payments, months: span, averagePerMonth: span ? fromMinor(Math.round(toMinor(t.total) / span)) : null, complete: !missing.length && to <= today(), ...(missing.length ? { missingDays: missing.slice(0, 10) } : {}), ...(to > today() ? { note: `runs past today (${today()}): only the days to today can have data` } : {}) } };
+        return { list, summary: { from, to, total: t.total, paid: t.paid, refunds: t.refunds, payments: t.payments, ...left, months: span, averagePerMonth: span ? fromMinor(Math.round(toMinor(t.total) / span)) : null, complete: !missing.length && to <= today(), ...(missing.length ? { missingDays: missing.slice(0, 10) } : {}), ...(to > today() ? { note: `runs past today (${today()}): only the days to today can have data` } : {}) } };
       };
       const a = side(aFrom, aTo);
       const b = side(bFrom, bTo);
@@ -431,6 +439,7 @@ export function runTool(store: Store, analytics: Analytics, tool: AskTool, raw: 
           net: m.net.amount,
           movedToOtherAccounts: m.moved,
           netWorth: { start: m.worth.start, end: m.worth.end, change: m.worth.change, estimated: m.worth.estimated },
+          ...(m.notCounted ? { notInPounds: m.notCounted.reduce((n, x) => n + x.count, 0), notInPoundsNote: NO_RATE } : {}),
         },
         summary: `The figures for ${month}${m.complete ? '' : ' (not every account has data for it)'}`,
         href: `/?month=${month}`,

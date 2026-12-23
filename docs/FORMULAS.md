@@ -60,11 +60,16 @@ A figure that adds up rows is in pounds, so each row counts at its account's rat
   mirror. Rows are turned into pounds one by one, then added up.
 - A split payment's lines are rounded cumulatively, so they add up to the whole row in pounds
   (`gbpParts`).
-- With no rate the row counts for nothing, as its account's balance counts for nothing in net worth.
-  It is never taken as pounds. Tax → Allowances names such an account.
+- With no rate the row is in no total, as its account's balance is not in net worth. It is never taken as
+  pounds, and never left out unsaid: cash flow, spending, budgets, the month, the Transactions page and a
+  company's dividends list what they leave out (`notCounted`: the currency, how many, in and out in it,
+  and where), Ask is told how many (`notInPounds`), Tax → Allowances names the rows and documents'
+  figures, and a return is not ready while its year has any (§20).
+- Bounds in pounds (`min`, `max`) are compared with the amount in pounds. One with no rate is in no range.
 - It applies to cash flow, spending, budgets, baselines, goals, the month's figures, the allowances,
-  Self Assessment, the To categorise totals, the Transactions page's totals and Ask's tools. A document's
-  figure for interest or dividends counts at its own currency's rate.
+  Self Assessment, the To categorise totals, the previews of rules, proposals and re-applying categories,
+  the Transactions page's totals and Ask's tools. A document's figure (interest, dividends, pay, rent,
+  gains…) counts at its own currency's rate.
 - A card payment abroad from an account in pounds is already in pounds: its `original` amount is only
   shown.
 - Invariant (`tests/foreign-currency.test.ts`): a store in currency X at *r* gives exactly the figures of
@@ -1070,7 +1075,14 @@ employer's form set up to pay into a pension account of yours, checked against t
     max(minimum, allowance − ⌊(adjusted − limit) ÷ 2⌋): £300,000 of salary alone gives £60,000 −
     £20,000 = £40,000;
   - a statement does not say how much of an employer's contribution is pay given up. When that could
-    take threshold income over the limit, a note says so, and no taper is made.
+    take threshold income over the limit, a note says so, and no taper is made;
+  - **pay known only in part** (basis `minimum`). The most the year's income could be is worked out: pay
+    to a date ÷ the share of the year it covers, and take-home pay ÷ (1 − the additional rate − the upper
+    NI rate). When that much would bring a taper (or a further one), the allowance is **uncertain**. This
+    year says so beside its figure. An earlier year does not say what it left: £170,000 of take-home pay
+    could be £320,755 before tax, an allowance of £29,623. The ledger below uses that least allowance, so
+    what later years drew is never understated. When it could not, the year counts with a note that its
+    income is not all known.
 - **Carry-forward** (`pensionCarryForward`, a pure ledger in pence over the six years before):
   - each year uses its own allowance (tapered) first; what is over draws on the unused allowance of the
     3 years before, the **earliest first**; what is drawn is gone for later years. £40,000 paid in
@@ -1089,7 +1101,8 @@ employer's form set up to pay into a pension account of yours, checked against t
   the day after it, what is paid in is limited to the money purchase annual allowance, and no earlier
   allowance covers more. In a later year the limit is min(allowance, MPAA). In the year itself it is
   min(allowance, paid in up to that day + MPAA), a statement's yearly total counting as paid after it.
-  Defined benefit pensions, and the alternative annual allowance for them, are not worked out.
+  Defined benefit pensions, and the alternative annual allowance for them, are not worked out. Until it is
+  set, a note says that the £10,000 applies to anyone who has taken flexible income.
 
 **Interest that is tax-free** (`taxFreeSavings` in `shared/uk.ts`):
 
@@ -1099,11 +1112,17 @@ employer's form set up to pay into a pension account of yours, checked against t
   - the starting rate for savings: max(0, £5,000 − max(0, other income − PA));
   - the Personal Savings Allowance for your band.
 - £13,000 of pay and £3,000 of interest: 0 + £4,570 + £1,000 = £5,570, so none of it is taxed.
-- The first two count only when the year's pay is known or estimated (basis `documents` or
-  `estimate`). With pay known only so far they may yet be used up: the Personal Savings Allowance alone
-  counts, and a note says more may be tax-free.
-- Other income is what the band below counts. A pension you receive or rent is not in it, and would use
-  up the first of this: the note says so.
+- The first two count only when the year's other income is known: a year that is over with every
+  employer's pay for the whole of it (basis `documents`), or the salary you gave in Settings for one still
+  running. Last year's P60 (which may be for part of a year), a P45 or pay so far may yet be added to: the
+  Personal Savings Allowance alone counts, and a note says more may be tax-free.
+- Other income is every income the band below counts: "income not from savings or dividends", rent and
+  pensions among it. £13,000 of pay and £10,000 of rent leave £1,000, so £5,500 of interest has £900 to pay.
+- Where there is income with no amount here (`otherIncomeOf`, `unknown`), only the Personal Savings
+  Allowance counts, and the note says what it is: a Yes on the return to pensions or benefits, other
+  income, property, work for yourself, a partnership, a trust or income from abroad with no figure for it;
+  benefits paid into your accounts other than Child Benefit (a State Pension is taxed, others are not),
+  until the return says there were none taxed; and income in a currency with no exchange rate.
 
 **Personal Savings Allowance:**
 
@@ -1132,6 +1151,10 @@ employer's form set up to pay into a pension account of yours, checked against t
   - benefits in kind (`benefit_in_kind`);
   - side income: turnover (`side-income` rows and `self_employment_income` figures) less the
     trading allowance, when over it;
+  - rent (`rental_income` figures), in full when over the property allowance, since a document may give the
+    profit already; other income (box 17 less box 18 on your return, else `other_income` figures); and the
+    pensions and taxable benefits on your return (TR 3 boxes 8, 11, 13, 15 and 16), while the return says
+    you had them;
   - interest and dividends: the amounts counted for the allowances above.
 - Band extension E = gross relief-at-source pension contributions (your part, relief included) +
   Gift Aid paid ÷ (1 − basic rate).
@@ -1225,7 +1248,10 @@ within 120 days of it.
 `dividends` credit (or, in a general investment account, investment income worded as a dividend:
 `DIVIDEND_WORDING`, "dividend", "distribution", or interactive investor's "Div 250 …") is a
 voucher's when it is the same amount to the penny, within 10 days of the payment date
-(`DIVIDEND_MATCH_DAYS`), and names the company. A dividend figure for a span of days (a platform's
+(`DIVIDEND_MATCH_DAYS`), and names the company (`creditOf`). When the voucher is in another currency than
+the account, both are compared in pounds, and the nearest within 25% is it (`DIVIDEND_CURRENCY_TOLERANCE`:
+the bank's rate that day is not the one in Settings, and tax may be taken off abroad); the dividend is the
+voucher's amount at Settings' rate, or what was paid in when there is none. A dividend figure for a span of days (a platform's
 annual tax pack) whose account is known (as for interest, below) stands instead for every dividend
 credit of that account in its span. Credits no voucher accounts for count as they are,
 and so does a voucher whose payment is not in your data.
@@ -1805,11 +1831,16 @@ and money in are §14's, through `flows`; every sum is in integer pence.
     not the 30th, nor 25% the 25th.
   - The same amount to the penny, of the same kind and currency. With no unit, a number may be a count
     or pounds.
-  - The same sign: +£412.50 is not −412.50. Written without one, a positive value matches; a negative one
-    does only as money out (its words or its field say so), and never when it says money in. A net, a
-    difference, a change or a balance can be either way, so a negative one needs its sign or a word for
-    it ("less", "owed").
-  - A date in a figure is matched with the result's dates, as a day, a month or a year.
+  - The same sign: +£412.50 is not −412.50. A negative value matches only with a minus, or words for money
+    out ("spent", "money out", "fees") and none for money in; a negative difference or change, only with a
+    minus or "less". So "Interest £412.50" is not money out of £412.50. Nor is a money-in value matched as
+    spending, or spending as income.
+  - The value it is called: a figure labelled net, balance, change or difference, average, net worth,
+    spendable or set aside is compared only with the values of that name (`METRICS`).
+  - "£2k" is £2,000 and "£2 million" £2,000,000, to the penny; other letters joined to a number match
+    nothing.
+  - A date in a figure is matched with the result's dates, as a day, a month or a year. Digits after a
+    currency are an amount: "£25 March 2026" is £25, not the 25th.
 
 ## 20. A Self Assessment return, box by box (`analytics/taxreturn.ts`, `shared/taxcalc.ts`)
 
@@ -1842,6 +1873,17 @@ the jobs listed must be confirmed as all of them. A Yes to something Counting Ho
 property, partnerships, trusts, residence, the Additional information pages, crypto, a directorship
 with no pay, foreign income other than platform dividends, the less common boxes, the Capital Gains
 page's computations and special rates) is shown as outside its coverage.
+
+**Other currencies** (`taxCurrencies`, `analytics/tax-currencies.ts`). For the year's taxable money in, sales
+in general investment and crypto accounts, and documents' figures:
+
+- **With no exchange rate** they are in no box. Each currency is listed as missing (income, and sales), so
+  the return is not ready; the box they would be in is to check, not a nil; TR 2's question on capital gains
+  is open when sales may be over a limit. Self Assessment prep lists them under what may mean you need to
+  file, with the amounts in their own currency, and (interest alone apart) as income HMRC may need to hear
+  of, so the Overview's alerts say so too.
+- **With one**, they are in pounds at the one rate in Settings, whatever their day: "Check the exchange
+  rate" is listed, and noted beside each figure it is in.
 
 **Pages**:
 
