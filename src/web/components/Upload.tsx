@@ -19,6 +19,8 @@ interface UploadResult {
   fileName: string;
   id?: string;
   duplicateOf?: { id: string };
+  /** It was waiting already, and now goes to the account it was uploaded onto. */
+  pinnedTo?: string;
   error?: string;
 }
 
@@ -41,7 +43,8 @@ export function useUpload() {
         const { results } = await api<{ results: UploadResult[] }>('/imports', { body: form });
         void qc.invalidateQueries({ queryKey: ['imports'] });
         const ok = results.filter((r) => r.id).length;
-        const dups = results.filter((r) => r.duplicateOf).length;
+        const pinned = results.filter((r) => r.pinnedTo).length;
+        const dups = results.filter((r) => r.duplicateOf).length - pinned;
         const errors = results.filter((r) => r.error);
         if (ok) {
           toast({
@@ -50,7 +53,8 @@ export function useUpload() {
             action: opts.navigateTo === false ? undefined : { label: 'Review', onClick: () => void navigate('/import') },
           });
         }
-        if (dups) toast({ tone: 'neutral', text: `${dups} file${dups > 1 ? 's were' : ' was'} already imported` });
+        if (pinned) toast({ tone: 'good', text: `${pinned} file${pinned > 1 ? 's were' : ' was'} waiting already, and now ${pinned > 1 ? 'go' : 'goes'} to this account`, action: { label: 'Review', onClick: () => void navigate('/import') } });
+        if (dups) toast({ tone: 'neutral', text: `${dups} file${dups > 1 ? 's were' : ' was'} already uploaded` });
         for (const e of errors) toast({ tone: 'bad', text: `${e.fileName}: ${e.error}` });
         return results;
       } catch (err) {

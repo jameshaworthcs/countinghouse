@@ -12,6 +12,7 @@ import { DropZone, FilePickerButton } from '../components/Upload';
 import { api, qs, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, fileSize, formatDate, formatMonth, money, plural, timeAgo } from '../lib/format';
+import { readerOf, readingLine } from '../lib/import-status';
 import { OlderReadings } from '../components/ReadAgain';
 
 type Pending = ImportListResponse['pending'][number];
@@ -64,11 +65,16 @@ function describeDraft(p: Pending, accountName: (id: string) => string): string 
 }
 
 function QueueItem({ p }: { p: Pending }) {
-  const { accountName } = useAppData();
+  const { accountName, data } = useAppData();
   const toast = useToast();
-  const commit = useApiMutation(() => api(`/imports/${p.id}/commit`, { method: 'POST' }), { onSuccess: () => toast({ tone: 'good', text: `${p.document.fileName} committed` }) });
-  const discard = useApiMutation(() => api(`/imports/${p.id}`, { method: 'DELETE' }));
-  const dismiss = useApiMutation(() => api(`/imports/${p.id}/dismiss`, { method: 'POST' }), { onSuccess: () => toast({ tone: 'good', text: `${p.document.fileName} filed with your documents; nothing recorded` }) });
+  const sys = useApi<SystemResponse>(['system'], '/system');
+  // What is committed or filed is the import as this row shows it: changed since, it is refused. The
+  // list is asked for again either way, so the row shows it as it is now.
+  const seen = { importId: p.id, revision: p.revision ?? 0 };
+  const refresh = { onError: () => undefined };
+  const commit = useApiMutation(() => api(`/imports/${p.id}/commit`, { body: seen }), { ...refresh, onSuccess: () => toast({ tone: 'good', text: `${p.document.fileName} committed` }) });
+  const discard = useApiMutation(() => api(`/imports/${p.id}`, { method: 'DELETE' }), { ...refresh, onSuccess: () => toast({ tone: 'neutral', text: `${p.document.fileName} discarded` }) });
+  const dismiss = useApiMutation(() => api(`/imports/${p.id}/dismiss`, { body: seen }), { ...refresh, onSuccess: () => toast({ tone: 'good', text: `${p.document.fileName} filed with your documents; nothing recorded` }) });
   const busy = p.status === 'processing' || p.status === 'queued';
   const nothingNew = p.status === 'review' ? p.nothingNew : undefined;
   return (
@@ -84,7 +90,7 @@ function QueueItem({ p }: { p: Pending }) {
         </div>
         <div className={cn('text-[12.5px] text-ink-3', nothingNew ? 'line-clamp-2' : 'truncate')}>
           {busy
-            ? `${fileSize(p.document.size)} · ${p.document.mediaType.startsWith('image/') || p.document.mediaType === 'application/pdf' ? 'being read by the agent, usually under a minute' : 'parsing'}`
+            ? `${fileSize(p.document.size)} · ${readingLine(p, readerOf(p.readOptions, data.settings, sys.data?.providers))}`
             : p.status === 'failed'
               ? p.extraction.error
               : nothingNew
@@ -92,7 +98,14 @@ function QueueItem({ p }: { p: Pending }) {
                 : describeDraft(p, accountName)}
         </div>
         {p.status === 'review' && p.readiness && !p.readiness.ready && !nothingNew && <div className="text-[12px] text-ink-3">Needs a look: {p.readiness.reasons.join(', ')}</div>}
-        {dismiss.error && <div className="text-[12px] text-bad-ink">{dismiss.error.message}</div>}
+        {[commit.error && `Not committed: ${commit.error.message}`, dismiss.error && `Not filed: ${dismiss.error.message}`, discard.error && `Not discarded: ${discard.error.message}`].map(
+          (error) =>
+            error && (
+              <div key={error} className="text-[12px] text-bad-ink" role="alert">
+                {error}
+              </div>
+            ),
+        )}
       </div>
       </div>
       <div className="flex items-center justify-end gap-2">
@@ -113,7 +126,7 @@ function QueueItem({ p }: { p: Pending }) {
             </Button>
           </Link>
         )}
-        <button className="rounded-lg p-2 text-ink-3 hover:bg-panel-2 hover:text-bad-ink" aria-label={`Discard ${p.document.fileName}`} onClick={() => discard.mutate(undefined)}>
+        <button className="rounded-lg p-2 text-ink-3 hover:bg-panel-2 hover:text-bad-ink" aria-label={`Discard ${p.document.fileName}`} disabled={discard.isPending} onClick={() => confirm(`Discard ${p.document.fileName}? The file is removed from the work area, with anything you changed on its draft.`) && discard.mutate(undefined)}>
           <Trash2 className="size-4" />
         </button>
       </div>
@@ -420,11 +433,19 @@ export default function Import() {
   const q = useApi<ImportListResponse>(['imports'], '/imports', { refetchInterval: 5000 });
   const { data } = useAppData();
   const toast = useToast();
-  const commitReady = useApiMutation(() => api<{ committed: string[]; skipped: { id: string }[] }>('/imports/commit-ready', { method: 'POST' }), {
-    onSuccess: (r) => toast({ tone: 'good', text: `${plural(r.committed.length, 'import')} committed${r.skipped.length ? `, ${r.skipped.length} need a look` : ''}` }),
+  const commitReady = useApiMutation(() => api<{ committed: string[]; skipped: { id: string }[]; failed: { id: string; fileName: string; error: string }[] }>('/imports/commit-ready', { method: 'POST' }), {
+    onSuccess: (r) =>
+      toast({
+        tone: r.failed.length ? 'bad' : 'good',
+        text: `${plural(r.committed.length, 'import')} committed${r.skipped.length ? `, ${r.skipped.length} ${r.skipped.length === 1 ? 'needs' : 'need'} a look` : ''}${r.failed.length ? `, ${r.failed.length} could not be committed` : ''}`,
+      }),
+    onError: () => undefined,
   });
+  // Said until they are tried again: which could not be committed, and why. Each still waits below.
+  const failed = commitReady.data?.failed.filter((f) => q.data?.pending.some((p) => p.id === f.id)) ?? [];
   const dismissAll = useApiMutation(() => api<{ dismissed: string[] }>('/imports/dismiss-nothing-new', { method: 'POST' }), {
     onSuccess: (r) => toast({ tone: 'good', text: `${plural(r.dismissed.length, 'file')} with nothing new filed with your documents` }),
+    onError: () => undefined,
   });
   const pending = q.data?.pending ?? [];
   const ready = pending.filter((p) => p.readiness?.ready).length;
@@ -456,6 +477,24 @@ export default function Import() {
               ) : undefined
             }
           >
+            {(failed.length > 0 || commitReady.error || dismissAll.error) && (
+              <Callout tone="bad" className="mx-5 mb-3" title={failed.length ? `${plural(failed.length, 'import')} could not be committed` : commitReady.error ? 'Not every import was committed' : 'Not every file was filed'}>
+                {failed.length > 0 ? (
+                  <ul className="list-disc pl-4">
+                    {failed.map((f) => (
+                      <li key={f.id}>
+                        <Link to={`/import/${f.id}`} className="text-accent hover:underline">
+                          {f.fileName}
+                        </Link>
+                        : {f.error}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  `${(commitReady.error ?? dismissAll.error)!.message} What is still waiting is below.`
+                )}
+              </Callout>
+            )}
             <ul className="divide-y divide-line border-t border-line">
               {pending.map((p) => (
                 <QueueItem key={p.id} p={p} />
