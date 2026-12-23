@@ -5,13 +5,12 @@
 // return, and no other box does; prep reads the records alone (no entries), so nothing settles it there.
 
 import { ACCOUNT_TYPE_META } from '../../shared/accounts';
-import { fromMinor } from '../../shared/money';
 import { notCountedAmounts, type NotCounted } from '../../shared/not-counted';
 import type { Figure, ReturnEntry, Transaction } from '../../shared/schema';
 import type { TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
-import { dividendsOf, incomeRecords, interestOf, type Records } from './allowances';
-import { foreignDividends, foreignOnIncomePage } from './foreign-dividends';
+import { dividendsOf, incomeRecords, interestBox, interestOf, type Records } from './allowances';
+import { dividendBoxes, foreignDividends } from './foreign-dividends';
 import { ratesUsed, unconverted } from './fx';
 import { employerYears, isPayslipFigure, jobSlug } from './sources';
 
@@ -72,24 +71,22 @@ export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = stor
 
   // ── Interest and dividends: what their own working counts and leaves out.
   const interest = interestOf(store, ty);
-  add({ id: 'interest', what: 'Interest', notice: false, settle: 'enter the year’s interest in pounds in TR 3 box 2 (or None, if it all goes in another box)', settled: has('TR3:2') }, interest.counted, interest.left);
+  add({ id: 'interest', what: 'Interest', notice: false, settle: 'enter the year’s interest in pounds in TR 3 box 2 (or None, once it is in box 1 or 3)', settled: interestBox(interest, entries).settled }, interest.counted, interest.left);
   add({ id: 'interest-tax', what: 'Tax taken off interest', group: 'other', settle: 'enter the interest after tax in pounds in TR 3 box 1', settled: has('TR3:1') }, { figures: figuresOf('interest_tax_deducted') });
-  // Dividends by the box they go in: a platform's foreign ones have a row for each country, with the tax taken off them beside it.
+  // Dividends by the box they go in: foreign ones have a row for each country, with the tax taken off them beside it.
   const dividends = dividendsOf(store, ty);
-  const foreign = foreignDividends(store, ty, dividends.lines);
-  const split = [...foreign.byAccount.values()];
-  const inBox4 = dividends.counted.filter((_, i) => !foreign.byAccount.has(dividends.lines[i]!.accountId ?? ''));
+  const foreign = foreignDividends(store, ty, dividends);
+  const boxes = dividendBoxes(foreign, entries);
+  const inBox4 = dividends.counted.filter((_, i) => !foreign.split.has(dividends.lines[i]!));
   add(
-    { id: 'dividends', what: 'Dividends', many: true, settle: 'enter the year’s dividends in pounds in TR 3 box 4 (or None, if they all go in other boxes)', settled: has('TR3:4') },
-    { rows: [...inBox4.flatMap((c) => c.rows), ...split.flatMap((x) => x.uk)], figures: inBox4.flatMap((c) => c.figures) },
-    dividends.left,
+    { id: 'dividends', what: 'Dividends', many: true, settle: 'enter the year’s UK dividends in pounds in TR 3 box 4 (or None, once they are in box 5)', settled: boxes.uk.settled },
+    { rows: [...inBox4.flatMap((c) => c.rows), ...[...foreign.split.values()].flatMap((x) => x.uk)], figures: inBox4.flatMap((c) => c.figures) },
+    foreign.box4.left,
   );
-  const amount = (key: string, records = 0) => (entries[key] === undefined ? records : typeof entries[key].value === 'number' ? entries[key].value : 0);
-  const onIncomePage = foreignOnIncomePage(foreign, [amount('TR3:4', fromMinor(foreign.ukMinor)), amount('TR3:5')]);
-  for (const row of foreign.rows) {
-    const own = onIncomePage ? { gross: 'TR3:6', tax: 'TR3:7', at: ['TR 3 box 6', 'TR 3 box 7'] } : { gross: `SA106:${row.country}:B`, tax: `SA106:${row.country}:C`, at: [`column B for ${row.country} on the Foreign page`, `column C for ${row.country} on the Foreign page`] };
-    add({ id: `dividends:${row.country}`, what: `Dividends from ${row.country}`, many: true, settle: `enter them in pounds in ${own.at[0]}`, settled: has(own.gross) }, { rows: row.payments });
-    add({ id: `dividend-tax:${row.country}`, what: `Tax taken off dividends from ${row.country}`, group: 'other', settle: `enter it in pounds in ${own.at[1]}`, settled: has(own.tax) }, { rows: row.taxed });
+  for (const { row, settled, taxSettled } of boxes.countries) {
+    const at = boxes.onIncomePage ? ['TR 3 box 6', 'TR 3 box 7'] : [`column B for ${row.country} on the Foreign page`, `column C for ${row.country} on the Foreign page`];
+    add({ id: `dividends:${row.country}`, what: `Dividends from ${row.country}`, many: true, settle: `enter them${boxes.onIncomePage ? '' : ', before the tax taken off,'} in pounds in ${at[0]}`, settled }, row.counted, row.left);
+    add({ id: `dividend-tax:${row.country}`, what: `Tax taken off dividends from ${row.country}`, group: 'other', settle: `enter it in pounds in ${at[1]}`, settled: taxSettled }, { rows: row.taxed }, { rows: row.leftTax });
   }
 
   // ── Other income: your answer about each says what there was, or that there was none.

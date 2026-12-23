@@ -17,9 +17,9 @@ import type { Figure, ReturnEntry, Transaction } from '../../shared/schema';
 import { computeTax, planLabel, type ForeignSource, type StudentLoanPlan, type TaxCalcInput } from '../../shared/taxcalc';
 import { childBenefitWeeks, codingOutLimit, formTaxYear, parseTaxYear, saDeadlines, taxYear as makeTaxYear, taxYearParams, type TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
-import { allowances, giftAid, pensionTotals, reliefAtSource } from './allowances';
+import { allowances, dividendsOf, giftAid, interestBox, interestOf, pensionTotals, reliefAtSource, unplacedText } from './allowances';
 import type { BalanceEngine } from './balances';
-import { foreignDividends, foreignOnIncomePage } from './foreign-dividends';
+import { dividendBoxes, foreignDividends } from './foreign-dividends';
 import { figureGbp, rowPounds, sumFiguresGbp, sumGbp, unconverted } from './fx';
 import { employerYears, jobSlug, payerKey, type EmployerYear, type PaySource } from './sources';
 import { ownerStatusOf } from './selfassessment';
@@ -180,7 +180,8 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   });
 
   const companies = store.companies;
-  const dividendLines = allow.dividends.lines;
+  const dividends = dividendsOf(store, ty);
+  const dividendLines = dividends.lines;
   const sa102Inputs: { key: string; pay: number; income: number; slEarned: number; tax: number; studentLoan: number }[] = [];
   for (const job of jobs) {
     const slug = jobSlug(job.key);
@@ -287,7 +288,8 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     interestCheck = `Interest may be missing: ${[...byAccount].map(([n, d]) => `${n} (${d.join(', ')})`).join('; ')}. The bank’s annual interest statement is the reliable figure.`;
   }
   for (const c of allow.savings.confirmedNil) interestNotes.push(`${c.name}: ${formatDate(c.from)} – ${formatDate(c.to)} counted as no interest on your confirmation${c.note ? ` (“${c.note}”)` : ''}.`);
-  const interestLeft = notCounted('interest');
+  const interest = interestOf(store, ty);
+  const interestLeft = [notCounted('interest'), ...interest.unsure.map(unplacedText)].filter(Boolean).join(' ');
   if (interestLeft) interestCheck = [interestCheck, interestLeft].filter(Boolean).join(' ');
   box(tr3, '1', { editable: true, basis: 'Interest paid after tax was taken off (the net amount): rare now, most is paid gross. Interest you put here must come out of box 2' });
   const untaxed = box(tr3, '2', {
@@ -297,15 +299,17 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     notes: interestNotes,
     editable: true,
     check: interestCheck,
+    ...(interestBox(interest, entries).noneRefused ? { nil: 'refused' as const } : {}),
   });
   box(tr3, '3', { editable: true, basis: 'Interest from abroad with no tax taken off (up to £2,000): none found in your records' });
 
   // Dividends: UK companies (box 4); on a trading platform, each dividend by its ISIN: UK ones in
   // box 4, foreign ones on the Foreign page with the tax taken off them.
-  const foreign = foreignDividends(store, ty, dividendLines);
+  const foreign = foreignDividends(store, ty, dividends);
+  const dividendBox = dividendBoxes(foreign, entries);
   const ukTrace: ReturnTrace[] = [];
   for (const l of dividendLines) {
-    const split = foreign.byAccount.get(l.accountId ?? '');
+    const split = foreign.split.get(l);
     if (split) {
       if (split.ukMinor) ukTrace.push({ label: `${l.label}: dividends on UK shares (GB ISINs)`, amount: fromMinor(split.ukMinor) });
       continue;
@@ -318,7 +322,8 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     basis: 'Dividends outside ISAs and pensions: vouchers, and the UK part of a platform’s dividends',
     notes: ['Dividends from a close company you are a director of go here too, and again in that job’s box 7.3.'],
     editable: true,
-    check: [...(foreign.unsplit.length ? [`${foreign.unsplit.join('; ')}: if any of it was paid by companies abroad, it belongs on the Foreign page instead`] : []), ...(notCounted('dividends') ? [notCounted('dividends')] : [])].join('; ') || undefined,
+    check: [...(foreign.unsplit.length ? [`${foreign.unsplit.join('; ')}: if any of it was paid by companies abroad, it belongs on the Foreign page instead.`] : []), ...(notCounted('dividends') ? [notCounted('dividends')] : []), ...foreign.box4.unsure.map(unplacedText)].join(' ') || undefined,
+    ...(dividendBox.uk.noneRefused ? { nil: 'refused' as const } : {}),
   });
   box(tr3, '5', { editable: true, basis: 'Distributions from unit trusts, OEICs and investment trusts held outside ISAs: none found in your records' });
 
@@ -337,12 +342,15 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   pages.push(tr3);
 
   // ─── Foreign (SA106): foreign dividends, with Foreign Tax Credit Relief ─────────────────────
-  const foreignOnTr3 = foreignOnIncomePage(foreign, [num(ukDiv), num(answer('TR3:5') ?? null)]);
+  const foreignOnTr3 = dividendBox.onIncomePage;
   let foreignPage: ReturnPageView | null = null;
   let tr3Foreign = 0;
   const foreignSources: ForeignSource[] = [];
   let foreignTaxable = 0;
-  if (foreign.grossMinor > 0) {
+  // What is still to give of a country's dividends, or of any, in words.
+  const openOf = new Map(foreign.rows.map((row) => [row.country, [notCounted(`dividends:${row.country}`), ...row.unsure.map(unplacedText)].filter(Boolean).join(' ')] as const));
+  const foreignOpen = [...openOf].filter(([country, text]) => text && entry(`SA106:${country}:B`) === undefined).map(([, text]) => text).join(' ');
+  if (foreign.rows.length) {
     if (foreignOnTr3) {
       tr3Foreign = num(box(tr3, '6', { records: fromMinor(foreign.grossMinor - foreign.taxMinor), trace: foreign.trace, basis: 'Foreign dividends after the foreign tax (deduction relief): all your dividends are within £500, so no Foreign page is needed', editable: true }));
       box(tr3, '7', { records: fromMinor(foreign.taxMinor), trace: foreign.taxTrace, basis: 'The foreign tax taken off them: for HMRC’s information, not a credit', editable: true });
@@ -353,20 +361,21 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
         return b.value;
       };
       let totalF = 0;
-      for (const row of foreign.rows) {
+      for (const { row, taxNoneRefused } of dividendBox.countries) {
         const rb = `SA106:${row.country}`;
+        const open = openOf.get(row.country) || undefined;
         add(makeBox(forms, 'SA106', 'A', `${rb}:A`, entries, { records: row.country, basis: `From the ISINs of the shares that paid them (${row.isins.slice(0, 3).join(', ')}${row.isins.length > 3 ? '…' : ''}): the country of the company, which an ISIN usually but not always gives`, editable: true, nil: 'refused' }));
-        const b = num(add(makeBox(forms, 'SA106', 'B', `${rb}:B`, entries, { records: fromMinor(row.grossMinor), trace: row.trace, basis: 'Dividends before foreign tax: what was paid in plus the tax taken off', editable: true, nil: 'refused' })));
+        const b = num(add(makeBox(forms, 'SA106', 'B', `${rb}:B`, entries, { records: row.grossMinor || !open ? fromMinor(row.grossMinor) : null, trace: row.trace, basis: 'Dividends before foreign tax: what was paid in plus the tax taken off', editable: true, nil: 'refused', check: open })));
         const cGross = fromMinor(row.taxMinor);
         // A treaty usually allows a credit of at most 15% of a dividend; any more is reclaimed from that country.
-        const c = num(add(makeBox(forms, 'SA106', 'C', `${rb}:C`, entries, { records: cGross || null, basis: 'The tax taken off, in pounds at each payment’s exchange rate: at most what the tax treaty allows', editable: true, check: b > 0 && cGross > b * TREATY_DIVIDEND_RATE + 0.01 ? `More than ${TREATY_DIVIDEND_RATE * 100}% of the dividends: usually only ${TREATY_DIVIDEND_RATE * 100}% can be credited under the treaty` : undefined })));
+        const c = num(add(makeBox(forms, 'SA106', 'C', `${rb}:C`, entries, { records: cGross || null, basis: 'The tax taken off, in pounds at each payment’s exchange rate: at most what the tax treaty allows', editable: true, ...(taxNoneRefused ? { nil: 'refused' as const } : {}), check: [b > 0 && cGross > b * TREATY_DIVIDEND_RATE + 0.01 ? `More than ${TREATY_DIVIDEND_RATE * 100}% of the dividends: usually only ${TREATY_DIVIDEND_RATE * 100}% can be credited under the treaty` : undefined, notCounted(`dividend-tax:${row.country}`)].filter(Boolean).join(' ') || undefined })));
         const claim = add(makeBox(forms, 'SA106', 'E', `${rb}:E`, entries, { records: c > 0 ? true : null, basis: c > 0 ? 'Claim the relief: it takes the foreign tax off the UK tax on these dividends' : 'No foreign tax, so no relief to claim', editable: true }));
         const f = claim === true ? b : Math.max(0, b - c);
-        add(makeBox(forms, 'SA106', 'F', `${rb}:F`, {}, { records: f, basis: claim === true ? 'Claiming the relief: the same as column B' : 'Column B less column C' }));
+        add(makeBox(forms, 'SA106', 'F', `${rb}:F`, {}, { records: f, basis: claim === true ? 'Claiming the relief: the same as column B' : 'Column B less column C', check: entry(`${rb}:B`) ? undefined : open }));
         totalF += toMinor(f);
         if (claim === true && c > 0) foreignSources.push({ label: row.country, amount: b, taxTaken: c });
       }
-      add(makeBox(forms, 'SA106', '6', 'SA106:6', {}, { records: fromMinor(totalF), basis: 'The total of column F' }));
+      add(makeBox(forms, 'SA106', '6', 'SA106:6', {}, { records: fromMinor(totalF), basis: 'The total of column F', check: foreignOpen || undefined }));
       foreignTaxable = fromMinor(totalF);
       if (foreign.note) foreignPage.boxes[0]!.notes.push(foreign.note);
     }
@@ -501,7 +510,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       const sa108 = newPage(forms, 'SA108');
       box(sa108, '23', { records: sales.length ? disposals : undefined, basis: 'Sales on different days, or of different shares, count separately', editable: true, required: cgNeeded });
       box(sa108, '24', { ...whole(sales.length ? proceeds : undefined, 'sales'), trace: sales.slice(0, 50).map((t) => txTrace(t, rowPounds(store, t))), basis: 'What the sales raised', editable: true, required: cgNeeded, ...(salesLeft.length ? { nil: 'refused' as const } : {}) });
-      const g = num(box(sa108, '26', { ...whole(gainsFig.length ? gainsRec : undefined, 'gains', 'A platform works out gains on its own account only: shares of the same company held elsewhere, and the 30-day rule, change them.'), trace: figureTrace(store, gainsFig.filter((f) => f.kind === 'capital_gain')), basis: 'The platform’s realised gains for the year', editable: true, required: cgNeeded }));
+      const g = num(box(sa108, '26', { ...whole(gainsFig.length ? gainsRec : undefined, 'gains', cgNeeded ? 'A platform works out gains on its own account only: shares of the same company held elsewhere, and the 30-day rule, change them.' : undefined), trace: figureTrace(store, gainsFig.filter((f) => f.kind === 'capital_gain')), basis: 'The platform’s realised gains for the year', editable: true, required: cgNeeded }));
       const l = num(box(sa108, '27', { ...whole(gainsFig.length ? lossesRec : undefined, 'losses'), trace: figureTrace(store, gainsFig.filter((f) => f.kind === 'capital_loss')), basis: 'The platform’s realised losses for the year', editable: true, required: cgNeeded }));
       box(sa108, '25', { records: sales.length && gainsFig.length && !cgLeft ? fromMinor(toMinor(proceeds) - toMinor(gainsRec) + toMinor(lossesRec)) : undefined, basis: 'Proceeds less gains plus losses', editable: true, required: cgNeeded });
       const bf = num(box(sa108, '45', { editable: true, basis: 'Losses from earlier years you reported that this year uses: only down to the annual exempt amount (the working below says how much can be)' }));
@@ -610,7 +619,9 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   yesNo('Q2', isYes(qa(Q.selfEmployment)), 'Your answer below', [Q.selfEmployment]);
   yesNo('Q3', isYes(qa(Q.partnership)), 'Your answer below', [Q.partnership]);
   yesNo('Q4', isYes(qa(Q.property)), 'Your answer below', [Q.property]);
-  yesNo('Q5', Boolean(foreignPage) || isYes(qa(Q.residence)), foreignPage ? 'Foreign dividends over the £500 the Income page takes, with relief for the foreign tax' : 'No foreign income needing the Foreign pages');
+  const dividendsLeft = currencies.find((c) => c.id === 'dividends' && c.left.length);
+  if (dividendsLeft && foreign.countryUnknown && !foreignPage && !isYes(qa(Q.residence))) tr2.boxes.push(makeBox(forms, 'TR2', 'Q5', 'TR2:Q5', {}, { required: true, basis: `Not known: nothing says which country these dividends are from (${dividendsLeft.left.map(notCountedAmounts).join('; ')})`, always: true }));
+  else yesNo('Q5', Boolean(foreignPage) || isYes(qa(Q.residence)), foreignPage ? (dividendBox.limitUnknown ? 'Foreign dividends, and some of the year’s dividends have no exchange rate in Settings or are to check, so they are not known to be within the £500 the Income page takes' : 'Foreign dividends over the £500 the Income page takes, with relief for the foreign tax') : 'No foreign income needing the Foreign pages');
   yesNo('Q6', isYes(qa(Q.trusts)), 'Your answer below', [Q.trusts]);
   if (cgOpen.length && !cgNeeded) tr2.boxes.push(makeBox(forms, 'TR2', 'Q7', 'TR2:Q7', {}, { required: true, basis: `Not known: no exchange rate in Settings for ${cgOpen.map((c) => `${c.what.toLowerCase()} (${c.left.map(notCountedAmounts).join('; ')})`).join(' or ')}`, always: true }));
   else yesNo('Q7', cgNeeded, cgNeeded ? 'Over a reporting limit, or a loss to claim' : sales.length || gainsFig.length ? `Not needed: ${sales.length || raisedV ? `proceeds ${formatMoney(raisedV)} and ` : ''}gains ${formatMoney(gainsV)} are under the limits` : 'No disposals');
@@ -624,7 +635,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
 
   // ─── Readiness ──────────────────────────────────────────────────────────────────────────────
   // A box to check only for what is left out of it is listed already, as that.
-  const listed = new Set(currencies.filter((i) => i.left.length).map((i) => notCounted(i.id)));
+  const listed = new Set([...currencies.filter((i) => i.left.length).map((i) => notCounted(i.id)), foreignOpen]);
   for (const page of pages)
     for (const b of page.boxes) {
       // TR 2's boxes follow the questions, which are listed already.

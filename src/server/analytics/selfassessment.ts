@@ -12,7 +12,7 @@ import { notCountedAmounts, notCountedText } from '../../shared/not-counted';
 import type { Figure, FigureKind, HmrcRecord, SaStatus } from '../../shared/schema';
 import { parseTaxYear, personalSavingsAllowance, saDeadlines, taxYearOf, taxYearParams, untaxedIncomeNoticeBy, type SaDeadline, type TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
-import { allowances, giftAid, pensionTotals, reliefAtSource } from './allowances';
+import { allowances, dividendsOf, giftAid, incomeRecords, interestOf, pensionTotals, reliefAtSource, unplacedText, type Unplaced } from './allowances';
 import type { BalanceEngine } from './balances';
 import { rowPounds, sumFiguresGbp, sumGbp } from './fx';
 import { employerYears, jobSlug, type PaySource } from './sources';
@@ -96,7 +96,8 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   const bik = figuresOf(store, ty, 'benefit_in_kind');
   // Student loan deducted, like pay: one source per job.
   const slDeducted = jobs.flatMap((e) => e.chosen.student_loan_deducted?.figures ?? []);
-  const salaryTx = store.transactions().filter((t) => inYear(t.date, ty) && t.category === 'salary' && t.amount > 0 && !movesDirectorLoan(t, store));
+  const salaryTx = store.transactions().filter((t) => inYear(t.date, ty) && (t.category === 'salary' || t.category === 'bonus') && t.amount > 0 && !movesDirectorLoan(t, store));
+  const salaryWhat = salaryTx.some((t) => t.category === 'bonus') ? 'salary and bonus payments' : 'salary payments';
   const isPay = (id: string) => id.startsWith('pay:');
   const isTax = (id: string) => id.startsWith('tax:');
   const employment: SaItem[] = [
@@ -110,7 +111,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
       notes: pay.length
         ? ['Use one SA102 per employer. The figure should match box "Pay" on its P60 (or P45 for a job you left).', ...jobNotes, ...currencyNotes(isPay)]
         : salaryTx.length
-          ? [`${salaryTx.length} salary payments were found in your bank data, but those are net of tax. Upload your ${ty.label} P60 to get the gross figure.`]
+          ? [`${salaryTx.length} ${salaryWhat} were found in your bank data, but those are net of tax. Upload your ${ty.label} P60 to get the gross figure.`]
           : [],
       sources: sourcesOf(pay, 'pay'),
     },
@@ -179,8 +180,10 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
         : `This is within ${taxFree}. You still enter it if you file a return.`,
     );
   }
-  const interestCurrency = currencyNotes((id) => id === 'interest' || id === 'interest-tax');
-  const dividendCurrency = currencyNotes((id) => /^dividends(:|$)/.test(id));
+  // With what is in none of it: for want of an exchange rate, or for you to check first.
+  const [interestUnsure, dividendsUnsure] = [interestOf(store, ty).unsure, dividendsOf(store, ty).unsure];
+  const interestCurrency = [...currencyNotes((id) => id === 'interest' || id === 'interest-tax'), ...interestUnsure.map(unplacedText)];
+  const dividendCurrency = [...currencyNotes((id) => /^dividends(:|$)/.test(id)), ...dividendsUnsure.map(unplacedText)];
   if (interestCurrency.length) interestStatus = 'check';
   interestItemNotes.push(...interestCurrency);
   const savingsItems: SaItem[] = [
@@ -343,6 +346,14 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
           },
     );
   }
+  // Documents in none of that: with them it could be over.
+  const couldPass = (list: Unplaced[], counted: number, allowance: number) => list.length > 0 && (list.some((u) => u.noRate) || toMinor(counted) + sumFiguresGbp(store, list.map((u) => u.figure)) > toMinor(allowance));
+  if (couldPass(interestUnsure, allow.savings.interest, allow.savings.allowance)) mayNeedToFile.push({ reason: 'Interest to check', detail: interestUnsure.map(unplacedText).join(' '), requiresNotice: false });
+  if (couldPass(dividendsUnsure, allow.dividends.amount, allow.dividends.allowance)) mayNeedToFile.push({ reason: 'Dividends to check', detail: dividendsUnsure.map(unplacedText).join(' '), requiresNotice: true });
+  // Pay from abroad with no document: no less to tell HMRC of once it has an exchange rate (below, without one).
+  const income = incomeRecords(store, ty);
+  const fromAbroad = [...income.takeHome, ...income.bonuses].filter((t) => store.account(t.accountId)?.currency !== 'GBP' && rowPounds(store, t) > 0);
+  if (fromAbroad.length) mayNeedToFile.push({ reason: 'Pay in another currency with no P60', detail: `${formatMoney(fromMinor(sumGbp(store, fromAbroad)))} of pay and bonuses in other currencies, with no document that says UK tax was taken off. If none was, it goes on a return.`, requiresNotice: true });
   if (rasPersonalGross > 0 && (band === 'higher' || band === 'additional')) {
     mayNeedToFile.push({ reason: 'Higher-rate relief on pension contributions', detail: 'Claim the extra relief on relief-at-source contributions via your return (or by contacting HMRC).', requiresNotice: false });
   }

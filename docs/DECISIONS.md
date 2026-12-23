@@ -3872,3 +3872,15 @@ has a test of the case it gave.
 - **Interest and dividend documents that name no tax year go by their days**, in pounds too, as every other
   kind did. Considered: flagging only those in another currency (adding a rate would then have dropped them
   unsaid).
+
+### After a fourth review (the same day)
+
+- **Money that might be counted twice is not counted, and is said.** Documents that name no tax year had been
+  added by their days, which doubled a certificate held twice, or beside its account's own payments. Now one
+  counts only when it can be nothing else. Considered: leaving them all out unsaid, as before the third review
+  (a return could miss them), and counting the likelier of two (a guess under a figure that looks settled).
+- **Foreign dividends with no rate are split by country too.** They had shared box 4 with UK ones, so its
+  figure cleared them. The Foreign page is always allowed, so it is used when the £500 cannot be known.
+- **"None" is no answer to money with no rate**, unless the box beside it has a figure.
+- **Bonuses count in the band as salary received does**, in pounds too. They had been in no figure at all.
+- **A statement passed over for its account's payments is said**, since a rate would have it replace them.

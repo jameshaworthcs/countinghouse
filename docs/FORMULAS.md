@@ -1140,12 +1140,24 @@ employer's form set up to pay into a pension account of yours, checked against t
   together (a platform gives one for its cash and one for lending shares). A figure is an account's
   when it names it, else when its payer is a provider with exactly one general investment account
   of yours (`statementAccountOf`).
-  - A statement in a currency with no exchange rate is left out unsaid only where the account's own rows are
-    counted. Beside another statement of the account it is an amount of its own: £50 and $3,000 is £50, and
-    $3,000 not counted.
-  - A document that names no tax year (interest or dividends) is of the year its end or date falls in. When
-    its days are only some of the year's, it replaces no rows, and it is part of the account's statement for
-    the year in the same currency when there is one (`yearDocuments`).
+  - A statement in a currency with no exchange rate does not replace the account's own rows: they count, and
+    the statement is said not to, for you to check (a rate would have it replace them). Beside another
+    statement of the account it is an amount of its own: £50 and $3,000 is £50, and $3,000 not counted.
+- **Documents that name no tax year** (interest or dividends; `datedDocuments`) are added to a total only when
+  they can be nothing else in it. Money that might be counted twice, or in the wrong year, never is:
+  - one counts when it is for a span of days, all of them from 6 April to 5 April of the year, and none of
+    them is in another document's, or has payments, of an account it may be about. Two documents may be about
+    one account unless what both say (the account, the provider, the bank's name) tells them apart;
+  - a copy adds nothing and is not said: the same account, currency and amount, to the same day (a certificate
+    that names the year and no days is for all of it); so is one that comes to exactly its account's own
+    payments in its days. A dividend voucher is a copy by its company, amount and day;
+  - a dividend voucher counts, whatever its days, when a credit that paid it is found (`creditOf`);
+  - every other one is in no total and **to check** (`unsure`), said beside its box, on Self Assessment prep
+    and on Allowances with the reason: its days are in more than one tax year (said in each); it has only a
+    date, which may be the day it was issued; its days are also in another document's (a year so far given
+    twice: neither counts); or payments that are counted may be the same money. Your figure in the box settles
+    it. In a currency with no exchange rate it is left out as any other is (§20), once: not again for
+    something here that it may repeat.
 - The allowance is for your tax band, which is worked out, not set (below).
 - A minimum while a ledger account outside ISAs (not a debt) without an interest certificate for
   the year has days of it missing (§3, **Missing days**). The ISA and LISA figures follow the same
@@ -1156,8 +1168,8 @@ employer's form set up to pay into a pension account of yours, checked against t
 - Income for the year, in whole pounds:
   - pay, job by job, from **one source per employer and year** (below), never two. A figure is a
     payslip's when its document was a payslip, else when its period is under 200 days;
-    - salary received (category `salary`, after tax) from employers no figure names counts as a
-      floor; figures naming no employer are taken to cover all salary received. Salary the Pay tab
+    - salary and bonuses received (categories `salary` and `bonus`, after tax) from employers no figure
+      names count as a floor; figures naming no employer are taken to cover all of it. Salary the Pay tab
       pairs with a payslip, or lists under an employer with payslips (§17), is that employer's
       and never counts again;
     - for the year in progress, a larger full-year estimate wins: your salary in Settings, else
@@ -1171,7 +1183,11 @@ employer's form set up to pay into a pension account of yours, checked against t
     profit already; other income (box 17 less box 18 on your return, else `other_income` figures); and the
     pensions and taxable benefits on your return (TR 3 boxes 8, 11, 13, 15 and 16), while the return says
     you had them;
-  - interest and dividends: the amounts counted for the allowances above.
+  - interest and dividends: the amounts counted for the allowances above. Where some have no exchange rate or
+    are on a document to check, what your return's boxes come to, once each such box has your figure
+    (`investmentIncome`): interest, box 1 ÷ 80% + box 2 + box 3; dividends, boxes 4 and 5 and each country's.
+    Until then the band may be higher, and what is missing makes a pension allowance uncertain as other
+    income not settled does: at most what the document comes to, or with no rate any amount.
 - Band extension E = gross relief-at-source pension contributions (your part, relief included) +
   Gift Aid paid ÷ (1 − basic rate).
 - Adjusted net income = total − E. Personal allowance = max(0, PA − ⌊max(0, ANI − £100,000) ÷ 2⌋).
@@ -1270,7 +1286,8 @@ the bank's rate that day is not the one in Settings, and tax may be taken off ab
 voucher's amount at Settings' rate, or what was paid in when there is none. A dividend figure for a span of days (a platform's
 annual tax pack) whose account is known (as for interest, below) stands instead for every dividend
 credit of that account in its span. Credits no voucher accounts for count as they are,
-and so does a voucher whose payment is not in your data.
+and so does a voucher whose payment is not in your data, when it names the tax year ("Documents that name no
+tax year", above, has the others).
 
 ## 12. Paid in, growth and money-weighted return (`analytics/investments.ts`)
 
@@ -1903,8 +1920,9 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   box 24…) is to check and left empty, with a note: never a nil, nor £0.00. The Capital Gains page is there
   to enter what sales raised, and any gains or losses, with or without the sales in your records, and TR 2's
   question on it is open until you do. When your figures are under the limits, nothing else on it is needed.
-  - What is counted another way is not left out: a dividend voucher a credit in pounds paid, a certificate
-    whose account's payments are counted. An account's payments and its certificate are one amount.
+  - What is counted another way is not left out: a dividend voucher a credit in pounds paid. An account's
+    payments and its certificate are one amount; a certificate whose account's payments in pounds are counted
+    is to check in its box (§11).
   - Interest and dividends of an ISA or a pension are taxed nowhere, so they are in none of this, with a rate
     or without (`sheltered`), and nor are an employer's pension contributions.
 - **With one**, it is in pounds at the one rate in Settings, whatever its day. A question asks whether you
@@ -1913,16 +1931,21 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   was sold (HMRC's CG78310).
 - **Your own figure in its box**, or your answer to its question, settles it: nothing is left out and no rate
   is asked about. No other box does:
-  - interest is settled by TR 3 box 2 alone, not by boxes 1 or 3 beside it, and dividends by box 4 alone, not
-    by box 5. "None" there says that they all go in other boxes; it is no answer to what recorded sales raised;
-  - a platform's foreign dividends are settled country by country, by column B of that row of the Foreign page
-    and, for the tax taken off them, column C (TR 3 boxes 6 and 7 when they go there).
+  - interest is settled by TR 3 box 2 alone, not by boxes 1 or 3 beside it, and UK dividends by box 4 alone,
+    not by box 5;
+  - foreign dividends are settled country by country, by column B of that row of the Foreign page and, for the
+    tax taken off them, column C (TR 3 boxes 6 and 7 when they go there): never by box 4;
+  - "None" says that it all goes elsewhere. With no exchange rate it is taken in box 2 only once box 1 or 3 has
+    a figure, and in box 4 only once box 5 has; it is refused for a country's dividends and the tax on them,
+    and for what recorded sales raised.
 - Self Assessment prep's figures are the records' alone, so nothing on the return settles anything there: its
   amounts, its notes and what HMRC may need to hear of stay as they were. A rate on its checklist is done once
   you have checked it, or once nothing on the return rests on it.
 - Self Assessment prep notes the same beside each figure. Income and sales with no rate are among what may
   mean you need to file, and (interest alone apart) what HMRC may need to hear of. Tax taken off, reliefs
-  and losses are not: they are no income.
+  and losses are not: they are no income. A rate does not take away what HMRC may need to hear of: pay and
+  bonuses in another currency that no document covers stay among it, and so do dividends to check that could
+  take the year over the dividend allowance.
 
 **Pages**:
 
@@ -1944,7 +1967,14 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   is then not credited); above that on the Foreign page (SA106), one row per country, claiming
   Foreign Tax Credit Relief where tax was taken off (column F = column B; without the claim, B less
   C). Column C over 15% of B is marked to check (most treaties credit no more). Column F and box 6
-  follow the final B, C and E.
+  follow the final B, C and E. A voucher that prints one ISIN is that country's.
+  - **With no exchange rate** they are split the same way (`foreignDividends`): every payment with a foreign
+    ISIN is its country's, whatever statement it is in, and its row is there for you to give columns B (with
+    the tax: US$17,000 paid in after US$3,000 is US$20,000) and C in pounds. A statement its payments add up to
+    is those payments; one they do not explain, and what has no ISIN, is left to box 4.
+  - While any dividend has no rate, or a foreign one is to check, the £500 is not known to be met: foreign
+    dividends go on the Foreign page, and stay there once you have given yours. TR 2's Q5 is Yes with that page,
+    and open while dividends with no rate do not say which country they are from.
 - TR 4 box 1 (relief at source, gross), box 5 (Gift Aid, when you say you gave under it).
 - TR 5: the student loan box when repayments were due before 6 April; Plan 5 has none for 2025/26.
 - TR 6 box 1 (tax refunded in the year): asked, never assumed from a payment from HMRC, since a
