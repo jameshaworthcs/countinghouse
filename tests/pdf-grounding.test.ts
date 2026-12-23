@@ -185,6 +185,10 @@ describe('rows printed in full', () => {
     expect(full([...FEED, 'Total paid out £15.84'])).toEqual([]);
     // Two rows on one line of the page, of which one was read.
     expect(full([FEED[0]!, `${FEED[1]!}    04/09/2026  CORNER CAFE  -£3.50`, FEED[2]!])).toEqual([]);
+    expect(full([FEED[0]!, `${FEED[1]!}    03/09/2026  CORNER CAFE  -£12.34`, FEED[2]!])).toEqual([]);
+    // A name of two letters is a name.
+    expect(full([...FEED, '15/09/2026  BP   250'])).toEqual([]);
+    expect(full([...FEED, '01/10/2026, 15:49'])).toEqual(['s0']);
     // The balance after a row is that row's, and a line saying only which days it covers is no row.
     expect(full([...FEED, '1 September 2026 to 30 September 2026'])).toEqual(['s0']);
   });

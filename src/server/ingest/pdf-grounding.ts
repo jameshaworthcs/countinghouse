@@ -446,9 +446,14 @@ export function rowsInFull(index: TextIndex, draft: Draft, yours: (s: DraftSecti
   for (const [i, l] of index.lines.entries()) {
     const t = taken.get(i);
     const its = t ? [t.amount, t.balanceAfter, t.original?.amount].flatMap((v) => (v === undefined ? [] : [Math.abs(toMinor(v))])) : [];
-    if (l.money.some((m) => isMoney(m) && !its.includes(m.pence))) return none;
-    // A line that begins with a day and says more is a row too, whatever its amount looks like.
-    if (!t && BEGINS_WITH_DAY.test(l.text) && /[a-z]{3}/i.test(besideDays(l.text))) return none;
+    for (const m of l.money.filter(isMoney)) {
+      // Each stands for one: two rows side by side can be of one amount.
+      const place = its.indexOf(m.pence);
+      if (place < 0) return none;
+      its.splice(place, 1);
+    }
+    // A line that begins with a day and says more than the days or the time is a row too, whatever its amount looks like.
+    if (!t && BEGINS_WITH_DAY.test(l.text) && /[a-z]{2}|\d/i.test(besideDays(l.text).replace(/\d{1,2}:\d{2}(?::\d{2})?|\bto\b/gi, ' '))) return none;
   }
   return out;
 }
