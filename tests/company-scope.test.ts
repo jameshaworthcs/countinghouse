@@ -369,6 +369,7 @@ function urls(routes: readonly string[], ids: { tx: string[] }): string[] {
     ':docId': ['doc_0000000000000001', 'doc_0000000000000800'],
     ':month': [month, lastMonth, MONTH_LIST[0]!],
     ':key': ['t0'],
+    ':taxYear': [ty, lastTy].map((y) => y.label.replace('/', '-')),
     ':name{.+}': ['none'],
     ':page': ['1'],
   };

@@ -587,6 +587,8 @@ export interface ReturnTrace {
   amount?: number;
   date?: string;
   ref?: { type: 'figure' | 'transaction' | 'account' | 'hmrc' | 'payslip'; id: string; accountId?: string };
+  /** On the Capital Gains page's boxes: the disposal, with the shares it was matched with and what they cost. */
+  disposal?: CgtDisposalView;
 }
 
 /**
@@ -3057,4 +3059,177 @@ export interface CategoriseQueue {
   payees: PayeeGroup[];
   guesses: GuessGroup[];
   counts: { people: number; rules: number; payees: number; guesses: number };
+}
+
+// ─── Capital Gains Tax (GET /cgt/:taxYear; docs/FORMULAS.md §23) ─────────────────────────────────
+
+/** What an amount was turned into pounds at: the platform's own rate for the trade, the one published for its day, or one that is neither. */
+export interface CgtRateView {
+  currency: string;
+  source: 'pounds' | 'platform' | 'dated' | 'fallback' | 'none';
+  /** Pounds for one unit of the currency. */
+  rate?: number;
+  /** The day the published rate is for. */
+  rateDate?: string;
+}
+
+/** A recorded trade, or a sale you gave (`yours`), in pounds and your share of a joint account's. */
+export interface CgtTradeView {
+  id: string;
+  yours?: true;
+  accountId?: string;
+  accountName?: string;
+  date: string;
+  units: number;
+  /** What the shares cost or raised, before fees and stamp duty. Null when it is not known. */
+  gross: number | null;
+  fees: number;
+  stampDuty: number;
+  fx: CgtRateView;
+}
+
+export interface CgtProblemView {
+  code: import('./cgt').CgtProblemCode;
+  text: string;
+  /** `unknown`: the gain is not worked out. `check`: it is, resting on something to check. */
+  effect: 'unknown' | 'check';
+  /** The holding it is about. */
+  key?: string;
+}
+
+export interface CgtLegView {
+  /** `stated`: a cost you gave for a sale of yours. */
+  rule: import('./cgt').CgtRule | 'stated';
+  units: number;
+  /** Its share of what the sale raised, less the costs of selling. */
+  proceeds: number | null;
+  allowableCost: number | null;
+  gain: number | null;
+  /** The day bought and the units then, for shares bought the same day or in the 30 days after. */
+  acquiredOn?: string;
+  acquiredUnits?: number;
+  trades?: CgtTradeView[];
+  /** The pool it came out of, before it. */
+  pool?: { units: number; allowableCost: number };
+}
+
+/** All of one class of share sold on one day: one disposal on a return. */
+export interface CgtDisposalView {
+  id: string;
+  key: string;
+  name: string;
+  isin?: string;
+  date: string;
+  units: number;
+  /** Before the costs of selling: what the limit on proceeds takes. */
+  grossProceeds: number | null;
+  disposalCosts: number;
+  /** What the shares cost, with the costs of buying them. */
+  allowableCost: number | null;
+  gain: number | null;
+  legs: CgtLegView[];
+  /** Units with no recorded purchase behind them. */
+  missingCostUnits: number;
+  /** Its gain is not worked out. */
+  incomplete: boolean;
+  problems: CgtProblemView[];
+  sales: CgtTradeView[];
+}
+
+export interface CgtPoolView {
+  key: string;
+  name: string;
+  isin?: string;
+  units: number;
+  /** Null when what some of it cost, or how much of it there is, is not known. */
+  allowableCost: number | null;
+  problems: CgtProblemView[];
+  changes: { date: string; kind: import('./cgt').CgtPoolChange['kind']; units: number; cost: number; unitsAfter: number; costAfter: number; trades?: CgtTradeView[] }[];
+}
+
+/** A holding against what is left of this tax year's exempt amount: arithmetic on your records, not advice. */
+export interface CgtHeadroomView {
+  key: string;
+  name: string;
+  isin?: string;
+  units: number;
+  allowableCost: number;
+  value: number;
+  /** The price is this day's, from a holdings snapshot or a published price. */
+  valuedOn: string;
+  valueFrom: 'holdings' | 'prices';
+  unrealisedGain: number;
+  /** The most that could be sold with its gain inside what is left of the exempt amount (0 for a holding at a loss). */
+  withinExemptAmount: { units: number; value: number; gain: number };
+  /** A loss selling all of it would make, and how much of that would take this year's gains down to the exempt amount. */
+  harvestableLoss: number;
+  usefulLoss: number;
+  /** Sold in the last 30 days: shares bought back in a taxable account by `until` are matched with that sale. */
+  repurchaseWindow?: { soldOn: string; until: string; units: number };
+}
+
+export interface CgtLossView {
+  taxYear: string;
+  amount: number;
+  /** `stated`: a loss you gave. `worked-out`: from your trades alone, and HMRC counts it only once told of it. */
+  basis: 'stated' | 'worked-out';
+}
+
+export interface CgtResponse {
+  taxYear: { label: string; start: string; end: string; finished: boolean };
+  disclaimer: string;
+  rules: { annualExemptAmount: number; reportingProceeds: number; badrRate: number; rates: { from: string; to: string; lower: number; higher: number }[] };
+  /** Every sale is worked out, and nothing is left to check. */
+  complete: boolean;
+  summary: {
+    disposals: number;
+    grossProceeds: number;
+    /** What was sold cost, with the costs of buying and selling. */
+    allowableCosts: number;
+    gains: number;
+    losses: number;
+    net: number;
+    exemptAmountUsed: number;
+    lossesBroughtForward: number;
+    lossesUsed: number;
+    lossesCarriedForward: number;
+    taxable: number;
+  };
+  /** The tax on those gains, by the basic rate band your income leaves. Null before 2016/17. */
+  tax: {
+    amount: number;
+    basicBandLeft: number;
+    /** What the band left rests on: the year's return, an estimate of your income, or the least your income can have been. */
+    basis: 'return' | 'documents' | 'estimate' | 'minimum';
+    periods: { from: string; to: string; lower: number; higher: number; gains: number; deducted: number; taxable: number; atLower: number; atHigher: number; tax: number }[];
+    /** 2024/25 alone: what goes in SA108 box 51, as HMRC's calculation uses only the rates before 30 October 2024. */
+    adjustment?: number;
+  } | null;
+  losses: { broughtForward: CgtLossView[]; carriedForward: CgtLossView[] };
+  /** Whether a return must have them (TMA 1970 s8C): gains before losses, and total proceeds. */
+  reporting: { gainsOverExemptAmount: boolean; proceedsOverLimit: boolean };
+  /** SA108's boxes from your records, before any figure of your own. */
+  boxes: { box: string; label: string; value: number | null; check?: string }[];
+  disposals: CgtDisposalView[];
+  pools: CgtPoolView[];
+  /** What stops the year being complete. */
+  problems: CgtProblemView[];
+  /** Holdings now, against this tax year. */
+  headroom: {
+    taxYear: string;
+    notAdvice: string;
+    /** Net gains so far; null when some are not worked out, and then nothing below rests on them. */
+    netGains: number | null;
+    /** The exempt amount less them. */
+    remaining: number | null;
+    holdings: CgtHeadroomView[];
+    /** Holdings with no price or no known cost. */
+    left: { key: string; name: string; reason: string }[];
+  };
+}
+
+export interface CgtAdjustmentsResponse {
+  adjustments: import('./schema').CgtAdjustment[];
+  /** The holdings your trades know, to name in a record. */
+  holdings: { key: string; name: string; isin?: string }[];
 }

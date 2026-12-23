@@ -8,7 +8,8 @@
 // estimate beside it.
 
 import { movesDirectorLoan } from '../../shared/company';
-import type { ReturnBoxView, ReturnCheck, ReturnPageView, ReturnQuestion, ReturnTrace, TaxReturnView } from '../../shared/api';
+import type { CgtProblemCode } from '../../shared/cgt';
+import type { CgtDisposalView, ReturnBoxView, ReturnCheck, ReturnPageView, ReturnQuestion, ReturnTrace, TaxReturnView } from '../../shared/api';
 import { formatDate, today, type ISODate } from '../../shared/dates';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import { withShareText } from '../../shared/ownership';
@@ -20,6 +21,7 @@ import { childBenefitWeeks, codingOutLimit, formTaxYear, parseTaxYear, saDeadlin
 import type { Store } from '../store';
 import { allowances, dividendsOf, giftAid, interestBox, interestOf, pensionTotals, reliefAtSource, unplacedText } from './allowances';
 import type { BalanceEngine } from './balances';
+import { cgtLossBoxes, cgtYear, disposalTraces, PLATFORM_GAINS, platformGains } from './cgt';
 import { dividendBoxes, foreignDividends } from './foreign-dividends';
 import { figureAccount, myFigureGbp, myRowPounds, mySumFiguresGbp, mySumGbp, rowPounds, sumFiguresGbp, sumGbp, unconverted } from './fx';
 import { employerYears, jobSlug, payerKey, type EmployerYear, type PaySource } from './sources';
@@ -64,6 +66,7 @@ const Q = {
   inCode: 'q:underpaid-in-code',
   refunded: 'q:refunded',
   capitalGains: 'q:capital-gains',
+  fundIncome: 'q:fund-income',
 } as const;
 
 /** One question's possible answers (yes/no unless listed). */
@@ -479,14 +482,21 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   }
 
   // ─── Capital gains (SA108) ───────────────────────────────────────────────────────────────────
-  const gainsFig = store.figures.filter((f) => (f.kind === 'capital_gain' || f.kind === 'capital_loss') && (f.taxYear === ty.label || (f.periodStart === ty.start && f.periodEnd === ty.end) || (!f.taxYear && inYear(f.periodEnd ?? f.date, ty))));
+  // From your trades when every one of the year's sales is worked out (./cgt.ts); else a platform's own
+  // figures, which are always to check; else what your trades do give, with what is missing said.
+  const cg = cgtYear(store, ty, now);
+  const byTrades = cg.basis === 'trades' || cg.basis === 'part';
+  const gainsFig = platformGains(store, ty);
   // On a joint account, your share: each owner has their own part of the gain and of what the sale raised.
-  const gainsRec = fromMinor(mySumFiguresGbp(store, gainsFig.filter((f) => f.kind === 'capital_gain')));
-  const lossesRec = fromMinor(gainsFig.filter((f) => f.kind === 'capital_loss').reduce((s, f) => s + Math.abs(myFigureGbp(store, f)), 0));
-  const sales = store.accounts.filter((a) => a.type === 'gia' || a.type === 'crypto').flatMap((a) => store.transactions(a.id).filter((t) => inYear(t.date, ty) && t.category === 'trade' && t.amount > 0));
-  const crypto = sales.some((t) => store.account(t.accountId)?.type === 'crypto');
-  const proceeds = fromMinor(mySumGbp(store, sales));
-  const disposals = new Set(sales.map((t) => `${t.date}|${t.description.replace(/^.*·\s*/, '')}`)).size;
+  const [gainsRec, lossesRec] = [fromMinor(cg.gainsMinor), fromMinor(cg.lossesMinor)];
+  const rows = store.accounts.filter((a) => a.type === 'gia' || a.type === 'crypto').flatMap((a) => store.transactions(a.id).filter((t) => inYear(t.date, ty) && t.category === 'trade' && t.amount > 0));
+  const isCrypto = (t: Transaction) => store.account(t.accountId)?.type === 'crypto';
+  const crypto = rows.some(isCrypto);
+  // Crypto goes in a section of its own: with your trades worked out, this one is of shares and funds alone.
+  const sales = byTrades ? rows.filter((t) => !isCrypto(t)) : rows;
+  const proceeds = byTrades ? fromMinor(cg.grossMinor) : fromMinor(mySumGbp(store, sales));
+  const disposals = byTrades ? cg.count : new Set(sales.map((t) => `${t.date}|${t.description.replace(/^.*·\s*/, '')}`)).size;
+  const allProceeds = byTrades ? fromMinor(cg.grossMinor + mySumGbp(store, rows.filter(isCrypto))) : proceeds;
   // Sales, gains or losses in a currency with no exchange rate: what they come to in pounds, and so whether the
   // page is needed, is not known until you say. The page is there for you to: `cgOpen` is what you have yet to give.
   const salesLeft = unconverted(store, sales);
@@ -495,37 +505,95 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const raised = [...(proceeds > 0 || !salesLeft.length ? [formatMoney(proceeds)] : []), ...salesLeft.map(notCountedAmounts)].join(', and ');
   const reportProceeds = params.cgtReportingProceeds ?? params.cgtAnnualExemptAmount * 4;
   // Gains not in the records for sales that are: unknown, never a nil.
-  const gainsUnknown = sales.length > 0 && !gainsFig.length;
-  const mustReport = gainsRec > params.cgtAnnualExemptAmount || proceeds > reportProceeds || (lossesRec > gainsRec && lossesRec > 0);
-  if (gainsUnknown && !entry('SA108:26')) blockers.push({ key: 'q:capital-gains', kind: 'missing', text: `The gains or losses on ${raised} of sales: not in your records (a platform’s realised gains report gives them)` });
+  const gainsUnknown = (sales.length > 0 || cg.count > 0) && !gainsFig.length && cg.basis !== 'trades';
+  // Each thing the working lacks is said once, on the box of the gains it stops: yours there settles it.
+  const cgOpenProblems = cg.disposals.length && !entry('SA108:26') ? cg.problems : [];
+  const mustReport = gainsRec > params.cgtAnnualExemptAmount || allProceeds > reportProceeds || (lossesRec > gainsRec && lossesRec > 0);
+  if (gainsUnknown && !cg.disposals.length && !entry('SA108:26')) blockers.push({ key: 'q:capital-gains', kind: 'missing', text: `The gains or losses on ${raised} of sales: not in your records (a platform’s realised gains report gives them)` });
+  for (const p of cgOpenProblems) blockers.push({ key: 'SA108:26', kind: p.effect === 'unknown' ? 'missing' : 'check', text: p.text });
   const cgQ = ask(Q.capitalGains, 'Did you sell or give away shares, funds, crypto or other assets outside ISAs and pensions (apart from those in your records)?', {
     coverage: 'figures',
-    help: `Your records show ${sales.length ? `${disposals} disposals worth ${raised}` : gainsFig.length ? 'gains or losses, but not the sales that made them' : 'no disposals'}. The Capital Gains page is needed when proceeds are over ${formatMoney(reportProceeds, { decimals: 0 })}, gains are over ${formatMoney(params.cgtAnnualExemptAmount, { decimals: 0 })}, or you want to claim a loss.`,
-    inferred: { answer: false, why: sales.length || gainsFig.length ? 'Only the disposals already in your records' : 'None in your records' },
+    help: `Your records show ${disposals ? `${disposals} disposals worth ${raised}` : gainsFig.length ? 'gains or losses, but not the sales that made them' : 'no disposals'}. The Capital Gains page is needed when proceeds are over ${formatMoney(reportProceeds, { decimals: 0 })}, gains are over ${formatMoney(params.cgtAnnualExemptAmount, { decimals: 0 })}, or you want to claim a loss.`,
+    inferred: { answer: false, why: disposals || gainsFig.length ? 'Only the disposals already in your records' : 'None in your records' },
   });
   let gains: TaxCalcInput['gains'] | undefined;
   // The year's totals with your own figures in their boxes, while that page is open for them.
-  const final = (key: string, records: number) => (cgLeft && entry(key) ? num(answer(key)) : records);
-  const [raisedV, gainsV, lossesV] = [typeof answer('SA108:24') === 'number' ? final('SA108:24', proceeds) : proceeds, final('SA108:26', gainsRec), final('SA108:27', lossesRec)];
+  const cgShown = cgLeft || cgOpenProblems.length > 0 || Boolean(cg.disposals.length && cg.problems.length);
+  const final = (key: string, records: number) => (cgShown && entry(key) ? num(answer(key)) : records);
+  const [raisedV, gainsV, lossesV] = [typeof answer('SA108:24') === 'number' ? final('SA108:24', allProceeds) : allProceeds, final('SA108:26', gainsRec), final('SA108:27', lossesRec)];
   const cgNeeded = mustReport || isYes(cgQ) || raisedV > reportProceeds || gainsV > params.cgtAnnualExemptAmount || lossesV > gainsV;
-  if (gainsFig.length || isYes(cgQ) || cgLeft) {
+  if (gainsFig.length || cg.disposals.length || isYes(cgQ) || cgLeft) {
     gains = { gains: fromMinor(floorPounds(toMinor(gainsRec))), losses: fromMinor(ceilPounds(toMinor(lossesRec))) };
     // Not needed, its boxes are only there for what you can say in pounds: nothing else in them is missing.
-    if (cgNeeded || cgLeft) {
+    if (cgNeeded || cgShown) {
       const sa108 = newPage(forms, 'SA108');
-      box(sa108, '23', { records: sales.length ? disposals : undefined, basis: 'Sales on different days, or of different shares, count separately', editable: true, required: cgNeeded });
-      box(sa108, '24', { ...whole(sales.length ? proceeds : undefined, 'sales'), trace: sales.slice(0, 50).map((t) => ({ ...txTrace(t, myRowPounds(store, t)), label: withShareText(t.payee ?? t.description, store.account(t.accountId)) })), basis: 'What the sales raised', editable: true, required: cgNeeded, ...(salesLeft.length ? { nil: 'refused' as const } : {}) });
-      const g = num(box(sa108, '26', { ...whole(gainsFig.length ? gainsRec : undefined, 'gains', cgNeeded ? 'A platform works out gains on its own account only: shares of the same company held elsewhere, and the 30-day rule, change them.' : undefined), trace: figureTrace(store, gainsFig.filter((f) => f.kind === 'capital_gain')), basis: 'The platform’s realised gains for the year', editable: true, required: cgNeeded }));
-      const l = num(box(sa108, '27', { ...whole(gainsFig.length ? lossesRec : undefined, 'losses'), trace: figureTrace(store, gainsFig.filter((f) => f.kind === 'capital_loss')), basis: 'The platform’s realised losses for the year', editable: true, required: cgNeeded }));
-      box(sa108, '25', { records: sales.length && gainsFig.length && !cgLeft ? fromMinor(toMinor(proceeds) - toMinor(gainsRec) + toMinor(lossesRec)) : undefined, basis: 'Proceeds less gains plus losses', editable: true, required: cgNeeded });
-      const bf = num(box(sa108, '45', { editable: true, basis: 'Losses from earlier years you reported that this year uses: only down to the annual exempt amount (the working below says how much can be)' }));
-      gains = { gains: fromMinor(floorPounds(toMinor(g))), losses: fromMinor(ceilPounds(toMinor(l))), broughtForward: fromMinor(ceilPounds(toMinor(bf))) };
+      const known = gainsFig.length > 0 || byTrades;
+      // What is wrong with the working, on each box it touches: while the page is needed, or your gains are not given.
+      const wrong = (affects: (code: CgtProblemCode) => boolean = () => true) => (cg.disposals.length && (cgNeeded || cgOpenProblems.length) ? cg.problems.filter((p) => affects(p.code)).map((p) => p.text).join(' ') || undefined : undefined);
+      const raisedCheck = wrong((c) => c === 'missing-rate' || c === 'rate-fallback');
+      const platformCheck = cg.basis === 'platform' && cgNeeded ? PLATFORM_GAINS : undefined;
+      const both = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' ') || undefined;
+      const working = 'Each share matched with purchases the same day, then in the 30 days after, then with the pool of the rest at its average cost, across your taxable accounts';
+      const traces = (amount: (d: CgtDisposalView) => number | null) => disposalTraces(store, cg, amount, now);
+      const platformTrace = (kind: Figure['kind']) => figureTrace(store, gainsFig.filter((f) => f.kind === kind));
+      const saleTrace = () => cg.unreadSales.slice(0, 50).map((t) => ({ ...txTrace(t, myRowPounds(store, t)), label: withShareText(t.payee ?? t.description, store.account(t.accountId)) }));
+      box(sa108, '23', { records: disposals || undefined, trace: byTrades ? [...traces((d) => d.units), ...saleTrace()].map(({ amount: _units, ...t }) => t) : [], basis: byTrades ? 'All of one share or fund sold on one day is one disposal' : 'Sales on different days, or of different shares, count separately', editable: true, required: cgNeeded, check: cg.unreadSales.length ? wrong((c) => c === 'unread-trade') : undefined });
+      box(sa108, '24', {
+        ...whole(disposals ? proceeds : undefined, 'sales', raisedCheck),
+        trace: byTrades ? [...traces((d) => d.grossProceeds), ...saleTrace()] : sales.slice(0, 50).map((t) => ({ ...txTrace(t, myRowPounds(store, t)), label: withShareText(t.payee ?? t.description, store.account(t.accountId)) })),
+        basis: byTrades ? 'What the sales raised, before the costs of selling' : 'What the sales raised',
+        editable: true,
+        required: cgNeeded,
+        ...(salesLeft.length ? { nil: 'refused' as const } : {}),
+      });
+      // Nothing known yet is not nothing; a nil every sale agrees on is.
+      const someUnknown = cg.unreadSales.length > 0 || cg.disposals.some((x) => x.d.gainMinor === null);
+      const partly = (minor: number) => (someUnknown && !minor ? null : fromMinor(minor));
+      const g = num(
+        box(sa108, '26', {
+          ...whole(known ? (byTrades ? partly(cg.gainsMinor) : gainsRec) : undefined, 'gains', both(platformCheck, wrong())),
+          trace: byTrades ? traces((d) => (d.gain === null ? null : Math.max(0, d.gain))) : [...platformTrace('capital_gain'), ...(cg.disposals.length ? traces((d) => (d.gain === null ? null : Math.max(0, d.gain))) : [])],
+          basis: byTrades ? `${working}. Fees and stamp duty count as cost` : 'The platform’s realised gains for the year',
+          notes: byTrades ? [`Ordinary gains${params.cgtRates ? ` at ${percent(params.cgtRates.lower)} and ${percent(params.cgtRates.higher)}` : ''}: Business Asset Disposal Relief (${percent(params.badrRate)}) and Investors’ Relief are not worked out.`, 'HMRC wants your computations with the return: each disposal below is one.', ...(gainsFig.length ? [`Your platform’s own figures are ${formatMoney(fromMinor(mySumFiguresGbp(store, gainsFig.filter((f) => f.kind === 'capital_gain'))))} of gains and ${formatMoney(fromMinor(mySumFiguresGbp(store, gainsFig.filter((f) => f.kind === 'capital_loss')) || 0))} of losses. ${PLATFORM_GAINS}`] : [])] : [],
+          editable: true,
+          required: cgNeeded,
+        }),
+      );
+      const l = num(
+        box(sa108, '27', {
+          ...whole(known ? (byTrades ? partly(cg.lossesMinor) : lossesRec) : undefined, 'losses', wrong()),
+          trace: byTrades ? traces((d) => (d.gain === null ? null : Math.max(0, -d.gain))) : platformTrace('capital_loss'),
+          basis: byTrades ? working : 'The platform’s realised losses for the year',
+          editable: true,
+          required: cgNeeded,
+        }),
+      );
+      // Less than one of them is known, or in pounds: no cost that would add up with the rest.
+      box(sa108, '25', {
+        records: disposals && known && !cgLeft ? (byTrades ? partly(cg.costsMinor) : fromMinor(toMinor(proceeds) - toMinor(gainsRec) + toMinor(lossesRec))) : undefined,
+        trace: byTrades ? traces((d) => (d.allowableCost === null ? null : fromMinor(toMinor(d.allowableCost) + toMinor(d.disposalCosts)))) : [],
+        basis: byTrades ? 'What the shares sold cost, with the costs of buying and selling them' : 'Proceeds less gains plus losses',
+        editable: true,
+        required: cgNeeded,
+        check: wrong(),
+      });
+      // Losses of earlier years, by the gains and losses the boxes above hold, in whole pounds as they are entered.
+      const [gainPounds, lossPounds] = [floorPounds(toMinor(g)), ceilPounds(toMinor(l))];
+      const past = cgtLossBoxes(store, ty, gainPounds, lossPounds, now);
+      const hasPast = past.broughtForwardMinor > 0 || Boolean(past.check);
+      const bf = num(box(sa108, '45', { ...(hasPast ? { records: fromMinor(past.usedMinor), check: past.check } : {}), editable: true, basis: 'Losses from earlier years you reported that this year uses: only down to the annual exempt amount (the working below says how much can be)', trace: past.sources }));
+      if (past.carriedMinor > 0 || hasPast) box(sa108, '47', { records: fromMinor(past.broughtForwardMinor - Math.min(past.broughtForwardMinor, toMinor(bf)) + Math.max(0, lossPounds - gainPounds)), check: both(past.check, lossPounds > gainPounds ? wrong() : undefined), editable: true, basis: 'Losses of earlier years left after box 45, and this year’s once they are more than its gains', trace: past.sources });
+      gains = { gains: fromMinor(gainPounds), losses: fromMinor(lossPounds), broughtForward: fromMinor(ceilPounds(toMinor(bf))) };
       pages.push(sa108);
-      if (cgNeeded) blockers.push({ key: 'SA108', kind: 'not-covered', text: 'The Capital Gains page needs your own computations (share matching, costs, exchange rates): Counting House fills in the totals from your platform’s figures but does not work them out.' });
+      const allYours = ['23', '24', '25', '26', '27'].every((b) => entry(`SA108:${b}`));
+      if (cgNeeded && (!byTrades || (isYes(cgQ) && !allYours))) blockers.push({ key: 'SA108', kind: 'not-covered', text: byTrades ? 'You sold other things that are not in your records: add each sale of shares to your capital gains records, or work out the rest yourself and give the totals in the boxes.' : 'The Capital Gains page needs your own computations (share matching, costs, exchange rates): Counting House fills in the totals from your platform’s figures but does not work them out.' });
     }
   }
-  if (gainsUnknown || cgNeeded) blockers.push({ key: 'cgt-rates', kind: 'not-covered', text: `Capital gains: only ordinary gains${params.cgtRates ? ` at ${percent(params.cgtRates.lower)} and ${percent(params.cgtRates.higher)}` : ''} are worked out here, not Business Asset Disposal Relief (${percent(params.badrRate)}), Investors’ Relief, carried interest or tax already paid on a property return.` });
+  if ((gainsUnknown || cgNeeded) && !byTrades) blockers.push({ key: 'cgt-rates', kind: 'not-covered', text: `Capital gains: only ordinary gains${params.cgtRates ? ` at ${percent(params.cgtRates.lower)} and ${percent(params.cgtRates.higher)}` : ''} are worked out here, not Business Asset Disposal Relief (${percent(params.badrRate)}), Investors’ Relief, carried interest or tax already paid on a property return.` });
   if (crypto) blockers.push({ key: 'crypto', kind: 'not-covered', text: 'Crypto disposals: Counting House does not work out their gains. They go in their own section of the Capital Gains page.' });
+  // Income a fund kept adds to what its units cost, because it was taxed as yours: it goes on the return too.
+  const kept = store.cgtAdjustments.flatMap((a) => ((a.kind === 'notional_distribution' || a.kind === 'excess_reportable_income') && inYear(a.date, ty) ? [a] : []));
+  if (kept.length && ask(Q.fundIncome, 'Is the income your funds kept in the year in the interest and dividend boxes?', { coverage: 'covered', help: `You gave ${kept.map((a) => `${formatMoney(a.amountGbp)} on ${formatDate(a.date)}${a.name ? ` (${a.name})` : ''}`).join(', ')} as adding to what your units cost. It does because it is taxed as income: a UK fund’s in TR 3, an offshore fund’s on the Foreign page. Counting House does not put it there.` }) === false) blockers.push({ key: Q.fundIncome, kind: 'missing', text: 'The income your funds kept: put it in the interest and dividend boxes' });
 
   // ─── Areas Counting House does not prepare ───────────────────────────────────────────────────
   const side = store.transactions().filter((t) => inYear(t.date, ty) && t.category === 'side-income' && t.amount > 0 && !movesDirectorLoan(t, store));
@@ -630,7 +698,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   else yesNo('Q5', Boolean(foreignPage) || isYes(qa(Q.residence)), foreignPage ? (dividendBox.limitUnknown ? 'Foreign dividends, and some of the year’s dividends have no exchange rate in Settings or are to check, so they are not known to be within the £500 the Income page takes' : 'Foreign dividends over the £500 the Income page takes, with relief for the foreign tax') : 'No foreign income needing the Foreign pages');
   yesNo('Q6', isYes(qa(Q.trusts)), 'Your answer below', [Q.trusts]);
   if (cgOpen.length && !cgNeeded) tr2.boxes.push(makeBox(forms, 'TR2', 'Q7', 'TR2:Q7', {}, { required: true, basis: `Not known: no exchange rate in Settings for ${cgOpen.map((c) => `${c.what.toLowerCase()} (${c.left.map(notCountedAmounts).join('; ')})`).join(' or ')}`, always: true }));
-  else yesNo('Q7', cgNeeded, cgNeeded ? 'Over a reporting limit, or a loss to claim' : sales.length || gainsFig.length ? `Not needed: ${sales.length || raisedV ? `proceeds ${formatMoney(raisedV)} and ` : ''}gains ${formatMoney(gainsV)} are under the limits` : 'No disposals');
+  else yesNo('Q7', cgNeeded, cgNeeded ? 'Over a reporting limit, or a loss to claim' : disposals || gainsFig.length ? `Not needed: ${disposals || raisedV ? `proceeds ${formatMoney(raisedV)} and ` : ''}gains ${formatMoney(gainsV)} are under the limits` : 'No disposals');
   yesNo('Q8', isYes(qa(Q.residence)), 'Your answer below', [Q.residence]);
   yesNo('Q9', isYes(qa(Q.additional)), 'Your answer below', [Q.additional]);
   pages.unshift(tr2);
@@ -642,6 +710,8 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   // ─── Readiness ──────────────────────────────────────────────────────────────────────────────
   // A box to check only for what is left out of it is listed already, as that.
   const listed = new Set(currencies.filter((i) => i.left.length).map((i) => notCounted(i.id)));
+  // What the gains' working lacks is listed already, box 26 or not: its other boxes follow.
+  const follows108 = (page: ReturnPageView, b: ReturnBoxView) => page.id === 'SA108' && cgOpenProblems.length > 0 && ['23', '24', '25', '26', '27'].includes(b.box);
   // Column F and its total follow each country's B, which is listed itself.
   const follows = (page: ReturnPageView, b: ReturnBoxView) => page.id === 'SA106' && (b.box === 'F' || b.box === '6');
   for (const page of pages)
@@ -649,7 +719,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       // TR 2's boxes follow the questions, which are listed already.
       if (page.id === 'TR2') continue;
       if (b.state === 'missing') blockers.push({ key: b.key, kind: 'missing', text: `${page.form} ${page.page}${page.instance ? ` (${page.instance})` : ''} box ${b.box}: ${b.label.replace(/ [–-] .*$/, '')}` });
-      else if (b.state === 'check' && !listed.has(b.check) && !follows(page, b)) blockers.push({ key: b.key, kind: 'check', text: `${page.form} ${page.page}${page.instance ? ` (${page.instance})` : ''} box ${b.box}: ${b.check ?? 'check this figure'}` });
+      else if (b.state === 'check' && !listed.has(b.check) && !follows(page, b) && !follows108(page, b)) blockers.push({ key: b.key, kind: 'check', text: `${page.form} ${page.page}${page.instance ? ` (${page.instance})` : ''} box ${b.box}: ${b.check ?? 'check this figure'}` });
     }
   if (!finished) blockers.unshift({ key: 'year', kind: 'not-covered', text: `The tax year ends on ${formatDate(ty.end)}: these are the figures so far.` });
   if (!found.own) blockers.unshift({ key: 'forms', kind: 'not-covered', text: `HMRC has not published the ${ty.label} forms yet: the boxes are those of the ${forms.taxYear} forms.` });

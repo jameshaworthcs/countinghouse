@@ -2043,8 +2043,8 @@ suggestion, with why), or open. A Yes that opens boxes needs their figures (pens
 other income, Gift Aid, Child Benefit, the coding notice amounts) before the return is ready, and
 the jobs listed must be confirmed as all of them. A Yes to something Counting House does not prepare (self-employment,
 property, partnerships, trusts, residence, the Additional information pages, crypto, a directorship
-with no pay, foreign income other than platform dividends, the less common boxes, the Capital Gains
-page's computations and special rates) is shown as outside its coverage.
+with no pay, foreign income other than platform dividends, the less common boxes, capital gains your trades do
+not give (§23) and their special rates) is shown as outside its coverage.
 
 **Other currencies** (`taxCurrencies`, `analytics/tax-currencies.ts`). Each thing a return asks about is taken
 by itself: a job's pay and the tax taken off it (from the one source that counts, so never a payslip and a
@@ -2136,6 +2136,24 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
 - TR 5: the student loan box when repayments were due before 6 April; Plan 5 has none for 2025/26.
 - TR 6 box 1 (tax refunded in the year): asked, never assumed from a payment from HMRC, since a
   refund in the summer is usually the year before's.
+- **SA108** (shares and funds), needed when gains before losses are over the exempt amount, proceeds (crypto's
+  with them) are over £50,000, there is a loss to claim, or you say you sold something else. Boxes 23 to 27
+  come from one of these, the first there is:
+  1. your trades, when every sale of the year is worked out and nothing is left to check (§23). Box 25 is what was
+     sold cost with the costs of buying and selling, so box 24 less box 25 is box 26 less box 27. A platform's own
+     figures are only noted beside them;
+  2. a platform's own figures for the year, always to check: it knows its own account alone;
+  3. the part your trades give, to check, each thing missing said once. A gain that cannot be worked out is left out
+     and said, never put at the whole proceeds, and a box with nothing known in it is empty.
+
+  When you say you sold something that is not in your records, the page is outside what the app works out until you add those
+  sales (`cgt.json`) or give all five boxes yourself.
+
+  Box 45 is the losses brought forward that bring boxes 26 and 27 down to the exempt amount, and box 47 what is left of
+  them with this year's own; to check while any rests on your trades alone, as HMRC counts only losses it was told of.
+  Each box carries the disposals behind it, with the shares each was matched with, their cost and the rates used. Your own
+  figure stands over any of them. When you gave income a fund kept (`cgt.json`), a question asks whether it is in the
+  income boxes: it adds to the cost only because it is taxed as income.
 - SA110 boxes 7–9 (underpaid tax in a tax code), when you say so.
 
 **The calculation** (`computeTax`) reads the boxes as HMRC's online calculation does (HMRC's
@@ -3480,3 +3498,85 @@ to date never falls and reaches the cost, that charges and disposals add up and 
 when an asset leaves, that each period recognises its part of a cover and each period end carries
 exactly what is not recognised yet, and that over generated rows every period balances and K is capital
 and reserves.
+
+## 23. Capital Gains Tax on shares and funds (`shared/cgt.ts`, `analytics/cgt.ts`)
+
+The law and its sources are in [UK_RULES.md](UK_RULES.md), "Capital Gains Tax on shares". Arithmetic on your
+records, not advice. Units are integers of 10⁻¹⁰ of a share, money integer pence, and one is divided by the other
+only where a cost is shared out, rounded once to the penny: `part(cost, u, U) = round(cost × u ÷ U)`.
+
+**What is read.** `tradeOf` every row of your taxable accounts: those that hold investments and are no ISA, no pension,
+no crypto account and not a company's. A trade's day is the day it was made (`transactionDate`, else `date`).
+
+- **One pool for each share**, across all those accounts, by its ISIN. A row with none goes by its SEDOL (a UK
+  share's is inside its ISIN), its ticker or its name, when another record of yours gives that beside one ISIN; a
+  code that goes with two is said, and the gain is not worked out.
+- **A purchase's cost** = the cash that moved, which has its fees and stamp duty in it. A share given to you cost its
+  units at that day's price; with no price, its cost is not known.
+- **A sale's gross proceeds** = the cash + fees + tax. With neither given, its units at their price, when that is
+  over the cash by at most 10%: the rest is the fee. Net proceeds = gross less those costs.
+- **In pounds**, each at its own day's rate (§2, "Exchange rates"; CG78310). An amount already in pounds for a share
+  priced in dollars is at the platform's own rate that day. No rate: the gain is not known. A rate that is not one
+  published for the day (Settings', or the nearest): worked out, and to check.
+- **A joint account's** units, gross proceeds, fees and cost are your share, each rounded on its running total, so that
+  what was all sold leaves nothing.
+- **Splits**: new units ÷ old, from a platform's two rows as the simplest ratio both allow (3 for 2, 1 for 10; one such as 21
+  for 2 is no split's, and is said). One that several accounts record within 7 days is one split. A share's new
+  ISIN after a consolidation is the same share.
+
+**Matching** (`matchShares`). A day's purchases are one purchase and its sales one disposal. Then:
+
+1. same day: `min(sold, bought)`, for every day before anything else;
+2. 30 days: for each disposal, the earliest first, the purchases with `day < bought ≤ day + 30`, the earliest first, of what is
+   left of each. Across a split of `to` for `from`, `u` sold are `u × to ÷ from` bought. A unit is matched once, and what is
+   matched here never enters the pool;
+3. the pool. Each day in turn: splits (units × to ÷ from, cost unchanged); opening holdings; purchases not matched;
+   income a fund kept (cost up, units unchanged); then what is left of the day's disposal, at
+   `part(pool cost, units, pool units)`.
+
+`gain = net proceeds − the cost of every part`. The 1,500 shares of HMRC's Example 3 (HS284) cost £6,280: 700 sold for £3,360
+less £100 cost £6,280 × 700 ÷ 1,500 = £2,930.67, a gain of £329.33 (HMRC, in whole pounds: £329).
+
+A sale over the pool by no more than a millionth of itself (and of a share) is of all of it: the last place a platform
+rounds at.
+
+**What is not known is never £0.** A disposal's gain is null, and the year is not complete, with:
+
+| | |
+|---|---|
+| `missing-cost` | more sold than was bought. Every later sale of that share from the pool rests on the same gap, and earlier ones are to check, until a `whole` opening holding |
+| `unknown-cost` | shares that came for no money, with no price |
+| `missing-rate` | no exchange rate at all |
+| `split-ratio`, `corporate-action` | the units after it are not known, until a split or a `whole` opening holding is given |
+| `identity`, `unread-trade` | a code of two shares; a sale that does not say what or how many |
+
+Worked out, and to check: `rate-fallback`; `units-mismatch` (an account's trades do not come to the units in its last
+holdings snapshot within its rows, by more than 0.005 and 0.1%); `window-open` (the 30 days after a sale are not up);
+`cost-with-no-holding` (a fund's income on a day none was held); an unread purchase, or a platform's figure for an
+account whose sales are not here.
+
+**A year** (`cgtYearTax`), with `G` its gains, `L` its losses, `A` the exempt amount and `B` earlier years' losses:
+
+- `net = G − L`; exempt used `= min(A, max(0, net))`; earlier losses used `= min(B, max(0, net − A))`, so they never
+  waste it; `taxable = max(0, net) −` both.
+- The tax is each part at its rate, down to the penny. The basic rate band your income leaves is the return's (basic
+  rate limit less taxable income) for a year that has ended, else §11's estimate.
+- 2024/25: what comes off goes against gains from 30 October first (24% against 20%), and the band to gains before it first (it saves 10
+  points there and 6 after): the least tax there is, checked against every other split. Box 51 = that less the same taxable gains at the first rates.
+- Losses carry year to year (`carryLosses`): what you gave for a year stands for what its trades show, and is used first.
+  A year whose return has your own gains and losses goes by those.
+
+The return's own tax (§20) is on the boxes in whole pounds, gains down and losses up, so it can be a little under this.
+
+**What is left of this year's exempt amount** (`headroom`), for each holding of known cost and price (its last holdings
+snapshot or published price, the later): `left = max(0, A − net so far)`; unrealised gain = value − pool cost; the most
+that could be sold inside it = `units × left ÷ gain`, at most all of it, and never a penny over; a loss that would count
+now = `min(loss, max(0, net so far − A))`. A sale of it in the last 30 days is given with the day until which shares bought
+back in a taxable account are matched with it. With a gain so far not known, nothing is said to be left.
+
+**Tested** (`tests/cgt.test.ts`, `tests/cgt-sa108.test.ts`, `tests/company-scope.test.ts`): HMRC's examples (HS284, CG51560);
+each rule and its order; splits, before, between and after a sale and what is bought back; every unknown; ISAs, pensions and
+companies apart; rates by leg; joint shares; the boxes, the questions and the triggers; and as properties over any history,
+that every unit and penny is somewhere once, that with all of it sold the gains are what came in less what went out, that the pool
+is touched only when nothing nearer is left, that the order and grouping of rows change nothing, and that a split told in
+either side's units gives the same gains.

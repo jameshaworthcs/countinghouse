@@ -42,8 +42,8 @@ system as built, and [DECISIONS.md](DECISIONS.md) records why it is the way it i
 
 ## Not built yet
 
-- **Capital gains** on general investment accounts: Section 104 pooling, with the same-day and
-  30-day rules.
+- **Capital gains beyond shares and funds in your taxable accounts** (FORMULAS.md §23): crypto, takeovers and
+  other reorganisations, equalisation, transfers between spouses, and reliefs.
 - **Several currencies** with exchange-rate history. Card payments abroad keep their original amount;
   an account in another currency takes one manual rate (Settings).
 - **Open Banking** read-only feeds, in place of exports.
