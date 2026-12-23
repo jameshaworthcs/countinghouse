@@ -49,10 +49,12 @@ until you deploy.
 
 - **Deploy** with `npm run deploy` (or `npm run deploy -- <commit>`) from the code checkout.
   - It checks out the commit in the live worktree and runs `npm ci` if the lockfile changed.
-  - It builds the UI, refreshes the systemd unit if `deploy/finance.service.in` changed, and
-    restarts.
+  - It builds the UI, refreshes the systemd unit if the deployed commit's
+    `deploy/finance.service.in` changed it (never this checkout's copy, which may be on another
+    branch), and restarts.
   - It waits for `/api/health` to report the new commit, and rolls back to the previous commit
-    if the build or the health check fails.
+    if the build, the restart or the health check fails. The unit it replaced is kept as
+    `finance.service.previous` beside it, and put back (with a `daemon-reload`) by a rollback.
 - **Check** what is live with `npm run deploy -- --status`; **roll back** with
   `npm run deploy -- <previous commit>`.
 - **Restart** with `sudo systemctl restart finance`. It does not rebuild: it restarts the deployed
@@ -103,10 +105,227 @@ live worktree, the user and the home directory, and installs it as
 
 - It runs as your user, in the live worktree, with `NODE_ENV=production` and `UMask=0077`.
 - It is sandboxed: the operating system is read-only except your home directory, which stays
-  writable because the `claude` CLI keeps its login and state there, and `/run/docker.sock` is
-  masked inaccessible (when present at service start) so a service user in the `docker` group
-  cannot reach `dockerd`. Dedicated-user isolation remains a separate step.
+  writable because the `claude` CLI keeps its login and state there. "Hardening and isolation" below
+  closes that too.
+  - `/run/docker.sock` is masked (when present at service start), so a service user in the `docker`
+    group cannot reach `dockerd`; and so is `/run/user`, your login session's sockets (D-Bus and the
+    systemd user manager, an SSH agent, a keyring), any of which would run or sign something as you
+    outside the sandbox.
+  - `SystemCallFilter=@system-service` leaves out mounting, kernel modules, debugging other processes
+    and the like; one of those fails with `EPERM`.
+  - `MemoryMax=3G` and `TasksMax=512` are ceilings. A task is a thread: the server has about 30, and each
+    `claude` or `agy` run 20 to 25, with 200 to 300 MB. `OOMPolicy=continue` keeps the service up when a
+    reading, not the server, is what ran out. Change them in a drop-in (`sudo systemctl edit
+    finance`), which a deploy leaves alone.
 - `Restart=on-failure`; logs go to the journal: `journalctl -u finance -f`.
+
+## Hardening and isolation (Options B and C)
+
+The unit as installed (Option A) runs as you, with your whole home directory in reach. A bug in the
+app, or in something it runs on a document you were sent, could read your SSH keys or change your shell's
+start-up files. Two steps further, both optional and neither done for you:
+
+| | The service can see | What it takes |
+|---|---|---|
+| **A** (installed) | All of your home, read and write | Nothing |
+| **B** | Only the paths you list | A drop-in file, and a `claude` login of its own |
+| **C** | Only what a user of its own may read | B, a system user, and moving the data to it |
+
+Do B first and live with it for a few days; C builds on it. Both go in a **drop-in**,
+`/etc/systemd/system/finance.service.d/isolation.conf`. `npm run deploy` rewrites only
+`finance.service`, so a drop-in outlives deploys, and taking either option back is removing one file.
+
+The examples use `/home/you`, and systemd needs the full paths (`~`, `$HOME` and, in a system unit, `%h`
+are not your home). Take a backup first ("Operations"), and have a terminal open on the machine. B's
+drop-in was tried with the demo data (start, health check, a data commit, `claude --version`); a reading by
+`claude` in it was not, and C has not been run from end to end: rehearse it with a copy of the data.
+
+### What breaks if you only hide the home directory
+
+Each of these has a line in the drop-ins below.
+
+- **`/api/health` reads `.git`.** At start the server asks git which commit it is
+  (`git rev-parse --short HEAD`), and a deploy waits for `/api/health` to say it. The live worktree's
+  `.git` is a file that points into the code checkout (`/home/you/dev/finance/.git/worktrees/…`), so the
+  code checkout's `.git` must be readable as well. Without it the app runs, but the health check never
+  matches and **every deploy rolls back**.
+- **Node may be in your home** (`nvm`, `fnm`, `mise`), and so are `claude` (`~/.local/bin/claude`, a link
+  into `~/.local/share/claude`) and `agy`.
+- **Data commits need an identity, and maybe a key.** Your name and address come from `~/.gitconfig`. If it
+  sets `commit.gpgsign=true`, each data commit is signed too, with a key in `~/.ssh` the service can
+  no longer read: the commit fails, and Settings → Data & git says so. Turn signing off for the
+  service alone (what `git -c commit.gpgsign=false` does, given through the environment, since the app
+  runs git itself), or give it a key made only for this.
+- **`~/.claude.json` is replaced, not rewritten.** The CLI writes a new file beside it and renames it over
+  the old one. A bind mount of that one file cannot be renamed over (`EBUSY`), so bind a **directory**
+  that holds both it and `~/.claude`: a home of the service's own.
+- **`CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_OAUTH_TOKEN` do not reach the CLI.** The app starts `claude` and
+  `agy` with an allow-list of environment variables (`cliEnv`, `src/server/models/env.ts`), so that nothing
+  in `.env` leaks into them, and neither is on it. Set in the unit or in `.env`, they do nothing.
+  `HOME` is on it, which is why the drop-ins move `HOME` instead. If you would rather use a long-lived
+  token, name `CLAUDE_CODE_OAUTH_TOKEN` in the Claude driver's own `cliEnv({ … })` call, never in the shared
+  list: `agy` would be given it too.
+
+### Option B: a home with only what it needs
+
+1. **Give the service a home of its own, and log `claude` in there.** `claude` keeps `~/.claude` and
+   `~/.claude.json` in it, and your own login is left alone:
+
+   ```bash
+   mkdir -p ~/.local/state/finance/home && chmod 700 ~/.local/state/finance/home
+   HOME=~/.local/state/finance/home claude     # /login, then /exit
+   ```
+
+2. **Give the data repository an identity of its own**, since `~/.gitconfig` will be out of sight:
+
+   ```bash
+   git -C ~/dev/finance-data config user.name  "Your Name"
+   git -C ~/dev/finance-data config user.email you@example.com
+   ```
+
+3. **Write the drop-in** (`sudo systemctl edit finance` opens one, or save it as `isolation.conf`):
+
+   ```ini
+   [Service]
+   # An empty, read-only /home, /root and /run/user; then only what is listed.
+   ProtectHome=tmpfs
+   ReadWritePaths=
+   # The code at the commit deployed, and the .git it points into (for /api/health).
+   BindReadOnlyPaths=/home/you/dev/finance-live
+   BindReadOnlyPaths=/home/you/dev/finance/.git
+   # Node, if it is in your home (`readlink -f "$(command -v node)"`), and the CLIs.
+   BindReadOnlyPaths=-/home/you/.nvm/versions/node
+   BindReadOnlyPaths=-/home/you/.local/bin
+   BindReadOnlyPaths=-/home/you/.local/share/claude
+   # The providers file, if FINANCE_PROVIDERS_FILE is there.
+   BindReadOnlyPaths=-/home/you/.config/finance/providers.json
+   # Written to: the data repository (data, work area, inbox), and the service's own state.
+   BindPaths=/home/you/dev/finance-data
+   BindPaths=/home/you/.local/state/finance
+   Environment=HOME=/home/you/.local/state/finance/home
+   # Antigravity's profile is found from HOME: say where it was.
+   Environment=FINANCE_AGY_PROFILE_DIR=/home/you/.local/state/finance/agy
+   # Data commits unsigned, whatever a git configuration says. Leave these out if you do not sign.
+   Environment=GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false
+   ```
+
+   - An inbox, work area or backup folder elsewhere in your home needs a `BindPaths=` line as well.
+   - A leading `-` lets the service start when the path is not there. Leave it off the paths it
+     cannot do without, so a mistake is an error and not a missing feature.
+   - `.env` sits in the live worktree, so it comes with the code. A value there wins over none, but not over
+     the drop-in: `process.loadEnvFile` keeps what the environment already has.
+
+4. **Restart and check:**
+
+   ```bash
+   sudo systemctl daemon-reload && sudo systemctl restart finance
+   curl -s http://127.0.0.1:4750/api/health        # "commit" must be there
+   npm run deploy -- --status
+   sudo systemd-analyze security finance | tail -1
+   ```
+
+   Then in the app: Settings → Models shows Claude available; change something small and see its
+   commit in Settings → Data & git; upload a PDF and see it read. `status=226/NAMESPACE` in
+   `systemctl status finance` means a path without `-` does not exist.
+
+5. **To go back:** `sudo rm -r /etc/systemd/system/finance.service.d`, `sudo systemctl daemon-reload`,
+   `sudo systemctl restart finance`.
+
+### Option C: a user of its own
+
+B still runs as you: what it can see, it reads and writes with your permissions, and it could signal
+your other processes. A system user takes that away too. The data then belongs to that user, so you go
+through `sudo` to work on it by hand.
+
+1. **Stop the service, and make the user and its directories:**
+
+   ```bash
+   sudo systemctl stop finance
+   sudo useradd --system --create-home --home-dir /var/lib/finance --shell /usr/sbin/nologin finance
+   sudo chmod 700 /var/lib/finance
+   sudo install -d -o "$USER" -g finance -m 750 /srv/finance
+   ```
+
+2. **Move the live worktree** where that user can reach it. It stays yours, so deploys work as before and
+   the service cannot change its own code. Only `.env` needs its group:
+
+   ```bash
+   git -C ~/dev/finance worktree move ~/dev/finance-live /srv/finance/live
+   sudo chgrp finance /srv/finance/live/.env && chmod 640 /srv/finance/live/.env
+   ```
+
+3. **Move the data repository**, whole (its history is the audit trail: copy, check, and only then
+   remove the old one):
+
+   ```bash
+   sudo cp -a ~/dev/finance-data /var/lib/finance/finance-data
+   sudo chown -R finance:finance /var/lib/finance/finance-data
+   sudo -u finance git -C /var/lib/finance/finance-data fsck
+   ```
+
+   Change `FINANCE_DATA_DIR`, `FINANCE_INBOX_DIR` and `FINANCE_WORK_DIR` in `/srv/finance/live/.env` to the
+   new paths.
+
+4. **Set up git for the user.** Git refuses a repository that belongs to someone else ("dubious
+   ownership"), which the live worktree and the `.git` behind it do, and `/api/health` would then have no
+   commit:
+
+   ```bash
+   sudo -u finance -H git config --global user.name  "Your Name"
+   sudo -u finance -H git config --global user.email you@example.com
+   sudo -u finance -H git config --global commit.gpgsign false
+   sudo -u finance -H git config --global --add safe.directory /srv/finance/live
+   sudo -u finance -H git config --global --add safe.directory /home/you/dev/finance/.git
+   ```
+
+   To go on signing data commits, make this user a key of its own (`ssh-keygen` as `finance`) instead of
+   the third line. Never give it yours.
+
+5. **Put `node` and `claude` where it can run them** (a system-wide Node, `claude` in `/usr/local/bin`), or
+   bind them from your home as in B, and **log in as that user**. Its home is a real directory, so
+   `~/.claude.json` is replaced without trouble:
+
+   ```bash
+   sudo -u finance -H claude                                          # /login, then /exit
+   sudo -u finance -H agy acp --gemini-dir /var/lib/finance/agy --login   # if you use it
+   ```
+
+6. **Write the drop-in**, in place of B's:
+
+   ```ini
+   [Service]
+   User=finance
+   Group=finance
+   ProtectHome=tmpfs
+   ReadWritePaths=
+   ReadWritePaths=/var/lib/finance
+   # The one thing of yours it reads: the .git behind the live worktree. (Under tmpfs the directories
+   # above it can be passed through, whatever the mode of your real home.)
+   BindReadOnlyPaths=/home/you/dev/finance/.git
+   BindReadOnlyPaths=-/home/you/.nvm/versions/node
+   Environment=HOME=/var/lib/finance
+   Environment=FINANCE_AGY_PROFILE_DIR=/var/lib/finance/agy
+   ```
+
+7. **Tell your own tools where things went.** Deploys, from now on (put them in your shell's profile):
+
+   ```bash
+   export FINANCE_LIVE_DIR=/srv/finance/live FINANCE_DATA_REPO=/var/lib/finance/finance-data
+   ```
+
+   - The leak guard reads the data as you (`dataDir` in `~/.config/finance/leak-guard.json`). Without it, it
+     says it is on patterns only. Give yourself read access and nothing more:
+     `sudo setfacl -m u:you:x /var/lib/finance` and
+     `sudo setfacl -R -m u:you:rX -m d:u:you:rX /var/lib/finance/finance-data/data`.
+   - The nightly backup must run as `finance` or root.
+   - `npm run validate` and `npm run records` need `sudo -u finance` and that user's Node.
+
+8. **Start it and check** as in B, step 4, and that it is who you think: `systemctl show finance -p User`.
+   Remove the old `~/dev/finance-data` only when a backup of the new one has been restored somewhere.
+
+9. **To go back:** stop the service, remove the drop-in, move the two directories back
+   (`git worktree move`, and `sudo cp -a` then `chown -R you:you`), put the old paths back in `.env`,
+   `daemon-reload` and start.
 
 ## Caddy
 
@@ -150,7 +369,12 @@ One user, `FINANCE_USERNAME`, signs in one of two ways; a server uses exactly on
     be verified": the client secret is wrong, or the redirect URI does not match the registration
     exactly. "Took too long": more than 10 minutes at the provider, or two tabs.
 - **A password** otherwise: `npm run set-password` stores a scrypt hash in `.env`. Sign-in is
-  throttled at 10 failures per client and 50 in total per 15 minutes.
+  throttled at 10 failures per client and 50 in total per 15 minutes, counted as each attempt starts,
+  so sending many together gains nothing.
+
+A session lasts 14 days unused, and 30 days from signing in however much it is used. **Signing out
+signs out every device**: it moves on a number kept in the work area (`session-generation`) that every
+session carries, so a copied cookie is refused too. A deploy of this version signs everyone out once.
 
 Changing the password, the OIDC client or the allowed addresses signs everyone out, as does a new
 `FINANCE_SESSION_SECRET`.
@@ -252,8 +476,9 @@ destinations allowed for personal data**.
 2. **Allow the destination in Settings → Models.** Turn on *Allow sending personal data to Google
    (Antigravity)* before assigning personal tasks to Antigravity. On first personal use (and
    whenever `agy` updates its version), Counting House runs an automated security canary verifying
-   that its `PreToolUse` hook blocks both outside-scratch file reads and web access before any
-   personal data is sent.
+   that an outside-scratch file read, a command and a web search are each refused before any
+   personal data is sent. If one of the three was not seen to be refused, nothing is sent, and the error
+   names it.
 
 ### Declarative providers (`FINANCE_PROVIDERS_FILE`)
 
@@ -261,7 +486,9 @@ To add OpenAI, Gemini API, OpenRouter, Ollama, vLLM, LiteLLM, or another ACP age
 changes, point `FINANCE_PROVIDERS_FILE` in `.env` at a JSON file **outside** `FINANCE_DATA_DIR`
 (e.g. `~/.config/finance/providers.json`, `0600`). API keys are referenced by environment variable
 name only (`apiKeyEnv`); raw secrets are rejected. Locality (`local` vs `external`) is derived
-strictly from each endpoint's URL.
+strictly from each endpoint's URL. An external endpoint must be `https://`: plain `http://` is only for
+loopback, private and tailnet addresses, or a name on your own network (`box`, `box.local`,
+`box.example.ts.net`) that resolves to one.
 
 ```json
 {
@@ -352,7 +579,7 @@ How it reads:
   `git bundle --all` of it (every data commit), the live `.env`, the work area (imports waiting for
   review, the audit log) and the inbox. Verify the bundle by cloning it, keep a few generations, and
   rehearse a restore. The data repository has no remote on purpose: nothing is pushed anywhere.
-- **Sign everyone out:** change `FINANCE_SESSION_SECRET` in the live `.env` (or delete the work
+- **Sign everyone out:** sign out on any device; or, if you cannot sign in, change `FINANCE_SESSION_SECRET` in the live `.env` (or delete the work
   area's `session-secret` if it is not set) and restart. Agent tokens are separate: revoke them in
   Settings → Agent access, or delete the work area's `agent-tokens.json` and restart.
 - **Remove the service:** `sudo systemctl disable --now finance`, `git worktree remove

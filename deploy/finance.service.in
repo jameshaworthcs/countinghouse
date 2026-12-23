@@ -30,14 +30,18 @@ UMask=0077
 # Hardening. Home stays writable because the claude CLI (which reads PDFs and screenshots with your
 # Claude login) keeps its credentials and state there; everything else in the OS is read-only.
 # Mask /run/docker.sock when present at service start so a service user in the docker group cannot
-# reach dockerd (dedicated-user isolation remains separate). The leading '-'
-# tolerates hosts without Docker (and skips masking if the socket does not exist yet at start).
+# reach dockerd, and /run/user: your login session's sockets (D-Bus, the systemd user manager, an SSH
+# agent, a keyring), any of which would run or sign something as you outside this sandbox. The leading
+# '-' tolerates hosts without them (and skips masking if one does not exist yet at start).
+# Going further (a home the service cannot see, a user of its own): docs/SELF_HOSTING.md, "Hardening
+# and isolation".
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
 ReadWritePaths=@HOME@
 InaccessiblePaths=-/run/docker.sock
+InaccessiblePaths=-/run/user
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectKernelLogs=true
@@ -51,6 +55,17 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 SystemCallArchitectures=native
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# The system calls an ordinary service makes: no mounting, kernel modules, reboot, clock or debugging of
+# other processes. One left out fails with EPERM, which programs handle, rather than killing them.
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# Ceilings, so a runaway reading cannot take the machine down with it. Tasks are threads, and each claude
+# or agy run has 20 to 25 of them (and 200 to 300 MB): room for several at once. When memory runs out the
+# kernel ends one process, and the service goes on if it was not the server itself.
+MemoryMax=3G
+TasksMax=512
+OOMPolicy=continue
 
 [Install]
 WantedBy=multi-user.target

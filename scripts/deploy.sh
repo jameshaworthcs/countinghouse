@@ -16,8 +16,9 @@
 #   - Building, testing or editing code here never touches the live site until you deploy.
 #
 # A deploy checks out the commit in LIVE_DIR, installs dependencies if the lockfile changed, builds
-# the UI, refreshes the systemd unit if its template changed, restarts, and waits for /api/health to
-# report the new commit. If the build or the health check fails it rolls back to the previous commit.
+# the UI, refreshes the systemd unit if that commit's template changed it, restarts, and waits for
+# /api/health to report the new commit. If any of it fails it rolls back to the previous commit, and to
+# the unit file that was installed before (kept as finance.service.previous).
 set -euo pipefail
 
 REPO="$(git -C "$(dirname "${BASH_SOURCE[0]}")/.." rev-parse --show-toplevel)"
@@ -30,28 +31,50 @@ else
   DATA_IN_REPO=0
   DATA_REPO="${FINANCE_DATA_REPO:-$HOME/dev/finance-data}"
 fi
-UNIT=/etc/systemd/system/finance.service
+UNIT="${FINANCE_UNIT:-/etc/systemd/system/finance.service}" # elsewhere only in tests
 HEALTH=http://127.0.0.1:4750/api/health
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'deploy: %s\n' "$*" >&2; exit 1; }
 
+# The unit as the commit checked out in LIVE_DIR has it: the commit being deployed, whatever this checkout
+# is on (its own template may be another branch's, or half edited).
 render_unit() {
   local node_bin
   node_bin="$(dirname "$(command -v node)")"
   sed -e "s#@NODE_BIN@#$node_bin#g" -e "s#@APP_DIR@#$LIVE_DIR#g" -e "s#@USER@#$(id -un)#g" \
-      -e "s#@HOME@#$HOME#g" -e "s#@DATA_REPO@#$DATA_REPO#g" "$REPO/deploy/finance.service.in"
+      -e "s#@HOME@#$HOME#g" -e "s#@DATA_REPO@#$DATA_REPO#g" "$LIVE_DIR/deploy/finance.service.in"
 }
 
+UNIT_REPLACED=0
+
+# These two run where a failure is handled (`if ! …`), where bash does not stop at the first one: each
+# step says so itself.
 install_unit_if_changed() {
   local rendered
-  rendered="$(render_unit)"
-  if [[ ! -f "$UNIT" ]] || [[ "$(cat "$UNIT")" != "$rendered" ]]; then
-    say "Installing $UNIT"
-    printf '%s\n' "$rendered" | sudo tee "$UNIT" >/dev/null
-    sudo systemctl daemon-reload
-    sudo systemctl enable finance.service >/dev/null
+  if [[ ! -f "$LIVE_DIR/deploy/finance.service.in" ]]; then
+    say "This commit has no unit template; leaving $UNIT as it is"
+    return 0
   fi
+  rendered="$(render_unit)" || return 1
+  if [[ -f "$UNIT" ]] && [[ "$(cat "$UNIT")" == "$rendered" ]]; then return 0; fi
+  say "Installing $UNIT"
+  if [[ -f "$UNIT" ]]; then
+    sudo cp -p "$UNIT" "$UNIT.previous" || return 1
+    UNIT_REPLACED=1
+  fi
+  # Written beside it and moved over it, so the unit is never half a file.
+  printf '%s\n' "$rendered" | sudo tee "$UNIT.new" >/dev/null || return 1
+  sudo mv "$UNIT.new" "$UNIT" || return 1
+  sudo systemctl daemon-reload || return 1
+  sudo systemctl enable finance.service >/dev/null || return 1
+}
+
+# Put back the unit this deploy replaced (nothing to do if it did not).
+restore_unit() {
+  [[ $UNIT_REPLACED == 1 ]] || return 0
+  say "Restoring the previous $UNIT"
+  sudo cp -p "$UNIT.previous" "$UNIT.new" && sudo mv "$UNIT.new" "$UNIT" && sudo systemctl daemon-reload
 }
 
 # Wait until the service reports `want` (a short commit hash) as healthy.
@@ -70,7 +93,7 @@ build_live() {
   local prev="$1" next="$2"
   if [[ ! -d "$LIVE_DIR/node_modules" ]] || ! git -C "$REPO" diff --quiet "$prev" "$next" -- package-lock.json; then
     say "Installing dependencies (npm ci)…"
-    (cd "$LIVE_DIR" && npm ci --no-audit --no-fund --loglevel=error)
+    (cd "$LIVE_DIR" && npm ci --no-audit --no-fund --loglevel=error) || return 1
   fi
   say "Building the UI…"
   (cd "$LIVE_DIR" && npm run build --silent >/dev/null)
@@ -116,7 +139,7 @@ status() {
 case "${1:-}" in
   --setup) setup; exit 0 ;;
   --status) status; exit 0 ;;
-  -h|--help) sed -n '2,19p' "${BASH_SOURCE[0]}"; exit 0 ;;
+  -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}"; exit 0 ;;
 esac
 
 REF="${1:-main}"
@@ -134,16 +157,15 @@ if ! build_live "$PREV" "$NEXT"; then
   build_live "$NEXT" "$PREV" || true
   die "build failed; the live site is unchanged"
 fi
-install_unit_if_changed
-sudo systemctl restart finance.service
-if wait_healthy "$SHORT"; then
+if install_unit_if_changed && sudo systemctl restart finance.service && wait_healthy "$SHORT"; then
   say "Live at $SHORT"
   exit 0
 fi
 say "The new version did not become healthy; rolling back to $(git -C "$REPO" rev-parse --short "$PREV")"
 sudo journalctl -u finance -n 20 --no-pager || true
 git -C "$LIVE_DIR" checkout --quiet --detach "$PREV"
-build_live "$NEXT" "$PREV" || true
-sudo systemctl restart finance.service
+build_live "$NEXT" "$PREV" || say "warning: the previous version did not build cleanly"
+restore_unit || say "warning: the previous unit could not be put back; it is at $UNIT.previous"
+sudo systemctl restart finance.service || true
 wait_healthy "$(git -C "$REPO" rev-parse --short "$PREV")" || say "warning: the previous version is not healthy either"
 die "deploy of $SHORT failed and was rolled back"

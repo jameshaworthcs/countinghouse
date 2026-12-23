@@ -1,7 +1,7 @@
 // Guards that keep the live data safe once development and the live service are separated.
 
-import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -160,5 +160,120 @@ describe('start-up guards', () => {
     } finally {
       await rm(dir, { recursive: true, force: true, maxRetries: 5 });
     }
+  });
+});
+
+describe('a deploy', () => {
+  /**
+   * scripts/deploy.sh over a repository of its own, with stand-ins for what touches the machine (sudo,
+   * systemctl, npm, curl) and the unit in the same temporary directory. The service is healthy unless
+   * its commit is listed in `broken`.
+   */
+  async function machine() {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'finance-deploy-sh-'));
+    const [repo, live, bin] = [path.join(dir, 'code'), path.join(dir, 'live'), path.join(dir, 'bin')] as const;
+    const unit = path.join(dir, 'finance.service');
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: dir, FINANCE_LIVE_DIR: live, FINANCE_DATA_REPO: path.join(dir, 'data-repo'), FINANCE_UNIT: unit, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', env }).trim();
+    for (const d of [bin, path.join(repo, 'scripts'), path.join(repo, 'deploy')]) await mkdir(d, { recursive: true });
+    const stub = async (name: string, body: string) => {
+      await writeFile(path.join(bin, name), `#!/usr/bin/env bash\n${body}\n`);
+      await chmod(path.join(bin, name), 0o755);
+    };
+    await writeFile(path.join(dir, 'broken'), '');
+    await stub('sudo', 'exec "$@"');
+    await stub('systemctl', `echo "$* with $(grep -o 'Marker=.*' '${unit}')" >> '${dir}/calls'; [[ "$1" != restart ]] || ! grep -q refuse-to-start '${unit}'`);
+    await stub('journalctl', 'exit 0');
+    await stub('sleep', 'exit 0');
+    await stub('npm', 'exit 0');
+    await stub('curl', `c="$(git -C '${live}' rev-parse --short HEAD)"; grep -q "$c" '${dir}/broken' || printf '{"ok":true,"commit":"%s"}' "$c"`);
+    await copyFile(path.join(import.meta.dirname, '../scripts/deploy.sh'), path.join(repo, 'scripts/deploy.sh'));
+
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'Test');
+    const template = (marker: string) => writeFile(path.join(repo, 'deploy/finance.service.in'), `[Service]\nUser=@USER@\nWorkingDirectory=@APP_DIR@\nMarker=${marker}\n`);
+    const commit = async (marker: string) => {
+      await template(marker);
+      git('add', '-A');
+      git('commit', '-q', '-m', marker);
+      return git('rev-parse', '--short', 'HEAD');
+    };
+    const first = await commit('one');
+    git('worktree', 'add', '-q', '--detach', live, first);
+    await mkdir(path.join(live, 'node_modules'));
+    const deploy = (ref: string) => {
+      const r = spawnSync('bash', [path.join(repo, 'scripts/deploy.sh'), ref], { encoding: 'utf8', env });
+      return { code: r.status, out: r.stdout + r.stderr };
+    };
+    const marker = async (file = unit) => /Marker=(.*)/.exec(await readFile(file, 'utf8'))?.[1];
+    const calls = async () => (await readFile(path.join(dir, 'calls'), 'utf8')).trim().split('\n');
+    const liveAt = () => execFileSync('git', ['-C', live, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8', env }).trim();
+    return { dir, unit, live, first, template, commit, deploy, marker, calls, liveAt };
+  }
+
+  it('installs the unit of the commit deployed, not of whatever this checkout has', async () => {
+    const m = await machine();
+    try {
+      expect(m.deploy(m.first).code).toBe(0);
+      expect(await readFile(m.unit, 'utf8')).toContain(`WorkingDirectory=${m.live}\n`);
+      const second = await m.commit('two');
+      await m.commit('three, not deployed');
+      await m.template('half edited');
+      const { code, out } = m.deploy(second);
+      expect(out).toContain(`Live at ${second}`);
+      expect([code, await m.marker(), await m.marker(`${m.unit}.previous`)]).toEqual([0, 'two', 'one']);
+      // Back to an older commit brings its own unit back.
+      expect(m.deploy(m.first).code).toBe(0);
+      expect(await m.marker()).toBe('one');
+      // Nothing to change: the unit is left alone, and only the restart is asked for.
+      const before = (await m.calls()).length;
+      expect(m.deploy(m.first).code).toBe(0);
+      expect((await m.calls()).slice(before)).toEqual(['restart finance.service with Marker=one']);
+    } finally {
+      await rm(m.dir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+
+  it('puts the previous unit back, and reloads it before restarting, when the new version is not healthy or will not start', async () => {
+    const m = await machine();
+    try {
+      expect(m.deploy(m.first).code).toBe(0);
+      const sick = await m.commit('two');
+      await writeFile(path.join(m.dir, 'broken'), `${sick}\n`);
+      const refused = await m.commit('refuse-to-start');
+      for (const [ref, marker] of [[sick, 'two'], [refused, 'refuse-to-start']] as const) {
+        const before = (await m.calls()).length;
+        const { code, out } = m.deploy(ref);
+        expect(code, out).toBe(1);
+        expect(out).toContain(`deploy of ${ref} failed and was rolled back`);
+        expect([await m.marker(), m.liveAt()]).toEqual(['one', m.first]);
+        expect((await m.calls()).slice(before)).toEqual([
+          `daemon-reload with Marker=${marker}`,
+          `enable finance.service with Marker=${marker}`,
+          `restart finance.service with Marker=${marker}`,
+          'daemon-reload with Marker=one',
+          'restart finance.service with Marker=one',
+        ]);
+      }
+      // A failed deploy that changed no unit has none to put back, though an old one is still beside it.
+      await m.template('one');
+      const same = await m.commit('one');
+      await writeFile(path.join(m.dir, 'broken'), `${same}\n`);
+      const before = (await m.calls()).length;
+      expect(m.deploy(same).code).toBe(1);
+      expect((await m.calls()).slice(before)).toEqual(['restart finance.service with Marker=one', 'restart finance.service with Marker=one']);
+    } finally {
+      await rm(m.dir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+});
+
+describe('the systemd unit', () => {
+  it('hides the login session and Docker, filters system calls and has ceilings', async () => {
+    const unit = await readFile(path.join(import.meta.dirname, '../deploy/finance.service.in'), 'utf8');
+    for (const line of ['InaccessiblePaths=-/run/docker.sock', 'InaccessiblePaths=-/run/user', 'SystemCallFilter=@system-service', 'SystemCallErrorNumber=EPERM', 'NoNewPrivileges=true', 'ProtectSystem=strict']) expect(unit.split('\n')).toContain(line);
+    expect(unit).toMatch(/^MemoryMax=\dG$/m);
+    expect(Number(/^TasksMax=(\d+)$/m.exec(unit)![1])).toBeGreaterThanOrEqual(128);
   });
 });
