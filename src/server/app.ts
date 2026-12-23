@@ -42,6 +42,7 @@ import { systemRoutes } from './routes/system';
 import { modelRoutes } from './routes/models';
 import { askRoutes } from './routes/ask';
 import { AskService } from './ask';
+import { CompanyAskService } from './company-ask';
 import { LiveFeedService } from './feeds/service';
 import { feedRoutes } from './routes/feeds';
 import { tokenRoutes } from './routes/tokens';
@@ -212,6 +213,9 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
   // Ask's conversations, in the work area (ask.ts).
   const ask = new AskService(store, analytics, config, sessions, audit, models);
   await ask.init();
+  // Questions about a company: a service of its own, with its own tools and its own place in the work area.
+  const companyAsk = new CompanyAskService(store, (id) => analytics.companyEngine(id), config, sessions, models);
+  await companyAsk.init();
 
   // Optional: live readings of a Trading 212 account (feeds/), only when its key is set in .env.
   // A serving instance takes them by itself; tests and scripts only when asked.
@@ -223,7 +227,7 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
   });
   await feeds.init();
 
-  const ctx: AppContext = { config, store, analytics, imports, proposals, git, auth, oidc, inbox, jobs: runner, runner, tokens, audit, sessions, models, ask, feeds, devices, demoLogin, version: opts.version };
+  const ctx: AppContext = { config, store, analytics, imports, proposals, git, auth, oidc, inbox, jobs: runner, runner, tokens, audit, sessions, models, ask, companyAsk, feeds, devices, demoLogin, version: opts.version };
   const app = new Hono();
   const secOpts = { allowedHosts: config.allowedHosts, production: config.production };
 
@@ -314,6 +318,7 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
       runner.stop();
       feeds.stop();
       ask.stop();
+      companyAsk.stop();
       await models.close();
       sessions.stop();
       proposals.stop();

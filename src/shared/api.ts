@@ -50,6 +50,7 @@ import type {
   MicroEntityLines,
   OwnerNote,
 } from './schema';
+import type { AskModel, AskModelOptionView, AskTurn, AskTurnStatus } from './ask';
 import type { TradingStatus } from './ixbrl';
 import type { BalanceSheetStatement, DirectorAdvances, QualificationRule, SizeTest } from './accounts-filing';
 import type { AssetRegisterClass, ProfitLine, SheetLine } from './ledger';
@@ -2440,6 +2441,35 @@ export interface SalaryDividendModel {
   comparison: SalaryDividendRow[];
   rates: { secondaryThreshold: number; employerNi: number; employmentAllowance: number; primaryThreshold: number; upperEarningsLimit: number; employeeNi: number; employeeNiUpper: number; personalAllowance: number; dividendAllowance: number; dividendRates: { basic: number; higher: number; additional: number } };
   assumptions: string[];
+}
+
+// ─── Questions about a company (src/server/company-ask.ts) ─────────────────────────────────────────────
+
+/** A conversation about one company, kept under it: never among your own (shared/ask.ts). Its turns are as Ask's. */
+export interface CompanyAskConversation {
+  id: string;
+  companyId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Taken off the list (Delete): kept until retention removes it. */
+  hidden?: { at: string; by: string };
+  /** What every question in it starts from: the company's name, periods, accounts and ledgers. */
+  context: string;
+  turns: AskTurn[];
+}
+
+/** GET /company-books/:companyId/ask */
+export interface CompanyAskListResponse {
+  company: { id: string; name: string };
+  /** This company's alone, newest first. */
+  conversations: { id: string; title: string; createdAt: string; updatedAt: string; turns: number; status: AskTurnStatus; lastAnswer?: string }[];
+  models: AskModelOptionView[];
+  /** The model Settings → Models gives questions about a company. */
+  defaultModel: AskModel;
+  maxToolCalls: number;
+  busy: number;
+  retentionDays: number;
 }
 
 // ─── A company's Corporation Tax (analytics/corporation-tax.ts, FORMULAS.md §22, "Corporation Tax") ───

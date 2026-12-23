@@ -16,7 +16,7 @@
 
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import type { CompanyBooksListItem, CompanyBooksResponse, CompanyDividendsResponse } from '../../shared/api';
+import type { CompanyBooksListItem, CompanyAskListResponse, CompanyBooksResponse, CompanyDividendsResponse } from '../../shared/api';
 import { accountingPeriodsOf, addedBooksProblems, booksProblems, keptWithBooks, lockAfterFiling, companyDeadlineAlerts, companyDeadlines, ctPeriodsOf, dividendProblems, FILING_KIND_LABELS, priorPeriodProblem, VAT_FLAT_RATE_SECTORS, VAT_SCHEME_LABELS, vatPeriodsOf, vatSchemeOn, withinChargeAssumed, withinChargeFrom, withVatSchemesKept } from '../../shared/company-books';
 import { formatDate, today } from '../../shared/dates';
 import { AccountsNotesSchema, BalanceSnapshotSchema, BooksCodingSchema, BooksEmployeesSchema, CompanyBooksSchema, CompanyBooksSetupSchema, CompanyDividendInputSchema, CompanyDividendSchema, CompanyFilingInputSchema, CompanyFilingSchema, CompanySchema, ISODateSchema, JournalInputSchema, MICRO_ENTITY_LINES, RuleSchema, SalaryDividendInputSchema, SlugSchema, TimestampSchema, VatCorrectionSchema, VatDisclosureSchema, VatSchemeChangeSchema, VAT_SCHEMES, type AccountsNotes, type Company, type CompanyDividend, type CompanyDividendInput, type CompanyFiling, type Journal, type Rule, type Transaction } from '../../shared/schema';
@@ -811,6 +811,58 @@ export function companyBookRoutes(ctx: AppContext): Hono {
     const model = salaryDividendModel(await readJson(c, SalaryDividendInputSchema));
     if ('problem' in model) throw new StoreError(model.problem, 422);
     return c.json(model);
+  });
+
+  // ─── Questions about the company (company-ask.ts): its own books, its own conversations ───────────────
+
+  const Question = z.object({ question: z.string().min(1).max(2000), model: z.string().min(1).max(120).optional() });
+  const companyAsk = () => {
+    if (!ctx.companyAsk) throw new StoreError('Questions about a company are not available here.', 503);
+    return ctx.companyAsk;
+  };
+  const yours = (c: Context) => {
+    if (agentTokenOf(c)) throw new StoreError('Only you can ask, signed in.', 403);
+  };
+
+  /** This company's conversations, and the models that can answer. */
+  app.get('/company-books/:companyId/ask', async (c) => {
+    const company = companyParam(c);
+    const ask = companyAsk();
+    const [presets, { model }] = await Promise.all([ctx.models.registry.askPresets(store.settings), ask.resolveModel()]);
+    return c.json({
+      company: { id: company.id, name: company.name },
+      conversations: ask.list(company.id),
+      // How a model does on Ask's evaluation says nothing of this: none is said to have passed it.
+      models: ctx.models.registry.toAskOptionViews(presets).map(({ readiness: _r, ...m }) => m),
+      defaultModel: model,
+      maxToolCalls: store.settings.ask.maxToolCalls,
+      busy: ask.busy(),
+      retentionDays: ctx.sessions.limits.days,
+    } satisfies CompanyAskListResponse);
+  });
+
+  /** Ask about the company: a new conversation, or a follow-up in one of its own (`conversationId`). 202: it is answered in the background. */
+  app.post('/company-books/:companyId/ask', async (c) => {
+    yours(c);
+    const company = companyParam(c);
+    const { conversationId, ...input } = await readJson(c, Question.extend({ conversationId: z.string().max(60).optional() }));
+    return c.json(conversationId ? await companyAsk().ask(company.id, conversationId, input) : await companyAsk().start(company.id, input), 202);
+  });
+
+  app.get('/company-books/:companyId/ask/:conversationId', (c) => c.json(companyAsk().get(companyParam(c).id, c.req.param('conversationId'))));
+
+  /** Stop the question being answered (or take back one waiting: `turnId`). */
+  app.post('/company-books/:companyId/ask/:conversationId/cancel', async (c) => {
+    yours(c);
+    const { turnId } = await readJson(c, z.object({ turnId: z.string().optional() }));
+    return c.json(await companyAsk().cancel(companyParam(c).id, c.req.param('conversationId'), turnId));
+  });
+
+  /** Delete: off the company's list. It is kept until the retention period ends. */
+  app.delete('/company-books/:companyId/ask/:conversationId', async (c) => {
+    yours(c);
+    await companyAsk().hide(companyParam(c).id, c.req.param('conversationId'));
+    return c.json({ hidden: true });
   });
 
   return app;

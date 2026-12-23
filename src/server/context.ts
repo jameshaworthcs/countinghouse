@@ -14,6 +14,7 @@ import type { ImportService } from './ingest/service';
 import type { OidcClient } from './oidc';
 import type { ProposalService } from './proposals';
 import type { AskService } from './ask';
+import type { CompanyAskService } from './company-ask';
 import type { LiveFeedService } from './feeds/service';
 import type { ModelRuntime } from './models/runtime';
 import type { SessionLog } from './sessions';
@@ -55,6 +56,8 @@ export interface AppContext {
   models: ModelRuntime;
   /** Ask's conversations (ask.ts). */
   ask?: AskService | undefined;
+  /** Questions about a company, kept apart from Ask (company-ask.ts). */
+  companyAsk?: CompanyAskService | undefined;
   /** Optional live readings from a provider's API (feeds/); off unless its key is set. */
   feeds: LiveFeedService;
   /** Names the tailnet device behind an address, when on. */
