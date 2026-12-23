@@ -12,7 +12,7 @@ import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money, pct } from '../lib/format';
 import { PrivateText, usePrivateTitle } from './Private';
-import { Button, Callout, Card, Checkbox, Dialog, EmptyState, Field, Input, Loading, Money, Select, StatusBadge, Textarea, useToast } from './ui';
+import { AmountInput, Button, Callout, Card, Checkbox, Dialog, EmptyState, Field, Input, Loading, Money, Select, StatusBadge, Textarea, useToast } from './ui';
 
 const KIND_LABEL: Record<(typeof GOAL_KINDS)[number], string> = { savings: 'Savings', 'emergency-fund': 'Emergency fund', 'home-deposit': 'Home deposit' };
 const STATUS: Record<GoalProgress['status'], { tone: 'good' | 'warn' | 'info' | 'pending'; label: string } | null> = {
@@ -110,7 +110,7 @@ function GoalRow({ g, full }: { g: GoalProgress; full: boolean }) {
               <PrivateText>{n}</PrivateText>
             </span>
           ))}
-          {g.ownerNotes && <span className="italic">{g.ownerNotes}</span>}
+          {g.ownerNotes && <span className="italic"><PrivateText>{g.ownerNotes}</PrivateText></span>}
         </div>
       )}
     </div>
@@ -207,7 +207,7 @@ function GoalEditor({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
                 </Field>
               ) : (
                 <Field label="Amount">
-                  <Input value={r.amount} onChange={(e) => set(i, { amount: e.target.value })} inputMode="decimal" placeholder="£" />
+                  <AmountInput value={r.amount} onText={(amount) => set(i, { amount })} placeholder="£" />
                 </Field>
               )}
               <Field label="By (optional)">
@@ -215,7 +215,7 @@ function GoalEditor({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
               </Field>
               {r.kind === 'home-deposit' && (
                 <Field label="Home’s price (optional)" hint="For the LISA’s price cap">
-                  <Input value={r.price} onChange={(e) => set(i, { price: e.target.value })} inputMode="decimal" placeholder="£" />
+                  <AmountInput value={r.price} onText={(price) => set(i, { price })} placeholder="£" />
                 </Field>
               )}
             </div>

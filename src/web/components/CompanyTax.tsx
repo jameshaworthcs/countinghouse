@@ -17,6 +17,7 @@ import { CIHC_TEST } from '../../shared/corporation-tax';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn } from '../lib/format';
 import { CheckEverything } from './CheckEverything';
+import { PrivateText } from './Private';
 import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Field, Loading, Money, Select, StatusBadge, TableScroll, tableClasses, useToast } from './ui';
 
 /** Pence as money. */
@@ -216,7 +217,7 @@ function ComputationCard({ v, companyId }: { v: CtComputationView; companyId: st
           {v.notes.map((n, i) => (
             <li key={i} className={cn(n.level === 'warn' ? 'text-warn-ink' : 'text-ink-2')}>
               {n.level === 'warn' ? 'Check: ' : ''}
-              {n.text}
+              <PrivateText rules>{n.text}</PrivateText>
             </li>
           ))}
         </ul>
@@ -327,7 +328,7 @@ function AllowancesCard({ ca, trading }: { ca: CtCapitalAllowances; trading: boo
                     </div>
                     {a.notes.map((n, i) => (
                       <div key={i} className="text-[11.5px] text-ink-3">
-                        {n}
+                        <PrivateText rules>{n}</PrivateText>
                       </div>
                     ))}
                   </td>
@@ -370,7 +371,7 @@ function AllowancesCard({ ca, trading }: { ca: CtCapitalAllowances; trading: boo
                     </div>
                     {d.notes.map((n, i) => (
                       <div key={i} className="text-[11.5px] text-ink-3">
-                        {n}
+                        <PrivateText rules>{n}</PrivateText>
                       </div>
                     ))}
                   </td>
@@ -532,7 +533,7 @@ function BoxesCard({ boxes, form }: { boxes: Ct600BoxView[]; form: CompanyCtResp
                             {b.label}
                             {b.column && <span className="text-ink-3"> · {b.column.toLowerCase()}</span>}
                           </button>
-                          {open === b.box && <div className="mt-1 text-[12px] text-ink-3">{b.working}</div>}
+                          {open === b.box && <div className="mt-1 text-[12px] text-ink-3"><PrivateText rules>{b.working}</PrivateText></div>}
                         </td>
                         <td className={cn(tableClasses.td, tableClasses.num, 'align-top')}>
                           <BoxValue b={b} />

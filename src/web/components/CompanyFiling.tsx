@@ -657,7 +657,7 @@ function BookValueCard({ v, companyId }: { v: CompanyFilingResponse; companyId: 
             Recorded: <Money value={b.recorded.value} className="sensitive tabular" /> at {formatDate(b.asOf)}.
           </p>
         ) : b.why ? (
-          <p className="text-ink-3">{b.why}</p>
+          <p className="text-ink-3"><PrivateText rules>{b.why}</PrivateText></p>
         ) : (
           <>
             <p>

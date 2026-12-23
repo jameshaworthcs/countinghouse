@@ -9,6 +9,7 @@ import { Link, useParams, useSearchParams } from 'react-router';
 import { actorName, type AuditEntry } from '../../shared/audit';
 import type { SessionDetail, SessionListResponse, SessionSearchResponse, SessionSummary, SessionTotalsResponse, SessionTotalsRow, TranscriptResponse } from '../../shared/sessions';
 import { when } from '../components/Audit';
+import { PrivateText } from '../components/Private';
 import { Badge, Button, Callout, Card, Checkbox, Field, Input, KeyValue, Loading, PageHeader, Select, StatusBadge, TableScroll, tableClasses, useDebounced } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn, fileSize, plural } from '../lib/format';
@@ -760,7 +761,7 @@ function AuditRows({ entries }: { entries: AuditEntry[] }) {
       {entries.map((e) => (
         <li key={e.seq} className="border-t border-line px-5 py-2.5">
           <Link to={`/settings?audit=${encodeURIComponent(`#${e.seq}`)}#audit`} className="block text-[13px] break-words text-accent hover:underline">
-            {e.summary}
+            <PrivateText>{e.summary}</PrivateText>
           </Link>
           <span className="mt-0.5 flex flex-wrap gap-x-2 text-[12px] text-ink-3">
             <span className="whitespace-nowrap">{when(e.at)}</span>
@@ -920,7 +921,7 @@ function SessionView({ d }: { d: SessionDetail }) {
                     ) : (
                       <span className="sensitive min-w-0 break-words">{o.label}</span>
                     )}
-                    {o.note && <span className="text-[12px] text-ink-3">{o.note}</span>}
+                    {o.note && <span className="text-[12px] text-ink-3"><PrivateText>{o.note}</PrivateText></span>}
                   </li>
                 ))}
               </ul>

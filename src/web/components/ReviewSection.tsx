@@ -106,7 +106,16 @@ export function ReviewSection({ section, index, total, latest, periodFromRows, o
   return (
     <Card
       title={total > 1 ? `Account ${index + 1} of ${total}` : 'Account'}
-      description={[d.institutionName, d.accountName, d.accountType ? ACCOUNT_TYPE_META[d.accountType].label : null, d.last4 ? `ending ${d.last4}` : null].filter(Boolean).join(' · ') || 'Details as read from the document'}
+      description={
+        [d.institutionName, d.accountName, d.accountType ? ACCOUNT_TYPE_META[d.accountType].label : null, d.last4].some(Boolean) ? (
+          <>
+            {[d.institutionName, d.accountName, d.accountType ? ACCOUNT_TYPE_META[d.accountType].label : null].filter(Boolean).join(' · ')}
+            {d.last4 && <span className="sensitive tabular-nums"> · ending {d.last4}</span>}
+          </>
+        ) : (
+          'Details as read from the document'
+        )
+      }
     >
       <div className="flex flex-col gap-4">
         <div className={cn('grid gap-3', target.mode === 'skip' && suggested && 'sm:grid-cols-[1fr_auto] sm:items-end')}>
@@ -194,7 +203,7 @@ export function ReviewSection({ section, index, total, latest, periodFromRows, o
               <Input value={target.account.institutionName ?? ''} onChange={(e) => set({ target: { ...target, account: { ...target.account, institutionName: e.target.value, institutionId: undefined } } })} />
             </Field>
             <Field label="Last 4 digits">
-              <Input value={target.account.last4 ?? ''} onChange={(e) => set({ target: { ...target, account: { ...target.account, last4: e.target.value.replace(/\D/g, '').slice(0, 6) || undefined } } })} />
+              <Input className="sensitive" value={target.account.last4 ?? ''} onChange={(e) => set({ target: { ...target, account: { ...target.account, last4: e.target.value.replace(/\D/g, '').slice(0, 6) || undefined } } })} />
             </Field>
             <Field label="Opened on (optional)">
               <Input type="date" value={target.account.openedOn ?? ''} onChange={(e) => set({ target: { ...target, account: { ...target.account, openedOn: e.target.value || undefined } } })} />

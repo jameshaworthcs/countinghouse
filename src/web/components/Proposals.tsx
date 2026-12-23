@@ -14,6 +14,7 @@ import { COMPANY_MARK_LABELS } from '../../shared/company';
 import { FILING_KIND_LABELS, VAT_STAGGER_LABELS, formatMonthDay } from '../../shared/company-books';
 import { ledgerName } from '../../shared/ledger';
 import { limitName, RatesList, rateText } from './Terms';
+import { PrivateText } from './Private';
 import { Badge, Button, Card, IconButton, StatusBadge } from './ui';
 import { EFFECT_WORDS } from '../lib/earmarks';
 import type { EarmarkRule } from '../../shared/schema';
@@ -455,7 +456,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
           <TxLine row={t} view={view} />
           <div className="flex flex-wrap items-baseline gap-2 text-[13px]">
             <span className="text-ink-3">Note</span>
-            <span className="text-ink">{change.note}</span>
+            <span className="text-ink"><PrivateText>{change.note}</PrivateText></span>
           </div>
         </div>
       );
@@ -577,7 +578,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
             , from its form of {formatDate(a.from)}
             {a.until ? ` to ${formatDate(a.until)}` : ''}.
           </div>
-          {a.note && <div className="text-[12.5px] text-ink-3">{a.note}</div>}
+          {a.note && <div className="text-[12.5px] text-ink-3"><PrivateText>{a.note}</PrivateText></div>}
           <div className="text-[12.5px] text-ink-3">The account’s page then checks it against the contributions that arrive.</div>
         </div>
       );
@@ -671,7 +672,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
           {done?.before && (
             <div className="text-[12.5px] text-ink-3">
               In place of what its reading kept:{' '}
-              {[...done.before.rates.map((r) => `${r.label ?? RATE_NAMES[r.applies]} ${rateText(r)}`), done.before.limit !== undefined ? `${limitName(acc?.type)} ${money(done.before.limit)}` : '', done.before.minimumPayment !== undefined ? `minimum payment ${money(done.before.minimumPayment)}` : ''].filter(Boolean).join(', ') || 'nothing'}
+              <PrivateText>{[...done.before.rates.map((r) => `${r.label ?? RATE_NAMES[r.applies]} ${rateText(r)}`), done.before.limit !== undefined ? `${limitName(acc?.type)} ${money(done.before.limit)}` : '', done.before.minimumPayment !== undefined ? `minimum payment ${money(done.before.minimumPayment)}` : ''].filter(Boolean).join(', ') || 'nothing'}</PrivateText>
               .
             </div>
           )}
@@ -683,7 +684,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
       const name = (id: string) => view.accounts[id]?.name ?? accountName(id);
       return (
         <div className="grid gap-1.5 rounded-lg border border-line bg-panel px-3 py-2 text-[13px]">
-          {e && <div className="text-ink-2">{e.what}</div>}
+          {e && <div className="text-ink-2"><PrivateText>{e.what}</PrivateText></div>}
           <div className="text-ink-2">
             <span className="text-ink-3">Everyday accounts:</span> {change.setup.everyday.map(name).join(', ')}
           </div>
@@ -741,7 +742,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
       const what = view.changes.find((x) => x.change.key === change.key)?.books?.what;
       return (
         <div className="grid gap-1 rounded-lg border border-line bg-panel px-3 py-2 text-[13px] text-ink-2">
-          {what && <div className="text-ink">{what}</div>}
+          {what && <div className="text-ink"><PrivateText>{what}</PrivateText></div>}
           <div>
             <span className="text-ink-3">Accounting reference date:</span> {b.accountingReferenceDate ? formatMonthDay(b.accountingReferenceDate) : 'the default (the last day of the month of its anniversary)'}
           </div>
@@ -825,7 +826,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
             Worth about {money(v.value)} on {formatDate(v.asOf)}
             {v.method === 'net-assets' && v.netAssets !== undefined ? `: its net assets of ${money(v.netAssets)}, as your share of its shares` : ''}.
           </div>
-          {v.note && <div className="text-[12.5px] text-ink-3">{v.note}</div>}
+          {v.note && <div className="text-[12.5px] text-ink-3"><PrivateText>{v.note}</PrivateText></div>}
           <div className="text-[12.5px] text-ink-3">
             A new account, <span className="text-ink-2">{change.account.name}</span>, carries it in your estate (Property &amp; other), at this value until a newer one.
           </div>

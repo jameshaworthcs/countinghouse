@@ -6,6 +6,7 @@ import { addDays, diffDays, formatDate, formatSpan, today } from '../../shared/d
 import type { BalanceEvidence } from '../../shared/schema';
 import { api, useApiMutation } from '../lib/api';
 import { cn, formatMonth, money, plural } from '../lib/format';
+import { PrivateText } from './Private';
 import { Button, Card, Dialog, Field, Input, StatusBadge, useToast, TableScroll } from './ui';
 
 /** Sequential shade for the share of a month's days that have data. */
@@ -288,7 +289,7 @@ export function CoverageGaps({
                       <EvidenceText e={c.now} to={c.to} />
                     )}
                   </div>
-                  {c.note && <div className="text-ink-2">“{c.note}”</div>}
+                  {c.note && <div className="text-ink-2">“<PrivateText>{c.note}</PrivateText>”</div>}
                 </div>
                 <Button size="sm" variant="ghost" loading={withdraw.isPending} onClick={() => withdraw.mutate(c.id)}>
                   Withdraw

@@ -550,7 +550,7 @@ function Examples({ items, more }: { items: QueueExample[]; more: number }) {
         <li key={e.id} className="flex items-baseline gap-3">
           <span className="w-20 shrink-0 text-ink-3">{formatDate(e.date)}</span>
           <span className="min-w-0 flex-1 truncate text-ink-2" title={e.description}>
-            {e.description} <span className="text-ink-3">· {accountName(e.accountId)}</span>
+            <PrivateText>{e.description}</PrivateText> <span className="text-ink-3">· {accountName(e.accountId)}</span>
           </span>
           <Money value={e.amount} className="tabular shrink-0" />
         </li>

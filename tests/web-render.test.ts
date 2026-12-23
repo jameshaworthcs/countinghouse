@@ -15,7 +15,7 @@ const web = (path: string) => {
   const file = `../src/web/${path}`;
   return import(/* @vite-ignore */ file) as Promise<Record<string, Component>>;
 };
-const [{ Meter }, { SignalList }, { PrivateText }, { TransactionList }, { Checkbox, EmptyState, Money }, { DataProvider }] = await Promise.all([
+const [{ Meter }, { SignalList }, { PrivateText }, { TransactionList }, { AmountInput, Checkbox, EmptyState, Money }, { DataProvider }] = await Promise.all([
   web('components/charts/bars'),
   web('components/Intel'),
   web('components/Private'),
@@ -56,6 +56,20 @@ describe('amounts', () => {
     const html = renderToStaticMarkup(h(Money, { value: -1200 }));
     expect(html).toContain('whitespace-nowrap');
     expect(html).toContain('sensitive');
+  });
+
+  it('are hidden in the field they are typed in, with or without a ± button', () => {
+    for (const signed of [false, true]) expect(renderToStaticMarkup(h(AmountInput, { value: '1200', onText: () => undefined, signed }))).toMatch(/<input[^>]*class="[^"]*\bsensitive\b/);
+  });
+
+  it('have no plain field of their own: every field that starts with a £ is an AmountInput', async () => {
+    const { readdir, readFile } = await import('node:fs/promises');
+    const root = new URL('../src/web/', import.meta.url);
+    const files = (await readdir(root, { recursive: true })).filter((f) => f.endsWith('.tsx'));
+    expect(files.length).toBeGreaterThan(50);
+    const plain: string[] = [];
+    for (const f of files) for (const [field] of (await readFile(new URL(f, root), 'utf8')).matchAll(/<(?:Input|input)\b[^\n]*placeholder="£"[^\n]*/g)) if (!field.includes('sensitive')) plain.push(`${f}: ${field}`);
+    expect(plain).toEqual([]);
   });
 
   it('are hidden inside a sentence, whose words stay; a rule’s own limit stays too where it is about one', () => {

@@ -11,6 +11,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import type { ProposalCheckResponse, ProposalDecision, ProposalView } from '../../shared/api';
 import type { ProposedChange } from '../../shared/schema';
 import { CHANGE_LABELS, ChangeBody, DecidedNotice, ProposalStatusBadge, proposedBy, useProposals, type DecidedHandoff, type DecidedState } from '../components/Proposals';
+import { PrivateText } from '../components/Private';
 import { Badge, Button, Callout, Card, Checkbox, Dialog, ErrorNote, Field, Kbd, Loading, PageHeader, StatusBadge, Textarea } from '../components/ui';
 import { api, useApiMutation, type ApiError } from '../lib/api';
 import { useArmed } from '../lib/arrival';
@@ -119,9 +120,9 @@ function ChangeItem({ change: c, index: i, view, pending, superseded, leaveOut, 
           </div>
           <p className="mt-2 text-[12.5px] leading-relaxed text-ink-3">
             <span className="font-medium text-ink-2">Why: </span>
-            {c.why}
+            <PrivateText>{c.why}</PrivateText>
           </p>
-          {r?.problem && <p className="mt-1 text-[12.5px] text-bad-ink">{r.problem}</p>}
+          {r?.problem && <p className="mt-1 text-[12.5px] text-bad-ink"><PrivateText>{r.problem}</PrivateText></p>}
         </div>
       </div>
     </li>
@@ -175,7 +176,7 @@ function CategoryTable({ block, view, pending, superseded, leaveOut, applied, re
           )}
           <p className="mt-2 text-[12.5px] leading-relaxed text-ink-3">
             <span className="font-medium text-ink-2">Why: </span>
-            {block.why}
+            <PrivateText>{block.why}</PrivateText>
           </p>
           <div className="mt-2.5 overflow-hidden rounded-lg border border-line">
             <table className="w-full table-fixed text-[12.5px]">
@@ -210,7 +211,7 @@ function CategoryTable({ block, view, pending, superseded, leaveOut, applied, re
                         <div className="sensitive truncate" title={row?.description}>
                           {row?.missing ? 'No longer in your data' : row?.description}
                         </div>
-                        {r?.problem && <div className="text-[11.5px] text-bad-ink">{r.problem}</div>}
+                        {r?.problem && <div className="text-[11.5px] text-bad-ink"><PrivateText>{r.problem}</PrivateText></div>}
                         {r?.alreadySo && <div className="text-[11.5px] text-ink-3">Already so</div>}
                       </td>
                       <td className={cn('sensitive px-2 py-1.5 text-right align-top whitespace-nowrap tabular-nums', row && row.amount > 0 && 'text-good-ink')}>{row && !row.missing ? money(row.amount, { currency: row.currency, sign: true }) : ''}</td>
@@ -453,7 +454,7 @@ function ProposalPage({ id }: { id: string }) {
       )}
 
       <Card title="What the agent found" className="mb-5">
-        <p className="text-[14px] leading-relaxed whitespace-pre-line text-ink-2">{p.summary}</p>
+        <p className="text-[14px] leading-relaxed whitespace-pre-line text-ink-2"><PrivateText>{p.summary}</PrivateText></p>
       </Card>
 
       {pending && (left.length ? check.data?.earmarks : view.earmarks) && <EarmarkEffect effect={(left.length ? check.data?.earmarks : view.earmarks)!} />}

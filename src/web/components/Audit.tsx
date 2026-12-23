@@ -7,6 +7,7 @@ import { actorName, type AuditActor, type AuditEntry, type AuditResponse, type A
 import { formatDate } from '../../shared/dates';
 import { api, qs, useApi } from '../lib/api';
 import { cn, fileSize, plural } from '../lib/format';
+import { PrivateText } from './Private';
 import { Badge, Button, Callout, Card, Checkbox, Field, Input, KeyValue, Loading, Select, StatusBadge, useDebounced } from './ui';
 
 const WHO: [string, string][] = [
@@ -153,7 +154,7 @@ function EntryDetails({ e, onSearch, onRequest }: { e: AuditEntry; onSearch: (q:
       <ol key="c" className="flex list-decimal flex-col gap-1 pl-4">
         {e.changes.map((c) => (
           <li key={c.seq}>
-            {c.summary}
+            <PrivateText>{c.summary}</PrivateText>
             {c.commit && (
               <>
                 {' '}
@@ -210,7 +211,7 @@ function Row({ e, open, onToggle, onSearch, onRequest }: { e: AuditEntry; open: 
       <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-start gap-3 px-5 py-3 text-left hover:bg-panel-2/60">
         {open ? <ChevronDown className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden /> : <ChevronRight className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden />}
         <span className="min-w-0 flex-1">
-          <span className="block text-[13px] break-words text-ink">{e.summary}</span>
+          <span className="block text-[13px] break-words text-ink"><PrivateText>{e.summary}</PrivateText></span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-3">
             <span className="whitespace-nowrap tabular-nums">{when(e.at)}</span>
             <span>{actorName(e.actor)}</span>

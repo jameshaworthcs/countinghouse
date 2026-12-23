@@ -204,10 +204,10 @@ function CaptureAskRow({ itemId, ask }: { itemId: string; ask: CaptureAskView })
         <Checkbox className="mt-0.5" checked={ask.state === 'done'} disabled={tick.isPending} onChange={(v) => tick.mutate(v)} ariaLabel={`Collected: ${ask.what}`} />
       )}
       <div className="min-w-0 flex-1 text-[13px]">
-        <div className={cn('text-ink', ask.state === 'done' && 'text-ink-3 line-through decoration-ink-3/40')}>{ask.what}</div>
-        {ask.state !== 'done' && ask.how && <div className="mt-0.5 text-[13px] text-ink-3">{ask.how}</div>}
-        {ask.state !== 'done' && ask.why && <div className="mt-0.5 text-[13px] text-ink-3">Why: {ask.why}</div>}
-        {ask.progress && <div className={cn('mt-0.5 text-xs', ask.state === 'partial' ? 'text-warn-ink' : 'text-ink-3')}>{ask.progress}</div>}
+        <div className={cn('text-ink', ask.state === 'done' && 'text-ink-3 line-through decoration-ink-3/40')}><PrivateText>{ask.what}</PrivateText></div>
+        {ask.state !== 'done' && ask.how && <div className="mt-0.5 text-[13px] text-ink-3"><PrivateText>{ask.how}</PrivateText></div>}
+        {ask.state !== 'done' && ask.why && <div className="mt-0.5 text-[13px] text-ink-3">Why: <PrivateText>{ask.why}</PrivateText></div>}
+        {ask.progress && <div className={cn('mt-0.5 text-xs', ask.state === 'partial' ? 'text-warn-ink' : 'text-ink-3')}><PrivateText>{ask.progress}</PrivateText></div>}
         {ask.state !== 'done' && ask.checkedByData && <div className="mt-0.5 text-xs text-ink-3">Ticks itself once imported.</div>}
       </div>
     </li>
@@ -234,7 +234,7 @@ function CaptureItemRow({ item }: { item: CaptureItemView }) {
             {item.skipped && <Badge tone="muted">skipped</Badge>}
             {!item.done && !item.skipped && <span className="text-xs text-ink-3">{plural(left, 'thing')} left</span>}
           </div>
-          {item.note && !item.done && <div className="mt-0.5 text-[13px] text-ink-3">{item.note}</div>}
+          {item.note && !item.done && <div className="mt-0.5 text-[13px] text-ink-3"><PrivateText>{item.note}</PrivateText></div>}
         </div>
         <div className="flex items-center gap-2">
           {!item.done && !item.skipped && (

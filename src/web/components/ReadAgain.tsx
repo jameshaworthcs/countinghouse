@@ -9,6 +9,7 @@ import type { ImportRecord } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money } from '../lib/format';
+import { PrivateText } from './Private';
 import { Badge, Button, Callout, Card, StatusBadge, TableScroll, tableClasses } from './ui';
 import { PrintedList } from './PrintedValues';
 import { SessionsLink } from './SessionsLink';
@@ -23,7 +24,7 @@ const KIND: Record<RereadRow['kind'], { label: string; tone: 'good' | 'warn' | '
 const rowText = (r: { date: string; amount: number; description: string }) => (
   <>
     <span className="whitespace-nowrap">{formatDate(r.date)}</span> · <span className="sensitive tabular">{money(r.amount)}</span>
-    <div className="truncate text-[11.5px] text-ink-3">{r.description}</div>
+    <div className="truncate text-[11.5px] text-ink-3"><PrivateText>{r.description}</PrivateText></div>
   </>
 );
 
@@ -77,7 +78,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
           </div>
           {r.notes.map((n) => (
             <Callout key={n} tone="neutral" className="text-[12.5px]">
-              {n}
+              <PrivateText>{n}</PrivateText>
             </Callout>
           ))}
           {r.sections.map((s) => (
@@ -86,7 +87,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
               {s.balance?.changed && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-panel-2 px-3 py-2 text-[13px]">
                   <span>
-                    Balance: recorded {s.balance.stored ? `${money(s.balance.stored.balance)} on ${formatDate(s.balance.stored.date)}` : 'none'}; read now {s.balance.read ? `${money(s.balance.read.balance)} on ${formatDate(s.balance.read.date)}` : 'none'}
+                    Balance: recorded <PrivateText>{s.balance.stored ? `${money(s.balance.stored.balance)} on ${formatDate(s.balance.stored.date)}` : 'none'}</PrivateText>; read now <PrivateText>{s.balance.read ? `${money(s.balance.read.balance)} on ${formatDate(s.balance.read.date)}` : 'none'}</PrivateText>
                   </span>
                   {s.balance.read && (s.balance.applied ? <Badge tone="muted">Applied</Badge> : <Button size="sm" loading={apply.isPending && apply.variables === `balance:${s.accountId}`} onClick={() => apply.mutate(`balance:${s.accountId}`)}>Use the new reading</Button>)}
                 </div>

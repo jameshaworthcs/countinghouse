@@ -10,6 +10,7 @@ import { COMPANY_MARKS, type CompanyMarkKind, type Rule, type Transaction } from
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money } from '../lib/format';
+import { PrivateText } from './Private';
 import { AmountInput, Badge, Button, Callout, Dialog, Drawer, Field, Input, KeyValue, Money, Select, Textarea, useToast } from './ui';
 import { ReceiptsSection, SplitSection, type SplitLineDraft } from './SplitReceipts';
 import { EarmarkSection } from './Earmarks';
@@ -496,9 +497,9 @@ function CorrectionTrail({ tx }: { tx: Transaction }) {
       <ul className="flex flex-col gap-1.5 text-[13px] text-ink-2">
         {(tx.corrections ?? []).map((c, i) => (
           <li key={i}>
-            <span className="font-medium text-ink">{CORRECTION_LABEL[c.field]}</span> was {correctionValue(c.field, c.from)}, now {correctionValue(c.field, c.to)}
+            <span className="font-medium text-ink">{CORRECTION_LABEL[c.field]}</span> <PrivateText>{`was ${correctionValue(c.field, c.from)}, now ${correctionValue(c.field, c.to)}`}</PrivateText>
             <span className="text-ink-3 tabular-nums"> · {formatDate(c.at.slice(0, 10))}</span>
-            {c.note && <div className="text-ink-3">{c.note}</div>}
+            {c.note && <div className="text-ink-3"><PrivateText>{c.note}</PrivateText></div>}
           </li>
         ))}
       </ul>

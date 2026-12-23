@@ -101,7 +101,7 @@ function Incomplete({ what, note, missing }: { what: string; note: string | null
           </div>
         </div>
       ) : (
-        <span>{note}</span>
+        <span><PrivateText rules>{note}</PrivateText></span>
       )}
     </div>
   );
@@ -126,7 +126,7 @@ function ConfirmedNil({ what, list }: { what: string; list: ConfirmedNilView[] }
                 {c.name}
               </Link>
               : {formatSpan(c.from, c.to)}
-              {c.note && <span className="text-ink-3"> · “{c.note}”</span>}
+              {c.note && <span className="text-ink-3"> · “<PrivateText>{c.note}</PrivateText>”</span>}
             </li>
           ))}
         </ul>

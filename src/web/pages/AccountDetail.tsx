@@ -14,6 +14,7 @@ import { LinkedAccounts } from '../components/Handover';
 import { InsightsPanel } from '../components/Intel';
 import { TermsCard } from '../components/Terms';
 import { TransactionList } from '../components/TransactionList';
+import { PrivateText } from '../components/Private';
 import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Loading, Money, PageHeader, Select, SortHeader, Stat, Tabs, TableScroll, tableClasses, useToast } from '../components/ui';
 import { NotCounted } from '../components/NotCounted';
 import { FilePickerButton } from '../components/Upload';
@@ -39,7 +40,7 @@ function ArrangementsCard({ accountId }: { accountId: string }) {
             <li key={i}>
               <div>
                 <span className="font-medium text-ink">{x.employer}</span>: <Money value={a.amount} /> {a.kind === 'single' ? 'once' : 'a month'}, gross, from its form of {formatDate(a.from)}
-                {a.until ? ` to ${formatDate(a.until)}` : ''}.{a.note ? <span className="text-ink-3"> {a.note}.</span> : null}
+                {a.until ? ` to ${formatDate(a.until)}` : ''}.{a.note ? <span className="text-ink-3"> <PrivateText>{a.note}</PrivateText>.</span> : null}
               </div>
               <div className="text-[12.5px] text-ink-3">
                 {a.kind === 'single'
@@ -56,7 +57,7 @@ function ArrangementsCard({ accountId }: { accountId: string }) {
       </ul>
       {d.others.length > 0 && (
         <p className="mt-3 text-[12.5px] text-ink-3">
-          Other employer contributions, on no arrangement: {d.others.map((o) => `${money(o.amount)} on ${formatDate(o.date)}`).join(', ')}.
+          Other employer contributions, on no arrangement: <PrivateText>{d.others.map((o) => `${money(o.amount)} on ${formatDate(o.date)}`).join(', ')}</PrivateText>.
         </p>
       )}
     </Card>
@@ -127,7 +128,7 @@ function DirectorLoanCard({ view, accountId }: { view: DirectorLoanView; account
     <>
       {view.warnings.map((w) => (
         <Callout key={w.kind} tone="warn" className="mb-5" title={w.title}>
-          {w.detail}
+          <PrivateText rules>{w.detail}</PrivateText>
         </Callout>
       ))}
       <Card className="mb-5" title={`Your director’s loan with ${view.company.name}`} description="What the company owes you; below nothing, what you owe it.">
@@ -243,7 +244,7 @@ function MovementsTable({ view }: { view: DirectorLoanView }) {
                     {m.payee ?? m.description}
                   </Link>
                 ) : (
-                  <span className="text-ink">{m.description}</span>
+                  <span className="text-ink"><PrivateText>{m.description}</PrivateText></span>
                 )}
                 <div className="text-[12px] text-ink-3">{m.source === 'mark' ? m.accountName : m.source === 'journal' ? 'A journal in the company’s books' : `${m.accountName}, from the company’s books`}</div>
               </td>
@@ -392,7 +393,8 @@ export default function AccountDetail() {
         title={account.name}
         subtitle={
           <span className="inline-flex flex-wrap items-center gap-2">
-            {[summary.institutionName, meta.label, account.last4 ? `•••• ${account.last4}` : null].filter(Boolean).join(' · ')}
+            {[summary.institutionName, meta.label].filter(Boolean).join(' · ')}
+            {account.last4 && <span className="sensitive tabular-nums">•••• {account.last4}</span>}
             {account.status === 'closed' && <Badge tone="muted">closed</Badge>}
             {account.companyId ? <CompanyBadge companyId={account.companyId} /> : !account.includeInNetWorth && <Badge tone="muted">not in estate value</Badge>}
           </span>
@@ -558,7 +560,7 @@ export default function AccountDetail() {
                           {b.enteredBy === 'user' && b.kind !== 'manual' ? ' · entered by you' : ''}
                           {b.at && b.at.slice(0, 10) === b.date ? ` · at ${b.at.slice(11, 16)}` : ''}
                           {b.dateSource && b.dateSource !== 'document' && b.dateSource !== 'manual' && b.dateSource !== 'feed' ? ` · date from ${b.dateSource}` : ''}
-                          {b.note && <div className="text-[12px]">{b.note}</div>}
+                          {b.note && <div className="text-[12px]"><PrivateText>{b.note}</PrivateText></div>}
                           {b.source.importId && (
                             <Link to={`/import/${b.source.importId}`} className="ml-2 text-accent hover:underline">
                               import
@@ -601,7 +603,7 @@ export default function AccountDetail() {
                           <div className="font-medium">{h.name}</div>
                           <div className="text-[12px] text-ink-3">{[h.isin, h.sedol, h.ticker, h.assetClass].filter(Boolean).join(' · ')}</div>
                         </td>
-                        <td className={cn(tableClasses.td, tableClasses.num)}>{h.units?.toLocaleString('en-GB', { maximumFractionDigits: 4 }) ?? '—'}</td>
+                        <td className={cn(tableClasses.td, tableClasses.num)}><span className="sensitive">{h.units?.toLocaleString('en-GB', { maximumFractionDigits: 4 }) ?? '—'}</span></td>
                         <td className={cn(tableClasses.td, tableClasses.num)}>{h.price !== undefined ? h.price.toLocaleString('en-GB', { maximumFractionDigits: 4 }) : '—'}</td>
                         <td className={cn(tableClasses.td, tableClasses.num)}>
                           <Money value={h.value} currency={h.currency} />

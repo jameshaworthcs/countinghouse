@@ -10,7 +10,7 @@ import { AuditLog } from '../components/Audit';
 import { CoverageGaps, CoverageGrid } from '../components/Coverage';
 import { HandoverText } from '../components/Handover';
 import { CategorySelect } from '../components/TransactionList';
-import { Badge, Button, Callout, Card, Checkbox, Dialog, Field, Input, KeyValue, Loading, Money, NumberInput, PageHeader, Segmented, Select, SortHeader, StatusBadge, Switch, Tabs, TableScroll, tableClasses, useToast } from '../components/ui';
+import { AmountInput, Badge, Button, Callout, Card, Checkbox, Dialog, Field, Input, KeyValue, Loading, Money, NumberInput, PageHeader, Segmented, Select, SortHeader, StatusBadge, Switch, Tabs, TableScroll, tableClasses, useToast } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { bandLabel, cn, money, timeAgo } from '../lib/format';
@@ -1004,7 +1004,7 @@ function TaxDocuments() {
             <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Pay" />
           </Field>
           <Field label="Amount">
-            <Input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
+            <AmountInput value={amount} onText={setAmount} />
           </Field>
           <Field label="Tax year">
             <Input value={ty} onChange={(e) => setTy(e.target.value)} placeholder="2025/26" />

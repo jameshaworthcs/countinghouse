@@ -165,7 +165,7 @@ function HistoryDialog({ def, scope, onClose }: { def: AssumptionDefView; scope:
                   {a.provenance.model ? ` · ${a.provenance.model}` : ''}
                 </span>
               </div>
-              <div className="mt-1 text-ink-2">{a.rationale}</div>
+              <div className="mt-1 text-ink-2"><PrivateText>{a.rationale}</PrivateText></div>
               <div className="mt-1 text-[12px] text-ink-3">{a.source}</div>
               {a.evidence.length > 0 && (
                 <ul className="mt-1 list-disc pl-5 text-[12px]">
@@ -717,7 +717,7 @@ function JobsTab() {
                 <tr key={`${s.kind}-${JSON.stringify(s.params)}`}>
                   <td className={tableClasses.td}>
                     <div className="font-medium text-ink">{s.label}</div>
-                    <div className="text-[12px] text-ink-3">{s.reason}</div>
+                    <div className="text-[12px] text-ink-3"><PrivateText>{s.reason}</PrivateText></div>
                   </td>
                   <td className={cn(tableClasses.td, 'text-right')}>
                     <Button size="sm" icon={<Play className="size-3.5" />} onClick={() => start.mutate({ kind: s.kind, params: s.params })}>

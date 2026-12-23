@@ -322,7 +322,7 @@ function FiledCard({ filed }: { filed: VatFiledComparison }) {
             (in box 1 when VAT was due to HMRC, box 4 when due to the company).
           </p>
         )}
-        {filed.matches ? <p className="text-good-ink">Every box filed is what the books give.</p> : filed.causes.length ? filed.causes.map((c) => <p key={c}>{c}</p>) : <p>The boxes differ: check the coding of the period, and what was filed.</p>}
+        {filed.matches ? <p className="text-good-ink">Every box filed is what the books give.</p> : filed.causes.length ? filed.causes.map((c) => <p key={c}><PrivateText rules>{c}</PrivateText></p>) : <p>The boxes differ: check the coding of the period, and what was filed.</p>}
       </div>
     </Card>
   );
@@ -538,9 +538,11 @@ function CorrectionsCard({ c, companyId, filings }: { c: VatCorrectionsView; com
         {c.method !== 'none' && (
           <p className="font-medium text-ink">
             Net of the errors left: <Pence value={c.net} /> {c.net > 0 ? 'due to HMRC' : 'due to the company'}.{' '}
-            {c.method === 'next-return'
-              ? `It may be corrected on the current return${c.on ? ` (for ${formatSpan(c.on.start, c.on.end)})` : ''}, in box ${c.net > 0 ? 1 : 4}${c.limit === 'box6' ? `: above ${pounds(c.rules.limit)}, but within ${c.rules.box6Percent}% of its box 6 and ${pounds(c.rules.upperLimit)}` : ''}.`
-              : 'It is over the limit for the current return: report it to HMRC separately (method 2: online or in writing).'}
+            <PrivateText rules>
+              {c.method === 'next-return'
+                ? `It may be corrected on the current return${c.on ? ` (for ${formatSpan(c.on.start, c.on.end)})` : ''}, in box ${c.net > 0 ? 1 : 4}${c.limit === 'box6' ? `: above ${pounds(c.rules.limit)}, but within ${c.rules.box6Percent}% of its box 6 and ${pounds(c.rules.upperLimit)}` : ''}.`
+                : 'It is over the limit for the current return: report it to HMRC separately (method 2: online or in writing).'}
+            </PrivateText>
           </p>
         )}
         <p>
@@ -659,7 +661,7 @@ function ThresholdCard({ t }: { t: VatThresholdView }) {
                     <td className={cn(tableClasses.td, tableClasses.num)}>
                       <Pence value={m.taxable} />
                     </td>
-                    <td className={cn(tableClasses.td, tableClasses.num, 'hidden sm:table-cell')}>{pounds(m.registration)}</td>
+                    <td className={cn(tableClasses.td, tableClasses.num, 'hidden sm:table-cell')}><PublicFigure>{pounds(m.registration)}</PublicFigure></td>
                   </tr>
                 ))}
               </tbody>

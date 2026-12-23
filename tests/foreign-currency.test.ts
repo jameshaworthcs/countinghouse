@@ -32,6 +32,7 @@ import { Store } from '../src/server/store';
 import { AssumptionSet } from '../src/shared/assumptions';
 import { defaultCategories } from '../src/shared/categories';
 import { addMonths, addYears, today } from '../src/shared/dates';
+import { figureParts } from '../src/web/lib/privacy';
 import { fromMinor, toMinor } from '../src/shared/money';
 import type { EnrichPreview } from '../src/shared/api';
 import type { Account, BalanceSnapshot, Budget, Figure, Research, Transaction } from '../src/shared/schema';
@@ -241,6 +242,23 @@ describe('an investment account in another currency', () => {
   beforeEach(async () => {
     store = await open();
     await store.setSettings({ ...store.settings, fx: { USD: 0.75 } });
+  });
+
+  it('says what goes on being paid in as an amount in pounds, so privacy mode finds it in the sentence', async () => {
+    await store.setProfile({ ...store.profile, dateOfBirth: '1990-03-01' });
+    await store.setAccounts([acct('current', 'current', 'GBP'), acct('sipp', 'sipp', 'GBP')]);
+    const months = [7, 6, 5, 4, 3, 2, 1, 0].map((n) => addMonths(today(), -n).slice(0, 7));
+    await store.addTransactions(
+      months.flatMap((m) => [
+        tx('current', `${m}-01`, 3000, { category: 'salary' }),
+        tx('current', `${m}-01`, -1200, { category: 'investment-transfer', counterpartyAccountId: 'sipp', transferGroup: `tg_${m}` }),
+        tx('sipp', `${m}-01`, 1200, { category: 'contribution', transferGroup: `tg_${m}` }),
+      ]),
+      'test',
+    );
+    const note = investments(store, new BalanceEngine(store)).retirement.notes.find((n) => n.startsWith('Contributions carry on'))!;
+    // £1,200 paid in, and the basic-rate relief at source it is grossed up by: 1,200 / 0.8.
+    expect(figureParts(note).flatMap((p) => (p.figure ? [p.text] : []))).toEqual(['£1,500']);
   });
 
   it('$800 paid in and $1,000 now, at 0.75, is £150 of growth and a positive return, not −£50 and −72%', async () => {

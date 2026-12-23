@@ -50,7 +50,7 @@ function NothingNewPanel({ nothingNew, onDismiss, dismissing, error }: { nothing
         <CopyCheck className="mt-0.5 size-5 shrink-0 text-ink-3" aria-hidden />
         <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold text-ink">Nothing new here</div>
-          <p className="mt-0.5 text-[13px] text-ink-2">{nothingNew.reason}</p>
+          <p className="mt-0.5 text-[13px] text-ink-2"><PrivateText>{nothingNew.reason}</PrivateText></p>
           {nothingNew.coveredBy.length > 0 && (
             <p className="mt-1.5 text-[13px] text-ink-3">
               Waiting beside it:{' '}
@@ -514,7 +514,7 @@ function Review({ id }: { id: string }) {
               <Callout tone="warn" title="While reading the document">
                 <ul className="list-disc pl-4">
                   {rec.extraction.warnings.map((w) => (
-                    <li key={w}>{w}</li>
+                    <li key={w}><PrivateText>{w}</PrivateText></li>
                   ))}
                 </ul>
               </Callout>
