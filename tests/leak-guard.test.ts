@@ -140,6 +140,7 @@ function writePersona(dir: string): void {
   );
   w('receipts.jsonl', `${JSON.stringify({ id: 'rct_0000000000000001', transactionId: 'tx_0000000000000001', reading: { model: 'm', merchant: 'Obadiah Fenwright Joinery', total: 2347.18, lines: [{ description: 'Oak staircase for Drumlacken House', amount: -1919.45 }], notes: ['Signed by Fenwright'] } })}\n`);
   w('returns.json', { returns: [{ id: '2025-26', taxYear: '2025/26', entries: { 'TR1:utr': { value: '55501 ' + '73920', updatedAt: stamp }, 'SA102:1': { value: 28417, note: 'From Halloran Wimpole', updatedAt: stamp }, 'q:one': { value: true, updatedAt: stamp } }, updatedAt: stamp }] });
+  w('cgt.json', { adjustments: [{ id: 'cga_000000000001', kind: 'opening_pool', instrumentKey: 'symbol:EXA', asOf: '2024-04-06', units: 87.65432, allowableCostGbp: 6413.27, note: 'From Tarrowmere Nominees', createdAt: stamp, updatedAt: stamp }] });
   w('holdings/joint.jsonl', JSON.stringify({ id: 'hld_0000000000000001', accountId: 'joint', date: '2026-01-31', holdings: [{ name: 'Example Global Index', units: 123.4567, value: 4321.0 }], totalValue: 4321.0, createdAt: stamp }) + '\n');
 }
 
@@ -361,6 +362,9 @@ describe('the denylist', () => {
 
     expect(has('55501 ' + '73920')).toBeDefined();
     expect(denylist.amounts).toContain('28417.00');
+    expect(denylist.amounts).toContain('6413.27');
+    expect(denylist.units).toContain('87.65432');
+    expect(has('Tarrowmere')).toBe('capital gains');
   });
 
   it('keeps distinctive amounts only', () => {

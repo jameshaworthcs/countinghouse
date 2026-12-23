@@ -15,7 +15,7 @@ import { ASSET_REGISTER_CLASSES } from './ledger';
 import { isMoney } from './money';
 import { NON_MODEL_ENGINES, ProviderIdSchema } from './providers';
 import { EFFORTS, TASK_KINDS, TaskChoiceSchema } from './tasks';
-import { VAT_STAGGERS } from './uk';
+import { parseTaxYear, VAT_STAGGERS } from './uk';
 
 // ─── Primitives ──────────────────────────────────────────────────────────────────────────────────
 
@@ -1970,6 +1970,71 @@ export const TaxReturnSchema = z.object({
 });
 export type TaxReturn = z.infer<typeof TaxReturnSchema>;
 
+// ─── Capital Gains Tax: what your trades cannot say (cgt.json) ───────────────────────────────────
+
+const CgtMoneySchema = MoneySchema.refine((v) => v >= 0, { message: 'Not negative' });
+/** The holding a record is about: its ISIN when it has one, else the code or name your trades give it. */
+const CgtInstrument = {
+  /** An ISIN, a ticker, or a key as the working gives it ("US00EXAMPLE2", "sedol:B0XMPL1", "symbol:EXA", "name:example fund"). */
+  instrumentKey: z.string().trim().min(1).max(200),
+  isin: z
+    .string()
+    .regex(/^[A-Z]{2}[A-Z0-9]{9}\d$/, 'ISIN: 2 letters, 9 characters, 1 check digit')
+    .optional(),
+  name: z.string().trim().min(1).max(300).optional(),
+};
+const CgtNote = { note: z.string().trim().max(500).optional() };
+const cgtKinds = [
+  /** Shares held before your records start: they seed the pool at the start of `asOf`. */
+  z.object({
+    kind: z.literal('opening_pool'),
+    ...CgtInstrument,
+    asOf: ISODateSchema,
+    units: z.number().positive().max(1e12),
+    /** What they cost, with the costs of buying them. */
+    allowableCostGbp: CgtMoneySchema,
+    /** It is the whole holding on that day, so earlier rows are inside it (a pool worked out by you after a merger). Absent: it adds to what the records show. */
+    whole: z.boolean().optional(),
+    ...CgtNote,
+  }),
+  /** `ratioTo` new units for every `ratioFrom` old, from the start of `date`: 4 for 1, or 1 for 10 when they were consolidated. */
+  z.object({ kind: z.literal('stock_split'), ...CgtInstrument, date: ISODateSchema, ratioFrom: z.number().positive().max(1e6), ratioTo: z.number().positive().max(1e6), ...CgtNote }),
+  /** Income an accumulation fund kept and that was taxed as yours: it adds to what your units cost. */
+  z.object({ kind: z.literal('notional_distribution'), ...CgtInstrument, date: ISODateSchema, amountGbp: CgtMoneySchema.refine((v) => v > 0, { message: 'More than nothing' }), ...CgtNote }),
+  /** An offshore reporting fund's income over what it paid, on its fund distribution date: taxed as income, and added to the cost. */
+  z.object({ kind: z.literal('excess_reportable_income'), ...CgtInstrument, date: ISODateSchema, amountGbp: CgtMoneySchema.refine((v) => v > 0, { message: 'More than nothing' }), ...CgtNote }),
+  /** A sale of shares your records do not have. With no `allowableCostGbp`, matched like any other sale; with one, it stands by itself and takes nothing from the pool. */
+  z.object({
+    kind: z.literal('manual_disposal'),
+    ...CgtInstrument,
+    date: ISODateSchema,
+    units: z.number().positive().max(1e12),
+    /** What it raised, before the costs of selling. */
+    proceedsGbp: CgtMoneySchema,
+    feesGbp: CgtMoneySchema.optional(),
+    allowableCostGbp: CgtMoneySchema.optional(),
+    ...CgtNote,
+  }),
+  /** A tax year's allowable loss that you told HMRC of and had not used by the end of it. */
+  z.object({ kind: z.literal('prior_loss'), taxYear: z.string().refine((y) => parseTaxYear(y)?.label === y, 'A tax year such as 2024/25'), amountGbp: CgtMoneySchema.refine((v) => v > 0, { message: 'More than nothing' }), ...CgtNote }),
+] as const;
+const cgtRecord = { id: z.string().regex(/^cga_[0-9a-f]{12}$/), createdAt: TimestampSchema, updatedAt: TimestampSchema };
+
+/** What you add, before it is a record. Amounts are in pounds, and your own share of a joint holding. */
+export const CgtAdjustmentInputSchema = z.discriminatedUnion('kind', cgtKinds);
+export type CgtAdjustmentInput = z.infer<typeof CgtAdjustmentInputSchema>;
+
+/** A record of yours that the Capital Gains Tax working needs and no trade says (cgt.json, docs/DATA_FORMAT.md; FORMULAS.md §23). */
+export const CgtAdjustmentSchema = z.discriminatedUnion('kind', [
+  z.object({ ...cgtRecord, ...cgtKinds[0].shape }),
+  z.object({ ...cgtRecord, ...cgtKinds[1].shape }),
+  z.object({ ...cgtRecord, ...cgtKinds[2].shape }),
+  z.object({ ...cgtRecord, ...cgtKinds[3].shape }),
+  z.object({ ...cgtRecord, ...cgtKinds[4].shape }),
+  z.object({ ...cgtRecord, ...cgtKinds[5].shape }),
+]);
+export type CgtAdjustment = z.infer<typeof CgtAdjustmentSchema>;
+
 export const EXTRACTION_ENGINES = ['auto', 'inference', 'claude-cli', 'claude-api', 'ocr'] as const;
 export const ExtractionEnginePreferenceSchema = z.union([z.enum(['auto', 'ocr']), ProviderIdSchema]);
 export type ExtractionEnginePreference = (typeof EXTRACTION_ENGINES)[number] | (string & {});
@@ -3664,6 +3729,8 @@ export const CoverageFileSchema = z.object({ confirmations: z.array(CoverageConf
 export const PeopleFileSchema = z.object({ people: z.array(PersonSchema) });
 /** returns.json: what you told the app for each tax year's Self Assessment return. */
 export const ReturnsFileSchema = z.object({ returns: z.array(TaxReturnSchema) });
+/** cgt.json: what the Capital Gains Tax working needs and your trades do not say (optional: no file, none). */
+export const CgtFileSchema = z.object({ adjustments: z.array(CgtAdjustmentSchema) });
 export const InstitutionsFileSchema = z.object({ institutions: z.array(InstitutionSchema) });
 export const CategoriesFileSchema = z.object({ categories: z.array(CategorySchema) });
 export const RulesFileSchema = z.object({ rules: z.array(RuleSchema) });

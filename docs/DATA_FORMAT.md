@@ -50,6 +50,7 @@ data/
   coverage.json        { confirmations: [...] }  stretches you confirmed nothing is missing from, which count as covered
   people.json          { people: [...] }         people you send money to or get money from: the names their payments carry, and how money with them usually goes
   returns.json         { returns: [...] }        what you told the app for each tax year's Self Assessment return: answers and box figures
+  cgt.json             { adjustments: [...] }    what the Capital Gains Tax working needs and your trades do not say (optional: no file, none)
   earmarks.json        { everyday, setAside, pots, decisions, updatedAt }  optional: money set aside inside your everyday accounts (no file, no feature)
   transactions/<account-id>/<yyyy>.jsonl    one transaction per line, by posting date
   balances/<account-id>.jsonl               balance / valuation snapshots
@@ -289,7 +290,10 @@ never guessed.
   other, since a receipt on a current account can have a quantity and a price too.
 - Read trades with `tradeOf(row)`: the one recorded, else what the row's source describes. Imports do not
   write `trade` yet, so a row imported since format v13 has none of its own and reads the same through it.
-- Trading 212's stock split rows move no cash and are left out of imports, so no `split` is recorded from them.
+- Trading 212 prints a stock split as two rows, both recorded at `amount` 0: `splitPart(raw)` says which has the
+  units before it and which those after, and the ratio is worked out from the two (FORMULAS.md §23). An import
+  from before this left them out; the same export imported again adds them.
+- Capital Gains Tax reads them all, with what you gave in `cgt.json` (below).
 
 ## balances/&lt;account&gt;.jsonl
 
@@ -742,6 +746,25 @@ which rates or days it was of (`…:USD:dated-1a2b3c4d`).
 
 An entry wins over the records' figure for its box, as a category you set does. Keys are checked
 against the year's return when set: only a box or question it has, with a value of its kind.
+
+## cgt.json
+
+What the Capital Gains Tax working ([FORMULAS.md](FORMULAS.md) §23) needs and no trade says. Optional: without
+the file there is none. Written by `POST` and `DELETE /api/cgt/adjustments`, by you alone (no agent's token
+may). Amounts are in pounds, and on a joint holding your own share. Each record has an `id` (`cga_` and 12
+hex digits), `createdAt`, `updatedAt`, a `note?`, and by its `kind`:
+
+| `kind` | Fields | What it does |
+|---|---|---|
+| `opening_pool` | the holding, `asOf`, `units`, `allowableCostGbp`, `whole?` | shares held before your records start, with what they cost and the costs of buying them. They join the pool at the start of `asOf`, beside what the records show; with `whole`, they are the whole holding that day and every earlier row is inside them (a pool you worked out after a merger) |
+| `stock_split` | the holding, `date`, `ratioFrom`, `ratioTo` | `ratioTo` new shares for every `ratioFrom` old, from the start of `date` (4 for 1; 1 for 10 for a consolidation). Stands for any split a platform records within 7 days of it |
+| `notional_distribution` | the holding, `date`, `amountGbp` | income an accumulation fund kept, taxed as yours: added to what the units cost |
+| `excess_reportable_income` | the holding, `date`, `amountGbp` | an offshore reporting fund's income over what it paid, on its fund distribution date: the same |
+| `manual_disposal` | the holding, `date`, `units`, `proceedsGbp`, `feesGbp?`, `allowableCostGbp?` | a sale your records do not have. `proceedsGbp` is before `feesGbp`. Matched like any other; with `allowableCostGbp` it has that cost and takes nothing from the pool |
+| `prior_loss` | `taxYear`, `amountGbp` | an allowable loss of that year that you told HMRC of and had not used by the end of it. One a year; it stands for what your trades show of that year's loss |
+
+"The holding" is `instrumentKey` (an ISIN, a ticker, or a key as the working gives it: `sedol:B0XMPL1`,
+`symbol:EXA`, `name:example fund`), with `isin?` and `name?`. No format change: a new optional file.
 
 ## earmarks.json
 

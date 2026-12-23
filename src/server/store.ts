@@ -33,6 +33,7 @@ import {
   CoverageConfirmationSchema,
   PersonSchema,
   TaxReturnSchema,
+  CgtAdjustmentSchema,
   EarmarksSchema,
   HmrcRecordSchema,
   JournalSchema,
@@ -70,6 +71,7 @@ import {
   type CoverageConfirmation,
   type Person,
   type TaxReturn,
+  type CgtAdjustment,
   type HmrcRecord,
   type Journal,
   type PayslipRecord,
@@ -184,6 +186,8 @@ const ARRAY_FILES = {
   coverage: { file: 'coverage.json', key: 'confirmations', schema: CoverageConfirmationSchema },
   people: { file: 'people.json', key: 'people', schema: PersonSchema },
   returns: { file: 'returns.json', key: 'returns', schema: TaxReturnSchema },
+  /** What your trades cannot say for Capital Gains Tax (optional: no file, none). */
+  cgt: { file: 'cgt.json', key: 'adjustments', schema: CgtAdjustmentSchema },
 } as const;
 
 /** Single-file JSONL collections: one record per line. */
@@ -225,6 +229,8 @@ interface State {
   people: Person[];
   /** What you told the app for each tax year's Self Assessment return (returns.json). */
   returns: TaxReturn[];
+  /** Holdings from before the records, splits, funds' kept income, sales and losses you gave for Capital Gains Tax (cgt.json). */
+  cgt: CgtAdjustment[];
   /** Money set aside inside your everyday accounts (earmarks.json); null without the file. */
   earmarks: Earmarks | null;
   /** Append-only: every version of every assumption, in file order. */
@@ -269,6 +275,7 @@ function emptyState(): State {
     coverage: [],
     people: [],
     returns: [],
+    cgt: [],
     earmarks: null,
     assumptions: [],
     research: [],
@@ -884,6 +891,10 @@ export class Store extends EventEmitter {
   taxReturn(taxYear: string): TaxReturn | undefined {
     return this.state.returns.find((r) => r.taxYear === taxYear);
   }
+  /** Your records for Capital Gains Tax: about holdings of yours, never a company's (its accounts are in no pool of yours). */
+  get cgtAdjustments(): CgtAdjustment[] {
+    return this.state.cgt;
+  }
 
   /** Stretches you confirmed nothing is missing from, of your accounts. */
   get coverageConfirmations(): CoverageConfirmation[] {
@@ -1310,6 +1321,10 @@ export class Store extends EventEmitter {
   }
   setReturns(list: TaxReturn[], message = 'returns: update'): Promise<void> {
     return this.setArray('returns', list, message);
+  }
+  /** Change your Capital Gains Tax records from what they are at the moment of writing, under the lock. `change` may throw to refuse. */
+  updateCgtAdjustments(change: (current: readonly CgtAdjustment[]) => CgtAdjustment[], message = 'capital gains: update'): Promise<void> {
+    return this.exclusive(() => this.writeArray('cgt', change(this.state.cgt), message));
   }
 
   /**
