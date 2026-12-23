@@ -487,7 +487,7 @@ reads, by the import's id, open to any token that can read; none writes to `data
 | `GET /api/imports/:id/pages/:page/lines` | `{ page, lines: [{ x, y, w, h, text }] }`: each line of words and its place, as fractions (0 to 1) of the page's width and height from its top left. `?q=` keeps the lines with it in, spaces, commas and currency signs aside: an amount finds its row |
 
 A page that is not a whole number is refused (400); one the PDF does not have, a document that is not a
-PDF, or one whose file is gone is a 404; a PDF locked with a password or damaged is a 422. Pictures are
+PDF, or one whose file is gone (committed or discarded while its pages were drawn, too) is a 404; a PDF locked with a password or damaged is a 422. Pictures are
 drawn two at a time and kept in the work area (`pages/<import>/`) while the import waits; they go
 when it is committed, dismissed or discarded, and when the app starts. A committed import's pages are drawn
 from its archived document each time, and not kept. As with every answer under `/api`, no browser

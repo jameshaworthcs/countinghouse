@@ -29,16 +29,34 @@ export interface PdfInfo {
   pages: { width: number; height: number }[];
 }
 
-async function info(file: string, range?: [from: number, to: number]): Promise<string> {
-  const r = await runProcess('pdfinfo', [...(range ? ['-box', '-f', String(range[0]), '-l', String(range[1])] : []), file], { cwd: path.dirname(file), timeoutMs: TIMEOUT_MS }).catch((err: Error) => {
-    throw new StoreError(`The PDF’s pages cannot be shown here (${(err as NodeJS.ErrnoException).code === 'ENOENT' ? 'pdfinfo is not installed' : err.message}): open the document itself.`, 501);
+/** One of Poppler's programs, on a PDF. */
+const poppler = (bin: 'pdfinfo' | 'pdftoppm' | 'pdftotext', args: string[], file: string) =>
+  runProcess(bin, args, { cwd: path.dirname(file), timeoutMs: TIMEOUT_MS }).catch((err: Error) => {
+    throw new StoreError(`The PDF’s pages cannot be shown here (${(err as NodeJS.ErrnoException).code === 'ENOENT' ? `${bin} is not installed` : err.message}): open the document itself.`, 501);
   });
+
+/**
+ * An import can be committed or discarded while its pages are looked at: its file moves, and its pictures
+ * go. Whatever then fails, and however (a program is "not found" when the folder it is run in is gone), the
+ * page is not there any more, and nothing is wrong with the PDF or with this machine.
+ */
+async function whileThere<T>(paths: readonly string[], work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (err) {
+    for (const p of paths) if (!(await stat(p).then(() => true, () => false))) throw new StoreError('Document not available', 404);
+    throw err;
+  }
+}
+
+async function info(file: string, range?: [from: number, to: number]): Promise<string> {
+  const r = await poppler('pdfinfo', [...(range ? ['-box', '-f', String(range[0]), '-l', String(range[1])] : []), file], file);
   if (r.code !== 0) throw new StoreError('The PDF could not be opened (it may be locked with a password, or damaged): open the document itself.', 422);
   return r.stdout;
 }
 
 export async function pdfInfo(file: string): Promise<PdfInfo> {
-  const text = await info(file, [1, MAX_PAGES]);
+  const text = await whileThere([file], () => info(file, [1, MAX_PAGES]));
   const pageCount = Math.min(MAX_PAGES, Number(/^Pages:\s+(\d+)/m.exec(text)?.[1] ?? 0));
   if (!pageCount) throw new StoreError('The PDF has no pages.', 422);
   return { pageCount, pages: Array.from({ length: pageCount }, (_, i) => sizeIn(text, i + 1)).map(({ width, height }) => ({ width, height })) };
@@ -73,7 +91,7 @@ async function draw(file: string, page: number, out: string): Promise<void> {
   // Drawn beside where it goes, then moved: a page half drawn is never shown.
   const part = path.join(path.dirname(out), `part-${randomBytes(6).toString('hex')}`);
   try {
-    const r = await renders.run(() => runProcess('pdftoppm', [...scale, '-png', '-f', String(page), '-l', String(page), '-singlefile', file, part], { cwd: path.dirname(out), timeoutMs: TIMEOUT_MS }));
+    const r = await renders.run(() => poppler('pdftoppm', [...scale, '-png', '-f', String(page), '-l', String(page), '-singlefile', file, part], file));
     if (r.code !== 0) throw new StoreError(`Page ${page} could not be drawn: open the document itself.`, 422);
     await rename(`${part}.png`, out);
   } finally {
@@ -84,13 +102,15 @@ async function draw(file: string, page: number, out: string): Promise<void> {
 /** Page `page` of a PDF as a PNG, kept in `dir` (one import's own) for the next time it is asked for. */
 export async function renderPage(file: string, page: number, dir: string): Promise<Buffer> {
   const out = path.join(dir, `page-${page}.png`);
-  return drawing.run(out, async () => {
-    if (!(await stat(out).then((f) => f.isFile(), () => false))) {
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      await draw(file, page, out);
-    }
-    return readFile(out);
-  });
+  return drawing.run(out, () =>
+    whileThere([file, dir], async () => {
+      if (!(await stat(out).then((f) => f.isFile(), () => false))) {
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+        await draw(file, page, out);
+      }
+      return readFile(out);
+    }),
+  );
 }
 
 /** A line of words on a page, and its place: fractions of the page's width and height, from its top left. */
@@ -108,9 +128,12 @@ const plain = (s: string) => s.toLowerCase().replace(/[‐‑‒–—―−]/g,
 
 /** The lines of words on a page, or (with `query`) those with it in, spaces, commas and currency signs aside. */
 export async function pageLines(file: string, page: number, query?: string): Promise<PageLine[]> {
-  const { turned } = await pageSize(file, page);
-  const r = await runProcess('pdftotext', ['-bbox-layout', '-f', String(page), '-l', String(page), file, '-'], { cwd: path.dirname(file), timeoutMs: TIMEOUT_MS });
-  if (r.code !== 0) throw new StoreError(`The words on page ${page} could not be read.`, 422);
+  const { turned, r } = await whileThere([file], async () => {
+    const size = await pageSize(file, page);
+    const text = await poppler('pdftotext', ['-bbox-layout', '-f', String(page), '-l', String(page), file, '-'], file);
+    if (text.code !== 0) throw new StoreError(`The words on page ${page} could not be read.`, 422);
+    return { turned: size.turned, r: text };
+  });
   const size = /<page width="([\d.]+)" height="([\d.]+)"/.exec(r.stdout);
   if (!size) return [];
   // A page that says it is turned gives its size as it was before, and its words' places as they are shown.

@@ -47,6 +47,32 @@ describe.skipIf(!hasPoppler)('a PDF’s pages', () => {
     return { x0: x0 / info.width, y0: y0 / info.height, x1: x1 / info.width, y1: y1 / info.height };
   };
 
+  it('of a file that is gone are not found, not a fault of the PDF or of this machine', async () => {
+    const gone = { status: 404, message: 'Document not available' };
+    const kept = path.join(dir, 'pictures');
+    // Moved, and moved with the folder it was in: a program run there is "not found" itself.
+    for (const at of [path.join(dir, 'moved.pdf'), path.join(dir, 'moved', 'x.pdf')]) {
+      await expect(pdfInfo(at)).rejects.toMatchObject(gone);
+      await expect(renderPage(at, 1, kept)).rejects.toMatchObject(gone);
+      await expect(pageLines(at, 1)).rejects.toMatchObject(gone);
+    }
+    // One that is there and cannot be opened is still said to be damaged.
+    await expect(pdfInfo(await file(Buffer.from('%PDF-1.4 nothing')))).rejects.toMatchObject({ status: 422 });
+  });
+
+  it('whose pictures go while they are drawn are drawn, or not found', async () => {
+    const pdf = await file(placedPdf(Array.from({ length: 6 }, () => PAGES[0]!)));
+    const kept = path.join(dir, 'pictures');
+    const drawn = Promise.allSettled([1, 2, 3, 4, 5, 6].map((n) => renderPage(pdf, n, kept)));
+    let done = false;
+    void drawn.then(() => (done = true));
+    while (!done) {
+      await rm(kept, { recursive: true, force: true, maxRetries: 5 });
+      await new Promise((next) => setTimeout(next, 2));
+    }
+    for (const r of await drawn) if (r.status === 'rejected') expect(r.reason).toMatchObject({ status: 404, message: 'Document not available' });
+  });
+
   it.each([0, 90, 180, 270])('turned by %i°: the words are where the picture shows them', async (rotate) => {
     const pdf = await file(placedPdf(PAGES, { rotate }));
     const upright = rotate % 180 === 0;
