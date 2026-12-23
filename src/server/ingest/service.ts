@@ -1,7 +1,7 @@
 // The import pipeline: upload → (queue) → parse or extract → draft → review → commit.
 
 import { EventEmitter } from 'node:events';
-import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
+import { copyFile, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ACCOUNT_TYPE_META, sideOf, slugify } from '../../shared/accounts';
 import { fallbackPayeeOf, type CategoriseResult } from '../../shared/categorise';
@@ -38,17 +38,19 @@ import { coveredSpans } from '../../shared/coverage';
 import { spaceMove } from '../../shared/spaces';
 import { hasNumberInDoubt, markNotPrinted, numbersInDoubt } from './account-number';
 import { readEmptyList, readsNothing, type EmptyList } from './empty-list';
-import { GOVUK_ENGINE_VERSION, pdfText, readGovUkPage } from './govuk';
+import { GOVUK_ENGINE_VERSION, pdfText, readGovUkPage, readHmrcForm } from './govuk';
+import { II_PDF_ENGINE_VERSION, readIiTransactions } from './ii-pdf';
 import { PAYSLIP_ENGINE_VERSION, readPayslipPage } from './payslips';
 import { balanceByYou, commitDraft, reuseNewAccounts } from './commit';
 import { linkTransfers } from '../enrich';
 import { BUILTIN_CSV_PROFILES } from './csv-profiles';
 import { candidateOf, classifyDuplicates, recheckDraft } from './dedup';
 import { compareReading, newPrinted } from './reread';
-import { CSV_ENGINE_VERSION, findProfile, parseWithProfile, readCsvRows, suggestMapping, withCardSigns } from './csv';
+import { CSV_ENGINE_VERSION, csvProblemNotes, findProfile, parseWithProfile, readCsvRows, suggestMapping, withCardSigns } from './csv';
 import { HOLDINGS_CSV_VERSION, parseHoldingsCsv } from './holdings-csv';
+import { INVESTMENT_CSV_VERSION, parseInvestmentCsv } from './investment-csv';
 import { PENSION_CSV_VERSION, parseContributionsCsv, parseFundTradesCsv } from './pension-csv';
-import { decodeText, detectKind, MAX_UPLOAD_BYTES, mediaTypeFor } from './detect';
+import { decodeTextFile, detectKind, MAX_UPLOAD_BYTES, mediaTypeFor } from './detect';
 import { buildDraft, emptyListDraft, draftIsClean, exportDate, movedTo, rowInAccount, type BatchEvidence, type ChosenAccount } from './draft';
 import { asTransferLeg, checkPlaces, findRow, hasYourLinks, keepLinks, keepLinksAcross, keepYourLinks, linkCandidates, linkedDraft, linkViews, notATransfer, notTwoSides, oppositeAmounts, placesOf, replaceRow, restoreLegs, sameAccount, sectionAccount, withoutLink, yourMatches, type FoundRow, type RowRef, type SectionAccount } from './links';
 import { KeyedLock } from './locks';
@@ -66,6 +68,8 @@ import { captureDate, imageInfo, prepareImage } from './images';
 import { extractWithOcr, OCR_ENGINE_VERSION } from './ocr';
 import { OFX_ENGINE_VERSION, parseOfx } from './ofx';
 import { extractionJsonSchema, readerVersion, systemPrompt, userPrompt } from './prompt';
+import { indexText, rowsInFull, totalsOnly, type TextIndex } from './pdf-grounding';
+import { hasFormFields, pageLines, pdfInfo, renderPage, type PageLine, type PdfInfo } from './pdf-pages';
 import { parseQif, QIF_ENGINE_VERSION } from './qif';
 import { parseSantanderTxt, SANTANDER_ENGINE_VERSION } from './santander';
 import { WorkArea } from './workarea';
@@ -96,6 +100,15 @@ export interface CreateImportResult {
 export interface Seen {
   revision?: number | undefined;
   runId?: string | undefined;
+}
+
+/** As many earlier readings as an import remembers: a page open since before the last of them is refused. */
+const PAST_READINGS = 20;
+
+/** Give an import another reading's id, and remember the one it had: changes kept over the new one are from it. */
+function startRun(record: ImportRecord, runId: string): void {
+  record.pastRunIds = [...new Set([...(record.pastRunIds ?? []), record.runId ?? ''])].slice(-PAST_READINGS);
+  record.runId = runId;
 }
 
 /** The reading an import's draft has its rows from: the latest, unless you kept your changes over it. */
@@ -201,18 +214,26 @@ export interface ProcessOptions {
 }
 
 /**
- * A PDF read from its text on this machine: one of HMRC's gov.uk pages (ingest/govuk.ts), or a
- * payslip in a layout known here (ingest/payslips.ts). Null for anything else, which Claude reads.
+ * A PDF read from its text on this machine: one of HMRC's gov.uk pages, a P60, a P45 or an SA302 (ingest/govuk.ts), a payslip in
+ * a layout known here (ingest/payslips.ts), or interactive investor's list of transactions
+ * (ingest/ii-pdf.ts). Null for anything else, which a model reads.
  */
-async function readTextPdf(file: string): Promise<{ extraction: Extraction; engine: 'govuk' | 'payslip'; engineVersion: string; detail: string } | null> {
+async function readTextPdf(file: string): Promise<{ extraction: Extraction; engine: 'govuk' | 'payslip' | 'ii-pdf'; engineVersion: string; detail: string } | null> {
   const text = await pdfText(file, path.dirname(file));
   if (!text) return null;
+  const ii = readIiTransactions(text.layout, text.pictures);
+  if (ii) return { extraction: ii, engine: 'ii-pdf', engineVersion: II_PDF_ENGINE_VERSION, detail: 'interactive investor transactions, read on this machine' };
   const govuk = readGovUkPage(text);
   if (govuk) return { extraction: govuk, engine: 'govuk', engineVersion: GOVUK_ENGINE_VERSION, detail: 'gov.uk page, read on this machine' };
+  const form = readHmrcForm(text);
+  if (form) return { extraction: form.extraction, engine: 'govuk', engineVersion: GOVUK_ENGINE_VERSION, detail: `${form.name}, read on this machine` };
   const payslip = readPayslipPage(text);
   if (payslip) return { extraction: payslip.extraction, engine: 'payslip', engineVersion: PAYSLIP_ENGINE_VERSION, detail: `${payslip.layout === 'sap' ? 'SAP paystub' : 'payslip'}, read on this machine` };
   return null;
 }
+
+/** An engine or model asked for by name reads the document, whatever could be read of it by rule: you saw that reading, and want another. */
+const askedForEngine = (opts: ProcessOptions) => Boolean((opts.engine && opts.engine !== 'auto') || opts.model);
 
 /** What of a request to read it is kept with the import, for a restart to ask for again. */
 function readOptionsOf(opts: ProcessOptions): NonNullable<ImportRecord['readOptions']> | undefined {
@@ -228,6 +249,16 @@ const wasStopped = (err: unknown, signal: AbortSignal | undefined) => Boolean(si
 const failureInWords = (err: NodeJS.ErrnoException) => (err.code && err.syscall ? err.message.split(',')[0]! : err.message);
 
 const amountOf = ({ section, row }: FoundRow) => ({ amount: row.amount, currency: section.currency });
+
+/** A CSV's rows, and what was wrong with the file itself: a character or quotes that could not be read. */
+function csvRowsOf(bytes: Uint8Array): { rows: string[][]; problems: string[] } {
+  const { text, note } = decodeTextFile(bytes);
+  const { rows, problems } = readCsvRows(text);
+  return { rows, problems: [...csvProblemNotes(problems), ...(note ? [note] : [])] };
+}
+
+/** Do a section's own balances or printed totals check its rows? */
+const confirmedByBalances = (s: DraftSection) => sectionChecks(s, { latest: '9999-12-31' }).some((c) => (c.id === 'reconcile' || c.id === 'totals') && c.status === 'ok');
 
 const newRunId = () => `run_${randomHex(8)}`;
 
@@ -247,10 +278,11 @@ export class ImportService extends EventEmitter {
   /** Stored documents read again: the latest reading of each, kept in the work area. */
   private rereads = new Map<string, Reread>();
   /**
-   * PDFs' own text, and what it says when they list no transactions, by their file's hash. Kept while
-   * the app runs (it is small): two readings of one file can need it at once.
+   * PDFs' own text, what it says when they list no transactions, and every amount and day on it to look
+   * a reading up in, by their file's hash. Kept while the app runs (it is small): two readings of one
+   * file can need it at once. `form`: it has boxes filled in on screen, whose words may not be in its text.
    */
-  private readonly pages = new Map<string, { text: string; emptyList: EmptyList | null }>();
+  private readonly pages = new Map<string, { text: string; emptyList: EmptyList | null; index: TextIndex; form: boolean }>();
   private readonly limiter: Limiter;
   private readonly aborts = new Map<string, AbortController>();
   /**
@@ -299,8 +331,8 @@ export class ImportService extends EventEmitter {
         continue;
       }
       // Not begun: read as you asked for it to be.
-      r.runId = newRunId();
-      this.schedule(r.id, r.runId, { ...r.readOptions, startedBy: { actor: { type: 'app', task: 'start-up' }, reason: 'An upload not yet read when the app stopped' } });
+      startRun(r, newRunId());
+      this.schedule(r.id, r.runId!, { ...r.readOptions, startedBy: { actor: { type: 'app', task: 'start-up' }, reason: 'An upload not yet read when the app stopped' } });
     }
     for (const r of await this.work.loadRereads()) {
       // A reading the app stopped in the middle of is not coming back.
@@ -377,6 +409,58 @@ export class ImportService extends EventEmitter {
 
   workFile(record: ImportRecord): string {
     return this.work.filePath(record.document);
+  }
+
+  // ─── A PDF's pages, for the review page to show (./pdf-pages.ts) ─────────────────────────────
+
+  /** An import's PDF: in the work area while it waits, else the document it archived. */
+  private async pdfOf(id: string): Promise<{ record: ImportRecord; file: string; waiting: boolean }> {
+    const record = await this.get(id);
+    if (!record) throw new StoreError('Unknown import', 404);
+    if (record.document.mediaType !== 'application/pdf') throw new StoreError('Not a PDF', 404);
+    const waiting = this.pending.get(id) === record;
+    const file = waiting ? this.workFile(record) : record.document.path ? this.store.documentAbsPath(record.document.path) : undefined;
+    if (!file || !(await stat(file).then((f) => f.isFile(), () => false))) throw new StoreError('Document not available', 404);
+    return { record, file, waiting };
+  }
+
+  /** What `pdfinfo` says of each file's pages, by its hash: asked for with every page shown. */
+  private readonly pdfInfos = new Map<string, PdfInfo>();
+  private async infoOf(record: ImportRecord, file: string): Promise<PdfInfo> {
+    const known = this.pdfInfos.get(record.document.sha256);
+    if (known) return known;
+    const found = await pdfInfo(file);
+    this.pdfInfos.set(record.document.sha256, found);
+    return found;
+  }
+
+  private async pageOf(id: string, page: number) {
+    const found = await this.pdfOf(id);
+    const { pageCount } = await this.infoOf(found.record, found.file);
+    if (!Number.isInteger(page) || page < 1 || page > pageCount) throw new StoreError(`It has ${pageCount === 1 ? '1 page' : `${pageCount} pages`}: there is no page ${page}.`, 404);
+    return found;
+  }
+
+  async pdfPages(id: string): Promise<PdfInfo> {
+    const { record, file } = await this.pdfOf(id);
+    return this.infoOf(record, file);
+  }
+
+  /** A page as a PNG. One of an import waiting is kept until that goes; a committed one's is drawn each time. */
+  async pageImage(id: string, page: number): Promise<Buffer> {
+    const { waiting, file } = await this.pageOf(id, page);
+    const dir = waiting ? this.work.pagesOf(id) : this.work.pagesOf(`${id}_${randomHex(4)}`);
+    try {
+      return await renderPage(file, page, dir);
+    } finally {
+      // Committed or discarded while it was drawn: its pictures went before this one was put there.
+      if (!waiting || !this.pending.has(id)) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  async pageLines(id: string, page: number, query?: string): Promise<PageLine[]> {
+    const { file } = await this.pageOf(id, page);
+    return pageLines(file, page, query);
   }
 
   counts(): Record<string, number> {
@@ -548,7 +632,9 @@ export class ImportService extends EventEmitter {
         if (!already) await this.save(record);
         return !already;
       }
-      const goesThere = () => record.draft!.sections.length === 1 && record.draft!.sections.every((s) => s.target.mode === 'existing' && s.target.accountId === accountId);
+      // An export split by currency (./csv.ts) goes there when the part in the account's own does.
+      const there = (s: DraftSection) => s.target.mode === 'existing' && s.target.accountId === accountId;
+      const goesThere = () => (record.draft!.sections.length === 1 || record.draft!.documentType === 'csv_export') && record.draft!.sections.some(there);
       if (goesThere()) {
         if (!already) await this.save(record);
         return !already;
@@ -595,7 +681,7 @@ export class ImportService extends EventEmitter {
         for (const k of ['draft', 'draftRunId', 'draftEditedAt', 'mapping', 'previousDraft', 'readOptions'] as const) delete next[k];
         if (before && hasYourLinks(before)) next.previousDraft = before;
         if (asked) next.readOptions = asked;
-        next.runId = runId;
+        startRun(next, runId);
         next.status = 'queued';
         next.extraction = { warnings: [] };
       });
@@ -660,7 +746,7 @@ export class ImportService extends EventEmitter {
       if (kind === 'xlsx' && opts.readAs !== 'columns') {
         xlsxTable = await sheetRowsSafe(bytes, undefined, { signal: abort.signal });
         const { rows } = xlsxTable;
-        const known = opts.readAs === 'document' ? false : Boolean(findProfile(rows, this.store.csvProfiles) ?? parseFundTradesCsv(rows) ?? parseHoldingsCsv(rows, record.document.fileName) ?? parseContributionsCsv(rows, record.document.fileName));
+        const known = opts.readAs === 'document' ? false : Boolean(findProfile(rows, this.store.csvProfiles) ?? parseInvestmentCsv(rows) ?? parseFundTradesCsv(rows) ?? parseHoldingsCsv(rows, record.document.fileName) ?? parseContributionsCsv(rows, record.document.fileName));
         if (!known) {
           const all = await workbookSheetsSafe(bytes, { signal: abort.signal });
           if (opts.readAs === 'document' || !looksLikeLedger(suggestMapping(rows, { accountType: record.hintAccountId ? this.store.account(record.hintAccountId)?.type : undefined }), all.length)) {
@@ -677,51 +763,64 @@ export class ImportService extends EventEmitter {
       } else if (kind === 'csv' || kind === 'xlsx') {
         // A spreadsheet's first table goes through the same profiles and mapping as a CSV.
         const table = kind === 'xlsx' ? (xlsxTable ?? (await sheetRowsSafe(bytes, undefined, { signal: abort.signal }))) : undefined;
-        const { rows } = table ?? readCsvRows(decodeText(bytes));
+        // What is wrong with the file holds the import back until you have looked.
+        const { rows, problems: damage } = table ? { rows: table.rows, problems: [] } : csvRowsOf(bytes);
         const match = findProfile(rows, this.store.csvProfiles);
+        const goingTo = record.hintAccountId ? this.store.account(record.hintAccountId)?.type : undefined;
         // An export with no date in it is as at the day it was downloaded.
         const asOf = exportDate(record.document, record.createdAt.slice(0, 10))?.date;
+        // An investment platform's own list of trades, dividends and money in and out.
+        const ledger = match ? null : parseInvestmentCsv(rows);
         // A pension or fund provider's trades, with their units and prices.
-        const trades = match ? null : parseFundTradesCsv(rows, { asOf });
+        const left = { trades: [] as string[], holdings: [] as string[], contributions: [] as string[] };
+        const trades = match || ledger ? null : parseFundTradesCsv(rows, { asOf, left: left.trades });
         // A platform's portfolio export lists holdings, not transactions.
-        const holdings = match || trades ? null : parseHoldingsCsv(rows, record.document.fileName);
+        const holdings = match || ledger || trades ? null : parseHoldingsCsv(rows, record.document.fileName, left.holdings);
         // A provider's summary of what you and your employer have paid in.
-        const contributions = match || trades || holdings ? null : parseContributionsCsv(rows, record.document.fileName, { asOf });
+        const contributions = match || ledger || trades || holdings ? null : parseContributionsCsv(rows, record.document.fileName, { asOf, left: left.contributions });
         const own = trades ?? contributions;
+        // Rows of those it left out as they could not be read: they hold it back too.
+        const unread = trades ? left.trades : holdings ? left.holdings : contributions ? left.contributions : [];
+        if (unread.length) damage.push(`${unread.length === 1 ? 'A row is' : `${unread.length} rows are`} not here, as ${unread.length === 1 ? 'it' : 'they'} could not be read (${unread.slice(0, 10).join('; ')}): check the file.`);
         if (holdings) {
-          result = { extraction: holdings, warnings: [], durationMs: Date.now() - started };
+          result = { extraction: holdings, warnings: damage, durationMs: Date.now() - started };
           detail = 'holdings export';
+        } else if (ledger) {
+          result = { extraction: ledger.extraction, warnings: [...damage, ...ledger.problems], durationMs: Date.now() - started };
+          detail = ledger.detail;
         } else if (own) {
-          result = { extraction: own, warnings: [], durationMs: Date.now() - started };
+          result = { extraction: own, warnings: damage, durationMs: Date.now() - started };
           detail = trades ? 'fund trades' : 'contributions summary';
         } else if (match) {
-          const layout = withCardSigns(rows, match, record.hintAccountId ? this.store.account(record.hintAccountId)?.type : undefined);
-          const parsed = parseWithProfile(rows, layout);
+          const layout = withCardSigns(rows, match, goingTo);
+          const parsed = parseWithProfile(rows, layout, goingTo);
           const flipped = layout.profile.amountSign !== match.profile.amountSign;
-          result = { extraction: parsed.extraction, warnings: flipped ? [CARD_STYLE_WARNING] : [], durationMs: Date.now() - started };
+          result = { extraction: parsed.extraction, warnings: [...(flipped ? [CARD_STYLE_WARNING] : []), ...damage, ...parsed.problems], durationMs: Date.now() - started };
           // Signs chosen for you can be changed on the review page, as with columns worked out.
           if (flipped) mapping = { profile: layout.profile, headers: rows[layout.headerIndex]!, sample: rows.slice(layout.headerIndex + 1).filter((r) => r.length >= 2).slice(0, 8), headerIndex: layout.headerIndex };
           detail = match.profile.id;
         } else {
-          const suggestion = suggestMapping(rows, { accountType: record.hintAccountId ? this.store.account(record.hintAccountId)?.type : undefined });
+          const suggestion = suggestMapping(rows, { accountType: goingTo });
           if (!suggestion) throw new Error(noClaude ?? 'Could not find a date and description column in this CSV.');
           if (!suggestion.confident) {
             await this.locks.run(id, async () => {
               if (this.beingRead(id, runId) !== record) return;
               record.mapping = { profile: suggestion.profile, headers: suggestion.headers, sample: suggestion.sample, headerIndex: suggestion.headerIndex };
               record.status = 'needs_mapping';
-              record.extraction = { ...record.extraction, engine: 'csv', finishedAt: nowISO(), durationMs: Date.now() - started, ...(noClaude ? { warnings: [noClaude] } : {}) };
+              record.extraction = { ...record.extraction, engine: 'csv', finishedAt: nowISO(), durationMs: Date.now() - started, warnings: [...(noClaude ? [noClaude] : []), ...damage] };
               await this.save(record);
             });
             return;
           }
-          const parsed = parseWithProfile(rows, { profile: suggestion.profile, headerIndex: suggestion.headerIndex, headerless: false });
+          const parsed = parseWithProfile(rows, { profile: suggestion.profile, headerIndex: suggestion.headerIndex, headerless: false }, goingTo);
           result = {
             extraction: parsed.extraction,
             warnings: [
               'This CSV layout was not recognised; columns were detected automatically. Check signs and dates carefully, then save the mapping for next time.',
               ...(noClaude ? [noClaude] : []),
               ...(suggestion.profile.amountSign === 'inverted' ? [CARD_STYLE_WARNING] : []),
+              ...damage,
+              ...parsed.problems,
             ],
             durationMs: Date.now() - started,
           };
@@ -729,25 +828,29 @@ export class ImportService extends EventEmitter {
           detail = 'auto-detected';
         }
         engine = 'csv';
-        engineVersion = holdings ? HOLDINGS_CSV_VERSION : own ? PENSION_CSV_VERSION : CSV_ENGINE_VERSION;
+        engineVersion = holdings ? HOLDINGS_CSV_VERSION : ledger ? INVESTMENT_CSV_VERSION : own ? PENSION_CSV_VERSION : CSV_ENGINE_VERSION;
         if (table) {
           engineVersion = `${XLSX_ENGINE_VERSION}+${engineVersion}`;
           detail = `sheet “${table.sheet}”${detail ? `, ${detail}` : ''}`;
         }
       } else if (kind === 'ofx') {
-        result = { extraction: parseOfx(decodeText(bytes)), warnings: [], durationMs: Date.now() - started };
+        const { text, note } = decodeTextFile(bytes);
+        result = { extraction: parseOfx(text), warnings: note ? [note] : [], durationMs: Date.now() - started };
         engine = 'ofx';
         engineVersion = OFX_ENGINE_VERSION;
       } else if (kind === 'qif') {
-        result = { extraction: parseQif(decodeText(bytes)), warnings: [], durationMs: Date.now() - started };
+        const { text, note } = decodeTextFile(bytes);
+        result = { extraction: parseQif(text), warnings: note ? [note] : [], durationMs: Date.now() - started };
         engine = 'qif';
         engineVersion = QIF_ENGINE_VERSION;
       } else if (kind === 'santander-txt') {
-        result = { extraction: parseSantanderTxt(decodeText(bytes)), warnings: [], durationMs: Date.now() - started };
+        const { text, note } = decodeTextFile(bytes);
+        result = { extraction: parseSantanderTxt(text), warnings: note ? [note] : [], durationMs: Date.now() - started };
         engine = 'santander-txt';
         engineVersion = SANTANDER_ENGINE_VERSION;
-      } else if (kind === 'pdf' && (local = await readTextPdf(this.work.filePath(record.document)))) {
-        // One of HMRC's gov.uk pages or a known payslip, read from its text on this machine.
+      } else if (kind === 'pdf' && !askedForEngine(opts) && (local = await readTextPdf(this.work.filePath(record.document)))) {
+        // Read from its text on this machine. That text is kept, for drafting an empty list's days.
+        await this.readPage(record.document, this.work.filePath(record.document));
         result = { extraction: local.extraction, warnings: [], durationMs: Date.now() - started };
         engine = local.engine;
         engineVersion = local.engineVersion;
@@ -764,7 +867,7 @@ export class ImportService extends EventEmitter {
         // Discarded, or asked for again, while it was read: there is nothing to save it to.
         if (this.beingRead(id, runId) !== record) return false;
         const batch = kind === 'image' ? await this.batchEvidence(record) : undefined;
-        const draft = verified?.draft ?? this.draftOf(record, result, batch);
+        const draft = verified?.draft ?? this.draftOf(record, { ...result, engine }, batch);
         if (result.ocrText) draft.ocrText = result.ocrText;
         if (result.candidates) draft.candidates = result.candidates;
         const { waiting: _waiting, ...extraction } = record.extraction;
@@ -822,7 +925,7 @@ export class ImportService extends EventEmitter {
     // Its rows are not all where the draft it takes the place of had them (a statement split between
     // two accounts linked since, or an earlier reading's rows): a page still showing that one is told
     // apart, as after another reading.
-    if (record.draft && (record.draftRunId !== undefined || placesOf(record.draft).join() !== placesOf(possible).join())) record.runId = newRunId();
+    if (record.draft && (record.draftRunId !== undefined || placesOf(record.draft).join() !== placesOf(possible).join())) startRun(record, newRunId());
     this.noteLegs(record, before, possible);
     record.draft = possible;
     delete record.previousDraft;
@@ -1349,7 +1452,7 @@ export class ImportService extends EventEmitter {
     try {
       const bytes = await readFile(this.store.documentAbsPath(record.document.path!));
       const table = detectKind(record.document.fileName, bytes) === 'xlsx' ? await sheetRowsSafe(bytes) : undefined;
-      const { rows } = table ?? readCsvRows(decodeText(bytes));
+      const { rows } = table ?? csvRowsOf(bytes);
       const match = findProfile(rows, this.store.csvProfiles);
       const own = !/auto-detected|holdings export/.test(record.extraction.detail ?? '') && record.mapping?.profile ? { profile: record.mapping.profile, headerIndex: record.mapping.headerIndex, headerless: false } : undefined;
       // The account it went to, as if you had pinned the upload to it.
@@ -1358,27 +1461,34 @@ export class ImportService extends EventEmitter {
       let layout: string;
       let parsed: ReturnType<typeof parseWithProfile>;
       let trades: Extraction | null;
+      let ledger: ReturnType<typeof parseInvestmentCsv>;
+      let version = CSV_ENGINE_VERSION;
+      const wentTo = ctx.hintAccountId ? this.store.account(ctx.hintAccountId)?.type : undefined;
       if (match) {
-        const signed = withCardSigns(rows, match, ctx.hintAccountId ? this.store.account(ctx.hintAccountId)?.type : undefined);
-        parsed = parseWithProfile(rows, signed);
+        const signed = withCardSigns(rows, match, wentTo);
+        parsed = parseWithProfile(rows, signed, wentTo);
         layout = `the ${match.profile.name} layout${signed.profile.amountSign !== match.profile.amountSign ? ', with card-style signs' : ''}`;
       } else if (own) {
-        parsed = parseWithProfile(rows, own);
+        parsed = parseWithProfile(rows, own, wentTo);
         layout = 'the columns you chose';
+      } else if ((ledger = parseInvestmentCsv(rows))) {
+        parsed = { extraction: ledger.extraction, rowCount: ledger.extraction.accounts[0]!.transactions.length, skipped: 0, problems: [] };
+        layout = `the ${ledger.detail} layout`;
+        version = INVESTMENT_CSV_VERSION;
       } else if ((trades = parseFundTradesCsv(rows, { asOf: exportDate(record.document, record.createdAt.slice(0, 10))?.date }))) {
-        parsed = { extraction: trades, rowCount: trades.accounts[0]!.transactions.length, skipped: 0 };
+        parsed = { extraction: trades, rowCount: trades.accounts[0]!.transactions.length, skipped: 0, problems: [] };
         layout = 'a fund trade history';
+        version = PENSION_CSV_VERSION;
       } else {
         if (parseHoldingsCsv(rows, record.document.fileName)) throw new Error('It lists holdings, not transactions: there are no rows to compare.');
         if (parseContributionsCsv(rows, record.document.fileName)) throw new Error('It sums up contributions, not transactions: there are no rows to compare.');
-        const suggestion = suggestMapping(rows, { accountType: ctx.hintAccountId ? this.store.account(ctx.hintAccountId)?.type : undefined });
+        const suggestion = suggestMapping(rows, { accountType: wentTo });
         if (!suggestion) throw new Error('Could not find a date and description column in it.');
-        parsed = parseWithProfile(rows, { profile: suggestion.profile, headerIndex: suggestion.headerIndex, headerless: false });
+        parsed = parseWithProfile(rows, { profile: suggestion.profile, headerIndex: suggestion.headerIndex, headerless: false }, wentTo);
         layout = suggestion.profile.amountSign === 'inverted' ? 'columns worked out afresh, with card-style signs' : 'columns worked out afresh';
       }
       const draft = this.draftOf(ctx, { extraction: parsed.extraction, warnings: [] });
       const { sections, notes } = compareReading(this.store, record, draft, { byRow: true });
-      const version = layout === 'a fund trade history' ? PENSION_CSV_VERSION : CSV_ENGINE_VERSION;
       await this.saveReread({ ...reread, status: 'done', finishedAt: nowISO(), engine: 'csv', engineVersion: table ? `${XLSX_ENGINE_VERSION}+${version}` : version, layout, sections, notes });
     } catch (err) {
       await this.saveReread({ ...reread, status: 'failed', finishedAt: nowISO(), error: (err as Error).message.slice(0, 500) });
@@ -1551,11 +1661,12 @@ export class ImportService extends EventEmitter {
    */
   private freshDraft(record: ImportRecord, batch: BatchEvidence | undefined, chosen?: ChosenAccount): Draft {
     const raw = record.extraction.raw!;
-    const draft = this.draftOf(record, { extraction: raw, warnings: record.extraction.warnings }, batch, record.extraction.alternative, record.extraction.verification?.numbersInDoubt, chosen);
+    const { engine } = record.extraction;
+    const draft = this.draftOf(record, { extraction: raw, warnings: record.extraction.warnings, ...(engine ? { engine } : {}) }, batch, record.extraction.alternative, record.extraction.verification?.numbersInDoubt, chosen);
     const v = record.extraction.verification;
     const other = record.extraction.alternative;
     if (v?.method === 'second-reading' && v.secondModel && other) {
-      const otherDraft = this.draftOf(record, { extraction: other, warnings: [] }, batch, raw, v.numbersInDoubt);
+      const otherDraft = this.draftOf(record, { extraction: other, warnings: [], ...(engine ? { engine } : {}) }, batch, raw, v.numbersInDoubt);
       const [first, second] = [shortModel(v.firstModel), shortModel(v.secondModel)];
       const names = v.kept === 'second' ? { first, second } : { first: second, second: first };
       markDisagreements(draft, compareReadings(otherDraft, draft, names, { first: other, second: raw }).rowNotes);
@@ -1642,6 +1753,8 @@ export class ImportService extends EventEmitter {
   private withItsLinks(record: ImportRecord, sent: Draft, seen: Seen): { draft: Draft; moved?: Map<string, string> } {
     const draft = DraftSchema.parse(sent);
     const sameReading = seen.runId === undefined || seen.runId === readingOf(record);
+    // Rows are checked against the reading they are from, so one the import never had is no way past that.
+    if (!sameReading && seen.runId !== (record.runId ?? '') && !record.pastRunIds?.includes(seen.runId!)) throw new StoreError('This draft says it is from a reading this import never had, so it was not saved: open the import again and change it as it is now.', 400);
     checkPlaces(sameReading ? record.draft : undefined, draft);
     if (!record.draft || sameReading) return { draft: keepLinks(record.draft, draft) };
     return keepLinksAcross(record.draft, draft, this.pointedAt(record.id), (section, row) => this.unlinked(section, row));
@@ -1852,9 +1965,9 @@ export class ImportService extends EventEmitter {
     if (record.status === 'queued' || record.status === 'processing') throw new StoreError('It is being read: map its columns once that is done.', 409);
     const profile = CsvProfileSchema.parse(profileInput);
     const bytes = await this.work.readFile(record.document);
-    const { rows } = detectKind(record.document.fileName, bytes) === 'xlsx' ? await sheetRowsSafe(bytes) : readCsvRows(decodeText(bytes));
+    const { rows, problems } = detectKind(record.document.fileName, bytes) === 'xlsx' ? { rows: (await sheetRowsSafe(bytes)).rows, problems: [] } : csvRowsOf(bytes);
     const headerIndex = record.mapping?.headerIndex ?? 0;
-    const parsed = parseWithProfile(rows, { profile, headerIndex, headerless: false });
+    const parsed = parseWithProfile(rows, { profile, headerIndex, headerless: false }, record.hintAccountId ? this.store.account(record.hintAccountId)?.type : undefined);
     if (!parsed.rowCount) throw new StoreError('No rows could be read with this mapping; check the date and amount columns.');
     if (saveAs) {
       const saved: CsvProfile = {
@@ -1868,13 +1981,14 @@ export class ImportService extends EventEmitter {
       await this.store.setCsvProfiles([...this.store.csvProfiles, saved], `csv profile: ${saveAs}`);
     }
     // Drafted afresh from the columns you chose, so the warning about ones worked out automatically
-    // no longer applies.
-    const fresh = this.draftOf(record, { extraction: parsed.extraction, warnings: [] });
+    // no longer applies. What is wrong with the file itself still does.
+    const warnings = [...problems, ...parsed.problems];
+    const fresh = this.draftOf(record, { extraction: parsed.extraction, warnings });
     delete record.draftEditedAt;
-    record.extraction = { ...record.extraction, engine: 'csv', engineVersion: CSV_ENGINE_VERSION, detail: saveAs ?? 'custom mapping', warnings: [], raw: parsed.extraction };
+    record.extraction = { ...record.extraction, engine: 'csv', engineVersion: CSV_ENGINE_VERSION, detail: saveAs ?? 'custom mapping', warnings, raw: parsed.extraction };
     record.mapping = { ...(record.mapping ?? { headers: [], sample: [], headerIndex }), profile };
     // Another reading of the file: rows of the one before are not at the same places in it.
-    record.runId = newRunId();
+    startRun(record, newRunId());
     record.status = 'review';
     await this.putDraft(record, fresh);
     return record;
@@ -2023,8 +2137,12 @@ export class ImportService extends EventEmitter {
   }
 
   /** `other`: the other reading kept, which must agree before a page counts as an empty list, and whose doubts about account numbers are this one's too; `aside`: those only a reading set aside had. */
-  private draftOf(record: ImportRecord, result: Pick<EngineResult, 'extraction' | 'warnings'>, batch?: BatchEvidence, other?: Extraction, aside?: readonly string[], chosen?: ChosenAccount): Draft {
-    return buildDraft(result.extraction, { store: this.store, document: record.document, hintAccountId: record.hintAccountId, uploadedOn: record.createdAt.slice(0, 10), warnings: result.warnings, batch, emptyList: this.emptyListOf(record, [result.extraction, other]), pageText: this.pages.get(record.document.sha256)?.text, otherReadings: { other, aside }, chosen, ...(this.store.imports.some((i) => i.id === record.id) ? {} : { resuming: record.id }) });
+  private draftOf(record: ImportRecord, result: Pick<EngineResult, 'extraction' | 'warnings' | 'engine'>, batch?: BatchEvidence, other?: Extraction, aside?: readonly string[], chosen?: ChosenAccount): Draft {
+    const page = this.pages.get(record.document.sha256);
+    // What a model read is looked up in the PDF's text, unless parts of it are not text at all. What was
+    // read from that text by rule, or by offline OCR, needs no such check: only the pages are given.
+    const grounding = page && { index: page.index, doubt: !page.form && result.engine !== 'ocr' && !isDeterministicEngine(result.engine) };
+    return buildDraft(result.extraction, { store: this.store, grounding, document: record.document, hintAccountId: record.hintAccountId, uploadedOn: record.createdAt.slice(0, 10), warnings: result.warnings, batch, emptyList: this.emptyListOf(record, [result.extraction, other]), pageText: page?.text, otherReadings: { other, aside }, chosen, ...(this.store.imports.some((i) => i.id === record.id) ? {} : { resuming: record.id }) });
   }
 
   /** A draft with the account numbers its PDF's text does not print marked (./account-number.ts). */
@@ -2053,20 +2171,36 @@ export class ImportService extends EventEmitter {
   /** A PDF's own text, for drafting it (`draftOf`): the account numbers it prints, and whether it lists no transactions. */
   private async readPage(document: Pick<ImportRecord['document'], 'sha256'>, file: string): Promise<void> {
     if (this.pages.has(document.sha256)) return;
-    const text = await pdfText(file, path.dirname(file));
-    if (text) this.pages.set(document.sha256, { text: text.layout, emptyList: readEmptyList(text.layout) });
+    const [text, form] = await Promise.all([pdfText(file, path.dirname(file)), hasFormFields(file)]);
+    if (text) this.pages.set(document.sha256, { text: text.layout, emptyList: readEmptyList(text.layout), index: indexText(text.layout), form });
   }
 
-  /** Before drafting a PDF again from its stored reading: only for one its text can check. */
+  /** Before drafting a PDF again from its stored reading: what was read is looked up in its text. */
   private async checkPage(record: ImportRecord): Promise<void> {
-    const { raw, alternative } = record.extraction;
-    const checked = (e: Extraction) => readsNothing(e) || e.accounts.some((a) => a.last4) || e.figures.some((f) => f.accountLast4);
-    if (record.document.mediaType === 'application/pdf' && [raw, alternative].some((e) => e && checked(e))) await this.readPage(record.document, this.work.filePath(record.document));
+    if (record.document.mediaType === 'application/pdf' && record.extraction.raw) await this.readPage(record.document, this.work.filePath(record.document));
+  }
+
+  /** What a PDF's own text settles of a reading by itself (./pdf-grounding.ts), when every figure read is in it. */
+  private textSettles(record: ImportRecord, draft: Draft): { rowsInFull: Set<string>; totalsOnly: boolean } | undefined {
+    const page = this.pages.get(record.document.sha256);
+    if (!page || page.form || !page.index.searchable) return undefined;
+    const all = !draft.textLayer || draft.textLayer.found === draft.textLayer.checked;
+    const yours = (s: DraftSection) => {
+      const type = this.typeOf(s) ?? s.detected.accountType;
+      return type !== undefined && !ACCOUNT_TYPE_META[type].liability;
+    };
+    return { rowsInFull: all ? rowsInFull(page.index, draft, yours) : new Set(), totalsOnly: totalsOnly(page.index) };
+  }
+
+  /** The kind of account a section goes to; undefined when none is chosen for it. */
+  private typeOf({ target }: DraftSection): AccountType | undefined {
+    return target.mode === 'existing' ? this.store.account(target.accountId)?.type : target.mode === 'new' ? target.account.type : undefined;
   }
 
   private assess(record: ImportRecord, draft: Draft, warnings: string[], sheets?: Sheet[]) {
     return assessReading(draft, {
-      accountTypeOf: (s) => (s.target.mode === 'existing' ? this.store.account(s.target.accountId)?.type : s.target.mode === 'new' ? s.target.account.type : undefined),
+      text: this.textSettles(record, draft),
+      accountTypeOf: (s) => this.typeOf(s),
       latest: record.createdAt.slice(0, 10),
       warnings,
       sheetCheck: sheets ? checkEarnedPay(draft.figures, sheets) : undefined,
@@ -2089,7 +2223,12 @@ export class ImportService extends EventEmitter {
     const firstModel = readerName(opts.read, first);
     const firstInference = first.inference ? { firstInference: first.inference } : {};
     if (!a1.problems.length && !a1.unconfirmed.length) {
-      return { result: first, draft: firstDraft, otherCostUsd: 0, alternative: undefined, verification: { method: 'checks' as const, firstModel, ...firstInference, reasons: [], disagreements: [], kept: 'first' as const } };
+      // What the document's text confirmed, and what it settled that would else have been read again.
+      const checked = firstDraft.textLayer && firstDraft.textLayer.found === firstDraft.textLayer.checked ? firstDraft.textLayer.checked : undefined;
+      const settles = this.textSettles(record, firstDraft);
+      const instead = !firstDraft.sections.length && settles?.totalsOnly ? ('totals-only' as const) : firstDraft.sections.some((s) => settles?.rowsInFull.has(s.key) && !confirmedByBalances(s)) ? ('rows' as const) : undefined;
+      const textLayer = checked !== undefined || instead ? { textLayer: { checked: checked ?? 0, ...(instead ? { instead } : {}) } } : {};
+      return { result: first, draft: firstDraft, otherCostUsd: 0, alternative: undefined, verification: { method: 'checks' as const, firstModel, ...firstInference, ...textLayer, reasons: [], disagreements: [], kept: 'first' as const } };
     }
     const reasons = [...a1.problems, ...a1.unconfirmed.map((u) => `Nothing on the document confirms: ${u}`)];
     let second: EngineResult;
@@ -2370,7 +2509,7 @@ export class ImportService extends EventEmitter {
     if (record.draft.agreements?.some((a) => a.include && a.target.mode === 'new')) reasons.push('a new schedule to check');
     // Payments it mentions, recorded already, that its reading had no place for: read it again.
     const d = record.draft;
-    if (!d.sections.length && !d.figures.length && !d.hmrc?.length && !d.payslips?.length && !d.agreements?.length) {
+    if (!d.sections.length && !d.figures.length && !d.hmrc?.length && !d.payslips?.length && !d.agreements?.length && d.documentType !== 'annual_summary') {
       const mentioned = mentionedPayments(record, this.store);
       if (mentioned.length) reasons.push(`it mentions ${mentioned.length === 1 ? 'a payment' : `${mentioned.length} payments`} already recorded that its reading had no place for: read it again`);
     }
@@ -2388,13 +2527,13 @@ export class ImportService extends EventEmitter {
     const out: CommitReadyResult = { committed: [], skipped: [], failed: [] };
     for (const record of this.listPending()) {
       if (this.pending.get(record.id) !== record || record.status !== 'review') continue;
-      // Asked again for each: one committed before it may have recorded all it adds.
-      const r = this.readiness(record, this.novelty().get(record.id));
-      if (!r.ready) {
-        out.skipped.push({ id: record.id, reasons: r.reasons });
-        continue;
-      }
       await this.outcome(record, out, async () => {
+        // Asked again for each: one committed before it may have recorded all it adds.
+        const r = this.readiness(record, this.novelty().get(record.id));
+        if (!r.ready) {
+          out.skipped.push({ id: record.id, reasons: r.reasons });
+          return;
+        }
         await this.commit(record.id, undefined, { revision: record.revision ?? 0 });
         out.committed.push(record.id);
       });

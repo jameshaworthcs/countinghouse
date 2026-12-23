@@ -19,6 +19,8 @@ this page covers the formats, the engines, and how to extend them.
 The same file twice (by SHA-256) is recognised as already imported, or as already waiting, even when
 both arrive at once. One already waiting that you upload again onto an account goes to that
 account: a draft you have not changed is drafted again for it, and one you have keeps your changes.
+That holds whatever it is waiting for: its turn, its columns to be mapped, or another try after a
+reading failed. Of an export split by currency, the part in that account's currency goes there.
 
 ## Deterministic formats (parsed on this machine)
 
@@ -38,17 +40,98 @@ account: a draft you have not changed is drafted again for it, and one you have 
 | Tide CSV (business account) | `tide` | Money in and out in two columns ("Paid in", "Paid out", both positive), date and time in one "Date" column (`YYYY-MM-DD HH:MM:SS`), Tide's "Transaction ID" as the row's id, "Transaction type" (FasterPaymentIn, CardPaymentOut, DirectDebit, Fee…) kept as the type, "Category name" as the bank's category, the description and reference joined. Only rows with Status "Cleared": any other (pending, declined) is left out and counted among the rows skipped. From, To and "Initiated by" stay in the row as read. Current account by default; any account you upload it to |
 | Capital on Tap CSV (business card) | `capital-on-tap` | Purchases positive and repayments negative (signs inverted); the clearance date is the date, as the posting date is for other cards, with the authorisation date kept as the transaction date (a row not yet cleared has no date, and is skipped with a note). "Merchant Name" is the payee, "Original Amount" and "Original Currency" a payment's amount abroad (blank or padded currencies tolerated), "Card Ending" the card's last 4 digits; the cardholder's name stays only in the row as read |
 | Tesco Bank credit card CSV | `tesco-bank-card` | Sign from `Debit/Credit Flag` (a payment is `-£9.99`, `Credit`); posting date is the date, transaction date kept; Windows-1252 |
+| Virgin Money credit card CSV | `virgin-money-card` | Tesco Bank's columns but for "Merchant State" (Tesco has "Merchant County"), read the same way |
+| Wise balance statement CSV | `wise` | "TransferWise ID" as the id, "Payment Reference" as the reference, the running balance of each currency. Every currency in it is an account of its own (below) |
+| Midata CSV (Santander's semicolon-separated export, among other banks') | `midata` | One signed amount column headed "Debit/Credit"; names no bank, and masks who some payments were with. Current account |
 | HSBC CSV (no header) | `hsbc` | Matched by the shape of the first row |
-| first direct and other Date/Description/Amount CSVs | `date-description-amount` | Names no bank, so says nothing about signs: a file for a credit card is read card style on the same rule as an auto-detected mapping (below), with the same warning, and the review page can change the signs back |
+| first direct and other Date/Description/Amount CSVs | `date-description-amount` | Day first or month first, whichever the whole file shows (below). A "Balance" and a "Currency" column are read when it has them. Names no bank, so says nothing about signs: a file for a credit card is read card style on the same rule as an auto-detected mapping (below), with the same warning, and the review page can change the signs back |
 | Trading 212 CSV | `trading-212`, `trading-212-utc` | Both layouts: "Time", and the current one with "Time (UTC)", notes, withholding tax, stamp duty and conversion-fee columns. "Total" is the cash moved (fees and tax included); buys and withdrawals are money out; deposits count as contributions, a free-shares promotion as income in the account. UTC times become the UK day and time. A stock split's close and open rows move no cash and are left out. No account type: Invest and Stocks ISA export alike, so the account is the one you upload it to, or your only Trading 212 one |
-| Holdings exports (interactive investor's portfolio export, and any CSV with a name, quantity and value column but no dates) | `holdings-csv` | One holdings snapshot: units, price (pence or pounds), value, book cost and gain per holding, SEDOL or ticker from the symbol; the account's value is what the holdings are worth (cash is not in the file), and its growth the totals line's gain; the wrapper from the file name (`…-ISA.csv`, `…-SIPP.csv`). A "Price Date" (or "Valuation date", "As at") column dates it, when every fund is priced on the same day, and "Unit Price" is a price. With no date in it, it is dated by the date in its file name, else the day the file was saved: an export is made as it is downloaded. It gives no asset classes, so the model takes each fund's from the latest statement that gave one ([FORMULAS.md §1](FORMULAS.md)) |
+| Holdings exports (interactive investor's portfolio export, Hargreaves Lansdown's account summary, and any CSV with a name, quantity and value column but no dates) | `holdings-csv` | One holdings snapshot: units ("Qty", "Units held"…), price (in pence when a price says "p" or its column is headed "Price (pence)", unless the price itself says "£"; kept in pounds), value, book cost and gain per holding, SEDOL or ticker from the symbol; the account's value is what the holdings are worth (cash is not in the file), and its growth the totals line's gain. Hargreaves Lansdown's gives its cash, total value and day above the columns: used when cash and holdings come to that total (your name and client number are not kept); the wrapper from the file name (`…-ISA.csv`, `…-SIPP.csv`). A "Price Date" (or "Valuation date", "As at") column dates it, when every fund is priced on the same day, and "Unit Price" is a price. With no date in it, it is dated by the date in its file name, else the day the file was saved: an export is made as it is downloaded. It gives no asset classes, so the model takes each fund's from the latest statement that gave one ([FORMULAS.md §1](FORMULAS.md)) |
 | Fund trade histories (a pension provider's "Trade Date, Transaction Type, Fund name, Value, Traded Units, Trade Price") | `pension-csv` | One row per trade, oldest first. The description is the type and the fund ("Contribution · Global Equity Fund"), the type is kept as the type and the fund as the payee, and the units (signed), price and fund as the row's `attributes`. A total line per fund ("Overall Total", no date) gives the units held: the rows are checked against it, and when every fund's rows add up to it the file is the account's whole history, so its period runs to the day it was downloaded (the date in its file name, else the day it was saved) rather than to its last trade. Rows that miss a total are named in a note |
+| Investment platforms' lists: Freetrade's activity feed, Vanguard's cash and investment transactions, AJ Bell's transaction history | `investment-csv` | "Investment platforms' lists", below |
 | Contribution summaries ("Contributor, Contribution Type, Contribution Amount", no dates) | `pension-csv` | What you ("You") and your employer ("Your Employer") paid in, one figure per row (`pension_contribution_employee`, `pension_contribution_employer`), as at the day it was downloaded. A file name that says "tax year to date" (or "ytd", "this year") makes them that tax year's so far (6 April to that day); otherwise they are since the start, with no tax year ([DATA_FORMAT.md](DATA_FORMAT.md)). Uploaded to a pension account, they are its figures |
 | Anything else CSV | auto-detected mapping | Confident mappings import straight away (flagged), and the review page can change their columns and signs and save them as a profile; otherwise you map the columns once and save them. The description is a column named for it ("description", "details", "narrative"…) before one naming the other party, and never a type column ("Transaction Type") while another will do. A file for a credit card (the one you upload it to, or the one a committed import went to when it is read again) reads a single amount column card style, money out positive, when its rows fail the card-signs check ([FORMULAS.md §13](FORMULAS.md)) as they stand and pass it flipped: a card's own export lists purchases as positive |
 | Excel `.xlsx`, `.xls`, and HTML tables saved as `.xls` | `xlsx` → the CSV profiles | The first sheet with a table becomes rows (`src/server/ingest/xlsx.ts`, SheetJS), which go through the same profiles, holdings detection and column mapping as a CSV. Date cells become `YYYY-MM-DD`; text cells stay text, so "01/09/2026" is read day first; numbers keep full precision. The review page shows the sheets as tables, one at a time. Only cells with a value are visited, whatever range a sheet claims, and a workbook too big to read says why: over 300,000 cells, 50,000 rows in a sheet, a value past column SR (512), 20 million characters, or 64 MB unpacked (`SHEET_LIMITS`). An `.xlsx` whose zip is damaged, or is not what its own directory says, is refused. The reading is done in a process of its own (`sheetRowsSafe`, `workbookSheetsSafe`; `xlsx-worker.ts`), stopped after 30 seconds or 768 MB, so no file can hold up or bring down the server. A formula gives the value saved with it. A spreadsheet that is not a list of payments (a timesheet, a sheet a month) is read by Claude instead: see "Spreadsheets that are not a list of payments" below |
 | OFX / QFX (1.x SGML and 2.x XML) | `ofx` | Bank and credit-card statements, FITID as id, ledger/available balance; foreign amounts per `<ORIGCURRENCY>` (already converted) or `<CURRENCY>` (converted at CURRATE) |
 | QIF | `qif` | Day/month order detected across the whole file |
 | Santander text export | `santander-txt` | Newest-first, running balances. Santander exports at most 600 transactions: a file with 600 covers from its oldest row, not from the "From" date in its header, and a note says which days to download separately (otherwise the days it lacks would count as covered) |
+
+### What a CSV says as a whole
+
+`src/server/ingest/csv.ts` (`csv-2`) settles four things from the whole file, never row by row:
+
+- **Which way round it is** (`src/server/ingest/order.ts`). Newest first or oldest first is told from
+  its first and last days. Rows of one day, and a file of only one, go by which order makes each
+  running balance follow from the one before; with no balances, by the rows' times, else as listed. Balances
+  are tried as money held (spending lowers them) and as money owed (a card's export, where spending raises
+  them), one way for the whole file; when they fit both ways, they are owed only on a debt. The
+  closing balance is the last row's, so the order decides it. Santander's text export is put in order
+  the same way.
+- **Whether its dates are day first or month first** (`detectDateOrder`, `src/shared/dates.ts`), for
+  the plain Date/Description/Amount layout, and columns worked out or mapped with the order left to the app. One date that can only be read one way
+  (13/01/2026, 01/13/2026) says how to read them all; with none, day first. When some can only be read
+  each way, the more common wins, the others' rows are left out, and a warning says so.
+- **How many currencies it has.** A file whose currency column names more than one gives an account for
+  each, with its own rows and balances: money in one currency is never added to another. Uploaded to an
+  account, the part in that account's currency goes there. A row that names no currency takes the
+  file's when there is one, else GBP, with a warning.
+- **Whether its quotes are sound.** An opening quote that never closes would swallow every row after
+  it, or join two rows into one. Such a file is read line by line instead: a cell may still run over
+  several lines, and a line that cannot be read with its quotes is read without them when that gives
+  the columns the rest of the file has. Two stray quotes pair up, with no error: what is between them is one
+  cell to any reader, so two payments become one with the second's amount, or a payment takes its balance for
+  its amount. A cell over several lines, or a row short of a column, is looked at for that: when its lines
+  begin as the file's rows do, they are read as rows, and said.
+
+What is wrong with the file is a warning on the import, with the line numbers, so it waits for you and
+is never in "Commit all ready": malformed quotes (rows read without them, and rows that could not be
+read at all, each counted), a row with more values than there are columns, mixed date orders,
+characters that are not valid text, and **any row left out as its date or amount could not be read**, named by
+its row and what it has there. That goes for every list read from a CSV (holdings, fund trades and contributions
+too). A total or a balance under the rows ("Total", "Closing balance": the whole of a cell, as "TOTAL FITNESS" is a
+shop), a line of words, and a card payment not cleared yet (it has the day
+it was made and no other) are not payments left out.
+
+A text file (CSV, OFX, QIF, Santander's) is UTF-8 when its bytes
+make at least as many UTF-8 characters as they leave stray, else Windows-1252, so one damaged byte shows as
+"�" and leaves every "é" and "£" as it was. A "€", dash, curly quote or emoji with one byte changed or lost counts as
+UTF-8, as what is left of it is nothing anyone writes in Windows-1252 (a letter before a curly quote, "Niccolò’s", is). A byte that Windows-1252 has no character for
+shows as "�" too, and is said.
+
+### Investment platforms' lists
+
+A platform's own list of trades, dividends and money in and out, in a layout whose exact columns are
+known (`src/server/ingest/investment-csv.ts`, `investment-csv-1`). A profile you saved for the file goes
+first; one no layout here fits is mapped like any other CSV.
+
+- **Each row is the cash it moved**, with the sign the file prints, dated by the UK's day. Where a file
+  prints none, the sign is what the row says it is (below). The trade
+  is kept beside it in `attributes`: `tradeType` (`buy`, `sell`, `free-share`, `dividend`, `interest`,
+  `deposit`, `withdrawal`, `transfer`, `fee`, `tax-relief`, `reversal`, `other`), `symbol`, `isin` or
+  `sedol`, `units` and `unitPrice` (in the account's currency, pence made pounds), `fee` (stamp duty and
+  conversion, counted in the amount already) and `taxWithheld`, each only when the file gives it.
+- **A file is read whole or not at all.** A kind of row the layout does not know, a printed sign that is not
+  its kind's (a dividend of -£1.20, a charge of +£3.00), or a balance that does not follow leaves the file to
+  be mapped. A printed minus is never dropped.
+- **A file with no sign on any amount always waits for you**, with a warning that says which rows were taken as
+  money out: which way money went is then only what the words say. Freetrade's feed never prints one. (Vanguard's
+  balances show it, row by row.)
+- **Freetrade**: the activity feed, with its older and newer column names. Which way each
+  entry went is its type, and "Buy / Sell". A share given to you moves no
+  cash, so its amount is £0.00, with its price that day kept. Monthly statements and tax certificates in
+  the feed are left out, and said. A trade whose units and price do not come to what it moved is a
+  warning, so the import waits for you.
+- **Vanguard**: the "Cash Transactions" table, whose balance is the account's cash and must follow row
+  by row, with units and prices from the "Investment Transactions" table when the file has it. Its four
+  columns (Date, Details, Amount, Balance) are any bank's, so without either title every row must be
+  worded as Vanguard words them, with a trade or a dividend among them.
+- **AJ Bell**: Date, Transaction, Description, Quantity, Price, Amount (GBP), Reference, signed or not,
+  with prices in pounds or pence, whichever comes to the amount. With no sign, a row is money in only when its
+  type is wholly the words of one ("Cash dividend", "Regular subscription"). Any other wording ("Overdraft
+  interest", "Dividend clawback", "Unpaid subscription", or a dividend "Reinvested in…") can be money out, so with
+  no sign on it the file is left to be mapped, and with one it has to be the way it goes ("Interest charged" of
+  +£1.50 is not). Written from its published description,
+  not yet from a real export: another set of columns is mapped as before.
 
 ### Adding a bank's CSV layout
 
@@ -91,16 +174,50 @@ The same record read twice (two printouts of one page) is stored once. To read a
 reader in `govuk.ts`, an invented fixture in `tests/fixtures/govuk/` and a test in
 `tests/govuk.test.ts`. Bump `GOVUK_ENGINE_VERSION` when a reader changes what it reads.
 
+### P60, P45 and SA302
+
+Three forms have one official layout, whoever makes the PDF, and are read by rule from their laid-out
+text by the same engine (`readHmrcForm`, `govuk.ts`). Pounds and pence can be in boxes of their own
+("3,286 00"). Each has arithmetic of its own, and one that fails it, or lacks something needed, goes to a
+model like any other document.
+
+| Form | Gives | Must hold |
+|---|---|---|
+| P60 | the job's pay, tax, National Insurance and student loan for the year (figures, with its tax code and PAYE reference). Pay in a previous employment and the NI table are kept as printed values, and not counted | this employment and the one before come to the year's total, for pay and for tax; every line of the NI table is read (one with an empty cell or a refund, "R", which nothing else on the form can check, leaves it to a model, as leaving the line out would give less than you paid); so is each student and postgraduate loan amount, beside its label or alone on the line under it (a refund, pence, or one whose label is not certain leaves it to a model) |
+| P45 | the `employment` as it ended (leaving date, pay, tax code, payroll number), and its pay and tax to that day (figures) | a leaving date, code, reference and employer; this employment's boxes, when filled in, no more than the total; the month number is the month it ended, or one beside it, or, paid by the week, the week number is within four of it |
+| SA302 | the year's `settlement`, as at the date it prints; every line of it as printed values | income less allowances is the income taxed; each band is its amount at its rate, to a penny either way (HMRC taxes whole pounds, so only a rate with a fraction of a percent is rounded), and they come to the tax charged to the penny; that less the tax taken already is what is due or overpaid |
+
+Your name, address and National Insurance number are never kept. The fixtures are
+`tests/fixtures/govuk/*.layout.txt`.
+
+### Several forms in one PDF
+
+One PDF can hold two payslips, a P60 from each of two jobs, or the same P60 printed twice. Forms and
+payslips are read one at a time, each from its own page (`eachForm`, `src/server/ingest/bundle.ts`), so none
+is dropped and none added to another:
+
+- **Two are two**, with their own employer, figures and dates. The same one printed again, the same in
+  every figure, is counted once, and a note says so; a P60's employer is the same one as "Ltd" or "Limited", in
+  capitals or not. One PAYE scheme under two names in a year leaves it to a model.
+- **A P45's parts for a new employer** (2 and 3) are of the copy for you (1A) when they give the same job,
+  leaving date, code and totals.
+- **All of the PDF is accounted for, or a model reads it.** That is when one of them cannot be read or does
+  not add up, two are on one page, two of one job and year differ, another kind of form is beside it, or a
+  page no form is read from has an amount (its pence in a box of their own too), one of a form's boxes ("In this
+  employment") or a picture on it (`pdfimages`), which could be another. HMRC's own page with a P60 or P45
+  beside it goes to a model too. A blank page or one of notes changes nothing.
+
 ### Payslips read on this machine
 
 A payroll prints the same layout every month, so a payslip PDF in a layout known here is read by
-rule from its text (`src/server/ingest/payslips.ts`, engine `payslip`), in full, and never goes to
-Claude. A scan, or a layout not known here, goes to Claude as before.
+rule from its text (`src/server/ingest/payslips.ts`, engine `payslip`), in full, and goes to no model. A scan, a
+layout not known here, or a payslip that does not add up goes to a model as before.
 
 | Layout | How it is told | Read from |
 |---|---|---|
 | SAP paystub | a boxed table: `PAYMENTS` and `DEDUCTIONS`, then `CUMULATIVES`; `Week/Month No.`; amounts as `1.234,56`, with a trailing minus for a negative | the page laid out (`pdftotext -layout`), cell by cell |
 | The classic UK payslip | `EMPLOYER`, `DATE`, `TAX CODE`, `PAY METHOD` and `PERIOD` headings; a `YEAR TO DATE` column; `EMPLOYERS N.I.`; `NET PAY` | its text in drawing order (`pdftotext -raw`): the year-to-date lines come first, then the payment and deduction lines. A line with two amounts is a payment and a deduction; a line with one is a deduction when its words say so (tax, NI, pension, student loan, a scheme or loan…), else a payment |
+| Payments and deductions in tables (Sage, BrightPay, Xero and others) | a "Payments" or "Earnings" heading over columns of units, rate and amount, a "Deductions" one beside or under it, `Tax Code` and `Net Pay` | the page laid out, cut where the second table starts. Each number is told by its column's heading ("This Period", "Year to Date"); every other value by its label, beside it or under it. The employer is the one labelled so, else the one company named. A line with fewer numbers than its headings need is not guessed |
 
 - **Everything printed is kept** (`payslips.jsonl`): every payment and deduction line with its sign,
   quantity and rate; the totals; the net pay; what the employer paid on top; the tax code and its
@@ -109,13 +226,52 @@ Claude. A scan, or a layout not known here, goes to Claude as before.
   never kept: only the letter after the number is.
 - **Its tax figures** are what a reader always gave: the total of its payments as gross pay (with the
   tax code), and the tax, NI, pension and student loan lines, each kind added up.
-- **Checked against itself.** The lines must add up to the totals printed, and the totals to the net
-  pay. A payslip that does not is read with medium confidence, and a note says which total.
+- **Several in one PDF** are each read ("Several forms in one PDF", above).
+- **Checked against itself** (`payslipAddsUp`). The lines must add up to the totals printed, and the
+  totals to the net pay. One that does not is not believed, whichever layout it is in: a model reads it.
 - **Its job** is matched by the payroll number it prints, else its employer's name ("Jobs", below).
   The same payslip read twice is one record (its id is what identifies it), and is left unticked.
 - To read another layout: a reader in `payslips.ts`, an invented fixture in
   `tests/fixtures/payslips/` and a test in `tests/payslips.test.ts`. Bump `PAYSLIP_ENGINE_VERSION`
   when a reader changes what it reads.
+
+**Reading one of these another way.** "Read again" reads it by rule again; choosing an engine or a model by
+name has that read it instead, as for any document (where it may go is still your approval, Settings →
+Models).
+
+### interactive investor's transactions
+
+The platform's "Transactions" page saved as a PDF is read by rule from its laid-out text
+(`src/server/ingest/ii-pdf.ts`, engine `ii-pdf`), over any number of pages, for a Trading, ISA or SIPP
+account and a Junior ISA. The page with no rows is read by the same heading checks ("An empty list of
+transactions", below), and neither goes to a model.
+
+- **It is read whole or not at all.** The heading must be exactly the page's own (title, name and
+  address in capitals ending on a postcode, account, when it was viewed, date range, currency), then the
+  eleven column headings. Every row must have each cell under its heading, or "n/a" where there is
+  nothing. An unknown line, a filter, cells run together or another currency's sign gives nothing, and
+  the document goes to a model as before.
+- **Every running balance must follow** from the one beside it by the row's debit or credit, to the
+  penny, oldest first or newest first; so must an opening or closing line. One that does not gives
+  nothing: no half-read page.
+- **Every page must be there.** Balances follow on one page of three as well as on all of them, so a page
+  number has to be that page's own, and its total the pages the file has ("Page 1 of 3" on a file of one gives nothing). A
+  page with no row on it (blank, or with only its number) is taken as having none only when `pdfimages` finds no picture on it.
+- **A row's date is the "Date" column**, the day the trade was made, never the day it settled. The
+  rest of the trade is kept with the row: `reference`, and in `attributes` the `settlementDate`,
+  `symbol`, `sedol`, `quantity` and `price` (in pounds, whether printed in pounds or pence;
+  `priceCurrency` when it is not the account's). The cells as printed are its `raw`.
+- **Its balance is the cash not invested** (`cash`, with `cashLedger`), never the account's value, which
+  is not on the page: no value is recorded from it.
+- **A wrapped description** is set by the table from the top of its row or level with its middle, so its
+  lines can come before the row's own. Which it is holds for the whole document; when a line could be
+  either row's, nothing is read.
+- **The account** is the number in the page's text, so it is never in doubt ("Account numbers", below).
+  It covers the date range printed, to the day before it was viewed when the range reaches that day,
+  which was not over (or to a row's own day, when one is dated then).
+- The app has no kind of account for a Junior ISA: the draft names it and asks which account it is.
+- A changed layout is a change to `ii-pdf.ts`, with an invented page in `tests/ii-pdf.test.ts`. Bump
+  `II_PDF_ENGINE_VERSION` when it changes what it reads.
 
 ## Documents and screenshots (read by a model)
 
@@ -208,11 +364,11 @@ is paid ([FORMULAS.md §17](FORMULAS.md), "Earned pay").
   stays in `figures.jsonl` and no longer counts. The draft says what it replaces, and is held back
   from "Commit all ready".
 
-### Reading everything (`extract-17`)
+### Reading everything (`extract-18`)
 
 The reader keeps every value a document prints when **Read everything a document prints** is on
 (Settings → Models & import; `settings.extraction.readEverything`). With it off, readings are
-`extract-11`. The gov.uk pages and payslip layouts read on this machine (above) are read in full
+`extract-13`, which keeps printed values only for an annual summary's headline totals. The gov.uk pages and payslip layouts read on this machine (above) are read in full
 either way. Six rules are added to the prompt (`prompt.ts`), each with its part of the schema:
 
 - **20. Payslips in full**, as the local readers keep them (`payslips.jsonl`): every payment and
@@ -261,6 +417,96 @@ either way. Six rules are added to the prompt (`prompt.ts`), each with its part 
 - With it on, documents an older reader read are listed as worth reading again (by version
   number).
 
+### Annual summaries
+
+A bank's or card's year in review gives totals (spent by category, spent, repaid) with no payment listed
+and no balance. Its payments are on the account's own statements, so there is nothing in it to record
+(`src/server/ingest/annual-summary.ts`; reader rule 18, `extract-13` and, reading everything,
+`extract-18`).
+
+- The reader calls it `annual_summary`, says what it sums up in `nothingToRecord`, and keeps its headline
+  totals in `printed` and in the account's `statedMoneyOut` and `statedMoneyIn`, with the period. It never makes
+  transactions, a balance or tax figures of them.
+- **It is always "Nothing new"**, to dismiss in one click. When the reader leaves out what it is, the
+  draft says so from its provider, period and totals. One with something to record (a balance, a
+  payment, interest) is read like any other document.
+- **Its totals are compared with what is recorded** for its account on the same days, in a note: "its
+  £2,054.75 out matches the 212 payments out recorded", or what they come to. That never holds it: a
+  refund, or a payment posted either side of the year, makes the two differ.
+- **It is read once only when its text shows that it is one** (`totalsOnly`, `ingest/pdf-grounding.ts`), as a
+  statement called a summary by mistake would be put aside with its payments. Every page has text, and it calls
+  itself a review or summary of a year or of spending. Every amount on it has its label beside it, and that label
+  is made only of the words of a headline total ("Total spent in 2025") or of a category of spending
+  ("Eating out"), with one at least of the first and two of the second; or it is one largest payment. What
+  it may have is listed, not what it may not: any other label (a shop's name, "Cash ISA", "Left to repay"), an
+  amount with none, a signed one, or one under a day, "Today" or "Yesterday" has it read again, as does a
+  scan. A new word for a category is a line in `CATEGORY_WORDS`.
+
+### Figures and the document's own text
+
+A PDF a bank makes has its words as text, so what a model reads from it is printed there. Each amount
+and day read is looked up in it (`src/server/ingest/pdf-grounding.ts`): every row's amount, balance after
+it and date; each account's opening and closing balance, its cash, its contribution figures and the balance's date; each tax
+figure.
+
+- **As it is printed**: with or without a currency sign, commas or spaces for thousands, "1.234,56", a
+  minus before or after or of any kind, parentheses, CR or DR, pence left off a whole number or in a
+  box of their own; days in any order, by name or number, with the year or without, or under their
+  month's heading. A day printed with no year is not of one the document rules out: "03 Sep" on a statement
+  for September 2026 is not 3 September 2025. The sign is not compared: a statement seldom prints it.
+- **What is not there is in doubt, and never changed.** A row says so (`uncertain`), an account's
+  section lists it (`notInText`, with a check on the review page), a tax figure is marked
+  (`notInText`). The document is then read again by the checking model, and what neither reading
+  finds there holds the import for you.
+- **Only where it can be.** Nothing is doubted when a page is a picture or nearly blank (under 40
+  characters), when the pages have under 80 characters each on average, when no amount is written on
+  them, or when the PDF has form fields (what was typed into them may not be in its text). Nor is a
+  nought (often a dash, or nothing), a timesheet's pay (which may be added up), or a payslip read in full (its
+  own arithmetic checks it).
+- **Where each is printed** is kept as `sourcePage` on rows, sections and tax figures, for a document read by rule
+  too, so the page can be shown beside it. Of several places with one amount, it is the one whose line
+  has the day, the balance or the words, and two rows of one amount take a place each. A tax figure's is on a
+  page that names who paid it, when several forms print the same amount.
+- **It saves a second reading** for rows with no balance or total to check them, when the text prints
+  every row in full on a line of its own (day, words, and the amount) and:
+  - **the sign is set against that amount**: "-" or "+" touching it or its currency sign ("-£12.34",
+    "£-12.34"), or CR or DR on its own after it. A dash with a space after it ("PAYROLL - £1,250.00"), a "+" on the
+    end of a name ("DISNEY+ £7.99") and an initial ("£650.00 C SMITH") are not. An amount with none does not say
+    which way money went, whatever the others print. On a debt (a card's bill prints a refund as "-£20.00") or an
+    account not known yet, "-" and "+" do not either: only CR and DR do. Nor does any sign on a page with
+    a column for money out and one for money in, where a reversal is signed against its column;
+  - **its day is certain**: the one day on its line, of the year printed with it, or of the only year it can be
+    of by the days the document prints with theirs (within 45 days of them);
+  - **every amount printed is one of those rows'**, or the balance after it. Another, with a day beside it or
+    not (a day printed once for its rows, a description over two lines, a total), could be a row the
+    reader left out; so could a line that begins with a day and says more, a signed number with no pence ("-3"),
+    or a number in a column of its own at the end of a line.
+
+  The import's record says so (`verification.textLayer`, with how many figures were looked up). A
+  balance on its own, and tax and contribution figures, are read twice as before: that a figure is
+  printed does not say it is the right one.
+
+An import already waiting is looked up when the app starts, unless you have changed its draft.
+
+### A PDF's pages
+
+The review page can show a PDF's pages as pictures beside what was read
+(`src/server/ingest/pdf-pages.ts`, with Poppler's `pdfinfo`, `pdftoppm` and `pdftotext`). All three are
+reads, by the import's id, open to any token that can read; none writes to `data/`.
+
+| Route | Gives |
+|---|---|
+| `GET /api/imports/:id/pages` | `{ pageCount, pages: [{ width, height }] }`, each page's size in points, upright as it is shown |
+| `GET /api/imports/:id/pages/:page` | the page (from 1) as a PNG at 150 dots an inch, at most 4,000 pixels long |
+| `GET /api/imports/:id/pages/:page/lines` | `{ page, lines: [{ x, y, w, h, text }] }`: each line of words and its place, as fractions (0 to 1) of the page's width and height from its top left. `?q=` keeps the lines with it in, spaces, commas and currency signs aside: an amount finds its row |
+
+A page that is not a whole number is refused (400); one the PDF does not have, a document that is not a
+PDF, or one whose file is gone (committed or discarded while its pages were drawn, too) is a 404; a PDF locked with a password or damaged is a 422. Pictures are
+drawn two at a time and kept in the work area (`pages/<import>/`) while the import waits; they go
+when it is committed, dismissed or discarded, and when the app starts. A committed import's pages are drawn
+from its archived document each time, and not kept. As with every answer under `/api`, no browser
+keeps them.
+
 ### Checking every figure
 
 `src/server/ingest/verify.ts`, after each Claude reading:
@@ -276,14 +522,14 @@ either way. Six rules are added to the prompt (`prompt.ts`), each with its part 
 3. **Otherwise the checking model reads the document again** (Settings → Models, `check-reading`: the
    the local model thinking by default; Opus for a document Claude read). That is when a check failed (balances that don't
    add up, wrong card signs, dates outside the period, rows the reader was unsure of, dropped
-   rows, an account number the PDF's own text does not print), or when some figures have nothing to be checked against:
-   - a feed screenshot with no balances;
+   rows, an account number, amount or date the PDF's own text does not print), or when some figures have nothing to be checked against:
+   - a feed screenshot with no balances (or a PDF's rows with none, unless its text prints each in full, signed, and nothing more, above);
    - a balance on its own;
    - contribution and allowance figures;
    - tax figures;
    - a timesheet's earned pay that its sheets do not confirm (above);
    - a reading that finds nothing to record (a second reader has to find nothing too, or the two
-     disagree and you are asked).
+     disagree and you are asked), but for an annual summary whose text shows totals and nothing else.
 4. **The two readings are compared figure by figure:**
    - each account's balances and dates, and its number when both give one;
    - every row's date, amount, pending flag and running balance;
@@ -356,7 +602,13 @@ on every import):
 - **Timesheets** (`extract-11`): earned pay for each period with work in it, holiday balances
   left out, and no tax year (above).
 - **Overlapping tiles.** Long scrolling screenshots are cut into overlapping tiles, and rows in the
-  overlaps are reported once.
+  overlaps are reported once. A reader can still give one twice, so on a screenshot read in parts a run
+  of rows with the same run straight after it (day, amount, words, and time when shown;
+  `overlappingRows`, `ingest/dedup.ts`) is looked at. With the same balance after each, and balances
+  around them that show each payment moving it once, it is one row read
+  twice, left out the second time with a note naming it. With different balances, it is two payments. With
+  no balances, or ones that do not show that (some lists print the day's closing balance on each of its rows, so two
+  coffees in a day have the same one), it is marked for you to check, and nothing is left out.
 - **Only this account's movements** (`extract-9`). Apps have lists with dates and amounts that are
   not the account's movements: a history of prizes, interest, dividends or bonuses, bond or
   certificate numbers, scheduled payments, payees. Such a list usually repeats what the account's
@@ -454,6 +706,9 @@ proposes its days (`emptyListSection`, `draft.ts`). One layout is known: interac
   lines before the postcode, in capitals, with none of the words a page's controls or list would
   have): other words in capitals there would be taken for an address. So it is never "ready to
   commit": its days are committed only from its review page, beside the PDF (`ImportService.commit`).
+- **It is read on this machine** (`ii-pdf`, above), with no model, when the page is known to have no picture
+  on it (`pdfimages`): its rows could be drawn as one, which its text does not show. With a picture, or no
+  way to tell, a model reads it. One a model read is checked as before:
 - **Every reading kept agrees** (`readsNothing`): no rows, holdings, amounts, tax figures, HMRC
   records, payslips or schedules, at most one account, no other provider, and nothing it says is
   printed that the page's text does not print. The same check is made as it is read, drafted again, and committed.
@@ -770,6 +1025,8 @@ the page shows it, and committing that is your answer. Nothing committed changes
       the ledger's.
     - The bank id, type, reference, other party, bank category, card, foreign amount, rate and fee;
       the merchant and other details key by key.
+    - That it settled: a payment recorded while it was pending is pending no more once a document shows
+      it settled. That mark is taken away; its date, amount and description stay as they were recorded.
     - Nothing from a pending row, or from a row a letter restates as several payments (step 5).
   - **What it is called there** is kept with the payment (`seenIn`, what that document said) and
     counts in working out its payee and category, on the review page and on commit: a statement's
@@ -857,6 +1114,8 @@ the page shows it, and committing that is your answer. Nothing committed changes
     you moved. Cash withdrawals are the exception: cash can go into a cash account of yours.
   - Among the rest, the best evidence wins, then the closest date. The busiest day links the same
     whichever statement arrives first.
+  - A link into a company's books that are locked is refused before anything is written, so a transfer is
+    recorded with both its sides or not at all: take the link away to commit the row by itself.
   - On commit both legs get a `transferGroup`, and money arriving in an ISA or pension becomes a
     `contribution`. A commit also links its new rows to other legs already stored (the other
     account's statement committed earlier), without recategorising anything else. Links already
@@ -1177,7 +1436,8 @@ import's page, the inbox, a restart half way. What keeps them apart (`ImportServ
 - **`draftRunId`** says which reading the draft's rows are from, when you kept your changes over a later
   one. A row's key is only its place in its reading, so links are then matched by the payment, and a
   section moved to another account is checked against it as it stands: nothing is taken from the
-  reading you did not use.
+  reading you did not use. `pastRunIds` keeps the ids of the readings it had, and a draft said to be from any
+  other is refused (400): its rows could not be checked against the import's.
 - **`readOptions`** keeps the engine, model, effort and thinking you asked for. An import still waiting
   its turn when the app stops is read that way when it starts again (the account it is pinned to is
   its `hintAccountId`). One it was in the middle of reading is marked failed, for you to read again:
@@ -1209,8 +1469,9 @@ click, not left looking failed or stuck (`src/server/ingest/novelty.ts`).
 
 - **Nothing to record.** The reader understood it and says what it shows (`nothingToRecord`, in
   its words), with no balance, rows, holdings, figures or schedules. A reading that found nothing and could not
-  say what the document is stays a document to look at ("Nothing was found to record").
-- **Not when it mentions recorded payments.** A reading with nothing to record whose printed values
+  say what the document is stays a document to look at ("Nothing read", below).
+- **Not when it mentions recorded payments** (but for an annual summary, which mentions them as its
+  totals and its largest purchase). A reading with nothing to record whose printed values
   or remarks give a date and an amount that a recorded payment is (exact amount, within 7 days)
   had no place for something real: an older reader kept a schedule only in its remarks. It is not
   "nothing new", and is held back with "it mentions … already recorded … read it again"
@@ -1253,9 +1514,18 @@ its stored reading as the app drafts now, with no Claude, so a newer app finds w
 no place for. The filing stays in History as it was. When the stored reading is not enough, "Read
 it again" on the review page reads the document afresh.
 
+### Nothing read
+
+A reading can find nothing at all and not say what the document is (`nothing extracted`). Its draft then
+has a section to fill in (`nothingRead`), so it is not a dead end with only another model to try: the
+account the document names or was uploaded to, else one to choose, with an empty balance dated by the
+document. Enter the balance it shows and commit, and it is recorded as yours. It sets no account up by
+itself, is never "ready to commit" or "nothing new" while it is empty, and changing the account keeps
+what you entered. A reading that found nothing is still read again by the checking model first.
+
 ## Reading a stored document again
 
-The reader improves (`PROMPT_VERSION`: `extract-4` … `extract-11`), and a document read by an earlier
+The reader improves (`PROMPT_VERSION`: `extract-4` … `extract-13`), and a document read by an earlier
 version may hold something it missed or misread. A CSV whose columns were worked out automatically
 may have been read with the wrong ones, and a layout may fit it now. A committed document can be
 read again from its page (Import → History → the document → *Read it again*). The Import page lists

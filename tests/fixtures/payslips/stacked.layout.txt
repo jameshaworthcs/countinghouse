@@ -1,0 +1,22 @@
+Payslip
+
+Employer: Larchwood Data Ltd                              Pay Date: 28 Aug 2026
+Employee: A N Other                                       Tax Code: 1257L M1
+NI Number: QQ 12 34 56 C                                  NI Category: A
+PAYE Reference: 123/AB456                                 Payroll Number: 50021
+Pay Period: 01/08/2026 - 31/08/2026                        Pay Frequency: Monthly
+Earnings                  Hours       Rate           This Period         Year to Date
+Basic Pay                                                      2,500.00               12,500.00
+Overtime                       4.00          25.00               100.00                  100.00
+Total Earnings                                                 2,600.00               12,600.00
+Deductions                               This Period                 Year to Date
+PAYE Tax                                                     290.40                     1,452.00
+Employee NI                                                  124.16                       620.80
+Employee Pension                                             130.00                       650.00
+Student Loan Plan 2                                           20.00                       100.00
+Total Deductions                                             564.56                     2,822.80
+Employer Contributions                        This Period              Year to Date
+Employer NI                                                   300.10                    1,500.50
+Employer Pension                                               78.00                      390.00
+Net Pay                                                                                 2,035.44
+

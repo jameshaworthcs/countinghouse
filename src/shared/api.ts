@@ -962,6 +962,22 @@ export interface LinkCandidate {
 /** One import, as the review page has it. */
 export type ImportView = PendingImport & { links?: Record<string, DraftLinkView> };
 
+/** `GET /imports/:id/pages`: a PDF's pages, each with its size in points, upright as it is shown. */
+export interface ImportPagesResponse {
+  pageCount: number;
+  pages: { width: number; height: number }[];
+}
+
+/**
+ * `GET /imports/:id/pages/:page/lines` (`?q=` keeps the lines with it in): the lines of words on a page
+ * and where each is, as fractions (0 to 1) of the page's width and height from its top left, to lay over
+ * the picture of it (`/imports/:id/pages/:page`).
+ */
+export interface ImportPageLinesResponse {
+  page: number;
+  lines: { x: number; y: number; w: number; h: number; text: string }[];
+}
+
 /** The imports waiting for review (committed ones are paged through `ImportHistoryResponse`). */
 export interface ImportListResponse {
   pending: PendingImport[];

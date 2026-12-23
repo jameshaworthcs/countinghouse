@@ -4004,3 +4004,20 @@ has a test of the case it gave.
 - **A period statement printing an ISIN still yields to its payment's own ISIN and withholding tax**, so a
   single US payment's foreign tax credit relief is never dropped, and a skipped foreign-ISIN statement over an
   unlabelled payment puts its check note on that country's SA106 row rather than TR 3 box 4.
+
+## 2026-12-23: What a PDF prints checks what is read from it
+
+- **Every amount, balance and day a model reads from a PDF is looked up in the PDF's own text.** One
+  that is not there is marked and read again, never changed. Scans, forms and pages with no amounts
+  raise no doubt.
+- **It replaces a second reading only where nothing is left to check:** rows with no balances that the
+  text prints in full with unambiguous signs and years, and a year in review whose labels are known totals
+  or spending categories. A balance on its own and tax figures are still read twice: that a figure is
+  printed does not say it is the right one.
+- **More documents are read by rule, each whole or not at all:** interactive investor's transactions
+  (when every page is present and no image hides rows), P60, P45, SA302, tabled payslips, and Freetrade's,
+  Vanguard's and AJ Bell's lists. Each must pass its own arithmetic, else it goes to the model or the
+  column mapping. An engine asked for by name still reads any of them.
+- **An investment row is dated by its trade day**, with the settlement day beside it, and a running
+  balance on such a list is cash, never the account's value.
+- **A reading that finds nothing gives a section to fill in**, not a dead end.

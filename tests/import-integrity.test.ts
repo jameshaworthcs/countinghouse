@@ -520,7 +520,7 @@ describe('imports waiting, when several things happen at once', () => {
       await readAgainAs(b, ['2026-09-02', 12.34, 'INTEREST'], ['2026-09-03', 500, 'CREDIT 7781']);
       // Your rows are from the reading before: s0-t0 is the £500 there, and the interest here.
       expect(rows(b)[0]!.amount).toBe(12.34);
-      await svc.updateDraft(b, mine.draft!, { revision: of(b).revision, runId: 'run_before' });
+      await svc.updateDraft(b, mine.draft!, { revision: of(b).revision, runId: mine.runId ?? '' });
       expect(rows(b).map((t) => [t.amount, t.pendingLink?.importId])).toEqual([[500, a]]);
       expect(rows(a)[0]!.pendingLink).toEqual({ importId: b, key: rows(b)[0]!.key });
     });
@@ -736,7 +736,7 @@ describe('imports waiting, when several things happen at once', () => {
       await readAgainAs(b, ['2026-09-03', 51, 'FASTER PAYMENT IN']);
       expect(rows(a)[0]!.pendingLink).toBeUndefined();
       const yours = { ...mine.draft!, sections: mine.draft!.sections.map((s) => ({ ...s, transactions: [...s.transactions, { ...s.transactions[0]!, key: 's0-t9', category: 'gifts', categorisedBy: 'user' as const }] })) };
-      await svc.updateDraft(b, yours, { revision: of(b).revision, runId: 'run_before' });
+      await svc.updateDraft(b, yours, { revision: of(b).revision, runId: mine.runId ?? '' });
       const [kept, byYou] = rows(b);
       expect(kept!.categorisedBy).not.toBe('transfer');
       for (const k of ['pendingLink', 'transferMatchBy', 'counterpartyAccountId']) expect(kept).not.toHaveProperty(k);
@@ -1273,7 +1273,7 @@ describe('what an agent token may do to an import waiting', () => {
       ['a link again', () => send('POST', link, { transactionId: paid.id }), 200],
       ['a link taken away', () => send('DELETE', link), 200],
       ['a link', () => send('POST', link, { transactionId: paid.id }), 200],
-      ['rows said to be from another reading, linked', () => send('PUT', `/${b.id}/draft`, { runId: 'run_made_up', draft: extra() }), 200],
+      ['rows said to be from another reading, linked', () => send('PUT', `/${b.id}/draft`, { runId: 'run_made_up', draft: extra() }), 400],
       ['drafted again', () => send('POST', `/${b.id}/refresh`), 200],
       ['a link', () => send('POST', link, { transactionId: paid.id }), 200],
       ['another account chosen', () => send('POST', `/${b.id}/hint`, { accountId: 'current' }), 200],
@@ -1308,7 +1308,7 @@ describe('what an agent token may do to an import waiting', () => {
     const svc = app.ctx.imports;
     const rec = await upload('current', -500);
     await app.ctx.store.addTransactions([{ id: 'tx_00000000000000f1', accountId: 'saver', date: '2026-09-02', amount: 500, currency: 'GBP', description: 'CREDIT', source: {}, createdAt: stamp }], 'test');
-    const { draft, revision } = structuredClone(rec);
+    const { draft, revision, runId } = structuredClone(rec);
     const [s0] = draft!.sections;
     const made = { ...s0!.transactions[0]!, transferMatch: 'tx_00000000000000f1', transferMatchBy: 'user' as const };
     for (const sections of [[{ ...s0!, transactions: [...s0!.transactions, { ...made, key: 's0-t7' }] }], [{ ...s0!, transactions: [...s0!.transactions, made] }], [s0!, { ...s0!, key: 's7', transactions: [] }], [s0!, s0!]]) {
@@ -1316,8 +1316,10 @@ describe('what an agent token may do to an import waiting', () => {
       await expect(svc.commit(rec.id, { ...draft!, sections })).rejects.toMatchObject({ status: 400 });
     }
     expect(svc.getPending(rec.id)!.revision).toBe(revision);
-    // On rows from another reading, which cannot be checked here, no link that is sent is taken.
-    const kept = await svc.updateDraft(rec.id, { ...draft!, sections: [{ ...s0!, transactions: [{ ...made, key: 's0-t7' }, { ...s0!.transactions[1]!, transferMatch: 'tx_00000000000000f1' }] }] }, { runId: 'run_before' });
+    // On rows from an earlier reading, which cannot be checked here, no link that is sent is taken.
+    await svc.reprocess(rec.id);
+    await until(() => (svc.getPending(rec.id)!.status === 'review' ? true : undefined), 'read again');
+    const kept = await svc.updateDraft(rec.id, { ...draft!, sections: [{ ...s0!, transactions: [{ ...made, key: 's0-t7' }, { ...s0!.transactions[1]!, transferMatch: 'tx_00000000000000f1' }] }] }, { runId });
     for (const t of kept.draft!.sections[0]!.transactions) for (const k of ['transferMatch', 'transferMatchBy', 'pendingLink']) expect(t).not.toHaveProperty(k);
   });
 });

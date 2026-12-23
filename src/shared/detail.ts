@@ -8,7 +8,8 @@
 //   card was used; the export, when it cleared), with that day's time;
 // - its time, bank id, type, reference, other party, merchant, bank category, card, foreign amount,
 //   rate and fee;
-// - the balance after it, only when both date it the same day (a running balance is the ledger's).
+// - the balance after it, only when both date it the same day (a running balance is the ledger's);
+// - that it settled, when it was recorded while still pending.
 // A field the record already has is never replaced. Where the document says something else, the
 // difference is shown, and kept with the record of what the document added; nothing changes.
 
@@ -66,6 +67,7 @@ export function detailToAdd(shown: Shown, recorded: Recorded): DetailAdded {
   const fields: DetailFields = {};
   const differs: Difference[] = [];
   if (shown.pending) return { fields, differs };
+  if (recorded.pending) fields.pending = false;
   const d = shown.detail ?? {};
   const set = fields as Record<string, unknown>;
   const fill = <K extends keyof DetailFields>(field: K, here: DetailFields[K] | undefined, have: DetailFields[K] | undefined, same: (a: NonNullable<DetailFields[K]>, b: NonNullable<DetailFields[K]>) => boolean) => {
@@ -136,6 +138,12 @@ export function fillIn(recorded: Recorded, fields: DetailFields): { patch: Parti
   const entries = (Object.entries(fields) as [DetailField, unknown][]).sort(([a], [b]) => DETAIL_FIELDS.indexOf(a) - DETAIL_FIELDS.indexOf(b));
   for (const [k, v] of entries) {
     if (v === undefined) continue;
+    if (k === 'pending') {
+      if (!recorded.pending) continue;
+      patch.pending = undefined;
+      added.push(k);
+      continue;
+    }
     if (k === 'merchant' || k === 'attributes') {
       const have = (recorded[k] ?? {}) as Record<string, unknown>;
       const fresh = Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([key]) => have[key] === undefined));
@@ -202,6 +210,7 @@ export const DETAIL_LABELS: Record<DetailField, string> = {
   exchangeRate: 'Exchange rate',
   fee: 'Fee',
   attributes: 'Other details',
+  pending: 'Status',
 };
 
 const DIFFERENCE_LABELS: Record<string, string> = { description: 'Description', date: 'Date', ...DETAIL_LABELS };
@@ -211,6 +220,7 @@ export function describeDetail(fields: DetailFields, currency = 'GBP'): { label:
   const out: { label: string; value: string }[] = [];
   if (fields.transactionDate) out.push({ label: DETAIL_LABELS.transactionDate, value: `${formatDate(fields.transactionDate)}${fields.transactionTime ? ` at ${fields.transactionTime.slice(0, 5)}` : ''}` });
   else if (fields.transactionTime) out.push({ label: DETAIL_LABELS.transactionTime, value: fields.transactionTime.slice(0, 5) });
+  if (fields.pending === false) out.push({ label: DETAIL_LABELS.pending, value: 'Settled (recorded while it was pending)' });
   if (fields.time) out.push({ label: DETAIL_LABELS.time, value: fields.time.slice(0, 5) });
   for (const k of ['counterpartyName', 'type', 'reference', 'bankCategory', 'sourceId'] as const) if (fields[k]) out.push({ label: DETAIL_LABELS[k], value: fields[k] });
   if (fields.merchant) {
@@ -251,6 +261,7 @@ export function fieldsInWords(added: DetailField[]): string {
     exchangeRate: 'the exchange rate',
     fee: 'the fee',
     attributes: 'other details',
+    pending: 'that it settled',
   };
   // The day and its time read as one.
   const list = added.includes('transactionDate') ? added.filter((f) => f !== 'transactionTime') : added;

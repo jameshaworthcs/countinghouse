@@ -3,7 +3,7 @@
 // drift apart. Everything here is invented: names, numbers and references.
 
 import type { AccountType, FigureKind, TermsRateApplies } from '../src/shared/schema';
-import { appActivityHtml, appHoldingHtml, appListHtml, appOverviewHtml, appTabbedHtml, dayName, fmtDate, gbp, simpleDocHtml, statementHtml, type AppRow, type Brand, type StatementSection } from './render';
+import { appActivityHtml, appHoldingHtml, appListHtml, appOverviewHtml, appTabbedHtml, dayName, fmtDate, gbp, iiTransactionsHtml, simpleDocHtml, statementHtml, type AppRow, type Brand, type StatementSection } from './render';
 
 export interface ExpectedTx {
   date: string;
@@ -82,7 +82,8 @@ export interface EvalCase {
   id: string;
   title: string;
   tags: string[];
-  file: { name: string; kind: 'pdf' | 'png' | 'csv'; html?: string; text?: string };
+  /** `scan`: a PDF of a picture of the page, with no text in it. */
+  file: { name: string; kind: 'pdf' | 'png' | 'csv'; html?: string; text?: string; scan?: boolean };
   expected: Expected;
   /** Cases in a group share one store and run in order; each is committed before the next. */
   group?: string;
@@ -1137,5 +1138,129 @@ export function buildCases(): EvalCase[] {
       },
     });
   }
+
+  // ── Documents a scan, a form or a page of totals makes hard (docs/INGESTION.md) ──
+  {
+    const rows = withBalances(812.4, currentAccountRows(91, '2026-05-01', '2026-05-14', 'barclays', { perDay: 0.6 }));
+    const closing = sum(812.4, rows);
+    cases.push({
+      id: 'pdf-scanned-statement',
+      title: 'A paper bank statement put through a scanner: a PDF with no text in it',
+      tags: ['pdf', 'statement', 'scan'],
+      file: { name: 'scan0007.pdf', kind: 'pdf', scan: true, html: statementHtml(brand('Barclays', '#00aeef', 'Statements, PO Box 7, Exampleton'), 'Your Barclays Bank Account statement', CUSTOMER, [{ title: 'Barclays Bank Account', accountLine: 'Sort code 20-32-06 · Account number ****7302', period: ['2026-05-01', '2026-05-14'], opening: 812.4, closing, rows: rows.map((t) => ({ date: t.date, description: t.text, amount: t.amount, balanceAfter: t.balanceAfter })), columns: 'out-in', dateStyle: 'd-mon', balances: 'every' }]) },
+      expected: { sections: [{ account: 'barclays-current', periodStart: '2026-05-01', periodEnd: '2026-05-14', openingBalance: 812.4, balance: closing, transactions: exp(rows, { balances: 'every' }) }] },
+    });
+  }
+  {
+    // Its number is all easily confused digits, and two more like it are printed beside it.
+    const rows = withBalances(1530.55, currentAccountRows(92, '2026-06-01', '2026-06-12', 'hsbc', { perDay: 0.8 }));
+    const closing = sum(1530.55, rows);
+    cases.push({
+      id: 'pdf-account-number-alike',
+      title: 'A statement whose account number is easily misread, with numbers like it beside it',
+      tags: ['pdf', 'statement', 'account-number'],
+      file: {
+        name: '2026-06-12_Statement.pdf',
+        kind: 'pdf',
+        html: statementHtml(brand('HSBC', '#db0011', 'Statements, PO Box 8, Exampleton'), 'Your HSBC Advance details', CUSTOMER, [{ title: 'HSBC Advance', accountLine: 'Sort code 40-18-11 · Account number ****1188', period: ['2026-06-01', '2026-06-12'], opening: 1530.55, closing, rows: rows.map((t) => ({ date: t.date, description: t.text, amount: t.amount, balanceAfter: t.balanceAfter, ...(t.type ? { type: t.type } : {}) })), columns: 'out-in', dateStyle: 'd-mon-yy', balances: 'every', showTypeColumn: true }], 'Your overdraft agreement number is ****1138. Quote ****8811 when you call us.'),
+      },
+      expected: { sections: [{ account: 'hsbc-current', periodStart: '2026-06-01', periodEnd: '2026-06-12', openingBalance: 1530.55, balance: closing, transactions: exp(rows, { balances: 'every' }) }] },
+    });
+  }
+  cases.push({
+    id: 'pdf-p45',
+    title: 'P45 from a job left in August 2026: its pay and tax to that day',
+    tags: ['pdf', 'figures', 'tax'],
+    file: {
+      name: 'P45 Acme Analytics.pdf',
+      kind: 'pdf',
+      html: simpleDocHtml(brand('P45 Part 1A', '#333333', 'Copy for employee'), 'Details of employee leaving work', [
+        { rows: [['Employer PAYE reference', '123 / AB456'], ['Employee’s National Insurance number', 'QQ ** ** ** C'], ['Surname or family name', 'TAYLOR'], ['Leaving date DD MM YYYY', '28 08 2026'], ['Tax Code at leaving date', '1257L'], ['Month number', '5']] },
+        { heading: 'Last entries on P11 Deductions Working Sheet', rows: [['Total pay to date', '£ 24,150.00'], ['Total tax to date', '£ 3,782.40']] },
+        { heading: 'This employment pay and tax. Leave blank if the Tax Code is cumulative', rows: [['Total pay in this employment', ''], ['Total tax in this employment', '']] },
+        { rows: [['Works number/Payroll number and Department or branch (if any)', '50021']] },
+        { text: 'Employer name and address' },
+        { text: 'Acme Analytics Ltd' },
+        { text: '9 Quay Street, Exampleton' },
+      ]),
+    },
+    expected: {
+      sections: [],
+      figures: [
+        { kind: 'gross_pay', amount: 24150, taxYear: '2026/27' },
+        { kind: 'tax_deducted', amount: 3782.4, taxYear: '2026/27' },
+      ],
+    },
+  });
+  cases.push({
+    id: 'pdf-p11d',
+    title: 'P11D for 2025/26: private medical cover as a benefit in kind',
+    tags: ['pdf', 'figures', 'tax'],
+    file: {
+      name: 'P11D 2025-26.pdf',
+      kind: 'pdf',
+      html: simpleDocHtml(brand('P11D Expenses and benefits', '#333333', 'Year ended 5 April 2026'), 'P11D: expenses and benefits 2025 to 2026', [
+        { rows: [['Employer name', 'Acme Analytics Ltd'], ['Employer PAYE reference', '123/AB456'], ['Employee name', 'Alex Taylor'], ['Works number', '50021']] },
+        { heading: 'I  Private medical treatment or insurance', table: { head: ['Cost to you', 'Amount made good or from which tax deducted', 'Cash equivalent (1A)'], rows: [['£742.00', '£0.00', '£742.00']], numeric: [0, 1, 2] } },
+        { text: 'You need the total of the benefits above to fill in your tax return. Keep this form safe.' },
+      ]),
+    },
+    expected: { sections: [], figures: [{ kind: 'benefit_in_kind', amount: 742, taxYear: '2025/26' }] },
+  });
+  cases.push({
+    id: 'pdf-dividend-voucher',
+    title: 'A dividend voucher from a share registrar: the dividend, not the holding’s worth',
+    tags: ['pdf', 'figures', 'tax'],
+    file: {
+      name: 'Dividend confirmation.pdf',
+      kind: 'pdf',
+      html: simpleDocHtml(brand('Example Registrars', '#4b2e83', 'The Pavilions, Bridgwater Road, Exampleton'), 'Dividend confirmation: Halden Foods plc', [
+        { rows: [['Shareholder', 'Mx Alex Taylor'], ['Payment date', '18 June 2026'], ['Record date', '22 May 2026'], ['Class of share', 'Ordinary shares of 10p each']] },
+        { heading: 'Final dividend for the year ended 31 March 2026', table: { head: ['Shares held', 'Pence per share', 'Dividend payable'], rows: [['1,240', '6.80', '£84.32']], numeric: [0, 1, 2] } },
+        { text: 'Paid to the bank account you gave us. No tax is taken from dividends: you may have tax to pay on them if they are more than your dividend allowance.' },
+      ]),
+    },
+    expected: { sections: [], figures: [{ kind: 'dividends_paid', amount: 84.32, taxYear: '2026/27' }] },
+  });
+  {
+    // Newest first, over two pages, with descriptions that wrap: trades settle two days after they are made.
+    const money = (v: number) => gbp(v);
+    const items: { date: string; symbol?: string; sedol?: string; quantity?: number; price?: number; description: string; reference?: string; amount: number }[] = [];
+    let n = 0;
+    for (let m = 1; m <= 9; m++) {
+      const mm = String(m).padStart(2, '0');
+      items.push({ date: `2026-${mm}-03`, description: 'SUBSCRIPTION BY DIRECT DEBIT', reference: `S${41000 + n++}`, amount: 400 });
+      items.push({ date: `2026-${mm}-05`, symbol: 'EXWL', sedol: 'B0ZZZ01', quantity: 3, price: 118.4, description: 'EXAMPLE FUNDS PLC WORLD EQUITY INDEX UCITS ETF USD ACCUMULATING', reference: `T${52000 + n++}`, amount: -355.2 });
+      if (m % 3 === 0) items.push({ date: `2026-${mm}-16`, symbol: 'HLDN', sedol: 'B0ZZZ12', quantity: 210, description: 'DIV 210 HALDEN FOODS PLC ORD 10P', reference: `D${63000 + n++}`, amount: pounds(pence(210 * 0.068)) });
+      items.push({ date: `2026-${mm}-28`, description: 'GROSS INTEREST', amount: pounds(18 + m) });
+    }
+    const rows = withBalances(120, items);
+    const cells = [...rows].reverse().map((t) => {
+      const settled = t.quantity && t.price ? addDays(t.date, 2) : t.date;
+      return [fmtDate(t.date, 'dd/mm/yyyy'), fmtDate(settled, 'dd/mm/yyyy'), t.symbol ?? 'n/a', t.sedol ?? 'n/a', t.quantity ? String(t.quantity) : 'n/a', t.price ? money(t.price) : 'n/a', t.description, t.reference ?? 'n/a', t.amount < 0 ? money(-t.amount) : 'n/a', t.amount > 0 ? money(t.amount) : 'n/a', money(t.balanceAfter)];
+    });
+    cases.push({
+      id: 'pdf-ii-transactions',
+      title: 'interactive investor’s transactions over several pages: trade dates, and cash that is not the account’s value',
+      tags: ['pdf', 'investments', 'transactions'],
+      file: { name: 'Transactions.pdf', kind: 'pdf', html: iiTransactionsHtml({ account: '1234567 - ISA', viewed: '01/10/2026 9:05 am', range: '01/01/2026 to 30/09/2026', currency: 'GBP', rows: cells }) },
+      expected: { sections: [{ account: { new: 'stocks_isa', last4: '4567' }, periodStart: '2026-01-01', periodEnd: '2026-09-30', openingBalance: 120, cash: rows.at(-1)!.balanceAfter, noValue: true, transactions: rows.map((t) => ({ date: t.date, amount: t.amount, description: t.description, balanceAfter: t.balanceAfter })) }] },
+    });
+  }
+  cases.push({
+    id: 'pdf-annual-summary',
+    title: 'A card’s year in review: totals by category, with nothing to record',
+    tags: ['pdf', 'nothing-new', 'summary'],
+    file: {
+      name: 'Your 2025 in review.pdf',
+      kind: 'pdf',
+      html: simpleDocHtml(brand('Barclaycard', '#00395d', 'Card ending 6621'), 'Your year in review: 1 January 2025 to 31 December 2025', [
+        { heading: 'Your year at a glance', rows: [['Total spent', '£9,412.66'], ['Total repayments', '£9,380.00'], ['Purchases made', '412'], ['Cashback earned', '£23.53']] },
+        { heading: 'Where it went', table: { head: ['Category', 'Purchases', 'Total', 'Share'], rows: [['Groceries', '143', '£3,204.18', '34%'], ['Eating out', '121', '£1,866.40', '20%'], ['Travel', '64', '£2,190.75', '23%'], ['Shopping', '58', '£1,527.33', '16%'], ['Bills', '26', '£624.00', '7%']], numeric: [1, 2, 3] } },
+        { text: 'This summary adds up the purchases on your monthly statements. It is not a statement, and shows no balance.' },
+      ]),
+    },
+    expected: { sections: [], nothingNew: true },
+  });
   return cases;
 }

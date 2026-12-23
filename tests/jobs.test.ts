@@ -82,7 +82,7 @@ describe('HMRC’s pages, uploaded', () => {
   withPdf('reads the page on this machine, sets up its job, and keeps each payment once', async () => {
     const page = (await fixture('taxable-income-employer.raw.txt')).split('\n');
     const rec = await upload('larchwood.pdf', page);
-    expect(rec.extraction).toMatchObject({ engine: 'govuk', engineVersion: 'govuk-1' });
+    expect(rec.extraction).toMatchObject({ engine: 'govuk', engineVersion: 'govuk-2' });
     expect(rec.draft!.jobs).toEqual([{ key: 'j0', employer: 'LARCHWOOD DATA LIMITED', target: { mode: 'new', employment: { id: 'larchwood-data', employer: 'LARCHWOOD DATA LIMITED' } } }]);
     expect(rec.draft!.hmrc!.map((h) => [h.record.type, h.include, h.jobKey])).toEqual([...Array.from({ length: 5 }, () => ['payment', true, 'j0']), ['employment', true, 'j0']]);
     expect((await req(`/api/imports/${rec.id}/commit`, { method: 'POST', headers: CSRF })).status).toBe(200);

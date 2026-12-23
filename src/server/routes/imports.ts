@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import type { ImportHistoryResponse, ImportListResponse, ImportView } from '../../shared/api';
+import type { ImportHistoryResponse, ImportListResponse, ImportPageLinesResponse, ImportPagesResponse, ImportView } from '../../shared/api';
 import { isModelEngine } from '../../shared/providers';
 import { CsvProfileSchema, DraftSchema, DraftSectionSchema, ExtractionEnginePreferenceSchema, SlugSchema, type Draft, type ImportRecord } from '../../shared/schema';
 import { EFFORTS } from '../../shared/tasks';
@@ -303,6 +303,36 @@ export function importRoutes(ctx: AppContext): Hono {
     if (detectKind(rec.document.fileName, bytes) !== 'xlsx') throw new StoreError('Not a spreadsheet', 404);
     const { rows, sheet, sheets } = await sheetRowsSafe(bytes, c.req.query('sheet') || undefined);
     return c.json({ sheet, sheets, rows: rows.slice(0, 500), total: rows.length });
+  });
+
+  // ─── A PDF's pages, for side-by-side review (ingest/pdf-pages.ts): reading only, by id ───────
+
+  /** `:page`: a whole number from 1. Whether the document has it is for the service to say (404). */
+  const pageParam = (c: Context): number => {
+    const page = c.req.param('page') ?? '';
+    if (!/^[1-9]\d{0,5}$/.test(page)) throw new StoreError('page: a whole number, from 1', 400);
+    return Number(page);
+  };
+
+  /** How many pages the PDF has, and each one's size in points. 404 when it is not a PDF. */
+  app.get('/:id/pages', async (c) => {
+    const body: ImportPagesResponse = await svc.pdfPages(c.req.param('id'));
+    return c.json(body);
+  });
+
+  /** One page as a PNG, at 150 dots an inch. (security.ts has every answer under /api kept by no browser.) */
+  app.get('/:id/pages/:page', async (c) => {
+    const png = await svc.pageImage(c.req.param('id'), pageParam(c));
+    return new Response(new Uint8Array(png), { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=300' } });
+  });
+
+  /** The lines of words on a page and where each is, or (`?q=`) those with it in: to mark what was read. */
+  app.get('/:id/pages/:page/lines', async (c) => {
+    const page = pageParam(c);
+    const q = c.req.query('q');
+    if (q !== undefined && q.length > 200) throw new StoreError('q: at most 200 characters', 400);
+    const body: ImportPageLinesResponse = { page, lines: await svc.pageLines(c.req.param('id'), page, q) };
+    return c.json(body);
   });
 
   /** The original document, for side-by-side review. */

@@ -103,6 +103,14 @@ export function sectionChecks(section: DraftSection, ctx: CheckContext): ReviewC
       detail: `A number was read as ending ${section.numberNotPrinted}. It may be misread, or be in a picture or written in by hand, so it was not used to choose the account. Check the account against the document.`,
     });
   }
+  if (section.notInText?.length) {
+    out.push({
+      id: 'not-in-text',
+      status: 'warn',
+      title: `${section.notInText.length === 1 ? 'A figure isn’t' : `${section.notInText.length} figures aren’t`} in the document’s own text`,
+      detail: `The document’s text does not print ${section.notInText.join(', ')}. ${section.notInText.length === 1 ? 'It' : 'Each'} may be misread, or be in a picture: check against the document.`,
+    });
+  }
   // Rows from before the account opened or after it closed: another account's (one it carries on
   // from, under the same number), or a misread date.
   const early = rows.filter((t) => t.include && ctx.openedOn !== undefined && t.date < ctx.openedOn);

@@ -1363,6 +1363,7 @@ A warning holds an import back from bulk commit:
 | Check | Warns when |
 |---|---|
 | Account number | the last four digits read are not in the PDF's own text ([INGESTION.md](INGESTION.md), "Account numbers") |
+| Not in the text | a balance, contribution figure or balance date read from a PDF whose own text does not print it (`notInText`) |
 | Balances | the reconciliation above fails (the rows breaking a running balance are marked) |
 | Totals | Σ settled money in or money out ≠ the totals printed on the statement, to the penny |
 | Period | a row is dated outside the statement's printed period (not for exports, whose period is their first and last rows) |

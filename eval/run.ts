@@ -35,7 +35,7 @@ import { defaultCategories } from '../src/shared/categories';
 import type { ImportRecord, Settings } from '../src/shared/schema';
 import { isInferenceAlias, type TaskEngine } from '../src/shared/tasks';
 import { buildCases, EVAL_ACCOUNTS, type EvalCase } from './cases';
-import { renderPdf, renderPng } from './render';
+import { renderPdf, renderPng, renderScan } from './render';
 import { scoreCase, type CaseScore, type Tally } from './score';
 
 const argv = process.argv.slice(2);
@@ -52,7 +52,7 @@ async function renderAll(cases: EvalCase[]): Promise<Map<string, Buffer>> {
   const browser = needsBrowser ? await puppeteer.launch({ executablePath: process.env.CHROME_BIN ?? '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox', '--disable-gpu'] }) : null;
   try {
     for (const c of cases) {
-      const bytes = c.file.kind === 'csv' ? Buffer.from(c.file.text!, 'utf8') : c.file.kind === 'pdf' ? await renderPdf(browser!, c.file.html!) : await renderPng(browser!, c.file.html!);
+      const bytes = c.file.kind === 'csv' ? Buffer.from(c.file.text!, 'utf8') : c.file.scan ? await renderScan(browser!, c.file.html!) : c.file.kind === 'pdf' ? await renderPdf(browser!, c.file.html!) : await renderPng(browser!, c.file.html!);
       files.set(c.id, bytes);
     }
   } finally {

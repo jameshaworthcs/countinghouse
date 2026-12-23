@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { commitDraft } from '../src/server/ingest/commit';
 import { buildDraft, draftIsClean } from '../src/server/ingest/draft';
 import { Store } from '../src/server/store';
+import { coveredSpans } from '../src/shared/coverage';
 import { sectionChecks } from '../src/shared/review';
 import { ExtractionSchema, type ImportRecord, type Transaction } from '../src/shared/schema';
 
@@ -113,10 +114,19 @@ describe('a statement period in which nothing moved', () => {
   });
 
   it('is nothing to import without printed totals of nothing, or from a picture of a list', () => {
-    expect(draftOf(empty({ statedMoneyIn: null, statedMoneyOut: null }), 'current').sections).toEqual([]);
-    expect(draftOf(empty({ statedMoneyOut: 12 }), 'current').sections).toEqual([]);
-    expect(draftOf(empty(), 'current', { ...pdf, fileName: 'IMG_0001.png', mediaType: 'image/png' }).sections).toEqual([]);
-    expect(draftOf({ ...empty(), documentType: 'other' }, 'current').sections).toEqual([]);
+    // Only a section for you to fill in, which covers no days and records nothing as it is.
+    const read = [
+      draftOf(empty({ statedMoneyIn: null, statedMoneyOut: null }), 'current'),
+      draftOf(empty({ statedMoneyOut: 12 }), 'current'),
+      draftOf(empty(), 'current', { ...pdf, fileName: 'IMG_0001.png', mediaType: 'image/png' }),
+      draftOf({ ...empty(), documentType: 'other' }, 'current'),
+    ];
+    for (const draft of read) {
+      expect(draft.sections).toEqual([expect.objectContaining({ nothingRead: true, transactions: [], holdings: [] })]);
+      expect(draft.sections[0]!.balance).toBeUndefined();
+      expect(coveredSpans(draft)).toEqual([]);
+      expect(draftIsClean(draft).reasons).toContain('nothing extracted');
+    }
   });
 });
 

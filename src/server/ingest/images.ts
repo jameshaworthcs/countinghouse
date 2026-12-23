@@ -162,6 +162,9 @@ export interface PreparedImages {
   height: number;
 }
 
+/** Is a screenshot this tall read in overlapping parts (`prepareImage`)? */
+export const readInParts = (size: { width: number; height: number }) => size.height / size.width > 2.4;
+
 /**
  * Write model-ready PNGs into `outDir`. Tall screenshots (height > 2.4 × width) are split into
  * overlapping tiles about 1.6 × width tall, so text is not shrunk into illegibility.
@@ -187,7 +190,7 @@ export async function prepareImage(bytes: Buffer, outDir: string, baseName = 'pa
     height = m2.height ?? height;
   }
   const normalised = await image.png().toBuffer();
-  if (height / width <= 2.4) {
+  if (!readInParts({ width, height })) {
     const file = path.join(outDir, `${baseName}-1.png`);
     await writeFile(file, normalised);
     return { files: [file], tiled: false, width, height };

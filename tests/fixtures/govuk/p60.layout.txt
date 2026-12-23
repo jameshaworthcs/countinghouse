@@ -1,0 +1,26 @@
+P60 End of Year Certificate
+Tax year to 5 April 2026
+
+ Employee’s details
+ Surname                                                      OTHER
+ Forenames or initials                                        AN
+ National Insurance number                                    QQ 12 34 56 C
+ Works/payroll number                                                                  50021
+ Pay and Income Tax details                      Pay                 Tax deducted
+                                                 £p                  £p
+ In previous employment(s)                       1,000 00            0 00
+ In this employment                              30,000 00           3,286 00
+ Total for year                                  31,000 00           3,286 00
+ Final tax code                                  1257L
+ NIC       Earnings at the Earnings above the    Earnings above the     Employee’s
+ table     Lower           LEL, up to and        PT, up to and          contributions due on
+ letter    Earnings Limit including the Primary including the Upper     all earnings above
+           (LEL)           Threshold (PT)        Earnings Limit (UEL) the PT
+                         £                     £                     £ £p
+ A                  6500                   6070                  17430 1394 40
+ Student Loan deductions in this employment (whole £s only)                 £ 245
+ Employer PAYE reference                                                    123 / AB456
+ Your employer’s full name and address (including postcode)
+ Larchwood Data Ltd
+ 1 Example Street, Example Town, ZZ1 1ZZ
+

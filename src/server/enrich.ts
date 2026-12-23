@@ -646,45 +646,50 @@ function pairTransfers(store: Store, candidates: Transaction[], byAmount: Map<nu
 /**
  * Link the transfers a commit's new rows complete: the other leg may have been committed earlier,
  * from another account's statement. Only unlinked rows are touched, and a category you set stays.
+ * Which rows pair, and what each becomes, is worked out as they are written (`updateTransactions`
+ * asks with nothing else able to write), so a category you give one meanwhile is seen, not undone.
  */
 export async function linkTransfers(store: Store, ids: string[], message: string): Promise<number> {
   if (!ids.length) return 0;
-  // Each side apart (yours, and each company's): a row is only ever linked to one on its own side.
-  const sides = new Map<string, string[]>();
-  for (const id of ids) {
-    const t = store.transaction(id);
-    if (!t) continue;
-    const side = sideOf(store.account(t.accountId));
-    (sides.get(side) ?? sides.set(side, []).get(side)!).push(id);
-  }
-  const updates: { id: string; patch: Partial<Transaction> }[] = [];
   let count = 0;
-  for (const [side, wanted] of sides) {
-    const want = new Set(wanted);
-    const accounts = side ? store.companyAccounts(side) : store.accounts;
-    // A row marked as money with a company of yours is never a transfer between your accounts.
-    const all = (side ? store.companyTransactions(side) : store.transactions()).filter((t) => !t.transferGroup && !t.company && !t.companyLink?.rows.length && t.books?.setBy !== 'user');
-    const byAmount = new Map<number, Transaction[]>();
-    for (const t of all) (byAmount.get(toMinor(t.amount)) ?? byAmount.set(toMinor(t.amount), []).get(toMinor(t.amount))!).push(t);
-    const pairs = pairTransfers(store, all.filter((t) => want.has(t.id)), byAmount, side ? companyTransferReader(store, accounts) : transferReader(store));
-    count += pairs.count;
-    for (const [t, other, acc] of pairs.legs) {
-      const payee = linkedPayee(t, other, accounts);
-      updates.push({
-        id: t.id,
-        patch: {
-          transferGroup: pairs.groupOf.get(t.id)!,
-          counterpartyAccountId: other.id,
-          // A category you set stays on your rows; a company's row takes none of yours (companyRowPatch).
-          ...(t.categorisedBy !== 'user' || side ? { category: transferLegCategory(acc.type, other.type, t.amount), categorisedBy: 'transfer' as const, ruleId: undefined } : {}),
-          ...(payee ? { payee } : {}),
-          // A company's transfer leg posts by itself: a rule's or a proposal's coding goes (yours keeps the row out, above).
-          ...(side && t.books ? { books: undefined } : {}),
-        },
-      });
+  const links = (): { id: string; patch: Partial<Transaction> }[] => {
+    count = 0;
+    // Each side apart (yours, and each company's): a row is only ever linked to one on its own side.
+    const sides = new Map<string, string[]>();
+    for (const id of ids) {
+      const t = store.transaction(id);
+      if (!t) continue;
+      const side = sideOf(store.account(t.accountId));
+      (sides.get(side) ?? sides.set(side, []).get(side)!).push(id);
     }
-  }
-  if (!count) return 0;
-  await store.updateTransactions(updates, message, { locked: 'skip' });
+    const updates: { id: string; patch: Partial<Transaction> }[] = [];
+    for (const [side, wanted] of sides) {
+      const want = new Set(wanted);
+      const accounts = side ? store.companyAccounts(side) : store.accounts;
+      // A row marked as money with a company of yours is never a transfer between your accounts.
+      const all = (side ? store.companyTransactions(side) : store.transactions()).filter((t) => !t.transferGroup && !t.company && !t.companyLink?.rows.length && t.books?.setBy !== 'user');
+      const byAmount = new Map<number, Transaction[]>();
+      for (const t of all) (byAmount.get(toMinor(t.amount)) ?? byAmount.set(toMinor(t.amount), []).get(toMinor(t.amount))!).push(t);
+      const pairs = pairTransfers(store, all.filter((t) => want.has(t.id)), byAmount, side ? companyTransferReader(store, accounts) : transferReader(store));
+      count += pairs.count;
+      for (const [t, other, acc] of pairs.legs) {
+        const payee = linkedPayee(t, other, accounts);
+        updates.push({
+          id: t.id,
+          patch: {
+            transferGroup: pairs.groupOf.get(t.id)!,
+            counterpartyAccountId: other.id,
+            // A category you set stays on your rows; a company's row takes none of yours (companyRowPatch).
+            ...(t.categorisedBy !== 'user' || side ? { category: transferLegCategory(acc.type, other.type, t.amount), categorisedBy: 'transfer' as const, ruleId: undefined } : {}),
+            ...(payee ? { payee } : {}),
+            // A company's transfer leg posts by itself: a rule's or a proposal's coding goes (yours keeps the row out, above).
+            ...(side && t.books ? { books: undefined } : {}),
+          },
+        });
+      }
+    }
+    return updates;
+  };
+  await store.updateTransactions(links, message, { locked: 'skip' });
   return count;
 }

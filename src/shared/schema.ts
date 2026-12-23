@@ -213,9 +213,10 @@ export const TimeOfDaySchema = z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/);
 /**
  * The source fields another document can fill in on a recorded payment when they are empty
  * (shared/detail.ts). Never the date, amount or description: those are what the payment was
- * recorded by.
+ * recorded by. `pending` is the one that is taken away rather than filled in: a document showing the
+ * payment settled says it is pending no more.
  */
-export const DETAIL_FIELDS = ['transactionDate', 'transactionTime', 'time', 'sourceId', 'type', 'reference', 'counterpartyName', 'merchant', 'bankCategory', 'cardLast4', 'balanceAfter', 'original', 'exchangeRate', 'fee', 'attributes'] as const;
+export const DETAIL_FIELDS = ['transactionDate', 'transactionTime', 'time', 'sourceId', 'type', 'reference', 'counterpartyName', 'merchant', 'bankCategory', 'cardLast4', 'balanceAfter', 'original', 'exchangeRate', 'fee', 'attributes', 'pending'] as const;
 export type DetailField = (typeof DETAIL_FIELDS)[number];
 
 /**
@@ -2325,6 +2326,8 @@ export const DraftTransactionSchema = z.object({
   row: z.number().int().optional(),
   /** What the reader was unsure of on this row ("year not shown", "amount partly hidden"). */
   uncertain: z.string().max(300).optional(),
+  /** The page of the PDF it is printed on, from 1, when its text shows it (ingest/pdf-grounding.ts). */
+  sourcePage: z.number().int().positive().optional(),
   /**
    * The Space this row moves money to or from, inside the account (shared/spaces.ts): not money in
    * or out, so it is left unticked. Ticked, it is recorded all the same.
@@ -2355,7 +2358,7 @@ export const DraftTransactionSchema = z.object({
         exchangeRate: true,
         fee: true,
         attributes: true,
-      }),
+      }).extend({ pending: z.literal(false).optional() }),
       /** What this document says where the record says something else, for you to see; nothing changes. */
       differs: z.array(z.object({ field: z.string(), recorded: z.union([z.string(), z.number()]), here: z.union([z.string(), z.number()]) })).default([]),
       /** The category the recorded payment would get from what is filled in, when it changes. */
@@ -2426,6 +2429,15 @@ export const DraftSectionSchema = z.object({
    * instalments as its loan's movements. They cover no days of it, and have no balance to give.
    */
   fromSchedule: z.boolean().optional(),
+  /** The page of the PDF its balance (or its first row) is printed on, from 1. */
+  sourcePage: z.number().int().positive().optional(),
+  /** What was read of the account that the PDF's own text does not print, in words: check it. */
+  notInText: z.array(z.string().max(120)).optional(),
+  /**
+   * Nothing was read for any account, and nothing says what the document is: this section is here for
+   * you to choose the account and enter what the document shows (docs/INGESTION.md, "Nothing read").
+   */
+  nothingRead: z.boolean().optional(),
   /** The screen says only what kind of account it is, and you have one of that kind: offered in one click. */
   suggestedAccountId: SlugSchema.optional(),
   currency: CurrencySchema.default('GBP'),
@@ -2590,6 +2602,10 @@ export const DraftFigureSchema = z.object({
   /** `earned_pay`: the employer as its payslips name it (FORMULAS.md §17). */
   paidBy: z.string().max(200).optional(),
   work: WorkDetailSchema.optional(),
+  /** The page of the PDF it is printed on, from 1. */
+  sourcePage: z.number().int().positive().optional(),
+  /** Its amount is nowhere in the PDF's own text: check it. */
+  notInText: z.boolean().optional(),
   /** An identical figure already stored. */
   duplicateOf: z.string().optional(),
   /** `earned_pay`: the figure an earlier upload of the timesheet gave for the same period, which this one replaces. */
@@ -2620,6 +2636,8 @@ export const DraftSchema = z.object({
   /** The account was taken from a screenshot taken and uploaded with this one (that import's id). */
   batchMatch: z.object({ accountId: SlugSchema, importId: z.string() }).optional(),
   confidence: z.enum(['high', 'medium', 'low']).optional(),
+  /** A PDF read by a model: how many of the amounts and days read were looked for in its own text, and found. */
+  textLayer: z.object({ checked: z.number().int().nonnegative(), found: z.number().int().nonnegative() }).optional(),
   /** OCR engine: recognised text and candidate values for the reviewer. */
   ocrText: z.string().optional(),
   candidates: z.object({ amounts: z.array(z.number()), dates: z.array(z.string()) }).optional(),
@@ -2629,7 +2647,7 @@ export type Draft = z.infer<typeof DraftSchema>;
 export const IMPORT_STATUSES = ['queued', 'processing', 'needs_mapping', 'review', 'committed', 'failed', 'discarded'] as const;
 export type ImportStatus = (typeof IMPORT_STATUSES)[number];
 
-export const ENGINE_IDS = ['csv', 'ofx', 'qif', 'santander-txt', 'govuk', 'payslip', 'inference', 'claude-cli', 'claude-api', 'ocr', 'manual'] as const;
+export const ENGINE_IDS = ['csv', 'ofx', 'qif', 'santander-txt', 'govuk', 'payslip', 'ii-pdf', 'inference', 'claude-cli', 'claude-api', 'ocr', 'manual'] as const;
 export const EngineIdSchema = z.union([z.enum(NON_MODEL_ENGINES), ProviderIdSchema]);
 export type EngineId = (typeof ENGINE_IDS)[number] | (string & {});
 
@@ -2647,7 +2665,7 @@ export const ImportRecordSchema = z.object({
   document: DocumentRefSchema,
   /** When you last saved changes to the draft: it is never drafted again by itself after that. */
   draftEditedAt: TimestampSchema.optional(),
-  // The next six are kept only while it waits in the work area, never on a committed import
+  // The next seven are kept only while it waits in the work area, never on a committed import
   // (docs/INGESTION.md, "Changes at the same time").
   /** Goes up with every change saved: a change made from an older one is refused. */
   revision: z.number().int().nonnegative().optional(),
@@ -2658,6 +2676,8 @@ export const ImportRecordSchema = z.object({
    * changes when a new reading came in, so the draft's rows and figures are not that one's.
    */
   draftRunId: z.string().max(40).optional(),
+  /** Readings before `runId` (empty for one from before readings had ids): changes kept over a new reading say which they are from. */
+  pastRunIds: z.array(z.string().max(40)).optional(),
   /** How you asked for it to be read, so a reading a restart cut short is made again the same way. */
   readOptions: z
     .object({
@@ -2745,6 +2765,13 @@ export const ImportRecordSchema = z.object({
           kept: z.enum(['first', 'second']),
           /** Why the second reading could not be made, if it could not. */
           error: z.string().optional(),
+          /**
+           * The PDF's own text prints every amount and day read (`checked` of them), so with the
+           * document's arithmetic there was nothing left for a second reading to check. `instead` says
+           * what the text settled that otherwise asks for one: rows with no balances, printed in full
+           * and signed, or a summary of totals with no payments or balance on it.
+           */
+          textLayer: z.object({ checked: z.number().int().nonnegative(), instead: z.enum(['rows', 'totals-only']).optional() }).optional(),
         })
         .optional(),
       /** The reading that was not kept, for audit. */
@@ -2801,7 +2828,7 @@ export const ImportRecordSchema = z.object({
 export type ImportRecord = z.infer<typeof ImportRecordSchema>;
 
 /** An import as `data/imports/` has it: without what is kept only while it waits in the work area. */
-export const CommittedImportSchema = ImportRecordSchema.omit({ revision: true, runId: true, draftRunId: true, readOptions: true, legsToRestore: true, previousDraft: true });
+export const CommittedImportSchema = ImportRecordSchema.omit({ revision: true, runId: true, draftRunId: true, pastRunIds: true, readOptions: true, legsToRestore: true, previousDraft: true });
 
 // ─── Proposed fixes ──────────────────────────────────────────────────────────────────────────────
 // Changes an agent found reasons for in your data, each with its reason (docs/AGENTS.md, "Proposing

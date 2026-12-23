@@ -11,8 +11,9 @@
 
 import { ACCOUNT_TYPES, AGREEMENT_PAYMENT_STATUSES, ASSET_CLASSES, EXTRACTION_DOC_TYPES, FIGURE_KINDS, SCHEDULE_DIRECTIONS, TERMS_RATE_APPLIES } from '../../shared/schema';
 
-export const PROMPT_VERSION = 'extract-12';
-export const PROMPT_VERSION_EVERYTHING = 'extract-17';
+// extract-13 and extract-18: rule 18 says what an annual summary is, and its totals go in `printed`.
+export const PROMPT_VERSION = 'extract-13';
+export const PROMPT_VERSION_EVERYTHING = 'extract-18';
 
 /** The prompt version a reading is made with. */
 export const promptVersion = (everything: boolean) => (everything ? PROMPT_VERSION_EVERYTHING : PROMPT_VERSION);
@@ -71,6 +72,7 @@ Accuracy matters more than completeness:
 16. On a row you could not read with certainty, say briefly what in uncertain ("year not shown", "amount partly cut off", "sign unclear"); otherwise uncertain is null. Do not use it for rows that are simply pending.
 17. statedMoneyIn and statedMoneyOut are the statement's own printed totals for the period ("Total paid in", "Payments in", "Money out", "Total debits"), as positive numbers. Use null when the document prints no such total; never add them up yourself.
 18. nothingToRecord: when you understood the document but it shows nothing to record for any account (no balance or value, no movements, no holdings, no tax figures), say in one short sentence what it shows, in its own terms ("A prize history: prizes won, by bond number and month."). A history or list from rule 5, a settings, help or sign-in screen are such documents. Still report the account the screen belongs to, if it names one, with nothing in it. Otherwise nothingToRecord is null.
+    An annual summary is such a document: a bank's or card's year in review, with totals for a year or another long period (spending by category, total spent, total repaid or paid in), no list of payments and no balance. Its documentType is annual_summary. Its totals add up payments the account's own statements list, so none of them is a transaction, a balance or a figure. Report the account it is of, with periodStart and periodEnd for the period it sums up, its printed total spent or paid out in statedMoneyOut and its printed total repaid or paid in in statedMoneyIn; give each headline total in printed; and say in nothingToRecord what it sums up and for when ("A year in review of card spending for 2025: totals by category, with no payments listed."). A yearly statement that lists its payments, or gives a balance or value, the interest paid or the contributions made, is not one: read what it gives.
 19. A timesheet records work: days or hours worked, often a sheet or page per month, with a day or hourly rate and pay worked out by day. Its documentType is "timesheet", and it has no accounts. It gives one earned_pay figure for each period (usually a month) in which any work or holiday is recorded; periods with nothing recorded are left out.
     - amount is the period's total pay as the timesheet totals it, holiday pay included when the total includes it (the total of a "Total Pay" column). Copy a printed total; only when none is printed, add up the period's days.
     - periodStart and periodEnd are the period's first and last day: the whole month for a sheet named "July" or one with "Month Ending 31/07/2026" (2026-07-01 to 2026-07-31). label is the total's label as printed, after the period's name ("July: Total Pay").
@@ -341,7 +343,9 @@ export function extractionJsonSchema(everything = false): Record<string, unknown
     documentDate: nullable(date()),
     accounts: { type: 'array', items: account },
     figures: { type: 'array', items: figure },
-    ...(everything ? { payslips: { type: 'array', items: payslip }, hmrc: { type: 'array', items: hmrc }, printed: { type: 'array', items: printed }, schedules: { type: 'array', items: schedule } } : {}),
+    ...(everything
+      ? { payslips: { type: 'array', items: payslip }, hmrc: { type: 'array', items: hmrc }, printed: { type: 'array', items: printed }, schedules: { type: 'array', items: schedule } }
+      : { printed: { type: 'array', items: printed, description: 'Only for an annual_summary: its headline totals. Otherwise empty.' } }),
     notes: { type: 'array', items: str() },
     nothingToRecord: nullable(str('What the document shows, when it has nothing to record')),
     confidence: { type: 'string', enum: ['high', 'medium', 'low'] },

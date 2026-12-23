@@ -685,7 +685,8 @@
                 "original",
                 "exchangeRate",
                 "fee",
-                "attributes"
+                "attributes",
+                "pending"
               ]
             }
           },
