@@ -4,13 +4,14 @@
 import type { GoalProgress, GoalsResponse } from '../../shared/api';
 import { CategoryIndex } from '../../shared/categories';
 import { addMonths, diffDays, eachMonth, formatMonth, maxDate, minDate, today, type ISODate } from '../../shared/dates';
-import { formatMoney, toMinor } from '../../shared/money';
+import { formatMoney } from '../../shared/money';
 import type { Account, Goal } from '../../shared/schema';
 import { ageOn, lisaWithdrawalChargeOn, taxYearOf, taxYearParams } from '../../shared/uk';
 import type { Store } from '../store';
 import type { BalanceEngine } from './balances';
 import { computeBaseline, DAYS_PER_MONTH, standardPeriods, type Baseline } from './baseline';
 import { Coverage } from './coverage';
+import { rowGbp } from './fx';
 import { lognormalBand, medianGrowth, momentPath, muSdFromRange } from './model';
 import { accountParams, makeResolver, type AccountParams } from './params';
 
@@ -38,7 +39,7 @@ export function monthlyInflow(store: Store, account: Account, b: Baseline): { mo
   if (from > to) return { monthly: 0, basis: 'No data for it in the period' };
   const months = b.basis.kind === 'months' ? eachMonth(from, to).length : Math.max(diffDays(from, to) + 1, 1) / DAYS_PER_MONTH;
   let net = 0;
-  for (const t of txs) if (t.date >= from && t.date <= to && cats.kindOf(t.category) !== 'income') net += toMinor(t.amount);
+  for (const t of txs) if (t.date >= from && t.date <= to && cats.kindOf(t.category) !== 'income') net += rowGbp(store, t);
   return { monthly: Math.round(net / months) / 100, basis: `Money moved in and out of it, ${formatMonth(from)} – ${formatMonth(to)}, net of interest` };
 }
 

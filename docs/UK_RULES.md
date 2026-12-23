@@ -21,7 +21,8 @@ Other parameters:
 
 - **Personal Savings Allowance:** £1,000 basic, £500 higher, £0 additional (since 2016/17).
 - **Starting rate for savings:** £5,000. It shrinks by £1 for every £1 of other income above the
-  personal allowance, and is gone at £17,570. It is kept at £5,000 to 2030/31.
+  personal allowance, and is gone at £17,570. Other income is all that is "not from savings or dividends"
+  (HMRC's technical note of 26 November 2025): pay, pensions, profits and rent. It is kept at £5,000 to 2030/31.
 - **Personal allowance:** £12,570 (from 2021/22). It tapers by £1 for every £2 of income over
   £100,000, and is frozen to 2030/31 (Budget 2025).
 - **Income tax (England, Wales, Northern Ireland), 2026/27:**
@@ -32,15 +33,30 @@ Other parameters:
   - Earlier years: £32,000 (2016/17), £33,500, £34,500, £37,500 (2019/20 and 2020/21), then
     £37,700.
   - The additional rate started at £150,000 until 2022/23.
-  - Scottish rates are not modelled.
+  - Scottish taxpayers' pay, pensions and profits have Scottish bands ("Self Assessment", below).
+- **What the personal allowance is set against** (`allowanceOrdering`):
+  - to 2026/27, whatever leaves the least tax (ITA 2007 s25(2));
+  - from 2027/28, "income which is not property, savings or dividend income first", then the balance
+    against property, savings or dividend income "in the way which is most beneficial" (HMRC's
+    technical note of 26 November 2025). It applies across the UK.
 - **Lump Sum Allowance:** £268,275; **Lump Sum and Death Benefit Allowance:** £1,073,100 (both from
   2024/25). Usually 25% of a pension can be taken tax-free, within the Lump Sum Allowance.
 - **Dividend tax rates:**
   - 8.75%, 33.75% and 39.35% to 2025/26;
   - from 2026/27, 10.75% basic, 35.75% higher and 39.35% additional (unchanged).
   - The dividend allowance is £500.
-- **Savings income tax rates:** from 2027/28, 24% basic, 44% higher, 49% additional (property
-  income likewise). Budget 2025 had set 22%, 42% and 47%; Budget 2026 raised them two points more.
+- **Savings income tax rates:** from 2027/28, 24% basic, 44% higher, 49% additional, across the UK.
+  Budget 2025 had set 22%, 42% and 47%, which Finance Act 2026 legislated; Budget 2026 raised them two
+  points more. The 24%, 44% and 49% await Finance Bill 2026-27.
+- **Property income** (`propertyTaxRates`):
+  - to 2026/27, taxed with pay at the same rates;
+  - from 2027/28, 24% basic, 44% higher, 49% additional in England, Wales and Northern Ireland (Budget
+    2026, as for savings, and awaiting Finance Bill 2026-27: Finance Act 2026 s7 has 22%, 42% and 47%). It is stacked above other non-savings income and below savings and dividends;
+  - Scotland and Wales can set their own. The Scottish Budget of 3 December 2026 proposed 25%, 26%, 27%,
+    48%, 51% and 54% for 2027/28. Until they are resolved the app keeps a Scottish taxpayer's property
+    income at the Scottish rates for pay, which would be too low if they pass;
+  - relief for residential finance costs will be given at the property basic rate. The app does not work
+    that relief out.
 - **Relief at source:** a net pension contribution is grossed up at the basic rate, 20% (£80 →
   £100).
 - **High Income Child Benefit Charge:**
@@ -51,6 +67,8 @@ Other parameters:
   £1,000 must be reported; above £2,500 you must register for Self Assessment.
 - **Capital gains:**
   - The annual exempt amount is £3,000.
+  - **Business Asset Disposal Relief** (`badrRate`): 10% on disposals to 5 April 2025, 14% in 2025/26,
+    18% from 6 April 2026. The return only names the rate: it does not work the relief out.
   - If you are registered for Self Assessment, gains must be reported when total disposal
     proceeds exceed £50,000, even with no tax due. Before 2023/24 the threshold was 4 × the
     exempt amount.
@@ -153,8 +171,18 @@ Used only to estimate the deductions on pay that is owed and not yet paid ([FORM
 - Annual allowance £60,000 since 2023/24, including employer contributions and tax relief.
 - Tapered by £1 for every £2 of adjusted income over £260,000 (when threshold income exceeds
   £200,000), down to £10,000.
+  - Threshold income is net income, less relief-at-source contributions (gross), plus pay given up by
+    salary sacrifice under an arrangement made after 8 July 2015.
+  - Adjusted income is net income, plus contributions taken from pay before tax, plus the employer's.
+  - The app takes every salary sacrifice arrangement as made after that day, and does not know of lump
+    sum death benefits or relief claimed on overseas schemes.
 - Unused allowance can be carried forward from the previous 3 tax years if you were a member of a
-  scheme.
+  scheme (FA 2004 s228A). A year's own allowance goes first, then the earliest year's. A year that went
+  over its own allowance has already used some of what the years before it left. A tapered year leaves
+  what is unused of its tapered allowance.
+- **Money purchase annual allowance:** £10,000 since 2023/24, for what is paid into money purchase
+  pensions after you first take flexible income from one. Unused allowance from earlier years cannot
+  add to it.
 - Relief at source: a net £80 personal contribution is grossed up to £100. Higher and additional
   rate relief is claimed through Self Assessment.
 - **Normal minimum pension age** rises from **55 to 57 on 6 April 2028**. The app uses 55 if you
@@ -919,9 +947,14 @@ account stage) sets the rounding: income boxes down to whole pounds, each band's
 penny, the High Income Child Benefit Charge and student loan down to whole pounds, the odd penny of
 payments on account on the second. 2025/26 figures:
 
-- Scottish bands (taxable income): starter 19% to £2,827, basic 20% to £14,921, intermediate 21% to
-  £31,092, higher 42% to £62,430, advanced 45% to £125,140, top 48%. The Personal Savings Allowance
-  turns on the UK limits for everyone.
+- Scottish bands (taxable income, after the personal allowance): starter 19% to £2,827, basic 20% to
+  £14,921, intermediate 21% to £31,092, higher 42% to £62,430, advanced 45% to £125,140, top 48%. The
+  Personal Savings Allowance turns on the UK limits for everyone.
+  - **2026/27:** starter to £3,967 and basic to £16,956 (gross £16,537 and £29,526); the rest unchanged.
+    On £40,000 of pay that is £31.75 less than 2025/26.
+  - **2027/28** is proposed only (Scottish Budget, 3 December 2026: starter to £16,676 and basic to
+    £30,117, gross). It waits for the Scottish Parliament's rate resolution, so it is not in the
+    tables: the 2026/27 bands stand until then.
 - Marriage Allowance £1,260 (a 20% reducer for the one receiving it).
 - Student loans through Self Assessment: Plan 1 £26,065, Plan 2 £28,470, Plan 4 £32,745 at 9%;
   Postgraduate Loan £21,000 at 6%; unearned income counts in full once over £2,000. No Plan 5
@@ -964,6 +997,15 @@ Overpayment relief can be claimed for 4 years after the year ends; the app does 
 - Within the dividend allowance there is nothing to report.
 
 ## Sources
+
+Checked 23 December 2026:
+
+- GOV.UK, [Changes to tax rates for property, savings and dividend income: technical note](https://www.gov.uk/government/publications/changes-to-tax-rates-for-property-savings-and-dividend-income/change-to-tax-rates-for-property-savings-and-dividend-income-technical-note) (26 November 2025: the order of the personal allowance, how the kinds of income are stacked, where the property rates apply, finance cost relief, and a worked example, at Budget 2025's 22%) and [Income Tax: changes to tax rates for property and savings income](https://www.gov.uk/government/publications/income-tax-changes-to-tax-rates-for-property-and-savings-income/income-tax-changes-to-tax-rates-for-property-and-savings-income) (29 October 2026: 24%, 44% and 49% for 2027/28, to be legislated in Finance Bill 2026-27)
+- gov.scot, [Scottish Income Tax rates and bands: 2026 to 2027](https://www.gov.scot/publications/scottish-income-tax-rates-and-bands/pages/2026-to-2027/) and [2027 to 2028](https://www.gov.scot/publications/scottish-income-tax-rates-and-bands/pages/2027-to-2028/) (proposed, with separate rates for property income)
+- GOV.UK, [Business Asset Disposal Relief](https://www.gov.uk/business-asset-disposal-relief) (10%, 14% and 18% by the day of disposal)
+- GOV.UK, [Work out your tapered annual allowance](https://www.gov.uk/guidance/pension-schemes-work-out-your-tapered-annual-allowance) (threshold and adjusted income), [Check if you have unused annual allowances](https://www.gov.uk/guidance/check-if-you-have-unused-annual-allowances-on-your-pension-savings) (three years, the earliest first) and [Money purchase annual allowance](https://www.gov.uk/guidance/money-purchase-annual-allowance-split-pension-input-periods) (£10,000, with no carry-forward)
+- legislation.gov.uk, [FA 2004 s228A(3)–(7)](https://www.legislation.gov.uk/ukpga/2004/12/section/228A) and HMRC's [PTM055100](https://www.gov.uk/hmrc-internal-manuals/pensions-tax-manual/ptm055100): the current year's allowance first, then the earliest year's; an earlier year's own excess has already used up what came before it; a year counts only if you were a member of a scheme in it; a tapered year's unused amount is of its reduced allowance. The technical note above gives the starting rate for savings to those with "up to £17,570 of income not from savings or dividends", so rent uses it up. Both rules were also confirmed by the specialist review of this change
+- legislation.gov.uk, [Finance Act 2026 s7](https://www.legislation.gov.uk/ukpga/2026/11/section/7) (property rates for 2027/28 as enacted: 22%, 42% and 47%, until Finance Bill 2026-27 raises them) and [s8](https://www.legislation.gov.uk/ukpga/2026/11/section/8) (Scottish and Welsh property rates)
 
 Checked 26 November 2026 (companies: periods and deadlines):
 

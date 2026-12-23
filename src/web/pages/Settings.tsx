@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, Copy, Eye, GitCommitHorizontal, KeyRound, Pl
 import { Fragment, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { AllowancesResponse, DataHealthResponse, EnrichGroup, EnrichPreview, Handover, SystemResponse, TaxDocSource, TaxDocumentsResponse, TokensResponse } from '../../shared/api';
+import { notCountedText, type WithNotCounted } from '../../shared/not-counted';
 import { formatDate, today } from '../../shared/dates';
 import { FIGURE_KINDS, type Category, type Figure, type Profile, type Rule, type Settings as SettingsT } from '../../shared/schema';
 import { taxYearOf } from '../../shared/uk';
@@ -907,7 +908,12 @@ function TaxDocuments() {
                     {d.other.map((group) => (
                       <Fragment key={group.kind}>
                         <tr className="bg-panel-2">
-                          <td className={cn(tableClasses.td, 'font-medium')}>{group.label}</td>
+                          <td className={cn(tableClasses.td, 'font-medium')}>
+                            {group.label}
+                            {((group as WithNotCounted).notCounted ?? []).map((n) => (
+                              <div key={n.currency} className="text-xs font-normal text-warn-ink">{notCountedText(n)}</div>
+                            ))}
+                          </td>
                           <td className={cn(tableClasses.td, 'hidden sm:table-cell')} />
                           <td className={cn(tableClasses.td, tableClasses.num, 'font-medium')}>
                             <Money value={group.total} />
@@ -930,7 +936,7 @@ function TaxDocuments() {
                               )}
                             </td>
                             <td className={cn(tableClasses.td, tableClasses.num)}>
-                              <Money value={f.amount} />
+                              <Money value={f.amount} currency={(f as { currency?: string }).currency ?? 'GBP'} />
                             </td>
                             <td className={cn(tableClasses.td, 'text-right')}>
                               <button className="text-ink-3 hover:text-bad-ink" aria-label="Delete figure" onClick={() => confirm('Delete this figure?') && del.mutate(f.id)}>

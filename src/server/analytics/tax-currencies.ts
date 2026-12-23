@@ -1,0 +1,134 @@
+// What a tax year's figures hold in other currencies (docs/FORMULAS.md §2 and §20), one thing a return asks
+// about at a time: what is in none of its boxes, for want of an exchange rate, and what is in them at
+// Settings' one rate, which a return must not rest on unchecked. Read by Self Assessment prep and the
+// return, so neither can show a gap as nothing. Your own figure in a thing's own box settles it on the
+// return, and no other box does; prep reads the records alone (no entries), so nothing settles it there.
+
+import { ACCOUNT_TYPE_META } from '../../shared/accounts';
+import { notCountedAmounts, type NotCounted } from '../../shared/not-counted';
+import type { Figure, ReturnEntry, Transaction } from '../../shared/schema';
+import type { TaxYear } from '../../shared/uk';
+import type { Store } from '../store';
+import { dividendsOf, incomeRecords, interestBox, interestOf, type Records } from './allowances';
+import { dividendBoxes, foreignDividends } from './foreign-dividends';
+import { ratesUsed, unconverted } from './fx';
+import { employerYears, isPayslipFigure, jobSlug } from './sources';
+
+/** What a thing is to a return: income, sales of investments, or a figure that is neither (tax taken off, a relief, a loss). */
+export type CurrencyGroup = 'income' | 'sales' | 'other';
+
+export interface TaxCurrencyItem {
+  /** "interest", "dividends", "pay:job-oak", "sales"… */
+  id: string;
+  what: string;
+  /** "are", not "is". */
+  many: boolean;
+  group: CurrencyGroup;
+  /** Income whose tax HMRC does not usually collect by itself. */
+  notice: boolean;
+  /** What settles it on the return, in words ("enter it in pounds in TR 3 box 2"). */
+  settle: string;
+  /** In none of the year's figures. */
+  left: NotCounted[];
+  /** In them at the one rate in Settings. */
+  rates: { currency: string; rate: number }[];
+  /** `left` is counted, with the rest of these statements in pounds, but in another box: which part of them it is, is not known. */
+  statedBy?: string[];
+}
+
+type Entries = Record<string, ReturnEntry>;
+
+/** The question that has you check a rate, and the rate it was asked of: another rate is asked about again. */
+export const rateKey = (r: { currency: string; rate: number }): string => `q:exchange-rate:${r.currency}:${r.rate}`;
+
+/** Everything in another currency the year's return rests on that you have not settled with a figure of your own (`entries`: none for what the records alone give). */
+export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = store.taxReturn(ty.label)?.entries ?? {}): TaxCurrencyItem[] {
+  const inYear = (d: string | undefined) => Boolean(d && d >= ty.start && d <= ty.end);
+  const figuresOf = (...kinds: Figure['kind'][]) => store.figures.filter((f) => kinds.includes(f.kind) && (f.taxYear === ty.label || (!f.taxYear && inYear(f.periodEnd ?? f.date))));
+  const has = (...keys: string[]) => keys.some((k) => entries[k] !== undefined);
+  const no = (key: string) => entries[key]?.value === false;
+  const out: TaxCurrencyItem[] = [];
+  /** `counted` and `left` are told apart by the working when it says so; else by whether each has a rate. */
+  const add = (item: Pick<TaxCurrencyItem, 'id' | 'what' | 'settle'> & { many?: boolean; group?: CurrencyGroup; notice?: boolean; statedBy?: string[]; settled: boolean }, of: Partial<Records>, left: Partial<Records> = of) => {
+    if (item.settled) return;
+    const { settled: _settled, ...rest } = item;
+    const found = { left: unconverted(store, left.rows ?? [], left.figures ?? []), rates: ratesUsed(store, of.rows ?? [], of.figures ?? []) };
+    if (found.left.length || found.rates.length) out.push({ many: false, group: 'income', notice: true, ...rest, ...found });
+  };
+
+  // ── Pay, job by job: from the one source that counts, so a payslip and a P60 are never both here.
+  const income = incomeRecords(store, ty);
+  const jobs = employerYears(store, ty);
+  for (const job of jobs) {
+    const page = `SA102:${jobSlug(job.key)}`;
+    const who = job.payer || 'a job';
+    add({ id: `pay:${jobSlug(job.key)}`, what: `Pay from ${who}`, settle: 'enter it in pounds in box 1 of its Employment page', settled: has(`${page}:1`) }, { figures: job.chosen.gross_pay?.figures ?? [] });
+    add({ id: `tax:${jobSlug(job.key)}`, what: `Tax taken off pay from ${who}`, group: 'other', settle: 'enter it in pounds in box 2 of its Employment page', settled: has(`${page}:2`) }, { figures: job.chosen.tax_deducted?.figures ?? [] });
+  }
+  add({ id: 'student-loan', what: 'Student loan repayments', many: true, group: 'other', settle: 'enter them in pounds in TR 5', settled: has('TR5:SL2') }, { figures: jobs.flatMap((job) => job.chosen.student_loan_deducted?.figures ?? []) });
+  const byJobs = { settle: 'add its P60, or say that the jobs listed are all of yours', settled: has('q:all-jobs') || no('q:employment') };
+  add({ id: 'take-home', what: 'Take-home pay', ...byJobs }, { rows: income.takeHome });
+  add({ id: 'bonuses', what: 'Bonuses', many: true, ...byJobs }, { rows: income.bonuses });
+  add({ id: 'benefits-in-kind', what: 'Benefits from a job', many: true, settle: 'enter them in pounds on its Employment page', settled: no('q:benefits-expenses') || Object.keys(entries).some((k) => /^SA102:.*:(9|1[0-6])$/.test(k)) }, { figures: income.benefitsInKind });
+
+  // ── Interest and dividends: what their own working counts and leaves out.
+  const interest = interestOf(store, ty);
+  add({ id: 'interest', what: 'Interest', notice: false, settle: 'enter the year’s interest in pounds in TR 3 box 2 (or None, once it is in box 1 or 3)', settled: interestBox(interest, entries).settled }, interest.counted, interest.left);
+  add({ id: 'interest-tax', what: 'Tax taken off interest', group: 'other', settle: 'enter the interest after tax in pounds in TR 3 box 1', settled: has('TR3:1') }, { figures: figuresOf('interest_tax_deducted') });
+  // Dividends by the box they go in: foreign ones have a row for each country, with the tax taken off them beside it.
+  const dividends = dividendsOf(store, ty);
+  const foreign = foreignDividends(store, ty, dividends);
+  const boxes = dividendBoxes(foreign, entries);
+  const inBox4 = dividends.counted.filter((_, i) => !foreign.split.has(dividends.lines[i]!));
+  add(
+    { id: 'dividends', what: 'Dividends', many: true, settle: 'enter the year’s UK dividends in pounds in TR 3 box 4 (or None, once they are in box 5)', settled: boxes.uk.settled },
+    { rows: [...inBox4.flatMap((c) => c.rows), ...[...foreign.split.values()].flatMap((x) => x.uk)], figures: inBox4.flatMap((c) => c.figures) },
+    foreign.box4.left,
+  );
+  for (const { row, settled, taxSettled } of boxes.countries) {
+    const at = boxes.onIncomePage ? ['TR 3 box 6', 'TR 3 box 7'] : [`column B for ${row.country} on the Foreign page`, `column C for ${row.country} on the Foreign page`];
+    add({ id: `dividends:${row.country}`, what: `Dividends from ${row.country}`, many: true, settle: `enter them${boxes.onIncomePage ? '' : ', before the tax taken off,'} in pounds in ${at[0]}`, settled }, row.counted, row.left);
+    add({ id: `dividends-stated:${row.country}`, what: `Dividends from ${row.country}`, many: true, statedBy: row.stated.by, settle: `enter them, before the tax taken off, in pounds in ${at[0]}, and take them out of TR 3 box 4`, settled }, {}, { rows: row.stated.rows });
+    add({ id: `dividend-tax:${row.country}`, what: `Tax taken off dividends from ${row.country}`, group: 'other', settle: `enter it in pounds in ${at[1]}`, settled: taxSettled }, { rows: row.taxed }, { rows: row.leftTax });
+  }
+
+  // ── Other income: your answer about each says what there was, or that there was none.
+  add({ id: 'side-income', what: 'Side income', settle: 'answer the question on work for yourself', settled: has('q:self-employment') }, income.side);
+  add({ id: 'rent', what: 'Rent', settle: 'answer the question on property', settled: has('q:property') }, { figures: income.rent });
+  add({ id: 'other-income', what: 'Other income', settle: 'enter it in pounds in TR 3 box 17, or say you had none', settled: no('q:other-income') || has('TR3:17') }, income.other);
+  add({ id: 'benefits', what: 'Benefits', many: true, settle: 'enter the taxed ones in pounds in TR 3, or say you had none', settled: no('q:pensions-benefits') || has('TR3:8', 'TR3:11', 'TR3:13', 'TR3:15', 'TR3:16') }, { rows: income.benefits });
+
+  // ── Sales, gains and losses.
+  const sales = store.accounts.filter((a) => a.type === 'gia' || a.type === 'crypto').flatMap((a) => store.transactions(a.id).filter((t: Transaction) => inYear(t.date) && t.category === 'trade' && t.amount > 0));
+  add({ id: 'sales', what: 'Sales of investments', many: true, group: 'sales', settle: 'enter what they raised in pounds in box 24 of the Capital Gains page', settled: typeof entries['SA108:24']?.value === 'number' }, { rows: sales });
+  add({ id: 'gains', what: 'Gains', many: true, group: 'sales', settle: 'enter them in pounds in box 26 of the Capital Gains page', settled: has('SA108:26') }, { figures: figuresOf('capital_gain') });
+  add({ id: 'losses', what: 'Losses', many: true, group: 'other', settle: 'enter them in pounds in box 27 of the Capital Gains page', settled: has('SA108:27') }, { figures: figuresOf('capital_loss') });
+
+  // ── Reliefs and Child Benefit: figures a return takes that are not income.
+  add({ id: 'pension', what: 'Pension contributions', many: true, group: 'other', settle: 'enter what you paid, gross, in pounds in TR 4 box 1', settled: has('TR4:1') }, { figures: figuresOf('pension_contribution_employee', 'pension_tax_relief').filter((f) => !f.employmentId && !isPayslipFigure(store, f)) });
+  add({ id: 'gift-aid', what: 'Gift Aid donations', many: true, group: 'other', settle: 'enter them in pounds in TR 4 box 5', settled: no('q:gift-aid') || has('TR4:5') }, { figures: figuresOf('gift_aid_donation') });
+  const childBenefit = figuresOf('child_benefit');
+  const childBenefitRows = store.accounts.filter((a) => a.currency !== 'GBP' && !ACCOUNT_TYPE_META[a.type].pension).flatMap((a) => store.transactions(a.id).filter((t) => inYear(t.date) && t.amount > 0 && /CHILD BENEFIT/i.test(t.description)));
+  add({ id: 'child-benefit', what: 'Child Benefit', group: 'other', settle: 'enter it in pounds in TR 5', settled: no('q:child-benefit') || has('TR5:CB1') }, childBenefit.length ? { figures: childBenefit } : { rows: childBenefitRows });
+  return out;
+}
+
+/** The rates the year's figures rest on, each once, and whether sales are among what they turned into pounds. */
+export function ratesOf(items: readonly TaxCurrencyItem[]): { currency: string; rate: number; sales: boolean }[] {
+  const by = new Map<string, { currency: string; rate: number; sales: boolean }>();
+  for (const i of items) for (const r of i.rates) by.set(r.currency, { ...r, sales: (by.get(r.currency)?.sales ?? false) || i.group === 'sales' });
+  return [...by.values()].sort((a, b) => a.currency.localeCompare(b.currency));
+}
+
+/** Something that is in no figure, why, and what to do about it. */
+export const leftOutText = (i: Pick<TaxCurrencyItem, 'what' | 'many' | 'settle' | 'statedBy'>, n: NotCounted): string =>
+  i.statedBy
+    ? `${i.what} in ${n.currency} (${notCountedAmounts(n)}) are counted in TR 3 box 4, with the rest of the statement they are in (${i.statedBy.join('; ')}), and belong on the Foreign page. ${n.currency} has no exchange rate in Settings to say how much of it they are. Add one, or ${i.settle}.`
+    : `${i.what} in ${n.currency} (${notCountedAmounts(n)}) ${i.many ? 'are' : 'is'} in none of these figures: ${n.currency} has no exchange rate in Settings. Add one, or ${i.settle}.`;
+
+/** The same beside the box it would be in. */
+export const notInBox = (i: Pick<TaxCurrencyItem, 'statedBy'>, n: NotCounted): string =>
+  i.statedBy ? `${notCountedAmounts(n)}: not in this box but in TR 3 box 4, with the rest of the statement they are in (${i.statedBy.join('; ')}), as ${n.currency} has no exchange rate in Settings.` : `${notCountedAmounts(n)}: not in this box, as ${n.currency} has no exchange rate in Settings.`;
+
+/** What one rate for the whole year means for a return. */
+export const rateText = (r: { currency: string; rate: number; sales?: boolean }): string => `Check the exchange rate: amounts in ${r.currency} are turned into pounds at the one rate in Settings (${r.rate}), whatever their day. A return needs the rate for the day each was paid, or HMRC’s average for the year where its notes allow that.${r.sales ? ' For what you sold, it needs two: what it cost at the rate on the day you bought it, and what it raised at the rate on the day you sold it (HMRC’s CG78310).' : ''}`;

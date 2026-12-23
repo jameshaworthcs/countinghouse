@@ -5,10 +5,12 @@ import type { BudgetLine, BudgetsResponse } from '../../shared/api';
 import { CategoryIndex } from '../../shared/categories';
 import { addDays, addMonths, endOfMonth, formatDate, monthKey, today, type ISODate } from '../../shared/dates';
 import { fromMinor } from '../../shared/money';
+import { notCountedText } from '../../shared/not-counted';
 import type { Budget } from '../../shared/schema';
 import type { Store } from '../store';
-import { flows, type FlowTx } from './cashflow';
+import { flows, scanFlows, type FlowTx } from './cashflow';
 import { Coverage } from './coverage';
+import { unconverted } from './fx';
 
 /** Thresholds for a budget's status (docs/FORMULAS.md §15). Analysis settings, not assumptions. */
 export const BUDGET_RULES = {
@@ -94,7 +96,8 @@ export function budgets(store: Store, month: string = monthKey(today()), now: IS
   const historyTo = addDays(monthStart, -1);
   const past = coverage.joint(historyFrom, historyTo).completeMonths;
   const pastFlows = flows(store, historyFrom, historyTo).filter((f) => f.cls === 'spending');
-  const monthFlows = future ? [] : flows(store, monthStart, end).filter((f) => f.cls === 'spending');
+  const scan = future ? { flows: [], left: [] } : scanFlows(store, monthStart, end);
+  const monthFlows = scan.flows.filter((f) => f.cls === 'spending');
 
   const lineFor = (b: Budget): BudgetLine => {
     const { name, scope } = budgetName(b, cats);
@@ -176,7 +179,9 @@ export function budgets(store: Store, month: string = monthKey(today()), now: IS
         ? 'No day this month has data for every account yet: import this month’s statements to see where you are.'
         : null;
 
-  return { month, complete, dataTo, lines, suggestions: suggestions.slice(0, 10), pastMonths: past.length, note };
+  // Spending in a currency with no exchange rate is in none of the budgets: said with the rest.
+  const left = unconverted(store, scan.left).map(notCountedText);
+  return { month, complete, dataTo, lines, suggestions: suggestions.slice(0, 10), pastMonths: past.length, note: [note, ...left].filter(Boolean).join(' ') || null };
 }
 
 function ordinal(n: number): string {

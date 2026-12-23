@@ -15,7 +15,8 @@ import { Store } from '../src/server/store';
 import { requiredScope } from '../src/server/tokens';
 import type { Account, Employment, Figure, ReturnEntry, Transaction } from '../src/shared/schema';
 import { computeTax } from '../src/shared/taxcalc';
-import { taxYear } from '../src/shared/uk';
+import { addDays, weekday } from '../src/shared/dates';
+import { childBenefitWeeks, taxYear, taxYearParams } from '../src/shared/uk';
 
 const stamp = '2026-01-01T00:00:00+00:00';
 const NOW = '2026-11-25';
@@ -296,5 +297,59 @@ describe('setting a box or question', () => {
 
   it('is your session’s alone: no agent token may set one', () => {
     expect(requiredScope('PUT', '/api/self-assessment/entry')).toBeNull();
+  });
+});
+
+describe('a later year’s return says that year’s dates and rates', () => {
+  let dir: string;
+  let store: Store;
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'finance-return-years-'));
+    store = await Store.open(path.join(dir, 'data'));
+    await store.setAccounts([account('current', 'current'), account('gia', 'gia')]);
+  });
+  afterEach(async () => {
+    store.stopWatching();
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  const answered = async (label: string) => {
+    const startYear = Number(label.slice(0, 4));
+    const entries = Object.fromEntries((['q:child-benefit', 'q:underpaid-in-code', 'q:capital-gains'] as const).map((k) => [k, { value: true, updatedAt: stamp }]));
+    await store.setReturns([{ id: label.replace('/', '-'), taxYear: label, entries, updatedAt: stamp }], 'test: return');
+    const r = taxReturn(store, label, undefined, `${startYear + 1}-11-25`)!;
+    const basis = (key: string) => r.pages.flatMap((p) => p.boxes).find((b) => b.key === key)?.basis;
+    return { r, basis, blocker: r.readiness.blockers.find((b) => b.key === 'cgt-rates')?.text };
+  };
+
+  it('2025/26: its own weeks, notices and the 14% relief', async () => {
+    const { basis, blocker } = await answered('2025/26');
+    expect(basis('TR5:CB1')).toContain('(7 Apr 2025 to 30 Mar 2026)');
+    expect(basis('SA110:7')).toContain('From the 2025–26 coding notice');
+    expect(basis('SA110:8')).toBe('From the 2026–27 coding notice: “estimated underpayment for 2025–26”');
+    expect(blocker).toContain('ordinary gains at 18% and 24%');
+    expect(blocker).toContain('Business Asset Disposal Relief (14%)');
+  });
+
+  it('2026/27: the next year’s, and the relief at 18%', async () => {
+    const { basis, blocker } = await answered('2026/27');
+    // 6 April 2026 and 5 April 2027 are both Mondays: 53 weeks.
+    expect(basis('TR5:CB1')).toContain('(6 Apr 2026 to 5 Apr 2027)');
+    expect(basis('SA110:7')).toContain('From the 2026–27 coding notice');
+    expect(basis('SA110:8')).toBe('From the 2027–28 coding notice: “estimated underpayment for 2026–27”');
+    expect(basis('SA110:9')).toContain('From the 2026–27 coding notice');
+    expect(blocker).toContain('Business Asset Disposal Relief (18%)');
+  });
+
+  it('Business Asset Disposal Relief: 10% to 2024/25, 14% in 2025/26, 18% from 2026/27', () => {
+    expect([2016, 2024, 2025, 2026, 2030].map((y) => taxYearParams(y).badrRate)).toEqual([0.1, 0.1, 0.14, 0.18, 0.18]);
+  });
+
+  it('the Child Benefit weeks of any year start and end on a Monday inside it', () => {
+    for (let y = 2020; y < 2040; y++) {
+      const ty = taxYear(y);
+      const w = childBenefitWeeks(ty);
+      expect([weekday(w.from), weekday(w.to)]).toEqual([1, 1]);
+      expect(w.from >= ty.start && addDays(w.from, -7) < ty.start && w.to <= ty.end && addDays(w.to, 7) > ty.end).toBe(true);
+    }
   });
 });

@@ -14,6 +14,7 @@ import { api, useApi, useApiMutation } from '../lib/api';
 import { cn, money, pct, plural } from '../lib/format';
 import { MiniBars } from './charts/bars';
 import { EvidenceChips, EvidenceLinks } from './Intel';
+import { NotCounted } from './NotCounted';
 import { Badge, Button, Card, Dialog, EmptyState, Input, Loading, Money, Segmented, Select, StatusBadge, Textarea, tableClasses, useToast } from './ui';
 
 interface MonthJob {
@@ -146,6 +147,7 @@ function Figures({ s }: { s: MonthSummary }) {
         <Figure label="Left over" value={s.net.amount} sub="income less spending" />
         <Figure label="Worth" value={s.worth.change} sign sub={`${money(s.worth.end, { decimals: 0 })} at the end${s.worth.estimated ? ', partly estimated' : ''}`} />
       </div>
+      <NotCounted of={s} />
 
       <section>
         <h3 className="mb-1 text-[13px] font-semibold text-ink">Where it went</h3>

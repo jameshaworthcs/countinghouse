@@ -1,0 +1,265 @@
+// What Ask gives the model, and what it takes back as the app's own (docs/FORMULAS.md §19):
+// - `fitResult` cuts a tool's result to the size the model reads by leaving out whole entries of its
+//   longest lists, never part of one, and says how many;
+// - `markFigures` says which figures of an answer the app computed. A figure is compared with the typed
+//   values of the results (money with its currency and sign, per cent, counts, dates), never with
+//   digits that happen to be in a date, an id or a description.
+
+import type { AskFigure, AskStep } from '../shared/ask';
+
+// ─── Fitting a result ────────────────────────────────────────────────────────────────────────────
+
+/** Lists that sum the others up: cut only when nothing else is left to cut. */
+const SUMMARIES = new Set(['byYear', 'byOriginalCurrency', 'comparedWith', 'period']);
+/** Lists in date order, whose earliest entries go first; every other list gives its most telling entries first, and loses its last. */
+const EARLIEST_FIRST = new Set(['months']);
+
+interface Listed {
+  path: string;
+  key: string;
+  list: unknown[];
+  size: number;
+}
+
+function listsIn(value: unknown, path = '', key = ''): Listed[] {
+  if (Array.isArray(value)) return [{ path, key, list: value, size: JSON.stringify(value).length }, ...value.flatMap((v, i) => listsIn(v, `${path}[${i}]`, ''))].filter((l) => l.key);
+  if (value && typeof value === 'object') return Object.entries(value).flatMap(([k, v]) => listsIn(v, path ? `${path}.${k}` : k, k));
+  return [];
+}
+
+/**
+ * A result as JSON of at most `max` characters, always whole JSON. When it is longer, entries are taken
+ * off its longest lists, whole ones, and `cut` at the top says from which and how many; totals, counts
+ * and the lists that sum up (`byYear`) are kept.
+ */
+export function fitResult(result: unknown, max: number): string {
+  const json = JSON.stringify(result);
+  if (json.length <= max || !result || typeof result !== 'object' || Array.isArray(result)) return json;
+  const root = JSON.parse(json) as Record<string, unknown>;
+  const cuts = new Map<string, { list: string; listed: number; of: number; leftOut: string }>();
+  const out = () => JSON.stringify({ cut: [...cuts.values()], cutNote: 'Too long to give whole: the lists named in cut are short of the entries said. Every total and count covers all of them.', ...root });
+  for (;;) {
+    const text = cuts.size ? out() : json;
+    if (text.length <= max && cuts.size) return text;
+    const lists = listsIn(root).filter((l) => l.list.length > 0);
+    const longest = (of: Listed[]) => of.reduce<Listed | undefined>((a, b) => (!a || b.size > a.size ? b : a), undefined);
+    const l = longest(lists.filter((x) => !SUMMARIES.has(x.key))) ?? longest(lists);
+    if (!l) return text;
+    const each = l.size / l.list.length;
+    const n = Math.min(l.list.length, Math.max(1, Math.floor((text.length - max) / each)));
+    const earliest = EARLIEST_FIRST.has(l.key);
+    l.list.splice(earliest ? 0 : l.list.length - n, n);
+    const before = cuts.get(l.path)?.of ?? l.list.length + n;
+    const gone = before - l.list.length;
+    cuts.set(l.path, { list: l.path, listed: l.list.length, of: before, leftOut: `the ${earliest ? 'earliest' : 'last'} ${gone}` });
+  }
+}
+
+// ─── The typed values of a result ────────────────────────────────────────────────────────────────
+
+type Kind = 'money' | 'percent' | 'count';
+
+interface TypedValue {
+  kind: Kind;
+  /** Money's currency. */
+  currency?: string;
+  value: number;
+  key: string;
+  /** Where in the result it is: "netWorth.end", "rows.amount". */
+  path: string;
+  /** What the whole result is about, when it is one or the other: its totals are spending, or money in. */
+  about?: 'spending' | 'income';
+}
+
+interface Typed {
+  values: TypedValue[];
+  /** Days, months and years the result gives as such: "2026-03-25", "2026-03", "2026". */
+  dates: string[];
+}
+
+const COUNT_KEY = /^(count|payments|months|monthsComplete|monthsCounted|listed|of|.*LeftOut|.*[dD]ays|notInPounds)$/;
+const PERCENT_KEY = /percent/i;
+/** Text the tools give as an amount in its own currency: "-25 MYR". */
+const AMOUNT_TEXT_KEYS = new Set(['original', 'ownCurrency']);
+const DATE_TEXT = /^\d{4}-\d{2}(?:-\d{2})?(?: to \d{4}-\d{2}(?:-\d{2})?)?$/;
+
+function typedOf(value: unknown, key = '', path = '', currency = 'GBP', out: Typed = { values: [], dates: [] }): Typed {
+  if (typeof value === 'number') {
+    if (Number.isFinite(value)) out.values.push({ ...(COUNT_KEY.test(key) ? { kind: 'count' as const } : PERCENT_KEY.test(key) ? { kind: 'percent' as const } : { kind: 'money' as const, currency }), value, key, path });
+  } else if (typeof value === 'string') {
+    if (DATE_TEXT.test(value)) out.dates.push(...value.split(' to '));
+    else if (key === 'year' && /^\d{4}$/.test(value)) out.dates.push(value);
+    else if (AMOUNT_TEXT_KEYS.has(key)) {
+      const m = /^(-?\d+(?:\.\d+)?) ([A-Z]{3})$/.exec(value);
+      if (m) out.values.push({ kind: 'money', currency: m[2]!, value: Number(m[1]), key, path });
+    }
+  } else if (Array.isArray(value)) for (const v of value) typedOf(v, key, path, currency, out);
+  else if (value && typeof value === 'object') {
+    // An amount beside its currency is in it.
+    const own = 'currency' in value && typeof value.currency === 'string' ? value.currency : currency;
+    for (const [k, v] of Object.entries(value)) typedOf(v, k, path ? `${path}.${k}` : k, own, out);
+  }
+  return out;
+}
+
+/** The result a step was given, from its text ("Result of step 1 (month):" and its JSON). Nothing when it is not whole JSON. */
+function resultOf(text: string): Typed {
+  const at = text.indexOf('{');
+  if (at < 0) return { values: [], dates: [] };
+  try {
+    const result = JSON.parse(text.slice(at)) as Record<string, unknown>;
+    const typed = typedOf(result);
+    // `spending_by` says what it groups spending by; `compare` says its measure.
+    const about = result.measure === 'money in' ? 'income' : result.measure === 'spending' || typeof result.by === 'string' ? 'spending' : undefined;
+    if (about) for (const v of typed.values) v.about = about;
+    return typed;
+  } catch {
+    return { values: [], dates: [] };
+  }
+}
+
+// ─── The figures of an answer ────────────────────────────────────────────────────────────────────
+
+interface FigureNumber {
+  value: number;
+  /** The sign it was written with; 0 when none was. */
+  sign: -1 | 0 | 1;
+  /** What it says it is; undefined when it does not say. */
+  kind?: Kind;
+  currency?: string;
+}
+
+interface FigureParts {
+  numbers: FigureNumber[];
+  /** Each date as a test of a result's date. */
+  dates: ((date: string) => boolean)[];
+}
+
+const SYMBOLS: Record<string, string> = { '£': 'GBP', '€': 'EUR', $: 'USD', '¥': 'JPY' };
+const CURRENCIES = new Set(Intl.supportedValuesOf('currency'));
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const MONTH = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const COUNTED = /^(payments?|transactions?|purchases?|refunds?|rows?|groups?|accounts?|pots?|trips?|times|days?|weeks?|months?|years?)$/i;
+/** What a word or letter after a number makes of it. */
+const MULTIPLIERS: Record<string, number> = { p: 0.01, pence: 0.01, hundred: 100, k: 1000, thousand: 1000, m: 1e6, mn: 1e6, million: 1e6, b: 1e9, bn: 1e9, billion: 1e9 };
+const two = (n: string | number) => String(n).padStart(2, '0');
+const monthNumber = (name: string) => two(MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1);
+
+/** A figure's numbers and dates, apart: a day or a year is never one of its numbers. */
+function partsOf(written: string): FigureParts {
+  const dates: FigureParts['dates'] = [];
+  let text = written.replace(/[−‒]/g, '-');
+  // Digits right after a currency, or that go on from other digits, are an amount: "£25 March 2026" is £25.
+  const amountBefore = (before: string) => /[£€$¥][+-]?\s?[+-]?$|[\d.,]$/.test(before) || CURRENCIES.has(/(?:^|[^A-Za-z])([A-Z]{3})\s?[+-]?$/.exec(before)?.[1] ?? '');
+  const take = (re: RegExp, test: (m: string[]) => (date: string) => boolean) => {
+    text = text.replace(re, (...m: unknown[]) => {
+      const at = m.findIndex((x) => typeof x === 'number');
+      const [whole, offset, all] = [m[0] as string, m[at] as number, m[at + 1] as string];
+      if (/^\d/.test(whole) && amountBefore(all.slice(0, offset))) return whole;
+      dates.push(test(m as string[]));
+      return ' ';
+    });
+  };
+  const day = (y: string | undefined, m: string, d: string) => (date: string) => (y ? date === `${y}-${m}-${two(d)}` : date.length === 10 && date.endsWith(`-${m}-${two(d)}`));
+  take(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (m) => day(m[1], m[2]!, m[3]!));
+  take(/\b((?:19|20)\d{2})-(0[1-9]|1[0-2])\b(?!-)/g, (m) => (date) => date.startsWith(`${m[1]}-${m[2]}`));
+  take(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?(?: of)? ${MONTH}\\b\\.?(?:,? (\\d{4})\\b)?`, 'gi'), (m) => day(m[3], monthNumber(m[2]!), m[1]!));
+  take(new RegExp(`\\b${MONTH}\\.? (\\d{4})\\b`, 'gi'), (m) => (date) => date.startsWith(`${m[2]}-${monthNumber(m[1]!)}`));
+  take(new RegExp(`\\b${MONTH}\\.? (\\d{1,2})(?:st|nd|rd|th)?\\b(?:,? (\\d{4})\\b)?`, 'gi'), (m) => day(m[3], monthNumber(m[1]!), m[2]!));
+  take(/\b(\d{1,2})(?:st|nd|rd|th)\b/gi, (m) => (date) => date.length === 10 && date.endsWith(`-${two(m[1]!)}`));
+  // A tax year ("2025/26"), and a year on its own: not an amount, a decimal or a count of something.
+  take(/(?<![\d£€$¥.])((?:19|20)\d{2})\/\d{2}\b/g, (m) => (date) => date.startsWith(m[1]!));
+  take(/(?<![\d£€$¥.,+-])((?:19|20)\d{2})\b(?!,\d|[.%]\d|%| ?(?:payments?|transactions?|purchases?|days?|per cent|percent)\b)/gi, (m) => (date) => date.startsWith(m[1]!));
+
+  text = text.replace(/(\d),(?=\d{3}\b)/g, '$1');
+  const numbers: FigureNumber[] = [];
+  for (const m of text.matchAll(/(?<![\w£€$¥.])([+-])?\s?(?:([£€$¥])|([A-Z]{3})(?=[ +\-\d]))?\s?([+-])?(\d+(?:\.\d+)?)(\s*)(%|[A-Za-z]+)?(?: (cent))?/g)) {
+    const [, before, symbol, code, after, digits, gap, unit, cent] = m;
+    const sign = before === '-' || after === '-' ? -1 : before === '+' || after === '+' ? 1 : 0;
+    const n: FigureNumber = { value: Number(digits), sign };
+    if (symbol) Object.assign(n, { kind: 'money', currency: SYMBOLS[symbol] });
+    else if (code && CURRENCIES.has(code)) Object.assign(n, { kind: 'money', currency: code });
+    else if (unit === '%' || /^percent$/i.test(unit ?? '') || (/^per$/i.test(unit ?? '') && cent)) n.kind = 'percent';
+    else if (unit && /^[A-Z]{3}$/.test(unit) && CURRENCIES.has(unit)) Object.assign(n, { kind: 'money', currency: unit });
+    else if (unit && COUNTED.test(unit)) n.kind = 'count';
+    // "£2k" is £2,000, never £2. Any other letters joined to the digits ("2x") are not a figure of the app's.
+    const times = unit ? MULTIPLIERS[unit.toLowerCase()] : undefined;
+    if (times !== undefined) n.value = Math.round(n.value * times * 100) / 100;
+    else if (unit && !gap && !n.kind) n.value = NaN;
+    else if (unit && !gap && symbol) n.value = NaN;
+    if (unit && /^(?:p|pence)$/i.test(unit) && !symbol) Object.assign(n, { kind: 'money', currency: 'GBP' });
+    numbers.push(n);
+  }
+  return { numbers, dates };
+}
+
+/** Words that say money went out, or is owed. */
+const SAYS_OUT = /\b(money out|out|spen[dt]|spending|overspent|costs?|paid (?:to|out|for)|bought|purchases?|bills?|owed?|owing|debts?|liabilit(?:y|ies)|overdrawn|withdraw(?:n|als?)|charged?|fees?|negative|shortfall)\b/i;
+/** Words that say one amount is under another. */
+const SAYS_LESS = /\b(less|fewer|down|lower|below|decreased?|reduced|fell|fall|drop(?:ped)?|negative|shortfall)\b/i;
+/** Words that say money came in, or one amount is over another. */
+const SAYS_IN = /\b(money in|paid in|came in|income|received|earned|wages?|salary|refund(?:ed|s)?|more|up|higher|above|increased?|rose|surplus|left over|saved|positive)\b/i;
+/** Changes: which way they go is said by "less" and "more", not by money going in or out. */
+const CHANGES = /^(difference|change|changePercent)$/;
+const SAYS_CHANGE = /\b(?:changed?|difference)\b/i;
+
+/**
+ * What a figure is called, and the values that are it: a "Net" of £412.50 is not money out of £412.50 in
+ * the same result. A figure with several of these names may be any of them; one with none, any value.
+ */
+const METRICS: { says: RegExp; is: (v: TypedValue, said: string) => boolean }[] = [
+  // The estate's net worth is its total: its assets and its debts are not.
+  { says: /\bnet worth\b/i, is: (v, said) => /(^|\.)(netWorth\.|estate\.total$)/.test(v.path) && (!SAYS_CHANGE.test(said) || CHANGES.test(v.key)) },
+  { says: /\bnet\b(?! (?:worth|of)\b)/i, is: (v) => v.key === 'net' },
+  // "Net spending", "Spent, net of refunds": what was spent less its refunds, not what was paid before them.
+  { says: /\bnet (?:spen[dt]|spending)\b|\bspen(?:t|d|ding) net\b|\bnet of refunds?\b/i, is: (v) => v.key === 'spent' || v.key === 'total' },
+  { says: /\bbalances?\b/i, is: (v) => v.key === 'balance' || v.key === 'ownCurrency' || v.key === 'everydayTotal' },
+  { says: SAYS_CHANGE, is: (v) => CHANGES.test(v.key) },
+  { says: /\baverage\b/i, is: (v) => v.key === 'averagePerMonth' || /(^|\.)compared\./.test(v.path) },
+  { says: /\bspendable\b/i, is: (v) => v.key === 'spendable' },
+  { says: /\bset aside\b/i, is: (v) => v.key === 'setAside' || /(^|\.)pots\./.test(v.path) },
+];
+
+/** Is this the value the figure gives? The same amount to the penny, of the same kind and currency, the same way round, and the one it is called. */
+function same(n: FigureNumber, v: TypedValue, said: string): boolean {
+  if (n.kind && n.kind !== v.kind) return false;
+  // With no unit of its own a figure may be a count or pounds, never per cent or another currency.
+  if (!n.kind && (v.kind === 'percent' || (v.kind === 'money' && v.currency !== 'GBP'))) return false;
+  if (n.currency && n.currency !== v.currency) return false;
+  if (!(Math.abs(Math.abs(v.value) - n.value) < 0.005)) return false;
+  if (v.kind === 'money') {
+    const named = METRICS.filter((m) => m.says.test(said));
+    if (named.length && !named.some((m) => m.is(v, said))) return false;
+  }
+  const out = SAYS_OUT.test(said);
+  const into = SAYS_IN.test(said);
+  if (v.value > 0 && !n.sign) {
+    // Money in is not money out, nor spending income, though neither has a sign.
+    const isIn = /(^|\.)moneyIn(\.|$)|^rows\.amount$/.test(v.path) || v.about === 'income';
+    const isOut = /(^|\.)(moneyOut|spent|paid|spending)(\.|$)/.test(v.path) || v.about === 'spending';
+    if (out && !into && isIn) return false;
+    // A refund came in, but is one of spending's own figures; so may be "more" or "up" in a change.
+    if (into && !out && isOut && v.key !== 'refunds' && !CHANGES.test(v.key)) return false;
+  }
+  if (v.value >= 0) return n.sign >= 0 || v.value === 0;
+  if (n.sign) return n.sign < 0;
+  // Below nothing and written with no minus: only when the words say so ("Money out £412.50", "£50 less").
+  return CHANGES.test(v.key) ? SAYS_LESS.test(said) && !into : out && !into;
+}
+
+/**
+ * Which figures the app computed: each number and date in the figure is one the result of the step it
+ * names gave (any step, when it names none).
+ */
+export function markFigures(figures: { label: string; value: string; step: number | null }[] | null, steps: AskStep[]): AskFigure[] {
+  const results = new Map<AskStep, Typed>();
+  const typed = (s: AskStep) => results.get(s) ?? results.set(s, resultOf(s.resultText)).get(s)!;
+  return (figures ?? []).slice(0, 20).map((f) => {
+    const parts = partsOf(f.value);
+    const from = f.step !== null ? steps.filter((s) => s.n === f.step) : steps;
+    const said = `${f.label} ${f.value}`;
+    const any = parts.numbers.length + parts.dates.length > 0;
+    const found = any ? from.find((s) => !s.error && parts.numbers.every((n) => typed(s).values.some((v) => same(n, v, said))) && parts.dates.every((is) => typed(s).dates.some(is))) : undefined;
+    return { label: f.label.slice(0, 200), value: f.value.slice(0, 100), step: f.step, computed: Boolean(found), ...(found?.href ? { href: found.href } : {}) };
+  });
+}

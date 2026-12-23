@@ -9,9 +9,11 @@ import { CategoryIndex } from '../../shared/categories';
 import { movesDirectorLoan, type MarkContext } from '../../shared/company';
 import { eachMonth, endOfMonth, maxDate, minDate, monthKey } from '../../shared/dates';
 import { fromMinor, toMinor } from '../../shared/money';
+import type { WithNotCounted } from '../../shared/not-counted';
 import type { Account, Transaction } from '../../shared/schema';
 import type { Store } from '../store';
 import { Coverage } from './coverage';
+import { gbpParts, unconverted, withNotCounted } from './fx';
 
 export type FlowClass = 'income' | 'spending' | 'excluded';
 
@@ -37,7 +39,10 @@ export function classifyFlow(t: Transaction, cats: CategoryIndex, account: Accou
 export interface FlowTx {
   t: Transaction;
   cls: 'income' | 'spending';
-  /** Income: amount received. Spending: amount spent (refunds negative). In pence. */
+  /**
+   * Income: amount received. Spending: amount spent (refunds negative). In pence, whatever the
+   * account's currency (`gbpParts`); `t.amount` stays in the account's own.
+   */
   minor: number;
 }
 
@@ -55,20 +60,36 @@ export function categoryLines(t: Transaction, marks: MarkContext): Transaction[]
 }
 
 export function flows(store: Store, from: string, to: string, accountIds?: Set<string>): FlowTx[] {
+  return scanFlows(store, from, to, accountIds).flows;
+}
+
+/**
+ * The flows, and the rows that would be among them but are on an account whose currency has no exchange
+ * rate (`left`): every total made from flows says what those are (`notCounted`).
+ */
+export function scanFlows(store: Store, from: string, to: string, accountIds?: Set<string>): { flows: FlowTx[]; left: Transaction[] } {
+  const left: Transaction[] = [];
   const cats = new CategoryIndex(store.categories);
   const accounts = new Map(store.accounts.map((a) => [a.id, a]));
   const out: FlowTx[] = [];
   for (const whole of store.transactions()) {
     if (whole.date < from || whole.date > to) continue;
     if (accountIds && !accountIds.has(whole.accountId)) continue;
-    for (const t of categoryLines(whole, store)) {
-      const cls = classifyFlow(t, cats, accounts.get(t.accountId), store);
+    const account = accounts.get(whole.accountId);
+    const lines = categoryLines(whole, store);
+    // Pounds for each line; none when the account's currency has no rate (§2): the row is left out, and said.
+    const gbp = gbpParts(lines, account, store.settings);
+    if (!gbp) {
+      if (lines.some((t) => classifyFlow(t, cats, account, store) !== 'excluded')) left.push(whole);
+      continue;
+    }
+    for (const [i, t] of lines.entries()) {
+      const cls = classifyFlow(t, cats, account, store);
       if (cls === 'excluded') continue;
-      const minor = cls === 'income' ? toMinor(t.amount) : -toMinor(t.amount);
-      out.push({ t, cls, minor });
+      out.push({ t, cls, minor: cls === 'income' ? gbp[i]! : gbp[i]! === 0 ? 0 : -gbp[i]! });
     }
   }
-  return out;
+  return { flows: out, left };
 }
 
 export function categoryBreakdown(list: FlowTx[], cats: CategoryIndex, cls: 'income' | 'spending', previous?: FlowTx[]): { categories: CategoryAmount[]; groups: CategoryAmount[] } {
@@ -136,9 +157,9 @@ export function categoryBreakdown(list: FlowTx[], cats: CategoryIndex, cls: 'inc
   return { categories: build(agg(list, leafKey), prevLeaf, false), groups: build(agg(list, groupKey), prevGroup, true) };
 }
 
-export function cashflow(store: Store, from: string, to: string, coverage: Coverage = new Coverage(store)): CashflowResponse {
+export function cashflow(store: Store, from: string, to: string, coverage: Coverage = new Coverage(store)): CashflowResponse & WithNotCounted {
   const cats = new CategoryIndex(store.categories);
-  const list = flows(store, from, to);
+  const { flows: list, left } = scanFlows(store, from, to);
   const byMonth = new Map<string, { income: number; spending: number }>();
   for (const m of eachMonth(from, to)) byMonth.set(m, { income: 0, spending: 0 });
   let income = 0;
@@ -177,5 +198,6 @@ export function cashflow(store: Store, from: string, to: string, coverage: Cover
     },
     categories,
     groups,
+    ...withNotCounted(unconverted(store, left)),
   };
 }

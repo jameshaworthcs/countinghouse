@@ -11,6 +11,7 @@ import { BudgetsCard } from '../components/Budgets';
 import { InsightsPanel, SignalList } from '../components/Intel';
 import { TransactionList } from '../components/TransactionList';
 import { Badge, Callout, Card, EmptyState, Loading, Money, PageHeader, Segmented, Select, SortHeader, Stat, tableClasses } from '../components/ui';
+import { NotCounted } from '../components/NotCounted';
 import { qs, useApi } from '../lib/api';
 import { cn, formatDate, money, pct } from '../lib/format';
 import { Sorted } from '../lib/sort';
@@ -99,9 +100,12 @@ export default function Spending() {
       {!s ? (
         <Loading />
       ) : s.total === 0 && s.previousTotal === 0 ? (
-        <Card>
-          <EmptyState title="No spending yet">Import current-account and credit-card statements to see where your money goes.</EmptyState>
-        </Card>
+        <div className="flex flex-col gap-5">
+          <NotCounted of={s} />
+          <Card>
+            <EmptyState title="No spending yet">Import current-account and credit-card statements to see where your money goes.</EmptyState>
+          </Card>
+        </div>
       ) : (
         <div className={cn('flex flex-col gap-5', q.isFetching ? 'opacity-70' : '')}>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -122,6 +126,8 @@ export default function Spending() {
             <Stat label="Biggest category" value={s.groups[0]?.name ?? '—'} sub={s.groups[0] ? <span><Money value={s.groups[0].amount} decimals={0} /> · {pct(s.groups[0].share, 0)}</span> : undefined} />
             <Stat label="Regular payments" value={<Money value={recurring.reduce((x, r) => x + r.monthlyCost, 0)} decimals={0} />} sub={`a month across ${recurring.length}`} />
           </div>
+
+          <NotCounted of={s} />
 
           <BudgetsCard />
 

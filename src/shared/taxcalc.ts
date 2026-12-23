@@ -25,7 +25,7 @@ export interface TaxCalcInput {
   ty: TaxYear;
   /** A Scottish taxpayer: non-savings income at Scottish rates (savings and dividends at UK rates). */
   scottish?: boolean;
-  /** Non-savings income, each net of its own deductions: pay with benefits less allowable expenses, taxable profits, pensions, other. */
+  /** Non-savings income, each net of its own deductions: pay with benefits less allowable expenses, taxable profits, rental profit, pensions, other. */
   nonSavings: { employment: number; selfEmployment?: number; property?: number; pensions?: number; other?: number };
   /** Savings income, gross: untaxed UK and foreign interest, and taxed interest grossed up. */
   savings: number;
@@ -85,7 +85,7 @@ export interface TaxCalcResult {
   personalAllowance: number;
   /** The year's personal allowance before any taper or transfer. */
   personalAllowanceStandard: number;
-  /** The personal allowance set against each kind of income. */
+  /** The personal allowance set against each kind of income (property income with the non-savings). */
   allowanceUsed: { nonSavings: number; savings: number; dividends: number };
   taxableIncome: number;
   /** The basic and higher rate limits after the band extension (UK bands). */
@@ -179,8 +179,17 @@ interface IncomeTaxParts {
 
 const HIGH_BANDS = new Set(['higher', 'additional', 'advanced', 'top']);
 
-/** Income tax on taxable non-savings, savings and dividend income (pence), the PA already set against them. */
-function incomeTaxOn(ty: TaxYear, scottish: boolean, ns: number, sv: number, dv: number, extension: number, psaPence: number): IncomeTaxParts {
+/**
+ * Property income's own rates for the year, or null when it is taxed with pay and pensions: every year
+ * before 2027/28, and a Scottish taxpayer's in any year (Scotland sets its own: docs/UK_RULES.md).
+ */
+const propertyRates = (ty: TaxYear, scottish: boolean) => (scottish ? null : taxYearParams(ty).propertyTaxRates);
+
+/**
+ * Income tax on taxable non-savings, savings and dividend income (pence), the PA already set against
+ * them. `pr`: how much of the non-savings income is property income, which sits above the rest of it.
+ */
+function incomeTaxOn(ty: TaxYear, scottish: boolean, ns: number, sv: number, dv: number, extension: number, psaPence: number, pr = 0): IncomeTaxParts {
   const p = taxYearParams(ty);
   const basic = minor(p.basicRateLimit) + extension;
   const higher = minor(p.additionalRateThreshold) + extension;
@@ -202,7 +211,11 @@ function incomeTaxOn(ty: TaxYear, scottish: boolean, ns: number, sv: number, dv:
   // Non-savings: Scottish bands for a Scottish taxpayer (the starter band fixed, the rest moved up by
   // the extension), else UK.
   const nsBands: Band[] = scottish && p.scottishBands ? p.scottishBands.map((b, i) => ({ name: b.name, rate: b.rate, upTo: b.upTo === null ? Infinity : minor(b.upTo) + (i === 0 ? 0 : extension) })) : uk(p.incomeTaxRates);
-  for (const s of slice(0, ns, nsBands)) push(`non-savings-${s.band.name}`, `Pay, pensions and profits at the ${scottish && p.scottishBands ? 'Scottish ' : ''}${s.band.name} rate`, s.amount, s.band.rate, s.band.name);
+  const ownRates = propertyRates(ty, scottish);
+  const property = ownRates ? pr : 0;
+  for (const s of slice(0, ns - property, nsBands)) push(`non-savings-${s.band.name}`, `Pay, pensions and profits at the ${scottish && p.scottishBands ? 'Scottish ' : ''}${s.band.name} rate`, s.amount, s.band.rate, s.band.name);
+
+  if (ownRates) for (const s of slice(ns - property, property, uk(ownRates))) push(`property-${s.band.name}`, `Property income at the ${s.band.name} rate`, s.amount, s.band.rate, s.band.name);
 
   // Savings and dividends sit above non-savings income in the UK bands.
   let pos = ns;
@@ -245,11 +258,61 @@ interface Allocated {
 }
 
 /**
- * Income tax with the personal allowance set where it leaves the least tax (ITA 2007 s.25(2)): every
+ * Income tax with the personal allowance set where the year's rules put it (`allowanceOrdering`).
+ * `property` is the part of `ns` that is property income.
+ */
+function allocate(ty: TaxYear, scottish: boolean, ns: number, sv: number, dv: number, pa: number, extension: number, psa: number, property: number): Allocated {
+  return taxYearParams(ty).allowanceOrdering === 'free' ? allocateFreely(ty, scottish, ns, sv, dv, pa, extension, psa) : allocateOtherFirst(ty, scottish, ns, sv, dv, pa, extension, psa, property);
+}
+
+/**
+ * From 2027/28: the allowance goes against pay, pensions and profits first, as far as they go. What is
+ * left goes against property income, savings and dividends in whichever way leaves the least tax. The
+ * taxable total is the same however it is split, so the tax is linear between the points where property
+ * income, savings, or the two together cross a limit; every crossing of two of those lines is tried.
+ */
+function allocateOtherFirst(ty: TaxYear, scottish: boolean, ns: number, sv: number, dv: number, pa: number, extension: number, psa: number, property: number): Allocated {
+  const p = taxYearParams(ty);
+  const other = ns - property;
+  const paOther = Math.min(pa, other);
+  const rest = Math.min(pa - paOther, property + sv + dv);
+  const at0 = (paPr: number, paSv: number): Allocated => {
+    const paDv = rest - paPr - paSv;
+    return { parts: incomeTaxOn(ty, scottish, ns - paOther - paPr, sv - paSv, dv - paDv, extension, psa, property - paPr), paNs: paOther + paPr, paSv, paDv };
+  };
+  if (rest <= 0) return at0(0, 0);
+  // Some allowance is left over, so the other income is all covered: only these three kinds are taxed.
+  const taxed = property + sv + dv - rest;
+  const da = minor(p.dividendAllowance);
+  const srb = minor(p.startingRateForSavings);
+  const limits = [minor(p.basicRateLimit) + extension, minor(p.additionalRateThreshold) + extension, ...(scottish && p.scottishBands ? p.scottishBands.flatMap((b, i) => (b.upTo === null ? [] : [minor(b.upTo) + (i === 0 ? 0 : extension)])) : [])];
+  // Taxable property income, taxable savings, and the two together: where each meets a limit.
+  const prLines = [0, property, clamp0(property - rest), srb, ...limits];
+  const svLines = [0, sv, clamp0(sv - rest), psa];
+  const bothLines = [taxed, taxed - dv, taxed - da, srb, srb + psa, ...limits, ...limits.map((l) => l - da)];
+  let best: Allocated | null = null;
+  const attempt = (pr: number, sav: number) => {
+    const paPr = property - pr;
+    const paSv = sv - sav;
+    const paDv = rest - paPr - paSv;
+    if (pr < 0 || sav < 0 || paPr < 0 || paSv < 0 || paDv < 0 || paDv > dv) return;
+    const a = at0(paPr, paSv);
+    if (!best || a.parts.tax < best.parts.tax || (a.parts.tax === best.parts.tax && (a.paNs > best.paNs || (a.paNs === best.paNs && a.paSv > best.paSv)))) best = a;
+  };
+  for (const pr of prLines) {
+    for (const sav of svLines) attempt(pr, sav);
+    for (const both of bothLines) attempt(pr, both - pr);
+  }
+  for (const sav of svLines) for (const both of bothLines) attempt(both - sav, sav);
+  return best!;
+}
+
+/**
+ * To 2026/27: income tax with the personal allowance set where it leaves the least tax (ITA 2007 s.25(2)): every
  * split between non-savings income, savings and dividends that uses all of it, tried at the points
  * where a rate changes (tax is linear between them).
  */
-function allocate(ty: TaxYear, scottish: boolean, ns: number, sv: number, dv: number, pa: number, extension: number, psa: number): Allocated {
+function allocateFreely(ty: TaxYear, scottish: boolean, ns: number, sv: number, dv: number, pa: number, extension: number, psa: number): Allocated {
   const p = taxYearParams(ty);
   const used = Math.min(pa, ns + sv + dv);
   const basic = minor(p.basicRateLimit) + extension;
@@ -308,6 +371,7 @@ function core(input: TaxCalcInput): Core {
   const scottish = Boolean(input.scottish && p.scottishBands);
   const n = input.nonSavings;
   const ns = clamp0(minor(n.employment) + minor(n.selfEmployment ?? 0) + minor(n.property ?? 0) + minor(n.pensions ?? 0) + minor(n.other ?? 0));
+  const property = Math.min(ns, clamp0(minor(n.property ?? 0)));
   const sv = clamp0(minor(input.savings));
   const dv = clamp0(minor(input.dividends));
   const total = ns + sv + dv;
@@ -322,7 +386,7 @@ function core(input: TaxCalcInput): Core {
   const run = (pa: number) => {
     const taxable = clamp0(total - pa);
     const psa = psaFor(input.ty, taxable, extension);
-    return { pa, taxable, psa, alloc: allocate(input.ty, scottish, ns, sv, dv, pa, extension, psa) };
+    return { pa, taxable, psa, alloc: allocate(input.ty, scottish, ns, sv, dv, pa, extension, psa, property) };
   };
   let r = run(input.marriageAllowance === 'transferred' ? clamp0(fullPa - minor(p.marriageAllowance)) : fullPa);
   let maRefused = false;
@@ -563,7 +627,9 @@ export function computeTax(input: TaxCalcInput): TaxCalcResult {
 /**
  * The income tax charged for a given split of the personal allowance (all of it used): `toNonSavings`
  * against non-savings income, `toSavings` against savings, the rest against dividends. For checking
- * that `computeTax` picks the split that leaves the least tax (ITA 2007 s.25(2)).
+ * that `computeTax` picks the split that leaves the least tax (ITA 2007 s.25(2)). From 2027/28 pay,
+ * pensions and profits take theirs first whatever is asked, and property income has the rest of
+ * `toNonSavings`.
  */
 export function taxForAllowanceSplit(input: TaxCalcInput, toNonSavings: number, toSavings: number): number {
   const p = taxYearParams(input.ty);
@@ -575,11 +641,14 @@ export function taxForAllowanceSplit(input: TaxCalcInput, toNonSavings: number, 
   const extension = clamp0(minor(input.bandExtension?.reliefAtSource ?? 0)) + clamp0(minor(input.bandExtension?.giftAid ?? 0));
   const ani = clamp0(ns + sv + dv - extension);
   const pa = Math.min(ns + sv + dv, clamp0(minor(p.personalAllowance) - Math.floor(clamp0(ani - minor(p.personalAllowanceTaperThreshold)) / 200) * 100));
-  const aNs = Math.max(clamp0(pa - sv - dv), Math.min(clamp0(minor(toNonSavings)), pa, ns));
+  const property = Math.min(ns, clamp0(minor(n.property ?? 0)));
+  const other = ns - property;
+  const first = p.allowanceOrdering === 'other-income-first' ? Math.min(pa, other) : 0;
+  const aNs = Math.max(clamp0(pa - sv - dv), first, Math.min(clamp0(minor(toNonSavings)), pa, ns));
   const rest = pa - aNs;
   const aSv = Math.max(clamp0(rest - dv), Math.min(clamp0(minor(toSavings)), rest, sv));
   const psa = psaFor(input.ty, clamp0(ns + sv + dv - pa), extension);
-  return major(incomeTaxOn(input.ty, scottish, ns - aNs, sv - aSv, dv - (rest - aSv), extension, psa).tax);
+  return major(incomeTaxOn(input.ty, scottish, ns - aNs, sv - aSv, dv - (rest - aSv), extension, psa, property - clamp0(aNs - other)).tax);
 }
 
 

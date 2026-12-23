@@ -7,7 +7,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { computeTax, taxForAllowanceSplit, type TaxCalcInput } from '../src/shared/taxcalc';
-import { taxYear } from '../src/shared/uk';
+import { taxFreeSavings, taxYear, taxYearParams } from '../src/shared/uk';
 
 const ty = taxYear(2025);
 const tax = (input: Omit<TaxCalcInput, 'ty'>) => computeTax({ ty, ...input });
@@ -299,5 +299,154 @@ describe('regressions from the independent review', () => {
     const r = tax({ nonSavings: { employment: 50000 }, savings: 0, dividends: 0, deducted: { paye: 3000 }, paymentsOnAccountMade: 4000, codeOut: true });
     expect(r.codedOut).toBe(486);
     expect(r).toMatchObject({ dueJanuary: 2000, dueJuly: 2000 });
+  });
+});
+
+describe('Scottish bands for 2026/27 (gov.scot, “Scottish Income Tax rates and bands: 2026 to 2027”)', () => {
+  const on = (year: number, employment: number) => computeTax({ ty: taxYear(year), scottish: true, nonSavings: { employment }, savings: 0, dividends: 0 });
+
+  it('take £31.75 less than 2025/26 on £40,000 of pay: the starter and basic bands widened', () => {
+    expect(on(2025, 40_000).incomeTaxCharged).toBe(5582.82);
+    expect(on(2026, 40_000).incomeTaxCharged).toBe(5551.07);
+    expect(on(2026, 40_000).lines.map((l) => [l.id, l.amount, l.rate])).toEqual([
+      ['non-savings-starter', 3967, 0.19],
+      ['non-savings-basic', 12989, 0.2],
+      ['non-savings-intermediate', 10474, 0.21],
+    ]);
+  });
+
+  it('are the gross ranges published, less the £12,570 personal allowance', () => {
+    const bands = taxYearParams(2026).scottishBands!;
+    expect(bands.map((b) => (b.upTo === null || b.name === 'advanced' ? b.upTo : b.upTo + 12_570))).toEqual([16_537, 29_526, 43_662, 75_000, 125_140, null]);
+    // Above the bands that moved, the saving is the same.
+    expect(on(2025, 90_000).incomeTaxCharged - on(2026, 90_000).incomeTaxCharged).toBeCloseTo(31.75, 2);
+  });
+});
+
+/**
+ * From 6 April 2027 (HMRC's technical note of 26 November 2025, with Budget 2026's rates): property
+ * income has rates of its own, and the personal allowance goes against other income first.
+ */
+describe('2027/28: the order of the personal allowance, and property income', () => {
+  const on = (year: number, input: Omit<TaxCalcInput, 'ty'>) => computeTax({ ty: taxYear(year), ...input });
+
+  it('£30,000 of pay and £10,000 of interest: £5,646, not £5,440 with the allowance moved to the interest', () => {
+    const r = on(2027, { nonSavings: { employment: 30_000 }, savings: 10_000, dividends: 0 });
+    expect(r.incomeTaxCharged).toBe(5646);
+    expect(r.allowanceUsed).toEqual({ nonSavings: 12_570, savings: 0, dividends: 0 });
+    // £17,430 at 20%, £1,000 at 0% and £9,000 at 24%.
+    expect(r.lines.map((l) => [l.id, l.amount, l.tax])).toEqual([
+      ['non-savings-basic', 17_430, 3486],
+      ['savings-allowance', 1000, 0],
+      ['savings-basic', 9000, 2160],
+    ]);
+  });
+
+  it('HMRC’s worked example (pay £30,000, rent £3,000, interest £400, dividends £200), at Budget 2026’s 24%', () => {
+    const r = on(2027, { nonSavings: { employment: 30_000, property: 3000 }, savings: 400, dividends: 200 });
+    expect(r.lines.filter((l) => l.tax).map((l) => [l.id, l.amount, l.rate, l.tax])).toEqual([
+      ['non-savings-basic', 17_430, 0.2, 3486],
+      ['property-basic', 3000, 0.24, 720],
+    ]);
+    expect(r.incomeTaxCharged).toBe(4206);
+  });
+
+  it('property income sits above pay and below interest in the bands, at 24%, 44% and 49%', () => {
+    const r = on(2027, { nonSavings: { employment: 45_000, property: 90_000 }, savings: 10_000, dividends: 0 });
+    // Income over £125,140: no allowance. £45,000 of pay: £37,700 at 20%, £7,300 at 40%.
+    expect(r.personalAllowance).toBe(0);
+    expect(r.lines.map((l) => [l.id, l.amount, l.rate])).toEqual([
+      ['non-savings-basic', 37_700, 0.2],
+      ['non-savings-higher', 7300, 0.4],
+      ['property-higher', 80_140, 0.44],
+      ['property-additional', 9860, 0.49],
+      ['savings-additional', 10_000, 0.49],
+    ]);
+    expect(on(2027, { nonSavings: { employment: 0, property: 30_000 }, savings: 0, dividends: 0 }).incomeTaxCharged).toBe(4183.2);
+  });
+
+  it('what pay leaves of the allowance goes where it saves most: rent before dividends, and interest that has no 0% rate left', () => {
+    // £5,000 of pay leaves £7,570: against rent at 24%, not dividends at 10.75%.
+    const rent = on(2027, { nonSavings: { employment: 5000, property: 10_000 }, savings: 0, dividends: 10_000 });
+    expect(rent.allowanceUsed).toEqual({ nonSavings: 12_570, savings: 0, dividends: 0 });
+    expect(rent.lines.find((l) => l.id === 'property-basic')).toMatchObject({ amount: 2430, tax: 583.2 });
+    // Interest covered by the starting rate and the savings allowance is not worth covering: the rent is.
+    const both = on(2027, { nonSavings: { employment: 0, property: 14_000 }, savings: 4000, dividends: 0 });
+    expect(both.incomeTaxCharged).toBe(343.2);
+    expect(both.lines.find((l) => l.id === 'savings-starting')).toMatchObject({ amount: 3570 });
+  });
+
+  const some = fc.integer({ min: 0, max: 60_000 });
+  const people = fc.record({ employment: fc.oneof(fc.constant(0), some), pensions: fc.oneof(fc.constant(0), fc.integer({ min: 0, max: 15_000 })), property: fc.oneof(fc.constant(0), some), savings: fc.oneof(fc.constant(0), some), dividends: fc.oneof(fc.constant(0), some), giftAid: fc.oneof(fc.constant(0), fc.integer({ min: 0, max: 5000 })), scottish: fc.boolean() });
+  const inputOf = (year: number, i: { employment: number; pensions: number; property: number; savings: number; dividends: number; giftAid: number; scottish: boolean }): TaxCalcInput => ({ ty: taxYear(year), scottish: i.scottish, nonSavings: { employment: i.employment, pensions: i.pensions, property: i.property }, savings: i.savings, dividends: i.dividends, bandExtension: { giftAid: i.giftAid } });
+
+  it('no split the rules allow leaves less tax than the one chosen, and pay and pensions always go first', () => {
+    fc.assert(
+      fc.property(people, fc.integer({ min: 0, max: 12_570 }), fc.integer({ min: 0, max: 12_570 }), (i, toNs, toSv) => {
+        const input = inputOf(2027, i);
+        const r = computeTax(input);
+        // Each line's tax is rounded down to the penny, so a split with more lines can be a few pence less.
+        expect(r.incomeTaxCharged).toBeLessThanOrEqual(taxForAllowanceSplit(input, toNs, toSv) + 0.05);
+        expect(r.allowanceUsed.nonSavings).toBeGreaterThanOrEqual(Math.min(r.personalAllowance, i.employment + i.pensions));
+        const used = r.allowanceUsed.nonSavings + r.allowanceUsed.savings + r.allowanceUsed.dividends;
+        expect(used).toBe(Math.min(r.personalAllowance, r.totalIncome));
+        expect(r.lines.reduce((s, l) => s + l.amount, 0)).toBeCloseTo(r.taxableIncome, 2);
+      }),
+      { numRuns: 1500 },
+    );
+  });
+
+  it('to 2026/27 nothing changes: rent is taxed with pay, to the penny', () => {
+    fc.assert(
+      fc.property(people, fc.constantFrom(2024, 2025, 2026), (i, year) => {
+        const apart = computeTax(inputOf(year, i));
+        const together = computeTax(inputOf(year, { ...i, employment: i.employment + i.property, property: 0 }));
+        expect(apart.lines).toEqual(together.lines);
+        expect(apart.incomeTaxCharged).toBe(together.incomeTaxCharged);
+        expect(apart.allowanceUsed).toEqual(together.allowanceUsed);
+      }),
+      { numRuns: 300 },
+    );
+    expect(on(2026, { nonSavings: { employment: 30_000 }, savings: 10_000, dividends: 0 }).incomeTaxCharged).toBe(5286);
+    // Moving the allowance off pay to keep interest within the savings allowance still works to 2026/27 (ITA 2007 s25(2)).
+    expect(on(2026, { nonSavings: { employment: 50_070 }, savings: 700, dividends: 0 }).incomeTaxCharged).toBe(7540);
+    expect(on(2027, { nonSavings: { employment: 50_070 }, savings: 700, dividends: 0 }).allowanceUsed.savings).toBe(0);
+  });
+
+  it('a Scottish taxpayer’s rent stays with their pay at the Scottish rates: the UK property rates are not Scotland’s', () => {
+    const r = computeTax({ ty: taxYear(2027), scottish: true, nonSavings: { employment: 20_000, property: 5000 }, savings: 0, dividends: 0 });
+    expect(r.lines.every((l) => l.id.startsWith('non-savings-'))).toBe(true);
+    expect(r.incomeTaxCharged).toBe(computeTax({ ty: taxYear(2027), scottish: true, nonSavings: { employment: 25_000 }, savings: 0, dividends: 0 }).incomeTaxCharged);
+  });
+});
+
+describe('interest that can be tax-free (`taxFreeSavings`, uk.ts), against the liability', () => {
+  const band = (ty: ReturnType<typeof taxYear>, pay: number, savings: number) => taxFreeSavings(ty, { nonSavings: pay, savings, dividends: 0, bandExtension: 0 });
+
+  it('£13,000 of pay and £3,000 of interest: £4,570 at the starting rate and £1,000 of savings allowance, so none is taxed', () => {
+    expect(band(taxYear(2026), 13_000, 3000)).toEqual({ personalAllowance: 0, startingRate: 4570, savingsAllowance: 1000, total: 5570 });
+    expect(computeTax({ ty: taxYear(2026), nonSavings: { employment: 13_000 }, savings: 3000, dividends: 0 }).incomeTaxCharged).toBe(86);
+  });
+
+  it('GOV.UK’s example: £16,000 of wages leaves £1,570 at the starting rate; gone at £17,570', () => {
+    expect(band(taxYear(2025), 16_000, 200).startingRate).toBe(1570);
+    expect(band(taxYear(2025), 17_570, 200)).toMatchObject({ startingRate: 0, total: 1000 });
+    expect(band(taxYear(2025), 9000, 200)).toEqual({ personalAllowance: 3570, startingRate: 5000, savingsAllowance: 1000, total: 9570 });
+  });
+
+  it('interest is taxed exactly when it is over that, whatever the pay and the year', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 0, max: 160_000 }), fc.integer({ min: 0, max: 40_000 }), fc.constantFrom(2025, 2026, 2027), (pay, savings, year) => {
+        const ty = taxYear(year);
+        const free = band(ty, pay, savings).total;
+        const tax = computeTax({ ty, nonSavings: { employment: pay }, savings, dividends: 0 });
+        const without = computeTax({ ty, nonSavings: { employment: pay }, savings: Math.min(savings, free), dividends: 0 });
+        const taxedInterest = tax.lines.filter((l) => l.id.startsWith('savings-') && (l.rate ?? 0) > 0).reduce((s, l) => s + l.amount, 0);
+        // The allowance is on pay first here; where moving it saves tax the total is no higher.
+        if (tax.allowanceUsed.nonSavings === Math.min(tax.personalAllowance, pay)) expect(taxedInterest).toBeCloseTo(Math.max(0, savings - free), 2);
+        if (savings <= free) expect(without.incomeTaxCharged).toBe(tax.incomeTaxCharged);
+      }),
+      { numRuns: 1000 },
+    );
   });
 });

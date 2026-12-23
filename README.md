@@ -32,8 +32,8 @@ validated, git-versioned data in a repository of your own, and shows you the who
   today's money or future pounds, with a spending slider and a comparison against any past period.
 - **Investments & pensions.** Value against money paid in, money-weighted returns, holdings and
   allocation, LISA bonus and penalty-adjusted value, and a retirement outlook.
-- **Tax year.** The ISA allowance (and the £12,000 cash-ISA cap from April 2027), the LISA, the
-  pension annual allowance with carry-forward, and interest against your Personal Savings Allowance.
+- **Tax year.** The ISA allowance, the LISA, the pension annual allowance with its taper and
+  carry-forward, and interest against what you can earn tax-free.
 - **Self Assessment prep.** The figures an SA100 return usually needs, gathered from your data with
   their sources and gaps flagged.
 - **Assumptions & research.** Every modelling assumption (inflation, expected returns, fees,

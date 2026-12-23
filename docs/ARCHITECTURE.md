@@ -525,8 +525,8 @@ Questions about your money, asked on the Ask page (`src/server/ask.ts`, `ask-too
   months' totals, this year to date and last year (to the same date and whole), and recent trips (`openingContext`, about 2,000 tokens, kept with the
   conversation so every turn starts from the same prefix and the local model reuses its cached
   prompt). Each step is either a call of one tool or the answer, as one flat JSON schema. The app
-  runs the tool and gives back its result, cut to 12,000 characters with counts and totals over
-  every row. At most `settings.ask.maxToolCalls` calls (8 by default; Settings → Models), then it
+  runs the tool and gives back its result, cut to 12,000 characters by whole entries of its longest
+  lists (`fitResult`, ask-figures.ts), with counts, totals and `byYear` over every row. At most `settings.ask.maxToolCalls` calls (8 by default; Settings → Models), then it
   must answer. A follow-up is given the earlier turns, whole while they fit in 60,000 characters,
   else their questions and answers.
 - **The tools** are read-only, built by fixed rules from the app's code, with no web access:
@@ -541,8 +541,9 @@ Questions about your money, asked on the Ask page (`src/server/ask.ts`, `ask-too
   question needs, so the model has nothing left to add up. Each result links to where it can be checked: the Transactions page with the
   same filters (which takes `currency` too), or the page it came from.
 - **The answer**: its text, figures with the step each is from, confidence, caveats, and whether
-  it could not answer. A figure is marked computed when the app finds its number in that step's
-  result; otherwise the page says it is the model's own, the answer's confidence is set to low
+  it could not answer. A figure is marked computed when each number in it is a typed value of that
+  step's result (its kind, currency, sign and amount; never digits of a date or an id: `markFigures`,
+  FORMULAS.md §19); otherwise the page says it is the model's own, the answer's confidence is set to low
   (the model's own is kept beside it), and a caveat says why. The whole answer is labelled an
   inference.
 - **The model** is picked per question: the local model thinking (the default, from Settings →
@@ -606,7 +607,8 @@ the task allows.
   (its first answer takes 2–3 minutes, and it holds the card for at least 10). `embed` and
   `rerank` are not used yet.
 - **Thinking** is off except for the check of a reading and a question: it helps there, and on a
-  first reading it is slower and worse (the service's BENCH, "M2").
+  first reading it is slower and worse (the service's BENCH, "M2"). Any provider whose
+  `capabilities.reasoning` is `toggle` has the switch; one with `effort` has that instead (`reasoningOf`).
 - **Provenance:** everything a local model produces keeps the service's record of it beside
   `model` (request id, alias, model sha256, system fingerprint, seed, thinking, schema check):
   `extraction.inference`, `verification.firstInference/secondInference`, a receipt's
@@ -623,6 +625,13 @@ the task allows.
   (local providers are always approved; external destinations fail closed). Format v12 opens engine
   identifiers across persisted schemas and replaces boolean fallbacks / `claudeFor` with structured
   `fallback: { engine, model, effort }` targets and `overrides: [{ institutions, engine, model }]`.
+  What a provider declares decides what it is offered and what is recorded: thinking or effort, the
+  tools it is given, what its session says, and which other providers can stand in for it
+  (`fallbackTargetFor`: any other that fits the task, for any primary). An older yes/no fallback means
+  Claude, for a local primary only. The stand-in is the one the settings have when it would run
+  (`fallbackChoiceOf`), for a job, a receipt, an import and a question alike: cleared or changed to none
+  while the first model worked, nothing stands in. Its destination is checked then too. Not chosen, or not
+  approved, the first failure stands and nothing is sent.
 
 ## Ingestion pipeline
 

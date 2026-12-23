@@ -26,7 +26,11 @@ interface PricePoint {
   price: number;
 }
 
-/** Every instrument's published prices, newest research winning on a day both give. */
+/**
+ * Every instrument's published prices in pounds, newest research winning on a day both give. A series
+ * quoted in another currency is left out: there is no history of exchange rates to turn it into pounds
+ * with, and read as pounds it would value a holding wrongly. The holding then counts as unpriced.
+ */
 export class PriceBook {
   private readonly series = new Map<string, PricePoint[]>();
 
@@ -34,7 +38,7 @@ export class PriceBook {
     const byInstrument = new Map<string, Map<ISODate, number>>();
     const sorted = [...research].filter((r) => r.kind === 'instrument.prices' && r.subject.instrumentId).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     for (const r of sorted) {
-      if (r.kind !== 'instrument.prices') continue;
+      if (r.kind !== 'instrument.prices' || r.data.currency !== 'GBP') continue;
       const id = r.subject.instrumentId!;
       const days = byInstrument.get(id) ?? byInstrument.set(id, new Map()).get(id)!;
       for (const p of r.data.points) days.set(p.date, p.price);

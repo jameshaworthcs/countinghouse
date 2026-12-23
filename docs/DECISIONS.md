@@ -3898,3 +3898,109 @@ for one. [INGESTION.md](INGESTION.md), "Changes at the same time", has what is b
   it had recorded: deleting recorded payments by itself was the greater risk.
 - **An import the app stopped in the middle of reading is not read again by itself.** It was, but a
   file that stops the app would then stop it at every start. One still waiting its turn is.
+
+## 2026-12-23: Pounds across currencies, pension carry-forward, 2027/28 income tax, and what Ask calls computed
+
+An audit of the tax, currency and Ask code. Figures were wrong in ways the page could not show, so each
+now has a test that fails on the old code.
+
+- **Rows are turned into pounds one by one** (FORMULAS.md §2). ¥10,000 of spending counted as £10,000.
+  A row with no rate counts for nothing, as its balance already did, and is said on Tax → Allowances.
+  Considered: keeping totals per currency (every page would need them); turning totals into pounds once
+  (a month's lines would no longer add up to its total).
+- **An investment account's growth and return are worked out in its own currency first**, then given
+  in pounds at its one rate. What a rate did over time is not known, so it is not shown as growth.
+- **Published prices in another currency are left out** until exchange rates have a history.
+- **The carry-forward is a ledger** (`pensionCarryForward`). Each earlier year was looked at alone, so
+  £20,000 a later year had already used was offered again. An unknown year covers nothing: that can
+  understate what is left, never overstate it.
+- **The taper uses the year's income**, not only a note. The day flexible income was taken is an
+  input for now: a profile field for it is to come.
+- **Low pay leaves more interest tax-free than the Personal Savings Allowance.** It counts only when the
+  year's pay is known or estimated. A half-known year would otherwise show £18,570 of room.
+- **2027/28 is in the tables** as `allowanceOrdering` and `propertyTaxRates`. Every year to 2026/27 takes
+  the old path in the code, and 40,000 random cases gave the same result to the penny before and after.
+- **Scotland's proposed 2027/28 rates are not used.** They wait for a rate resolution. Its property rates
+  would be higher than the rates for pay used meanwhile.
+- **Ask compares typed values, not digits.** The £30 in an answer matched the 30th of a month. Written
+  without its sign, money out still matches (people say "£412.50 spent"), but a net or a balance does not.
+- **Ask's long results lose whole entries**, the earliest months first. Cutting the text lost `byYear`,
+  which came last. The prompt is unchanged (`ask-4`).
+- **`sum` finds your rows only.** It looked up any id, a company's too.
+- **A provider's own capabilities decide thinking and fallback.** They were tied to the built-in local
+  service, so another local model could not think or be stood in for. An older yes/no fallback still means
+  Claude for a local model only, so no other provider's work starts going to Anthropic.
+- **No format change.**
+
+### After review (the same day)
+
+An independent review of the code and the tax rules found the engine right and these around it wrong. Each
+has a test of the case it gave.
+
+- **Rent, other income and pensions received count as other income.** They were left out, so rent of £10,000
+  still showed £4,570 of interest as tax-free, and £80,000 of it did not taper the pension allowance. They
+  have the line kind `self-employment` in the band's working, which now stands for every income that is not
+  pay, savings or dividends (no new kind, to keep the response as it was).
+- **Income with no amount leaves only the Personal Savings Allowance.** Considered: ignoring a Yes on the
+  return with no figure (it says there is income), and counting benefits paid in as taxed (many are not).
+- **What has no exchange rate is always said.** Leaving it out was right, but a return could look ready with
+  $90,000 of sales in no box.
+- **One rate for a year is not a return's rate**, so the return asks for it to be checked. A history of rates
+  comes later.
+- **A fallback cleared while a model works is no fallback.** The code then took "none" for the older yes, and
+  sent the work to Claude.
+- **Part-known pay makes the pension allowance uncertain, not full.** The most it could be is worked out, not
+  guessed at with a set threshold.
+- **A figure is matched with what it is called.** Being strict costs some of the app's own figures their mark
+  when an answer words them loosely. A figure wrongly marked as computed is worse.
+
+### After a second review (the same day)
+
+- **Foreign money is held back thing by thing**, not as one sum called income: Gift Aid and tax taken off
+  are no income, and each clears when you give its own figure. A box that lacks something is empty and to
+  check, where it had shown £0.00.
+- **A rate you have checked is an answer on the return**, kept with that rate, so a year with foreign money
+  can be ready. Considered: a tick for every rate at once (a changed rate would stay ticked).
+- **An ISA's or a pension's own interest and dividends count nowhere**, in pounds too: a certificate naming
+  one had counted as taxable.
+- **Income not settled makes a year's pension allowance uncertain**, since a Yes with no amount could be any
+  amount. Payments categorised Other income count as far as they go.
+
+### After a third review (the same day)
+
+- **A box settles its own money only.** Any of TR 3 boxes 1 to 3 had cleared the year's interest, and any of
+  boxes 4 to 6 or the Foreign page its dividends, so £50 in box 5 made a return with $20,000 of dividends
+  ready. A platform's foreign dividends are now taken by country, with the tax taken off them apart, since that
+  is how the Foreign page has them.
+- **Prep does not read the return's answers.** Its totals come from the records, so clearing its warnings by
+  an entry left £0.00 of pay looking ready, and no alert. Considered: putting your figures in its totals (two
+  sets of figures under one name). It keeps saying what the records lack until the year's status is set.
+- **Your pay in pounds on the return counts in the tax band** when its documents have no exchange rate, as
+  other income on it did already: the pension note says to give it there.
+- **Interest and dividend documents that name no tax year go by their days**, in pounds too, as every other
+  kind did. Considered: flagging only those in another currency (adding a rate would then have dropped them
+  unsaid).
+
+### After a fourth review (the same day)
+
+- **Money that might be counted twice is not counted, and is said.** Documents that name no tax year had been
+  added by their days, which doubled a certificate held twice, or beside its account's own payments. Now one
+  counts only when it can be nothing else. Considered: leaving them all out unsaid, as before the third review
+  (a return could miss them), and counting the likelier of two (a guess under a figure that looks settled).
+- **Foreign dividends with no rate are split by country too.** They had shared box 4 with UK ones, so its
+  figure cleared them. The Foreign page is always allowed, so it is used when the £500 cannot be known.
+- **"None" is no answer to money with no rate**, unless the box beside it has a figure.
+- **Bonuses count in the band as salary received does**, in pounds too. They had been in no figure at all.
+- **A statement passed over for its account's payments is said**, since a rate would have it replace them.
+
+### After a fifth review (the same day)
+
+- **Each box to check is listed by itself.** One had been skipped as said already when its words were those of
+  the Foreign page's total, so £10,000 to check left a return ready. A test now makes up documents and
+  payments, and no return with one to check is ever ready.
+- **An ISIN is checked before it is believed.** A voucher's number had put a UK dividend on the Foreign page.
+  The check digit alone lets one number in ten through, so the usual prefixes of a reference are refused too.
+  Considered: reading ISINs only from a field of their own (documents print them in the text).
+- **A period statement printing an ISIN still yields to its payment's own ISIN and withholding tax**, so a
+  single US payment's foreign tax credit relief is never dropped, and a skipped foreign-ISIN statement over an
+  unlabelled payment puts its check note on that country's SA106 row rather than TR 3 box 4.

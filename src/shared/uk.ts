@@ -5,7 +5,7 @@
 // TAX_YEAR_PARAMS with only the fields that changed; later years inherit earlier values.
 
 import { addDays, addMonths, addYears, diffDays, endOfMonth, makeDate, startOfMonth, weekday, type ISODate } from './dates';
-import { mulDivRound, toMinor } from './money';
+import { fromMinor, mulDivRound, toMinor } from './money';
 
 export interface TaxYear {
   /** "2026/27" */
@@ -139,6 +139,19 @@ export interface TaxYearParams {
    * 2024 (disposals before it at 10% and 20%, after it at 18% and 24%): not worked out here.
    */
   cgtRates: { lower: number; higher: number } | null;
+  /** Business Asset Disposal Relief: the rate on qualifying gains, by the year of disposal (TCGA 1992 s169N). */
+  badrRate: number;
+  /**
+   * What the personal allowance is set against. `free`: whatever leaves the least tax (ITA 2007
+   * s25(2)). `other-income-first`: income that is not property, savings or dividends first (pay,
+   * pensions, trading profits), as far as it goes; only what is left goes where it saves most.
+   */
+  allowanceOrdering: 'free' | 'other-income-first';
+  /**
+   * Income tax on property income by band, where it has rates of its own: null when it is taxed with
+   * pay and pensions. England, Wales and Northern Ireland: Scotland sets its own (docs/UK_RULES.md).
+   */
+  propertyTaxRates: Record<Exclude<TaxBand, 'none'>, number> | null;
 }
 
 type ParamsRow = { from: number } & Partial<TaxYearParams>;
@@ -190,6 +203,9 @@ export const TAX_YEAR_PARAMS: ParamsRow[] = [
     studentLoan: null,
     class4: null,
     cgtRates: { lower: 0.1, higher: 0.2 },
+    badrRate: 0.1,
+    allowanceOrdering: 'free',
+    propertyTaxRates: null,
   },
   {
     from: 2017,
@@ -269,6 +285,8 @@ export const TAX_YEAR_PARAMS: ParamsRow[] = [
     studentLoan: { plan1: 26_065, plan2: 28_470, plan4: 32_745, plan5: null, postgraduate: 21_000, rate: 0.09, postgraduateRate: 0.06, unearnedIncomeLimit: 2_000 },
     // From 6 April 2025 the 18% and 24% rates apply to all gains (Autumn Budget 2024).
     cgtRates: { lower: 0.18, higher: 0.24 },
+    // Business Asset Disposal Relief 14% from 6 April 2025, 18% from 6 April 2026 (Autumn Budget 2024).
+    badrRate: 0.14,
   },
   // Budget 2025: dividend ordinary and upper rates +2pp from April 2026 (additional unchanged).
   // State Pension up 4.8% with earnings (the triple lock).
@@ -276,6 +294,17 @@ export const TAX_YEAR_PARAMS: ParamsRow[] = [
     from: 2026,
     dividendTaxRates: { basic: 0.1075, higher: 0.3575, additional: 0.3935 },
     statePensionFullWeekly: 241.3,
+    badrRate: 0.18,
+    // Scottish rates 2026/27 (gov.scot, "Scottish Income Tax rates and bands: 2026 to 2027"): the starter
+    // and basic bands widened; the rest unchanged. 2027/28's are proposed only, so not here yet.
+    scottishBands: [
+      { name: 'starter', rate: 0.19, upTo: 3_967 },
+      { name: 'basic', rate: 0.2, upTo: 16_956 },
+      { name: 'intermediate', rate: 0.21, upTo: 31_092 },
+      { name: 'higher', rate: 0.42, upTo: 62_430 },
+      { name: 'advanced', rate: 0.45, upTo: 125_140 },
+      { name: 'top', rate: 0.48, upTo: null },
+    ],
     // Student loan thresholds 2026/27 (GOV.UK, rates and thresholds for employers 2026 to 2027); Plan 5
     // repayments can be due from April 2026.
     studentLoan: { plan1: 26_900, plan2: 29_385, plan4: 33_795, plan5: 25_000, postgraduate: 21_000, rate: 0.09, postgraduateRate: 0.06, unearnedIncomeLimit: 2_000 },
@@ -283,7 +312,14 @@ export const TAX_YEAR_PARAMS: ParamsRow[] = [
   // Savings income tax rates from 6 April 2027: Budget 2026 set 24%, 44%, 49% (Budget 2025 had set
   // 22%, 42%, 47%). Budget 2025's £12,000 under-65 cash-ISA limit from 2027/28 was dropped in
   // Budget 2026: the cash limit stays the full £20,000, so there is no separate cash cap.
-  { from: 2027, savingsTaxRates: { basic: 0.24, higher: 0.44, additional: 0.49 } },
+  // Property income has the same rates from then, and the personal allowance goes against other income
+  // first (HMRC's technical note of 26 November 2025).
+  {
+    from: 2027,
+    savingsTaxRates: { basic: 0.24, higher: 0.44, additional: 0.49 },
+    propertyTaxRates: { basic: 0.24, higher: 0.44, additional: 0.49 },
+    allowanceOrdering: 'other-income-first',
+  },
 ];
 
 const paramsCache = new Map<number, TaxYearParams>();
@@ -343,6 +379,55 @@ export function pensionAnnualAllowance(ty: TaxYear, income?: { threshold?: numbe
   return Math.max(p.pensionTaperMinimum, p.pensionAnnualAllowance - reduction);
 }
 
+/** One tax year in the carry-forward ledger, in pence: its annual allowance (after any taper), and what was paid in (null: not known). */
+export interface PensionLedgerYear {
+  startYear: number;
+  allowance: number;
+  used: number | null;
+}
+
+export interface PensionLedgerResult {
+  startYear: number;
+  /** What is left of the year's allowance once later years have drawn on it; null when what was paid in is not known. */
+  unused: number | null;
+  /** What later years took from it, in the order they took it. */
+  drawnBy: { startYear: number; amount: number }[];
+  /** What the year took from earlier ones, earliest first. */
+  drew: { startYear: number; amount: number }[];
+  /** Paid in over the year's allowance that no earlier year's unused allowance covers. */
+  uncovered: number;
+}
+
+/** How many earlier tax years' unused annual allowance a year can use (FA 2004 s228A). */
+export const PENSION_CARRY_FORWARD_YEARS = 3;
+
+/**
+ * The pension annual allowance carried forward, year by year (FA 2004 s228A; FORMULAS.md §11). Each
+ * year uses its own allowance first; anything over it draws on the unused allowance of the 3 years
+ * before, the earliest first, and what is drawn is gone for later years. A year whose contributions are
+ * not known gives nothing: what it might have covered falls on the later years that are known, so what
+ * is left is never overstated by it.
+ */
+export function pensionCarryForward(years: readonly PensionLedgerYear[]): PensionLedgerResult[] {
+  const out = new Map<number, PensionLedgerResult>();
+  for (const y of [...years].sort((a, b) => a.startYear - b.startYear)) {
+    const r: PensionLedgerResult = { startYear: y.startYear, unused: y.used === null ? null : Math.max(0, y.allowance - y.used), drawnBy: [], drew: [], uncovered: 0 };
+    out.set(y.startYear, r);
+    let over = y.used === null ? 0 : Math.max(0, y.used - y.allowance);
+    for (let back = PENSION_CARRY_FORWARD_YEARS; back >= 1 && over > 0; back--) {
+      const from = out.get(y.startYear - back);
+      if (!from?.unused) continue;
+      const amount = Math.min(over, from.unused);
+      from.unused -= amount;
+      from.drawnBy.push({ startYear: y.startYear, amount });
+      r.drew.push({ startYear: from.startYear, amount });
+      over -= amount;
+    }
+    r.uncovered = over;
+  }
+  return [...out.values()];
+}
+
 export function personalSavingsAllowance(ty: TaxYear, band: TaxBand | undefined): number {
   return taxYearParams(ty).personalSavingsAllowance[band ?? 'basic'];
 }
@@ -385,6 +470,33 @@ export function taxBandFor(ty: TaxYear, income: BandIncome): TaxBandResult {
   const additionalFrom = p.additionalRateThreshold + extension;
   const band: TaxBand = taxable <= 0 ? 'none' : taxable <= higherFrom ? 'basic' : taxable <= additionalFrom ? 'higher' : 'additional';
   return { band, total, personalAllowance, taxable, higherFrom, additionalFrom };
+}
+
+/** What of a year's interest is taxed at 0%, in pounds: the parts, and all of it. */
+export interface TaxFreeSavings {
+  /** Personal allowance that pay, pensions and profits leave for interest. */
+  personalAllowance: number;
+  /** The starting rate for savings: its limit less taxable pay, pensions and profits. */
+  startingRate: number;
+  /** The Personal Savings Allowance of the band the year's income reaches. */
+  savingsAllowance: number;
+  total: number;
+}
+
+/**
+ * How much interest the year's other income leaves tax-free (FORMULAS.md §11, "Interest that is
+ * tax-free"): the same three steps the liability takes (taxcalc.ts), so interest up to `total` is
+ * charged nothing there, and interest over it is.
+ */
+export function taxFreeSavings(ty: TaxYear, income: BandIncome): TaxFreeSavings {
+  const p = taxYearParams(ty);
+  const r = taxBandFor(ty, income);
+  const other = toMinor(Math.max(0, income.nonSavings));
+  const allowance = toMinor(r.personalAllowance);
+  const personalAllowance = Math.max(0, allowance - other);
+  const startingRate = Math.max(0, toMinor(p.startingRateForSavings) - Math.max(0, other - allowance));
+  const savingsAllowance = toMinor(personalSavingsAllowance(ty, r.band));
+  return { personalAllowance: fromMinor(personalAllowance), startingRate: fromMinor(startingRate), savingsAllowance: fromMinor(savingsAllowance), total: fromMinor(personalAllowance + startingRate + savingsAllowance) };
 }
 
 /** Normal minimum pension age on a date: 55, rising to 57 on 6 April 2028. */
@@ -453,6 +565,19 @@ export function lisaWithdrawalChargeOn(onDate: ISODate, overCap = false): number
   let rate = taxYearParams(taxYearOf(onDate)).lisaWithdrawalCharge;
   if (overCap) for (const row of LISA_OVER_CAP_CHARGES) if (onDate >= row.from) rate = row.rate;
   return rate;
+}
+
+/**
+ * The weeks Child Benefit counts for in a tax year: those whose Monday falls in it (HMRC's SA150 notes,
+ * TR 5 box 1). The first and the last such Monday.
+ */
+export function childBenefitWeeks(ty: TaxYear): { from: ISODate; to: ISODate } {
+  return { from: addDays(ty.start, (8 - weekday(ty.start)) % 7), to: addDays(ty.end, -((weekday(ty.end) + 6) % 7)) };
+}
+
+/** A tax year as HMRC's forms and coding notices write it: "2025–26". */
+export function formTaxYear(ty: TaxYear): string {
+  return ty.label.replace('/', '–');
 }
 
 /** Days until the end of the tax year containing `date` (0 on 5 April). */
@@ -581,7 +706,7 @@ export const RULE_NOTES: { from: ISODate; text: string }[] = [
     text: 'A First Time Buyer ISA is to replace the Lifetime ISA for new savers from April 2029 (Budget 2026): a 25% bonus on the balance, up to £20,000, paid on withdrawal for a first home up to £450,000. Existing LISAs continue under the current rules.',
   },
   { from: '2026-10-29', text: 'The Lifetime ISA withdrawal charge on a first home over the £450,000 price cap falls from 25% to 20%. Other unauthorised withdrawals still pay 25%.' },
-  { from: '2027-04-06', text: 'Tax on savings and property income rises by 4 percentage points (24%, 44%, 49%).' },
+  { from: '2027-04-06', text: 'Tax on savings and property income rises by 4 percentage points (24%, 44%, 49%), and your personal allowance goes against pay, pensions and profits first.' },
   { from: '2028-04-06', text: 'Normal minimum pension age rises from 55 to 57.' },
   { from: '2029-04-06', text: 'Salary-sacrificed pension contributions above £2,000 a year become subject to National Insurance.' },
 ];

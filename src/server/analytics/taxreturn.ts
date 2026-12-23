@@ -12,15 +12,18 @@ import type { ReturnBoxView, ReturnCheck, ReturnPageView, ReturnQuestion, Return
 import { formatDate, today, type ISODate } from '../../shared/dates';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import { saFormsFor, type SaBoxDef, type SaFormSet } from '../../shared/saforms';
+import { notCountedAmounts } from '../../shared/not-counted';
 import type { Figure, ReturnEntry, Transaction } from '../../shared/schema';
 import { computeTax, planLabel, type ForeignSource, type StudentLoanPlan, type TaxCalcInput } from '../../shared/taxcalc';
-import { codingOutLimit, parseTaxYear, saDeadlines, taxYear as makeTaxYear, taxYearParams, type TaxYear } from '../../shared/uk';
+import { childBenefitWeeks, codingOutLimit, formTaxYear, parseTaxYear, saDeadlines, taxYear as makeTaxYear, taxYearParams, type TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
-import { allowances, giftAid, pensionTotals, reliefAtSource } from './allowances';
+import { allowances, dividendsOf, giftAid, interestBox, interestOf, pensionTotals, reliefAtSource, unplacedText } from './allowances';
 import type { BalanceEngine } from './balances';
-import { payerKey } from './sources';
-import { employerYears, type EmployerYear, type PaySource } from './sources';
+import { dividendBoxes, foreignDividends } from './foreign-dividends';
+import { figureGbp, rowPounds, sumFiguresGbp, sumGbp, unconverted } from './fx';
+import { employerYears, jobSlug, payerKey, type EmployerYear, type PaySource } from './sources';
 import { ownerStatusOf } from './selfassessment';
+import { leftOutText, notInBox, rateKey, ratesOf, rateText, taxCurrencies } from './tax-currencies';
 
 type Value = number | string | boolean | null;
 
@@ -30,11 +33,11 @@ const floorPounds = (pence: number) => Math.floor(pence / 100 + 1e-9) * 100;
 const ceilPounds = (pence: number) => Math.ceil(pence / 100 - 1e-9) * 100;
 const pounds = (n: number, round: SaBoxDef['round']) => (round === 'pence' ? fromMinor(toMinor(n)) : round === 'up' ? Math.ceil(fromMinor(toMinor(n)) - 1e-9) : Math.floor(fromMinor(toMinor(n)) + 1e-9));
 
-/** ISIN country prefixes and the three-letter codes the Foreign pages use. */
+/** A rate as words: 0.18 is "18%". */
+const percent = (rate: number) => `${Math.round(rate * 1000) / 10}%`;
+
 /** The highest share of a dividend most tax treaties let you credit (HMRC DT manuals: the US and Canada, 15%). */
 const TREATY_DIVIDEND_RATE = 0.15;
-
-const COUNTRY: Record<string, string> = { US: 'USA', CA: 'CAN', IE: 'IRL', CH: 'CHE', NL: 'NLD', DE: 'DEU', FR: 'FRA', JP: 'JPN', AU: 'AUS', LU: 'LUX', KY: 'CYM', BM: 'BMU', JE: 'JEY', GG: 'GGY', IM: 'IMN', AN: 'CUW', DK: 'DNK', SE: 'SWE', NO: 'NOR', ES: 'ESP', IT: 'ITA', BE: 'BEL', FI: 'FIN', HK: 'HKG', SG: 'SGP', TW: 'TWN', KR: 'KOR', CN: 'CHN', IN: 'IND', BR: 'BRA', IL: 'ISR', MX: 'MEX', ZA: 'ZAF' };
 
 /** The keys of the questions, and what each needs. */
 const Q = {
@@ -113,6 +116,17 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const answer = (key: string): Value | undefined => entry(key)?.value;
   const allow = allowances(store, ty.label, now, engine);
   const finished = ty.end < now;
+  // What the year holds in other currencies that no figure of yours settles, and the words beside a box for
+  // what is not in it. A box with something left out is to check: never a nil, nor a figure that looks whole.
+  const currencies = taxCurrencies(store, ty, entries);
+  const notCounted = (id: string): string | undefined => {
+    const item = currencies.find((c) => c.id === id);
+    return item?.left.map((n) => notInBox(item, n)).join(' ') || undefined;
+  };
+  const whole = <T extends Value | undefined>(records: T, id: string, check?: string): { records: T | null; check?: string } => {
+    const left = notCounted(id);
+    return { records: left && !records ? null : records, ...(check || left ? { check: [check, left].filter(Boolean).join(' ') } : {}) };
+  };
 
   const pages: ReturnPageView[] = [];
   const questions: ReturnQuestion[] = [];
@@ -169,10 +183,11 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   });
 
   const companies = store.companies;
-  const dividendLines = allow.dividends.lines;
+  const dividends = dividendsOf(store, ty);
+  const dividendLines = dividends.lines;
   const sa102Inputs: { key: string; pay: number; income: number; slEarned: number; tax: number; studentLoan: number }[] = [];
   for (const job of jobs) {
-    const slug = job.key.replace(/[^a-z0-9-]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
+    const slug = jobSlug(job.key);
     const base = `SA102:${slug}`;
     const page = newPage(forms, 'SA102', job.payer || 'An employer', base);
     const p = job.chosen.gross_pay;
@@ -181,21 +196,19 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     const company = companies.find((c) => (job.employmentId && c.employmentId === job.employmentId) || payerKey(c.name) === payerKey(job.payer));
     const so = (s: PaySource | undefined) => (s && !s.final ? `${describe(s)}: not the whole year yet. Its P60 (or a P45 for a job you left) gives the figure to enter.` : undefined);
     const pay = box(page, '1', {
-      records: p ? p.amount : undefined,
-      trace: p ? sourceTrace(p, 'pay') : [],
+      ...whole(p?.amount, `pay:${slug}`, so(p)),
+      trace: p ? sourceTrace(store, p, 'pay') : [],
       basis: p ? describe(p) : 'No pay figure for this job',
       required: true,
       editable: true,
       nil: 'refused',
-      check: so(p),
     });
     const tax = box(page, '2', {
-      records: t ? t.amount : undefined,
-      trace: t ? sourceTrace(t, 'tax') : [],
+      ...whole(t?.amount, `tax:${slug}`, so(t)),
+      trace: t ? sourceTrace(store, t, 'tax') : [],
       basis: t ? describe(t) : 'Not in your records: its P60, P45, or HMRC’s page for the job (Check your Income Tax) gives it. If no tax was taken off, say None',
       required: true,
       editable: true,
-      check: so(t),
     });
     const tips = isYes(benefitsQ) ? box(page, '3', { editable: true }) : null;
     box(page, '4', { records: job.payeReference ?? (store.employment(job.employmentId)?.payeReference ?? undefined), basis: job.payeReference ? 'From the job’s records' : 'Not in your records: on its P60 or P45 (“None” if it has none)', editable: true, required: true, nil: 'none' });
@@ -240,7 +253,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       const bik = store.figures.filter((f) => f.kind === 'benefit_in_kind' && (f.taxYear === ty.label || inYear(f.periodEnd ?? f.date, ty)) && ((job.employmentId && f.employmentId === job.employmentId) || payerKey(f.payer) === payerKey(job.payer)));
       payrolled = toMinor(num(box(page, '1.1', { editable: true, basis: 'Only payrolled cars, vans, fuel, medical insurance and goods (already in box 1): they do not count towards student loan repayments' })));
       for (const b of ['9', '10', '11', '12', '13', '14', '15', '16']) {
-        const v = box(page, b, b === '15' && bik.length ? { records: fromMinor(bik.reduce((s, f) => s + toMinor(f.amount), 0)), trace: figureTrace(bik), basis: 'Benefits in kind in your records: put each in the box its P11D section gives', editable: true, check: 'Split it across the boxes as the P11D does' } : { editable: true });
+        const v = box(page, b, b === '15' && bik.length ? { records: fromMinor(sumFiguresGbp(store, bik)), trace: figureTrace(store, bik), basis: 'Benefits in kind in your records: put each in the box its P11D section gives', editable: true, check: 'Split it across the boxes as the P11D does' } : { editable: true });
         if (typeof v === 'number') {
           benefits += toMinor(v);
           if (b === '12' || b === '16') slBenefits += toMinor(v);
@@ -278,41 +291,42 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     interestCheck = `Interest may be missing: ${[...byAccount].map(([n, d]) => `${n} (${d.join(', ')})`).join('; ')}. The bank’s annual interest statement is the reliable figure.`;
   }
   for (const c of allow.savings.confirmedNil) interestNotes.push(`${c.name}: ${formatDate(c.from)} – ${formatDate(c.to)} counted as no interest on your confirmation${c.note ? ` (“${c.note}”)` : ''}.`);
+  const interest = interestOf(store, ty);
+  const interestLeft = [notCounted('interest'), ...interest.unsure.map(unplacedText)].filter(Boolean).join(' ');
+  if (interestLeft) interestCheck = [interestCheck, interestLeft].filter(Boolean).join(' ');
   box(tr3, '1', { editable: true, basis: 'Interest paid after tax was taken off (the net amount): rare now, most is paid gross. Interest you put here must come out of box 2' });
   const untaxed = box(tr3, '2', {
-    records: allow.savings.interest > 0 ? allow.savings.interest : allow.savings.lines.length || !missing.length ? 0 : undefined,
+    records: allow.savings.interest > 0 ? allow.savings.interest : allow.savings.lines.length || !missing.length || interestLeft ? 0 : undefined,
     trace: interestTrace,
     basis: 'Interest outside ISAs and pensions: from your transactions and interest statements, as on Tax → Allowances',
     notes: interestNotes,
     editable: true,
     check: interestCheck,
+    ...(interestBox(interest, entries).noneRefused ? { nil: 'refused' as const } : {}),
   });
   box(tr3, '3', { editable: true, basis: 'Interest from abroad with no tax taken off (up to £2,000): none found in your records' });
 
   // Dividends: UK companies (box 4); on a trading platform, each dividend by its ISIN: UK ones in
   // box 4, foreign ones on the Foreign page with the tax taken off them.
-  const foreign = foreignDividends(store, ty, dividendLines);
+  const foreign = foreignDividends(store, ty, dividends);
+  const dividendBox = dividendBoxes(foreign, entries);
   const ukTrace: ReturnTrace[] = [];
-  let ukMinor = 0;
   for (const l of dividendLines) {
-    const split = foreign.byAccount.get(l.accountId ?? '');
+    const split = foreign.split.get(l);
     if (split) {
-      if (split.ukMinor) {
-        ukMinor += split.ukMinor;
-        ukTrace.push({ label: `${l.label}: dividends on UK shares (GB ISINs)`, amount: fromMinor(split.ukMinor) });
-      }
+      if (split.ukMinor) ukTrace.push({ label: `${l.label}: dividends on UK shares (GB ISINs)`, amount: fromMinor(split.ukMinor) });
       continue;
     }
-    ukMinor += toMinor(l.amount);
     ukTrace.push({ label: l.label, amount: l.amount, ...(l.date ? { date: l.date } : {}), ...(l.accountId ? { ref: { type: 'account' as const, id: l.accountId } } : {}) });
   }
   const ukDiv = box(tr3, '4', {
-    records: dividendLines.length ? fromMinor(ukMinor) : 0,
+    records: fromMinor(foreign.ukMinor),
     trace: ukTrace,
     basis: 'Dividends outside ISAs and pensions: vouchers, and the UK part of a platform’s dividends',
     notes: ['Dividends from a close company you are a director of go here too, and again in that job’s box 7.3.'],
     editable: true,
-    check: foreign.unsplit.length ? `${foreign.unsplit.join('; ')}: if any of it was paid by companies abroad, it belongs on the Foreign page instead` : undefined,
+    check: [...(foreign.unsplit.length ? [`${foreign.unsplit.join('; ')}: if any of it was paid by companies abroad, it belongs on the Foreign page instead.`] : []), ...(notCounted('dividends') ? [notCounted('dividends')] : []), ...foreign.box4.unsure.map(unplacedText)].join(' ') || undefined,
+    ...(dividendBox.uk.noneRefused ? { nil: 'refused' as const } : {}),
   });
   box(tr3, '5', { editable: true, basis: 'Distributions from unit trusts, OEICs and investment trusts held outside ISAs: none found in your records' });
 
@@ -331,15 +345,15 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   pages.push(tr3);
 
   // ─── Foreign (SA106): foreign dividends, with Foreign Tax Credit Relief ─────────────────────
-  // TR 3 box 6 takes foreign dividends only up to £500, with total dividends within £500 (SA150).
-  const smallLimit = 500;
-  const totalDividends = fromMinor(toMinor(num(ukDiv)) + toMinor(num(answer('TR3:5') ?? null)) + foreign.grossMinor);
-  const foreignOnTr3 = foreign.grossMinor > 0 && totalDividends <= smallLimit;
+  const foreignOnTr3 = dividendBox.onIncomePage;
   let foreignPage: ReturnPageView | null = null;
   let tr3Foreign = 0;
   const foreignSources: ForeignSource[] = [];
   let foreignTaxable = 0;
-  if (foreign.grossMinor > 0) {
+  // What is still to give of a country's dividends, or of any, in words.
+  const openOf = new Map(foreign.rows.map((row) => [row.country, [notCounted(`dividends:${row.country}`), notCounted(`dividends-stated:${row.country}`), ...row.unsure.map(unplacedText)].filter(Boolean).join(' ')] as const));
+  const foreignOpen = [...openOf].filter(([country, text]) => text && entry(`SA106:${country}:B`) === undefined).map(([, text]) => text).join(' ');
+  if (foreign.rows.length) {
     if (foreignOnTr3) {
       tr3Foreign = num(box(tr3, '6', { records: fromMinor(foreign.grossMinor - foreign.taxMinor), trace: foreign.trace, basis: 'Foreign dividends after the foreign tax (deduction relief): all your dividends are within £500, so no Foreign page is needed', editable: true }));
       box(tr3, '7', { records: fromMinor(foreign.taxMinor), trace: foreign.taxTrace, basis: 'The foreign tax taken off them: for HMRC’s information, not a credit', editable: true });
@@ -350,20 +364,21 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
         return b.value;
       };
       let totalF = 0;
-      for (const row of foreign.rows) {
+      for (const { row, taxNoneRefused } of dividendBox.countries) {
         const rb = `SA106:${row.country}`;
+        const open = openOf.get(row.country) || undefined;
         add(makeBox(forms, 'SA106', 'A', `${rb}:A`, entries, { records: row.country, basis: `From the ISINs of the shares that paid them (${row.isins.slice(0, 3).join(', ')}${row.isins.length > 3 ? '…' : ''}): the country of the company, which an ISIN usually but not always gives`, editable: true, nil: 'refused' }));
-        const b = num(add(makeBox(forms, 'SA106', 'B', `${rb}:B`, entries, { records: fromMinor(row.grossMinor), trace: row.trace, basis: 'Dividends before foreign tax: what was paid in plus the tax taken off', editable: true, nil: 'refused' })));
+        const b = num(add(makeBox(forms, 'SA106', 'B', `${rb}:B`, entries, { records: row.grossMinor || !open ? fromMinor(row.grossMinor) : null, trace: row.trace, basis: 'Dividends before foreign tax: what was paid in plus the tax taken off', editable: true, nil: 'refused', check: open })));
         const cGross = fromMinor(row.taxMinor);
         // A treaty usually allows a credit of at most 15% of a dividend; any more is reclaimed from that country.
-        const c = num(add(makeBox(forms, 'SA106', 'C', `${rb}:C`, entries, { records: cGross || null, basis: 'The tax taken off, in pounds at each payment’s exchange rate: at most what the tax treaty allows', editable: true, check: b > 0 && cGross > b * TREATY_DIVIDEND_RATE + 0.01 ? `More than ${TREATY_DIVIDEND_RATE * 100}% of the dividends: usually only ${TREATY_DIVIDEND_RATE * 100}% can be credited under the treaty` : undefined })));
+        const c = num(add(makeBox(forms, 'SA106', 'C', `${rb}:C`, entries, { records: cGross || null, basis: 'The tax taken off, in pounds at each payment’s exchange rate: at most what the tax treaty allows', editable: true, ...(taxNoneRefused ? { nil: 'refused' as const } : {}), check: [b > 0 && cGross > b * TREATY_DIVIDEND_RATE + 0.01 ? `More than ${TREATY_DIVIDEND_RATE * 100}% of the dividends: usually only ${TREATY_DIVIDEND_RATE * 100}% can be credited under the treaty` : undefined, notCounted(`dividend-tax:${row.country}`)].filter(Boolean).join(' ') || undefined })));
         const claim = add(makeBox(forms, 'SA106', 'E', `${rb}:E`, entries, { records: c > 0 ? true : null, basis: c > 0 ? 'Claim the relief: it takes the foreign tax off the UK tax on these dividends' : 'No foreign tax, so no relief to claim', editable: true }));
         const f = claim === true ? b : Math.max(0, b - c);
-        add(makeBox(forms, 'SA106', 'F', `${rb}:F`, {}, { records: f, basis: claim === true ? 'Claiming the relief: the same as column B' : 'Column B less column C' }));
+        add(makeBox(forms, 'SA106', 'F', `${rb}:F`, {}, { records: f, basis: claim === true ? 'Claiming the relief: the same as column B' : 'Column B less column C', check: entry(`${rb}:B`) ? undefined : open }));
         totalF += toMinor(f);
         if (claim === true && c > 0) foreignSources.push({ label: row.country, amount: b, taxTaken: c });
       }
-      add(makeBox(forms, 'SA106', '6', 'SA106:6', {}, { records: fromMinor(totalF), basis: 'The total of column F' }));
+      add(makeBox(forms, 'SA106', '6', 'SA106:6', {}, { records: fromMinor(totalF), basis: 'The total of column F', check: foreignOpen || undefined }));
       foreignTaxable = fromMinor(totalF);
       if (foreign.note) foreignPage.boxes[0]!.notes.push(foreign.note);
     }
@@ -373,7 +388,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const pen = pensionTotals(store, ty);
   const ras = reliefAtSource(store, ty, pen);
   const rasBox = box(tr4, '1', {
-    records: ras.personalGross > 0 ? ras.personalGross : ras.accounts.length ? 0 : null,
+    ...whole(ras.personalGross > 0 ? ras.personalGross : ras.accounts.length ? 0 : null, 'pension'),
     trace: ras.accounts.map((a) => ({ label: a.name, ref: { type: 'account' as const, id: a.id } })),
     basis: ras.accounts.length ? 'What you paid into personal pensions yourself, plus the 20% the provider claimed: not what an employer paid' : 'No personal pension you pay into yourself in your records',
     notes: ras.accounts.length ? ['Contributions from your employer, or taken from pay before tax, do not go here.'] : [],
@@ -388,7 +403,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   });
   let giftNet = 0;
   if (isYes(giftQ)) {
-    giftNet = num(box(tr4, '5', { records: gift.paid > 0 ? gift.paid : undefined, trace: [...gift.aided.map((t) => txTrace(t, -t.amount)), ...figureTrace(gift.figures)], basis: gift.paid > 0 ? 'Donations tagged “gift-aid”, and Gift Aid figures from documents' : 'Enter what you gave under Gift Aid (what you paid, not the charity’s extra)', editable: true, required: true, nil: 'refused', check: gift.aided.length && gift.figures.length ? 'Both tagged donations and a document’s figures: check none is counted twice' : undefined }));
+    giftNet = num(box(tr4, '5', { records: gift.paid > 0 ? gift.paid : undefined, trace: [...gift.aided.map((t) => txTrace(t, -rowPounds(store, t))), ...figureTrace(store, gift.figures)], basis: gift.paid > 0 ? 'Donations tagged “gift-aid”, and Gift Aid figures from documents' : 'Enter what you gave under Gift Aid (what you paid, not the charity’s extra)', editable: true, required: true, nil: 'refused', check: gift.aided.length && gift.figures.length ? 'Both tagged donations and a document’s figures: check none is counted twice' : undefined }));
     box(tr4, '6', { editable: true, basis: 'One-off donations you do not expect to repeat' });
     const back = num(box(tr4, '7', { editable: true, basis: 'Part of box 5 you want treated as given in the year before (only by the time you send that year’s return)' }));
     giftNet = giftNet - Math.min(back, giftNet) + num(box(tr4, '8', { editable: true }));
@@ -408,7 +423,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const pgQ = ask(Q.postgraduate, 'Did you have a Postgraduate Loan with repayments due before 6 April?', { coverage: 'covered', ...(!hasLoanAccount ? { inferred: { answer: false, why: 'No student loan in your records' } } : {}) });
   if (isYes(pgQ)) plans.push('postgraduate');
   box(tr5, 'SL1', { records: plans.length ? true : null, basis: plans.length ? `Repayments were due (${plans.map(planLabel).join(', ')})` : 'Leave blank: no repayments were due before 6 April' });
-  const slBox = plans.some((x) => x !== 'postgraduate') || slDeducted > 0 ? num(box(tr5, 'SL2', { records: fromMinor(slDeducted), trace: jobs.flatMap((j) => (j.chosen.student_loan_deducted ? sourceTrace(j.chosen.student_loan_deducted, 'student loan') : [])), basis: 'Taken off your pay: from each job’s P60 or payslips', editable: true })) : 0;
+  const slBox = plans.some((x) => x !== 'postgraduate') || slDeducted > 0 ? num(box(tr5, 'SL2', { ...whole(fromMinor(slDeducted), 'student-loan'), trace: jobs.flatMap((j) => (j.chosen.student_loan_deducted ? sourceTrace(store, j.chosen.student_loan_deducted, 'student loan') : [])), basis: 'Taken off your pay: from each job’s P60 or payslips', editable: true })) : 0;
   const pgBox = isYes(pgQ) ? num(box(tr5, 'SL3', { editable: true, required: true, basis: 'Postgraduate Loan repayments taken off your pay (P60)' })) : 0;
 
   const cbTx = store.transactions().filter((t) => inYear(t.date, ty) && t.amount > 0 && /CHILD BENEFIT/i.test(t.description));
@@ -416,13 +431,14 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const cbQ = ask(Q.childBenefit, 'Did you or a partner get Child Benefit in the year, with your income the higher of the two?', {
     coverage: 'covered',
     ...(cbTx.length || cbFigures.length ? { inferred: { answer: true, why: 'Child Benefit payments are in your records: say No if your partner’s income was higher' } } : {}),
-    help: 'The charge applies only to the partner with the higher income, once it is over £60,000 (also when someone else claims for a child living with you and pays you for its upkeep).',
+    help: `The charge applies only to the partner with the higher income, once it is over ${formatMoney(params.hicbc.threshold, { decimals: 0 })} (also when someone else claims for a child living with you and pays you for its upkeep).`,
   });
   let childBenefit = 0;
   if (isYes(cbQ)) {
+    const cbWeeks = childBenefitWeeks(ty);
     // A document's figure for the year, else the payments: never both, which would count it twice.
-    const recorded = cbFigures.length ? fromMinor(cbFigures.reduce((s, f) => s + toMinor(f.amount), 0)) : fromMinor(cbTx.reduce((s, t) => s + toMinor(t.amount), 0));
-    childBenefit = num(box(tr5, 'CB1', { records: recorded || undefined, trace: cbFigures.length ? figureTrace(cbFigures) : cbTx.map((t) => txTrace(t, t.amount)), basis: 'Child Benefit for the weeks whose Monday falls in the year (7 April 2025 to 30 March 2026), yours and your partner’s', editable: true, required: true, nil: 'refused', check: recorded ? 'Payments in your records: check they are the year’s weeks, not arrears for an earlier year' : undefined }));
+    const recorded = cbFigures.length ? fromMinor(sumFiguresGbp(store, cbFigures)) : fromMinor(sumGbp(store, cbTx));
+    childBenefit = num(box(tr5, 'CB1', { records: recorded || undefined, trace: cbFigures.length ? figureTrace(store, cbFigures) : cbTx.map((t) => txTrace(t, rowPounds(store, t))), basis: `Child Benefit for the weeks whose Monday falls in the year (${formatDate(cbWeeks.from, { year: true })} to ${formatDate(cbWeeks.to, { year: true })}), yours and your partner’s`, editable: true, required: true, nil: 'refused', check: recorded ? 'Payments in your records: check they are the year’s weeks, not arrears for an earlier year' : undefined }));
     box(tr5, 'CB2', { editable: true, required: true });
     box(tr5, 'CB3', { editable: true });
   }
@@ -440,7 +456,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       ...(refunds.length ? [`From HMRC in the year: ${refunds.map((t) => `${formatMoney(t.amount)} on ${formatDate(t.date)}`).join(', ')}. HMRC pays refunds for the year before from June, so check what each was for.`] : []),
     ].join(' '),
   });
-  const refunded = isYes(refundQ) ? num(box(tr6, '1', { editable: true, required: true, basis: 'Refunds of this year’s income tax HMRC paid you in the year', trace: refunds.map((t) => txTrace(t, t.amount)) })) : 0;
+  const refunded = isYes(refundQ) ? num(box(tr6, '1', { editable: true, required: true, basis: 'Refunds of this year’s income tax HMRC paid you in the year', trace: refunds.map((t) => txTrace(t, rowPounds(store, t))) })) : 0;
   const noCoding = box(tr6, '2', { editable: true, basis: 'Leave blank to let HMRC try to collect a bill under £3,000 through your tax code (when the return is sent online by 30 December and you have enough pay or pension through PAYE)' });
   box(tr6, '3', { editable: true, basis: 'Leave blank to let HMRC try to collect next year’s tax on savings, casual earnings or the Child Benefit charge through your tax code' });
   pages.push(tr6);
@@ -454,58 +470,70 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   let nextCode = 0;
   if (isYes(inCodeQ)) {
     const sa110 = newPage(forms, 'SA110');
-    earlier = num(box(sa110, '7', { editable: true, basis: 'From the 2025–26 coding notice (P2): “amount of underpaid tax for earlier years”' }));
-    nextCode = num(box(sa110, '8', { editable: true, basis: 'From the 2026–27 coding notice: “estimated underpayment for 2025–26”' }));
-    debt = num(box(sa110, '9', { editable: true, basis: 'From the 2025–26 coding notice: an outstanding debt it collected' }));
+    earlier = num(box(sa110, '7', { editable: true, basis: `From the ${formTaxYear(ty)} coding notice (P2): “amount of underpaid tax for earlier years”` }));
+    nextCode = num(box(sa110, '8', { editable: true, basis: `From the ${formTaxYear(makeTaxYear(ty.startYear + 1))} coding notice: “estimated underpayment for ${formTaxYear(ty)}”` }));
+    debt = num(box(sa110, '9', { editable: true, basis: `From the ${formTaxYear(ty)} coding notice: an outstanding debt it collected` }));
     if (!['7', '8', '9'].some((b) => entry(`SA110:${b}`))) blockers.push({ key: 'SA110:7', kind: 'missing', text: 'SA110 boxes 7 to 9: the amounts your coding notices give' });
     pages.push(sa110);
   }
 
   // ─── Capital gains (SA108) ───────────────────────────────────────────────────────────────────
   const gainsFig = store.figures.filter((f) => (f.kind === 'capital_gain' || f.kind === 'capital_loss') && (f.taxYear === ty.label || (f.periodStart === ty.start && f.periodEnd === ty.end) || (!f.taxYear && inYear(f.periodEnd ?? f.date, ty))));
-  const gainsRec = fromMinor(gainsFig.filter((f) => f.kind === 'capital_gain').reduce((s, f) => s + toMinor(f.amount), 0));
-  const lossesRec = fromMinor(gainsFig.filter((f) => f.kind === 'capital_loss').reduce((s, f) => s + toMinor(Math.abs(f.amount)), 0));
+  const gainsRec = fromMinor(sumFiguresGbp(store, gainsFig.filter((f) => f.kind === 'capital_gain')));
+  const lossesRec = fromMinor(gainsFig.filter((f) => f.kind === 'capital_loss').reduce((s, f) => s + Math.abs(figureGbp(store, f)), 0));
   const sales = store.accounts.filter((a) => a.type === 'gia' || a.type === 'crypto').flatMap((a) => store.transactions(a.id).filter((t) => inYear(t.date, ty) && t.category === 'trade' && t.amount > 0));
   const crypto = sales.some((t) => store.account(t.accountId)?.type === 'crypto');
-  const proceeds = fromMinor(sales.reduce((s, t) => s + toMinor(t.amount), 0));
+  const proceeds = fromMinor(sumGbp(store, sales));
   const disposals = new Set(sales.map((t) => `${t.date}|${t.description.replace(/^.*·\s*/, '')}`)).size;
+  // Sales, gains or losses in a currency with no exchange rate: what they come to in pounds, and so whether the
+  // page is needed, is not known until you say. The page is there for you to: `cgOpen` is what you have yet to give.
+  const salesLeft = unconverted(store, sales);
+  const cgLeft = salesLeft.length > 0 || unconverted(store, [], gainsFig).length > 0;
+  const cgOpen = currencies.filter((c) => ['sales', 'gains', 'losses'].includes(c.id) && c.left.length);
+  const raised = [...(proceeds > 0 || !salesLeft.length ? [formatMoney(proceeds)] : []), ...salesLeft.map(notCountedAmounts)].join(', and ');
   const reportProceeds = params.cgtReportingProceeds ?? params.cgtAnnualExemptAmount * 4;
   // Gains not in the records for sales that are: unknown, never a nil.
   const gainsUnknown = sales.length > 0 && !gainsFig.length;
   const mustReport = gainsRec > params.cgtAnnualExemptAmount || proceeds > reportProceeds || (lossesRec > gainsRec && lossesRec > 0);
-  if (gainsUnknown && !entry('SA108:26')) blockers.push({ key: 'q:capital-gains', kind: 'missing', text: `The gains or losses on ${formatMoney(proceeds)} of sales: not in your records (a platform’s realised gains report gives them)` });
+  if (gainsUnknown && !entry('SA108:26')) blockers.push({ key: 'q:capital-gains', kind: 'missing', text: `The gains or losses on ${raised} of sales: not in your records (a platform’s realised gains report gives them)` });
   const cgQ = ask(Q.capitalGains, 'Did you sell or give away shares, funds, crypto or other assets outside ISAs and pensions (apart from those in your records)?', {
     coverage: 'figures',
-    help: `Your records show ${sales.length ? `${disposals} disposals worth ${formatMoney(proceeds)}` : 'no disposals'}. The Capital Gains page is needed when proceeds are over ${formatMoney(reportProceeds, { decimals: 0 })}, gains are over ${formatMoney(params.cgtAnnualExemptAmount, { decimals: 0 })}, or you want to claim a loss.`,
-    inferred: { answer: false, why: sales.length ? 'Only the disposals already in your records' : 'None in your records' },
+    help: `Your records show ${sales.length ? `${disposals} disposals worth ${raised}` : gainsFig.length ? 'gains or losses, but not the sales that made them' : 'no disposals'}. The Capital Gains page is needed when proceeds are over ${formatMoney(reportProceeds, { decimals: 0 })}, gains are over ${formatMoney(params.cgtAnnualExemptAmount, { decimals: 0 })}, or you want to claim a loss.`,
+    inferred: { answer: false, why: sales.length || gainsFig.length ? 'Only the disposals already in your records' : 'None in your records' },
   });
   let gains: TaxCalcInput['gains'] | undefined;
-  const cgNeeded = mustReport || isYes(cgQ);
-  if (gainsFig.length || isYes(cgQ)) {
+  // The year's totals with your own figures in their boxes, while that page is open for them.
+  const final = (key: string, records: number) => (cgLeft && entry(key) ? num(answer(key)) : records);
+  const [raisedV, gainsV, lossesV] = [typeof answer('SA108:24') === 'number' ? final('SA108:24', proceeds) : proceeds, final('SA108:26', gainsRec), final('SA108:27', lossesRec)];
+  const cgNeeded = mustReport || isYes(cgQ) || raisedV > reportProceeds || gainsV > params.cgtAnnualExemptAmount || lossesV > gainsV;
+  if (gainsFig.length || isYes(cgQ) || cgLeft) {
     gains = { gains: fromMinor(floorPounds(toMinor(gainsRec))), losses: fromMinor(ceilPounds(toMinor(lossesRec))) };
-    if (cgNeeded) {
+    // Not needed, its boxes are only there for what you can say in pounds: nothing else in them is missing.
+    if (cgNeeded || cgLeft) {
       const sa108 = newPage(forms, 'SA108');
-      box(sa108, '23', { records: sales.length ? disposals : undefined, basis: 'Sales on different days, or of different shares, count separately', editable: true, required: true });
-      box(sa108, '24', { records: sales.length ? proceeds : undefined, trace: sales.slice(0, 50).map((t) => txTrace(t, t.amount)), basis: 'What the sales raised', editable: true, required: true });
-      const g = num(box(sa108, '26', { records: gainsFig.length ? gainsRec : undefined, trace: figureTrace(gainsFig.filter((f) => f.kind === 'capital_gain')), basis: 'The platform’s realised gains for the year', editable: true, required: true, check: 'A platform works out gains on its own account only: shares of the same company held elsewhere, and the 30-day rule, change them' }));
-      const l = num(box(sa108, '27', { records: gainsFig.length ? lossesRec : undefined, trace: figureTrace(gainsFig.filter((f) => f.kind === 'capital_loss')), basis: 'The platform’s realised losses for the year', editable: true, required: true }));
-      box(sa108, '25', { records: sales.length && gainsFig.length ? fromMinor(toMinor(proceeds) - toMinor(gainsRec) + toMinor(lossesRec)) : undefined, basis: 'Proceeds less gains plus losses', editable: true, required: true });
+      box(sa108, '23', { records: sales.length ? disposals : undefined, basis: 'Sales on different days, or of different shares, count separately', editable: true, required: cgNeeded });
+      box(sa108, '24', { ...whole(sales.length ? proceeds : undefined, 'sales'), trace: sales.slice(0, 50).map((t) => txTrace(t, rowPounds(store, t))), basis: 'What the sales raised', editable: true, required: cgNeeded, ...(salesLeft.length ? { nil: 'refused' as const } : {}) });
+      const g = num(box(sa108, '26', { ...whole(gainsFig.length ? gainsRec : undefined, 'gains', cgNeeded ? 'A platform works out gains on its own account only: shares of the same company held elsewhere, and the 30-day rule, change them.' : undefined), trace: figureTrace(store, gainsFig.filter((f) => f.kind === 'capital_gain')), basis: 'The platform’s realised gains for the year', editable: true, required: cgNeeded }));
+      const l = num(box(sa108, '27', { ...whole(gainsFig.length ? lossesRec : undefined, 'losses'), trace: figureTrace(store, gainsFig.filter((f) => f.kind === 'capital_loss')), basis: 'The platform’s realised losses for the year', editable: true, required: cgNeeded }));
+      box(sa108, '25', { records: sales.length && gainsFig.length && !cgLeft ? fromMinor(toMinor(proceeds) - toMinor(gainsRec) + toMinor(lossesRec)) : undefined, basis: 'Proceeds less gains plus losses', editable: true, required: cgNeeded });
       const bf = num(box(sa108, '45', { editable: true, basis: 'Losses from earlier years you reported that this year uses: only down to the annual exempt amount (the working below says how much can be)' }));
       gains = { gains: fromMinor(floorPounds(toMinor(g))), losses: fromMinor(ceilPounds(toMinor(l))), broughtForward: fromMinor(ceilPounds(toMinor(bf))) };
       pages.push(sa108);
-      blockers.push({ key: 'SA108', kind: 'not-covered', text: 'The Capital Gains page needs your own computations (share matching, costs, exchange rates): Counting House fills in the totals from your platform’s figures but does not work them out.' });
+      if (cgNeeded) blockers.push({ key: 'SA108', kind: 'not-covered', text: 'The Capital Gains page needs your own computations (share matching, costs, exchange rates): Counting House fills in the totals from your platform’s figures but does not work them out.' });
     }
   }
-  if (gainsUnknown || cgNeeded) blockers.push({ key: 'cgt-rates', kind: 'not-covered', text: 'Capital gains: only ordinary gains at 18% and 24% are worked out here, not Business Asset Disposal or Investors’ Relief (14%), carried interest (32%) or tax already paid on a property return.' });
+  if (gainsUnknown || cgNeeded) blockers.push({ key: 'cgt-rates', kind: 'not-covered', text: `Capital gains: only ordinary gains${params.cgtRates ? ` at ${percent(params.cgtRates.lower)} and ${percent(params.cgtRates.higher)}` : ''} are worked out here, not Business Asset Disposal Relief (${percent(params.badrRate)}), Investors’ Relief, carried interest or tax already paid on a property return.` });
   if (crypto) blockers.push({ key: 'crypto', kind: 'not-covered', text: 'Crypto disposals: Counting House does not work out their gains. They go in their own section of the Capital Gains page.' });
 
   // ─── Areas Counting House does not prepare ───────────────────────────────────────────────────
   const side = store.transactions().filter((t) => inYear(t.date, ty) && t.category === 'side-income' && t.amount > 0 && !movesDirectorLoan(t, store));
-  const sideTotal = fromMinor(side.reduce((s, t) => s + toMinor(t.amount), 0) + store.figures.filter((f) => f.kind === 'self_employment_income' && (f.taxYear === ty.label || inYear(f.periodEnd ?? f.date, ty))).reduce((s, f) => s + toMinor(f.amount), 0));
+  const sideFigures = store.figures.filter((f) => f.kind === 'self_employment_income' && (f.taxYear === ty.label || inYear(f.periodEnd ?? f.date, ty)));
+  const sideTotal = fromMinor(sumGbp(store, side) + sumFiguresGbp(store, sideFigures));
+  const sideLeft = unconverted(store, side, sideFigures);
   ask(Q.selfEmployment, 'Did you do any work for yourself in the year (freelancing, a side business, selling things you made or bought to sell), however small?', {
     coverage: 'not-covered',
     notCovered: 'Self-employment is not prepared here. Up to £1,000 of income may be covered by the trading allowance, but not income from your employer or a company you are connected with: check, and if it must be reported, fill in the Self-employment pages (SA103) yourself; the tax here leaves out the profit and its Class 4 NI.',
-    ...(sideTotal > 0 ? { inferred: { answer: true, why: `${formatMoney(sideTotal)} of side income in your records` } } : {}),
+    ...(sideTotal > 0 || sideLeft.length ? { inferred: { answer: true, why: `${[...(sideTotal > 0 ? [formatMoney(sideTotal)] : []), ...sideLeft.map(notCountedAmounts)].join(', and ')} of side income in your records` } } : {}),
   });
   ask(Q.property, 'Did you have income from UK property (rent, or renting a room) over £1,000?', { coverage: 'not-covered', notCovered: 'UK property pages (SA105) are not prepared here.', ...(store.figures.some((f) => f.kind === 'rental_income' && (f.taxYear === ty.label || inYear(f.periodEnd ?? f.date, ty))) ? { inferred: { answer: true, why: 'Rental income in your records' } } : {}) });
   ask(Q.partnership, 'Were you in a partnership?', { coverage: 'not-covered', notCovered: 'Partnership pages (SA104) are not prepared here.' });
@@ -522,8 +550,12 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   ask(Q.additional, 'Anything for the Additional information pages: interest from gilts, bonds or peer-to-peer lending, life insurance gains, share schemes, employment lump sums, a pension savings tax charge, or relief for losses?', {
     coverage: 'not-covered',
     notCovered: 'The Additional information pages (SA101) are not prepared here.',
-    help: 'Includes a charge when pension savings (yours and your employers’) go over the £60,000 annual allowance.',
+    help: `Includes a charge when pension savings (yours and your employers’) go over your annual allowance (${formatMoney(allow.pension.annualAllowance, { decimals: 0 })} for the year${allow.pension.annualAllowance < params.pensionAnnualAllowance ? ', reduced: Tax → Allowances says why' : ''}) and what you carried forward.`,
   });
+
+  // ─── Exchange rates ─────────────────────────────────────────────────────────────────────────
+  // What is in the boxes at one rate for the year is yours to check: your Yes settles it, for that rate.
+  for (const r of ratesOf(currencies)) if (ask(rateKey(r), `Have you checked what is in ${r.currency} against the exchange rates a return needs?`, { coverage: 'covered', help: rateText(r) }) === false) blockers.push({ key: rateKey(r), kind: 'check', text: rateText(r) });
 
   // ─── The calculation, from the boxes ────────────────────────────────────────────────────────
   const poa = poaMade(store, ty, entries);
@@ -590,20 +622,31 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   yesNo('Q2', isYes(qa(Q.selfEmployment)), 'Your answer below', [Q.selfEmployment]);
   yesNo('Q3', isYes(qa(Q.partnership)), 'Your answer below', [Q.partnership]);
   yesNo('Q4', isYes(qa(Q.property)), 'Your answer below', [Q.property]);
-  yesNo('Q5', Boolean(foreignPage) || isYes(qa(Q.residence)), foreignPage ? 'Foreign dividends over the £500 the Income page takes, with relief for the foreign tax' : 'No foreign income needing the Foreign pages');
+  const dividendsLeft = currencies.find((c) => c.id === 'dividends' && c.left.length);
+  if (dividendsLeft && foreign.countryUnknown && !foreignPage && !isYes(qa(Q.residence))) tr2.boxes.push(makeBox(forms, 'TR2', 'Q5', 'TR2:Q5', {}, { required: true, basis: `Not known: nothing says which country these dividends are from (${dividendsLeft.left.map(notCountedAmounts).join('; ')})`, always: true }));
+  else yesNo('Q5', Boolean(foreignPage) || isYes(qa(Q.residence)), foreignPage ? (dividendBox.limitUnknown ? 'Foreign dividends, and some of the year’s dividends have no exchange rate in Settings or are to check, so they are not known to be within the £500 the Income page takes' : 'Foreign dividends over the £500 the Income page takes, with relief for the foreign tax') : 'No foreign income needing the Foreign pages');
   yesNo('Q6', isYes(qa(Q.trusts)), 'Your answer below', [Q.trusts]);
-  yesNo('Q7', cgNeeded, cgNeeded ? 'Over a reporting limit, or a loss to claim' : sales.length ? `Not needed: proceeds ${formatMoney(proceeds)} and gains ${formatMoney(gainsRec)} are under the limits` : 'No disposals');
+  if (cgOpen.length && !cgNeeded) tr2.boxes.push(makeBox(forms, 'TR2', 'Q7', 'TR2:Q7', {}, { required: true, basis: `Not known: no exchange rate in Settings for ${cgOpen.map((c) => `${c.what.toLowerCase()} (${c.left.map(notCountedAmounts).join('; ')})`).join(' or ')}`, always: true }));
+  else yesNo('Q7', cgNeeded, cgNeeded ? 'Over a reporting limit, or a loss to claim' : sales.length || gainsFig.length ? `Not needed: ${sales.length || raisedV ? `proceeds ${formatMoney(raisedV)} and ` : ''}gains ${formatMoney(gainsV)} are under the limits` : 'No disposals');
   yesNo('Q8', isYes(qa(Q.residence)), 'Your answer below', [Q.residence]);
   yesNo('Q9', isYes(qa(Q.additional)), 'Your answer below', [Q.additional]);
   pages.unshift(tr2);
 
+  // ─── Other currencies ───────────────────────────────────────────────────────────────────────
+  // What is in no box for want of an exchange rate, each thing until your own figure or answer settles it.
+  for (const i of currencies) for (const n of i.left) blockers.push({ key: `currency:${i.id}:${n.currency}`, kind: 'missing', text: leftOutText(i, n) });
+
   // ─── Readiness ──────────────────────────────────────────────────────────────────────────────
+  // A box to check only for what is left out of it is listed already, as that.
+  const listed = new Set(currencies.filter((i) => i.left.length).map((i) => notCounted(i.id)));
+  // Column F and its total follow each country's B, which is listed itself.
+  const follows = (page: ReturnPageView, b: ReturnBoxView) => page.id === 'SA106' && (b.box === 'F' || b.box === '6');
   for (const page of pages)
     for (const b of page.boxes) {
       // TR 2's boxes follow the questions, which are listed already.
       if (page.id === 'TR2') continue;
       if (b.state === 'missing') blockers.push({ key: b.key, kind: 'missing', text: `${page.form} ${page.page}${page.instance ? ` (${page.instance})` : ''} box ${b.box}: ${b.label.replace(/ [–-] .*$/, '')}` });
-      else if (b.state === 'check') blockers.push({ key: b.key, kind: 'check', text: `${page.form} ${page.page}${page.instance ? ` (${page.instance})` : ''} box ${b.box}: ${b.check ?? 'check this figure'}` });
+      else if (b.state === 'check' && !listed.has(b.check) && !follows(page, b)) blockers.push({ key: b.key, kind: 'check', text: `${page.form} ${page.page}${page.instance ? ` (${page.instance})` : ''} box ${b.box}: ${b.check ?? 'check this figure'}` });
     }
   if (!finished) blockers.unshift({ key: 'year', kind: 'not-covered', text: `The tax year ends on ${formatDate(ty.end)}: these are the figures so far.` });
   if (!found.own) blockers.unshift({ key: 'forms', kind: 'not-covered', text: `HMRC has not published the ${ty.label} forms yet: the boxes are those of the ${forms.taxYear} forms.` });
@@ -612,7 +655,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const payTotal = jobs.reduce((s, j) => s + toMinor(j.chosen.gross_pay?.amount ?? 0), 0);
   const payBoxes = sa102Inputs.reduce((s, j) => s + toMinor(j.pay), 0);
   checks.push({ label: 'Pay on the Employment pages matches Tax → Pay', ok: payTotal === payBoxes, detail: `${formatMoney(fromMinor(payBoxes))} on the pages; ${formatMoney(fromMinor(payTotal))} from the same sources${payTotal === payBoxes ? '' : ': a box you set differs'}` });
-  checks.push({ label: 'Interest matches Tax → Allowances', ok: toMinor(num(untaxed)) === toMinor(allow.savings.interest), detail: `${formatMoney(num(untaxed))} in TR 3 box 2; ${formatMoney(allow.savings.interest)} against the Personal Savings Allowance` });
+  checks.push({ label: 'Interest matches Tax → Allowances', ok: toMinor(num(untaxed)) === toMinor(allow.savings.interest), detail: `${formatMoney(num(untaxed))} in TR 3 box 2; ${formatMoney(allow.savings.interest)} on Tax → Allowances` });
   const divReturn = toMinor(num(ukDiv)) + foreign.grossMinor;
   checks.push({ label: 'Dividends match Tax → Allowances', ok: Math.abs(divReturn - toMinor(allow.dividends.amount)) <= 5, detail: `${formatMoney(fromMinor(divReturn))} across TR 3 and the Foreign page; ${formatMoney(allow.dividends.amount)} against the dividend allowance${foreign.note ? ` (${foreign.note})` : ''}` });
   const allowBand = allow.taxBand?.band;
@@ -747,16 +790,16 @@ function describe(s: PaySource): string {
   return `A document ${s.label}${s.final ? ' (the job has ended)' : ''}`;
 }
 
-function sourceTrace(s: PaySource, what: string): ReturnTrace[] {
+function sourceTrace(store: Store, s: PaySource, what: string): ReturnTrace[] {
   return [
-    ...figureTrace(s.figures),
+    ...figureTrace(store, s.figures),
     ...(s.records ?? []).map((r) => ({ label: `HMRC’s record of a payment: ${what}`, amount: what === 'tax' ? r.tax : r.taxablePay, date: r.payDate, ref: { type: 'hmrc' as const, id: r.id } })),
     ...(s.payslipId ? [{ label: `Payslip: ${what} for the year to date`, amount: s.amount, date: s.asOf, ref: { type: 'payslip' as const, id: s.payslipId } }] : []),
   ];
 }
 
-function figureTrace(list: Figure[]): ReturnTrace[] {
-  return list.map((f) => ({ label: `${f.label}${f.payer ? `, ${f.payer}` : ''}`, amount: f.amount, ...(f.date ?? f.periodEnd ? { date: (f.date ?? f.periodEnd)! } : {}), ref: { type: 'figure' as const, id: f.id } }));
+function figureTrace(store: Store, list: Figure[]): ReturnTrace[] {
+  return list.map((f) => ({ label: `${f.label}${f.payer ? `, ${f.payer}` : ''}`, amount: fromMinor(figureGbp(store, f)), ...(f.date ?? f.periodEnd ? { date: (f.date ?? f.periodEnd)! } : {}), ref: { type: 'figure' as const, id: f.id } }));
 }
 
 function txTrace(t: Transaction, amount: number): ReturnTrace {
@@ -764,92 +807,6 @@ function txTrace(t: Transaction, amount: number): ReturnTrace {
 }
 
 // ─── Records the boxes read ─────────────────────────────────────────────────────────────────────
-
-interface ForeignRow {
-  country: string;
-  isins: string[];
-  grossMinor: number;
-  taxMinor: number;
-  trace: ReturnTrace[];
-}
-
-/**
- * Dividends paid on a trading platform, by the ISIN each payment carries: GB ones are UK dividends,
- * the rest foreign, by country, with the withholding tax taken off them (in pounds at the payment's
- * exchange rate). The platform's credit is after that tax, so the dividend is the credit plus the
- * tax. Used only when the payments add up, within 5p, to the platform's statement for the year.
- */
-function foreignDividends(store: Store, ty: TaxYear, lines: { accountId?: string; amount: number; source: string; label: string }[]) {
-  const byAccount = new Map<string, { ukMinor: number }>();
-  const rows = new Map<string, ForeignRow>();
-  let grossMinor = 0;
-  let taxMinor = 0;
-  const trace: ReturnTrace[] = [];
-  const taxTrace: ReturnTrace[] = [];
-  let note: string | undefined;
-  /** Platform dividends that could not be split by country, so stay in TR 3 box 4: each said, never hidden. */
-  const unsplit: string[] = [];
-  const seen = new Set<string>();
-  for (const l of lines) {
-    const account = l.accountId ? store.account(l.accountId) : undefined;
-    if (!account || account.type !== 'gia' || seen.has(account.id)) continue;
-    seen.add(account.id);
-    // Each line of the account once: a statement stands for its payments, else the payments are the line.
-    const ofAccount = lines.filter((x) => x.accountId === account.id);
-    const lineTotal = ofAccount.reduce((a, x) => a + toMinor(x.amount), 0);
-    const credits = store.transactions(account.id).filter((t) => inYear(t.date, ty) && t.amount > 0 && /^dividend/i.test(String(t.raw?.['Action'] ?? t.description)));
-    const paid = credits.filter((t) => typeof t.raw?.['ISIN'] === 'string');
-    const statement = ofAccount.some((x) => x.source === 'figure');
-    const isinNet = paid.reduce((a, t) => a + toMinor(t.amount), 0);
-    if (!paid.length || ofAccount.length > 1 || (!statement && (paid.length !== credits.length || isinNet !== lineTotal))) {
-      unsplit.push(`${formatMoney(fromMinor(lineTotal))} of dividends in ${account.name} could not be split by the country of the company that paid them`);
-      continue;
-    }
-    let uk = 0;
-    const local = new Map<string, ForeignRow>();
-    let total = 0;
-    for (const t of paid) {
-      const isin = String(t.raw!['ISIN']);
-      const wht = Number(t.raw!['Withholding tax'] ?? 0) || 0;
-      const rate = Number(t.raw!['Exchange rate'] ?? 0) || 0;
-      const whtCcy = String(t.raw!['Currency (Withholding tax)'] ?? 'GBP');
-      const whtMinor = whtCcy === 'GBP' ? toMinor(wht) : rate > 0 ? Math.round(wht * rate * 100) : 0;
-      const gross = toMinor(t.amount) + whtMinor;
-      total += gross;
-      const cc = isin.slice(0, 2).toUpperCase();
-      if (cc === 'GB') {
-        uk += gross;
-        continue;
-      }
-      const code = COUNTRY[cc] ?? cc;
-      const row = local.get(code) ?? local.set(code, { country: code, isins: [], grossMinor: 0, taxMinor: 0, trace: [] }).get(code)!;
-      if (!row.isins.includes(isin)) row.isins.push(isin);
-      row.grossMinor += gross;
-      row.taxMinor += whtMinor;
-      row.trace.push({ label: `${t.description.replace(/^Dividend[^·]*·\s*/, '')}: ${formatMoney(t.amount)} paid in${whtMinor ? ` + ${formatMoney(fromMinor(whtMinor))} tax` : ''}`, amount: fromMinor(gross), date: t.date, ref: { type: 'transaction', id: t.id, accountId: t.accountId } });
-    }
-    // Only when the payments are the statement's dividends (or there is no statement): else leave the line as it is.
-    if (l.source === 'figure' && Math.abs(total - toMinor(l.amount)) > 5) {
-      unsplit.push(`${account.name}: its payments add up to ${formatMoney(fromMinor(total))} with the tax taken off them, not the statement’s ${formatMoney(l.amount)}, so its dividends are not split by country`);
-      continue;
-    }
-    if (l.source === 'figure' && total !== toMinor(l.amount)) note = `${account.name}: its payments add up to ${formatMoney(fromMinor(total))} with the tax taken off them, the statement says ${formatMoney(l.amount)}; the difference is rounding`;
-    byAccount.set(account.id, { ukMinor: uk });
-    for (const r of local.values()) {
-      const into = rows.get(r.country) ?? rows.set(r.country, { country: r.country, isins: [], grossMinor: 0, taxMinor: 0, trace: [] }).get(r.country)!;
-      into.isins.push(...r.isins.filter((i) => !into.isins.includes(i)));
-      into.grossMinor += r.grossMinor;
-      into.taxMinor += r.taxMinor;
-      into.trace.push(...r.trace);
-      grossMinor += r.grossMinor;
-      taxMinor += r.taxMinor;
-      trace.push(...r.trace);
-      taxTrace.push({ label: `${r.country}: tax taken off`, amount: fromMinor(r.taxMinor) });
-    }
-  }
-  const sorted = [...rows.values()].sort((a, b) => b.grossMinor - a.grossMinor);
-  return { byAccount, rows: sorted, grossMinor, taxMinor, netMinor: grossMinor - taxMinor, trace, taxTrace, note, unsplit };
-}
 
 /** Payments from HMRC into your bank during the year (refunds of tax, say): for you to say what each was. */
 function hmrcRefunds(store: Store, ty: TaxYear): Transaction[] {

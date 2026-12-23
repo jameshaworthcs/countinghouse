@@ -9,6 +9,7 @@ import { formatSortParam, parseSortParam, type SortDir } from '../../shared/sort
 import { taxYearOf } from '../../shared/uk';
 import { CategorySelect, COMPANY_MARK_HINT, CompanyMarkSelect, NoteDialog, parseMark, SelectionBar, TAG_LIST_ID, TagOptions, TAGS_HINT, TransactionDrawer, useCompanies } from '../components/TransactionList';
 import { Button, Checkbox, EmptyState, ErrorNote, Input, Loading, Money, PageHeader, Segmented, Select, SortHeader, useDebounced, useToast } from '../components/ui';
+import { NotCounted } from '../components/NotCounted';
 import { api, qs, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money, plural } from '../lib/format';
@@ -125,6 +126,7 @@ export default function Transactions() {
           </a>
         }
       />
+      <NotCounted of={query.data} className="mb-3" />
       <div className="no-print mb-3 flex flex-wrap items-center gap-2">
         <div className="relative w-full sm:w-72">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" />

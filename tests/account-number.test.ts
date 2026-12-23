@@ -459,6 +459,8 @@ describe('with a store', () => {
 
   it.each(['accepted', 'rejected'] as const)('keeps the discarded reading’s doubt when the fallback is %s', async (outcome) => {
     const useFallback = outcome === 'accepted';
+    // The fallback is the one Settings → Models has when it would run.
+    await store.setSettings({ ...store.settings, models: { ...store.settings.models, tasks: { 'check-reading': { engine: 'inference', fallback: { engine: 'claude-cli', model: 'opus' } } } } });
     const first = reading({ last4: useFallback ? '2222' : '8321' });
     const work = new WorkArea(path.join(dir, 'work'));
     await work.init();

@@ -27,9 +27,10 @@ import { addDays, diffDays, today, type ISODate } from '../../shared/dates';
 import { fromMinor, toMinor } from '../../shared/money';
 import { parseTaxYear, taxYearOf } from '../../shared/uk';
 import type { BalanceBasis } from '../../shared/api';
-import type { Account, BalanceEvidence, BalanceSnapshot, Figure, HoldingsSnapshot, Settings, Transaction } from '../../shared/schema';
+import type { Account, BalanceEvidence, BalanceSnapshot, Figure, HoldingsSnapshot, Transaction } from '../../shared/schema';
 import type { Store } from '../store';
 import { directorLoanRows } from './director-loan';
+import { atRate, fxRate } from './fx';
 import { covers, holdingsPath, indexNear, PriceBook, type HoldingsPath, type PriceIndex } from './prices';
 
 /** What the engine reads: a store, or a store as a proposal would leave it; holdings and prices when it has them. */
@@ -376,10 +377,7 @@ export function ledgerDates<T extends { date: ISODate; balanceAfter?: number | u
   return out.sort((a, b) => (a.countsFrom < b.countsFrom ? -1 : a.countsFrom > b.countsFrom ? 1 : 0));
 }
 
-export function fxRate(currency: string, settings: Settings): number | null {
-  if (currency === 'GBP') return 1;
-  return settings.fx[currency] ?? null;
-}
+export { fxRate };
 
 /**
  * Newest date with any data for an account, for "last updated" and staleness: its balance data, or
@@ -601,7 +599,7 @@ export class BalanceEngine {
       }
     }
     const value = fromMinor(minor);
-    return { value, gbp: d.fx === null ? null : fromMinor(Math.round(minor * d.fx)), estimated, ...(basis ? { basis } : {}) };
+    return { value, gbp: d.fx === null ? null : fromMinor(atRate(minor, d.fx)), estimated, ...(basis ? { basis } : {}) };
   }
 
   /**
@@ -610,6 +608,8 @@ export class BalanceEngine {
    */
   private pathFor(d: AccountData, from: ISODate, to: ISODate): HoldingsPath | undefined {
     if (!this.prices || !this.store.holdings || !this.store.instruments) return undefined;
+    // Published prices are in pounds (PriceBook): units at them do not value an account kept in another currency.
+    if (d.account.currency !== 'GBP') return undefined;
     const snaps = [...this.store.holdings(d.account.id)].sort((a, b) => Math.abs(diffDays(a.date, to)) - Math.abs(diffDays(b.date, to)) || b.date.localeCompare(a.date));
     for (const snap of snaps) {
       let path = this.paths.get(snap.id);
@@ -668,7 +668,7 @@ export class BalanceEngine {
     const close = this.balanceOn(accountId, day);
     if (!close) return null;
     const minor = toMinor(close.value) - (sumTo(d.tx, day) - sumTo(d.tx, addDays(day, -1)));
-    return { value: fromMinor(minor), gbp: d.fx === null ? null : fromMinor(Math.round(minor * d.fx)), estimated: close.estimated };
+    return { value: fromMinor(minor), gbp: d.fx === null ? null : fromMinor(atRate(minor, d.fx)), estimated: close.estimated };
   }
 
   latest(accountId: string, on: ISODate = today()): (BalancePoint & { asOf: ISODate | null }) | null {

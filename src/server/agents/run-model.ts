@@ -5,12 +5,12 @@
 
 import os from 'node:os';
 import path from 'node:path';
-import type { AbstractTool } from '../../shared/providers';
+import type { AbstractTool, ProviderMeta } from '../../shared/providers';
 import type { InferenceProvenance, Settings } from '../../shared/schema';
 import type { SessionRecord } from '../../shared/sessions';
-import { claudeChoice, resolveFallbackTarget, resolveTask, TASKS, type ProviderSummaryForTask, type TaskChoice, type TaskKind } from '../../shared/tasks';
+import { fallbackTargetFor, reasoningOf, resolveTask, TASKS, type ProviderSummaryForTask, type TaskChoice, type TaskKind } from '../../shared/tasks';
 import type { InferenceConfig } from '../inference';
-import { ModelRegistry } from '../models/registry';
+import { isDestinationApproved, ModelRegistry } from '../models/registry';
 import { isFallbackEligibleError, ModelRuntime } from '../models/runtime';
 import type { SessionLog, TranscriptSink } from '../sessions';
 import { type AgentRunResult, type AgentTool } from './claude';
@@ -66,6 +66,12 @@ function runtimeFor(opts: Pick<ModelRunOptions, 'models' | 'inference' | 'cwd'>)
   return new ModelRuntime(ModelRegistry.fromConfig({ workDir: opts.cwd, agyProfileDir: path.join(os.tmpdir(), 'ch-fallback-agy'), inference: opts.inference } as never));
 }
 
+/** Of the tools a job asks for, the ones its provider can supply (none for the local service, which has none). */
+function toolsOn(meta: ProviderMeta | undefined, engine: string, tools: AbstractTool[]): AbstractTool[] {
+  if (meta) return tools.filter((t) => meta.capabilities.tools.includes(t));
+  return engine === 'inference' ? [] : tools;
+}
+
 /** One call on one provider, inside a session the caller runs (or none). */
 export async function callModel(opts: Omit<ModelRunOptions, 'choice' | 'session'>, c: TaskChoice, transcript: TranscriptSink | undefined, prompt: string = opts.prompt): Promise<ModelRunResult> {
   const def = TASKS[opts.task];
@@ -81,7 +87,7 @@ export async function callModel(opts: Omit<ModelRunOptions, 'choice' | 'session'
       prompt,
       scratchDir: opts.cwd,
       schema: { name: 'output', schema: opts.schema },
-      tools: c.engine === 'inference' ? [] : abstractToolsOf(opts.tools),
+      tools: toolsOn(models.registry.get(c.engine)?.meta, c.engine, abstractToolsOf(opts.tools)),
       thinking: c.thinking,
       effort: c.effort,
       maxTokens: def.maxTokens,
@@ -108,17 +114,25 @@ export async function callModel(opts: Omit<ModelRunOptions, 'choice' | 'session'
   };
 }
 
-/** What a session records about the engine a call runs on. */
-export function sessionEngine(c: TaskChoice, tools: AgentTool[]): Pick<SessionRecord, 'engine' | 'model' | 'effort' | 'thinking' | 'tools'> {
-  const local = c.engine === 'inference';
-  return { engine: c.engine, model: c.model, ...(local ? { thinking: c.thinking } : { effort: c.effort }), tools: local ? [] : tools };
+/**
+ * What a session records about the engine a call runs on: whether it thought, or how hard, as its
+ * provider's reasoning is controlled (neither when it has none), and the tools it could use.
+ */
+export function sessionEngine(c: TaskChoice, tools: AgentTool[], meta?: ProviderMeta): Pick<SessionRecord, 'engine' | 'model' | 'effort' | 'thinking' | 'tools'> {
+  const reasoning = reasoningOf(c.engine, meta);
+  const can = toolsOn(meta, c.engine, abstractToolsOf(tools));
+  return { engine: c.engine, model: c.model, ...(reasoning === 'toggle' ? { thinking: c.thinking } : reasoning === 'none' ? {} : { effort: c.effort }), tools: tools.filter((t) => abstractToolsOf([t]).every((a) => can.includes(a))) };
 }
 
-/** Resolve the TaskChoice for a task's configured fallback target, if any. */
+/**
+ * The model that stands in for a task's own, as Settings → Models has it now, or null. `c` is what the
+ * work started with; the owner may have changed or cleared the fallback since, and then nothing stands in:
+ * work never goes to a provider that is not chosen at the moment it would be sent.
+ */
 export function fallbackChoiceOf(task: TaskKind, c: TaskChoice, settings?: Pick<Settings, 'models'>, summaries?: ProviderSummaryForTask[]): TaskChoice | null {
   if (!c.fallback) return null;
-  const target = resolveFallbackTarget(task, settings?.models.tasks[task]);
-  if (!target) return claudeChoice(task);
+  const target = fallbackTargetFor(task, c.engine, settings?.models.tasks[task], summaries?.length ? summaries : undefined);
+  if (!target) return null;
   if (summaries?.length) {
     const resolved = resolveTask(
       task,
@@ -151,7 +165,7 @@ export function mayFallBack(c: TaskChoice, err: unknown, fallbackAvailable: stri
 }
 
 async function once(opts: ModelRunOptions, c: TaskChoice, started: { id?: string }, fallback?: Pick<SessionRecord, 'fallbackOf' | 'fallbackReason'>): Promise<ModelRunResult> {
-  const s = await opts.session?.({ ...sessionEngine(c, opts.tools), ...fallback });
+  const s = await opts.session?.({ ...sessionEngine(c, opts.tools, opts.models?.registry.get(c.engine)?.meta), ...fallback });
   started.id = s?.id;
   const run = (transcript: TranscriptSink | undefined) => callModel(opts, c, transcript);
   return s ? s.run(run, opts.signal) : run(undefined);
@@ -162,8 +176,12 @@ export async function runModel(opts: ModelRunOptions): Promise<ModelRunResult> {
   try {
     return await once(opts, opts.choice, first);
   } catch (err) {
-    const fb = fallbackChoiceOf(opts.task, opts.choice, opts.settings);
-    const available = opts.bin !== undefined ? Boolean(opts.bin) : Boolean(fb && runtimeFor(opts).registry.get(fb.engine));
+    const settings = opts.getSettings?.() ?? opts.settings;
+    const fb = fallbackChoiceOf(opts.task, opts.choice, settings, opts.models?.registry.cachedSummaries());
+    const provider = fb ? runtimeFor(opts).registry.get(fb.engine) : undefined;
+    // Your data goes to the stand-in only where you approved its destination, as it stands now.
+    const approved = Boolean(provider && (TASKS[opts.task].privacy === 'public' || isDestinationApproved(provider.meta, settings ?? { models: { tasks: {} } })));
+    const available = approved && (opts.bin === undefined || Boolean(opts.bin));
     if (!fb || !mayFallBack(opts.choice, err, available, opts.signal)) throw err;
     const reason = (err as Error).message;
     const r = await once(opts, fb, {}, { ...(first.id ? { fallbackOf: first.id } : {}), fallbackReason: reason });

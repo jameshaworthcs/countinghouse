@@ -1,0 +1,261 @@
+// The year's dividends by where a return puts them (docs/FORMULAS.md §20, "Foreign dividends on a platform"):
+// UK ones in TR 3 box 4, and foreign ones by the country of the company that paid them, on the Foreign page or
+// in TR 3 boxes 6 and 7. The country is the ISIN's, on a payment or on its document. Those in a currency with
+// no exchange rate are split the same way, so each has a box of its own to give it in pounds. Read by the
+// return for its boxes, by what it says of other currencies, and by the band.
+
+import type { AllowanceLine, ReturnTrace } from '../../shared/api';
+import { isinsIn } from '../../shared/isin';
+import { formatMoney, fromMinor, toMinor } from '../../shared/money';
+import type { Account, Figure, ReturnEntry, Transaction } from '../../shared/schema';
+import type { TaxYear } from '../../shared/uk';
+import type { Store } from '../store';
+import type { Dividends, Records, Unplaced } from './allowances';
+import { fxRate, gbpMinor, rowGbp, sumGbp } from './fx';
+
+const inYear = (d: string | undefined, ty: TaxYear) => Boolean(d && d >= ty.start && d <= ty.end);
+
+/** ISIN country prefixes and the three-letter codes the Foreign pages use. */
+const COUNTRY: Record<string, string> = { US: 'USA', CA: 'CAN', IE: 'IRL', CH: 'CHE', NL: 'NLD', DE: 'DEU', FR: 'FRA', JP: 'JPN', AU: 'AUS', LU: 'LUX', KY: 'CYM', BM: 'BMU', JE: 'JEY', GG: 'GGY', IM: 'IMN', AN: 'CUW', DK: 'DNK', SE: 'SWE', NO: 'NOR', ES: 'ESP', IT: 'ITA', BE: 'BEL', FI: 'FIN', HK: 'HKG', SG: 'SGP', TW: 'TWN', KR: 'KOR', CN: 'CHN', IN: 'IND', BR: 'BRA', IL: 'ISR', MX: 'MEX', ZA: 'ZAF' };
+
+const isinOfRow = (t: Transaction): string | undefined => (typeof t.raw?.['ISIN'] === 'string' ? t.raw['ISIN'] : undefined);
+/** The ISIN of a document: the one it gives as that, else the only one printed on it. */
+function isinOfFigure(f: Figure): string | undefined {
+  const attributes = Object.entries(f.attributes ?? {});
+  const [own] = isinsIn(attributes.filter(([k]) => /^isin$/i.test(k)).map(([, v]) => v).join(' '));
+  const printed = isinsIn([f.label, f.payer, f.payerReference, ...attributes.map(([, v]) => v)].join(' '));
+  return own ?? (printed.length === 1 ? printed[0] : undefined);
+}
+/** The code of a foreign country; undefined for the UK, or with no ISIN to say. */
+function foreignCountry(isin: string | undefined): string | undefined {
+  const cc = isin?.slice(0, 2).toUpperCase();
+  return !cc || cc === 'GB' ? undefined : (COUNTRY[cc] ?? cc);
+}
+
+/** The tax taken off a payment: in pounds when it is printed so, else in its account's currency (as printed, or at the payment's own rate). */
+function taxTaken(t: Transaction, account: Account): { amount: number; currency: string } {
+  const wht = Number(t.raw?.['Withholding tax'] ?? 0) || 0;
+  const rate = Number(t.raw?.['Exchange rate'] ?? 0) || 0;
+  const currency = String(t.raw?.['Currency (Withholding tax)'] ?? account.currency);
+  if (currency === 'GBP' || currency === account.currency) return { amount: wht, currency };
+  return { amount: rate > 0 ? wht * rate : 0, currency: account.currency };
+}
+
+export interface ForeignRow {
+  country: string;
+  isins: string[];
+  /** In pounds: the dividends with the tax taken off them, and that tax. */
+  grossMinor: number;
+  taxMinor: number;
+  trace: ReturnTrace[];
+  /** What the pounds rest on, and those of the payments whose tax is in the account's currency, not already in pounds. */
+  counted: Records;
+  taxed: Transaction[];
+  /** In a currency with no exchange rate, so in none of it: the dividends with their tax, and the tax, each in that currency. */
+  left: Records;
+  leftTax: Transaction[];
+  /** Payments in such a currency that a statement in pounds stands for: they are counted, in TR 3 box 4 with the rest of it, but not by country. */
+  stated: { rows: Transaction[]; by: string[] };
+  /** Documents for you to check, in none of it. */
+  unsure: Unplaced[];
+}
+
+/** Whether some of a country's dividends are not in pounds here: how much they come to is not known. */
+const partKnown = (r: ForeignRow) => Boolean(r.left.rows.length || r.left.figures.length || r.leftTax.length || r.stated.rows.length || r.unsure.length);
+
+/**
+ * Dividends paid on a trading platform, by the ISIN each payment carries: GB ones are UK dividends,
+ * the rest foreign, by country, with the withholding tax taken off them (in pounds at the payment's
+ * exchange rate). The platform's credit is after that tax, so the dividend is the credit plus the
+ * tax. Used only when the payments add up, within 5p, to the platform's statement for the year.
+ *
+ * With no exchange rate, every payment with a foreign ISIN is its country's, whatever statement it is in:
+ * what it comes to is yours to give there. `box4`: what is left for TR 3 box 4, the same way.
+ */
+export function foreignDividends(store: Store, ty: TaxYear, dividends: Dividends) {
+  const { lines } = dividends;
+  /** The share a document is about; none for a period statement whose payments carry an ISIN of their own, or any document over several ISIN-bearing payments: they say. */
+  const isinOf = (f: Figure) => ((dividends.held.get(f) ?? []).filter(isinOfRow).length > (f.accountId && f.periodStart && f.periodEnd && f.periodStart < f.periodEnd ? 0 : 1) ? undefined : isinOfFigure(f));
+  /** The lines split by country: the UK part of each. */
+  const split = new Map<AllowanceLine, { ukMinor: number; uk: Transaction[] }>();
+  const rows = new Map<string, ForeignRow>();
+  const rowOf = (country: string) => rows.get(country) ?? rows.set(country, { country, isins: [], grossMinor: 0, taxMinor: 0, trace: [], counted: { rows: [], figures: [] }, taxed: [], left: { rows: [], figures: [] }, leftTax: [], stated: { rows: [], by: [] }, unsure: [] }).get(country)!;
+  const named = (row: ForeignRow, isin: string) => {
+    if (!row.isins.includes(isin)) row.isins.push(isin);
+  };
+  let note: string | undefined;
+  /** Platform dividends that could not be split by country, so stay in TR 3 box 4: each said, never hidden. */
+  const unsplit: string[] = [];
+  const seen = new Set<string>();
+  /** Documents whose whole line is a country's, by the ISIN they print. */
+  const placed = new Set<Figure>();
+  for (const [i, l] of lines.entries()) {
+    // A document that names the share is that company's country's.
+    const document = dividends.counted[i]!.document;
+    const isin = document && isinOf(document);
+    const of = foreignCountry(isin);
+    if (of) {
+      const row = rowOf(of);
+      named(row, isin!);
+      row.grossMinor += toMinor(l.amount);
+      row.counted.rows.push(...dividends.counted[i]!.rows);
+      row.counted.figures.push(...dividends.counted[i]!.figures);
+      row.trace.push({ label: l.label, amount: l.amount, ...(l.date ? { date: l.date } : {}), ref: { type: 'figure', id: document!.id } });
+      split.set(l, { ukMinor: 0, uk: [] });
+      placed.add(document!);
+      continue;
+    }
+    const account = l.accountId ? store.account(l.accountId) : undefined;
+    if (!account || seen.has(account.id)) continue;
+    seen.add(account.id);
+    // Each line of the account once: a statement stands for its payments, else the payments are the line.
+    const ofAccount = lines.filter((x) => x.accountId === account.id);
+    const lineTotal = ofAccount.reduce((a, x) => a + toMinor(x.amount), 0);
+    const credits = store.transactions(account.id).filter((t) => inYear(t.date, ty) && t.amount > 0 && /^dividend/i.test(String(t.raw?.['Action'] ?? t.description)));
+    const paid = credits.filter(isinOfRow);
+    if (account.type !== 'gia' && !paid.length) continue;
+    // A statement with no exchange rate counts by its payments, so they are the line.
+    const statement = ofAccount.some((x) => x.source === 'figure') && !dividends.counted[i]!.rows.length;
+    const isinNet = sumGbp(store, paid);
+    if (paid.length && fxRate(account.currency, store.settings) === null) {
+      unsplit.push(`${formatMoney(fromMinor(lineTotal))} of dividends in ${account.name} could not be split by country, as its payments are in ${account.currency}, which has no exchange rate in Settings`);
+      continue;
+    }
+    if (!paid.length || ofAccount.length > 1 || (!statement && (paid.length !== credits.length || isinNet !== lineTotal))) {
+      unsplit.push(`${formatMoney(fromMinor(lineTotal))} of dividends in ${account.name} could not be split by the country of the company that paid them`);
+      continue;
+    }
+    const pounds = (t: Transaction) => {
+      const tax = taxTaken(t, account);
+      const taxMinor = gbpMinor(tax, tax, store.settings) ?? 0;
+      return { paidIn: rowGbp(store, t), taxMinor, gross: rowGbp(store, t) + taxMinor, inPounds: tax.currency === 'GBP' };
+    };
+    const total = paid.reduce((x, t) => x + pounds(t).gross, 0);
+    // Only when the payments are the statement's dividends (or there is no statement): else leave the line as it is.
+    if (statement && Math.abs(total - toMinor(l.amount)) > 5) {
+      unsplit.push(`${account.name}: its payments add up to ${formatMoney(fromMinor(total))} with the tax taken off them, not the statement’s ${formatMoney(l.amount)}, so its dividends are not split by country`);
+      continue;
+    }
+    if (statement && total !== toMinor(l.amount)) note = `${account.name}: its payments add up to ${formatMoney(fromMinor(total))} with the tax taken off them, the statement says ${formatMoney(l.amount)}; the difference is rounding`;
+    const uk = paid.filter((t) => !foreignCountry(isinOfRow(t)));
+    split.set(l, { ukMinor: uk.reduce((x, t) => x + pounds(t).gross, 0), uk });
+    for (const t of paid) {
+      const country = foreignCountry(isinOfRow(t));
+      if (!country) continue;
+      const { paidIn, taxMinor, gross, inPounds } = pounds(t);
+      const row = rowOf(country);
+      named(row, isinOfRow(t)!);
+      row.grossMinor += gross;
+      row.taxMinor += taxMinor;
+      row.counted.rows.push(t);
+      if (taxMinor && !inPounds) row.taxed.push(t);
+      row.trace.push({ label: `${t.description.replace(/^Dividend[^·]*·\s*/, '')}: ${formatMoney(fromMinor(paidIn))} paid in${taxMinor ? ` + ${formatMoney(fromMinor(taxMinor))} tax` : ''}`, amount: fromMinor(gross), date: t.date, ref: { type: 'transaction', id: t.id, accountId: t.accountId } });
+    }
+  }
+
+  // ── In a currency with no exchange rate.
+  const box4: { left: Records; unsure: Unplaced[] } = { left: { rows: [], figures: [] }, unsure: [] };
+  const alone = new Set(dividends.left.rows);
+  /** The documents payments are in, but for those that are their country's already. */
+  const inDocuments = [...dividends.held].flatMap(([f, held]) => (placed.has(f) ? [] : held.map((t) => [t, f] as const)));
+  /** A payment with the tax taken off it, in its account's currency. */
+  const withTax = (t: Transaction) => {
+    const account = store.account(t.accountId)!;
+    const tax = taxTaken(t, account);
+    const taxMinor = tax.currency === account.currency ? toMinor(tax.amount) : 0;
+    return { gross: { ...t, amount: fromMinor(toMinor(t.amount) + taxMinor) }, tax: taxMinor ? { ...t, amount: fromMinor(taxMinor) } : undefined, taxInPounds: tax.currency === 'GBP' ? toMinor(tax.amount) : 0 };
+  };
+  for (const [t, document] of [...[...alone].map((x) => [x, undefined] as const), ...inDocuments]) {
+    const account = store.account(t.accountId);
+    if (!account || fxRate(account.currency, store.settings) !== null) continue;
+    const country = foreignCountry(isinOfRow(t));
+    if (!country) {
+      if (alone.has(t)) box4.left.rows.push(t);
+      continue;
+    }
+    const row = rowOf(country);
+    named(row, isinOfRow(t)!);
+    const { gross, tax, taxInPounds } = withTax(t);
+    if (document && !dividends.left.figures.includes(document)) {
+      row.stated.rows.push(gross);
+      const by = `${document.label}, ${formatMoney(document.amount, { currency: document.currency })}`;
+      if (!row.stated.by.includes(by)) row.stated.by.push(by);
+    } else row.left.rows.push(gross);
+    if (tax) row.leftTax.push(tax);
+    row.taxMinor += taxInPounds;
+  }
+  for (const f of dividends.left.figures) {
+    const isin = isinOf(f);
+    const country = foreignCountry(isin);
+    const held = dividends.held.get(f) ?? [];
+    const sum = (list: Transaction[]) => list.reduce((x, t) => x + toMinor(t.amount), 0);
+    if (held.length && held.every((t) => isinOfRow(t) && store.account(t.accountId)?.currency === f.currency) && [sum(held), sum(held.map((t) => withTax(t).gross))].some((x) => Math.abs(x - toMinor(f.amount)) <= 5)) {
+      // Its payments say whose it all is: the foreign ones are their countries' already.
+      box4.left.rows.push(...held.filter((t) => !foreignCountry(isinOfRow(t))));
+    } else if (country) {
+      const row = rowOf(country);
+      named(row, isin!);
+      row.left.figures.push(f);
+    } else box4.left.figures.push(f);
+  }
+  for (const u of dividends.unsure) {
+    // One passed over for its payments is beside each box they are in; if placed as a whole (or with no payments), where its own ISIN says.
+    const held = dividends.held.get(u.figure) ?? [];
+    const isins = placed.has(u.figure) || !held.length ? [isinOf(u.figure)] : held.map(isinOfRow);
+    if (isins.some((x) => !foreignCountry(x))) box4.unsure.push(u);
+    for (const isin of isins) {
+      const country = foreignCountry(isin);
+      if (!country) continue;
+      const row = rowOf(country);
+      named(row, isin!);
+      if (!row.unsure.includes(u)) row.unsure.push(u);
+    }
+  }
+
+  const sorted = [...rows.values()].sort((a, b) => b.grossMinor - a.grossMinor || a.country.localeCompare(b.country));
+  const sumOf = (pick: (r: ForeignRow) => number) => sorted.reduce((x, r) => x + pick(r), 0);
+  const ukMinor = lines.reduce((x, l) => x + (split.get(l)?.ukMinor ?? toMinor(l.amount)), 0);
+  /** Whether something in a currency with no exchange rate does not say if it is from the UK. */
+  const countryUnknown = box4.left.rows.some((t) => !isinOfRow(t)) || box4.left.figures.some((f) => !isinOf(f));
+  return { countryUnknown, split, rows: sorted, grossMinor: sumOf((r) => r.grossMinor), taxMinor: sumOf((r) => r.taxMinor), ukMinor, trace: sorted.flatMap((r) => r.trace), taxTrace: sorted.map((r) => ({ label: `${r.country}: tax taken off`, amount: fromMinor(r.taxMinor) })), note, unsplit, box4 };
+}
+export type ForeignDividends = ReturnType<typeof foreignDividends>;
+
+/** TR 3 box 6 takes foreign dividends only up to £500, with total dividends within £500 (SA150). */
+const SMALL_LIMIT = 500;
+
+type Entries = Record<string, ReturnEntry>;
+/** Your figure in a box, in pounds; undefined with none (a nil is none). */
+export const given = (entries: Entries, key: string): number | undefined => (typeof entries[key]?.value === 'number' ? entries[key].value : undefined);
+/** A box's value: yours, a nil you confirmed (0), else the records'. */
+const valueOf = (entries: Entries, key: string, records: number): number => (entries[key] === undefined ? records : (given(entries, key) ?? 0));
+
+/**
+ * The boxes a year's dividends go in, and whether yours settle what is in them. A box with something in a
+ * currency with no exchange rate, or a document to check, takes a figure: "None" is no answer to it, but in
+ * box 4 once box 5 has one.
+ */
+export function dividendBoxes(foreign: ForeignDividends, entries: Entries) {
+  const others = (given(entries, 'TR3:5') ?? 0) > 0;
+  const uk = valueOf(entries, 'TR3:4', fromMinor(foreign.ukMinor));
+  const box4Open = foreign.box4.left.rows.length > 0 || foreign.box4.left.figures.length > 0 || foreign.box4.unsure.some((u) => u.noRate);
+  // The limit is on all of them in pounds, so it is not known to be met with any that have no rate. The Foreign
+  // page takes them whatever they come to, and stays when you have given yours, so none of yours is left behind.
+  const limitUnknown = box4Open || foreign.rows.some(partKnown);
+  const onIncomePage = foreign.grossMinor > 0 && !limitUnknown && [uk, valueOf(entries, 'TR3:5', 0)].reduce((x, v) => x + toMinor(v), foreign.grossMinor) <= toMinor(SMALL_LIMIT);
+  return {
+    onIncomePage,
+    limitUnknown,
+    uk: { value: uk, noneRefused: box4Open && !others, settled: box4Open && !others ? given(entries, 'TR3:4') !== undefined : entries['TR3:4'] !== undefined },
+    countries: foreign.rows.map((row) => {
+      const [gross, tax] = onIncomePage ? ['TR3:6', 'TR3:7'] : [`SA106:${row.country}:B`, `SA106:${row.country}:C`];
+      return {
+        row,
+        value: valueOf(entries, gross, fromMinor(row.grossMinor)),
+        settled: onIncomePage ? entries[gross] !== undefined : given(entries, gross) !== undefined,
+        taxNoneRefused: row.leftTax.length > 0,
+        taxSettled: row.leftTax.length > 0 ? given(entries, tax) !== undefined : entries[tax] !== undefined,
+      };
+    }),
+  };
+}

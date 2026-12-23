@@ -30,6 +30,7 @@ import { formatMoney, fromMinor, isMoney, toMinor } from '../shared/money';
 import { sameTerms, type TermsContent } from '../shared/terms';
 import { AccountSchema, AgreementSchema, BalanceSnapshotSchema, CompanyBooksSchema, CompanyBooksSetupSchema, CompanyFilingSchema, CompanySchema, EarmarkSetupSchema, EmploymentSchema, JournalSchema, POT_EFFECTS, ProposalSchema, TermsSchema, type BooksCoding, type Journal, type Earmarks, type Account, type Agreement, type BalanceSnapshot, type Category, type Company, type CompanyBooks, type CompanyFiling, type Terms, type Employment, type PensionArrangement, type Proposal, type ProposalInput, type ProposalStatus, type ProposedChange, type Provenance, type ReturnEntry, type Rule, type Transaction } from '../shared/schema';
 import { paidToText } from './analytics/agreements';
+import { sumGbp } from './analytics/fx';
 import { BalanceEngine, type BalanceSource } from './analytics/balances';
 import { bookRulePatches, codingKey, companyBookRules, ledgerAsLeft, linkNeighbours, lockedMessage, lockedPostingsKey, sameJournal, sourceWith, type LedgerSource } from './analytics/ledger';
 import { decisionProblem, earmarkFigures, setupProblem, withSetup } from './analytics/earmarks';
@@ -890,7 +891,7 @@ function simulate(store: Store, changes: ProposedChange[], leaveOut: ReadonlySet
         }
         filled.sort((a, b) => b.date.localeCompare(a.date));
         const examples: ProposalRuleExample[] = filled.slice(0, RULE_EXAMPLES).map((t) => ({ id: t.id, accountId: t.accountId, date: t.date, amount: t.amount, description: t.description, ...(t.category ? { category: t.category } : {}) }));
-        return { rule: { count: filled.length, amount: fromMinor(filled.reduce((s, t) => s + toMinor(t.amount), 0)), examples, settles: settled, yours: yoursLeft } };
+        return { rule: { count: filled.length, amount: fromMinor(sumGbp(store, filled)), examples, settles: settled, yours: yoursLeft } };
       }
       case 'remove_rule': {
         const there = store.rules.find((r) => r.id === c.rule);

@@ -240,6 +240,9 @@ describe('a trading year', () => {
     expect(csv).toContain('11254.30');
     expect(csv.trim().split('\n').at(-1)).toBe(`"${CT_DISCLAIMER.replace(/"/g, '""')}"`);
     expect(r.disclaimer).toBe(CT_DISCLAIMER);
+    // Box 480 is worked out, so the disclaimer never lists s455 tax among what is not covered.
+    expect(/not covered here \(([^)]*)\)/.exec(CT_DISCLAIMER)![1]).not.toMatch(/s455|participator/);
+    expect(CT_DISCLAIMER).toContain('s455, box 480');
     expect(r.form.version).toMatch(/CT600 \(2026\) Version 3/);
   });
 });

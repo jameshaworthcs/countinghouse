@@ -693,7 +693,7 @@ describe('through the app', () => {
     expect(() => runTool(store, analytics, 'month', { month: '2026-13' })).toThrow(/YYYY-MM/);
     // Figures with thousands separators are found; the step they name is the one looked in.
     const steps = [{ n: 1, resultText: '{"moneyOut":-1234.56}' }, { n: 2, resultText: '{"count":3}' }] as AskStep[];
-    expect(markFigures([{ label: 'a', value: '£1,234.56', step: 1 }, { label: 'b', value: '£1,234.56', step: 2 }, { label: 'c', value: '3 payments', step: null }], steps).map((f) => f.computed)).toEqual([true, false, true]);
+    expect(markFigures([{ label: 'Money out', value: '£1,234.56', step: 1 }, { label: 'Money out', value: '£1,234.56', step: 2 }, { label: 'c', value: '3 payments', step: null }], steps).map((f) => f.computed)).toEqual([true, false, true]);
   });
 
   it('gives a year-on-year question totals by year and a comparison, so there is nothing left to add up', async () => {

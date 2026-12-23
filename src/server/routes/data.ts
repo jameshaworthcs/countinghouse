@@ -12,6 +12,7 @@ import { today } from '../../shared/dates';
 import { catalogInstitution, findInstitution, INSTITUTION_CATALOG } from '../../shared/institutions';
 import { cleanPayee, descriptionKey } from '../../shared/merchants';
 import { fromMinor, isMoney, toMinor } from '../../shared/money';
+import type { WithNotCounted } from '../../shared/not-counted';
 import { compareValues, parseSortParam, type SortValue } from '../../shared/sort';
 import { providerFitsTask, TASKS, type TaskKind } from '../../shared/tasks';
 import {
@@ -71,6 +72,7 @@ import { parseTaxYear } from '../../shared/uk';
 import { taxReturn } from '../analytics/taxreturn';
 import { ownCoverage } from '../analytics/coverage';
 import { directorLoanView } from '../analytics/director-loan';
+import { gbpMinor, rowGbp, unconverted, withNotCounted } from '../analytics/fx';
 
 const NewAccountBody = z.object({
   name: z.string().min(1).max(120),
@@ -293,8 +295,13 @@ export function filterTransactions(ctx: Pick<AppContext, 'store'>, q: Record<str
     if (q.direction === 'out' && t.amount >= 0) return false;
     if (q.transfers === 'exclude' && (t.transferGroup || cats.kindOf(t.category) === 'transfer')) return false;
     if (q.transfers === 'only' && !(t.transferGroup || cats.kindOf(t.category) === 'transfer')) return false;
-    if (min !== undefined && Math.abs(t.amount) < min) return false;
-    if (max !== undefined && Math.abs(t.amount) > max) return false;
+    if (min !== undefined || max !== undefined) {
+      // The bounds are pounds, whatever the account is in; an amount with no exchange rate is in no range of them.
+      const pence = gbpMinor(t, ctx.store.account(t.accountId), ctx.store.settings);
+      if (pence === null) return false;
+      if (min !== undefined && Math.abs(pence) < toMinor(min)) return false;
+      if (max !== undefined && Math.abs(pence) > toMinor(max)) return false;
+    }
     if (tag && !t.tags?.some((x) => x.toLowerCase() === tag)) return false;
     if (q.source && t.source.importId !== q.source) return false;
     // Paid in another currency (a card abroad): the original amount's currency.
@@ -553,13 +560,14 @@ export function dataRoutes(ctx: AppContext): Hono {
     let inMinor = 0;
     let outMinor = 0;
     for (const t of list) {
-      if (t.amount >= 0) inMinor += toMinor(t.amount);
-      else outMinor += toMinor(t.amount);
+      if (t.amount >= 0) inMinor += rowGbp(store, t);
+      else outMinor += rowGbp(store, t);
     }
-    const body: TransactionsResponse = {
+    const body: TransactionsResponse & WithNotCounted = {
       total: list.length,
       sum: { in: fromMinor(inMinor), out: fromMinor(outMinor), net: fromMinor(inMinor + outMinor) },
       items: sorted.slice(offset, offset + limit),
+      ...withNotCounted(unconverted(store, list)),
     };
     return c.json(body);
   });
@@ -788,7 +796,7 @@ export function dataRoutes(ctx: AppContext): Hono {
       if (t.categorisedBy === 'user' || t.categorisedBy === 'rule' || t.transferGroup || t.category === rule.set.category) continue;
       const m = moved.get(t.category ?? '') ?? moved.set(t.category ?? '', { count: 0, minor: 0 }).get(t.category ?? '')!;
       m.count++;
-      m.minor += toMinor(t.amount);
+      m.minor += rowGbp(store, t);
     }
     const moves = [...moved].map(([category, m]) => ({ ...(category ? { category } : {}), count: m.count, amount: fromMinor(m.minor) })).sort((a, b) => b.count - a.count);
     return c.json({ count: hits.length, sample: hits.slice(-8).reverse(), moves });
@@ -838,7 +846,7 @@ export function dataRoutes(ctx: AppContext): Hono {
       const key = `${ch.category.from ?? ''}|${ch.category.to ?? ''}|${ch.category.by ?? ''}`;
       const e = groups.get(key) ?? groups.set(key, { group: { from: ch.category.from, to: ch.category.to, by: ch.category.by, count: 0, amount: 0, payees: [] }, byPayee: new Map() }).get(key)!;
       e.group.count++;
-      e.group.amount = fromMinor(toMinor(e.group.amount) + Math.abs(toMinor(ch.amount)));
+      e.group.amount = fromMinor(toMinor(e.group.amount) + Math.abs(rowGbp(store, ch)));
       const t = store.transaction(ch.id);
       if (!t) continue;
       const payee = ch.payee?.to ?? t.payee ?? ch.description;
@@ -861,7 +869,7 @@ export function dataRoutes(ctx: AppContext): Hono {
               return {
                 payee,
                 count: rows.length,
-                amount: fromMinor(rows.reduce((s, t) => s + Math.abs(toMinor(t.amount)), 0)),
+                amount: fromMinor(rows.reduce((s, t) => s + Math.abs(rowGbp(store, t)), 0)),
                 rows: rows.map((t) => ({ id: t.id, accountId: t.accountId, date: t.date, amount: t.amount, description: t.description })),
                 ...(match ? { match } : {}),
               };

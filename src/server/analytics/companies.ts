@@ -3,20 +3,22 @@
 
 import { movesDirectorLoan } from '../../shared/company';
 import type { CompanyView } from '../../shared/api';
-import { diffDays, today } from '../../shared/dates';
+import { today } from '../../shared/dates';
 import { fromMinor, toMinor } from '../../shared/money';
-import type { Company } from '../../shared/schema';
+import type { WithNotCounted } from '../../shared/not-counted';
+import type { Company, Figure } from '../../shared/schema';
 import type { Store } from '../store';
 import { BalanceEngine } from './balances';
-import { DIVIDEND_MATCH_DAYS } from './allowances';
+import { creditOf, voucherGbp } from './allowances';
+import { rowPounds, unconverted, withNotCounted } from './fx';
 import { fromEmployer } from './pay';
 
 /** Every company, with its dividends and its value now. */
-export function companiesView(store: Store, engine?: BalanceEngine): CompanyView[] {
+export function companiesView(store: Store, engine?: BalanceEngine): (CompanyView & WithNotCounted)[] {
   return store.companies.map((c) => companyView(store, c, engine));
 }
 
-export function companyView(store: Store, c: Company, engine: BalanceEngine = new BalanceEngine(store)): CompanyView {
+export function companyView(store: Store, c: Company, engine: BalanceEngine = new BalanceEngine(store)): CompanyView & WithNotCounted {
   // Its dividends: each voucher (a dividend figure naming it), with the bank credit that paid it (the
   // same amount, within 10 days, naming it); then credits of its dividends no voucher accounts for.
   const names = [c.name];
@@ -24,22 +26,25 @@ export function companyView(store: Store, c: Company, engine: BalanceEngine = ne
   // A credit you marked as a loan repaid (or a refund of a cost you paid for it) is not a dividend.
   const credits = store.transactions().filter((t) => t.amount > 0 && !movesDirectorLoan(t, store) && (t.category === 'dividends' || t.category === 'investment-income') && names.some((n) => fromEmployer(t, n)));
   const used = new Set<string>();
+  // Each in pounds; one with no exchange rate is listed at nothing and said (`notCounted`).
+  const left: Figure[] = [];
   const dividends: CompanyView['dividends'] = vouchers.map((f) => {
     const day = f.periodEnd ?? f.date;
-    const paid = day
-      ? credits.filter((t) => !used.has(t.id) && toMinor(t.amount) === toMinor(f.amount) && Math.abs(diffDays(day, t.date)) <= DIVIDEND_MATCH_DAYS).sort((a, b) => Math.abs(diffDays(day, a.date)) - Math.abs(diffDays(day, b.date)))[0]
-      : undefined;
+    const paid = creditOf(store, f, credits.filter((t) => !used.has(t.id)));
     if (paid) used.add(paid.id);
+    const worth = voucherGbp(store, f, paid);
+    if (!worth) left.push(f);
     return {
       date: day ?? paid?.date ?? '',
-      amount: f.amount,
+      amount: fromMinor(worth),
       ...(f.taxYear ? { taxYear: f.taxYear } : {}),
       figureId: f.id,
       ...(f.source.importId ? { importId: f.source.importId } : {}),
       ...(paid ? { paidIn: { transactionId: paid.id, accountId: paid.accountId, date: paid.date } } : {}),
     };
   });
-  for (const t of credits) if (!used.has(t.id) && t.category === 'dividends') dividends.push({ date: t.date, amount: t.amount, paidIn: { transactionId: t.id, accountId: t.accountId, date: t.date } });
+  const rest = credits.filter((t) => !used.has(t.id) && t.category === 'dividends');
+  for (const t of rest) dividends.push({ date: t.date, amount: rowPounds(store, t), paidIn: { transactionId: t.id, accountId: t.accountId, date: t.date } });
   dividends.sort((a, b) => a.date.localeCompare(b.date));
 
   // What it is worth now: the account's latest balance, which each valuation is recorded as.
@@ -57,5 +62,6 @@ export function companyView(store: Store, c: Company, engine: BalanceEngine = ne
     ...(valuation ? { valuation } : {}),
     dividends,
     dividendsTotal: fromMinor(dividends.reduce((x, d) => x + toMinor(d.amount), 0)),
+    ...withNotCounted(unconverted(store, rest, left)),
   };
 }

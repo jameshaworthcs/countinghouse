@@ -689,6 +689,9 @@ Assessment prep; FORMULAS.md §20). Optional: a missing file is no answers.
 | `entries` | `{ [key]: { value, note?, updatedAt } }` | your answer to a question (`q:gift-aid`: true or false, or a choice such as `q:student-loan`: `not-started`) or your figure for a box (`TR3:2`, `SA102:<job>:2`, `SA106:USA:C`), or `owed:poa-made`; `value` null is a nil you confirmed |
 | `updatedAt` | timestamp | |
 
+`q:exchange-rate:USD:0.75` is your answer to having checked what is in dollars, at that rate (FORMULAS.md
+§20, "Other currencies"); another rate has a question of its own.
+
 An entry wins over the records' figure for its box, as a category you set does. Keys are checked
 against the year's return when set: only a box or question it has, with a value of its kind.
 
