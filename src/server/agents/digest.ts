@@ -1,6 +1,6 @@
 // The digest an analysis job reads: computed figures from the app (never raw documents), with the
 // ids of the records behind them so every insight can cite its evidence. Built deterministically;
-// it goes only to Claude, in a job that has no web tools.
+// it goes only to the job's model, which has no web tools.
 
 import { markCounts } from '../../shared/company';
 import { ACCOUNT_TYPE_META } from '../../shared/accounts';
@@ -335,7 +335,7 @@ export function buildMonthDigest(store: Store, analytics: Analytics, opts: Month
     payeesYear: payeesYear(store, cats, context, addMonths(from, -11), to, from),
     trips: trips(store, addMonths(from, -12), to),
     files: {
-      'transactions.jsonl': `Every payment on every account in the 24 months to ${to}, one JSON object a line: search it with Grep (a payee, a person, a category, an amount) to check or follow up a finding.`,
+      'transactions.jsonl': `Every payment on every account in the 24 months to ${to}, one JSON object a line: search it (a payee, a person, a category, an amount) to check or follow up a finding.`,
     },
     categories: [...new Set(monthFlows.map((f) => f.t.category).filter((c): c is string => Boolean(c)))].map((id) => ({ id, name: cats.path(id) })),
     ...documentsDigest(store, analytics, { from, to, baseFrom, asOf: to }),

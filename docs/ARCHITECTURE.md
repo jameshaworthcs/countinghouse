@@ -546,6 +546,8 @@ Questions about your money, asked on the Ask page (`src/server/ask.ts`, `ask-too
   FORMULAS.md §19); otherwise the page says it is the model's own, the answer's confidence is set to low
   (the model's own is kept beside it), and a caveat says why. The whole answer is labelled an
   inference.
+- **The loop** is the app's own (`runWithTools`; "The app's own tool loop", below), shared with the
+  month in review and insights after imports.
 - **The model** is picked per question: the local model thinking (the default, from Settings →
   Models), or not thinking, or Claude Sonnet or Opus (each step one `claude -p` call, no tools,
   in an empty directory, its prompt the conversation so far; what it looks up goes to Anthropic).
@@ -586,7 +588,7 @@ the task allows.
 | Suggest categories (`suggest-categories`) | local `fast-chat`, local only | batch | one payment description per request, as a proposal |
 | Suggest set-aside decisions (`suggest-earmarks`) | local `fast-chat`, thinking, local only | normal | one payment to check per request, as a proposal; shown in Settings → Models only when something is set aside |
 | Answer questions (`ask`) | local `fast-chat`, thinking | interactive | someone is waiting |
-| Month in review, insights after imports | Claude (CLI), Opus | — | they read with tools, which the local model does not have |
+| Month in review, insights after imports | Claude (CLI), Opus | batch | Claude until another passes the evaluation (AGENTS.md, "Evaluations"); any provider that answers in a schema can be picked, and reads with the app's own tools |
 | Research (funds, providers, assumptions) | Claude (CLI), Opus | — | they need the web, which the local model does not have |
 
 - **The local model service** (`src/server/inference.ts`) is a model service on a machine of your
@@ -632,6 +634,32 @@ the task allows.
   (`fallbackChoiceOf`), for a job, a receipt, an import and a question alike: cleared or changed to none
   while the first model worked, nothing stands in. Its destination is checked then too. Not chosen, or not
   approved, the first failure stands and nothing is sent.
+
+### The app's own tool loop
+
+A model needs tools to answer a question or review a month, and most providers here have none that may
+see your data. The app runs its own for them (`src/server/models/tool-loop.ts`, called through
+`ModelRuntime.runWithTools`). The model is sent no tool: at each step it gives one structured answer,
+which either names one of the app's tools and its arguments or is the final answer. The app runs the
+tool on this machine and gives back the result as the next message.
+
+- **Who runs on it.** A question (Ask's nine tools, above), on every provider. The month in review and
+  insights after imports (three tools over the files the job wrote; AGENTS.md §7), on any provider with
+  no file tools of its own: the local service, an OpenAI-compatible or Anthropic API, an ACP agent with
+  its tools off. The claude CLI has file tools confined to the job's directory, and keeps them.
+- **Which providers can.** One that answers in a schema says so with `capabilities.hostTools`. It says
+  nothing about tools of its own (`capabilities.tools`), which stay off in such a run: an ACP agent
+  still passes its canary first, and any tool it tries is refused. A task that can use the app's tools
+  says so with `hostTools` (`src/shared/tasks.ts`), and only a task that sees your data can.
+- **Consent, at every step.** Before each step is sent, the provider is authorised again with the
+  settings as they are then. Approval taken back, or a fallback cleared, stops the run at its next step
+  with nothing more sent, and no other provider stands in for that.
+- **No web.** A tool whose name says it reaches the web is refused before anything is sent.
+- **Limits.** The most calls, the most characters of one result (cut by whole entries of its longest
+  lists, saying so) and of all of them. Past a limit the model must answer. What is wrong with a call is
+  told to the model; an answer not in the form asked for is asked for once more, then the run fails.
+- **The transcript** has each call, its arguments and its result as the model was given it
+  (`finance.tool`), beside the model's own events. A job's ends with what all the steps came to.
 
 ## Ingestion pipeline
 
@@ -882,4 +910,6 @@ figures are in [FORMULAS.md](FORMULAS.md) §9, "Live readings", and §12, "Paid 
   date and payee, and your category names. What comes back is a proposal of split lines.
 - **Agent jobs** run the same way, with the tools their privacy class allows:
   - research gets WebSearch and WebFetch, with a prompt built only from public identifiers;
-  - analysis gets Read of a digest in its scratch directory, or no tools.
+  - analysis gets Read of a digest in its scratch directory, or no tools. On a provider other than the
+    claude CLI it gets the app's own tools instead ("The app's own tool loop", above): only the files the
+    job declared, by name, never through a link or a path.

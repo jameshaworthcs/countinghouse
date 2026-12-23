@@ -663,7 +663,10 @@ export class AcpProvider implements ModelProvider {
         vision: true,
         pdfNative: false,
         structuredOutput: true,
+        // Its web tools are for public research only; a personal run has none (allowedToolsFor), and the
+        // app's own tools reach it as text, step by step.
         tools: ['web-search', 'web-fetch'],
+        hostTools: true,
         streaming: true,
         reasoning: 'effort',
         fileMode: 'inline',

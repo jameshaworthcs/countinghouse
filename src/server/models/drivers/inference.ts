@@ -58,6 +58,7 @@ export class LocalInferenceProvider implements ModelProvider {
         pdfNative: false,
         structuredOutput: true,
         tools: [],
+        hostTools: true,
         streaming: true,
         reasoning: 'toggle',
         fileMode: 'inline',

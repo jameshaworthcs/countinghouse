@@ -97,6 +97,7 @@ export class OpenAiCompatProvider implements ModelProvider {
         pdfNative: false,
         structuredOutput: true,
         tools: [],
+        hostTools: true,
         streaming: true,
         reasoning: opts.reasoning ?? 'effort',
         fileMode: 'inline',

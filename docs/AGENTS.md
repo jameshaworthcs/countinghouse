@@ -485,10 +485,12 @@ dismisses it on the Import page, under "Proposed fixes", change by change. The c
 
 Each job runs on the engine Settings → Models gives its task (`src/shared/tasks.ts`; ARCHITECTURE.md,
 "Models per task"; `agents/run-model.ts`), with the same check-and-retry (`check`, `recheck`) on
-either engine. Naming imports and understanding notes run on the local model service by default: the prompt holds everything the job sees (they have no tools anyway), and
-nothing leaves the machine. Research needs the web and the month in review and insights read with
-tools, so they run on Claude. A job kind declares its privacy class as before; one that reads the
-owner's data may run locally, and one that needs the web only on Claude.
+either engine. Naming imports and understanding notes run on the local model service by default: the prompt holds
+everything the job sees, and nothing leaves the machine. Research needs the web, so it runs on a
+provider with web tools of its own. The month in review and insights after imports read files the job
+writes. They run on Claude by default, and on any provider that answers in a schema when you pick one:
+it reads with the app's own tools (below). A job kind declares its privacy class as before: one that
+reads the owner's data never gets a web tool, and one that needs the web never sees the owner's data.
 
 On Claude, jobs run through the logged-in `claude` CLI (`src/server/agents/claude.ts`), locked down
 like extraction:
@@ -498,13 +500,35 @@ like extraction:
 - `--safe-mode`, no session persistence, no MCP servers;
 - output is constrained by a JSON Schema and parsed again with Zod.
 
+**The app's own tools** (`src/server/agents/host-tools.ts`; ARCHITECTURE.md, "The app's own tool loop").
+On a provider with no file tools, the month in review and insights after imports work step by step: at
+each step the model names one of three read-only tools, and the app runs it.
+
+- `list_files()`: the files the job declared (`reads.files` in `kinds.ts`), and what each holds.
+- `read_section(path)`: a part of `digest.json` by its place (`focus.categories.top[groceries]`). A part
+  too long to give whole comes back as what is in it, or as a list short of its last entries, saying so.
+- `search_payments(text?, from?, to?, min?, max?, accountId?, category?, limit?)`: the payments of
+  `transactions.jsonl` that match, newest first: how many, and up to 100 with their ids. The file itself
+  is never sent.
+
+A new job that reads files declares them in `reads`, with how to look (one line for the claude CLI's
+tools, one for the app's) and its limits. The rules are tested (`tests/tool-loop.test.ts`), and stay:
+
+- Only a declared file, by its plain name, inside the job's directory: a path, a link of either kind
+  (even one leading back inside) or an undeclared file is refused.
+- No tool that reaches the web, refused by name before anything is sent.
+- The provider is authorised again before every step, with the settings as they are then: consent taken
+  back, or a fallback cleared, stops the run there.
+- Every call and its result go into the session's transcript (`finance.tool`), as Ask's do.
+- A run that fails part way still counts what its steps cost.
+
 | Job | Reads | Tools | Writes | Starts by itself |
 |---|---|---|---|---|
 | `research-instrument` | public identifiers of one fund | WebSearch, WebFetch | instrument identity blanks, `instrument.facts`, `instrument.performance`, a fund insight | only when you ask (or with "Research by itself" on: when a fund is new; when research is stale, ≤ 3 a day) |
 | `research-provider` | a provider's name and the kinds of account held there | WebSearch, WebFetch | `provider.rates`, `provider.fees` | only when you ask (or with "Research by itself" on: when a provider is new or stale) |
 | `refresh-assumptions` | the asset classes held (no amounts) | WebSearch, WebFetch | `economy.indicator`, `market.outlook`, assumptions with `basedOn` | only when you ask (or with "Research by itself" on: when assumptions are on fallbacks or past review, at most weekly) |
-| `insights-after-import` | the digest, focused on the new imports | Read (the digest only) | insights | 2 minutes after imports stop arriving |
-| `monthly-review` | the month digest (version 8): the month's figures and what its title rests on, the 12 months to it, the year's payees, trips, cards and trends, every review before, documents as of the month's end, and, for the latest month only, today's figures, the alerts shown and earlier reviews' actions; and a file of the 24 months' payments to the month's end | Read, Grep, Glob (its scratch directory only) | a month in review (a title saying how it went, key points, parts, new limits) with lines to watch and how the last ones turned out; proposals to fix data it found wrong; for the latest month, up to 3 actions (actions.json) and up to 3 notes for other pages; replacing every note an earlier review of the month wrote | once a month's data is complete for every account; earlier months only when you ask |
+| `insights-after-import` | the digest, focused on the new imports | Read (the digest only); on another provider, the app's `list_files` and `read_section` | insights | 2 minutes after imports stop arriving |
+| `monthly-review` | the month digest (version 8): the month's figures and what its title rests on, the 12 months to it, the year's payees, trips, cards and trends, every review before, documents as of the month's end, and, for the latest month only, today's figures, the alerts shown and earlier reviews' actions; and a file of the 24 months' payments to the month's end | Read, Grep, Glob (its scratch directory only); on another provider, the app's three tools | a month in review (a title saying how it went, key points, parts, new limits) with lines to watch and how the last ones turned out; proposals to fix data it found wrong; for the latest month, up to 3 actions (actions.json) and up to 3 notes for other pages; replacing every note an earlier review of the month wrote | once a month's data is complete for every account; earlier months only when you ask |
 | `interpret-note` | the owner's note, account and instrument names | none | proposals on the note | when a note is added |
 | `label-imports` | each committed import's file name, kind, provider, accounts (name, type, period) and dates, a payslip's employer, the tax figures' kinds and years; never amounts, account numbers, references or rows | none | a name on each import (`label`) that has none | only with "Name imports with the agent" on (off by default): a minute after imports stop being committed or filed; History offers the ones from before |
 | receipt reading (not a job; `receipt-2`) | one receipt file, the payment's amount, date and payee, the category names | Read (the receipt only) on Claude; none locally (the receipt goes in as images) | a reading on the receipt: proposed split lines | when a receipt is attached, only with "Read receipts" on (off by default); on the local model (the default), it reads in the background |
@@ -519,7 +543,7 @@ Other behaviour:
 - **The local model costs nothing:** a job it ran has no `costUsd` and does not count against the
   background budget. Its records keep `provenance.engine: "inference"` and the service's own record
   (`provenance.inference`).
-- **Insights after imports** (`insights-after-import-6`) are told where schedules of payments are
+- **Insights after imports** (`insights-after-import-7`) are told where schedules of payments are
   (`digest.agreements`, with each one's direction): money in that one pays you is borrowing or that
   agreement's payment, not income.
 - **A Lifetime ISA's bonus in a digest** (`taxYear.lisa`, both jobs): `bonusEarned` (what the
@@ -591,7 +615,7 @@ Other behaviour:
     - `payeesYear`: the 40 payees spent with most over the 12 months, with how often, in how many months and this month's part. `trips`: spending filed as holidays in runs with gaps of up to 6 days, across months. `spendingTrends`: categories whose last 3 months moved from the 9 before (FORMULAS.md §10's signals). `cards`: each credit card's year: interest charged, months with interest, months with payments, so a card paid in full is not watched. `people`: the people you saved.
     - `previousReview` is the latest review of an earlier month (never one replaced), its key points and parts in full (a review older than parts, its body), with its watch lines, follow-ups, status, your feedback and the titles of that run's other notes. `earlierReviews` is every one before that, in short: title, key points, the limits it raised, its watch lines and how each turned out, your feedback. A limit an earlier review raised is not raised again; a watch line that did not happen twice becomes a judgement, not another watch line.
     - The documents (pay, HMRC's records, terms, agreements, pension arrangements, companies) stand as at the month's end: records dated later are left out, a job that started later is not there, and pay or an agreement payment that arrived later was "not paid by then".
-    - `transactions.jsonl` beside it: every row on every account in the 24 months to the month's end, one a line, for the review to search with Grep (what else went to a payee, a person, an amount) before it rests a finding on it.
+    - `transactions.jsonl` beside it: every row on every account in the 24 months to the month's end, one a line, for the review to search (what else went to a payee, a person, an amount) before it rests a finding on it.
   - **Two modes:**
     - **Latest** (the last complete month, "Write this month's review"): the digest adds `asOfToday` (the estate, accounts, allowances, investments, projection, pay owed, goals and tax codes since the month, labelled as today's; `alertsShown`, what the Overview's alerts already say; `selfAssessment`, the two years before as the app works them out and as you told it), `actions` (what earlier reviews asked that is still open, and what you decided), your context and earlier notes. The review may ask up to 3 actions and write up to 3 notes for other pages.
     - **Written later** (`params.catchUp`, "Write reviews for earlier months", or any month before the last complete one, or before a month whose review wrote actions): none of today. The review alone, as at the month's end, with no advice about now, no actions and no notes. The evaluation can ask an earlier month as the latest (`params.asLatest`).

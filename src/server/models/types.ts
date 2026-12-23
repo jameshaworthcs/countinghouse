@@ -107,3 +107,10 @@ export class DestinationNotApprovedError extends Error {
     this.destination = destination;
   }
 }
+
+/** The stand-in was cleared or changed in Settings while it worked: it stops before its next step, and nothing stands in for it. */
+export class NoLongerChosenError extends Error {
+  constructor(providerLabel: string) {
+    super(`${providerLabel} is no longer chosen to stand in for this task (Settings → Models): stopped, and nothing more was sent.`);
+  }
+}

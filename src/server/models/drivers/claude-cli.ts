@@ -37,6 +37,7 @@ export class ClaudeCliProvider implements ModelProvider {
       pdfNative: true,
       structuredOutput: true,
       tools: ['scratch-read', 'scratch-search', 'web-search', 'web-fetch'],
+      hostTools: true,
       streaming: false,
       reasoning: 'effort',
       fileMode: 'scratch-dir',

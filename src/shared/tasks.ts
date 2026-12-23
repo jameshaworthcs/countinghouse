@@ -121,6 +121,12 @@ export interface TaskDef {
   privacy: 'personal' | 'public';
   /** Abstract tools required by this task (empty/omitted = no tools needed). */
   requiredTools?: AbstractTool[];
+  /**
+   * The app has tools of its own for this task, and runs them step by step for a provider that answers
+   * in a schema (`capabilities.hostTools`; src/server/models/tool-loop.ts): `requiredTools` then need
+   * not be the provider's. Only tasks that see your data have them, and none reaches the web.
+   */
+  hostTools?: boolean;
   /** True when this task is restricted to local (on-machine) providers only. */
   localOnly?: boolean;
   /** Built-in engines that can do it, the default first (open providers match via `providerFitsTask`). */
@@ -263,6 +269,7 @@ export const TASKS: Record<TaskKind, TaskDef> = {
     description: 'A question you ask about your money, answered by looking things up with the app’s own tools, step by step (never from the model’s own sums).',
     needs: ['reasoning', 'structured'],
     privacy: 'personal',
+    hostTools: true,
     engines: ['inference', 'claude-cli'],
     default: local('fast-chat', true),
     claude: { model: 'sonnet', effort: 'high' },
@@ -274,13 +281,16 @@ export const TASKS: Record<TaskKind, TaskDef> = {
   'monthly-review': {
     kind: 'monthly-review',
     label: 'Month in review',
-    description: 'Reads the month’s figures with tools; the local model has no tools, so Claude writes it.',
+    description: 'Reads the month’s figures and looks up its payments, step by step. Claude writes it unless you pick another model.',
     needs: ['tools', 'reasoning', 'long-context', 'structured'],
     privacy: 'personal',
     requiredTools: ['scratch-read', 'scratch-search'],
-    engines: ['claude-cli'],
+    hostTools: true,
+    // Claude, whose tools and prompt it was written with, until another passes its evaluation (eval-gates.ts).
+    engines: ['claude-cli', 'claude-api', 'inference'],
     default: claude('opus'),
     claude: { model: 'opus', effort: 'high' },
+    local: { model: 'fast-chat', thinking: true },
     priority: 'batch',
     runMinutes: 30,
     maxTokens: 16_384,
@@ -289,13 +299,15 @@ export const TASKS: Record<TaskKind, TaskDef> = {
   'insights-after-import': {
     kind: 'insights-after-import',
     label: 'Insights after imports',
-    description: 'Reads the digest of your figures with tools; the local model has no tools, so Claude writes them.',
+    description: 'Reads the digest of your figures, step by step. Claude writes them unless you pick another model.',
     needs: ['tools', 'reasoning', 'long-context', 'structured'],
     privacy: 'personal',
     requiredTools: ['scratch-read'],
-    engines: ['claude-cli'],
+    hostTools: true,
+    engines: ['claude-cli', 'claude-api', 'inference'],
     default: claude('opus'),
     claude: { model: 'opus', effort: 'high' },
+    local: { model: 'fast-chat', thinking: true },
     priority: 'batch',
     runMinutes: 30,
     maxTokens: 16_384,
@@ -323,6 +335,15 @@ export function taskOfJob(jobKind: string): TaskKind | undefined {
   return TASK_KINDS.find((k) => TASKS[k].jobs?.includes(jobKind));
 }
 
+/** Can the app run its own tools for this provider? It must say so, and answer in a schema. */
+export const canUseHostTools = (meta: Pick<ProviderMeta, 'capabilities'>): boolean => meta.capabilities.hostTools === true && meta.capabilities.structuredOutput;
+
+/** Can this provider do the task with tools of its own: every one the task requires, and none when it requires none? */
+export function hasTaskTools(meta: Pick<ProviderMeta, 'capabilities'>, task: TaskKind): boolean {
+  const needs = TASKS[task].requiredTools ?? [];
+  return needs.length > 0 && needs.every((t) => meta.capabilities.tools.includes(t));
+}
+
 /** Can this provider's declared capabilities satisfy a task's requirements? */
 export function providerFitsTask(meta: ProviderMeta, task: TaskKind): boolean {
   const def = TASKS[task];
@@ -330,11 +351,8 @@ export function providerFitsTask(meta: ProviderMeta, task: TaskKind): boolean {
   if (def.localOnly && meta.locality !== 'local') return false;
   if (def.needs.includes('vision') && !meta.capabilities.vision) return false;
   if (def.needs.includes('structured') && !meta.capabilities.structuredOutput) return false;
-  if (def.requiredTools?.length) {
-    for (const tool of def.requiredTools) {
-      if (!meta.capabilities.tools.includes(tool)) return false;
-    }
-  }
+  // Its tools: the provider's own, or the app's.
+  if (def.requiredTools?.length || def.hostTools) return hasTaskTools(meta, task) || (def.hostTools === true && canUseHostTools(meta));
   return true;
 }
 

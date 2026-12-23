@@ -5,7 +5,8 @@
 //   research-instrument, research-provider, refresh-assumptions → web tools; prompts built only from
 //     public identifiers (fund names, ISINs, provider names, asset classes, public account types);
 //   insights-after-import, monthly-review, interpret-note, label-imports → the owner's data, and no
-//     web tools.
+//     web tools. The first two read files their `prepare` writes: with the claude CLI's file tools,
+//     or with the app's own (host-tools.ts) on any other provider.
 
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -24,6 +25,7 @@ import { applyRecords, researchIdOf, type ApplyResult, type RecordBatch, type Re
 import type { Store } from '../store';
 import type { AgentTool } from './claude';
 import { buildDigest, buildMonthDigest, monthTransactionsFile } from './digest';
+import { DIGEST_FILE, PAYMENTS_FILE } from './host-tools';
 import { figureProblems, knownFigures, problemText, type FigureText, type KnownFigures } from './known-figures';
 
 export const JOB_KINDS = ['research-instrument', 'research-provider', 'refresh-assumptions', 'insights-after-import', 'monthly-review', 'interpret-note', 'label-imports'] as const;
@@ -54,6 +56,17 @@ export interface JobOutcome {
  */
 export class NothingToDo extends Error {}
 
+export interface JobReads {
+  /** The files, by name in its scratch directory: the only ones the app's tools can see. */
+  files: string[];
+  /** How to look, said before the prompt: to the claude CLI, with its own file tools, and to any other provider, with the app's. */
+  how: { native: string; host: string };
+  /** The app's tool loop: the most calls, and the most characters of one result and of all of them. */
+  maxSteps: number;
+  maxResultChars: number;
+  maxTotalChars: number;
+}
+
 export interface JobKindDef {
   kind: JobKind;
   promptVersion: string;
@@ -63,7 +76,9 @@ export interface JobKindDef {
   label(ctx: Pick<JobContext, 'store' | 'params'>): string;
   systemPrompt: string;
   output: z.ZodType;
-  /** What Claude is given. Throws `NothingToDo` when nothing is left for it to do. */
+  /** The files `prepare` writes for it to read, and how: with the claude CLI's own tools, or the app's (host-tools.ts). */
+  reads?: JobReads;
+  /** What the model is given. Throws `NothingToDo` when nothing is left for it to do. */
   prepare(ctx: JobContext): Promise<string> | string;
   /**
    * What is wrong with an answer that the app can check (figures it cannot find): asked once more
@@ -95,7 +110,7 @@ You know only the public identifiers in the request (fund names, ISINs, provider
 - Use null for anything you could not find. Never guess or fill gaps from memory.
 - Where sources disagree, prefer the most recent primary source, record the conflicting figure and publisher in notes, and widen any range or lower confidence when the disagreement is material.`;
 
-const ANALYSIS_SYSTEM = `You are the analyst of a private UK personal-finance app. Read ./digest.json (the app's own computed figures about the owner's money) and write a few short, specific insights.
+const ANALYSIS_SYSTEM = `You are the analyst of a private UK personal-finance app. Read digest.json (the app's own computed figures about the owner's money) and write a few short, specific insights.
 - Inference, not calculation: interpret and connect the digest's figures. Never recompute totals differently or invent numbers; quote figures as the digest gives them.
 - Every insight cites evidence: ids that appear in the digest (transaction ids, account ids, context ids; a payslip's payslipId as "payslip", an HMRC record's id or recordId as "hmrc", an agreement's, company's or job's id as "agreement", "company" or "employment") or "computed" metrics named after digest fields with their values.
 - Things dated after the period under review (a tax code issued since, pay owed now) are what has happened since: say so when you mention them.
@@ -200,7 +215,7 @@ function toInsightRecords(store: Store, list: z.infer<typeof InsightOut>[], defa
 }
 
 async function writeDigest(ctx: JobContext, digest: unknown): Promise<void> {
-  await writeFile(path.join(ctx.scratch, 'digest.json'), JSON.stringify(digest, null, 1));
+  await writeFile(path.join(ctx.scratch, DIGEST_FILE), JSON.stringify(digest, null, 1));
 }
 
 // ─── research-instrument ─────────────────────────────────────────────────────────────────────────
@@ -600,16 +615,26 @@ const refreshAssumptions: JobKindDef = {
 
 const insightsAfterImport: JobKindDef = {
   kind: 'insights-after-import',
-  promptVersion: 'insights-after-import-6',
+  promptVersion: 'insights-after-import-7',
   privacy: 'personal',
   tools: ['Read'],
+  reads: {
+    files: [DIGEST_FILE],
+    how: {
+      native: 'Read ./digest.json with the Read tool.',
+      host: 'digest.json is not in front of you: read its parts with read_section, starting with focus, then the parts the new imports bear on (pay, hmrc, terms, agreements, coverage, earlierInsights).',
+    },
+    maxSteps: 14,
+    maxResultChars: 16_000,
+    maxTotalChars: 120_000,
+  },
   label: ({ params }) => `Insights from ${(params.importIds as string[] | undefined)?.length ?? 0} new import(s)`,
   systemPrompt: ANALYSIS_SYSTEM,
   output: InsightsOut,
   async prepare(ctx) {
     await writeDigest(ctx, buildDigest(ctx.store, ctx.analytics, { importIds: (ctx.params.importIds as string[]) ?? [] }));
     return [
-      'Read ./digest.json with the Read tool.',
+      'digest.json holds the app’s own figures.',
       'Imports were just committed (digest.focus.imports). Write up to 4 insights about what they show that you (the owner) would want to know now:',
       'unusual or new spending, a regular payment that changed or stopped, income that looks late or different, a large one-off, allowance progress, or anything that looks like a data problem.',
       'For a payslip or an HMRC page, digest.pay and digest.hmrc show what it says, checked against your bank and HMRC; for a statement, digest.terms has the account\'s rates and limit as its documents give them.',
@@ -795,6 +820,16 @@ const monthlyReview: JobKindDef = {
   promptVersion: 'monthly-review-9',
   privacy: 'personal',
   tools: ['Read', 'Grep', 'Glob'],
+  reads: {
+    files: [DIGEST_FILE, PAYMENTS_FILE],
+    how: {
+      native: 'Read ./digest.json with the Read tool. Search ./transactions.jsonl with Grep.',
+      host: 'digest.json is not in front of you: read its parts with read_section, starting with verdictInputs, derived and focus, then history, cards, spendingTrends, payeesYear, trips, agreements, terms, pay, previousReview and earlierReviews. Search transactions.jsonl with search_payments.',
+    },
+    maxSteps: 24,
+    maxResultChars: 16_000,
+    maxTotalChars: 200_000,
+  },
   label: ({ params }) => `Month in review: ${String(params.month)}${params.catchUp === true ? ' (written later)' : ''}`,
   systemPrompt: ANALYSIS_SYSTEM,
   output: MonthReviewOut,
@@ -802,9 +837,9 @@ const monthlyReview: JobKindDef = {
     const month = String(ctx.params.month);
     const catchUp = writtenLater(ctx);
     await writeDigest(ctx, buildMonthDigest(ctx.store, ctx.analytics, { month, catchUp }));
-    await writeFile(path.join(ctx.scratch, 'transactions.jsonl'), monthTransactionsFile(ctx.store, ctx.analytics, month));
+    await writeFile(path.join(ctx.scratch, PAYMENTS_FILE), monthTransactionsFile(ctx.store, ctx.analytics, month));
     return [
-      'Read ./digest.json with the Read tool. ./transactions.jsonl holds every payment of the 24 months to the month’s end, one a line: search it with Grep to check a finding or follow one up (what else went to a payee, a person, an amount) before you rest anything on it.',
+      'digest.json holds the app’s own figures. transactions.jsonl holds every payment of the 24 months to the month’s end, one a line: search it to check a finding or follow one up (what else went to a payee, a person, an amount) before you rest anything on it.',
       `Review ${month}. digest.focus is the month as the app works it out by fixed rules, the figures the owner sees beside your review: explain why, never read its tables back. digest.verdictInputs is what your title rests on. digest.previousReview is the review of the month before, its parts in full; digest.earlierReviews is every one before that, in short, with what the owner made of each. digest.cards is each credit card’s year; digest.spendingTrends the categories whose last 3 months moved; digest.people the people the owner saved.`,
       ...(catchUp
         ? [`This review is written later, as of the end of ${month}: the digest and the file hold nothing after it. Write as at the end of ${month}: nothing of what came after, and no advice about today.`]

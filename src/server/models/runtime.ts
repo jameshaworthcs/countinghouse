@@ -3,12 +3,15 @@
 // caller/session/shutdown abort signals, and tears down active runs cleanly on shutdown.
 
 import type { Settings } from '../../shared/schema';
-import { providerFitsTask, TASKS, type TaskKind } from '../../shared/tasks';
+import { canUseHostTools, providerFitsTask, TASKS, type TaskKind } from '../../shared/tasks';
 import type { Config } from '../config';
 import { InferenceFailed, InferenceUnavailable } from '../inference';
 import { stopSignal } from '../sessions';
 import { isDestinationApproved, ModelRegistry } from './registry';
+import { checkHostTools, runToolLoop, type ToolLoopOptions, type ToolLoopResult } from './tool-loop';
 import { DestinationNotApprovedError, ProviderFailedError, ProviderUnavailableError, type UnifiedModelRequest, type UnifiedModelResult } from './types';
+
+type ModelSettings = Pick<Settings, 'models'>;
 
 /** Is this error a retryable/fallback-eligible provider failure (not a user cancel or consent error)? */
 export function isFallbackEligibleError(err: unknown, signal?: AbortSignal): boolean {
@@ -35,7 +38,7 @@ export class ModelRuntime {
   }
 
   /** Check whether `providerId` is registered, fits `task`, and is approved for `privacy` data. */
-  assertAuthorized(providerId: string, task: TaskKind, settings: Pick<Settings, 'models'>): void {
+  assertAuthorized(providerId: string, task: TaskKind, settings: ModelSettings): void {
     const provider = this.registry.get(providerId);
     if (!provider) throw new ProviderUnavailableError(`Model provider "${providerId}" is not configured on this server.`);
     const def = TASKS[task];
@@ -47,11 +50,15 @@ export class ModelRuntime {
     }
   }
 
-  /** Execute one model call through the registered provider, enforcing policy and composing signals. */
-  async run(req: UnifiedModelRequest, settings: Pick<Settings, 'models'>): Promise<UnifiedModelResult> {
+  /**
+   * Execute one model call through the registered provider, enforcing policy and composing signals.
+   * `settings` may be a function: it is asked at the last moment before the call, so consent taken back
+   * meanwhile counts.
+   */
+  async run(req: UnifiedModelRequest, settings: ModelSettings | (() => ModelSettings)): Promise<UnifiedModelResult> {
     const target = this.registry.get(req.providerId);
     if (target?.resolveLocality) await target.resolveLocality();
-    this.assertAuthorized(req.providerId, req.task, settings);
+    this.assertAuthorized(req.providerId, req.task, typeof settings === 'function' ? settings() : settings);
     const provider = target!;
     // Derive driver privacy strictly from the task definition so a caller flag can never disagree with authorization.
     const privacy = TASKS[req.task].privacy;
@@ -59,6 +66,37 @@ export class ModelRuntime {
     const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
     if (signal?.aborted) throw new Error('Cancelled');
     return provider.run({ ...req, privacy, signal });
+  }
+
+  /**
+   * Run a task with the app's own tools, step by step (tool-loop.ts), on any provider that answers in a
+   * schema (`capabilities.hostTools`). Only for a task that says it uses them (`TaskDef.hostTools`): such
+   * a task sees the owner's data, so every step is checked against the consent there is when it is sent.
+   */
+  async runWithTools(
+    req: Omit<UnifiedModelRequest, 'tools' | 'privacy'>,
+    opts: ToolLoopOptions & {
+      /** The settings now: asked before every step. */
+      settings: () => ModelSettings;
+      /** Throws when the run may no longer go on (a fallback cleared since): asked before every step too. */
+      stillAllowed?: (() => void) | undefined;
+    },
+  ): Promise<ToolLoopResult> {
+    checkHostTools(opts.tools);
+    const def = TASKS[req.task];
+    if (!def.hostTools || def.privacy !== 'personal') throw new ProviderFailedError(`${def.label} does not run with the app's own tools.`);
+    const provider = this.registry.get(req.providerId);
+    if (provider && !canUseHostTools(provider.meta)) throw new ProviderFailedError(`Provider "${provider.meta.label}" cannot run the app's own tools: it does not answer in a schema.`);
+    return runToolLoop(
+      { ...req, privacy: def.privacy },
+      opts,
+      (step) =>
+        this.run(step, () => {
+          opts.stillAllowed?.();
+          return opts.settings();
+        }),
+      this.shutdown.signal,
+    );
   }
 
   hasLocalProviderFor(task: TaskKind): boolean {

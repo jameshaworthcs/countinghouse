@@ -26,14 +26,15 @@ import { resolveTask, TASKS } from '../shared/tasks';
 import { fallbackChoiceOf } from './agents/run-model';
 import { trips } from './agents/digest';
 import type { Analytics } from './analytics';
-import { fitResult, markFigures } from './ask-figures';
-import { ASK_TOOLS, runTool, TOOL_ARGS_SCHEMA, TOOL_HELP, ToolError, toolsFor, type AskTool } from './ask-tools';
+import { markFigures } from './ask-figures';
+import { ASK_TOOLS, runTool, TOOL_ARGS_SCHEMA, TOOL_HELP, toolsFor, type AskTool, type ToolResult } from './ask-tools';
 import { currentActor, currentRequestId, type AuditLog } from './audit';
 import type { Config } from './config';
 import { atomicWrite, nowISO, randomHex } from './fsutil';
 import { isDestinationApproved } from './models/registry';
 import { isFallbackEligibleError, ModelRuntime } from './models/runtime';
-import { ProviderUnavailableError } from './models/types';
+import { stepSchemaOf, type HostTool } from './models/tool-loop';
+import { NoLongerChosenError, ProviderUnavailableError } from './models/types';
 import { SessionStopped, type Session, type SessionLog, type TranscriptSink } from './sessions';
 import { StoreError, type Store } from './store';
 
@@ -75,28 +76,40 @@ Rules:
 
 const nullable = (type: string | string[]) => ({ type: [...(Array.isArray(type) ? type : [type]), 'null'] });
 
+/** The answer's own fields in a step (the rest are the loop's: step, why, tool, args). */
+const ANSWER_FIELDS = {
+  answer: nullable('string'),
+  figures: { type: ['array', 'null'], items: { type: 'object', additionalProperties: false, required: ['label', 'value', 'step'], properties: { label: { type: 'string' }, value: { type: 'string' }, step: nullable('integer') } } },
+  confidence: { type: ['string', 'null'], enum: ['high', 'medium', 'low', null] },
+  caveats: { type: ['array', 'null'], items: { type: 'string' } },
+  cannotAnswer: nullable('boolean'),
+};
+
+/** Ask's tools for the app's tool loop: read-only, on the owner's data, with the defaults set on the question. */
+function hostTools(tools: readonly AskTool[], run: (tool: AskTool, args: Record<string, unknown>) => ToolResult): HostTool[] {
+  return tools.map((name) => ({
+    name,
+    description: TOOL_HELP[name],
+    argsSchema: TOOL_ARGS_SCHEMA,
+    run: (args, ctx) => {
+      const r = run(name, args);
+      ctx.describe({ summary: r.summary, ...(r.href ? { href: r.href } : {}) });
+      return r.result;
+    },
+  }));
+}
+
 /**
  * One step's schema: flat, every field present (null when not used), as the local model's grammar
  * needs. A question's first step must be a call (on the real service, the local model without
  * thinking otherwise answered "cannot say" before looking); after the last call allowed, an answer.
  */
 export function stepSchema(only?: 'call' | 'answer', tools: readonly AskTool[] = ASK_TOOLS): Record<string, unknown> {
-  return {
-    type: 'object',
-    additionalProperties: false,
-    required: ['step', 'why', 'tool', 'args', 'answer', 'figures', 'confidence', 'caveats', 'cannotAnswer'],
-    properties: {
-      step: { type: 'string', enum: only ? [only] : ['call', 'answer'] },
-      why: { type: 'string' },
-      tool: { type: ['string', 'null'], enum: [...tools, null] },
-      args: TOOL_ARGS_SCHEMA,
-      answer: nullable('string'),
-      figures: { type: ['array', 'null'], items: { type: 'object', additionalProperties: false, required: ['label', 'value', 'step'], properties: { label: { type: 'string' }, value: { type: 'string' }, step: nullable('integer') } } },
-      confidence: { type: ['string', 'null'], enum: ['high', 'medium', 'low', null] },
-      caveats: { type: ['array', 'null'], items: { type: 'string' } },
-      cannotAnswer: nullable('boolean'),
-    },
-  };
+  return stepSchemaOf(
+    hostTools(tools, () => ({ result: null, summary: '' })),
+    { properties: ANSWER_FIELDS },
+    only,
+  );
 }
 
 const StepOut = z.object({
@@ -495,7 +508,12 @@ export class AskService extends EventEmitter {
         t.steps = [];
         const fbId = fb.engine === 'claude-cli' ? (fb.model === 'opus' ? 'claude-opus' : 'claude-sonnet') : `${fb.engine}:${fb.model}`;
         model = { id: fbId, engine: fb.engine, model: fb.model, effort: fb.effort, ...(fb.thinking ? { thinking: fb.thinking } : {}) };
-        await this.run(c, t, model, signal, { fallbackOf: t.sessions.at(-1), fallbackReason: t.fellBack });
+        // Cleared or changed while it answers, it stops at its next step: nothing more is sent.
+        const stillAllowed = () => {
+          const now = fallbackChoiceOf('ask', preChoice, this.store.settings, preSummaries);
+          if (now?.engine !== fb.engine || now.model !== fb.model) throw new NoLongerChosenError(fbProvider!.meta.label);
+        };
+        await this.run(c, t, model, signal, { fallbackOf: t.sessions.at(-1), fallbackReason: t.fellBack }, stillAllowed);
       }
       t.status = 'answered';
     } catch (err) {
@@ -535,7 +553,7 @@ export class AskService extends EventEmitter {
   }
 
   /** One turn on one engine, as a session: steps until it answers, or the tool calls run out. */
-  private async run(c: AskConversation, t: AskTurn, model: AskModel, signal: AbortSignal, fallback?: { fallbackOf?: string | undefined; fallbackReason: string }): Promise<void> {
+  private async run(c: AskConversation, t: AskTurn, model: AskModel, signal: AbortSignal, fallback?: { fallbackOf?: string | undefined; fallbackReason: string }, stillAllowed?: () => void): Promise<void> {
     const maxCalls = this.store.settings.ask.maxToolCalls;
     const tools = toolsFor(this.store);
     const system = systemPrompt(maxCalls, tools);
@@ -568,95 +586,61 @@ export class AskService extends EventEmitter {
     this.running!.session = session;
     await this.save(c);
     this.changed(c, t);
-    const sink: TranscriptSink = session;
-    const runSteps = async (): Promise<void> => {
-      // This turn's messages after the history: its question, then each step and its result.
-      const mine: { role: 'user' | 'assistant'; content: string }[] = [];
-      let next = first;
-      let calls = 0;
-      let lastCall = '';
-      for (;;) {
-        if (signal.aborted) throw new Error('Cancelled');
-        const answerOnly = calls >= maxCalls;
-        const prompt = answerOnly ? `${next}\n\nYou have made ${calls} tool calls, the most for one question: answer now from what you have.` : next;
-        this.live(c, t, { phase: 'reading', reasoningChars: 0, text: '' });
-        const out = await this.step(model, { system, history: [...history, ...mine], prompt, schema: stepSchema(answerOnly ? 'answer' : calls === 0 ? 'call' : undefined, tools), sink, signal, c, t });
-        mine.push({ role: 'user', content: prompt }, { role: 'assistant', content: out.text });
-        const step = out.step;
-        if (step.step === 'answer' || answerOnly) {
-          t.answer = toAnswer(step, t.steps);
-          sink.write({ type: 'finance.answer', answer: t.answer });
-          return;
-        }
-        calls++;
-        const n = t.steps.length + 1;
-        const started = Date.now();
-        const tool = step.tool as AskTool | null;
-        const key = JSON.stringify([tool, step.args]);
-        this.live(c, t, { phase: 'looking', text: step.why });
-        let resultText: string;
-        const s: AskStep = { n, at: nowISO(), why: step.why.slice(0, 300), tool: tool ?? '(none)', args: compactArgs(step.args), ms: 0, said: out.text, resultText: '' };
-        try {
-          if (!tool || !tools.includes(tool)) throw new ToolError(`Choose one of the tools: ${tools.join(', ')}.`);
-          if (key === lastCall) throw new ToolError('You made this same call in the step before: use its result, or change the call.');
-          const r = runTool(this.store, this.analytics, tool, step.args ?? {}, t.defaults);
-          resultText = `Result of step ${n} (${tool}):\n${fitResult(r.result, RESULT_CHARS)}`;
-          Object.assign(s, { summary: r.summary, ...(r.href ? { href: r.href } : {}) });
-        } catch (err) {
-          if (!(err instanceof ToolError) && !(err instanceof z.ZodError)) throw err;
-          resultText = `Step ${n} (${tool ?? 'no tool'}) failed: ${err.message}`;
-          s.error = err.message;
-        }
-        lastCall = key;
-        s.resultText = resultText;
-        s.ms = Date.now() - started;
-        t.steps.push(s);
-        sink.write({ type: 'finance.tool', step: n, tool: s.tool, why: s.why, args: s.args, ...(s.summary ? { summary: s.summary } : {}), ...(s.error ? { error: s.error } : {}), ...(s.href ? { href: s.href } : {}), ms: s.ms, result: resultText });
-        await this.save(c);
-        this.changed(c, t);
-        next = resultText;
-      }
-    };
-    await session.run(runSteps, signal);
-  }
-
-  /** One step of the model's, routed through ModelRuntime (streamed when the provider supports deltas). */
-  private async step(model: AskModel, o: { system: string; history: { role: 'user' | 'assistant'; content: string }[]; prompt: string; schema: Record<string, unknown>; sink: TranscriptSink; signal: AbortSignal; c: AskConversation; t: AskTurn }): Promise<{ step: StepOut; text: string }> {
     const def = TASKS.ask;
-    const provider = this.models.registry.get(model.engine);
-    if (!provider?.meta.capabilities.streaming) this.live(o.c, o.t, { phase: 'thinking' });
     // An empty directory: the model is given no tools and no files, only what the steps found.
     const cwd = path.join(this.config.workDir, 'agent', 'ask');
     mkdirSync(cwd, { recursive: true, mode: 0o700 });
-    const res = await this.models.run(
-      {
-        providerId: model.engine,
-        model: model.model,
-        task: 'ask',
-        privacy: 'personal',
-        systemPrompt: o.system,
-        history: o.history,
-        prompt: o.prompt,
-        scratchDir: cwd,
-        schema: { name: 'step', schema: o.schema },
-        tools: [],
-        thinking: Boolean(model.thinking),
-        effort: (model.effort as 'high' | undefined) ?? 'high',
-        maxTokens: def.maxTokens,
-        priority: def.priority,
-        runMinutes: def.runMinutes,
-        waitUpToMs: 10 * 60_000,
-        timeoutMs: 10 * 60_000,
-        signal: o.signal,
-        transcript: o.sink,
-        describe: { model: model.model, ...(o.history.length ? {} : { systemPrompt: o.system }), prompt: o.prompt, schema: o.schema },
-        onWait: (w) => this.live(o.c, o.t, { phase: 'waiting', waiting: `${w.reason}${w.until ? `, until ${w.until.slice(11, 16)}` : ''}` }),
-        onDelta: ({ reasoning, content }) => this.live(o.c, o.t, { phase: content ? 'writing' : 'thinking', reasoningChars: reasoning.length, ...(content ? { text: streamingField(content) ?? '' } : {}) }),
-        ...(this.fetch ? { fetch: this.fetch } : {}),
-      },
-      this.store.settings,
-    );
-    return { step: StepOut.parse(res.output), text: res.text || JSON.stringify(res.output) };
+    const runSteps = async (sink: TranscriptSink): Promise<void> => {
+      const ran = await this.models.runWithTools(
+        {
+          providerId: model.engine,
+          model: model.model,
+          task: 'ask',
+          systemPrompt: system,
+          history,
+          prompt: first,
+          scratchDir: cwd,
+          thinking: Boolean(model.thinking),
+          effort: (model.effort as 'high' | undefined) ?? 'high',
+          maxTokens: def.maxTokens,
+          priority: def.priority,
+          runMinutes: def.runMinutes,
+          waitUpToMs: 10 * 60_000,
+          timeoutMs: 10 * 60_000,
+          signal,
+          transcript: sink,
+          onWait: (w) => this.live(c, t, { phase: 'waiting', waiting: `${w.reason}${w.until ? `, until ${w.until.slice(11, 16)}` : ''}` }),
+          onDelta: ({ reasoning, content }) => this.live(c, t, { phase: content ? 'writing' : 'thinking', reasoningChars: reasoning.length, ...(content ? { text: streamingField(content) ?? '' } : {}) }),
+          ...(this.fetch ? { fetch: this.fetch } : {}),
+        },
+        {
+          tools: hostTools(tools, (tool, args) => runTool(this.store, this.analytics, tool, args, t.defaults)),
+          settings: () => this.store.settings,
+          stillAllowed,
+          answer: { properties: ANSWER_FIELDS },
+          firstStep: 'call',
+          maxSteps: maxCalls,
+          maxResultChars: RESULT_CHARS,
+          // As much as its calls can give: the number of calls is what ends a question.
+          maxTotalChars: maxCalls * RESULT_CHARS,
+          answerNow: (calls) => `You have made ${calls} tool calls, the most for one question: answer now from what you have.`,
+          onStep: async (e) => {
+            if (e.type === 'asking') {
+              this.live(c, t, { phase: 'reading', reasoningChars: 0, text: '' });
+              if (!provider.meta.capabilities.streaming) this.live(c, t, { phase: 'thinking' });
+            } else if (e.type === 'calling') this.live(c, t, { phase: 'looking', text: e.why });
+            else {
+              t.steps.push(e.step);
+              await this.save(c);
+              this.changed(c, t);
+            }
+          },
+        },
+      );
+      t.answer = toAnswer(StepOut.parse(ran.answer), t.steps);
+      sink.write({ type: 'finance.answer', answer: t.answer });
+    };
+    await session.run(runSteps, signal);
   }
 }
 
@@ -678,11 +662,6 @@ export function toAnswer(step: StepOut, steps: AskStep[]): AskAnswer {
     caveats: own ? [`${own === 1 ? 'One figure is' : `${own} figures are`} not in what the app gave the model: worked out by the model itself, so check ${own === 1 ? 'it' : 'them'}.`, ...caveats] : caveats,
     cannotAnswer: Boolean(step.cannotAnswer),
   };
-}
-
-/** The args the model used (the nulls left out). */
-function compactArgs(args: Record<string, unknown> | null): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(args ?? {}).filter(([, v]) => v !== null && v !== undefined && !(Array.isArray(v) && !v.length)));
 }
 
 function cleanDefaults(store: Store, d: AskDefaults | undefined): AskDefaults {
