@@ -630,11 +630,12 @@ the task allows.
 `ImportService.create`:
 
 1. **Hash and dedupe the file.** The SHA-256 is computed and the file is checked against committed
-   and pending imports.
+   and pending imports, one upload of a file at a time.
 2. **Capture date.** Screenshots get a capture date (and time, when known) from EXIF/XMP, then
    the file name, then the file's modified time, with the image's size and device. An app screen's
    balance is dated then, unless a date is printed beside it.
-3. **Queue.** Processing runs in a concurrency-limited queue:
+3. **Queue.** Processing runs in a concurrency-limited queue. Each reading has its own id, and saves
+   only while it is still the import's (INGESTION.md, "Changes at the same time"):
    - CSV: header signature → profile (yours first, then built-in). Unknown layouts are
      auto-mapped when confident, otherwise marked `needs_mapping`.
    - OFX/QFX, QIF, Santander TXT: dedicated parsers.
@@ -666,11 +667,11 @@ the task allows.
      payroll number, a name only one job has, HMRC's record of the payment), else a new job is
      proposed.
 5. **Review.** The UI edits the draft; reconciliation runs live in the browser.
-6. **Commit.** `commitDraft` builds and validates everything first, then writes.
-   - It creates accounts and institutions.
+6. **Commit.** One import at a time: `commitDraft` builds and validates everything first, then writes.
+   - It creates accounts and institutions, unless another import set the same account up since.
    - It assigns stable ids: a content hash plus occurrence, including the import id, so retrying
      a failed commit adds nothing twice.
-   - It links transfers on both legs, and writes balances, holdings and figures. Holdings of one
+   - It links transfers on both legs (equal amounts only, one in and one out), and writes balances, holdings and figures. Holdings of one
      account and day, from several screens, merge into one snapshot.
    - It writes each account's terms for the day (`terms.jsonl`: its rates, limit and a card's
      minimum payment), whether or not the balance is recorded, unless the same terms are there.

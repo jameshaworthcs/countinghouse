@@ -22,6 +22,9 @@ const SCOPE_ALLOWLIST = {
   // Building an import's draft: which account a document is of is for it to say (a company's too),
   // by account details and the rows already recorded; new account ids unique among all.
   'src/server/ingest/draft.ts': 'matches a document to any account',
+  // Transfers whose legs do not add up to nothing, or are on two sides: a check on the records
+  // themselves, each group marked with whose it is, that no figure is made from.
+  'src/server/analytics/transfer-health.ts': 'checks every transfer group, a company\'s too',
   // A company's own accounts on their own: their balance engine, their group on the Accounts page.
   'src/server/analytics/company-accounts.ts': 'company accounts, each company alone',
   // A company's books: its general ledger from its own rows, the rows of yours paid for or lent to it,

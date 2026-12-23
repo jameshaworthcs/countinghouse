@@ -3837,3 +3837,64 @@ An audit of the guards, with a probe for each finding. What was chosen where the
   rolls back too, the unit first, and cannot itself be interrupted.
 - **Hiding the home directory and a user of its own are written down, not done**
   (docs/SELF_HOSTING.md, "Hardening and isolation"): both need the owner to log `claude` in again.
+
+## 2026-12-23: Imports waiting are changed one thing at a time
+
+An audit reproduced several ways an import waiting for review could be lost, recorded wrongly or
+recorded twice when two things happened to it at once: a page showing one file's rows committing
+them as another's; a late answer undoing a newer choice of account; a link moving to another payment
+when one side was read again; a discarded import coming back when its second reading ended; a
+committed one coming back after a restart and being filed over; two commits at once; a debt recorded
+as money you have when its account was chosen by hand; a new reading not shown; and two new accounts
+for one. [INGESTION.md](INGESTION.md), "Changes at the same time", has what is built.
+
+- **A lock for each import, not one for all.** One lock would be simpler, but a large commit would
+  hold up everything else. Linking changes two imports, so an operation takes the locks of the
+  imports linked to its own too, always in the order of their ids, so two never wait for each other.
+  Commits have one lock between them: each has to be checked against what the last recorded.
+- **No lock while a model reads.** A local reading takes minutes. Instead each reading has an id, and
+  saves only while it is still the import's. That made waiting for a stopped reading to end (up to
+  10 seconds) unnecessary, so each reading has a scratch directory of its own.
+- **A revision, checked when sent.** Refusing changes that name none would break the terminal and
+  pages already open. The review page always sends it. Considered: comparing `updatedAt`, which is to
+  the second, so two changes in one second look the same.
+- **Links follow the payment, not the row's key.** Keys that stay the same between readings were
+  considered, but two models word one row differently, so a key made from a row's words would move
+  as well.
+- **Moving a section to another account drafts it from its reading again**, rather than adding the
+  sign of a debt to the lighter check it had: whatever a draft does for an account it then does here,
+  now and later. What you changed is laid back over it.
+- **An account with the same provider, kind, currency and last digits, set up since the upload, is
+  used without asking**, as a job is. The matcher would do the same for a draft you had not changed.
+  The same name alone is not enough: that asks.
+- **A stop between a commit and clearing the work area** is put right when the app starts. The file is
+  taken away only when the data has its own copy.
+- **No format change.** The new fields are optional, and only on imports waiting in the work area, but
+  for a section's `inCredit`, `balanceSetBy` and `readAsOwed`.
+- **Independent review** (each finding reproduced by a test that failed before it was fixed). Fixed:
+  - a new account's type changed ticked again the rows you had left out;
+  - a linked row moved into the other side's account, or across the line between yours and a
+    company's, was still recorded as a transfer;
+  - after you kept your changes over a new reading, choosing an account took figures from the reading
+    you had not used. The import now keeps which reading its draft is from. Keeping the earlier
+    reading itself was considered; checking the section as it stands needs only its id;
+  - a file uploaded as its last import was discarded could lose its copy;
+  - the side of a transfer recorded first kept a transfer's category when the other never came;
+  - a transfer could link £100 with €100;
+  - a balance you typed that was the figure read could be made negative again;
+  - a commit finished on a second try said it had added nothing;
+  - a disk with no room could leave an import "being read" with nothing reading it.
+- **A draft's changes never write to the data.** Putting back the side of a transfer recorded first was
+  at first done as soon as its link was taken away. That let a token with import upkeep change a
+  recorded transaction, by unlinking a row or having an import read again, against what
+  [SELF_HOSTING.md](SELF_HOSTING.md) promises. Checking who asked would not do: a reading a token asks
+  for ends as the app's own work. So the import only keeps which payments they are, and committing,
+  dismissing or discarding it puts them back, before anything it records is paired. A test makes every
+  request such a token may make, and checks that no file in `data/` changes.
+- **What a write depends on is read as it is written.** `updateTransactions` takes a function, asked
+  while nothing else can be written, so a category you give a payment meanwhile is not written over.
+  Rows in a company's locked period are left out whole (`locked: 'leave'`).
+- **A commit that stopped part way and was changed since waits for you**, rather than taking away what
+  it had recorded: deleting recorded payments by itself was the greater risk.
+- **An import the app stopped in the middle of reading is not read again by itself.** It was, but a
+  file that stops the app would then stop it at every start. One still waiting its turn is.

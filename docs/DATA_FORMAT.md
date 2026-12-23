@@ -778,6 +778,9 @@ number. Its pay, tax, NI, pension and student loan for the period are also tax f
   of a screenshot's list is in view, with why in `coversWhy` (optional: what the draft proposed and
   why, shown while reviewing and kept when you change the dates), or given by you (the range you
   chose for an export). They widen its coverage beyond its first and last rows; they never narrow it.
+  `balanceSetBy: "user"` (optional) on a section says you typed its balance while reviewing.
+  `readAsOwed` (optional) says it was read as a positive number and is money you owe, so the draft
+  made it negative. `inCredit` (optional) says you confirmed that a debt's positive balance is right.
   A row's `insideAccount` names the Space it moves money to or from, inside the account: left
   unticked, and remembered on the account's `spaces` when committed so.
   A row's `pendingLink` (`{importId, key}`) is a transfer leg you linked to a row of another import
@@ -793,6 +796,8 @@ number. Its pay, tax, NI, pension and student loan for the period are also tax f
   opens again.
 - `draftEditedAt`: when you last saved changes to a pending draft; such a draft is never redrafted
   by itself.
+- `revision`, `runId`, `draftRunId`, `readOptions`, `legsToRestore` and `previousDraft` are only on an
+  import waiting in the work area, never here ([INGESTION.md](INGESTION.md), "Changes at the same time").
 - `label` (optional, committed imports): the name History shows and searches in place of the file
   name, `{text, provenance, at}`. `text` is 1 to 120 characters. Claude gives it (`provenance.setBy:
   agent`, with the `label-imports` job's model, prompt version and job id), or you do (`owner`),

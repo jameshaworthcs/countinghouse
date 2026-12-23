@@ -1,15 +1,17 @@
 // Upload, review and commit.
 
 import { readFile } from 'node:fs/promises';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { ImportHistoryResponse, ImportListResponse, ImportView } from '../../shared/api';
 import { isModelEngine } from '../../shared/providers';
-import { CsvProfileSchema, DraftSchema, DraftSectionSchema, ExtractionEnginePreferenceSchema, SlugSchema } from '../../shared/schema';
+import { CsvProfileSchema, DraftSchema, DraftSectionSchema, ExtractionEnginePreferenceSchema, SlugSchema, type Draft, type ImportRecord } from '../../shared/schema';
+import { EFFORTS } from '../../shared/tasks';
 import { readJson, type AppContext } from '../context';
 import { detectKind } from '../ingest/detect';
 import { nowISO } from '../fsutil';
 import { promptVersion } from '../ingest/prompt';
+import { ImportConflict, type Seen } from '../ingest/service';
 import { sheetRows } from '../ingest/xlsx';
 import { StoreError, type ImportSummary } from '../store';
 
@@ -30,9 +32,63 @@ function latestCommittedFirst(a: ImportSummary, b: ImportSummary): number {
   return at(b.committedAt ?? b.createdAt) - at(a.committedAt ?? a.createdAt) || at(b.createdAt) - at(a.createdAt) || b.id.localeCompare(a.id);
 }
 
+/**
+ * What a change was made from: the import, the `revision` of the copy it was made from and the
+ * reading its rows are from (`runId`). The review page sends all three, and a change from an older
+ * copy is refused (409); the terminal and older pages may leave them out.
+ */
+const SeenSchema = z.object({ importId: z.string().max(80).optional(), revision: z.number().int().nonnegative().optional(), runId: z.string().max(40).optional() });
+
+/** What the sender saw, once it is sure the change is meant for this import and not another. */
+function seenOf(c: Context, body: z.infer<typeof SeenSchema>): Seen {
+  if (body.importId !== undefined && body.importId !== c.req.param('id')) throw new StoreError('This was sent for another import: reload the page, and check it before you save.', 400);
+  return { revision: body.revision, runId: body.runId };
+}
+
+/** `?revision=`, for requests with no body. */
+function seenInQuery(c: Context): Seen {
+  const revision = c.req.query('revision');
+  if (revision === undefined) return {};
+  if (!/^\d{1,9}$/.test(revision)) throw new StoreError('revision: a whole number');
+  return { revision: Number(revision) };
+}
+
+/** `{ importId?, revision?, runId?, draft? }`, a draft on its own, or nothing. */
+async function readChange(c: Context): Promise<{ seen: Seen; draft?: Draft }> {
+  const text = await c.req.text();
+  if (!text.trim()) return { seen: {} };
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw new StoreError('Request body must be JSON');
+  }
+  const sent = SeenSchema.safeParse(body);
+  if (!sent.success) throw new StoreError(`Invalid request: ${sent.error.issues[0]?.path.join('.') || 'body'}: ${sent.error.issues[0]?.message ?? ''}`);
+  const seen = seenOf(c, sent.data);
+  const asked = body as { draft?: unknown; sections?: unknown; documentType?: unknown };
+  const draft = asked.sections !== undefined || asked.documentType !== undefined ? body : asked.draft;
+  if (draft === undefined || draft === null) return { seen };
+  const parsed = DraftSchema.safeParse(draft);
+  if (!parsed.success) throw new StoreError(`Invalid draft: ${parsed.error.issues[0]?.message ?? ''}`);
+  return { seen, draft: parsed.data };
+}
+
 export function importRoutes(ctx: AppContext): Hono {
   const app = new Hono();
   const svc = ctx.imports;
+
+  const viewOf = (rec: ImportRecord): ImportView => {
+    const pending = svc.getPending(rec.id);
+    const nothingNew = pending ? svc.novelty().get(pending.id) : undefined;
+    return { ...rec, ...(pending ? { readiness: svc.readiness(pending, nothingNew), links: svc.linkViews(pending) } : {}), ...(nothingNew ? { nothingNew } : {}) };
+  };
+
+  // A change refused because the import moved on says how, and gives the import as it is now.
+  app.onError((err, c) => {
+    if (err instanceof ImportConflict) return c.json({ error: err.message, code: err.code, ...(err.record ? { latest: viewOf(err.record) } : {}) }, 409);
+    throw err;
+  });
 
   app.get('/', (c) => {
     const novelty = svc.novelty();
@@ -100,7 +156,7 @@ export function importRoutes(ctx: AppContext): Hono {
           force,
           ...(Number.isFinite(lm) && lm > 0 ? { lastModified: new Date(lm).toISOString() } : {}),
         });
-        results.push({ fileName: file.name, id: res.record?.id, duplicateOf: res.duplicateOf ? { id: res.duplicateOf.id } : undefined });
+        results.push({ fileName: file.name, id: res.record?.id, duplicateOf: res.duplicateOf ? { id: res.duplicateOf.id } : undefined, ...(res.pinnedTo ? { pinnedTo: res.pinnedTo } : {}) });
       } catch (err) {
         results.push({ fileName: file.name, error: (err as Error).message });
       }
@@ -125,18 +181,16 @@ export function importRoutes(ctx: AppContext): Hono {
       rereads: svc.listRereads(),
     });
   });
+  /** `{ committed, skipped, failed }`: each import's own outcome (one that fails stops no other). */
   app.post('/commit-ready', async (c) => c.json(await svc.commitReady()));
 
-  /** Dismiss every import that adds nothing new (their documents are filed, nothing recorded). */
-  app.post('/dismiss-nothing-new', async (c) => c.json({ dismissed: await svc.dismissNothingNew() }));
+  /** Dismiss every import that adds nothing new (their documents are filed, nothing recorded): `{ dismissed, skipped, failed }`. */
+  app.post('/dismiss-nothing-new', async (c) => c.json(await svc.dismissNothingNew()));
 
   app.get('/:id', async (c) => {
     const rec = await svc.get(c.req.param('id'));
     if (!rec) throw new StoreError('Unknown import', 404);
-    const pending = svc.getPending(rec.id);
-    const nothingNew = pending ? svc.novelty().get(pending.id) : undefined;
-    const body: ImportView = { ...rec, ...(pending ? { readiness: svc.readiness(pending, nothingNew), links: svc.linkViews(pending) } : {}), ...(nothingNew ? { nothingNew } : {}) };
-    return c.json(body);
+    return c.json(viewOf(rec));
   });
 
   // ─── Linking the two legs of a transfer before commit (ingest/links.ts) ──────────────────────
@@ -146,12 +200,14 @@ export function importRoutes(ctx: AppContext): Hono {
 
   /** Link a row to a row of an import waiting for review (`importId`, `key`) or a recorded transaction (`transactionId`). */
   app.post('/:id/rows/:key/link', async (c) => {
-    const body = await readJson(c, z.union([z.object({ importId: z.string().min(1).max(80), key: z.string().min(1).max(40) }), z.object({ transactionId: z.string().min(1).max(80) })]));
-    return c.json(await svc.linkRow({ importId: c.req.param('id'), key: c.req.param('key') }, body));
+    // Here `importId` is the other row's import, so only the revision says what was seen.
+    const revision = z.number().int().nonnegative().optional();
+    const { revision: seen, ...to } = await readJson(c, z.union([z.object({ importId: z.string().min(1).max(80), key: z.string().min(1).max(40), revision }), z.object({ transactionId: z.string().min(1).max(80), revision })]));
+    return c.json(await svc.linkRow({ importId: c.req.param('id'), key: c.req.param('key') }, to, { revision: seen }));
   });
 
   /** Take a row's link away: yours (from both rows) or the one the draft found. */
-  app.delete('/:id/rows/:key/link', async (c) => c.json(await svc.unlinkRow({ importId: c.req.param('id'), key: c.req.param('key') })));
+  app.delete('/:id/rows/:key/link', async (c) => c.json(await svc.unlinkRow({ importId: c.req.param('id'), key: c.req.param('key') }, seenInQuery(c))));
 
   /**
    * Your name for a committed import (`{ "text": "…" }`), which Claude never replaces; `null` takes
@@ -170,26 +226,21 @@ export function importRoutes(ctx: AppContext): Hono {
   });
 
   app.put('/:id/draft', async (c) => {
-    const draft = await readJson(c, DraftSchema);
-    return c.json(await svc.updateDraft(c.req.param('id'), draft));
+    const { seen, draft } = await readChange(c);
+    if (!draft) throw new StoreError('Invalid draft: there is none to save');
+    return c.json(await svc.updateDraft(c.req.param('id'), draft, seen));
   });
 
   app.post('/:id/commit', async (c) => {
-    let draft;
-    const text = await c.req.text();
-    if (text.trim()) {
-      const parsed = DraftSchema.safeParse(JSON.parse(text));
-      if (!parsed.success) throw new StoreError(`Invalid draft: ${parsed.error.issues[0]?.message ?? ''}`);
-      draft = parsed.data;
-    }
-    return c.json(await svc.commit(c.req.param('id'), draft));
+    const { seen, draft } = await readChange(c);
+    return c.json(await svc.commit(c.req.param('id'), draft, seen));
   });
 
-  app.post('/:id/dismiss', async (c) => c.json(await svc.dismiss(c.req.param('id'))));
-  /** A section's rows checked again against the account chosen for it on the review page. */
+  app.post('/:id/dismiss', async (c) => c.json(await svc.dismiss(c.req.param('id'), (await readChange(c)).seen)));
+  /** A section as it would be in the account chosen for it on the review page. Nothing is saved. */
   app.post('/:id/sections/redraft', async (c) => {
-    const body = await readJson(c, z.object({ section: DraftSectionSchema }));
-    return c.json(svc.redraftSection(body.section));
+    const body = await readJson(c, SeenSchema.extend({ section: DraftSectionSchema }));
+    return c.json(svc.redraftSection(body.section, c.req.param('id'), seenOf(c, body)));
   });
   /** A document filed as adding nothing new, back in review as an import of its own. */
   app.post('/:id/reopen', async (c) => c.json(await svc.reopen(c.req.param('id')), 201));
@@ -208,7 +259,7 @@ export function importRoutes(ctx: AppContext): Hono {
   });
 
   app.post('/:id/reprocess', async (c) => {
-    const body = await readJson(c, z.object({ engine: ExtractionEnginePreferenceSchema.optional(), model: z.string().max(120).optional(), verifyModel: z.string().max(120).optional(), readAs: z.enum(['document', 'columns']).optional(), interrupt: z.boolean().optional() }));
+    const body = await readJson(c, z.object({ engine: ExtractionEnginePreferenceSchema.optional(), model: z.string().max(120).optional(), verifyModel: z.string().max(120).optional(), effort: z.enum(EFFORTS).optional(), thinking: z.boolean().optional(), readAs: z.enum(['document', 'columns']).optional(), interrupt: z.boolean().optional(), revision: SeenSchema.shape.revision }));
     // Server-side destination consent check on BOTH resolved read and check routes (including default/empty
     // and interrupt/readAs-only requests) BEFORE interrupting or mutating the pending import.
     if (body.engine && isModelEngine(body.engine)) {
@@ -224,20 +275,20 @@ export function importRoutes(ctx: AppContext): Hono {
     return c.json(await svc.reprocess(c.req.param('id'), body));
   });
 
-  app.post('/:id/refresh', async (c) => c.json(await svc.refreshDraft(c.req.param('id'))));
+  app.post('/:id/refresh', async (c) => c.json(await svc.refreshDraft(c.req.param('id'), (await readChange(c)).seen)));
 
   app.post('/:id/hint', async (c) => {
-    const body = await readJson(c, z.object({ accountId: SlugSchema.nullable() }));
-    return c.json(await svc.setHint(c.req.param('id'), body.accountId ?? undefined));
+    const body = await readJson(c, SeenSchema.extend({ accountId: SlugSchema.nullable() }));
+    return c.json(await svc.setHint(c.req.param('id'), body.accountId ?? undefined, seenOf(c, body)));
   });
 
   app.post('/:id/mapping', async (c) => {
-    const body = await readJson(c, z.object({ profile: CsvProfileSchema, saveAs: z.string().min(1).max(80).optional() }));
-    return c.json(await svc.applyMapping(c.req.param('id'), body.profile, body.saveAs));
+    const body = await readJson(c, SeenSchema.extend({ profile: CsvProfileSchema, saveAs: z.string().min(1).max(80).optional() }));
+    return c.json(await svc.applyMapping(c.req.param('id'), body.profile, body.saveAs, seenOf(c, body)));
   });
 
   app.delete('/:id', async (c) => {
-    await svc.discard(c.req.param('id'));
+    await svc.discard(c.req.param('id'), seenInQuery(c));
     return c.json({ ok: true });
   });
 

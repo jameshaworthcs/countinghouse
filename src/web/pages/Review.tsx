@@ -1,6 +1,6 @@
 import { Archive, ArrowLeft, CircleCheck, Copy, CopyCheck, ExternalLink, Info, ListChecks, LoaderCircle, Maximize2, Minimize2, Pencil, RefreshCw, Sparkles, Trash2, TriangleAlert } from 'lucide-react';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useBlocker, useNavigate, useParams } from 'react-router';
 import { ACCOUNT_TYPE_META, slugify } from '../../shared/accounts';
 import type { DraftLinkView, ImportView, NothingNewView, SystemResponse } from '../../shared/api';
 import { isModelEngine } from '../../shared/providers';
@@ -17,6 +17,8 @@ import { Badge, Button, Callout, Card, Checkbox, type ClickModifiers, ErrorNote,
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, fileSize, money, plural } from '../lib/format';
+import { isReadByModel, readerOf, readingLine } from '../lib/import-status';
+import { choose, chosen as accountChecked, edit, editSection, EMPTY_REVIEW, isChecking, isDirty, keepMine, keptByServer, load, notChecked, receive, savedAs, type ReviewState } from '../lib/review-state';
 import { nextSelection, type Anchor } from '../lib/selection';
 import { useShiftHold } from '../lib/useSelection';
 import { importStatus } from './Import';
@@ -24,7 +26,7 @@ import { PrintedValues } from '../components/PrintedValues';
 import { ReadAgainCard } from '../components/ReadAgain';
 import { limitName, RatesList } from '../components/Terms';
 import { SessionsLink } from '../components/SessionsLink';
-import { LinkButton, LinkLine, withServerLinks } from '../components/DraftLinks';
+import { LinkButton, LinkLine } from '../components/DraftLinks';
 
 type Rec = ImportView;
 
@@ -380,22 +382,22 @@ interface Linking {
   onChanged: (r: ImportRecord) => void;
 }
 
-function SectionEditor({ section, index, total, latest, periodFromRows, onChange, linking }: { section: DraftSection; index: number; total: number; latest: string; periodFromRows: boolean; onChange: (s: DraftSection) => void; linking: Linking }) {
+/** The account a section goes into, and how checking it against that account is getting on. */
+interface Targeting {
+  /** Choose another: its rows, its balance's sign and what it adds are worked out again for it. */
+  onTarget: (target: DraftSection['target']) => void;
+  checking: boolean;
+  /** Why it could not be checked against the account chosen. */
+  unchecked: string | undefined;
+}
+
+/** `onChange` is given the section as it is when the change is made: an answer still on its way undoes nothing. */
+function SectionEditor({ section, index, total, latest, periodFromRows, onChange, linking, targeting }: { section: DraftSection; index: number; total: number; latest: string; periodFromRows: boolean; onChange: (change: (s: DraftSection) => DraftSection) => void; linking: Linking; targeting: Targeting }) {
   const { data, anyAccount, companyAccounts } = useAppData();
   const [showDupes, setShowDupes] = useState(false);
-  const set = (patch: Partial<DraftSection>) => onChange({ ...section, ...patch });
-  const setTx = (key: string, patch: Partial<DraftTransaction>) => set({ transactions: section.transactions.map((t) => (t.key === key ? { ...t, ...patch } : t)) });
-  // Another account chosen: its rows are checked again against that account, as which are recorded
-  // there already decides which are ticked. Shown at once, then replaced by the server's check.
-  const retarget = (next: DraftSection['target']) => {
-    const moved = { ...section, target: next };
-    onChange(moved);
-    // With no rows there is nothing to check, and the answer could undo a date changed meanwhile.
-    if (next.mode === 'skip' || !linking.editable || !section.transactions.length) return;
-    void api<DraftSection>(`/imports/${linking.importId}/sections/redraft`, { body: { section: moved } as unknown as Record<string, unknown> })
-      .then(onChange)
-      .catch(() => undefined);
-  };
+  const set = (patch: Partial<DraftSection>) => onChange((s) => ({ ...s, ...patch }));
+  const setRows = (change: (t: DraftTransaction) => DraftTransaction) => onChange((s) => ({ ...s, transactions: s.transactions.map(change) }));
+  const setTx = (key: string, patch: Partial<DraftTransaction>) => setRows((t) => (t.key === key ? { ...t, ...patch } : t));
   // Ticking rows in and out with Shift and Ctrl/⌘, as in the transactions list (lib/selection.ts).
   const holdOf = useShiftHold();
   const anchor = useRef<Anchor | undefined>(undefined);
@@ -412,12 +414,10 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
     const included = new Set(section.transactions.filter((t) => t.include).map((t) => t.key));
     const next = nextSelection({ selected: included, anchor: anchor.current }, visible.map((t) => t.key), key, mods, holdOf(mods));
     anchor.current = next.anchor;
-    set({
-      transactions: section.transactions.map((t) => {
-        const v = next.selected.has(t.key);
-        // Recorded as a payment of its own, a row adds nothing to the payment it matched.
-        return v === t.include ? t : { ...t, include: v, ...(v && t.adds?.include ? { adds: { ...t.adds, include: false } } : {}) };
-      }),
+    setRows((t) => {
+      const v = next.selected.has(t.key);
+      // Recorded as a payment of its own, a row adds nothing to the payment it matched.
+      return v === t.include ? t : { ...t, include: v, ...(v && t.adds?.include ? { adds: { ...t.adds, include: false } } : {}) };
     });
   };
   // The account chosen, yours or a company's (a company's own accounts are not among `data.accounts`).
@@ -457,13 +457,13 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
               value={targetValue}
               onChange={(e) => {
                 const v = e.target.value;
-                if (v === '__skip') set({ target: { mode: 'skip' } });
+                if (v === '__skip') targeting.onTarget({ mode: 'skip' });
                 else if (v === '__new')
-                  retarget({
+                  targeting.onTarget({
                     mode: 'new',
                     account: target.mode === 'new' ? target.account : { id: slugify(`${d.institutionName ?? ''} ${d.accountName ?? 'account'}`, [...data.accounts, ...(companyAccounts ?? []).flatMap((g) => g.accounts)].map((a) => a.id)), name: d.accountName ?? 'New account', type: d.accountType ?? 'current', currency: section.currency, ...(d.last4 ? { last4: d.last4 } : {}), ...(d.institutionName ? { institutionName: d.institutionName } : {}) },
                   });
-                else retarget({ mode: 'existing', accountId: v });
+                else targeting.onTarget({ mode: 'existing', accountId: v });
               }}
             >
               <optgroup label="Your accounts">
@@ -507,9 +507,18 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
             </Select>
             {chosenCompany && <div className="mt-1 text-[12.5px] text-ink-3">A company’s own account ({chosenCompany}): its rows get no category of yours and count in no figure of yours.</div>}
             {target.mode === 'existing' && !chosen && companyAccounts !== null && <div className="mt-1 text-[12.5px] text-bad-ink">This account is not in your data: choose where these rows go.</div>}
+            {targeting.checking && <div className="mt-1 text-[12px] text-ink-3" role="status">Checking it against this account…</div>}
+            {targeting.unchecked && (
+              <div className="mt-1 text-[12px] text-bad-ink" role="alert">
+                It could not be checked against this account, so it cannot be saved yet: {targeting.unchecked}{' '}
+                <button type="button" className="text-accent hover:underline" onClick={() => targeting.onTarget(target)}>
+                  Check it again
+                </button>
+              </div>
+            )}
           </Field>
           {target.mode === 'skip' && suggested && (
-            <Button size="sm" variant="primary" onClick={() => retarget({ mode: 'existing', accountId: suggested.id })}>
+            <Button size="sm" variant="primary" onClick={() => targeting.onTarget({ mode: 'existing', accountId: suggested.id })}>
               Import into {suggested.name}
             </Button>
           )}
@@ -520,7 +529,8 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
               <Input value={target.account.name} onChange={(e) => set({ target: { ...target, account: { ...target.account, name: e.target.value } } })} />
             </Field>
             <Field label="Type">
-              <AccountTypeSelect value={target.account.type} onChange={(t) => set({ target: { ...target, account: { ...target.account, type: t } } })} />
+              {/* Its kind says which way round its balance is, so it is checked again. */}
+              <AccountTypeSelect value={target.account.type} onChange={(t) => targeting.onTarget({ ...target, account: { ...target.account, type: t } })} />
             </Field>
             <Field label="Provider">
               <Input value={target.account.institutionName ?? ''} onChange={(e) => set({ target: { ...target, account: { ...target.account, institutionName: e.target.value, institutionId: undefined } } })} />
@@ -545,7 +555,7 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
               <Checkbox checked={section.recordBalance} onChange={(v) => set({ recordBalance: v })} label={<span className="font-medium text-ink">Record the {market ? 'value' : 'balance'}</span>} />
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <Field label={market ? 'Value' : 'Balance'} hint={type && ACCOUNT_TYPE_META[type].liability ? 'Money owed is negative' : undefined}>
-                  <NumberInput signed value={section.balance} onValue={(v) => set({ balance: v })} placeholder={section.transactions.length ? 'Balance shown in your app' : ''} />
+                  <NumberInput signed value={section.balance} onValue={(v) => onChange((s) => (v === s.balance ? s : { ...s, balance: v, balanceSetBy: 'user', inCredit: undefined }))} placeholder={section.transactions.length ? 'Balance shown in your app' : ''} />
                 </Field>
                 <Field label="On" hint={section.balanceDateSource ? DATE_SOURCE_LABEL[section.balanceDateSource] : undefined} error={section.balanceDateSource === 'upload' ? 'The date could not be read; set the date the screenshot was taken' : undefined}>
                   <Input type="date" value={section.balanceDate ?? ''} onChange={(e) => set({ balanceDate: e.target.value, balanceDateSource: 'manual' })} />
@@ -558,6 +568,9 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
                     </Field>
                   ))}
               </div>
+              {type && ACCOUNT_TYPE_META[type].liability && section.recordBalance && section.balance !== undefined && section.balance > 0 && (
+                <Checkbox className="mt-3" checked={section.inCredit ?? false} onChange={(v) => set({ inCredit: v || undefined })} label="It really is in credit: the lender owes you this" />
+              )}
               {section.transactions.length > 0 && section.balance === undefined && !market && (
                 <Callout tone="accent" className="mt-3">
                   This export has no balance. Add the balance your app shows (and its date) so this account’s history can be rebuilt accurately.
@@ -624,7 +637,10 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
                       <Checkbox
                         checked={certainAdds.every((t) => t.adds!.include)}
                         indeterminate={certainAdds.some((t) => t.adds!.include) && !certainAdds.every((t) => t.adds!.include)}
-                        onChange={(v) => set({ transactions: section.transactions.map((t) => (certainAdds.includes(t) ? { ...t, adds: { ...t.adds!, include: v } } : t)) })}
+                        onChange={(v) => {
+                          const keys = new Set(certainAdds.map((t) => t.key));
+                          setRows((t) => (keys.has(t.key) && t.adds ? { ...t, adds: { ...t.adds, include: v } } : t));
+                        }}
                         label="Add what they show to the recorded payments"
                       />
                     )}
@@ -641,7 +657,8 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
                             indeterminate={visible.some((t) => t.include) && !visible.every((t) => t.include)}
                             onChange={(v) => {
                               anchor.current = undefined;
-                              set({ transactions: section.transactions.map((t) => (visible.includes(t) ? { ...t, include: v, ...(v && t.adds?.include ? { adds: { ...t.adds, include: false } } : {}) } : t)) });
+                              const keys = new Set(visible.map((t) => t.key));
+                              setRows((t) => (keys.has(t.key) ? { ...t, include: v, ...(v && t.adds?.include ? { adds: { ...t.adds, include: false } } : {}) } : t));
                             }}
                             ariaLabel="Record every row shown"
                           />
@@ -670,7 +687,7 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
                     <li key={c.transactionId}>
                       <Checkbox
                         checked={c.remove}
-                        onChange={(v) => set({ extraCopies: section.extraCopies!.map((x) => (x.transactionId === c.transactionId ? { ...x, remove: v } : x)) })}
+                        onChange={(v) => onChange((s) => ({ ...s, extraCopies: s.extraCopies?.map((x) => (x.transactionId === c.transactionId ? { ...x, remove: v } : x)) }))}
                         label={
                           <span>
                             Take away the copy “{c.description}”, {formatDate(c.date)}, <Money value={c.amount} className="tabular" />
@@ -723,16 +740,16 @@ function SectionEditor({ section, index, total, latest, periodFromRows, onChange
   );
 }
 
-function FiguresEditor({ draft, onChange }: { draft: Draft; onChange: (d: Draft) => void }) {
+function FiguresEditor({ draft, onChange }: { draft: Draft; onChange: (change: (d: Draft) => Draft) => void }) {
   // A timesheet's earned pay has its own card (EarnedEditor).
   const shown = draft.figures.filter((f) => f.kind !== 'earned_pay');
   if (!shown.length) return null;
-  const set = (key: string, patch: Partial<Draft['figures'][number]>) => onChange({ ...draft, figures: draft.figures.map((f) => (f.key === key ? { ...f, ...patch } : f)) });
+  const set = (key: string, patch: Partial<Draft['figures'][number]>) => onChange((d) => ({ ...d, figures: d.figures.map((f) => (f.key === key ? { ...f, ...patch } : f)) }));
   // Who paid, as one name per payer on the document: renaming it renames it on all its figures.
   const payers = [...new Set(shown.flatMap((f) => (f.payer ? [f.payer] : [])))];
   const rename = (from: string, to: string) => {
     const name = to.trim();
-    if (name && name !== from) onChange({ ...draft, figures: draft.figures.map((f) => (f.payer === from ? { ...f, payer: name } : f)) });
+    if (name && name !== from) onChange((d) => ({ ...d, figures: d.figures.map((f) => (f.payer === from ? { ...f, payer: name } : f)) }));
   };
   return (
     <Card title="Tax figures" description="Standalone figures for Self Assessment (P60, interest certificates, pension statements)">
@@ -846,9 +863,9 @@ function PayslipLines({ title, lines, total }: { title: string; lines: PayslipLi
  * A payslip read in full: its lines, totals, codes and year-to-date column, kept beside its tax
  * figures (docs/DATA_FORMAT.md, payslips.jsonl).
  */
-function PayslipEditor({ draft, onChange }: { draft: Draft; onChange: (d: Draft) => void }) {
+function PayslipEditor({ draft, onChange }: { draft: Draft; onChange: (change: (d: Draft) => Draft) => void }) {
   if (!draft.payslips?.length) return null;
-  const set = (key: string, include: boolean) => onChange({ ...draft, payslips: draft.payslips!.map((p) => (p.key === key ? { ...p, include } : p)) });
+  const set = (key: string, include: boolean) => onChange((d) => ({ ...d, payslips: (d.payslips ?? []).map((p) => (p.key === key ? { ...p, include } : p)) }));
   return (
     <>
       {draft.payslips.map((d) => {
@@ -960,10 +977,10 @@ function describeHmrc(r: ExtractedHmrc): { what: string; date: string; detail: s
  * The jobs a document is about: each matched to a job of yours (by its PAYE reference, payroll number
  * or a name it has had) or set up as a new one. Choosing another moves all its figures and records.
  */
-function JobsEditor({ draft, onChange }: { draft: Draft; onChange: (d: Draft) => void }) {
+function JobsEditor({ draft, onChange }: { draft: Draft; onChange: (change: (d: Draft) => Draft) => void }) {
   const jobs = useApi<Employment[]>(['employments'], draft.jobs?.length ? '/employments' : null);
   if (!draft.jobs?.length) return null;
-  const set = (key: string, target: DraftJob['target']) => onChange({ ...draft, jobs: draft.jobs!.map((j) => (j.key === key ? { ...j, target, matchedBy: 'you' as const } : j)) });
+  const set = (key: string, target: DraftJob['target']) => onChange((d) => ({ ...d, jobs: (d.jobs ?? []).map((j) => (j.key === key ? { ...j, target, matchedBy: 'you' as const } : j)) }));
   const BY = { payeReference: 'its PAYE reference', payrollNumber: 'your payroll number', name: 'a name it has had', hmrc: 'HMRC’s record of a payment with the same pay and tax', you: 'you' } as const;
   return (
     <Card title="Jobs" description="The job of yours each employer on this document is. Its pay figures and HMRC’s records go under it.">
@@ -1002,10 +1019,10 @@ const PAYMENT_STATUS_WORDS: Record<string, string> = { paid: 'Paid', due: 'Due',
  * or filling in one recorded already, with its payments as the document gives them and the recorded
  * payments they are. Its category is what its payments take: change it here before committing.
  */
-function AgreementsEditor({ draft, onChange }: { draft: Draft; onChange: (d: Draft) => void }) {
+function AgreementsEditor({ draft, onChange }: { draft: Draft; onChange: (change: (d: Draft) => Draft) => void }) {
   const { accountName } = useAppData();
   if (!draft.agreements?.length) return null;
-  const set = (key: string, patch: Partial<NonNullable<Draft['agreements']>[number]>) => onChange({ ...draft, agreements: draft.agreements!.map((a) => (a.key === key ? { ...a, ...patch } : a)) });
+  const set = (key: string, patch: Partial<NonNullable<Draft['agreements']>[number]>) => onChange((d) => ({ ...d, agreements: (d.agreements ?? []).map((a) => (a.key === key ? { ...a, ...patch } : a)) }));
   return (
     <Card title="Schedules" description="Payments this document says are due, made or expected, kept as an agreement: its payments take its category as they come, and each is checked against what was paid." padded={false}>
       <div className="divide-y divide-line border-t border-line">
@@ -1105,9 +1122,9 @@ function AgreementsEditor({ draft, onChange }: { draft: Draft; onChange: (d: Dra
 }
 
 /** HMRC's records on this document: payments, codes, job details, events, settlements, NI years, forecasts. */
-function HmrcEditor({ draft, onChange }: { draft: Draft; onChange: (d: Draft) => void }) {
+function HmrcEditor({ draft, onChange }: { draft: Draft; onChange: (change: (d: Draft) => Draft) => void }) {
   if (!draft.hmrc?.length) return null;
-  const set = (key: string, include: boolean) => onChange({ ...draft, hmrc: draft.hmrc!.map((h) => (h.key === key ? { ...h, include } : h)) });
+  const set = (key: string, include: boolean) => onChange((d) => ({ ...d, hmrc: (d.hmrc ?? []).map((h) => (h.key === key ? { ...h, include } : h)) }));
   return (
     <Card title="HMRC’s records" description="What HMRC’s pages show, kept as HMRC’s own record: each payment an employer reported, tax codes, job details and events, a year settled, your National Insurance record and State Pension forecast." padded={false}>
       {/* On a phone the date goes under what it is, and long names wrap, so the table fits. */}
@@ -1156,15 +1173,15 @@ function HmrcEditor({ draft, onChange }: { draft: Draft; onChange: (d: Draft) =>
  * A timesheet's earned pay, period by period, and the payroll that pays it: the employer as its
  * payslips name it, whose payslips its months are matched to (FORMULAS.md §17, "Earned pay").
  */
-function EarnedEditor({ draft, onChange }: { draft: Draft; onChange: (d: Draft) => void }) {
+function EarnedEditor({ draft, onChange }: { draft: Draft; onChange: (change: (d: Draft) => Draft) => void }) {
   const earned = draft.figures.filter((f) => f.kind === 'earned_pay');
   const stored = useApi<Figure[]>(['figures'], earned.length ? '/figures' : null);
   if (!earned.length) return null;
-  const set = (key: string, patch: Partial<Draft['figures'][number]>) => onChange({ ...draft, figures: draft.figures.map((f) => (f.key === key ? { ...f, ...patch } : f)) });
+  const set = (key: string, patch: Partial<Draft['figures'][number]>) => onChange((d) => ({ ...d, figures: d.figures.map((f) => (f.key === key ? { ...f, ...patch } : f)) }));
   const payers = [...new Set(earned.map((f) => f.payer ?? ''))];
   // Payrolls: the employers your payslips name.
   const payrolls = [...new Set((stored.data ?? []).filter((f) => f.kind === 'gross_pay' && f.periodStart && f.payer).map((f) => f.payer!))].sort();
-  const link = (payer: string, paidBy: string) => onChange({ ...draft, figures: draft.figures.map((f) => (f.kind === 'earned_pay' && (f.payer ?? '') === payer ? { ...f, paidBy: paidBy || undefined } : f)) });
+  const link = (payer: string, paidBy: string) => onChange((d) => ({ ...d, figures: d.figures.map((f) => (f.kind === 'earned_pay' && (f.payer ?? '') === payer ? { ...f, paidBy: paidBy || undefined } : f)) }));
   const days = (v: number | undefined) => (v === undefined ? '—' : String(Math.round(v * 100) / 100));
   return (
     <Card title="Work and pay earned" description="Pay for work on a timesheet, before it is paid. It is not income until a payslip pays it, so it counts in no tax year; until then the overview shows it as pending, beside your estate rather than in it.">
@@ -1273,7 +1290,8 @@ function MappingEditor({ rec, onApplied }: { rec: Rec; onApplied?: (r: ImportRec
   const [open, setOpen] = useState(!drafted);
   const [profile, setProfile] = useState<CsvProfile>(mapping.profile);
   const [saveAs, setSaveAs] = useState('');
-  const apply = useApiMutation(() => api<ImportRecord>(`/imports/${rec.id}/mapping`, { body: { profile, ...(saveAs.trim() ? { saveAs: saveAs.trim() } : {}) } }), {
+  const apply = useApiMutation(() => api<ImportRecord>(`/imports/${rec.id}/mapping`, { body: { importId: rec.id, revision: rec.revision ?? 0, profile, ...(saveAs.trim() ? { saveAs: saveAs.trim() } : {}) } }), {
+    onError: () => undefined,
     onSuccess: (r) => {
       toast({ tone: 'good', text: 'Mapping applied' });
       setOpen(false);
@@ -1504,7 +1522,9 @@ function ReadWithOther({ rec }: { rec: Rec }) {
 /** A reading under way: how long it takes, and why it waits when the local model cannot take it. */
 function Reading({ rec }: { rec: Rec }) {
   const { data } = useAppData();
-  const local = readsLocally(data.settings);
+  const sys = useApi<SystemResponse>(['system'], '/system');
+  const reader = readerOf(rec.readOptions, data.settings, sys.data?.providers);
+  const { local } = reader;
   const w = rec.extraction.waiting;
   return (
     <Card>
@@ -1512,10 +1532,8 @@ function Reading({ rec }: { rec: Rec }) {
         <LoaderCircle className="mt-0.5 size-5 shrink-0 animate-spin text-accent" />
         <div className="flex flex-col gap-2">
           <div>
-            {local
-              ? 'Reading the document with the local model, on this machine. That takes a few minutes (half an hour for a long statement), and a second reading, when the checks ask for one, takes as long again.'
-              : 'Reading the document… This usually takes 10 to 60 seconds.'}{' '}
-            You can leave this page; it will be waiting on the Import page.
+            {/* A wait is said below, in its own words. */}
+            It is {w ? `waiting for ${reader.name}` : readingLine(rec, reader)}.{isReadByModel(rec.document.mediaType) ? ' A second reading, when the checks ask for one, takes as long again.' : ''} You can leave this page; it will be waiting on the Import page.
           </div>
           {w && (
             <Callout tone="warn" title={`Waiting since ${new Date(w.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}>
@@ -1532,8 +1550,9 @@ function Reading({ rec }: { rec: Rec }) {
 
 function Retry({ rec }: { rec: Rec }) {
   const sys = useApi<SystemResponse>(['system'], '/system');
-  const [engine, setEngine] = useState('auto');
-  const [model, setModel] = useState('');
+  // As it was asked for last time: one interrupted, or that failed, is asked for again the same way.
+  const [engine, setEngine] = useState<string>(rec.readOptions?.engine ?? 'auto');
+  const [model, setModel] = useState(rec.readOptions?.model ?? '');
   const sheetRead = /spreadsheet|ms-excel/.test(rec.document.mediaType) && byModel(rec.extraction.engine);
   const retry = useApiMutation(() => api(`/imports/${rec.id}/reprocess`, { body: { engine, ...(model ? { model } : {}), ...(sheetRead ? { readAs: 'document' } : {}) } }));
   const isDoc = rec.document.mediaType.startsWith('image/') || rec.document.mediaType === 'application/pdf' || sheetRead;
@@ -1600,38 +1619,97 @@ function Retry({ rec }: { rec: Rec }) {
   );
 }
 
-export default function Review() {
+/**
+ * Asks before you leave with changes not saved: for another page here (another import, by a link on
+ * this one, too), or by closing the tab. The answer is what to call once there is nothing to lose.
+ */
+function useUnsavedWarning(unsaved: boolean): () => void {
+  const done = useRef(false);
+  const blocker = useBlocker(useCallback(({ currentLocation, nextLocation }: { currentLocation: { pathname: string }; nextLocation: { pathname: string } }) => unsaved && !done.current && currentLocation.pathname !== nextLocation.pathname, [unsaved]));
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return;
+    if (confirm('You have changes to this import that are not saved. Leave without saving them?')) blocker.proceed();
+    else blocker.reset();
+  }, [blocker]);
+  useEffect(() => {
+    if (!unsaved) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      if (!done.current) e.preventDefault();
+    };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [unsaved]);
+  return useCallback(() => {
+    done.current = true;
+  }, []);
+}
+
+/** One page for each import: its draft, your changes and answers still on their way are never another's. */
+export default function ReviewById() {
   const { id = '' } = useParams();
+  return <Review key={id} id={id} />;
+}
+
+function Review({ id }: { id: string }) {
   const { data } = useAppData();
   const navigate = useNavigate();
   const toast = useToast();
   const q = useApi<Rec>(['import', id], `/imports/${id}`, { refetchInterval: 4000 });
   const rereads = useApi<{ current: string }>(['rereads'], '/imports/rereads');
-  const rec = q.data;
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [dirty, setDirty] = useState(false);
+  // Never another import's answer, kept on screen while this one's is on its way.
+  const rec = q.data?.id === id ? q.data : undefined;
+  const [review, setReview] = useState<ReviewState>(EMPTY_REVIEW);
+  const { draft } = review;
+  const dirty = isDirty(review);
+  const checking = isChecking(review);
   useEffect(() => {
-    // With changes not yet saved, only links made meanwhile (perhaps from another import's page) come in.
-    if (rec?.draft) setDraft(!draft || !dirty ? rec.draft : withServerLinks(draft, rec.draft));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rec?.draft, rec?.updatedAt]);
-  const commit = useApiMutation(() => api<ImportRecord>(`/imports/${id}/commit`, { body: draft as unknown as Record<string, unknown> }), {
+    if (rec) setReview((s) => receive(s, rec));
+  }, [rec]);
+  const leave = useUnsavedWarning(dirty);
+  const change = (fn: (d: Draft) => Draft) => setReview((s) => edit(s, fn));
+  // The account chosen for a section last is the one whose answer counts (lib/review-state.ts).
+  const requests = useRef(0);
+  const moveTo = (section: DraftSection, target: DraftSection['target']) => {
+    if (target.mode === 'skip' || rec?.status !== 'review') return setReview((s) => choose(s, section.key, target));
+    const request = ++requests.current;
+    const sent = { ...section, target };
+    setReview((s) => choose(s, section.key, target, request));
+    void api<DraftSection>(`/imports/${id}/sections/redraft`, { body: { importId: id, runId: review.readingId, section: sent } }).then(
+      (answer) => setReview((s) => accountChecked(s, section.key, request, sent, answer)),
+      (err: Error) => setReview((s) => notChecked(s, section.key, request, err.message)),
+    );
+  };
+  /** The draft as you have it, for the copy of this import, and the reading of it, you made it from. */
+  const sent = () => ({ importId: id, revision: review.base?.revision ?? 0, runId: review.readingId, draft });
+  const commit = useApiMutation((_edits: number) => api<ImportRecord>(`/imports/${id}/commit`, { body: sent() }), {
     onSuccess: (r) => {
       toast({ tone: 'good', text: `Committed: ${r.result?.transactionsAdded ?? 0} transactions${r.result?.transactionsDetailed?.length ? `, details on ${plural(r.result.transactionsDetailed.length, 'recorded payment')}` : ''}${r.result?.balancesAdded ? ', balance' : ''}${r.result?.holdingsAdded ? ', holdings' : ''}` });
+      leave();
       void navigate('/import');
     },
-    // Rows another import recorded meanwhile are marked on the server's copy: show that one.
-    onError: (e) => {
-      if (e.status === 409) setDirty(false);
+    // Rows another import recorded meanwhile are marked on the server's copy, which has your changes:
+    // show that one. Refused for any other reason, your changes are only here, and stay.
+    onError: (e, edits) => {
+      if (e.code === 'kept') setReview((s) => keptByServer(s, edits));
     },
   });
-  const saveDraft = useApiMutation(() => api(`/imports/${id}/draft`, { method: 'PUT', body: draft as unknown as Record<string, unknown> }), { onSuccess: () => setDirty(false) });
-  const discard = useApiMutation(() => api(`/imports/${id}`, { method: 'DELETE' }), { onSuccess: () => void navigate('/import') });
-  const dismiss = useApiMutation(() => api<ImportRecord>(`/imports/${id}/dismiss`, { method: 'POST' }), {
-    onSuccess: (r) => {
-      toast({ tone: 'good', text: `${r.document.fileName} filed with your documents; nothing recorded` });
+  const saveDraft = useApiMutation((_edits: number) => api<ImportRecord>(`/imports/${id}/draft`, { method: 'PUT', body: sent() }), {
+    onSuccess: (r, edits) => setReview((s) => savedAs(s, r, edits)),
+    onError: () => undefined,
+  });
+  const discard = useApiMutation(() => api(`/imports/${id}`, { method: 'DELETE' }), {
+    onSuccess: () => {
+      leave();
       void navigate('/import');
     },
+  });
+  const dismiss = useApiMutation(() => api<ImportRecord>(`/imports/${id}/dismiss`, { body: { importId: id, ...(rec ? { revision: rec.revision ?? 0 } : {}) } }), {
+    onSuccess: (r) => {
+      toast({ tone: 'good', text: `${r.document.fileName} filed with your documents; nothing recorded` });
+      leave();
+      void navigate('/import');
+    },
+    onError: () => undefined,
   });
   // A filed document, back in review as an import of its own.
   const reopen = useApiMutation(() => api<ImportRecord>(`/imports/${id}/reopen`, { method: 'POST' }), {
@@ -1662,9 +1740,7 @@ export default function Review() {
     views: rec.links,
     editable: rec.status === 'review',
     // The server keeps the links: take its rows' links into the draft here, keeping unsaved edits.
-    onChanged: (r) => {
-      setDraft((d) => (d ? withServerLinks(d, r.draft) : (r.draft ?? null)));
-    },
+    onChanged: (r) => setReview((s) => receive(s, r)),
   };
   const committed = rec.status === 'committed';
   const filed = committed ? rec.result?.nothingNew : undefined;
@@ -1695,6 +1771,7 @@ export default function Review() {
             <Button variant="danger" size="sm" icon={<Trash2 className="size-3.5" />} loading={discard.isPending} onClick={() => confirm('Discard this import? The file is removed from the work area.') && discard.mutate(undefined)}>
               Discard
             </Button>
+            {discard.error && <span className="text-[12px] text-bad-ink">{discard.error.message}</span>}
           </div>
         )}
       </div>
@@ -1769,13 +1846,23 @@ export default function Review() {
               <MappingEditor
                 rec={rec}
                 // The draft is made again from the new columns, replacing any unsaved changes.
-                onApplied={(r) => {
-                  if (r.draft) setDraft(r.draft);
-                  setDirty(false);
-                }}
+                onApplied={(r) => setReview((s) => load(s, r))}
               />
             )}
-            {draft && (
+            {review.newer && rec.status === 'review' && (
+              <Callout tone="warn" title={review.newer === 'reading' ? 'It has been read again, and you have changes that are not saved' : 'It was changed elsewhere, and you have changes here that are not saved'}>
+                {review.newer === 'reading' ? 'Below is the earlier reading, with your changes. Choose which to go on with before you save.' : 'Below is your copy. Choose which to go on with before you save.'}
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button size="sm" variant="primary" onClick={() => setReview((s) => load(s, rec))}>
+                    {review.newer === 'reading' ? 'Use the new reading' : 'Use the other copy'}
+                  </Button>
+                  <Button size="sm" onClick={() => setReview((s) => keepMine(s, rec))}>
+                    Keep my changes
+                  </Button>
+                </div>
+              </Callout>
+            )}
+            {draft && rec.draft && (
               <>
                 <VerificationNote rec={rec} />
                 {rec.extraction.warnings.length > 0 && (
@@ -1810,53 +1897,33 @@ export default function Review() {
                     latest={rec.createdAt.slice(0, 10)}
                     periodFromRows={draft.documentType === 'csv_export'}
                     linking={linking}
-                    onChange={(next) => {
-                      setDirty(true);
-                      setDraft({ ...draft, sections: draft.sections.map((x) => (x.key === next.key ? next : x)) });
-                    }}
+                    targeting={{ onTarget: (target) => moveTo(s, target), checking: s.key in review.checking, unchecked: review.unchecked[s.key] }}
+                    onChange={(fn) => setReview((r) => editSection(r, s.key, fn))}
                   />
                 ))}
                 <FiguresEditor
                   draft={draft}
-                  onChange={(d) => {
-                    setDirty(true);
-                    setDraft(d);
-                  }}
+                  onChange={change}
                 />
                 <PayslipEditor
                   draft={draft}
-                  onChange={(d) => {
-                    setDirty(true);
-                    setDraft(d);
-                  }}
+                  onChange={change}
                 />
                 <EarnedEditor
                   draft={draft}
-                  onChange={(d) => {
-                    setDirty(true);
-                    setDraft(d);
-                  }}
+                  onChange={change}
                 />
                 <JobsEditor
                   draft={draft}
-                  onChange={(d) => {
-                    setDirty(true);
-                    setDraft(d);
-                  }}
+                  onChange={change}
                 />
                 <HmrcEditor
                   draft={draft}
-                  onChange={(d) => {
-                    setDirty(true);
-                    setDraft(d);
-                  }}
+                  onChange={change}
                 />
                 <AgreementsEditor
                   draft={draft}
-                  onChange={(d) => {
-                    setDirty(true);
-                    setDraft(d);
-                  }}
+                  onChange={change}
                 />
                 <PrintedValues printed={rec.extraction.raw?.printed ?? []} later={rec.readAgain} />
                 {draft.ocrText && (
@@ -1878,15 +1945,15 @@ export default function Review() {
                     </div>
                     <div className="flex gap-2">
                       {dirty && (
-                        <Button size="sm" loading={saveDraft.isPending} onClick={() => saveDraft.mutate(undefined)}>
+                        <Button size="sm" loading={saveDraft.isPending} disabled={checking || review.newer !== null} onClick={() => saveDraft.mutate(review.edits)}>
                           Save for later
                         </Button>
                       )}
-                      <Button variant="primary" loading={commit.isPending} onClick={() => commit.mutate(undefined)}>
+                      <Button variant="primary" loading={commit.isPending} disabled={checking || review.newer !== null} onClick={() => commit.mutate(review.edits)}>
                         Commit
                       </Button>
                     </div>
-                    {commit.error && <div className="w-full text-[12.5px] text-bad-ink">{commit.error.message}</div>}
+                    {(commit.error ?? saveDraft.error) && <div className="w-full text-[12px] text-bad-ink">{(commit.error ?? saveDraft.error)!.message}</div>}
                   </div>
                 )}
                 {committed && <StatusBadge status="good">This import is committed; edit the data from the account or transaction pages.</StatusBadge>}

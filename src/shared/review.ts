@@ -2,6 +2,7 @@
 // does it look like what such a document says? Pure, so the server's "ready to commit" follows the
 // same rules as the review page (docs/FORMULAS.md §13).
 
+import { ACCOUNT_TYPE_META } from './accounts';
 import { diffDays, formatDate } from './dates';
 import { formatMoney, fromMinor, toMinor } from './money';
 import { reconcile } from './reconcile';
@@ -210,6 +211,15 @@ export function sectionChecks(section: DraftSection, ctx: CheckContext): ReviewC
     if (later.length) {
       out.push({ id: 'balance-date', status: 'warn', title: `${rowsWord(later.length)} dated after the balance`, detail: `The balance is dated ${formatDate(section.balanceDate)}, but ${later.length === 1 ? 'this row is' : 'these rows are'} later. A settled row cannot come after the screen or document showing the balance: check the dates against the original.`, rows: later.map((t) => t.key) });
     }
+  }
+
+  // A debt's balance is money owed, so negative: a positive one says the lender owes you.
+  if (ctx.accountType && ACCOUNT_TYPE_META[ctx.accountType].liability && section.recordBalance && section.balance !== undefined && section.balance > 0) {
+    out.push(
+      section.inCredit
+        ? { id: 'in-credit', status: 'info', title: 'In credit, as you said', detail: `${formatMoney(section.balance, { currency: section.currency })} is recorded as money the lender owes you.` }
+        : { id: 'in-credit', status: 'warn', title: 'The balance says the lender owes you money', detail: `Money you owe is negative, and this is ${formatMoney(section.balance, { currency: section.currency })}. If you owe it, put a minus in front of it; if the account really is in credit, say so beside the balance.` },
+    );
   }
 
   const future = rows.filter((t) => t.date > ctx.latest);

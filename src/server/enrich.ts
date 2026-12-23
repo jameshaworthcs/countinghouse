@@ -612,7 +612,8 @@ function pairTransfers(store: Store, candidates: Transaction[], byAmount: Map<nu
   const options: { a: Transaction; b: Transaction; score: number; days: number }[] = [];
   for (const a of outgoing.values()) {
     for (const b of byAmount.get(-toMinor(a.amount)) ?? []) {
-      if (b.amount <= 0 || b.accountId === a.accountId || b.transferGroup) continue;
+      // The same number in another currency is not the same money.
+      if (b.amount <= 0 || b.currency !== a.currency || b.accountId === a.accountId || b.transferGroup) continue;
       const days = Math.abs(diffDays(a.date, b.date));
       if (days > 4) continue;
       const score = transferEvidence(a, b, named, ownName);

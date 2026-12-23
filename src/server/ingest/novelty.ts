@@ -64,11 +64,13 @@ function accountKey(record: ImportRecord, s: DraftSection): string {
 function factsOf(record: ImportRecord, store: Store, covered: (accountId: string) => Interval[]): Placed[] {
   const draft = record.draft!;
   const out: Placed[] = [];
+  // What an attempt to commit it that stopped part way recorded is its own, still to be finished.
+  const others = <T extends { source: { importId?: string | undefined } }>(list: readonly T[]) => list.filter((x) => x.source.importId !== record.id);
   for (const s of draft.sections) {
     const account = accountKey(record, s);
     const stored = s.target.mode === 'existing' ? s.target.accountId : undefined;
     // Rows: checked against what is stored now, which may be more than when the draft was built.
-    const dups: DedupResult[] = stored ? classifyDuplicates(s.transactions.map(candidateOf), store.transactions(stored)) : s.transactions.map(() => ({ status: 'new' as const }));
+    const dups: DedupResult[] = stored ? classifyDuplicates(s.transactions.map(candidateOf), others(store.transactions(stored))) : s.transactions.map(() => ({ status: 'new' as const }));
     // Every row the document offers counts, ticked or not, pending or not: leaving one out is a
     // choice to make on the review page, not a reason to call the document empty. A row already
     // recorded that fills in some of the record's details is something to record too.
@@ -91,24 +93,24 @@ function factsOf(record: ImportRecord, store: Store, covered: (accountId: string
     if (s.recordBalance && s.balance !== undefined && s.balanceDate) {
       const values = Object.fromEntries(BALANCE_FIELDS.filter((k) => s[k] !== undefined).map((k) => [k, s[k]])) as Partial<Record<BalanceField, number>>;
       const date = s.balanceDate;
-      const held = stored ? store.balances(stored).some((b) => b.date === date && !b.approximate && BALANCE_FIELDS.every((k) => values[k] === undefined || sameMoney(values[k], b[k]))) : false;
+      const held = stored ? others(store.balances(stored)).some((b) => b.date === date && !b.approximate && BALANCE_FIELDS.every((k) => values[k] === undefined || sameMoney(values[k], b[k]))) : false;
       out.push({ fact: { kind: 'balance', account, date, values }, stored: held });
     }
     const type = s.target.mode === 'new' ? s.target.account.type : ((stored ? store.account(stored)?.type : undefined) ?? s.detected.accountType ?? 'current');
     const terms = termsOfReading(s, type);
     const termsDate = s.balanceDate ?? s.periodEnd ?? draft.documentDate;
     if (terms && termsDate) {
-      const held = stored ? store.terms(stored).some((t) => t.asOf === termsDate && sameTerms(t, terms)) : false;
+      const held = stored ? others(store.terms(stored)).some((t) => t.asOf === termsDate && sameTerms(t, terms)) : false;
       out.push({ fact: { kind: 'terms', account, date: termsDate, terms }, stored: held });
     }
     // A forecast with no balance is recorded as a figure on its account (ingest/commit.ts).
     if (s.annualIncome !== undefined && s.balanceDate && !(s.recordBalance && s.balance !== undefined)) {
       const figure: DraftFigure = { key: `${s.key}:forecast`, include: true, kind: 'pension_income_forecast', label: 'Forecast income per year', amount: s.annualIncome, currency: s.currency, periodEnd: s.balanceDate, payer: account };
-      const held = stored ? store.figuresOf(stored).some((f) => f.kind === 'pension_income_forecast' && f.date === s.balanceDate && sameMoney(f.amount, s.annualIncome)) : false;
+      const held = stored ? others(store.figuresOf(stored)).some((f) => f.kind === 'pension_income_forecast' && f.date === s.balanceDate && sameMoney(f.amount, s.annualIncome)) : false;
       out.push({ fact: { kind: 'figure', figure }, stored: held });
     }
     if (s.recordHoldings && s.balanceDate) {
-      const day = stored ? store.holdings(stored).filter((h) => h.date === s.balanceDate) : [];
+      const day = stored ? others(store.holdings(stored)).filter((h) => h.date === s.balanceDate) : [];
       for (const h of s.holdings) out.push({ fact: { kind: 'holding', account, date: s.balanceDate, holding: h }, stored: day.some((snap) => snap.holdings.some((x) => holdingKnown(h, x))) });
     }
   }

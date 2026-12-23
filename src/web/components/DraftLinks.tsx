@@ -7,43 +7,11 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import type { DraftLinkView, LinkCandidate } from '../../shared/api';
 import { formatDate } from '../../shared/dates';
-import type { Draft, DraftTransaction, ImportRecord } from '../../shared/schema';
+import { toMinor } from '../../shared/money';
+import type { DraftTransaction, ImportRecord } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn } from '../lib/format';
 import { Badge, Button, Callout, Dialog, EmptyState, Loading, Money } from './ui';
-
-const LINK_FIELDS = ['pendingLink', 'transferMatch', 'transferMatchBy'] as const;
-/** What linking or unlinking a row changes on it (./links.ts on the server). */
-const CHANGED_BY_LINKING = [...LINK_FIELDS, 'category', 'categorisedBy', 'ruleId', 'counterpartyAccountId'] as const;
-
-const linkOf = (t: DraftTransaction) => JSON.stringify(LINK_FIELDS.map((f) => t[f] ?? null));
-
-/**
- * The review page's draft, with the links (and the categories linking set) of the server's copy:
- * only rows whose links differ change, so edits not yet saved stay.
- */
-export function withServerLinks(local: Draft, server: Draft | undefined): Draft {
-  if (!server) return local;
-  const rows = new Map(server.sections.flatMap((s) => s.transactions.map((t) => [t.key, t] as const)));
-  const same = local.sections.every((s) => s.transactions.every((t) => !rows.has(t.key) || linkOf(rows.get(t.key)!) === linkOf(t)));
-  if (same) return local;
-  return {
-    ...local,
-    sections: local.sections.map((s) => ({
-      ...s,
-      transactions: s.transactions.map((t) => {
-        const there = rows.get(t.key);
-        if (!there || linkOf(there) === linkOf(t)) return t;
-        const next: DraftTransaction = { ...t };
-        for (const f of CHANGED_BY_LINKING) {
-          if (there[f] === undefined) delete next[f];
-          else (next as Record<string, unknown>)[f] = there[f];
-        }
-        return next;
-      }),
-    })),
-  };
-}
 
 function Other({ v, importId }: { v: DraftLinkView | LinkCandidate; importId: string }) {
   return (
@@ -106,6 +74,7 @@ export function LinkLine({ importId, row, view, onChanged }: { importId: string;
           <Unlink className="size-3" /> Unlink
         </button>
       </div>
+      {view.amount !== undefined && toMinor(view.amount) + toMinor(row.amount) !== 0 && <span className="text-warn-ink">The two amounts are not the same any more, so they will not be linked.</span>}
       {(!row.include || (view.kind === 'pending' && view.included === false)) && (
         <span className="text-warn-ink">{!row.include ? 'This row is not ticked' : 'The other row is not ticked'}: nothing is linked unless both are recorded.</span>
       )}

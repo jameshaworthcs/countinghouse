@@ -566,7 +566,7 @@ describe('nothing new: understood, and adds nothing', () => {
     expect(svc.getPending(bonds)).toBeUndefined();
     // The same file again is recognised as already imported.
     expect((await svc.create({ fileName: 'again.png', bytes: Buffer.from(`screenshot ${bonds}`), origin: 'upload' })).duplicateOf?.id).toBe(bonds);
-    expect(await svc.dismissNothingNew()).toEqual([prizes]);
+    expect(await svc.dismissNothingNew()).toEqual({ dismissed: [prizes], skipped: [], failed: [] });
     expect(svc.listPending().map((r) => r.id)).toEqual([rows]);
   });
 

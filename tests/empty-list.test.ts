@@ -359,9 +359,12 @@ describe('with a store', () => {
     it('records nothing but its days, whatever else the draft says', async () => {
       const svc = await service();
       const draft = svc.getPending(id)!.draft!;
-      await svc.commit(id, {
-        ...changed(draft, { coversFrom: undefined, coversTo: undefined, periodStart: '2024-01-01', periodEnd: '2024-12-31', recordBalance: true, balance: 10, balanceDate: '2026-03-09', transactions: [{ key: 't', include: true, status: 'new', date: '2024-02-01', amount: 5, description: 'Added' }] }),
-      });
+      const says = { coversFrom: undefined, coversTo: undefined, periodStart: '2024-01-01', periodEnd: '2024-12-31', recordBalance: true, balance: 10, balanceDate: '2026-03-09' };
+      // A row its reading does not have is refused, with the draft it is on.
+      await expect(svc.commit(id, changed(draft, { ...says, transactions: [{ key: 't', include: true, status: 'new', date: '2024-02-01', amount: 5, description: 'Added' }] }))).rejects.toMatchObject({ status: 400 });
+      expect(store.imports).toEqual([]);
+      expect(store.transactions('trading')).toEqual([]);
+      await svc.commit(id, changed(draft, says));
       expect(days()).toEqual([]);
       expect(store.transactions('trading')).toEqual([]);
       expect(store.balances('trading')).toEqual([]);
@@ -418,12 +421,14 @@ describe('with a store', () => {
     it('a refresh never replaces changes saved while it ran', async () => {
       const svc = await service();
       const edited = changed(svc.getPending(id)!.draft!, { coversTo: '2025-12-31' });
-      const refresh = svc.refreshDraft(id);
-      const save = svc.updateDraft(id, edited);
-      await expect(refresh).rejects.toThrow(/changed while it was being drafted again/);
-      await save;
+      const { revision } = svc.getPending(id)!;
+      // One after the other: the changes, saved last, stand.
+      await Promise.all([svc.refreshDraft(id), svc.updateDraft(id, edited)]);
       expect(svc.getPending(id)!.draft!.sections[0]!.coversTo).toBe('2025-12-31');
       expect(svc.getPending(id)!.draftEditedAt).toBeDefined();
+      // And a refresh asked for from the page as it was before them is refused.
+      await expect(svc.refreshDraft(id, { revision })).rejects.toThrow(/has changed since you opened it/);
+      expect(svc.getPending(id)!.draft!.sections[0]!.coversTo).toBe('2025-12-31');
     });
 
     it('dismissed, it covers nothing once what covered its days is gone; opened again, twice at once, it is one import', async () => {

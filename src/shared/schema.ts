@@ -14,7 +14,7 @@ import { isISODate } from './dates';
 import { ASSET_REGISTER_CLASSES } from './ledger';
 import { isMoney } from './money';
 import { NON_MODEL_ENGINES, ProviderIdSchema } from './providers';
-import { TASK_KINDS, TaskChoiceSchema } from './tasks';
+import { EFFORTS, TASK_KINDS, TaskChoiceSchema } from './tasks';
 import { VAT_STAGGERS } from './uk';
 
 // ─── Primitives ──────────────────────────────────────────────────────────────────────────────────
@@ -2449,6 +2449,12 @@ export const DraftSectionSchema = z.object({
   /** Whether to record the balance snapshot below. */
   recordBalance: z.boolean().default(true),
   balance: MoneySchema.optional(),
+  /** You typed the balance while reviewing: yours, even when it is the figure the document gives. */
+  balanceSetBy: z.literal('user').optional(),
+  /** Its balance was read as a positive number and is money you owe, so the draft made it negative. */
+  readAsOwed: z.boolean().optional(),
+  /** You said a debt's positive balance is right: the lender owes you (shared/review.ts, `in-credit`). */
+  inCredit: z.boolean().optional(),
   /** The balance the draft proposed from the reading (null: none): a different `balance` is yours. */
   readBalance: MoneySchema.nullable().optional(),
   balanceDate: ISODateSchema.optional(),
@@ -2641,6 +2647,35 @@ export const ImportRecordSchema = z.object({
   document: DocumentRefSchema,
   /** When you last saved changes to the draft: it is never drafted again by itself after that. */
   draftEditedAt: TimestampSchema.optional(),
+  // The next six are kept only while it waits in the work area, never on a committed import
+  // (docs/INGESTION.md, "Changes at the same time").
+  /** Goes up with every change saved: a change made from an older one is refused. */
+  revision: z.number().int().nonnegative().optional(),
+  /** The reading under way, or the one its draft is from. A reading that is no longer this one saves nothing. */
+  runId: z.string().max(40).optional(),
+  /**
+   * The reading its draft's rows are from, when that is not the latest (`runId`): you kept your
+   * changes when a new reading came in, so the draft's rows and figures are not that one's.
+   */
+  draftRunId: z.string().max(40).optional(),
+  /** How you asked for it to be read, so a reading a restart cut short is made again the same way. */
+  readOptions: z
+    .object({
+      engine: ExtractionEnginePreferenceSchema.optional(),
+      model: z.string().max(120).optional(),
+      verifyModel: z.string().max(120).optional(),
+      effort: z.enum(EFFORTS).optional(),
+      thinking: z.boolean().optional(),
+      readAs: z.enum(['document', 'columns']).optional(),
+    })
+    .optional(),
+  /**
+   * Recorded payments rows of it were linked to by you, and are not any more: recorded as one side of
+   * a transfer, they go back to what the rules say when you commit, dismiss or discard it, not before.
+   */
+  legsToRestore: z.array(z.string().max(80)).optional(),
+  /** Its draft from before it was read again, for the links you made on it, until the new reading is in. */
+  previousDraft: DraftSchema.optional(),
   /**
    * A name to find it by in History, in place of the file's own name: given by Claude (the
    * `label-imports` job) or by you. Yours is never replaced. The document's `fileName` stays as it was.
@@ -2764,6 +2799,9 @@ export const ImportRecordSchema = z.object({
     .optional(),
 });
 export type ImportRecord = z.infer<typeof ImportRecordSchema>;
+
+/** An import as `data/imports/` has it: without what is kept only while it waits in the work area. */
+export const CommittedImportSchema = ImportRecordSchema.omit({ revision: true, runId: true, draftRunId: true, readOptions: true, legsToRestore: true, previousDraft: true });
 
 // ─── Proposed fixes ──────────────────────────────────────────────────────────────────────────────
 // Changes an agent found reasons for in your data, each with its reason (docs/AGENTS.md, "Proposing

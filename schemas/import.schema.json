@@ -4766,6 +4766,16 @@
                 "type": "number",
                 "description": "Amount in major units (e.g. pounds), at most 2 dp. Positive increases net worth."
               },
+              "balanceSetBy": {
+                "type": "string",
+                "const": "user"
+              },
+              "readAsOwed": {
+                "type": "boolean"
+              },
+              "inCredit": {
+                "type": "boolean"
+              },
               "readBalance": {
                 "anyOf": [
                   {
