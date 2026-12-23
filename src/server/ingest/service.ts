@@ -70,7 +70,7 @@ import { parseQif, QIF_ENGINE_VERSION } from './qif';
 import { parseSantanderTxt, SANTANDER_ENGINE_VERSION } from './santander';
 import { WorkArea } from './workarea';
 import { checkEarnedPay } from './timesheet';
-import { looksLikeLedger, sheetRows, workbookSheets, workbookText, XLSX_ENGINE_VERSION, type Sheet } from './xlsx';
+import { looksLikeLedger, sheetRowsSafe, workbookSheetsSafe, workbookText, XLSX_ENGINE_VERSION, type Sheet, type SheetTable } from './xlsx';
 
 export interface CreateImportInput {
   fileName: string;
@@ -654,13 +654,15 @@ export class ImportService extends EventEmitter {
       // A spreadsheet that is not a list of payments (a timesheet, a sheet a month) is read by Claude,
       // like a PDF, when Claude is available; otherwise its first table is mapped like a CSV.
       let sheets: Sheet[] | undefined;
+      let xlsxTable: SheetTable | undefined;
       let noClaude: string | undefined;
       let local: Awaited<ReturnType<typeof readTextPdf>> = null;
       if (kind === 'xlsx' && opts.readAs !== 'columns') {
-        const { rows } = sheetRows(bytes);
+        xlsxTable = await sheetRowsSafe(bytes, undefined, { signal: abort.signal });
+        const { rows } = xlsxTable;
         const known = opts.readAs === 'document' ? false : Boolean(findProfile(rows, this.store.csvProfiles) ?? parseFundTradesCsv(rows) ?? parseHoldingsCsv(rows, record.document.fileName) ?? parseContributionsCsv(rows, record.document.fileName));
         if (!known) {
-          const all = workbookSheets(bytes);
+          const all = await workbookSheetsSafe(bytes, { signal: abort.signal });
           if (opts.readAs === 'document' || !looksLikeLedger(suggestMapping(rows, { accountType: record.hintAccountId ? this.store.account(record.hintAccountId)?.type : undefined }), all.length)) {
             if (await this.modelReaderAvailable(opts)) sheets = all;
             else if (opts.readAs === 'document') throw new Error('Reading a spreadsheet as a document needs a model: see Settings → Models.');
@@ -674,7 +676,7 @@ export class ImportService extends EventEmitter {
         detail = `${sheets.length} sheet${sheets.length === 1 ? '' : 's'}${result.model ? `, ${result.model}` : ''}`;
       } else if (kind === 'csv' || kind === 'xlsx') {
         // A spreadsheet's first table goes through the same profiles and mapping as a CSV.
-        const table = kind === 'xlsx' ? sheetRows(bytes) : undefined;
+        const table = kind === 'xlsx' ? (xlsxTable ?? (await sheetRowsSafe(bytes, undefined, { signal: abort.signal }))) : undefined;
         const { rows } = table ?? readCsvRows(decodeText(bytes));
         const match = findProfile(rows, this.store.csvProfiles);
         // An export with no date in it is as at the day it was downloaded.
@@ -1074,7 +1076,7 @@ export class ImportService extends EventEmitter {
       files = prepared.files.map((p) => ({ path: p, mediaType: 'image/png' }));
       tiled = prepared.tiled;
     } else if (kind === 'sheet') {
-      sheets ??= workbookSheets(bytes);
+      sheets ??= await workbookSheetsSafe(bytes, { signal });
       const p = path.join(scratch, 'workbook.txt');
       await writeFile(p, workbookText(sheets, record.document.fileName), 'utf8');
       files = [{ path: p, mediaType: 'text/plain' }];
@@ -1346,7 +1348,7 @@ export class ImportService extends EventEmitter {
   private async runCsvReread(record: ImportRecord, reread: Reread): Promise<void> {
     try {
       const bytes = await readFile(this.store.documentAbsPath(record.document.path!));
-      const table = detectKind(record.document.fileName, bytes) === 'xlsx' ? sheetRows(bytes) : undefined;
+      const table = detectKind(record.document.fileName, bytes) === 'xlsx' ? await sheetRowsSafe(bytes) : undefined;
       const { rows } = table ?? readCsvRows(decodeText(bytes));
       const match = findProfile(rows, this.store.csvProfiles);
       const own = !/auto-detected|holdings export/.test(record.extraction.detail ?? '') && record.mapping?.profile ? { profile: record.mapping.profile, headerIndex: record.mapping.headerIndex, headerless: false } : undefined;
@@ -1850,7 +1852,7 @@ export class ImportService extends EventEmitter {
     if (record.status === 'queued' || record.status === 'processing') throw new StoreError('It is being read: map its columns once that is done.', 409);
     const profile = CsvProfileSchema.parse(profileInput);
     const bytes = await this.work.readFile(record.document);
-    const { rows } = detectKind(record.document.fileName, bytes) === 'xlsx' ? sheetRows(bytes) : readCsvRows(decodeText(bytes));
+    const { rows } = detectKind(record.document.fileName, bytes) === 'xlsx' ? await sheetRowsSafe(bytes) : readCsvRows(decodeText(bytes));
     const headerIndex = record.mapping?.headerIndex ?? 0;
     const parsed = parseWithProfile(rows, { profile, headerIndex, headerless: false });
     if (!parsed.rowCount) throw new StoreError('No rows could be read with this mapping; check the date and amount columns.');

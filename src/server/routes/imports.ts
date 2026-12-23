@@ -12,7 +12,7 @@ import { detectKind } from '../ingest/detect';
 import { nowISO } from '../fsutil';
 import { promptVersion } from '../ingest/prompt';
 import { ImportConflict, type Seen } from '../ingest/service';
-import { sheetRows } from '../ingest/xlsx';
+import { sheetRowsSafe } from '../ingest/xlsx';
 import { StoreError, type ImportSummary } from '../store';
 
 /** Committed imports on a page of the Import page's History. */
@@ -301,7 +301,7 @@ export function importRoutes(ctx: AppContext): Hono {
     if (!file) throw new StoreError('Document not available', 404);
     const bytes = await readFile(file);
     if (detectKind(rec.document.fileName, bytes) !== 'xlsx') throw new StoreError('Not a spreadsheet', 404);
-    const { rows, sheet, sheets } = sheetRows(bytes, c.req.query('sheet') || undefined);
+    const { rows, sheet, sheets } = await sheetRowsSafe(bytes, c.req.query('sheet') || undefined);
     return c.json({ sheet, sheets, rows: rows.slice(0, 500), total: rows.length });
   });
 

@@ -31,9 +31,13 @@ export const SHEET_LIMITS = {
   columns: 512,
   /** Characters of text over the whole workbook (one long shared string can be named by every cell). */
   text: 20_000_000,
+  /** Total cells in the padded row matrix (including empty gaps between columns A and SR). */
+  paddedCells: 2_000_000,
   /** The .xlsx (a zip) once unpacked, or any other file as it is. */
   unpackedBytes: 64 * 1024 * 1024,
 };
+
+const shortName = (name: string) => (name.length > 80 ? `${name.slice(0, 77)}…` : name);
 
 /** SheetJS's number-format helpers, which its types leave untyped. */
 const SSF = XLSX.SSF as unknown as { is_date(format: string): boolean; parse_date_code(value: number): { y: number; m: number; d: number } | null };
@@ -203,12 +207,12 @@ function filledRows(ws: XLSX.WorkSheet, name: string, spent: { cells: number; te
     const cell = ws[ref] as XLSX.CellObject;
     const text = cellText(cell);
     if (text === '') continue;
-    if (c >= SHEET_LIMITS.columns) throw tooBig(`sheet "${name}" has a value in cell ${ref}, past column ${XLSX.utils.encode_col(SHEET_LIMITS.columns - 1)}`);
+    if (c >= SHEET_LIMITS.columns) throw tooBig(`sheet "${shortName(name)}" has a value in cell ${ref}, past column ${XLSX.utils.encode_col(SHEET_LIMITS.columns - 1)}`);
     if (++spent.cells > SHEET_LIMITS.cells) throw tooBig(`it has more than ${SHEET_LIMITS.cells.toLocaleString('en-GB')} cells with a value`);
     if ((spent.text += text.length) > SHEET_LIMITS.text) throw tooBig(`it holds more than ${SHEET_LIMITS.text.toLocaleString('en-GB')} characters of text`);
     const row = byRow.get(r);
     if (row) row.push({ r, c, ref, cell, text });
-    else if (byRow.size >= SHEET_LIMITS.rows) throw tooBig(`sheet "${name}" has more than ${SHEET_LIMITS.rows.toLocaleString('en-GB')} rows`);
+    else if (byRow.size >= SHEET_LIMITS.rows) throw tooBig(`sheet "${shortName(name)}" has more than ${SHEET_LIMITS.rows.toLocaleString('en-GB')} rows`);
     else byRow.set(r, [{ r, c, ref, cell, text }]);
   }
   const rows = [...byRow].sort(([a], [b]) => a - b).map(([r, cells]) => ({ r, cells: cells.sort((a, b) => a.c - b.c) }));
@@ -237,8 +241,11 @@ export function sheetRows(bytes: Uint8Array, only?: string): SheetTable {
     const { first, rows: filled } = filledRows(ws, name, spent);
     if (filled.length < 2) continue;
     // Each row runs from the sheet's first column to its own last value, with '' for the gaps.
+    let padded = 0;
     const rows = filled.map(({ cells }) => {
-      const row = new Array<string>(cells[cells.length - 1]!.c - first + 1).fill('');
+      const width = cells[cells.length - 1]!.c - first + 1;
+      if ((padded += width) > SHEET_LIMITS.paddedCells) throw tooBig(`sheet "${shortName(name)}" is too wide across too many rows`);
+      const row = new Array<string>(width).fill('');
       for (const cell of cells) row[cell.c - first] = cell.text;
       return row;
     });
@@ -293,7 +300,10 @@ export function workbookSheets(bytes: Uint8Array): Sheet[] {
           if (MONEY_FORMAT.test(format)) item.money = true;
         }
         const shown = typeof cell.w === 'string' ? cell.w.trim() : '';
-        if (!date && shown && shown !== text) item.shown = shown;
+        if (!date && shown && shown !== text) {
+          if ((spent.text += shown.length) > SHEET_LIMITS.text) throw tooBig(`it holds more than ${SHEET_LIMITS.text.toLocaleString('en-GB')} characters of text`);
+          item.shown = shown;
+        }
         return item;
       }),
     }));
@@ -362,7 +372,23 @@ let reading = 0;
 const waiting: (() => void)[] = [];
 
 async function readApart(input: Pick<WorkerInput, 'bytes' | 'what' | 'only'>, opts: SafeReadOptions): Promise<unknown> {
-  while (reading >= MAX_READERS) await new Promise<void>((resolve) => waiting.push(resolve));
+  if (opts.signal?.aborted) throw new Error('Cancelled');
+  while (reading >= MAX_READERS) {
+    await new Promise<void>((resolve, reject) => {
+      const wake = () => {
+        opts.signal?.removeEventListener('abort', onAbort);
+        resolve();
+      };
+      const onAbort = () => {
+        const idx = waiting.indexOf(wake);
+        if (idx >= 0) waiting.splice(idx, 1);
+        reject(new Error('Cancelled'));
+      };
+      opts.signal?.addEventListener('abort', onAbort, { once: true });
+      waiting.push(wake);
+    });
+  }
+  if (opts.signal?.aborted) throw new Error('Cancelled');
   reading++;
   try {
     return await inProcess({ ...input, limits: { ...SHEET_LIMITS } }, opts);

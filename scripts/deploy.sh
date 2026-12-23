@@ -170,15 +170,15 @@ rollback() {
   fi
   die "deploy of $SHORT failed; the live site is unchanged"
 }
-# From here until it is live, being stopped (Ctrl-C, a closed terminal, a kill) is a failure like any other.
-trap 'rollback "Interrupted"' INT HUP TERM
+# From here until it is live, being stopped (Ctrl-C, a closed terminal or pipe, a kill) is a failure like any other.
+trap 'rollback "Interrupted"' INT HUP TERM PIPE
 
 git -C "$LIVE_DIR" checkout --quiet --detach "$NEXT" || rollback "$LIVE_DIR could not be moved to $SHORT"
 build_live "$PREV" "$NEXT" || rollback "The build failed"
 install_unit_if_changed || rollback "The unit could not be installed"
 SERVICE_TOUCHED=1
 if sudo systemctl restart finance.service && wait_healthy "$SHORT"; then
-  trap - INT HUP TERM
+  trap - INT HUP TERM PIPE
   say "Live at $SHORT"
   exit 0
 fi

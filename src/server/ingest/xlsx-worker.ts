@@ -10,7 +10,8 @@ process.once('message', (input) => {
   try {
     answer = { ok: true, value: what === 'rows' ? sheetRows(bytes, only) : workbookSheets(bytes) };
   } catch (err) {
-    answer = { ok: false, message: err instanceof Error ? err.message : String(err) };
+    const raw = err instanceof Error ? err.message : String(err);
+    answer = { ok: false, message: raw.length > 1000 ? `${raw.slice(0, 997)}…` : raw };
   }
   process.send!(answer, () => process.disconnect());
 });

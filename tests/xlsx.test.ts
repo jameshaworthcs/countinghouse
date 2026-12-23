@@ -274,6 +274,31 @@ describe('reading in a process of its own', () => {
     const all = await Promise.all(Array.from({ length: 6 }, () => sheetRowsSafe(zip(bookOf(TWO)))));
     expect(all.map((t) => t.rows.length)).toEqual([2, 2, 2, 2, 2, 2]);
   });
+
+  it('caps wide sparse padding and aborts queued reads immediately without waiting for active ones', async () => {
+    const { paddedCells } = SHEET_LIMITS;
+    try {
+      SHEET_LIMITS.paddedCells = 20;
+      const ws: XLSX.WorkSheet = { A1: { t: 's', v: 'x' }, Z1: { t: 's', v: 'y' }, A2: { t: 's', v: 'a' }, Z2: { t: 's', v: 'b' }, '!ref': 'A1:Z2' };
+      const bytes = XLSX.write({ SheetNames: ['Wide'], Sheets: { Wide: ws } }, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+      await expect(sheetRowsSafe(bytes)).rejects.toThrow(/too wide across too many rows/);
+    } finally {
+      SHEET_LIMITS.paddedCells = paddedCells;
+    }
+
+    const slow = Buffer.from(`<table>${'<tr><td rowspan=2>a</td></tr>'.repeat(100_000)}</table>`);
+    const activeStop = new AbortController();
+    const queuedStop = new AbortController();
+    const active1 = sheetRowsSafe(slow, undefined, { signal: activeStop.signal }).catch(() => 'aborted');
+    const active2 = sheetRowsSafe(slow, undefined, { signal: activeStop.signal }).catch(() => 'aborted');
+    const started = performance.now();
+    const queued = sheetRowsSafe(slow, undefined, { signal: queuedStop.signal });
+    setTimeout(() => queuedStop.abort(), 50);
+    await expect(queued).rejects.toThrow('Cancelled');
+    expect(performance.now() - started).toBeLessThan(1500);
+    activeStop.abort();
+    await Promise.all([active1, active2]);
+  });
 });
 
 describe('importing a spreadsheet', () => {
