@@ -7,6 +7,7 @@
 import { addDays, diffDays, type ISODate } from '../../shared/dates';
 import { toMinor } from '../../shared/money';
 import type { HoldingsSnapshot, Instrument, Research, Transaction } from '../../shared/schema';
+import type { FxBook } from './fx';
 import { matchInstrument } from './research';
 
 /** The rules, named. */
@@ -19,6 +20,8 @@ export const PRICE_RULES = {
   tradePriceTolerance: 0.15,
   /** Holdings with no prices may be at most this share of the value for a holdings path. */
   maxUnpricedShare: 0.05,
+  /** A price is turned into another currency at a rate published for its day, or at most this many days before it (a series of monthly rates still serves). */
+  rateCarryDays: 31,
 } as const;
 
 interface PricePoint {
@@ -27,21 +30,42 @@ interface PricePoint {
 }
 
 /**
- * Every instrument's published prices in pounds, newest research winning on a day both give. A series
- * quoted in another currency is left out: there is no history of exchange rates to turn it into pounds
- * with, and read as pounds it would value a holding wrongly. The holding then counts as unpriced.
+ * Every instrument's published prices in one currency (pounds, unless another is asked for), newest
+ * research winning on a day both give (docs/FORMULAS.md §9, "Between valuations").
+ *
+ * A series quoted in another currency is turned into it price by price, each at the exchange rate
+ * published for its own day (`FxBook`). With no published rate for a day, that price is left out: at the
+ * one rate in Settings, or read as if it were in the book's currency, it would value a holding wrongly.
+ * An instrument with any prices in the book's own currency goes by those alone, never a mix of the two.
  */
 export class PriceBook {
   private readonly series = new Map<string, PricePoint[]>();
 
-  constructor(research: readonly Research[]) {
+  constructor(research: readonly Research[], fx?: FxBook, currency = 'GBP') {
+    const published = (of: string, date: ISODate): number | undefined => {
+      const r = fx?.rateOn(of, date);
+      if (!r || r.source === 'fallback') return undefined;
+      return r.rateDate && diffDays(r.rateDate, date) > PRICE_RULES.rateCarryDays ? undefined : r.rate;
+    };
+    /** A quoted price in the book's currency; undefined when it cannot be put in it. */
+    const priceIn = (quoted: string, date: ISODate, price: number): number | undefined => {
+      if (quoted === currency) return price;
+      const [from, to] = [published(quoted, date), published(currency, date)];
+      if (from !== undefined && to !== undefined) return (price * from) / to;
+      // An account in another currency with no published rate for it: its prices in pounds still say how
+      // its holdings moved, which is all it takes from them (`indexNear`).
+      return currency !== 'GBP' && quoted === 'GBP' && !fx?.span(currency) ? price : undefined;
+    };
     const byInstrument = new Map<string, Map<ISODate, number>>();
-    const sorted = [...research].filter((r) => r.kind === 'instrument.prices' && r.subject.instrumentId).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const sorted = [...research].flatMap((r) => (r.kind === 'instrument.prices' && r.subject.instrumentId ? [r] : [])).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const own = new Set(sorted.filter((r) => r.data.currency === currency).map((r) => r.subject.instrumentId!));
     for (const r of sorted) {
-      if (r.kind !== 'instrument.prices' || r.data.currency !== 'GBP') continue;
       const id = r.subject.instrumentId!;
-      const days = byInstrument.get(id) ?? byInstrument.set(id, new Map()).get(id)!;
-      for (const p of r.data.points) days.set(p.date, p.price);
+      if (own.has(id) && r.data.currency !== currency) continue;
+      for (const p of r.data.points) {
+        const price = priceIn(r.data.currency, p.date, p.price);
+        if (price !== undefined) (byInstrument.get(id) ?? byInstrument.set(id, new Map()).get(id)!).set(p.date, price);
+      }
     }
     for (const [id, days] of byInstrument) this.series.set(id, [...days.entries()].map(([date, price]) => ({ date, price })).sort((a, b) => a.date.localeCompare(b.date)));
   }

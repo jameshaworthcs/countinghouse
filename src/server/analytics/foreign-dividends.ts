@@ -7,11 +7,12 @@
 import type { AllowanceLine, ReturnTrace } from '../../shared/api';
 import { isinsIn } from '../../shared/isin';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
+import { applyShareMinor, withShareText } from '../../shared/ownership';
 import type { Account, Figure, ReturnEntry, Transaction } from '../../shared/schema';
 import type { TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
 import type { Dividends, Records, Unplaced } from './allowances';
-import { fxRate, gbpMinor, rowGbp, sumGbp } from './fx';
+import { gbpMinor, hasRate, myRowGbp, mySumGbp } from './fx';
 
 const inYear = (d: string | undefined, ty: TaxYear) => Boolean(d && d >= ty.start && d <= ty.end);
 
@@ -116,8 +117,8 @@ export function foreignDividends(store: Store, ty: TaxYear, dividends: Dividends
     if (account.type !== 'gia' && !paid.length) continue;
     // A statement with no exchange rate counts by its payments, so they are the line.
     const statement = ofAccount.some((x) => x.source === 'figure') && !dividends.counted[i]!.rows.length;
-    const isinNet = sumGbp(store, paid);
-    if (paid.length && fxRate(account.currency, store.settings) === null) {
+    const isinNet = mySumGbp(store, paid);
+    if (paid.length && !hasRate(store, account.currency)) {
       unsplit.push(`${formatMoney(fromMinor(lineTotal))} of dividends in ${account.name} could not be split by country, as its payments are in ${account.currency}, which has no exchange rate in Settings`);
       continue;
     }
@@ -127,8 +128,9 @@ export function foreignDividends(store: Store, ty: TaxYear, dividends: Dividends
     }
     const pounds = (t: Transaction) => {
       const tax = taxTaken(t, account);
-      const taxMinor = gbpMinor(tax, tax, store.settings) ?? 0;
-      return { paidIn: rowGbp(store, t), taxMinor, gross: rowGbp(store, t) + taxMinor, inPounds: tax.currency === 'GBP' };
+      // Your share of each, on a joint account; at the rate for the day it was paid.
+      const taxMinor = applyShareMinor(gbpMinor({ amount: tax.amount, date: t.date }, tax, store) ?? 0, account);
+      return { paidIn: myRowGbp(store, t), taxMinor, gross: myRowGbp(store, t) + taxMinor, inPounds: tax.currency === 'GBP' };
     };
     const total = paid.reduce((x, t) => x + pounds(t).gross, 0);
     // Only when the payments are the statement's dividends (or there is no statement): else leave the line as it is.
@@ -149,7 +151,7 @@ export function foreignDividends(store: Store, ty: TaxYear, dividends: Dividends
       row.taxMinor += taxMinor;
       row.counted.rows.push(t);
       if (taxMinor && !inPounds) row.taxed.push(t);
-      row.trace.push({ label: `${t.description.replace(/^Dividend[^·]*·\s*/, '')}: ${formatMoney(fromMinor(paidIn))} paid in${taxMinor ? ` + ${formatMoney(fromMinor(taxMinor))} tax` : ''}`, amount: fromMinor(gross), date: t.date, ref: { type: 'transaction', id: t.id, accountId: t.accountId } });
+      row.trace.push({ label: withShareText(`${t.description.replace(/^Dividend[^·]*·\s*/, '')}: ${formatMoney(fromMinor(paidIn))} paid in${taxMinor ? ` + ${formatMoney(fromMinor(taxMinor))} tax` : ''}`, account), amount: fromMinor(gross), date: t.date, ref: { type: 'transaction', id: t.id, accountId: t.accountId } });
     }
   }
 
@@ -167,7 +169,7 @@ export function foreignDividends(store: Store, ty: TaxYear, dividends: Dividends
   };
   for (const [t, document] of [...[...alone].map((x) => [x, undefined] as const), ...inDocuments]) {
     const account = store.account(t.accountId);
-    if (!account || fxRate(account.currency, store.settings) !== null) continue;
+    if (!account || hasRate(store, account.currency)) continue;
     const country = foreignCountry(isinOfRow(t));
     if (!country) {
       if (alone.has(t)) box4.left.rows.push(t);

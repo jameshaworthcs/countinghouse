@@ -11,7 +11,7 @@ import type { Store } from '../store';
 import type { BalanceEngine } from './balances';
 import { computeBaseline, DAYS_PER_MONTH, standardPeriods, type Baseline } from './baseline';
 import { Coverage } from './coverage';
-import { rowGbp } from './fx';
+import { myRowGbp } from './fx';
 import { lognormalBand, medianGrowth, momentPath, muSdFromRange } from './model';
 import { accountParams, makeResolver, type AccountParams } from './params';
 
@@ -39,7 +39,7 @@ export function monthlyInflow(store: Store, account: Account, b: Baseline): { mo
   if (from > to) return { monthly: 0, basis: 'No data for it in the period' };
   const months = b.basis.kind === 'months' ? eachMonth(from, to).length : Math.max(diffDays(from, to) + 1, 1) / DAYS_PER_MONTH;
   let net = 0;
-  for (const t of txs) if (t.date >= from && t.date <= to && cats.kindOf(t.category) !== 'income') net += rowGbp(store, t);
+  for (const t of txs) if (t.date >= from && t.date <= to && cats.kindOf(t.category) !== 'income') net += myRowGbp(store, t);
   return { monthly: Math.round(net / months) / 100, basis: `Money moved in and out of it, ${formatMonth(from)} – ${formatMonth(to)}, net of interest` };
 }
 

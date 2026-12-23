@@ -4,16 +4,18 @@
 
 import { ACCOUNT_TYPE_META, balanceModeOf } from '../../shared/accounts';
 import type { InvestmentAccountSummary, InvestmentsResponse } from '../../shared/api';
-import { diffDays, formatDate, today } from '../../shared/dates';
-import { fromMinor, roundMoney, subMoney, toMinor } from '../../shared/money';
-import type { Account, HmrcRecord } from '../../shared/schema';
+import { diffDays, formatDate, minDate, today, type ISODate } from '../../shared/dates';
+import { formatMoney, fromMinor, roundMoney, subMoney, toMinor } from '../../shared/money';
+import { applyShareMinor, isJoint, shareOf } from '../../shared/ownership';
+import type { Account, HmrcRecord, HoldingsSnapshot } from '../../shared/schema';
 import { ageOn, birthdayAt, lisaPenaltyAdjustedValue, pensionAccessDate, statePensionDate, statePensionFullYearly, taxYearOf, taxYearParams } from '../../shared/uk';
 import type { LiveOverride } from '../feeds/live';
 import type { Store } from '../store';
+import { attributeGain, sumAtRates, type AtRate } from './attribution';
 import { providerPaidIn, type BalanceEngine } from './balances';
 import { computeBaseline, standardPeriods } from './baseline';
 import { Coverage } from './coverage';
-import { toGbp } from './fx';
+import { fxBookOf } from './fx';
 import { feeDrag, retirement as retirementModel } from './model';
 import { accountParams, makeResolver, poolStats } from './params';
 import { assumptionsInUse, summariseParams } from './projections';
@@ -71,12 +73,32 @@ function isInvestmentAccount(a: Account): boolean {
   return balanceModeOf(a) === 'market' || Boolean(meta.isa) || Boolean(meta.pension);
 }
 
+/** Your share of a joint account's holdings: the units, values, costs and gains; prices are what they are. The snapshot itself when it is all yours. */
+function myHoldings(snapshot: HoldingsSnapshot, account: Account): HoldingsSnapshot {
+  if (!isJoint(account)) return snapshot;
+  const mine = (v: number) => fromMinor(applyShareMinor(toMinor(v), account));
+  return {
+    ...snapshot,
+    holdings: snapshot.holdings.map((h) => ({
+      ...h,
+      value: mine(h.value),
+      ...(h.units !== undefined ? { units: h.units * shareOf(account) } : {}),
+      ...(h.costBasis !== undefined ? { costBasis: mine(h.costBasis) } : {}),
+      ...(h.gain !== undefined ? { gain: mine(h.gain) } : {}),
+      ...(h.fxImpact !== undefined ? { fxImpact: mine(h.fxImpact) } : {}),
+    })),
+    ...(snapshot.cash !== undefined ? { cash: mine(snapshot.cash) } : {}),
+    totalValue: mine(snapshot.totalValue),
+  };
+}
+
 /** Investments today. `live` is an account's value from a live reading that stands for today (feeds/live.ts). */
 export function investments(store: Store, engine: BalanceEngine, live?: LiveOverride): InvestmentsResponse {
   const now = today();
   const dob = store.profile.dateOfBirth;
   const resolver = makeResolver(store, now);
   const { set } = resolver;
+  const rates = fxBookOf(store);
   const coverage = new Coverage(store);
   const inflation = set.resolve('inflation').value;
   // Contributions going forward: the last 12 months where covered, else the last 3.
@@ -116,10 +138,27 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
     const fromStart = engine.fromStart(a.id);
     // A live reading's paid in, from the provider's cash movements, is the newest the provider says.
     const paid = mine?.contributions !== undefined ? { amount: mine.contributions, source: 'provider' as const, asOf: now } : paidIn(store, engine, a);
-    // Worked out in the account's own currency: its value, what went in and each flow are all in it.
-    // Then in pounds at one rate, so an account in dollars never sets pounds against dollars.
-    const pounds = (own: number | null) => (own === null ? null : toGbp(own, a, store.settings));
-    const contributions = pounds(paid?.amount ?? null);
+    // Worked out in the account's own currency: its value, what went in and each flow are all in it. Then
+    // in pounds, each at the rate for its own day, so an account in dollars never sets pounds against
+    // dollars, and its growth holds what exchange rates made (docs/FORMULAS.md §12). Your share of it all
+    // on a joint account. A currency has a rate on every day or on none (`FxBook`).
+    const convertible = rates.has(a.currency);
+    const at = (own: number, day: ISODate): AtRate & { dated: boolean } => {
+      const r = rates.rateOn(a.currency, day)!;
+      return { minor: toMinor(own), rate: r.rate, dated: r.source === 'dated' };
+    };
+    const mineOf = (minor: number) => fromMinor(applyShareMinor(minor, a));
+    const pounds = (own: number | null, day: ISODate = now) => (own === null || !convertible ? null : mineOf(sumAtRates([at(own, day)])));
+    // The account's start, as far as the data goes: the first payment in when they go back to it, else its first data.
+    const openedAt = (fromStart ? flowsTx[0]?.date : undefined) ?? minDate(engine.firstDataDate(a.id), flowsTx[0]?.date, now)!;
+    // A total paid in, as payments at their own days' rates: those in the data, and what the total has beyond them at the start's.
+    const paidAt = (own: number, upTo: ISODate) => {
+      const flows = a.currency === 'GBP' ? [] : flowsTx.filter((f) => f.date <= upTo).map((f) => at(f.amount, f.date));
+      return [at(fromMinor(toMinor(own) - flows.reduce((s, f) => s + f.minor, 0)), openedAt), ...flows].filter((x) => x.minor !== 0);
+    };
+    const paidPounds = (own: number | null, upTo: ISODate) => (own === null || !convertible ? null : mineOf(sumAtRates(paidAt(own, upTo))));
+    const paidTo = paid?.asOf ?? now;
+    const contributions = paidPounds(paid?.amount ?? null, paidTo);
     const contributionsSource: InvestmentAccountSummary['contributionsSource'] = contributions === null ? null : (paid?.source ?? null);
     const ownValue = mine ? mine.value : (latest?.value ?? null);
     const value = pounds(ownValue);
@@ -127,8 +166,8 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
     // bonus is not investment growth.
     const bonusSeparate = a.type === 'lisa' && contributionsSource === 'provider' && lastSnap?.bonusToDate !== undefined ? lastSnap.bonusToDate : 0;
     const ownInvested = paid ? roundMoney(paid.amount + bonusSeparate) : null;
-    const invested = pounds(ownInvested);
-    // The pounds shown always add up: growth is the value less what went in, both at the same rate.
+    const invested = paidPounds(ownInvested, paidTo);
+    // The pounds shown always add up: growth is the value less what went in, each at its own day's rate.
     const growth = value !== null && invested !== null ? subMoney(value, invested) : null;
     // Money-weighted return over the period with valuations: the first recorded value as if
     // invested then, later external flows, and today's value, or the last valuation when today's
@@ -137,17 +176,45 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
     const lastReal = snaps[snaps.length - 1];
     const end = ownValue !== null && (mine || !latest?.estimated) ? { date: now, amount: ownValue } : lastReal && lastReal !== firstSnap ? { date: lastReal.date, amount: lastReal.balance } : null;
     const cashFlows = firstSnap && end ? [{ date: firstSnap.date, amount: -firstSnap.balance }, ...flowsTx.filter((t) => t.date > firstSnap.date && t.date <= end.date).map((t) => ({ date: t.date, amount: -t.amount }))] : [];
-    const irr = end && firstSnap && firstSnap.balance > 0 ? xirr([...cashFlows, end]) : null;
+    // With published rates, in pounds as the growth is: what exchange rates did is part of the return. At
+    // one rate it is the same either way, so the account's own currency gives it unrounded.
+    const inPounds = convertible && rates.span(a.currency) !== undefined;
+    const returnFlows = inPounds ? [...cashFlows, ...(end ? [end] : [])].map((f) => ({ date: f.date, amount: sumAtRates([at(f.amount, f.date)]) / 100 })) : [...cashFlows, ...(end ? [end] : [])];
+    const irr = end && firstSnap && firstSnap.balance > 0 ? xirr(returnFlows) : null;
+    // The growth shown, split between the investment and exchange rates; with what went in not known, the
+    // gain since its first valuation.
+    let attribution: InvestmentAccountSummary['attribution'];
+    const from = ownInvested !== null ? openedAt : firstSnap?.date;
+    if (convertible && a.currency !== 'GBP' && ownValue !== null && from && (ownInvested !== null || from < now)) {
+      const opening = at(ownInvested !== null ? 0 : firstSnap!.balance, from);
+      const closing = at(ownValue, now);
+      const flows = ownInvested !== null ? paidAt(ownInvested, paidTo) : flowsTx.filter((f) => f.date > from).map((f) => at(f.amount, f.date));
+      const split = attributeGain(opening, closing, flows);
+      // Your share, adding up to the growth shown to the penny.
+      const total = growth !== null ? toMinor(growth) : applyShareMinor(split.total, a);
+      const underlying = split.currency === 0 ? total : applyShareMinor(split.underlying, a);
+      attribution = {
+        underlying: fromMinor(underlying),
+        currency: fromMinor(total - underlying),
+        total: fromMinor(total),
+        openingRate: opening.rate,
+        closingRate: closing.rate,
+        rateSource: [opening, closing, ...flows].every((x) => x.dated) ? 'dated' : 'fallback',
+        from,
+        to: now,
+      };
+    }
 
     let cumulative = 0;
     const flowIdx = [...flowsTx];
     const history = snaps.flatMap((s) => {
       while (flowIdx.length && flowIdx[0]!.date <= s.date) cumulative += toMinor(flowIdx.shift()!.amount);
-      const worth = pounds(s.balance);
-      return worth === null ? [] : [{ date: s.date, value: worth, contributions: pounds(s.contributions ?? (fromStart ? fromMinor(cumulative) : null)) }];
+      const worth = pounds(s.balance, s.date);
+      return worth === null ? [] : [{ date: s.date, value: worth, contributions: paidPounds(s.contributions ?? (fromStart ? fromMinor(cumulative) : null), s.date) }];
     });
     const holdingsList = store.holdings(a.id);
-    const holdings = holdingsList[holdingsList.length - 1] ?? null;
+    const latestHoldings = holdingsList[holdingsList.length - 1];
+    const holdings = latestHoldings ? myHoldings(latestHoldings, a) : null;
 
     const params = accountParams(store, engine, resolver, a, now);
     // Accounts whose holdings are not known show as such, not as the "mixed" they are modelled as.
@@ -174,12 +241,14 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
       contributionsSource,
       ...(mine ? { live: { at: mine.at, feed: mine.feed, recorded: latest?.gbp ?? null, recordedAsOf: engine.lastDataDate(a.id) } } : {}),
       growth,
-      growthPct: growth !== null && ownValue !== null && ownInvested ? subMoney(ownValue, ownInvested) / ownInvested : null,
+      growthPct: growth !== null && ownValue !== null && ownInvested ? (inPounds ? (invested ? growth / invested : null) : subMoney(ownValue, ownInvested) / ownInvested) : null,
       xirr: irr,
       history,
       holdings,
       params: summariseParams(params),
       charges: { annual, drag: Math.round(drag.drag / deflator), horizonYears: Math.round((horizonMonths / 12) * 10) / 10, rate },
+      ...(attribution ? { attribution } : {}),
+      ...(isJoint(a) ? { ownershipShare: shareOf(a) } : {}),
     };
     if (a.type === 'lisa') {
       const bonusTx = store.transactions(a.id).filter((t) => t.category === 'government-bonus');
@@ -231,7 +300,7 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
     notes.push(`Pension pots grow at their own expected returns after charges, with ${fmtPct(inflation)} inflation taken off to show today's money. The range is the 10th to 90th percentile.`);
     notes.push(
       baseline.available
-        ? `Contributions carry on at ${Math.round(monthlyPersonal + monthlyExternal).toLocaleString('en-GB')} a month (from ${baseline.basis.kind === 'months' ? `${baseline.basis.months.length} complete month${baseline.basis.months.length > 1 ? 's' : ''}` : `${baseline.basis.days} days`} of data), rising with the contribution-growth assumption, until you retire.`
+        ? `Contributions carry on at ${formatMoney(Math.round(monthlyPersonal + monthlyExternal), { decimals: 0 })} a month (from ${baseline.basis.kind === 'months' ? `${baseline.basis.months.length} complete month${baseline.basis.months.length > 1 ? 's' : ''}` : `${baseline.basis.days} days`} of data), rising with the contribution-growth assumption, until you retire.`
         : 'Contributions are not known yet (they need a month of data for every account), so the pots grow from today’s values with nothing more paid in: a floor, not a forecast.',
     );
     notes.push(`Income is the pots × a ${fmtPct(withdrawal.value)} sustainable withdrawal rate (${withdrawal.source === 'fallback' ? 'fallback' : withdrawal.source === 'owner' ? 'your figure' : 'researched'}), rising with inflation.`);

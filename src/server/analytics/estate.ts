@@ -13,6 +13,7 @@ import {
 import type { AccountSummary, EstateSeriesResponse } from '../../shared/api';
 import { addDays, addMonths, diffDays, endOfMonth, today, type ISODate } from '../../shared/dates';
 import { fromMinor, toMinor } from '../../shared/money';
+import { applyShareMinor, isJoint, shareOf } from '../../shared/ownership';
 import type { Account } from '../../shared/schema';
 import type { Store } from '../store';
 import type { LiveOverride } from '../feeds/live';
@@ -40,8 +41,11 @@ export function includedAccounts(store: Store): Account[] {
   return store.accounts.filter((a) => a.includeInNetWorth);
 }
 
+/** A live reading of an account's value as yours: your share of it on a joint account (it is always in pounds, `liveOverride`). */
+const myLiveValue = (live: LiveOverride, account: Account): number => fromMinor(applyShareMinor(toMinor(live.value), account));
+
 /**
- * The estate on a date. `live` is today's value of accounts with a live reading that stands for it
+ * The estate on a date: your share of each account, in pounds at the day's rates. `live` is today's value of accounts with a live reading that stands for it
  * (feeds/live.ts), in place of what the engine says.
  */
 export function estateOn(store: Store, engine: BalanceEngine, date: ISODate, live?: LiveOverride) {
@@ -51,7 +55,7 @@ export function estateOn(store: Store, engine: BalanceEngine, date: ISODate, liv
   const wrapper = new Map<WrapperGroup, number>();
   const access = new Map<AccessGroup, number>();
   for (const a of includedAccounts(store)) {
-    const p = live && live.accountId === a.id ? { gbp: live.value, estimated: false } : engine.balanceOn(a.id, date);
+    const p = live && live.accountId === a.id ? { gbp: myLiveValue(live, a), estimated: false } : engine.balanceOn(a.id, date);
     if (!p || p.gbp === null) continue;
     const minor = toMinor(p.gbp);
     if (p.estimated) estimated = true;
@@ -173,7 +177,7 @@ export function accountSummary(store: Store, engine: BalanceEngine, account: Acc
   const meta = ACCOUNT_TYPE_META[account.type];
   const recorded = engine.latest(account.id, on);
   const mine = live && live.accountId === account.id ? live : undefined;
-  const latest = mine ? { value: mine.value, gbp: mine.value, estimated: false } : recorded;
+  const latest = mine ? { value: mine.value, gbp: myLiveValue(mine, account), estimated: false } : recorded;
   const recordedAsOf = lastUpdated(store, engine, account.id);
   const asOf = mine ? on : recordedAsOf;
   const staleDays = asOf ? diffDays(asOf, on) : null;
@@ -203,10 +207,11 @@ export function accountSummary(store: Store, engine: BalanceEngine, account: Acc
     lastSnapshot: info?.lastSnapshot ?? null,
     lastTransaction: info?.lastTransaction ?? null,
     transactionCount: store.transactions(account.id).length,
-    sparkline: mine ? [...engine.series(account.id, monthEnds).slice(0, -1), mine.value] : engine.series(account.id, monthEnds),
+    sparkline: mine ? [...engine.series(account.id, monthEnds).slice(0, -1), myLiveValue(mine, account)] : engine.series(account.id, monthEnds),
     ...(mine ? { live: { at: mine.at, feed: mine.feed, recorded: recorded?.value ?? null, recordedAsOf } } : {}),
     ...(account.institutionId ? { institutionId: account.institutionId } : {}),
     ...(inst ? { institutionName: inst.name } : {}),
     ...(account.companyId ? { companyId: account.companyId } : {}),
+    ...(isJoint(account) ? { ownershipShare: shareOf(account) } : {}),
   };
 }

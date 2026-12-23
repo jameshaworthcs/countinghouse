@@ -1,17 +1,18 @@
 // What a tax year's figures hold in other currencies (docs/FORMULAS.md §2 and §20), one thing a return asks
-// about at a time: what is in none of its boxes, for want of an exchange rate, and what is in them at
-// Settings' one rate, which a return must not rest on unchecked. Read by Self Assessment prep and the
+// about at a time: what is in none of its boxes, for want of an exchange rate, and what is in them at a
+// rate, published for each day or Settings' one, which a return must not rest on unchecked. Read by Self Assessment prep and the
 // return, so neither can show a gap as nothing. Your own figure in a thing's own box settles it on the
 // return, and no other box does; prep reads the records alone (no entries), so nothing settles it there.
 
 import { ACCOUNT_TYPE_META } from '../../shared/accounts';
+import { formatDate } from '../../shared/dates';
 import { notCountedAmounts, type NotCounted } from '../../shared/not-counted';
 import type { Figure, ReturnEntry, Transaction } from '../../shared/schema';
 import type { TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
 import { dividendsOf, incomeRecords, interestBox, interestOf, type Records } from './allowances';
 import { dividendBoxes, foreignDividends } from './foreign-dividends';
-import { ratesUsed, unconverted } from './fx';
+import { fxBookOf, ratesUsed, unconverted, type RateUsed } from './fx';
 import { employerYears, isPayslipFigure, jobSlug } from './sources';
 
 /** What a thing is to a return: income, sales of investments, or a figure that is neither (tax taken off, a relief, a loss). */
@@ -30,16 +31,19 @@ export interface TaxCurrencyItem {
   settle: string;
   /** In none of the year's figures. */
   left: NotCounted[];
-  /** In them at the one rate in Settings. */
-  rates: { currency: string; rate: number }[];
+  /** In them, and the rates they were turned into pounds at. */
+  rates: TaxRate[];
   /** `left` is counted, with the rest of these statements in pounds, but in another box: which part of them it is, is not known. */
   statedBy?: string[];
 }
 
 type Entries = Record<string, ReturnEntry>;
 
-/** The question that has you check a rate, and the rate it was asked of: another rate is asked about again. */
-export const rateKey = (r: { currency: string; rate: number }): string => `q:exchange-rate:${r.currency}:${r.rate}`;
+/** The rates a year's figures rest on; published ones with the name of the year's set of them (`FxBook.setName`). */
+export type TaxRate = Extract<RateUsed, { source: 'fallback' }> | (Extract<RateUsed, { source: 'dated' }> & { set: string });
+
+/** The question that has you check a rate, and the rate (or the year's set of published ones) it was asked of: another is asked about again. */
+export const rateKey = (r: TaxRate): string => `q:exchange-rate:${r.currency}:${r.source === 'dated' ? `dated-${r.set}` : r.rate}`;
 
 /** Everything in another currency the year's return rests on that you have not settled with a figure of your own (`entries`: none for what the records alone give). */
 export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = store.taxReturn(ty.label)?.entries ?? {}): TaxCurrencyItem[] {
@@ -52,7 +56,8 @@ export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = stor
   const add = (item: Pick<TaxCurrencyItem, 'id' | 'what' | 'settle'> & { many?: boolean; group?: CurrencyGroup; notice?: boolean; statedBy?: string[]; settled: boolean }, of: Partial<Records>, left: Partial<Records> = of) => {
     if (item.settled) return;
     const { settled: _settled, ...rest } = item;
-    const found = { left: unconverted(store, left.rows ?? [], left.figures ?? []), rates: ratesUsed(store, of.rows ?? [], of.figures ?? []) };
+    const rates = ratesUsed(store, of.rows ?? [], of.figures ?? []).map((r): TaxRate => (r.source === 'dated' ? { ...r, set: fxBookOf(store).setName(r.currency, ty.start, ty.end) } : r));
+    const found = { left: unconverted(store, left.rows ?? [], left.figures ?? []), rates };
     if (found.left.length || found.rates.length) out.push({ many: false, group: 'income', notice: true, ...rest, ...found });
   };
 
@@ -114,10 +119,17 @@ export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = stor
 }
 
 /** The rates the year's figures rest on, each once, and whether sales are among what they turned into pounds. */
-export function ratesOf(items: readonly TaxCurrencyItem[]): { currency: string; rate: number; sales: boolean }[] {
-  const by = new Map<string, { currency: string; rate: number; sales: boolean }>();
-  for (const i of items) for (const r of i.rates) by.set(r.currency, { ...r, sales: (by.get(r.currency)?.sales ?? false) || i.group === 'sales' });
-  return [...by.values()].sort((a, b) => a.currency.localeCompare(b.currency));
+export function ratesOf(items: readonly TaxCurrencyItem[]): (TaxRate & { sales: boolean })[] {
+  const by = new Map<string, TaxRate & { sales: boolean }>();
+  for (const i of items) {
+    for (const r of i.rates) {
+      const key = rateKey(r);
+      const had = by.get(key);
+      const both = had?.source === 'dated' && r.source === 'dated' ? { ...r, low: Math.min(had.low, r.low), high: Math.max(had.high, r.high), carried: Math.max(had.carried, r.carried) } : r;
+      by.set(key, { ...both, sales: (had?.sales ?? false) || i.group === 'sales' });
+    }
+  }
+  return [...by].sort(([a, x], [b, y]) => x.currency.localeCompare(y.currency) || a.localeCompare(b)).map(([, r]) => r);
 }
 
 /** Something that is in no figure, why, and what to do about it. */
@@ -130,5 +142,18 @@ export const leftOutText = (i: Pick<TaxCurrencyItem, 'what' | 'many' | 'settle' 
 export const notInBox = (i: Pick<TaxCurrencyItem, 'statedBy'>, n: NotCounted): string =>
   i.statedBy ? `${notCountedAmounts(n)}: not in this box but in TR 3 box 4, with the rest of the statement they are in (${i.statedBy.join('; ')}), as ${n.currency} has no exchange rate in Settings.` : `${notCountedAmounts(n)}: not in this box, as ${n.currency} has no exchange rate in Settings.`;
 
-/** What one rate for the whole year means for a return. */
-export const rateText = (r: { currency: string; rate: number; sales?: boolean }): string => `Check the exchange rate: amounts in ${r.currency} are turned into pounds at the one rate in Settings (${r.rate}), whatever their day. A return needs the rate for the day each was paid, or HMRC’s average for the year where its notes allow that.${r.sales ? ' For what you sold, it needs two: what it cost at the rate on the day you bought it, and what it raised at the rate on the day you sold it (HMRC’s CG78310).' : ''}`;
+/** A published rate this many days old still stands for the day: a weekend and a bank holiday or two. */
+const FRESH_RATE_DAYS = 5;
+
+/** What the rates a year's figures were turned into pounds at mean for a return: one for them all, or each day's own. */
+export function rateText(r: TaxRate & { sales?: boolean }): string {
+  const needs = 'A return needs the rate for the day each was paid, or HMRC’s average for the year where its notes allow that.';
+  const sold = r.sales ? ' For what you sold, it needs two: what it cost at the rate on the day you bought it, and what it raised at the rate on the day you sold it (HMRC’s CG78310).' : '';
+  if (r.source === 'fallback') {
+    const at = r.rateDate ? `the first published rate recorded (${r.rate}, for ${formatDate(r.rateDate, { year: true })}), which is after the day they were paid` : `the one rate in Settings (${r.rate}), whatever their day`;
+    return `Check the exchange rate: amounts in ${r.currency} are turned into pounds at ${at}. ${needs}${sold}`;
+  }
+  const at = r.low === r.high ? `${r.low}` : `${r.low} to ${r.high}`;
+  const old = r.carried > FRESH_RATE_DAYS ? ` Some days had no rate of their own: the one used was up to ${r.carried} days older.` : '';
+  return `Check the exchange rates: amounts in ${r.currency} are turned into pounds at the published rate for each one’s own day (${at}).${old} ${needs}${sold}`;
+}

@@ -5,12 +5,13 @@ import { ACCOUNT_TYPE_META, balanceModeOf } from '../../shared/accounts';
 import { AssumptionSet } from '../../shared/assumptions';
 import { addMonths, diffDays, eachMonth, endOfMonth, formatDate, formatMonth, maxDate, minDate, type ISODate } from '../../shared/dates';
 import { fromMinor } from '../../shared/money';
+import { applyShareMinor } from '../../shared/ownership';
 import type { Account } from '../../shared/schema';
 import { taxYearOf, taxYearParams } from '../../shared/uk';
 import type { Store } from '../store';
 import { flows, type FlowTx } from './cashflow';
 import { covers, coveredDays, type Coverage, type Interval } from './coverage';
-import { rowGbp } from './fx';
+import { myRowGbp, rowGbp } from './fx';
 import { payrollPensions } from './payroll-pensions';
 import { jobEndedOn } from './sources';
 
@@ -114,15 +115,22 @@ export function computeBaseline(store: Store, coverage: Coverage, from: ISODate,
   // Contributions to ISAs, the LISA, investment accounts and pensions.
   const ty = taxYearParams(taxYearOf(to));
   const wrappers: WrapperFlow[] = [];
+  // What reached each wrapper from your bank accounts, and how much of that was the other owner's of a
+  // joint account (none, when they are all yours). In your share of the wrapper, as its value is.
   const bankSide = new Map<string, number>();
+  const fromOthers = new Map<string, number>();
   let unassigned = 0;
   for (const a of store.accounts) {
     if (balanceModeOf(a) !== 'ledger' || !a.includeInNetWorth) continue;
     for (const t of store.transactions(a.id)) {
       if (t.amount >= 0 || !inCovered(t.date) || t.date < from || t.date > to) continue;
       const other = t.counterpartyAccountId ? store.account(t.counterpartyAccountId) : undefined;
-      if (other && isWrapper(other)) bankSide.set(other.id, (bankSide.get(other.id) ?? 0) - rowGbp(store, t));
-      else if (!other && t.category === 'investment-transfer') unassigned -= rowGbp(store, t);
+      if (other && isWrapper(other)) {
+        const arrived = -applyShareMinor(rowGbp(store, t), other);
+        const mine = Math.min(arrived, -myRowGbp(store, t));
+        bankSide.set(other.id, (bankSide.get(other.id) ?? 0) + mine);
+        if (arrived > mine) fromOthers.set(other.id, (fromOthers.get(other.id) ?? 0) + arrived - mine);
+      } else if (!other && t.category === 'investment-transfer') unassigned -= myRowGbp(store, t);
     }
   }
   // Pension money from a job's payroll goes on only while the job does: rows that are the payslips'
@@ -148,7 +156,7 @@ export function computeBaseline(store: Store, coverage: Coverage, from: ISODate,
     const endedJobs = [...stoppedJobs].filter(([job]) => payroll.accountOf.get(job) === a.id);
     if (endedJobs.length && txs.some((t) => stopped.has(t.id) && t.date >= from && t.date <= to))
       notes.push(`Not continued: the money from ${endedJobs.map(([job, on]) => `${store.employment(job)?.employer ?? job}’s payroll, which ended on ${formatDate(on)}`).join(' and ')}`);
-    const sum = (cats: string[]) => inPeriod.filter((t) => t.category && cats.includes(t.category)).reduce((s, t) => s + rowGbp(store, t), 0);
+    const sum = (cats: string[]) => inPeriod.filter((t) => t.category && cats.includes(t.category)).reduce((s, t) => s + myRowGbp(store, t), 0);
     const own = sum(['contribution']);
     const employer = sum(['employer-contribution']);
     const relief = sum(['tax-relief']);
@@ -159,6 +167,11 @@ export function computeBaseline(store: Store, coverage: Coverage, from: ISODate,
     if (bank > 0) {
       personal = bank / 100 / periodMonths;
       notes.push('Paid in: payments from your bank accounts to it');
+      const others = fromOthers.get(a.id) ?? 0;
+      if (others) {
+        external += others / 100 / periodMonths;
+        notes.push('Part of what a joint account pays in is its other owner’s');
+      }
     } else if (own > 0 && months > 0) {
       if (payrollFunded(a)) {
         external += own / 100 / months;

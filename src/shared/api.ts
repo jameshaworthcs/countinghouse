@@ -94,6 +94,28 @@ export interface AccountSummary {
   live?: LiveFigure;
   /** A company's own account (`Account.companyId`): never in your estate or any personal figure. */
   companyId?: string;
+  /** Held jointly: how much of it is yours (0.5 for half). `balance` is the whole account's; `balanceGBP` and `sparkline` are your share. */
+  ownershipShare?: number;
+}
+
+/**
+ * What of a foreign investment's gain in pounds it made itself, and what exchange rates did
+ * (docs/FORMULAS.md §12, "Growth and exchange rates"): `underlying` + `currency` is `total` to the penny.
+ */
+export interface GainAttribution {
+  /** Its gain in its own currency, at the opening rate. */
+  underlying: number;
+  /** The rest: what it holds now, and each payment since, at a different rate from the opening one. */
+  currency: number;
+  /** The account's `growth` when what went in is known; else its gain since its first valuation. */
+  total: number;
+  /** Pounds for one unit of the account's currency at each end. */
+  openingRate: number;
+  closingRate: number;
+  /** `dated`: every rate used was published for its day. `fallback`: some were not (then `currency` may say less than it should). */
+  rateSource: 'dated' | 'fallback';
+  from: string;
+  to: string;
 }
 
 /** A company's own accounts, for the Accounts page's group of them (GET /api/company-accounts). */
@@ -687,6 +709,10 @@ export interface InvestmentAccountSummary {
   charges: { annual: number; drag: number; horizonYears: number; rate: number };
   lisa?: { bonusToDate: number | null; penaltyAdjustedValue: number | null; penaltyFreeFrom: string | null };
   pension?: { accessDate: string | null };
+  /** An account in another currency: how its gain in pounds splits between the investment and exchange rates. */
+  attribution?: GainAttribution;
+  /** Held jointly: how much of it is yours. Every figure here is your share. */
+  ownershipShare?: number;
 }
 
 export interface InvestmentsResponse {
