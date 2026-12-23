@@ -159,6 +159,11 @@ describe('a file with a page left out', () => {
     expect(readIiTransactions(blank)).toBeNull();
     expect(readIiTransactions(blank, new Set([2]))).toBeNull();
     expect(readIiTransactions(blank, new Set())!.accounts[0]!.transactions).toHaveLength(4);
+    // One with its number, and its rows as a picture.
+    const numberOnly = `${numbered([ROWS, 'Page 1 of 2'])}Page 2 of 2\n\f`;
+    expect(readIiTransactions(numberOnly, new Set([2]))).toBeNull();
+    expect(readIiTransactions(numberOnly)).toBeNull();
+    expect(readIiTransactions(numberOnly, new Set())!.accounts[0]!.transactions).toHaveLength(4);
   });
 });
 

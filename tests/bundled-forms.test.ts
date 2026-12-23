@@ -6,9 +6,11 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readHmrcForm } from '../src/server/ingest/govuk';
+import { payByEmployer } from '../src/server/analytics/sources';
+import { readGovUkPage, readHmrcForm } from '../src/server/ingest/govuk';
 import { readPayslipPage } from '../src/server/ingest/payslips';
 import { ExtractionSchema } from '../src/shared/schema';
+import { taxYear } from '../src/shared/uk';
 import { importing, type Importing } from './importing';
 import { linedPdf } from './pdf';
 
@@ -79,6 +81,40 @@ describe('P60s', () => {
     expect(form(pages(), pictures)).toBeNull();
   });
 
+  // A P60 with no student loan has no "£" on it: only pounds with their pence in a box of their own.
+  const BOXED = OTHER_P60.replace(/ Student Loan deductions.*\n/, '');
+  const OTHER_TITLE = (title: string) => changed(BOXED, ['P60 End of Year Certificate', title]);
+  it.each<[string, () => string[]]>([
+    ['its total’s label over two lines', () => [P60, changed(BOXED, [' Total for year   ', ' Total for\n year            '])]],
+    ['its total for the “tax year”', () => [P60, changed(BOXED, ['Total for year    ', 'Total for tax year'])]],
+    ['its total under another name', () => [P60, changed(BOXED, ['Total for year', 'Year total    '])]],
+    ['its title over two lines, beside a P45', () => [P45, OTHER_TITLE('P60\nEnd of Year\nCertificate')]],
+    ['no amounts that can be read, only its boxes', () => [P60, 'P60\n In this employment\n see the page sent by post\n']],
+  ])('one with %s is not taken for a page of words', (_what, pages) => {
+    expect(form(pages())).toBeNull();
+    expect(form(pages().reverse())).toBeNull();
+  });
+
+  it('one beside a payslip is found by its title, however that is set', () => {
+    for (const title of ['P60\nEnd of Year\nCertificate', 'P60 End of  Year  Certificate']) {
+      expect(slips([SLIP, OTHER_TITLE(title)])).toBeNull();
+      expect(slips([OTHER_TITLE(title), SLIP])).toBeNull();
+    }
+  });
+
+  it('one beside HMRC’s own page is not left out for it', () => {
+    const page = fixture('govuk/taxable-income-employer.raw.txt');
+    expect(readGovUkPage(pdf([page]))).not.toBeNull();
+    for (const other of [P60, P45]) expect(readGovUkPage(pdf([page, other]))).toBeNull();
+  });
+
+  it('the same one with its employer’s name written another way is one', () => {
+    for (const name of ['Larchwood Data Limited', 'LARCHWOOD DATA LTD']) expect([name, said(form([P60, changed(P60, ['Larchwood Data Ltd', name])]))]).toEqual([name, ONE]);
+    // One PAYE scheme under two names, or a copy without its reference: which it is cannot be told.
+    expect(form([P60, changed(P60, ['Larchwood Data Ltd', 'Larch Holdings Ltd'])])).toBeNull();
+    expect(form([P60, changed(P60, ['123 / AB456', ''])])).toBeNull();
+  });
+
   it('a blank back, or a page of notes, changes nothing; with no word on its pictures, the model reads it', () => {
     expect(said(form([P60, '\n', 'Please keep this certificate in a safe place. You cannot get a copy.\n']))).toEqual(ONE);
     const { layout, raw } = pdf([P60, '\n']);
@@ -106,6 +142,37 @@ describe('a P60’s National Insurance', () => {
 
   it('is found though the form’s own words name it elsewhere', () => {
     expect(said(form([changed(P60, ['Tax year to 5 April 2026', 'Tax year to 5 April 2026\n It helps you check your employer deducts the right rate of National Insurance contributions.'])]))![2]).toEqual(['Larchwood Data Ltd', 'national_insurance', 1394.4]);
+  });
+});
+
+describe('a P60’s student and postgraduate loans', () => {
+  const LINE = ' Student Loan deductions in this employment (whole £s only)                 £ 245';
+  const loans = (...lines: string[]) => form([changed(P60, [LINE, lines.join('\n')])])?.figures.filter((f) => f.kind === 'student_loan_deducted').map((f) => [f.label, f.amount]) ?? null;
+  const [student, postgraduate] = [['Student Loan deductions', 245], ['Postgraduate Loan deductions', 60]];
+  it.each<[string, string[], unknown]>([
+    ['one line', [' Student Loan deductions £ 245      Postgraduate Loan deductions £ 60'], [student, postgraduate]],
+    ['one line, with the form’s words', [' Student Loan deductions (whole £s only) £ 245   Postgraduate Loan deductions (whole £s only) £ 60'], [student, postgraduate]],
+    ['two lines', [LINE, ' Postgraduate Loan deductions in this employment (whole £s only)            £ 60'], [student, postgraduate]],
+    ['the line under its label', [' Student Loan deductions in this employment', ' (whole £s only)                                     £ 245'], [student]],
+    ['a line with an empty box', [' Student Loan deductions (whole £s only)   £ ', ' Postgraduate Loan deductions (whole £s only)   £ 60'], [postgraduate]],
+    ['empty boxes', [' Student Loan deductions in this employment (whole £s only)                 £'], []],
+    ['a line with its pence', [' Student Loan deductions   £ 1,245 00'], [['Student Loan deductions', 1245]]],
+  ])('are both read from %s', (_what, lines, expected) => {
+    expect(loans(...lines)).toEqual(expected);
+  });
+
+  it.each<[string, string[]]>([
+    ['a refund', [' Student Loan deductions in this employment (whole £s only)                 £ 245 R']],
+    ['a refund of one of two', [' Student Loan deductions £ 245      Postgraduate Loan deductions £ 60 R']],
+    ['pence', [' Student Loan deductions in this employment (whole £s only)                 £ 245.50']],
+    ['amounts under two labels on one line', [' Student Loan deductions      Postgraduate Loan deductions', '                £ 245                               £ 60']],
+    ['words beside the amount under it', [' Student Loan deductions', ' taken from your pay          £ 245']],
+    ['words where the amount goes', [' Student Loan deductions   see note 2']],
+    ['another name', [' Student Loan (Plan 2) repaid   £ 245']],
+    ['two of one kind', [LINE, LINE]],
+    ['its label over two lines', [' Student Loan', ' deductions                    £ 245']],
+  ])('with %s leave the form to the model, never a figure short', (_what, lines) => {
+    expect(loans(...lines)).toBeNull();
   });
 });
 
@@ -206,6 +273,16 @@ describe.skipIf(!hasPoppler)('uploaded', () => {
     const left = await app.upload('p45s.pdf', file([P45, OTHER_P45]));
     expect(left.draft!.hmrc).toHaveLength(2);
     expect(app.asked).toEqual([]);
+  });
+
+  it('a P60 and its reissue, with the employer’s name written another way, come to one year’s pay', async () => {
+    app = await importing([]);
+    const stamp = '2026-01-01T00:00:00+00:00';
+    await app.store.setEmployments([{ id: 'larchwood', employer: 'Larchwood Data Ltd', aliases: [], payeReference: '123/AB456', payrollNumbers: ['50021'], owed: [], pensionArrangements: [], createdBy: 'owner', createdAt: stamp, updatedAt: stamp }]);
+    const r = await app.upload('p60.pdf', file([P60, changed(P60, ['Larchwood Data Ltd', 'Larchwood Data Limited'])]));
+    expect(app.svc.readiness(r)).toEqual({ ready: true, reasons: [] });
+    await app.svc.commit(r.id);
+    expect((['gross_pay', 'national_insurance'] as const).map((k) => payByEmployer(app!.store, taxYear(2025), k).map((x) => x.amount))).toEqual([[30000], [1394.4]]);
   });
 
   it('beside a page that is a picture go to the model, whole', async () => {

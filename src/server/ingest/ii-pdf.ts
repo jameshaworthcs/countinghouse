@@ -282,9 +282,8 @@ function emptyPage(layout: string): Extraction | null {
 export function readIiTransactions(layout: string, pictures?: ReadonlySet<number>): Extraction | null {
   const empty = emptyPage(layout);
   if (empty) return pictures?.size === 0 ? empty : null;
-  // Each page ends with a form feed. A page with no words on it is one still: its rows could be a picture.
+  // Each page ends with a form feed: one with no words on it is a page still.
   const texts = layout.replace(/\f[^\S\f]*$/, '').split('\f');
-  if (texts.some((t, i) => !t.trim() && (!pictures || pictures.has(i + 1)))) return null;
   let header: PageHeader | null = null;
   let headerLines: string[] = [];
   const pages: Page[] = [];
@@ -330,6 +329,8 @@ export function readIiTransactions(layout: string, pictures?: ReadonlySet<number
       if (own && value !== null) stated.push({ opening: /^opening/i.test(own[1]!), balance: toMinor(value) });
       else out.push({ more: tokens });
     }
+    // A page with no row on it, whatever else it says (its number), can have them as a picture.
+    if (!out.some((l) => 'row' in l) && (!pictures || pictures.has(p + 1))) return null;
     pages.push({ lines: out, places: heads?.places });
   }
   const cells = placeWrapped(pages);

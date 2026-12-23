@@ -22,8 +22,8 @@ import { diffDays, formatDate, makeDate, type ISODate } from '../../shared/dates
 import { formatMoney } from '../../shared/money';
 import { ExtractionSchema, type Extraction, type ExtractedFigure, type ExtractedHmrc } from '../../shared/schema';
 import { taxYearOf, taxYear as makeTaxYear } from '../../shared/uk';
-import { payeReference } from '../analytics/sources';
-import { eachForm, timesOn, together, withoutCopies } from './bundle';
+import { payeReference, payerKey } from '../analytics/sources';
+import { eachForm, KINDS, timesOn, together, withoutCopies } from './bundle';
 
 /** Bump when a reader changes what it reads. */
 export const GOVUK_ENGINE_VERSION = 'govuk-2';
@@ -456,6 +456,40 @@ function niLines(rows: readonly string[]): NiLine[] | null {
   return out;
 }
 
+const LOAN = /\b(Student|Postgraduate)\s+Loans?(?:\s*\(?PGL\)?)?(?:\s+deductions?)?\b/gi;
+/** What starts another part of a P60: an amount on its line is that part's. */
+const OTHER_PART = /\b(?:PAYE reference|employer|employee|(?:student|postgraduate) loan|statutory|certificate|final tax code|name|address|works|payroll|National Insurance)\b/i;
+
+/**
+ * What a P60 says was taken for a Student Loan and a Postgraduate Loan, each in whole pounds beside its label or
+ * alone on the line under it. Null when either is printed in a way this does not read (a refund, "R",
+ * pence, two of one kind, words with a number under it), as leaving it out would lose it; an empty box is none.
+ */
+function loanDeductions(rows: readonly string[]): { label: string; amount: number }[] | null {
+  const out: { label: string; amount: number }[] = [];
+  const amountIn = (text: string): number | null | undefined => {
+    // The form's own words: "in this employment (whole £s only)".
+    const rest = text.replace(/\bin this (?:employment|job)\b/gi, ' ').replace(/\(?\s*whole\s*£\s*s?\s*only\s*\)?/gi, ' ').replace(/[:.…]+(?=\s|$)/g, ' ').trim();
+    if (!/\d/.test(rest)) return undefined;
+    const m = /^£?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:(?:\.|\s+)00)?$/.exec(rest);
+    return m ? Number(m[1]!.replace(/,/g, '')) : null;
+  };
+  for (const [i, row] of rows.entries()) {
+    const labels = [...row.matchAll(LOAN)];
+    for (const [k, m] of labels.entries()) {
+      let amount = amountIn(row.slice(m.index + m[0].length, labels[k + 1]?.index));
+      if (amount === undefined) {
+        const under = rows.slice(i + 1).find((l) => l.trim());
+        // Of two labels on one line, whose an amount under them is cannot be told.
+        if (under && !OTHER_PART.test(under.replace(/\bin this (?:employment|job)\b/gi, ' '))) amount = labels.length === 1 ? amountIn(under) : /\d/.test(under) ? null : undefined;
+      }
+      if (amount === null) return null;
+      if (amount !== undefined) out.push({ label: `${m[1]![0]!.toUpperCase()}${m[1]!.slice(1).toLowerCase()} Loan deductions`, amount });
+    }
+  }
+  return new Set(out.map((l) => l.label)).size === out.length ? out : null;
+}
+
 /**
  * A P60. "In previous employment(s)" and "In this employment" must come to "Total for year", for pay and
  * for tax. The figures are this employment's: another's are on its own P45 or P60.
@@ -464,7 +498,7 @@ export function readP60(page: PageText): Extraction | null {
   const rows = plainForm(page.layout);
   const text = rows.join('\n');
   const year = /\bto 5 April\s*,?\s*(\d{4})\b/i.exec(text);
-  if (!/\bP60\b/.test(text) || !/End of Year Certificate/i.test(text) || !year) return null;
+  if (!/\bP60\b/.test(text) || !KINDS.p60.test(text) || !year) return null;
   const row = (label: RegExp) => {
     const line = rows.find((l) => label.test(l));
     return line === undefined ? undefined : formAmounts(line.slice(label.exec(line)!.index + label.exec(line)![0].length));
@@ -480,12 +514,8 @@ export function readP60(page: PageText): Extraction | null {
   if (!isName(employer)) return null;
   const ref = /(\d{3})\s*\/\s*([A-Z0-9]{1,10})\b/.exec(rows.find((l) => /PAYE reference/i.test(l)) ?? '') ?? /(\d{3})\s*\/\s*([A-Z0-9]{1,10})\b/.exec(underLabel(rows, /(?:employer )?PAYE reference/i) ?? '');
   const code = FORM_CODE.exec(/(?:final )?tax code\s*:?\s*(.*)$/im.exec(rows.find((l) => /final tax code/i.test(l)) ?? '')?.[1] ?? '');
-  const loans = rows.flatMap((l) => {
-    const m = /\b(Student|Postgraduate) Loan deductions\b.*?£?\s*([\d,]+)(?:(?:\.|\s+)00)?\s*$/i.exec(l);
-    return m ? [{ label: `${m[1]} Loan deductions`, amount: Number(m[2]!.replace(/,/g, '')) }] : [];
-  });
-  // One line for each kind of loan: two of one kind are not both this job's.
-  if (new Set(loans.map((l) => l.label)).size !== loans.length) return null;
+  const loans = loanDeductions(rows);
+  if (!loans) return null;
   const taxYear = yearLabel(Number(year[1]) - 1);
   const base = { currency: 'GBP', periodStart: null, periodEnd: null, taxYear, payer: employer, payerReference: ref ? payeReference(`${ref[1]}/${ref[2]}`) ?? null : null, accountLast4: null, taxCode: null, work: null };
   const figures: ExtractedFigure[] = [
@@ -666,9 +696,11 @@ export function readSa302(page: PageText): Extraction | null {
 /** Each P60: one from each job, or for each year. The same one printed again is counted once. */
 function readP60s(text: PageText): Extraction | null {
   const all = eachForm(text, 'p60', timesOn(/\bTotal for (?:the )?year\b/i), readP60);
-  // Two of one job and year must agree in everything they say.
-  const forms = all && withoutCopies(all, (e) => [e.institutionName?.toLowerCase(), e.figures[0]!.payerReference, e.figures[0]!.taxYear].join('|'));
-  return forms && together(forms, all.length);
+  // Two of one job and year must agree in every figure and code, however the employer's name is written.
+  const forms = all && withoutCopies(all, (e) => [payerKey(e.institutionName ?? undefined), e.figures[0]!.taxYear].join('|'), (e) => JSON.stringify([e.figures.map((f) => [f.kind, f.label, f.amount, f.taxCode, f.payerReference]), e.printed]));
+  // One PAYE scheme under two names in a year is one job renamed, or two: which cannot be told here.
+  const schemes = (forms ?? []).flatMap((e) => (e.figures[0]!.payerReference ? [`${e.figures[0]!.payerReference}|${e.figures[0]!.taxYear}`] : []));
+  return forms && new Set(schemes).size === schemes.length ? together(forms, all.length) : null;
 }
 
 /**
@@ -716,7 +748,10 @@ const READERS = [taxableIncomeFromEmployer, yearTaxableIncome, employmentDetails
 
 /** Read a gov.uk page from HMRC's services, or null when it is not one this knows. */
 export function readGovUkPage(page: PageText): Extraction | null {
-  if (!/GOV\.UK|tax\.service\.gov\.uk|account\.hmrc\.gov\.uk|HM Revenue & Customs/i.test(`${page.raw}\n${page.layout}`)) return null;
+  const text = `${page.raw}\n${page.layout}`;
+  if (!/GOV\.UK|tax\.service\.gov\.uk|account\.hmrc\.gov\.uk|HM Revenue & Customs/i.test(text)) return null;
+  // Not one with a form printed beside it, which would be left out unsaid.
+  if (KINDS.p60.test(text) || KINDS.p45.test(text)) return null;
   for (const read of READERS) {
     const e = read(page);
     if (e) return e;
