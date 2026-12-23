@@ -16,6 +16,7 @@ import type { WithNotCounted } from '../../shared/not-counted';
 import { compareValues, parseSortParam, type SortValue } from '../../shared/sort';
 import { providerFitsTask, TASKS, type TaskKind } from '../../shared/tasks';
 import {
+  AccountSchema,
   AccountTypeSchema,
   CategorySchema,
   CurrencySchema,
@@ -96,6 +97,8 @@ const NewAccountBody = z.object({
   maturesOn: ISODateSchema.optional(),
   /** The company (companies.json) it belongs to: a company's own account, never in your estate. */
   companyId: SlugSchema.optional(),
+  /** Held jointly: how much of it is yours (0.5 for half). Never on a company's account: the store refuses it. */
+  ownershipShare: AccountSchema.shape.ownershipShare,
   /** Optional opening balance recorded as a manual snapshot. */
   balance: MoneySchema.optional(),
   balanceDate: ISODateSchema.optional(),
@@ -118,6 +121,8 @@ const AccountPatch = NewAccountBody.omit({ id: true, balance: true, balanceDate:
     continues: z.object({ accountId: SlugSchema, from: ISODateSchema }).optional().nullable(),
     /** null: yours again, not a company's. */
     companyId: SlugSchema.optional().nullable(),
+    /** null, or 1: all yours again. */
+    ownershipShare: AccountSchema.shape.ownershipShare.nullable(),
   });
 
 const ManualBalance = z.object({
@@ -297,7 +302,7 @@ export function filterTransactions(ctx: Pick<AppContext, 'store'>, q: Record<str
     if (q.transfers === 'only' && !(t.transferGroup || cats.kindOf(t.category) === 'transfer')) return false;
     if (min !== undefined || max !== undefined) {
       // The bounds are pounds, whatever the account is in; an amount with no exchange rate is in no range of them.
-      const pence = gbpMinor(t, ctx.store.account(t.accountId), ctx.store.settings);
+      const pence = gbpMinor(t, ctx.store.account(t.accountId), ctx.store);
       if (pence === null) return false;
       if (min !== undefined && Math.abs(pence) < toMinor(min)) return false;
       if (max !== undefined && Math.abs(pence) > toMinor(max)) return false;
@@ -380,6 +385,7 @@ export function dataRoutes(ctx: AppContext): Hono {
       // A company's account is never in your estate: given as true, the store refuses it (a 400).
       includeInNetWorth: body.includeInNetWorth ?? (body.companyId ? false : ACCOUNT_TYPE_META[body.type].defaultInNetWorth),
       ...(body.companyId ? { companyId: body.companyId } : {}),
+      ...(body.ownershipShare !== undefined && body.ownershipShare !== 1 ? { ownershipShare: body.ownershipShare } : {}),
       createdAt: stamp,
       updatedAt: stamp,
       ...(institutionId ? { institutionId } : {}),
@@ -442,6 +448,7 @@ export function dataRoutes(ctx: AppContext): Hono {
     const body = await readJson(c, AccountPatch);
     const { institutionName, ...rest } = body;
     const merged = { ...account, ...applyNulls(rest) } as Record<string, unknown>;
+    if (merged.ownershipShare === 1) merged.ownershipShare = undefined;
     for (const [k, v] of Object.entries(merged)) if (v === undefined) delete merged[k];
     // A closing date closes the account, and clearing it opens it again, unless the status is given.
     if (body.closedOn !== undefined && body.status === undefined) merged.status = body.closedOn ? 'closed' : 'open';
