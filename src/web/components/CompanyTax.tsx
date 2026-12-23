@@ -570,7 +570,7 @@ function PeriodsCard({ periods, current, next, onPick }: { periods: CtPeriodRow[
                   <button type="button" className="text-left text-accent-ink hover:underline" onClick={() => onPick(p.end)} aria-current={p.end === current ? 'true' : undefined}>
                     {formatSpan(p.start, p.end)}
                   </button>
-                  <div className="text-[12px] text-ink-3">
+                  <div className="text-xs text-ink-2">
                     {p.phase === 'pre-trading' ? 'before the trade started' : 'trading'}
                     {p.end === next ? ' · next' : ''}
                     <span className="sm:hidden"> · CT600 due {formatDate(p.returnDue)}</span>

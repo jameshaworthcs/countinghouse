@@ -266,7 +266,7 @@ export function GoalsCard() {
       {!d ? (
         <Loading />
       ) : d.goals.length === 0 ? (
-        <EmptyState title="No goals yet">A house deposit from your LISA and savings, an emergency fund of a few months’ spending, or any amount by a date: see when you get there at your recent pace.</EmptyState>
+        <EmptyState compact title="No goals yet">A house deposit from your LISA and savings, an emergency fund of a few months’ spending, or any amount by a date: see when you get there at your recent pace.</EmptyState>
       ) : (
         <div className={cn('flex flex-col gap-5', q.isFetching && 'opacity-70')}>
           {d.goals.map((g) => (
