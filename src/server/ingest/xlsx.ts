@@ -4,17 +4,24 @@
 //
 // A spreadsheet that is not a list of payments (a timesheet, a form, a sheet a month) is read by
 // Claude instead, from `workbookText`: every sheet's cells as text, the only thing sent.
+//
+// SheetJS can be made to run for hours or out of memory by a small file, and nothing on this thread
+// could stop it. So the server reads through `sheetRowsSafe` and `workbookSheetsSafe`, which do it in a
+// process of its own (xlsx-worker.ts) with a deadline and a memory limit. Not a worker thread: one that
+// runs out of memory can end the whole process, whatever its `resourceLimits`. `sheetRows` and
+// `workbookSheets` are what that process runs: do not call them in the server's own.
+//
+// Node runs the worker by stripping its types, without tsx: nothing here may need more than that (no
+// enums or parameter properties, and `.ts` on an import of our own).
 
-import { inflateRawSync } from 'node:zlib';
+import { fork } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { crc32, inflateRawSync } from 'node:zlib';
 import * as XLSX from 'xlsx';
 
 export const XLSX_ENGINE_VERSION = 'xlsx-1';
 
-/**
- * The most a spreadsheet may hold. Far more than any statement, and little enough that reading one
- * holds the server up for seconds at worst: it is read on the main thread, and an import that was
- * being read when the server stopped is read again when it starts.
- */
+/** The most a spreadsheet may hold: far more than any statement, and a few seconds' reading at worst. */
 export const SHEET_LIMITS = {
   /** Cells with a value, over the whole workbook. */
   cells: 300_000,
@@ -24,7 +31,7 @@ export const SHEET_LIMITS = {
   columns: 512,
   /** Characters of text over the whole workbook (one long shared string can be named by every cell). */
   text: 20_000_000,
-  /** The .xlsx (a zip) once unpacked. */
+  /** The .xlsx (a zip) once unpacked, or any other file as it is. */
   unpackedBytes: 64 * 1024 * 1024,
 };
 
@@ -53,41 +60,124 @@ function cellText(cell: XLSX.CellObject | undefined): string {
 
 // raw: text cells stay text. Without it SheetJS reads "01/09/2026" in an HTML table as 9 January
 // (US order); the CSV profiles read it day first, as a UK bank means it.
-const readBook = (bytes: Uint8Array, shown = false) => {
-  checkUnpackedSize(bytes);
-  return XLSX.read(bytes, { type: 'buffer', raw: true, cellDates: false, cellNF: true, cellText: shown, dense: false });
-};
+// cellFormula: formulas are never used, only the values saved with them. Reading them, SheetJS copies a
+// shared one out for every cell that shares it, and looks through every array formula at each cell.
+const readBook = (bytes: Uint8Array, shown = false) =>
+  XLSX.read(unpacked(bytes), { type: 'buffer', raw: true, cellDates: false, cellNF: true, cellFormula: false, cellText: shown, dense: false });
 
 const tooBig = (what: string) => new Error(`This spreadsheet is too big to read: ${what}. Export a shorter period, or save it as a CSV, and upload that.`);
+const damaged = (what: string) => new Error(`This spreadsheet is damaged (${what}). Download or export it again, or save it as a CSV, and upload that.`);
+
+const LOCAL_HEADER = 0x04034b50;
+const DIRECTORY_ENTRY = 0x02014b50;
+const DIRECTORY_END = 0x06054b50;
+/** What a zip writes for a number kept elsewhere (zip64, for files past 4 GB). */
+const ELSEWHERE = 0xffffffff;
 
 /**
- * An .xlsx is a zip, and a small one can unpack to gigabytes. Each part is unpacked once with a cap on
- * its size (what the zip says its sizes are is not believed), before SheetJS unpacks them with none.
+ * An .xlsx is a zip, and SheetJS trusts it: a damaged part can keep its unpacking going for ever, and a
+ * small one can unpack to gigabytes. So every part is unpacked here, by Node and up to a limit, and SheetJS
+ * is given a zip of the same parts with nothing left to unpack. What was checked is what it reads. A zip
+ * that is not exactly what its directory says (counts, signatures, names, sizes, checksums) is refused.
+ * Any other file (.xls, an HTML table) is given back as it is.
  */
-function checkUnpackedSize(bytes: Uint8Array): void {
+function unpacked(bytes: Uint8Array): Uint8Array {
   const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  // "PK\x03\x04"; anything else (.xls, an HTML table) is not packed.
-  if (buf.length < 22 || buf.readUInt32LE(0) !== 0x04034b50) return;
   const limit = SHEET_LIMITS.unpackedBytes;
-  const end = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
-  if (end < 0 || end + 22 > buf.length) return;
-  const entries = buf.readUInt16LE(end + 10);
-  let left = limit;
-  let at = buf.readUInt32LE(end + 16);
-  for (let i = 0; i < entries && at + 46 <= buf.length && buf.readUInt32LE(at) === 0x02014b50; i++) {
-    const method = buf.readUInt16LE(at + 10);
-    const local = buf.readUInt32LE(at + 42);
-    at += 46 + buf.readUInt16LE(at + 28) + buf.readUInt16LE(at + 30) + buf.readUInt16LE(at + 32);
-    if (method !== 8 || local + 30 > buf.length) continue;
-    const data = buf.subarray(local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28));
-    try {
-      left -= inflateRawSync(data, { maxOutputLength: Math.max(left, 1) }).length;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') left = -1;
-      // Anything else is a damaged file: SheetJS says so.
-    }
-    if (left < 0) throw tooBig(`it unpacks to more than ${limit / 1024 / 1024} MB`);
+  const limitText = `more than ${limit / 1024 / 1024} MB`;
+  // As SheetJS knows a zip: "PK" and any two low bytes, not only a first part's signature.
+  if (!(buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2]! < 9 && buf[3]! < 9)) {
+    if (buf.length > limit) throw tooBig(`it is ${limitText}`);
+    return bytes;
   }
+
+  // The last one there is, as SheetJS takes it.
+  const end = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (end < 0 || end + 22 > buf.length || buf.readUInt32LE(end) !== DIRECTORY_END) throw damaged('it has no list of its parts');
+  const [here, count, size, start] = [buf.readUInt16LE(end + 8), buf.readUInt16LE(end + 10), buf.readUInt32LE(end + 12), buf.readUInt32LE(end + 16)];
+  if (buf.readUInt32LE(end + 4) !== 0 || here !== count || count === 0 || count === 0xffff) throw damaged('it says two things about how many parts it has');
+  if (start + size > end) throw damaged('the list of its parts is not where it says');
+
+  const parts: { name: Buffer; data: Buffer }[] = [];
+  const names = new Set<string>();
+  const taken: [number, number][] = [];
+  let left = limit;
+  let at = start;
+  for (let i = 0; i < count; i++) {
+    if (at + 46 > start + size || buf.readUInt32LE(at) !== DIRECTORY_ENTRY) throw damaged('the list of its parts is cut short');
+    const [flags, method] = [buf.readUInt16LE(at + 8), buf.readUInt16LE(at + 10)];
+    const [crc, packed, plain, local] = [buf.readUInt32LE(at + 16), buf.readUInt32LE(at + 20), buf.readUInt32LE(at + 24), buf.readUInt32LE(at + 42)];
+    const name = buf.subarray(at + 46, at + 46 + buf.readUInt16LE(at + 28));
+    at += 46 + name.length + buf.readUInt16LE(at + 30) + buf.readUInt16LE(at + 32);
+    if (at > start + size) throw damaged('the list of its parts is cut short');
+    const key = name.toString('latin1');
+    if (names.has(key)) throw damaged('it has two parts of one name');
+    names.add(key);
+
+    if (local + 30 > start || buf.readUInt32LE(local) !== LOCAL_HEADER) throw damaged('a part is not where the list says');
+    if (flags & 0x2041) throw new Error('This spreadsheet has a password. Save it without one, or as a CSV, and upload that.');
+    const from = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    const same = (field: number, listed: number) => {
+      const own = buf.readUInt32LE(local + field);
+      // Left at 0 when the sizes follow the part (flag 8), and kept in an extra field by a zip64 writer.
+      return own === listed || own === ELSEWHERE || (own === 0 && Boolean(flags & 8));
+    };
+    if (buf.readUInt16LE(local + 8) !== method || !buf.subarray(local + 30, local + 30 + buf.readUInt16LE(local + 26)).equals(name) || !same(18, packed) || !same(22, plain)) throw damaged('a part is not what the list says');
+    if (from + packed > start) throw damaged('a part runs past its end');
+    taken.push([local, from + packed]);
+
+    const raw = buf.subarray(from, from + packed);
+    let data: Buffer;
+    if (method === 0) data = raw;
+    else if (method === 8) {
+      try {
+        data = inflateRawSync(raw, { maxOutputLength: Math.max(left, 1) });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') throw tooBig(`it unpacks to ${limitText}`);
+        throw damaged('a part cannot be unpacked');
+      }
+    } else throw damaged('a part is packed in a way spreadsheets are not');
+    if ((left -= data.length) < 0) throw tooBig(`it unpacks to ${limitText}`);
+    // A checksum of 0 is one that was never written: no real part has it.
+    if (data.length !== plain || (crc !== 0 && crc32(data) !== crc)) throw damaged('a part is not what was saved');
+    parts.push({ name, data });
+  }
+  if (at !== start + size) throw damaged('the list of its parts is longer than it says');
+  taken.sort(([a], [b]) => a - b);
+  if (taken.some(([from], i) => i > 0 && from < taken[i - 1]![1])) throw damaged('two of its parts overlap');
+  return storedZip(parts);
+}
+
+/** A zip of these parts as they are, none of them packed. */
+function storedZip(parts: { name: Buffer; data: Buffer }[]): Buffer {
+  const files: Buffer[] = [];
+  const directory: Buffer[] = [];
+  let offset = 0;
+  for (const { name, data } of parts) {
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(LOCAL_HEADER, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(DIRECTORY_ENTRY, 0);
+    entry.writeUInt32LE(data.length, 20);
+    entry.writeUInt32LE(data.length, 24);
+    entry.writeUInt16LE(name.length, 28);
+    entry.writeUInt32LE(offset, 42);
+    files.push(local, name, data);
+    directory.push(entry, name);
+    offset += 30 + name.length + data.length;
+  }
+  const list = Buffer.concat(directory);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(DIRECTORY_END, 0);
+  end.writeUInt16LE(parts.length, 8);
+  end.writeUInt16LE(parts.length, 10);
+  end.writeUInt32LE(list.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...files, list, end]);
 }
 
 interface FilledCell {
@@ -125,11 +215,19 @@ function filledRows(ws: XLSX.WorkSheet, name: string, spent: { cells: number; te
   return { first: range.s.c, rows };
 }
 
+/** A sheet's table: its rows as text, the sheet's name, and every sheet with a table. */
+export interface SheetTable {
+  rows: string[][];
+  sheet: string;
+  sheets: string[];
+}
+
 /**
  * The rows of the workbook's first sheet with a table in it (two rows or more with text), or of the
- * sheet named, each cell as text. Empty rows are dropped, as the CSV reader drops them.
+ * sheet named, each cell as text. Empty rows are dropped, as the CSV reader drops them. In the worker
+ * process only: elsewhere, `sheetRowsSafe`.
  */
-export function sheetRows(bytes: Uint8Array, only?: string): { rows: string[][]; sheet: string; sheets: string[] } {
+export function sheetRows(bytes: Uint8Array, only?: string): SheetTable {
   const wb = readBook(bytes);
   const tables: { name: string; rows: string[][] }[] = [];
   const spent = { cells: 0, text: 0 };
@@ -175,7 +273,7 @@ export interface Sheet {
 
 const MONEY_FORMAT = /[£$€¥]|\[\$[^\]]*\]/;
 
-/** Every sheet with two rows or more of text, cell by cell. */
+/** Every sheet with two rows or more of text, cell by cell. In the worker process only: elsewhere, `workbookSheetsSafe`. */
 export function workbookSheets(bytes: Uint8Array): Sheet[] {
   const wb = readBook(bytes, true);
   const out: Sheet[] = [];
@@ -231,4 +329,100 @@ export function looksLikeLedger(suggestion: { confident: boolean; profile: { col
   const c = suggestion.profile.columns;
   if (c.amount === undefined && c.debit === undefined && c.credit === undefined) return false;
   return suggestion.confident || sheets < 2;
+}
+
+// ─── Reading in a process of its own ─────────────────────────────────────────────────────────────
+
+export interface SafeReadOptions {
+  /** How long the reading may take before it is stopped (default `READ_TIMEOUT_MS`), from when it starts. */
+  timeoutMs?: number;
+  /** The reader's memory for objects and text, in MB (default `READ_MEMORY_MB`). */
+  memoryMb?: number;
+  /** Stops the reading, as when its import is cancelled. */
+  signal?: AbortSignal | undefined;
+}
+
+export const READ_TIMEOUT_MS = 30_000;
+export const READ_MEMORY_MB = 768;
+/** Readings at once, each a process with that much memory: any more wait their turn. */
+const MAX_READERS = 2;
+
+/** What xlsx-worker.ts is sent. */
+export interface WorkerInput {
+  bytes: Uint8Array;
+  what: 'rows' | 'sheets';
+  only?: string | undefined;
+  limits: typeof SHEET_LIMITS;
+}
+export type WorkerAnswer = { ok: true; value: unknown } | { ok: false; message: string };
+
+const WORKER = fileURLToPath(new URL('./xlsx-worker.ts', import.meta.url));
+
+let reading = 0;
+const waiting: (() => void)[] = [];
+
+async function readApart(input: Pick<WorkerInput, 'bytes' | 'what' | 'only'>, opts: SafeReadOptions): Promise<unknown> {
+  while (reading >= MAX_READERS) await new Promise<void>((resolve) => waiting.push(resolve));
+  reading++;
+  try {
+    return await inProcess({ ...input, limits: { ...SHEET_LIMITS } }, opts);
+  } finally {
+    reading--;
+    waiting.shift()?.();
+  }
+}
+
+function inProcess(input: WorkerInput, { timeoutMs = READ_TIMEOUT_MS, memoryMb = READ_MEMORY_MB, signal }: SafeReadOptions): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error('Cancelled'));
+    // Through a shell only to set two limits Node cannot: no core dump (it would hold the document), and
+    // CPU time, which ends a reader left running if this process goes first. Nothing of the file's, or
+    // this process's environment (its secrets), is on the command line or in the reader's environment.
+    const cpuSeconds = Math.ceil(timeoutMs / 1000) * 4 + 10;
+    const child = fork(WORKER, [], {
+      execPath: '/bin/sh',
+      execArgv: ['-c', `ulimit -c 0; ulimit -t ${cpuSeconds}; exec "$0" "$@"`, process.execPath, `--max-old-space-size=${memoryMb}`, '--disable-warning=ExperimentalWarning'],
+      env: {},
+      serialization: 'advanced',
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    });
+    let said = '';
+    child.stderr?.setEncoding('utf8').on('data', (d: string) => (said = (said + d).slice(-4000)));
+    let settle: (() => void) | undefined;
+    // Its turn is over only once it is gone, so a run of bad files never has more than MAX_READERS going.
+    const finish = (then: () => void) => {
+      if (settle) return;
+      settle = then;
+      clearTimeout(deadline);
+      signal?.removeEventListener('abort', cancel);
+      if (child.exitCode === null && child.signalCode === null && child.pid !== undefined) child.kill('SIGKILL');
+      else then();
+    };
+    const cancel = () => finish(() => reject(new Error('Cancelled')));
+    const deadline = setTimeout(() => finish(() => reject(new Error(`This spreadsheet took too long to read (more than ${Math.round(timeoutMs / 1000)} seconds), so reading it was stopped. Save it as a CSV, and upload that.`))), timeoutMs);
+    signal?.addEventListener('abort', cancel, { once: true });
+    child.once('message', (answer) => {
+      const a = answer as WorkerAnswer;
+      finish(() => (a.ok ? resolve(a.value) : reject(new Error(a.message))));
+    });
+    // `on`, not `once`: a write to a reader already gone can say so after the first.
+    child.on('error', (err) => finish(() => reject(new Error(`This spreadsheet could not be read: ${err.message}`))));
+    child.once('close', (code, by) => {
+      if (settle) return settle();
+      const outOfMemory = /heap out of memory|heap limit|Array buffer allocation failed/i.test(said);
+      finish(() => reject(outOfMemory ? tooBig('it needs more memory than a statement should') : new Error(`This spreadsheet could not be read: the reader stopped (${by ?? code}).`)));
+    });
+    // A reader that has gone already is said by its close.
+    child.send(input, () => undefined);
+  });
+}
+
+/** `sheetRows` where a hostile or damaged file cannot hold up or bring down the server. */
+export async function sheetRowsSafe(bytes: Uint8Array, only?: string, opts: SafeReadOptions = {}): Promise<SheetTable> {
+  return (await readApart({ bytes, what: 'rows', only }, opts)) as SheetTable;
+}
+
+/** `workbookSheets` where a hostile or damaged file cannot hold up or bring down the server. */
+export async function workbookSheetsSafe(bytes: Uint8Array, opts: SafeReadOptions = {}): Promise<Sheet[]> {
+  return (await readApart({ bytes, what: 'sheets' }, opts)) as Sheet[];
 }
