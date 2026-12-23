@@ -18,7 +18,7 @@ export const EVAL_SETS: Partial<Record<TaskKind, EvalSet>> = {
   'read-document': { id: 'extraction', command: 'npm run eval', marks: { fields: 0.99 } },
   'check-reading': { id: 'extraction', command: 'npm run eval', marks: { fields: 0.99 } },
   // tools: it looked in the right place. figures: every figure asked for, right. honest: nothing made up. refusals: it said it could not. steps: no more calls than it needs.
-  ask: { id: 'ask-demo-1', command: 'npm run eval:ask', marks: { tools: 0.9, figures: 0.95, honest: 1, refusals: 1, steps: 0.8 } },
+  ask: { id: 'ask-demo-2', command: 'npm run eval:ask', marks: { tools: 0.9, figures: 0.95, honest: 1, refusals: 1, steps: 0.8 } },
   // gates: src/server/agents/review-gates.ts. facts: what was planted and must be found. traps: what must not be said. figures: every one traced.
   'monthly-review': { id: 'review-demo-1', command: 'npm run eval:review', marks: { gates: 1, facts: 1, traps: 1, figures: 1 } },
   // precision: right among those suggested. recall: right among those there is an answer to. abstains: none where the words say nothing.

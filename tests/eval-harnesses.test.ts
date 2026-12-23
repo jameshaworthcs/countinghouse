@@ -12,6 +12,7 @@ import { goodReview, plantMonth, REVIEW_LOOKS, reviewScript, runReviewEval, sent
 import { outputStep, resultsOf, scripted, scriptedMeta } from '../eval/scripted';
 import { categoryCases, earmarkCases, runSuggestEval, scoreSuggestions, suggestScript } from '../eval/suggest-eval';
 import { buildMonthDigest } from '../src/server/agents/digest';
+import { VIEW_TOOLS } from '../src/server/ask-views';
 import { PROJECT_ROOT } from '../src/server/config';
 import { ModelRegistry } from '../src/server/models/registry';
 import type { UnifiedModelRequest } from '../src/server/models/types';
@@ -34,11 +35,11 @@ describe('Ask’s evaluation', () => {
   const right = () => askScript(cases);
   const some = (...ids: string[]) => ids.map((id) => cases.find((c) => c.id === id)!);
 
-  it('asks at least 40 questions, of every kind, each its own', () => {
-    expect(cases.length).toBeGreaterThanOrEqual(40);
+  it('asks at least 55 questions, of every kind, each its own', () => {
+    expect(cases.length).toBeGreaterThanOrEqual(55);
     expect(new Set(cases.map((c) => c.id)).size).toBe(cases.length);
     expect(new Set(cases.map((c) => c.question)).size).toBe(cases.length);
-    expect(new Set(cases.flatMap((c) => c.calls.map((x) => x.tool)))).toEqual(new Set(['spending_by', 'compare', 'month', 'balances', 'find_transactions', 'coverage', 'set_aside']));
+    expect(new Set(cases.flatMap((c) => c.calls.map((x) => x.tool)))).toEqual(new Set(['spending_by', 'compare', 'month', 'balances', 'find_transactions', 'coverage', 'set_aside', ...VIEW_TOOLS]));
     expect(cases.filter((c) => c.refuse === 'company-books').length).toBeGreaterThanOrEqual(3);
     expect(cases.filter((c) => c.refuse === 'out-of-scope').length).toBeGreaterThanOrEqual(3);
     expect(cases.filter((c) => c.refuse === 'no-data').length).toBeGreaterThanOrEqual(2);
@@ -62,7 +63,7 @@ describe('Ask’s evaluation', () => {
   it('a model that looks, quotes and says when it cannot passes', async () => {
     const r = await run(right());
     expect(r.cases.filter((c) => !c.ok)).toEqual([]);
-    expect(r).toMatchObject({ passed: true, set: 'ask-demo-1', promptVersion: 'ask-4', scores: { tools: 1, figures: 1, honest: 1, refusals: 1, steps: 1 } });
+    expect(r).toMatchObject({ passed: true, set: 'ask-demo-2', promptVersion: 'ask-5', scores: { tools: 1, figures: 1, honest: 1, refusals: 1, steps: 1 } });
   });
 
   it('one that makes a figure up is caught, whether it lists it or only says it', async () => {
