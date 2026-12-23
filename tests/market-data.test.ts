@@ -224,6 +224,28 @@ describe('public market data', () => {
     expect(research('fx.rates').flatMap((x) => (x.kind === 'fx.rates' ? x.data.points : []))).toEqual([{ date: '2026-06-10', rate: 0.85 }, { date: '2026-06-16', rate: 0.86 }]);
   });
 
+  it('a first rate that could not be is refused, so the right ones after it are not', async () => {
+    await turn({ enabled: true, fx: { enabled: true, currencies: ['USD'] } });
+    const rates = (r: Record<string, number>) => fakeNet(() => json({ rates: Object.fromEntries(Object.entries(r).map(([d, GBP]) => [d, { GBP }])) }));
+    const bad = await service(rates({ '2026-06-15': 75, '2026-06-16': 75.1 })).refresh();
+    expect(bad.written).toEqual([]);
+    expect(bad.rejected.map((x) => x.reason)).toEqual(['100 times what it is worth, roughly', '100 times what it is worth, roughly']);
+    expect((await service(rates({ '2026-06-15': 0.0075 })).refresh()).rejected[0]!.reason).toBe('1/100 of what it is worth, roughly');
+    const right = await service(rates({ '2026-06-16': 0.74, '2026-06-17': 0.75 })).refresh();
+    expect(right).toMatchObject({ rejected: [], written: [{ code: 'USD', points: 2 }] });
+  });
+
+  it('yours in Settings is what a first rate is checked against, and one with nothing to check it by is not taken', async () => {
+    const net = () => fakeNet(() => json({ rates: { [TODAY]: { GBP: 0.2 } } }));
+    const only = (currencies: string[], fx = {}) => store.setSettings({ ...settings({ enabled: true, fx: { enabled: true, currencies } }), fx });
+    await only(['AED']);
+    expect((await service(net()).refresh()).rejected).toEqual([{ source: 'fx', code: 'AED', reason: 'no earlier rate of it to check these against: put today’s in Settings first' }]);
+    await only(['AED'], { AED: 0.05 });
+    expect((await service(net()).refresh()).rejected[0]!.reason).toBe('4 times the last rate known');
+    await only(['AED'], { AED: 0.21 });
+    expect((await service(net()).refresh()).written).toMatchObject([{ code: 'AED', points: 1 }]);
+  });
+
   // ── Fund prices ──
   it('records closing prices in pounds as instrument.prices, never today’s, which is not over', async () => {
     await turn({ enabled: true, prices: { enabled: true } });

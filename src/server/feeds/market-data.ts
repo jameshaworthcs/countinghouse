@@ -42,6 +42,16 @@ export const MARKET_RULES = {
   mostRate: 100,
 } as const;
 
+/**
+ * About what a unit of each currency the European Central Bank quotes is worth in pounds, late in 2026. Only to
+ * tell a rate that could be from one that could not (pence for pounds, the wrong currency), for a currency with
+ * no rate recorded and none in Settings: no figure is ever worked out from these.
+ */
+export const ROUGH_RATES: Readonly<Record<string, number>> = {
+  AUD: 0.5, BRL: 0.14, CAD: 0.54, CHF: 0.93, CNY: 0.105, CZK: 0.035, DKK: 0.116, EUR: 0.87, HKD: 0.096, HUF: 0.0022, IDR: 0.000045, ILS: 0.22, INR: 0.0085, ISK: 0.006, JPY: 0.0049,
+  KRW: 0.00052, MXN: 0.041, MYR: 0.18, NOK: 0.075, NZD: 0.43, PHP: 0.013, PLN: 0.2, RON: 0.17, SEK: 0.079, SGD: 0.58, THB: 0.023, TRY: 0.018, USD: 0.75, ZAR: 0.043,
+};
+
 type Source = 'fx' | 'prices';
 
 // ─── Providers ───────────────────────────────────────────────────────────────────────────────────
@@ -351,14 +361,18 @@ export class MarketDataService {
     const known = new Set(this.store.research.flatMap((r) => (r.kind === 'fx.rates' && r.data.base === a.code ? r.data.points.map((p) => p.date) : [])));
     const book = fxBookOf(this.store);
     const before = book.span(a.code) ? book.rateOn(a.code, a.from) : null;
-    let last = before?.rate ?? this.store.settings.fx[a.code];
+    // The first of a currency has none before it to be checked with: yours in Settings, else about what it is worth.
+    const rough = before || this.store.settings.fx[a.code] !== undefined ? undefined : ROUGH_RATES[a.code];
+    let last = before?.rate ?? this.store.settings.fx[a.code] ?? rough;
+    const given = inOrder(got.points, a);
+    if (given.length && last === undefined) return void out.rejected.push({ source: 'fx', code: a.code, reason: 'no earlier rate of it to check these against: put today’s in Settings first' });
     const points: { date: string; rate: number }[] = [];
-    for (const p of inOrder(got.points, a)) {
+    for (const p of given) {
       if (known.has(p.date)) {
         out.known++;
         continue;
       }
-      const why = !(p.rate >= MARKET_RULES.leastRate && p.rate <= MARKET_RULES.mostRate) ? 'not a rate there could be' : last !== undefined && jumps(p.rate / last, MARKET_RULES.rateJump) ? `${times(p.rate / last)} the last rate known` : undefined;
+      const why = !(p.rate >= MARKET_RULES.leastRate && p.rate <= MARKET_RULES.mostRate) ? 'not a rate there could be' : jumps(p.rate / last!, MARKET_RULES.rateJump) ? `${times(p.rate / last!)} ${points.length || !rough ? 'the last rate known' : 'what it is worth, roughly'}` : undefined;
       if (why) {
         out.rejected.push({ source: 'fx', code: a.code, date: p.date, reason: why });
         continue;
