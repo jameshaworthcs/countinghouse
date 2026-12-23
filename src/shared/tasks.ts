@@ -9,7 +9,7 @@
 // `off` turns a check off.
 
 import { z } from 'zod';
-import { ProviderIdSchema, type AbstractTool, type ModelDescriptor, type ProviderId, type ProviderMeta } from './providers';
+import { isModelEngine, ProviderIdSchema, type AbstractTool, type ModelDescriptor, type ProviderId, type ProviderMeta, type ReasoningMode } from './providers';
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type Effort = (typeof EFFORTS)[number];
@@ -79,7 +79,7 @@ export const TaskChoiceSchema = z.object({
   engine: TaskEngineSchema.optional(),
   /** An alias of the local service, a Claude model ("sonnet", "opus"), or any provider's model id. */
   model: z.string().min(1).max(120).optional(),
-  /** Local model only: think before answering (within the service's 16k-token budget). */
+  /** Models whose reasoning is a switch (`capabilities.reasoning` "toggle"): think before answering (the local service: within its 16k-token budget). */
   thinking: z.boolean().optional(),
   /** External / reasoning-effort models. */
   effort: z.enum(EFFORTS).optional(),
@@ -382,6 +382,38 @@ export interface ProviderSummaryForTask {
   models?: ModelDescriptor[];
 }
 
+/**
+ * How an engine's reasoning is controlled: what its provider declares, else (its provider not given)
+ * what the built-in engines are known to have. Nothing is assumed of an engine that is neither.
+ */
+export function reasoningOf(engine: TaskEngine, meta?: Pick<ProviderMeta, 'capabilities'>): ReasoningMode {
+  if (meta) return meta.capabilities.reasoning;
+  if (engine === 'inference') return 'toggle';
+  return engine === 'claude-cli' || engine === 'claude-api' ? 'effort' : 'none';
+}
+
+/** Whether an engine runs on the owner's own machines: what its provider declares, else only the built-in local service. */
+const isLocalEngine = (engine: TaskEngine, meta?: Pick<ProviderMeta, 'locality'>): boolean => (meta ? meta.locality === 'local' : engine === 'inference');
+
+/**
+ * The provider that stands in when a task's own cannot, or null. It is one the owner named, other than
+ * the task's own, that can do the task (`providerFitsTask`, when the providers are given). The older
+ * yes/no choice meant "Claude, when the local model cannot", so it counts for a local engine only: it
+ * never sends to Claude what another outside provider was picked for. Whether personal data may go
+ * there is asked again when it runs (`isDestinationApproved`), and refused unless it is approved.
+ */
+export function fallbackTargetFor(task: TaskKind, engine: TaskEngine, input?: TaskChoiceInput, providers?: ProviderSummaryForTask[]): FallbackTarget | null {
+  const def = TASKS[task];
+  if (def.localOnly || !isModelEngine(engine)) return null;
+  const own = providers?.find((p) => p.meta.id === engine)?.meta;
+  if (typeof input?.fallback !== 'object' && !isLocalEngine(engine, own)) return null;
+  const target = resolveFallbackTarget(task, input);
+  if (!target || target.engine === engine) return null;
+  if (!providers) return target;
+  const meta = providers.find((p) => p.meta.id === target.engine)?.meta;
+  return (meta ? providerFitsTask(meta, task) : def.engines.includes(target.engine)) ? target : null;
+}
+
 /** The task's model: Settings → Models over the table's default, kept to what the task allows. */
 export function resolveTask(task: TaskKind, overrides?: Partial<Record<TaskKind, TaskChoiceInput>>, providers?: ProviderSummaryForTask[]): TaskChoice {
   const def = TASKS[task];
@@ -409,13 +441,15 @@ export function resolveTask(task: TaskKind, overrides?: Partial<Record<TaskKind,
           ? engine
           : (firstFittingModel ?? '');
   const model = o.model && modelFits(task, engine, o.model, activeProvider?.models) ? o.model : fallbackModel;
-  const canFallback = engine === 'inference' && !def.localOnly && (def.engines.some((e) => e === 'claude-cli' || e === 'claude-api') || Boolean(providers?.some((p) => p.meta.id !== 'inference' && providerFitsTask(p.meta, task))));
-  const fallbackTarget = canFallback ? resolveFallbackTarget(task, o) : null;
-  const instOverrides = canFallback ? resolveInstitutionOverrides(task, o) : [];
+  const fallbackTarget = fallbackTargetFor(task, engine, o, providers);
+  // Which providers' documents another model reads is a choice about the built-in local model's readings.
+  const canOverride = engine === 'inference' && !def.localOnly && (def.engines.some((e) => e === 'claude-cli' || e === 'claude-api') || Boolean(providers?.some((p) => p.meta.id !== 'inference' && providerFitsTask(p.meta, task))));
+  const instOverrides = canOverride ? resolveInstitutionOverrides(task, o) : [];
+  const reasoning = reasoningOf(engine, activeProvider?.meta);
   return {
     engine,
     model,
-    thinking: engine === 'inference' ? (o.thinking ?? (sameEngine ? def.default.thinking : (def.local?.thinking ?? false))) : false,
+    thinking: reasoning === 'toggle' ? (o.thinking ?? (sameEngine ? def.default.thinking : (def.local?.thinking ?? false))) : false,
     effort: o.effort ?? (sameEngine && engine !== 'inference' ? def.default.effort : def.claude.effort),
     fallback: Boolean(fallbackTarget),
     claudeFor: instOverrides.flatMap((x) => x.institutions),
@@ -430,6 +464,6 @@ export function claudeChoice(task: TaskKind, engine: ProviderId = 'claude-cli'):
 
 /** A model choice as words: "vision-extract, thinking" or "opus". */
 export function choiceName(c: Pick<TaskChoice, 'engine' | 'model' | 'thinking'>): string {
-  if (c.engine === 'inference') return `${c.model}${c.thinking ? ', thinking' : ''}`;
-  return c.engine === 'ocr' || c.engine === 'off' ? c.engine : c.model;
+  if (c.engine === 'ocr' || c.engine === 'off') return c.engine;
+  return `${c.model}${c.thinking ? ', thinking' : ''}`;
 }

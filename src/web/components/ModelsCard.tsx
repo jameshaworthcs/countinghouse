@@ -10,10 +10,11 @@ import type { Settings } from '../../shared/schema';
 import {
   CLAUDE_MODELS,
   EFFORTS,
+  fallbackTargetFor,
   INFERENCE_ALIASES,
   modelFits,
   providerFitsTask,
-  resolveFallbackTarget,
+  reasoningOf,
   resolveInstitutionOverrides,
   resolveTask,
   TASK_KINDS,
@@ -127,13 +128,14 @@ function TaskRow({
           : [];
   const selectedModel = models.find((m) => m.id === c.model);
   const alias = c.engine === 'inference' ? INFERENCE_ALIASES.find((a) => a.id === c.model) : undefined;
-  const reasoningMode = active?.capabilities.reasoning ?? (c.engine === 'inference' ? 'toggle' : isExternal ? 'effort' : 'none');
+  const reasoningMode = reasoningOf(c.engine, active);
   const effortOptions: Effort[] = selectedModel?.efforts?.length ? selectedModel.efforts : [...EFFORTS];
 
-  // Fallback target (structured v12 or legacy boolean) for local primary engines on non-localOnly tasks.
-  const fallbackProviders = !def.localOnly ? capableProviders.filter((p) => p.id !== c.engine) : [];
-  const fbTarget = resolveFallbackTarget(task, rawInput);
+  // What stands in when the task's own model cannot: any other provider that can do the task.
+  const fallbackProviders = !def.localOnly && c.engine !== 'ocr' && c.engine !== 'off' ? capableProviders.filter((p) => p.id !== c.engine) : [];
+  const fbTarget = fallbackTargetFor(task, c.engine, rawInput, summaries);
   const fbProvider = fbTarget ? byId.get(fbTarget.engine) : undefined;
+  const fbBlocked = def.privacy === 'personal' && fbProvider?.locality === 'external' && !isDestAllowed(fbProvider, s.models.allowedDestinations);
 
   // Per-institution overrides (e.g. NS&I for read-document).
   const instOverrides = c.engine === 'inference' && def.local?.claudeFor?.length ? resolveInstitutionOverrides(task, rawInput) : [];
@@ -171,7 +173,9 @@ function TaskRow({
                 const nextEngine = e.target.value;
                 const nextProvider = byId.get(nextEngine);
                 const nextModel = nextProvider ? defaultModelForProvider(nextProvider, task) : undefined;
-                set(task, { engine: nextEngine, model: nextModel || undefined, thinking: undefined });
+                // A task never falls back to the engine it already runs on.
+                const same = typeof rawInput?.fallback === 'object' && rawInput.fallback?.engine === nextEngine;
+                set(task, { engine: nextEngine, model: nextModel || undefined, thinking: undefined, ...(same ? { fallback: null } : {}) });
               }}
             >
               {engineOptions.map((o) => (
@@ -214,7 +218,7 @@ function TaskRow({
                 checked={c.thinking}
                 onChange={(v) => set(task, { thinking: v })}
                 label="Think before answering"
-                description="Slower (several times as long), within a 16k-token budget. It helps checking a reading and adding things up; it does not help a first reading."
+                description={`Slower (several times as long)${c.engine === 'inference' ? ', within a 16k-token budget' : ''}. It helps checking a reading and adding things up; it does not help a first reading.`}
               />
             </div>
           )}
@@ -266,14 +270,16 @@ function TaskRow({
               })}
             </div>
           )}
-          {c.engine === 'inference' && fallbackProviders.length > 0 && (
+          {fallbackProviders.length > 0 && (
             <div className="sm:col-span-3">
               <Field
-                label="When the local model cannot"
+                label={isLocal ? 'When the local model cannot' : `When ${active ? shortLabel(active) : 'it'} cannot`}
                 hint={
                   fbTarget
-                    ? `${fbProvider ? shortLabel(fbProvider) : fbTarget.engine}${fbTarget.model ? ` (${fbTarget.model})` : ''} stands in instead, which sends ${def.privacy === 'personal' ? 'what it reads, your documents included,' : 'it'} to ${fbProvider?.destination ?? fbTarget.engine}.`
-                    : 'Off: the work waits for the local model (up to 12 hours while it is down or its GPU is lent out), and you can pick another provider yourself.'
+                    ? `${fbProvider ? shortLabel(fbProvider) : fbTarget.engine}${fbTarget.model ? ` (${fbTarget.model})` : ''} stands in instead${fbProvider?.locality === 'local' ? ', on this machine' : `, which sends ${def.privacy === 'personal' ? 'what it reads, your documents included,' : 'it'} to ${fbProvider?.destination ?? fbTarget.engine}`}.${fbBlocked ? ` It will not run until you allow sending personal data to ${fbProvider?.destination} above.` : ''}`
+                    : c.engine === 'inference'
+                      ? 'Off: the work waits for the local model (up to 12 hours while it is down or its GPU is lent out), and you can pick another provider yourself.'
+                      : 'Off: the work fails, and you can run it again or pick another provider yourself.'
                 }
                 className="max-w-md"
               >
@@ -295,7 +301,7 @@ function TaskRow({
                     }
                   }}
                 >
-                  <option value="">Wait for the local model (no fallback)</option>
+                  <option value="">{c.engine === 'inference' ? 'Wait for the local model (no fallback)' : 'No fallback'}</option>
                   {fallbackProviders.map((p) => (
                     <option key={p.id} value={p.id}>
                       Fall back to {p.label} ({p.locality === 'local' ? 'local' : `sends to ${p.destination}`})

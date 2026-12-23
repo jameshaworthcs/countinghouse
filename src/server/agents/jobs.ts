@@ -381,7 +381,8 @@ export class JobRunner extends EventEmitter implements JobQueue {
       if (!primaryProvider) throw new Error(`Model provider "${choice.engine}" is not configured.`);
       if (choice.engine !== 'inference') {
         const st = await this.models.registry.statusOf(choice.engine);
-        if (!st.available) throw new Error(`${primaryProvider.meta.label} is not available; this job needs it (${st.detail}).`);
+        // With a fallback chosen, the attempt says it is not available, and the stand-in has its turn.
+        if (!st.available && !choice.fallback) throw new Error(`${primaryProvider.meta.label} is not available; this job needs it (${st.detail}).`);
       }
       const attempts: NonNullable<JobRecord['attempts']> = [];
       try {
@@ -431,7 +432,7 @@ export class JobRunner extends EventEmitter implements JobQueue {
             title: job.label,
             jobKind: job.kind,
             jobId: job.id,
-            ...sessionEngine(c, def.tools),
+            ...sessionEngine(c, def.tools, this.models.registry.get(c.engine)?.meta),
             promptVersion: def.promptVersion,
             privacy: def.privacy,
             startedBy: { actor: job.requestedBy ?? currentActor(), reason: TRIGGER_WORDS[job.trigger] },
