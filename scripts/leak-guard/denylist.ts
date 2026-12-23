@@ -10,7 +10,7 @@ import path from 'node:path';
 import { tokenKey } from './text.ts';
 
 /** Bump when the build changes what it collects, so caches are rebuilt. */
-const BUILDER_VERSION = 19;
+const BUILDER_VERSION = 20;
 
 export interface Denylist {
   version: number;
@@ -203,6 +203,15 @@ export function givenNames(): Set<string> {
     const start = text.indexOf('const FIRST_NAMES');
     const block = text.slice(start, text.indexOf(').split(', start));
     return new Set([...block.matchAll(/'([^']*)'/g)].flatMap((m) => m[1]!.split(/\s+/)).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+/** The names of the categories everyone starts with (src/shared/categories.ts, read as text for the same reason). */
+function usualCategories(): Set<string> {
+  try {
+    return new Set([...readFileSync(path.join(ROOT, 'src/shared/categories.ts'), 'utf8').matchAll(/\['[a-z0-9-]+', '([^']+)'/g)].map((m) => tokenKey(m[1]!)));
   } catch {
     return new Set();
   }
@@ -693,6 +702,29 @@ export async function buildDenylist(dataDir: string): Promise<{ denylist: Denyli
     for (const n of strings(r.reading.notes)) addWritten('receipt', n);
   }
 
+  // Goals, categories of your own, what a review asked of you, and what you said of an account's records.
+  for (const g of list(readJson(file('goals.json')), 'goals')) {
+    addWritten('goal', g.name);
+    addWritten('goal', g.notes);
+  }
+  const usual = usualCategories();
+  for (const c of list(readJson(file('categories.json')), 'categories')) if (!usual.has(tokenKey(str(c.name) ?? ''))) addWritten('category', c.name);
+  const actions = readJson(file('actions.json'));
+  collectAmounts(actions, amounts, units);
+  for (const a of list(actions, 'actions')) {
+    for (const v of [a.what, a.why, isObject(a.closed) ? a.closed.reason : undefined, isObject(a.decision) ? a.decision.note : undefined]) addWritten('action', v);
+    for (const e of list(a, 'evidence')) addWritten('action', e.label);
+  }
+  for (const c of list(readJson(file('coverage.json')), 'confirmations')) addWritten('coverage', c.note);
+  // Assumptions: what yours rest on, and why. An agent's come from public research, which is all it is
+  // given (docs/AGENTS.md), so its words are published ones ("FTSE", a fund house); its figures count.
+  const assumptions = readJsonl(file('assumptions.jsonl')).filter(isObject);
+  collectAmounts(assumptions, amounts, units);
+  for (const a of assumptions) {
+    const yours = !isObject(a.provenance) || a.provenance.setBy === 'owner';
+    for (const v of [a.source, a.rationale]) if (yours) addWritten('assumption', v);
+  }
+
   // Your return's answers and figures: a figure is a money value here whatever its box.
   for (const r of list(readJson(file('returns.json')), 'returns')) {
     for (const e of Object.values(isObject(r.entries) ? r.entries : {}).filter(isObject)) {
@@ -745,7 +777,7 @@ export function denylistKey(dataDir: string): string {
   };
   walk(dataDir);
   // The public lists by content (every worktree has its own copies), the dictionaries by date.
-  for (const f of ['src/shared/merchants.ts', 'src/shared/institutions.ts', 'src/shared/uk.ts', 'src/shared/people.ts', 'docs/UK_RULES.md']) {
+  for (const f of ['src/shared/merchants.ts', 'src/shared/institutions.ts', 'src/shared/uk.ts', 'src/shared/people.ts', 'src/shared/categories.ts', 'docs/UK_RULES.md']) {
     try {
       hash.update(`${f}\0`).update(readFileSync(path.join(ROOT, f))).update('\n');
     } catch {

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import type { Denylist, Extras } from './denylist.ts';
 import { scanPatterns } from './patterns.ts';
-import { bounded, globToRegExp, lineAt, lineStarts, mask, normalise, splitCamel, stripInvisible, trieSource, wordKey } from './text.ts';
+import { bounded, globToRegExp, lineAt, lineStarts, mask, normalise, spaceInvisible, splitCamel, stripInvisible, trieSource, wordKey } from './text.ts';
 
 export interface Finding {
   /** A file path, or `commit <sha>` for a commit message or identity. */
@@ -143,13 +143,24 @@ export class Scanner {
     };
 
     if (this.tokenRe) {
+      const re = this.tokenRe;
       const named = (found: string) => (this.categories.get(wordKey(found)) ?? 'denylist/token').split('/') as [string, string];
-      for (const m of norm.matchAll(this.tokenRe)) push(...named(m[0]), m[0], normStarts, m.index);
-      // Again with camelCase names as separate words, for what only shows then.
-      const split = splitCamel(nfkc);
-      for (const m of split ? normalise(split.text).matchAll(this.tokenRe) : []) {
-        const from = split!.origin(m.index);
-        push(...named(m[0]), nfkc.slice(from, split!.origin(m.index + m[0].length)), nfkcStarts, from);
+      for (const m of norm.matchAll(re)) push(...named(m[0]), m[0], normStarts, m.index);
+      // Again with camelCase names as separate words, for what only shows then; and both again with a
+      // space for each character that shows nothing, which may be all that parts two words.
+      const apart = (view: string, starts: number[]) => {
+        const split = splitCamel(view);
+        for (const m of split ? normalise(split.text).matchAll(re) : []) {
+          const from = split!.origin(m.index);
+          push(...named(m[0]), view.slice(from, split!.origin(m.index + m[0].length)), starts, from);
+        }
+      };
+      apart(nfkc, nfkcStarts);
+      const spaced = spaceInvisible(text)?.normalize('NFKC');
+      if (spaced !== undefined) {
+        const lower = normalise(spaced);
+        for (const m of lower.matchAll(re)) push(...named(m[0]), m[0], lineStarts(lower), m.index);
+        apart(spaced, lineStarts(spaced));
       }
     }
     for (const re of this.extraRes) {

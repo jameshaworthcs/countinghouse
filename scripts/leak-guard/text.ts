@@ -1,9 +1,17 @@
 // Text helpers for the leak guard: normalising text the same way for tokens and for what is
 // scanned, a regular expression for a whole list of tokens, masking, globs and line numbers.
 
-/** Characters that show nothing (zero-width spaces and joiners, a byte order mark, a soft hyphen): a name with one inside is still the name. */
-const INVISIBLE = /[\u200b-\u200d\u2060\ufeff\u00ad]/g;
+/**
+ * Characters that show nothing: zero-width spaces and joiners, marks and overrides of text direction, a
+ * byte order mark, a soft hyphen, variation selectors. A name with one inside is still the name.
+ */
+const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}]+/gu;
 export const stripInvisible = (text: string): string => text.replace(INVISIBLE, '');
+/** The same with a space for each: one that stands between two words. Undefined when there are none. */
+export const spaceInvisible = (text: string): string | undefined => {
+  const spaced = text.replace(INVISIBLE, ' ');
+  return spaced === text ? undefined : spaced;
+};
 
 /** NFKC, lower case, nothing invisible, and ’ ‘ ʼ read as '. Lengths may change; line breaks never do. */
 export function normalise(text: string): string {
@@ -15,8 +23,11 @@ export function tokenKey(token: string): string {
   return normalise(token).trim().replace(/\s+/g, ' ');
 }
 
-/** What stands between the words of a name: spaces, or how a slug, an identifier or a URL writes them ("jo-bloggs", "jo_bloggs", "jo+bloggs", "jo%20bloggs"). */
-const SEPARATOR = '(?:[\\s_+\\-]|%20)+';
+/**
+ * What stands between the words of a name: spaces, or how a slug, an identifier, an address or a URL
+ * writes them ("jo-bloggs", "jo_bloggs", "jo.bloggs", "jo+bloggs", "jo%20bloggs"), or any dash.
+ */
+const SEPARATOR = '(?:[\\s_+.\\-\\u2010-\\u2015\\u2212]|%(?:20|2b|2d|2e|5f))+';
 const SEPARATORS = new RegExp(SEPARATOR, 'gu');
 
 /** A token key with every separator as one space: the same for each way of writing the words apart. */

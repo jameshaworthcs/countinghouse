@@ -47,7 +47,10 @@ logs and Claude transcripts stay clean.
    - from what you wrote yourself: the names, purposes, rules and reasons of money set aside
      (`earmarks.json`); your rules' names, payees and the words they match (`rules.json`; a pattern's are
      left out); your notes and what was proposed from them (`notes.jsonl`); your plans and facts
-     (`context.jsonl`); what receipts say (`receipts.jsonl`: the shop, its lines and notes); and your
+     (`context.jsonl`); your goals (`goals.json`); categories you added (`categories.json`); what
+     reviews asked of you and what you answered (`actions.json`); what you noted when confirming an
+     account's records (`coverage.json`); why you set an assumption (`assumptions.jsonl`; an agent's
+     come from published research, so only their figures); what receipts say (`receipts.jsonl`: the shop, its lines and notes); and your
      return's answers (`returns.json`). A short phrase is taken whole. From any of them, a capitalised
      word that no dictionary, name list or public list has is taken alone, and so is a distinctive
      amount written with a £;
@@ -89,10 +92,11 @@ logs and Claude transcripts stay clean.
    (EXIF) metadata; and, as a warning, any file over 1 MB.
 
 Text is NFKC-normalised and lower-cased, and characters that show nothing (zero-width spaces and
-joiners, a byte order mark, a soft hyphen) are taken out. A token must be bounded by something that is
+joiners, marks of text direction, a byte order mark, a soft hyphen) are taken out; names are looked for
+again with a space for each, which may be all that parts two words. A token must be bounded by something that is
 not a letter or a digit. The words of a token match however they are joined: any whitespace, so one
-wrapped across lines is found; a slug or an identifier (`jo-bloggs`, `jo_bloggs`); a URL
-(`jo+bloggs`, `jo%20bloggs`); or camelCase, inside a longer name too (`getJoBloggsPot`). An allowed
+wrapped across lines is found; any dash; a slug, an identifier or an address (`jo-bloggs`,
+`jo_bloggs`, `jo.bloggs`); a URL (`jo+bloggs`, `jo%20bloggs`, `jo%2Dbloggs`); or camelCase, inside a longer name too (`getJoBloggsPot`). An allowed
 term is allowed in each of those forms. ’ and ' are the same. An amount is found however it is written (`-£1,234.56`,
 `1234.5`), and an integer of six or more digits is read as pence with `--pence`. A last-4 counts
 only within 24 characters after "ending", "last 4", `**`, `xx`, `•`, "account" or "card".
