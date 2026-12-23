@@ -112,7 +112,7 @@ const GROUPS_MAX = 40;
 const pounds = (minor: number) => `£${(Math.abs(minor) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** Said when some rows are on an account whose currency has no exchange rate. */
-const NO_RATE = 'these are on an account in a currency with no exchange rate in Settings: and in none of the totals';
+const NO_RATE = 'these are on an account in a currency with no exchange rate in Settings, so they are in none of the totals';
 
 /** A row's amount in pence, from its account's currency; null when that has no exchange rate. */
 const inPence = (store: Store, t: Transaction): number | null => gbpMinor(t, store.account(t.accountId), store.settings);

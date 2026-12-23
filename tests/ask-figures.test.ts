@@ -243,3 +243,41 @@ describe('with a store', () => {
     expect(markFigures([{ label: 'Spent in 2016', value: `£${first.spent.toFixed(2)}`, step: 1 }], [{ ...step(1, {}), resultText: `Result of step 1 (spending_by):\n${text}` }])[0]!.computed).toBe(true);
   });
 });
+
+describe('what a figure is called, against what a result is about', () => {
+  it('net worth is the estate’s total, never its assets or its debts', () => {
+    const balances = { on: '2026-03-31', accounts: [{ balance: 1500 }], estate: { total: 700, assets: 1000, liabilities: -300 } };
+    expect(computed('£1,000', balances, 'Net worth')).toBe(false);
+    expect(computed('-£300', balances, 'Net worth')).toBe(false);
+    expect(computed('£700', balances, 'Net worth')).toBe(true);
+    expect(computed('£1,000', balances, 'Assets')).toBe(true);
+    expect(computed('£1,000', { netWorth: { start: 900, end: 1000, change: 100 }, spending: { total: 900 } }, 'Net worth')).toBe(true);
+  });
+
+  it('a total of spending is no income, nor wages, and a total of money in is no spending', () => {
+    const by = { period: { from: '2026-01-01', to: '2026-03-31' }, by: 'category', total: 412.5, paid: 430, refunds: 17.5, groups: [{ label: 'Groceries', spent: 412.5 }] };
+    const spent = { measure: 'spending', period: { total: 412.5, averagePerMonth: 137.5 }, comparedWith: { total: 300 }, difference: 112.5 };
+    const earned = { ...spent, measure: 'money in' };
+    for (const label of ['Income', 'Wages', 'Salary received']) {
+      expect(computed('£412.50', by, label), label).toBe(false);
+      expect(computed('£412.50', spent, label), label).toBe(false);
+      expect(computed('£412.50', earned, label), label).toBe(true);
+    }
+    expect(computed('£412.50', earned, 'Spent')).toBe(false);
+    for (const label of ['Spent', 'Groceries', 'Total', 'October']) expect(computed('£412.50', by, label), label).toBe(true);
+    // A refund is one of spending's own figures, and "more" is about the change.
+    expect(computed('£17.50', by, 'Refunds')).toBe(true);
+    expect(computed('£112.50 more', spent, 'Difference')).toBe(true);
+    // One row paid in is not money spent.
+    expect(computed('£20', { rows: [{ amount: 20 }] }, 'Spent')).toBe(false);
+  });
+
+  it('“Spent, net of refunds” is what was spent, not what was paid before them', () => {
+    const by = { by: 'month', total: 130, paid: 180, refunds: 50, byYear: [{ year: '2025', spent: 130, paid: 180 }] };
+    for (const label of ['Spent, net of refunds', 'Net spending', 'Spending net of refunds']) {
+      expect(computed('£130', by, label), label).toBe(true);
+      expect(computed('£180', by, label), label).toBe(false);
+    }
+    expect(computed('£130', { net: 130 }, 'Net')).toBe(true);
+  });
+});

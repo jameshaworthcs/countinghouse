@@ -67,6 +67,8 @@ interface TypedValue {
   key: string;
   /** Where in the result it is: "netWorth.end", "rows.amount". */
   path: string;
+  /** What the whole result is about, when it is one or the other: its totals are spending, or money in. */
+  about?: 'spending' | 'income';
 }
 
 interface Typed {
@@ -105,7 +107,12 @@ function resultOf(text: string): Typed {
   const at = text.indexOf('{');
   if (at < 0) return { values: [], dates: [] };
   try {
-    return typedOf(JSON.parse(text.slice(at)));
+    const result = JSON.parse(text.slice(at)) as Record<string, unknown>;
+    const typed = typedOf(result);
+    // `spending_by` says what it groups spending by; `compare` says its measure.
+    const about = result.measure === 'money in' ? 'income' : result.measure === 'spending' || typeof result.by === 'string' ? 'spending' : undefined;
+    if (about) for (const v of typed.values) v.about = about;
+    return typed;
   } catch {
     return { values: [], dates: [] };
   }
@@ -201,9 +208,11 @@ const SAYS_CHANGE = /\b(?:changed?|difference)\b/i;
  * the same result. A figure with several of these names may be any of them; one with none, any value.
  */
 const METRICS: { says: RegExp; is: (v: TypedValue, said: string) => boolean }[] = [
-  { says: /\bnet worth\b/i, is: (v, said) => /(^|\.)(netWorth|estate)\./.test(v.path) && (!SAYS_CHANGE.test(said) || CHANGES.test(v.key)) },
-  { says: /\bnet\b(?! worth)/i, is: (v) => v.key === 'net' },
-  { says: /\bnet (?:spen[dt]|spending)\b|\bspen[dt]ing? net\b/i, is: (v) => v.key === 'spent' || v.key === 'total' },
+  // The estate's net worth is its total: its assets and its debts are not.
+  { says: /\bnet worth\b/i, is: (v, said) => /(^|\.)(netWorth\.|estate\.total$)/.test(v.path) && (!SAYS_CHANGE.test(said) || CHANGES.test(v.key)) },
+  { says: /\bnet\b(?! (?:worth|of)\b)/i, is: (v) => v.key === 'net' },
+  // "Net spending", "Spent, net of refunds": what was spent less its refunds, not what was paid before them.
+  { says: /\bnet (?:spen[dt]|spending)\b|\bspen(?:t|d|ding) net\b|\bnet of refunds?\b/i, is: (v) => v.key === 'spent' || v.key === 'total' },
   { says: /\bbalances?\b/i, is: (v) => v.key === 'balance' || v.key === 'ownCurrency' || v.key === 'everydayTotal' },
   { says: SAYS_CHANGE, is: (v) => CHANGES.test(v.key) },
   { says: /\baverage\b/i, is: (v) => v.key === 'averagePerMonth' || /(^|\.)compared\./.test(v.path) },
@@ -226,8 +235,11 @@ function same(n: FigureNumber, v: TypedValue, said: string): boolean {
   const into = SAYS_IN.test(said);
   if (v.value > 0 && !n.sign) {
     // Money in is not money out, nor spending income, though neither has a sign.
-    if (out && !into && /(^|\.)moneyIn(\.|$)/.test(v.path)) return false;
-    if (into && !out && /(^|\.)(moneyOut|spent|paid|spending)(\.|$)/.test(v.path)) return false;
+    const isIn = /(^|\.)moneyIn(\.|$)|^rows\.amount$/.test(v.path) || v.about === 'income';
+    const isOut = /(^|\.)(moneyOut|spent|paid|spending)(\.|$)/.test(v.path) || v.about === 'spending';
+    if (out && !into && isIn) return false;
+    // A refund came in, but is one of spending's own figures; so may be "more" or "up" in a change.
+    if (into && !out && isOut && v.key !== 'refunds' && !CHANGES.test(v.key)) return false;
   }
   if (v.value >= 0) return n.sign >= 0 || v.value === 0;
   if (n.sign) return n.sign < 0;
