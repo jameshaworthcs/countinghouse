@@ -894,7 +894,7 @@ const monthlyReview: JobKindDef = {
     return [
       ...(figures.length
         ? [
-            `These figures in your answer could not be traced: ${figures.join(', ')}. One on its own is nowhere in digest.json or transactions.jsonl: look the right figure up, or say it in words without a figure. "no source given": add it to figures with its path or txId. "its source differs": the path or txId you gave holds another amount. Do not look for a place that happens to hold the same amount: the source must be what the sentence is about.`,
+            `These figures in your answer could not be traced: ${figures.join(', ')}. One on its own is nowhere in digest.json or transactions.jsonl: look the right figure up, or say it in words without a figure. "no source given": add it to figures with its path or txId. "its source differs": the path or txId you gave holds another amount. "the other way round": its source has the opposite sign. Do not look for a place that happens to hold the same amount: the source must be what the sentence is about.`,
           ]
         : []),
       ...(actions.length ? [`Your actions break these rules: ${actions.join('; ')}.`] : []),

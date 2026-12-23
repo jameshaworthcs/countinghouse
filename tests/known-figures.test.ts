@@ -67,9 +67,9 @@ describe('the probe, on the demo data', () => {
       const figure = pounds(Math.round(m.pence / 100));
       expect(problems(`It was ${figure}.`, known, [cite(figure, m.path)]), m.path).toEqual([]);
     }
-    for (const [id, pence] of [...known.payments].slice(-300)) {
-      if (pence === null) continue;
-      const figure = pounds(Math.floor(pence / 100));
+    for (const [id, paid] of [...known.payments].slice(-300)) {
+      if (!paid) continue;
+      const figure = pounds(Math.floor(paid.pence / 100));
       expect(problems(`It was ${figure}.`, known, [cite(figure, id)]), id).toEqual([]);
     }
   });
@@ -148,6 +148,53 @@ describe('what grounds a figure', () => {
     expect(about('Groceries were about £100.')).toEqual(['£100']);
     expect(problems('Income was £2k, spending about £1,050 or £1.1k.', known)).toEqual([]);
     expect(problems('Income was £2.4k.', known)).toEqual([['£2.4k', 'not-found']]);
+  });
+
+  it('"£1k" and "£1m" are rounded by no more than a tenth: never said of half, or of twice', () => {
+    const k = indexFigures({ focus: { worth: { end: 531_240.7 }, spending: { total: 4_637 } }, verdictInputs: { spending: 1055.5 }, derived: { spendingVsMedian: 514.2 } }, '');
+    for (const t of ['Your net worth is now £1m.', 'Your net worth is about £1m.', 'Your net worth is £1 million.', 'You overspent by £1k.', 'You overspent by about £1k.', 'You spent nearly £2k.', 'You spent £5k.', 'You spent £4k.', 'It was up to £1k.']) expect(problems(t, k), t).toHaveLength(1);
+    for (const t of ['You overspent by £0.5k.', 'Your net worth is £531k.', 'Your net worth is about £0.53m.', 'You spent £4.6k.', 'You spent over £1k.', 'You spent about £1.1k.']) expect(problems(t, k), t).toEqual([]);
+    // Every £1k to £20k, and £1m to £20m, by what the headline figures really are.
+    const near = (written: number) => [531_240.7, 4637, 1055.5, 514.2].some((v) => Math.abs(v - written) <= written / 20);
+    for (let n = 1; n <= 20; n++) for (const [unit, times] of [['k', 1e3], ['m', 1e6], [' thousand', 1e3], [' million', 1e6]] as const) expect(problems(`It was £${n}${unit}.`, k).length, `£${n}${unit}`).toBe(near(n * times) ? 0 : 1);
+  });
+
+  it('a letter that begins a name is not a size', () => {
+    const k = indexFigures({ focus: {} }, JSON.stringify({ id: 'tx_00000000000000a1', amount: -45 }));
+    const cited = [cite('£45', 'tx_00000000000000a1')];
+    for (const t of ['One was a £45 M&S shop.', '£45 M&S', 'A £45 K-Mart order.', '£45 M Smith sent back.', '£45 M’s', 'It was £45 (M&S).']) {
+      expect(figuresIn(t).map((f) => [f.text, f.pence]), t).toEqual([['£45', 4500]]);
+      expect(problems(t, k, cited), t).toEqual([]);
+    }
+    for (const t of ['£45m', '£45 m', '£45M.', '£45 m, all told', '£45 million', '£45 million-pound', '£45m-a-year', '£45mn', '£45 m)']) expect(figuresIn(t)[0]!.pence, t).toBe(4_500_000_000);
+    for (const t of ['£45k', '£45 k', '£45K-ish', '£45 thousand']) expect(figuresIn(t)[0]!.pence, t).toBe(4_500_000);
+  });
+
+  it('a source given stands or falls by itself: a payment of the same amount does not save it', () => {
+    const k = indexFigures({ verdictInputs: { spending: 1055.5, income: 2000 }, focus: { x: { amount: 100 } } }, [{ id: 'tx_00000000000000a1', amount: -45 }, { id: 'tx_00000000000000a2', amount: 200 }, { id: 'tx_00000000000000a3', amount: -31.4 }].map((r) => JSON.stringify(r)).join('\n'));
+    expect(problems('Spending was £45.00.', k, [cite('£45.00', 'verdictInputs.spending')])).toEqual([['£45.00', 'wrong-source']]);
+    expect(problems('It was £200.00.', k, [cite('£200.00', 'focus.x.amount')])).toEqual([['£200.00', 'wrong-source']]);
+    expect(problems('Lunch was £31.40.', k, [cite('£31.40', 'focus.x.amount')])).toEqual([['£31.40', 'wrong-source']]);
+    // Nor does its being a headline figure.
+    expect(problems('Rent was £2,000.', k, [cite('£2,000', 'focus.x.amount')])).toEqual([['£2,000', 'wrong-source']]);
+    // With no source, a round amount written with noughts is no more telling than without: "£45.00" is "£45".
+    expect(problems('It was £45.00, or £200.00.', k)).toEqual([['£45.00', 'no-source'], ['£200.00', 'no-source']]);
+    expect(problems('Lunch was £31.40, and pay £2,000.00.', k)).toEqual([]);
+  });
+
+  it('a plus or a minus is checked where its source has one; what words say of the way is not', () => {
+    const k = indexFigures({ derived: { leftOverVsMedian: -500, year: { spending: 900 } }, verdictInputs: { spending: 1200 }, focus: { categories: { top: [{ id: 'rent', amount: 700 }] } } }, JSON.stringify({ id: 'tx_00000000000000a1', amount: -45 }));
+    expect(problems('Left over was +£500 on usual.', k)).toEqual([['£500', 'wrong-way']]);
+    expect(problems('Left over was −£500 on usual.', k)).toEqual([]);
+    expect(problems('Left over was -£500, £500 or £-500.', k)).toEqual([]);
+    expect(problems('Dinner: +£45.', k, [cite('£45', 'tx_00000000000000a1')])).toEqual([['£45', 'wrong-way']]);
+    expect(problems('Dinner: −£45.', k, [cite('−£45', 'tx_00000000000000a1')])).toEqual([]);
+    // Spending is kept as a size: a minus in front of it says money out, and is right.
+    expect(problems('Rent: −£700. Spending: −£1,200.', k, [cite('£700', 'focus.categories.top[rent].amount')])).toEqual([]);
+    // A dash between two amounts is not a minus.
+    expect(figuresIn('£140-£190, £1–£2, 3 -£4 and (−£5) or +£6').map((f) => f.sign)).toEqual([0, 0, 0, 0, 0, -1, 1]);
+    // Words are the model's: documented, not checked (docs/AGENTS.md, "Checking a review").
+    expect(problems('You were £500 better off than usual.', k)).toEqual([]);
   });
 
   it('reads amounts as people write them', () => {

@@ -630,7 +630,7 @@ describe('the month’s worth, split; cash cover; who a payment was with', () =>
 
 describe('the month in review, version 7: what it reads, asks of you, and is checked for', () => {
   const evidence = [{ type: 'computed', ids: null, id: null, metric: 'focus.spending.total', value: 1, label: null }];
-  const action = (key: string, extra: Record<string, unknown> = {}) => ({ key, what: `Check ${key}`, why: 'It cost £120.00 last month.', by: null, where: 'spending', kind: 'money', evidence, ...extra });
+  const action = (key: string, extra: Record<string, unknown> = {}) => ({ key, what: `Check ${key}`, why: 'It cost £35.50 last month.', by: null, where: 'spending', kind: 'money', evidence, ...extra });
   const out = (extra: Record<string, unknown> = {}) => ({
     review: { title: 'A quiet month, with pay in full', keyPoints: [{ text: 'Pay of £2,000 came in.', evidence }], sections: [{ id: 'month', heading: 'Why', body: 'Pay of £2,000 came in.' }], caveats: [], confidence: 'medium', evidence },
     actions: [],
@@ -691,7 +691,7 @@ describe('the month in review, version 7: what it reads, asks of you, and is che
     expect(text).toMatch(/"plan-decided-already" is one the owner decided/);
     expect(text).toMatch(/"acct-saver-idle" is used twice/);
     expect(text).toMatch(/neither asked again in actions nor dropped with a reason: cat-groceries-creeping/);
-    expect(await check(out({ dropActions: [{ key: 'cat-groceries-creeping', reason: 'Groceries back to £120.00' }] }))).toEqual([]);
+    expect(await check(out({ dropActions: [{ key: 'cat-groceries-creeping', reason: 'Groceries back to £35.50' }] }))).toEqual([]);
   });
 
   it('checks a date that is not one, a key too long, one asked and dropped, and an action repeating a Self Assessment alert', async () => {
