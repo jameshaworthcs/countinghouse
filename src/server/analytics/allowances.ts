@@ -1361,7 +1361,7 @@ function earlierPensionYears(store: Store, ty: TaxYear, now: ISODate, pensionAcc
 function pensionAllowanceNotes(
   ty: TaxYear,
   own: YearAllowance,
-  x: { pen: ReturnType<typeof pensionTotals>; ledger: PensionLedgerResult[]; earlier: EarlierPensionYear[]; aa: number; flexible: ISODate | undefined; paidAfter: { minor: number; exact: boolean } | undefined; noCarry: boolean },
+  x: { pen: ReturnType<typeof pensionTotals>; ledger: PensionLedgerResult[]; earlier: EarlierPensionYear[]; aa: number; flexible: ISODate | undefined; planned: ISODate | undefined; paidAfter: { minor: number; exact: boolean } | undefined; noCarry: boolean },
 ): string[] {
   const p = taxYearParams(ty);
   const out: string[] = [];
@@ -1376,7 +1376,11 @@ function pensionAllowanceNotes(
   }
   // Income known only in part: a taper it could bring is said, not worked out.
   if (own.least < own.allowance) out.push(`${own.tapered ? 'It may be lower still' : 'The tapered annual allowance may apply'} (down to ${whole(p.pensionTaperMinimum)}) if the rest of your income takes you over the ${whole(p.pensionTaperThresholdIncome)} threshold: ${incomeGap(own, 'your')}`);
-  if (x.flexible === undefined) {
+  if (x.flexible === ty.end) {
+    out.push(`You took flexible income from a pension on ${formatDate(x.flexible, { year: true })}, the last day of ${ty.label}. What was paid in earlier in the year came before it, so the year’s own allowance applies to it. From ${makeTaxYear(ty.startYear + 1).label}, only ${whole(taxYearParams(makeTaxYear(ty.startYear + 1)).moneyPurchaseAnnualAllowance)} a year can go into money purchase pensions, with nothing carried forward.`);
+  } else if (x.flexible === undefined && x.planned !== undefined) {
+    out.push(`Your profile says you will take flexible income from a pension on ${formatDate(x.planned, { year: true })}. Nothing changes until then; from the day after, only ${whole(p.moneyPurchaseAnnualAllowance)} a year can go into money purchase pensions, with nothing carried forward.`);
+  } else if (x.flexible === undefined) {
     out.push(`If you have ever taken flexible income from a pension, only ${whole(p.moneyPurchaseAnnualAllowance)} a year can go into money purchase pensions after it (the money purchase annual allowance), with nothing carried forward. That is not known here, so it is not in these figures.`);
   } else {
     out.push(`You took flexible income from a pension on ${formatDate(x.flexible, { year: true })}, so what is paid into money purchase pensions after it is limited to ${whole(p.moneyPurchaseAnnualAllowance)} a year, and unused allowance from earlier years cannot cover more.`);
@@ -1400,7 +1404,7 @@ function pensionAllowanceNotes(
   const unsure = recent.filter((r) => r.unused === null && recent.some((e) => e.startYear < r.startYear && offered(e) > 0));
   if (unsure.length) out.push(`If ${and(unsure.map((r) => label(r.startYear)))} went over ${unsure.length === 1 ? 'its' : 'their'} own allowance, some of what earlier years left is already used.`);
   // This year over its allowance: what the years before cover, the earliest first.
-  if (x.flexible === undefined && x.pen.total > toMinor(own.allowance)) {
+  if ((x.flexible === undefined || x.flexible === ty.end) && x.pen.total > toMinor(own.allowance)) {
     const mine = pensionCarryForward([...x.earlier.map((y) => ({ startYear: y.ty.startYear, allowance: toMinor(y.allowance), used: y.used })), { startYear: ty.startYear, allowance: toMinor(own.allowance), used: x.pen.total }]).at(-1)!;
     const covered = and(mine.drew.map((d) => `${formatMoney(fromMinor(d.amount))} of ${label(d.startYear)}’s`));
     const gaps = unknownIn(ty.startYear);
@@ -1543,10 +1547,14 @@ export function allowances(store: Store, label?: string, now: ISODate = today(),
   const earlier = earlierPensionYears(store, ty, now, pensionAccounts);
   const ledger = pensionCarryForward(earlier.map((y) => ({ startYear: y.ty.startYear, allowance: toMinor(y.allowance), used: y.used })));
   const access = inputs.flexiblyAccessedOn ?? store.profile.pensionFlexiblyAccessedOn;
-  const flexible = access !== undefined && access <= ty.end ? access : undefined;
+  // A day still to come changes nothing yet: you have not taken it.
+  const flexible = access !== undefined && access <= ty.end && access <= now ? access : undefined;
+  // Taken on the year's last day, nothing in the year came after it: what was paid in before it has the
+  // year's own allowance (Finance Act 2004 s.227F(3) counts from the day after it), whatever a yearly total can say.
+  const lastDay = flexible === ty.end;
   // After a flexible withdrawal, what is paid in counts against the money purchase annual allowance,
   // which no earlier year's unused allowance adds to.
-  const paidAfter = flexible === undefined ? undefined : flexible < ty.start ? { minor: pen.total, exact: true } : pen.paidAfter(flexible);
+  const paidAfter = flexible === undefined || lastDay ? undefined : flexible < ty.start ? { minor: pen.total, exact: true } : pen.paidAfter(flexible);
   const aa = paidAfter ? Math.min(own.allowance, fromMinor(pen.total - paidAfter.minor + toMinor(params.moneyPurchaseAnnualAllowance))) : own.allowance;
   const noCarry = flexible !== undefined && flexible < ty.start;
   const labelOf = (startYear: number) => makeTaxYear(startYear).label;
@@ -1561,7 +1569,7 @@ export function allowances(store: Store, label?: string, now: ISODate = today(),
   const pensionFigures = store.figures.some((f) => f.taxYear === ty.label && (f.kind === 'pension_contribution_employee' || f.kind === 'pension_contribution_employer'));
   const pensionMissing = pensionFigures ? [] : missingIn(pensionAccounts);
   const pensionConfirmed = pensionFigures ? [] : confirmedIn(pensionAccounts);
-  const pensionNotes = [...pen.notes, ...pensionAllowanceNotes(ty, own, { pen, ledger, earlier, aa, flexible, paidAfter, noCarry }), ...rateNotes(store, pensionAccounts, ty, PENSION_FIGURES)];
+  const pensionNotes = [...pen.notes, ...pensionAllowanceNotes(ty, own, { pen, ledger, earlier, aa, flexible, planned: access !== undefined && access > now ? access : undefined, paidAfter, noCarry }), ...rateNotes(store, pensionAccounts, ty, PENSION_FIGURES)];
   pensionNotes.push('Salary-sacrifice contributions usually appear as employer contributions on pension statements.');
 
   // Savings interest vs what can be tax-free (interest outside ISAs and pensions). Interest statements
