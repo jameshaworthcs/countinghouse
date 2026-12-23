@@ -13,6 +13,7 @@ import type { DraftLinkView, LinkCandidate } from '../../shared/api';
 import { sideOf } from '../../shared/accounts';
 import { transferLegCategory } from '../../shared/categorise';
 import { diffDays } from '../../shared/dates';
+import { descriptionKey } from '../../shared/merchants';
 import { toMinor } from '../../shared/money';
 import type { AccountType, Draft, DraftSection, DraftTransaction, ImportRecord } from '../../shared/schema';
 import type { Store } from '../store';
@@ -99,32 +100,101 @@ function copyLinks(from: DraftTransaction, to: DraftTransaction): DraftTransacti
   };
 }
 
+/** The two legs of a transfer are one amount, one in and one out: they add up to nothing, to the penny. */
+export function oppositeAmounts(a: { amount: number }, b: { amount: number }): boolean {
+  return toMinor(a.amount) + toMinor(b.amount) === 0;
+}
+
+/** The draft an import's links are on: the one being reviewed, or, while it is read again, the one it had. */
+export function linkedDraft(record: ImportRecord | undefined): Draft | undefined {
+  return record?.draft ?? record?.previousDraft;
+}
+
+/** A row whose link (or whose having none) is your word. */
+const yourLink = (t: DraftTransaction) => t.pendingLink !== undefined || t.transferMatchBy === 'user';
+
+/** Does this draft have links of yours to keep when it is read again? */
+export function hasYourLinks(draft: Draft): boolean {
+  return draft.sections.some((s) => s.transactions.some(yourLink));
+}
+
+const rowsOf = (draft: Draft) => draft.sections.flatMap((s) => s.transactions);
+
 /**
- * A draft sent by the review page (or a token), with each row's links as the server has them: they
- * change only by linking and unlinking, which can happen from the other import's page meanwhile.
+ * Where rows of `before` are in `after`, another reading of the same document: old key → new key,
+ * for `keys`. A row's key is only its place in the reading, so a row found above it moves it on:
+ * it is followed by what the payment is, its date, amount and words. Of identical rows, the first
+ * is the first. Worded another way, it is the only row of that date and amount in both, or it is
+ * not known to be the same payment and has no new key.
  */
-export function keepLinks(server: Draft | undefined, draft: Draft): Draft {
-  if (!server) return draft;
-  const rows = new Map(server.sections.flatMap((s) => s.transactions.map((t) => [t.key, t] as const)));
-  return { ...draft, sections: draft.sections.map((s) => ({ ...s, transactions: s.transactions.map((t) => (rows.has(t.key) ? copyLinks(rows.get(t.key)!, t) : t)) })) };
+export function followRows(before: Draft, after: Draft, keys: Iterable<string>): Map<string, string> {
+  const wanted = new Set(keys);
+  const [old, now] = [rowsOf(before), rowsOf(after)];
+  const out = new Map<string, string>();
+  const taken = new Set<string>();
+  const money = (t: DraftTransaction) => `${t.date}|${toMinor(t.amount)}`;
+  const passes: { by: (t: DraftTransaction) => string; alone?: true }[] = [
+    { by: (t) => `${money(t)}|${t.description.trim()}` },
+    { by: (t) => `${money(t)}|${descriptionKey(t.description)}` },
+    { by: money, alone: true },
+  ];
+  for (const { by, alone } of passes) {
+    for (const row of old) {
+      if (!wanted.has(row.key) || out.has(row.key)) continue;
+      const was = old.filter((t) => by(t) === by(row));
+      const is = now.filter((t) => by(t) === by(row));
+      if (!is.length || (alone && (was.length > 1 || is.length > 1))) continue;
+      const nth = is[was.indexOf(row)];
+      const found = nth && !taken.has(nth.key) ? nth : is.find((t) => !taken.has(t.key));
+      if (!found) continue;
+      out.set(row.key, found.key);
+      taken.add(found.key);
+    }
+  }
+  return out;
 }
 
 /**
- * A draft built again from its reading, keeping the links you made or took away (and the transfer
- * categories they set), for rows that are still the same payment.
+ * A draft sent by the review page (or a token), with each row's links as the server has them: they
+ * change only by linking and unlinking, which can happen from the other import's page meanwhile. In
+ * a section moved to another account, a match the draft found itself was for the account it was in:
+ * the one sent, found for the account chosen, is kept (commit checks it again).
  */
-export function keepYourLinks(before: Draft | undefined, fresh: Draft): Draft {
-  if (!before) return fresh;
-  const yours = new Map(before.sections.flatMap((s) => s.transactions.filter((t) => t.pendingLink || t.transferMatchBy === 'user').map((t) => [t.key, t] as const)));
-  if (!yours.size) return fresh;
-  const chosen = new Set([...yours.values()].flatMap((t) => (t.transferMatch ? [t.transferMatch] : [])));
+export function keepLinks(server: Draft | undefined, draft: Draft): Draft {
+  if (!server) return draft;
+  const rows = new Map(server.sections.flatMap((s) => s.transactions.map((t) => [t.key, { t, target: JSON.stringify(s.target) }] as const)));
   return {
+    ...draft,
+    sections: draft.sections.map((s) => ({
+      ...s,
+      transactions: s.transactions.map((t) => {
+        const there = rows.get(t.key);
+        return !there || (there.target !== JSON.stringify(s.target) && !yourLink(there.t) && !yourLink(t)) ? t : copyLinks(there.t, t);
+      }),
+    })),
+  };
+}
+
+/**
+ * A draft built again from its reading, or from another reading of the document, keeping the links
+ * you made or took away (and the transfer categories they set) on the rows that are the same payment
+ * (`followRows`). `moved` says where those rows, and those named in `pointedAt` (rows other imports
+ * are linked to), are now: one that is not in it is no longer there.
+ */
+export function keepYourLinks(before: Draft | undefined, fresh: Draft, pointedAt: Iterable<string> = []): { draft: Draft; moved: Map<string, string> } {
+  if (!before) return { draft: fresh, moved: new Map() };
+  const yours = rowsOf(before).filter(yourLink);
+  const moved = followRows(before, fresh, [...yours.map((t) => t.key), ...pointedAt]);
+  if (!yours.length) return { draft: fresh, moved };
+  const from = new Map(yours.flatMap((t) => (moved.has(t.key) ? [[moved.get(t.key)!, t] as const] : [])));
+  const chosen = new Set(yours.flatMap((t) => (t.transferMatch ? [t.transferMatch] : [])));
+  const draft = {
     ...fresh,
     sections: fresh.sections.map((s) => ({
       ...s,
       transactions: s.transactions.map((t) => {
-        const was = yours.get(t.key);
-        if (!was || toMinor(was.amount) !== toMinor(t.amount) || was.date !== t.date) {
+        const was = from.get(t.key);
+        if (!was) {
           // Not a match of its own for a transaction you linked to another row.
           if (t.transferMatch && chosen.has(t.transferMatch)) {
             const { transferMatch: _t, ...rest } = t;
@@ -143,6 +213,16 @@ export function keepYourLinks(before: Draft | undefined, fresh: Draft): Draft {
       }),
     })),
   };
+  return { draft, moved };
+}
+
+/**
+ * A draft whose rows are from an earlier reading than the server's (you kept your changes when a new
+ * reading came in): your links as the server has them now, on the same payments, and no others.
+ */
+export function keepLinksAcross(server: Draft, draft: Draft, pointedAt: Iterable<string>): { draft: Draft; moved: Map<string, string> } {
+  const bare = { ...draft, sections: draft.sections.map((s) => ({ ...s, transactions: s.transactions.map((t) => (yourLink(t) ? copyLinks({ ...t, pendingLink: undefined, transferMatch: undefined, transferMatchBy: undefined }, t) : t)) })) };
+  return keepYourLinks(server, bare, pointedAt);
 }
 
 const days = (a: string, b: string) => Math.abs(diffDays(a, b));
@@ -190,8 +270,9 @@ export function linkViews(store: Store, pending: ReadonlyMap<string, ImportRecor
   for (const section of record.draft?.sections ?? []) {
     for (const t of section.transactions) {
       if (t.pendingLink) {
+        // Still there while the other import is read again: its links are kept for the new reading.
         const other = pending.get(t.pendingLink.importId);
-        const found = other?.status === 'review' ? findRow(other.draft, t.pendingLink.key) : undefined;
+        const found = findRow(linkedDraft(other), t.pendingLink.key);
         const account = found ? sectionAccount(store, found.section) : undefined;
         out[t.key] = found
           ? {

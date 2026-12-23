@@ -60,6 +60,15 @@ export interface DraftContext {
   pageText?: string | undefined;
   /** What other readings of the document gave: a number not printed is in doubt whichever gave it. */
   otherReadings?: OtherReadings | undefined;
+  /** The account you chose for one of its sections, in place of the one it would be matched to. */
+  chosen?: ChosenAccount | undefined;
+}
+
+/** An account chosen on the review page for the section `key`, with its rows as you have changed them. */
+export interface ChosenAccount {
+  key: string;
+  target: Exclude<DraftSection['target'], { mode: 'skip' }>;
+  rows: readonly Pick<DraftTransaction, 'key' | 'date' | 'amount' | 'description'>[];
 }
 
 /** Another screenshot of the same moment, on the same phone, that shows which account it is. */
@@ -425,9 +434,15 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
   // Linked accounts share a number, so one that may be misread splits nothing.
   const entries = (empty ? [] : extraction.accounts).flatMap((acc): ReturnType<typeof splitAtLinks> => (notPrinted.has(acc) ? [{ acc }] : splitAtLinks(store, [acc], matchEntry)));
   for (const e of entries) if (e.note) notes.push(e.note);
+  const chosenFor = (si: number) => (ctx.chosen?.key === `s${si}` ? ctx.chosen : undefined);
+  // The rows of the section you chose an account for are as you have changed them.
+  entries.forEach((e, si) => {
+    const yours = new Map(chosenFor(si)?.rows.map((t) => [t.key, t]));
+    if (yours.size) entries[si] = { ...e, acc: { ...e.acc, transactions: e.acc.transactions.map((t, ti) => ({ ...t, ...rowAsChanged(yours.get(`s${si}-t${ti}`)) })) } };
+  });
 
   // Each account as the document shows it, and the account of yours it matches by what it shows.
-  const seen = entries.map(({ acc, force, reason, split }) => {
+  const seen = entries.map(({ acc, force, reason, split }, si) => {
     // A screen about one holding: its value, gain and amount invested are the holding's, not the
     // account's, and the name at the top is the fund's (or the app's nickname for it).
     const holdingDetail =
@@ -448,7 +463,8 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     const hint = extraction.accounts.length === 1 ? ctx.hintAccountId : undefined;
     const recorded = recordedOf(acc);
     const matchAs = (d: Detected, among: Account[] = store.allAccounts) => matchAccount({ ...d, holdings: acc.holdings.map((h) => h.name), holdingsComplete: !holdingDetail && WHOLE_HOLDINGS.has(extraction.documentType), recorded }, among, store.allInstitutions, hint, held);
-    const matched: AccountMatch = force ? { accountId: force, score: 100, reason: reason ?? 'Matched by the account it carries on from' } : matchAs(detected);
+    const yours = chosenFor(si)?.target;
+    const matched: AccountMatch = yours ? { score: 100, reason: 'Chosen by you', ...(yours.mode === 'existing' ? { accountId: yours.accountId } : {}) } : force ? { accountId: force, score: 100, reason: reason ?? 'Matched by the account it carries on from' } : matchAs(detected);
     // A number the PDF's text does not print was left out of the match, so it could be another account
     // at the same provider. It must be the one the document was uploaded to, the one with the number
     // read, or one whose own number is printed and that has its rows: a number alone can be printed as
@@ -457,7 +473,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     const doubtful = notPrinted.get(acc);
     const own = matched.accountId ? store.account(matched.accountId) : undefined;
     const printsOwn = Boolean(doubtful && own?.last4 && own.last4 !== doubtful && printsEnding(ctx.pageText ?? '', own.last4));
-    const vouched = !doubtful || (own !== undefined && (own.id === hint || own.last4 === doubtful || (printsOwn && rowsRecorded(recorded.get(own.id)))));
+    const vouched = Boolean(yours) || !doubtful || (own !== undefined && (own.id === hint || own.last4 === doubtful || (printsOwn && rowsRecorded(recorded.get(own.id)))));
     const match: AccountMatch = vouched ? matched : { score: 0, reason: matched.reason };
     // Something to record: an account it only mentions (a certificate's nominated account) says nothing of the screen.
     const carries = acc.closingBalance !== null || acc.transactions.length > 0 || acc.holdings.length > 0 || [acc.contributionsToDate, acc.governmentBonusToDate, acc.taxYearContributions, acc.taxYearInterest, acc.cashBalance, acc.annualIncome].some((v) => v !== null);
@@ -469,11 +485,12 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
   const beside = providerBeside({ account: (id) => store.account(id), institutions: store.allInstitutions }, seen.filter((x) => x.carries).map((x) => ({ provider: x.shown, accountId: confident(x) })));
 
   const sections: DraftSection[] = seen.map(({ acc, holdingDetail, typeFromRows, named, provider0, detected, shown, hint, matchAs, match: own, split, doubtful, printsOwn }, si) => {
+    const yours = chosenFor(si)?.target;
     if (named && !provider0) notes.push(`The only provider it names, ${named}, is the manager of a fund it shows, which does not say where the account is held.`);
     if (typeFromRows) notes.push('The screen does not name the account, but its Lifetime ISA bonus rows say it is a Lifetime ISA.');
     // Matched and named as it would be had the screen printed the provider of the accounts beside it:
     // only an account that says something of itself, and never as an account another of them is.
-    const byBeside = beside && !doubtful && !shown && own.score < 50 && !own.tied && identifies(detected) ? beside : undefined;
+    const byBeside = !yours && beside && !doubtful && !shown && own.score < 50 && !own.tied && identifies(detected) ? beside : undefined;
     const seenAs: Detected = byBeside ? { ...detected, institutionName: byBeside.name } : detected;
     const taken = new Set(seen.flatMap((x, j) => (j !== si && confident(x) ? [confident(x)!] : [])));
     const match = byBeside ? matchAs(seenAs, store.allAccounts.filter((a) => !taken.has(a.id))) : own;
@@ -490,7 +507,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     // A scrolled screen seldom names its account; one taken beside it on the same phone and uploaded
     // with it usually does. Only when this screen has no confident match of its own, shows one
     // account, and says nothing that contradicts that account.
-    const batchAccount = ctx.batch && !existing && !hint && extraction.accounts.length === 1 ? store.account(ctx.batch.accountId) : undefined;
+    const batchAccount = ctx.batch && !yours && !existing && !hint && extraction.accounts.length === 1 ? store.account(ctx.batch.accountId) : undefined;
     const byBatch = Boolean(batchAccount && fitsAccount(detected, batchAccount, store.allInstitutions));
     if (byBatch) {
       existing = batchAccount;
@@ -508,7 +525,9 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     // A screen that says only the kind of account (a scrolled list of a LISA's rows) is one of your
     // accounts of that kind, not a new one: ask which, and suggest it when you have only one.
     const sameKind = !existing && !hint && !anonymous && onlyKind(detected) ? store.allAccounts.filter((a) => a.status !== 'closed' && fitsAccount(seenAs, a, store.allInstitutions)) : [];
-    const target: DraftSection['target'] = existing
+    const target: DraftSection['target'] = yours
+      ? yours
+      : existing
       ? { mode: 'existing', accountId: existing.id }
       : anonymous || tied || sameKind.length || doubtful
         ? { mode: 'skip' }
@@ -796,6 +815,8 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
           ? doubtful
             ? `${match.reason}. The number read, ending ${doubtful}, isn’t in the PDF’s text, so it was not used${printsOwn ? `; this account’s number, ending ${existing.last4}, is` : ''}`
             : match.reason
+          : yours
+          ? 'A new account, chosen by you'
           : doubtful
           ? `The number read, ending ${doubtful}, isn’t in the PDF’s text, so it was not used: choose the account`
           : anonymous
@@ -812,7 +833,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
                     ? `New account at ${byBeside.name}, like the ${byBeside.count === 1 ? 'account' : 'accounts'} beside it`
                     : 'New account',
       ...(doubtful ? { numberNotPrinted: doubtful } : {}),
-      ...(sameKind.length === 1 && !doubtful ? { suggestedAccountId: sameKind[0]!.id } : {}),
+      ...(!yours && sameKind.length === 1 && !doubtful ? { suggestedAccountId: sameKind[0]!.id } : {}),
       currency,
       recordBalance: balance !== undefined,
       balanceDate,
@@ -1067,6 +1088,57 @@ export function splitAtLinks(store: Store, accounts: readonly ExtractedAccount[]
       { acc: newer, force: link.newer.id, reason: `The statement’s rows from ${day}: ${link.newer.name} carries on from ${link.older.name} from that day`, split: true },
     ];
   });
+}
+
+const rowAsChanged = (t: ChosenAccount['rows'][number] | undefined) => (t ? { date: t.date, amount: t.amount, description: t.description } : {});
+
+/** A copy of `into` with `keys` as `from` has them, absent where it has none. */
+function withFieldsOf<T extends object, K extends keyof T>(into: T, from: T, keys: readonly K[]): T {
+  const out = { ...into };
+  for (const k of keys) {
+    if (from[k] === undefined) delete out[k];
+    else out[k] = from[k];
+  }
+  return out;
+}
+
+/** What a section says that follows from its account and not from you. */
+const BY_ACCOUNT = ['matchReason', 'suggestedAccountId', 'currency', 'openingBalance', 'readBalance', 'cashLedger', 'holdings', 'holdingsPartial', 'extraCopies'] as const;
+const ROW_BY_ACCOUNT = ['status', 'include', 'duplicateOf', 'adds', 'insideAccount'] as const;
+const ROW_CATEGORY = ['payee', 'category', 'categorisedBy', 'ruleId', 'counterpartyAccountId'] as const;
+
+/**
+ * A section you moved to another account (docs/INGESTION.md, "Review"): as you have it, with what
+ * follows from the account as `fresh`, the same section drafted for that account, has it. Which
+ * rows are recorded there, what they add, the sign of a balance owed, moves to its Spaces and the
+ * categories its rules give follow; a balance (`yourBalance`), a date or a category you set, and
+ * your links, are kept.
+ */
+export function movedTo(section: DraftSection, fresh: DraftSection, yourBalance: boolean): DraftSection {
+  const { inCredit: _was, ...kept } = section;
+  const out: DraftSection = withFieldsOf<DraftSection, keyof DraftSection>(kept, fresh, BY_ACCOUNT);
+  if (!yourBalance) {
+    // Unticked by you, it stays so; one there was none of before is recorded as a draft would.
+    out.recordBalance = fresh.balance !== undefined && (section.balance === undefined ? fresh.recordBalance : section.recordBalance);
+    if (fresh.balance === undefined) delete out.balance;
+    else out.balance = fresh.balance;
+    if (fresh.balance !== undefined && fresh.balance < 0 && section.balance === -fresh.balance) out.matchReason = `${fresh.matchReason ?? 'Chosen by you'}. Its balance is money you owe there, so it is negative`;
+  }
+  // An investment account's running balance is its cash, another's is its balance.
+  if (Boolean(section.cashLedger) !== Boolean(fresh.cashLedger)) {
+    if (fresh.cash === undefined) delete out.cash;
+    else out.cash = fresh.cash;
+  }
+  const rows = new Map(fresh.transactions.map((t) => [t.key, t]));
+  out.transactions = section.transactions.map((t) => {
+    const now = rows.get(t.key);
+    if (!now) return t;
+    const row = withFieldsOf<DraftTransaction, keyof DraftTransaction>(t, now, ROW_BY_ACCOUNT);
+    if (t.pendingLink || t.transferMatchBy === 'user') return row;
+    const linked = withFieldsOf<DraftTransaction, keyof DraftTransaction>(row, now, ['transferMatch']);
+    return t.categorisedBy === 'user' ? linked : withFieldsOf<DraftTransaction, keyof DraftTransaction>(linked, now, ROW_CATEGORY);
+  });
+  return out;
 }
 
 /** A student loan's row for a student finance payment: what it was, and who it was paid to. */

@@ -45,6 +45,7 @@ import {
   GoalSchema,
   BudgetSchema,
   HoldingsSnapshotSchema,
+  CommittedImportSchema,
   ImportRecordSchema,
   InsightSchema,
   InstitutionSchema,
@@ -2037,11 +2038,17 @@ export class Store extends EventEmitter {
     return this.abs(rel);
   }
 
-  /** `first` runs before it is saved, while nothing else can be written: if it throws, nothing is saved. */
+  /**
+   * `first` runs before it is saved, while nothing else can be written: if it throws, nothing is saved.
+   * An import that recorded something is never replaced by one filed as adding nothing new: its
+   * record is the only one of what it added.
+   */
   saveImport(record: ImportRecord, message: string, extraPaths: string[] = [], first?: () => Promise<void>): Promise<void> {
     return this.exclusive(async () => {
+      const recorded = this.state.imports.find((i) => i.id === record.id)?.result;
+      if (recorded && !recorded.nothingNew && (record.result?.nothingNew || !record.result)) throw new StoreError('This import is committed already: what it recorded is kept.', 409);
       await first?.();
-      const r = ImportRecordSchema.parse(record);
+      const r: ImportRecord = CommittedImportSchema.parse(record);
       const rel = `imports/${r.id.slice(4, 8)}/${r.id}.json`;
       await this.writeJson(rel, r);
       const was = this.state.imports.find((i) => i.id === r.id);

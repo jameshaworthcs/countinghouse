@@ -3790,3 +3790,37 @@ which symlinks to `/run`). `deploy/finance.service.in` now sets `InaccessiblePat
 which masks the socket inside the unit's mount namespace when present at service start while still
 allowing the unit to start on hosts without Docker. Dedicated-user isolation remains a separate
 follow-up (the unit still runs as the host user with writable `$HOME`).
+
+## 2026-12-23: Imports waiting are changed one thing at a time
+
+An audit reproduced several ways an import waiting for review could be lost, recorded wrongly or
+recorded twice when two things happened to it at once: a page showing one file's rows committing
+them as another's; a late answer undoing a newer choice of account; a link moving to another payment
+when one side was read again; a discarded import coming back when its second reading ended; a
+committed one coming back after a restart and being filed over; two commits at once; a debt recorded
+as money you have when its account was chosen by hand; a new reading not shown; and two new accounts
+for one. [INGESTION.md](INGESTION.md), "Changes at the same time", has what is built.
+
+- **A lock for each import, not one for all.** One lock would be simpler, but a large commit would
+  hold up everything else. Linking changes two imports, so an operation takes the locks of the
+  imports linked to its own too, always in the order of their ids, so two never wait for each other.
+  Commits have one lock between them: each has to be checked against what the last recorded.
+- **No lock while a model reads.** A local reading takes minutes. Instead each reading has an id, and
+  saves only while it is still the import's. That made waiting for a stopped reading to end (up to
+  10 seconds) unnecessary, so each reading has a scratch directory of its own.
+- **A revision, checked when sent.** Refusing changes that name none would break the terminal and
+  pages already open. The review page always sends it. Considered: comparing `updatedAt`, which is to
+  the second, so two changes in one second look the same.
+- **Links follow the payment, not the row's key.** Keys that stay the same between readings were
+  considered, but two models word one row differently, so a key made from a row's words would move
+  as well.
+- **Moving a section to another account drafts it from its reading again**, rather than adding the
+  sign of a debt to the lighter check it had: whatever a draft does for an account it then does here,
+  now and later. What you changed is laid back over it.
+- **An account with the same provider, kind, currency and last digits, set up since the upload, is
+  used without asking**, as a job is. The matcher would do the same for a draft you had not changed.
+  The same name alone is not enough: that asks.
+- **A stop between a commit and clearing the work area** is put right when the app starts. The file is
+  taken away only when the data has its own copy.
+- **No format change.** The new fields are optional, and only on imports waiting in the work area, but
+  for a section's `inCredit`.

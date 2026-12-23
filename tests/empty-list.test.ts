@@ -418,12 +418,14 @@ describe('with a store', () => {
     it('a refresh never replaces changes saved while it ran', async () => {
       const svc = await service();
       const edited = changed(svc.getPending(id)!.draft!, { coversTo: '2025-12-31' });
-      const refresh = svc.refreshDraft(id);
-      const save = svc.updateDraft(id, edited);
-      await expect(refresh).rejects.toThrow(/changed while it was being drafted again/);
-      await save;
+      const { revision } = svc.getPending(id)!;
+      // One after the other: the changes, saved last, stand.
+      await Promise.all([svc.refreshDraft(id), svc.updateDraft(id, edited)]);
       expect(svc.getPending(id)!.draft!.sections[0]!.coversTo).toBe('2025-12-31');
       expect(svc.getPending(id)!.draftEditedAt).toBeDefined();
+      // And a refresh asked for from the page as it was before them is refused.
+      await expect(svc.refreshDraft(id, { revision })).rejects.toThrow(/has changed since you opened it/);
+      expect(svc.getPending(id)!.draft!.sections[0]!.coversTo).toBe('2025-12-31');
     });
 
     it('dismissed, it covers nothing once what covered its days is gone; opened again, twice at once, it is one import', async () => {

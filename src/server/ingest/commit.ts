@@ -22,6 +22,7 @@ import { categoriserFor } from '../categoriser';
 import { linkTransfers, rederive, salaryByPayroll } from '../enrich';
 import { StoreError, type Store } from '../store';
 import { hasYourChanges, NEARBY_COPY_DAYS } from './dedup';
+import { oppositeAmounts } from './links';
 import { sameHolding } from './match';
 import { mergeSchedule, recordedAs } from './schedules';
 
@@ -74,9 +75,62 @@ export function balanceSeenAt(date: string, kind: BalanceSnapshot['kind'], byYou
   return undefined;
 }
 
+type NewAccount = Extract<DraftSection['target'], { mode: 'new' }>['account'];
+
+/** The provider a new account would be at: the one given, else the one its name is, else a new one's id. */
+function institutionIdOf(store: Store, input: Pick<NewAccount, 'institutionId' | 'institutionName'>): string | undefined {
+  if (input.institutionId || !input.institutionName) return input.institutionId;
+  return findInstitution(input.institutionName)?.id ?? store.institutionNamed(input.institutionName)?.id ?? slugify(input.institutionName, store.institutionIds());
+}
+
+/**
+ * A draft that would set an account up, when another import (or you) set it up since this one was
+ * uploaded: two statements of one new account wait together, and each proposes it. As with a job
+ * (`commitDraft`, 3b), one with the same provider, kind, currency and last digits is that account,
+ * and its rows go there. One that only has the same name may not be, so you say which it is.
+ */
+export function reuseNewAccounts(store: Store, draft: Draft, record: Pick<ImportRecord, 'createdAt'>): Draft {
+  const uploaded = Date.parse(record.createdAt);
+  const since = store.accounts.filter((a) => Date.parse(a.createdAt) >= uploaded);
+  if (!since.length || !draft.sections.some((s) => s.target.mode === 'new')) return draft;
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const is = new Map<string, string>();
+  const notes: string[] = [];
+  const sections = draft.sections.map((s) => {
+    if (s.target.mode !== 'new') return s;
+    const input = s.target.account;
+    const institutionId = institutionIdOf(store, input);
+    const alike = since.filter((a) => a.type === input.type && a.currency === input.currency && a.institutionId === institutionId);
+    // With no provider on either, digits alone say too little: the name must be the same too.
+    const exact = input.last4 ? alike.filter((a) => a.last4 === input.last4 && (institutionId !== undefined || same(a.name, input.name))) : [];
+    const unsure = exact.length ? exact : alike.filter((a) => same(a.name, input.name) && !(a.last4 && input.last4 && a.last4 !== input.last4));
+    if (!unsure.length) return s;
+    const [account] = unsure;
+    if (exact.length !== 1) {
+      const at = store.institution(institutionId)?.name;
+      throw new StoreError(`${unsure.length === 1 ? `“${account!.name}”${at ? ` at ${at}` : ''} was` : `${unsure.length} accounts like “${input.name}” were`} set up after this was uploaded, and may be the account it would set up. Choose where its rows go, or give the new account another name, then commit.`, 409);
+    }
+    is.set(input.id, account!.id);
+    notes.push(`${account!.name}, ending ${account!.last4}, was set up after this was uploaded, so its rows go there rather than into a second account.`);
+    return { ...s, target: { mode: 'existing' as const, accountId: account!.id }, matchReason: `Set up since, with the same provider, kind and last digits` };
+  });
+  if (!is.size) return draft;
+  // What named the account by the id proposed for it names the one it is.
+  const idOf = (id: string | undefined) => (id ? (is.get(id) ?? id) : id);
+  return {
+    ...draft,
+    sections,
+    figures: draft.figures.map((f) => (f.accountId ? { ...f, accountId: idOf(f.accountId) } : f)),
+    ...(draft.agreements ? { agreements: draft.agreements.map((a) => (a.record.accountId ? { ...a, record: { ...a.record, accountId: idOf(a.record.accountId) } } : a)) } : {}),
+    notes: [...draft.notes, ...notes],
+  };
+}
+
 export async function commitDraft(store: Store, input: CommitInput): Promise<ImportRecord> {
-  const draft = DraftSchema.parse(input.draft);
-  const { record, nothingNew } = input;
+  const { nothingNew } = input;
+  // Kept only while it waited (`ImportRecord.revision` and after): not part of what was imported.
+  const { revision: _revision, runId: _runId, readOptions: _readOptions, previousDraft: _previousDraft, ...record } = input.record;
+  const draft = reuseNewAccounts(store, DraftSchema.parse(input.draft), record);
   const stamp = nowISO();
   const source = { importId: record.id, documentId: record.document.id };
   const accountsCreated: string[] = [];
@@ -110,11 +164,7 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
       continue;
     }
     const input = section.target.account;
-    let institutionId = input.institutionId;
-    if (!institutionId && input.institutionName) {
-      const cat = findInstitution(input.institutionName);
-      institutionId = cat?.id ?? store.institutionNamed(input.institutionName)?.id ?? slugify(input.institutionName, store.institutionIds());
-    }
+    const institutionId = institutionIdOf(store, input);
     let institution: (typeof toCreate)[number]['institution'];
     if (institutionId && !store.institution(institutionId)) {
       const cat = catalogInstitution(institutionId);
@@ -150,6 +200,17 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
   const heldForLink = new Set<string>();
   const byKey = new Map<string, { tx: Transaction; row: Draft['sections'][number]['transactions'][number]; account: Account }>();
   let skipped = 0;
+  // A row linked to one its amount is not the opposite of is not the other leg of that transfer: it is
+  // recorded on its own, its transfer category back to what the rules say, and the notes say so.
+  const unlinked = (tx: Transaction, other: { amount: number }) => {
+    draft.notes.push(`The row of ${formatMoney(tx.amount)} on ${tx.date} was not linked as a transfer: the other side is ${formatMoney(other.amount)}, and the two legs of a transfer are the same amount, one in and one out.`);
+    if (tx.categorisedBy !== 'transfer') return;
+    for (const k of ['category', 'categorisedBy', 'ruleId', 'counterpartyAccountId'] as const) delete tx[k];
+    const account = store.account(tx.accountId);
+    if (!account || account.companyId) return;
+    const cat = categoriserFor(store).categorise({ accountId: account.id, description: tx.description, amount: tx.amount, date: tx.date, type: tx.type, payee: tx.payee, bankCategory: tx.bankCategory });
+    if (cat.category && cat.categorisedBy) Object.assign(tx, { category: cat.category, categorisedBy: cat.categorisedBy, ...(cat.ruleId ? { ruleId: cat.ruleId } : {}), ...(cat.counterpartyAccountId ? { counterpartyAccountId: cat.counterpartyAccountId } : {}) });
+  };
   for (const section of draft.sections) {
     const account = resolved.get(section.key);
     if (!account) continue;
@@ -189,8 +250,11 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
         source: { ...source, ...(row.row !== undefined ? { row: row.row } : {}) },
         createdAt: stamp,
       };
-      // Not one another transfer has taken since the draft was made, nor one across the line.
-      const match = row.transferMatch ? store.transaction(row.transferMatch) : undefined;
+      // Not one another transfer has taken since the draft was made, nor one across the line, nor one
+      // of another amount (you changed this row's, or the other's was corrected).
+      const found = row.transferMatch ? store.transaction(row.transferMatch) : undefined;
+      const match = found && oppositeAmounts(tx, found) ? found : undefined;
+      if (found && !match) unlinked(tx, found);
       const matchSide = match ? sideOf(store.account(match.accountId)) : undefined;
       if (match && matchSide === side && !match.transferGroup && !match.company && !match.companyLink?.rows.length && match.books?.setBy !== 'user' && match.accountId !== account.id && !transferLinks.some((l) => l.otherId === match.id)) {
         tx.transferGroup = transferGroupId(id, match.id);
@@ -231,6 +295,10 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
     if (!link || link.importId !== record.id || tx.transferGroup) continue;
     const other = byKey.get(link.key);
     if (!other || other.tx.transferGroup || other.account.id === account.id || other.row.pendingLink?.key !== row.key || sideOf(other.account) !== sideOf(account)) continue;
+    if (!oppositeAmounts(tx, other.tx)) {
+      unlinked(tx, other.tx);
+      continue;
+    }
     const group = transferGroupId(tx.id, other.tx.id);
     for (const [a, b] of [
       [{ tx, row, account }, other],

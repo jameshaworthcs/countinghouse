@@ -16,7 +16,9 @@ this page covers the formats, the engines, and how to extend them.
   screenshots arrive automatically.
 - **The terminal**: `npm run import -- files…` copies them to the inbox.
 
-The same file twice (by SHA-256) is recognised as already imported.
+The same file twice (by SHA-256) is recognised as already imported, or as already waiting, even when
+both arrive at once. One already waiting that you upload again onto an account goes to that
+account: a draft you have not changed is drafted again for it, and one you have keeps your changes.
 
 ## Deterministic formats (parsed on this machine)
 
@@ -928,9 +930,18 @@ the page shows it, and committing that is your answer. Nothing committed changes
     (yours or the draft's own match) leaves `transferMatchBy: "user"` with no match.
   - Linking sets both rows' transfer category (unless you chose one). Unlinking puts the category
     back to what the rules say.
-  - Drafting again or reading again keeps your links on rows that are still the same payment (same
-    key, date and amount). A draft saved from the review page keeps the server's links, because
-    the other import's page may have changed them meanwhile.
+  - Drafting again or reading again keeps your links on rows that are still the same payment: the
+    same date, amount and words, wherever the new reading has them (`followRows`), or the only row
+    of that date and amount in both when it is worded another way. A row's key is only its place in
+    the reading, so it is not what a link follows. The other import's row then points at the new
+    key, or loses the link, with a note, when the new reading has no such payment. While it is read
+    again (or if that fails) its links wait on the import (`previousDraft`).
+  - A draft saved from the review page keeps the server's links, because the other import's page may
+    have changed them meanwhile.
+  - The two legs come to exactly £0.00, to the penny. An amount changed after linking breaks the link:
+    it is refused when either side is committed, with a note, and the row's category goes back to
+    what the rules say. `findUnbalancedTransferGroups` (`src/server/analytics/transfer-health.ts`)
+    lists recorded transfers that do not, and changes nothing.
   - An import dismissed or discarded, or committed without the linked row, takes the link away from
     the row still waiting, with a note on its draft. A link stays only if both rows are ticked in;
     the review page warns when either is not.
@@ -957,7 +968,7 @@ the page shows it, and committing that is your answer. Nothing committed changes
   negative, with a note.
 - **Review checks** (`shared/review.ts`, [FORMULAS.md §13](FORMULAS.md)) run on each account:
   balances (in either row order; the cash on an activity list), printed totals, holdings, the
-  statement period, future dates, card signs, unsure, repeated and pending rows. A warning holds the import back from "Commit all ready".
+  statement period, future dates, card signs, a debt shown in credit, unsure, repeated and pending rows. A warning holds the import back from "Commit all ready".
 - **Pending rows** are shown in the draft but not included by default, and reconciliation leaves
   them out. Statement balances are of settled transactions, and the settled row arrives with the
   next statement. Include one only if you know it will never appear settled.
@@ -1000,12 +1011,19 @@ the page shows it, and committing that is your answer. Nothing committed changes
   - A draft you edited still proposes the job as new. When it is committed, a job set up since with
     the id it proposes, which this employer is (and no other PAYE reference says otherwise), is
     that job: it is not set up twice.
+- **One new account, not two** (`reuseNewAccounts` in `commit.ts`). Two statements of a new account
+  wait together, and each proposes it. When the second is committed, an account set up since it was
+  uploaded with the same provider, kind, currency and last digits is that account: its rows are
+  checked against that one's and go there, and the draft's notes say so. One that only has the same
+  name may not be, so the commit waits for you to choose it or give the new one another name. An
+  account you had before the upload is never swapped in: you were shown it.
 - **HMRC's records** are ticked unless the same record is stored already.
 - **National Insurance numbers stay out.** A figure's `payerReference` that is one is left out (a
   pension statement prints it as your "Reference"), and one in the reader's notes becomes
   "[NI number]" (`shared/privacy.ts`). The document itself keeps it.
-- **Committing is safe to retry.** Everything is validated before the first write. Transaction ids
-  include the import id, so committing the same import again adds nothing twice.
+- **Committing is safe to retry.** Everything is validated before the first write, and that its file
+  is still there to be kept. Transaction ids include the import id, so committing the same import
+  again adds nothing twice.
 - **Rows recorded meanwhile.** A draft's rows are checked against what was stored when it was
   drafted. At commit they are checked again against the account's rows, which catches two cases:
   another import recorded them since (scrolled screens of one list share a row or two), or you
@@ -1106,9 +1124,48 @@ proposal.
   left out as a possible duplicate, and the review page says to link the two.
 - **Rows outside the account's open dates** (before it opened, after it closed) are a check that
   holds the import back: another account's rows, or a misread date.
-- **Changing a section's account** on the review page checks its rows again against the account
-  chosen (`POST /api/imports/:id/sections/redraft`): which are recorded there already decides which
-  are ticked.
+- **Changing a section's account** on the review page drafts the section again from its reading, as
+  if the document had been matched to the account chosen (`POST /api/imports/:id/sections/redraft`,
+  which saves nothing), whether or not it has rows:
+  - which rows are recorded there already decides which are ticked, and what they add to those;
+  - a balance owed on a card, loan or mortgage is negative, and yours again if you move it back;
+  - moves to its Spaces, copies recorded twice and the categories its rules give are worked out for it.
+
+  A balance you typed, dates, rows you changed, a category you set and your links stay
+  (`movedTo` in `draft.ts`). The page takes only what the answer changed, drops the answer to any
+  choice but the last, and cannot save until it is in.
+
+## Changes at the same time
+
+An import can be read, changed, linked and committed from several places at once: two tabs, another
+import's page, the inbox, a restart half way. What keeps them apart (`ImportService`):
+
+- **One thing at a time on each import** (`ingest/locks.ts`). Saving, linking, committing and
+  discarding take the import's lock, and those of the imports linked to it, so both sides of a link
+  always agree. A model reading holds no lock: it takes one only to save, so stopping or discarding
+  never waits for it. Commits also go one after another, as each is checked against what the last
+  recorded.
+- **`revision`** goes up with every change saved. The review page sends the one it was shown with
+  every save, commit and dismissal, and one from an older copy is refused (409, `code: "stale"`, with
+  the import as it is now in `latest`). It also sends `importId`: a change meant for another import
+  is refused (400). Requests without them (the terminal, a token) are taken as before. A commit
+  asked for twice at once is done once; the second gets a 409.
+- **`runId`** says which reading is the import's. Asking for it to be read again makes a new one, so a
+  reading that was stopped, replaced or discarded saves nothing, whenever it ends. Asked for again
+  while it waits its turn, it is read once, the way last asked for.
+- **`readOptions`** keeps the engine, model, effort and thinking you asked for, so a reading a restart
+  cut short is made again the same way (the account it is pinned to is its `hintAccountId`).
+- **The page is one import's.** Going from one import to another starts it afresh, and it asks before
+  you leave with changes not saved. A new reading, or a change made elsewhere, that comes in over
+  changes not saved waits for you to say which to keep, and nothing is saved until you do. Links
+  made elsewhere come in by themselves.
+- **A committed import stays as it was committed.** A copy left in the work area by a stop between
+  the two is taken away when the app starts, and the store refuses to replace a record of what was
+  recorded with one that says "nothing new".
+- **"Commit all ready"** answers with each import's outcome: `committed`, `skipped` (yours to look at,
+  with why) and `failed` (with the error). One that fails stops no other.
+
+All four fields are the work area's: a committed import has none of them.
 
 ## Nothing new
 
