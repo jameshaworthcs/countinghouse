@@ -10,10 +10,11 @@ import { CategoryIndex } from '../../shared/categories';
 import { catalogInstitution, findInstitution } from '../../shared/institutions';
 import { today } from '../../shared/dates';
 import { formatMoney } from '../../shared/money';
-import { isReinvested, sectionChecks } from '../../shared/review';
+import { isCancelled, isReinvested, sectionChecks } from '../../shared/review';
 import {
   CsvProfileSchema,
   DraftSchema,
+  type AccountType,
   type CsvProfile,
   type Draft,
   type DraftSection,
@@ -34,6 +35,7 @@ import type { SessionRecord } from '../../shared/sessions';
 import type { SessionLog, TranscriptSink } from '../sessions';
 import { StoreError, type ImportSummary, type Store } from '../store';
 import { coveredSpans } from '../../shared/coverage';
+import { spaceMove } from '../../shared/spaces';
 import { hasNumberInDoubt, markNotPrinted, numbersInDoubt } from './account-number';
 import { readEmptyList, readsNothing, type EmptyList } from './empty-list';
 import { GOVUK_ENGINE_VERSION, pdfText, readGovUkPage } from './govuk';
@@ -47,8 +49,8 @@ import { CSV_ENGINE_VERSION, findProfile, parseWithProfile, readCsvRows, suggest
 import { HOLDINGS_CSV_VERSION, parseHoldingsCsv } from './holdings-csv';
 import { PENSION_CSV_VERSION, parseContributionsCsv, parseFundTradesCsv } from './pension-csv';
 import { decodeText, detectKind, MAX_UPLOAD_BYTES, mediaTypeFor } from './detect';
-import { buildDraft, emptyListDraft, draftIsClean, exportDate, movedTo, type BatchEvidence, type ChosenAccount } from './draft';
-import { asTransferLeg, findRow, hasYourLinks, keepLinks, keepLinksAcross, keepYourLinks, linkCandidates, linkedDraft, linkViews, oppositeAmounts, replaceRow, sameAccount, sectionAccount, withoutLink, type FoundRow, type RowRef, type SectionAccount } from './links';
+import { buildDraft, emptyListDraft, draftIsClean, exportDate, movedTo, rowInAccount, type BatchEvidence, type ChosenAccount } from './draft';
+import { asTransferLeg, findRow, hasYourLinks, keepLinks, keepLinksAcross, keepYourLinks, linkCandidates, linkedDraft, linkViews, notATransfer, notTwoSides, oppositeAmounts, replaceRow, restoreLegs, sameAccount, sectionAccount, withoutLink, yourMatches, type FoundRow, type RowRef, type SectionAccount } from './links';
 import { KeyedLock } from './locks';
 import { assessNovelty, mentionedPayments, type NothingNew } from './novelty';
 import { assessReading, chooseReading, compareReadings, shortModel } from './verify';
@@ -87,11 +89,19 @@ export interface CreateImportResult {
   pinnedTo?: string;
 }
 
-/** What a change was made from: the import as it was then, by its `revision`, and the reading its rows are from. */
+/**
+ * What a change was made from: the import as it was then, by its `revision`, and the reading its rows
+ * are from (`runId`; empty for one from before readings had ids).
+ */
 export interface Seen {
   revision?: number | undefined;
   runId?: string | undefined;
 }
+
+/** The reading an import's draft has its rows from: the latest, unless you kept your changes over it. */
+const readingOf = (record: ImportRecord) => record.draftRunId ?? record.runId ?? '';
+
+const INTERRUPTED = 'Interrupted while reading when the server stopped — click Read again to retry.';
 
 /**
  * A change refused because of what happened to the import meanwhile (409), with the import as it is:
@@ -109,13 +119,15 @@ export class ImportConflict extends StoreError {
   }
 }
 
-export interface CommitReadyResult {
-  committed: string[];
+/** What became of each import, when several are committed or dismissed at once. */
+export interface Outcomes {
   /** Left for you to look at, and why. */
   skipped: { id: string; reasons: string[] }[];
-  /** Could not be committed, though nothing on them needed a look: each still waits. */
+  /** Could not be done, though nothing on them needed a look: each still waits. */
   failed: { id: string; fileName: string; error: string }[];
 }
+export type CommitReadyResult = Outcomes & { committed: string[] };
+export type DismissNothingNewResult = Outcomes & { dismissed: string[] };
 
 const CARD_STYLE_WARNING = 'The amounts were read card style, money out positive: the file is for a credit card, and its purchases and payments only have the right signs that way round.';
 
@@ -215,6 +227,8 @@ const wasStopped = (err: unknown, signal: AbortSignal | undefined) => Boolean(si
 /** A failure as it is shown: the system's own ("ENOSPC: no space left on device, write '/…'") without its paths. */
 const failureInWords = (err: NodeJS.ErrnoException) => (err.code && err.syscall ? err.message.split(',')[0]! : err.message);
 
+const amountOf = ({ section, row }: FoundRow) => ({ amount: row.amount, currency: section.currency });
+
 const newRunId = () => `run_${randomHex(8)}`;
 
 /** Why a row of yours is never linked as a transfer with a company's (enrich.ts, "Company accounts"). */
@@ -274,8 +288,17 @@ export class ImportService extends EventEmitter {
       if (await this.dropCommitted(r, waiting)) continue;
       this.pending.set(r.id, r);
       if (r.status !== 'queued' && r.status !== 'processing') continue;
-      // Whatever its last reading left behind; and read as you asked for it to be.
+      // Whatever its last reading left behind.
       await this.work.clearScratch(r.id);
+      if (r.status === 'processing') {
+        // Reading it may be what stopped the app: read again by itself, it could stop it at every start.
+        const { waiting: _waiting, ...extraction } = r.extraction;
+        r.status = 'failed';
+        r.extraction = { ...extraction, error: INTERRUPTED, finishedAt: nowISO() };
+        await this.save(r).catch((err: Error) => console.warn(`[imports] ${r.id}: that its reading was interrupted could not be saved: ${err.message}`));
+        continue;
+      }
+      // Not begun: read as you asked for it to be.
       r.runId = newRunId();
       this.schedule(r.id, r.runId, { ...r.readOptions, startedBy: { actor: { type: 'app', task: 'start-up' }, reason: 'An upload not yet read when the app stopped' } });
     }
@@ -368,8 +391,30 @@ export class ImportService extends EventEmitter {
   private async save(record: ImportRecord): Promise<void> {
     if (this.pending.get(record.id) !== record) return;
     record.updatedAt = nowISO();
-    record.revision = (record.revision ?? 0) + 1;
-    await this.work.saveRecord(record);
+    const revision = (record.revision ?? 0) + 1;
+    record.revision = revision;
+    try {
+      await this.work.saveRecord(record);
+    } catch (err) {
+      // Not written: whoever asked still has the latest copy, so asking again is not refused as stale.
+      if (record.revision === revision) record.revision = revision - 1;
+      throw err;
+    }
+    this.emit('update', record);
+  }
+
+  /**
+   * Change an import only once the change is written: refused by the disk, it is as it was. Its lock
+   * is held.
+   */
+  private async change(record: ImportRecord, make: (next: ImportRecord) => void): Promise<void> {
+    const next = structuredClone(record);
+    make(next);
+    next.updatedAt = nowISO();
+    next.revision = (record.revision ?? 0) + 1;
+    await this.work.saveRecord(next);
+    for (const k of Object.keys(record) as (keyof ImportRecord)[]) if (!(k in next)) delete record[k];
+    Object.assign(record, next);
     this.emit('update', record);
   }
 
@@ -478,7 +523,14 @@ export class ImportService extends EventEmitter {
   private async add(record: ImportRecord, bytes: Buffer): Promise<void> {
     await this.work.saveFile(record.document, bytes);
     this.pending.set(record.id, record);
-    await this.save(record);
+    try {
+      await this.save(record);
+    } catch (err) {
+      // Not listed as waiting when it could not be put there: nothing would ever read it.
+      this.pending.delete(record.id);
+      await this.work.remove(record, [...this.pending.values()]).catch(() => undefined);
+      throw err;
+    }
   }
 
   /**
@@ -533,22 +585,20 @@ export class ImportService extends EventEmitter {
       if (!record) throw this.notWaiting(id);
       this.checkSeen(record, opts);
       if (record.status === 'processing' && !opts.interrupt) throw new StoreError('Already processing.', 409);
-      this.aborts.get(id)?.abort();
       const { revision: _revision, runId: _runId, interrupt: _interrupt, ...reading } = opts;
       const runId = newRunId();
-      const before = linkedDraft(record);
-      if (before && hasYourLinks(before)) record.previousDraft = before;
-      else delete record.previousDraft;
-      record.runId = runId;
-      record.status = 'queued';
-      record.extraction = { warnings: [] };
       const asked = readOptionsOf(reading);
-      if (asked) record.readOptions = asked;
-      else delete record.readOptions;
-      delete record.draft;
-      delete record.draftEditedAt;
-      delete record.mapping;
-      await this.save(record);
+      await this.change(record, (next) => {
+        const before = linkedDraft(next);
+        for (const k of ['draft', 'draftRunId', 'draftEditedAt', 'mapping', 'previousDraft', 'readOptions'] as const) delete next[k];
+        if (before && hasYourLinks(before)) next.previousDraft = before;
+        if (asked) next.readOptions = asked;
+        next.runId = runId;
+        next.status = 'queued';
+        next.extraction = { warnings: [] };
+      });
+      // Stopped once there is another to take its place: from here, what it saves is refused.
+      this.aborts.get(id)?.abort();
       this.schedule(id, runId, { ...reading, startedBy: { actor: currentActor(), reason: `Read again before review${opts.readAs ? ` (as ${opts.readAs === 'document' ? 'a document' : 'columns'})` : ''}${opts.model ? ` with ${opts.model}` : ''}` } });
       return record;
     });
@@ -563,14 +613,10 @@ export class ImportService extends EventEmitter {
   private async process(id: string, runId: string, opts: ProcessOptions): Promise<void> {
     const abort = new AbortController();
     const started = Date.now();
-    const record = await this.locks.run(id, async () => {
+    const record = await this.locks.run(id, () => {
       const r = this.beingRead(id, runId);
-      if (!r) return undefined;
-      this.aborts.set(id, abort);
-      r.status = 'processing';
-      r.extraction = { ...r.extraction, startedAt: nowISO(), warnings: [] };
-      await this.save(r);
-      return r;
+      if (r) this.aborts.set(id, abort);
+      return Promise.resolve(r);
     });
     if (!record) return;
     const hintedAt = record.hintAccountId;
@@ -586,6 +632,14 @@ export class ImportService extends EventEmitter {
       });
     };
     try {
+      const begun = await this.locks.run(id, async () => {
+        if (this.beingRead(id, runId) !== record) return false;
+        record.status = 'processing';
+        record.extraction = { ...record.extraction, startedAt: nowISO(), warnings: [] };
+        await this.save(record);
+        return true;
+      });
+      if (!begun) return;
       const bytes = await this.work.readFile(record.document);
       const kind = detectKind(record.document.fileName, bytes);
       // Screenshots uploaded before the capture time and screen size were kept get them now.
@@ -736,13 +790,13 @@ export class ImportService extends EventEmitter {
     } catch (err) {
       await this.locks.run(id, async () => {
         if (this.beingRead(id, runId) !== record) {
-          // Read, but it could not be written down: it is read again if the app restarts.
+          // Read, and it waits for review, but it could not be written down: the next change to it is.
           if (this.pending.get(id) === record && record.runId === runId) console.error(`[imports] ${id} was read, but could not be saved: ${(err as Error).message}`);
           return;
         }
         record.status = 'failed';
         const { waiting: _waiting, ...extraction } = record.extraction;
-        record.extraction = { ...extraction, error: (err as Error).message, finishedAt: nowISO(), durationMs: Date.now() - started };
+        record.extraction = { ...extraction, error: failureInWords(err as NodeJS.ErrnoException), finishedAt: nowISO(), durationMs: Date.now() - started };
         await this.save(record);
       });
     } finally {
@@ -758,10 +812,69 @@ export class ImportService extends EventEmitter {
    * imports linked to them follow. Its lock, and theirs, are held.
    */
   private async putDraft(record: ImportRecord, fresh: Draft): Promise<void> {
-    const { draft, moved } = keepYourLinks(linkedDraft(record), fresh, this.pointedAt(record.id));
-    record.draft = draft;
+    const before = linkedDraft(record);
+    const { draft, moved } = keepYourLinks(before, fresh, this.pointedAt(record.id));
+    const { draft: possible, broken } = this.withPossibleLinks(record, draft);
+    record.draft = possible;
     delete record.previousDraft;
-    await this.saveAll([record, ...this.moveLinks(record, moved)]);
+    // From the latest reading, whichever the last one was from.
+    delete record.draftRunId;
+    await this.saveAll([record, ...this.moveLinks(record, moved), ...this.breakLinksTo(record, broken)]);
+    await this.restoreLegs(before, possible);
+  }
+
+  /**
+   * A draft without links that cannot be transfers where its sections go now: one moved into the
+   * account the other side is in, or across the line between yours and a company's (or two
+   * companies'). `broken` are its rows that rows of other imports were linked to: they lose the link
+   * too (`breakLinksTo`).
+   */
+  private withPossibleLinks(record: ImportRecord, draft: Draft): { draft: Draft; broken: Map<string, string> } {
+    const broken = new Map<string, string>();
+    const notes: string[] = [];
+    let out = draft;
+    for (const section of draft.sections) {
+      const mine = sectionAccount(this.store, section);
+      if (!mine) continue;
+      for (const row of section.transactions) {
+        const link = row.pendingLink;
+        const tx = row.transferMatch ? this.store.transaction(row.transferMatch) : undefined;
+        const other = link ? findRow(link.importId === record.id ? draft : linkedDraft(this.pending.get(link.importId)), link.key) : undefined;
+        const theirs = other ? sectionAccount(this.store, other.section) : tx ? this.store.account(tx.accountId) : undefined;
+        const why = theirs ? notTwoSides(mine, theirs) : undefined;
+        if (!why) continue;
+        const { transferMatchBy: _yours, ...plain } = this.unlinked(section, row);
+        const yours = link !== undefined || row.transferMatchBy === 'user';
+        out = replaceRow(out, yours ? { ...plain, transferMatchBy: 'user' } : plain);
+        if (yours) notes.push(`The row of ${formatMoney(row.amount, { currency: section.currency })} on ${row.date} was linked as a transfer, but ${why}: the link was taken away.`);
+        if (link && link.importId !== record.id) broken.set(row.key, why);
+      }
+    }
+    return { draft: notes.length ? { ...out, notes: [...out.notes, ...notes] } : out, broken };
+  }
+
+  /** Rows of other imports linked to rows of `record` (`broken`, with why) lose the link, with a note. Returns those changed, for the caller to save. */
+  private breakLinksTo(record: ImportRecord, broken: ReadonlyMap<string, string>): ImportRecord[] {
+    return this.changeLinksTo(record, (row, section) => {
+      const why = broken.get(row.pendingLink!.key);
+      return why === undefined ? undefined : { row: this.unlinked(section, row), note: `The row of ${formatMoney(row.amount, { currency: section.currency })} on ${row.date} was linked to a row of ${record.document.fileName}, but ${why}: the link was taken away.` };
+    });
+  }
+
+  /**
+   * Recorded legs that rows of this import were linked to by you, and are not any more, back to what
+   * the rules say (./links.ts, `restoreLegs`), but for one a row waiting is still linked to. What was
+   * asked for is done whatever happens here.
+   */
+  private async restoreLegs(before: Draft | undefined, after?: Draft): Promise<void> {
+    const kept = new Set([...yourMatches(after), ...[...this.pending.values()].flatMap((r) => [...yourMatches(linkedDraft(r))])]);
+    const ids = [...yourMatches(before)].filter((id) => !kept.has(id));
+    if (!ids.length) return;
+    try {
+      await restoreLegs(this.store, ids, 'transaction: no longer one side of a transfer (its link was taken away)');
+    } catch (err) {
+      console.warn(`[imports] payments whose transfer link was taken away keep its category: ${(err as Error).message}`);
+    }
   }
 
   /** The rows of an import that rows of any import waiting are linked to. */
@@ -774,6 +887,16 @@ export class ImportService extends EventEmitter {
    * goes, with a note. Returns the imports changed, for the caller to save.
    */
   private moveLinks(record: ImportRecord, moved: ReadonlyMap<string, string>): ImportRecord[] {
+    return this.changeLinksTo(record, (row, section) => {
+      const key = moved.get(row.pendingLink!.key);
+      if (key === row.pendingLink!.key) return undefined;
+      if (key) return { row: { ...row, pendingLink: { importId: record.id, key } } };
+      return { row: this.unlinked(section, row), note: `The row of ${formatMoney(row.amount, { currency: section.currency })} on ${row.date} was linked to a row of ${record.document.fileName}, which was read again and no longer shows it: the link was taken away.` };
+    });
+  }
+
+  /** Change rows of any import waiting (this one too) that are linked to rows of `record`. Returns the imports changed. */
+  private changeLinksTo(record: ImportRecord, change: (row: DraftTransaction, section: DraftSection) => { row: DraftTransaction; note?: string } | undefined): ImportRecord[] {
     const changed: ImportRecord[] = [];
     for (const r of this.pending.values()) {
       const was = linkedDraft(r);
@@ -782,11 +905,10 @@ export class ImportService extends EventEmitter {
       const notes: string[] = [];
       for (const section of was.sections) {
         for (const row of section.transactions) {
-          if (row.pendingLink?.importId !== record.id) continue;
-          const key = moved.get(row.pendingLink.key);
-          if (key === row.pendingLink.key) continue;
-          draft = replaceRow(draft, key ? { ...row, pendingLink: { importId: record.id, key } } : this.unlinked(section, row));
-          if (!key) notes.push(`The row of ${formatMoney(row.amount)} on ${row.date} was linked to a row of ${record.document.fileName}, which was read again and no longer shows it: the link was taken away.`);
+          const next = row.pendingLink?.importId === record.id ? change(row, section) : undefined;
+          if (!next) continue;
+          draft = replaceRow(draft, next.row);
+          if (next.note) notes.push(next.note);
         }
       }
       if (draft === was) continue;
@@ -1470,13 +1592,17 @@ export class ImportService extends EventEmitter {
       const r = this.pending.get(id);
       if (!r || r.status !== 'review') throw new StoreError('This import is not awaiting review.', 409);
       this.checkSeen(r, seen);
+      const before = r.draft;
       const { draft: linked, moved } = this.withItsLinks(r, draft, seen);
-      const next = this.markNotPrinted(r, linked);
+      const { draft: possible, broken } = this.withPossibleLinks(r, linked);
+      this.setReading(r, seen);
+      const next = this.markNotPrinted(r, possible);
       // An empty list's draft keeps only what committing it would record (draft.ts).
       r.draft = this.emptyListDraft(r, next).draft ?? next;
       // Yours now: it is never drafted again by itself.
       r.draftEditedAt = nowISO();
-      await this.saveAll([r, ...(moved ? this.moveLinks(r, moved) : [])]);
+      await this.saveAll([r, ...(moved ? this.moveLinks(r, moved) : []), ...this.breakLinksTo(r, broken)]);
+      await this.restoreLegs(before, r.draft);
       return r;
     });
     await this.refreshBatch(record);
@@ -1490,8 +1616,19 @@ export class ImportService extends EventEmitter {
    */
   private withItsLinks(record: ImportRecord, sent: Draft, seen: Seen): { draft: Draft; moved?: Map<string, string> } {
     const draft = DraftSchema.parse(sent);
-    if (!record.draft || seen.runId === undefined || seen.runId === record.runId) return { draft: keepLinks(record.draft, draft) };
-    return keepLinksAcross(record.draft, draft, this.pointedAt(record.id));
+    // One reading drafted again can place its rows otherwise too (a statement split between two
+    // accounts linked since): the same keys are the same rows only when they are all there.
+    const keys = (d: Draft) => d.sections.flatMap((s) => s.transactions.map((t) => t.key)).join();
+    const sameRows = !record.draft || keys(record.draft) === keys(draft);
+    if (!record.draft || seen.runId === undefined || (seen.runId === readingOf(record) && sameRows)) return { draft: keepLinks(record.draft, draft) };
+    return keepLinksAcross(record.draft, draft, this.pointedAt(record.id), (section, row) => this.unlinked(section, row));
+  }
+
+  /** Keep which reading the rows of the draft you sent are from: once saved, nothing else says it is not the latest. */
+  private setReading(record: ImportRecord, seen: Seen): void {
+    if (seen.runId === undefined) return;
+    if (seen.runId === (record.runId ?? '')) delete record.draftRunId;
+    else record.draftRunId = seen.runId;
   }
 
   // ─── Linking transfers before commit (./links.ts) ────────────────────────────────────────────
@@ -1520,15 +1657,16 @@ export class ImportService extends EventEmitter {
 
   /** Change rows of imports waiting for review (several at once, maybe in one import), saving each import once. */
   private async changeRows(changes: { importId: string; row: DraftTransaction }[]): Promise<void> {
-    const touched: ImportRecord[] = [];
+    const before = new Map<ImportRecord, Draft>();
     for (const { importId, row } of changes) {
       const record = this.pending.get(importId);
       const draft = linkedDraft(record);
       if (!record || !draft) continue;
+      if (!before.has(record)) before.set(record, draft);
       this.setLinkedDraft(record, replaceRow(draft, row));
-      touched.push(record);
     }
-    await this.saveAll(touched);
+    await this.saveAll([...before.keys()]);
+    for (const [record, draft] of before) await this.restoreLegs(draft, linkedDraft(record));
   }
 
   /**
@@ -1550,7 +1688,7 @@ export class ImportService extends EventEmitter {
       if (tx.company) throw new StoreError('That transaction is marked as money with a company of yours, not a transfer between your accounts: take the mark away first.', 409);
       if (tx.companyLink?.rows.length) throw new StoreError('That row of the company’s is linked to money between you and it, not a transfer between its accounts: unlink it in the company’s books first.', 409);
       if (tx.books?.setBy === 'user') throw new StoreError('You coded that row of the company’s in its books, so it is not a transfer between its accounts: take its coding away in the company’s books first, then link it.', 409);
-      if (!oppositeAmounts(tx, mine.found.row)) throw new StoreError('The two legs of a transfer are the same amount, one in and one out.');
+      if (!oppositeAmounts(tx, amountOf(mine.found))) throw new StoreError('The two legs of a transfer are the same amount in one currency, one in and one out.');
       if (sameAccount(mine.account, { id: tx.accountId })) throw new StoreError('A transfer is between two of your accounts: these are in the same one.');
       const otherAccount = this.store.account(tx.accountId);
       if (!otherAccount) throw new StoreError('Unknown account', 404);
@@ -1562,7 +1700,7 @@ export class ImportService extends EventEmitter {
     }
     if (to.importId === ref.importId && to.key === ref.key) throw new StoreError('A row cannot be linked to itself.');
     const theirs = this.linkable(to);
-    if (!oppositeAmounts(theirs.found.row, mine.found.row)) throw new StoreError('The two legs of a transfer are the same amount, one in and one out.');
+    if (!oppositeAmounts(amountOf(theirs.found), amountOf(mine.found))) throw new StoreError('The two legs of a transfer are the same amount in one currency, one in and one out.');
     if ((to.importId === ref.importId && theirs.found.section.key === mine.found.section.key) || sameAccount(mine.account, theirs.account)) throw new StoreError('A transfer is between two of your accounts: these are in the same one.');
     if (sideOf(theirs.account) !== sideOf(mine.account)) throw new StoreError(ACROSS_THE_LINE);
     await this.unlink(ref, { quiet: true });
@@ -1604,28 +1742,34 @@ export class ImportService extends EventEmitter {
     return this.pending.get(ref.importId)!;
   }
 
-  /** A row with no link, its transfer category (one a link set) back to what the rules say. */
+  /** A row with no link, the transfer category and the other account a link gave it back to what the rules say. */
   private unlinked(section: DraftSection, row: DraftTransaction): DraftTransaction {
     const out = withoutLink(row);
-    if (row.categorisedBy !== 'transfer') return out;
+    // Linked to nothing: with no transfer category, the other account may still be the link's.
+    if (row.categorisedBy !== 'transfer' && !row.pendingLink && !row.transferMatch) return out;
     const accountId = section.target.mode === 'existing' ? section.target.accountId : '';
     // A company's row is not categorised (enrich.ts, "Company accounts").
     const cat = this.store.account(accountId)?.companyId ? undefined : categoriserFor(this.store).categorise({ accountId, description: row.description, amount: row.amount, date: row.date, type: row.detail?.type, payee: row.payee, bankCategory: row.detail?.bankCategory });
+    delete out.counterpartyAccountId;
+    if (cat?.counterpartyAccountId) out.counterpartyAccountId = cat.counterpartyAccountId;
+    // A category of yours stays.
+    if (row.categorisedBy !== 'transfer') return out;
     delete out.category;
     delete out.categorisedBy;
     delete out.ruleId;
-    delete out.counterpartyAccountId;
-    return { ...out, ...(cat?.category ? { category: cat.category } : {}), ...(cat?.categorisedBy ? { categorisedBy: cat.categorisedBy } : {}), ...(cat?.ruleId ? { ruleId: cat.ruleId } : {}), ...(cat?.counterpartyAccountId ? { counterpartyAccountId: cat.counterpartyAccountId } : {}) };
+    return { ...out, ...(cat?.category ? { category: cat.category } : {}), ...(cat?.categorisedBy ? { categorisedBy: cat.categorisedBy } : {}), ...(cat?.ruleId ? { ruleId: cat.ruleId } : {}) };
   }
 
   /**
    * An import left the queue (committed, dismissed or discarded): rows of imports still waiting that
    * were linked to its rows now link to the transactions they recorded, to be linked as a transfer
-   * when they are committed. A link to a row it did not record, or whose amount is not the opposite
-   * (either was changed since), goes, with a note saying so. Their locks are held.
+   * when they are committed. A link to a row it did not record, or that cannot be its other leg (moved
+   * to the same account or across the line, or its amount changed), goes, with a note saying so. Their
+   * locks are held.
    */
   private async settleLinks(goneId: string, fileName: string, how: 'committed' | 'dismissed' | 'discarded', rowIds: ReadonlyMap<string, string> = new Map()): Promise<void> {
     const settled: ImportRecord[] = [];
+    const alone: string[] = [];
     for (const record of this.pending.values()) {
       const was = linkedDraft(record);
       if (!was) continue;
@@ -1639,12 +1783,14 @@ export class ImportService extends EventEmitter {
           const mine = sectionAccount(this.store, section);
           const otherAccount = tx ? this.store.account(tx.accountId) : undefined;
           const free = tx && !tx.transferGroup && !tx.company && !tx.companyLink?.rows.length && tx.books?.setBy !== 'user';
-          if (tx && free && mine && otherAccount && oppositeAmounts(tx, row)) {
+          const cannot = tx && mine && otherAccount ? notATransfer({ ...amountOf({ section, row }), account: mine }, { ...tx, account: otherAccount }) : undefined;
+          if (tx && free && mine && otherAccount && !cannot) {
             draft = replaceRow(draft, { ...asTransferLeg(withoutLink(row), mine, otherAccount), transferMatch: tx.id });
           } else {
             draft = replaceRow(draft, this.unlinked(section, row));
-            const why = how !== 'committed' ? `${fileName} was ${how}` : !tx ? `${fileName} was committed without it` : !oppositeAmounts(tx, row) ? `${fileName} recorded ${formatMoney(tx.amount)} for it, which is not the other side of this` : `the transaction ${fileName} recorded for it is in another transfer now`;
-            notes.push(`The row of ${formatMoney(row.amount)} on ${row.date} was linked to a row of another import, but ${why}: the link was taken away.`);
+            if (tx) alone.push(tx.id);
+            const why = how !== 'committed' ? `${fileName} was ${how}` : !tx ? `${fileName} was committed without it` : (cannot ?? `the transaction ${fileName} recorded for it is in another transfer now`);
+            notes.push(`The row of ${formatMoney(row.amount, { currency: section.currency })} on ${row.date} was linked to a row of another import, but ${why}: the link was taken away.`);
           }
         }
       }
@@ -1653,6 +1799,8 @@ export class ImportService extends EventEmitter {
       settled.push(record);
     }
     await this.saveAll(settled);
+    // Recorded as one side of a transfer whose other side will not come.
+    if (alone.length) await restoreLegs(this.store, alone, `import: ${fileName} (${alone.length} no longer one side of a transfer)`).catch((err: Error) => console.warn(`[imports] ${goneId}: a payment whose transfer link was taken away keeps its category: ${err.message}`));
   }
 
   async setHint(id: string, accountId: string | undefined, seen: Seen = {}): Promise<ImportRecord> {
@@ -1703,6 +1851,8 @@ export class ImportService extends EventEmitter {
     delete record.draftEditedAt;
     record.extraction = { ...record.extraction, engine: 'csv', engineVersion: CSV_ENGINE_VERSION, detail: saveAs ?? 'custom mapping', warnings: [], raw: parsed.extraction };
     record.mapping = { ...(record.mapping ?? { headers: [], sample: [], headerIndex }), profile };
+    // Another reading of the file: rows of the one before are not at the same places in it.
+    record.runId = newRunId();
     record.status = 'review';
     await this.putDraft(record, fresh);
     return record;
@@ -1715,7 +1865,7 @@ export class ImportService extends EventEmitter {
    */
   async commit(id: string, draft?: Draft, seen: Seen = {}): Promise<ImportRecord> {
     return this.inTurn(id, async () => {
-      const committed = await this.withLinked(id, () => this.commitNow(id, draft, seen));
+      const committed = await this.withFile(id, () => this.commitNow(id, draft, seen));
       // An account or job it set up may be the one other waiting documents are about (a letter
       // uploaded with the new account's first statement, a P60 beside HMRC's page for the same job),
       // and HMRC's records it added match payslips to their job: drafts you have not edited are matched
@@ -1747,6 +1897,17 @@ export class ImportService extends EventEmitter {
     }
   }
 
+  /**
+   * `withLinked`, holding the import's file too: the same file uploaded again while this import and its
+   * copy of it are taken away waits, and puts its own there after. Taken after `commits` and before
+   * any import's lock, as an upload takes it.
+   */
+  private async withFile<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const sha = this.pending.get(id)?.document.sha256;
+    if (!sha) throw this.notWaiting(id);
+    return this.files.run(sha, () => this.withLinked(id, fn));
+  }
+
   /** Its document is archived last, after what it says is recorded: with no file, nothing is. */
   private async checkFile(record: ImportRecord): Promise<void> {
     const there = await stat(this.work.filePath(record.document)).then((f) => f.isFile(), () => false);
@@ -1774,6 +1935,7 @@ export class ImportService extends EventEmitter {
     this.checkSeen(record, seen);
     await this.checkFile(record);
     await this.checkPage(record);
+    const before = record.draft;
     let asked = record.draft;
     if (draft) {
       const { draft: linked, moved } = this.withItsLinks(record, draft, seen);
@@ -1781,18 +1943,27 @@ export class ImportService extends EventEmitter {
       if (moved) {
         // Its rows are from an earlier reading: the rows linked to them follow before any is recorded.
         record.draft = linked;
+        this.setReading(record, seen);
         record.draftEditedAt = nowISO();
         await this.saveAll([record, ...this.moveLinks(record, moved)]);
         asked = record.draft;
       }
     }
     if (!asked) throw new StoreError('Nothing to commit', 409);
+    // Links its sections cannot have where they go now are gone before it is recorded; the rows of
+    // other imports they were with lose them as it is (`settleLinks`).
+    const possible = this.withPossibleLinks(record, asked);
+    asked = possible.draft;
+    const { broken } = possible;
     const finalDraft = this.markNotPrinted(record, asked);
     /** Your draft, marked with something to check, kept as the import's for the page to show. */
     const keep = async (kept: Draft, why: string) => {
       record.draft = kept;
-      if (draft) record.draftEditedAt = nowISO();
-      await this.save(record);
+      if (draft) {
+        record.draftEditedAt = nowISO();
+        this.setReading(record, seen);
+      }
+      await this.saveAll([record, ...this.breakLinksTo(record, broken)]);
       return new ImportConflict(why, 'kept', record);
     };
     // A page opened before its numbers were checked sends a draft you have not seen marked: the marked
@@ -1802,7 +1973,10 @@ export class ImportService extends EventEmitter {
     if (!draft && hasNumberInDoubt(finalDraft)) throw new StoreError('Its account number isn’t in the document’s own text: check the account, then commit it from its review page.', 409);
     // Rows another import has recorded since this draft was made are not recorded twice.
     // An account it would set up may be there now: its rows are checked against that one's.
-    const checked = recheckDraft(reuseNewAccounts(this.store, finalDraft, record), (accountId) => this.store.transactions(accountId));
+    // Rows of its own, from an attempt that stopped part way, are not another import's.
+    const placed = this.withPossibleLinks(record, reuseNewAccounts(this.store, finalDraft, record));
+    for (const [key, why] of placed.broken) broken.set(key, why);
+    const checked = recheckDraft(placed.draft, (accountId) => this.store.transactions(accountId).filter((t) => t.source.importId !== id));
     if (checked.toCheck.length) {
       const n = checked.toCheck.length;
       throw await keep(checked.draft, `${n} row${n === 1 ? '' : 's'} may already be recorded: another import added similar ${n === 1 ? 'one' : 'ones'} after this draft was made. ${n === 1 ? 'It is' : 'They are'} marked and left out; check, then commit.`);
@@ -1822,12 +1996,15 @@ export class ImportService extends EventEmitter {
     await this.putAway(record);
     // Rows of other imports linked to this one's now link to what it recorded.
     await this.settleLinks(id, record.document.fileName, 'committed', rowIds);
+    // Rows of yours it was linked to and did not make a transfer with: left out, or refused.
+    await this.restoreLegs(before);
+    await this.restoreLegs(asked);
     return committed;
   }
 
   /** `other`: the other reading kept, which must agree before a page counts as an empty list, and whose doubts about account numbers are this one's too; `aside`: those only a reading set aside had. */
   private draftOf(record: ImportRecord, result: Pick<EngineResult, 'extraction' | 'warnings'>, batch?: BatchEvidence, other?: Extraction, aside?: readonly string[], chosen?: ChosenAccount): Draft {
-    return buildDraft(result.extraction, { store: this.store, document: record.document, hintAccountId: record.hintAccountId, uploadedOn: record.createdAt.slice(0, 10), warnings: result.warnings, batch, emptyList: this.emptyListOf(record, [result.extraction, other]), pageText: this.pages.get(record.document.sha256)?.text, otherReadings: { other, aside }, chosen });
+    return buildDraft(result.extraction, { store: this.store, document: record.document, hintAccountId: record.hintAccountId, uploadedOn: record.createdAt.slice(0, 10), warnings: result.warnings, batch, emptyList: this.emptyListOf(record, [result.extraction, other]), pageText: this.pages.get(record.document.sha256)?.text, otherReadings: { other, aside }, chosen, ...(this.store.imports.some((i) => i.id === record.id) ? {} : { resuming: record.id }) });
   }
 
   /** A draft with the account numbers its PDF's text does not print marked (./account-number.ts). */
@@ -1835,6 +2012,8 @@ export class ImportService extends EventEmitter {
     const { raw, alternative, verification } = record.extraction;
     // An empty list's account is its page's own, whatever the readings gave.
     if (raw && this.emptyListOf(record, [raw, alternative])) return draft;
+    // Rows and figures of an earlier reading are not at the places this one has them.
+    if (record.draftRunId !== undefined) return markNotPrinted(draft, this.pages.get(record.document.sha256)?.text, undefined, { aside: verification?.numbersInDoubt });
     return markNotPrinted(draft, this.pages.get(record.document.sha256)?.text, raw, { other: alternative, aside: verification?.numbersInDoubt });
   }
 
@@ -1992,7 +2171,7 @@ export class ImportService extends EventEmitter {
    */
   async dismiss(id: string, seen: Seen = {}): Promise<ImportRecord> {
     return this.inTurn(id, async () => {
-      const filed = await this.withLinked(id, () => this.dismissNow(id, seen));
+      const filed = await this.withFile(id, () => this.dismissNow(id, seen));
       this.emit('update', filed);
       return filed;
     });
@@ -2018,6 +2197,7 @@ export class ImportService extends EventEmitter {
     const filed = await commitDraft(this.store, { record, draft, workFile: this.work.filePath(record.document), nothingNew: nothing.reason });
     await this.putAway(record);
     await this.settleLinks(id, record.document.fileName, 'dismissed');
+    await this.restoreLegs(record.draft);
     return filed;
   }
 
@@ -2063,25 +2243,42 @@ export class ImportService extends EventEmitter {
     return record;
   }
 
-  /** Dismiss every import that adds nothing new. The ones that cover them stay. */
-  async dismissNothingNew(): Promise<string[]> {
-    const done: string[] = [];
+  /** Dismiss every import that adds nothing new. The ones that cover them stay. One that fails stops no other. */
+  async dismissNothingNew(): Promise<DismissNothingNewResult> {
+    const out: DismissNothingNewResult = { dismissed: [], skipped: [], failed: [] };
     for (const id of this.novelty().keys()) {
-      if (this.novelty().has(id)) {
-        await this.dismiss(id);
-        done.push(id);
-      }
+      const record = this.pending.get(id);
+      // One dismissed before it may have been what covered it: it has something new now.
+      if (!record || !this.novelty().has(id)) continue;
+      await this.outcome(record, out, async () => {
+        await this.dismiss(id, { revision: record.revision ?? 0 });
+        out.dismissed.push(id);
+      });
     }
-    return done;
+    return out;
+  }
+
+  /** One of several imports done at once: what became of it, if not what was asked. */
+  private async outcome(record: ImportRecord, out: Outcomes, act: () => Promise<void>): Promise<void> {
+    try {
+      await act();
+    } catch (err) {
+      // Rows another import recorded meanwhile, to check: it waits for you like any other.
+      if (err instanceof ImportConflict && err.code === 'kept') out.skipped.push({ id: record.id, reasons: ['possible duplicates to check'] });
+      else if (err instanceof StoreError && err.status === 409) out.skipped.push({ id: record.id, reasons: [err.message] });
+      else out.failed.push({ id: record.id, fileName: record.document.fileName, error: failureInWords(err as NodeJS.ErrnoException) });
+    }
   }
 
   /**
    * A section as it would be in the account you chose for it (docs/INGESTION.md, "Review"), drafted
    * from its reading like any other, with the account given: which rows are recorded there already
    * and which are new, each ticked accordingly, what they add to those, and the sign of a balance
-   * owed, whether or not it has rows. What you changed on it is kept (./draft.ts, `movedTo`).
+   * owed, whether or not it has rows. What you changed on it is kept (./draft.ts, `movedTo`). A
+   * section from an earlier reading than the latest (`seen.runId`, else the reading the draft here is
+   * from) is only checked again: the latest is the one you chose not to use.
    */
-  redraftSection(section: DraftSection, importId?: string): DraftSection {
+  redraftSection(section: DraftSection, importId?: string, seen: Seen = {}): DraftSection {
     const { target } = section;
     if (target.mode === 'skip') return section;
     const record = importId ? this.pending.get(importId) : undefined;
@@ -2089,33 +2286,49 @@ export class ImportService extends EventEmitter {
     if (record && raw) {
       // An empty list is of the one account its page names (`emptyListDraft`).
       if (this.emptyListOf(record, [raw, record.extraction.alternative])) return section;
+      if ((seen.runId ?? readingOf(record)) !== (record.runId ?? '')) return this.recheckRows(section, importId);
       const fresh = this.freshDraft(record, undefined, { key: section.key, target, rows: section.transactions }).sections.find((s) => s.key === section.key);
       // Not from an account the reading gives (a loan's rows from its schedule): checked as it is.
       const rows = new Set(fresh?.transactions.map((t) => t.key));
       if (fresh && !fresh.fromSchedule && section.transactions.some((t) => rows.has(t.key)) === section.transactions.length > 0) return movedTo(section, fresh, balanceByYou(section, raw));
     }
-    return this.recheckRows(section);
+    return this.recheckRows(section, importId);
   }
 
   /** A section's rows checked again against its account, with no reading to draft it from. */
-  private recheckRows(section: DraftSection): DraftSection {
+  private recheckRows(section: DraftSection, importId?: string): DraftSection {
     const target = section.target;
     const account = target.mode === 'existing' ? this.store.account(target.accountId) : undefined;
-    const recorded = account ? this.store.transactions(account.id) : [];
+    const recorded = account ? this.store.transactions(account.id).filter((t) => !importId || t.source.importId !== importId) : [];
     const dups = account ? classifyDuplicates(section.transactions.map(candidateOf), recorded, 3) : section.transactions.map(() => ({ status: 'new' as const, duplicateOf: undefined }));
-    const type = account?.type ?? (target.mode === 'new' ? target.account.type : undefined);
-    // A balance read as a positive number is money owed on a debt, unless you typed it.
-    const owed = type && ACCOUNT_TYPE_META[type].liability && section.balance !== undefined && section.balance > 0 && !balanceByYou(section, undefined) && !section.transactions.some((t) => t.balanceAfter !== undefined) ? -section.balance : undefined;
+    const { readAsOwed, ...rest } = section;
     return {
-      ...section,
-      ...(owed !== undefined ? { balance: owed, readBalance: owed } : {}),
+      ...rest,
+      ...this.owedOrNot(section, account?.type ?? (target.mode === 'new' ? target.account.type : undefined)),
+      ...(readAsOwed && balanceByYou(section, undefined) ? { readAsOwed } : {}),
       transactions: section.transactions.map((t, i) => {
-        const d = dups[i]!;
-        const { duplicateOf: _was, adds: _adds, ...rest } = t;
-        return { ...rest, status: d.status, include: d.status === 'new' && !t.pending && !t.insideAccount && !isReinvested(t), ...(d.duplicateOf ? { duplicateOf: d.duplicateOf } : {}) };
+        const { status, duplicateOf } = dups[i]!;
+        const insideAccount = spaceMove(account, { description: t.description, type: t.detail?.type, counterpartyName: t.detail?.counterpartyName })?.slice(0, 80);
+        // What it adds is known only for the payment it was matched to before.
+        const adds = duplicateOf && duplicateOf === t.duplicateOf ? t.adds : undefined;
+        return rowInAccount(t, { status, include: status === 'new' && !t.pending && !insideAccount && !isCancelled(t) && !isReinvested(t), duplicateOf, adds, insideAccount });
       }),
       ...(section.extraCopies ? { extraCopies: account ? section.extraCopies.filter((c) => !c.accountId || c.accountId === account.id) : [] } : {}),
     };
+  }
+
+  /**
+   * The sign a section's balance takes in an account of this type, by how it was read: a positive
+   * number is money you owe on a debt, and is yours again in an account of your money. One you typed
+   * is as you typed it, and one the document's running balances give is as they give it.
+   */
+  private owedOrNot(section: DraftSection, type: AccountType | undefined): Partial<DraftSection> {
+    const { balance, readAsOwed } = section;
+    if (!type || balance === undefined || balanceByYou(section, undefined)) return {};
+    const { liability } = ACCOUNT_TYPE_META[type];
+    if (liability && balance > 0 && !section.transactions.some((t) => t.balanceAfter !== undefined)) return { balance: -balance, readBalance: -balance, readAsOwed: true };
+    if (readAsOwed) return liability ? { readAsOwed } : { balance: -balance, readBalance: -balance };
+    return {};
   }
 
   /** Why an import is (not) safe to commit without review. */
@@ -2154,23 +2367,18 @@ export class ImportService extends EventEmitter {
    */
   async commitReady(): Promise<CommitReadyResult> {
     const out: CommitReadyResult = { committed: [], skipped: [], failed: [] };
-    const novelty = this.novelty();
     for (const record of this.listPending()) {
       if (this.pending.get(record.id) !== record || record.status !== 'review') continue;
-      const r = this.readiness(record, novelty.get(record.id));
+      // Asked again for each: one committed before it may have recorded all it adds.
+      const r = this.readiness(record, this.novelty().get(record.id));
       if (!r.ready) {
         out.skipped.push({ id: record.id, reasons: r.reasons });
         continue;
       }
-      try {
+      await this.outcome(record, out, async () => {
         await this.commit(record.id, undefined, { revision: record.revision ?? 0 });
         out.committed.push(record.id);
-      } catch (err) {
-        // Rows another import recorded meanwhile, to check: it waits for you like any other.
-        if (err instanceof ImportConflict && err.code === 'kept') out.skipped.push({ id: record.id, reasons: ['possible duplicates to check'] });
-        else if (err instanceof StoreError && err.status === 409) out.skipped.push({ id: record.id, reasons: [err.message] });
-        else out.failed.push({ id: record.id, fileName: record.document.fileName, error: failureInWords(err as NodeJS.ErrnoException) });
-      }
+      });
     }
     return out;
   }
@@ -2181,12 +2389,13 @@ export class ImportService extends EventEmitter {
     if (!waiting) throw new StoreError('Unknown import', 404);
     this.checkSeen(waiting, seen);
     this.aborts.get(id)?.abort();
-    const record = await this.withLinked(id, async () => {
+    const record = await this.withFile(id, async () => {
       const r = this.pending.get(id);
       if (!r) throw this.notWaiting(id);
       this.pending.delete(id);
       await this.work.remove(r, [...this.pending.values()]);
       await this.settleLinks(id, r.document.fileName, 'discarded');
+      await this.restoreLegs(linkedDraft(r));
       return r;
     });
     this.emit('update', { ...record, status: 'discarded' });

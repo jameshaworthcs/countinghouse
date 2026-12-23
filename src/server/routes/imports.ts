@@ -184,8 +184,8 @@ export function importRoutes(ctx: AppContext): Hono {
   /** `{ committed, skipped, failed }`: each import's own outcome (one that fails stops no other). */
   app.post('/commit-ready', async (c) => c.json(await svc.commitReady()));
 
-  /** Dismiss every import that adds nothing new (their documents are filed, nothing recorded). */
-  app.post('/dismiss-nothing-new', async (c) => c.json({ dismissed: await svc.dismissNothingNew() }));
+  /** Dismiss every import that adds nothing new (their documents are filed, nothing recorded): `{ dismissed, skipped, failed }`. */
+  app.post('/dismiss-nothing-new', async (c) => c.json(await svc.dismissNothingNew()));
 
   app.get('/:id', async (c) => {
     const rec = await svc.get(c.req.param('id'));
@@ -240,8 +240,7 @@ export function importRoutes(ctx: AppContext): Hono {
   /** A section as it would be in the account chosen for it on the review page. Nothing is saved. */
   app.post('/:id/sections/redraft', async (c) => {
     const body = await readJson(c, SeenSchema.extend({ section: DraftSectionSchema }));
-    seenOf(c, body);
-    return c.json(svc.redraftSection(body.section, c.req.param('id')));
+    return c.json(svc.redraftSection(body.section, c.req.param('id'), seenOf(c, body)));
   });
   /** A document filed as adding nothing new, back in review as an import of its own. */
   app.post('/:id/reopen', async (c) => c.json(await svc.reopen(c.req.param('id')), 201));

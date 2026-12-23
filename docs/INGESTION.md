@@ -938,10 +938,17 @@ the page shows it, and committing that is your answer. Nothing committed changes
     again (or if that fails) its links wait on the import (`previousDraft`).
   - A draft saved from the review page keeps the server's links, because the other import's page may
     have changed them meanwhile.
-  - The two legs come to exactly £0.00, to the penny. An amount changed after linking breaks the link:
-    it is refused when either side is committed, with a note, and the row's category goes back to
-    what the rules say. `findUnbalancedTransferGroups` (`src/server/analytics/transfer-health.ts`)
-    lists recorded transfers that do not, and changes nothing.
+  - The two legs come to exactly £0.00, to the penny, in one currency, and are in two accounts on one
+    side: yours, or one company's (`notATransfer`). An amount changed after linking breaks the link
+    when either side is committed. Moving a row into the account the other is in, or across the line
+    between yours and a company's, breaks it as soon as it is saved or committed. Both rows get a
+    note, and their category goes back to what the rules say.
+  - The first side is recorded with a transfer's category before the other is. When the other never
+    comes (its import is discarded or dismissed, or the row is unlinked, moved, changed or left out),
+    the recorded one goes back to what the rules say too (`restoreLegs`), unless its category is
+    yours.
+  - `findUnbalancedTransferGroups` (`src/server/analytics/transfer-health.ts`) lists recorded transfers
+    that do not come to nothing, or that link two sides, with whose each is, and changes nothing.
   - An import dismissed or discarded, or committed without the linked row, takes the link away from
     the row still waiting, with a note on its draft. A link stays only if both rows are ticked in;
     the review page warns when either is not.
@@ -1023,7 +1030,9 @@ the page shows it, and committing that is your answer. Nothing committed changes
   "[NI number]" (`shared/privacy.ts`). The document itself keeps it.
 - **Committing is safe to retry.** Everything is validated before the first write, and that its file
   is still there to be kept. Transaction ids include the import id, so committing the same import
-  again adds nothing twice.
+  again adds nothing twice. What an attempt that stopped part way recorded is the import's own when it
+  is committed again: it is not taken for another import's, it counts in what the import added, and
+  its links hold.
 - **Rows recorded meanwhile.** A draft's rows are checked against what was stored when it was
   drafted. At commit they are checked again against the account's rows, which catches two cases:
   another import recorded them since (scrolled screens of one list share a row or two), or you
@@ -1127,12 +1136,14 @@ proposal.
 - **Changing a section's account** on the review page drafts the section again from its reading, as
   if the document had been matched to the account chosen (`POST /api/imports/:id/sections/redraft`,
   which saves nothing), whether or not it has rows:
-  - which rows are recorded there already decides which are ticked, and what they add to those;
+  - which rows are recorded there already decides which are ticked, and what they add to those. A row
+    the account says the same of keeps your tick, as when only a new account's type changes;
   - a balance owed on a card, loan or mortgage is negative, and yours again if you move it back;
   - moves to its Spaces, copies recorded twice and the categories its rules give are worked out for it.
 
-  A balance you typed, dates, rows you changed, a category you set and your links stay
-  (`movedTo` in `draft.ts`). The page takes only what the answer changed, drops the answer to any
+  A balance you typed (`balanceSetBy`, even when it is the figure the document gives), your word that
+  it is in credit, dates, rows you changed, a category you set and your links stay (`movedTo` in
+  `draft.ts`). The page takes only what the answer changed, drops the answer to any
   choice but the last, and cannot save until it is in.
 
 ## Changes at the same time
@@ -1152,9 +1163,20 @@ import's page, the inbox, a restart half way. What keeps them apart (`ImportServ
   asked for twice at once is done once; the second gets a 409.
 - **`runId`** says which reading is the import's. Asking for it to be read again makes a new one, so a
   reading that was stopped, replaced or discarded saves nothing, whenever it ends. Asked for again
-  while it waits its turn, it is read once, the way last asked for.
-- **`readOptions`** keeps the engine, model, effort and thinking you asked for, so a reading a restart
-  cut short is made again the same way (the account it is pinned to is its `hintAccountId`).
+  while it waits its turn, it is read once, the way last asked for. So does mapping its columns again.
+- **`draftRunId`** says which reading the draft's rows are from, when you kept your changes over a later
+  one. A row's key is only its place in its reading, so links are then matched by the payment, and a
+  section moved to another account is checked against it as it stands: nothing is taken from the
+  reading you did not use.
+- **`readOptions`** keeps the engine, model, effort and thinking you asked for. An import still waiting
+  its turn when the app stops is read that way when it starts again (the account it is pinned to is
+  its `hintAccountId`). One it was in the middle of reading is marked failed, for you to read again:
+  the file may be what stopped the app, and reading it by itself could stop it at every start.
+- **A change that cannot be written down is not made.** Asking for a new reading leaves the import as
+  it was, an upload is not queued, and a reading that cannot be saved as begun fails and says so.
+- **One file at a time**, by its hash: uploading it, and taking an import and its file away
+  (discarding, committing, dismissing), wait for each other, so a file uploaded again as its last
+  import goes keeps its copy.
 - **The page is one import's.** Going from one import to another starts it afresh, and it asks before
   you leave with changes not saved. A new reading, or a change made elsewhere, that comes in over
   changes not saved waits for you to say which to keep, and nothing is saved until you do. Links
@@ -1162,10 +1184,11 @@ import's page, the inbox, a restart half way. What keeps them apart (`ImportServ
 - **A committed import stays as it was committed.** A copy left in the work area by a stop between
   the two is taken away when the app starts, and the store refuses to replace a record of what was
   recorded with one that says "nothing new".
-- **"Commit all ready"** answers with each import's outcome: `committed`, `skipped` (yours to look at,
-  with why) and `failed` (with the error). One that fails stops no other.
+- **"Commit all ready"** and dismissing everything with nothing new answer with each import's outcome:
+  `committed` or `dismissed`, `skipped` (yours to look at, with why) and `failed` (with the error).
+  Each import is asked about as it is reached, and one that fails stops no other.
 
-All four fields are the work area's: a committed import has none of them.
+These fields are the work area's: a committed import has none of them.
 
 ## Nothing new
 

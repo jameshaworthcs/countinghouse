@@ -60,6 +60,11 @@ export interface DraftContext {
   pageText?: string | undefined;
   /** What other readings of the document gave: a number not printed is in doubt whichever gave it. */
   otherReadings?: OtherReadings | undefined;
+  /**
+   * The import being drafted, when an attempt to commit it stopped part way: rows recorded from it
+   * are its own, not another's to match.
+   */
+  resuming?: string | undefined;
   /** The account you chose for one of its sections, in place of the one it would be matched to. */
   chosen?: ChosenAccount | undefined;
 }
@@ -180,12 +185,12 @@ const TRANSACTION_LISTS = new Set<Extraction['documentType']>(['bank_statement',
  * your accounts, that the two descriptions say is the same money (transferEvidence, as when an
  * import is linked at commit). The best evidence wins, then the closest date.
  */
-function findTransferMatch(row: TransferSide & { date: string; amount: number }, others: Transaction[], taken: Set<string>, reader: ReturnType<typeof transferReader>): Transaction | undefined {
+function findTransferMatch(row: TransferSide & { date: string; amount: number; currency: string }, others: Transaction[], taken: Set<string>, reader: ReturnType<typeof transferReader>): Transaction | undefined {
   let best: { t: Transaction; score: number; days: number } | undefined;
   const want = -toMinor(row.amount);
   for (const t of others) {
     if (t.accountId === row.accountId || t.transferGroup || t.company || t.companyLink?.rows.length || t.books?.setBy === 'user' || taken.has(t.id)) continue;
-    if (toMinor(t.amount) !== want) continue;
+    if (toMinor(t.amount) !== want || t.currency !== row.currency) continue;
     const days = Math.abs(diffDays(t.date, row.date));
     if (days > 4) continue;
     const [out, into] = row.amount < 0 ? [row, t] : [t, row];
@@ -407,7 +412,8 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
   const reader = transferReader(store, categoriser);
   // Every account's rows, a company's too: they say which account a document is of (recordedEvidence).
   // A row is only ever matched as a transfer's other leg on its own side (`sideRows` below).
-  const allTx = store.allTransactions();
+  const others = <T extends { source: { importId?: string | undefined } }>(list: readonly T[]): T[] => list.filter((x) => !ctx.resuming || x.source.importId !== ctx.resuming);
+  const allTx = others(store.allTransactions());
   const txByAmount = new Map<number, Transaction[]>();
   for (const t of allTx) {
     const k = Math.abs(toMinor(t.amount));
@@ -611,13 +617,14 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       cash = undefined;
       notes.push(`This screen shows one holding (${acc.holdings[0]!.name}); its value is not the account’s, so only the holding is recorded, beside the others of that day.`);
     }
-    if (balance !== undefined && ACCOUNT_TYPE_META[targetType].liability && balance > 0 && !acc.transactions.some((t) => t.balanceAfter !== null)) {
+    const readAsOwed = balance !== undefined && ACCOUNT_TYPE_META[targetType].liability && balance > 0 && !acc.transactions.some((t) => t.balanceAfter !== null);
+    if (balance !== undefined && readAsOwed) {
       balance = -balance;
       notes.push(`${detected.accountName ?? 'Account'}: the balance owed was shown as a positive number and has been stored as negative (money owed). Change it if the account is actually in credit.`);
     }
 
     // Transactions.
-    const existingForAccount = existing ? store.transactions(existing.id) : [];
+    const existingForAccount = existing ? others(store.transactions(existing.id)) : [];
     const recordedById = new Map(existingForAccount.map((t) => [t.id, t]));
     const candidates = acc.transactions.map((t) => ({
       date: t.date,
@@ -638,7 +645,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     // Rows another of your accounts under the same number and provider has recorded already (the
     // older or newer product, when the two are not linked): left out, to check.
     const twins = existing?.last4 ? store.accountsBeside(existing.id).filter((a) => a.id !== existing.id && a.last4 === existing.last4 && a.institutionId === existing.institutionId) : [];
-    const twinDups = twins.length ? classifyDuplicates(candidates, twins.flatMap((a) => store.transactions(a.id)), 3) : [];
+    const twinDups = twins.length ? classifyDuplicates(candidates, twins.flatMap((a) => others(store.transactions(a.id))), 3) : [];
     const dups = ownDups.map((d, i) => {
       const twin = d.status === 'new' ? twinDups[i] : undefined;
       return twin && twin.status !== 'new' && twin.duplicateOf ? { status: 'possible_duplicate' as const, duplicateOf: twin.duplicateOf } : d;
@@ -675,7 +682,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       let transferMatch: string | undefined;
       if (dup.status === 'new' && !space && (!category || TRANSFER_CATEGORIES.has(category))) {
         const candidates = (txByAmount.get(Math.abs(toMinor(t.amount))) ?? []).filter(onSide);
-        const row = { id: `draft:${si}:${ti}`, accountId: targetId, date: t.date, amount: t.amount, description: t.description, ...(t.type ? { type: t.type } : {}), ...(category ? { category } : {}), ...(counterpartyAccountId ? { counterpartyAccountId } : {}) };
+        const row = { id: `draft:${si}:${ti}`, accountId: targetId, date: t.date, amount: t.amount, currency, description: t.description, ...(t.type ? { type: t.type } : {}), ...(category ? { category } : {}), ...(counterpartyAccountId ? { counterpartyAccountId } : {}) };
         const other = findTransferMatch(row, counterpartyAccountId ? candidates.filter((c) => c.accountId === counterpartyAccountId) : candidates, takenTransfers, sideReader);
         const otherAccount = other ? store.account(other.accountId) : undefined;
         if (other && otherAccount) {
@@ -846,6 +853,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       ...(balanceDateSource ? { balanceDateSource } : {}),
       ...(balance !== undefined ? { balance } : {}),
       readBalance: balance ?? null,
+      ...(readAsOwed ? { readAsOwed } : {}),
       ...(acc.periodStart && periodShown ? { periodStart: acc.periodStart } : {}),
       ...(acc.periodEnd && periodShown ? { periodEnd: acc.periodEnd } : {}),
       // A statement split between two linked accounts covers each part's own rows.
@@ -913,7 +921,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     const ownTarget = inDocument.length === 1 ? inDocument[0]!.target : undefined;
     const ownId = ownTarget?.mode === 'existing' ? ownTarget.accountId : ownTarget?.mode === 'new' ? ownTarget.account.id : undefined;
     const account = byLast4.length === 1 ? byLast4[0] : ownId ? { id: ownId } : !f.accountLast4 && !notPrinted.has(f) && PENSION_KINDS.has(f.kind) ? pensionHint : undefined;
-    const dup = store.figures.find(
+    const dup = others(store.figures).find(
       (x) =>
         x.kind === f.kind &&
         toMinor(x.amount) === toMinor(f.amount) &&
@@ -959,7 +967,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
 
   // Student finance's paid instalments, as its student loan's own movements: on the loan's section
   // when the document gives one, else on a section of their own.
-  const loanRows = studentLoanRows(store, studentFinance, { categoriser, loanAccountId, taken: takenTransfers, keyPrefix: `s${sections.length}` });
+  const loanRows = studentLoanRows(store, studentFinance, { categoriser, loanAccountId, taken: takenTransfers, keyPrefix: `s${sections.length}`, others });
   if (loanRows.length && loanAccountId) {
     const own = sections.find((x) => (x.target.mode === 'existing' && x.target.accountId === loanAccountId) || (x.target.mode === 'new' && x.target.account.id === loanAccountId));
     if (own) own.transactions.push(...loanRows.map((r, i) => ({ ...r, key: `${own.key}-l${i}` })));
@@ -994,12 +1002,12 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
   // HMRC's records, each ticked unless the same record is stored already.
   const hmrc = extraction.hmrc.map((record, hi) => {
     const id = hmrcId(record);
-    const dup = store.hmrc.find((x) => x.id === id);
+    const dup = others(store.hmrc).find((x) => x.id === id);
     return { key: `h${hi}`, include: !dup, ...(jobKeyOf.has(`h${hi}`) ? { jobKey: jobKeyOf.get(`h${hi}`)! } : {}), ...(dup ? { duplicateOf: dup.id } : {}), record };
   });
   // Payslips in full, each ticked unless the same payslip is stored already.
   const payslips = extraction.payslips.map((record, si) => {
-    const dup = store.payslips.find((x) => x.id === payslipId(record));
+    const dup = others(store.payslips).find((x) => x.id === payslipId(record));
     return { key: `s${si}`, include: !dup, ...(jobKeyOf.has(`s${si}`) ? { jobKey: jobKeyOf.get(`s${si}`)! } : {}), ...(dup ? { duplicateOf: dup.id } : {}), record };
   });
   // Whichever part it is of, when there is anything to record. An empty list's account is its page's own.
@@ -1103,26 +1111,48 @@ function withFieldsOf<T extends object, K extends keyof T>(into: T, from: T, key
 }
 
 /** What a section says that follows from its account and not from you. */
-const BY_ACCOUNT = ['matchReason', 'suggestedAccountId', 'currency', 'openingBalance', 'readBalance', 'cashLedger', 'holdings', 'holdingsPartial', 'extraCopies'] as const;
-const ROW_BY_ACCOUNT = ['status', 'include', 'duplicateOf', 'adds', 'insideAccount'] as const;
+const BY_ACCOUNT = ['matchReason', 'suggestedAccountId', 'currency', 'openingBalance', 'readBalance', 'readAsOwed', 'cashLedger', 'holdings', 'holdingsPartial', 'extraCopies'] as const;
 const ROW_CATEGORY = ['payee', 'category', 'categorisedBy', 'ruleId', 'counterpartyAccountId'] as const;
+
+type AccountSays = Pick<DraftTransaction, 'status' | 'include' | 'duplicateOf' | 'adds' | 'insideAccount'>;
+
+/**
+ * A row with what the account chosen for it says of it. Your ticks (on the row, and on what it adds
+ * to the payment it matches) stay while that is the same: a row is ticked again only when it now is,
+ * or is no longer, one recorded there or a move inside the account.
+ */
+export function rowInAccount(row: DraftTransaction, now: AccountSays): DraftTransaction {
+  const { duplicateOf, adds, insideAccount, ...rest } = row;
+  const sameMatch = row.status === now.status && duplicateOf === now.duplicateOf;
+  const yourAdds = now.adds && sameMatch && adds ? { ...now.adds, include: adds.include } : now.adds;
+  return {
+    ...rest,
+    status: now.status,
+    include: sameMatch && insideAccount === now.insideAccount ? row.include : now.include,
+    ...(now.duplicateOf ? { duplicateOf: now.duplicateOf } : {}),
+    ...(yourAdds ? { adds: yourAdds } : {}),
+    ...(now.insideAccount ? { insideAccount: now.insideAccount } : {}),
+  };
+}
 
 /**
  * A section you moved to another account (docs/INGESTION.md, "Review"): as you have it, with what
  * follows from the account as `fresh`, the same section drafted for that account, has it. Which
  * rows are recorded there, what they add, the sign of a balance owed, moves to its Spaces and the
- * categories its rules give follow; a balance (`yourBalance`), a date or a category you set, and
- * your links, are kept.
+ * categories its rules give follow; a balance (`yourBalance`), a date or a category you set, your
+ * ticks where the account says the same of a row, and your links, are kept. So is your word that the
+ * balance is in credit, while the balance is the one you said it of.
  */
 export function movedTo(section: DraftSection, fresh: DraftSection, yourBalance: boolean): DraftSection {
-  const { inCredit: _was, ...kept } = section;
-  const out: DraftSection = withFieldsOf<DraftSection, keyof DraftSection>(kept, fresh, BY_ACCOUNT);
+  const out: DraftSection = withFieldsOf<DraftSection, keyof DraftSection>(section, fresh, BY_ACCOUNT);
+  if (out.extraCopies) out.extraCopies = out.extraCopies.map((c) => ({ ...c, remove: section.extraCopies?.find((x) => x.transactionId === c.transactionId && x.keepId === c.keepId)?.remove ?? c.remove }));
   if (!yourBalance) {
     // Unticked by you, it stays so; one there was none of before is recorded as a draft would.
     out.recordBalance = fresh.balance !== undefined && (section.balance === undefined ? fresh.recordBalance : section.recordBalance);
     if (fresh.balance === undefined) delete out.balance;
     else out.balance = fresh.balance;
-    if (fresh.balance !== undefined && fresh.balance < 0 && section.balance === -fresh.balance) out.matchReason = `${fresh.matchReason ?? 'Chosen by you'}. Its balance is money you owe there, so it is negative`;
+    if (out.balance !== section.balance) delete out.inCredit;
+    if (fresh.readAsOwed) out.matchReason = `${fresh.matchReason ?? 'Chosen by you'}. Its balance is money you owe there, so it is negative`;
   }
   // An investment account's running balance is its cash, another's is its balance.
   if (Boolean(section.cashLedger) !== Boolean(fresh.cashLedger)) {
@@ -1133,7 +1163,7 @@ export function movedTo(section: DraftSection, fresh: DraftSection, yourBalance:
   out.transactions = section.transactions.map((t) => {
     const now = rows.get(t.key);
     if (!now) return t;
-    const row = withFieldsOf<DraftTransaction, keyof DraftTransaction>(t, now, ROW_BY_ACCOUNT);
+    const row = rowInAccount(t, now);
     if (t.pendingLink || t.transferMatchBy === 'user') return row;
     const linked = withFieldsOf<DraftTransaction, keyof DraftTransaction>(row, now, ['transferMatch']);
     return t.categorisedBy === 'user' ? linked : withFieldsOf<DraftTransaction, keyof DraftTransaction>(linked, now, ROW_CATEGORY);
@@ -1154,7 +1184,7 @@ export function loanRowDescription(s: Pick<ExtractedSchedule, 'name' | 'directio
  * other leg of the money that reached your bank: the credit of exactly that amount within 7 days,
  * which commit links as a transfer. One paid for you takes the agreement's category (its fees).
  */
-function studentLoanRows(store: Store, schedules: readonly ExtractedSchedule[], opts: { categoriser: Categoriser; loanAccountId: string | undefined; taken: Set<string>; keyPrefix: string }): DraftTransaction[] {
+function studentLoanRows(store: Store, schedules: readonly ExtractedSchedule[], opts: { categoriser: Categoriser; loanAccountId: string | undefined; taken: Set<string>; keyPrefix: string; others: (list: Transaction[]) => Transaction[] }): DraftTransaction[] {
   const loanId = opts.loanAccountId;
   if (!loanId || !schedules.length) return [];
   const wrapper = new Set(store.accounts.filter((a) => isWrapperAccount(a.type)).map((a) => a.id));
@@ -1162,7 +1192,7 @@ function studentLoanRows(store: Store, schedules: readonly ExtractedSchedule[], 
   const items = schedules.flatMap((s) => s.payments.filter((p) => p.status === 'paid').map((p) => ({ s, p, description: loanRowDescription(s, p) })));
   const dups = classifyDuplicates(
     items.map(({ p, description }) => ({ date: p.date, amount: -p.amount, description })),
-    store.transactions(loanId),
+    opts.others(store.transactions(loanId)),
     3,
   );
   const credits = store.transactions().filter((t) => t.amount > 0 && t.accountId !== loanId && !wrapper.has(t.accountId) && !t.transferGroup && (t.categorisedBy !== 'user' || TRANSFER_CATEGORIES.has(t.category ?? '')));
@@ -1179,7 +1209,7 @@ function studentLoanRows(store: Store, schedules: readonly ExtractedSchedule[], 
       // The credit of exactly that amount within 7 days: one naming student finance first, then the nearest.
       const names = (t: Transaction) => Number(STUDENT_FINANCE.test(`${t.payee ?? ''} ${t.counterpartyName ?? ''} ${t.description}`));
       const credit = credits
-        .filter((t) => !opts.taken.has(t.id) && toMinor(t.amount) === toMinor(p.amount) && Math.abs(diffDays(t.date, p.date)) <= AGREEMENT_RECEIPT_DAYS)
+        .filter((t) => !opts.taken.has(t.id) && t.currency === 'GBP' && toMinor(t.amount) === toMinor(p.amount) && Math.abs(diffDays(t.date, p.date)) <= AGREEMENT_RECEIPT_DAYS)
         .sort((a, b) => names(b) - names(a) || Math.abs(diffDays(a.date, p.date)) - Math.abs(diffDays(b.date, p.date)))[0];
       const other = credit ? store.account(credit.accountId) : undefined;
       if (credit && other) {

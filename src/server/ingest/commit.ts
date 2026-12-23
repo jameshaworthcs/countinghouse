@@ -22,7 +22,7 @@ import { categoriserFor } from '../categoriser';
 import { linkTransfers, rederive, salaryByPayroll } from '../enrich';
 import { StoreError, type Store } from '../store';
 import { hasYourChanges, NEARBY_COPY_DAYS } from './dedup';
-import { oppositeAmounts } from './links';
+import { notATransfer, restoreLegs, type Leg } from './links';
 import { sameHolding } from './match';
 import { mergeSchedule, recordedAs } from './schedules';
 
@@ -52,11 +52,13 @@ function balanceKind(draft: Draft, mediaType: string): BalanceSnapshot['kind'] {
 }
 
 /**
- * Whether you typed or changed a section's balance while reviewing: it is not what the draft
- * proposed. A draft from before `readBalance` is compared with the reading itself, sign aside (the
- * draft turns a balance owed negative); with no reading kept, it is not known and so not yours.
+ * Whether you typed or changed a section's balance while reviewing: you did on the page
+ * (`balanceSetBy`), or, on a draft from before that was kept, it is not what the draft proposed. One
+ * from before `readBalance` is compared with the reading itself, sign aside (the draft turns a balance
+ * owed negative); with no reading kept, it is not known and so not yours.
  */
-export function balanceByYou(section: Pick<DraftSection, 'key' | 'balance' | 'readBalance'>, reading: Extraction | undefined): boolean {
+export function balanceByYou(section: Pick<DraftSection, 'key' | 'balance' | 'readBalance' | 'balanceSetBy'>, reading: Extraction | undefined): boolean {
+  if (section.balanceSetBy === 'user') return true;
   if (section.balance === undefined) return false;
   if (section.readBalance !== undefined) return section.readBalance === null || toMinor(section.readBalance) !== toMinor(section.balance);
   if (!reading) return false;
@@ -129,7 +131,7 @@ export function reuseNewAccounts(store: Store, draft: Draft, record: Pick<Import
 export async function commitDraft(store: Store, input: CommitInput): Promise<ImportRecord> {
   const { nothingNew } = input;
   // Kept only while it waited (`ImportRecord.revision` and after): not part of what was imported.
-  const { revision: _revision, runId: _runId, readOptions: _readOptions, previousDraft: _previousDraft, ...record } = input.record;
+  const { revision: _revision, runId: _runId, draftRunId: _draftRunId, readOptions: _readOptions, previousDraft: _previousDraft, ...record } = input.record;
   const draft = reuseNewAccounts(store, DraftSchema.parse(input.draft), record);
   const stamp = nowISO();
   const source = { importId: record.id, documentId: record.document.id };
@@ -198,12 +200,16 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
   const transferLinks: { newId: string; otherId: string; account: Account }[] = [];
   // Rows linked by you to a row of another import waiting for review: kept for that link (./links.ts).
   const heldForLink = new Set<string>();
+  // Recorded legs of links refused here, which were recorded as one side of a transfer.
+  const left: string[] = [];
+  const legOf = (t: Transaction, account: Account): Leg => ({ amount: t.amount, currency: t.currency, account });
   const byKey = new Map<string, { tx: Transaction; row: Draft['sections'][number]['transactions'][number]; account: Account }>();
   let skipped = 0;
-  // A row linked to one its amount is not the opposite of is not the other leg of that transfer: it is
-  // recorded on its own, its transfer category back to what the rules say, and the notes say so.
-  const unlinked = (tx: Transaction, other: { amount: number }) => {
-    draft.notes.push(`The row of ${formatMoney(tx.amount)} on ${tx.date} was not linked as a transfer: the other side is ${formatMoney(other.amount)}, and the two legs of a transfer are the same amount, one in and one out.`);
+  // A row linked to one that cannot be the other leg of a transfer (./links.ts, `notATransfer`: one
+  // account, yours and a company's, or not the opposite amount) is recorded on its own, its transfer
+  // category back to what the rules say, and the notes say so.
+  const unlinked = (tx: Transaction, why: string) => {
+    draft.notes.push(`The row of ${formatMoney(tx.amount, { currency: tx.currency })} on ${tx.date} was not linked as a transfer: ${why}.`);
     if (tx.categorisedBy !== 'transfer') return;
     for (const k of ['category', 'categorisedBy', 'ruleId', 'counterpartyAccountId'] as const) delete tx[k];
     const account = store.account(tx.accountId);
@@ -250,13 +256,17 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
         source: { ...source, ...(row.row !== undefined ? { row: row.row } : {}) },
         createdAt: stamp,
       };
-      // Not one another transfer has taken since the draft was made, nor one across the line, nor one
-      // of another amount (you changed this row's, or the other's was corrected).
+      // Not one that cannot be its other leg now (you moved this row to another account, or changed its
+      // amount, or the other's was corrected), nor one another transfer has taken since.
       const found = row.transferMatch ? store.transaction(row.transferMatch) : undefined;
-      const match = found && oppositeAmounts(tx, found) ? found : undefined;
-      if (found && !match) unlinked(tx, found);
-      const matchSide = match ? sideOf(store.account(match.accountId)) : undefined;
-      if (match && matchSide === side && !match.transferGroup && !match.company && !match.companyLink?.rows.length && match.books?.setBy !== 'user' && match.accountId !== account.id && !transferLinks.some((l) => l.otherId === match.id)) {
+      const theirs = found ? store.account(found.accountId) : undefined;
+      const why = found && theirs ? notATransfer(legOf(tx, account), legOf(found, theirs)) : undefined;
+      const match = why ? undefined : found;
+      if (found && why) {
+        unlinked(tx, why);
+        left.push(found.id);
+      }
+      if (match && !match.transferGroup && !match.company && !match.companyLink?.rows.length && match.books?.setBy !== 'user' && !transferLinks.some((l) => l.otherId === match.id)) {
         tx.transferGroup = transferGroupId(id, match.id);
         transferLinks.push({ newId: id, otherId: match.id, account });
         // A payee naming another account of yours than the one it is linked with takes that one's name.
@@ -294,9 +304,10 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
     const link = row.pendingLink;
     if (!link || link.importId !== record.id || tx.transferGroup) continue;
     const other = byKey.get(link.key);
-    if (!other || other.tx.transferGroup || other.account.id === account.id || other.row.pendingLink?.key !== row.key || sideOf(other.account) !== sideOf(account)) continue;
-    if (!oppositeAmounts(tx, other.tx)) {
-      unlinked(tx, other.tx);
+    if (!other || other.tx.transferGroup || other.row.pendingLink?.key !== row.key) continue;
+    const why = notATransfer(legOf(tx, account), legOf(other.tx, other.account));
+    if (why) {
+      unlinked(tx, why);
       continue;
     }
     const group = transferGroupId(tx.id, other.tx.id);
@@ -572,7 +583,18 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
   }
   const label = record.document.fileName;
   const removed = removals.length ? await store.deleteTransactions(removals.map((t) => t.id), `import: ${label} (−${removals.length} recorded twice)`) : 0;
-  const added = newTx.length ? await store.addTransactions(newTx, `import: ${label} (+${newTx.length} transactions)`) : 0;
+  // An attempt that stopped part way (no record of this import is stored) wrote some of it already.
+  // That is this import's, under the same ids, and counts as what it added.
+  const resuming = !nothingNew && !store.imports.some((i) => i.id === record.id);
+  const written = (mine: readonly { id: string }[], stored: (id: string) => { source: { importId?: string | undefined } } | undefined) => (resuming ? mine.filter((x) => stored(x.id)?.source.importId === record.id).length : 0);
+  const earlier = {
+    transactions: written(newTx, (id) => store.transaction(id)),
+    balances: written(balances, (id) => balances.flatMap((b) => store.balances(b.accountId)).find((x) => x.id === id)),
+    figures: written(figures, (id) => store.figures.find((x) => x.id === id)),
+    hmrc: written(hmrcRecords, (id) => store.hmrc.find((x) => x.id === id)),
+    payslips: written(payslipRecords.filter((r, i) => payslipRecords.findIndex((x) => x.id === r.id) === i), (id) => store.payslips.find((x) => x.id === id)),
+  };
+  const added = earlier.transactions + (newTx.length ? await store.addTransactions(newTx, `import: ${label} (+${newTx.length} transactions)`) : 0);
   if (detailed.length) {
     await store.updateTransactions(
       detailed.map(({ t, patch }) => ({ id: t.id, patch })),
@@ -604,6 +626,7 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
       `import: link ${transferLinks.length} transfer(s)`,
     );
   }
+  await restoreLegs(store, left, `import: ${label} (${left.length} no longer one side of a transfer)`);
   // The other leg of a transfer may already be stored, from another account's statement: link it.
   await linkTransfers(
     store,
@@ -613,29 +636,32 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
   // Each account's terms on the day the document gives them for (its rates, its limit and a card's
   // minimum payment), kept whether or not its balance is; not when the same terms are given already.
   const termsFresh: Terms[] = [];
+  const termsEarlier = new Set<string>();
   if (!nothingNew) {
     for (const section of draft.sections) {
       const account = resolved.get(section.key);
       const asOf = section.balanceDate ?? section.periodEnd ?? draft.documentDate;
       const content = account && asOf ? termsOfReading(section, account.type) : undefined;
       if (!account || !asOf || !content) continue;
-      if ([...store.terms(account.id), ...termsFresh].some((t) => t.accountId === account.id && t.asOf === asOf && sameTerms(t, content))) continue;
+      const given = [...store.terms(account.id), ...termsFresh].find((t) => t.accountId === account.id && t.asOf === asOf && sameTerms(t, content));
+      if (given && resuming && given.source.importId === record.id) termsEarlier.add(given.id);
+      if (given) continue;
       termsFresh.push(TermsSchema.parse({ id: termsId(account.id, asOf, source), accountId: account.id, asOf, ...content, source, createdAt: stamp }));
     }
   }
-  const balancesAdded = balances.length ? await store.addBalances(balances, `import: ${label} balance`) : 0;
+  const balancesAdded = earlier.balances + (balances.length ? await store.addBalances(balances, `import: ${label} balance`) : 0);
   if (termsFresh.length) await store.upsertRecords('terms', termsFresh, `import: ${label} terms`);
-  const termsAdded = termsFresh.length;
+  const termsAdded = termsFresh.length + [...termsEarlier].filter((id) => !termsFresh.some((t) => t.id === id)).length;
   const holdingsAdded = holdings.length ? await store.addHoldings(holdings, `import: ${label} holdings`, replacedHoldings) : 0;
   // A payroll number the document taught a job: the pay already recorded with it, uncategorised, is salary.
   const learned = [...jobsToWrite.values()].flatMap((e) => e.payrollNumbers.filter((n) => !(store.employment(e.id)?.payrollNumbers ?? []).includes(n)));
   for (const e of jobsToWrite.values()) await store.upsertEmployment(e, `import: ${label} (job ${e.employer})`);
   const salaried = learned.length ? await salaryByPayroll(store, learned, `import: ${label} (pay with a payroll number it gave is salary)`) : 0;
-  const figuresAdded = figures.length ? await store.addFigures(figures, `import: ${label} figures`) : 0;
+  const figuresAdded = earlier.figures + (figures.length ? await store.addFigures(figures, `import: ${label} figures`) : 0);
   if (hmrcFresh.length) await store.upsertRecords('hmrc', hmrcFresh, `import: ${label} HMRC records`);
-  const hmrcAdded = hmrcFresh.length;
+  const hmrcAdded = earlier.hmrc + hmrcFresh.length;
   if (payslipsFresh.length) await store.upsertRecords('payslips', payslipsFresh, `import: ${label} payslips`);
-  const payslipsAdded = payslipsFresh.length;
+  const payslipsAdded = earlier.payslips + payslipsFresh.length;
   // The schedules it gives, as agreements: new ones, or what they add to one recorded already (laid
   // over it again now, as it may have changed since the draft). An account a schedule pays through
   // that this import creates takes its final id. Then the payments already recorded that each one

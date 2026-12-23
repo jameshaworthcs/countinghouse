@@ -21,10 +21,12 @@ import { ModelRuntime } from '../src/server/models/runtime';
 import { Store } from '../src/server/store';
 import { defaultCategories } from '../src/shared/categories';
 import { sectionChecks } from '../src/shared/review';
-import { ExtractionSchema, type Account, type Draft, type Extraction, type ImportRecord, type Transaction } from '../src/shared/schema';
+import { ExtractionSchema, type Account, type Company, type Draft, type Extraction, type ImportRecord, type Transaction } from '../src/shared/schema';
 
 const stamp = '2026-01-01T00:00:00+00:00';
 const acct = (id: string, type: Account['type'], extra: Partial<Account> = {}): Account => ({ id, name: id, type, currency: 'GBP', status: 'open', aliases: [], includeInNetWorth: true, createdAt: stamp, updatedAt: stamp, ...extra });
+
+const companyOf = (id: string): Company => ({ id, name: `Example ${id} Ltd`, holdings: [], valuations: [], createdBy: 'owner', createdAt: stamp, updatedAt: stamp });
 
 type Row = [date: string, amount: number, description: string];
 interface Read extends Record<string, unknown> {
@@ -47,6 +49,12 @@ function gate<T = void>() {
   let open!: (v: T) => void;
   const opened = new Promise<T>((r) => (open = r));
   return { open, opened };
+}
+
+/** Begin with `begin`, do `act` to what it gives, and check with `then`. */
+async function inTurn<T>(begin: () => Promise<T>, act: (x: T) => Promise<void>, then: () => Promise<void>): Promise<void> {
+  await act(await begin());
+  await then();
 }
 
 async function until<T>(get: () => T | undefined | false, what: string): Promise<T> {
@@ -254,6 +262,60 @@ describe('imports waiting, when several things happen at once', () => {
       expect((await svc.readChoices({ engine: 'claude-cli', effort: 'low' })).read).toMatchObject({ engine: 'claude-cli', effort: 'low' });
     });
 
+    it('one begun when the app stopped is not begun again by itself; one still waiting its turn is', async () => {
+      const png1 = await png('#111');
+      const png2 = await png('#222');
+      await start();
+      inside(svc).schedule = () => undefined;
+      const [begun, queued] = [await svc.create({ fileName: 'begun.png', bytes: png1, origin: 'upload' }), await svc.create({ fileName: 'queued.png', bytes: png2, origin: 'upload' })].map((r) => r.record!.id) as [string, string];
+      await work.saveRecord({ ...of(begun), status: 'processing', extraction: { warnings: [], startedAt: nowISO(), waiting: { since: nowISO(), reason: 'busy' } }, readOptions: { engine: 'claude-cli' } });
+      for (let restart = 0; restart < 2; restart++) {
+        svc = service();
+        const read: string[] = [];
+        inside(svc).readDocument = (record) => {
+          read.push(record.document.fileName);
+          return Promise.resolve(asRead(reading([{ rows: [] }])));
+        };
+        await svc.init();
+        await landed(queued);
+        expect(read).toEqual(restart ? [] : ['queued.png']);
+        expect(of(begun)).toMatchObject({ status: 'failed', extraction: { error: 'Interrupted while reading when the server stopped — click Read again to retry.' }, readOptions: { engine: 'claude-cli' } });
+        expect(of(begun).extraction).not.toHaveProperty('waiting');
+      }
+      // Read again, by you, it is.
+      await svc.reprocess(begun);
+      expect((await landed(begun)).status).toBe('review');
+    });
+
+    it('one that cannot be written down fails, or is as it was, and can be asked for again', async () => {
+      const id = await waiting(reading([{ rows: [['2026-09-01', -5, 'SHOP']] }]), 'current');
+      await start();
+      const save = work.saveRecord.bind(work);
+      const full = () => Promise.reject(Object.assign(new Error("ENOSPC: no space left on device, write '/x'"), { code: 'ENOSPC', syscall: 'write' }));
+      inside(svc).readDocument = () => Promise.resolve(asRead(reading([{ rows: [['2026-09-01', -5, 'SHOP']] }])));
+      // Asked for: nothing about it changed.
+      const before = structuredClone(of(id));
+      work.saveRecord = full;
+      await expect(svc.reprocess(id)).rejects.toThrow(/ENOSPC/);
+      expect(of(id)).toEqual(before);
+      // Your changes: refused by the disk, they can be sent again as they were.
+      await expect(svc.updateDraft(id, before.draft!, { revision: before.revision })).rejects.toThrow(/ENOSPC/);
+      expect(of(id).revision).toBe(before.revision);
+      // Begun: it failed, and says so.
+      work.saveRecord = (record) => (record.status === 'processing' ? full() : save(record));
+      await svc.updateDraft(id, before.draft!, { revision: before.revision });
+      await svc.reprocess(id);
+      expect(await landed(id)).toMatchObject({ status: 'failed', extraction: { error: 'ENOSPC: no space left on device' } });
+      // Uploaded: it is not left in the queue with nothing to read it.
+      work.saveRecord = full;
+      await expect(svc.create({ fileName: 'x.png', bytes: await png('#333'), origin: 'upload' })).rejects.toThrow(/ENOSPC/);
+      expect(svc.listPending().map((r) => r.id)).toEqual([id]);
+      expect(await readdir(work.filesDir)).toHaveLength(1);
+      work.saveRecord = save;
+      await svc.reprocess(id);
+      expect((await landed(id)).status).toBe('review');
+    });
+
     it('discarded while a second reading checks it, it stays discarded, and discarding waits for no model', async () => {
       await start();
       const second = gate();
@@ -305,6 +367,40 @@ describe('imports waiting, when several things happen at once', () => {
       expect(made.filter((r) => r.record)).toHaveLength(1);
       expect(svc.listPending()).toHaveLength(1);
       expect(made[1].duplicateOf?.id).toBe(made[0].record!.id);
+    });
+
+    it('while the first is being discarded, or put away once committed, keeps its file', async () => {
+      const bytes = Buffer.from('document again');
+      const upload = () => svc.create({ fileName: 'again.png', bytes: again, origin: 'upload', force: true });
+      const again = Buffer.concat([await png('#0a0'), bytes]);
+      await start();
+      inside(svc).readDocument = () => Promise.resolve(asRead(reading([{ rows: [['2026-09-01', -5, 'SHOP']] }])));
+      const clear = work.clearScratch.bind(work);
+      for (const away of [(id: string) => svc.discard(id), (id: string) => svc.commit(id, { ...of(id).draft!, sections: [svc.redraftSection({ ...of(id).draft!.sections[0]!, target: { mode: 'existing', accountId: 'current' } }, id)] })]) {
+        const { record } = await upload();
+        await landed(record!.id);
+        // Held between taking its record away and its file.
+        const [reached, hold] = [gate(), gate()];
+        work.clearScratch = async (id, run) => {
+          if (id === record!.id && !run) {
+            reached.open();
+            await hold.opened;
+          }
+          return clear(id, run);
+        };
+        const going = away(record!.id);
+        await reached.opened;
+        const second = upload();
+        await new Promise((r) => setTimeout(r, 30));
+        hold.open();
+        await going;
+        const made = (await second).record!;
+        work.clearScratch = clear;
+        expect((await stat(work.filePath(made.document))).size).toBe(again.length);
+        expect((await landed(made.id)).status).toBe('review');
+        await svc.discard(made.id);
+        expect(await readdir(work.filesDir)).toEqual([]);
+      }
     });
 
     it('onto an account the second time, it goes to that account, and what you changed on it stays', async () => {
@@ -434,7 +530,7 @@ describe('imports waiting, when several things happen at once', () => {
       await svc.commit(b);
       expect(rows(a)[0]).not.toHaveProperty('transferMatch');
       expect(rows(a)[0]!.categorisedBy).not.toBe('transfer');
-      expect(of(a).draft!.notes.at(-1)).toMatch(/recorded £433\.21 for it, which is not the other side of this/);
+      expect(of(a).draft!.notes.at(-1)).toMatch(/the other side is £433\.21, and the two legs of a transfer are the same amount/);
       await svc.commit(a);
       expect(store.transactions().filter((t) => t.transferGroup)).toEqual([]);
     });
@@ -461,17 +557,166 @@ describe('imports waiting, when several things happen at once', () => {
       expect(store.allTransactions().filter((t) => t.transferGroup)).toEqual([]);
     });
 
+    describe('to a row moved where it cannot be the other side', () => {
+      const moved = (id: string, accountId: string): Draft => ({ ...of(id).draft!, sections: of(id).draft!.sections.map((s) => svc.redraftSection({ ...s, target: { mode: 'existing', accountId } }, id)) });
+      const company = async () => {
+        await store.setCompanies([companyOf('studio')]);
+        await store.setAccounts([...store.accounts, acct('studio-current', 'current', { companyId: 'studio', includeInNetWorth: false })]);
+      };
+      /** Neither row says it is a transfer any more. */
+      const alone = (t: Pick<Transaction, 'categorisedBy' | 'counterpartyAccountId' | 'transferGroup'>) => {
+        expect(t.categorisedBy).not.toBe('transfer');
+        expect(t.counterpartyAccountId).toBeUndefined();
+        expect(t.transferGroup).toBeUndefined();
+      };
+
+      it.each([
+        ['the same account', 'current', /both are in current now/],
+        ['a company’s account', 'studio-current', /not on one side/],
+      ])('%s: saving it takes the link from both rows, with a note on each', async (_what, accountId, why) => {
+        await company();
+        const { a, b } = await linkedPair();
+        await svc.updateDraft(b, moved(b, accountId));
+        for (const id of [a, b]) {
+          expect(rows(id)[0]!.pendingLink).toBeUndefined();
+          alone(rows(id)[0]!);
+          expect(of(id).draft!.notes.at(-1)).toMatch(why);
+        }
+        await svc.commit(a);
+        await svc.commit(b);
+        for (const t of store.allTransactions()) alone(t);
+        expect(findUnbalancedTransferGroups(store)).toEqual([]);
+      });
+
+      it.each([
+        ['the same account', 'current', /both are in current now/],
+        ['a company’s account', 'studio-current', /not on one side/],
+      ])('%s: committing it as moved records no transfer on either', async (_what, accountId, why) => {
+        await company();
+        const { a, b } = await linkedPair();
+        const done = await svc.commit(b, moved(b, accountId));
+        expect(done.draft!.notes.at(-1)).toMatch(why);
+        for (const t of store.allTransactions()) alone(t);
+        expect(rows(a)[0]).not.toHaveProperty('pendingLink');
+        expect(rows(a)[0]).not.toHaveProperty('transferMatch');
+        alone(rows(a)[0]!);
+        expect(of(a).draft!.notes.at(-1)).toMatch(why);
+        await svc.commit(a);
+        for (const t of store.allTransactions()) alone(t);
+      });
+
+      it.each([
+        ['the same account', 'saver'],
+        ['a company’s account', 'studio-current'],
+      ])('%s: after the first side is recorded, both are payments of their own', async (_what, accountId) => {
+        await company();
+        const { a, b } = await linkedPair();
+        await svc.commit(b);
+        expect(store.transactions('saver')[0]).toMatchObject({ categorisedBy: 'transfer', counterpartyAccountId: 'current' });
+        // Straight into the data, as an older page would send it.
+        const { draft, ...record } = structuredClone(of(a));
+        const sent: Draft = { ...draft!, sections: draft!.sections.map((s) => ({ ...s, target: { mode: 'existing', accountId } })) };
+        const done = await commitDraft(store, { record, draft: sent, workFile: work.filePath(record.document) });
+        expect(done.draft!.notes.at(-1)).toMatch(/was not linked as a transfer: /);
+        expect(store.allTransactions()).toHaveLength(2);
+        for (const t of store.allTransactions()) alone(t);
+      });
+    });
+
+    it('whose other side never comes leave the side recorded first as the rules have it, unless you set its category', async () => {
+      const first = () => store.transactions('current')[0]!;
+      const begin = async () => {
+        const { a, b } = await linkedPair();
+        await svc.commit(a);
+        expect(first()).toMatchObject({ category: 'savings-transfer', categorisedBy: 'transfer', counterpartyAccountId: 'saver' });
+        expect(rows(b)[0]!.transferMatch).toBe(first().id);
+        return b;
+      };
+      const reset = async () => {
+        await until(() => first().categorisedBy !== 'transfer', 'the first side as the rules have it');
+        expect(first().counterpartyAccountId).toBeUndefined();
+        await store.deleteTransactions([first().id], 'test');
+        for (const r of svc.listPending()) await svc.discard(r.id);
+      };
+      await inTurn(begin, async (b) => svc.discard(b), reset);
+      await inTurn(begin, async (b) => void (await svc.unlinkRow({ importId: b, key: rows(b)[0]!.key })), reset);
+      await inTurn(begin, async (b) => void (await readAgainAs(b, ['2026-09-03', 51, 'FASTER PAYMENT IN'])), reset);
+      const change = (b: string, to: Partial<Draft['sections'][number]['transactions'][number]>): Draft => ({ ...of(b).draft!, sections: of(b).draft!.sections.map((s) => ({ ...s, transactions: s.transactions.map((t) => ({ ...t, ...to })) })) });
+      await inTurn(begin, async (b) => void (await svc.commit(b, change(b, { amount: 432.1 }))), reset);
+      await inTurn(begin, async (b) => void (await svc.commit(b, change(b, { include: false }))), reset);
+      // Yours stays, and so does one whose other side is only being read again.
+      const b = await begin();
+      inside(svc).readDocument = () => Promise.reject(new Error('It is down'));
+      await svc.reprocess(b);
+      await landed(b);
+      expect(first().categorisedBy).toBe('transfer');
+      await store.updateTransactions([{ id: first().id, patch: { category: 'savings-transfer', categorisedBy: 'user' } }], 'test');
+      await svc.discard(b);
+      expect(first()).toMatchObject({ category: 'savings-transfer', categorisedBy: 'user' });
+    });
+
+    it('are never between two currencies, however the numbers match', async () => {
+      const a = await waiting(reading([{ accountName: 'current', currency: 'GBP', rows: [['2026-09-01', -100, 'TO SAVER']] }]), 'current');
+      await store.setAccounts([...store.accounts, acct('euros', 'savings', { currency: 'EUR' })]);
+      await store.addTransactions([tx('tx_00000000000000e1', 'euros', 100, { currency: 'EUR', date: '2026-09-01', description: 'FROM CURRENT' })], 'test');
+      const b = await waiting(reading([{ accountName: 'euros', currency: 'EUR', rows: [['2026-09-02', 100, 'FROM CURRENT']] }]), 'euros');
+      await start();
+      const ref = { importId: a, key: rows(a)[0]!.key };
+      expect(svc.linkCandidates(ref)).toEqual([]);
+      await expect(svc.linkRow(ref, { importId: b, key: rows(b)[0]!.key })).rejects.toThrow(/same amount in one currency/);
+      await expect(svc.linkRow(ref, { transactionId: 'tx_00000000000000e1' })).rejects.toThrow(/same amount in one currency/);
+      expect(rows(a)[0]).not.toHaveProperty('transferMatch');
+      // Nor by itself at commit, nor sent as a match.
+      const { draft } = of(a);
+      await svc.commit(a, { ...draft!, sections: draft!.sections.map((s) => ({ ...s, transactions: s.transactions.map((t) => ({ ...t, transferMatch: 'tx_00000000000000e1' })) })) });
+      await svc.commit(b);
+      expect(store.allTransactions().filter((t) => t.transferGroup)).toEqual([]);
+    });
+
+    it('not carried over to changes you kept take their transfer category with them', async () => {
+      const { a, b } = await linkedPair();
+      const mine = structuredClone(of(b));
+      expect(mine.draft!.sections[0]!.transactions[0]).toMatchObject({ categorisedBy: 'transfer', counterpartyAccountId: 'current' });
+      // The new reading has no such payment, so the link is gone from both.
+      await readAgainAs(b, ['2026-09-03', 51, 'FASTER PAYMENT IN']);
+      expect(rows(a)[0]!.pendingLink).toBeUndefined();
+      const yours = { ...mine.draft!, sections: mine.draft!.sections.map((s) => ({ ...s, transactions: [...s.transactions, { ...s.transactions[0]!, key: 's0-t9', category: 'gifts', categorisedBy: 'user' as const }] })) };
+      await svc.updateDraft(b, yours, { revision: of(b).revision, runId: 'run_before' });
+      const [kept, byYou] = rows(b);
+      expect(kept!.categorisedBy).not.toBe('transfer');
+      for (const k of ['pendingLink', 'transferMatchBy', 'counterpartyAccountId']) expect(kept).not.toHaveProperty(k);
+      expect(byYou).toMatchObject({ category: 'gifts', categorisedBy: 'user' });
+      expect(byYou).not.toHaveProperty('counterpartyAccountId');
+    });
+
     it('that do not come to nothing are found in what is recorded, and nothing is changed', async () => {
       const pair = (g: string, ...amounts: number[]) => amounts.map((amount, i) => tx(`tx_${Buffer.from(`${g}${i}`).toString('hex').padEnd(16, '0')}`, i % 2 ? 'saver' : 'current', amount, { transferGroup: `tg_${g}`, date: `2026-09-0${i + 1}` }));
       await store.addTransactions([...pair('ok', -0.1, -0.2, 0.3), ...pair('off', -500, 12.34), ...pair('lone', -20), tx('tx_ffffffffffffffff', 'saver', 7)], 'test');
       const before = structuredClone(store.allTransactions());
       const found = findUnbalancedTransferGroups(store);
-      expect(found.map((g) => [g.transferGroup, g.net])).toEqual([
-        ['tg_off', [{ currency: 'GBP', amount: -487.66 }]],
-        ['tg_lone', [{ currency: 'GBP', amount: -20 }]],
+      expect(found.map((g) => [g.transferGroup, g.side, g.problems, g.net])).toEqual([
+        ['tg_off', 'personal', ['unbalanced'], [{ currency: 'GBP', amount: -487.66 }]],
+        ['tg_lone', 'personal', ['unbalanced'], [{ currency: 'GBP', amount: -20 }]],
       ]);
       expect(found[0]!.rows.map((r) => [r.accountId, r.amount])).toEqual([['current', -500], ['saver', 12.34]]);
       expect(store.allTransactions()).toEqual(before);
+    });
+
+    it('across the line between yours and a company’s, or two companies’, are found though they balance', async () => {
+      await store.setCompanies(['studio', 'press'].map(companyOf));
+      await store.setAccounts([...store.accounts, acct('studio-current', 'current', { companyId: 'studio', includeInNetWorth: false }), acct('studio-saver', 'savings', { companyId: 'studio', includeInNetWorth: false }), acct('press-current', 'current', { companyId: 'press', includeInNetWorth: false })]);
+      const legs = (n: number, ...list: [string, number][]) => list.map(([accountId, amount], i): Transaction => tx(`tx_${String(n * 10 + i).padStart(16, '0')}`, accountId, amount, { transferGroup: `tg_${n}`, date: `2026-09-1${n}` }));
+      // As data from before the store kept the two apart could have it.
+      const all = [...legs(1, ['current', -30], ['studio-current', 30]), ...legs(2, ['studio-current', -31], ['press-current', 31]), ...legs(3, ['studio-current', -32], ['studio-saver', 32]), ...legs(4, ['studio-current', -33], ['studio-saver', 32]), ...legs(5, ['current', -34], ['press-current', 35])];
+      const found = findUnbalancedTransferGroups({ allTransactions: () => all, account: (id) => store.account(id) });
+      expect(found.map((g) => [g.transferGroup, g.side, g.companyId, g.problems])).toEqual([
+        ['tg_5', 'across', undefined, ['unbalanced', 'across-sides']],
+        ['tg_4', 'company', 'studio', ['unbalanced']],
+        ['tg_2', 'across', undefined, ['across-sides']],
+        ['tg_1', 'across', undefined, ['across-sides']],
+      ]);
+      expect(found.at(-1)!.net).toEqual([]);
+      expect(found.at(-1)!.rows.map((r) => r.companyId)).toEqual([undefined, 'studio']);
     });
   });
 
@@ -531,6 +776,32 @@ describe('imports waiting, when several things happen at once', () => {
       expect(second).toMatchObject({ status: 'rejected', reason: { status: 409, code: 'busy' } });
       expect(store.transactions('current')).toHaveLength(1);
       expect(store.imports.find((i) => i.id === id)!.result!.transactionsAdded).toBe(1);
+    });
+
+    it('finished on a second try, counts what the first try wrote, and keeps its links', async () => {
+      const a = await waiting(reading([{ accountName: 'current', rows: [['2026-09-01', -500, 'MISC DEBIT 0042'], ['2026-09-02', -6, 'CAFE']], periodStart: '2026-08-15', periodEnd: '2026-09-14', openingBalance: 601, closingBalance: 95 }]), 'current');
+      const b = await waiting(reading([{ accountName: 'saver', rows: [['2026-09-03', 500, 'CREDIT 7781']] }]), 'saver');
+      await start();
+      await svc.linkRow({ importId: a, key: rows(a)[0]!.key }, { importId: b, key: rows(b)[0]!.key });
+      const save = store.saveImport.bind(store);
+      store.saveImport = () => Promise.reject(new Error('stopped part way'));
+      await expect(svc.commit(a)).rejects.toThrow('stopped part way');
+      store.saveImport = save;
+      expect(store.transactions('current')).toHaveLength(2);
+      // Drafted again meanwhile (the app started again): its own rows are not another's.
+      await start();
+      await svc.refreshDraft(a);
+      expect(rows(a).map((t) => [t.status, t.include])).toEqual([['new', true], ['new', true]]);
+      expect(svc.novelty().has(a)).toBe(false);
+      const done = await svc.commit(a);
+      expect(done.result).toMatchObject({ transactionsAdded: 2, balancesAdded: 1, transactionsSkipped: 0 });
+      expect(done.draft!.notes.join()).not.toMatch(/already recorded/);
+      expect(store.transactions('current')).toHaveLength(2);
+      const paid = store.transactions('current').find((t) => t.amount === -500)!;
+      expect(rows(b)[0]!.transferMatch).toBe(paid.id);
+      await svc.commit(b);
+      expect(store.transactions('saver')[0]!.transferGroup).toBe(store.transaction(paid.id)!.transferGroup);
+      expect(store.transactions('saver')[0]!.transferGroup).toBeDefined();
     });
 
     it('is checked against one being committed beside it: a row on both is recorded once', async () => {
@@ -599,8 +870,70 @@ describe('imports waiting, when several things happen at once', () => {
       expect(svc.readiness(of(id)).reasons).toContain('the balance says the lender owes you money');
       await save({ ...inCredit, inCredit: true });
       expect(svc.readiness(of(id)).reasons).not.toContain('the balance says the lender owes you money');
-      // Another account chosen, it is asked again.
-      expect(move(id, { mode: 'existing', accountId: 'card' })).not.toHaveProperty('inCredit');
+      // Your word stays with the balance you said it of, wherever it goes…
+      expect(move(id, { mode: 'existing', accountId: 'card' })).toMatchObject({ balance: 251.73, inCredit: true });
+      // …and goes with it: a balance as read is owed on a debt.
+      expect(move(id, { mode: 'existing', accountId: 'card' }, { balance: 250, readBalance: 250 })).not.toHaveProperty('inCredit');
+    });
+
+    it('a balance you typed stays as you typed it, even when it is the figure the document gives', async () => {
+      const id = await waiting(overview());
+      await start();
+      const onCard = move(id, { mode: 'existing', accountId: 'card' });
+      expect(onCard.balance).toBe(-250);
+      // The card really is in credit, by the amount read. Your word goes with it to another account and back.
+      const yours = { ...onCard, balance: 250, balanceSetBy: 'user' as const, inCredit: true };
+      const onCurrent = svc.redraftSection({ ...yours, target: { mode: 'existing', accountId: 'current' } }, id);
+      expect(onCurrent).toMatchObject({ balance: 250, readBalance: 250, balanceSetBy: 'user', inCredit: true });
+      const back = svc.redraftSection({ ...onCurrent, target: { mode: 'existing', accountId: 'card' } }, id);
+      expect(back).toMatchObject({ balance: 250, readBalance: -250, balanceSetBy: 'user', inCredit: true });
+      await svc.commit(id, { ...of(id).draft!, sections: [back] });
+      expect(store.balances('card').map((b) => [b.balance, b.enteredBy])).toEqual([[250, 'user']]);
+    });
+
+    it('a new account’s kind changed leaves the rows you left out, left out', async () => {
+      await store.addTransactions([tx('tx_00000000000000c1', 'current', -5, { date: '2026-09-01', description: 'SHOP' })], 'test');
+      const id = await waiting(reading([{ closingBalance: 95, rows: [], transactions: [{ date: '2026-09-01', amount: -5, description: 'SHOP', time: '10:15' }, { date: '2026-09-02', amount: -6, description: 'CAFE' }] }], { documentType: 'transactions_screenshot' }));
+      await start();
+      const fresh = (type: Account['type']) => ({ mode: 'new' as const, account: { id: 'made', name: 'Made', type, currency: 'GBP' } });
+      const asNew = move(id, fresh('current'));
+      const left = { ...asNew, transactions: asNew.transactions.map((t, i) => (i ? t : { ...t, include: false })) };
+      const kindChanged = svc.redraftSection({ ...left, target: fresh('savings') }, id);
+      expect(kindChanged.transactions.map((t) => [t.status, t.include])).toEqual([['new', false], ['new', true]]);
+      // Into an account that has one of them, its ticks are that account's; asked about it again, they are yours.
+      const onCurrent = svc.redraftSection({ ...kindChanged, target: { mode: 'existing', accountId: 'current' } }, id);
+      expect(onCurrent.transactions.map((t) => [t.status, t.include, t.adds?.include])).toEqual([['duplicate', false, true], ['new', true, undefined]]);
+      const yours = { ...onCurrent, transactions: onCurrent.transactions.map((t, i) => (i ? { ...t, include: false } : { ...t, adds: { ...t.adds!, include: false } })) };
+      expect(svc.redraftSection(yours, id).transactions.map((t) => [t.status, t.include, t.adds?.include])).toEqual([['duplicate', false, false], ['new', false, undefined]]);
+      // The lighter check, with no reading to go by, keeps them the same way.
+      expect(svc.redraftSection({ ...left, target: fresh('savings') }).transactions.map((t) => t.include)).toEqual([false, true]);
+    });
+
+    it('after you kept your changes over a new reading, takes nothing from the reading you did not use', async () => {
+      const id = await waiting(overview({ closingBalance: 40, rows: [['2026-09-01', -5, 'SHOP']] }));
+      await start();
+      inside(svc).readDocument = () => Promise.resolve(asRead(reading([{ closingBalance: 999, rows: [['2026-09-01', -7, 'OTHER']] }], { documentType: 'account_overview_screenshot' })));
+      const mine = structuredClone(of(id));
+      await svc.reprocess(id);
+      await landed(id);
+      expect(of(id).draft!.sections[0]!.balance).toBe(999);
+      const onto = (section: Draft['sections'][number], accountId: string) => ({ ...section, target: { mode: 'existing' as const, accountId } });
+      // Before they are saved, the page says which reading they are from…
+      const before = svc.redraftSection(onto(mine.draft!.sections[0]!, 'card'), id, { runId: mine.runId ?? '' });
+      expect(before).toMatchObject({ balance: -40, readBalance: -40 });
+      // …and once they are, the import does.
+      await svc.updateDraft(id, mine.draft!, { revision: of(id).revision, runId: mine.runId ?? '' });
+      expect(of(id).draftRunId).toBe('');
+      const onCard = svc.redraftSection(onto(of(id).draft!.sections[0]!, 'card'), id);
+      expect(onCard).toMatchObject({ balance: -40, readBalance: -40, recordBalance: true });
+      expect(onCard.transactions.map((t) => [t.description, t.amount])).toEqual([['SHOP', -5]]);
+      expect(svc.redraftSection(onto(onCard, 'current'), id).balance).toBe(40);
+      // Saved again it is still that reading's, and read once more it is the new one's.
+      await svc.updateDraft(id, { ...of(id).draft!, sections: [onCard] }, { revision: of(id).revision, runId: of(id).draftRunId });
+      expect(of(id)).toMatchObject({ draftRunId: '', draft: { sections: [{ balance: -40 }] } });
+      const done = await svc.commit(id, undefined, { revision: of(id).revision });
+      expect(done).not.toHaveProperty('draftRunId');
+      expect(store.balances('card').map((b) => b.balance)).toEqual([-40]);
     });
   });
 
@@ -647,6 +980,31 @@ describe('imports waiting, when several things happen at once', () => {
       const chosen: Draft = { ...of(c).draft!, sections: [{ ...section, target: { mode: 'new', account: { id: 'mine', name: 'Newer', type: 'current', institutionId: store.account('old')!.institutionId!, currency: 'GBP', last4: '1111' } } }] };
       expect((await svc.commit(c, chosen)).result!.accountsCreated).toEqual(['mine']);
     });
+  });
+
+  it('“Commit all ready” and dismissing ask of each import, as they come to it, whether it adds anything now', async () => {
+    const same = reading([{ rows: [['2026-09-01', -5, 'SHOP']], openingBalance: 100, closingBalance: 95, periodStart: '2026-08-01', periodEnd: '2026-09-19' }], { confidence: 'high' });
+    const [x, y] = [await waiting(same, 'current'), await waiting({ ...same, accounts: [{ ...same.accounts[0]!, transactions: [...same.accounts[0]!.transactions] }] }, 'current')];
+    await start();
+    // Both are ready until one of them is committed: then the other has nothing new.
+    const asked = svc.novelty.bind(svc);
+    let first = true;
+    svc.novelty = () => {
+      if (!first) return asked();
+      first = false;
+      return new Map();
+    };
+    const out = await svc.commitReady();
+    expect(out.committed).toHaveLength(1);
+    expect(out.skipped).toEqual([{ id: [x, y].find((id) => id !== out.committed[0]), reasons: ['nothing new'] }]);
+    svc.novelty = asked;
+    // One whose file has gone is not filed, and says so; the others are.
+    const z = await waiting(same, 'current');
+    await start();
+    const left = svc.listPending().map((r) => r.id);
+    expect(left).toHaveLength(2);
+    await rm(work.filePath(of(z).document));
+    expect(await svc.dismissNothingNew()).toEqual({ dismissed: left.filter((id) => id !== z), skipped: [], failed: [{ id: z, fileName: of(z).document.fileName, error: expect.stringMatching(/file is missing from the work area/) as string }] });
   });
 
   it('“Commit all ready” goes on past one that fails, and says what became of each', async () => {
@@ -730,6 +1088,21 @@ describe('the imports API, when several things happen at once', () => {
     expect((await send('POST', `/api/imports/${a.id}/commit`, mine)).status).toBe(200);
     expect(app.ctx.store.transactions().map((t) => [t.accountId, t.source.importId])).toEqual([['current', a.id], ['current', a.id]]);
     expect(app.ctx.imports.listPending().map((r) => r.id)).toEqual([b.id]);
+  });
+
+  it('columns mapped again are for the import, and the copy of it, they were chosen on, and make another reading of it', async () => {
+    const rec = await upload('current', -11.11);
+    const profile = { id: 'mine', name: 'Mine', headerSignature: ['date', 'description', 'amount'], columns: { date: 'Date', description: ['Description'], amount: 'Amount' }, dateOrder: 'DMY', amountSign: 'inverted' };
+    const map = (body: object) => send('POST', `/api/imports/${rec.id}/mapping`, { importId: rec.id, profile, ...body });
+    const { revision, runId } = structuredClone(rec);
+    expect((await map({ importId: 'imp_20260920_120000_0001' })).status).toBe(400);
+    expect((await map({ revision: revision! + 1 })).status).toBe(409);
+    expect((await map({ revision })).status).toBe(200);
+    const now = app.ctx.imports.getPending(rec.id)!;
+    expect(now.draft!.sections[0]!.transactions.map((t) => t.amount)).toEqual([11.11, 1]);
+    expect(now.runId).not.toBe(runId);
+    expect((await map({ revision })).status).toBe(409);
+    expect(await (await send('POST', '/api/imports/dismiss-nothing-new')).json()).toEqual({ dismissed: [], skipped: [], failed: [] });
   });
 
   it('a change from an older copy gets a 409 with the import as it is now; a draft on its own is still taken', async () => {

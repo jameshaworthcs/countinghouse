@@ -2449,6 +2449,10 @@ export const DraftSectionSchema = z.object({
   /** Whether to record the balance snapshot below. */
   recordBalance: z.boolean().default(true),
   balance: MoneySchema.optional(),
+  /** You typed the balance while reviewing: yours, even when it is the figure the document gives. */
+  balanceSetBy: z.literal('user').optional(),
+  /** Its balance was read as a positive number and is money you owe, so the draft made it negative. */
+  readAsOwed: z.boolean().optional(),
   /** You said a debt's positive balance is right: the lender owes you (shared/review.ts, `in-credit`). */
   inCredit: z.boolean().optional(),
   /** The balance the draft proposed from the reading (null: none): a different `balance` is yours. */
@@ -2643,12 +2647,17 @@ export const ImportRecordSchema = z.object({
   document: DocumentRefSchema,
   /** When you last saved changes to the draft: it is never drafted again by itself after that. */
   draftEditedAt: TimestampSchema.optional(),
-  // The next four are kept only while it waits in the work area, never on a committed import
+  // The next five are kept only while it waits in the work area, never on a committed import
   // (docs/INGESTION.md, "Changes at the same time").
   /** Goes up with every change saved: a change made from an older one is refused. */
   revision: z.number().int().nonnegative().optional(),
   /** The reading under way, or the one its draft is from. A reading that is no longer this one saves nothing. */
   runId: z.string().max(40).optional(),
+  /**
+   * The reading its draft's rows are from, when that is not the latest (`runId`): you kept your
+   * changes when a new reading came in, so the draft's rows and figures are not that one's.
+   */
+  draftRunId: z.string().max(40).optional(),
   /** How you asked for it to be read, so a reading a restart cut short is made again the same way. */
   readOptions: z
     .object({
@@ -2787,7 +2796,7 @@ export const ImportRecordSchema = z.object({
 export type ImportRecord = z.infer<typeof ImportRecordSchema>;
 
 /** An import as `data/imports/` has it: without what is kept only while it waits in the work area. */
-export const CommittedImportSchema = ImportRecordSchema.omit({ revision: true, runId: true, readOptions: true, previousDraft: true });
+export const CommittedImportSchema = ImportRecordSchema.omit({ revision: true, runId: true, draftRunId: true, readOptions: true, previousDraft: true });
 
 // ─── Proposed fixes ──────────────────────────────────────────────────────────────────────────────
 // Changes an agent found reasons for in your data, each with its reason (docs/AGENTS.md, "Proposing

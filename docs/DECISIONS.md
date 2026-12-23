@@ -3823,4 +3823,19 @@ for one. [INGESTION.md](INGESTION.md), "Changes at the same time", has what is b
 - **A stop between a commit and clearing the work area** is put right when the app starts. The file is
   taken away only when the data has its own copy.
 - **No format change.** The new fields are optional, and only on imports waiting in the work area, but
-  for a section's `inCredit`.
+  for a section's `inCredit`, `balanceSetBy` and `readAsOwed`.
+- **Independent review** (each finding reproduced by a test that failed before it was fixed). Fixed:
+  - a new account's type changed ticked again the rows you had left out;
+  - a linked row moved into the other side's account, or across the line between yours and a
+    company's, was still recorded as a transfer;
+  - after you kept your changes over a new reading, choosing an account took figures from the reading
+    you had not used. The import now keeps which reading its draft is from. Keeping the earlier
+    reading itself was considered; checking the section as it stands needs only its id;
+  - a file uploaded as its last import was discarded could lose its copy;
+  - the side of a transfer recorded first kept a transfer's category when the other never came;
+  - a transfer could link £100 with €100;
+  - a balance you typed that was the figure read could be made negative again;
+  - a commit finished on a second try said it had added nothing;
+  - a disk with no room could leave an import "being read" with nothing reading it.
+- **An import the app stopped in the middle of reading is not read again by itself.** It was, but a
+  file that stops the app would then stop it at every start. One still waiting its turn is.

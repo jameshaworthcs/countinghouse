@@ -14,8 +14,10 @@ import { sideOf } from '../../shared/accounts';
 import { transferLegCategory } from '../../shared/categorise';
 import { diffDays } from '../../shared/dates';
 import { descriptionKey } from '../../shared/merchants';
-import { toMinor } from '../../shared/money';
+import { formatMoney, toMinor } from '../../shared/money';
 import type { AccountType, Draft, DraftSection, DraftTransaction, ImportRecord } from '../../shared/schema';
+import { categoriserFor } from '../categoriser';
+import { rederive } from '../enrich';
 import type { Store } from '../store';
 
 /** How far apart in days the two legs of a transfer may be dated to be offered as a pair. */
@@ -100,9 +102,55 @@ function copyLinks(from: DraftTransaction, to: DraftTransaction): DraftTransacti
   };
 }
 
-/** The two legs of a transfer are one amount, one in and one out: they add up to nothing, to the penny. */
-export function oppositeAmounts(a: { amount: number }, b: { amount: number }): boolean {
-  return toMinor(a.amount) + toMinor(b.amount) === 0;
+interface Amount {
+  amount: number;
+  currency: string;
+}
+
+/** The two legs of a transfer are one amount in one currency, one in and one out: they add up to nothing, to the penny. */
+export function oppositeAmounts(a: Amount, b: Amount): boolean {
+  return a.currency === b.currency && toMinor(a.amount) + toMinor(b.amount) === 0;
+}
+
+/** A row that is, or would be, one leg of a transfer, and the account it is in. */
+export type Leg = Amount & { account: SectionAccount };
+
+/** Why two accounts cannot be the two sides of a transfer, if they cannot: one account, or yours and a company's. */
+export function notTwoSides(mine: SectionAccount, theirs: SectionAccount): string | undefined {
+  if (sameAccount(mine, theirs)) return `both are in ${mine.name} now, and a transfer is between two accounts`;
+  if (sideOf(mine) !== sideOf(theirs)) return `${mine.name} and ${theirs.name} are not on one side: a transfer links yours with yours, or one company’s with its own`;
+  return undefined;
+}
+
+/** Why two rows cannot be the two legs of a transfer, if they cannot: their accounts, or their amounts. */
+export function notATransfer(mine: Leg, theirs: Leg): string | undefined {
+  const accounts = notTwoSides(mine.account, theirs.account);
+  if (accounts || oppositeAmounts(mine, theirs)) return accounts;
+  return `the other side is ${formatMoney(theirs.amount, { currency: theirs.currency })}, and the two legs of a transfer are the same amount in one currency, one in and one out`;
+}
+
+/** The recorded transactions rows of a draft are linked to by you. */
+export function yourMatches(draft: Draft | undefined): Set<string> {
+  return new Set((draft ? rowsOf(draft) : []).flatMap((t) => (t.transferMatch && t.transferMatchBy === 'user' ? [t.transferMatch] : [])));
+}
+
+/**
+ * The legs of links that came to nothing, back to what the rules say of them. The first leg of a
+ * linked pair is recorded with a transfer's category and the other account before the other leg is;
+ * when that one never comes (its import is discarded, or it is unlinked, moved or changed), it is a
+ * payment like any other. Not one in a transfer, nor one whose category is yours.
+ */
+export async function restoreLegs(store: Store, ids: Iterable<string>, message: string): Promise<number> {
+  const categoriser = categoriserFor(store);
+  const updates = [...new Set(ids)].flatMap((id) => {
+    const t = store.transaction(id);
+    if (!t || t.transferGroup || t.categorisedBy !== 'transfer') return [];
+    // A company's row is not categorised (enrich.ts, "Company accounts").
+    const patch = store.account(t.accountId)?.companyId ? { category: undefined, categorisedBy: undefined, ruleId: undefined, counterpartyAccountId: undefined } : rederive(categoriser, t, ['type']);
+    return Object.keys(patch).length ? [{ id, patch }] : [];
+  });
+  if (updates.length) await store.updateTransactions(updates, message, { locked: 'skip' });
+  return updates.length;
 }
 
 /** The draft an import's links are on: the one being reviewed, or, while it is read again, the one it had. */
@@ -203,7 +251,8 @@ export function keepYourLinks(before: Draft | undefined, fresh: Draft, pointedAt
           return t;
         }
         const out = copyLinks(was, t);
-        if (was.categorisedBy === 'transfer') {
+        // Not over a category you gave the row since.
+        if (was.categorisedBy === 'transfer' && t.categorisedBy !== 'user') {
           if (was.category) out.category = was.category;
           out.categorisedBy = 'transfer';
           delete out.ruleId;
@@ -218,11 +267,16 @@ export function keepYourLinks(before: Draft | undefined, fresh: Draft, pointedAt
 
 /**
  * A draft whose rows are from an earlier reading than the server's (you kept your changes when a new
- * reading came in): your links as the server has them now, on the same payments, and no others.
+ * reading came in): your links as the server has them now, on the same payments, and no others. A
+ * row whose link is not among them is `unlinked`: the category and account the link gave it go too.
  */
-export function keepLinksAcross(server: Draft, draft: Draft, pointedAt: Iterable<string>): { draft: Draft; moved: Map<string, string> } {
-  const bare = { ...draft, sections: draft.sections.map((s) => ({ ...s, transactions: s.transactions.map((t) => (yourLink(t) ? copyLinks({ ...t, pendingLink: undefined, transferMatch: undefined, transferMatchBy: undefined }, t) : t)) })) };
-  return keepYourLinks(server, bare, pointedAt);
+export function keepLinksAcross(server: Draft, draft: Draft, pointedAt: Iterable<string>, unlinked: (section: DraftSection, row: DraftTransaction) => DraftTransaction): { draft: Draft; moved: Map<string, string> } {
+  const bare = (s: DraftSection, t: DraftTransaction): DraftTransaction => {
+    if (!yourLink(t)) return t;
+    const { transferMatchBy: _by, ...row } = unlinked(s, t);
+    return row;
+  };
+  return keepYourLinks(server, { ...draft, sections: draft.sections.map((s) => ({ ...s, transactions: s.transactions.map((t) => bare(s, t)) })) }, pointedAt);
 }
 
 const days = (a: string, b: string) => Math.abs(diffDays(a, b));
@@ -238,8 +292,8 @@ export function linkCandidates(store: Store, pending: readonly ImportRecord[], s
   if (!found) return [];
   const mine = sectionAccount(store, found.section);
   if (!mine) return [];
-  const want = -toMinor(found.row.amount);
-  const near = (date: string, amount: number) => toMinor(amount) === want && days(date, found.row.date) <= LINK_WINDOW_DAYS;
+  const row = { amount: found.row.amount, currency: found.section.currency };
+  const near = (date: string, amount: number, currency: string) => oppositeAmounts({ amount, currency }, row) && days(date, found.row.date) <= LINK_WINDOW_DAYS;
   const rows: LinkCandidate[] = [];
   for (const r of pending) {
     if (r.status !== 'review' || !r.draft) continue;
@@ -248,7 +302,7 @@ export function linkCandidates(store: Store, pending: readonly ImportRecord[], s
       const theirs = sectionAccount(store, section);
       if (!theirs || sameAccount(mine, theirs) || sideOf(theirs) !== sideOf(mine)) continue;
       for (const t of section.transactions) {
-        if (t.status === 'duplicate' || !near(t.date, t.amount)) continue;
+        if (t.status === 'duplicate' || !near(t.date, t.amount, section.currency)) continue;
         if (t.pendingLink && !(t.pendingLink.importId === self.id && t.pendingLink.key === key)) continue;
         rows.push({ kind: 'pending', importId: r.id, key: t.key, fileName: r.document.fileName, accountName: theirs.name, date: t.date, amount: t.amount, description: t.payee ?? t.description, days: days(t.date, found.row.date), included: t.include });
       }
@@ -257,7 +311,7 @@ export function linkCandidates(store: Store, pending: readonly ImportRecord[], s
   const recorded: LinkCandidate[] = [];
   // Rows on its own side only: yours for a row of yours, its company's for a company's.
   for (const t of mine.id ? store.transactionsBeside(mine.id) : store.transactions()) {
-    if (t.transferGroup || t.company || t.companyLink?.rows.length || t.books?.setBy === 'user' || !near(t.date, t.amount) || sameAccount(mine, { id: t.accountId }) || t.id === found.row.duplicateOf) continue;
+    if (t.transferGroup || t.company || t.companyLink?.rows.length || t.books?.setBy === 'user' || !near(t.date, t.amount, t.currency) || sameAccount(mine, { id: t.accountId }) || t.id === found.row.duplicateOf) continue;
     recorded.push({ kind: 'recorded', transactionId: t.id, accountName: store.account(t.accountId)?.name ?? t.accountId, date: t.date, amount: t.amount, description: t.payee ?? t.description, days: days(t.date, found.row.date) });
   }
   const byNearest = (a: LinkCandidate, b: LinkCandidate) => a.days - b.days || a.date.localeCompare(b.date);
