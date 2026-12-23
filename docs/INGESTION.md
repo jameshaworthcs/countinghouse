@@ -320,11 +320,11 @@ is paid ([FORMULAS.md §17](FORMULAS.md), "Earned pay").
   stays in `figures.jsonl` and no longer counts. The draft says what it replaces, and is held back
   from "Commit all ready".
 
-### Reading everything (`extract-17`)
+### Reading everything (`extract-18`)
 
 The reader keeps every value a document prints when **Read everything a document prints** is on
 (Settings → Models & import; `settings.extraction.readEverything`). With it off, readings are
-`extract-11`. The gov.uk pages and payslip layouts read on this machine (above) are read in full
+`extract-13`, which keeps printed values only for an annual summary's headline totals. The gov.uk pages and payslip layouts read on this machine (above) are read in full
 either way. Six rules are added to the prompt (`prompt.ts`), each with its part of the schema:
 
 - **20. Payslips in full**, as the local readers keep them (`payslips.jsonl`): every payment and
@@ -1458,7 +1458,7 @@ what you entered. A reading that found nothing is still read again by the checki
 
 ## Reading a stored document again
 
-The reader improves (`PROMPT_VERSION`: `extract-4` … `extract-11`), and a document read by an earlier
+The reader improves (`PROMPT_VERSION`: `extract-4` … `extract-13`), and a document read by an earlier
 version may hold something it missed or misread. A CSV whose columns were worked out automatically
 may have been read with the wrong ones, and a layout may fit it now. A committed document can be
 read again from its page (Import → History → the document → *Read it again*). The Import page lists

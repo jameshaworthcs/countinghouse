@@ -132,7 +132,7 @@ depend on).
 | `original`?, `exchangeRate`?, `fee`? | foreign amount `{amount, currency}`; FX; fee included in `amount` |
 | `pending`? | |
 | `raw`? | the source row verbatim (every CSV column, OFX tag or QIF field) |
-| `attributes`? | anything else, namespaced keys welcome. A fund trade history's rows keep `units` (signed: units sold are negative), `price` and `fund` |
+| `attributes`? | anything else, namespaced keys welcome. A fund trade history's rows keep `units` (signed: units sold are negative), `price` and `fund`. A platform's list of transactions keeps the trade beside its cash ([INGESTION.md](INGESTION.md), "Investment platforms' lists"): `tradeType`, `symbol`, `isin` or `sedol`, `units` (never signed), `unitPrice`, `fee` and `taxWithheld`; interactive investor's page keeps `settlementDate`, `symbol`, `sedol`, `quantity`, `price` and `priceCurrency` |
 
 **Corrections** to what was read (a misread amount or date) keep what was there:
 
@@ -746,7 +746,7 @@ number. Its pay, tax, NI, pension and student loan for the period are also tax f
 - `extraction`: `{engine, engineVersion, detail, model, durationMs, costUsd, inference?, waiting?,
   warnings, raw, verification?, alternative?}`.
   - `engine` is the reader: `inference` (the local model service), `claude-cli`, `claude-api`,
-    `ocr`, or a reader of this app (`csv`, `ofx`, `qif`, `santander-txt`, `govuk`, `payslip`).
+    `ocr`, or a reader of this app (`csv`, `ofx`, `qif`, `santander-txt`, `govuk`, `payslip`, `ii-pdf`).
   - `inference` is the local model service's record of the reading kept: `{requestId, alias,
     modelId?, modelSha256?, systemFingerprint?, seed?, thinking?, schemaValid?, queueMs?}`. A local
     reading has no `costUsd`.
@@ -761,9 +761,11 @@ number. Its pay, tax, NI, pension and student loan for the period are also tax f
     from, to}` (each null when not known; the whole of it null on a statement or export).
   - `verification` records how the reading was checked (docs/INGESTION.md, "Checking every
     figure"): `{method: checks|second-reading, firstModel, secondModel?, firstInference?,
-    secondInference?, byClaude?, reasons, disagreements, kept: first|second, error?}`. A model is
+    secondInference?, byClaude?, textLayer?, reasons, disagreements, kept: first|second, error?}`. A model is
     Claude's model id, or the local model's alias (`vision-extract, thinking`); `byClaude` says
-    Claude read it a third time because both local readings failed a check.
+    Claude read it a third time because both local readings failed a check; `textLayer`
+    (`{checked, instead?}`) that the PDF's own text prints all of the `checked` amounts and days read,
+    and what it settled `instead` of a second reading (`rows`, `totals-only`).
   - `alternative` is the reading that was not kept.
 - `draft`: exactly what you reviewed and committed. Since `extract-4` a draft section can carry
   `statedTotals` (`{moneyIn, moneyOut}` printed on the statement) and a row `uncertain` (what the
@@ -772,7 +774,10 @@ number. Its pay, tax, NI, pension and student loan for the period are also tax f
   record in, shows (one sentence). `batchMatch` (`{accountId, importId}`) says a section's account
   came from another screenshot taken and uploaded with it. A section's `readBalance` is the balance
   the draft proposed from the reading (`null`: none); a committed `balance` that differs is one you
-  typed (`enteredBy` on the balance).
+  typed (`enteredBy` on the balance). For a PDF, rows, sections and figures can carry `sourcePage` (the
+  page it is printed on, from 1), a section or figure `notInText` (what of it the PDF's own text does not
+  print), and the draft `textLayer` (`{checked, found}`: amounts and days looked up in it). `nothingRead`
+  marks a section there for you to fill in, as nothing was read. All are optional.
   A section's `coversFrom` and `coversTo` (optional) are the days a document that does not print
   its period covers: proposed by the draft from the range in an export's file name or from how much
   of a screenshot's list is in view, with why in `coversWhy` (optional: what the draft proposed and
