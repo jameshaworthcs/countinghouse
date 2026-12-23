@@ -9,10 +9,11 @@ import { formatDate } from '../../shared/dates';
 import { notCountedAmounts, type NotCounted } from '../../shared/not-counted';
 import type { Figure, ReturnEntry, Transaction } from '../../shared/schema';
 import type { TaxYear } from '../../shared/uk';
+import { shortHash } from '../fsutil';
 import type { Store } from '../store';
 import { dividendsOf, incomeRecords, interestBox, interestOf, type Records } from './allowances';
 import { dividendBoxes, foreignDividends } from './foreign-dividends';
-import { fxBookOf, ratesUsed, unconverted, type RateUsed } from './fx';
+import { FX_RULES, mergeRates, ratesUsed, unconverted, type RateUsed } from './fx';
 import { employerYears, isPayslipFigure, jobSlug } from './sources';
 
 /** What a thing is to a return: income, sales of investments, or a figure that is neither (tax taken off, a relief, a loss). */
@@ -39,11 +40,14 @@ export interface TaxCurrencyItem {
 
 type Entries = Record<string, ReturnEntry>;
 
-/** The rates a year's figures rest on; published ones with the name of the year's set of them (`FxBook.setName`). */
-export type TaxRate = Extract<RateUsed, { source: 'fallback' }> | (Extract<RateUsed, { source: 'dated' }> & { set: string });
+/**
+ * The rates a year's figures rest on. `set` names every rate of that currency and kind the year's records
+ * use, settled by an answer of yours or not: so it changes when any of them does, and not as you answer.
+ */
+export type TaxRate = RateUsed & { set: string };
 
 /** The question that has you check a rate, and the rate (or the year's set of published ones) it was asked of: another is asked about again. */
-export const rateKey = (r: TaxRate): string => `q:exchange-rate:${r.currency}:${r.source === 'dated' ? `dated-${r.set}` : r.rate}`;
+export const rateKey = (r: TaxRate): string => `q:exchange-rate:${r.currency}:${r.from === 'settings' ? r.low : `${r.from}-${r.set}`}`;
 
 /** Everything in another currency the year's return rests on that you have not settled with a figure of your own (`entries`: none for what the records alone give). */
 export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = store.taxReturn(ty.label)?.entries ?? {}): TaxCurrencyItem[] {
@@ -51,12 +55,15 @@ export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = stor
   const figuresOf = (...kinds: Figure['kind'][]) => store.figures.filter((f) => kinds.includes(f.kind) && (f.taxYear === ty.label || (!f.taxYear && inYear(f.periodEnd ?? f.date))));
   const has = (...keys: string[]) => keys.some((k) => entries[k] !== undefined);
   const no = (key: string) => entries[key]?.value === false;
-  const out: TaxCurrencyItem[] = [];
+  const out: (Omit<TaxCurrencyItem, 'rates'> & { rates: RateUsed[] })[] = [];
+  /** Every rate the year's records use, whether or not a figure of yours settles what it is of. */
+  const inUse: RateUsed[] = [];
   /** `counted` and `left` are told apart by the working when it says so; else by whether each has a rate. */
   const add = (item: Pick<TaxCurrencyItem, 'id' | 'what' | 'settle'> & { many?: boolean; group?: CurrencyGroup; notice?: boolean; statedBy?: string[]; settled: boolean }, of: Partial<Records>, left: Partial<Records> = of) => {
+    const rates = ratesUsed(store, of.rows ?? [], of.figures ?? []);
+    inUse.push(...rates);
     if (item.settled) return;
     const { settled: _settled, ...rest } = item;
-    const rates = ratesUsed(store, of.rows ?? [], of.figures ?? []).map((r): TaxRate => (r.source === 'dated' ? { ...r, set: fxBookOf(store).setName(r.currency, ty.start, ty.end) } : r));
     const found = { left: unconverted(store, left.rows ?? [], left.figures ?? []), rates };
     if (found.left.length || found.rates.length) out.push({ many: false, group: 'income', notice: true, ...rest, ...found });
   };
@@ -115,21 +122,18 @@ export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = stor
   const childBenefit = figuresOf('child_benefit');
   const childBenefitRows = store.accounts.filter((a) => a.currency !== 'GBP' && !ACCOUNT_TYPE_META[a.type].pension).flatMap((a) => store.transactions(a.id).filter((t) => inYear(t.date) && t.amount > 0 && /CHILD BENEFIT/i.test(t.description)));
   add({ id: 'child-benefit', what: 'Child Benefit', group: 'other', settle: 'enter it in pounds in TR 5', settled: no('q:child-benefit') || has('TR5:CB1') }, childBenefit.length ? { figures: childBenefit } : { rows: childBenefitRows });
-  return out;
+  const all = mergeRates(inUse);
+  const setOf = (r: RateUsed) => shortHash('fx', ...all.filter((x) => x.currency === r.currency && x.from === r.from).flatMap((x) => x.used)).slice(0, 8);
+  return out.map((i) => ({ ...i, rates: i.rates.map((r) => ({ ...r, set: setOf(r) })) }));
 }
 
 /** The rates the year's figures rest on, each once, and whether sales are among what they turned into pounds. */
 export function ratesOf(items: readonly TaxCurrencyItem[]): (TaxRate & { sales: boolean })[] {
-  const by = new Map<string, TaxRate & { sales: boolean }>();
-  for (const i of items) {
-    for (const r of i.rates) {
-      const key = rateKey(r);
-      const had = by.get(key);
-      const both = had?.source === 'dated' && r.source === 'dated' ? { ...r, low: Math.min(had.low, r.low), high: Math.max(had.high, r.high), carried: Math.max(had.carried, r.carried) } : r;
-      by.set(key, { ...both, sales: (had?.sales ?? false) || i.group === 'sales' });
-    }
-  }
-  return [...by].sort(([a, x], [b, y]) => x.currency.localeCompare(y.currency) || a.localeCompare(b)).map(([, r]) => r);
+  const all = items.flatMap((i) => i.rates.map((r) => ({ key: rateKey(r), r, sales: i.group === 'sales' })));
+  return mergeRates(all.map((x) => x.r)).map((r) => {
+    const { set } = all.find((x) => x.r.currency === r.currency && x.r.from === r.from)!.r;
+    return { ...r, set, sales: all.some((x) => x.sales && x.key === rateKey({ ...r, set })) };
+  });
 }
 
 /** Something that is in no figure, why, and what to do about it. */
@@ -142,18 +146,18 @@ export const leftOutText = (i: Pick<TaxCurrencyItem, 'what' | 'many' | 'settle' 
 export const notInBox = (i: Pick<TaxCurrencyItem, 'statedBy'>, n: NotCounted): string =>
   i.statedBy ? `${notCountedAmounts(n)}: not in this box but in TR 3 box 4, with the rest of the statement they are in (${i.statedBy.join('; ')}), as ${n.currency} has no exchange rate in Settings.` : `${notCountedAmounts(n)}: not in this box, as ${n.currency} has no exchange rate in Settings.`;
 
-/** A published rate this many days old still stands for the day: a weekend and a bank holiday or two. */
+/** A published rate this many days old is as good as the day's own: a weekend and a bank holiday or two. */
 const FRESH_RATE_DAYS = 5;
 
 /** What the rates a year's figures were turned into pounds at mean for a return: one for them all, or each day's own. */
 export function rateText(r: TaxRate & { sales?: boolean }): string {
-  const needs = 'A return needs the rate for the day each was paid, or HMRC’s average for the year where its notes allow that.';
-  const sold = r.sales ? ' For what you sold, it needs two: what it cost at the rate on the day you bought it, and what it raised at the rate on the day you sold it (HMRC’s CG78310).' : '';
-  if (r.source === 'fallback') {
-    const at = r.rateDate ? `the first published rate recorded (${r.rate}, for ${formatDate(r.rateDate, { year: true })}), which is after the day they were paid` : `the one rate in Settings (${r.rate}), whatever their day`;
-    return `Check the exchange rate: amounts in ${r.currency} are turned into pounds at ${at}. ${needs}${sold}`;
-  }
-  const at = r.low === r.high ? `${r.low}` : `${r.low} to ${r.high}`;
-  const old = r.carried > FRESH_RATE_DAYS ? ` Some days had no rate of their own: the one used was up to ${r.carried} days older.` : '';
-  return `Check the exchange rates: amounts in ${r.currency} are turned into pounds at the published rate for each one’s own day (${at}).${old} ${needs}${sold}`;
+  const needs = `A return needs the rate for the day each was paid, or HMRC’s average for the year where its notes allow that.${r.sales ? ' For what you sold, it needs two: what it cost at the rate on the day you bought it, and what it raised at the rate on the day you sold it (HMRC’s CG78310).' : ''}`;
+  const rates = r.low === r.high ? `${r.low}` : `${r.low} to ${r.high}`;
+  if (r.from === 'dated') return `Check the exchange rates: amounts in ${r.currency} are turned into pounds at the published rate for each one’s own day (${rates}).${r.apart > FRESH_RATE_DAYS ? ` Some days had no rate of their own: the one used was up to ${r.apart} days older.` : ''} ${needs}`;
+  const at = {
+    settings: `the one rate in Settings (${rates}), whatever their day`,
+    later: `the first published rate recorded (${rates}, for ${formatDate(r.used[0]!.slice(0, 10), { year: true })}), which is after the day they were paid`,
+    older: `an old published rate (${rates}), up to ${r.apart} days before the day they were paid: none within ${FX_RULES.carryDays} days of it is recorded, and there is none in Settings`,
+  }[r.from];
+  return `Check the exchange rate: amounts in ${r.currency} are turned into pounds at ${at}. ${needs}`;
 }

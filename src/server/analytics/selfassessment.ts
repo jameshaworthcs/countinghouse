@@ -183,9 +183,10 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
     );
   }
   // With what is in none of it: for want of an exchange rate, or for you to check first.
-  const [interestUnsure, dividendsUnsure] = [interestOf(store, ty).unsure, dividendsOf(store, ty).unsure];
-  const interestCurrency = [...currencyNotes((id) => id === 'interest' || id === 'interest-tax'), ...interestUnsure.map(unplacedText)];
-  const dividendCurrency = [...currencyNotes((id) => /^dividends(:|$)/.test(id)), ...dividendsUnsure.map(unplacedText)];
+  const [interestFound, dividendsFound] = [interestOf(store, ty), dividendsOf(store, ty)];
+  const [interestUnsure, dividendsUnsure] = [interestFound.unsure, dividendsFound.unsure];
+  const interestCurrency = [...currencyNotes((id) => id === 'interest' || id === 'interest-tax'), ...interestUnsure.map(unplacedText), ...interestFound.doubts];
+  const dividendCurrency = [...currencyNotes((id) => /^dividends(:|$)/.test(id)), ...dividendsUnsure.map(unplacedText), ...dividendsFound.doubts];
   if (interestCurrency.length) interestStatus = 'check';
   interestItemNotes.push(...interestCurrency);
   const savingsItems: SaItem[] = [
@@ -375,7 +376,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   const entries = store.taxReturn(ty.label)?.entries ?? {};
   const rates = ratesOf(currencies);
   const onReturn = rates.length ? ratesOf(taxCurrencies(store, ty, entries)) : [];
-  for (const r of rates) checklist.push({ id: `exchange-rate-${r.currency.toLowerCase()}${r.source === 'dated' ? '-dated' : ''}`, done: entries[rateKey(r)]?.value === true || !onReturn.some((x) => rateKey(x) === rateKey(r)), label: `Exchange rate${r.source === 'dated' ? 's' : ''} for ${r.currency} checked`, detail: rateText(r) });
+  for (const r of rates) checklist.push({ id: `exchange-rate-${r.currency.toLowerCase()}${r.from === 'settings' ? '' : `-${r.from}`}`, done: entries[rateKey(r)]?.value === true || !onReturn.some((x) => rateKey(x) === rateKey(r)), label: `Exchange rate${r.from === 'dated' ? 's' : ''} for ${r.currency} checked`, detail: rateText(r) });
   if (childBenefit.length) mayNeedToFile.push({ reason: 'Child Benefit received', detail: `You may owe the High Income Child Benefit Charge if your or your partner's income is over £${params.hicbc.threshold.toLocaleString('en-GB')}.`, requiresNotice: false });
   checklist.push({
     id: 'band',

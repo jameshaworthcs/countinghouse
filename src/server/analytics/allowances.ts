@@ -10,7 +10,7 @@ import { addDays, diffDays, formatDate, formatSpan, maxDate, minDate, today, typ
 import { findInstitution } from '../../shared/institutions';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import { notCountedText } from '../../shared/not-counted';
-import { withShareText } from '../../shared/ownership';
+import { applyShareMinor, isJoint, withShareText } from '../../shared/ownership';
 import { saFormsFor } from '../../shared/saforms';
 import type { Account, Figure, ReturnEntry, Transaction } from '../../shared/schema';
 import {
@@ -35,8 +35,9 @@ import {
 import type { Store } from '../store';
 import { BalanceEngine } from './balances';
 import { covers, coveredIntervals, missingDays } from './coverage';
-import { figureAccount, figureMinor, gbpMinor, hasRate as currencyHasRate, myFigureGbp, mySumFiguresGbp, mySumGbp, rowGbp, sumFiguresGbp, sumGbp, unconverted } from './fx';
-import { dividendBoxes, foreignDividends, given } from './foreign-dividends';
+import { figureAccount, figureGbp, figureMinor, fxBookOf, gbpMinor, hasRate as currencyHasRate, mySumFiguresGbp, mySumGbp, rowGbp, statesYourShare, sumFiguresGbp, sumGbp, unconverted } from './fx';
+import { dividendBoxes, foreignDividends, given, grossOf } from './foreign-dividends';
+import { DOCUMENT_TOLERANCE, jointOwnerOf, readJoint, type JointOwner, type JointReading } from './joint-documents';
 import { fromEmployer, isPayslipFigure, pairPay, payerKey } from './pay';
 import { jobSlug, payByEmployer } from './sources';
 import { contributoryPension, payrollPensions } from './payroll-pensions';
@@ -434,10 +435,16 @@ const paidInstead = (store: Store, f: Figure, id: string): Unplaced => ({ figure
  * §11). `needDays`: the accounts with no interest statement for the year, whose data must cover it.
  * `counted`: what it rests on. `left`: what is in none of it, for want of an exchange rate, each once: an
  * account's statement stands for its rows there too. `unsure`: documents in none of it for you to check, a
- * statement with no rate whose account's rows are counted among them.
+ * statement with no rate whose account's rows are counted among them. `doubts`: what is not settled about
+ * documents that are counted (a joint account's: all of it, or your share).
  */
-export function interestOf(store: Store, ty: TaxYear): { minor: number; lines: AllowanceLine[]; needDays: Account[]; counted: Records; left: Records; unsure: Unplaced[] } {
+export function interestOf(store: Store, ty: TaxYear): { minor: number; lines: AllowanceLine[]; needDays: Account[]; counted: Records; left: Records; unsure: Unplaced[]; doubts: string[] } {
   const rowsOf = new Map<string, Transaction[]>();
+  /** The accounts a certificate that names none could be for: interest on an ISA, a pension or a debt is on no such one. */
+  const earning = store.accounts.filter((a) => {
+    const meta = ACCOUNT_TYPE_META[a.type];
+    return !meta.taxFreeInterest && !meta.liability && !meta.isa && !meta.pension;
+  });
   for (const a of store.accounts) {
     if (ACCOUNT_TYPE_META[a.type].taxFreeInterest) continue;
     const own = store.transactions(a.id).filter((t) => inYear(t, ty) && t.amount > 0);
@@ -447,50 +454,90 @@ export function interestOf(store: Store, ty: TaxYear): { minor: number; lines: A
     const rows = interest.length || a.type !== 'gia' ? interest : own.filter(giaInterest);
     if (rows.length) rowsOf.set(a.id, rows);
   }
-  const named = store.figures.filter((f) => f.taxYear === ty.label && f.kind === 'interest_paid' && !sheltered(store, f));
+  const paid = new Map(rowsOf);
+  const unsure: Unplaced[] = [];
+  const doubts: string[] = [];
   const hasRate = (f: Figure) => currencyHasRate(store, f.currency);
-  const accountOf = (f: Figure) => statementAccountOf(store, f);
+  /** A document that names no account, from a provider where one of yours is joint: whose it is. */
+  const owners = new Map<Figure, JointOwner | undefined>();
+  const accountOf = (f: Figure): string | undefined => {
+    const own = statementAccountOf(store, f);
+    if (own) return own;
+    if (!owners.has(f)) owners.set(f, jointOwnerOf(store, f, earning, (a) => (paid.has(a.id) ? [ownMinor(paid.get(a.id)!)] : [])));
+    return owners.get(f)?.account;
+  };
+  /** One that may be for payments counted already is for you to check, not added to them. */
+  const settled = (list: readonly Figure[]) =>
+    list.filter((f) => {
+      accountOf(f);
+      const owner = owners.get(f);
+      if (owner?.unsure) unsure.push({ figure: f, why: owner.unsure, ...(hasRate(f) ? {} : { noRate: true }) });
+      else if (owner?.doubt && hasRate(f)) doubts.push(owner.doubt);
+      return !owner?.unsure;
+    });
+  const named = settled(store.figures.filter((f) => f.taxYear === ty.label && f.kind === 'interest_paid' && !sheltered(store, f)));
   // An account's interest statements (one for its cash, one for lending its shares) together stand for its
   // interest rows in the year. One in a currency with no rate replaces nothing its account's rows count.
   const figures = named.filter(hasRate);
   for (const f of figures) rowsOf.delete(accountOf(f) ?? '');
   const dated = datedDocuments(store, ty, 'interest_paid', rowsOf);
-  figures.push(...dated.sure.filter(hasRate));
+  const sure = settled(dated.sure);
+  figures.push(...sure.filter(hasRate));
   const lines: AllowanceLine[] = [];
   const counted: Records = { rows: [], figures };
   const left: Records = { rows: [], figures: [] };
-  const unsure: Unplaced[] = [];
+  const rated = new Set<string>();
   for (const [id, rows] of rowsOf) {
-    // Of a joint account, your share: each owner is taxed on theirs.
-    const m = mySumGbp(store, rows);
-    if (!m) continue;
-    lines.push({ accountId: id, label: withShareText(store.account(id)!.name, store.account(id)), amount: fromMinor(m), source: 'transactions', transactionIds: rows.map((t) => t.id) });
+    const account = store.account(id)!;
+    if (!currencyHasRate(store, account.currency)) continue;
+    // Your share of a joint account's, once added up: each owner is taxed on theirs. It may come to nothing
+    // in pounds and pence; that is still counted, not left out for want of a rate.
+    rated.add(id);
     counted.rows.push(...rows);
+    const m = mySumGbp(store, rows);
+    if (m) lines.push({ accountId: id, label: withShareText(account.name, account), amount: fromMinor(m), source: 'transactions', transactionIds: rows.map((t) => t.id) });
   }
   for (const f of named.filter((x) => !hasRate(x))) {
     const id = accountOf(f);
-    if (id && lines.some((l) => l.accountId === id)) {
+    if (id && rated.has(id)) {
       unsure.push(paidInstead(store, f, id));
       continue;
     }
     left.figures.push(f);
     if (id) rowsOf.delete(id);
   }
-  left.figures.push(...dated.sure.filter((f) => !hasRate(f)), ...dated.left);
+  left.figures.push(...sure.filter((f) => !hasRate(f)), ...dated.left);
   unsure.push(...dated.unsure);
-  for (const rows of rowsOf.values()) if (!mySumGbp(store, rows)) left.rows.push(...rows);
+  for (const [id, rows] of rowsOf) if (!rated.has(id)) left.rows.push(...rows);
+  // What a joint account's documents give, held against its payments: all of it, or your share already.
+  const readings = new Map<string, JointReading>();
+  for (const id of new Set(figures.map(accountOf))) {
+    const account = id ? store.account(id) : undefined;
+    if (!account || !isJoint(account)) continue;
+    const its = figures.filter((f) => accountOf(f) === id && !statesYourShare(f));
+    const covered = (paid.get(account.id) ?? []).filter((t) => its.some((f) => !forPeriod(f) || (t.date >= f.periodStart! && t.date <= f.periodEnd!)));
+    const reading = readJoint(account, its, covered.length && its.length === figures.filter((f) => accountOf(f) === id).length && its.every((f) => f.currency === account.currency) ? [ownMinor(covered)] : [], 'Interest');
+    readings.set(account.id, reading);
+    if (reading.doubt) doubts.push(reading.doubt);
+  }
   for (const f of figures) {
     const id = accountOf(f);
+    const account = id ? store.account(id) : undefined;
     const several = id ? figures.filter((x) => accountOf(x) === id).length > 1 : false;
+    const whole = figureGbp(store, f);
+    const amount = fromMinor(statesYourShare(f) || (id && readings.get(id)?.yours) ? whole : applyShareMinor(whole, account));
     lines.push(
       id
-        ? { accountId: id, label: withShareText(`${store.account(id)?.name ?? f.payer ?? 'Interest'} (interest statement${several ? `: ${f.label}` : ''})`, store.account(id)), amount: fromMinor(myFigureGbp(store, f)), source: 'figure' }
-        : { label: `${f.payer ?? f.label} (interest statement)`, amount: fromMinor(myFigureGbp(store, f)), source: 'figure' },
+        ? { accountId: id, label: withShareText(`${account?.name ?? f.payer ?? 'Interest'} (interest statement${several ? `: ${f.label}` : ''})`, account), amount, source: 'figure' }
+        : { label: `${f.payer ?? f.label} (interest statement)`, amount, source: 'figure' },
     );
   }
   const forYear = (f: Figure) => f.taxYear === ty.label || (f.periodStart === ty.start && f.periodEnd === ty.end);
-  return { minor: lines.reduce((x, l) => x + toMinor(l.amount), 0), lines, needDays: interestAccounts(store).filter((a) => !figures.some((f) => accountOf(f) === a.id && forYear(f))), counted, left, unsure };
+  return { minor: lines.reduce((x, l) => x + toMinor(l.amount), 0), lines, needDays: interestAccounts(store).filter((a) => !figures.some((f) => accountOf(f) === a.id && forYear(f))), counted, left, unsure, doubts };
 }
+
+/** Rows of one account added up in its own currency, whoever's they are. */
+const ownMinor = (rows: readonly { amount: number }[]): number => rows.reduce((x, t) => x + toMinor(t.amount), 0);
 
 /** Days either side of a dividend's payment date that the credit paying it may fall on. */
 export const DIVIDEND_MATCH_DAYS = 10;
@@ -534,10 +581,22 @@ export const voucherGbp = (store: Store, f: Pick<Figure, 'amount' | 'currency' |
 export interface Dividends {
   minor: number;
   lines: AllowanceLine[];
-  counted: (Records & { document?: Figure })[];
+  counted: CountedDividends[];
   left: Records;
   unsure: Unplaced[];
   held: ReadonlyMap<Figure, Transaction[]>;
+  /** What is not settled about documents that are counted: a joint account's, whose it may be. */
+  doubts: string[];
+}
+
+/** What one line of the year's dividends rests on, and the document it is from. */
+export interface CountedDividends extends Records {
+  document?: Figure;
+  /** A statement its account's payments come to, each counted at the rate for its own day: `rows` are they. */
+  byPayment?: boolean;
+  /** The document gives your share of a joint account's already. */
+  yours?: boolean;
+  doubt?: string;
 }
 
 /**
@@ -564,37 +623,67 @@ export function dividendsOf(store: Store, ty: TaxYear): Dividends {
   const left: Records = { rows: [], figures: [] };
   const unsure: Unplaced[] = [];
   const held = new Map<Figure, Transaction[]>();
+  const doubts: string[] = [];
   const hasRate = (f: Figure) => currencyHasRate(store, f.currency);
+  const rated = (t: Transaction) => currencyHasRate(store, store.account(t.accountId)?.currency ?? 'GBP');
   let minor = 0;
-  /** A document counts at its own rate, else by the credits it stands for, else not at all. */
-  const count = (f: Figure, credited: Transaction[], line: Omit<AllowanceLine, 'amount' | 'source'>) => {
+  /**
+   * A document counts at its own rate, else by the credits it stands for, else not at all. `account`: the one
+   * it is about, whose share of it is yours; a voucher in your name alone is all yours.
+   */
+  const count = (f: Figure, credited: Transaction[], account: Account | undefined, line: Omit<AllowanceLine, 'amount' | 'source'>) => {
     for (const t of credited) used.add(t.id);
     if (credited.length) held.set(f, credited);
-    // A joint account's statement, and what it stands for, is yours in your share; a voucher in your name is all yours.
-    const worth = hasRate(f) ? myFigureGbp(store, f) : figureAccount(store, f) ? mySumGbp(store, credited) : sumGbp(store, credited);
-    minor += worth;
-    if (!worth) {
-      if (!hasRate(f)) left.figures.push(f);
+    if (!hasRate(f)) {
+      const worth = account ? mySumGbp(store, credited) : sumGbp(store, credited);
+      if (!credited.some(rated)) left.figures.push(f);
+      else add(f, worth, credited, line, { rows: credited, figures: [], document: f });
       return;
     }
+    // Held against its payments whole, in the account's own money: turned into pounds or shared first, each
+    // would be rounded, or at another day's rate, and they would no longer come to it.
+    const payments = account && credited.length && f.currency === account.currency ? credited.map((t) => grossOf(store, t, account)) : [];
+    const gross = payments.reduce((x, g) => x + g.own, 0);
+    const reading = account ? readJoint(account, [f], payments.length ? [ownMinor(credited), gross] : [], 'Dividends') : { yours: false };
+    if (reading.doubt) doubts.push(reading.doubt);
+    const said = { document: f, ...(reading.yours ? { yours: true } : {}), ...(reading.doubt ? { doubt: reading.doubt } : {}) };
+    const byPayment = payments.length > 0 && account!.currency !== 'GBP' && fxBookOf(store).span(account!.currency) !== undefined && Math.abs((reading.yours ? applyShareMinor(gross, account) : gross) - toMinor(f.amount)) <= DOCUMENT_TOLERANCE;
+    if (byPayment) return add(f, applyShareMinor(payments.reduce((x, g) => x + g.pounds, 0), account), credited, line, { rows: credited, figures: [], byPayment: true, ...said });
+    return add(f, reading.yours ? figureGbp(store, f) : applyShareMinor(figureGbp(store, f), account), credited, line, { rows: [], figures: [f], ...said });
+  };
+  const add = (f: Figure, worth: number, credited: Transaction[], line: Omit<AllowanceLine, 'amount' | 'source'>, of: CountedDividends) => {
+    if (!worth) return;
+    minor += worth;
     lines.push({ ...line, amount: fromMinor(worth), source: 'figure', ...(credited.length ? { transactionIds: credited.map((t) => t.id) } : {}) });
-    counted.push({ rows: hasRate(f) ? [] : credited, figures: hasRate(f) ? [f] : [], document: f });
+    counted.push(of);
   };
   const unused = () => credits.filter((t) => !used.has(t.id));
   const paidBy = (f: Figure) => (f.payer ? creditOf(store, f, unused().filter((t) => fromEmployer(t, f.payer!))) : undefined);
   const place = (f: Figure, paid: Transaction | undefined) => {
     // A statement of an account's dividends for a period (a platform's annual tax pack) stands for
     // that account's dividend credits in it.
-    const statementOf = forPeriod(f) ? statementAccountOf(store, f) : undefined;
+    let statementOf = forPeriod(f) ? statementAccountOf(store, f) : undefined;
+    if (forPeriod(f) && !statementOf) {
+      const owner = jointOwnerOf(store, f, gias, (a) => {
+        const its = unused().filter((t) => t.accountId === a.id && t.date >= f.periodStart! && t.date <= f.periodEnd!);
+        return its.length ? [ownMinor(its), its.reduce((x, t) => x + grossOf(store, t, a).own, 0)] : [];
+      });
+      if (owner?.unsure) {
+        unsure.push({ figure: f, why: owner.unsure, ...(hasRate(f) ? {} : { noRate: true }) });
+        return;
+      }
+      if (owner?.doubt && hasRate(f)) doubts.push(owner.doubt);
+      statementOf = owner?.account;
+    }
     if (statementOf) {
       const inIt = unused().filter((t) => t.accountId === statementOf && t.date >= f.periodStart! && t.date <= f.periodEnd!);
       // One whose currency has no rate stands for what its credits came to, and that is said.
       if (!hasRate(f) && sumGbp(store, inIt)) unsure.push(paidInstead(store, f, statementOf));
-      count(f, inIt, { accountId: statementOf, label: withShareText(`${store.account(statementOf)?.name ?? f.payer ?? f.label} (statement, ${formatSpan(f.periodStart!, f.periodEnd!)})`, store.account(statementOf)), date: f.periodEnd! });
+      count(f, inIt, store.account(statementOf), { accountId: statementOf, label: withShareText(`${store.account(statementOf)?.name ?? f.payer ?? f.label} (statement, ${formatSpan(f.periodStart!, f.periodEnd!)})`, store.account(statementOf)), date: f.periodEnd! });
       return;
     }
     const day = f.periodEnd ?? f.date;
-    count(f, paid ? [paid] : [], {
+    count(f, paid ? [paid] : [], figureAccount(store, f), {
       label: withShareText(`${f.payer ?? f.label} (voucher${paid ? `, paid into ${store.account(paid.accountId)?.name ?? paid.accountId} on ${formatDate(paid.date)}` : ''})`, figureAccount(store, f)),
       ...(day ? { date: day } : {}),
       ...(paid ? { accountId: paid.accountId } : {}),
@@ -620,16 +709,17 @@ export function dividendsOf(store: Store, ty: TaxYear): Dividends {
   for (const a of [...ledger, ...gias]) {
     const rest = credits.filter((t) => t.accountId === a.id && !used.has(t.id));
     if (!rest.length) continue;
-    const m = mySumGbp(store, rest);
-    if (!m) {
+    if (!currencyHasRate(store, a.currency)) {
       left.rows.push(...rest);
       continue;
     }
+    const m = mySumGbp(store, rest);
+    if (!m) continue;
     minor += m;
     lines.push({ accountId: a.id, label: withShareText(a.name, a), amount: fromMinor(m), source: 'transactions', transactionIds: rest.map((t) => t.id) });
     counted.push({ rows: rest, figures: [] });
   }
-  return { minor, lines, counted, left, unsure, held };
+  return { minor, lines, counted, left, unsure, held, doubts };
 }
 
 /** A pension account whose contributions get basic-rate relief added by the provider. */
@@ -1520,6 +1610,7 @@ export function allowances(store: Store, label?: string, now: ISODate = today(),
   savingsNotes.push('Premium Bond prizes and ISA interest are tax-free and not counted.');
   // What is in none of these, for want of an exchange rate: each payment or document once, and none that is counted another way.
   for (const u of [...interest.unsure, ...dividends.unsure]) savingsNotes.push(unplacedText(u));
+  savingsNotes.push(...interest.doubts, ...dividends.doubts);
   const notCounted = [interest.left, dividends.left, incomeLeft];
   savingsNotes.push(...unconverted(store, notCounted.flatMap((x) => x.rows), notCounted.flatMap((x) => x.figures)).map(notCountedText));
 

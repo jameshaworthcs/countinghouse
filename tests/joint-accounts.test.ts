@@ -11,25 +11,29 @@ import path from 'node:path';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Analytics } from '../src/server/analytics';
-import { allowances } from '../src/server/analytics/allowances';
+import { allowances, dividendsOf, interestOf } from '../src/server/analytics/allowances';
 import { BalanceEngine } from '../src/server/analytics/balances';
 import { computeBaseline } from '../src/server/analytics/baseline';
 import { budgets } from '../src/server/analytics/budgets';
-import { cashflow } from '../src/server/analytics/cashflow';
+import { cashflow, flows } from '../src/server/analytics/cashflow';
 import { Coverage } from '../src/server/analytics/coverage';
 import { accountSummary, estateOn } from '../src/server/analytics/estate';
+import { myRowGbp, statesYourShare } from '../src/server/analytics/fx';
 import { goalsProgress } from '../src/server/analytics/goals';
 import { fscsExposure } from '../src/server/analytics/health';
 import { investments } from '../src/server/analytics/investments';
 import { selfAssessment } from '../src/server/analytics/selfassessment';
 import { spending } from '../src/server/analytics/spending';
 import { taxReturn } from '../src/server/analytics/taxreturn';
+import { createApp } from '../src/server/app';
+import { loadConfig } from '../src/server/config';
 import { Store } from '../src/server/store';
 import { AssumptionSet } from '../src/shared/assumptions';
 import { defaultCategories } from '../src/shared/categories';
-import { addYears, today } from '../src/shared/dates';
+import { addDays, addYears, today } from '../src/shared/dates';
 import { fromMinor, toMinor } from '../src/shared/money';
 import { applyShareMinor, shareOf, shareText } from '../src/shared/ownership';
+import { parseTaxYear } from '../src/shared/uk';
 import { AccountSchema, type Account, type BalanceSnapshot, type Figure, type HoldingsSnapshot, type Research, type Transaction } from '../src/shared/schema';
 
 const stamp = '2026-01-01T00:00:00+00:00';
@@ -245,6 +249,172 @@ describe('what a share changes, and what it does not', () => {
     expect(selfAssessment(store, '2025/26').sections.flatMap((s) => s.items).find((i) => i.id === 'interest')).toMatchObject({ amount: 150 });
   });
 
+  describe('a certificate for a joint account', () => {
+    const taxed = async (rows: number[], certificates: Partial<Figure>[], accounts: Account[] = [acct('ours', 'savings', { ownershipShare: 0.5, institutionId: 'example-bank' })]) => {
+      await store.setInstitutions([{ id: 'example-bank', name: 'Example Bank', kind: 'bank' }]);
+      await store.setAccounts(accounts);
+      if (rows.length) await store.addTransactions(rows.map((v, i) => tx('ours', `2025-0${7 + i}-01`, v, { category: 'interest' })), 'test');
+      await store.addFigures(certificates.map((f) => fig('interest_paid', f.amount!, { payer: 'Example Bank', label: 'Interest paid', accountId: 'ours', ...f })), 'test');
+      const b = taxReturn(store, '2025/26', undefined, '2026-11-25')!.pages.flatMap((p) => p.boxes).find((x) => x.key === 'TR3:2')!;
+      const a = allowances(store, '2025/26', NOW).savings;
+      expect(a.interest).toBe(b.value);
+      return { value: b.value, check: b.check?.replace(/^Interest may be missing.*?reliable figure\. ?/, '') || undefined, notes: a.notes };
+    };
+
+    it('that gives all of the interest its payments come to is shared, and one that gives your half is not halved again', async () => {
+      expect(await taxed([600, 400], [{ amount: 1000 }])).toMatchObject({ value: 500, check: undefined });
+      store = await open();
+      expect(await taxed([600, 400], [{ amount: 500 }])).toMatchObject({ value: 500, check: undefined });
+      // To its own rounding.
+      store = await open();
+      expect(await taxed([601, 403.04], [{ amount: 502.05 }])).toMatchObject({ value: 502.05, check: undefined });
+      // Two of them for one account add up to it.
+      store = await open();
+      expect(await taxed([600, 400], [{ amount: 300, label: 'Cash' }, { amount: 200, label: 'Lending' }])).toMatchObject({ value: 500, check: undefined });
+    });
+
+    it('that says it is your share is taken at its word, with payments or without', async () => {
+      for (const label of ['Your 50% share of interest', 'Your share of the interest', '50% share']) {
+        store = await open();
+        expect(await taxed([], [{ amount: 500, label }]), label).toMatchObject({ value: 500, check: undefined });
+      }
+      expect(statesYourShare({ label: 'Interest paid' })).toBe(false);
+      expect(statesYourShare({ label: 'Dividend on your shares, 5p per share of Example plc' })).toBe(false);
+    });
+
+    it('that could be either is counted one way and said, never halved unsaid', async () => {
+      const none = await taxed([], [{ amount: 500 }]);
+      expect(none).toMatchObject({ value: 250, check: 'Interest on ours: its document gives £500.00, and does not say if that is all of a joint account’s or your 50% of it. It is taken as all of it, so 50% of it is counted. Check it, and enter the year’s figure yourself if that is wrong.' });
+      expect(none.notes).toContain(none.check);
+      // Less than was paid cannot be all of it; more is neither.
+      store = await open();
+      expect(await taxed([600, 400], [{ amount: 700 }])).toMatchObject({ value: 700, check: expect.stringContaining('less than the £1,000.00 its payments come to, so not all of a joint account’s') as string });
+      store = await open();
+      expect(await taxed([600, 400], [{ amount: 1200 }])).toMatchObject({ value: 600, check: expect.stringContaining('neither what its payments come to (£1,000.00) nor your 50% of that') as string });
+      expect(selfAssessment(store, '2025/26').sections.flatMap((s) => s.items).find((i) => i.id === 'interest')).toMatchObject({ status: 'check', notes: expect.arrayContaining([expect.stringContaining('neither what its payments come to') as string]) as string[] });
+    });
+
+    it('that names the bank and no account is that account’s, not added to its payments', async () => {
+      const bank = { accountId: undefined };
+      expect(await taxed([600, 400], [{ amount: 1000, ...bank }])).toMatchObject({ value: 500, check: undefined });
+      store = await open();
+      expect(await taxed([600, 400], [{ amount: 500, ...bank }])).toMatchObject({ value: 500, check: undefined });
+      // With another account of yours there, by what the payments come to; else it is for you to check.
+      const both = [acct('ours', 'savings', { ownershipShare: 0.5, institutionId: 'example-bank' }), acct('mine', 'savings', { institutionId: 'example-bank' })];
+      store = await open();
+      expect(await taxed([600, 400], [{ amount: 500, ...bank }], both)).toMatchObject({ value: 500, check: undefined });
+      store = await open();
+      expect(await taxed([600, 400], [{ amount: 550, ...bank }], both)).toMatchObject({ value: 500, check: expect.stringContaining('is not counted: it names no account, and your accounts with Example Bank (ours held jointly) have payments that count already') as string });
+      store = await open();
+      expect(await taxed([], [{ amount: 550, ...bank }], both)).toMatchObject({ value: 550, check: expect.stringContaining('names no account. It is counted as it is; if it is for ours, held jointly, only your share of it is yours.') as string });
+    });
+
+    it('changes nothing for a bank where none of your accounts is joint', async () => {
+      expect(await taxed([600], [{ amount: 550, accountId: undefined }], [acct('ours', 'savings', { institutionId: 'example-bank' })])).toMatchObject({ value: 1150, check: undefined });
+    });
+  });
+
+  it('a platform’s statement for a joint account is held against its payments whole, then shared, by country', async () => {
+    const make = async (stated: 'whole' | 'yours', n: number) => {
+      const s = await open();
+      await s.setAccounts([acct('joint-broker', 'gia', { ownershipShare: 0.5 })]);
+      // Odd pence, each of which rounds up when halved alone.
+      const rows = Array.from({ length: n }, (_, i) => tx('joint-broker', `2025-${String(5 + (i % 8)).padStart(2, '0')}-${String(1 + i).padStart(2, '0')}`, fromMinor(20_001 + 2 * i), { category: 'investment-income', description: `Dividend · ${i % 3 ? 'US0000000002' : 'GB0000000009'}`, raw: { Action: 'Dividend (Dividend)', ISIN: i % 3 ? 'US0000000002' : 'GB0000000009' } }));
+      await s.addTransactions(rows, 'test');
+      const whole = rows.reduce((x, t) => x + toMinor(t.amount), 0);
+      await s.addFigures([fig('dividends_paid', fromMinor(stated === 'whole' ? whole : Math.round(whole / 2)), { accountId: 'joint-broker', payer: 'Example Broker', periodStart: '2025-04-06', periodEnd: '2026-04-05' })], 'test');
+      const r = taxReturn(s, '2025/26', undefined, '2026-11-25')!;
+      const box = (key: string) => r.pages.flatMap((p) => p.boxes).find((b) => b.key === key)!;
+      const [uk, us] = ['TR3:4', 'SA106:USA:B'].map((k) => toMinor(box(k).value as number));
+      const trace = box('SA106:USA:B').trace.reduce((x, t) => x + toMinor(t.amount!), 0);
+      return { whole, uk: uk!, us: us!, trace, wholeUs: rows.filter((_, i) => i % 3).reduce((x, t) => x + toMinor(t.amount), 0), check: box('TR3:4').check, matches: r.checks.find((c) => c.label === 'Dividends match Tax → Allowances')!.ok };
+    };
+    for (const stated of ['whole', 'yours'] as const) {
+      for (const n of [8, 14, 25]) {
+        const x = await make(stated, n);
+        expect(x.uk + x.us, `${stated} ${n}`).toBe(Math.round(x.whole / 2));
+        expect(Math.abs(x.us - x.wholeUs / 2)).toBeLessThanOrEqual(1);
+        expect(x).toMatchObject({ trace: x.us, check: undefined, matches: true });
+      }
+    }
+  });
+
+  it('365 pennies of interest are £1.83 of yours at half and £1.22 at a third, wherever they are added up', async () => {
+    for (const [ownershipShare, mine] of [[0.5, 1.83], [0.3333, 1.22]] as const) {
+      const s = await open();
+      await s.setAccounts([acct('ours', 'savings', { ownershipShare })]);
+      await s.addTransactions(Array.from({ length: 365 }, (_, i) => tx('ours', addDays('2025-04-06', i), 0.01, { category: 'interest', description: `INT ${i}` })), 'test');
+      expect(allowances(s, '2025/26', NOW).savings.interest).toBe(mine);
+      expect(cashflow(s, '2025-04-06', '2026-04-05').totals.income).toBe(mine);
+      expect(estateOn(s, new BalanceEngine(s), '2026-04-05').total).toBe(mine);
+      // A month at a time comes to the same as the year.
+      const months = cashflow(s, '2025-04-06', '2026-04-05').months.reduce((x, m) => x + toMinor(m.income), 0);
+      expect(fromMinor(months)).toBe(mine);
+    }
+  });
+
+  it('any stretch of rows is your share of it to a penny, a row the same in each, and a split adds up to its row', async () => {
+    const row = fc.record({ day: fc.integer({ min: 0, max: 300 }), minor: fc.integer({ min: -999, max: 999 }).filter((v) => v !== 0), split: fc.boolean() });
+    await fc.assert(
+      fc.asyncProperty(fc.array(row, { minLength: 1, maxLength: 40 }), fc.constantFrom(0.5, 0.3333, 0.75, 0.01), fc.tuple(fc.integer({ min: 0, max: 300 }), fc.integer({ min: 0, max: 300 })), async (rows, ownershipShare, [a, b]) => {
+        const s = await open();
+        await s.setAccounts([acct('ours', 'current', { ownershipShare })]);
+        await s.addTransactions(rows.map((r) => tx('ours', addDays('2025-04-06', r.day), fromMinor(r.minor), { category: 'groceries', ...(r.split && Math.abs(r.minor) > 2 ? { splits: [{ amount: fromMinor(Math.trunc(r.minor / 3)), category: 'groceries' }, { amount: fromMinor(r.minor - Math.trunc(r.minor / 3)), category: 'eating-out' }] } : {}) })), 'test');
+        const [from, to] = [addDays('2025-04-06', Math.min(a, b)), addDays('2025-04-06', Math.max(a, b))];
+        const found = flows(s, from, to);
+        const whole = s.transactions('ours').filter((t) => t.date >= from && t.date <= to);
+        const mine = found.reduce((x, f) => x - f.minor, 0);
+        // Money out and in are each rounded on their own running total.
+        expect(Math.abs(mine - whole.reduce((x, t) => x + toMinor(t.amount), 0) * ownershipShare)).toBeLessThanOrEqual(2.00001);
+        for (const t of whole) expect(found.filter((f) => f.t.id === t.id).reduce((x, f) => x - f.minor, 0)).toBe(myRowGbp(s, t));
+      }),
+      { numRuns: 20 },
+    );
+  }, 60_000);
+
+  it('a share that comes to nothing in pence is still counted, not taken for money with no exchange rate', async () => {
+    await store.setAccounts([acct('ours', 'savings', { ownershipShare: 0.3333 }), acct('joint-broker', 'gia', { ownershipShare: 0.3333 })]);
+    await store.addTransactions([tx('ours', '2025-07-01', 0.01, { category: 'interest' }), tx('joint-broker', '2025-07-02', 0.01, { category: 'investment-income', description: 'DIVIDEND EXAMPLE PLC' })], 'test');
+    const ty = parseTaxYear('2025/26')!;
+    const [interest, dividends] = [interestOf(store, ty), dividendsOf(store, ty)];
+    expect([interest.left.rows, interest.counted.rows.length, dividends.left.rows]).toEqual([[], 1, []]);
+    const r = taxReturn(store, '2025/26', undefined, '2026-11-25')!;
+    expect(r.pages.flatMap((p) => p.boxes).filter((b) => b.nilRefused && ['TR3:2', 'TR3:4'].includes(b.key))).toEqual([]);
+  });
+
+  it('PATCH and POST take a share, refuse one that cannot be, and null or 1 makes the account all yours again', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'finance-joint-api-'));
+    dirs.push(dir);
+    const app = await createApp(loadConfig({ FINANCE_DATA_DIR: path.join(dir, 'data'), FINANCE_WORK_DIR: path.join(dir, 'work'), FINANCE_WATCH: '0' }), { version: 'test', env: {}, inbox: false });
+    try {
+      const send = async (method: string, p: string, body: unknown) => {
+        const res = await app.app.request(`http://127.0.0.1/api${p}`, { method, headers: { host: '127.0.0.1', 'x-finance-csrf': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        return { status: res.status, body: (await res.json()) as { id?: string; ownershipShare?: number; error?: string } };
+      };
+      const s = app.ctx.store;
+      await s.setCompanies([{ id: 'example-ltd', name: 'Example Ltd', holdings: [], valuations: [], createdAt: stamp, updatedAt: stamp } as never]);
+      const made = await send('POST', '/accounts', { name: 'Ours', type: 'savings', ownershipShare: 0.5 });
+      expect(made).toMatchObject({ status: 201, body: { ownershipShare: 0.5 } });
+      const at = `/accounts/${made.body.id}`;
+      expect(await send('PATCH', at, { ownershipShare: 0.25 })).toMatchObject({ status: 200, body: { ownershipShare: 0.25 } });
+      expect(s.account(made.body.id!)?.ownershipShare).toBe(0.25);
+      // Another change leaves it as it is.
+      expect((await send('PATCH', at, { name: 'Ours still' })).body.ownershipShare).toBe(0.25);
+      for (const bad of [0, -0.5, 1.5, '0.5']) expect((await send('PATCH', at, { ownershipShare: bad })).status, String(bad)).toBe(400);
+      expect(s.account(made.body.id!)?.ownershipShare).toBe(0.25);
+      // A company's account is none of yours.
+      expect((await send('PATCH', at, { companyId: 'example-ltd', includeInNetWorth: false })).status).toBe(400);
+      expect((await send('POST', '/accounts', { name: 'Theirs', type: 'current', companyId: 'example-ltd', ownershipShare: 0.5 })).status).toBe(400);
+      for (const all of [null, 1]) {
+        await send('PATCH', at, { ownershipShare: 0.5 });
+        expect(await send('PATCH', at, { ownershipShare: all })).toMatchObject({ status: 200 });
+        expect(s.account(made.body.id!)).not.toHaveProperty('ownershipShare');
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
   it('a bank’s certificate for a joint account is all its interest, of which half is yours; a voucher in your name is all yours', async () => {
     await store.setAccounts([acct('ours', 'savings', { ownershipShare: 0.5 })]);
     await store.addTransactions([tx('ours', '2025-07-01', 300, { category: 'interest' }), tx('ours', '2025-08-05', 70, { category: 'dividends', description: 'EXAMPLE HOLDINGS DIV' })], 'test');
@@ -275,6 +445,27 @@ describe('what a share changes, and what it does not', () => {
     expect(m.whereItWent.items[1]!.parts).toEqual([{ id: 'joint:ours', name: 'The other owner’s share of ours', amount: 350, count: 2 }]);
     expect(m.whereItWent.total).toBe(-60);
     expect(m.worth.change).toBe(-410);
+  });
+
+  it('so does money moved into a joint investment account or onto a joint mortgage, and out of a joint account into yours', async () => {
+    const move = async (from: Account, to: Account, category: string) => {
+      const s = await open();
+      await s.setAccounts([from, to]);
+      await s.addBalances([bal(from.id, '2026-06-30', 5000), bal(to.id, '2026-06-30', to.type === 'mortgage' ? -100_000 : 10_000), ...(to.type === 'mortgage' ? [] : [bal(to.id, '2026-07-31', 11_000)])], 'test');
+      await s.addTransactions([tx(from.id, '2026-07-10', -1000, { category, counterpartyAccountId: to.id, transferGroup: 'tg_1' }), tx(to.id, '2026-07-10', 1000, { category: to.type === 'mortgage' ? category : 'contribution', counterpartyAccountId: from.id, transferGroup: 'tg_1' })], 'test');
+      const m = new Analytics(s).month('2026-07');
+      const { other, otherOwners } = m.worth.split;
+      return { items: Object.fromEntries(m.whereItWent.items.map((i) => [i.id, i.amount])), theirs: m.whereItWent.items.find((i) => i.id === 'unknown')?.parts[0], other, otherOwners, change: m.worth.change };
+    };
+    const [half, mine] = [{ ownershipShare: 0.5 }, acct('mine', 'current')];
+    expect(await move(mine, acct('broker', 'gia', half), 'investment-transfer')).toEqual({ items: { cash: -1000, invested: 500, unknown: 500 }, theirs: { id: 'joint:broker', name: 'The other owner’s share of broker', amount: 500, count: 1 }, other: -500, otherOwners: -500, change: -500 });
+    expect(await move(mine, acct('home', 'mortgage', half), 'loan-repayment')).toMatchObject({ items: { cash: -1000, loans: 500, unknown: 500 }, theirs: { id: 'joint:home' }, other: -500, otherOwners: -500, change: -500 });
+    // Out of a joint account into one of yours: half of what arrives is from its other owner.
+    expect(await move(acct('ours', 'current', half), acct('isa', 'stocks_isa'), 'investment-transfer')).toMatchObject({ items: { cash: -500, invested: 1000, unknown: -500 }, theirs: { id: 'joint:ours', amount: -500 }, other: 500, otherOwners: 500, change: 500 });
+    // Between two accounts of yours, none.
+    const own = await move(mine, acct('broker', 'gia'), 'investment-transfer');
+    expect(own).toMatchObject({ items: { cash: -1000, invested: 1000 }, change: 0 });
+    expect(own.otherOwners).toBeUndefined();
   });
 
   it('a joint investment account gives your share of its value, growth, history, holdings and allocation, at the same return', async () => {

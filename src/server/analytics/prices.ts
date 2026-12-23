@@ -20,8 +20,6 @@ export const PRICE_RULES = {
   tradePriceTolerance: 0.15,
   /** Holdings with no prices may be at most this share of the value for a holdings path. */
   maxUnpricedShare: 0.05,
-  /** A price is turned into another currency at a rate published for its day, or at most this many days before it (a series of monthly rates still serves). */
-  rateCarryDays: 31,
 } as const;
 
 interface PricePoint {
@@ -44,8 +42,7 @@ export class PriceBook {
   constructor(research: readonly Research[], fx?: FxBook, currency = 'GBP') {
     const published = (of: string, date: ISODate): number | undefined => {
       const r = fx?.rateOn(of, date);
-      if (!r || r.source === 'fallback') return undefined;
-      return r.rateDate && diffDays(r.rateDate, date) > PRICE_RULES.rateCarryDays ? undefined : r.rate;
+      return r && r.source !== 'fallback' ? r.rate : undefined;
     };
     /** A quoted price in the book's currency; undefined when it cannot be put in it. */
     const priceIn = (quoted: string, date: ISODate, price: number): number | undefined => {

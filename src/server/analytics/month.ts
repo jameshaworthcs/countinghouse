@@ -15,7 +15,7 @@ import { isCashWithdrawal, nameKey } from '../../shared/categorise';
 import { addDays, addMonths, diffDays, endOfMonth, eachMonth, type ISODate } from '../../shared/dates';
 import { cleanPayee } from '../../shared/merchants';
 import { fromMinor, toMinor } from '../../shared/money';
-import { applyShareMinor, shareOf } from '../../shared/ownership';
+import { applyShareMinor, isJoint, shareOf } from '../../shared/ownership';
 import type { WithNotCounted } from '../../shared/not-counted';
 import { tidyName } from '../../shared/people';
 import type { Account, Transaction } from '../../shared/schema';
@@ -25,7 +25,7 @@ import type { BalanceEngine } from './balances';
 import { categoryLines, classifyFlow, flows, scanFlows, type FlowTx } from './cashflow';
 import type { Coverage } from './coverage';
 import { estateOn } from './estate';
-import { hasRate, myGbpMinor, myGbpParts, myRowGbp, myRowPounds, rowGbp, unconverted, withNotCounted } from './fx';
+import { hasRate, myRowGbp, myRowParts, myRowPounds, rowGbp, unconverted, withNotCounted } from './fx';
 import { DECIDED, GUESSED, paidInto, personParties } from './queue';
 import { detectRecurring } from './recurring';
 
@@ -220,6 +220,11 @@ export class MonthContext {
     return out;
   }
 
+  /** Your share of what a loan lent, in pence: of the loan, whichever account's row says so. */
+  private borrowed(t: Transaction): number {
+    return this.loans.has(t.accountId) ? myRowGbp(this.store, t) : applyShareMinor(rowGbp(this.store, t), this.accounts.get(t.counterpartyAccountId!));
+  }
+
   /** A month's lines in pence, with the regular payments as they stood at its end. */
   lines(month: string): MonthLines {
     const hit = this.linesCache.get(month);
@@ -247,7 +252,7 @@ export class MonthContext {
         bump(byGroup, f.t.category ? (this.cats.groupOf(f.t.category)?.id ?? f.t.category) : 'uncategorised', f.minor);
       }
     }
-    moneyIn.borrowed = this.borrowedIn(from, to).reduce((s, t) => s + Math.abs(myRowGbp(this.store, t)), 0);
+    moneyIn.borrowed = this.borrowedIn(from, to).reduce((s, t) => s + Math.abs(this.borrowed(t)), 0);
     const income = moneyIn.pay + moneyIn['other-income'] + moneyIn.gifts + moneyIn['uncategorised-in'];
     const spendingTotal = Object.values(spending).reduce((s, v) => s + v, 0);
     const out: MonthLines = { month, complete: this.isComplete(month), moneyIn, income, spending, spendingTotal, net: income - spendingTotal, byCategory, byGroup };
@@ -503,10 +508,11 @@ export class MonthContext {
       const a = this.accounts.get(v.accountId);
       if (!a) continue;
       if (!hasRate(this.store, a.currency)) continue;
-      // Each at the rate for its own day, as the values at either end are at theirs.
-      const gbp = (row: { amount: number; date: ISODate }) => myGbpMinor(row, a, this.store) ?? 0;
+      // Each at the rate for its own day, as the values at either end are at theirs; your share once added up.
+      const gbp = (row: { amount: number; date: ISODate }) => rowGbp(this.store, { ...row, accountId: a.id });
       if (balanceModeOf(a) !== 'market') {
-        for (const t of this.store.transactions(a.id)) if (inMonth(t.date) && t.category && FROM_OUTSIDE.has(t.category)) outside += gbp(t);
+        const whole = this.store.transactions(a.id).reduce((x, t) => (inMonth(t.date) && t.category && FROM_OUTSIDE.has(t.category) ? x + gbp(t) : x), 0);
+        outside += applyShareMinor(whole, a);
         continue;
       }
       const rows = this.store.transactions(a.id);
@@ -521,7 +527,7 @@ export class MonthContext {
         else own += gbp(f);
       }
       // Money from outside counts whatever the value rests on.
-      outside += fromOutside;
+      outside += applyShareMinor(fromOutside, a);
       const s = this.engine.balanceOn(a.id, startDay);
       const e = this.engine.balanceOn(a.id, to);
       if (v.start === null || v.end === null || !s?.basis || !e?.basis || !fresh(s.basis, false) || !fresh(e.basis, true)) continue;
@@ -536,21 +542,43 @@ export class MonthContext {
         const source = this.accounts.get(t.accountId);
         if (classifyFlow(t, this.cats, source, this.store) !== 'excluded') continue;
         if (unlinked.some((f) => toMinor(f.amount) === -toMinor(t.amount) && Math.abs(diffDays(f.date, t.date)) <= 10)) continue;
-        // All of it arrived, whoever's account it left; your share of this one is what the value counts.
-        own -= applyShareMinor(rowGbp(this.store, t), a);
+        // All of it arrived, whoever's account it left.
+        own -= rowGbp(this.store, t);
       }
-      market += toMinor(v.end) - toMinor(v.start) - own - fromOutside;
+      market += toMinor(v.end) - toMinor(v.start) - applyShareMinor(own, a) - applyShareMinor(fromOutside, a);
       if (s.estimated || e.estimated || s.basis.prices || e.basis.prices) estimated = true;
       counted.push(a.id);
     }
+    const otherOwners = this.withOtherOwners(from.slice(0, 7));
     return {
       saved: fromMinor(netMinor),
       fromOutside: fromMinor(outside),
       market: fromMinor(market),
       other: fromMinor(toMinor(change) - netMinor - outside - market),
+      ...(otherOwners ? { otherOwners: fromMinor(-otherOwners) } : {}),
       marketEstimated: estimated,
       marketAccounts: counted,
     };
+  }
+
+  /**
+   * What of a part of a row on your cash accounts or cards, moved to or from another account of yours, was the
+   * other owner's of a joint one, in pence, signed as the row is: you own different shares of the two, so what
+   * left yours is not what reached yours. A move between two cash accounts or cards has a row on each, so it
+   * is counted once, on the one you own more of.
+   */
+  private theirs(line: Transaction, mine: number, account: Account | undefined, other: Account): number {
+    if (shareOf(account) === shareOf(other)) return 0;
+    const place = placeOf(other);
+    if ((place === 'cash' || place === 'cards') && shareOf(account) < shareOf(other)) return 0;
+    return mine - applyShareMinor(rowGbp(this.store, line), other);
+  }
+
+  /** What moving money between your accounts left with the other owners of joint ones in the month, net, in pence (FORMULAS.md §18, "Worth split"). */
+  private withOtherOwners(month: string): number {
+    if (![...this.accounts.values()].some(isJoint)) return 0;
+    const unknown = this.whereItWent(month).items.find((i) => i.id === 'unknown');
+    return (unknown?.parts ?? []).filter((p) => p.id.startsWith('joint:')).reduce((x, p) => x + toMinor(p.amount), 0);
   }
 
   /**
@@ -587,27 +615,25 @@ export class MonthContext {
         continue;
       }
       const parts = categoryLines(t, store);
-      const inPounds = myGbpParts(parts, account, store) ?? [];
+      const inPounds = myRowParts(store, t, parts) ?? [];
       for (const [i, line] of parts.entries()) {
         if (classifyFlow(line, cats, account, store) !== 'excluded') continue;
         const otherId = t.counterpartyAccountId ?? pairs.get(t.transferGroup ?? '')?.find((x) => x.id !== t.id)?.accountId;
         const other = otherId ? placeOf(this.accounts.get(otherId)) : undefined;
         const minor = inPounds[i] ?? 0;
-        if (other === 'cash' || other === 'cards') {
-          // Between accounts you own different shares of (into a joint account, say), the two sides do not
-          // cancel: the difference is the other owner's. Counted once, on the side you own more of.
-          const otherAccount = this.accounts.get(otherId!);
-          if (shareOf(account) > shareOf(otherAccount)) {
-            const joint = otherAccount!;
-            const theirs = minor - applyShareMinor(rowGbp(store, line), joint);
-            const e = unknown.get(`joint:${joint.id}`) ?? unknown.set(`joint:${joint.id}`, { name: `The other owner’s share of ${joint.name}`, minor: 0, count: 0 }).get(`joint:${joint.id}`)!;
-            e.minor -= theirs;
-            e.count++;
-          }
-          continue;
+        // What reached the other account, or came from it, is your share of that one: with a joint account on
+        // one side, the difference is its other owner's.
+        const otherAccount = other ? this.accounts.get(otherId!)! : undefined;
+        const theirs = otherAccount ? this.theirs(line, minor, account, otherAccount) : 0;
+        if (theirs) {
+          const joint = isJoint(otherAccount) ? otherAccount! : account!;
+          const e = unknown.get(`joint:${joint.id}`) ?? unknown.set(`joint:${joint.id}`, { name: `The other owner’s share of ${joint.name}`, minor: 0, count: 0 }).get(`joint:${joint.id}`)!;
+          e.minor -= theirs;
+          e.count++;
         }
-        if (other === 'invested') add(byAccount.invested, otherId!, -minor);
-        else if (other === 'loans') toLoans += minor;
+        if (other === 'cash' || other === 'cards') continue;
+        if (other === 'invested') add(byAccount.invested, otherId!, -(minor - theirs));
+        else if (other === 'loans') toLoans += minor - theirs;
         else {
           const name = cleanPayee(t.payee ?? t.description);
           const key = nameKey(name) || name;

@@ -2911,6 +2911,8 @@ export interface MonthWorthSplit {
   market: number;
   /** What the other three do not explain. */
   other: number;
+  /** Of `other`: what moving money into joint accounts of yours left with their other owners (negative), or moving it out of them brought you. */
+  otherOwners?: number;
   /** A market value was estimated from published prices or is otherwise rough. */
   marketEstimated: boolean;
   marketAccounts: string[];

@@ -294,7 +294,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   for (const c of allow.savings.confirmedNil) interestNotes.push(`${c.name}: ${formatDate(c.from)} – ${formatDate(c.to)} counted as no interest on your confirmation${c.note ? ` (“${c.note}”)` : ''}.`);
   const interest = interestOf(store, ty);
   const interestLeft = [notCounted('interest'), ...interest.unsure.map(unplacedText)].filter(Boolean).join(' ');
-  if (interestLeft) interestCheck = [interestCheck, interestLeft].filter(Boolean).join(' ');
+  if (interestLeft || interest.doubts.length) interestCheck = [interestCheck, interestLeft, ...interest.doubts].filter(Boolean).join(' ');
   box(tr3, '1', { editable: true, basis: 'Interest paid after tax was taken off (the net amount): rare now, most is paid gross. Interest you put here must come out of box 2' });
   const untaxed = box(tr3, '2', {
     records: allow.savings.interest > 0 ? allow.savings.interest : allow.savings.lines.length || !missing.length || interestLeft ? 0 : undefined,
@@ -326,7 +326,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     basis: 'Dividends outside ISAs and pensions: vouchers, and the UK part of a platform’s dividends',
     notes: ['Dividends from a close company you are a director of go here too, and again in that job’s box 7.3.'],
     editable: true,
-    check: [...(foreign.unsplit.length ? [`${foreign.unsplit.join('; ')}: if any of it was paid by companies abroad, it belongs on the Foreign page instead.`] : []), ...(notCounted('dividends') ? [notCounted('dividends')] : []), ...foreign.box4.unsure.map(unplacedText)].join(' ') || undefined,
+    check: [...(foreign.unsplit.length ? [`${foreign.unsplit.join('; ')}: if any of it was paid by companies abroad, it belongs on the Foreign page instead.`] : []), ...(notCounted('dividends') ? [notCounted('dividends')] : []), ...foreign.box4.unsure.map(unplacedText), ...foreign.box4.doubts].join(' ') || undefined,
     ...(dividendBox.uk.noneRefused ? { nil: 'refused' as const } : {}),
   });
   box(tr3, '5', { editable: true, basis: 'Distributions from unit trusts, OEICs and investment trusts held outside ISAs: none found in your records' });
@@ -352,7 +352,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const foreignSources: ForeignSource[] = [];
   let foreignTaxable = 0;
   // What is still to give of a country's dividends, or of any, in words.
-  const openOf = new Map(foreign.rows.map((row) => [row.country, [notCounted(`dividends:${row.country}`), notCounted(`dividends-stated:${row.country}`), ...row.unsure.map(unplacedText)].filter(Boolean).join(' ')] as const));
+  const openOf = new Map(foreign.rows.map((row) => [row.country, [notCounted(`dividends:${row.country}`), notCounted(`dividends-stated:${row.country}`), ...row.unsure.map(unplacedText), ...row.doubts].filter(Boolean).join(' ')] as const));
   const foreignOpen = [...openOf].filter(([country, text]) => text && entry(`SA106:${country}:B`) === undefined).map(([, text]) => text).join(' ');
   if (foreign.rows.length) {
     if (foreignOnTr3) {

@@ -17,6 +17,7 @@ import { pay } from './pay';
 import { cashflow } from './cashflow';
 import { AssumptionSet } from '../../shared/assumptions';
 import { computeBaseline, standardPeriods } from './baseline';
+import { fxBookOf } from './fx';
 import { Coverage } from './coverage';
 import { accountSummary, estateKnownOn, estateOn, estateSeries, firstDataDate } from './estate';
 import { dataHealth } from './health';
@@ -291,6 +292,11 @@ export class Analytics {
             : `${c!.name} closed on ${formatDate(c!.closedOn)} ${c!.balance > 0 ? 'with' : 'owing'} ${formatMoney(Math.abs(c!.balance))}, and nothing shows the money leaving.`,
           action: { label: 'Details', href: '/settings#health' },
         });
+      }
+      // An exchange rate too old to stand for today, with none in Settings instead (docs/FORMULAS.md §2).
+      for (const currency of [...new Set(this.store.accounts.filter((a) => a.status === 'open' && a.includeInNetWorth).map((a) => a.currency))].sort()) {
+        const r = fxBookOf(this.store).rateOn(currency, now);
+        if (r?.source === 'fallback' && r.rateDate && r.rateDate < now) alerts.push({ id: `exchange-rate-${currency}`, level: 'warning', title: `The exchange rate for ${currency} is from ${formatDate(r.rateDate, { year: true })}`, detail: `It is the last one recorded, so your accounts in ${currency} are counted at it. Add today’s in Settings.`, action: { label: 'Settings', href: '/settings' } });
       }
       for (const f of health.fscs.filter((x) => x.near)) {
         alerts.push({
