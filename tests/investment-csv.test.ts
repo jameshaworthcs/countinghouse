@@ -16,6 +16,8 @@ const read = (text: string) => {
 };
 const rowsOf = (text: string) => read(text)?.extraction.accounts[0]!.transactions.map((t) => [t.date, t.description, t.amount]);
 
+const UNSIGNED = (says: RegExp) => expect.stringMatching(new RegExp(`^The file prints no signs.*${says.source}.*[cC]heck them against the platform\\.$`)) as unknown;
+
 const FREETRADE = ['Title', 'Type', 'Timestamp', 'Account Currency', 'Total Amount', 'Buy / Sell', 'Ticker', 'ISIN', 'Price per Share in Account Currency', 'Stamp Duty', 'Quantity', 'Venue', 'Order ID', 'Order Type', 'Instrument Currency', 'Total Shares Amount', 'Price per Share', 'FX Rate', 'Base FX Rate', 'FX Fee (BPS)', 'FX Fee Amount', 'Dividend Ex Date', 'Dividend Pay Date', 'Dividend Eligible Quantity', 'Dividend Amount Per Share', 'Dividend Gross Distribution Amount', 'Dividend Net Distribution Amount', 'Dividend Withheld Tax Percentage', 'Dividend Withheld Tax Amount'];
 const feed = (...rows: Record<string, string>[]) => [FREETRADE.join(','), ...rows.map((r) => FREETRADE.map((h) => r[h] ?? '').join(','))].join('\n');
 const gbp = (r: Record<string, string>): Record<string, string> => ({ 'Account Currency': 'GBP', ...r });
@@ -33,7 +35,8 @@ describe('Freetrade’s activity feed', () => {
   it('is the cash each entry moved, on the UK’s day, with the trade beside it', () => {
     const l = read(feed(...FEED))!;
     expect(l.extraction).toMatchObject({ institutionName: 'Freetrade', documentType: 'csv_export' });
-    expect(l.problems).toEqual([]);
+    // It prints no signs: which way each entry went is its type's word, for you to look at.
+    expect(l.problems).toEqual([UNSIGNED(/one is taken as money out \(Buy\)/)]);
     expect(rowsOf(feed(...FEED))).toEqual([
       ['2026-06-01', 'Top up', 200],
       ['2026-06-02', 'Free share · Example Gift', 0],
@@ -46,7 +49,7 @@ describe('Freetrade’s activity feed', () => {
     expect(gift!.attributes).toEqual({ tradeType: 'free-share', symbol: 'GFT', units: 1, unitPrice: 7.5 });
     expect(dividend!.attributes).toMatchObject({ tradeType: 'dividend', units: 10, taxWithheld: 0.3 });
     expect(sold!.attributes).toMatchObject({ tradeType: 'sell', units: 5, unitPrice: 12 });
-    expect(l.extraction.notes).toEqual([expect.stringMatching(/^An entry of the feed is a document/)]);
+    expect(l.extraction.notes).toEqual([expect.stringMatching(/^An entry of the feed is a document/), l.problems[0]]);
   });
 
   it('reads its newer names for two columns', () => {
@@ -55,7 +58,7 @@ describe('Freetrade’s activity feed', () => {
 
   it('holds a trade that does not come to what it moved, and reads nothing with a kind of entry it does not know', () => {
     const wrong = FEED.map((r) => (r['Order ID'] === 'ord-3' ? { ...r, Quantity: '50' } : r));
-    expect(read(feed(...wrong))!.problems).toEqual([expect.stringMatching(/^A trade’s units and price do not come to the cash it moved \(2026-07-20 Sell · Example Foods, £60\.00\)/)]);
+    expect(read(feed(...wrong))!.problems).toEqual([UNSIGNED(/./), expect.stringMatching(/^A trade’s units and price do not come to the cash it moved \(2026-07-20 Sell · Example Foods, £60\.00\)/)]);
     expect(read(feed(...FEED, gbp({ Title: 'Split', Type: 'STOCK_SPLIT', Timestamp: '2026-06-01T10:00:00.000Z', 'Total Amount': '0' })))).toBeNull();
     expect(read(feed(...FEED).replace('Buy / Sell', 'Side'))).toBeNull();
   });
@@ -66,6 +69,7 @@ describe('Freetrade’s activity feed', () => {
     expect(read(feed(gbp({ Title: 'Interest', Type: 'INTEREST_FROM_CASH', Timestamp: '2026-07-10T09:00:00.000Z', 'Total Amount': '-0.50' })))).toBeNull();
     // Money out printed as such is what it says.
     expect(minus('ord-2')!.extraction.accounts[0]!.transactions[2]!.amount).toBe(-101.05);
+    expect(minus('ord-2')!.problems).toEqual([]);
     expect(rowsOf(feed(...FEED, gbp({ Title: 'Withdrawal', Type: 'WITHDRAWAL', Timestamp: '2026-08-02T09:00:00.000Z', 'Total Amount': '-10.00' })))).toBeUndefined();
   });
 });
@@ -169,10 +173,23 @@ describe('AJ Bell’s transaction history', () => {
   });
 
   it('says when it worked the signs out, so the import waits for a look', () => {
-    expect(read(AJ)!.problems).toEqual(['The file prints no signs. A row was taken as money out by what it says it is (Purchase), and the rest as money in: check them against the platform.']);
+    expect(read(AJ)!.problems).toEqual([UNSIGNED(/one is taken as money out \(Purchase\), and the rest as money in/)]);
     expect(read(AJ.replace('258.70', '-258.70'))!.problems).toEqual([]);
-    // All money in, as printed: nothing was turned round.
-    expect(read(AJ.split('\n').filter((l) => !/Purchase/.test(l)).join('\n'))!.problems).toEqual([]);
+    // All money in too: with no sign in the file, that is only what the words say.
+    expect(read(AJ.split('\n').filter((l) => !/Purchase/.test(l)).join('\n'))!.problems).toEqual([UNSIGNED(/all of it is taken as money in/)]);
+  });
+
+  it.each<[string, string?]>([['Overdraft interest', 'Cash'], ['Debit interest'], ['Interest', 'Debit interest on overdrawn cash'], ['Loan interest'], ['Interest payable'], ['Interest paid', 'Overdrawn balance'], ['Interest', 'Tax deducted'], ['Dividend clawback'], ['Dividend', 'Example Foods plc clawed back'], ['Dividend recall'], ['Dividend', 'Reinvested in Example Foods plc'], ['Distribution', 'less tax'], ['Unpaid subscription'], ['Subscription bounced'], ['Charge', 'Refund of custody charge'], ['Dividend equalisation adjustment']])(
+    'unsigned “%s · %s” is never money in: the file is left to be mapped',
+    (type, name) => {
+      expect(also(type, '1.50', false, name ?? '')).toBeNull();
+    },
+  );
+
+  it('money in is known by its whole words, however they are put', () => {
+    for (const type of ['Cash dividend', 'Gross interest', 'Interest received', 'Regular subscription', 'SIPP contribution', 'Employer contribution', 'Tax relief', 'Cash in']) expect([type, kindOf(also(type, '1.50', false, 'Example Absolute Return Fund'))[0]]).toEqual([type, 1.5]);
+    // Signed, those that take money are held to it.
+    for (const type of ['Overdraft interest', 'Loan interest', 'Dividend clawback']) expect([type, also(type, '1.50', true, ''), kindOf(also(type, '-1.50', true, ''))[0]]).toEqual([type, null, -1.5]);
   });
 });
 
@@ -223,7 +240,9 @@ describe('uploaded', () => {
   it('go to the platform’s account, with the trade on each row for working out gains', async () => {
     app = await importing([acct('ft', 'gia', { name: 'Freetrade', institutionId: 'freetrade' }), acct('van', 'stocks_isa', { name: 'Vanguard ISA', institutionId: 'vanguard' })]);
     const r = await app.upload('activity-feed-export.csv', Buffer.from(feed(...FEED)));
-    expect(r.extraction).toMatchObject({ engine: 'csv', engineVersion: 'investment-csv-1', detail: 'Freetrade activity', warnings: [] });
+    expect(r.extraction).toMatchObject({ engine: 'csv', engineVersion: 'investment-csv-1', detail: 'Freetrade activity', warnings: [UNSIGNED(/Buy/)] });
+    // With no signs in it, never by itself.
+    expect(app.svc.readiness(r)).toEqual({ ready: false, reasons: ['warnings from reading the document'] });
     expect(r.draft!.sections[0]!.target).toEqual({ mode: 'existing', accountId: 'ft' });
     await app.svc.commit(r.id);
     expect(app.store.transactions('ft').find((t) => t.sourceId === 'ord-2')).toMatchObject({ amount: -101.05, attributes: { tradeType: 'buy', units: 10, unitPrice: 10, fee: 1.05 } });

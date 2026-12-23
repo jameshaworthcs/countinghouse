@@ -89,6 +89,10 @@ function tableAt(rows: string[][], headerIndex: number, end = rows.length, alias
   };
 }
 
+/** A file with no sign printed on any amount: which way each went is what its row says, so it waits for a look. `outs`: what those taken as money out say they are. */
+const unsignedNote = (outs: readonly string[]) =>
+  `The file prints no signs, so which way money went is worked out from what each row says it is: ${outs.length ? `${outs.length === 1 ? 'one is' : `${outs.length} are`} taken as money out (${[...new Set(outs)].slice(0, 5).join(', ')}), and the rest` : 'all of it is taken'} as money in. Check them against the platform.`;
+
 const units = (cell: string) => {
   const n = Number(cell.replace(/[,\s]/g, ''));
   return cell.trim() && Number.isFinite(n) && n !== 0 ? Math.abs(n) : undefined;
@@ -125,8 +129,9 @@ function freetrade(rows: string[][]): Ledger | null {
   const out: LedgerRow[] = [];
   let documents = 0;
   const currencies = new Set<string>();
-  /** The signs printed on money that went out. */
+  /** The signs printed on money that went out, and what those entries are. */
   const outs = new Set<number>();
+  const went: string[] = [];
   for (const { row, cells, raw } of tableAt(rows, headerIndex, undefined, FREETRADE_ALIASES).rows) {
     const type = cells('type').toUpperCase();
     if (FREETRADE_DOCUMENTS.has(type)) {
@@ -146,7 +151,10 @@ function freetrade(rows: string[][]): Ledger | null {
     const way: Way = type === 'WITHDRAWAL' || side === 'BUY' ? -1 : 1;
     if (way === 1 && total < 0) return null;
     // A share given to you moves nothing.
-    if (way === -1 && total && type !== 'FREESHARE_ORDER') outs.add(Math.sign(total));
+    if (way === -1 && total && type !== 'FREESHARE_ORDER') {
+      outs.add(Math.sign(total));
+      went.push(type === 'ORDER' ? 'Buy' : 'Withdrawal');
+    }
     const value = Math.abs(total);
     const base = { row, date: at.date, time: at.time, type, raw, ...(cells('order id') ? { id: cells('order id') } : {}) };
     const security = { name: title, symbol: cells('ticker') || undefined, isin: isinOf(cells('isin')) };
@@ -174,7 +182,7 @@ function freetrade(rows: string[][]): Ledger | null {
     else return null;
   }
   if (!out.length || currencies.size !== 1 || outs.size > 1) return null;
-  return { currency: [...currencies][0]!, rows: out, notes: documents ? [`${documents === 1 ? 'An entry of the feed is a document' : `${documents} entries of the feed are documents`} (a monthly statement or tax certificate), not money, and left out.`] : [], problems: [] };
+  return { currency: [...currencies][0]!, rows: out, notes: documents ? [`${documents === 1 ? 'An entry of the feed is a document' : `${documents} entries of the feed are documents`} (a monthly statement or tax certificate), not money, and left out.`] : [], problems: outs.has(-1) ? [] : [unsignedNote(went)] };
 }
 
 // ─── Vanguard (UK): its cash transactions, with its investment transactions under them ───────────
@@ -260,13 +268,29 @@ const AJ_BELL_KINDS: [RegExp, TradeType, Way][] = [
   [/\b(withdrawal|payment out|benefit)\b/i, 'withdrawal', -1],
   [/\b(subscription|contribution|deposit|receipt|payment in|cash in)\b/i, 'deposit', 1],
 ];
+/**
+ * The kinds of money in that need no sign: these words, whole. Any other wording of one ("Overdraft interest",
+ * "Dividend clawback", "Unpaid subscription") can be money out, so it is read only with a sign printed on it.
+ */
+const AJ_BELL_IN = [
+  /^(?:sale|sell|sold|redemption)(?: of .+)?$/i,
+  /^(?:(?:cash|gross|net|final|interim|special|ordinary|property income) )*(?:dividend|distribution)(?: (?:received|payment))?$/i,
+  /^(?:fund )?income$/i,
+  /^(?:(?:cash|gross|net|credit) )*interest(?: received)?$/i,
+  /^tax relief(?: received)?$/i,
+  /^(?:(?:regular|monthly|card|cash|isa|lisa|sipp|employer|employee|personal|member|lump sum|online) )*(?:subscription|contribution|deposit|receipt|payment in|cash in)(?: received)?$/i,
+];
 /** Words that turn a kind round, or can: interest charged to you, a dividend spent on more units, tax kept from one, a charge given back. */
 const AJ_BELL_TURNED: [RegExp, TradeType, Way][] = [
-  [/\brefund|\brebate|\brevers|\bcorrect|\badjust|\bcancel|\breturn/i, 'reversal', 0],
+  [/\brefund|\brebate|\brevers|\bcorrect|\badjust|\bcancel|\breturn|\bunpaid\b|\bbounce/i, 'reversal', 0],
+  [/\bclaw|\brecall/i, 'reversal', -1],
   [/\bre-?invest/i, 'buy', -1],
-  [/\bwith(?:held|holding)\b|\btax\b(?! relief)/i, 'other', -1],
-  [/\b(?:charged|debit)\b/i, 'interest', -1],
+  [/\bwith(?:held|holding)\b|\btax\b(?! relief| free| efficient)/i, 'other', -1],
+  [/\b(?:charged|charge|debit|loan|payable|owed)\b|\boverdra/i, 'interest', -1],
 ];
+
+/** The same said in what a row was for, which is otherwise a security's name ("Example Absolute Return Fund"). */
+const AJ_BELL_TURNED_BY_NAME = /\bre-?invest|\bclaw|\brecall|\brefund|\brebate|\brevers(?:al|ed)\b|\breturned\b|\bunpaid\b|\bbounced\b|\bcancelled\b|\bcorrection\b|\badjustment\b|\bwith(?:held|holding)\b|\btax (?:deducted|withheld|taken)\b|\bless tax\b|\bcharged\b|\bdebit\b|\boverdra|\bloan interest\b/i;
 
 interface AjBellKind {
   tradeType: TradeType;
@@ -280,10 +304,12 @@ function ajBellKind(type: string, name: string): AjBellKind | undefined {
   const kinds = AJ_BELL_KINDS.filter(([re]) => re.test(type));
   const [first] = kinds;
   if (!first) return undefined;
-  const turned = AJ_BELL_TURNED.find(([re]) => re.test(type)) ?? AJ_BELL_TURNED.find(([re]) => /\b(?:withholding tax|tax withheld|refund|reversal|reversed|charged)\b/i.test(name) && re.test(name));
-  if (turned) return { tradeType: turned[1] === 'interest' && first[1] !== 'interest' ? 'other' : turned[1], way: turned[2], signedOnly: true };
+  // A charge or a fee is money out by its own name; the words that turn interest round say nothing of it.
+  const turned = AJ_BELL_TURNED.find(([re, as]) => (as !== 'interest' || first[1] === 'interest') && re.test(type)) ?? (AJ_BELL_TURNED_BY_NAME.test(name) ? (AJ_BELL_TURNED.find(([re]) => re.test(name)) ?? undefined) : undefined);
+  if (turned) return { tradeType: turned[1], way: turned[2], signedOnly: true };
   // "Interest charge" is two kinds, one each way.
-  return kinds.every(([, , way]) => way === first[2]) ? { tradeType: first[1], way: first[2] } : { tradeType: first[1], way: 0, signedOnly: true };
+  if (!kinds.every(([, , way]) => way === first[2])) return { tradeType: first[1], way: 0, signedOnly: true };
+  return first[2] === 1 && !AJ_BELL_IN.some((re) => re.test(type.trim())) ? { tradeType: first[1], way: 0, signedOnly: true } : { tradeType: first[1], way: first[2] };
 }
 
 function ajBell(rows: string[][]): Ledger | null {
@@ -294,8 +320,7 @@ function ajBell(rows: string[][]): Ledger | null {
   // Its amounts are signed, or none is: then what each row is says which way it went, when that can only be one.
   const signed = read.some((r) => r.amount! < 0);
   if (read.some((r) => (signed ? goesAgainst(r.amount!, r.kind!.way) : r.kind!.signedOnly && r.amount !== 0))) return null;
-  const turned = signed ? [] : read.filter((r) => r.kind!.way === -1 && r.amount !== 0);
-  const problems = turned.length ? [`The file prints no signs. ${turned.length === 1 ? 'A row was' : `${turned.length} rows were`} taken as money out by what ${turned.length === 1 ? 'it says it is' : 'each says it is'} (${[...new Set(turned.map((r) => r.type))].slice(0, 5).join(', ')}), and the rest as money in: check them against the platform.`] : [];
+  const problems = signed ? [] : [unsignedNote(read.filter((r) => r.kind!.way === -1 && r.amount !== 0).map((r) => r.type))];
   const out: LedgerRow[] = [];
   for (const r of read) {
     const { tradeType, way } = r.kind!;
