@@ -88,13 +88,14 @@ is never in "Commit all ready": malformed quotes (rows read without them, and ro
 read at all, each counted), a row with more values than there are columns, mixed date orders,
 characters that are not valid text, and **any row left out as its date or amount could not be read**, named by
 its row and what it has there. That goes for every list read from a CSV (holdings, fund trades and contributions
-too). A total or a balance under the rows, a line of words, and a card payment not cleared yet (it has the day
+too). A total or a balance under the rows ("Total", "Closing balance": the whole of a cell, as "TOTAL FITNESS" is a
+shop), a line of words, and a card payment not cleared yet (it has the day
 it was made and no other) are not payments left out.
 
 A text file (CSV, OFX, QIF, Santander's) is UTF-8 when its bytes
 make at least as many UTF-8 characters as they leave stray, else Windows-1252, so one damaged byte shows as
-"�" and leaves every "é" and "£" as it was. A "€", dash, curly quote or emoji with one byte damaged counts as
-UTF-8, as what is left of it is nothing anyone writes in Windows-1252. A byte that Windows-1252 has no character for
+"�" and leaves every "é" and "£" as it was. A "€", dash, curly quote or emoji with one byte changed or lost counts as
+UTF-8, as what is left of it is nothing anyone writes in Windows-1252 (a letter before a curly quote, "Niccolò’s", is). A byte that Windows-1252 has no character for
 shows as "�" too, and is said.
 
 ### Investment platforms' lists
@@ -112,8 +113,11 @@ first; one no layout here fits is mapped like any other CSV.
 - **A file is read whole or not at all.** A kind of row the layout does not know, a printed sign that is not
   its kind's (a dividend of -£1.20, a charge of +£3.00), or a balance that does not follow leaves the file to
   be mapped. A printed minus is never dropped.
-- **Freetrade**: the activity feed, with its older and newer column names. It prints no signs, and says which
-  way each entry went in columns of its own (its type, and "Buy / Sell"), so that is no guess and no warning. A share given to you moves no
+- **A file with no sign on any amount always waits for you**, with a warning that says which rows were taken as
+  money out: which way money went is then only what the words say. Freetrade's feed never prints one. (Vanguard's
+  balances show it, row by row.)
+- **Freetrade**: the activity feed, with its older and newer column names. Which way each
+  entry went is its type, and "Buy / Sell". A share given to you moves no
   cash, so its amount is £0.00, with its price that day kept. Monthly statements and tax certificates in
   the feed are left out, and said. A trade whose units and price do not come to what it moved is a
   warning, so the import waits for you.
@@ -122,10 +126,11 @@ first; one no layout here fits is mapped like any other CSV.
   columns (Date, Details, Amount, Balance) are any bank's, so without either title every row must be
   worded as Vanguard words them, with a trade or a dividend among them.
 - **AJ Bell**: Date, Transaction, Description, Quantity, Price, Amount (GBP), Reference, signed or not,
-  with prices in pounds or pence, whichever comes to the amount. With no signs, money out is worked out from the
-  words of each row, and a warning says so, so the import waits for you. Words that can go either way
-  ("Dividend reinvestment", "Interest charged", "Withholding tax", a refund or a reversal) are never guessed: with
-  no sign on them the file is left to be mapped, and with one it has to be the way they go ("Interest charged" of +£1.50 is not). Written from its published description,
+  with prices in pounds or pence, whichever comes to the amount. With no sign, a row is money in only when its
+  type is wholly the words of one ("Cash dividend", "Regular subscription"). Any other wording ("Overdraft
+  interest", "Dividend clawback", "Unpaid subscription", or a dividend "Reinvested in…") can be money out, so with
+  no sign on it the file is left to be mapped, and with one it has to be the way it goes ("Interest charged" of
+  +£1.50 is not). Written from its published description,
   not yet from a real export: another set of columns is mapped as before.
 
 ### Adding a bank's CSV layout
@@ -178,7 +183,7 @@ model like any other document.
 
 | Form | Gives | Must hold |
 |---|---|---|
-| P60 | the job's pay, tax, National Insurance and student loan for the year (figures, with its tax code and PAYE reference). Pay in a previous employment and the NI table are kept as printed values, and not counted | this employment and the one before come to the year's total, for pay and for tax; every line of the NI table is read (one with an empty cell or a refund, "R", which nothing else on the form can check, leaves it to a model, as leaving the line out would give less than you paid) |
+| P60 | the job's pay, tax, National Insurance and student loan for the year (figures, with its tax code and PAYE reference). Pay in a previous employment and the NI table are kept as printed values, and not counted | this employment and the one before come to the year's total, for pay and for tax; every line of the NI table is read (one with an empty cell or a refund, "R", which nothing else on the form can check, leaves it to a model, as leaving the line out would give less than you paid); so is each student and postgraduate loan amount, beside its label or alone on the line under it (a refund, pence, or one whose label is not certain leaves it to a model) |
 | P45 | the `employment` as it ended (leaving date, pay, tax code, payroll number), and its pay and tax to that day (figures) | a leaving date, code, reference and employer; this employment's boxes, when filled in, no more than the total; the month number is the month it ended, or one beside it, or, paid by the week, the week number is within four of it |
 | SA302 | the year's `settlement`, as at the date it prints; every line of it as printed values | income less allowances is the income taxed; each band is its amount at its rate, to a penny either way (HMRC taxes whole pounds, so only a rate with a fraction of a percent is rounded), and they come to the tax charged to the penny; that less the tax taken already is what is due or overpaid |
 
@@ -192,13 +197,15 @@ payslips are read one at a time, each from its own page (`eachForm`, `src/server
 is dropped and none added to another:
 
 - **Two are two**, with their own employer, figures and dates. The same one printed again, the same in
-  every figure, is counted once, and a note says so.
+  every figure, is counted once, and a note says so; a P60's employer is the same one as "Ltd" or "Limited", in
+  capitals or not. One PAYE scheme under two names in a year leaves it to a model.
 - **A P45's parts for a new employer** (2 and 3) are of the copy for you (1A) when they give the same job,
   leaving date, code and totals.
 - **All of the PDF is accounted for, or a model reads it.** That is when one of them cannot be read or does
   not add up, two are on one page, two of one job and year differ, another kind of form is beside it, or a
-  page no form is read from has an amount or a picture on it (`pdfimages`), which could be another. A
-  blank page or one of notes changes nothing.
+  page no form is read from has an amount (its pence in a box of their own too), one of a form's boxes ("In this
+  employment") or a picture on it (`pdfimages`), which could be another. HMRC's own page with a P60 or P45
+  beside it goes to a model too. A blank page or one of notes changes nothing.
 
 ### Payslips read on this machine
 
@@ -249,7 +256,7 @@ transactions", below), and neither goes to a model.
   nothing: no half-read page.
 - **Every page must be there.** Balances follow on one page of three as well as on all of them, so a page
   number has to be that page's own, and its total the pages the file has ("Page 1 of 3" on a file of one gives nothing). A
-  page with no words is blank only when `pdfimages` finds no picture on it.
+  page with no row on it (blank, or with only its number) is taken as having none only when `pdfimages` finds no picture on it.
 - **A row's date is the "Date" column**, the day the trade was made, never the day it settled. The
   rest of the trade is kept with the row: `reference`, and in `attributes` the `settlementDate`,
   `symbol`, `sedol`, `quantity` and `price` (in pounds, whether printed in pounds or pence;
@@ -427,12 +434,13 @@ and no balance. Its payments are on the account's own statements, so there is no
   £2,054.75 out matches the 212 payments out recorded", or what they come to. That never holds it: a
   refund, or a payment posted either side of the year, makes the two differ.
 - **It is read once only when its text shows that it is one** (`totalsOnly`, `ingest/pdf-grounding.ts`), as a
-  statement called a summary by mistake would be put aside with its payments. Every page has text; it calls
-  itself a review or summary of a year or of spending; and it has a headline total and two categories at
-  least, each with its amount. Nothing on it is anything else: no amount on a line with a day (but one
-  largest purchase, or a total for a range of days), none under a day's heading, none signed, and none
-  that is a balance, a value on a day ("Savings at 5 April 2025") or interest, tax or a contribution, with its label beside it,
-  over it or under it. Anything short of that, or a scan, is read again.
+  statement called a summary by mistake would be put aside with its payments. Every page has text, and it calls
+  itself a review or summary of a year or of spending. Every amount on it has its label beside it, and that label
+  is made only of the words of a headline total ("Total spent in 2025") or of a category of spending
+  ("Eating out"), with one at least of the first and two of the second; or it is one largest payment. What
+  it may have is listed, not what it may not: any other label (a shop's name, "Cash ISA", "Left to repay"), an
+  amount with none, a signed one, or one under a day, "Today" or "Yesterday" has it read again, as does a
+  scan. A new word for a category is a line in `CATEGORY_WORDS`.
 
 ### Figures and the document's own text
 
@@ -444,7 +452,8 @@ figure.
 - **As it is printed**: with or without a currency sign, commas or spaces for thousands, "1.234,56", a
   minus before or after or of any kind, parentheses, CR or DR, pence left off a whole number or in a
   box of their own; days in any order, by name or number, with the year or without, or under their
-  month's heading. The sign is not compared: a statement seldom prints it.
+  month's heading. A day printed with no year is not of one the document rules out: "03 Sep" on a statement
+  for September 2026 is not 3 September 2025. The sign is not compared: a statement seldom prints it.
 - **What is not there is in doubt, and never changed.** A row says so (`uncertain`), an account's
   section lists it (`notInText`, with a check on the review page), a tax figure is marked
   (`notInText`). The document is then read again by the checking model, and what neither reading
@@ -460,13 +469,18 @@ figure.
   page that names who paid it, when several forms print the same amount.
 - **It saves a second reading** for rows with no balance or total to check them, when the text prints
   every row in full on a line of its own (day, words, and the amount) and:
-  - **the sign is printed on that amount**: "-", "+", CR or DR. An amount with none does not say which way
-    money went, whatever the others print. On a debt (a card's bill prints a refund as "-£20.00") or an
+  - **the sign is set against that amount**: "-" or "+" touching it or its currency sign ("-£12.34",
+    "£-12.34"), or CR or DR on its own after it. A dash with a space after it ("PAYROLL - £1,250.00"), a "+" on the
+    end of a name ("DISNEY+ £7.99") and an initial ("£650.00 C SMITH") are not. An amount with none does not say
+    which way money went, whatever the others print. On a debt (a card's bill prints a refund as "-£20.00") or an
     account not known yet, "-" and "+" do not either: only CR and DR do. Nor does any sign on a page with
     a column for money out and one for money in, where a reversal is signed against its column;
+  - **its day is certain**: the one day on its line, of the year printed with it, or of the only year it can be
+    of by the days the document prints with theirs (within 45 days of them);
   - **every amount printed is one of those rows'**, or the balance after it. Another, with a day beside it or
     not (a day printed once for its rows, a description over two lines, a total), could be a row the
-    reader left out; so could a line that begins with a day and says more.
+    reader left out; so could a line that begins with a day and says more, a signed number with no pence ("-3"),
+    or a number in a column of its own at the end of a line.
 
   The import's record says so (`verification.textLayer`, with how many figures were looked up). A
   balance on its own, and tax and contribution figures, are read twice as before: that a figure is
