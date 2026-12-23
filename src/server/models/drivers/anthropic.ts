@@ -58,6 +58,7 @@ export class AnthropicApiProvider implements ModelProvider {
         pdfNative: true,
         structuredOutput: true,
         tools: [],
+        hostTools: true,
         streaming: true,
         reasoning: 'effort',
         fileMode: 'inline',

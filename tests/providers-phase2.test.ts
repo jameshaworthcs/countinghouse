@@ -37,6 +37,7 @@ function makeFakeProvider(
       pdfNative: false,
       structuredOutput: true,
       tools: [],
+      hostTools: true,
       streaming: true,
       reasoning: 'effort',
       fileMode: 'inline',

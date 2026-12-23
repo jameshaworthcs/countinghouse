@@ -28,7 +28,7 @@ import { ModelRuntime } from '../models/runtime';
 import type { ProposalService } from '../proposals';
 import { SessionStopped, type SessionLog } from '../sessions';
 import type { Store } from '../store';
-import { callModel, fallbackChoiceOf, mayFallBack, sessionEngine } from './run-model';
+import { callModel, fallbackChoiceOf, fallbackStands, mayFallBack, primaryStands, sessionEngine } from './run-model';
 import { ProviderIdSchema } from '../../shared/providers';
 import { resolveTask, taskOfJob, type TaskChoice } from '../../shared/tasks';
 import type { TranscriptSink } from '../sessions';
@@ -388,27 +388,42 @@ export class JobRunner extends EventEmitter implements JobQueue {
       try {
         job = { ...job, engine: choice.engine, attempts };
         await this.save(job);
-        const call = { task, models: this.models, getSettings: () => this.store.settings, cwd: scratch, prompt, systemPrompt: def.systemPrompt, schema: outputJsonSchema(def), tools: def.tools, timeoutMs: this.store.settings.agents.timeoutSeconds * 1000, signal };
+        const call = {
+          task,
+          models: this.models,
+          getSettings: () => this.store.settings,
+          cwd: scratch,
+          prompt,
+          systemPrompt: def.systemPrompt,
+          schema: outputJsonSchema(def),
+          tools: def.tools,
+          reads: def.reads,
+          timeoutMs: this.store.settings.agents.timeoutSeconds * 1000,
+          signal,
+          checkOutput: (output: unknown) => {
+            const r = def.output.safeParse(output);
+            return r.success ? null : z.prettifyError(r.error);
+          },
+        };
         // One run on one engine is a session, with its transcript (sessions.ts): the model's answer,
         // the app's check of it, and what was written from it.
         let lastSession: string | undefined;
         const attempt = async (c: TaskChoice, fallback?: { fallbackOf?: string; fallbackReason: string }) => {
           const billing = this.models.registry.get(c.engine)?.meta.billing ?? 'subscription';
-          const ask = (text: string, transcript: TranscriptSink | undefined) => callModel(call, c, transcript, text);
+          // Every call's cost as it comes, so a run that fails at a later step still counts what it spent.
           let accumulatedCost: number | undefined;
-          const addCost = (n: number | undefined) => {
-            if (n !== undefined) accumulatedCost = (accumulatedCost ?? 0) + n;
-          };
+          const onCost = (n: number) => (accumulatedCost = (accumulatedCost ?? 0) + n);
+          const now = () => this.store.settings;
+          const stillAllowed = fallback ? fallbackStands(task, choice, c, now, summaries) : primaryStands(task, c, now, summaries);
+          const ask = (text: string, transcript: TranscriptSink | undefined) => callModel({ ...call, onCost, stillAllowed }, c, transcript, text);
           // An answer the app can check that is wrong is asked for once more, with what is wrong.
           const runOnce = async (transcript: TranscriptSink | undefined) => {
             const first = await ask(prompt, transcript);
-            addCost(first.costUsd);
             if (!def.check || !def.recheck) return { res: first, unresolved: [] as string[] };
             const problems = await def.check(ctx, def.output.parse(first.output));
             transcript?.write({ type: 'finance.check', attempt: 1, problems, recheck: problems.length > 0 });
             if (!problems.length) return { res: first, unresolved: [] as string[] };
             const second = await ask(`${prompt}\n\n${def.recheck(problems, first.output)}`, transcript);
-            addCost(second.costUsd);
             const unresolved = await def.check(ctx, def.output.parse(second.output));
             transcript?.write({ type: 'finance.check', attempt: 2, problems: unresolved, recheck: false });
             const add = (a?: number, b?: number) => (a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0));
@@ -432,7 +447,7 @@ export class JobRunner extends EventEmitter implements JobQueue {
             title: job.label,
             jobKind: job.kind,
             jobId: job.id,
-            ...sessionEngine(c, def.tools, this.models.registry.get(c.engine)?.meta),
+            ...sessionEngine(c, def.tools, this.models.registry.get(c.engine)?.meta, { task, reads: def.reads, cwd: scratch }),
             promptVersion: def.promptVersion,
             privacy: def.privacy,
             startedBy: { actor: job.requestedBy ?? currentActor(), reason: TRIGGER_WORDS[job.trigger] },

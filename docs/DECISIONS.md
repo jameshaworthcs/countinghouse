@@ -4040,3 +4040,26 @@ has a test of the case it gave.
   Interest, dividends, gains, spending and the estate count your share. Pay, Gift Aid and pension
   or ISA payments count whole. Rows and balances stay as their documents give them.
 - **A company's account takes no share**: none of it is yours.
+
+## 2026-12-23: Any provider can review a month; every figure is traced
+
+- **A month in review's figures must have a source.** The check accepted the
+  sum or difference of any two of the month's figures, so it caught none of
+  800 invented amounts up to £2,000 on the demo data. The review now names
+  each figure's place in the digest or its payment, and the app looks it up
+  (787 of 800 caught; the rest equal a headline figure). Matching alone was
+  not enough: the data holds about 60% of whole pounds up to £500. The digest
+  names the differences a review needs (`derived`). `monthly-review-9`.
+- **The app runs its own tools** (`ModelRuntime.runWithTools`) for any
+  provider that answers in a schema: Ask, the month in review and insights
+  after imports. The model gets no tool of its own, only tools listed for the
+  task run, none reaches the web, only files the job declared can be read,
+  and consent is asked again before every step. Claude stays the default for
+  reviews and insights until another provider passes the evaluation.
+- **Suggestions may leave the machine only by a second opt-in** (owner,
+  option B). Categories and set-aside decisions stay local by default. An
+  outside provider needs `allowExternal` on that task and its destination
+  approved. A proposal names the provider and model that suggested it.
+- **Evaluations on demo data** for Ask, the month in review and suggestions,
+  with marks to reach. A model with no recorded pass is "not tested". None has
+  been run on a real model yet.

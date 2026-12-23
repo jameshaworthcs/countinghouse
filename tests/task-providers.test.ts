@@ -20,7 +20,7 @@ import { choiceName, fallbackTargetFor, reasoningOf, resolveTask, type ProviderS
 
 const meta = (id: string, o: { locality?: 'local' | 'external'; reasoning?: ReasoningMode; destination?: string; destinationKey?: string } & Partial<ProviderCapabilities> = {}): ProviderMeta => {
   const { locality = 'local', reasoning = 'toggle', destination = id, destinationKey = id, ...capabilities } = o;
-  return { id, label: id, driver: 'openai-compat', locality, destination, destinationKey, billing: locality === 'local' ? 'local' : 'metered', capabilities: { vision: true, pdfNative: false, structuredOutput: true, tools: [], streaming: true, reasoning, fileMode: 'inline', ...capabilities } };
+  return { id, label: id, driver: 'openai-compat', locality, destination, destinationKey, billing: locality === 'local' ? 'local' : 'metered', capabilities: { vision: true, pdfNative: false, structuredOutput: true, tools: [], hostTools: true, streaming: true, reasoning, fileMode: 'inline', ...capabilities } };
 };
 const box = meta('my-box');
 const cloud = meta('example-cloud', { locality: 'external', reasoning: 'effort' });

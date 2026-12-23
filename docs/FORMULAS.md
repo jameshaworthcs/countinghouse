@@ -1944,6 +1944,22 @@ at the month's end, the next one due in it) or changed price in it.
 **Coming:** your agreements' payments due in the 60 days after the month (`comingDays`), in and out,
 not cancelled.
 
+**Derived figures** (`derivedFigures`, `agents/digest.ts`; the digest's `derived`, for the review): the
+differences and sums a review quotes, worked out in pence and each named, so that the review never adds
+up and every figure it writes can be looked up. Each is none when what it compares with is not there.
+
+- `spendingVsMedian`, `spendingVsLastYear`: the month's spending less its median, and less the same month
+  a year before (Compared, above); `leftOverVsMedian`: left over less its median.
+- `spendingVsLastMonth`, `incomeVsLastMonth`, `leftOverVsLastMonth`: less the month before, when every
+  account has data for all of that month.
+- `spendingWithoutOneOffs`, `spendingWithoutLargest`: spending less the one-offs line, and less its
+  largest payment.
+- `worthChangeWithoutMarket`: the change in worth less the market's part of the split.
+- `year`: income, spending and left over of the complete months among the 12 up to and including this
+  one, added up, and how many there were (`monthsCounted`).
+- `categories`: each category group and top category's spending less its median, less the month before
+  and less the same month a year before.
+
 ## 19. Ask's tools (`server/ask-tools.ts`)
 
 What the model is given to quote, so it never adds up itself (ARCHITECTURE.md, "Ask"). Spending

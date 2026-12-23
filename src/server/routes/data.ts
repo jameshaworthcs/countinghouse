@@ -14,7 +14,7 @@ import { cleanPayee, descriptionKey } from '../../shared/merchants';
 import { fromMinor, isMoney, toMinor } from '../../shared/money';
 import type { WithNotCounted } from '../../shared/not-counted';
 import { compareValues, parseSortParam, type SortValue } from '../../shared/sort';
-import { providerFitsTask, TASKS, type TaskKind } from '../../shared/tasks';
+import { needsExternalOptIn, providerFitsTask, TASKS, type TaskKind } from '../../shared/tasks';
 import {
   AccountSchema,
   AccountTypeSchema,
@@ -1389,7 +1389,10 @@ export function dataRoutes(ctx: AppContext): Hono {
         if (unchanged) return;
         throw new StoreError(`Unknown model provider "${engineId}" for ${TASKS[task].label.toLowerCase()} (${role}).`, 400);
       }
-      if (!providerFitsTask(provider.meta, task)) {
+      if (needsExternalOptIn(provider.meta, task, next.models.tasks[task])) {
+        throw new StoreError(`${TASKS[task].label} stays on your own machines unless you allow an outside provider for it (allowExternal): "${provider.meta.label}" cannot be its ${role} provider without that.`, 400);
+      }
+      if (!providerFitsTask(provider.meta, task, next.models.tasks[task])) {
         throw new StoreError(`Provider "${provider.meta.label}" cannot run ${TASKS[task].label.toLowerCase()} (${role}).`, 400);
       }
     };

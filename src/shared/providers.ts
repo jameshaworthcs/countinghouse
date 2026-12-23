@@ -59,8 +59,14 @@ export interface ProviderCapabilities {
   /** True when the provider accepts raw PDFs directly; false means the runtime renders PDF pages to PNG. */
   pdfNative: boolean;
   structuredOutput: boolean;
-  /** Abstract tools this provider can safely supply. */
+  /** Abstract tools this provider can safely supply itself. */
   tools: AbstractTool[];
+  /**
+   * The app may run its own tools for this provider, step by step (src/server/models/tool-loop.ts): it
+   * answers in a schema, which is all that takes. It says nothing of tools of the provider's own
+   * (`tools`), which stay off in such a run. Not declared: no.
+   */
+  hostTools?: boolean;
   streaming: boolean;
   reasoning: ReasoningMode;
   /** Whether files are delivered inline (base64/data URI) or staged in a scratch directory. */

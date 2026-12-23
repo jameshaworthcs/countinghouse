@@ -485,10 +485,12 @@ dismisses it on the Import page, under "Proposed fixes", change by change. The c
 
 Each job runs on the engine Settings → Models gives its task (`src/shared/tasks.ts`; ARCHITECTURE.md,
 "Models per task"; `agents/run-model.ts`), with the same check-and-retry (`check`, `recheck`) on
-either engine. Naming imports and understanding notes run on the local model service by default: the prompt holds everything the job sees (they have no tools anyway), and
-nothing leaves the machine. Research needs the web and the month in review and insights read with
-tools, so they run on Claude. A job kind declares its privacy class as before; one that reads the
-owner's data may run locally, and one that needs the web only on Claude.
+either engine. Naming imports and understanding notes run on the local model service by default: the prompt holds
+everything the job sees, and nothing leaves the machine. Research needs the web, so it runs on a
+provider with web tools of its own. The month in review and insights after imports read files the job
+writes. They run on Claude by default, and on any provider that answers in a schema when you pick one:
+it reads with the app's own tools (below). A job kind declares its privacy class as before: one that
+reads the owner's data never gets a web tool, and one that needs the web never sees the owner's data.
 
 On Claude, jobs run through the logged-in `claude` CLI (`src/server/agents/claude.ts`), locked down
 like extraction:
@@ -498,18 +500,48 @@ like extraction:
 - `--safe-mode`, no session persistence, no MCP servers;
 - output is constrained by a JSON Schema and parsed again with Zod.
 
+**The app's own tools** (`src/server/agents/host-tools.ts`; ARCHITECTURE.md, "The app's own tool loop").
+On a provider with no file tools, the month in review and insights after imports work step by step: at
+each step the model names one of three read-only tools, and the app runs it.
+
+- `list_files()`: the files the job declared (`reads.files` in `kinds.ts`), and what each holds.
+- `read_section(path)`: a part of `digest.json` by its place (`focus.categories.top[groceries]`). A part
+  too long to give whole comes back as what is in it, or as a list short of its last entries, saying so.
+- `search_payments(text?, from?, to?, min?, max?, accountId?, category?, limit?)`: the payments of
+  `transactions.jsonl` that match, newest first: how many, and up to 100 with their ids. The file itself
+  is never sent.
+
+A new job that reads files declares them in `reads`, with how to look (one line for the claude CLI's
+tools, one for the app's) and its limits. The rules are tested (`tests/tool-loop.test.ts`), and stay:
+
+- Only a declared file, by its plain name, inside the job's directory: a path, a link of either kind
+  (even one leading back inside) or an undeclared file is refused.
+- Only the tools written down for the task (`HOST_TOOLS`, `src/server/models/tool-loop.ts`): these three
+  for the month in review, the first two for insights, and Ask's own for a question. Any other name is
+  refused before anything is sent, so a new tool runs nowhere until someone adds it there, having looked
+  at what it can reach. One that says it reaches the web is refused even were it listed.
+- The provider is authorised again before every step, with the settings as they are then. Consent taken
+  back, a fallback cleared, or the task given to another provider stops the run there. The last is for an
+  outside provider: a local one goes on, since nothing it is given leaves. Changing only the model of the
+  same provider stops nothing. A question keeps the model it was asked of.
+- A step that is not in the form asked for at all (not an object, no `step`) is the provider's failure:
+  the run ends, and a fallback, when one is chosen and approved, takes over from the start: for a
+  question too. A job's answer in the wrong form is asked for once more first.
+- Every call and its result go into the session's transcript (`finance.tool`), as Ask's do.
+- A run that fails part way still counts what its steps cost.
+
 | Job | Reads | Tools | Writes | Starts by itself |
 |---|---|---|---|---|
 | `research-instrument` | public identifiers of one fund | WebSearch, WebFetch | instrument identity blanks, `instrument.facts`, `instrument.performance`, a fund insight | only when you ask (or with "Research by itself" on: when a fund is new; when research is stale, ≤ 3 a day) |
 | `research-provider` | a provider's name and the kinds of account held there | WebSearch, WebFetch | `provider.rates`, `provider.fees` | only when you ask (or with "Research by itself" on: when a provider is new or stale) |
 | `refresh-assumptions` | the asset classes held (no amounts) | WebSearch, WebFetch | `economy.indicator`, `market.outlook`, assumptions with `basedOn` | only when you ask (or with "Research by itself" on: when assumptions are on fallbacks or past review, at most weekly) |
-| `insights-after-import` | the digest, focused on the new imports | Read (the digest only) | insights | 2 minutes after imports stop arriving |
-| `monthly-review` | the month digest (version 7): the month's figures and what its title rests on, the 12 months to it, the year's payees, trips, cards and trends, every review before, documents as of the month's end, and, for the latest month only, today's figures, the alerts shown and earlier reviews' actions; and a file of the 24 months' payments to the month's end | Read, Grep, Glob (its scratch directory only) | a month in review (a title saying how it went, key points, parts, new limits) with lines to watch and how the last ones turned out; proposals to fix data it found wrong; for the latest month, up to 3 actions (actions.json) and up to 3 notes for other pages; replacing every note an earlier review of the month wrote | once a month's data is complete for every account; earlier months only when you ask |
+| `insights-after-import` | the digest, focused on the new imports | Read (the digest only); on another provider, the app's `list_files` and `read_section` | insights | 2 minutes after imports stop arriving |
+| `monthly-review` | the month digest (version 8): the month's figures and what its title rests on, the 12 months to it, the year's payees, trips, cards and trends, every review before, documents as of the month's end, and, for the latest month only, today's figures, the alerts shown and earlier reviews' actions; and a file of the 24 months' payments to the month's end | Read, Grep, Glob (its scratch directory only); on another provider, the app's three tools | a month in review (a title saying how it went, key points, parts, new limits) with lines to watch and how the last ones turned out; proposals to fix data it found wrong; for the latest month, up to 3 actions (actions.json) and up to 3 notes for other pages; replacing every note an earlier review of the month wrote | once a month's data is complete for every account; earlier months only when you ask |
 | `interpret-note` | the owner's note, account and instrument names | none | proposals on the note | when a note is added |
 | `label-imports` | each committed import's file name, kind, provider, accounts (name, type, period) and dates, a payslip's employer, the tax figures' kinds and years; never amounts, account numbers, references or rows | none | a name on each import (`label`) that has none | only with "Name imports with the agent" on (off by default): a minute after imports stop being committed or filed; History offers the ones from before |
 | receipt reading (not a job; `receipt-2`) | one receipt file, the payment's amount, date and payee, the category names | Read (the receipt only) on Claude; none locally (the receipt goes in as images) | a reading on the receipt: proposed split lines | when a receipt is attached, only with "Read receipts" on (off by default); on the local model (the default), it reads in the background |
-| category suggestions (not a job; `suggest-categories-1`, local model only) | one payment description at a time that nothing else placed: its words, direction, amount, date and account type, and the category names | none | one proposal of `set_category` changes, each with its reason | only when you press *Suggest categories* (To categorise) |
-| set-aside suggestions (not a job; `suggest-earmarks-1`, local model only) | one of Set aside's payments to check at a time: its words, amount, date and account, why the app asks and what it counts meanwhile, the pot's rules in words, and the owner's decisions for payments like it and latest decisions, with their reasons | none | one proposal of `decide_earmark_flow` changes (high and medium confidence only), each with its reason; never one for a payment the owner decided, one already proposed, or one whose suggestion the owner dismissed | only when you press *Suggest decisions* (Set aside → To check), and only with `agents.earmarkSuggest` on (Settings → Set aside; off by default) |
+| category suggestions (not a job; `suggest-categories-1`; on your own machines unless you allow an outside provider for this task) | one payment description at a time that nothing else placed: its words, direction, amount, date and account type, and the category names | none | one proposal of `set_category` changes, each with its reason and the provider and model that suggested it | only when you press *Suggest categories* (To categorise) |
+| set-aside suggestions (not a job; `suggest-earmarks-1`; on your own machines unless you allow an outside provider for this task) | one of Set aside's payments to check at a time: its words, amount, date and account, why the app asks and what it counts meanwhile, the pot's rules in words, and the owner's decisions for payments like it and latest decisions, with their reasons | none | one proposal of `decide_earmark_flow` changes (high and medium confidence only), each with its reason; never one for a payment the owner decided, one already proposed, or one whose suggestion the owner dismissed | only when you press *Suggest decisions* (Set aside → To check), and only with `agents.earmarkSuggest` on (Settings → Set aside; off by default) |
 | a question (not a job; `ask-4`) | your question, the accounts, categories, the last 13 months' totals and recent trips, then what the app's tools return for each call it makes (your payments too) | the app's read-only tools (`find_transactions`, `spending_by`, `compare`, `trips`, `month`, `balances`, `coverage`, `sum`, and `set_aside` when something is set aside), run by the app; no web, no files | an answer in a conversation kept 90 days in the work area, shown as an inference with its figures marked computed where the app found them in a tool's result, never a record. Answers marked wrong are the evaluation set a new prompt version must pass (`npm run ask:eval`) | when you ask (Ask), on the model you pick: the local model by default |
 
 Other behaviour:
@@ -519,7 +551,7 @@ Other behaviour:
 - **The local model costs nothing:** a job it ran has no `costUsd` and does not count against the
   background budget. Its records keep `provenance.engine: "inference"` and the service's own record
   (`provenance.inference`).
-- **Insights after imports** (`insights-after-import-6`) are told where schedules of payments are
+- **Insights after imports** (`insights-after-import-7`) are told where schedules of payments are
   (`digest.agreements`, with each one's direction): money in that one pays you is borrowing or that
   agreement's payment, not income.
 - **A Lifetime ISA's bonus in a digest** (`taxYear.lisa`, both jobs): `bonusEarned` (what the
@@ -581,23 +613,32 @@ Other behaviour:
   | `monthly-review` | 46–73 s (`monthly-review-5`) | $0.28–0.39 |
   | `interpret-note` | 15 s | $0.07 |
   | `label-imports` | 2 s (one import) to 16 s (twelve) | $0.007 to $0.08 |
-- **The month in review** (`monthly-review-8`; FORMULAS.md §18; the Overview's month card and the Reviews page). Written to be read once a month, often on a phone: about 300 words, whole pounds, people by the names you saved, none of the app's own words, and the title saying how the month went and whether that is a problem.
-  - **Its digest** (`buildMonthDigest`, version 7):
+- **The month in review** (`monthly-review-9`; FORMULAS.md §18; the Overview's month card and the Reviews page). Written to be read once a month, often on a phone: about 300 words, whole pounds, people by the names you saved, none of the app's own words, and the title saying how the month went and whether that is a problem.
+  - **Its digest** (`buildMonthDigest`, version 8):
     - `focus` is the month's figures exactly as the Overview's month card shows them (`GET /api/month/:month`): where the money went, adding up, spending by category group and category against typical with each of the 12 months, the worth split and cash cover; with the month's payments to cite, each with the person it was with (by the name you saved them by).
     - `verdictInputs`: what the title rests on, computed: spending against its median and range (and how many months typical rests on), left over, borrowing, the change in worth and its split, cash cover.
+    - `derived`: the differences and sums a review quotes (against the median, the month before and the same month a year before, by category too; without the one-offs; the year added up), worked out by the app and each named (FORMULAS.md §18, "Derived figures"). The review names the one it means and never adds up itself.
     - `focus.quality` says what is still yours to confirm (payments with people, cash and cheques paid in) and how much rests on a category the bank or the reader guessed (each payment's `categorisedBy` says which).
     - `history` is the 12 months up to and including it, each as its lines; the complete ones are what "typical" means.
     - `payeesYear`: the 40 payees spent with most over the 12 months, with how often, in how many months and this month's part. `trips`: spending filed as holidays in runs with gaps of up to 6 days, across months. `spendingTrends`: categories whose last 3 months moved from the 9 before (FORMULAS.md §10's signals). `cards`: each credit card's year: interest charged, months with interest, months with payments, so a card paid in full is not watched. `people`: the people you saved.
     - `previousReview` is the latest review of an earlier month (never one replaced), its key points and parts in full (a review older than parts, its body), with its watch lines, follow-ups, status, your feedback and the titles of that run's other notes. `earlierReviews` is every one before that, in short: title, key points, the limits it raised, its watch lines and how each turned out, your feedback. A limit an earlier review raised is not raised again; a watch line that did not happen twice becomes a judgement, not another watch line.
     - The documents (pay, HMRC's records, terms, agreements, pension arrangements, companies) stand as at the month's end: records dated later are left out, a job that started later is not there, and pay or an agreement payment that arrived later was "not paid by then".
-    - `transactions.jsonl` beside it: every row on every account in the 24 months to the month's end, one a line, for the review to search with Grep (what else went to a payee, a person, an amount) before it rests a finding on it.
+    - `transactions.jsonl` beside it: every row on every account in the 24 months to the month's end, one a line, for the review to search (what else went to a payee, a person, an amount) before it rests a finding on it.
   - **Two modes:**
     - **Latest** (the last complete month, "Write this month's review"): the digest adds `asOfToday` (the estate, accounts, allowances, investments, projection, pay owed, goals and tax codes since the month, labelled as today's; `alertsShown`, what the Overview's alerts already say; `selfAssessment`, the two years before as the app works them out and as you told it), `actions` (what earlier reviews asked that is still open, and what you decided), your context and earlier notes. The review may ask up to 3 actions and write up to 3 notes for other pages.
     - **Written later** (`params.catchUp`, "Write reviews for earlier months", or any month before the last complete one, or before a month whose review wrote actions): none of today. The review alone, as at the month's end, with no advice about now, no actions and no notes. The evaluation can ask an earlier month as the latest (`params.asLatest`).
   - **Its output:** the review (a title of up to 95 characters resting on `verdictInputs`; 2 or 3 key points, each with its evidence; parts in order, each only when it has something to say: why the month looked like this, what moved (with any pattern), worth, people, coming up; new limits that change a conclusion only; confidence), `actions` and `dropActions` (latest only, below), `watch` (up to 2 lines about your money or decisions for the next review to check, each saying why it matters; never routine, never about how the app files something), `followUp` (each of the last review's lines: happened, did not happen, or cannot tell, with a note; older reviews said done and still open), up to 3 `proposals`, and up to 3 notes for other pages, never the Overview. All but the actions are kept on the month's review insight; `body` holds the parts as text.
   - **Actions** (latest only; `actions.json`, DATA_FORMAT.md): up to 3 things to do now that the Overview's alerts do not already ask (a Self Assessment deadline is an alert, never an action): judgements only the review can make. 0 is right for a quiet month. Each has a key (`acct-`, `job-`, `payee-`, `tax-`, `cat-` or `plan-`, then words; `acct-`, `job-` and `cat-` name a record by id), what, why with its figure, a date only for a real deadline, the page to do it on, a kind (money, tax, data) and evidence. Every open action from an earlier review is asked again under the same key or dropped with a reason (an overdue one dropped if its chance has passed, else asked with a new date); one you decided, at any time, is never asked again, and a review never changes it. A rerun of the month takes back what its earlier run did first. The month's title never names an alert: the Overview shows them above it. The review insight keeps the keys it asked (`actionKeys`); done and not relevant are yours alone (`PATCH /api/actions/:key`, your session only).
   - **Proposing fixes.** A change the review proposes is one of `set_category`, `add_rule` or `set_note`, each with why. A proposal goes to Proposals through `ctx.proposals`, like any other (§5), less the changes that do not fit the data; never a payment with a person. The review lists the ones it made.
-  - **Checking a review.** Every £ figure in its text and its actions must be one the app has: a figure in the digest or a payment's amount (to the penny, or to the pound either way when written without pence: £142 or £143 for £142.40), or the sum or difference of two of the month's headline figures. Figures written as "about …" are not checked. Its actions are checked too: the key's grammar, length and the record it names, a real date not already gone (an open action's own date carried unchanged excepted), every open action asked again or dropped with a reason and not both, none you decided (as the data stands when it answers), none a Self Assessment alert already asks, no key twice. Figures the digest gives in words (a spending trend, an alert) count as known. Nothing is written unless the review itself can be: a quiet month with no parts keeps its key points as its text. When something is wrong, it is asked once more with what is wrong and its first answer (a second run in the same session, its cost added); figures still not found are kept on the review (`unchecked`) and shown beside it, and an action still breaking a rule is left out.
+  - **Checking a review.** Every £ figure in its text and its actions must be traced to one thing the app has (`src/server/agents/known-figures.ts`). The review lists each in `figures`, with its place in the digest (`focus.categories.top[groceries].amount`, `derived.spendingVsMedian`: an entry of a list goes by its id, month or name) or the payment's id, and the app looks it up:
+    - The source must hold that very amount: to the penny, or to the pound either way when written without pence (£142 or £143 for £142.40). A figure given a source stands or falls by it: a wrong one fails, even when a payment or a headline figure happens to be the same amount. One given none is looked for in the evidence of the key point or action it stands in.
+    - With neither, only two pass: one of the month's headline figures (`verdictInputs`, the totals and lines of money in and spending, left over, worth, the named differences), and an amount written with pence that the digest or a payment has exactly ("£31.40"; "£45.00" is no more telling than "£45"). A whole-pound figure that merely equals something somewhere does not: a digest and two years of payments hold about 60% of the whole pounds up to £500 (demo data).
+    - "about", "over", "nearly", "£1.2k" round a figure; they do not excuse one. Its source must round to it as written, to at most a tenth of the figure ("about £900" for £912, not for £840; never "£1m" for £530,000). A letter that begins a name is not a size ("£45 M&S").
+    - Amounts are compared by size. A plus or a minus written before a figure is checked where its source has a sign that means something (a named difference, left over, a change in worth, a payment): "+£500" for −£500 is "the other way round". Spending is kept as a size, so "−£1,200" is right of it. **Which way words say it went ("better off", "up") is not checked by the app**: the owner's reading, and the evaluation (§9), are what catch that.
+    - Counts, shares, rates and days are not pounds. An earlier review's words, or an action's, are never a source; what the app says in words (a spending trend, an alert) is.
+    - No sum or difference of two figures is accepted unless the digest names it in `derived`. Until `monthly-review-8` the check accepted the sum or difference of any two of the month's figures, which let every whole pound up to £2,000 through.
+    - What is wrong is told as the figure alone (nowhere in the data), "no source given", "its source differs" or "the other way round".
+    - Its actions are checked too: the key's grammar, length and the record it names, a real date not already gone (an open action's own date carried unchanged excepted), every open action asked again or dropped with a reason and not both, none you decided (as the data stands when it answers), none a Self Assessment alert already asks, no key twice. Nothing is written unless the review itself can be: a quiet month with no parts keeps its key points as its text. When something is wrong, it is asked once more with what is wrong and its first answer (a second run in the same session, its cost added); figures still not found are kept on the review (`unchecked`) and shown beside it, and an action still breaking a rule is left out.
   - **Before a prompt version goes live** (`npm run review:eval -- <month>`): the month written again on a copy of the data (its documents left out, deleted afterwards), beside the review that stands, with the automated gates (`src/server/agents/review-gates.ts`: length, title, key points, the app's words, names in capitals, whole pounds, figures found, actions, no alert repeated, open actions carried, decided ones kept, no routine line to watch). `--dry-run` shows what Claude would read and stops, free; `--catch-up` writes it as written later; `--model` picks another Claude model for the run; on demo data, `--scenario sa` (dividends last year over the allowance, nothing told) and `--scenario actions` (an action left open, one you decided). Every run but a dry run is a Claude run on your plan, started only by you; results stay in `.work/review-eval/`.
   - **A rerun replaces its month:** every active note an earlier `monthly-review` run wrote for that month is superseded (yours never are), not only one of the same kind and subject.
   - **Earlier months, oldest first.** `POST /api/jobs/month-reviews` (yours alone: no token may) queues a review, written later, for each complete month before the latest with no standing review by this prompt version, among the last 13. The runner runs month reviews oldest month first however they were queued, so each reads the ones before; one that fails does not stop the rest, and the next reads the latest review there is.
@@ -615,3 +656,35 @@ Other behaviour:
 Each job has a `promptVersion` (in `src/server/agents/kinds.ts`), recorded on everything it
 writes. Change the version whenever a prompt or output schema changes, so old output can be told
 apart from new.
+
+## 9. Evaluations
+
+A provider that can do a task by what it declares has not shown that it does it well. Each task with an
+evaluation has a set of cases and the least each score must be (`EVAL_SETS` in
+`src/shared/eval-gates.ts`), and a model that has not passed it is labelled **not tested**
+(`readiness`): in Ask's list of models, and in `npm run eval:status`, which lists every provider set up
+here and calls no model.
+
+| Evaluation | What it asks | Marks |
+|---|---|---|
+| `npm run eval` (`eval/README.md`) | 40 synthetic documents, read by the real pipeline | 99% of fields |
+| `npm run eval:ask` (`ask-demo-1`) | 45 questions, answered through Ask itself | it looked in the right place (90%); every figure asked for, right, and said to have gone the right way (95%); nothing made up (all); it said so when it could not answer (all): out of scope, a company's books, no data; no more than two calls over the fewest (80%) |
+| `npm run eval:review` (`review-demo-1`) | the last complete month, with things planted in it, written by the job itself | the review's gates; what was planted found (a category far outside its range, a payment to come, what moved net worth most); no trap fallen for (a maintenance loan called income, a value from another time called flat or growing; read clause by clause, `eval/claims.ts`, so a "no" elsewhere in the sentence excuses nothing and careful wording is not taken for the mistake); every figure traced (all of each) |
+| `npm run eval:suggest` (`categories-demo-1`, `earmarks-demo-1`) | one payment for each payee the demo's rules placed, and descriptions that say nothing; ten payments to a pot, with what their reference shows | right among those suggested (95%); right among those there is an answer to (80%, 70%); none suggested where the words say nothing (90%) |
+
+- **On the demo data only.** The last three make the invented demo data afresh in a throwaway directory
+  (`eval/demo.ts`), so nothing about anyone reaches a model being tried, and a result can be kept in git.
+  The answers are worked out from that data when they run: none is written down to go out of date.
+- **Free unless you name a model.** With no `--engine` they run a script that answers rightly
+  (`eval/scripted.ts`), which checks the harness itself. `-- --engine <provider> --model <model>` tries a
+  real one (`--thinking`, `--effort <level>`): that is a paid or local run, started only by whoever types
+  it. The tests run each harness on scripts that fail in each way it marks.
+- **A pass is recorded by hand.** A run that meets the marks prints a line for `EVAL_PASSES`. Adding it,
+  with the run kept in `eval/results/`, is a change someone reviews. It counts for that model on that
+  prompt: a new prompt version makes it "passed on an earlier prompt", a new set (its `id` moved on) makes
+  it "not tested".
+- **Today** only reading documents has passes recorded. Ask, the month in review and suggestions have been
+  run on no real model since their sets were made, Claude and the local model included. Claude stays the
+  default for the month in review and insights until another passes.
+- `npm run ask:eval` and `npm run review:eval` are other things: the owner's own questions marked wrong,
+  and the owner's own month written again, on a copy of their data.

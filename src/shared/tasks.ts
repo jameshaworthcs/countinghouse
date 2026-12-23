@@ -99,6 +99,12 @@ export const TaskChoiceSchema = z.object({
    * An explicit empty array `[]` disables the default override (e.g. NS&I).
    */
   overrides: z.array(InstitutionOverrideSchema).max(20).optional(),
+  /**
+   * For a task that stays on your own machines unless you say otherwise (`TaskDef.localByDefault`): an
+   * outside provider may do it. Off when not set. It is asked beside the approval of the provider's
+   * destination for personal data, never instead of it.
+   */
+  allowExternal: z.boolean().optional(),
 });
 export type TaskChoiceInput = z.infer<typeof TaskChoiceSchema>;
 
@@ -121,8 +127,16 @@ export interface TaskDef {
   privacy: 'personal' | 'public';
   /** Abstract tools required by this task (empty/omitted = no tools needed). */
   requiredTools?: AbstractTool[];
-  /** True when this task is restricted to local (on-machine) providers only. */
+  /**
+   * The app has tools of its own for this task, and runs them step by step for a provider that answers
+   * in a schema (`capabilities.hostTools`; src/server/models/tool-loop.ts): `requiredTools` then need
+   * not be the provider's. Only tasks that see your data have them, and none reaches the web.
+   */
+  hostTools?: boolean;
+  /** True when this task is restricted to local (on-machine) providers only, whatever the settings say. */
   localOnly?: boolean;
+  /** Only local providers may do it, until the owner allows an outside one for this very task (`TaskChoiceInput.allowExternal`). */
+  localByDefault?: boolean;
   /** Built-in engines that can do it, the default first (open providers match via `providerFitsTask`). */
   engines: TaskEngine[];
   default: TaskChoice;
@@ -228,10 +242,10 @@ export const TASKS: Record<TaskKind, TaskDef> = {
   'suggest-categories': {
     kind: 'suggest-categories',
     label: 'Suggest categories',
-    description: 'A category for each payment your rules, the merchant list and the bank leave, one payment at a time, as proposals you review.',
+    description: 'A category for each payment your rules, the merchant list and the bank leave, one payment at a time, as proposals you review. On your own machines unless you allow an outside provider for it.',
     needs: ['structured'],
     privacy: 'personal',
-    localOnly: true,
+    localByDefault: true,
     engines: ['inference'],
     default: local('fast-chat'),
     claude: { model: 'sonnet', effort: 'high' },
@@ -244,10 +258,10 @@ export const TASKS: Record<TaskKind, TaskDef> = {
   'suggest-earmarks': {
     kind: 'suggest-earmarks',
     label: 'Suggest set-aside decisions',
-    description: 'A decision for each of Set aside’s payments to check, from its question, your rules and your earlier decisions, as one proposal you review. Only when you ask, and only with its switch on.',
+    description: 'A decision for each of Set aside’s payments to check, from its question, your rules and your earlier decisions, as one proposal you review. Only when you ask, and only with its switch on; on your own machines unless you allow an outside provider for it.',
     needs: ['structured', 'reasoning'],
     privacy: 'personal',
-    localOnly: true,
+    localByDefault: true,
     engines: ['inference'],
     default: local('fast-chat', true),
     claude: { model: 'sonnet', effort: 'high' },
@@ -263,6 +277,7 @@ export const TASKS: Record<TaskKind, TaskDef> = {
     description: 'A question you ask about your money, answered by looking things up with the app’s own tools, step by step (never from the model’s own sums).',
     needs: ['reasoning', 'structured'],
     privacy: 'personal',
+    hostTools: true,
     engines: ['inference', 'claude-cli'],
     default: local('fast-chat', true),
     claude: { model: 'sonnet', effort: 'high' },
@@ -274,13 +289,16 @@ export const TASKS: Record<TaskKind, TaskDef> = {
   'monthly-review': {
     kind: 'monthly-review',
     label: 'Month in review',
-    description: 'Reads the month’s figures with tools; the local model has no tools, so Claude writes it.',
+    description: 'Reads the month’s figures and looks up its payments, step by step. Claude writes it unless you pick another model.',
     needs: ['tools', 'reasoning', 'long-context', 'structured'],
     privacy: 'personal',
     requiredTools: ['scratch-read', 'scratch-search'],
-    engines: ['claude-cli'],
+    hostTools: true,
+    // Claude, whose tools and prompt it was written with, until another passes its evaluation (eval-gates.ts).
+    engines: ['claude-cli', 'claude-api', 'inference'],
     default: claude('opus'),
     claude: { model: 'opus', effort: 'high' },
+    local: { model: 'fast-chat', thinking: true },
     priority: 'batch',
     runMinutes: 30,
     maxTokens: 16_384,
@@ -289,13 +307,15 @@ export const TASKS: Record<TaskKind, TaskDef> = {
   'insights-after-import': {
     kind: 'insights-after-import',
     label: 'Insights after imports',
-    description: 'Reads the digest of your figures with tools; the local model has no tools, so Claude writes them.',
+    description: 'Reads the digest of your figures, step by step. Claude writes them unless you pick another model.',
     needs: ['tools', 'reasoning', 'long-context', 'structured'],
     privacy: 'personal',
     requiredTools: ['scratch-read'],
-    engines: ['claude-cli'],
+    hostTools: true,
+    engines: ['claude-cli', 'claude-api', 'inference'],
     default: claude('opus'),
     claude: { model: 'opus', effort: 'high' },
+    local: { model: 'fast-chat', thinking: true },
     priority: 'batch',
     runMinutes: 30,
     maxTokens: 16_384,
@@ -323,18 +343,37 @@ export function taskOfJob(jobKind: string): TaskKind | undefined {
   return TASK_KINDS.find((k) => TASKS[k].jobs?.includes(jobKind));
 }
 
-/** Can this provider's declared capabilities satisfy a task's requirements? */
-export function providerFitsTask(meta: ProviderMeta, task: TaskKind): boolean {
+/** Can the app run its own tools for this provider? It must say so, and answer in a schema. */
+export const canUseHostTools = (meta: Pick<ProviderMeta, 'capabilities'>): boolean => meta.capabilities.hostTools === true && meta.capabilities.structuredOutput;
+
+/** Can this provider do the task with tools of its own: every one the task requires, and none when it requires none? */
+export function hasTaskTools(meta: Pick<ProviderMeta, 'capabilities'>, task: TaskKind): boolean {
+  const needs = TASKS[task].requiredTools ?? [];
+  return needs.length > 0 && needs.every((t) => meta.capabilities.tools.includes(t));
+}
+
+/**
+ * Is this a provider outside the owner's machines, for a task that stays on them until they allow one
+ * (`localByDefault`), which they have not? `choice` is the task's in Settings → Models.
+ */
+export function needsExternalOptIn(meta: Pick<ProviderMeta, 'locality'>, task: TaskKind, choice?: Pick<TaskChoiceInput, 'allowExternal'>): boolean {
+  return TASKS[task].localByDefault === true && meta.locality !== 'local' && choice?.allowExternal !== true;
+}
+
+/**
+ * Can this provider's declared capabilities satisfy a task's requirements? `choice`, the task's in
+ * Settings → Models, says whether an outside provider may do one that is local by default: without it,
+ * none may.
+ */
+export function providerFitsTask(meta: ProviderMeta, task: TaskKind, choice?: Pick<TaskChoiceInput, 'allowExternal'>): boolean {
   const def = TASKS[task];
   if (def.privacy === 'personal' && meta.capabilities.personalEligible === false) return false;
   if (def.localOnly && meta.locality !== 'local') return false;
+  if (needsExternalOptIn(meta, task, choice)) return false;
   if (def.needs.includes('vision') && !meta.capabilities.vision) return false;
   if (def.needs.includes('structured') && !meta.capabilities.structuredOutput) return false;
-  if (def.requiredTools?.length) {
-    for (const tool of def.requiredTools) {
-      if (!meta.capabilities.tools.includes(tool)) return false;
-    }
-  }
+  // Its tools: the provider's own, or the app's.
+  if (def.requiredTools?.length || def.hostTools) return hasTaskTools(meta, task) || (def.hostTools === true && canUseHostTools(meta));
   return true;
 }
 
@@ -409,9 +448,10 @@ export function fallbackTargetFor(task: TaskKind, engine: TaskEngine, input?: Ta
   if (typeof input?.fallback !== 'object' && !isLocalEngine(engine, own)) return null;
   const target = resolveFallbackTarget(task, input);
   if (!target || target.engine === engine) return null;
-  if (!providers) return target;
+  // Where it runs is not known without the providers: a task local by default takes only the built-in local service on trust.
+  if (!providers) return def.localByDefault && input?.allowExternal !== true && target.engine !== 'inference' ? null : target;
   const meta = providers.find((p) => p.meta.id === target.engine)?.meta;
-  return (meta ? providerFitsTask(meta, task) : def.engines.includes(target.engine)) ? target : null;
+  return (meta ? providerFitsTask(meta, task, input) : def.engines.includes(target.engine)) ? target : null;
 }
 
 /** The task's model: Settings → Models over the table's default, kept to what the task allows. */
@@ -421,7 +461,7 @@ export function resolveTask(task: TaskKind, overrides?: Partial<Record<TaskKind,
   const registered = o.engine ? providers?.find((p) => p.meta.id === o.engine) : undefined;
   const engineAllowed = Boolean(
     o.engine &&
-      (def.engines.includes(o.engine) || (registered ? providerFitsTask(registered.meta, task) : false)),
+      (def.engines.includes(o.engine) || (registered ? providerFitsTask(registered.meta, task, o) : false)),
   );
   const engine = engineAllowed ? o.engine! : def.default.engine;
   const activeProvider = providers?.find((p) => p.meta.id === engine);
@@ -443,7 +483,7 @@ export function resolveTask(task: TaskKind, overrides?: Partial<Record<TaskKind,
   const model = o.model && modelFits(task, engine, o.model, activeProvider?.models) ? o.model : fallbackModel;
   const fallbackTarget = fallbackTargetFor(task, engine, o, providers);
   // Which providers' documents another model reads is a choice about the built-in local model's readings.
-  const canOverride = engine === 'inference' && !def.localOnly && (def.engines.some((e) => e === 'claude-cli' || e === 'claude-api') || Boolean(providers?.some((p) => p.meta.id !== 'inference' && providerFitsTask(p.meta, task))));
+  const canOverride = engine === 'inference' && !def.localOnly && !def.localByDefault && (def.engines.some((e) => e === 'claude-cli' || e === 'claude-api') || Boolean(providers?.some((p) => p.meta.id !== 'inference' && providerFitsTask(p.meta, task))));
   const instOverrides = canOverride ? resolveInstitutionOverrides(task, o) : [];
   const reasoning = reasoningOf(engine, activeProvider?.meta);
   return {

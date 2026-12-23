@@ -107,3 +107,18 @@ export class DestinationNotApprovedError extends Error {
     this.destination = destination;
   }
 }
+
+/** The task stays on the owner's own machines until they allow an outside provider for it (`TaskDef.localByDefault`). Nothing stands in for it. */
+export class ExternalNotAllowedError extends ProviderFailedError {
+  readonly status = 403;
+  constructor(taskLabel: string, provider: { label: string; destination: string }) {
+    super(`${taskLabel}: this stays on your own machines unless you allow an outside provider for this task (allowExternal, for the task in Settings → Models). ${provider.label} sends what it reads to ${provider.destination}, so nothing was sent.`);
+  }
+}
+
+/** The task was given to another provider in Settings while this one worked, or the stand-in cleared: it stops before its next step, and nothing stands in for it. */
+export class NoLongerChosenError extends Error {
+  constructor(providerLabel: string) {
+    super(`${providerLabel} is no longer chosen for this task (Settings → Models): stopped, and nothing more was sent.`);
+  }
+}

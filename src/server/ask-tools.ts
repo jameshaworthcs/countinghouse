@@ -18,6 +18,7 @@ import { classifyFlow, scanFlows, type FlowTx } from './analytics/cashflow';
 import { estateOn } from './analytics/estate';
 import { isTransactionAccount, missingDays } from './analytics/coverage';
 import { gbpMinor } from './analytics/fx';
+import { HostToolError } from './models/tool-loop';
 import { filterTransactions } from './routes/data';
 import type { Store } from './store';
 
@@ -104,7 +105,8 @@ export interface ToolDefaults {
   accounts?: string[] | undefined;
 }
 
-export class ToolError extends Error {}
+/** What is wrong with a call: the model is told, and goes on (models/tool-loop.ts). */
+export class ToolError extends HostToolError {}
 
 const ROWS_DEFAULT = 30;
 const ROWS_MAX = 100;

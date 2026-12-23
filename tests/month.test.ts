@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildMonthDigest, monthTransactionsFile } from '../src/server/agents/digest';
 import { JobRunner } from '../src/server/agents/jobs';
 import { JOB_DEFS, uncheckedFigures } from '../src/server/agents/kinds';
+import { indexFigures } from '../src/server/agents/known-figures';
 import { Analytics } from '../src/server/analytics';
 import { flows } from '../src/server/analytics/cashflow';
 import { loadConfig } from '../src/server/config';
@@ -401,10 +402,18 @@ describe('a month in review’s output', () => {
     expect(store.insights.filter((i) => i.provenance.jobId === 'job_new')).toHaveLength(1);
   });
 
-  it('finds the figures it quotes that are not in the data, to the penny, or to the pound when written so', () => {
-    const known = { exact: new Set([155_50, 2_000_00, 1_055_50]), pounds: new Set([156, 2000, 1056]) };
-    expect(uncheckedFigures(['Groceries were £155.50, pay £2,000 and spending £1,056.', 'About £3,000 went to savings.', '−£155.50 back'], known)).toEqual([]);
-    expect(uncheckedFigures(['Groceries were £155.51 and rent £900.', 'The ISA is worth £120k.'], known)).toEqual(['£155.51', '£900']);
+  it('finds the figures it quotes that it cannot trace, to the penny, or to the pound when written so', () => {
+    const digest = { verdictInputs: { income: 2000, spending: 1055.5 }, focus: { categories: { top: [{ id: 'groceries', amount: 155.5 }] } } };
+    const known = indexFigures(digest, '');
+    const quotes = (body: string, figures: unknown[] = []) => uncheckedFigures({ ...out([]), review: { ...out([]).review, title: 'T', keyPoints: [], sections: [{ id: 'month', heading: 'The month', body }], evidence: [] }, followUp: [], watch: [], figures }, known);
+    // The month's own totals need no source, nor an amount to the penny that is there; a whole-pound one says where from.
+    expect(quotes('Groceries were £155.50, pay £2,000 and spending £1,056.')).toEqual([]);
+    expect(quotes('Groceries were £156.')).toEqual(['£156 (no source given)']);
+    expect(quotes('Groceries were £156.', [{ figure: '£156', path: 'focus.categories.top[groceries].amount', txId: null }])).toEqual([]);
+    expect(quotes('Groceries were £155.51 and rent £900.')).toEqual(['£155.51', '£900']);
+    // "about" and "k" round a figure; they do not excuse one.
+    expect(quotes('About £2,000 came in, and spending was £1.1k.')).toEqual([]);
+    expect(quotes('About £3,000 went to savings. The ISA is worth £120k.')).toEqual(['£3,000', '£120k']);
   });
 });
 
@@ -621,9 +630,9 @@ describe('the month’s worth, split; cash cover; who a payment was with', () =>
 
 describe('the month in review, version 7: what it reads, asks of you, and is checked for', () => {
   const evidence = [{ type: 'computed', ids: null, id: null, metric: 'focus.spending.total', value: 1, label: null }];
-  const action = (key: string, extra: Record<string, unknown> = {}) => ({ key, what: `Check ${key}`, why: 'It cost £120 last month.', by: null, where: 'spending', kind: 'money', evidence, ...extra });
+  const action = (key: string, extra: Record<string, unknown> = {}) => ({ key, what: `Check ${key}`, why: 'It cost £35.50 last month.', by: null, where: 'spending', kind: 'money', evidence, ...extra });
   const out = (extra: Record<string, unknown> = {}) => ({
-    review: { title: 'A quiet month: £600 left over', keyPoints: [{ text: 'Pay of £2,000 came in.', evidence }], sections: [{ id: 'month', heading: 'Why', body: 'Pay of £2,000 came in.' }], caveats: [], confidence: 'medium', evidence },
+    review: { title: 'A quiet month, with pay in full', keyPoints: [{ text: 'Pay of £2,000 came in.', evidence }], sections: [{ id: 'month', heading: 'Why', body: 'Pay of £2,000 came in.' }], caveats: [], confidence: 'medium', evidence },
     actions: [],
     dropActions: [],
     watch: [],
@@ -682,7 +691,7 @@ describe('the month in review, version 7: what it reads, asks of you, and is che
     expect(text).toMatch(/"plan-decided-already" is one the owner decided/);
     expect(text).toMatch(/"acct-saver-idle" is used twice/);
     expect(text).toMatch(/neither asked again in actions nor dropped with a reason: cat-groceries-creeping/);
-    expect(await check(out({ dropActions: [{ key: 'cat-groceries-creeping', reason: 'Groceries back to £120' }] }))).toEqual([]);
+    expect(await check(out({ dropActions: [{ key: 'cat-groceries-creeping', reason: 'Groceries back to £35.50' }] }))).toEqual([]);
   });
 
   it('checks a date that is not one, a key too long, one asked and dropped, and an action repeating a Self Assessment alert', async () => {
@@ -733,7 +742,10 @@ describe('the month in review, version 7: what it reads, asks of you, and is che
     await writeDigest('2026-08', true);
     const check = (o: unknown) => JOB_DEFS['monthly-review'].check!(ctx({ month: '2026-08', catchUp: true }), o);
     // Groceries were £155.50: £155 and £156 both pass; £158 does not.
-    expect(await check(out({ review: { ...out().review, title: 'Groceries £155, or £156 rounded up' } }))).toEqual([]);
+    const from = { path: 'focus.categories.top[groceries].amount', txId: null };
+    const figures = [{ figure: '£155', ...from }, { figure: '£156', ...from }];
+    expect(await check(out({ review: { ...out().review, title: 'Groceries £155, or £156 rounded up' }, figures }))).toEqual([]);
+    expect(await check(out({ review: { ...out().review, title: 'Groceries £158' }, figures: [{ figure: '£158', ...from }] }))).toEqual([expect.stringMatching(/^£158/)]);
     expect(await check(out({ review: { ...out().review, title: 'Groceries £7,777' } }))).toEqual(['£7,777']);
     await writeDigest('2026-08');
     const latest = await JOB_DEFS['monthly-review'].check!(ctx({ month: '2026-08' }), out({ actions: [action('plan-figure', { why: 'It would save £6,666 a year.' })] }));
