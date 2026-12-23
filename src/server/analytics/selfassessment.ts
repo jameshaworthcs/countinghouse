@@ -15,9 +15,9 @@ import type { Store } from '../store';
 import { allowances, giftAid, pensionTotals, reliefAtSource } from './allowances';
 import type { BalanceEngine } from './balances';
 import { rowPounds, sumFiguresGbp, sumGbp } from './fx';
-import { employerYears, type PaySource } from './sources';
+import { employerYears, jobSlug, type PaySource } from './sources';
 import { jobStartedOn } from './pay';
-import { jobSlug, rateKey, ratesOf, rateText, taxCurrencies } from './tax-currencies';
+import { rateKey, ratesOf, rateText, taxCurrencies } from './tax-currencies';
 import { taxReturn } from './taxreturn';
 
 export { SA_DISCLAIMER };
@@ -44,7 +44,9 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   const checklist: SelfAssessmentResponse['checklist'] = [];
   const mayNeedToFile: SelfAssessmentResponse['mayNeedToFile'] = [];
   // What the year holds in other currencies, and the notes on one thing: what is left out, and the rate the rest is at.
-  const currencies = taxCurrencies(store, ty);
+  // Every figure here is the records', so nothing you put on the return settles any of it here: what you gave
+  // there is not in these figures, and what HMRC may need to hear of is no less for having a box of its own.
+  const currencies = taxCurrencies(store, ty, {});
   const about = (match: (id: string) => boolean) => currencies.filter((c) => match(c.id));
   const isLeft = (match: (id: string) => boolean) => about(match).some((c) => c.left.length > 0);
   const currencyNotes = (match: (id: string) => boolean) => [...about(match).flatMap((c) => c.left.map((n) => `${c.what}: ${notCountedText(n).replace(/^N/, 'n')}`)), ...ratesOf(about(match)).map(rateText)];
@@ -178,7 +180,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
     );
   }
   const interestCurrency = currencyNotes((id) => id === 'interest' || id === 'interest-tax');
-  const dividendCurrency = currencyNotes((id) => id === 'dividends');
+  const dividendCurrency = currencyNotes((id) => /^dividends(:|$)/.test(id));
   if (interestCurrency.length) interestStatus = 'check';
   interestItemNotes.push(...interestCurrency);
   const savingsItems: SaItem[] = [
@@ -356,8 +358,11 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
     }
   }
   if (noRate.length) checklist.push({ id: 'currency', done: false, label: `Exchange rate for ${noRate.join(' and ')} set`, detail: 'Money in a currency with no rate in Settings is in none of these figures.' });
+  // Checked when you have said so, or when your own figures leave nothing on the return at that rate to check.
   const entries = store.taxReturn(ty.label)?.entries ?? {};
-  for (const r of ratesOf(currencies)) checklist.push({ id: `exchange-rate-${r.currency.toLowerCase()}`, done: entries[rateKey(r)]?.value === true, label: `Exchange rate for ${r.currency} checked`, detail: rateText(r) });
+  const rates = ratesOf(currencies);
+  const onReturn = rates.length ? ratesOf(taxCurrencies(store, ty, entries)) : [];
+  for (const r of rates) checklist.push({ id: `exchange-rate-${r.currency.toLowerCase()}`, done: entries[rateKey(r)]?.value === true || !onReturn.some((x) => x.currency === r.currency), label: `Exchange rate for ${r.currency} checked`, detail: rateText(r) });
   if (childBenefit.length) mayNeedToFile.push({ reason: 'Child Benefit received', detail: `You may owe the High Income Child Benefit Charge if your or your partner's income is over £${params.hicbc.threshold.toLocaleString('en-GB')}.`, requiresNotice: false });
   checklist.push({
     id: 'band',

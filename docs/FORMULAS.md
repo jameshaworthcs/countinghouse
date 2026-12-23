@@ -1128,7 +1128,9 @@ employer's form set up to pay into a pension account of yours, checked against t
   income, property, work for yourself, a partnership, a trust or income from abroad with no figure for it;
   payments into your accounts categorised Other income, and benefits other than Child Benefit (a State
   Pension is taxed, others are not), until the return gives the amount taxed or says there was none; and
-  income in a currency with no exchange rate.
+  income in a currency with no exchange rate, until the return gives it in pounds (a job's pay in SA102 box
+  1, other income in TR 3 box 17), says there was none, or, for take-home pay and bonuses, says that the jobs
+  listed are all of yours.
 
 **Personal Savings Allowance:**
 
@@ -1138,6 +1140,12 @@ employer's form set up to pay into a pension account of yours, checked against t
   together (a platform gives one for its cash and one for lending shares). A figure is an account's
   when it names it, else when its payer is a provider with exactly one general investment account
   of yours (`statementAccountOf`).
+  - A statement in a currency with no exchange rate is left out unsaid only where the account's own rows are
+    counted. Beside another statement of the account it is an amount of its own: £50 and $3,000 is £50, and
+    $3,000 not counted.
+  - A document that names no tax year (interest or dividends) is of the year its end or date falls in. When
+    its days are only some of the year's, it replaces no rows, and it is part of the account's statement for
+    the year in the same currency when there is one (`yearDocuments`).
 - The allowance is for your tax band, which is worked out, not set (below).
 - A minimum while a ledger account outside ISAs (not a debt) without an interest certificate for
   the year has days of it missing (§3, **Missing days**). The ISA and LISA figures follow the same
@@ -1154,6 +1162,8 @@ employer's form set up to pay into a pension account of yours, checked against t
       and never counts again;
     - for the year in progress, a larger full-year estimate wins: your salary in Settings, else
       last year's figures for the whole year;
+    - pay whose documents are in a currency with no exchange rate counts as you gave it in pounds on the
+      return (SA102 box 1), when you have;
   - benefits in kind (`benefit_in_kind`);
   - side income: turnover (`side-income` rows and `self_employment_income` figures) less the
     trading allowance, when over it;
@@ -1885,13 +1895,14 @@ page's computations and special rates) is shown as outside its coverage.
 
 **Other currencies** (`taxCurrencies`, `analytics/tax-currencies.ts`). Each thing a return asks about is taken
 by itself: a job's pay and the tax taken off it (from the one source that counts, so never a payslip and a
-P60 both), take-home pay no document covers, interest, dividends, side income, rent, other income,
+P60 both), take-home pay and bonuses no document covers, interest, dividends, side income, rent, other income,
 benefits, sales, gains and losses, student loan repayments, pension contributions, Gift Aid and Child Benefit.
 
 - **With no exchange rate** it is in no box. It is listed as missing, with its amount in its own currency
   and what settles it, so the return is not ready. Its box (SA102 boxes 1 and 2, TR 3 boxes 2 and 4, SA108
   box 24…) is to check and left empty, with a note: never a nil, nor £0.00. The Capital Gains page is there
-  to enter what sales raised, and TR 2's question on it is open until you do.
+  to enter what sales raised, and any gains or losses, with or without the sales in your records, and TR 2's
+  question on it is open until you do. When your figures are under the limits, nothing else on it is needed.
   - What is counted another way is not left out: a dividend voucher a credit in pounds paid, a certificate
     whose account's payments are counted. An account's payments and its certificate are one amount.
   - Interest and dividends of an ISA or a pension are taxed nowhere, so they are in none of this, with a rate
@@ -1901,7 +1912,14 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   another rate is asked about again. What was sold needs two rates, on the day it was bought and the day it
   was sold (HMRC's CG78310).
 - **Your own figure in its box**, or your answer to its question, settles it: nothing is left out and no rate
-  is asked about.
+  is asked about. No other box does:
+  - interest is settled by TR 3 box 2 alone, not by boxes 1 or 3 beside it, and dividends by box 4 alone, not
+    by box 5. "None" there says that they all go in other boxes; it is no answer to what recorded sales raised;
+  - a platform's foreign dividends are settled country by country, by column B of that row of the Foreign page
+    and, for the tax taken off them, column C (TR 3 boxes 6 and 7 when they go there).
+- Self Assessment prep's figures are the records' alone, so nothing on the return settles anything there: its
+  amounts, its notes and what HMRC may need to hear of stay as they were. A rate on its checklist is done once
+  you have checked it, or once nothing on the return rests on it.
 - Self Assessment prep notes the same beside each figure. Income and sales with no rate are among what may
   mean you need to file, and (interest alone apart) what HMRC may need to hear of. Tax taken off, reliefs
   and losses are not: they are no income.

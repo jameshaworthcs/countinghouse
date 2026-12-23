@@ -46,6 +46,9 @@ export function isPayslipFigure(store: Store, f: Figure): boolean {
   return Boolean(f.periodStart && f.periodEnd && diffDays(f.periodStart, f.periodEnd) < 200);
 }
 
+/** A job's part of the keys of its Employment page on a return ("SA102:job-oak:1"). */
+export const jobSlug = (key: string): string => key.replace(/[^a-z0-9-]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
+
 /** The figures that make up a job's tax year. */
 export const PAY_KINDS = ['gross_pay', 'tax_deducted', 'national_insurance', 'student_loan_deducted'] as const satisfies readonly FigureKind[];
 export type PayKind = (typeof PAY_KINDS)[number];

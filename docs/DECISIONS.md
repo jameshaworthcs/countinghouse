@@ -3857,3 +3857,18 @@ has a test of the case it gave.
   one had counted as taxable.
 - **Income not settled makes a year's pension allowance uncertain**, since a Yes with no amount could be any
   amount. Payments categorised Other income count as far as they go.
+
+### After a third review (the same day)
+
+- **A box settles its own money only.** Any of TR 3 boxes 1 to 3 had cleared the year's interest, and any of
+  boxes 4 to 6 or the Foreign page its dividends, so £50 in box 5 made a return with $20,000 of dividends
+  ready. A platform's foreign dividends are now taken by country, with the tax taken off them apart, since that
+  is how the Foreign page has them.
+- **Prep does not read the return's answers.** Its totals come from the records, so clearing its warnings by
+  an entry left £0.00 of pay looking ready, and no alert. Considered: putting your figures in its totals (two
+  sets of figures under one name). It keeps saying what the records lack until the year's status is set.
+- **Your pay in pounds on the return counts in the tax band** when its documents have no exchange rate, as
+  other income on it did already: the pension note says to give it there.
+- **Interest and dividend documents that name no tax year go by their days**, in pounds too, as every other
+  kind did. Considered: flagging only those in another currency (adding a rate would then have dropped them
+  unsaid).

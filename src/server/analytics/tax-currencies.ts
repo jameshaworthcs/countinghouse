@@ -1,16 +1,19 @@
 // What a tax year's figures hold in other currencies (docs/FORMULAS.md §2 and §20), one thing a return asks
 // about at a time: what is in none of its boxes, for want of an exchange rate, and what is in them at
 // Settings' one rate, which a return must not rest on unchecked. Read by Self Assessment prep and the
-// return, so neither can show a gap as nothing. Your own figure in a thing's box settles it.
+// return, so neither can show a gap as nothing. Your own figure in a thing's own box settles it on the
+// return, and no other box does; prep reads the records alone (no entries), so nothing settles it there.
 
 import { ACCOUNT_TYPE_META } from '../../shared/accounts';
+import { fromMinor } from '../../shared/money';
 import { notCountedAmounts, type NotCounted } from '../../shared/not-counted';
 import type { Figure, ReturnEntry, Transaction } from '../../shared/schema';
 import type { TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
 import { dividendsOf, incomeRecords, interestOf, type Records } from './allowances';
+import { foreignDividends, foreignOnIncomePage } from './foreign-dividends';
 import { ratesUsed, unconverted } from './fx';
-import { employerYears, isPayslipFigure } from './sources';
+import { employerYears, isPayslipFigure, jobSlug } from './sources';
 
 /** What a thing is to a return: income, sales of investments, or a figure that is neither (tax taken off, a relief, a loss). */
 export type CurrencyGroup = 'income' | 'sales' | 'other';
@@ -34,13 +37,10 @@ export interface TaxCurrencyItem {
 
 type Entries = Record<string, ReturnEntry>;
 
-/** A job's part of the keys of its Employment page ("SA102:job-oak:1"). */
-export const jobSlug = (key: string): string => key.replace(/[^a-z0-9-]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
-
 /** The question that has you check a rate, and the rate it was asked of: another rate is asked about again. */
 export const rateKey = (r: { currency: string; rate: number }): string => `q:exchange-rate:${r.currency}:${r.rate}`;
 
-/** Everything in another currency the year's return rests on that you have not settled with a figure of your own. */
+/** Everything in another currency the year's return rests on that you have not settled with a figure of your own (`entries`: none for what the records alone give). */
 export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = store.taxReturn(ty.label)?.entries ?? {}): TaxCurrencyItem[] {
   const inYear = (d: string | undefined) => Boolean(d && d >= ty.start && d <= ty.end);
   const figuresOf = (...kinds: Figure['kind'][]) => store.figures.filter((f) => kinds.includes(f.kind) && (f.taxYear === ty.label || (!f.taxYear && inYear(f.periodEnd ?? f.date))));
@@ -65,15 +65,32 @@ export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = stor
     add({ id: `tax:${jobSlug(job.key)}`, what: `Tax taken off pay from ${who}`, group: 'other', settle: 'enter it in pounds in box 2 of its Employment page', settled: has(`${page}:2`) }, { figures: job.chosen.tax_deducted?.figures ?? [] });
   }
   add({ id: 'student-loan', what: 'Student loan repayments', many: true, group: 'other', settle: 'enter them in pounds in TR 5', settled: has('TR5:SL2') }, { figures: jobs.flatMap((job) => job.chosen.student_loan_deducted?.figures ?? []) });
-  add({ id: 'take-home', what: 'Take-home pay', settle: 'add its P60, or say that the jobs listed are all of yours', settled: has('q:all-jobs') || no('q:employment') }, { rows: income.takeHome });
+  const byJobs = { settle: 'add its P60, or say that the jobs listed are all of yours', settled: has('q:all-jobs') || no('q:employment') };
+  add({ id: 'take-home', what: 'Take-home pay', ...byJobs }, { rows: income.takeHome });
+  add({ id: 'bonuses', what: 'Bonuses', many: true, ...byJobs }, { rows: income.bonuses });
   add({ id: 'benefits-in-kind', what: 'Benefits from a job', many: true, settle: 'enter them in pounds on its Employment page', settled: no('q:benefits-expenses') || Object.keys(entries).some((k) => /^SA102:.*:(9|1[0-6])$/.test(k)) }, { figures: income.benefitsInKind });
 
   // ── Interest and dividends: what their own working counts and leaves out.
   const interest = interestOf(store, ty);
-  add({ id: 'interest', what: 'Interest', notice: false, settle: 'enter the year’s interest in pounds in TR 3 box 2', settled: has('TR3:1', 'TR3:2', 'TR3:3') }, interest.counted, interest.left);
+  add({ id: 'interest', what: 'Interest', notice: false, settle: 'enter the year’s interest in pounds in TR 3 box 2 (or None, if it all goes in another box)', settled: has('TR3:2') }, interest.counted, interest.left);
   add({ id: 'interest-tax', what: 'Tax taken off interest', group: 'other', settle: 'enter the interest after tax in pounds in TR 3 box 1', settled: has('TR3:1') }, { figures: figuresOf('interest_tax_deducted') });
+  // Dividends by the box they go in: a platform's foreign ones have a row for each country, with the tax taken off them beside it.
   const dividends = dividendsOf(store, ty);
-  add({ id: 'dividends', what: 'Dividends', many: true, settle: 'enter the year’s dividends in pounds in TR 3 box 4', settled: has('TR3:4', 'TR3:5', 'TR3:6') || Object.keys(entries).some((k) => /^SA106:.*:B$/.test(k)) }, dividends.counted, dividends.left);
+  const foreign = foreignDividends(store, ty, dividends.lines);
+  const split = [...foreign.byAccount.values()];
+  const inBox4 = dividends.counted.filter((_, i) => !foreign.byAccount.has(dividends.lines[i]!.accountId ?? ''));
+  add(
+    { id: 'dividends', what: 'Dividends', many: true, settle: 'enter the year’s dividends in pounds in TR 3 box 4 (or None, if they all go in other boxes)', settled: has('TR3:4') },
+    { rows: [...inBox4.flatMap((c) => c.rows), ...split.flatMap((x) => x.uk)], figures: inBox4.flatMap((c) => c.figures) },
+    dividends.left,
+  );
+  const amount = (key: string, records = 0) => (entries[key] === undefined ? records : typeof entries[key].value === 'number' ? entries[key].value : 0);
+  const onIncomePage = foreignOnIncomePage(foreign, [amount('TR3:4', fromMinor(foreign.ukMinor)), amount('TR3:5')]);
+  for (const row of foreign.rows) {
+    const own = onIncomePage ? { gross: 'TR3:6', tax: 'TR3:7', at: ['TR 3 box 6', 'TR 3 box 7'] } : { gross: `SA106:${row.country}:B`, tax: `SA106:${row.country}:C`, at: [`column B for ${row.country} on the Foreign page`, `column C for ${row.country} on the Foreign page`] };
+    add({ id: `dividends:${row.country}`, what: `Dividends from ${row.country}`, many: true, settle: `enter them in pounds in ${own.at[0]}`, settled: has(own.gross) }, { rows: row.payments });
+    add({ id: `dividend-tax:${row.country}`, what: `Tax taken off dividends from ${row.country}`, group: 'other', settle: `enter it in pounds in ${own.at[1]}`, settled: has(own.tax) }, { rows: row.taxed });
+  }
 
   // ── Other income: your answer about each says what there was, or that there was none.
   add({ id: 'side-income', what: 'Side income', settle: 'answer the question on work for yourself', settled: has('q:self-employment') }, income.side);
@@ -83,7 +100,7 @@ export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = stor
 
   // ── Sales, gains and losses.
   const sales = store.accounts.filter((a) => a.type === 'gia' || a.type === 'crypto').flatMap((a) => store.transactions(a.id).filter((t: Transaction) => inYear(t.date) && t.category === 'trade' && t.amount > 0));
-  add({ id: 'sales', what: 'Sales of investments', many: true, group: 'sales', settle: 'enter what they raised in pounds in box 24 of the Capital Gains page', settled: has('SA108:24') }, { rows: sales });
+  add({ id: 'sales', what: 'Sales of investments', many: true, group: 'sales', settle: 'enter what they raised in pounds in box 24 of the Capital Gains page', settled: typeof entries['SA108:24']?.value === 'number' }, { rows: sales });
   add({ id: 'gains', what: 'Gains', many: true, group: 'sales', settle: 'enter them in pounds in box 26 of the Capital Gains page', settled: has('SA108:26') }, { figures: figuresOf('capital_gain') });
   add({ id: 'losses', what: 'Losses', many: true, group: 'other', settle: 'enter them in pounds in box 27 of the Capital Gains page', settled: has('SA108:27') }, { figures: figuresOf('capital_loss') });
 
