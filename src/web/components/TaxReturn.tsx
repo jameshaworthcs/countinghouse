@@ -10,7 +10,8 @@ import { formatDate } from '../../shared/dates';
 import type { CalcLine } from '../../shared/taxcalc';
 import { api, useApiMutation } from '../lib/api';
 import { cn, plural } from '../lib/format';
-import { Badge, Button, Callout, Card, Input, Money, NumberInput, Segmented, Select, StatusBadge, useToast } from './ui';
+import { Badge, Button, Callout, Card, Input, Money, NumberInput, Segmented, Select, StatusBadge, useToast, TableScroll } from './ui';
+import { PrivateText } from './Private';
 
 type Value = number | string | boolean | null;
 
@@ -120,7 +121,11 @@ function Figure({ label, value, sub }: { label: string; value: number; sub?: str
       <div className="text-[22px] font-semibold tracking-tight text-ink tabular-nums">
         <Money value={value} />
       </div>
-      {sub && <div className="text-xs text-ink-3">{sub}</div>}
+      {sub && (
+        <div className="text-xs text-ink-3">
+          <PrivateText rules>{sub}</PrivateText>
+        </div>
+      )}
     </div>
   );
 }
@@ -155,7 +160,7 @@ function ToDo({ r }: { r: TaxReturnView }) {
                   <li key={b.key + b.text} className="flex gap-2">
                     {g.kind === 'not-covered' ? <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn-ink" /> : <CircleDashed className="mt-0.5 size-4 shrink-0 text-ink-3" />}
                     <a href={`#${anchor(b.key)}`} className="text-ink-2 hover:text-ink hover:underline">
-                      {b.text.replace(/^Answer: /, '')}
+                      <PrivateText rules>{b.text.replace(/^Answer: /, '')}</PrivateText>
                     </a>
                   </li>
                 ))}
@@ -185,19 +190,25 @@ function Questions({ r }: { r: TaxReturnView }) {
           <li key={q.key} id={anchor(q.key)} className="scroll-mt-20 px-5 py-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 flex-1 basis-72">
-                <div className="text-sm font-medium text-ink">{q.text}</div>
-                {q.help && <div className="mt-0.5 text-xs text-ink-3">{q.help}</div>}
+                <div className="text-sm font-medium text-ink">
+                  <PrivateText rules>{q.text}</PrivateText>
+                </div>
+                {q.help && (
+                  <div className="mt-0.5 max-w-[75ch] text-xs text-ink-3">
+                    <PrivateText rules>{q.help}</PrivateText>
+                  </div>
+                )}
                 {q.state === 'inferred' && q.inferred && (
                   <div className="mt-1 text-[13px] text-ink-2">
-                    From your records: <span className="font-medium">{answerLabel(q, q.inferred.answer)}</span>. {q.inferred.why}.
+                    From your records: <span className="font-medium">{answerLabel(q, q.inferred.answer)}</span>. <PrivateText>{q.inferred.why}</PrivateText>.
                   </div>
                 )}
                 {q.coverage === 'not-covered' && q.answer === true && <div className="mt-1 text-[13px] text-warn-ink">{q.notCovered}</div>}
               </div>
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
                 {q.state === 'answered' ? <Badge tone="accent">Your answer</Badge> : q.state === 'inferred' ? <Badge tone="neutral">Suggested</Badge> : <Badge tone="warn">To answer</Badge>}
                 {q.choices ? (
-                  <Select aria-label={q.text} value={typeof q.answer === 'string' ? q.answer : ''} onChange={(e) => save.mutate({ key: q.key, value: e.target.value })} className="w-72 max-w-full">
+                  <Select aria-label={q.text} value={typeof q.answer === 'string' ? q.answer : ''} onChange={(e) => save.mutate({ key: q.key, value: e.target.value })} className="sm:w-72">
                     <option value="" disabled>
                       Choose…
                     </option>
@@ -245,7 +256,7 @@ function Trace({ trace }: { trace: ReturnTrace[] }) {
     <ul className="mt-1 flex flex-col gap-0.5 text-[13px]">
       {trace.map((t, i) => (
         <li key={i} className="flex justify-between gap-3 text-ink-2">
-          <span className="min-w-0 truncate">
+          <span className="min-w-0 break-words">
             {t.date ? `${formatDate(t.date)} · ` : ''}
             {t.ref?.type === 'account' ? (
               <Link to={`/accounts/${t.ref.id}`} className="hover:underline">
@@ -334,20 +345,24 @@ function BoxRow({ b, taxYear }: { b: ReturnBoxView; taxYear: string }) {
         </button>
         <div className="col-start-2 flex flex-wrap items-center gap-2 sm:col-start-3 sm:row-start-1 sm:justify-end">
           <StateBadge state={b.state} />
-          <span className={cn('min-w-[5.5rem] text-right text-sm font-semibold tabular-nums', b.entered ? 'text-ink' : 'text-ink-3')} title="What to enter online">
+          <span className={cn('min-w-[5.5rem] text-right text-sm font-semibold tabular-nums', b.entered && 'sensitive', b.entered ? 'text-ink' : 'text-ink-3')} title="What to enter online">
             {b.entered || (b.state === 'missing' ? '?' : '—')}
           </span>
         </div>
       </div>
       {open && (
         <div className="mt-1.5 ml-[4rem] text-[13px]">
-          <div className="text-ink-2">{b.basis}</div>
-          {b.paper && <div className="text-ink-3">On paper: {b.paper} (whole pounds, rounded as the form says).</div>}
-          {b.check && <div className="mt-0.5 text-warn-ink">{b.check}</div>}
-          {b.state === 'yours' && b.fromRecords !== undefined && b.fromRecords !== null && <div className="text-ink-3">Your records give {typeof b.fromRecords === 'number' ? formatMoneyPlain(b.fromRecords) : String(b.fromRecords)}.</div>}
+          <div className="text-ink-2">
+            <PrivateText rules>{b.basis}</PrivateText>
+          </div>
+          {b.paper && <div className="text-ink-3">On paper: <span className="sensitive">{b.paper}</span> (whole pounds, rounded as the form says).</div>}
+          {b.check && <div className="mt-0.5 text-warn-ink">
+              <PrivateText rules>{b.check}</PrivateText>
+            </div>}
+          {b.state === 'yours' && b.fromRecords !== undefined && b.fromRecords !== null && <div className="text-ink-3">Your records give <span className="sensitive tabular-nums">{typeof b.fromRecords === 'number' ? formatMoneyPlain(b.fromRecords) : String(b.fromRecords)}</span>.</div>}
           {b.notes.map((n, i) => (
             <div key={i} className="text-ink-3">
-              {n}
+              <PrivateText>{n}</PrivateText>
             </div>
           ))}
           <Trace trace={b.trace} />
@@ -416,7 +431,7 @@ function Working({ r }: { r: TaxReturnView }) {
   const poa = c.paymentsOnAccount;
   return (
     <Card title="How the tax is worked out" description="From the boxes above, in HMRC’s order: income rounded down to whole pounds box by box, each band’s tax to the penny." padded={false}>
-      <div className="overflow-x-auto border-t border-line px-5 py-3">
+      <TableScroll label="How the tax is worked out" className="border-t border-line px-5 py-3">
         <table className="w-full text-[13px] text-ink-2">
           <thead className="text-xs text-ink-3">
             <tr>
@@ -431,7 +446,11 @@ function Working({ r }: { r: TaxReturnView }) {
             {c.bandExtension > 0 && <Row label="Less pension contributions and Gift Aid, grossed up: adjusted net income" amount={c.adjustedNetIncome} sub />}
             <Row label={`Personal allowance${c.personalAllowance < c.personalAllowanceStandard ? ' (reduced)' : ''}`} amount={-c.personalAllowance} sub />
             <Row label="Taxable income" amount={c.taxableIncome} strong />
-            {c.bandExtension > 0 && <Row label={`Basic rate band widened by ${formatMoneyPlain(c.bandExtension)} to`} amount={c.basicRateLimit} sub />}
+            {c.bandExtension > 0 && <Row label={
+                  <>
+                    Basic rate band widened by <Money value={c.bandExtension} /> to
+                  </>
+                } amount={c.basicRateLimit} sub />}
             {lines(c.lines)}
             <Row label="Income tax charged" tax={c.incomeTaxCharged} strong />
             {lines(c.reducers)}
@@ -459,16 +478,16 @@ function Working({ r }: { r: TaxReturnView }) {
           </tbody>
         </table>
         <p className="mt-3 text-xs text-ink-3">
-          {poa.relevantAmount === 0 && c.codedOut > 0 && r.owed.withoutCoding.poa.reason === 'due'
+          <PrivateText rules>{poa.relevantAmount === 0 && c.codedOut > 0 && r.owed.withoutCoding.poa.reason === 'due'
             ? `Payments on account: none if HMRC collects the balance through your tax code; otherwise ${formatMoneyPlain(r.owed.withoutCoding.poa.first)} and ${formatMoneyPlain(r.owed.withoutCoding.poa.second)}, half each of the income tax left after tax taken off (${formatMoneyPlain(r.owed.withoutCoding.poa.relevantAmount)}).`
             : r.owed.withoutCoding.poa.reason === 'due'
               ? `Payments on account for ${nextYear(r.taxYear.label)}: half each of the income tax${c.class4 ? ' and Class 4' : ''} left after tax taken off (${formatMoneyPlain(r.owed.withoutCoding.poa.relevantAmount)}), since it is £1,000 or more and at least 20% of the year’s.`
               : r.owed.withoutCoding.poa.reason === 'mostly-at-source'
                 ? 'No payments on account: more than 80% of the income tax was taken off at source.'
-                : 'No payments on account: the income tax left after tax taken off is under £1,000.'}{' '}
+                : 'No payments on account: the income tax left after tax taken off is under £1,000.'}</PrivateText>{' '}
           Capital gains tax and student loan repayments never count towards them.
         </p>
-      </div>
+      </TableScroll>
     </Card>
   );
 }
@@ -482,7 +501,9 @@ function Checks({ r }: { r: TaxReturnView }) {
           <li key={k.label} className="flex gap-2">
             {k.ok ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-good-ink" /> : <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn-ink" />}
             <span>
-              <span className="font-medium text-ink">{k.label}.</span> <span className="text-ink-3">{k.detail}</span>
+              <span className="font-medium text-ink">{k.label}.</span> <span className="text-ink-3">
+                <PrivateText>{k.detail}</PrivateText>
+              </span>
             </span>
           </li>
         ))}
@@ -498,7 +519,7 @@ export function TaxReturn({ r }: { r: TaxReturnView }) {
       <ToDo r={r} />
       <Questions r={r} />
       <div className="flex items-center gap-2 pt-1 text-[13px] text-ink-3">
-        <CircleHelp className="size-4" />
+        <CircleHelp className="size-4 shrink-0" />
         <span>Each box shows what to type online (pounds and pence); open a box for where its figure came from, the paper figure, and to set your own.</span>
       </div>
       {r.pages.map((p) => (

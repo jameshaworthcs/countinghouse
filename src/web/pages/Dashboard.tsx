@@ -9,7 +9,7 @@ import { Meter, Sparkline } from '../components/charts/bars';
 import { ChartFrame, type LegendItem } from '../components/charts/common';
 import { TimeChart, type TimeSeries } from '../components/charts/TimeChart';
 import { TransactionList } from '../components/TransactionList';
-import { Badge, Button, Card, Callout, Delta, EmptyState, ErrorNote, Loading, Money, PageHeader, Segmented, Stat } from '../components/ui';
+import { Badge, Button, Card, Delta, EmptyState, ErrorNote, Loading, Money, PageHeader, Segmented, Stat } from '../components/ui';
 import { GoalsPanel } from '../components/Goals';
 import { EarmarksPanel } from '../components/Earmarks';
 import { InsightsPanel } from '../components/Intel';
@@ -208,7 +208,10 @@ function MonthlyPanel() {
           {due.slice(0, 5).map((i) => (
             <li key={i.accountId} className="flex items-center justify-between gap-2">
               <span className="truncate text-ink">{i.name}</span>
-              <Badge tone={i.status === 'overdue' || i.status === 'never' ? 'warn' : 'neutral'}>{i.want === 'statement' ? 'statement' : i.want === 'screenshot' ? 'screenshot' : 'balance'}</Badge>
+              <span className="shrink-0 text-xs text-ink-3">
+                {i.want}
+                {(i.status === 'overdue' || i.status === 'never') && <span className="font-medium text-warn-ink"> · {i.status === 'never' ? 'none yet' : 'overdue'}</span>}
+              </span>
             </li>
           ))}
           {due.length > 5 && <li className="text-ink-3">and {due.length - 5} more</li>}
@@ -394,9 +397,8 @@ export default function Dashboard() {
           </section>
 
           <Card title="Recent activity" actions={<Link to="/transactions" className="text-[13px] font-medium text-accent hover:underline">All transactions</Link>} padded={false}>
-            {recent.data?.items.length ? <TransactionList items={recent.data.items} compact /> : <EmptyState title="No transactions yet" />}
+            {recent.data?.items.length ? <TransactionList items={recent.data.items} compact /> : <EmptyState compact className="border-t border-line px-5 py-4" title="No transactions yet" />}
           </Card>
-          {data.demo && <Callout tone="neutral">You are looking at generated demo data. Your real data lives in <code>data/</code>.</Callout>}
         </div>
       )}
     </div>

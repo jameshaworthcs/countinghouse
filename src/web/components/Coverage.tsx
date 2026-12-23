@@ -6,7 +6,7 @@ import { addDays, diffDays, formatDate, formatSpan, today } from '../../shared/d
 import type { BalanceEvidence } from '../../shared/schema';
 import { api, useApiMutation } from '../lib/api';
 import { cn, formatMonth, money, plural } from '../lib/format';
-import { Button, Card, Dialog, Field, Input, StatusBadge, useToast } from './ui';
+import { Button, Card, Dialog, Field, Input, StatusBadge, useToast, TableScroll } from './ui';
 
 /** Sequential shade for the share of a month's days that have data. */
 const shade = (f: number) => (f <= 0 ? 'var(--panel-2)' : f < 0.5 ? 'var(--seq-2)' : f < 0.9 ? 'var(--seq-4)' : 'var(--seq-6)');
@@ -28,7 +28,7 @@ export function CoverageGrid({ cov, only }: { cov: CoverageResponse; only?: stri
   return (
     // Positioned, so the cells' screen-reader labels (absolutely placed) scroll with the grid
     // instead of widening the page on a phone.
-    <div className="relative overflow-x-auto">
+    <TableScroll label="Table">
       <table className="border-separate border-spacing-[2px] text-[12px]">
         <thead>
           <tr>
@@ -101,7 +101,7 @@ export function CoverageGrid({ cov, only }: { cov: CoverageResponse; only?: stri
         ))}
         {starred && <span>{only ? 'Covered from its first to its last transaction: there are no statements with dates to go by' : '* covered from its first to its last transaction (no import records)'}</span>}
       </div>
-    </div>
+    </TableScroll>
   );
 }
 

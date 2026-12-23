@@ -8,10 +8,11 @@ import { ChartFrame, SERIES } from '../components/charts/common';
 import { TimeChart, type TimeSeries } from '../components/charts/TimeChart';
 import { GoalsCard } from '../components/Goals';
 import { AssumptionsLink, InsightsPanel, SourceTag } from '../components/Intel';
-import { Badge, Callout, Card, Field, Input, Loading, Money, PageHeader, Segmented, Select, SortHeader, Stat, tableClasses } from '../components/ui';
+import { Badge, Callout, Card, Field, Input, Loading, Money, PageHeader, Segmented, Select, SortHeader, Stat, TableScroll, tableClasses } from '../components/ui';
 import { qs, useApi } from '../lib/api';
 import { cn, compact, money, pct } from '../lib/format';
 import { Sorted } from '../lib/sort';
+import { PrivateText, usePrivateTitle } from '../components/Private';
 
 const HORIZONS = [
   { value: '12', label: '1Y' },
@@ -71,6 +72,7 @@ const isInvest = (a: AccountParamsSummary) => a.bucket === 'market' || a.bucket 
 
 function AccountRow({ a }: { a: AccountParamsSummary }) {
   const [open, setOpen] = useState(false);
+  const hide = usePrivateTitle();
   const invest = isInvest(a);
   return (
     <>
@@ -107,7 +109,7 @@ function AccountRow({ a }: { a: AccountParamsSummary }) {
         <td className={cn(tableClasses.td, 'text-right')}>{invest ? <span className="tabular">{rate(a.volatility.value)}</span> : <span className="text-ink-3">—</span>}</td>
         <td className={cn(tableClasses.td, 'text-right')}>
           {invest ? (
-            <span className="inline-flex items-center justify-end gap-1.5" title={`Fund charges: ${a.fundFee.basis}\nPlatform: ${a.platformFee.basis}`}>
+            <span className="inline-flex items-center justify-end gap-1.5" title={hide(`Fund charges: ${a.fundFee.basis}\nPlatform: ${a.platformFee.basis}`)}>
               <span className="tabular">{rate(a.fundFee.value + a.platformFee.value)}</span>
               <SourceTag value={a.fundFee.source === 'fallback' ? a.platformFee : a.fundFee} />
             </span>
@@ -125,11 +127,11 @@ function AccountRow({ a }: { a: AccountParamsSummary }) {
               <div className="text-xs text-ink-3">{h.exposureBasis}</div>
             </td>
             <td className={cn(tableClasses.td, tableClasses.num, 'text-[13px]')}><Money value={h.value} decimals={0} /></td>
-            <td className={cn(tableClasses.td, 'text-right text-[13px] tabular-nums')} title={h.expectedReturn.basis}>
+            <td className={cn(tableClasses.td, 'text-right text-[13px] tabular-nums')} title={hide(h.expectedReturn.basis)}>
               {rate(h.expectedReturn.value)} <SourceTag value={h.expectedReturn} />
             </td>
-            <td className={cn(tableClasses.td, 'text-right text-[13px] tabular-nums')} title={h.volatility.basis}>{rate(h.volatility.value)}</td>
-            <td className={cn(tableClasses.td, 'text-right text-[13px] tabular-nums')} title={h.fundFee.basis}>
+            <td className={cn(tableClasses.td, 'text-right text-[13px] tabular-nums')} title={hide(h.volatility.basis)}>{rate(h.volatility.value)}</td>
+            <td className={cn(tableClasses.td, 'text-right text-[13px] tabular-nums')} title={hide(h.fundFee.basis)}>
               {rate(h.fundFee.value)} <SourceTag value={h.fundFee} />
             </td>
             <td className={tableClasses.td} />
@@ -146,6 +148,7 @@ function shortLabel(label: string): string {
 }
 
 export default function Projections() {
+  const hide = usePrivateTitle();
   const [months, setMonths] = useState<string>('120');
   const [adjust, setAdjust] = useState(0);
   const [units, setUnits] = useState<'real' | 'nominal'>('real');
@@ -175,13 +178,16 @@ export default function Projections() {
     return { dates, series, splitIndex };
   }, [p]);
 
+  // With nothing to project, one line says why: not each scenario in turn, above controls that change nothing.
+  const projecting = !p || p.series.length > 0;
+  const limiting = p?.scenarios[0]?.basis.limiting.slice(0, 3) ?? [];
   const milestones = [12, 24, 60, 120, 240, 480].filter((m) => m <= Number(months));
   const invest = p?.accounts.filter(isInvest) ?? [];
   const other = p?.accounts.filter((a) => !isInvest(a)) ?? [];
   return (
     <div>
       <PageHeader title="Projections" subtitle="Where your estate value heads if your income, spending and saving carried on, each account growing at its own rate" />
-      <div className="no-print mb-5 flex flex-wrap items-end gap-4">
+      <div className={cn('no-print mb-5 flex flex-wrap items-end gap-4', !projecting && 'hidden')}>
         <Field label="Horizon">
           <Segmented value={months} onChange={setMonths} options={HORIZONS.map((h) => ({ value: h.value, label: h.label }))} />
         </Field>
@@ -213,11 +219,13 @@ export default function Projections() {
         <Loading />
       ) : (
         <div className={cn('flex flex-col gap-5', q.isFetching ? 'opacity-70' : '')}>
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {p.scenarios.map((s, i) => (
-              <ScenarioCard key={s.id} s={s} color={colorOf(i)} />
-            ))}
-          </div>
+          {p.series.length > 0 && (
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {p.scenarios.map((s, i) => (
+                <ScenarioCard key={s.id} s={s} color={colorOf(i)} />
+              ))}
+            </div>
+          )}
 
           {p.series.length ? (
             <ChartFrame
@@ -233,18 +241,19 @@ export default function Projections() {
                 rows: (p.series[0]?.points ?? []).map((pt, i) => [formatDate(pt.date), ...p.series.flatMap((s) => [money(s.points[i]?.total ?? null, { decimals: 0 }), money(s.points[i]?.band.p10 ?? null, { decimals: 0 }), money(s.points[i]?.band.p90 ?? null, { decimals: 0 })])]),
               }}
             >
-              <TimeChart dates={chart.dates} series={chart.series} splitIndex={chart.splitIndex} endLabels height={340} ariaLabel="Projected estate value with ranges" />
+              <TimeChart dates={chart.dates} series={chart.series} splitIndex={chart.splitIndex} endLabels curve="smooth" height={340} ariaLabel="Projected estate value with ranges" />
             </ChartFrame>
           ) : (
             <Callout tone="neutral" title="Not enough data to project yet">
               A projection needs a month in which every account has data, so it sees a payday and the monthly bills. Import statements or exports for all your accounts covering the same month.
+              {limiting.length > 0 && ` Missing most: ${limiting.map((l) => `${l.name} (${l.missingDays} days)`).join(', ')}.`}
             </Callout>
           )}
 
           <div className={cn('grid gap-5', p.series.length ? 'lg:grid-cols-[1.2fr_1fr]' : '')}>
             {p.series.length > 0 && (
             <Card title="Milestones" description="Median, with the 80% range below it" padded={false}>
-              <div className="overflow-x-auto">
+              <TableScroll label="Milestones">
                 <table className={tableClasses.table}>
                   <thead>
                     <tr>
@@ -287,7 +296,7 @@ export default function Projections() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableScroll>
             </Card>
             )}
             <Card title="Today’s position">
@@ -316,16 +325,26 @@ export default function Projections() {
           <GoalsCard />
           <InsightsPanel page="projections" title="Agent notes on your plans" />
 
+          <Callout tone="neutral" title="How to read this">
+            <ul className="list-disc pl-4">
+              {p.notes.map((n) => (
+                <li key={n}>
+                  <PrivateText>{n}</PrivateText>
+                </li>
+              ))}
+            </ul>
+          </Callout>
+
           <Card title="What this assumes" description={<>Every value, where it came from, and whether you have overridden it. Change any of them on <AssumptionsLink />.</>} padded={false}>
             <div className="border-b border-line px-5 py-3">
               <div className="mb-2 text-xs font-medium text-ink-3">Across everything</div>
               <dl className="grid gap-x-6 gap-y-1.5 text-[13px] sm:grid-cols-2 xl:grid-cols-3">
                 {p.assumptions.map((a) => (
                   <div key={a.key} className="flex items-center justify-between gap-2">
-                    <dt className="text-ink-2" title={a.basis}>{a.label}</dt>
+                    <dt className="text-ink-2" title={hide(a.basis)}>{a.label}</dt>
                     <dd className="inline-flex items-center gap-1.5">
-                      <span className="tabular-nums font-medium text-ink">{formatAssumptionValue(a.key, a.value)}</span>
-                      {a.range && <span className="text-xs text-ink-3 tabular-nums">({formatAssumptionValue(a.key, a.range.low)}–{formatAssumptionValue(a.key, a.range.high)})</span>}
+                      <span data-public="true" className="tabular-nums font-medium text-ink">{formatAssumptionValue(a.key, a.value)}</span>
+                      {a.range && <span data-public="true" className="text-xs text-ink-3 tabular-nums">({formatAssumptionValue(a.key, a.range.low)}–{formatAssumptionValue(a.key, a.range.high)})</span>}
                       <SourceTag value={a} />
                     </dd>
                   </div>
@@ -335,7 +354,7 @@ export default function Projections() {
                 Combined portfolio: expected {rate(p.pool.mu)} a year {p.pool.muRange ? `(${rate(p.pool.muRange.low)}–${rate(p.pool.muRange.high)})` : ''}, volatility {rate(p.pool.sigma)}, charges {rate(p.pool.fee)}.
               </div>
             </div>
-            <div className="overflow-x-auto">
+            <TableScroll label="What this assumes">
               <Sorted rows={[...invest, ...other]} columns={{ name: { value: (a) => a.name }, value: { value: (a) => a.value }, expected: { value: (a) => (isInvest(a) ? a.expectedReturn.value : (a.interest ?? a.growth)?.value) }, volatility: { value: (a) => (isInvest(a) ? a.volatility.value : null) }, charges: { value: (a) => (isInvest(a) ? a.fundFee.value + a.platformFee.value : null) }, net: { value: (a) => a.netGrowth } }}>
                 {({ rows, sortProps }) => (
                   <table className={tableClasses.table}>
@@ -359,12 +378,12 @@ export default function Projections() {
                   </table>
                 )}
               </Sorted>
-            </div>
+            </TableScroll>
           </Card>
 
           {p.categories.length > 0 && (
             <Card title="If the last 3 months’ pace continued for a year" description="Annualised spending by group, next to the last 12 months, both from covered time" padded={false}>
-              <div className="overflow-x-auto">
+              <TableScroll label="If the last 3 months’ pace continued for a year">
                 <Sorted rows={p.categories} columns={{ name: { value: (c) => c.name }, recent: { value: (c) => c.recentAnnual }, lastYear: { value: (c) => c.lastYear }, diff: { value: (c) => c.recentAnnual - c.lastYear } }}>
                   {({ rows, sortProps }) => (
                     <table className={tableClasses.table}>
@@ -402,16 +421,9 @@ export default function Projections() {
                     </table>
                   )}
                 </Sorted>
-              </div>
+              </TableScroll>
             </Card>
           )}
-          <Callout tone="neutral" title="How to read this">
-            <ul className="list-disc pl-4">
-              {p.notes.map((n) => (
-                <li key={n}>{n}</li>
-              ))}
-            </ul>
-          </Callout>
         </div>
       )}
     </div>

@@ -258,7 +258,7 @@ export function TransactionList({ items, compact = false, showAccount = true }: 
                   {t.notes && <StickyNote className="ml-1 inline size-3" aria-label="Has notes" />}
                 </div>
               </div>
-              <Money value={t.amount} className={cn('shrink-0 text-sm font-medium', t.amount > 0 ? 'text-good-ink' : 'text-ink')} />
+              <Money value={t.amount} currency={t.currency} className={cn('shrink-0 text-sm font-medium', t.amount > 0 ? 'text-good-ink' : 'text-ink')} />
             </button>
           </li>
         ))}
@@ -294,7 +294,7 @@ function RuleFromTransaction({ tx, category, onDone }: { tx: Transaction; catego
   );
   if (!category || !similar.data) return null;
   return (
-    <div className="rounded-lg border border-line bg-panel-2 p-3">
+    <div className="border-t border-line pt-4">
       <div className="mb-2 flex items-center gap-2 text-[13px] font-medium text-ink">
         <Wand2 className="size-4 text-accent" /> Always categorise like this?
       </div>
@@ -311,6 +311,17 @@ function RuleFromTransaction({ tx, category, onDone }: { tx: Transaction; catego
     </div>
   );
 }
+
+/** Who or what gave a payment its category, in words. */
+const CATEGORISED_BY: Record<NonNullable<Transaction['categorisedBy']>, string> = {
+  user: 'you',
+  rule: 'a rule of yours',
+  builtin: 'the app’s list of known merchants',
+  bank: 'the bank’s own category',
+  ai: 'an agent',
+  transfer: 'its link as a transfer',
+  agreement: 'an agreement it is part of',
+};
 
 export function TransactionDrawer({ tx, onClose }: { tx: Transaction; onClose: () => void }) {
   const { cats, accountName, accountsById } = useAppData();
@@ -366,19 +377,19 @@ export function TransactionDrawer({ tx, onClose }: { tx: Transaction; onClose: (
   if (tx.place) detail.push(['Where', tx.place]);
   if (tx.merchant && Object.keys(tx.merchant).length) detail.push([tx.place ? 'Merchant, as printed' : 'Merchant', Object.values(tx.merchant).filter((v) => typeof v === 'string').join(' · ')]);
   if (tx.bankCategory) detail.push(["Bank's category", tx.bankCategory]);
-  if (tx.original) detail.push(['Original amount', money(tx.original.amount, { currency: tx.original.currency })]);
-  if (tx.fee) detail.push(['Fee', money(tx.fee)]);
-  if (tx.balanceAfter !== undefined) detail.push(['Balance after', <Money value={tx.balanceAfter} />]);
+  if (tx.original) detail.push(['Original amount', <Money value={tx.original.amount} currency={tx.original.currency} />]);
+  if (tx.fee) detail.push(['Fee', <Money value={tx.fee} currency={tx.currency} />]);
+  if (tx.balanceAfter !== undefined) detail.push(['Balance after', <Money value={tx.balanceAfter} currency={tx.currency} />]);
   if (tx.cardLast4) detail.push(['Card', `•••• ${tx.cardLast4}`]);
   if (tx.sourceId) detail.push(['Bank id', <span className="font-mono text-[12px]">{tx.sourceId}</span>]);
   if (other) detail.push(['Transfer with', <Link to={`/accounts/${other.id}`} className="inline-flex items-center gap-1 text-accent hover:underline"><Link2 className="size-3.5" />{other.name}</Link>]);
-  detail.push(['Categorised by', tx.categorisedBy ?? '—']);
+  detail.push(['Categorised by', tx.categorisedBy ? CATEGORISED_BY[tx.categorisedBy] : 'nothing yet']);
 
   return (
     <Drawer open onOpenChange={(o) => !o && onClose()} title={tx.payee ?? tx.description}>
       <div className="flex flex-col gap-5">
         <div>
-          <Money value={tx.amount} className={cn('text-[22px] font-semibold tracking-tight', tx.amount > 0 ? 'text-good-ink' : 'text-ink')} />
+          <Money value={tx.amount} currency={tx.currency} className={cn('text-[22px] font-semibold tracking-tight', tx.amount > 0 ? 'text-good-ink' : 'text-ink')} />
           <div className="mt-1">{categoryBadge(tx, cats.path(tx.category), marks)}</div>
         </div>
         <form
@@ -561,12 +572,12 @@ function CorrectSource({ tx, onDone }: { tx: Transaction; onDone: () => void }) 
     },
   });
   return (
-    <details className="rounded-lg border border-line">
-      <summary className="flex cursor-pointer items-center gap-1.5 px-3 py-2 text-[13px] font-medium text-ink-2">
+    <details className="border-t border-line">
+      <summary className="flex cursor-pointer items-center gap-1.5 pt-3 pb-1 text-[13px] font-medium text-ink-2">
         <PencilLine className="size-3.5" /> Correct a misread date, amount or description
       </summary>
       <form
-        className="flex flex-col gap-3 border-t border-line px-3 py-3"
+        className="flex flex-col gap-3 py-3"
         onSubmit={(e) => {
           e.preventDefault();
           save.mutate(undefined);

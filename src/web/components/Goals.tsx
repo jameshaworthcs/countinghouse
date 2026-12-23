@@ -11,7 +11,8 @@ import { GOAL_KINDS, type Goal } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money, pct } from '../lib/format';
-import { Button, Callout, Card, Checkbox, Dialog, EmptyState, Field, Input, Loading, Select, StatusBadge, Textarea, useToast } from './ui';
+import { PrivateText, usePrivateTitle } from './Private';
+import { Button, Callout, Card, Checkbox, Dialog, EmptyState, Field, Input, Loading, Money, Select, StatusBadge, Textarea, useToast } from './ui';
 
 const KIND_LABEL: Record<(typeof GOAL_KINDS)[number], string> = { savings: 'Savings', 'emergency-fund': 'Emergency fund', 'home-deposit': 'Home deposit' };
 const STATUS: Record<GoalProgress['status'], { tone: 'good' | 'warn' | 'info' | 'pending'; label: string } | null> = {
@@ -23,10 +24,10 @@ const STATUS: Record<GoalProgress['status'], { tone: 'good' | 'warn' | 'info' | 
 };
 
 /** Progress towards a goal: neutral, since how far along it is is not a status. */
-function GoalBar({ current, target }: { current: number; target: number | null }) {
+function GoalBar({ name, current, target }: { name: string; current: number; target: number | null }) {
   const ratio = target ? Math.min(1, Math.max(0, current / target)) : 0;
   return (
-    <div className="h-2.5 rounded-full" style={{ background: 'var(--seq-1)' }} role="meter" aria-valuemin={0} aria-valuemax={target ?? undefined} aria-valuenow={current}>
+    <div className="h-2.5 rounded-full" style={{ background: 'var(--seq-1)' }} role="meter" aria-label={name} aria-valuemin={0} aria-valuemax={target ?? undefined} aria-valuenow={current}>
       <div className="h-full rounded-full" style={{ width: `${ratio * 100}%`, background: 'var(--seq-5)' }} />
     </div>
   );
@@ -41,6 +42,7 @@ function reachText(g: GoalProgress): string | null {
 }
 
 function GoalRow({ g, full }: { g: GoalProgress; full: boolean }) {
+  const hide = usePrivateTitle();
   const status = STATUS[g.status];
   const reach = reachText(g);
   return (
@@ -62,21 +64,28 @@ function GoalRow({ g, full }: { g: GoalProgress; full: boolean }) {
           {g.targetDate && <> by {formatDate(g.targetDate)}</>}
         </span>
       </div>
-      <GoalBar current={g.current} target={g.target} />
+      <GoalBar name={g.name} current={g.current} target={g.target} />
       <div className="text-[13px] text-ink-2">
-        {g.target === null ? g.targetBasis : g.status === 'reached' ? `Reached: ${pct(g.share ?? 1, 0)} of the goal.` : reach}
-        {full && g.status === 'behind' && g.neededMonthly ? ` ${money(g.neededMonthly, { decimals: 0 })} a month more would reach it by ${formatDate(g.targetDate!)}.` : ''}
+        {g.target === null ? <PrivateText>{g.targetBasis}</PrivateText> : g.status === 'reached' ? `Reached: ${pct(g.share ?? 1, 0)} of the goal.` : reach}
+        {full && g.status === 'behind' && g.neededMonthly ? (
+          <>
+            {' '}
+            <Money value={g.neededMonthly} decimals={0} /> a month more would reach it by {formatDate(g.targetDate!)}.
+          </>
+        ) : null}
       </div>
       {full && (
         <div className="flex flex-col gap-0.5 text-[12px] text-ink-3">
-          {g.kind === 'emergency-fund' && g.target !== null && <span>{g.targetBasis}.</span>}
+          {g.kind === 'emergency-fund' && g.target !== null && <span>
+              <PrivateText>{g.targetBasis}</PrivateText>.
+            </span>}
           {g.atTargetDate && g.status !== 'reached' && (
             <span>
               On {formatDate(g.targetDate!)}: about <span className="sensitive">{money(g.atTargetDate.p50, { decimals: 0 })}</span> (80% range <span className="sensitive">{money(g.atTargetDate.p10, { decimals: 0 })}</span>–<span className="sensitive">{money(g.atTargetDate.p90, { decimals: 0 })}</span>)
             </span>
           )}
           {g.accounts.map((a) => (
-            <span key={a.accountId} title={a.monthlyBasis}>
+            <span key={a.accountId} title={hide(a.monthlyBasis)}>
               <Link to={`/accounts/${a.accountId}`} className="text-accent hover:underline">
                 {a.name}
               </Link>{' '}
@@ -88,11 +97,18 @@ function GoalRow({ g, full }: { g: GoalProgress; full: boolean }) {
               ) : (
                 ', nothing coming in recently'
               )}
-              {a.note ? ` · ${a.note}` : ''}
+              {a.note && (
+                <>
+                  {' '}
+                  · <PrivateText>{a.note}</PrivateText>
+                </>
+              )}
             </span>
           ))}
           {g.notes.filter((n) => !g.accounts.some((a) => a.note && n.endsWith(`${a.note}.`))).map((n) => (
-            <span key={n}>{n}</span>
+            <span key={n}>
+              <PrivateText>{n}</PrivateText>
+            </span>
           ))}
           {g.ownerNotes && <span className="italic">{g.ownerNotes}</span>}
         </div>

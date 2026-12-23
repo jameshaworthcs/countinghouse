@@ -10,11 +10,13 @@ import { AgreementsCard } from '../components/Agreements';
 import { BudgetsCard } from '../components/Budgets';
 import { InsightsPanel, SignalList } from '../components/Intel';
 import { TransactionList } from '../components/TransactionList';
-import { Badge, Callout, Card, EmptyState, Loading, Money, PageHeader, Segmented, Select, SortHeader, Stat, tableClasses } from '../components/ui';
+import { Badge, Callout, Card, EmptyState, Loading, Money, PageHeader, Segmented, Select, SortHeader, Stat, TableScroll, tableClasses } from '../components/ui';
 import { NotCounted } from '../components/NotCounted';
 import { qs, useApi } from '../lib/api';
 import { cn, formatDate, money, pct } from '../lib/format';
+import { usePrefs } from '../lib/prefs';
 import { Sorted } from '../lib/sort';
+import { PublicFigure } from '../components/Private';
 
 const CADENCE_ORDER = ['weekly', 'fortnightly', 'monthly', 'quarterly', 'annual'];
 
@@ -62,6 +64,7 @@ function ToCategoriseLink() {
 }
 
 export default function Spending() {
+  const { resolvedTheme } = usePrefs();
   const [period, setPeriod] = useState<Period>('3m');
   const [from, to] = periodRange(period);
   const [level, setLevel] = useState<'groups' | 'categories'>('groups');
@@ -124,7 +127,7 @@ export default function Spending() {
             />
             <Stat label="Per day" value={<Money value={s.dailyAverage} />} sub={s.coverage.days < s.coverage.totalDays ? `over the ${s.coverage.days} days with data` : 'average'} />
             <Stat label="Biggest category" value={s.groups[0]?.name ?? '—'} sub={s.groups[0] ? <span><Money value={s.groups[0].amount} decimals={0} /> · {pct(s.groups[0].share, 0)}</span> : undefined} />
-            <Stat label="Regular payments" value={<Money value={recurring.reduce((x, r) => x + r.monthlyCost, 0)} decimals={0} />} sub={`a month across ${recurring.length}`} />
+            <Stat label="Regular payments" value={recurring.length ? <Money value={recurring.reduce((x, r) => x + r.monthlyCost, 0)} decimals={0} /> : 'None yet'} sub={recurring.length ? `a month across ${recurring.length}` : undefined} />
           </div>
 
           <NotCounted of={s} />
@@ -219,7 +222,7 @@ export default function Spending() {
                   id: c.id,
                   label: c.name,
                   value: c.amount,
-                  note: c.amount === 0 && c.previous ? <span className="text-[12px] text-ink-3">was {money(c.previous, { decimals: 0 })}</span> : <ChangeNote change={c.change} />,
+                  note: c.amount === 0 && c.previous ? <span className="text-[12px] text-ink-3">was <Money value={c.previous} decimals={0} /></span> : <ChangeNote change={c.change} />,
                   sub: c.groupName ? c.groupName : undefined,
                 }))}
                 // A category with nothing this period opens its transactions from the earlier one.
@@ -234,7 +237,7 @@ export default function Spending() {
                       <tr>
                         <SortHeader label="Merchant" sort={sortProps('payee')} />
                         <SortHeader label="Visits" sort={sortProps('visits')} numeric />
-                        <SortHeader label="Average" sort={sortProps('average')} numeric />
+                        <SortHeader label="Average" sort={sortProps('average')} numeric className="hidden sm:table-cell" />
                         <SortHeader label="Total" sort={sortProps('total')} numeric />
                       </tr>
                     </thead>
@@ -246,7 +249,7 @@ export default function Spending() {
                             <div className="text-[12px] text-ink-3">{m.categoryName}</div>
                           </td>
                           <td className={cn(tableClasses.td, tableClasses.num)}>{m.count}</td>
-                          <td className={cn(tableClasses.td, tableClasses.num)}>
+                          <td className={cn(tableClasses.td, tableClasses.num, 'hidden sm:table-cell')}>
                             <Money value={m.average} />
                           </td>
                           <td className={cn(tableClasses.td, tableClasses.num, 'font-medium')}>
@@ -264,7 +267,7 @@ export default function Spending() {
           {s.heatmap.rows.length > 0 && s.heatmap.months.filter((_, i) => s.heatmap.rows.some((r) => (r.values[i] ?? 0) > 0)).length > 1 && (
             <ChartFrame
               title="Categories by month"
-              subtitle="Darker means more. Click a cell to see the transactions."
+              subtitle={`${resolvedTheme === 'dark' ? 'Lighter' : 'Darker'} means more, by rank, so one large bill does not flatten the rest. Click a cell to see the transactions.`}
               table={{ columns: ['Category', ...s.heatmap.months.map((m) => formatMonth(m, { short: true })), 'Total'], rows: s.heatmap.rows.map((r) => [r.name, ...r.values.map((v) => money(v, { decimals: 0 })), money(r.total, { decimals: 0 })]) }}
             >
               <Heatmap
@@ -290,7 +293,7 @@ export default function Spending() {
               <Card title="Small purchases">
                 <div className="text-[22px] font-semibold tracking-tight text-ink tabular-nums">{s.small.count.toLocaleString()}</div>
                 <div className="text-[13px] text-ink-3">
-                  purchases of {money(s.small.threshold, { decimals: 0 })} or less, adding up to <Money value={s.small.total} />
+                  purchases of <PublicFigure>{money(s.small.threshold, { decimals: 0 })}</PublicFigure> or less, adding up to <Money value={s.small.total} />
                 </div>
               </Card>
             )}
@@ -298,39 +301,51 @@ export default function Spending() {
 
           <Card title={<span className="inline-flex items-center gap-2"><Repeat className="size-4 text-ink-3" /> Regular payments and subscriptions</span>} description="Detected from repeating payments to the same payee" padded={false}>
             {s.recurring.length ? (
-              <div className="overflow-x-auto">
+              <TableScroll label="Regular payments">
                 <Sorted rows={s.recurring.slice(0, 40)} columns={{ payee: { value: (r) => r.payee }, cadence: { value: (r) => CADENCE_ORDER.indexOf(r.cadence), first: 'asc' }, amount: { value: (r) => r.typicalAmount }, monthly: { value: (r) => r.monthlyCost }, next: { value: (r) => (r.active ? r.nextDate : null) } }}>
                   {({ rows, sortProps }) => (
                     <table className={tableClasses.table}>
                       <thead>
                         <tr>
                           <SortHeader label="Payee" sort={sortProps('payee')} />
-                          <SortHeader label="How often" sort={sortProps('cadence')} />
-                          <SortHeader label="Amount" sort={sortProps('amount')} numeric />
-                          <SortHeader label="Per month" sort={sortProps('monthly')} numeric />
-                          <SortHeader label="Next" sort={sortProps('next')} />
-                          <th className={tableClasses.th} />
+                          <SortHeader label="How often" sort={sortProps('cadence')} className="hidden sm:table-cell" />
+                          <SortHeader label="Amount" sort={sortProps('amount')} numeric className="hidden sm:table-cell" />
+                          <SortHeader label="Per month" sort={sortProps('monthly')} numeric className="max-sm:pr-5" />
+                          <SortHeader label="Next" sort={sortProps('next')} className="hidden sm:table-cell" />
+                          <th className={cn(tableClasses.th, 'hidden sm:table-cell')}>
+                            <span className="sr-only">Price change</span>
+                          </th>
                         </tr>
                       </thead>
                       <tbody>
                         {rows.map((r) => (
-                          <tr key={r.key} className={r.active ? '' : 'opacity-50'}>
-                            <td className={tableClasses.td}>
+                          <tr key={r.key}>
+                            <td className={cn(tableClasses.td, !r.active && 'text-ink-3')}>
                               <div className="font-medium">{r.payee}</div>
-                              <div className="text-[12px] text-ink-3">{r.categoryName}</div>
+                              <div className="text-xs text-ink-3">{r.categoryName}</div>
+                              {/* On a phone the rest goes under its name, so the amount is never cut off. */}
+                              <div className="text-xs text-ink-3 sm:hidden">
+                                <Money value={r.typicalAmount} /> {r.cadence} · {r.active ? `next ${formatDate(r.nextDate, { year: false })}` : 'stopped?'}
+                              </div>
+                              {r.priceChange && r.priceChange.to > r.priceChange.from && (
+                                <div className="text-xs text-warn-ink sm:hidden">
+                                  <ArrowUpRight className="mr-0.5 inline size-3 align-[-1px]" aria-hidden />
+                                  Went up: was <Money value={r.priceChange.from} />
+                                </div>
+                              )}
                             </td>
-                            <td className={cn(tableClasses.td, 'capitalize')}>{r.cadence}</td>
-                            <td className={cn(tableClasses.td, tableClasses.num)}>
+                            <td className={cn(tableClasses.td, 'hidden capitalize sm:table-cell', !r.active && 'text-ink-3')}>{r.cadence}</td>
+                            <td className={cn(tableClasses.td, tableClasses.num, 'hidden sm:table-cell', !r.active && 'text-ink-3')}>
                               <Money value={r.typicalAmount} />
                             </td>
-                            <td className={cn(tableClasses.td, tableClasses.num, 'font-medium')}>
+                            <td className={cn(tableClasses.td, tableClasses.num, 'max-sm:pr-5', r.active ? 'font-medium' : 'text-ink-3')}>
                               <Money value={r.monthlyCost} />
                             </td>
-                            <td className={cn(tableClasses.td, 'tabular-nums whitespace-nowrap')}>{r.active ? formatDate(r.nextDate) : <span className="text-ink-3">stopped?</span>}</td>
-                            <td className={tableClasses.td}>
+                            <td className={cn(tableClasses.td, 'hidden tabular-nums whitespace-nowrap sm:table-cell')}>{r.active ? formatDate(r.nextDate) : <span className="text-ink-3">stopped?</span>}</td>
+                            <td className={cn(tableClasses.td, 'hidden sm:table-cell')}>
                               {r.priceChange && r.priceChange.to > r.priceChange.from && (
                                 <Badge tone="warn" icon={<ArrowUpRight className="size-3" />}>
-                                  was {money(r.priceChange.from)}
+                                  was <Money value={r.priceChange.from} />
                                 </Badge>
                               )}
                             </td>
@@ -340,9 +355,9 @@ export default function Spending() {
                     </table>
                   )}
                 </Sorted>
-              </div>
+              </TableScroll>
             ) : (
-              <EmptyState title="Nothing regular found yet">Needs at least three payments to the same payee.</EmptyState>
+              <EmptyState compact className="border-t border-line px-5 py-4" title="Nothing regular found yet">Needs at least three payments to the same payee.</EmptyState>
             )}
           </Card>
 

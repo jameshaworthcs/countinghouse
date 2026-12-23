@@ -12,7 +12,8 @@ import { fromMinor, toMinor } from '../../shared/money';
 import { VAT_TREATMENTS, type BooksCoding, type BooksLine, type Journal, type JournalInput, type JournalLine, type Rule, type VatTreatment } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn, matchWords } from '../lib/format';
-import { Badge, Button, Callout, Card, Checkbox, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberInput, Select, StatusBadge, tableClasses, useToast } from './ui';
+import { Badge, Button, Callout, Card, Checkbox, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberInput, Select, StatusBadge, TableScroll, tableClasses, useToast } from './ui';
+import { PublicFigure } from './Private';
 
 const KIND_LABELS: Record<LedgerKind, string> = { asset: 'Assets', liability: 'Liabilities', equity: 'Capital and reserves', income: 'Income', expense: 'Expenses' };
 const KINDS: LedgerKind[] = ['income', 'expense', 'asset', 'liability', 'equity'];
@@ -351,7 +352,7 @@ function CodingDialog({ companyId, row, vat, assets, onClose }: { companyId: str
           >
             Split it
           </Button>
-          {split && <span className={cn(left || lines.some((l) => !toMinor(l.amount ?? 0)) ? 'text-warn-ink' : 'text-good-ink')}>{left ? <>Left to code: {minorText(left)}</> : lines.some((l) => !toMinor(l.amount ?? 0)) ? 'A line of nothing: give it an amount or remove it.' : 'The lines add up to the payment.'}</span>}
+          {split && <span className={cn(left || lines.some((l) => !toMinor(l.amount ?? 0)) ? 'text-warn-ink' : 'text-good-ink')}>{left ? <>Left to code: <span className="sensitive">{minorText(left)}</span></> : lines.some((l) => !toMinor(l.amount ?? 0)) ? 'A line of nothing: give it an amount or remove it.' : 'The lines add up to the payment.'}</span>}
         </div>
         {row.side === 'paid-for' && (
           <div className="flex flex-col gap-1">
@@ -403,14 +404,15 @@ function RowsCard({ view, companyId }: { view: CompanyCodingResponse; companyId:
           <EmptyState title="No rows in these dates">Its accounts’ rows, and your rows marked as paid for it, are listed here.</EmptyState>
         </div>
       ) : (
-        <div className="relative overflow-x-auto">
+        <TableScroll label="Rows to code">
           <table className={tableClasses.table}>
             <thead>
               <tr>
-                <th className={tableClasses.th}>Date</th>
-                <th className={tableClasses.th}>Payment</th>
+                <th className={cn(tableClasses.th, 'hidden sm:table-cell')}>Date</th>
+                {/* On a phone these two are the first and the last, and line up with the title. */}
+                <th className={cn(tableClasses.th, 'max-sm:pl-5')}>Payment</th>
                 <th className={cn(tableClasses.th, 'hidden md:table-cell')}>Coded as</th>
-                <th className={cn(tableClasses.th, tableClasses.num)}>Amount</th>
+                <th className={cn(tableClasses.th, tableClasses.num, 'max-sm:pr-5')}>Amount</th>
                 <th className={cn(tableClasses.th, 'hidden sm:table-cell')}>
                   <span className="sr-only">Code</span>
                 </th>
@@ -419,10 +421,14 @@ function RowsCard({ view, companyId }: { view: CompanyCodingResponse; companyId:
             <tbody>
               {shown.map((r) => (
                 <tr key={r.id}>
-                  <td className={cn(tableClasses.td, 'whitespace-nowrap')}>{formatDate(r.date)}</td>
-                  <td className={tableClasses.td}>
+                  <td className={cn(tableClasses.td, 'hidden whitespace-nowrap tabular-nums sm:table-cell')}>{formatDate(r.date)}</td>
+                  <td className={cn(tableClasses.td, '[overflow-wrap:anywhere] max-sm:pl-5')}>
                     <div className="sensitive text-ink">{r.payee ?? r.description}</div>
-                    <div className="text-[12px] text-ink-3">{r.side === 'paid-for' ? `Paid by you · ${r.accountName}` : r.accountName}</div>
+                    <div className="text-xs text-ink-3">
+                      {/* On a phone the date goes under the payment, so the amount is never cut off. */}
+                      <span className="tabular-nums sm:hidden">{formatDate(r.date)} · </span>
+                      {r.side === 'paid-for' ? `Paid by you · ${r.accountName}` : r.accountName}
+                    </div>
                     <div className="mt-1 text-[12px] md:hidden">
                       <CodedAs r={r} />
                     </div>
@@ -438,8 +444,8 @@ function RowsCard({ view, companyId }: { view: CompanyCodingResponse; companyId:
                   <td className={cn(tableClasses.td, 'hidden md:table-cell')}>
                     <CodedAs r={r} />
                   </td>
-                  <td className={cn(tableClasses.td, tableClasses.num)}>
-                    <Money value={r.amount} className="sensitive" />
+                  <td className={cn(tableClasses.td, tableClasses.num, 'max-sm:pr-5')}>
+                    <Money value={r.amount} />
                   </td>
                   <td className={cn(tableClasses.td, 'hidden text-right sm:table-cell')}>
                     {!r.linked && (
@@ -459,7 +465,7 @@ function RowsCard({ view, companyId }: { view: CompanyCodingResponse; companyId:
               </Button>
             </div>
           )}
-        </div>
+        </TableScroll>
       )}
       {editing && <CodingDialog companyId={companyId} row={editing} vat={view.vat} assets={view.assets} onClose={() => setEditing(null)} />}
     </Card>
@@ -494,7 +500,7 @@ function LinksCard({ view, companyId }: { view: CompanyCodingResponse; companyId
   return (
     <Card
       title="Money between you and the company"
-      description="A loan of yours and the company’s row for it are the same money: linked, it posts once, through the company’s row, to your director’s loan. A fee taken on the way (up to 3% of yours, at least £1, at most £25) is the company’s bank charge."
+      description={<PublicFigure>A loan of yours and the company’s row for it are the same money: linked, it posts once, through the company’s row, to your director’s loan. A fee taken on the way (up to 3% of yours, at least £1, at most £25) is the company’s bank charge.</PublicFigure>}
       actions={
         open.some((s) => s.candidates.some((c) => c.exact)) ? (
           <Button size="sm" icon={<Wand2 className="size-3.5" />} loading={auto.isPending} onClick={() => auto.mutate(undefined)}>
@@ -522,7 +528,7 @@ function LinksCard({ view, companyId }: { view: CompanyCodingResponse; companyId
                 ))}
                 <div className="mt-1 flex flex-wrap gap-1.5 text-[12px] text-ink-3">
                   <Badge tone="muted">{l.setBy === 'auto' ? 'Linked by the app' : l.setBy === 'agent' ? 'Linked by a proposal' : 'Linked by you'}</Badge>
-                  {l.fee !== 0 && <span>Fee taken on the way: {minorText(l.fee)}</span>}
+                  {l.fee !== 0 && <span>Fee taken on the way: <span className="sensitive">{minorText(l.fee)}</span></span>}
                   {l.problem && <span className="text-warn-ink">Does not fit: {l.problem}</span>}
                 </div>
               </div>
@@ -556,7 +562,7 @@ function Suggestion({ s, onLink, busy }: { s: LinkSuggestion; onLink: (companyRo
                 {c.accountName}: {formatDate(c.date)} · <span className="sensitive">{c.description}</span> · <Money value={c.amount} className="sensitive" />
                 <span className="text-[12px] text-ink-3">
                   {' '}
-                  · {c.days} day{c.days === 1 ? '' : 's'} apart{c.fee ? <>, fee {minorText(c.fee)}</> : ''}
+                  · {c.days} day{c.days === 1 ? '' : 's'} apart{c.fee ? <>, fee <span className="sensitive">{minorText(c.fee)}</span></> : ''}
                 </span>
               </span>
               <Button size="sm" icon={<Link2 className="size-3.5" />} loading={busy} onClick={() => onLink(c.id)}>
@@ -673,7 +679,7 @@ function JournalDialog({ companyId, accounts, assets, initial, onClose }: { comp
           <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setLines((ls) => [...ls, { ...journalLineDraft(), amount: total ? fromMinor(-total) : undefined }])}>
             Add a line
           </Button>
-          <span className={total ? 'text-warn-ink' : 'text-good-ink'}>{total ? <>Out by {minorText(total)}</> : 'The lines add up to nothing.'}</span>
+          <span className={total ? 'text-warn-ink' : 'text-good-ink'}>{total ? <>Out by <span className="sensitive">{minorText(total)}</span></> : 'The lines add up to nothing.'}</span>
         </div>
         {save.error && <ErrorNote error={save.error} />}
       </div>
@@ -1008,7 +1014,7 @@ function PostingsCard({ ledger }: { ledger: CompanyLedgerResponse }) {
         </div>
       ) : !open ? null : (
         <>
-          <div className="relative overflow-x-auto">
+          <TableScroll label="No postings in these dates">
             <table className={tableClasses.table}>
               <thead>
                 <tr>
@@ -1035,7 +1041,7 @@ function PostingsCard({ ledger }: { ledger: CompanyLedgerResponse }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
           {pages > 1 && (
             <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-[12.5px] text-ink-3">
               <Button size="sm" variant="ghost" disabled={at === 0} onClick={() => setPage(at - 1)}>
@@ -1052,7 +1058,7 @@ function PostingsCard({ ledger }: { ledger: CompanyLedgerResponse }) {
           {ledger.totals.length > 0 && (
             <details className="border-t border-line">
               <summary className="cursor-pointer px-3 py-2.5 text-[12.5px] font-medium text-ink-2">By ledger, in these dates</summary>
-              <div className="relative overflow-x-auto">
+              <TableScroll label="Table">
                 <table className={tableClasses.table}>
                   <thead>
                     <tr>
@@ -1073,7 +1079,7 @@ function PostingsCard({ ledger }: { ledger: CompanyLedgerResponse }) {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableScroll>
             </details>
           )}
         </>

@@ -1,7 +1,7 @@
 // Monthly budgets on the Spending page: each against the month's spending, and an editor with
 // suggestions from your complete months (docs/FORMULAS.md §15).
 
-import { Plus, Trash2, Wallet } from 'lucide-react';
+import { Plus, Trash2, TriangleAlert, Wallet } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { BudgetLine, BudgetsResponse } from '../../shared/api';
 import { addMonths, formatMonth, monthKey, today } from '../../shared/dates';
@@ -10,24 +10,40 @@ import { api, qs, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money } from '../lib/format';
 import { BudgetMeter } from './charts/bars';
-import { Button, Callout, Card, Dialog, EmptyState, Input, Loading, Select, useToast } from './ui';
+import { PrivateText, usePrivateTitle } from './Private';
+import { Button, Callout, Card, Dialog, EmptyState, Input, Loading, Money, Select, useToast } from './ui';
 
 type Draft = { category: string; monthly: string; notes?: string };
 const ALL = '*';
 
 /** What a line says under its meter: what is left, how far over, or where it is heading. */
-function lineSub(l: BudgetLine, complete: boolean) {
-  if (l.status === 'over') return <span className="font-medium text-bad-ink">{money(-l.left, { decimals: 0 })} over</span>;
+function LineSub({ line: l, complete }: { line: BudgetLine; complete: boolean }) {
+  const hide = usePrivateTitle();
+  const alert = <TriangleAlert className="mr-1 inline size-3.5 shrink-0 align-[-2px]" aria-hidden />;
+  if (l.status === 'over')
+    return (
+      <span className="font-medium text-bad-ink">
+        {alert}
+        <Money value={-l.left} decimals={0} /> over
+      </span>
+    );
   if (l.status === 'pace' && l.projected !== null)
     return (
-      <span title={l.paceBasis ?? undefined}>
-        <span className="font-medium text-warn-ink">On pace for {money(l.projected, { decimals: 0 })}</span> · {money(l.left, { decimals: 0 })} left
+      <span title={hide(l.paceBasis ?? undefined)}>
+        <span className="font-medium text-warn-ink">
+          {alert}On pace for <Money value={l.projected} decimals={0} />
+        </span>{' '}
+        · <Money value={l.left} decimals={0} /> left
       </span>
     );
   return (
-    <span title={l.paceBasis ?? undefined}>
-      {money(l.left, { decimals: 0 })} {complete ? 'unspent' : 'left'}
-      {l.status === 'near' && !complete ? ' · nearly spent' : ''}
+    <span title={hide(l.paceBasis ?? undefined)}>
+      {l.status === 'near' && (
+        <span className="font-medium text-warn-ink">
+          {alert}Nearly {complete ? 'all ' : ''}spent ·{' '}
+        </span>
+      )}
+      <Money value={l.left} decimals={0} /> {complete ? 'unspent' : 'left'}
     </span>
   );
 }
@@ -35,6 +51,7 @@ function lineSub(l: BudgetLine, complete: boolean) {
 function BudgetEditor({ open, onOpenChange, suggestions }: { open: boolean; onOpenChange: (o: boolean) => void; suggestions: BudgetsResponse['suggestions'] }) {
   const { data, cats } = useAppData();
   const toast = useToast();
+  const hide = usePrivateTitle();
   const [rows, setRows] = useState<Draft[]>([]);
   useEffect(() => {
     if (open) setRows(data.budgets.map((b) => ({ category: b.category ?? ALL, monthly: String(b.monthly), ...(b.notes ? { notes: b.notes } : {}) })));
@@ -102,7 +119,7 @@ function BudgetEditor({ open, onOpenChange, suggestions }: { open: boolean; onOp
             <Select value={r.category} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, category: e.target.value } : x)))} aria-label="Budget for">
               {options(r.category)}
             </Select>
-            <Input value={r.monthly} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, monthly: e.target.value } : x)))} inputMode="decimal" placeholder={suggestionFor(r.category) ? String(suggestionFor(r.category)) : '£ a month'} aria-label="Monthly amount" className={cn(!(Number(r.monthly) > 0) && 'border-bad')} />
+            <Input value={r.monthly} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, monthly: e.target.value } : x)))} inputMode="decimal" placeholder={suggestionFor(r.category) ? String(suggestionFor(r.category)) : '£ a month'} aria-label="Monthly amount" className={cn('sensitive', !(Number(r.monthly) > 0) && 'border-bad')} />
             <button className="rounded p-1.5 text-ink-3 hover:bg-panel-2" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label="Remove budget">
               <Trash2 className="size-4" />
             </button>
@@ -114,14 +131,14 @@ function BudgetEditor({ open, onOpenChange, suggestions }: { open: boolean; onOp
           </Button>
         </div>
         {suggestions.filter((s) => !used.has(s.category ?? ALL)).length > 0 && (
-          <div className="mt-3 rounded-lg border border-line p-3">
-            <div className="mb-2 text-[12.5px] font-medium text-ink">From your last {suggestions[0]!.months} complete month{suggestions[0]!.months === 1 ? '' : 's'}</div>
+          <div className="mt-2 border-t border-line pt-3">
+            <div className="mb-2 text-[13px] font-medium text-ink">From your last {suggestions[0]!.months} complete month{suggestions[0]!.months === 1 ? '' : 's'}</div>
             <div className="flex flex-wrap gap-2">
               {suggestions
                 .filter((s) => !used.has(s.category ?? ALL))
                 .map((s) => (
-                  <Button key={s.category ?? ALL} size="sm" onClick={() => setRows([...rows, { category: s.category ?? ALL, monthly: String(s.suggested) }])} title={`Typically ${money(s.typical, { decimals: 0 })} a month (the median)`}>
-                    {s.name}: {money(s.suggested, { decimals: 0 })}
+                  <Button key={s.category ?? ALL} size="sm" onClick={() => setRows([...rows, { category: s.category ?? ALL, monthly: String(s.suggested) }])} title={hide(`Typically ${money(s.typical, { decimals: 0 })} a month (the median)`)}>
+                    {s.name}: <Money value={s.suggested} decimals={0} />
                   </Button>
                 ))}
             </div>
@@ -167,7 +184,7 @@ export function BudgetsCard() {
       {!b ? (
         <Loading />
       ) : b.lines.length === 0 ? (
-        <EmptyState title="No budgets yet">
+        <EmptyState compact title="No budgets yet">
           {b.suggestions.length
             ? `Set a monthly amount for all spending, a group or a category. Suggestions come from your last ${b.suggestions[0]!.months} complete month${b.suggestions[0]!.months === 1 ? '' : 's'}.`
             : 'Set a monthly amount for all spending, a group or a category. Once a month has data for every account, suggestions come from what you spent.'}
@@ -175,13 +192,13 @@ export function BudgetsCard() {
       ) : (
         <div className={cn('flex flex-col gap-4', q.isFetching && 'opacity-70')}>
           {b.note && (
-            <Callout tone="neutral" className="text-[12.5px]">
-              {b.note}
+            <Callout tone="neutral">
+              <PrivateText>{b.note}</PrivateText>
             </Callout>
           )}
           <div className="grid gap-x-8 gap-y-4 md:grid-cols-2">
             {b.lines.map((l) => (
-              <BudgetMeter key={l.category ?? '*'} label={l.name} spent={l.spent} budget={l.monthly} expected={b.complete ? null : l.expectedShare} status={l.status} sub={lineSub(l, b.complete)} />
+              <BudgetMeter key={l.category ?? '*'} label={l.name} spent={l.spent} budget={l.monthly} expected={b.complete ? null : l.expectedShare} status={l.status} sub={<LineSub line={l} complete={b.complete} />} />
             ))}
           </div>
         </div>

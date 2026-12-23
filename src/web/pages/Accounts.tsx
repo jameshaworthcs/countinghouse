@@ -11,6 +11,7 @@ import { DropZone } from '../components/Upload';
 import { useApi } from '../lib/api';
 import { cn, formatDate, money, timeAgo } from '../lib/format';
 import { wrapperColor } from '../lib/groups';
+import { PublicFigure } from '../components/Private';
 
 function Row({ a }: { a: AccountSummary }) {
   return (
@@ -47,7 +48,7 @@ function Row({ a }: { a: AccountSummary }) {
         ) : (
           <Money value={a.balance} currency={a.currency} className="text-sm font-semibold" />
         )}
-        {a.currency !== 'GBP' && a.balanceGBP !== null && <div className="text-xs text-ink-3 tabular-nums">{money(a.balanceGBP)}</div>}
+        {a.currency !== 'GBP' && a.balanceGBP !== null && <div className="text-xs text-ink-3 tabular-nums"><Money value={a.balanceGBP} /></div>}
         {a.estimated && <div className="text-xs text-ink-3">estimated</div>}
         {a.live && (
           <div className="text-xs text-ink-3">
@@ -76,7 +77,7 @@ export default function Accounts() {
       {fscs.map((f) => (
         <Callout key={f.group} tone={f.over ? 'warn' : 'neutral'} className="mb-4" title={f.over ? 'Above the FSCS limit' : 'Close to the FSCS limit'}>
           <ShieldAlert className="mr-1 inline size-3.5" />
-          {money(f.total, { decimals: 0 })} is held with {f.institutions.join(' / ')}, which share one banking licence. Deposits are protected up to {money(f.limit, { decimals: 0 })} per person per licence.
+          <Money value={f.total} decimals={0} /> is held with {f.institutions.join(' / ')}, which share one banking licence. Deposits are protected up to <PublicFigure>{money(f.limit, { decimals: 0 })}</PublicFigure> per person per licence.
         </Callout>
       ))}
       {q.data.length === 0 && !companies.data?.length ? (

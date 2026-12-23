@@ -3,13 +3,14 @@
 //   - SignalList: computed signals, each with the rule that produced it;
 //   - InsightsPanel: Claude's inferences, with confidence, model, date and the evidence they cite.
 
-import { Bot, Calculator, ExternalLink, ThumbsDown, ThumbsUp, X } from 'lucide-react';
+import { Bot, Calculator, CircleCheck, ExternalLink, Info, ThumbsDown, ThumbsUp, TriangleAlert, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Signal, SourcedValue } from '../../shared/api';
 import type { Insight, InsightPage } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn, formatDate } from '../lib/format';
+import { PrivateText, usePrivateTitle } from './Private';
 import { Badge, Card, type Tone } from './ui';
 
 const SOURCE_LABEL: Record<SourcedValue['source'], { label: string; tone: Tone; title: string }> = {
@@ -24,13 +25,21 @@ const SOURCE_LABEL: Record<SourcedValue['source'], { label: string; tone: Tone; 
 /** A small tag saying where a value came from; hover for the full basis. */
 export function SourceTag({ value, className }: { value: Pick<SourcedValue, 'source' | 'basis' | 'stale' | 'asOf'>; className?: string }) {
   const s = SOURCE_LABEL[value.source];
+  const hide = usePrivateTitle();
   return (
-    <span className={cn('inline-flex items-center gap-1', className)} title={`${s.title}. ${value.basis}${value.asOf ? ` (as of ${formatDate(value.asOf)})` : ''}`}>
+    <span className={cn('inline-flex items-center gap-1', className)} title={hide(`${s.title}. ${value.basis}${value.asOf ? ` (as of ${formatDate(value.asOf)})` : ''}`)}>
       <Badge tone={s.tone}>{s.label}</Badge>
       {value.stale && <Badge tone="warn">stale</Badge>}
     </span>
   );
 }
+
+/** What kind of signal it is, by its shape and its name as well as its colour. */
+const SIGNAL_ICON: Record<Signal['tone'], ReactNode> = {
+  warning: <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn-ink" role="img" aria-label="Worth a look" />,
+  good: <CircleCheck className="mt-0.5 size-4 shrink-0 text-good-ink" role="img" aria-label="Good news" />,
+  neutral: <Info className="mt-0.5 size-4 shrink-0 text-ink-3" role="img" aria-label="For information" />,
+};
 
 /** Computed signals: deterministic, each with its rule. */
 export function SignalList({ signals, empty }: { signals: Signal[]; empty?: ReactNode }) {
@@ -39,12 +48,16 @@ export function SignalList({ signals, empty }: { signals: Signal[]; empty?: Reac
     <ul className="flex flex-col gap-2.5">
       {signals.map((s) => (
         <li key={s.id} className="flex gap-2.5">
-          <span className={cn('mt-1.5 size-2 shrink-0 rounded-full', s.tone === 'warning' ? 'bg-[var(--warn)]' : s.tone === 'good' ? 'bg-[var(--good)]' : 'bg-[var(--ink-3)]')} aria-hidden />
+          {SIGNAL_ICON[s.tone]}
           <div className="min-w-0">
-            <div className="text-sm font-medium text-ink">{s.title}</div>
-            <div className="text-[13px] text-ink-3">{s.detail}</div>
+            <div className="text-sm font-medium text-ink">
+              <PrivateText>{s.title}</PrivateText>
+            </div>
+            <div className="text-[13px] text-ink-3">
+              <PrivateText>{s.detail}</PrivateText>
+            </div>
             <div className="mt-0.5 inline-flex items-center gap-1 text-xs text-ink-3" title="A computed signal: a fixed rule over your data, not an inference">
-              <Calculator className="size-3" aria-hidden /> {s.rule}
+              <Calculator className="size-3 shrink-0" aria-hidden /> <span data-public="true">{s.rule}</span>
             </div>
           </div>
         </li>
@@ -99,8 +112,12 @@ export function InsightsPanel({ page, accountId, title = 'Agent notes', empty, c
             <li key={i.id} className="py-3 first:pt-0 last:pb-0">
               <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-semibold text-ink">{i.title}</div>
-                  <p className="mt-0.5 text-[13px] whitespace-pre-line text-ink-2">{i.body}</p>
+                  <div className="text-sm font-semibold text-ink">
+                    <PrivateText>{i.title}</PrivateText>
+                  </div>
+                  <p className="mt-0.5 max-w-[65ch] text-[13px] whitespace-pre-line text-ink-2">
+                    <PrivateText>{i.body}</PrivateText>
+                  </p>
                   <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-3">
                     {i.confidence === 'low' ? <Badge tone="warn">low confidence</Badge> : <span>{i.confidence} confidence</span>}
                     <span>

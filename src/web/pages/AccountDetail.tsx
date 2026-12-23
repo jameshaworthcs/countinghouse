@@ -14,7 +14,7 @@ import { LinkedAccounts } from '../components/Handover';
 import { InsightsPanel } from '../components/Intel';
 import { TermsCard } from '../components/Terms';
 import { TransactionList } from '../components/TransactionList';
-import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Loading, Money, PageHeader, Select, SortHeader, Stat, Tabs, tableClasses, useToast } from '../components/ui';
+import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Loading, Money, PageHeader, Select, SortHeader, Stat, Tabs, TableScroll, tableClasses, useToast } from '../components/ui';
 import { NotCounted } from '../components/NotCounted';
 import { FilePickerButton } from '../components/Upload';
 import { api, qs, useApi, useApiMutation } from '../lib/api';
@@ -222,7 +222,7 @@ function LinkDirectorLoan({ accountId }: { accountId: string }) {
 function MovementsTable({ view }: { view: DirectorLoanView }) {
   if (!view.movements.length) return <EmptyState title="No movements yet">Mark a payment of yours as paid for the company or lent to it: open it on the Transactions page and choose “Your company”.</EmptyState>;
   return (
-    <div className="overflow-x-auto">
+    <TableScroll label="No movements yet">
       <table className={tableClasses.table}>
         <thead>
           <tr>
@@ -254,7 +254,7 @@ function MovementsTable({ view }: { view: DirectorLoanView }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   );
 }
 
@@ -421,7 +421,7 @@ export default function AccountDetail() {
         />
         <Stat label="Last updated" value={summary.asOf ? timeAgo(summary.asOf) : '—'} sub={summary.stale ? <span className="inline-flex items-center gap-1 text-warn-ink"><TriangleAlert className="size-3.5" /> needs new data</span> : 'up to date'} />
         {market && paidIn ? (
-          <Stat label="Paid in" value={<Money value={paidIn.amount} />} sub={summary.balance !== null ? <span>growth {money(summary.balance - paidIn.amount - (lastBal?.bonusToDate ?? 0))} ({pct((summary.balance - paidIn.amount - (lastBal?.bonusToDate ?? 0)) / Math.max(1, paidIn.amount + (lastBal?.bonusToDate ?? 0)))})</span> : undefined} />
+          <Stat label="Paid in" value={<Money value={paidIn.amount} />} sub={summary.balance !== null ? <span>growth <Money value={summary.balance - paidIn.amount - (lastBal?.bonusToDate ?? 0)} sign /> ({pct((summary.balance - paidIn.amount - (lastBal?.bonusToDate ?? 0)) / Math.max(1, paidIn.amount + (lastBal?.bonusToDate ?? 0)))})</span> : undefined} />
         ) : loan ? (
           <Stat label="Movements" value={loan.movements.length.toLocaleString()} sub={loan.movements[0] ? `latest ${formatDate(loan.movements[0].date)}` : 'none marked yet'} />
         ) : (
@@ -476,6 +476,7 @@ export default function AccountDetail() {
                 ...(market ? [{ id: 'snaps', label: 'Recorded value', color: 'var(--s1)', values: series.map((p) => (snapshotDates.has(p.date) ? p.value : null)), kind: 'line' as const, markers: true, quiet: true }] : []),
               ]}
               height={240}
+              curve={market ? 'straight' : 'step'}
               ariaLabel={`${account.name} balance over time`}
             />
           </ChartFrame>
@@ -531,7 +532,7 @@ export default function AccountDetail() {
       )}
       {tab === 'balances' && (
         <Card padded={false}>
-          <div className="overflow-x-auto">
+          <TableScroll label="No transactions">
             <Sorted rows={[...balances].reverse()} columns={{ date: { value: (b) => `${b.date} ${b.at && b.at.slice(0, 10) === b.date ? b.at.slice(11, 19) : '24'}`, first: 'desc' }, balance: { value: (b) => b.balance }, paidIn: { value: (b) => b.contributions }, source: { value: (b) => b.kind } }}>
               {({ rows, sortProps }) => (
                 <table className={tableClasses.table}>
@@ -575,12 +576,12 @@ export default function AccountDetail() {
                 </table>
               )}
             </Sorted>
-          </div>
+          </TableScroll>
         </Card>
       )}
       {tab === 'holdings' && latestHoldings && (
         <Card title={`Holdings on ${formatDate(latestHoldings.date)}`} padded={false}>
-          <div className="overflow-x-auto">
+          <TableScroll label="Table">
             <Sorted rows={latestHoldings.holdings} columns={{ name: { value: (h) => h.name }, units: { value: (h) => h.units }, price: { value: (h) => h.price }, value: { value: (h) => h.value }, weight: { value: (h) => h.value } }}>
               {({ rows, sortProps }) => (
                 <table className={tableClasses.table}>
@@ -623,7 +624,7 @@ export default function AccountDetail() {
                 </table>
               )}
             </Sorted>
-          </div>
+          </TableScroll>
         </Card>
       )}
       {tab === 'documents' && (

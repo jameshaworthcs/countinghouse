@@ -6,13 +6,13 @@
 import { ArrowLeft, ChevronDown, ChevronRight, CircleStop } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import type { SystemResponse } from '../../shared/api';
 import { actorName, type AuditEntry } from '../../shared/audit';
 import type { SessionDetail, SessionListResponse, SessionSearchResponse, SessionSummary, SessionTotalsResponse, SessionTotalsRow, TranscriptResponse } from '../../shared/sessions';
 import { when } from '../components/Audit';
-import { Badge, Button, Callout, Card, Checkbox, Field, Input, KeyValue, Loading, PageHeader, Select, StatusBadge, tableClasses, useDebounced } from '../components/ui';
+import { Badge, Button, Callout, Card, Checkbox, Field, Input, KeyValue, Loading, PageHeader, Select, StatusBadge, TableScroll, tableClasses, useDebounced } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn, fileSize, plural } from '../lib/format';
+import { useSystem } from '../lib/system';
 
 const KIND_NAMES: Record<SessionSummary['kind'], string> = { job: 'Agent job', reading: 'Import reading', reread: 'Read again', receipt: 'Receipt', ask: 'Question (Ask)', token: 'Agent with a token' };
 /** What a session belongs to, in a word. */
@@ -21,7 +21,7 @@ const ROLE_NAMES = { first: 'first reading', second: 'second reading (the check)
 const ENGINE_NAMES: Record<string, string> = { inference: 'Local model service (this machine)', 'claude-cli': 'Claude Code CLI', 'claude-api': 'Claude API', antigravity: 'Antigravity' };
 
 function useProviderNames(): Record<string, string> {
-  const sys = useApi<SystemResponse>(['system'], '/system');
+  const sys = useSystem();
   return useMemo(() => {
     const map: Record<string, string> = { ...ENGINE_NAMES };
     for (const p of sys.data?.providers ?? []) map[p.id] = p.label;
@@ -61,7 +61,7 @@ function Facts({ s }: { s: SessionSummary }) {
       {s.model && <span className="font-mono">{s.model}</span>}
       {s.promptVersion && <span className="font-mono">{s.promptVersion}</span>}
       {s.durationMs !== undefined && <span>{duration(s.durationMs)}</span>}
-      {s.costUsd !== undefined && <span className="tabular">{cost(s.costUsd)}</span>}
+      {s.costUsd !== undefined && <span className="sensitive tabular">{cost(s.costUsd)}</span>}
       {s.requests && (
         <span>
           {plural(s.requests.total, 'request')}
@@ -104,7 +104,7 @@ function Totals() {
       }
       padded={false}
     >
-      <div className="overflow-x-auto">
+      <TableScroll label="Totals">
         <table className={tableClasses.table}>
           <thead>
             <tr>
@@ -125,7 +125,7 @@ function Totals() {
                 <td className={num}>{r.sessions}</td>
                 <td className={num}>{r.failed || r.cancelled ? `${r.failed} / ${r.cancelled}` : ''}</td>
                 <td className={num}>{r.inputTokens || r.outputTokens ? `${r.inputTokens.toLocaleString()} / ${r.outputTokens.toLocaleString()}` : ''}</td>
-                <td className={num}>{r.costUsd ? cost(r.costUsd) : ''}</td>
+                <td className={cn(num, 'sensitive')}>{r.costUsd ? cost(r.costUsd) : ''}</td>
                 <td className={num}>{r.gpuMs ? duration(r.gpuMs) : ''}</td>
               </tr>
             ))}
@@ -135,12 +135,12 @@ function Totals() {
               <td className={num}>{sum('sessions')}</td>
               <td className={num}>{`${sum('failed')} / ${sum('cancelled')}`}</td>
               <td className={num}>{`${sum('inputTokens').toLocaleString()} / ${sum('outputTokens').toLocaleString()}`}</td>
-              <td className={num}>{cost(sum('costUsd'))}</td>
+              <td className={cn(num, 'sensitive')}>{cost(sum('costUsd'))}</td>
               <td className={num}>{duration(sum('gpuMs'))}</td>
             </tr>
           </tbody>
         </table>
-      </div>
+      </TableScroll>
     </Card>
   );
 }

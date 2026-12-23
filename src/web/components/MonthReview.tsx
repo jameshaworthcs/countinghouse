@@ -5,7 +5,7 @@
 // review before's lines to watch turned out.
 
 import { ArrowRight, Bot, Calculator, CalendarClock, Check, CircleHelp, ListChecks, ThumbsDown, ThumbsUp, TriangleAlert, Undo2, X } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { ActionsResponse, ActionView, CoverageResponse, MonthCategory, MonthLine, MonthSummary } from '../../shared/api';
 import { formatDate, formatMonth } from '../../shared/dates';
@@ -15,7 +15,8 @@ import { cn, money, pct, plural } from '../lib/format';
 import { MiniBars } from './charts/bars';
 import { EvidenceChips, EvidenceLinks } from './Intel';
 import { NotCounted } from './NotCounted';
-import { Badge, Button, Card, Dialog, EmptyState, Input, Loading, Money, Segmented, Select, StatusBadge, Textarea, tableClasses, useToast } from './ui';
+import { PrivateText, usePrivateTitle } from './Private';
+import { Badge, Button, Card, Dialog, EmptyState, Input, Loading, Money, Segmented, Select, StatusBadge, TableScroll, Textarea, tableClasses, useToast } from './ui';
 
 interface MonthJob {
   id: string;
@@ -90,7 +91,7 @@ export function MonthReviewCard() {
       padded={false}
     >
       {!month ? (
-        <EmptyState title="No complete month yet">A month shows here once every account has data for nearly all of its days.</EmptyState>
+        <EmptyState compact className="border-t border-line px-5 py-4" title="No complete month yet">A month shows here once every account has data for nearly all of its days.</EmptyState>
       ) : (
         // On a phone the review comes first: its verdict and actions, then the figures.
         <div className="grid border-t border-line lg:grid-cols-[1fr_1fr]">
@@ -125,6 +126,7 @@ function against(c: MonthCategory): string | undefined {
 }
 
 function Figures({ s }: { s: MonthSummary }) {
+  const hide = usePrivateTitle();
   const { lines: inLines } = s.moneyIn;
   const old = s.worth.accounts.filter((a) => a.oldValuation);
   const priced = s.worth.accounts.filter((a) => a.basis?.prices);
@@ -159,10 +161,12 @@ function Figures({ s }: { s: MonthSummary }) {
                   {i.label}
                   {i.parts.length > 0 && (
                     <div className="text-xs text-ink-3">
-                      {i.parts
-                        .slice(0, 4)
-                        .map((p) => `${p.name} ${money(p.amount, { decimals: 0, sign: i.parts.length > 1 })}`)
-                        .join(' · ')}
+                      {i.parts.slice(0, 4).map((p, n) => (
+                        <Fragment key={p.name}>
+                          {n > 0 && ' · '}
+                          {p.name} <Money value={p.amount} decimals={0} sign={i.parts.length > 1} />
+                        </Fragment>
+                      ))}
                       {i.parts.length > 4 && ` · and ${i.parts.length - 4} more`}
                     </div>
                   )}
@@ -196,7 +200,7 @@ function Figures({ s }: { s: MonthSummary }) {
             ]}
           />
         </div>
-        <div className="overflow-x-auto">
+        <TableScroll label="Spending by category">
           <table className={tableClasses.table}>
             <thead>
               <tr>
@@ -218,8 +222,8 @@ function Figures({ s }: { s: MonthSummary }) {
                   <td className={cn(tableClasses.td, tableClasses.num)}>
                     <Money value={c.amount} decimals={0} />
                   </td>
-                  <td className={cn(tableClasses.td, tableClasses.num, 'text-ink-3')} title={c.compared ? `${money(c.compared.low, { decimals: 0 })}–${money(c.compared.high, { decimals: 0 })} over ${plural(c.compared.months, 'month')}` : undefined}>
-                    {c.compared ? money(c.compared.median, { decimals: 0 }) : '–'}
+                  <td className={cn(tableClasses.td, tableClasses.num, 'text-ink-3')} title={hide(c.compared ? `${money(c.compared.low, { decimals: 0 })}–${money(c.compared.high, { decimals: 0 })} over ${plural(c.compared.months, 'month')}` : undefined)}>
+                    {c.compared ? <Money value={c.compared.median} decimals={0} /> : '–'}
                   </td>
                   <td className={cn(tableClasses.td, 'hidden sm:table-cell')}>
                     <MiniBars values={c.history.map((h) => ({ value: h.amount, faint: !h.complete }))} />
@@ -228,7 +232,7 @@ function Figures({ s }: { s: MonthSummary }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         <p className="mt-1 text-xs text-ink-3">
           Typical is the median of the complete months among the 12 before<span className="hidden sm:inline">; the bars are those 12 months, this one last</span>.
         </p>
@@ -236,7 +240,7 @@ function Figures({ s }: { s: MonthSummary }) {
 
       <details className="group">
         <summary className="cursor-pointer text-[13px] font-semibold text-ink">Money in and spending by kind</summary>
-        <div className="mt-1 overflow-x-auto">
+        <TableScroll label="Money in and spending by kind" className="mt-1">
           <table className={tableClasses.table}>
             <thead>
               <tr>
@@ -256,28 +260,32 @@ function Figures({ s }: { s: MonthSummary }) {
                   <tr key={`${title}-${l.id}`}>
                     <td className={tableClasses.td}>
                       {l.label}
-                      <div className="text-xs text-ink-3 sm:hidden">{typical(l)}</div>
+                      <div className="text-xs text-ink-3 sm:hidden">
+                        <PrivateText>{typical(l)}</PrivateText>
+                      </div>
                     </td>
                     <td className={cn(tableClasses.td, tableClasses.num)}>
                       <Money value={l.amount} decimals={0} />
                     </td>
-                    <td className={cn(tableClasses.td, 'hidden text-xs text-ink-3 sm:table-cell')}>{typical(l)}</td>
+                    <td className={cn(tableClasses.td, 'hidden text-xs text-ink-3 sm:table-cell')}>
+                      <PrivateText>{typical(l)}</PrivateText>
+                    </td>
                   </tr>
                 )),
               ])}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       </details>
 
       <ul className="flex flex-col gap-1.5 text-[13px] text-ink-2">
         {s.borrowed.length > 0 && (
           <li>
-            Borrowed: {s.borrowed.map((b) => `${money(Math.abs(b.amount))} ${b.payee} (${formatDate(b.date, { year: false })})`).join(', ')}.
+            Borrowed: <PrivateText>{s.borrowed.map((b) => `${money(Math.abs(b.amount))} ${b.payee} (${formatDate(b.date, { year: false })})`).join(', ')}</PrivateText>.
           </li>
         )}
-        {s.spending.scheduled.length > 0 && <li>Scheduled: {s.spending.scheduled.map((p) => `${p.payee} ${money(-p.amount, { decimals: 0 })}`).join(', ')}.</li>}
-        {s.spending.oneOffs.length > 0 && <li>One-offs: {s.spending.oneOffs.map((p) => `${p.payee} ${money(-p.amount, { decimals: 0 })}`).join(', ')}.</li>}
+        {s.spending.scheduled.length > 0 && <li>Scheduled: <PrivateText>{s.spending.scheduled.map((p) => `${p.payee} ${money(-p.amount, { decimals: 0 })}`).join(', ')}</PrivateText>.</li>}
+        {s.spending.oneOffs.length > 0 && <li>One-offs: <PrivateText>{s.spending.oneOffs.map((p) => `${p.payee} ${money(-p.amount, { decimals: 0 })}`).join(', ')}</PrivateText>.</li>}
         {priced.length > 0 && <li>Valued from their holdings at published prices on the day, an estimate: {priced.map((a) => a.name).join(', ')}.</li>}
         {old.length > 0 && <li className="text-warn-ink">Valued at another time, so their change isn’t the month’s: {old.map((a) => `${a.name}${a.basis ? ` (${formatDate(a.basis.date)})` : ''}`).join(', ')}.</li>}
         {(s.quality.uncategorisedSpendingShare ?? 0) > 0.05 && <li>Uncategorised: {pct(s.quality.uncategorisedSpendingShare ?? 0, 0)} of spending.</li>}
@@ -292,14 +300,14 @@ function Figures({ s }: { s: MonthSummary }) {
         )}
         {(s.quality.peopleToConfirm.count > 0 || s.quality.cashToConfirm.count > 0) && (
           <li>
-            {[s.quality.peopleToConfirm.count > 0 && `${plural(s.quality.peopleToConfirm.count, 'payment')} with people`, s.quality.cashToConfirm.count > 0 && `${money(s.quality.cashToConfirm.amount, { decimals: 0 })} of cash paid in`].filter(Boolean).join(' and ')} to confirm (
+            <PrivateText>{[s.quality.peopleToConfirm.count > 0 && `${plural(s.quality.peopleToConfirm.count, 'payment')} with people`, s.quality.cashToConfirm.count > 0 && `${money(s.quality.cashToConfirm.amount, { decimals: 0 })} of cash paid in`].filter(Boolean).join(' and ')}</PrivateText> to confirm (
             <Link to="/spending/categorise" className="text-accent hover:underline">
               To categorise
             </Link>
             ).
           </li>
         )}
-        {s.coming.length > 0 && <li>Coming in the 60 days after: {s.coming.map((c) => `${formatDate(c.date, { year: false })} ${c.direction === 'in' ? '+' : '−'}${money(c.amount, { decimals: 0 })} ${c.name}`).join(', ')}.</li>}
+        {s.coming.length > 0 && <li>Coming in the 60 days after: <PrivateText>{s.coming.map((c) => `${formatDate(c.date, { year: false })} ${c.direction === 'in' ? '+' : '−'}${money(c.amount, { decimals: 0 })} ${c.name}`).join(', ')}</PrivateText>.</li>}
       </ul>
     </div>
   );
@@ -310,7 +318,11 @@ function Figure({ label, value, sub, sign }: { label: string; value: number; sub
     <div>
       <div className="text-xs text-ink-3">{label}</div>
       <Money value={value} decimals={0} sign={sign} className="text-base font-semibold text-ink" />
-      {sub && <div className="text-xs text-ink-3">{sub}</div>}
+      {sub && (
+        <div className="text-xs text-ink-3">
+          <PrivateText>{sub}</PrivateText>
+        </div>
+      )}
     </div>
   );
 }
@@ -321,7 +333,9 @@ export function ReviewView({ review, compact = false, actions }: { review: Insig
   const short = (review.sections ?? []).reduce((n, x) => n + x.body.length, 0) <= 1600;
   return (
     <div className="flex flex-col gap-3">
-      <div className="text-[15px] leading-snug font-semibold text-ink">{review.title}</div>
+      <div className="text-[15px] leading-snug font-semibold text-ink">
+        <PrivateText>{review.title}</PrivateText>
+      </div>
       {actions}
       {review.keyPoints && review.keyPoints.length > 0 ? (
         <ol className="flex flex-col gap-2">
@@ -329,7 +343,7 @@ export function ReviewView({ review, compact = false, actions }: { review: Insig
             <li key={i} className="flex gap-2 text-[13px] text-ink-2">
               <span className="tabular mt-px w-4 shrink-0 text-ink-3">{i + 1}.</span>
               <span>
-                {k.text}
+                <PrivateText>{k.text}</PrivateText>
                 {k.evidence && k.evidence.length > 0 && !compact && (
                   <span className="ml-1.5 text-xs">
                     <EvidenceChips evidence={k.evidence} />
@@ -340,13 +354,15 @@ export function ReviewView({ review, compact = false, actions }: { review: Insig
           ))}
         </ol>
       ) : (
-        !review.sections && <p className={cn('text-[13px] whitespace-pre-line text-ink-2', compact && 'line-clamp-4')}>{review.body}</p>
+        !review.sections && <p className={cn('text-[13px] whitespace-pre-line text-ink-2', compact && 'line-clamp-4')}>
+            <PrivateText>{review.body}</PrivateText>
+          </p>
       )}
       {review.unchecked && review.unchecked.length > 0 && (
         <p className="flex items-start gap-1.5 text-xs text-warn-ink">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
           <span>
-            {plural(review.unchecked.length, 'figure')} in this review {review.unchecked.length === 1 ? 'isn’t' : 'aren’t'} in your data as the app has it: {review.unchecked.join(', ')}. Check {review.unchecked.length === 1 ? 'it' : 'them'} before relying on {review.unchecked.length === 1 ? 'it' : 'them'}.
+            {plural(review.unchecked.length, 'figure')} in this review {review.unchecked.length === 1 ? 'isn’t' : 'aren’t'} in your data as the app has it: <span className="sensitive">{review.unchecked.join(', ')}</span>. Check {review.unchecked.length === 1 ? 'it' : 'them'} before relying on {review.unchecked.length === 1 ? 'it' : 'them'}.
           </span>
         </p>
       )}
@@ -362,11 +378,15 @@ export function ReviewView({ review, compact = false, actions }: { review: Insig
         </p>
       )}
       {!compact && review.sections && review.sections.length > 0 && (
-        <div className="flex flex-col divide-y divide-line rounded-md border border-line">
+        <div className="flex flex-col divide-y divide-line border-y border-line">
           {review.sections.map((x, i) => (
-            <details key={x.id} open={short || i === 0} className="group px-3 py-2">
-              <summary className="cursor-pointer text-[13px] font-semibold text-ink">{x.heading}</summary>
-              <p className="mt-1 text-[13px] whitespace-pre-line text-ink-2">{x.body}</p>
+            <details key={x.id} open={short || i === 0} className="group py-2">
+              <summary className="cursor-pointer text-[13px] font-semibold text-ink">
+                <PrivateText>{x.heading}</PrivateText>
+              </summary>
+              <p className="mt-1 max-w-[65ch] text-[13px] whitespace-pre-line text-ink-2">
+                <PrivateText>{x.body}</PrivateText>
+              </p>
             </details>
           ))}
         </div>
@@ -376,7 +396,9 @@ export function ReviewView({ review, compact = false, actions }: { review: Insig
           <div className="mb-0.5 text-xs font-medium text-ink">What this rests on</div>
           <ul className="list-disc pl-5 text-xs text-ink-3">
             {review.caveats.map((c) => (
-              <li key={c}>{c}</li>
+              <li key={c}>
+                <PrivateText>{c}</PrivateText>
+              </li>
             ))}
           </ul>
         </div>
@@ -394,8 +416,13 @@ export function ReviewView({ review, compact = false, actions }: { review: Insig
                     {o.label}
                   </Badge>
                   <span>
-                    {f.watch}
-                    {f.note && !compact && <span className="text-ink-3"> · {f.note}</span>}
+                    <PrivateText>{f.watch}</PrivateText>
+                    {f.note && !compact && (
+                      <span className="text-ink-3">
+                        {' '}
+                        · <PrivateText>{f.note}</PrivateText>
+                      </span>
+                    )}
                   </span>
                 </li>
               );
@@ -408,7 +435,9 @@ export function ReviewView({ review, compact = false, actions }: { review: Insig
           <div className="mb-1 text-xs font-medium text-ink">To watch next month</div>
           <ul className="list-disc pl-5 text-[13px] text-ink-2">
             {review.watch.map((w) => (
-              <li key={w}>{w}</li>
+              <li key={w}>
+                <PrivateText>{w}</PrivateText>
+              </li>
             ))}
           </ul>
         </div>
@@ -445,7 +474,7 @@ function Feedback({ review, compact }: { review: Insight; compact: boolean }) {
           {review.feedback?.note ? 'Your note' : 'Add a note'}
         </button>
       </div>
-      {review.feedback?.note && !noting && <p className="text-[12px] text-ink-2">“{review.feedback.note}”</p>}
+      {review.feedback?.note && !noting && <p className="text-[12px] text-ink-2">“<PrivateText>{review.feedback.note}</PrivateText>”</p>}
       {noting && (
         <div className="flex flex-col gap-1.5">
           <Textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} rows={2} placeholder="What was right, wrong or missing: the next review reads it." aria-label="Your note on this review" />
@@ -538,7 +567,9 @@ function ReviewActions({ month, latest, review }: { month: string; latest: boole
           {asked.map((a) => (
             <li key={a.key} className="flex items-baseline gap-2">
               <ActionStateBadge a={a} />
-              <span>{a.what}</span>
+              <span>
+                <PrivateText>{a.what}</PrivateText>
+              </span>
             </li>
           ))}
         </ul>
@@ -605,13 +636,19 @@ function ActionRow({ a, month }: { a: ActionView; month: string }) {
   return (
     <li className="flex flex-col gap-1 py-2 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <Badge tone="muted">{ACTION_KIND[a.kind]}</Badge>
-        <span className="text-[13px] font-medium text-ink">{a.what}</span>
+        <span className="text-[13px] font-medium text-ink">
+          <PrivateText>{a.what}</PrivateText>
+        </span>
         <ActionStateBadge a={a} />
       </div>
-      <p className="text-[13px] text-ink-2">{a.why}</p>
+      <p className="max-w-[65ch] text-[13px] text-ink-2">
+        <PrivateText>{a.why}</PrivateText>
+      </p>
       <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
-        {a.lastMonth < month && <span>From {formatMonth(a.lastMonth)}’s review</span>}
+        <span>
+          {ACTION_KIND[a.kind]}
+          {a.lastMonth < month && ` · from ${formatMonth(a.lastMonth)}’s review`}
+        </span>
         {a.href && (
           <Link to={a.href} className="inline-flex items-center gap-0.5 text-accent hover:underline">
             Go there <ArrowRight className="size-3" aria-hidden />
@@ -645,9 +682,19 @@ function RecentRow({ a }: { a: ActionView }) {
     <li className="flex items-baseline gap-2 text-ink-2">
       <ActionStateBadge a={a} />
       <span className="min-w-0 flex-1">
-        {a.what}
-        {a.decision?.note && <span className="text-ink-3"> · “{a.decision.note}”</span>}
-        {a.closed && <span className="text-ink-3"> · {a.closed.reason}</span>}
+        <PrivateText>{a.what}</PrivateText>
+        {a.decision?.note && (
+          <span className="text-ink-3">
+            {' '}
+            · “<PrivateText>{a.decision.note}</PrivateText>”
+          </span>
+        )}
+        {a.closed && (
+          <span className="text-ink-3">
+            {' '}
+            · <PrivateText>{a.closed.reason}</PrivateText>
+          </span>
+        )}
       </span>
       <button type="button" className="inline-flex shrink-0 items-center gap-1 text-accent hover:underline" onClick={() => reopen.mutate(undefined)}>
         <Undo2 className="size-3" aria-hidden /> Reopen

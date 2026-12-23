@@ -11,6 +11,7 @@ import { useApi } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { formatDate, money } from '../lib/format';
 import { Badge, Card, Money, StatusBadge } from './ui';
+import { PrivateText } from './Private';
 
 const paidLink = (p: { accountId: string; date: string }) => `/transactions?accounts=${p.accountId}&period=custom&from=${p.date}&to=${p.date}`;
 
@@ -93,7 +94,7 @@ function AgreementBlock({ v }: { v: AgreementView }) {
             <Fragment key={o.transactionId}>
               {i > 0 && ', '}
               <Link to={paidLink(o)} className="sensitive tabular-nums hover:underline">
-                {money(o.amount)} on {formatDate(o.date)}
+                <Money value={o.amount} /> on {formatDate(o.date)}
               </Link>{' '}
               ({accountName(o.accountId)})
             </Fragment>
@@ -132,11 +133,11 @@ function AgreementBlock({ v }: { v: AgreementView }) {
             {a.details.map((d, i) => (
               <Fragment key={i}>
                 <dt className="text-ink-3">{d.label}</dt>
-                <dd className="text-ink-2">{d.value}</dd>
+                <dd className="text-ink-2"><PrivateText>{d.value}</PrivateText></dd>
               </Fragment>
             ))}
           </dl>
-          {a.notes && <p className="mt-1.5 text-ink-2">{a.notes}</p>}
+          {a.notes && <p className="mt-1.5 text-ink-2"><PrivateText>{a.notes}</PrivateText></p>}
           {a.source.importId && (
             <Link to={`/import/${a.source.importId}`} className="mt-1.5 inline-block text-accent hover:underline">
               The document
