@@ -5,7 +5,9 @@ import { line as d3line } from 'd3-shape';
 import { TriangleAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { cn, compact, money, pct } from '../../lib/format';
-import { ChartTooltip, SEQ, TooltipRow, useWidth } from './common';
+import { PublicFigure, usePrivateTitle } from '../Private';
+import { ChartTooltip, SEQ, SEQ_INK, TooltipRow, useWidth } from './common';
+import { heatSteps } from './scale';
 
 // ─── Columns ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -127,6 +129,7 @@ export function ColumnChart({
                   onPointerLeave={() => setHover(null)}
                   onClick={onSelect ? () => onSelect(i) : undefined}
                   style={{ cursor: onSelect ? 'pointer' : undefined }}
+                  role="img"
                   tabIndex={0}
                   onFocus={() => setHover(i)}
                   onBlur={() => setHover(null)}
@@ -188,47 +191,67 @@ export function BarList({ rows, color = 'var(--s1)', format = (v: number) => mon
 
 // ─── Heatmap ─────────────────────────────────────────────────────────────────────────────────────
 
-export function Heatmap({ columns, rows, format = (v: number) => compact(v), onSelect }: { columns: string[]; rows: { id: string; name: string; values: number[] }[]; format?: (v: number) => string; onSelect?: (rowId: string, col: number) => void }) {
-  const max = Math.max(1, ...rows.flatMap((r) => r.values));
-  const step = (v: number) => (v <= 0 ? -1 : Math.min(SEQ.length - 1, Math.floor((v / max) * SEQ.length)));
+/**
+ * Amounts by month as shades of one hue, by rank (`heatSteps`), with its own key: which way the
+ * shades run differs in dark mode. In whole pounds; the table view beside it has the same figures.
+ */
+export function Heatmap({ columns, rows, format = (v: number) => money(v, { decimals: 0 }), onSelect }: { columns: string[]; rows: { id: string; name: string; values: number[] }[]; format?: (v: number) => string; onSelect?: (rowId: string, col: number) => void }) {
+  const hide = usePrivateTitle();
+  const step = heatSteps(
+    rows.flatMap((r) => r.values),
+    SEQ.length,
+  );
   return (
-    <div className="scrollbar-thin overflow-x-auto">
-      <table className="w-full border-separate border-spacing-[2px] text-xs">
-        <thead>
-          <tr>
-            <th className="sticky left-0 bg-panel" />
-            {columns.map((c) => (
-              <th key={c} className="px-1 pb-1 text-center font-normal whitespace-nowrap text-ink-3">
-                {c}
+    <div>
+      <div className="scroll-cue scrollbar-thin relative overflow-x-auto" data-scroll-x>
+        <table className="w-full border-separate border-spacing-[2px] text-xs">
+          <thead>
+            <tr>
+              <th className="sticky left-0 bg-panel">
+                <span className="sr-only">Category</span>
               </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.id}>
-              <th scope="row" className="sticky left-0 max-w-[150px] truncate bg-panel pr-2 text-left font-normal whitespace-nowrap text-ink-2">
-                {r.name}
-              </th>
-              {r.values.map((v, i) => {
-                const s = step(v);
-                const dark = s >= 4;
-                return (
-                  <td
-                    key={i}
-                    title={`${r.name}, ${columns[i]}: ${money(v)}`}
-                    onClick={onSelect ? () => onSelect(r.id, i) : undefined}
-                    className={cn('sensitive tabular h-7 min-w-[52px] rounded-[3px] px-1 text-center', onSelect && v > 0 ? 'cursor-pointer hover:outline hover:outline-1 hover:outline-[var(--ink-3)]' : '')}
-                    style={{ background: s < 0 ? 'var(--panel-2)' : SEQ[s], color: s < 0 ? 'var(--ink-3)' : dark ? 'white' : 'var(--ink)' }}
-                  >
-                    {v > 0 ? format(v) : ''}
-                  </td>
-                );
-              })}
+              {columns.map((c) => (
+                <th key={c} scope="col" className="px-1 pb-1 text-center font-normal whitespace-nowrap text-ink-3">
+                  {c}
+                </th>
+              ))}
             </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <th scope="row" className="sticky left-0 max-w-[150px] truncate bg-panel pr-2 text-left font-normal whitespace-nowrap text-ink-2">
+                  {r.name}
+                </th>
+                {r.values.map((v, i) => {
+                  const s = step(v);
+                  const text = v > 0 ? <span className="sensitive tabular-nums">{format(v)}</span> : null;
+                  return (
+                    <td key={i} className="h-7 min-w-[52px] rounded-[3px] p-0 text-center" style={{ background: s < 0 ? 'var(--panel-2)' : SEQ[s], color: s < 0 ? 'var(--ink-3)' : SEQ_INK[s] }}>
+                      {onSelect && v > 0 ? (
+                        <button type="button" onClick={() => onSelect(r.id, i)} title={hide(`${r.name}, ${columns[i]}: ${money(v)}`)} className="h-7 w-full rounded-[3px] px-1 hover:outline hover:outline-1 hover:outline-[var(--ink-3)]">
+                          {text}
+                        </button>
+                      ) : (
+                        text
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="mt-2 flex items-center justify-end gap-1.5 text-xs text-ink-3" aria-hidden>
+        Less
+        <span className="inline-flex gap-[2px]">
+          {SEQ.map((c) => (
+            <span key={c} className="h-2.5 w-4 rounded-[2px]" style={{ background: c }} />
           ))}
-        </tbody>
-      </table>
+        </span>
+        More
+      </div>
     </div>
   );
 }
@@ -280,8 +303,11 @@ export function MiniBars({ values, width = 84, height = 22, color = 'var(--deemp
 
 // ─── Meter ───────────────────────────────────────────────────────────────────────────────────────
 
-/** A single ratio against a limit. The track is a lighter step of the same ramp. */
-/** Use of an allowance. `atLeast`: the data does not cover the whole period, so `used` is a minimum. */
+/**
+ * Use of an allowance: one ratio against a limit anyone can look up, on a track a lighter step of the
+ * same ramp. `atLeast`: the data does not cover the whole period, so `used` is a minimum. Its colour
+ * near and over the limit is always said in words too.
+ */
 export function Meter({ used, limit, label, sub, overLabel = 'Over the limit', atLeast = false }: { used: number; limit: number; label: ReactNode; sub?: ReactNode; overLabel?: string; atLeast?: boolean }) {
   const ratio = limit > 0 ? used / limit : 0;
   const over = used > limit;
@@ -292,22 +318,35 @@ export function Meter({ used, limit, label, sub, overLabel = 'Over the limit', a
         <span className="text-[13px] font-medium text-ink">{label}</span>
         <span className="text-xs text-ink-3">
           {atLeast && 'at least '}
-          <span className="sensitive tabular-nums font-semibold text-ink">{money(used, { decimals: 0 })}</span> of <span className="sensitive tabular-nums">{money(limit, { decimals: 0 })}</span>
+          <span className="sensitive tabular-nums font-semibold text-ink">{money(used, { decimals: 0 })}</span> of{' '}
+          <PublicFigure className="tabular-nums">{money(limit, { decimals: 0 })}</PublicFigure>
         </span>
       </div>
       <div className="h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--seq-1)' }} role="meter" aria-valuemin={0} aria-valuemax={limit} aria-valuenow={used} aria-label={typeof label === 'string' ? label : undefined}>
         <div className="h-full rounded-full" style={{ width: `${Math.min(100, ratio * 100)}%`, background: over ? 'var(--bad)' : near ? 'var(--serious)' : 'var(--seq-5)' }} />
       </div>
-      <div className="mt-1 flex items-center justify-between text-[12px] text-ink-3">
-        <span>{sub}</span>
+      <div className="mt-1 flex items-baseline justify-between gap-3 text-xs text-ink-3">
+        <span className="min-w-0">{sub}</span>
         {over ? (
-          <span className="inline-flex items-center gap-1 font-medium text-bad-ink">
-            <TriangleAlert className="size-3.5" /> {overLabel} by <span className="sensitive">{money(used - limit, { decimals: 0 })}</span>
+          <span className="inline-flex shrink-0 items-center gap-1 font-medium text-bad-ink">
+            <TriangleAlert className="size-3.5 shrink-0" aria-hidden /> {overLabel} by <span className="sensitive tabular-nums">{money(used - limit, { decimals: 0 })}</span>
           </span>
         ) : (
-          <span>
+          <span className="shrink-0 tabular-nums">
+            {near && (
+              <span className="mr-1 inline-flex items-center gap-1 font-medium text-warn-ink">
+                <TriangleAlert className="size-3.5 shrink-0" aria-hidden /> {used >= limit ? 'All used' : 'Nearly used'} ·
+              </span>
+            )}
             {atLeast && 'up to '}
-            <span className="sensitive tabular">{money(Math.max(0, limit - used), { decimals: 0 })}</span> left{atLeast ? '' : ` · ${pct(ratio, 0)}`}
+            <span className="sensitive">{money(Math.max(0, limit - used), { decimals: 0 })}</span> left
+            {/* Beside a limit anyone knows, the share gives the amount away: it is hidden with it. */}
+            {!atLeast && (
+              <>
+                {' '}
+                · <span className="sensitive">{pct(ratio, 0)}</span>
+              </>
+            )}
           </span>
         )}
       </div>
@@ -343,6 +382,7 @@ export function BudgetMeter({ spent, budget, expected, status, label, sub }: { s
 // ─── Part-to-whole bar ───────────────────────────────────────────────────────────────────────────
 
 export function AllocationBar({ parts }: { parts: { id: string; label: string; value: number; color: string }[] }) {
+  const hide = usePrivateTitle();
   const total = parts.reduce((s, p) => s + Math.max(0, p.value), 0);
   if (!total) return null;
   return (
@@ -351,7 +391,7 @@ export function AllocationBar({ parts }: { parts: { id: string; label: string; v
         {parts
           .filter((p) => p.value > 0)
           .map((p) => (
-            <div key={p.id} style={{ width: `${(p.value / total) * 100}%`, background: p.color }} title={`${p.label}: ${money(p.value)} (${pct(p.value / total)})`} />
+            <div key={p.id} style={{ width: `${(p.value / total) * 100}%`, background: p.color }} title={hide(`${p.label}: ${money(p.value)} (${pct(p.value / total)})`)} />
           ))}
       </div>
       <ul className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-2">

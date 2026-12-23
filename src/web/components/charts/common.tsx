@@ -10,6 +10,8 @@ import { SortHeader } from '../ui';
 /** Categorical slots, fixed order (never cycled). */
 export const SERIES = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s6)', 'var(--s7)', 'var(--s8)'];
 export const SEQ = ['var(--seq-1)', 'var(--seq-2)', 'var(--seq-3)', 'var(--seq-4)', 'var(--seq-5)', 'var(--seq-6)', 'var(--seq-7)'];
+/** The ink that reads on each step of `SEQ`, in either theme. */
+export const SEQ_INK = SEQ.map((_, i) => `var(--seq-ink-${i + 1})`);
 
 export function useWidth<T extends HTMLElement>(): [RefObject<T | null>, number] {
   const ref = useRef<T | null>(null);
@@ -135,7 +137,7 @@ export function DataTable({ table }: { table: TableView }) {
     columns,
   );
   return (
-    <div className="max-h-[420px] overflow-auto">
+    <div className="scrollbar-thin max-h-[420px] overflow-auto" data-scroll-x>
       <table className="w-full border-collapse text-[12.5px]">
         <thead className="sticky top-0 bg-panel">
           <tr>
