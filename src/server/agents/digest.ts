@@ -726,8 +726,8 @@ export function monthTransactionsFile(store: Store, analytics: Analytics, month:
   const lines: string[] = [];
   for (const t of store.transactions()) {
     if (t.date < from || t.date > to) continue;
-    // In pounds, as every figure in the digest; in its own currency, saying which, when that has no rate.
-    const pounds = gbpMinor(t, store.account(t.accountId), store.settings);
+    // In pounds (using FxBook dated rates when published), as every figure in the digest; in its own currency, saying which, when that has no rate.
+    const pounds = gbpMinor(t, store.account(t.accountId), store);
     lines.push(
       JSON.stringify({
         id: t.id,

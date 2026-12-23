@@ -140,7 +140,8 @@ Research record kinds (`ResearchDataSchemas` in `src/shared/schema.ts`):
 |---|---|---|
 | `instrument.facts` | instrumentId | OCF, transaction costs, allocation by class, regions, benchmark, launch date, distribution, risk indicator, fund size |
 | `instrument.performance` | instrumentId | annualised returns (1, 3, 5, 10 years, since launch), benchmark returns, calendar years, volatility, maximum drawdown |
-| `instrument.prices` | instrumentId | published prices on past days (closing prices, or a fund's daily price) in pounds, with the listing they are quoted on and the share class when another stands in: what values a holding between its valuations (FORMULAS.md §9) |
+| `instrument.prices` | instrumentId | published prices on past days (closing prices, or a fund's daily price) in pounds (or another currency when `fx.rates` covers those days), with the listing they are quoted on and the share class when another stands in: what values a holding between its valuations (FORMULAS.md §9) |
+| `fx.rates` | topic (`fx:<CCY>`) | published exchange rates on past days (`base` currency to `GBP`, pounds per unit, up to 5,000 points): used by `FxBook` so historical balances, prices, cash flow, and returns do not shift when today's manual rate in Settings changes (FORMULAS.md §2) |
 | `provider.rates` | institutionId | savings products: AER, variable, bonus and end date, conditions |
 | `provider.fees` | institutionId | platform fee tiers, cap, flat fee, which account types |
 | `market.outlook` | assetClass | a publisher's long-run expected return (nominal or real), range, volatility, horizon |

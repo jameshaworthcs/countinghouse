@@ -78,6 +78,10 @@ export function runProcess(
   },
 ): Promise<{ stdout: string; stderr: string; code: number | null }> {
   return new Promise((resolve, reject) => {
+    if (opts.signal?.aborted) {
+      reject(new Error('Cancelled'));
+      return;
+    }
     const child = spawn(bin, args, { cwd: opts.cwd, env: opts.env ?? process.env, stdio: [opts.input !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
     if (opts.input !== undefined) {
       child.stdin!.on('error', () => undefined);
@@ -101,7 +105,8 @@ export function runProcess(
       reject(new Error(reason));
     };
     const timer = setTimeout(() => kill(`Timed out after ${Math.round(opts.timeoutMs / 1000)}s`), opts.timeoutMs);
-    opts.signal?.addEventListener('abort', () => kill('Cancelled'), { once: true });
+    const onAbort = () => kill('Cancelled');
+    opts.signal?.addEventListener('abort', onAbort, { once: true });
     child.stdout!.setEncoding('utf8');
     child.stdout!.on('data', (d: string) => {
       if (!opts.onLine) return void (stdout += d);
@@ -111,6 +116,7 @@ export function runProcess(
     child.stderr!.on('data', (d: Buffer) => (stderr += d.toString('utf8')));
     child.on('error', (err) => {
       clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', onAbort);
       if (!settled) {
         settled = true;
         reject(err);
@@ -118,6 +124,7 @@ export function runProcess(
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', onAbort);
       if (opts.onLine) lines('', true);
       if (!settled) {
         settled = true;
