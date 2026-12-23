@@ -176,7 +176,7 @@ describe('figures in pounds', () => {
     expect(of({ periodStart: '2025-04-06', periodEnd: '2025-08-01', date: '2025-08-31' })).toEqual([{ currency: 'USD', from: 'dated', low: 0.7, high: 0.7, apart: 0, used: ['2025-08-01:0.7'] }]);
     expect(of({ date: '2025-08-31' })).toMatchObject([{ low: 0.6 }]);
     // Of a tax year and no day: its last, 217 days after the last rate, so at Settings'.
-    expect(of({ taxYear: '2025/26' })).toEqual([{ currency: 'USD', from: 'settings', low: 0.5, high: 0.5, apart: 0, used: [':0.5'] }]);
+    expect(of({ taxYear: '2025/26' })).toEqual([{ currency: 'USD', from: 'settings', low: 0.5, high: 0.5, apart: 0, used: ['2026-04-05:0.5'] }]);
     // Never after the tax year it is of, whenever it was issued.
     expect(figureDay({ taxYear: '2025/26', date: '2026-06-10' })).toBe('2026-04-05');
     expect(figureDay({ taxYear: '2025/26', periodEnd: '2026-04-30' })).toBe('2026-04-05');
@@ -244,10 +244,48 @@ describe('figures in pounds', () => {
     expect(selfAssessment(store, '2025/26').checklist.find((c) => c.id === 'exchange-rate-usd-dated')!.done).toBe(false);
   });
 
+  it('a day that moves onto the rate in Settings, or off it, asks again though that rate is the one you checked', async () => {
+    const s = await open();
+    await s.setSettings({ ...s.settings, fx: { USD: 0.75 } });
+    await s.setAccounts([acct('dollars', 'savings', 'USD')]);
+    await s.addTransactions([tx('dollars', '2025-09-30', 1000, { category: 'interest' }), tx('dollars', '2026-03-31', 1000, { category: 'interest' })], 'test');
+    const seen = () => {
+      const r = taxReturn(s, '2025/26', undefined, '2026-11-25')!;
+      return { box: r.pages.flatMap((p) => p.boxes).find((b) => b.key === 'TR3:2')!.value, asked: r.questions.filter((q) => q.key.startsWith('q:exchange-rate')) };
+    };
+    const done = () => selfAssessment(s, '2025/26').checklist.find((c) => c.id === 'exchange-rate-usd')!.done;
+    const checked = async () => {
+      const entries = Object.fromEntries(seen().asked.map((q) => [q.key, { value: true, updatedAt: stamp }]));
+      await s.setReturns([{ id: '2025-26', taxYear: '2025/26', entries, updatedAt: stamp }]);
+      expect(seen().asked.every((q) => q.state === 'answered')).toBe(true);
+      expect(done()).toBe(true);
+    };
+    const publish = (day: string, rate: number, at: string) => s.appendRecords('research', [rates('USD', [[day, rate]], at)], 'test: rates');
+    // None published: Settings' one rate for every day, and its question is of that alone.
+    expect(seen()).toMatchObject({ box: 1500, asked: [{ key: 'q:exchange-rate:USD:0.75' }] });
+    await checked();
+    // September goes at the first published, March (long after it) at Settings'.
+    await publish('2025-11-01', 0.82, '2026-06-01T00:00:00+00:00');
+    expect(seen().box).toBe(1570);
+    await checked();
+    // An older one is long before September, which now goes at Settings' too.
+    await publish('2025-07-01', 0.73, '2026-06-02T00:00:00+00:00');
+    expect(seen()).toMatchObject({ box: 1500, asked: [{ state: 'unanswered' }] });
+    expect(done()).toBe(false);
+    await checked();
+    // One that covers neither day changes nothing.
+    await publish('2025-06-01', 0.7, '2026-06-03T00:00:00+00:00');
+    expect(seen()).toMatchObject({ box: 1500, asked: [{ state: 'answered' }] });
+    // March has a rate of its own: only September is left at Settings'.
+    await publish('2026-03-30', 0.8, '2026-06-04T00:00:00+00:00');
+    expect(seen()).toMatchObject({ box: 1550, asked: [{ state: 'unanswered' }, { state: 'unanswered' }] });
+    expect(seen().asked.map((q) => q.key.replace(/[0-9a-f]{8}$/, '#'))).toEqual(['q:exchange-rate:USD:0.75-#', 'q:exchange-rate:USD:dated-#']);
+  });
+
   it('any figure that changes with a rate asks again: whatever the days of what is paid and published', async () => {
     const day = fc.integer({ min: 0, max: 420 }).map((d) => addDays('2025-03-20', d));
     await fc.assert(
-      fc.asyncProperty(fc.array(day, { minLength: 1, maxLength: 4 }), fc.option(day, { nil: undefined }), fc.uniqueArray(day, { minLength: 1, maxLength: 6 }), fc.nat(5), async (paid, issued, published, which) => {
+      fc.asyncProperty(fc.array(day, { minLength: 1, maxLength: 4 }), fc.option(day, { nil: undefined }), fc.uniqueArray(day, { minLength: 1, maxLength: 6 }), fc.oneof(fc.nat(5), day), async (paid, issued, published, change) => {
         const s = await open();
         await s.setSettings({ ...s.settings, fx: { USD: 0.5 } });
         await s.setAccounts([acct('dollars', 'savings', 'USD')]);
@@ -259,12 +297,14 @@ describe('figures in pounds', () => {
           return { value: r.pages.flatMap((p) => p.boxes).find((b) => b.key === 'TR3:2')!.value, keys: r.questions.filter((q) => q.key.startsWith('q:exchange-rate')).map((q) => q.key) };
         };
         const before = at();
-        await s.appendRecords('research', [rates('USD', [[published[which % published.length]!, 0.9]], '2026-07-01T00:00:00+00:00')], 'test');
+        // A rate recorded again, or one more on any day.
+        const changed = typeof change === 'number' ? published[change % published.length]! : change;
+        await s.appendRecords('research', [rates('USD', [[changed, 0.9]], '2026-07-01T00:00:00+00:00')], 'test');
         const after = at();
         if (after.value !== before.value) expect(after.keys).not.toEqual(before.keys);
-        else expect(after.keys).toEqual(before.keys);
+        else if (published.includes(changed)) expect(after.keys).toEqual(before.keys);
       }),
-      { numRuns: 25 },
+      { numRuns: 40 },
     );
   }, 60_000);
 

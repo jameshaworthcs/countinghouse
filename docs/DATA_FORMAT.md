@@ -280,7 +280,9 @@ never guessed.
   `taxWithheld` (Freetrade, Vanguard, AJ Bell), with the fund's name from the row where it prints no code.
 - Trading 212 prints a trade's rate as the price's currency for one of the account's and a dividend's the other
   way round. The way that makes the units, less the row's own charges and withheld tax, come to the money is
-  taken; a rate that fits neither way is left out. Pence are always 0.01 of a pound, whatever is printed.
+  taken; a rate that fits neither way is left out. Pence are always 0.01 of a pound, whatever is printed. With
+  tax withheld in a currency the row gives no rate for, the money cannot tell, so the way it prints a dividend's
+  is kept, and `tax` and `grossAmount` are left out.
 - A share given to you (`free-share`) is a `buy` with no money: `amount` 0 and no `grossAmount`, and its units at
   `unitPrice` are what it cost for tax.
 - Only an account that holds investments has trades (`holdsInvestments`): the migration fills them in on no
@@ -735,7 +737,8 @@ Assessment prep; FORMULAS.md §20). Optional: a missing file is no answers.
 | `updatedAt` | timestamp | |
 
 `q:exchange-rate:USD:0.75` is your answer to having checked what is in dollars, at that rate (FORMULAS.md
-§20, "Other currencies"); another rate has a question of its own.
+§20, "Other currencies"); another rate has a question of its own. With published rates the name goes on to say
+which rates or days it was of (`…:USD:dated-1a2b3c4d`).
 
 An entry wins over the records' figure for its box, as a category you set does. Keys are checked
 against the year's return when set: only a box or question it has, with a value of its kind.

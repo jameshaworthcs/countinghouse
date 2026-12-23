@@ -52,6 +52,33 @@ describe('a Trading 212 export row', () => {
     expect(dividend(8.61, 'USD', 'EUR', String(1 / 1.17), '2.6375')?.fxRate).toBeCloseTo(1.17, 6);
   });
 
+  describe('a dividend with tax withheld in a currency the row gives no rate for', () => {
+    const dividend = (cash: number, currency: string, price: Record<string, string>, tax: [string, string], rate = '1.17') =>
+      readTrade(t212(cash, { Action: 'Dividend (Dividend)', ISIN: 'DE000EXAMPL1', 'No. of shares': '10', 'Exchange rate': rate, 'Withholding tax': tax[0], 'Currency (Withholding tax)': tax[1], ...price }, { currency }));
+    const euro = { 'Price / share': '1', 'Currency (Price / share)': 'EUR' };
+    const pence = { 'Price / share': '100', 'Currency (Price / share)': 'GBX' };
+
+    it('in euros on an account in dollars, keeps its rate as it is printed', () => {
+      // €10 is $11.70, less 26.375% given in pounds: the $8.61 paid is nearer to €10 at the rate turned over.
+      const trade = dividend(8.61, 'USD', euro, ['2.43', 'GBP']);
+      expect(trade).toMatchObject({ fxRate: 1.17, units: 10, unitPrice: 1 });
+      // How much was withheld is not known in the row's money, so nor is what there was before it.
+      expect([trade?.tax, trade?.grossAmount]).toEqual([undefined, undefined]);
+      // None withheld is nothing to wonder about: the money still says which way round a rate is.
+      expect(dividend(11.7, 'USD', euro, ['0', 'GBP'], String(1 / 1.17))?.fxRate).toBeCloseTo(1.17, 6);
+    });
+
+    it('in pence on an account in euros, keeps it too, for a penny', () => {
+      // £10 is €11.70, less a fifth given in pounds. The rate printed may be for a pound, or for a penny.
+      expect(dividend(9.36, 'EUR', pence, ['2', 'GBP'])?.fxRate).toBeCloseTo(0.0117, 8);
+      expect(dividend(9.36, 'EUR', pence, ['2', 'GBP'], '0.0117')?.fxRate).toBeCloseTo(0.0117, 8);
+    });
+
+    it('in pence on an account in pounds, is at a hundredth of one', () => {
+      expect(dividend(8, 'GBP', pence, ['2.5', 'USD'])?.fxRate).toBe(0.01);
+    });
+  });
+
   it('finds the rate whichever way it is printed, whatever tax was withheld or fee charged', () => {
     fc.assert(
       fc.property(fc.integer({ min: 1, max: 5000 }), fc.integer({ min: 100, max: 90_000 }), fc.integer({ min: 30, max: 300 }).filter((r) => Math.abs(r - 100) > 8), fc.integer({ min: 0, max: 35 }), fc.constantFrom('Market buy', 'Market sell', 'Dividend (Dividend)'), fc.boolean(), fc.boolean(), (units, pence, percent, off, Action, asPrinted, own) => {

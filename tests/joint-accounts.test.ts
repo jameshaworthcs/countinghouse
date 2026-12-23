@@ -339,6 +339,31 @@ describe('what a share changes, and what it does not', () => {
     }
   });
 
+  it('a platform’s statement that names no account, with one of yours there joint and no payments, is to check in its box', async () => {
+    await store.setInstitutions([{ id: 'example-broker', name: 'Example Broker', kind: 'investment_platform' }]);
+    await store.setAccounts([acct('joint-broker', 'gia', { ownershipShare: 0.5, institutionId: 'example-broker' }), acct('mine', 'gia', { institutionId: 'example-broker' })]);
+    await store.addFigures([fig('dividends_paid', 2000, { label: 'Dividends', payer: 'Example Broker', periodStart: '2025-04-06', periodEnd: '2026-04-05' })], 'test');
+    const seen = () => {
+      const r = taxReturn(store, '2025/26', undefined, '2026-11-25')!;
+      return { box: r.pages.flatMap((p) => p.boxes).find((b) => b.key === 'TR3:4')!, blocks: r.readiness.blockers.some((b) => b.key === 'TR3:4'), notes: allowances(store, '2025/26', NOW).savings.notes.filter((x) => x.includes('names no account')) };
+    };
+    const doubt = 'Dividends from Example Broker (£2,000.00) names no account. It is counted as it is; if it is for joint-broker, held jointly, only your share of it is yours.';
+    expect(seen()).toMatchObject({ box: { value: 2000, state: 'check', check: doubt }, blocks: true, notes: [doubt] });
+    // Your own figure settles it.
+    await store.setReturns([{ id: '2025-26', taxYear: '2025/26', entries: { 'TR3:4': { value: 1000, updatedAt: stamp } }, updatedAt: stamp }]);
+    expect(seen()).toMatchObject({ box: { value: 1000 }, blocks: false });
+  });
+
+  it('nor is one surer in a currency with no rate, counted at what it paid into an account in pounds', async () => {
+    await store.setInstitutions([{ id: 'example-broker', name: 'Example Broker', kind: 'investment_platform' }]);
+    await store.setAccounts([acct('joint-broker', 'gia', { ownershipShare: 0.5, institutionId: 'example-broker' }), acct('mine', 'gia', { institutionId: 'example-broker' }), acct('everyday', 'current')]);
+    await store.addFigures([fig('dividends_paid', 2000, { label: 'Dividends', payer: 'Example Broker', periodStart: '2025-04-06', periodEnd: '2026-04-05', currency: 'EUR' })], 'test');
+    await store.addTransactions([tx('everyday', '2026-04-03', 1700, { category: 'dividends', description: 'EXAMPLE BROKER' })], 'test');
+    const r = taxReturn(store, '2025/26', undefined, '2026-11-25')!;
+    expect(r.pages.flatMap((p) => p.boxes).find((b) => b.key === 'TR3:4')).toMatchObject({ value: 1700, state: 'check', check: expect.stringContaining('names no account') as string });
+    expect(r.readiness.blockers.map((b) => b.key)).toContain('TR3:4');
+  });
+
   it('365 pennies of interest are £1.83 of yours at half and £1.22 at a third, wherever they are added up', async () => {
     for (const [ownershipShare, mine] of [[0.5, 1.83], [0.3333, 1.22]] as const) {
       const s = await open();

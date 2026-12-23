@@ -629,24 +629,29 @@ export function dividendsOf(store: Store, ty: TaxYear): Dividends {
   let minor = 0;
   /**
    * A document counts at its own rate, else by the credits it stands for, else not at all. `account`: the one
-   * it is about, whose share of it is yours; a voucher in your name alone is all yours.
+   * it is about, whose share of it is yours; a voucher in your name alone is all yours. `unclear`: what is
+   * not settled about whose it is.
    */
-  const count = (f: Figure, credited: Transaction[], account: Account | undefined, line: Omit<AllowanceLine, 'amount' | 'source'>) => {
+  const count = (f: Figure, credited: Transaction[], account: Account | undefined, line: Omit<AllowanceLine, 'amount' | 'source'>, unclear?: string) => {
     for (const t of credited) used.add(t.id);
     if (credited.length) held.set(f, credited);
     if (!hasRate(f)) {
       const worth = account ? mySumGbp(store, credited) : sumGbp(store, credited);
       if (!credited.some(rated)) left.figures.push(f);
-      else add(f, worth, credited, line, { rows: credited, figures: [], document: f });
+      else {
+        if (unclear) doubts.push(unclear);
+        add(f, worth, credited, line, { rows: credited, figures: [], document: f, ...(unclear ? { doubt: unclear } : {}) });
+      }
       return;
     }
     // Held against its payments whole, in the account's own money: turned into pounds or shared first, each
     // would be rounded, or at another day's rate, and they would no longer come to it.
     const payments = account && credited.length && f.currency === account.currency ? credited.map((t) => grossOf(store, t, account)) : [];
     const gross = payments.reduce((x, g) => x + g.own, 0);
-    const reading = account ? readJoint(account, [f], payments.length ? [ownMinor(credited), gross] : [], 'Dividends') : { yours: false };
-    if (reading.doubt) doubts.push(reading.doubt);
-    const said = { document: f, ...(reading.yours ? { yours: true } : {}), ...(reading.doubt ? { doubt: reading.doubt } : {}) };
+    const reading: JointReading = account ? readJoint(account, [f], payments.length ? [ownMinor(credited), gross] : [], 'Dividends') : { yours: false };
+    const doubt = unclear ?? reading.doubt;
+    if (doubt) doubts.push(doubt);
+    const said = { document: f, ...(reading.yours ? { yours: true } : {}), ...(doubt ? { doubt } : {}) };
     const byPayment = payments.length > 0 && account!.currency !== 'GBP' && fxBookOf(store).span(account!.currency) !== undefined && Math.abs((reading.yours ? applyShareMinor(gross, account) : gross) - toMinor(f.amount)) <= DOCUMENT_TOLERANCE;
     if (byPayment) return add(f, applyShareMinor(payments.reduce((x, g) => x + g.pounds, 0), account), credited, line, { rows: credited, figures: [], byPayment: true, ...said });
     return add(f, reading.yours ? figureGbp(store, f) : applyShareMinor(figureGbp(store, f), account), credited, line, { rows: [], figures: [f], ...said });
@@ -663,6 +668,7 @@ export function dividendsOf(store: Store, ty: TaxYear): Dividends {
     // A statement of an account's dividends for a period (a platform's annual tax pack) stands for
     // that account's dividend credits in it.
     let statementOf = forPeriod(f) ? statementAccountOf(store, f) : undefined;
+    let unclear: string | undefined;
     if (forPeriod(f) && !statementOf) {
       const owner = jointOwnerOf(store, f, gias, (a) => {
         const its = unused().filter((t) => t.accountId === a.id && t.date >= f.periodStart! && t.date <= f.periodEnd!);
@@ -672,7 +678,7 @@ export function dividendsOf(store: Store, ty: TaxYear): Dividends {
         unsure.push({ figure: f, why: owner.unsure, ...(hasRate(f) ? {} : { noRate: true }) });
         return;
       }
-      if (owner?.doubt && hasRate(f)) doubts.push(owner.doubt);
+      unclear = owner?.doubt;
       statementOf = owner?.account;
     }
     if (statementOf) {
@@ -683,11 +689,12 @@ export function dividendsOf(store: Store, ty: TaxYear): Dividends {
       return;
     }
     const day = f.periodEnd ?? f.date;
-    count(f, paid ? [paid] : [], figureAccount(store, f), {
+    const line = {
       label: withShareText(`${f.payer ?? f.label} (voucher${paid ? `, paid into ${store.account(paid.accountId)?.name ?? paid.accountId} on ${formatDate(paid.date)}` : ''})`, figureAccount(store, f)),
       ...(day ? { date: day } : {}),
       ...(paid ? { accountId: paid.accountId } : {}),
-    });
+    };
+    count(f, paid ? [paid] : [], figureAccount(store, f), line, unclear);
   };
   const byDay = (a: Figure, b: Figure) => (a.periodEnd ?? a.date ?? '').localeCompare(b.periodEnd ?? b.date ?? '');
   for (const f of store.figures.filter((x) => x.taxYear === ty.label && x.kind === 'dividends_paid' && !sheltered(store, x)).sort(byDay)) place(f, paidBy(f));

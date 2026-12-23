@@ -96,15 +96,18 @@ const FAR = 0.1;
  * dividend's the other way round, and a price in pence with a rate in pounds. `cash`: what each reading of the
  * rate would make of the units, with the row's own charges and withheld tax, against what moved. The usual way
  * is taken when it comes to that; else whichever does; and none when neither does, or a rate for the wrong
- * thing would be kept as the trade's.
+ * thing would be kept as the trade's. When tax was withheld in a currency the row gives no rate for
+ * (`taxUnknown`), the money falls short by an amount not known, which can make the wrong way look right: it
+ * tells pence from pounds and nothing more, and the usual way stands.
  */
-function ownRate(side: TradeSide, printed: number | undefined, pence: 'pounds' | 'abroad' | undefined, off: ((rate: number) => number) | undefined): number | undefined {
+function ownRate(side: TradeSide, printed: number | undefined, pence: 'pounds' | 'abroad' | undefined, off: ((rate: number) => number) | undefined, taxUnknown: boolean): number | undefined {
   // Pence are always a hundredth of a pound, whatever is printed beside them.
-  if (pence === 'pounds') return !off || off(0.01) <= FAR ? 0.01 : undefined;
+  if (pence === 'pounds') return !off || taxUnknown || off(0.01) <= FAR ? 0.01 : undefined;
   if (!printed || printed <= 0) return undefined;
   const usual = side === 'dividend' ? [printed, 1 / printed] : [1 / printed, printed];
-  const ways = pence ? [...usual, ...usual.map((r) => r / 100)] : usual;
-  const pick = !off ? usual[0]! : (ways.find((r) => off(r) <= CLOSE) ?? ways.map((r) => ({ r, off: off(r) })).sort((a, b) => a.off - b.off).find((x) => x.off <= FAR)?.r);
+  const read = taxUnknown ? usual.slice(0, 1) : usual;
+  const ways = pence ? [...read, ...read.map((r) => r / 100)] : read;
+  const pick = !off ? usual[0]! : (ways.find((r) => off(r) <= CLOSE) ?? ways.map((r) => ({ r, off: off(r) })).sort((a, b) => a.off - b.off).find((x) => taxUnknown || x.off <= FAR)?.r);
   return pick === undefined ? undefined : Number(pick.toPrecision(12));
 }
 
@@ -144,7 +147,7 @@ function fromTrading212(t: TradeRow, raw: Record<string, string>): Trade | undef
     // Within a penny is the money's own rounding.
     return Math.min(...ways.map((v) => Math.max(0, Math.abs(v - cash) - 1) / cash));
   };
-  const fxRate = abroad ? ownRate(side, col.number('Exchange rate'), priceCurrency === 'GBX' ? (t.currency === 'GBP' ? 'pounds' : 'abroad') : undefined, priced && beforeTax && cash > 0 ? off : undefined) : undefined;
+  const fxRate = abroad ? ownRate(side, col.number('Exchange rate'), priceCurrency === 'GBX' ? (t.currency === 'GBP' ? 'pounds' : 'abroad') : undefined, priced && beforeTax && cash > 0 ? off : undefined, total(['Withholding tax'], 1) === undefined) : undefined;
   const [fee, tax] = [total(T212_FEES, fxRate), total(T212_TAXES, fxRate)];
   const gross = priced && cash > 0 && fee !== undefined && tax !== undefined ? (side === 'buy' ? cash - fee - tax : cash + fee + tax) : undefined;
   return finish({

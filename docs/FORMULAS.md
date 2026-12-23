@@ -2048,7 +2048,9 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   for that rate, No leaves it to check, and another rate is asked about again. What was sold needs two rates, on
   the day it was bought and the day it was sold (HMRC's CG78310). The question says which kind of rate it was
   (§2, "Exchange rates"):
-  - the one rate in Settings, whatever its day (`q:exchange-rate:USD:0.75`);
+  - the one rate in Settings, whatever its day (`q:exchange-rate:USD:0.75`). Once the currency has published
+    rates, the question is of that rate and the days it stands in for (`…:0.75-1a2b3c4d`): a rate published
+    since can move a day onto it or off it, and that is asked about again;
   - published rates, each for the payment's own day, with the lowest and highest used, and how old the oldest
     was when it is more than 5 days (`q:exchange-rate:USD:dated-1a2b3c4d`);
   - the first published rate, for payments before it (`later-…`, said to be from after their day), or an old one

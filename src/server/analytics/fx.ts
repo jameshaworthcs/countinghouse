@@ -349,7 +349,7 @@ export interface RateUsed {
   high: number;
   /** The most days any of them is from the day it stands for. */
   apart: number;
-  /** Each one used, once: the day it is for (none in Settings) and the rate. */
+  /** Each one used, once: the day it is for (in Settings, the day it stood in for) and the rate. */
   used: string[];
 }
 
@@ -373,7 +373,7 @@ export function ratesUsed(store: RowSource, rows: readonly { accountId: string; 
       const r = book.rateOn(currency, date);
       if (!r || r.source === 'gbp') return [];
       const from = r.source === 'dated' ? 'dated' : !r.rateDate ? 'settings' : r.rateDate > date ? 'later' : 'older';
-      return [{ currency, from, low: r.rate, high: r.rate, apart: r.rateDate ? Math.abs(diffDays(r.rateDate, date)) : 0, used: [`${r.rateDate ?? ''}:${r.rate}`] }];
+      return [{ currency, from, low: r.rate, high: r.rate, apart: r.rateDate ? Math.abs(diffDays(r.rateDate, date)) : 0, used: [`${r.rateDate ?? date}:${r.rate}`] }];
     }),
   );
 }

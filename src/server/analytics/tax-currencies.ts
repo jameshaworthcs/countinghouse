@@ -13,7 +13,7 @@ import { shortHash } from '../fsutil';
 import type { Store } from '../store';
 import { dividendsOf, incomeRecords, interestBox, interestOf, type Records } from './allowances';
 import { dividendBoxes, foreignDividends } from './foreign-dividends';
-import { FX_RULES, mergeRates, ratesUsed, unconverted, type RateUsed } from './fx';
+import { FX_RULES, fxBookOf, mergeRates, ratesUsed, unconverted, type RateUsed } from './fx';
 import { employerYears, isPayslipFigure, jobSlug } from './sources';
 
 /** What a thing is to a return: income, sales of investments, or a figure that is neither (tax taken off, a relief, a loss). */
@@ -42,12 +42,14 @@ type Entries = Record<string, ReturnEntry>;
 
 /**
  * The rates a year's figures rest on. `set` names every rate of that currency and kind the year's records
- * use, settled by an answer of yours or not: so it changes when any of them does, and not as you answer.
+ * use, settled by an answer of yours or not: so it changes when any of them does, and not as you answer. For
+ * Settings' one rate it names the days it stood in for, since a published rate can move a day onto it or off
+ * it; with none published it stands for every day, and `set` is empty.
  */
 export type TaxRate = RateUsed & { set: string };
 
 /** The question that has you check a rate, and the rate (or the year's set of published ones) it was asked of: another is asked about again. */
-export const rateKey = (r: TaxRate): string => `q:exchange-rate:${r.currency}:${r.from === 'settings' ? r.low : `${r.from}-${r.set}`}`;
+export const rateKey = (r: TaxRate): string => `q:exchange-rate:${r.currency}:${r.from === 'settings' ? r.low : r.from}${r.set && `-${r.set}`}`;
 
 /** Everything in another currency the year's return rests on that you have not settled with a figure of your own (`entries`: none for what the records alone give). */
 export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = store.taxReturn(ty.label)?.entries ?? {}): TaxCurrencyItem[] {
@@ -123,7 +125,7 @@ export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = stor
   const childBenefitRows = store.accounts.filter((a) => a.currency !== 'GBP' && !ACCOUNT_TYPE_META[a.type].pension).flatMap((a) => store.transactions(a.id).filter((t) => inYear(t.date) && t.amount > 0 && /CHILD BENEFIT/i.test(t.description)));
   add({ id: 'child-benefit', what: 'Child Benefit', group: 'other', settle: 'enter it in pounds in TR 5', settled: no('q:child-benefit') || has('TR5:CB1') }, childBenefit.length ? { figures: childBenefit } : { rows: childBenefitRows });
   const all = mergeRates(inUse);
-  const setOf = (r: RateUsed) => shortHash('fx', ...all.filter((x) => x.currency === r.currency && x.from === r.from).flatMap((x) => x.used)).slice(0, 8);
+  const setOf = (r: RateUsed) => (r.from === 'settings' && !fxBookOf(store).span(r.currency) ? '' : shortHash('fx', ...all.filter((x) => x.currency === r.currency && x.from === r.from).flatMap((x) => x.used)).slice(0, 8));
   return out.map((i) => ({ ...i, rates: i.rates.map((r) => ({ ...r, set: setOf(r) })) }));
 }
 
