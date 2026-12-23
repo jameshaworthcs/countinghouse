@@ -231,7 +231,7 @@ describe('on Tax → Allowances', () => {
       await answers('2025/26', { [q]: true });
       const s = allowances(store, '2025/26', NOW).savings;
       expect(s.allowance, q).toBe(1000);
-      expect(s.notes.join(' '), q).toContain(`Not worked out, since there is income with no amount here: ${what}.`);
+      expect(s.notes.join(' '), q).toContain(`Not worked out, since not all of your income is settled: ${what}.`);
     }
     // Benefits paid in may be taxed (a State Pension): the same, until you say you had none; Child Benefit never is.
     await answers('2025/26', {});
@@ -268,7 +268,7 @@ describe('on Tax → Allowances', () => {
     const y = p.carryForward.find((c) => c.taxYear === '2024/25')!;
     expect(y).toEqual({ taxYear: '2024/25', unused: null, basis: 'The allowance for this year may have been tapered: its income is known only in part (at least £170,000). Import its P60 to settle it.' });
     // Its own page says the same of the year.
-    expect(pension('2024/25').notes.join(' ')).toContain('The tapered annual allowance may apply (down to £10,000): your pay for the year is known only in part (at least £170,000 of income)');
+    expect(pension('2024/25').notes.join(' ')).toContain('The tapered annual allowance may apply (down to £10,000) if the rest of your income takes you over the £200,000 threshold: your income is known only in part (at least £170,000). Import your P60 to settle it.');
     // 2025/26, with no pay known at all, is offered with the caveat in plain sight.
     expect(p.carryForward.find((c) => c.taxYear === '2025/26')!.unused).toBe(50_000);
     expect(p.notes.join(' ')).toContain('Your income for 2025/26 is not all known, so its allowance is taken as not tapered');
@@ -300,5 +300,63 @@ describe('on Tax → Allowances', () => {
     const note = 'If you have ever taken flexible income from a pension, only £10,000 a year can go into money purchase pensions after it (the money purchase annual allowance), with nothing carried forward. That is not known here, so it is not in these figures.';
     expect(pension().notes).toContain(note);
     expect(pension('2026/27', { flexiblyAccessedOn: '2025-11-03' }).notes).not.toContain(note);
+  });
+
+  // ─── Income there was that is not counted ──────────────────────────────────────────────────────
+
+  it('a Yes to property with no amount leaves what a year carried forward not known, and says what would settle it', async () => {
+    await store.addFigures([p60(120_000), paid(10_000, '2025/26')], 'test');
+    expect(left(pension())['2025/26']).toBe(50_000);
+    await answers('2025/26', { 'q:property': true });
+    const p = pension();
+    expect(p.carryForward.find((c) => c.taxYear === '2025/26')).toEqual({ taxYear: '2025/26', unused: null, basis: 'The allowance for this year may have been tapered: its income is not all known (at least £120,000, without income from property). Give the rest in pounds on its return, or add its exchange rate, to settle it.' });
+    // The year's own page says the same of itself.
+    expect(pension('2025/26').notes.join(' ')).toContain('The tapered annual allowance may apply (down to £10,000) if the rest of your income takes you over the £200,000 threshold: your income is not all known (at least £120,000, without income from property)');
+    // Its rent settles it.
+    await store.addFigures([fig('rental_income', 5000, '2025/26', { payer: 'Example Lettings' })], 'test');
+    expect(left(pension())['2025/26']).toBe(50_000);
+  });
+
+  it('a P60 in dollars with no exchange rate does too, until there is one', async () => {
+    await store.addFigures([fig('gross_pay', 300_000, '2025/26', { currency: 'USD', payer: 'Example Inc', label: 'W-2', periodStart: '2025-04-06', periodEnd: '2026-04-05' }), paid(10_000, '2025/26')], 'test');
+    expect(pension().carryForward.find((c) => c.taxYear === '2025/26')).toMatchObject({ unused: null, basis: expect.stringContaining('income in USD, which has no exchange rate') as string });
+    await store.setSettings({ ...store.settings, fx: { USD: 0.75 } });
+    expect(left(pension())['2025/26']).toBe(50_000);
+    // $400,000 at 0.75 is £300,000, and £10,000 from the employer: £25,000 less.
+    await store.addFigures([fig('gross_pay', 100_000, '2025/26', { currency: 'USD', payer: 'Example Second Inc', label: 'W-2', periodStart: '2025-04-06', periodEnd: '2026-04-05' })], 'test');
+    expect(left(pension())['2025/26']).toBe(25_000);
+  });
+
+  it('a year not certain “may have” used what earlier years left: it is never said to have', async () => {
+    await store.addFigures([paid(40_000, '2024/25'), p60(50_000, '2024/25'), paid(30_000, '2025/26'), p60(120_000)], 'test');
+    await answers('2025/26', { 'q:trusts': true });
+    const p = pension();
+    expect(p.carryForward.find((c) => c.taxYear === '2024/25')).toMatchObject({ unused: 0, basis: 'From pension statement totals; up to £20,000.00 of it may have been used by 2025/26' });
+    expect(p.notes.join(' ')).toContain('2025/26 may have gone over its own allowance and used up to £20,000.00 of 2024/25’s');
+  });
+
+  it('£9,000 paid in as Other income is not left out unsaid: only the Personal Savings Allowance until you say what it was', async () => {
+    await store.addFigures([p60(9000), interest(9570)], 'test');
+    expect(allowances(store, '2025/26', NOW).savings.allowance).toBe(9570);
+    await store.addTransactions([tx('saver', '2025-06-01', 4500, 'other-income', { description: 'EXAMPLE TENANT' }), tx('saver', '2025-12-01', 4500, 'other-income', { description: 'EXAMPLE TENANT' })], 'test');
+    const a = allowances(store, '2025/26', NOW);
+    expect(a.savings).toMatchObject({ interest: 9570, allowance: 1000 });
+    expect(a.savings.notes.join(' ')).toContain('Not worked out, since not all of your income is settled: £9,000.00 paid into your accounts as Other income, which may be taxed. Its questions on Self Assessment prep settle it.');
+    expect(a.taxBand.notes.join(' ')).toContain('£9,000.00 paid into your accounts as Other income');
+    // Said to be none of it taxed, it is not; given its amount, it counts.
+    await answers('2025/26', { 'q:other-income': false });
+    expect(allowances(store, '2025/26', NOW).savings.allowance).toBe(9570);
+    await answers('2025/26', { 'q:other-income': true, 'TR3:17': 9000 });
+    // £18,000 of other income: past the starting rate.
+    expect(allowances(store, '2025/26', NOW).savings.allowance).toBe(1000);
+  });
+
+  it('counts what was paid in as Other income towards a taper it could bring, and no further', async () => {
+    await store.addFigures([p60(190_000), paid(10_000, '2025/26')], 'test');
+    await store.addTransactions([tx('saver', '2025-06-01', 9000, 'other-income')], 'test');
+    // £199,000 at most: under the threshold.
+    expect(left(pension())['2025/26']).toBe(50_000);
+    await store.addTransactions([tx('saver', '2025-07-01', 90_000, 'other-income')], 'test');
+    expect(left(pension())['2025/26']).toBeNull();
   });
 });

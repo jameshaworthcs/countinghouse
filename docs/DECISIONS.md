@@ -3845,3 +3845,15 @@ has a test of the case it gave.
   guessed at with a set threshold.
 - **A figure is matched with what it is called.** Being strict costs some of the app's own figures their mark
   when an answer words them loosely. A figure wrongly marked as computed is worse.
+
+### After a second review (the same day)
+
+- **Foreign money is held back thing by thing**, not as one sum called income: Gift Aid and tax taken off
+  are no income, and each clears when you give its own figure. A box that lacks something is empty and to
+  check, where it had shown £0.00.
+- **A rate you have checked is an answer on the return**, kept with that rate, so a year with foreign money
+  can be ready. Considered: a tick for every rate at once (a changed rate would stay ticked).
+- **An ISA's or a pension's own interest and dividends count nowhere**, in pounds too: a certificate naming
+  one had counted as taxable.
+- **Income not settled makes a year's pension allowance uncertain**, since a Yes with no amount could be any
+  amount. Payments categorised Other income count as far as they go.

@@ -1082,7 +1082,12 @@ employer's form set up to pay into a pension account of yours, checked against t
     year says so beside its figure. An earlier year does not say what it left: £170,000 of take-home pay
     could be £320,755 before tax, an allowance of £29,623. The ledger below uses that least allowance, so
     what later years drew is never understated. When it could not, the year counts with a note that its
-    income is not all known.
+    income is not all known;
+  - **income not settled** (as for "Interest that is tax-free", below) makes the allowance uncertain in the
+    same way. Payments that may be taxed add what they come to to the most the income could be. Income with
+    no known amount (a Yes with no figure, or a currency with no exchange rate) could always bring a taper,
+    so the least allowance is the year's minimum. What an uncertain year drew from earlier ones is given as
+    "up to", since it may have drawn nothing.
 - **Carry-forward** (`pensionCarryForward`, a pure ledger in pence over the six years before):
   - each year uses its own allowance (tapered) first; what is over draws on the unused allowance of the
     3 years before, the **earliest first**; what is drawn is gone for later years. £40,000 paid in
@@ -1118,11 +1123,12 @@ employer's form set up to pay into a pension account of yours, checked against t
   Personal Savings Allowance alone counts, and a note says more may be tax-free.
 - Other income is every income the band below counts: "income not from savings or dividends", rent and
   pensions among it. £13,000 of pay and £10,000 of rent leave £1,000, so £5,500 of interest has £900 to pay.
-- Where there is income with no amount here (`otherIncomeOf`, `unknown`), only the Personal Savings
+- Where there is income not settled here (`otherIncomeOf`, `unknown`), only the Personal Savings
   Allowance counts, and the note says what it is: a Yes on the return to pensions or benefits, other
   income, property, work for yourself, a partnership, a trust or income from abroad with no figure for it;
-  benefits paid into your accounts other than Child Benefit (a State Pension is taxed, others are not),
-  until the return says there were none taxed; and income in a currency with no exchange rate.
+  payments into your accounts categorised Other income, and benefits other than Child Benefit (a State
+  Pension is taxed, others are not), until the return gives the amount taxed or says there was none; and
+  income in a currency with no exchange rate.
 
 **Personal Savings Allowance:**
 
@@ -1836,7 +1842,10 @@ and money in are §14's, through `flows`; every sum is in integer pence.
     minus or "less". So "Interest £412.50" is not money out of £412.50. Nor is a money-in value matched as
     spending, or spending as income.
   - The value it is called: a figure labelled net, balance, change or difference, average, net worth,
-    spendable or set aside is compared only with the values of that name (`METRICS`).
+    spendable or set aside is compared only with the values of that name (`METRICS`). Net worth is the
+    estate's total, not its assets; "net of refunds" is what was spent less refunds, not what was paid.
+  - What the result is about: the totals of `spending_by`, and of `compare` when it measures spending, are
+    never income or wages; those of `compare` on money in are never spending.
   - "£2k" is £2,000 and "£2 million" £2,000,000, to the penny; other letters joined to a number match
     nothing.
   - A date in a figure is matched with the result's dates, as a day, a month or a year. Digits after a
@@ -1874,16 +1883,28 @@ property, partnerships, trusts, residence, the Additional information pages, cry
 with no pay, foreign income other than platform dividends, the less common boxes, the Capital Gains
 page's computations and special rates) is shown as outside its coverage.
 
-**Other currencies** (`taxCurrencies`, `analytics/tax-currencies.ts`). For the year's taxable money in, sales
-in general investment and crypto accounts, and documents' figures:
+**Other currencies** (`taxCurrencies`, `analytics/tax-currencies.ts`). Each thing a return asks about is taken
+by itself: a job's pay and the tax taken off it (from the one source that counts, so never a payslip and a
+P60 both), take-home pay no document covers, interest, dividends, side income, rent, other income,
+benefits, sales, gains and losses, student loan repayments, pension contributions, Gift Aid and Child Benefit.
 
-- **With no exchange rate** they are in no box. Each currency is listed as missing (income, and sales), so
-  the return is not ready; the box they would be in is to check, not a nil; TR 2's question on capital gains
-  is open when sales may be over a limit. Self Assessment prep lists them under what may mean you need to
-  file, with the amounts in their own currency, and (interest alone apart) as income HMRC may need to hear
-  of, so the Overview's alerts say so too.
-- **With one**, they are in pounds at the one rate in Settings, whatever their day: "Check the exchange
-  rate" is listed, and noted beside each figure it is in.
+- **With no exchange rate** it is in no box. It is listed as missing, with its amount in its own currency
+  and what settles it, so the return is not ready. Its box (SA102 boxes 1 and 2, TR 3 boxes 2 and 4, SA108
+  box 24…) is to check and left empty, with a note: never a nil, nor £0.00. The Capital Gains page is there
+  to enter what sales raised, and TR 2's question on it is open until you do.
+  - What is counted another way is not left out: a dividend voucher a credit in pounds paid, a certificate
+    whose account's payments are counted. An account's payments and its certificate are one amount.
+  - Interest and dividends of an ISA or a pension are taxed nowhere, so they are in none of this, with a rate
+    or without (`sheltered`), and nor are an employer's pension contributions.
+- **With one**, it is in pounds at the one rate in Settings, whatever its day. A question asks whether you
+  have checked it (`q:exchange-rate:USD:0.75`): Yes settles it for that rate, No leaves it to check, and
+  another rate is asked about again. What was sold needs two rates, on the day it was bought and the day it
+  was sold (HMRC's CG78310).
+- **Your own figure in its box**, or your answer to its question, settles it: nothing is left out and no rate
+  is asked about.
+- Self Assessment prep notes the same beside each figure. Income and sales with no rate are among what may
+  mean you need to file, and (interest alone apart) what HMRC may need to hear of. Tax taken off, reliefs
+  and losses are not: they are no income.
 
 **Pages**:
 

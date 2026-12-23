@@ -10,6 +10,7 @@ import { addDays, diffDays, formatDate, formatSpan, maxDate, minDate, today, typ
 import { findInstitution } from '../../shared/institutions';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import { notCountedText } from '../../shared/not-counted';
+import { saFormsFor } from '../../shared/saforms';
 import type { Account, Figure, Transaction } from '../../shared/schema';
 import {
   ageOn,
@@ -309,46 +310,69 @@ const forPeriod = (f: Pick<Figure, 'periodStart' | 'periodEnd'>) => Boolean(f.pe
 /** Interest in a general investment account: income in it worded as interest, not as a dividend. */
 const giaInterest = (t: Transaction) => t.category === 'investment-income' && t.amount > 0 && /INTEREST/i.test(t.description) && !DIVIDEND_WORDING.test(t.description);
 
+/** The rows and documents' figures a total rests on. */
+export interface Records {
+  rows: Transaction[];
+  figures: Figure[];
+}
+
+/** A figure about an ISA or a pension: its interest and dividends are not taxed, so they are in no figure here. */
+const sheltered = (store: Pick<Store, 'account'>, f: Figure): boolean => {
+  const meta = f.accountId ? ACCOUNT_TYPE_META[store.account(f.accountId)?.type ?? 'current'] : undefined;
+  return Boolean(meta && (meta.isa || meta.pension || meta.taxFreeInterest));
+};
+
 /**
  * Interest outside ISAs and pensions in the tax year, in pence, with where it came from (FORMULAS.md
  * §11). `needDays`: the accounts with no interest statement for the year, whose data must cover it.
+ * `counted`: what it rests on. `left`: what is in none of it, for want of an exchange rate, each once: an
+ * account's statement stands for its rows there too, and a statement whose account's rows are counted is
+ * not missing.
  */
-export function interestOf(store: Store, ty: TaxYear): { minor: number; lines: AllowanceLine[]; needDays: Account[] } {
-  const taxable = store.accounts.filter((a) => !ACCOUNT_TYPE_META[a.type].taxFreeInterest);
-  const { minor, lines } = sumCategory(store, taxable, ty, 'interest');
-  let total = minor;
-  // Interest a general investment account pays on its cash (or for lending its shares) is savings
-  // interest too: its rows are the account's income, worded as interest.
-  for (const a of store.accounts.filter((x) => x.type === 'gia')) {
-    const hits = store.transactions(a.id).filter((t) => inYear(t, ty) && giaInterest(t));
-    const m = sumGbp(store, hits);
-    if (!m || lines.some((l) => l.accountId === a.id)) continue;
-    total += m;
-    lines.push({ accountId: a.id, label: a.name, amount: fromMinor(m), source: 'transactions', transactionIds: hits.map((t) => t.id) });
+export function interestOf(store: Store, ty: TaxYear): { minor: number; lines: AllowanceLine[]; needDays: Account[]; counted: Records; left: Records } {
+  const rowsOf = new Map<string, Transaction[]>();
+  for (const a of store.accounts) {
+    if (ACCOUNT_TYPE_META[a.type].taxFreeInterest) continue;
+    const own = store.transactions(a.id).filter((t) => inYear(t, ty) && t.amount > 0);
+    const interest = own.filter((t) => t.category === 'interest');
+    // Interest a general investment account pays on its cash (or for lending its shares) is savings
+    // interest too: its rows are the account's income, worded as interest.
+    const rows = interest.length || a.type !== 'gia' ? interest : own.filter(giaInterest);
+    if (rows.length) rowsOf.set(a.id, rows);
   }
-  // One in a currency with no rate replaces nothing: its account's own rows stay, and the page says it is not counted.
-  const figures = store.figures.filter((f) => f.taxYear === ty.label && f.kind === 'interest_paid' && gbpMinor(f, f, store.settings) !== null);
-  // An account's interest statements (one for its cash, one for lending its shares) together stand
-  // for its interest rows in the year.
-  const accountOf = new Map(figures.map((f) => [f, statementAccountOf(store, f)] as const));
-  for (const id of new Set([...accountOf.values()].filter((x): x is string => Boolean(x)))) {
-    const covered = lines.findIndex((l) => l.accountId === id && l.source === 'transactions');
-    if (covered < 0) continue;
-    total -= toMinor(lines[covered]!.amount);
-    lines.splice(covered, 1);
+  const all = store.figures.filter((f) => f.taxYear === ty.label && f.kind === 'interest_paid' && !sheltered(store, f));
+  const accountOf = new Map(all.map((f) => [f, statementAccountOf(store, f)] as const));
+  const hasRate = (f: Figure) => gbpMinor(f, f, store.settings) !== null;
+  // An account's interest statements (one for its cash, one for lending its shares) together stand for its
+  // interest rows in the year. One in a currency with no rate replaces nothing its account's rows count.
+  const figures = all.filter(hasRate);
+  for (const f of figures) rowsOf.delete(accountOf.get(f) ?? '');
+  const lines: AllowanceLine[] = [];
+  const counted: Records = { rows: [], figures };
+  const left: Records = { rows: [], figures: [] };
+  for (const [id, rows] of rowsOf) {
+    const m = sumGbp(store, rows);
+    if (!m) continue;
+    lines.push({ accountId: id, label: store.account(id)!.name, amount: fromMinor(m), source: 'transactions', transactionIds: rows.map((t) => t.id) });
+    counted.rows.push(...rows);
   }
+  for (const f of all.filter((x) => !hasRate(x))) {
+    const id = accountOf.get(f);
+    if (id && (lines.some((l) => l.accountId === id) || figures.some((x) => accountOf.get(x) === id))) continue;
+    left.figures.push(f);
+    if (id) rowsOf.delete(id);
+  }
+  for (const rows of rowsOf.values()) if (!sumGbp(store, rows)) left.rows.push(...rows);
   for (const f of figures) {
     const id = accountOf.get(f);
     const several = id ? figures.filter((x) => accountOf.get(x) === id).length > 1 : false;
-    const m = figureGbp(store, f);
-    total += m;
     lines.push(
       id
-        ? { accountId: id, label: `${store.account(id)?.name ?? f.payer ?? 'Interest'} (interest statement${several ? `: ${f.label}` : ''})`, amount: fromMinor(m), source: 'figure' }
-        : { label: `${f.payer ?? f.label} (interest statement)`, amount: fromMinor(m), source: 'figure' },
+        ? { accountId: id, label: `${store.account(id)?.name ?? f.payer ?? 'Interest'} (interest statement${several ? `: ${f.label}` : ''})`, amount: fromMinor(figureGbp(store, f)), source: 'figure' }
+        : { label: `${f.payer ?? f.label} (interest statement)`, amount: fromMinor(figureGbp(store, f)), source: 'figure' },
     );
   }
-  return { minor: total, lines, needDays: interestAccounts(store).filter((a) => !figures.some((f) => accountOf.get(f) === a.id)) };
+  return { minor: lines.reduce((x, l) => x + toMinor(l.amount), 0), lines, needDays: interestAccounts(store).filter((a) => !figures.some((f) => accountOf.get(f) === a.id)), counted, left };
 }
 
 /** Days either side of a dividend's payment date that the credit paying it may fall on. */
@@ -395,9 +419,10 @@ export const voucherGbp = (store: Store, f: Pick<Figure, 'amount' | 'currency'>,
  * and the bank credit that paid it are one dividend. A credit is a voucher's when it is the same
  * amount, within 10 days of the payment date, and names the company (`creditOf`). That is the rule an
  * interest certificate follows for its account's interest. Credits no voucher accounts for count as
- * they are; so does a voucher whose payment is not in your data.
+ * they are; so does a voucher whose payment is not in your data. `counted` and `left` as for interest: a
+ * voucher with no exchange rate that a credit in pounds paid is counted, at what was paid in.
  */
-export function dividendsOf(store: Store, ty: TaxYear): { minor: number; lines: AllowanceLine[] } {
+export function dividendsOf(store: Store, ty: TaxYear): { minor: number; lines: AllowanceLine[]; counted: Records; left: Records } {
   const ledger = store.accounts.filter((a) => !ACCOUNT_TYPE_META[a.type].taxFreeInterest && balanceModeOf(a) === 'ledger');
   const gias = store.accounts.filter((a) => a.type === 'gia' && !ledger.includes(a));
   const credits = [
@@ -405,9 +430,17 @@ export function dividendsOf(store: Store, ty: TaxYear): { minor: number; lines: 
     ...ledger.flatMap((a) => store.transactions(a.id).filter((t) => inYear(t, ty) && t.category === 'dividends' && t.amount > 0 && !movesDirectorLoan(t, store))),
     ...gias.flatMap((a) => store.transactions(a.id).filter((t) => inYear(t, ty) && t.category === 'investment-income' && t.amount > 0 && DIVIDEND_WORDING.test(t.description))),
   ];
-  const vouchers = store.figures.filter((f) => f.taxYear === ty.label && f.kind === 'dividends_paid').sort((a, b) => (a.periodEnd ?? a.date ?? '').localeCompare(b.periodEnd ?? b.date ?? ''));
+  const vouchers = store.figures.filter((f) => f.taxYear === ty.label && f.kind === 'dividends_paid' && !sheltered(store, f)).sort((a, b) => (a.periodEnd ?? a.date ?? '').localeCompare(b.periodEnd ?? b.date ?? ''));
   const used = new Set<string>();
   const lines: AllowanceLine[] = [];
+  const counted: Records = { rows: [], figures: [] };
+  const left: Records = { rows: [], figures: [] };
+  /** A voucher or statement counts at its own rate, else by the credits it stands for, else not at all. */
+  const settle = (f: Figure, paid: Transaction[]) => {
+    if (gbpMinor(f, f, store.settings) !== null) counted.figures.push(f);
+    else if (sumGbp(store, paid)) counted.rows.push(...paid);
+    else left.figures.push(f);
+  };
   let minor = 0;
   for (const f of vouchers) {
     // A statement of an account's dividends for a period (a platform's annual tax pack) stands for
@@ -419,6 +452,8 @@ export function dividendsOf(store: Store, ty: TaxYear): { minor: number; lines: 
       // A statement whose currency has no rate stands for what its credits came to.
       const worth = gbpMinor(f, f, store.settings) ?? sumGbp(store, held);
       minor += worth;
+      settle(f, held);
+      if (!worth) continue;
       lines.push({ accountId: statementOf, label: `${store.account(statementOf)?.name ?? f.payer ?? f.label} (statement, ${formatSpan(f.periodStart!, f.periodEnd!)})`, amount: fromMinor(worth), source: 'figure', date: f.periodEnd!, ...(held.length ? { transactionIds: held.map((t) => t.id) } : {}) });
       continue;
     }
@@ -427,6 +462,8 @@ export function dividendsOf(store: Store, ty: TaxYear): { minor: number; lines: 
     if (paid) used.add(paid.id);
     const worth = voucherGbp(store, f, paid);
     minor += worth;
+    settle(f, paid ? [paid] : []);
+    if (!worth) continue;
     lines.push({
       label: `${f.payer ?? f.label} (voucher${paid ? `, paid into ${store.account(paid.accountId)?.name ?? paid.accountId} on ${formatDate(paid.date)}` : ''})`,
       amount: fromMinor(worth),
@@ -439,10 +476,12 @@ export function dividendsOf(store: Store, ty: TaxYear): { minor: number; lines: 
     const rest = credits.filter((t) => t.accountId === a.id && !used.has(t.id));
     if (!rest.length) continue;
     const m = sumGbp(store, rest);
+    (m ? counted : left).rows.push(...rest);
+    if (!m) continue;
     minor += m;
     lines.push({ accountId: a.id, label: a.name, amount: fromMinor(m), source: 'transactions', transactionIds: rest.map((t) => t.id) });
   }
-  return { minor, lines };
+  return { minor, lines, counted, left };
 }
 
 /** A pension account whose contributions get basic-rate relief added by the provider. */
@@ -698,15 +737,43 @@ const INCOME_QUESTIONS: { key: string; what: string }[] = [
   { key: 'q:foreign-other', what: 'income from abroad' },
 ];
 
+/** Income there was that is in no figure here. `atMost`: the most of it there could be, in pence, when that is known. */
+export interface UnknownIncome {
+  what: string;
+  atMost?: number;
+}
+
+/**
+ * The year's records of income that is not savings or dividends, each once: a job's pay from the one source
+ * that counts, take-home pay no document covers, side income, rent, other income, and benefits.
+ */
+export function incomeRecords(store: Store, ty: TaxYear) {
+  const paidIn = store.transactions().filter((t) => inYear(t, ty) && t.amount > 0 && !t.transferGroup && !movesDirectorLoan(t, store));
+  const of = (category: string) => paidIn.filter((t) => t.category === category);
+  const jobs = payByEmployer(store, ty);
+  return {
+    jobs,
+    takeHome: unexplainedSalary(store, ty, jobs),
+    benefitsInKind: figuresFor(store, ty, 'benefit_in_kind'),
+    side: { rows: of('side-income'), figures: figuresFor(store, ty, 'self_employment_income') },
+    rent: figuresFor(store, ty, 'rental_income'),
+    other: { rows: of('other-income'), figures: figuresFor(store, ty, 'other_income') },
+    // Some are taxed (a State Pension) and some are not, and a row does not say which; Child Benefit has its own charge.
+    benefits: of('benefits').filter((t) => !/CHILD BENEFIT/i.test(t.description)),
+  };
+}
+
 /**
  * A year's income that is not pay, side income, savings or dividends (FORMULAS.md §11, "Tax band"): rent,
  * pensions and taxable benefits you receive, and other income. HMRC's "income not from savings or
  * dividends" has all of it: it uses up the starting rate for savings, and counts towards the taper.
  *
- * `unknown`: income you or your records say there was, with no amount this can count. What low pay
- * leaves tax-free is not worked out then.
+ * `unknown`: income you or your records say there was, that this cannot count: with no amount, in a
+ * currency with no exchange rate, or paid in without saying if it is taxed. What low pay leaves tax-free
+ * is not worked out then, and a pension allowance it could taper is not certain.
  */
-export function otherIncomeOf(store: Store, ty: TaxYear): { lines: { label: string; amount: number }[]; unknown: string[] } {
+export function otherIncomeOf(store: Store, ty: TaxYear): { lines: { label: string; amount: number }[]; unknown: UnknownIncome[] } {
+  const records = incomeRecords(store, ty);
   const p = taxYearParams(ty);
   const entries = store.taxReturn(ty.label)?.entries ?? {};
   const yes = (key: string) => entries[key]?.value === true;
@@ -722,23 +789,27 @@ export function otherIncomeOf(store: Store, ty: TaxYear): { lines: { label: stri
   const pensions = boxes(['8', '11', '13', '15', '16']);
   if (yes('q:pensions-benefits') && pensions.length) add('q:pensions-benefits', 'Pensions and taxable benefits (from your return)', pounds(pensions));
   // Other income: your figure on the return, less its expenses, over the documents'.
-  const others = figuresFor(store, ty, 'other_income');
+  const others = records.other.figures;
   const box17 = boxes(['17']);
   if (yes('q:other-income') && box17.length) add('q:other-income', 'Other income (from your return)', Math.max(0, fromMinor(toMinor(pounds(box17)) - toMinor(pounds(boxes(['18']))))));
   else if (others.length) add('q:other-income', 'Other income', fromMinor(sumFiguresGbp(store, others)));
   // Rent, in full: a document may give the profit already. Up to the property allowance it is not taxed.
-  const rents = figuresFor(store, ty, 'rental_income');
+  const rents = records.rent;
   const rent = sumFiguresGbp(store, rents);
   if (rents.length) add('q:property', 'Rent', rent > toMinor(p.propertyAllowance) ? fromMinor(rent) : 0);
-  if (figuresFor(store, ty, 'self_employment_income').length || store.transactions().some((t) => inYear(t, ty) && t.category === 'side-income' && t.amount > 0)) known.add('q:self-employment');
+  if (records.side.figures.length || records.side.rows.length) known.add('q:self-employment');
 
-  const unknown = INCOME_QUESTIONS.filter((q) => yes(q.key) && !known.has(q.key)).map((q) => q.what);
-  // Benefits paid into your accounts: some are taxed (a State Pension) and some are not, and a row does not say which.
-  const benefits = store.transactions().filter((t) => inYear(t, ty) && t.category === 'benefits' && t.amount > 0 && !/CHILD BENEFIT/i.test(t.description));
-  if (benefits.length && !known.has('q:pensions-benefits') && entries['q:pensions-benefits']?.value !== false) unknown.push('benefits paid into your accounts, which may be taxed');
-  // Income in a currency with no exchange rate.
-  const side = store.transactions().filter((t) => inYear(t, ty) && (t.category === 'side-income' || t.category === 'salary') && t.amount > 0 && !movesDirectorLoan(t, store));
-  for (const n of unconverted(store, side, store.figures.filter((f) => ['gross_pay', 'benefit_in_kind', 'self_employment_income', 'rental_income', 'other_income'].includes(f.kind) && ofYear(f, ty)))) unknown.push(`income in ${n.currency}, which has no exchange rate`);
+  const unknown: UnknownIncome[] = INCOME_QUESTIONS.filter((q) => yes(q.key) && !known.has(q.key)).map((q) => ({ what: q.what }));
+  // Paid into your accounts, and taxed or not: your answer on the return, or its box, settles it.
+  const open = (key: string) => !known.has(key) && entries[key]?.value !== false;
+  const inPounds = (rows: Transaction[]) => rows.filter((t) => rowGbp(store, t) > 0);
+  const benefits = inPounds(records.benefits);
+  if (benefits.length && open('q:pensions-benefits') && !yes('q:pensions-benefits')) unknown.push({ what: 'benefits paid into your accounts, which may be taxed', atMost: sumGbp(store, benefits) });
+  const paid = inPounds(records.other.rows);
+  if (paid.length && open('q:other-income') && !yes('q:other-income')) unknown.push({ what: `${formatMoney(fromMinor(sumGbp(store, paid)))} paid into your accounts as Other income, which may be taxed`, atMost: sumGbp(store, paid) });
+  // Income in a currency with no exchange rate, but where your answer says there was none.
+  const rows = [...records.takeHome, ...records.side.rows, ...(open('q:other-income') ? records.other.rows : []), ...(open('q:pensions-benefits') ? records.benefits : [])];
+  for (const n of unconverted(store, rows, [...records.jobs.flatMap((e) => e.figures), ...records.benefitsInKind, ...records.side.figures, ...records.rent, ...records.other.figures])) unknown.push({ what: `income in ${n.currency}, which has no exchange rate` });
   return { lines, unknown };
 }
 
@@ -758,9 +829,6 @@ function rateNotes(store: Store, accounts: readonly Account[], ty: TaxYear, kind
   return unconverted(store, rows, store.figures.filter((f) => kinds.includes(f.kind) && ofYear(f, ty))).map(notCountedText);
 }
 
-/** Kinds of figure that are income for tax: none may go missing for want of an exchange rate. */
-export const INCOME_FIGURES = ['interest_paid', 'dividends_paid', 'gross_pay', 'benefit_in_kind', 'self_employment_income', 'rental_income', 'other_income'] as const satisfies readonly Figure['kind'][];
-
 /**
  * The tax band the year's income reaches, from your data: pay (P60 and payslip figures, else your
  * salary in Settings or last year's P60 for the year in progress, else net pay received as a
@@ -778,9 +846,10 @@ const shareOfYear = (ty: TaxYear, asOf: ISODate) => Math.min(1, Math.max(1, diff
 /**
  * The band, and the most the year's income could come to when its pay is known only in part (`atMost`):
  * pay to a date carried on at that pace for the year, and pay known only after tax grossed up as if all
- * of it was taxed at the top rates of tax and NI. The same as the total when pay is known.
+ * of it was taxed at the top rates of tax and NI, and what was paid in that may be taxed. The same as the
+ * total when all of it is known. `missing`: income there is no knowing the most of.
  */
-function bandOf(store: Store, ty: TaxYear, now: ISODate, found: { interest: number; dividends: number }): { estimate: TaxBandEstimate; atMost: number } {
+function bandOf(store: Store, ty: TaxYear, now: ISODate, found: { interest: number; dividends: number }): { estimate: TaxBandEstimate; atMost: number; missing: string[] } {
   const params = taxYearParams(ty);
   const lines: TaxBandEstimate['lines'] = [];
   const notes: string[] = [];
@@ -832,7 +901,7 @@ function bandOf(store: Store, ty: TaxYear, now: ISODate, found: { interest: numb
   const other = otherIncomeOf(store, ty);
   for (const l of other.lines) lines.push({ ...l, kind: 'self-employment' });
   if (other.lines.some((l) => l.label === 'Rent')) notes.push('Rent counts as your records give it; your costs, or the property allowance, may make the profit lower.');
-  if (other.unknown.length) notes.push(`The band may be higher: your records or your return say there was more, with no amount here: ${other.unknown.join('; ')}.`);
+  if (other.unknown.length) notes.push(`The band may be higher: there was more income than is counted here: ${other.unknown.map((u) => u.what).join('; ')}.`);
   if (found.interest > 0) lines.push({ label: 'Interest outside ISAs', amount: found.interest, kind: 'interest' });
   if (found.dividends > 0) lines.push({ label: 'Dividends outside ISAs', amount: found.dividends, kind: 'dividends' });
   const ras = reliefAtSource(store, ty).personalGross;
@@ -844,7 +913,8 @@ function bandOf(store: Store, ty: TaxYear, now: ISODate, found: { interest: numb
   if (store.profile.taxRegion === 'scotland') notes.push('This is the UK band, the one savings and dividends use everywhere. Your pay is taxed at the Scottish rates, which this band does not show.');
   return {
     estimate: { band: r.band, basis, lines, total: r.total, personalAllowance: r.personalAllowance, taxable: r.taxable, higherFrom: r.higherFrom, additionalFrom: r.additionalFrom, notes },
-    atMost: fromMinor(toMinor(r.total) + Math.round(more)),
+    atMost: fromMinor(toMinor(r.total) + Math.round(more) + other.unknown.reduce((x, u) => x + (u.atMost ?? 0), 0)),
+    missing: other.unknown.filter((u) => u.atMost === undefined).map((u) => u.what),
   };
 }
 
@@ -857,9 +927,13 @@ interface YearAllowance {
   /** Employer contributions to a salary-sacrifice scheme, some of which may be pay given up (in pounds). */
   sacrificeMaybe: number;
   basis: TaxBandEstimate['basis'];
-  /** The income found, and the least the allowance could be: lower than `allowance` when pay is known only in part and could bring a (further) taper. */
+  /**
+   * The income found, and the least the allowance could be: lower than `allowance` when what is not known
+   * could bring a (further) taper. `missing`: income of no known amount, which always could.
+   */
   income: number;
   least: number;
+  missing: string[];
 }
 
 /**
@@ -885,11 +959,19 @@ export function pensionTaperIncome(store: Pick<Store, 'account' | 'profile'>, ba
 }
 
 function yearAllowance(store: Store, ty: TaxYear, now: ISODate, pen: ReturnType<typeof pensionTotals>): YearAllowance {
-  const { estimate: band, atMost } = bandOf(store, ty, now, { interest: fromMinor(interestOf(store, ty).minor), dividends: fromMinor(dividendsOf(store, ty).minor) });
+  const { estimate: band, atMost, missing } = bandOf(store, ty, now, { interest: fromMinor(interestOf(store, ty).minor), dividends: fromMinor(dividendsOf(store, ty).minor) });
   const income = pensionTaperIncome(store, band, pen);
   const allowance = pensionAnnualAllowance(ty, income);
-  const least = pensionAnnualAllowance(ty, pensionTaperIncome(store, { basis: band.basis, total: atMost }, pen));
-  return { ...income, allowance, tapered: allowance < taxYearParams(ty).pensionAnnualAllowance, basis: band.basis, income: band.total, least: Math.min(least, allowance) };
+  const least = missing.length ? taxYearParams(ty).pensionTaperMinimum : pensionAnnualAllowance(ty, pensionTaperIncome(store, { basis: band.basis, total: atMost }, pen));
+  return { ...income, allowance, tapered: allowance < taxYearParams(ty).pensionAnnualAllowance, basis: band.basis, income: band.total, least: Math.min(least, allowance), missing };
+}
+
+/** Why a year's allowance is not certain: what is known of its income, and what would settle it. */
+function incomeGap(own: YearAllowance, whose: 'its' | 'your'): string {
+  const known = `at least ${formatMoney(own.income, { decimals: 0 })}`;
+  const pay = own.basis === 'minimum';
+  const settle = [...(pay ? [`${whose === 'its' ? 'Import its' : 'Import your'} P60`] : []), ...(own.missing.length ? [`${pay ? 'give' : 'Give'} the rest in pounds on its return, or add its exchange rate,`] : [])].join(' and ');
+  return own.missing.length ? `${whose} income is not all known (${known}, without ${own.missing.join('; ')}). ${settle} to settle it.` : `${whose} income is known only in part (${known}). ${settle} to settle it.`;
 }
 
 /** An earlier tax year for the carry-forward ledger: its allowance, and what was paid in (pence; null when not known, `basis` saying why). */
@@ -931,7 +1013,7 @@ function earlierPensionYears(store: Store, ty: TaxYear, now: ISODate, pensionAcc
     const basis = figures ? 'From pension statement totals' : 'From statements covering the whole year';
     // With pay known only in part, the allowance itself may be lower. The ledger takes the least it could
     // be, so what a later year drew from the years before is never understated, and what is left is not said.
-    if (own.least < own.allowance) out.push({ ty: prev, allowance: own.least, tapered: true, used: pen.total, uncertain: true, basis: `The allowance for this year may have been tapered: its income is known only in part (at least ${formatMoney(own.income, { decimals: 0 })}). Import its P60 to settle it.` });
+    if (own.least < own.allowance) out.push({ ty: prev, allowance: own.least, tapered: true, used: pen.total, uncertain: true, basis: `The allowance for this year may have been tapered: ${incomeGap(own, 'its')}` });
     else out.push({ ty: prev, allowance: own.allowance, tapered: own.tapered, used: pen.total, basis, ...(own.basis === 'minimum' ? { partIncome: true } : {}) });
   }
   return out;
@@ -954,8 +1036,8 @@ function pensionAllowanceNotes(
   } else if (own.sacrificeMaybe > 0 && own.threshold <= p.pensionTaperThresholdIncome && own.threshold + own.sacrificeMaybe > p.pensionTaperThresholdIncome && own.adjusted > p.pensionTaperAdjustedIncome) {
     out.push(`The tapered annual allowance may apply (down to ${whole(p.pensionTaperMinimum)}): pay you gave up by salary sacrifice counts towards the ${whole(p.pensionTaperThresholdIncome)} threshold, and your statements show it with your employer’s contributions, so how much of them it is is not known here.`);
   }
-  // Pay known only in part: a taper it could bring is said, not worked out.
-  if (own.least < own.allowance) out.push(`${own.tapered ? 'It may be lower still' : 'The tapered annual allowance may apply'} (down to ${whole(p.pensionTaperMinimum)}): your pay for the year is known only in part (at least ${whole(own.income)} of income), and the rest could take you over the ${whole(p.pensionTaperThresholdIncome)} threshold. Your P60 settles it.`);
+  // Income known only in part: a taper it could bring is said, not worked out.
+  if (own.least < own.allowance) out.push(`${own.tapered ? 'It may be lower still' : 'The tapered annual allowance may apply'} (down to ${whole(p.pensionTaperMinimum)}) if the rest of your income takes you over the ${whole(p.pensionTaperThresholdIncome)} threshold: ${incomeGap(own, 'your')}`);
   if (x.flexible === undefined) {
     out.push(`If you have ever taken flexible income from a pension, only ${whole(p.moneyPurchaseAnnualAllowance)} a year can go into money purchase pensions after it (the money purchase annual allowance), with nothing carried forward. That is not known here, so it is not in these figures.`);
   } else {
@@ -965,15 +1047,15 @@ function pensionAllowanceNotes(
   if (x.noCarry) return out;
   const unknownIn = (startYear: number) => x.earlier.filter((y) => (y.used === null || y.uncertain) && y.ty.startYear < startYear && y.ty.startYear >= startYear - PENSION_CARRY_FORWARD_YEARS).map((y) => y.ty.label);
   const recent = x.ledger.filter((r) => r.startYear >= ty.startYear - PENSION_CARRY_FORWARD_YEARS);
+  const uncertain = new Set(x.earlier.filter((y) => y.uncertain).map((y) => y.ty.startYear));
   // An earlier year over its own allowance has used some of what the years before it left.
   for (const r of recent) {
     const drew = r.drew.filter((d) => d.startYear >= ty.startYear - PENSION_CARRY_FORWARD_YEARS);
     if (!drew.length) continue;
     const gaps = unknownIn(r.startYear);
-    out.push(`${label(r.startYear)} went over its own allowance and used ${and(drew.map((d) => `${formatMoney(fromMinor(d.amount))} of ${label(d.startYear)}’s`))}${gaps.length ? `. ${and(gaps)} would be used first, but what ${gaps.length === 1 ? 'it' : 'they'} left is not known, so none is counted` : ''}.`);
+    out.push(`${label(r.startYear)} ${uncertain.has(r.startYear) ? 'may have gone over its own allowance and used up to' : 'went over its own allowance and used'} ${and(drew.map((d) => `${formatMoney(fromMinor(d.amount))} of ${label(d.startYear)}’s`))}${gaps.length ? `. ${and(gaps)} would be used first, but what ${gaps.length === 1 ? 'it' : 'they'} left is not known, so none is counted` : ''}.`);
   }
   // A later year that is not known may have used some of an earlier one's.
-  const uncertain = new Set(x.earlier.filter((y) => y.uncertain).map((y) => y.ty.startYear));
   const offered = (r: PensionLedgerResult) => (uncertain.has(r.startYear) ? 0 : (r.unused ?? 0));
   const part = x.earlier.filter((y) => y.partIncome && recent.some((r) => r.startYear === y.ty.startYear && offered(r) > 0));
   if (part.length) out.push(`Your income for ${and(part.map((y) => y.ty.label))} is not all known, so ${part.length === 1 ? 'its allowance is' : 'their allowances are'} taken as not tapered: a high income (over ${whole(p.pensionTaperThresholdIncome)}) would leave less to carry forward. ${part.length === 1 ? 'Its P60 settles' : 'Their P60s settle'} it.`);
@@ -1134,7 +1216,8 @@ export function allowances(store: Store, label?: string, now: ISODate = today(),
     const left = ledger.find((r) => r.startYear === y.ty.startYear)!;
     if (left.unused === null || y.uncertain) return { taxYear: y.ty.label, unused: null, basis: y.basis };
     if (noCarry) return { taxYear: y.ty.label, unused: 0, basis: 'Not usable for a money purchase pension once you have taken flexible income from one' };
-    const drawn = left.drawnBy.map((d) => `${formatMoney(fromMinor(d.amount))} of it used by ${labelOf(d.startYear)}`);
+    const maybe = (startYear: number) => earlier.some((e) => e.ty.startYear === startYear && e.uncertain);
+    const drawn = left.drawnBy.map((d) => (maybe(d.startYear) ? `up to ${formatMoney(fromMinor(d.amount))} of it may have been used by ${labelOf(d.startYear)}` : `${formatMoney(fromMinor(d.amount))} of it used by ${labelOf(d.startYear)}`));
     return { taxYear: y.ty.label, unused: fromMinor(left.unused), basis: [y.basis, ...(y.tapered ? [`its allowance tapered to ${formatMoney(y.allowance, { decimals: 0 })}`] : []), ...(y.partIncome ? ['its income is not all known, and a high income would make it less'] : []), ...drawn].join('; ') };
   });
   const pensionFigures = store.figures.some((f) => f.taxYear === ty.label && (f.kind === 'pension_contribution_employee' || f.kind === 'pension_contribution_employer'));
@@ -1184,10 +1267,18 @@ export function allowances(store: Store, label?: string, now: ISODate = today(),
     ];
     savingsNotes.push(`${wholePounds(taxFree)} of interest can be tax-free: ${parts.slice(0, -1).join(', ')}${parts.length > 1 ? ' and ' : ''}${parts.at(-1)}. A pension you receive, rent or other income not in your band below would use the first of it up.`);
   } else if (lowPay > 0 && interest.minor > toMinor(free.savingsAllowance)) {
-    savingsNotes.push(`If your pay, pensions and profits for the year come to under ${wholePounds(params.personalAllowance + params.startingRateForSavings)}, more of this interest is tax-free: up to ${wholePounds(params.startingRateForSavings)} at the 0% starting rate for savings, and what they leave of your personal allowance.${unknownIncome.length ? ` Not worked out, since there is income with no amount here: ${unknownIncome.join('; ')}.` : ''}`);
+    savingsNotes.push(`If your pay, pensions and profits for the year come to under ${wholePounds(params.personalAllowance + params.startingRateForSavings)}, more of this interest is tax-free: up to ${wholePounds(params.startingRateForSavings)} at the 0% starting rate for savings, and what they leave of your personal allowance.${unknownIncome.length ? ` Not worked out, since not all of your income is settled: ${unknownIncome.map((u) => u.what).join('; ')}.${saFormsFor(ty.label) ? ' Its questions on Self Assessment prep settle it.' : ''}` : ''}`);
   }
   savingsNotes.push('Premium Bond prizes and ISA interest are tax-free and not counted.');
-  savingsNotes.push(...rateNotes(store, store.accounts.filter((a) => !ACCOUNT_TYPE_META[a.type].taxFreeInterest && !ACCOUNT_TYPE_META[a.type].liability && (balanceModeOf(a) === 'ledger' || a.type === 'gia')), ty, INCOME_FIGURES));
+  // What is in none of these, for want of an exchange rate: each payment or document once, and none that is counted another way.
+  const r = incomeRecords(store, ty);
+  savingsNotes.push(
+    ...unconverted(
+      store,
+      [...interest.left.rows, ...dividends.left.rows, ...r.takeHome, ...r.side.rows, ...r.other.rows, ...r.benefits],
+      [...interest.left.figures, ...dividends.left.figures, ...r.jobs.flatMap((e) => e.figures), ...r.benefitsInKind, ...r.side.figures, ...r.rent, ...r.other.figures],
+    ).map(notCountedText),
+  );
 
   const ruleNotes = RULE_NOTES.filter((n) => n.from > addYearsISO(ty.start, -1) && n.from <= addYearsISO(ty.end, 2)).map((n) => `${n.from}: ${n.text}`);
 

@@ -2,23 +2,22 @@
 // shows where each one came from, and flags gaps. It is an aid for filling the return yourself, not
 // tax advice; every figure must be checked against your own records before you submit.
 
-import { ACCOUNT_TYPE_META } from '../../shared/accounts';
 import { movesDirectorLoan } from '../../shared/company';
 import { DEADLINE_LEAD_DAYS, DEADLINE_WARN_DAYS } from '../../shared/deadlines';
 import { SA_DISCLAIMER } from '../../shared/disclaimers';
 import type { Alert, MissingDaysView, SaEmployment, SaItem, SaPaymentLink, SaSection, SaSource, SelfAssessmentResponse } from '../../shared/api';
 import { diffDays, formatDate, formatSpan, today, type ISODate } from '../../shared/dates';
 import { formatMoney, fromMinor, subMoney, toMinor } from '../../shared/money';
-import { notCountedText } from '../../shared/not-counted';
-import type { Figure, FigureKind, HmrcRecord, SaStatus, Transaction } from '../../shared/schema';
+import { notCountedAmounts, notCountedText } from '../../shared/not-counted';
+import type { Figure, FigureKind, HmrcRecord, SaStatus } from '../../shared/schema';
 import { parseTaxYear, personalSavingsAllowance, saDeadlines, taxYearOf, taxYearParams, untaxedIncomeNoticeBy, type SaDeadline, type TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
 import { allowances, giftAid, pensionTotals, reliefAtSource } from './allowances';
 import type { BalanceEngine } from './balances';
-import { ratesUsed, rowPounds, sumFiguresGbp, sumGbp, unconverted } from './fx';
+import { rowPounds, sumFiguresGbp, sumGbp } from './fx';
 import { employerYears, type PaySource } from './sources';
 import { jobStartedOn } from './pay';
-import { leftOutText, rateText, taxCurrencies } from './tax-currencies';
+import { jobSlug, rateKey, ratesOf, rateText, taxCurrencies } from './tax-currencies';
 import { taxReturn } from './taxreturn';
 
 export { SA_DISCLAIMER };
@@ -44,6 +43,11 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   const sections: SaSection[] = [];
   const checklist: SelfAssessmentResponse['checklist'] = [];
   const mayNeedToFile: SelfAssessmentResponse['mayNeedToFile'] = [];
+  // What the year holds in other currencies, and the notes on one thing: what is left out, and the rate the rest is at.
+  const currencies = taxCurrencies(store, ty);
+  const about = (match: (id: string) => boolean) => currencies.filter((c) => match(c.id));
+  const isLeft = (match: (id: string) => boolean) => about(match).some((c) => c.left.length > 0);
+  const currencyNotes = (match: (id: string) => boolean) => [...about(match).flatMap((c) => c.left.map((n) => `${c.what}: ${notCountedText(n).replace(/^N/, 'n')}`)), ...ratesOf(about(match)).map(rateText)];
 
   // ── Employment (SA102) ──
   // Each job's pay and tax from the one source that counts (sources.ts): its P60 or another figure for
@@ -80,7 +84,9 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
               : `a document ${src.label}${src.final ? ' (the job has ended)' : `: its P60 gives the year's figure`}`;
   const jobNotes = withPay.map((e) => {
     const t = e.chosen.tax_deducted;
-    return `${e.payer || 'An employer'}${e.payeReference ? ` (PAYE ${e.payeReference})` : ''}: pay ${formatMoney(e.chosen.gross_pay!.amount)}, from ${fromWhat(e.chosen.gross_pay!)}; tax ${t ? formatMoney(t.amount) : 'not known'}.`;
+    // A figure with no exchange rate is not £0.00: its own note below gives it.
+    const said = (s: PaySource, id: string) => (s.amount || !isLeft((x) => x === `${id}:${jobSlug(e.key)}`) ? formatMoney(s.amount) : 'not in pounds');
+    return `${e.payer || 'An employer'}${e.payeReference ? ` (PAYE ${e.payeReference})` : ''}: pay ${said(e.chosen.gross_pay!, 'pay')}, from ${fromWhat(e.chosen.gross_pay!)}; tax ${t ? said(t, 'tax') : 'not known'}.`;
   });
   // What the year's figures came from, for the basis: "P60 figures", else each kind there is.
   const kinds = new Set(withPay.map((e) => (e.chosen.gross_pay!.label === 'P60' ? 'P60s' : e.chosen.gross_pay!.kind === 'yours' ? 'your own' : 'other documents')));
@@ -89,16 +95,18 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   // Student loan deducted, like pay: one source per job.
   const slDeducted = jobs.flatMap((e) => e.chosen.student_loan_deducted?.figures ?? []);
   const salaryTx = store.transactions().filter((t) => inYear(t.date, ty) && t.category === 'salary' && t.amount > 0 && !movesDirectorLoan(t, store));
+  const isPay = (id: string) => id.startsWith('pay:');
+  const isTax = (id: string) => id.startsWith('tax:');
   const employment: SaItem[] = [
     {
       id: 'pay',
       label: 'Pay from employment',
       where: 'SA102 Employment: pay from this employment (from your P60/P45)',
-      amount: pay.length ? total(pay) : null,
-      status: pay.length ? (soFar.length ? 'check' : 'ready') : salaryTx.length ? 'missing' : 'not-applicable',
+      amount: pay.length ? total(pay) || (isLeft(isPay) ? null : 0) : null,
+      status: pay.length ? (soFar.length || isLeft(isPay) ? 'check' : 'ready') : salaryTx.length ? 'missing' : 'not-applicable',
       basis: pay.length ? (soFar.length ? (soFar.length === withPay.length ? 'So far this year' : 'The year’s figures, and so far for some jobs') : wholeYear) : 'No P60 imported',
       notes: pay.length
-        ? ['Use one SA102 per employer. The figure should match box "Pay" on its P60 (or P45 for a job you left).', ...jobNotes]
+        ? ['Use one SA102 per employer. The figure should match box "Pay" on its P60 (or P45 for a job you left).', ...jobNotes, ...currencyNotes(isPay)]
         : salaryTx.length
           ? [`${salaryTx.length} salary payments were found in your bank data, but those are net of tax. Upload your ${ty.label} P60 to get the gross figure.`]
           : [],
@@ -108,32 +116,33 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
       id: 'paye-tax',
       label: 'UK tax taken off pay',
       where: 'SA102 Employment: UK tax taken off pay',
-      amount: tax.length ? total(tax) : null,
-      status: tax.length ? (taxUnknown.length || taxSoFar.length ? 'check' : 'ready') : pay.length || salaryTx.length ? 'missing' : 'not-applicable',
+      amount: tax.length ? total(tax) || (isLeft(isTax) ? null : 0) : null,
+      status: tax.length ? (taxUnknown.length || taxSoFar.length || isLeft(isTax) ? 'check' : 'ready') : pay.length || salaryTx.length ? 'missing' : 'not-applicable',
       basis: tax.length ? (taxUnknown.length ? 'Some jobs only' : taxSoFar.length ? 'So far this year' : 'Figures for the whole year') : 'Not found',
-      notes: taxUnknown.length
-        ? [`Tax taken off is not known for ${taxUnknown.map((e) => e.payer || 'an employer').join(', ')}: ${taxUnknown.length === 1 ? 'its P60 gives it' : 'their P60s give it'} (or HMRC’s page for each job, under Check your Income Tax).`]
-        : [],
+      notes: [
+        ...(taxUnknown.length ? [`Tax taken off is not known for ${taxUnknown.map((e) => e.payer || 'an employer').join(', ')}: ${taxUnknown.length === 1 ? 'its P60 gives it' : 'their P60s give it'} (or HMRC’s page for each job, under Check your Income Tax).`] : []),
+        ...currencyNotes(isTax),
+      ],
       sources: sourcesOf(tax, 'tax'),
     },
     {
       id: 'bik',
       label: 'Benefits in kind',
       where: 'SA102 Employment: benefits from your P11D',
-      amount: bik.length ? sumFigures(store, bik) : null,
+      amount: bik.length ? sumFigures(store, bik) || null : null,
       status: bik.length ? 'check' : 'not-applicable',
       basis: bik.length ? 'P11D figures' : 'None recorded',
-      notes: bik.length ? ['Enter each benefit in its own box as it appears on your P11D.'] : [],
+      notes: bik.length ? ['Enter each benefit in its own box as it appears on your P11D.', ...currencyNotes((id) => id === 'benefits-in-kind')] : [],
       sources: figureSources(bik),
     },
     {
       id: 'student-loan',
       label: 'Student loan repayments deducted by employer',
       where: 'SA100 page TR 2: Student loan repayments deducted by your employer',
-      amount: slDeducted.length ? sumFigures(store, slDeducted) : null,
-      status: slDeducted.length ? 'ready' : store.accounts.some((a) => a.type === 'student_loan') ? 'check' : 'not-applicable',
+      amount: slDeducted.length ? sumFigures(store, slDeducted) || (isLeft((id) => id === 'student-loan') ? null : 0) : null,
+      status: slDeducted.length ? (isLeft((id) => id === 'student-loan') ? 'check' : 'ready') : store.accounts.some((a) => a.type === 'student_loan') ? 'check' : 'not-applicable',
       basis: slDeducted.length ? 'P60 figures' : 'Not found',
-      notes: slDeducted.length ? [] : store.accounts.some((a) => a.type === 'student_loan') ? ['You have a student loan account; the deductions are on your P60.'] : [],
+      notes: slDeducted.length ? currencyNotes((id) => id === 'student-loan') : store.accounts.some((a) => a.type === 'student_loan') ? ['You have a student loan account; the deductions are on your P60.'] : [],
       sources: figureSources(slDeducted),
     },
   ];
@@ -168,15 +177,8 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
         : `This is within ${taxFree}. You still enter it if you file a return.`,
     );
   }
-  // What these hold in other currencies: left out for want of a rate, or at one rate for the year.
-  const currencyNotes = (rows: readonly Transaction[], figures: readonly Figure[]) => [...unconverted(store, rows, figures).map(notCountedText), ...ratesUsed(store, rows, figures).map(rateText)];
-  const paidIn = store.transactions().filter((t) => inYear(t.date, ty) && t.amount > 0);
-  const outside = (t: Transaction) => {
-    const account = store.account(t.accountId);
-    return Boolean(account && !ACCOUNT_TYPE_META[account.type].taxFreeInterest);
-  };
-  const interestCurrency = currencyNotes(paidIn.filter((t) => outside(t) && t.category === 'interest'), figuresOf(store, ty, 'interest_paid'));
-  const dividendCurrency = currencyNotes(paidIn.filter((t) => outside(t) && (t.category === 'dividends' || t.category === 'investment-income')), figuresOf(store, ty, 'dividends_paid'));
+  const interestCurrency = currencyNotes((id) => id === 'interest' || id === 'interest-tax');
+  const dividendCurrency = currencyNotes((id) => id === 'dividends');
   if (interestCurrency.length) interestStatus = 'check';
   interestItemNotes.push(...interestCurrency);
   const savingsItems: SaItem[] = [
@@ -276,8 +278,8 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   const side = store.transactions().filter((t) => inYear(t.date, ty) && t.category === 'side-income' && t.amount > 0 && !movesDirectorLoan(t, store));
   const sideFigures = figuresOf(store, ty, 'self_employment_income');
   const sideTotal = fromMinor(sumGbp(store, side) + sumFiguresGbp(store, sideFigures));
-  const sideCurrency = currencyNotes(side, sideFigures);
-  if (sideTotal > 0 || unconverted(store, side, sideFigures).length) {
+  const sideLeft = isLeft((id) => id === 'side-income');
+  if (sideTotal > 0 || sideLeft) {
     other.push({
       id: 'self-employment',
       label: 'Self-employment / side income (turnover)',
@@ -286,8 +288,8 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
       status: 'check',
       basis: 'Transactions categorised "Side income"',
       notes: [
-        ...sideCurrency,
-        unconverted(store, side, sideFigures).length
+        ...currencyNotes((id) => id === 'side-income'),
+        sideLeft
           ? `The rest is ${formatMoney(sideTotal)}. The trading allowance covers up to £${params.tradingAllowance.toLocaleString('en-GB')} of it all together.`
           : params.tradingAllowance && sideTotal <= params.tradingAllowance
           ? `Under £${params.tradingAllowance.toLocaleString('en-GB')}: the trading allowance may mean you do not need to declare it.`
@@ -309,7 +311,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
       status: 'check',
       basis: 'Sales in general investment or crypto accounts',
       notes: [
-        ...currencyNotes(giaSales, [...figuresOf(store, ty, 'capital_gain'), ...figuresOf(store, ty, 'capital_loss')]),
+        ...currencyNotes((id) => id === 'sales' || id === 'gains' || id === 'losses'),
         `Gains are not calculated here. The annual exempt amount is ${formatMoney(params.cgtAnnualExemptAmount, { decimals: 0 })}; you must report if gains exceed it, or, if you are registered for Self Assessment, if total sale proceeds exceed ${formatMoney(params.cgtReportingProceeds ?? params.cgtAnnualExemptAmount * 4, { decimals: 0 })}.`,
       ],
       sources: giaSales.slice(0, 30).map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: t.description, amount: rowPounds(store, t) })),
@@ -342,13 +344,20 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   if (rasPersonalGross > 0 && (band === 'higher' || band === 'additional')) {
     mayNeedToFile.push({ reason: 'Higher-rate relief on pension contributions', detail: 'Claim the extra relief on relief-at-source contributions via your return (or by contacting HMRC).', requiresNotice: false });
   }
-  // Income or sales in a currency with no exchange rate: in no figure above, so what they mean for a return is not known.
-  const currencies = taxCurrencies(store, ty);
-  for (const n of currencies.income) mayNeedToFile.push({ reason: `Income in ${n.currency} not counted`, detail: `${leftOutText('Income', n)} It may mean you need to send a return.`, requiresNotice: currencies.needsNotice });
-  for (const n of currencies.sales) mayNeedToFile.push({ reason: `Sales in ${n.currency} not counted`, detail: `${leftOutText('Sales of investments', n)} They may be over the limits for reporting capital gains.`, requiresNotice: true });
-  const noRate = [...new Set([...currencies.income, ...currencies.sales].map((n) => n.currency))];
+  // Income or sales in a currency with no exchange rate: in no figure above, so what they mean for a return
+  // is not known. Tax taken off, reliefs and losses are not income, and are said beside their own figures.
+  const noRate = [...new Set(currencies.flatMap((c) => c.left.map((n) => n.currency)))].sort();
+  for (const currency of noRate) {
+    for (const [group, reason, means] of [['income', 'Income', 'It may mean you need to send a return.'], ['sales', 'Sales', 'They may be over the limits for reporting capital gains.']] as const) {
+      const items = currencies.filter((c) => c.group === group && c.left.some((n) => n.currency === currency));
+      if (!items.length) continue;
+      const list = items.map((c) => `${c.what} (${c.left.filter((n) => n.currency === currency).map(notCountedAmounts).join('; ')})`).join(', ');
+      mayNeedToFile.push({ reason: `${reason} in ${currency} not counted`, detail: `In none of these figures, as ${currency} has no exchange rate in Settings: ${list}. ${means}`, requiresNotice: items.some((c) => c.notice) });
+    }
+  }
   if (noRate.length) checklist.push({ id: 'currency', done: false, label: `Exchange rate for ${noRate.join(' and ')} set`, detail: 'Money in a currency with no rate in Settings is in none of these figures.' });
-  for (const r of currencies.rates) checklist.push({ id: `exchange-rate-${r.currency.toLowerCase()}`, done: false, label: `Exchange rate for ${r.currency} checked`, detail: rateText(r) });
+  const entries = store.taxReturn(ty.label)?.entries ?? {};
+  for (const r of ratesOf(currencies)) checklist.push({ id: `exchange-rate-${r.currency.toLowerCase()}`, done: entries[rateKey(r)]?.value === true, label: `Exchange rate for ${r.currency} checked`, detail: rateText(r) });
   if (childBenefit.length) mayNeedToFile.push({ reason: 'Child Benefit received', detail: `You may owe the High Income Child Benefit Charge if your or your partner's income is over £${params.hicbc.threshold.toLocaleString('en-GB')}.`, requiresNotice: false });
   checklist.push({
     id: 'band',

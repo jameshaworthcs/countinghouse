@@ -4,10 +4,12 @@
 
 import type { TaxDocSource, TaxDocumentsResponse } from '../../shared/api';
 import { formatDate, formatMonth, today, type ISODate } from '../../shared/dates';
-import { fromMinor, toMinor } from '../../shared/money';
+import { fromMinor } from '../../shared/money';
+import type { WithNotCounted } from '../../shared/not-counted';
 import type { Figure, FigureKind } from '../../shared/schema';
 import { taxYearOf } from '../../shared/uk';
 import type { Store } from '../store';
+import { sumFiguresGbp, unconverted, withNotCounted } from './fx';
 import { jobStartedOn } from './pay';
 import { payslipOf, yearSoFar } from './payslips';
 import { employerYears, isPayslipFigure, jobEndedOn, PAY_KINDS, type PayKind, type PaySource } from './sources';
@@ -72,7 +74,7 @@ export function taxDocuments(store: Store, label?: string, now: ISODate = today(
         const figures = store.figures.filter((f) => f.kind === kind && f.employmentId === y.employmentId && inYear(f) && isPayslipFigure(store, f));
         const ytd = yearSoFar(store, y.employmentId, ty, kind, figures);
         const sum: TaxDocSource | undefined = figures.length
-          ? { kind: 'payslips', label: `${figures.length} payslip figure${figures.length === 1 ? '' : 's'}, so far`, amount: fromMinor(figures.reduce((x, f) => x + toMinor(f.amount), 0)), asOf: figures.map((f) => f.date ?? f.periodEnd ?? '').sort().at(-1)!, final: false, figureIds: figures.map((f) => f.id) }
+          ? { kind: 'payslips', label: `${figures.length} payslip figure${figures.length === 1 ? '' : 's'}, so far`, amount: fromMinor(sumFiguresGbp(store, figures)), asOf: figures.map((f) => f.date ?? f.periodEnd ?? '').sort().at(-1)!, final: false, figureIds: figures.map((f) => f.id) }
           : undefined;
         const fromYtd: TaxDocSource | undefined = ytd && (ytd.amount || sum) ? { kind: 'to-date', label: `year to date on the payslip of ${formatDate(ytd.payslip.payDate)}`, amount: ytd.amount, asOf: ytd.asOf, final: false, figureIds: [], payslipId: ytd.payslip.id } : undefined;
         const chosen = fromYtd ?? sum;
@@ -118,18 +120,20 @@ export function taxDocuments(store: Store, label?: string, now: ISODate = today(
   const job = new Set<string>(PAY_KINDS);
   const others = store.figures.filter((f) => inYear(f) && f.kind !== 'earned_pay' && !job.has(f.kind) && !(f.employmentId && isPayslipFigure(store, f)));
   const kinds = [...new Set(others.map((f) => f.kind))];
-  const other: TaxDocumentsResponse['other'] = kinds.map((kind) => {
+  const other: (TaxDocumentsResponse['other'][number] & WithNotCounted)[] = kinds.map((kind) => {
     const list = others.filter((f) => f.kind === kind).sort((a, b) => (a.payer ?? '').localeCompare(b.payer ?? '') || a.amount - b.amount);
     return {
       kind,
       label: KIND_LABELS[kind] ?? kind.replace(/_/g, ' '),
-      total: fromMinor(list.reduce((x, f) => x + toMinor(f.amount), 0)),
+      total: fromMinor(sumFiguresGbp(store, list)),
+      ...withNotCounted(unconverted(store, [], list)),
       figures: list.map((f) => {
         const file = fileOf(f.source.importId);
         return {
           id: f.id,
           label: f.label,
           amount: f.amount,
+          ...(f.currency !== 'GBP' ? { currency: f.currency } : {}),
           ...(f.payer ? { payer: f.payer } : {}),
           ...(f.accountId ? { accountId: f.accountId } : {}),
           ...(f.date ? { date: f.date } : {}),
