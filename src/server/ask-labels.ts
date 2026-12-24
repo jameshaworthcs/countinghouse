@@ -5,7 +5,7 @@
 import type { AskAnswer, AskFigure, AskLabel, AskStep } from '../shared/ask';
 import { CHECK_EVERYTHING_TITLE, SA_DISCLAIMER } from '../shared/disclaimers';
 import { figuresIn, gives } from './agents/known-figures';
-import { hasProjected, projectedAmounts, speaksAhead } from './ask-figures';
+import { hasProjected, projectedAmounts, speaksAhead, speaksOfNow, withoutNamesOf } from './ask-figures';
 
 type Step = Pick<AskStep, 'tool' | 'error' | 'resultText'>;
 
@@ -50,14 +50,18 @@ const RETIREMENT = /\bretire(?:s|d|ment)?\b|\bpension (?:pot|income)\b|\bstate p
  * - Projection: whenever `projection` was called in the conversation; or a result has something projected in
  *   it (a pension's pot, a goal's date, where a budget is heading) and the answer uses it. That is when one of
  *   its figures is marked projected, or its words give a projected amount, however rounded, or speak of
- *   a time to come: `said` is what it says, its text and its figures.
+ *   a time to come or of retiring (not "your pension pot is worth £81,000 today"): `said` is what it says, its
+ *   text and its figures.
  */
 export function labelsFor(steps: readonly Step[], earlier: readonly Step[] = [], figures: readonly Pick<AskFigure, 'projected'>[] = [], said = ''): AskLabel[] {
   const out: AskLabel[] = [];
   const every = [...earlier, ...steps];
   if (every.some((s) => s.tool === 'self_assessment')) out.push({ kind: 'self-assessment', title: CHECK_EVERYTHING_TITLE, text: SA_DISCLAIMER });
   const quoted = figuresIn(said);
-  const uses = (s: Step) => hasProjected(s) && (speaksAhead(said) || RETIREMENT.test(said) || projectedAmounts(s).some((v) => quoted.some((f) => gives(f, Math.round(v * 100)))));
+  const ahead = withoutNamesOf(said, every)
+    .split(/(?<=[.!?])\s+|\n/)
+    .some((x) => speaksAhead(x) || (RETIREMENT.test(x) && !speaksOfNow(x)));
+  const uses = (s: Step) => hasProjected(s) && (ahead || projectedAmounts(s).some((v) => quoted.some((f) => gives(f, Math.round(v * 100)))));
   if (every.some((s) => s.tool === 'projection') || figures.some((f) => f.projected) || (said && every.some(uses))) {
     const by = new Map(every.flatMap((s) => assumptionsIn(resultOf(s))).map((a) => [a.label, a]));
     const list = [...by.values()];

@@ -26,7 +26,7 @@ import { resolveTask, TASKS } from '../shared/tasks';
 import { fallbackChoiceOf, fallbackStands } from './agents/run-model';
 import { trips } from './agents/digest';
 import type { Analytics } from './analytics';
-import { markFigures } from './ask-figures';
+import { markFigures, speaksAhead } from './ask-figures';
 import { ASK_TOOLS, runTool, TOOL_ARGS_SCHEMA, TOOL_HELP, toolsFor, type AskTool, type ToolResult } from './ask-tools';
 import { captionOf, labelsFor, withoutLabels } from './ask-labels';
 import { currentActor, currentRequestId, type AuditLog } from './audit';
@@ -692,7 +692,9 @@ export function toAnswer(step: StepOut, steps: AskStep[], earlier: readonly AskS
   const figures = markFigures(step.figures, steps);
   const own = figures.filter((f) => !f.computed && !f.projected).length;
   const said = step.confidence ?? 'low';
-  const labels = labelsFor(steps, earlier, figures, [step.answer ?? '', ...figures.map((f) => `${f.label} ${f.value}`)].join('\n'));
+  // A figure the app computed is of now, whatever it is of ("Pension pot"), unless it says otherwise.
+  const listed = figures.map((f) => ({ ...f, text: `${f.label} ${f.value}` })).filter((f) => !f.computed || speaksAhead(f.text));
+  const labels = labelsFor(steps, earlier, figures, [step.answer ?? '', ...listed.map((f) => f.text)].join('\n'));
   const caveats = [...labels.map(captionOf), ...(step.caveats ?? []).slice(0, 8).map((x) => x.slice(0, 500))];
   return {
     answer: (step.answer ?? '').trim() || 'It gave no answer.',

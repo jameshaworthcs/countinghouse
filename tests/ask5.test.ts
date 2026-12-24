@@ -11,7 +11,7 @@ import { askAnswer, askCall } from '../eval/ask-eval';
 import { only, useModel } from '../eval/harness';
 import { scripted, scriptedMeta } from '../eval/scripted';
 import { AskService, stepSchema, systemPrompt, toAnswer } from '../src/server/ask';
-import { fitResult, markFigures } from '../src/server/ask-figures';
+import { fitResult, markFigures, speaksAhead } from '../src/server/ask-figures';
 import { captionOf, labelsFor } from '../src/server/ask-labels';
 import { ASK_TOOLS, runTool, TOOL_ARGS_SCHEMA, TOOL_HELP, toolsFor } from '../src/server/ask-tools';
 import { runView, SECTIONS, VIEW_TOOLS, type ViewTool } from '../src/server/ask-views';
@@ -284,6 +284,49 @@ describe('a projected figure', () => {
     expect(f[0]).toMatchObject({ computed: true });
   });
 
+  /** What a figure is marked: £250,000 is both today's and projected, and so is £850 of rent; £250,431.12 is only projected. */
+  const marked = (label: string, value: string, results: unknown[], at: number | null = 1) => {
+    const f = markFigures([{ label, value, step: at }], results.map((r, i) => step('investments', r, { n: i + 1 })))[0]!;
+    return f.computed ? 'computed' : f.projected ? 'projected' : 'its own';
+  };
+  const both = { totals: { value: 250_000 }, projected: { on: '2050-01-01', pensionPot: { median: 250_000 } } };
+  const monthName = new Date(`${today()}T12:00:00Z`).toLocaleString('en-GB', { month: 'long', timeZone: 'UTC' });
+  const monthEnd = addDays(`${addMonths(today(), 1).slice(0, 7)}-01`, -1);
+
+  it('however its words put a time to come', () => {
+    for (const label of ['Pot at age 60', 'Pension pot when you’re 60', 'Pot at 60', 'Pot at State Pension age', 'Pot on retiring', 'Pot in a few years', 'Pot in several years', 'Pot in half a decade', 'Pot five years later', 'Pot heading for', 'Estimated pot', 'Likely pot', 'Future pot', 'Pot in the 2050s', 'Pot in 2050/51', 'Pot in the long run', 'Pot forecast', 'Forecast pot', 'Pot by 1/1/2050'])
+      expect(marked(label, '£250,000', [both]), label).toBe('projected');
+    const rent = { month: today().slice(0, 7), budgets: [{ name: 'Rent', budget: 900, spent: 850, left: 50, projected: { monthEnd: 850 } }] };
+    for (const label of [`Rent by the end of ${monthName}`, `Rent by ${Number(monthEnd.slice(8))} ${monthName}`, `Rent by the end of ${monthName} ${monthEnd.slice(0, 4)}`, `Rent for the whole of ${monthName}`, 'Rent for the full month', 'Rent heading for']) expect(marked(label, '£850', [rent]), label).toBe('projected');
+    // What was spent already, in as many words, is not.
+    for (const label of ['Rent this month', 'Rent spent so far', `Rent paid in ${monthName} ${monthEnd.slice(0, 4)}`, 'Rent spent within a month', 'Most rent spent in a month']) expect(marked(label, '£850', [rent]), label).toBe('computed');
+    for (const label of ['Pot', 'Pot today', 'Pot, up over 12 months', 'Estimated pot today']) expect(marked(label, '£250,000', [both]), label).toBe('computed');
+  });
+
+  it('rounded, is still the projected one, though today’s is exactly what it is rounded to', () => {
+    const near = { totals: { value: 250_000 }, projected: { on: '2050-01-01', pensionPot: { median: 250_431.12 } } };
+    for (const [label, value] of [['Pot in 2050', '£250k'], ['Pot in 2050', '£250,431'], ['Pot at age 60', 'about £250,000'], ['Projected pot', '£250k']] as const) expect(marked(label, value, [near]), `${label} ${value}`).toBe('projected');
+    for (const [label, value] of [['Pot', '£250k'], ['Pot today', '£250,000']] as const) expect(marked(label, value, [near]), `${label} ${value}`).toBe('computed');
+    // No more than it is rounded by, and never one written to the penny.
+    expect(marked('Projected pot', '£251k', [near])).toBe('its own');
+    expect(marked('Projected pot', '£250,431.00', [near])).toBe('its own');
+  });
+
+  it('is not said of a thing only called a project, or by a year', () => {
+    const spent = { by: 'category', groups: [{ label: 'Garden project', spent: 1200 }] };
+    for (const label of ['Garden project spending', 'Spent on DIY projects', 'Weather forecast app']) expect(marked(label, '£1,200', [spent]), label).toBe('computed');
+    const saved = { goals: [{ name: 'House by 2050', saved: 1200, projected: { neededMorePerMonth: 1200 } }, { name: 'Loft project', saved: 1200 }], accounts: [{ name: 'Example Retirement 2050 Fund', value: 1200 }] };
+    for (const label of ['Loft project: saved', 'Saved for the loft project', 'House by 2050: saved', 'Example Retirement 2050 Fund']) expect(marked(label, '£1,200', [saved]), label).toBe('computed');
+    const a = toAnswer({ step: 'answer', why: '', tool: null, args: null, answer: 'You have spent £1,200 on the garden project.', figures: [{ label: 'Garden project spending', value: '£1,200', step: 1 }], confidence: 'high', caveats: [], cannotAnswer: false }, [step('spending_by', { by: 'category', groups: [{ label: 'Garden project', spent: 1200 }] })]);
+    expect(a).toMatchObject({ confidence: 'high', caveats: [], figures: [{ computed: true }] });
+  });
+
+  it('a day with no year is the next there is, and a month is to come until it is over', () => {
+    const now = '2026-07-15';
+    for (const text of ['by 31 December', 'by the end of July', 'by the end of March', 'until 20 July', 'by 2026', 'by the end of 2026', 'the rest of July', 'by July 2026']) expect(speaksAhead(text, now), text).toBe(true);
+    for (const text of ['the end of March', 'the whole of June', 'in July 2026', 'spent by 1 March', 'by the end of June 2026', 'in 2026', 'Garden project', 'It grew by £3,000 over 5 years', 'from 2019 to 2025']) expect(speaksAhead(text, now), text).toBe(false);
+  });
+
   it('labels the answer with the assumptions it rests on, and is not taken for one the model made up', () => {
     const a = toAnswer({ step: 'answer', why: '', tool: null, args: null, answer: 'About that much.', figures: [{ label: 'Net worth', value: written(median()), step: 1 }], confidence: 'high', caveats: ['Its own caveat.'], cannotAnswer: false }, [projection()]);
     expect(a.confidence).toBe('high');
@@ -315,6 +358,11 @@ describe('a projection in the answer’s words', () => {
   it('and an answer that uses none of it is not', () => {
     expect(say(`Your investments are worth £${inv().totals.value.toLocaleString('en-GB', { minimumFractionDigits: 2 })} today.`)).toBeUndefined();
     expect(say('Your pension pot would be larger.', [step('balances', { accounts: [] })])).toBeUndefined();
+    // A pension as it is today is no projection; beside what it could come to, it is.
+    const pot = { totals: { value: 81_000 }, projected: { on: '2050-01-01', pensionPot: { median: 250_431.12 } } };
+    expect(say('Your pension pot is worth £81,000 today.', [step('investments', pot)])).toBeUndefined();
+    expect(say('It grew by £3,000 over 5 years.', [step('investments', pot)])).toBeUndefined();
+    for (const text of ['Your pension pot is worth £81,000 today. At age 60 it is roughly three times as much.', 'Your pension pot is worth £81,000 today, and about £250k at 60.', 'Your pension pot comes to a good deal.']) expect(say(text, [step('investments', pot)]), text).toEqual(['projection']);
   });
 });
 

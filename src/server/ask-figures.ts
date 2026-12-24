@@ -7,6 +7,8 @@
 
 import type { AskFigure, AskStep } from '../shared/ask';
 import { today } from '../shared/dates';
+import { toMinor } from '../shared/money';
+import { figuresIn, gives } from './agents/known-figures';
 
 // ─── Fitting a result ────────────────────────────────────────────────────────────────────────────
 
@@ -78,19 +80,25 @@ interface Typed {
   values: TypedValue[];
   /** Days, months and years the result gives as such: "2026-03-25", "2026-03", "2026". */
   dates: { date: string; projected?: true }[];
+  /** What it names of yours (a payee, a goal, a fund): a word in one says nothing of the figure. */
+  names: string[];
 }
 
+const NAME_KEY = /^(?:name|label|payee|description|category)$/;
+/** Names of the app's own: what an assumption or a scenario is called. */
+const OWN_NAMES = /(^|\.)(?:assumptions|scenario|otherScenarios|projected)(\.|$)/;
 const COUNT_KEY = /^(count|payments|months|monthsComplete|monthsCounted|listed|of|.*Count|.*LeftOut|.*[dD]ays|daysLeft|years|units|notInPounds)$/;
 const PERCENT_KEY = /percent/i;
 /** Text the tools give as an amount in its own currency: "-25 MYR". */
 const AMOUNT_TEXT_KEYS = new Set(['original', 'ownCurrency']);
 const DATE_TEXT = /^\d{4}-\d{2}(?:-\d{2})?(?: to \d{4}-\d{2}(?:-\d{2})?)?$/;
 
-function typedOf(value: unknown, key = '', path = '', currency = 'GBP', out: Typed = { values: [], dates: [] }): Typed {
+function typedOf(value: unknown, key = '', path = '', currency = 'GBP', out: Typed = { values: [], dates: [], names: [] }): Typed {
   const ahead = /(^|\.)projected(\.|$)/.test(path) ? { projected: true as const } : {};
   if (typeof value === 'number') {
     if (Number.isFinite(value)) out.values.push({ ...(COUNT_KEY.test(key) ? { kind: 'count' as const } : PERCENT_KEY.test(key) ? { kind: 'percent' as const } : { kind: 'money' as const, currency }), value, key, path, ...ahead });
   } else if (typeof value === 'string') {
+    if (NAME_KEY.test(key) && !OWN_NAMES.test(path)) out.names.push(value);
     if (DATE_TEXT.test(value)) out.dates.push(...value.split(' to ').map((date) => ({ date, ...ahead })));
     else if (key === 'year' && /^\d{4}$/.test(value)) out.dates.push({ date: value, ...ahead });
     else if (AMOUNT_TEXT_KEYS.has(key)) {
@@ -109,7 +117,7 @@ function typedOf(value: unknown, key = '', path = '', currency = 'GBP', out: Typ
 /** The result a step was given, from its text ("Result of step 1 (month):" and its JSON). Nothing when it is not whole JSON. */
 function resultOf({ tool, resultText: text }: Pick<AskStep, 'tool' | 'resultText'>): Typed {
   const at = text.indexOf('{');
-  if (at < 0) return { values: [], dates: [] };
+  if (at < 0) return { values: [], dates: [], names: [] };
   try {
     const result = JSON.parse(text.slice(at)) as Record<string, unknown>;
     const typed = typedOf(result);
@@ -120,7 +128,7 @@ function resultOf({ tool, resultText: text }: Pick<AskStep, 'tool' | 'resultText
     if (tool === 'projection') for (const v of [...typed.values, ...typed.dates]) v.projected = true;
     return typed;
   } catch {
-    return { values: [], dates: [] };
+    return { values: [], dates: [], names: [] };
   }
 }
 
@@ -203,8 +211,8 @@ function partsOf(written: string): FigureParts {
 const SAYS_OUT = /\b(money out|out|spen[dt]|spending|overspent|costs?|paid (?:to|out|for)|bought|purchases?|bills?|owed?|owing|debts?|liabilit(?:y|ies)|overdrawn|withdraw(?:n|als?)|charged?|fees?|negative|shortfall)\b/i;
 /** Words that say one amount is under another. */
 const SAYS_LESS = /\b(less|fewer|down|lower|below|decreased?|reduced|fell|fall|drop(?:ped)?|negative|shortfall)\b/i;
-/** Words that say money came in, or one amount is over another. */
-const SAYS_IN = /\b(money in|paid in|came in|income|received|earned|wages?|salary|refund(?:ed|s)?|more|up|higher|above|increased?|rose|surplus|left over|saved|positive)\b/i;
+/** Words that say money came in, or one amount is over another. "Paid in December" is when, not which way. */
+const SAYS_IN = new RegExp(`\\b(money in|paid in(?! (?:${MONTH}|(?:19|20)\\d{2})\\b)|came in|income|received|earned|wages?|salary|refund(?:ed|s)?|more|up|higher|above|increased?|rose|surplus|left over|saved|positive)\\b`, 'i');
 /** Changes: which way they go is said by "less" and "more", not by money going in or out. */
 const CHANGES = /^(difference|change|changePercent)$/;
 const SAYS_CHANGE = /\b(?:changed?|difference)\b/i;
@@ -227,13 +235,13 @@ const METRICS: { says: RegExp; is: (v: TypedValue, said: string) => boolean }[] 
   { says: /\bset aside\b/i, is: (v) => v.key === 'setAside' || /(^|\.)pots\./.test(v.path) },
 ];
 
-/** Is this the value the figure gives? The same amount to the penny, of the same kind and currency, the same way round, and the one it is called. */
-function same(n: FigureNumber, v: TypedValue, said: string): boolean {
+/** Is this the value the figure gives? The same amount to the penny (or as `about` says), of the same kind and currency, the same way round, and the one it is called. */
+function same(n: FigureNumber, v: TypedValue, said: string, about?: (n: FigureNumber, v: TypedValue) => boolean): boolean {
   if (n.kind && n.kind !== v.kind) return false;
   // With no unit of its own a figure may be a count or pounds, never per cent or another currency.
   if (!n.kind && (v.kind === 'percent' || (v.kind === 'money' && v.currency !== 'GBP'))) return false;
   if (n.currency && n.currency !== v.currency) return false;
-  if (!(Math.abs(Math.abs(v.value) - n.value) < 0.005)) return false;
+  if (!(Math.abs(Math.abs(v.value) - n.value) < 0.005) && !about?.(n, v)) return false;
   if (v.kind === 'money') {
     const named = METRICS.filter((m) => m.says.test(said));
     if (named.length && !named.some((m) => m.is(v, said))) return false;
@@ -254,26 +262,73 @@ function same(n: FigureNumber, v: TypedValue, said: string): boolean {
   return CHANGES.test(v.key) ? SAYS_LESS.test(said) && !into : out && !into;
 }
 
-/** Words that say a figure is a projection: it is one then, or the model's own, and never computed. */
-const SAYS_PROJECTED = /\b(?:project(?:ed|ion|ions|s)?|forecasts?|forecasted|predict(?:ed|ion|s)?)\b/i;
-const NUMBER_WORD = '(?:\\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty)';
-/** Words that speak of a time still to come: "in five years", "by the end of the month", "at retirement". */
+/**
+ * Words that say a figure is a projection: it is one then, or the model's own, and never computed. "Project" and
+ * "projects" are what things are called (a garden project), and so can "forecast" be: only as a figure's own word.
+ */
+const SAYS_PROJECTED = /\b(?:projected|projecting|projections?|forecasted|forecasting|predict(?:ed|ions?|ing|s)?)\b|^\s*forecasts?\b|(?<!\bweather )\bforecasts?\b(?=\s*(?:$|[^\w\s]|\d)| (?:to|at|as|of|for|by|in|is|net|value|total|balance|spending|income)\b)/i;
+const NUMBER_WORD = '(?:\\d+|an?(?: few| couple of)?|half an?|several|many|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty)';
+const SPAN = '(?:days?|weeks?|months?|years?|decades?)';
+/** Words that speak of a time still to come: "by the end of the month", "at retirement", "at age 60", "five years on". */
 const SAYS_LATER = new RegExp(
-  `\\b(?:expect(?:ed|s)?|would|could|will|at retirement|when (?:you|i) retire|(?:month|year)[- ]end|(?:the )?end of (?:the|this|next) (?:month|year)|next (?:month|year)|on track|(?:in|within|after|over) (?:the next )?${NUMBER_WORD} (?:more )?(?:days?|weeks?|months?|years?)|${NUMBER_WORD} (?:months?|years?)[’']? (?:time|from now|ahead|on))\\b`,
+  [
+    `\\b(?:expect(?:ed|s)?|would|could|will(?!['’]s| writing)|eventual(?:ly)?|next (?:week|month|year|decade)|on (?:track|course)|head(?:ing|ed) (?:for|to|towards?))\\b`,
+    `\\b(?:at|on|by|until|after|in|into|once|when (?:you|i)) (?:your |my |full )?retire(?:ment|d|s|ing)?\\b|\\b(?:on|after|before) retiring\\b|\\bpension age\\b`,
+    `\\b(?:at|by|from|until) (?:the )?age (?:of )?\\d{2}\\b|\\baged \\d{2}\\b|\\bwhen (?:you|i)(?:['’](?:re|m)| are| am| turn| reach| get to) \\d{2}\\b|\\bat [5-9]\\d(?=\\s*(?:$|[£,;:()]|\\.(?!\\d)))`,
+    `\\b(?:month|year)[- ]end\\b|\\b(?:end|close) of (?:the|this|next) (?:tax |calendar )?(?:month|year|decade)\\b`,
+    `\\b${NUMBER_WORD}[- ]${SPAN}['’]? (?:time|from (?:now|today)|ahead|on|later|hence|outlook)\\b`,
+    `\\bin (?:the )?(?:near |distant )?future\\b|\\bin the long(?:er)? (?:run|term)\\b`,
+  ].join('|'),
   'i',
 );
+/** A length of time, to come unless what is said before it is of the past: "in five years", but not "up £500 over 12 months". */
+const IN_TIME = new RegExp(`\\b(?:in|within|after|over) (?:the next |another )?${NUMBER_WORD} (?:more )?${SPAN}\\b`, 'gi');
+const SAYS_PAST = /\b(?:spent|spen[dt]ing|paid|bought|earned|received|grew|grown|risen|rose|fell|fallen|gained|lost|went|made|was|were|had|last|past|previous|since|already|average|most|least|highest|lowest|biggest|largest|up|down)\b/i;
+/** Words a figure of a time to come can have, and so can one of now: enough to look for it among the projected ones first. */
+const LEANS_LATER = /\b(?:future|likely|estimated?|median|middle|outcome|outlook|trends?|retire(?:d|ment)?|(?:full|whole|entire) (?:month|year)|(?:more|extra)\b.*\b(?:needed|to (?:save|put))|needed (?:a|each|every|per) month|to (?:hit|reach|meet))\b/i;
+/** Words that say a figure is of today. */
+const SAYS_NOW = /(?<!\bfrom )\b(?:today|now|currently|at the moment|at present|so far|already)\b/i;
 const LONG_MONTH = '(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)';
+/** "By the end of December", "by 31 December 2026", "until 2030", "the whole of December": a time that ends then. */
+const ENDS = new RegExp(`\\b(by|until|till|before|(?:end|close|whole|all|rest|remainder) of) (?:the )?(?:(?:end|close|start|middle) of )?(?:(?:(\\d{1,2})(?:st|nd|rd|th)?(?: of)? )?${LONG_MONTH}\\b\\.?(?: (\\d{1,2})(?:st|nd|rd|th)?\\b(?![,.]?\\d))?(?:,? (20\\d{2})\\b)?|(20\\d{2})\\b(?![,/.]\\d))`, 'gi');
+
+/** Whether what comes before a place in a text, in the same clause, is of the past. */
+const pastBefore = (text: string, at: number): boolean => SAYS_PAST.test(text.slice(0, at).split(/[,;:–—](?!\d)/).at(-1)!);
 
 /** Whether a text names a day, month or year after today. An amount ("£2,031") is none. */
 function namesLater(text: string, now: string): boolean {
   const after = (y: string, m?: string, d?: string) => `${y}${m ? `-${m}` : ''}${d ? `-${two(d)}` : ''}` > now.slice(0, d ? 10 : m ? 7 : 4);
   if ([...text.matchAll(/\b(20\d{2})-(\d{2})(?:-(\d{2}))?\b/g)].some((m) => after(m[1]!, m[2], m[3]))) return true;
+  if ([...text.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(20\d{2})\b/g)].some((m) => after(m[3]!, two(m[2]!), m[1]))) return true;
   if ([...text.matchAll(new RegExp(`(?:\\b(\\d{1,2})(?:st|nd|rd|th)? )?\\b${LONG_MONTH}\\.? (20\\d{2})\\b`, 'gi'))].some((m) => after(m[3]!, monthNumber(m[2]!), m[1]))) return true;
-  return [...text.matchAll(/(?<![\d£€$¥.,/-])(20\d{2})\b(?![,/.-]\d)/g)].some((m) => after(m[1]!));
+  // The month or year it ends with is not over yet when it is this one; with no year, the next there is.
+  const ends = [...text.matchAll(ENDS)].some((m) => {
+    const [, word, before, month, behind, year, alone] = m;
+    if (!month) return alone! > now.slice(0, 4) || (alone === now.slice(0, 4) && !pastBefore(text, m.index));
+    const day = before ?? behind;
+    const on = (y: string) => (day ? `${y}-${monthNumber(month)}-${two(day)}` > now.slice(0, 10) : `${y}-${monthNumber(month)}` >= now.slice(0, 7));
+    return on(year ?? now.slice(0, 4)) || (!year && !/of$/i.test(word!) && !pastBefore(text, m.index));
+  });
+  // A year on its own, a tax year ("2031/32") or a decade ("the 2030s").
+  return ends || [...text.matchAll(/(?<![\d£€$¥.,/-])(20\d{2})(?:s|\/\d{2})?\b(?![,/.-]\d)/g)].some((m) => after(m[1]!));
 }
 
 /** Whether a text speaks of what has not happened yet. */
-export const speaksAhead = (text: string, now: string = today()): boolean => SAYS_PROJECTED.test(text) || SAYS_LATER.test(text) || namesLater(text, now);
+export const speaksAhead = (text: string, now: string = today()): boolean => SAYS_PROJECTED.test(text) || SAYS_LATER.test(text) || [...text.matchAll(IN_TIME)].some((m) => !pastBefore(text, m.index)) || namesLater(text, now);
+
+/** Whether a text says it is of today, and of no time to come. */
+export const speaksOfNow = (text: string, now: string = today()): boolean => SAYS_NOW.test(text) && !speaksAhead(text, now);
+
+/**
+ * A text without the names a result gives that speak of a time to come themselves (a goal called "House by 2030", an
+ * "Example Retirement 2050 Fund"): what is said of one is not of that time.
+ */
+function withoutNames(text: string, names: readonly string[], now: string): string {
+  const telling = [...new Set(names)].filter((x) => x.length > 2 && (speaksAhead(x, now) || LEANS_LATER.test(x))).sort((a, b) => b.length - a.length);
+  return telling.reduce((t, x) => t.replace(new RegExp(`(?<!\\w)${x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\w)`, 'gi'), ' '), text);
+}
+/** A text as `withoutNames`, for the results of these steps. */
+export const withoutNamesOf = (text: string, steps: readonly Pick<AskStep, 'tool' | 'resultText' | 'error'>[]): string => withoutNames(text, steps.flatMap((s) => (s.error ? [] : resultOf(s).names)), today());
 
 /** A result's projected amounts, in its currency's main unit, that are not among its figures of now too. */
 export function projectedAmounts(step: Pick<AskStep, 'tool' | 'resultText' | 'error'>): number[] {
@@ -297,11 +352,12 @@ export function hasProjected(step: Pick<AskStep, 'tool' | 'resultText' | 'error'
  * One the app projected is `projected`, never computed, and its label says so. The same amount can be both
  * (a rent paid already is what the month is heading for), so the words decide:
  * - a figure that speaks of a time to come ("in five years", "by 2031") is looked for among the projected
- *   values first, and among those of now only when it is none of them (a payment due next month is no
- *   projection);
+ *   values first, rounded as it is written ("£250k" for £250,431), and among those of now only when it is none
+ *   of them (a payment due next month is no projection);
  * - one that says it is a projection is never computed: it is projected when any step projects it, whichever
  *   it names, and the model's own otherwise;
  * - any other is of now, when it is given for now.
+ * What a result calls something of yours ("Garden project", "House by 2030") says nothing of when.
  */
 export function markFigures(figures: { label: string; value: string; step: number | null }[] | null, steps: AskStep[]): AskFigure[] {
   const results = new Map<AskStep, Typed>();
@@ -312,16 +368,20 @@ export function markFigures(figures: { label: string; value: string; step: numbe
     const from = f.step !== null ? steps.filter((s) => s.n === f.step) : steps;
     const said = `${f.label} ${f.value}`;
     const any = parts.numbers.length + parts.dates.length > 0;
+    // Its words of when, without those that are only something's name.
+    const when = withoutNames(said, steps.flatMap((s) => (s.error ? [] : typed(s).names)), now);
+    const written = figuresIn(f.value);
+    const about = (n: FigureNumber, v: TypedValue) => Boolean(v.projected && v.kind === 'money' && v.currency === 'GBP' && written.some((w) => w.pence === Math.round(n.value * 100) && gives(w, Math.abs(toMinor(v.value)))));
     type Match = { ok: boolean; projected: boolean };
     /** Every part found in a step; `projected` when one of them is found only as such, or first (`ahead`). */
     const inStep = (s: AskStep, ahead: boolean): Match => {
       const pick = (hits: { projected?: true }[]): Match => ({ ok: hits.length > 0, projected: ahead ? hits.some((h) => h.projected) : hits.every((h) => h.projected) });
-      const found = [...parts.numbers.map((n) => pick(typed(s).values.filter((v) => same(n, v, said)))), ...parts.dates.map((is) => pick(typed(s).dates.filter((d) => is(d.date))))];
+      const found = [...parts.numbers.map((n) => pick(typed(s).values.filter((v) => same(n, v, said, ahead ? about : undefined)))), ...parts.dates.map((is) => pick(typed(s).dates.filter((d) => is(d.date))))];
       return { ok: found.every((x) => x.ok), projected: found.some((x) => x.projected) };
     };
     const lookIn = (list: readonly AskStep[], ahead: boolean, projected: boolean) => (any ? list.find((s) => { const m = s.error ? undefined : inStep(s, ahead); return m?.ok && m.projected === projected; }) : undefined);
-    const claims = SAYS_PROJECTED.test(said);
-    const later = claims || speaksAhead(said, now);
+    const claims = SAYS_PROJECTED.test(when);
+    const later = claims || speaksAhead(when, now) || (LEANS_LATER.test(when) && !SAYS_NOW.test(when));
     const as = (step: AskStep | undefined, projected: boolean) => step && { step, projected };
     const found = claims
       ? (as(lookIn(from, true, true), true) ?? as(lookIn(steps, true, true), true))
