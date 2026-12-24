@@ -261,13 +261,17 @@ export function periodAccounts({ src, company, engine, today, period: wanted, le
   const prior = accountingPeriodsOf(books, end).find((p) => p.end === addDays(start, -1));
   let comparative: CompanyAccountsResponse['comparative'];
   if (prior) {
+    // Whether these books hold its balance sheet at all: they reach its last day, or their opening balances
+    // are as at then or before. Books taken over later say nothing of it, which is not the same as nothing.
+    const openings = src.companyJournals(company.id).filter((j) => j.opening);
+    const known = openings.every((j) => j.date <= prior.end) && ((books.ledgerFrom ?? books.incorporatedOn) <= prior.end || openings.length > 0);
     const was = statements(presented, prior.start, prior.end, openingJournals, name);
     // The same as they stood before this period's adjustments: what a restatement is measured from.
     const first = statements(presentedPostings(ledger.postings, prior.end), prior.start, prior.end, openingJournals, name);
     const filed = accountsFiling(prior.end);
     const figures = filed?.kind === 'accounts' && filed.figures && Object.values(filed.figures).some((v) => v !== undefined) ? filed.figures : undefined;
-    // A line the filing does not give (one left blank) is as the books work it out; a line filed is as filed, moved by what was restated.
-    const firstLine = (l: string) => (figures ? (figures as Record<string, number | undefined>)[l] : undefined) ?? first.whole[l];
+    // A line the filing does not give (one left blank) is as the books work it out, when they hold it; a line filed is as filed, moved by what was restated.
+    const firstLine = (l: string) => (figures ? (figures as Record<string, number | undefined>)[l] : undefined) ?? (known ? first.whole[l] : undefined);
     const priorLine = (l: string) => {
       const v = firstLine(l);
       return v === undefined ? undefined : v + (was.whole[l] ?? 0) - (first.whole[l] ?? 0);
@@ -277,7 +281,7 @@ export function periodAccounts({ src, company, engine, today, period: wanted, le
       if (v !== undefined) l.prior = v;
       // B's and C's sub-lines before: as worked out, where the line is (a filing records the lines, not their sub-lines).
       const wasLine = was.balanceSheet.lines.find((x) => x.line === l.line);
-      if (l.parts && wasLine && (!figures || (figures as Record<string, number | undefined>)[l.line] === undefined))
+      if (known && l.parts && wasLine && (!figures || (figures as Record<string, number | undefined>)[l.line] === undefined))
         for (const label of PARTS[l.line as 'B' | 'C']) {
           const before = wasLine.parts?.find((x) => x.label === label);
           const part = l.parts.find((x) => x.label === label);
@@ -289,13 +293,13 @@ export function periodAccounts({ src, company, engine, today, period: wanted, le
     }
     const cap = balanceSheet.capital;
     const wasCap = was.balanceSheet.capital;
-    cap.shareCapital.prior = wasCap.shareCapital.whole;
-    cap.sharePremium.prior = wasCap.sharePremium.whole;
-    cap.otherReserves.prior = wasCap.otherReserves.whole;
     const k = priorLine('K');
-    if (k !== undefined) {
-      cap.total.prior = k;
-      cap.reserve.prior = k - wasCap.shareCapital.whole - wasCap.sharePremium.whole - wasCap.otherReserves.whole;
+    if (k !== undefined) cap.total.prior = k;
+    if (known) {
+      cap.shareCapital.prior = wasCap.shareCapital.whole;
+      cap.sharePremium.prior = wasCap.sharePremium.whole;
+      cap.otherReserves.prior = wasCap.otherReserves.whole;
+      if (k !== undefined) cap.reserve.prior = k - wasCap.shareCapital.whole - wasCap.sharePremium.whole - wasCap.otherReserves.whole;
     }
     // Its profit and loss is in these books when the books reach its first day.
     const inBooks = prior.start >= (books.ledgerFrom ?? books.incorporatedOn);
@@ -307,7 +311,7 @@ export function periodAccounts({ src, company, engine, today, period: wanted, le
     comparative = {
       start: prior.start,
       end: prior.end,
-      sheet: figures ? 'filed' : 'computed',
+      sheet: figures ? 'filed' : known ? 'computed' : 'unknown',
       profit: inBooks,
       ...(restated ? { restated: true as const, label: 'Restated' as const, before: { lines: MICRO_ENTITY_LINES.flatMap((l) => (firstLine(l) === undefined ? [] : [{ line: l, whole: firstLine(l)! }])), ...(inBooks ? { profit: first.profitAndLoss.profit } : {}) } } : {}),
     };

@@ -15,7 +15,7 @@ import type { CompanyAccountsResponse, CompanyFilingResponse, EligibilityView, F
 import { accountingPeriodsOf } from '../../shared/company-books';
 import type { ISODate } from '../../shared/dates';
 import { ASSET_REGISTER_CLASSES, ledgerCode, PROFIT_LINE_LABELS, type AssetRegisterClass } from '../../shared/ledger';
-import { isCompanyNumber, ixbrlProblems, renderIxbrl, sheetProblems, taxonomyFor, type IxbrlAccounts, type IxbrlFigure, type IxbrlSheet, type TradingStatus } from '../../shared/ixbrl';
+import { isCompanyNumber, ixbrlProblems, profitProblems, renderIxbrl, sheetProblems, taxonomyFor, type IxbrlAccounts, type IxbrlFigure, type IxbrlSheet, type TradingStatus } from '../../shared/ixbrl';
 import { FILING_DISCLAIMER } from '../../shared/disclaimers';
 import { formatMoney, fromMinor, mulDivRound, roundToPounds, toMinor } from '../../shared/money';
 import { MICRO_ENTITY_LINES, type Company, type MicroEntityLines, type OwnerNote } from '../../shared/schema';
@@ -176,7 +176,7 @@ export function companyFiling({ src, company, engine, today, period }: CompanyFi
   const capital: FilingSheetLine[] = [
     capitalLine('share-capital', 'Called up share capital', cap.shareCapital, capCode('share-capital')),
     capitalLine('share-premium', 'Share premium account', cap.sharePremium, capCode('share-premium')),
-    capitalLine('revaluation', 'Revaluation reserve', { exact: 0, whole: 0, ...(acc.comparative ? { prior: 0 } : {}) }, [], { note: 'Assets are measured at cost under FRS 105: never revalued.' }),
+    capitalLine('revaluation', 'Revaluation reserve', { exact: 0, whole: 0, ...(acc.comparative && priorSheet !== 'unknown' ? { prior: 0 } : {}) }, [], { note: 'Assets are measured at cost under FRS 105: never revalued.' }),
     capitalLine('other-reserves', 'Other reserves', cap.otherReserves, capCode('other-reserves')),
     capitalLine('reserve', 'Profit and loss account', cap.reserve, capCode('retained-earnings'), { note: 'Total net assets less the share capital and other reserves, each rounded: so they add up to it.' }),
     capitalLine('funds', 'Shareholders’ funds', cap.total, [], { total: true, working: 'the sum of the lines above it: total net assets (K)' }),
@@ -267,7 +267,7 @@ export function companyFiling({ src, company, engine, today, period }: CompanyFi
   const trading = tradingOf(ledger, books, p);
   // The approval as filed, else as you gave it for the accounts to be filed.
   const approval = filed?.kind === 'accounts' ? { date: filed.approvedOn, director: filed.approvedBy, registeredOffice: filed.registeredOffice } : { date: notes?.approvalDate, director: notes?.signingDirector, registeredOffice: notes?.registeredOffice };
-  const approved = { ...(approval.date ? { date: approval.date } : {}), ...(approval.director ? { director: approval.director } : {}), ...(approval.registeredOffice ? { registeredOffice: approval.registeredOffice } : {}) };
+  const approved = { ...(approval.date ? { date: approval.date } : {}), ...(approval.director ? { director: approval.director } : {}), ...(approval.registeredOffice ? { registeredOffice: approval.registeredOffice } : {}), ...(notes?.principalActivities ? { principalActivities: notes.principalActivities } : {}) };
   const channel = ruleOn(ACCOUNTS_FILING_CHANNEL_RULES, today);
   const softwareOnly = ACCOUNTS_FILING_CHANNEL_RULES.find((r) => !r.webFiling)!.from;
   const filedLines = filed?.kind === 'accounts' ? (acc.filing?.lines ?? []) : [];
@@ -423,7 +423,7 @@ function ixbrlAccounts(v: CompanyFilingResponse, opts: { profitAndLoss?: boolean
     company: { name: v.company.name, number: v.company.number ?? '' },
     period: { start: v.period.start, end: v.period.end },
     ...(v.comparative ? { prior: { start: v.comparative.start, end: v.comparative.end, restated: v.comparative.restated } } : {}),
-    particulars: { type: v.particulars ? COMPANY_TYPE_LABELS[v.particulars.type] : '', registeredIn: v.particulars ? REGISTERED_IN_LABELS[v.particulars.registeredIn] : '', registeredOffice: v.approval.registeredOffice ?? '' },
+    particulars: { type: v.particulars ? COMPANY_TYPE_LABELS[v.particulars.type] : '', registeredIn: v.particulars ? REGISTERED_IN_LABELS[v.particulars.registeredIn] : '', registeredOffice: v.approval.registeredOffice ?? '', legalForm: v.particulars?.type ?? 'private-limited-by-shares', principalActivities: v.approval.principalActivities },
     sheet: Object.fromEntries(MICRO_ENTITY_LINES.map((l) => [l, figure(v.sheet.find((x) => x.key === l)!)])) as IxbrlSheet,
     equity: figure(v.capital.find((x) => x.key === 'funds')!),
     ...(opts.profitAndLoss ? { profitAndLoss: Object.fromEntries(v.profitAndLoss.map((l) => [l.line, figure(l)])) as NonNullable<IxbrlAccounts['profitAndLoss']> } : {}),
@@ -462,10 +462,11 @@ function ixbrlAccounts(v: CompanyFilingResponse, opts: { profitAndLoss?: boolean
 /**
  * Whether a period's accounts can be made into an iXBRL file, and what stops them: everything the filing
  * sheet asks for, the approval (its day, the director who signs and the registered office the accounts
- * state), and a balance sheet that adds up. Companies House refuses a file with any mandatory tag missing,
- * so none is made without them all.
+ * state), a balance sheet that adds up, and the period before's, which must be known. Companies House
+ * refuses a file with any mandatory tag missing, so none is made without them all. With `profitAndLoss`,
+ * what stops the one HMRC takes counts too; it is given apart either way.
  */
-export function ixbrlReadiness(v: CompanyFilingResponse, today: ISODate): IxbrlReadiness {
+export function ixbrlReadiness(v: CompanyFilingResponse, today: ISODate, opts: { profitAndLoss?: boolean | undefined } = {}): IxbrlReadiness {
   const a = ixbrlAccounts(v, {});
   // Recorded as filed, what was confirmed then stands: only what the file itself needs is asked for.
   const blockers: IxbrlReadiness['blockers'] = v.gate.filter((g) => !g.ok && !(v.filing && (g.key === 'accounts' || g.key === 'notes'))).map((g) => ({ key: g.key, text: `${g.label}: not yet. ${g.detail}` }));
@@ -480,16 +481,23 @@ export function ixbrlReadiness(v: CompanyFilingResponse, today: ISODate): IxbrlR
   if (a.approval.date > today) blockers.push({ key: 'approval-date', text: 'The accounts are to be approved in the future: make the file once the board has approved them.' });
   const sheet = sheetProblems(a.sheet, a.equity);
   if (sheet.length) blockers.push({ key: 'balance', text: sheet.join(' ') });
+  need('comparative', Boolean(v.comparative) && [...Object.values(a.sheet), a.equity].some((f) => f.prior === undefined), `The balance sheet at ${longDate(v.comparative?.end ?? v.period.end)}, the period before, is not known: these books start after it, and the accounts must give it (FRS 105 para 3.7). Record those accounts as filed with every line of their balance sheet (0 where there was nothing), or date the opening balances on that day.`);
   // Anything else the file would refuse to be made without.
   if (!blockers.length) blockers.push(...ixbrlProblems(a).map((text) => ({ key: 'accounts', text })));
+  const forHmrc = profitProblems(ixbrlAccounts(v, { profitAndLoss: true }));
+  const profitAndLoss = { ready: !blockers.length && !forHmrc.length, blockers: forHmrc };
+  if (opts.profitAndLoss) blockers.push(...forHmrc);
   const tax = taxonomyFor(v.period.end);
+  const negative = [a.sheet.G, a.equity].some((f) => f.value < 0 || (f.prior ?? 0) < 0);
   const priorSheet = sheetProblems(a.sheet, a.equity, 'prior');
   return {
     company: v.company,
     period: { start: v.period.start, end: v.period.end },
     ready: blockers.length === 0,
     blockers,
+    profitAndLoss,
     warnings: [
+      ...(negative ? ['It has net liabilities, so total assets less current liabilities or capital and reserves is below nothing. Filing software that applies HMRC’s style rule 5.3 may point at them, because the taxonomy’s names for them have no word in brackets for a negative: the figures and their signs are right.'] : []),
       ...(priorSheet.length ? [`The period before, as filed, does not add up: ${priorSheet.join(' ')}`] : []),
       ...(v.channel.enhancedAuditStatement ? [`From ${longDate(v.channel.enhancedStatementFrom)} a company claiming audit exemption gives a strengthened statement: the words here are those from before it, so check them against Companies House’s.`] : []),
       ...(v.trading.dormant ? ['The books show nothing in the period but its shares or Companies House’s fees, so the accounts say it was dormant (CA 2006 s1169) and claim a dormant company’s audit exemption (s480). Check that is so.'] : []),

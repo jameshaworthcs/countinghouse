@@ -606,6 +606,7 @@ export async function buildDenylist(dataDir: string): Promise<{ denylist: Denyli
       // The approval given before filing: who signs, and the registered office.
       addSigner(str(nt.signingDirector));
       addOffice(str(nt.registeredOffice));
+      add('filing-note', str(nt.principalActivities), { min: 10, generic: 'words' });
       for (const k of ['offBalanceSheet', 'commitments', 'directors'] as const) {
         const text = isObject(nt[k]) ? str(nt[k].text) : undefined;
         add('filing-note', text, { min: 10, generic: 'words' });

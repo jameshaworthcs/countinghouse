@@ -37,7 +37,7 @@ const ACCOUNTS: IxbrlAccounts = {
   company: { name: 'Example Studio Ltd', number: '12345678' },
   period: PERIOD,
   prior: { start: '2024-01-01', end: '2024-12-31' },
-  particulars: { type: 'a private company limited by shares', registeredIn: 'England and Wales', registeredOffice: '1 Example Street, Exampleton' },
+  particulars: { type: 'a private company limited by shares', registeredIn: 'England and Wales', registeredOffice: '1 Example Street, Exampleton', legalForm: 'private-limited-by-shares', principalActivities: 'Pottery classes & studio hire' },
   // Net current liabilities this year: a figure below nothing in two lines.
   ...sheet({ A: 0, B: 4_250, C: 3_120, D: 480, E: 9_875, H: 1_500, I: 0, J: 900 }, { A: 100, B: 5_600, C: 12_345, D: 0, E: 6_010, H: 0, I: 0, J: 750 }),
   employees: { average: 1.5, prior: 1 },
@@ -119,6 +119,18 @@ describe('the file', () => {
     expect(valueOf(fact(root, 'core:AverageNumberEmployeesDuringPeriod', 'current-period')!)).toBe(1.5);
     expect(fact(root, 'core:AverageNumberEmployeesDuringPeriod', 'current-period')!.attributes).toMatchObject({ unitRef: 'pure', decimals: '1' });
     for (const f of findAll(root, 'ix:nonNumeric').filter((x) => /Date/.test(x.attributes.name!))) expect(f.attributes.format).toBe('ixt:datelonguk');
+  });
+
+  it('gives what HMRC’s joint filing check 3312 asks for besides: the legal form, by its member, and the principal activities', () => {
+    const formOf = (x: XmlElement) => {
+      const f = facts(x, 'bus:LegalFormEntity');
+      expect(f).toHaveLength(1);
+      const member = findAll(findAll(x, 'xbrli:context').find((c) => c.attributes.id === f[0]!.attributes.contextRef)!, 'xbrldi:explicitMember')[0]!;
+      return [member.attributes.dimension, textOf(member)];
+    };
+    expect(formOf(root)).toEqual(['bus:LegalFormEntityDimension', 'bus:PrivateLimitedCompanyLtd']);
+    expect(formOf(parseXml(renderIxbrl({ ...ACCOUNTS, particulars: { ...ACCOUNTS.particulars, legalForm: 'private-limited-by-guarantee' } })))).toEqual(['bus:LegalFormEntityDimension', 'bus:CompanyLimitedByGuarantee']);
+    expect(textOf(fact(root, 'bus:DescriptionPrincipalActivities', 'current-period')!)).toBe('Pottery classes & studio hire');
   });
 
   it('carries the four statutory statements in Companies House’s words, with the phrases it checks for', () => {
@@ -281,6 +293,22 @@ describe('what stops a file being made', () => {
     expect(without({ statements: ACCOUNTS.statements.slice(1) })[0]).toMatch(/audit-exemption/);
     expect(() => renderIxbrl({ ...ACCOUNTS, approval: { date: '', director: '' } })).toThrow(/date of approval.*No director/);
   });
+  it('refuses a period before that is not known, which is never given as nothing', () => {
+    const noPrior = Object.fromEntries(Object.entries(ACCOUNTS.sheet).map(([l, f]) => [l, { value: f.value }])) as unknown as IxbrlSheet;
+    expect(without({ sheet: noPrior, equity: { value: ACCOUNTS.equity.value } })[0]).toMatch(/period before is not known/);
+    expect(without({ sheet: { ...ACCOUNTS.sheet, H: { value: 1_500 } } })[0]).toMatch(/period before is not known/);
+    // A first period has none to give.
+    expect(ixbrlProblems({ ...ACCOUNTS, prior: undefined, sheet: noPrior, equity: { value: ACCOUNTS.equity.value } })).toEqual([]);
+  });
+  it('refuses the one HMRC takes without the period before’s profit and loss account, or what the company did', () => {
+    const pl = (prior?: number) => Object.fromEntries('ABCDEFGH'.split('').map((l) => [l, { value: 0, ...(prior === undefined ? {} : { prior }) }])) as unknown as NonNullable<IxbrlAccounts['profitAndLoss']>;
+    expect(without({ profitAndLoss: pl(0) })).toEqual([]);
+    expect(without({ profitAndLoss: pl() })[0]).toMatch(/profit and loss account of the period before \(to 31 December 2024\)/);
+    const particulars = { ...ACCOUNTS.particulars, principalActivities: ' ' };
+    expect(without({ profitAndLoss: pl(0), particulars })[0]).toMatch(/what the company did.*3312/);
+    // Companies House does not ask for it.
+    expect(without({ particulars })).toEqual([]);
+  });
   it('refuses a balance sheet that does not add up, or is not its capital and reserves', () => {
     const off = { ...ACCOUNTS.sheet, F: { value: -6_274, prior: 6_335 } };
     expect(sheetProblems(off, ACCOUNTS.equity)[0]).toMatch(/Net current assets/);
@@ -390,6 +418,14 @@ describe('through the app', () => {
     // Nothing is recorded as filed by making it.
     expect(app.ctx.store.company(CO)!.books!.filings).toEqual([]);
 
+    // The one for HMRC waits for what the company did: said in the readiness, and refused until then.
+    const forHmrc = async (q = '') => (await (await get(`${base}/ixbrl/readiness${q}`)).json()) as IxbrlReadiness;
+    expect((await forHmrc()).profitAndLoss).toMatchObject({ ready: false, blockers: [{ key: 'principal-activities' }] });
+    expect(await forHmrc('?profitAndLoss=1')).toMatchObject({ ready: false, blockers: [{ key: 'principal-activities' }] });
+    expect((await get(`${base}/ixbrl?profitAndLoss=1`)).status).toBe(422);
+    expect((await send('PUT', `${base}/approval`, { principalActivities: 'Pottery classes' })).status).toBe(200);
+    expect(await forHmrc('?profitAndLoss=1')).toMatchObject({ ready: true, profitAndLoss: { ready: true, blockers: [] }, approval: { date: '2026-03-14', principalActivities: 'Pottery classes' } });
+
     const withProfit = parseXml(await (await get(`${base}/ixbrl?profitAndLoss=1`)).text());
     expect(valueOf(fact(withProfit, 'core:TurnoverRevenue', 'current-period')!)).toBe(6_000);
     expect(valueOf(fact(withProfit, 'core:OtherOperatingExpensesFormat2', 'current-period')!)).toBe(201);
@@ -400,6 +436,42 @@ describe('through the app', () => {
     const notes = { offBalanceSheet: { none: true }, commitments: { none: true }, directors: { none: true }, notExcluded: true, particulars: { registeredIn: 'england-and-wales', type: 'private-limited-by-shares', notWoundUp: true } };
     expect((await send('PUT', `/api/companies/${CO}/accounts-notes`, { periodEnd: '2025-12-31', notes })).status).toBe(200);
     expect((await readiness()).approval).toMatchObject({ date: '2026-03-14', director: 'Jo Example' });
+  });
+
+  it('is not made from books that start after the period before, until its balance sheet is recorded: that is not nothing', async () => {
+    const { store } = app.ctx;
+    const was = store.company(CO)!;
+    // The same company, taken over on 1 January 2025: its opening balances are of that day.
+    await store.updateCompany(CO, (c) => ({ ...c!, books: { ...c!.books!, ledgerFrom: '2025-01-01', accountsNotes: c!.books!.accountsNotes!.map((x) => ({ ...x, previousQualified: true })) } }), 'test');
+    const opening = await store.putJournal({ id: 'jnl_00000000000a', companyId: CO, date: '2025-01-01', memo: 'Opening balances', opening: true, lines: [{ ledger: 'bank:studio-bank', amount: 5_000.4 }, { ledger: 'retained-earnings', amount: -5_000.4 }], createdBy: 'owner', createdAt: stamp, updatedAt: stamp }, 'test');
+    const r = await readiness();
+    expect(r.blockers.map((b) => b.key)).toEqual(['comparative']);
+    expect(r.blockers[0]!.text).toMatch(/31 December 2024.*not known/);
+    const refused = await get(`${base}/ixbrl`);
+    expect(refused.status).toBe(422);
+    expect(((await refused.json()) as { blockers: { key: string }[] }).blockers.map((b) => b.key)).toEqual(['comparative']);
+    const sheet = (await (await get(`/api/companies/${CO}/accounts?period=2025-12-31`)).json()) as { comparative: { sheet: string }; balanceSheet: { lines: { line: string; prior?: number }[] } };
+    expect(sheet.comparative.sheet).toBe('unknown');
+    expect(sheet.balanceSheet.lines.every((l) => l.prior === undefined)).toBe(true);
+    // Filed with no lines, it is no better known; with one line left out, that is what is missing.
+    const lines = { A: 0, B: 0, C: 5_000, D: 0, E: 0, F: 5_000, G: 5_000, H: 0, I: 0, J: 0, K: 5_000 };
+    const filing = (figures?: object) => store.updateCompany(CO, (c) => ({ ...c!, books: { ...c!.books!, filings: [{ id: 'fil_00000000000a', kind: 'accounts', periodStart: '2024-01-01', periodEnd: '2024-12-31', filedOn: '2025-03-01', ...(figures ? { figures } : {}), addedBy: 'owner' }] as NonNullable<Company['books']>['filings'] } }), 'test');
+    await filing();
+    expect((await readiness()).blockers.map((b) => b.key)).toEqual(['comparative']);
+    const { H: _h, ...short } = lines;
+    await filing(short);
+    expect((await readiness()).blockers.map((b) => b.key)).toEqual(['comparative']);
+    await filing(lines);
+    expect(await readiness()).toMatchObject({ ready: true, profitAndLoss: { ready: false, blockers: [{ key: 'comparative-profit' }] } });
+    expect(valueOf(fact(parseXml(await (await get(`${base}/ixbrl`)).text()), 'core:Equity', 'prior-instant')!)).toBe(5_000);
+    expect((await get(`${base}/ixbrl?profitAndLoss=1`)).status).toBe(422);
+    // Or with the opening balances as at the last day of the period before.
+    await store.updateCompany(CO, (c) => ({ ...c!, books: { ...c!.books!, filings: [] } }), 'test');
+    await store.putJournal({ ...opening, date: '2024-12-31', updatedAt: '2024-01-02T00:00:00+00:00' }, 'test');
+    expect((await readiness()).ready).toBe(true);
+    expect(valueOf(fact(parseXml(await (await get(`${base}/ixbrl`)).text()), 'core:NetAssetsLiabilities', 'prior-instant')!)).toBe(5_000);
+    await store.updateCompany(CO, () => was, 'test');
+    await store.deleteJournal(opening.id, 'test');
   });
 
   it('is the owner’s to approve, and knows no period it does not have', async () => {

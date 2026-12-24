@@ -1200,6 +1200,8 @@ export const AccountsNotesSchema = z.object({
   approvalDate: ISODateSchema.optional(),
   signingDirector: z.string().trim().min(1).max(120).optional(),
   registeredOffice: z.string().trim().min(1).max(200).optional(),
+  /** What the company did in the period, in a few words ("Pottery classes"): HMRC's checks ask for it in the accounts beside a CT600. */
+  principalActivities: z.string().trim().min(1).max(300).optional(),
   /**
    * The particulars the accounts state that the books do not hold (CA 2006 s396(A1); FRS 105 para
    * 3.13A): the part of the United Kingdom it is registered in, what kind of company it is, and that it

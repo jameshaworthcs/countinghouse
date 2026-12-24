@@ -92,6 +92,8 @@ export const TAGS = {
     'AccountingStandardsApplied',
     'NameEntityOfficer',
     'NameProductionSoftware',
+    'LegalFormEntity',
+    'DescriptionPrincipalActivities',
     'EntityTradingStatusDimension',
     'EntityHasNeverTraded',
     'EntityNoLongerTradingButTradedInPast',
@@ -103,6 +105,9 @@ export const TAGS = {
     'Micro-entities',
     'EntityOfficersDimension',
     'Director1',
+    'LegalFormEntityDimension',
+    'PrivateLimitedCompanyLtd',
+    'CompanyLimitedByGuarantee',
   ],
   direp: [
     'StatementThatCompanyEntitledToExemptionFromAuditUnderSection477CompaniesAct2006RelatingToSmallCompanies',
@@ -122,6 +127,9 @@ type Tag = `core:${(typeof TAGS.core)[number]}` | `bus:${(typeof TAGS.bus)[numbe
 /** Whether the company trades (Companies House's EntityTradingStatus). */
 export type TradingStatus = 'trading' | 'never-traded' | 'no-longer-trading';
 
+/** The legal forms a micro-entity here may have, as its particulars say (schema.ts, `AccountsNotesSchema`). */
+export type LegalForm = 'private-limited-by-shares' | 'private-limited-by-guarantee';
+
 /** A figure this period and, when there is one, the period before: whole pounds. */
 export interface IxbrlFigure {
   value: number;
@@ -136,8 +144,8 @@ export interface IxbrlAccounts {
   period: { start: ISODate; end: ISODate };
   /** The period before; `restated` when a prior-period adjustment changed its figures. */
   prior?: { start: ISODate; end: ISODate; restated?: boolean | undefined } | undefined;
-  /** What kind of company it is and where it is registered, in words, and its registered office. */
-  particulars: { type: string; registeredIn: string; registeredOffice: string };
+  /** What kind of company it is and where it is registered, in words, its registered office, its legal form, and what it did in the period (HMRC asks for that; Companies House does not). */
+  particulars: { type: string; registeredIn: string; registeredOffice: string; legalForm: LegalForm; principalActivities?: string | undefined };
   sheet: IxbrlSheet;
   /** Capital and reserves: the total, which is net assets. */
   equity: IxbrlFigure;
@@ -197,7 +205,25 @@ export function ixbrlProblems(a: IxbrlAccounts): string[] {
   if (!(a.employees.average >= 0)) out.push('The average number of employees is not given.');
   for (const key of ['audit-exemption', 'members', 'responsibilities', 'micro-entity'] as const) if (!a.statements.some((s) => s.key === key && s.text.trim())) out.push(`The balance sheet’s statement is missing: ${key}.`);
   out.push(...sheetProblems(a.sheet, a.equity));
+  if (a.prior && !hasPrior(a, 'sheet')) out.push(COMPARATIVE_MISSING);
+  if (a.profitAndLoss) out.push(...profitProblems(a).map((p) => p.text));
   return out;
+}
+
+/** Said when the period before's balance sheet is not known: a figure not known is never given as nothing. */
+const COMPARATIVE_MISSING = 'The balance sheet of the period before is not known, and the accounts must give it (FRS 105 para 3.7).';
+const hasPrior = (a: IxbrlAccounts, of: 'sheet' | 'profit'): boolean => (of === 'sheet' ? [...Object.values(a.sheet), a.equity] : Object.values(a.profitAndLoss ?? {})).every((f) => f.prior !== undefined);
+
+/**
+ * What stops the file HMRC takes, with the profit and loss account, beyond what stops any: the period
+ * before's profit and loss account, and what the company did (HMRC and Companies House, "Joint Filing
+ * Validation Checks", 3312: `DescriptionPrincipalActivities` is mandatory, as is the legal form).
+ */
+export function profitProblems(a: IxbrlAccounts): { key: 'comparative-profit' | 'principal-activities'; text: string }[] {
+  return [
+    ...(a.prior && !hasPrior(a, 'profit') ? [{ key: 'comparative-profit' as const, text: `The profit and loss account of the period before (to ${longDate(a.prior.end)}) is not in these books, and the accounts must give it (FRS 105 para 3.7). Start the books on or before ${longDate(a.prior.start)}, with that period in them.` }] : []),
+    ...(!a.particulars.principalActivities?.trim() ? [{ key: 'principal-activities' as const, text: 'Say what the company did in the period, in a few words: HMRC’s checks refuse accounts that do not (check 3312).' }] : []),
+  ];
 }
 
 // ─── Writing it ──────────────────────────────────────────────────────────────────────────────────────
@@ -237,6 +263,8 @@ const MEMBERS = {
   neverTraded: { id: 'never-traded', dimension: 'bus:EntityTradingStatusDimension', member: 'bus:EntityHasNeverTraded' },
   stoppedTrading: { id: 'stopped-trading', dimension: 'bus:EntityTradingStatusDimension', member: 'bus:EntityNoLongerTradingButTradedInPast' },
   director: { id: 'director-1', dimension: 'bus:EntityOfficersDimension', member: 'bus:Director1' },
+  byShares: { id: 'private-limited', dimension: 'bus:LegalFormEntityDimension', member: 'bus:PrivateLimitedCompanyLtd' },
+  byGuarantee: { id: 'limited-by-guarantee', dimension: 'bus:LegalFormEntityDimension', member: 'bus:CompanyLimitedByGuarantee' },
 } as const satisfies Record<string, Member>;
 
 const STATEMENT_TAGS: Record<IxbrlAccounts['statements'][number]['key'], (dormant: boolean) => Tag> = {
@@ -342,6 +370,7 @@ export function renderIxbrl(a: IxbrlAccounts): string {
     fact('bus:AccountsStatusAuditedOrUnaudited', context('period', 'current', MEMBERS.unaudited)),
     fact('bus:AccountsType', context('period', 'current', MEMBERS.full)),
     fact('bus:AccountingStandardsApplied', context('period', 'current', MEMBERS.micro)),
+    fact('bus:LegalFormEntity', context('period', 'current', a.particulars.legalForm === 'private-limited-by-guarantee' ? MEMBERS.byGuarantee : MEMBERS.byShares)),
     fact('core:DirectorSigningFinancialStatements', context('period', 'current', MEMBERS.director)),
     fact('bus:NameProductionSoftware', now, a.software),
   ];
@@ -377,7 +406,7 @@ export function renderIxbrl(a: IxbrlAccounts): string {
 
   const n = a.notes;
   const notes: { title: string; body: string[] }[] = [
-    { title: 'Company information', body: [`${escapeXml(a.company.name)} is ${escapeXml(a.particulars.type)}, registered in ${escapeXml(a.particulars.registeredIn)} with the number ${escapeXml(a.company.number)}. Its registered office is ${escapeXml(a.particulars.registeredOffice)}.`] },
+    { title: 'Company information', body: [`${escapeXml(a.company.name)} is ${escapeXml(a.particulars.type)}, registered in ${escapeXml(a.particulars.registeredIn)} with the number ${escapeXml(a.company.number)}. Its registered office is ${escapeXml(a.particulars.registeredOffice)}.`, ...(a.particulars.principalActivities ? [`Its principal activities in the period: ${fact('bus:DescriptionPrincipalActivities', now, a.particulars.principalActivities)}`] : [])] },
     {
       title: 'Basis of preparation',
       body: [fact('core:StatementComplianceWithApplicableReportingFramework', now, 'These accounts have been prepared in accordance with FRS 105, The Financial Reporting Standard applicable to the Micro-entities Regime, and the micro-entity provisions of the Companies Act 2006.'), escapeXml(n.rounding)],

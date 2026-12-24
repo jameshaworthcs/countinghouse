@@ -1154,6 +1154,11 @@
                       "minLength": 1,
                       "maxLength": 200
                     },
+                    "principalActivities": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 300
+                    },
                     "particulars": {
                       "type": "object",
                       "properties": {

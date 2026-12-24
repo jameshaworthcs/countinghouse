@@ -35,7 +35,7 @@ logs and Claude transcripts stay clean.
      is to sign them (`signingDirector`), and each dividend's director and shareholders, by name and surname;
      where the board met, a dividend's note and its totals; and the registered office the accounts state (`registeredOffice`), whole, by its
      parts and by its own words; and what the owner wrote in each period's accounts notes (`accountsNotes`: the
-     commitments, arrangements and directors' notes and an advance's interest and conditions) when more
+     commitments, arrangements and directors' notes, an advance's interest and conditions, and what the company did) when more
      than common words, with their own distinctive words (each of them), their totals and amounts written off or waived
      at the same small company's threshold;
    - from a company's general ledger: every money figure of its own accounts' rows (their amounts,

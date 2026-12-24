@@ -74,8 +74,9 @@ const ApprovalBody = z.object({
   approvalDate: ISODateSchema.nullable().optional(),
   signingDirector: AccountsNotesSchema.shape.signingDirector.unwrap().nullable().optional(),
   registeredOffice: AccountsNotesSchema.shape.registeredOffice.unwrap().nullable().optional(),
+  principalActivities: AccountsNotesSchema.shape.principalActivities.unwrap().nullable().optional(),
 });
-const APPROVAL_FIELDS = ['approvalDate', 'signingDirector', 'registeredOffice'] as const satisfies readonly (keyof AccountsNotes)[];
+const APPROVAL_FIELDS = ['approvalDate', 'signingDirector', 'registeredOffice', 'principalActivities'] as const satisfies readonly (keyof AccountsNotes)[];
 /** The schemes a company accounts for VAT by: the one from registration, and each change since (all of them: it replaces the history). */
 const VatSchemeBody = z.object({ scheme: z.enum(VAT_SCHEMES), schemeHistory: z.array(VatSchemeChangeSchema).max(20), /** The books' `updatedAt` it was made against. */ was: TimestampSchema.optional() });
 const PriorPeriodBody = z.object({ journal: JournalInputSchema.required({ priorPeriodAdjustment: true }) });
@@ -600,8 +601,8 @@ export function companyBookRoutes(ctx: AppContext): Hono {
   };
   const companyParam = (c: Context): Company => keptOr404(c.req.param('companyId')!);
 
-  /** Whether the period's accounts can be made into an iXBRL file, and each thing that stops it. */
-  app.get('/company-books/:companyId/accounts/:periodId/ixbrl/readiness', (c) => c.json(ixbrlReadiness(filingOf(companyParam(c), periodParam(c)), today())));
+  /** Whether the period's accounts can be made into an iXBRL file, and each thing that stops it (`?profitAndLoss=1`: the one HMRC takes). */
+  app.get('/company-books/:companyId/accounts/:periodId/ixbrl/readiness', (c) => c.json(ixbrlReadiness(filingOf(companyParam(c), periodParam(c)), today(), { profitAndLoss: c.req.query('profitAndLoss') === '1' })));
 
   /**
    * The period's accounts as an iXBRL file to check and file yourself (Companies House's software filing;
@@ -611,16 +612,17 @@ export function companyBookRoutes(ctx: AppContext): Hono {
   app.get('/company-books/:companyId/accounts/:periodId/ixbrl', (c) => {
     const company = companyParam(c);
     const sheet = filingOf(company, periodParam(c));
-    const ready = ixbrlReadiness(sheet, today());
-    if (!ready.ready) return c.json({ error: `The iXBRL file cannot be made yet: ${ready.blockers.map((b) => b.text).join(' ')}`, blockers: ready.blockers }, 422);
     const profitAndLoss = c.req.query('profitAndLoss') === '1';
+    const ready = ixbrlReadiness(sheet, today(), { profitAndLoss });
+    if (!ready.ready) return c.json({ error: `The iXBRL file cannot be made yet: ${ready.blockers.map((b) => b.text).join(' ')}`, blockers: ready.blockers }, 422);
     const name = profitAndLoss ? ready.fileName.replace(/\.xhtml$/, '-with-profit-and-loss.xhtml') : ready.fileName;
     return new Response(accountsIxbrl(sheet, { profitAndLoss }), { headers: { 'Content-Type': 'application/xhtml+xml; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"` } });
   });
 
   /**
    * The approval the accounts will state, given before they are recorded as filed so their file can be
-   * made: the day the board approved them, the director who signs, the registered office. Yours alone.
+   * made: the day the board approved them, the director who signs, the registered office, and what the
+   * company did in the period, which HMRC asks for. Yours alone.
    */
   app.put('/company-books/:companyId/accounts/:periodId/approval', async (c) => {
     ownerOnly(c);

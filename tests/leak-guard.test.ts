@@ -78,7 +78,7 @@ function writePersona(dir: string): void {
           aiaAllocated: [{ periodEnd: '2025-02-28', amount: 7417 }],
           // What the owner confirmed for its accounts: a commitment in words with its total, an advance's terms and what was written off.
           employees: [{ periodEnd: '2025-02-28', average: 3 }],
-          accountsNotes: [{ periodEnd: '2025-02-28', commitments: { text: `A lease of the ${NOTE_WORD} unit to March 2029`, amount: 8423 }, directors: { none: true }, advances: { interest: '2.75% a year on the balance', conditions: 'secured on the director’s Wherrymoor boat, repayable by 2027', writtenOff: 517.25 }, signingDirector: 'Peverell Nancarrow', registeredOffice: '3 Zelahmoor Rise, Penrynvale' }],
+          accountsNotes: [{ periodEnd: '2025-02-28', commitments: { text: `A lease of the ${NOTE_WORD} unit to March 2029`, amount: 8423 }, directors: { none: true }, advances: { interest: '2.75% a year on the balance', conditions: 'secured on the director’s Wherrymoor boat, repayable by 2027', writtenOff: 517.25 }, signingDirector: 'Peverell Nancarrow', registeredOffice: '3 Zelahmoor Rise, Penrynvale', principalActivities: 'Restoring Tregellasmoor harmoniums' }],
           dividends: [{ id: 'div_000000000001', declaredOn: '2025-02-01', shareClass: 'Ordinary', sharesHeld: 10, ratePerShare: 87.3, totalAmount: 873, shareholders: [{ name: 'Demelza Chenhalls', shares: 7, amount: 611.1 }, { name: 'Cador Rosewarne', shares: 3, amount: 261.9 }], directorName: 'Loveday Trezise', meetingLocation: 'Boscarnhall House', interimOrFinal: 'interim', note: 'Agreed over tea at Kestlemerris' }],
           filings: [
             { id: 'fil_000000000001', kind: 'vat', periodStart: '2025-01-01', periodEnd: '2025-03-31', filedOn: '2025-04-20', reference: FILING_REF, figures: { vatDueSales: 813.27, vatDueAcquisitions: 0, totalVatDue: 813.27, vatReclaimedCurrPeriod: 96.4, netVatDue: 716.87, totalValueSalesExVAT: 4066, totalValuePurchasesExVAT: 482, totalValueGoodsSuppliedExVAT: 0, totalAcquisitionsExVAT: 0 }, corrections: [{ periodEnd: '2024-12-31', amount: 286.43 }], disclosed: { on: '2025-05-02', amount: 1371, reference: DISCLOSED_REF } },
@@ -307,6 +307,7 @@ describe('the denylist', () => {
     // The approval given before filing, its dividends' names, place, note and totals, and why an earlier period was put right.
     for (const name of ['Peverell Nancarrow', 'Demelza Chenhalls', 'Rosewarne', 'Loveday Trezise']) expect(has(name)).toBe('person');
     expect(has('Zelahmoor')).toBe('place');
+    expect(has('Restoring Tregellasmoor harmoniums')).toBe('filing-note');
     expect(has('Boscarnhall House')).toBe('place');
     expect(has('Kestlemerris')).toBe('filing-note');
     expect(has('Gwennapburrow')).toBe('journal');

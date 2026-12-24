@@ -1912,7 +1912,8 @@ export type AccountsCheck =
 export interface AccountsComparative {
   start: string;
   end: string;
-  sheet: 'filed' | 'computed';
+  /** Its balance sheet: as filed, as the books work it out, or unknown (the books start after it and no lines filed are recorded): its lines are then absent, never nothing. */
+  sheet: 'filed' | 'computed' | 'unknown';
   profit: boolean;
   restated?: true;
   /** "Restated", to head the column with. */
@@ -2015,7 +2016,7 @@ export interface CompanyFilingResponse {
   /** How accounts reach Companies House on the day: WebFiling until software-only filing begins (`ACCOUNTS_FILING_CHANNEL_RULES`). */
   channel: { webFiling: boolean; softwareOnlyFrom: string; enhancedAuditStatement: boolean; enhancedStatementFrom: string; identity: { directorsFrom: string; presentersNotBefore: string } };
   accounts: { ready: boolean; checks: number; lockedThrough?: string };
-  comparative?: { start: string; end: string; sheet: 'filed' | 'computed'; restated?: true };
+  comparative?: { start: string; end: string; sheet: 'filed' | 'computed' | 'unknown'; restated?: true };
   priorPeriodAdjustments?: PriorPeriodAdjustmentsView;
   /** Lines A–K and the sub-lines of B and C, in the form's order. */
   sheet: FilingSheetLine[];
@@ -2037,7 +2038,7 @@ export interface CompanyFilingResponse {
   particulars: NonNullable<AccountsNotes['particulars']> | null;
   statements: BalanceSheetStatement[];
   /** The approval line, and what it is made of: as filed, else as you gave it before filing (`accountsNotes`). */
-  approval: { line: string; date?: string; director?: string; registeredOffice?: string };
+  approval: { line: string; date?: string; director?: string; registeredOffice?: string; /** What the company did in the period, in your words: HMRC asks for it beside a CT600. */ principalActivities?: string };
   /**
    * Whether it was dormant all period (CA 2006 s1169), and whether it has ever traded, as the books show:
    * what its accounts say of themselves in iXBRL.
@@ -2079,6 +2080,11 @@ export interface IxbrlReadiness {
   ready: boolean;
   /** Each thing to put right, in words. */
   blockers: { key: string; text: string }[];
+  /**
+   * The file with the profit and loss account, which HMRC takes beside a CT600 (`?profitAndLoss=1`): what
+   * stops it beyond `blockers`. Asked for with `?profitAndLoss=1`, these are in `ready` and `blockers` too.
+   */
+  profitAndLoss: { ready: boolean; blockers: { key: string; text: string }[] };
   /** What to look at that does not stop it. */
   warnings: string[];
   /** The FRC taxonomy it would be tagged with. */

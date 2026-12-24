@@ -20,6 +20,7 @@ table { width: 100%; border-collapse: collapse; } th, td { padding: 3pt 0; text-
 <ix:nonNumeric name="bus:AccountsStatusAuditedOrUnaudited" contextRef="current-period-unaudited"></ix:nonNumeric>
 <ix:nonNumeric name="bus:AccountsType" contextRef="current-period-full-accounts"></ix:nonNumeric>
 <ix:nonNumeric name="bus:AccountingStandardsApplied" contextRef="current-period-micro-entity"></ix:nonNumeric>
+<ix:nonNumeric name="bus:LegalFormEntity" contextRef="current-period-private-limited"></ix:nonNumeric>
 <ix:nonNumeric name="core:DirectorSigningFinancialStatements" contextRef="current-period-director-1"></ix:nonNumeric>
 <ix:nonNumeric name="bus:NameProductionSoftware" contextRef="current-period">Counting House</ix:nonNumeric>
 </ix:hidden>
@@ -32,6 +33,7 @@ table { width: 100%; border-collapse: collapse; } th, td { padding: 3pt 0; text-
 <xbrli:context id="current-period-unaudited"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="bus:AccountsStatusDimension">bus:AuditExempt-NoAccountantsReport</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate></xbrli:period></xbrli:context>
 <xbrli:context id="current-period-full-accounts"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="bus:AccountsTypeDimension">bus:FullAccounts</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate></xbrli:period></xbrli:context>
 <xbrli:context id="current-period-micro-entity"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="bus:AccountingStandardsDimension">bus:Micro-entities</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="current-period-private-limited"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="bus:LegalFormEntityDimension">bus:PrivateLimitedCompanyLtd</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate></xbrli:period></xbrli:context>
 <xbrli:context id="current-period-director-1"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="bus:EntityOfficersDimension">bus:Director1</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2025-01-01</xbrli:startDate><xbrli:endDate>2025-12-31</xbrli:endDate></xbrli:period></xbrli:context>
 <xbrli:context id="prior-instant"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:instant>2024-12-31</xbrli:instant></xbrli:period></xbrli:context>
 <xbrli:context id="current-instant-within-one-year"><xbrli:entity><xbrli:identifier scheme="http://www.companieshouse.gov.uk/">12345678</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="core:FinancialInstrumentCurrentNon-currentDimension">core:CurrentFinancialInstruments</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:instant>2025-12-31</xbrli:instant></xbrli:period></xbrli:context>
@@ -75,6 +77,7 @@ table { width: 100%; border-collapse: collapse; } th, td { padding: 3pt 0; text-
 <div class="page"><h1>Example Studio Ltd</h1><h2>Notes to the accounts</h2>
 <h2>1. Company information</h2>
 <p>Example Studio Ltd is a private company limited by shares, registered in England and Wales with the number 12345678. Its registered office is 1 Example Street, Exampleton.</p>
+<p>Its principal activities in the period: <ix:nonNumeric name="bus:DescriptionPrincipalActivities" contextRef="current-period">Pottery classes &amp; studio hire</ix:nonNumeric></p>
 <h2>2. Basis of preparation</h2>
 <p><ix:nonNumeric name="core:StatementComplianceWithApplicableReportingFramework" contextRef="current-period">These accounts have been prepared in accordance with FRS 105, The Financial Reporting Standard applicable to the Micro-entities Regime, and the micro-entity provisions of the Companies Act 2006.</ix:nonNumeric></p>
 <p>The figures in these accounts are rounded to the nearest pound.</p>
