@@ -6,6 +6,7 @@ import type { CompanyAccountsGroup, CompanyView } from '../../shared/api';
 import type { Account, AccountType } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
+import { percentOf } from '../lib/percent';
 import { AmountInput, Button, Callout, Checkbox, Dialog, Field, Input, Select, Textarea, useToast } from './ui';
 
 type Ownership = 'sole' | 'half' | 'custom';
@@ -13,8 +14,8 @@ const ownershipOf = (share: number | undefined): Ownership => (share === undefin
 /** Your share as the account keeps it, 0 to 1: undefined while a custom one is not a percentage from 1 to 100. */
 export function shareFrom(ownership: Ownership, percent: string): number | undefined {
   if (ownership !== 'custom') return ownership === 'half' ? 0.5 : 1;
-  const n = Number(percent);
-  return percent.trim() && n >= 1 && n <= 100 ? Math.round(n * 100) / 10_000 : undefined;
+  const n = percentOf(percent);
+  return typeof n === 'number' && n >= 1 && n <= 100 ? Math.round(n * 100) / 10_000 : undefined;
 }
 
 /** How much of an account is yours: all of it, half, or another share. Only ever for an account of yours, never a company's. */
@@ -30,8 +31,8 @@ export function OwnershipField({ ownership, percent, onOwnership, onPercent }: {
         </Select>
       </Field>
       {ownership === 'custom' && (
-        <Field label="Your share, per cent" error={bad ? 'From 1 to 100.' : undefined}>
-          <Input inputMode="decimal" className="tabular-nums" value={percent} onChange={(e) => onPercent(e.target.value.replace(/[^\d.]/g, ''))} placeholder="e.g. 25" />
+        <Field label="Your share, per cent" error={bad ? 'A percentage from 1 to 100, such as 25 or 33.33.' : undefined}>
+          <Input inputMode="decimal" className="tabular-nums" value={percent} aria-invalid={bad ? true : undefined} onChange={(e) => onPercent(e.target.value)} placeholder="e.g. 25" />
         </Field>
       )}
     </>

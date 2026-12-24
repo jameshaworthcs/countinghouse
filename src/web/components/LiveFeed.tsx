@@ -9,6 +9,7 @@ import type { FeedOrdersSyncResponse, FeedsResponse, FeedStatus } from '../../sh
 import { formatDate, today } from '../../shared/dates';
 import { sumMoney } from '../../shared/money';
 import { api, useApi, useApiMutation } from '../lib/api';
+import { plainRefusal } from '../lib/errors';
 import { money, plural } from '../lib/format';
 import { MarketDataCard } from './MarketData';
 import { Badge, Button, Callout, Card, Field, Input, KeyValue, Money } from './ui';
@@ -168,7 +169,7 @@ export function OrdersSynced({ r }: { r: FeedOrdersSyncResponse }) {
         {r.importId && (
           <p>
             Nothing is recorded until you commit it.{' '}
-            <Link to={`/import/${r.importId}`} className="font-medium text-accent hover:underline">
+            <Link to={`/import/${r.importId}`} className="font-medium text-accent underline underline-offset-2">
               Review draft
             </Link>
           </p>
@@ -199,7 +200,7 @@ function OrderHistory({ feed }: { feed: FeedStatus }) {
           Sync order history
         </Button>
       </div>
-      {sync.error && <Callout tone="bad">{sync.error.message}</Callout>}
+      {sync.error && <Callout tone="bad">{plainRefusal(sync.error.message, { since: 'Since' })}</Callout>}
       {sync.data && !sync.isPending && <OrdersSynced r={sync.data} />}
     </section>
   );

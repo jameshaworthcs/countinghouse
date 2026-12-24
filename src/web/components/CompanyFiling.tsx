@@ -291,7 +291,7 @@ function GateCard({ v }: { v: CompanyFilingResponse }) {
   ) : (
     <>
       Recorded as filed, but the books are not locked through the period’s end, so a change to them could still move what was filed. Set “Locked through” to {formatDate(v.period.end)} in{' '}
-      <Link to={`/company/${v.company.id}/settings`} className="text-accent hover:underline">
+      <Link to={`/company/${v.company.id}/settings`} className="text-accent underline underline-offset-2">
         Settings
       </Link>
       .

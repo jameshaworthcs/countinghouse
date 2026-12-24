@@ -5,7 +5,7 @@
 
 import { CircleAlert, CircleCheck } from 'lucide-react';
 import type { SystemResponse } from '../../shared/api';
-import { EVAL_SETS, NOT_TESTED, readiness } from '../../shared/eval-gates';
+import { EVAL_SETS, NOT_TESTED, promptNow, readiness } from '../../shared/eval-gates';
 import type { ModelDescriptor, ProviderStatusView } from '../../shared/providers';
 import type { Settings } from '../../shared/schema';
 import {
@@ -28,6 +28,7 @@ import {
 } from '../../shared/tasks';
 import { formatDate } from '../../shared/dates';
 import { useAppData } from '../lib/data';
+import { destinationNames, isDestAllowed } from '../lib/models';
 import { Badge, Callout, Card, Field, Input, Select, Switch } from './ui';
 
 const STATIC_ENGINE_NAMES: Record<string, string> = {
@@ -54,19 +55,6 @@ function shortLabel(p: Pick<ProviderStatusView, 'id' | 'label'>): string {
   return p.label;
 }
 
-const BUILTIN_DEST_ALIASES: Record<string, string[]> = {
-  anthropic: ['anthropic'],
-  'google-antigravity': ['google-antigravity', 'google (antigravity)'],
-};
-
-function isDestAllowed(dest: { destination: string; destinationKey: string }, allowed: string[] | undefined): boolean {
-  if (allowed === undefined) return dest.destinationKey === 'anthropic';
-  const norm = (v: string) => v.trim().toLowerCase();
-  const key = norm(dest.destinationKey);
-  const accepted = new Set([key, ...(BUILTIN_DEST_ALIASES[key] ?? [])]);
-  return allowed.some((d) => accepted.has(norm(d)));
-}
-
 function consentTokenFor(dest: { destination: string; destinationKey: string }): string {
   // Built-in external destinations use readable labels; declarative endpoints persist canonical origin keys.
   if (dest.destinationKey === 'anthropic' || dest.destinationKey === 'google-antigravity') return dest.destination;
@@ -81,13 +69,17 @@ function defaultModelForProvider(p: ProviderStatusView, task: TaskKind): string 
   return fit?.id ?? p.models[0]?.id ?? '';
 }
 
-/** ", not tested" after a model with no evaluation passed for this task, where it is offered to stand in. */
-const untested = (task: TaskKind, engine: TaskEngine, model: string): string => (readiness(task, { engine, model }).state === 'not-tested' ? `, ${NOT_TESTED}` : '');
+/** ", not tested" after a model with no evaluation passed for this task, or none on the prompt it would run on, where it is offered to stand in. */
+function untested(task: TaskKind, engine: TaskEngine, model: string, prompt: string | undefined): string {
+  const r = readiness(task, { engine, model }, prompt);
+  return r.state === 'passed' ? '' : r.state === 'older' ? `, tested on another prompt (${r.pass!.promptVersion})` : `, ${NOT_TESTED}`;
+}
 
-/** Whether the model a task runs on has passed the task's evaluation (shared/eval-gates.ts), and what that means. */
-export function TestedLine({ task, engine, model }: { task: TaskKind; engine: TaskEngine; model: string }) {
-  const r = readiness(task, { engine, model });
-  if (r.pass) return <p className="mt-1 text-xs text-ink-3">{model} passed this task’s evaluation on {formatDate(r.pass.on)} ({r.pass.promptVersion}): {r.pass.score}.</p>;
+/** Whether the model a task runs on has passed the task's evaluation on the prompt it runs on now (shared/eval-gates.ts), and what that means. */
+export function TestedLine({ task, engine, model, prompt }: { task: TaskKind; engine: TaskEngine; model: string; prompt: string | undefined }) {
+  const r = readiness(task, { engine, model }, prompt);
+  if (r.state === 'passed') return <p className="mt-1 text-xs text-ink-3">{model} passed this task’s evaluation on {formatDate(r.pass!.on)} ({r.pass!.promptVersion}): {r.pass!.score}.</p>;
+  if (r.state === 'older') return <p className="mt-1 text-xs text-ink-3">{model} passed this task’s evaluation on {formatDate(r.pass!.on)}, but on another prompt ({r.pass!.promptVersion}: {r.pass!.score}). It has not been tested on the one it runs on now ({prompt}): check what it gives.</p>;
   return <p className="mt-1 text-xs text-ink-3">{EVAL_SETS[task] ? `${model || 'This model'} has not passed this task’s evaluation` : 'This task has no evaluation yet'}: check what it gives.</p>;
 }
 
@@ -134,13 +126,14 @@ function TaskRow({
     set(task, { allowExternal: undefined, ...(isOutside(rawInput?.engine) ? { engine: undefined, model: undefined, thinking: undefined, effort: undefined } : {}), ...(isOutside(fallback) ? { fallback: null } : {}) });
   };
   const modelled = c.engine !== 'ocr' && c.engine !== 'off';
-  const notTested = modelled && readiness(task, { engine: c.engine, model: c.model }).state === 'not-tested';
+  const prompt = promptNow(task, s.extraction.readEverything);
+  const tested = modelled ? readiness(task, { engine: c.engine, model: c.model }, prompt).state : 'passed';
 
   const locked = engineOptions.length <= 1 && c.engine !== 'inference';
   const isLocal = c.engine === 'ocr' || c.engine === 'off' || active?.locality === 'local' || c.engine === 'inference';
   const isExternal = active ? active.locality === 'external' : c.engine === 'claude-cli' || c.engine === 'claude-api';
   const destLabel = active?.destination ?? (c.engine === 'claude-cli' || c.engine === 'claude-api' ? 'Anthropic' : c.engine);
-  const destApproved = !isExternal || (active ? isDestAllowed(active, s.models.allowedDestinations) : isDestAllowed({ destination: destLabel, destinationKey: 'anthropic' }, s.models.allowedDestinations));
+  const destApproved = !isExternal || (active ? isDestAllowed(active, s.models.allowedDestinations) : isDestAllowed({ destinationKey: 'anthropic' }, s.models.allowedDestinations));
 
   // Models list for the active engine.
   const models: ModelDescriptor[] =
@@ -172,15 +165,15 @@ function TaskRow({
         {isLocal && c.engine !== 'off' && <Badge tone="good">stays on this machine</Badge>}
         {isExternal && (
           <Badge tone={def.privacy === 'public' || destApproved ? 'neutral' : 'warn'}>
-            {def.privacy === 'personal' ? `sends your data to ${destLabel}` : `sends public identifiers to ${destLabel}`}
+            {def.privacy === 'public' ? `sends public identifiers to ${destLabel}` : destApproved ? `sends your data to ${destLabel}` : `not allowed to send your data to ${destLabel}`}
           </Badge>
         )}
-        {notTested && <Badge>Not tested</Badge>}
+        {tested !== 'passed' && <Badge>{tested === 'older' ? 'Not tested on this prompt' : 'Not tested'}</Badge>}
       </div>
       <div className="mt-0.5 text-[12.5px] text-ink-3">
         {def.description} Needs: {def.needs.map((n) => NEED_NAMES[n] ?? n).join(', ')}.
       </div>
-      {modelled && <TestedLine task={task} engine={c.engine} model={c.model} />}
+      {modelled && <TestedLine task={task} engine={c.engine} model={c.model} prompt={prompt} />}
       {def.localByDefault && (outside.length > 0 || outsideAllowed) && (
         <div className="mt-2">
           <Switch
@@ -191,7 +184,9 @@ function TaskRow({
               !outsideAllowed
                 ? `Off: suggestions stay on your own machines. On: you can choose ${outside.map((p) => `${shortLabel(p)} (${p.destination})`).filter((x, i, all) => all.indexOf(x) === i).join(' or ')} below, and only then is anything sent.`
                 : isExternal
-                  ? `On: ${active ? shortLabel(active) : c.engine} (${c.model}) does it, so the payments it is asked about are sent to ${destLabel}.`
+                  ? destApproved
+                    ? `On: ${active ? shortLabel(active) : c.engine} (${c.model}) does it, so the payments it is asked about are sent to ${destLabel}.`
+                    : `On, but ${active ? shortLabel(active) : c.engine} (${c.model}) does nothing yet: no payment is sent to ${destLabel} until you allow personal data to go there above.`
                   : `On, though it still runs on ${active?.label ?? STATIC_ENGINE_NAMES[c.engine] ?? c.engine}: nothing is sent until you choose an outside provider below.`
             }
           />
@@ -277,7 +272,7 @@ function TaskRow({
                     label={`${INSTITUTION_NAMES[instId] ?? instId}’s documents`}
                     hint={
                       overrideProvider
-                        ? `Once a reading shows a document is ${INSTITUTION_NAMES[instId] ?? instId}’s, or when you drop it onto that account, ${shortLabel(overrideProvider)} reads and checks it (${overrideProvider.locality === 'local' ? 'stays on this machine' : `sends it to ${overrideProvider.destination}`}).`
+                        ? `Once a reading shows a document is ${INSTITUTION_NAMES[instId] ?? instId}’s, or when you drop it onto that account, ${shortLabel(overrideProvider)} reads and checks it (${overrideProvider.locality === 'local' ? 'stays on this machine' : `sends it to ${overrideProvider.destination}`}).${overrideProvider.locality === 'external' && !isDestAllowed(overrideProvider, s.models.allowedDestinations) ? ` Nothing is sent until you allow personal data to go to ${overrideProvider.destination} above.` : ''}`
                         : `The local model reads ${INSTITUTION_NAMES[instId] ?? instId}’s Premium Bonds screens poorly (50% and 29% on the evaluation set). Choose another provider here to route them automatically.`
                     }
                     className="max-w-md"
@@ -348,7 +343,7 @@ function TaskRow({
                   {fallbackProviders.map((p) => (
                     <option key={p.id} value={p.id}>
                       Fall back to {p.label} ({p.locality === 'local' ? 'local' : `sends to ${p.destination}`}
-                      {untested(task, p.id, defaultModelForProvider(p, task))})
+                      {untested(task, p.id, defaultModelForProvider(p, task), prompt)})
                     </option>
                   ))}
                 </Select>
@@ -390,10 +385,8 @@ export function ModelsCard({ s, setS, sys }: { s: Settings; setS: (s: Settings) 
 
   const toggleDestination = (dest: { destination: string; destinationKey: string }, allow: boolean) => {
     const current = s.models.allowedDestinations ?? ['Anthropic'];
-    const norm = (v: string) => v.trim().toLowerCase();
-    const key = norm(dest.destinationKey);
-    const matches = new Set([key, ...(BUILTIN_DEST_ALIASES[key] ?? [])]);
-    const filtered = current.filter((d) => !matches.has(norm(d)));
+    const names = destinationNames(dest.destinationKey);
+    const filtered = current.filter((d) => !names.has(d.trim().toLowerCase()));
     const next = allow ? [...filtered, consentTokenFor(dest)] : filtered;
     setS({ ...s, models: { ...s.models, allowedDestinations: next } });
   };

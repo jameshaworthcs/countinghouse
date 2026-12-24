@@ -18,7 +18,7 @@ import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { BY_WORDS, EFFECT_WORDS } from '../lib/earmarks';
 import { cn, formatDate, money, plural } from '../lib/format';
-import { doerName, doerWhere, useDoer } from '../lib/models';
+import { doerHeld, doerName, doerWhere, useDoer } from '../lib/models';
 
 export default function EarmarksPage() {
   const { data } = useAppData();
@@ -173,7 +173,7 @@ function Figures({ result: r, setup }: { result: EarmarksResult; setup: Earmarks
         </div>
         {provisional > 0 && (
           <p className="mt-3 text-xs text-ink-3">
-            <span className="sensitive">{money(provisional)}</span> of the payments behind it {provisional === 1 ? 'is' : 'are'} still to check: counted as suggested for now (<a href="#to-check" className="text-accent hover:underline">see below</a>).
+            <span className="sensitive">{money(provisional)}</span> of the payments behind it {provisional === 1 ? 'is' : 'are'} still to check: counted as suggested for now (<a href="#to-check" className="text-accent underline underline-offset-2">see below</a>).
           </p>
         )}
         {r.lowest && (
@@ -307,28 +307,31 @@ function ToCheck({ result: r, setup }: { result: EarmarksResult; setup: Earmarks
 }
 
 /** A model's suggestions for the payments to check (Settings → Models says whose): only with its switch on, only when you press it. */
-function SuggestDecisions() {
+export function SuggestDecisions() {
   const q = useApi<{ enabled: boolean; available: boolean; running: boolean; waiting: number; last: { asked?: number; suggested?: number; proposalId?: string; stopped?: string; error?: string; at: string } | null }>(['earmarks-suggest'], '/earmarks/suggest', {
     refetchInterval: (d) => (d?.running ? 3000 : false),
   });
   const start = useApiMutation(() => api('/earmarks/suggest', { body: {} }));
   const doer = useDoer('suggest-earmarks');
+  const held = doerHeld(doer);
   const s = q.data;
   if (!s?.enabled) return null;
   const last = s.last;
   return (
     <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-3 text-xs text-ink-3">
-      <Button size="sm" loading={s.running || start.isPending} disabled={!s.available || !s.waiting} onClick={() => start.mutate()}>
+      <Button size="sm" loading={s.running || start.isPending} disabled={!s.available || !s.waiting || Boolean(held)} onClick={() => start.mutate()}>
         Suggest decisions
       </Button>
       <span>
-        {!s.available
-          ? `${doerName(doer)} cannot be used now: see Settings → Models.`
-          : s.running
-            ? `${doerName(doer)} is reading them…`
-            : s.waiting
-              ? `${doerName(doer)} reads the ${plural(s.waiting, 'payment')} not yet decided or proposed${doerWhere(doer)}, and what it is sure of becomes a proposal you review.`
-              : 'Every payment to check is decided or proposed.'}
+        {held && !s.running
+          ? `${doerName(doer)} is chosen to read them, but not allowed to yet. ${held}`
+          : !s.available
+            ? `${doerName(doer)} cannot be used now: see Settings → Models.`
+            : s.running
+              ? `${doerName(doer)} is reading them…`
+              : s.waiting
+                ? `${doerName(doer)} reads the ${plural(s.waiting, 'payment')} not yet decided or proposed${doerWhere(doer)}, and what it is sure of becomes a proposal you review.`
+                : 'Every payment to check is decided or proposed.'}
       </span>
       {last && !s.running && (
         <span>
@@ -338,7 +341,7 @@ function SuggestDecisions() {
               ? (
                   <>
                     Last run: {plural(last.suggested ?? 0, 'decision')} suggested.{' '}
-                    <Link to={`/proposals/${last.proposalId}`} state={{ from: '/earmarks' }} className="text-accent hover:underline">
+                    <Link to={`/proposals/${last.proposalId}`} state={{ from: '/earmarks' }} className="text-accent underline underline-offset-2">
                       Review them
                     </Link>
                   </>

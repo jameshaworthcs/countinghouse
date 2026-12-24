@@ -11,8 +11,10 @@ import { formatDate, today } from '../../shared/dates';
 import { fromMinor, toMinor } from '../../shared/money';
 import type { CompanyDividendInput } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
-import { splitDividend, type HolderShares } from '../lib/dividend';
+import { dividendSums, givenBy, type DividendSplit, type HolderShares } from '../lib/dividend';
 import { download, saveText } from '../lib/download';
+import { plainRefusal } from '../lib/errors';
+import { useFocusAfter } from '../lib/focus';
 import { cn, plural } from '../lib/format';
 import { Pence } from './CompanyMoney';
 import { SalaryModelCard } from './CompanySalaryModel';
@@ -127,16 +129,17 @@ interface DividendDraft {
   note: string;
   payments: string[];
 }
-/** A dividend being changed as it is; a new one with the shareholders, class and director of the last, and nothing else of it. */
-function draftOf(d: DividendView | undefined, last: DividendView | undefined): DividendDraft {
+/** A dividend being changed as it is, its figure the one it was given by; a new one with the shareholders, class and director of the last, and nothing else of it. */
+export function draftOf(d: DividendView | undefined, last: DividendView | undefined): DividendDraft {
   const from = d ?? last;
+  const by = d ? givenBy(d) : 'total';
   return {
     declaredOn: d?.declaredOn ?? today(),
     paidOn: d?.paidOn ?? '',
     kind: d?.interimOrFinal ?? 'interim',
     shareClass: from?.shareClass ?? 'Ordinary',
-    by: 'total',
-    figure: d?.totalAmount,
+    by,
+    figure: by === 'rate' ? d?.ratePerShare : d?.totalAmount,
     holders: from?.shareholders.map((h) => ({ name: h.name, shares: h.shares })) ?? [{ name: '', shares: undefined }],
     director: from?.directorName ?? '',
     location: d?.meetingLocation ?? '',
@@ -145,13 +148,39 @@ function draftOf(d: DividendView | undefined, last: DividendView | undefined): D
   };
 }
 
+/** The dividend as the API takes it, with its sums. */
+export function dividendInput(f: DividendDraft, sums: DividendSplit): CompanyDividendInput {
+  // Rows named on it that are no longer coded to dividends stay named until they are unticked.
+  const rowIds = f.payments.filter((id) => id.startsWith('tx_'));
+  const journalIds = f.payments.filter((id) => id.startsWith('jnl_'));
+  return {
+    declaredOn: f.declaredOn,
+    ...(f.paidOn ? { paidOn: f.paidOn } : {}),
+    shareClass: f.shareClass.trim(),
+    sharesHeld: sums.sharesHeld,
+    ratePerShare: sums.ratePerShare,
+    totalAmount: sums.totalAmount,
+    shareholders: f.holders.map((h, i) => ({ name: h.name.trim(), shares: h.shares!, amount: sums.amounts[i]! })),
+    directorName: f.director.trim(),
+    ...(f.location.trim() ? { meetingLocation: f.location.trim() } : {}),
+    interimOrFinal: f.kind,
+    ...(rowIds.length ? { transactionIds: rowIds } : {}),
+    ...(journalIds.length ? { journalIds } : {}),
+    ...(f.note.trim() ? { note: f.note.trim() } : {}),
+  };
+}
+
+/** What the server's check calls each field, as the form does. */
+const FIELDS = { declaredOn: 'Declared on', paidOn: 'Paid on', shareClass: 'Class of share', totalAmount: 'Dividend in all', ratePerShare: 'Dividend a share', name: 'Shareholder', shares: 'Shares held', amount: 'Shares held', sharesHeld: 'Shares held', directorName: 'Director in the chair', meetingLocation: 'Where the board met', note: 'Note for the minutes', transactionIds: 'What paid it', journalIds: 'What paid it' };
+
 function DividendDialog({ companyId, d, last, available, onClose }: { companyId: string; d?: DividendView; last?: DividendView | undefined; available: DividendsAvailable; onClose: () => void }) {
   const toast = useToast();
   const figureId = useId();
   const [f, setF] = useState<DividendDraft>(() => draftOf(d, last));
   const coding = useApi<CompanyCodingResponse>(['company-coding', companyId, 'all'], `/companies/${companyId}/coding`);
   const payments = dividendPayments(coding.data);
-  const split = splitDividend({ by: f.by, figure: f.figure }, f.holders);
+  // Those of the record until its figure or a holding is changed: a new note never moves the rate declared.
+  const split = dividendSums({ by: f.by, figure: f.figure }, f.holders, d);
   const save = useApiMutation((body: CompanyDividendInput) => api(`/company-books/${companyId}/dividends${d ? `/${d.id}` : ''}`, { method: d ? 'PUT' : 'POST', body: body as unknown as Record<string, unknown> }), {
     onSuccess: () => {
       toast({ tone: 'good', text: d ? 'Dividend changed' : 'Dividend recorded' });
@@ -164,27 +193,7 @@ function DividendDialog({ companyId, d, last, available, onClose }: { companyId:
   };
   const setHolder = (i: number, p: Partial<HolderShares>) => set({ holders: f.holders.map((h, j) => (j === i ? { ...h, ...p } : h)) });
   const ready = split && f.declaredOn && f.shareClass.trim() && f.director.trim() && f.holders.every((h) => h.name.trim());
-  // Rows named on it that are no longer coded to dividends stay named until they are unticked.
-  const rowIds = f.payments.filter((id) => id.startsWith('tx_'));
-  const journalIds = f.payments.filter((id) => id.startsWith('jnl_'));
-  const submit = () => {
-    if (!split) return;
-    save.mutate({
-      declaredOn: f.declaredOn,
-      ...(f.paidOn ? { paidOn: f.paidOn } : {}),
-      shareClass: f.shareClass.trim(),
-      sharesHeld: split.sharesHeld,
-      ratePerShare: split.ratePerShare,
-      totalAmount: split.totalAmount,
-      shareholders: f.holders.map((h, i) => ({ name: h.name.trim(), shares: h.shares!, amount: split.amounts[i]! })),
-      directorName: f.director.trim(),
-      ...(f.location.trim() ? { meetingLocation: f.location.trim() } : {}),
-      interimOrFinal: f.kind,
-      ...(rowIds.length ? { transactionIds: rowIds } : {}),
-      ...(journalIds.length ? { journalIds } : {}),
-      ...(f.note.trim() ? { note: f.note.trim() } : {}),
-    });
-  };
+  const submit = () => split && save.mutate(dividendInput(f, split));
   // On its own day the reserves are worked out by the books; today's are here to see before it is saved.
   const beyond = !d && split && f.declaredOn === today() && !available.tax.unknown && toMinor(split.totalAmount) > available.available;
   return (
@@ -317,7 +326,7 @@ function DividendDialog({ companyId, d, last, available, onClose }: { companyId:
         </fieldset>
         {save.error && (
           <Callout tone="bad">
-            <PrivateText>{save.error.message}</PrivateText>
+            <PrivateText>{plainRefusal(save.error.message, FIELDS)}</PrivateText>
           </Callout>
         )}
       </div>
@@ -349,11 +358,20 @@ function PaidWords({ d }: { d: DividendView }) {
   return <>Paid {d.paid.on ? formatDate(d.paid.on) : ''}</>;
 }
 
-function DividendItem({ d, payments, companyId, onEdit, onPaper }: { d: DividendView; payments: Payment[]; companyId: string; onEdit: () => void; onPaper: (k: Paper) => void }) {
+function DividendItem({ d, payments, companyId, onEdit, onPaper, onDeleted }: { d: DividendView; payments: Payment[]; companyId: string; onEdit: () => void; onPaper: (k: Paper) => void; onDeleted: () => void }) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const detail = useId();
-  const remove = useApiMutation(() => api(`/company-books/${companyId}/dividends/${d.id}`, { method: 'DELETE' }), { onSuccess: () => toast({ tone: 'good', text: 'Dividend taken away' }), onError: (e) => toast({ tone: 'bad', text: e.message }) });
+  const bin = useRef<HTMLButtonElement>(null);
+  const remove = useApiMutation(() => api(`/company-books/${companyId}/dividends/${d.id}`, { method: 'DELETE' }), {
+    onSuccess: () => {
+      toast({ tone: 'good', text: 'Dividend taken away' });
+      onDeleted();
+    },
+    onError: (e) => toast({ tone: 'bad', text: e.message }),
+  });
+  // Refused, it is still there to try again.
+  useFocusAfter(remove.isPending, () => (remove.isError ? bin.current : null));
   const r = d.reserves;
   const named = [...(d.transactionIds ?? []), ...(d.journalIds ?? [])];
   const by = (named.length ? named : (d.paid.by ?? [])).map((id) => payments.find((p) => p.id === id) ?? { id, kind: id.startsWith('jnl_') ? ('journal' as const) : ('row' as const), date: '', words: '', amount: 0 });
@@ -391,7 +409,7 @@ function DividendItem({ d, payments, companyId, onEdit, onPaper }: { d: Dividend
           <Button size="sm" variant="ghost" icon={<Pencil className="size-3.5" aria-hidden />} aria-label={`Change the dividend of ${formatDate(d.declaredOn)}`} onClick={onEdit}>
             Change
           </Button>
-          <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" aria-hidden />} aria-label={`Delete the dividend of ${formatDate(d.declaredOn)}`} loading={remove.isPending} onClick={() => confirm('Delete this dividend’s record? Its payment, and every posting, stay in the books.') && remove.mutate(undefined)}>
+          <Button ref={bin} size="sm" variant="ghost" icon={<Trash2 className="size-3.5" aria-hidden />} aria-label={`Delete the dividend of ${formatDate(d.declaredOn)}`} loading={remove.isPending} onClick={() => confirm('Delete this dividend’s record? Its payment, and every posting, stay in the books.') && remove.mutate(undefined)}>
             Delete
           </Button>
         </span>
@@ -503,6 +521,7 @@ export function DividendsTab({ companyId }: { companyId: string }) {
   /** Recording a new one (`{}`), or changing one. */
   const [editing, setEditing] = useState<{ d?: DividendView } | null>(null);
   const [paper, setPaper] = useState<{ d: DividendView; kind: Paper } | null>(null);
+  const record = useRef<HTMLButtonElement>(null);
   if (q.error) return <ErrorNote error={q.error} />;
   const v = q.data;
   if (!v || v.company.id !== companyId) return <Loading />;
@@ -515,7 +534,7 @@ export function DividendsTab({ companyId }: { companyId: string }) {
         description="Each against the reserves the books show on its day (Companies Act 2006 s830), with its papers."
         padded={false}
         actions={
-          <Button size="sm" variant="primary" icon={<Plus className="size-3.5" aria-hidden />} onClick={() => setEditing({})}>
+          <Button ref={record} size="sm" variant="primary" icon={<Plus className="size-3.5" aria-hidden />} onClick={() => setEditing({})}>
             Record dividend
           </Button>
         }
@@ -529,7 +548,7 @@ export function DividendsTab({ companyId }: { companyId: string }) {
         ) : (
           <ul className="divide-y divide-line border-t border-line">
             {v.dividends.map((d) => (
-              <DividendItem key={d.id} d={d} payments={payments} companyId={companyId} onEdit={() => setEditing({ d })} onPaper={(kind) => setPaper({ d, kind })} />
+              <DividendItem key={d.id} d={d} payments={payments} companyId={companyId} onEdit={() => setEditing({ d })} onPaper={(kind) => setPaper({ d, kind })} onDeleted={() => record.current?.focus()} />
             ))}
           </ul>
         )}

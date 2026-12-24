@@ -56,16 +56,22 @@ export function qs(params: Record<string, string | number | boolean | undefined 
   return s ? `?${s}` : '';
 }
 
+/** Whether a failed GET is worth asking again: a dropped connection or a server's own trouble may pass, but a refusal (4xx) is the answer, and is said at once. */
+export const worthRetrying = (failures: number, err: unknown): boolean => {
+  const status = (err as { status?: number }).status ?? 0;
+  return failures < 2 && !(status >= 400 && status < 500);
+};
+
 /** GET with caching; keeps the previous data on screen while refetching (no layout jump). */
-/** `refetchInterval` may depend on the data: refetch while something is still under way. */
+/** `refetchInterval` may depend on the data and on how the last try ended: refetch while something is still under way. */
 /** `body`: asked for by POST, for a question too long for the address (a rule's preview). */
-export function useApi<T>(key: QueryKey, path: string | null, opts: { body?: Json; refetchInterval?: number | false | ((data: T | undefined) => number | false); enabled?: boolean } = {}) {
+export function useApi<T>(key: QueryKey, path: string | null, opts: { body?: Json; refetchInterval?: number | false | ((data: T | undefined, error: ApiError | null) => number | false); enabled?: boolean } = {}) {
   return useQuery<T, ApiError>({
     queryKey: key,
     queryFn: ({ signal }) => api<T>(path!, { signal, ...(opts.body ? { body: opts.body } : {}) }),
     enabled: path !== null && opts.enabled !== false,
     placeholderData: keepPreviousData,
-    ...(opts.refetchInterval !== undefined ? { refetchInterval: typeof opts.refetchInterval === 'function' ? (q: { state: { data: T | undefined } }) => (opts.refetchInterval as (d: T | undefined) => number | false)(q.state.data) : opts.refetchInterval } : {}),
+    ...(opts.refetchInterval !== undefined ? { refetchInterval: typeof opts.refetchInterval === 'function' ? (q: { state: { data: T | undefined; error: ApiError | null } }) => (opts.refetchInterval as (d: T | undefined, e: ApiError | null) => number | false)(q.state.data, q.state.error) : opts.refetchInterval } : {}),
   });
 }
 

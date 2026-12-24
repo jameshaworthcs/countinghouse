@@ -11,7 +11,7 @@ import { useAppData } from '../lib/data';
 import { BY_WORDS, EFFECT_WORDS } from '../lib/earmarks';
 import { subMoney, sumMoney } from '../../shared/money';
 import { cn, formatDate, money } from '../lib/format';
-import { useDoer } from '../lib/models';
+import { doerHeld, useDoer } from '../lib/models';
 import { Button, Card, Dialog, ErrorNote, Field, IconButton, Input, Money, NumberInput, Select, Switch, useToast } from './ui';
 
 /** Which effects a payment in or out can have (as the server checks). */
@@ -198,7 +198,7 @@ export function EarmarksPanel() {
           </span>
         )}
         {r.toCheck.length > 0 && (
-          <Link to="/earmarks#to-check" className="ml-2 font-medium text-accent hover:underline">
+          <Link to="/earmarks#to-check" className="ml-2 font-medium text-accent underline underline-offset-2">
             {r.toCheck.length} to check
           </Link>
         )}
@@ -293,7 +293,7 @@ export function EarmarksSettings() {
             checked={data.settings.agents.earmarkSuggest}
             onChange={(v) => save.mutate(v)}
             label="Let a model suggest decisions"
-            description={`On the Set aside page, “Suggest decisions” then asks ${doer ? `${doer.name} (${doer.model})` : 'the model set in Settings → Models'} about each payment to check, with the pot’s rules and your earlier decisions and their reasons, and what it is sure of becomes one proposal you review. It runs only when you press it and never changes a decision of yours. ${!doer || doer.local ? 'It stays on your own machines unless you allow an outside provider for it in Settings → Models.' : `You allowed an outside provider for it in Settings → Models, so each payment asked about is sent to ${doer.destination}.`}`}
+            description={`On the Set aside page, “Suggest decisions” then asks ${doer ? `${doer.name} (${doer.model})` : 'the model set in Settings → Models'} about each payment to check, with the pot’s rules and your earlier decisions and their reasons, and what it is sure of becomes one proposal you review. It runs only when you press it and never changes a decision of yours. ${!doer || doer.local ? 'It stays on your own machines unless you allow an outside provider for it in Settings → Models.' : doer.held ? `You chose an outside provider for it, but it does nothing yet. ${doerHeld(doer)}` : `You allowed an outside provider for it in Settings → Models, so each payment asked about is sent to ${doer.destination}.`}`}
           />
         )}
       </div>

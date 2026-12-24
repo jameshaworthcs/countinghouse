@@ -4,15 +4,19 @@
 // filed is refused until you say so for each one, which is named here with what it would move.
 
 import { Pencil, Plus, Trash2 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { FiledVatChange, VatFlatRateView } from '../../shared/api';
 import { VAT_SCHEME_LABELS } from '../../shared/company-books';
 import { addDays, formatDate, formatSpan } from '../../shared/dates';
 import { ledgerName } from '../../shared/ledger';
 import type { VatScheme, VatSchemeChange } from '../../shared/schema';
 import { ruleOn, VAT_FLAT_RATE_RULES } from '../../shared/uk';
-import { api, useApi, useApiMutation } from '../lib/api';
+import { api, useApi } from '../lib/api';
+import { plainRefusal } from '../lib/errors';
+import { useFiledVatSave } from '../lib/filed-vat';
+import { useFocusAfter } from '../lib/focus';
 import { cn } from '../lib/format';
+import { percentOf } from '../lib/percent';
 import { Pence, Pounds } from './CompanyMoney';
 import { PrivateText, PublicFigure } from './Private';
 import { Badge, Button, Callout, Card, Checkbox, ErrorNote, Field, Input, KeyValue, Loading, Money, Select, TableScroll, tableClasses, useToast } from './ui';
@@ -51,13 +55,22 @@ export function schemeRowsOf(v: Pick<VatSchemeView, 'registeredFrom' | 'scheme' 
   return [rowOf(first ?? { effectiveFrom: start, scheme: v.scheme! }), ...history.filter((r) => r !== first).map(rowOf)];
 }
 
+/** What is wrong with a flat rate percentage as typed, in words; undefined when it can be used, or none is asked for. */
+export function percentProblem(r: Pick<SchemeRow, 'scheme' | 'percent' | 'limitedCost'>): string | undefined {
+  if (r.scheme !== 'flat-rate' || r.limitedCost) return undefined;
+  const p = percentOf(r.percent);
+  if (p === undefined) return undefined;
+  if (p === null || p > 100) return 'A percentage from 0 to 100, such as 12.5.';
+  return Math.abs(p * 100 - Math.round(p * 100)) < 1e-6 ? undefined : 'At most two decimal places.';
+}
+
 const changeOf = (r: SchemeRow): VatSchemeChange => ({
   effectiveFrom: r.from,
   scheme: r.scheme,
   ...(r.scheme === 'flat-rate'
     ? {
         ...(r.sector ? { flatRateSector: r.sector } : {}),
-        ...(r.percent.trim() && !r.limitedCost ? { flatRatePercent: Number(r.percent) } : {}),
+        ...(!r.limitedCost && typeof percentOf(r.percent) === 'number' ? { flatRatePercent: percentOf(r.percent)! } : {}),
         ...(r.limitedCost ? { limitedCostTrader: true } : {}),
         ...(r.firstYear ? { firstYearDiscount: true } : {}),
         ...(r.turnover === 'basic' ? { turnoverMethod: 'basic' as const } : {}),
@@ -82,6 +95,7 @@ function rowWords(r: SchemeRow, sectors: VatSchemeView['sectors']): string {
 function FlatRateFields({ r, set, sectors }: { r: SchemeRow; set: (p: Partial<SchemeRow>) => void; sectors: VatSchemeView['sectors'] }) {
   const rules = ruleOn(VAT_FLAT_RATE_RULES, r.from || '9999-12-31');
   const sector = sectors.find((s) => s.id === r.sector);
+  const problem = percentProblem(r);
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <Field label="Trade sector" hint="The one its turnover mostly comes from (VAT Notice 733 para 4.3).">
@@ -94,8 +108,8 @@ function FlatRateFields({ r, set, sectors }: { r: SchemeRow; set: (p: Partial<Sc
           ))}
         </Select>
       </Field>
-      <Field label="Its own percentage" hint={r.limitedCost ? `A limited cost trader pays ${rules.limitedCostPercent}% whatever its sector.` : 'Only if HMRC gave one that differs from the sector’s.'}>
-        <Input inputMode="decimal" className="tabular-nums" value={r.limitedCost ? '' : r.percent} disabled={r.limitedCost} placeholder={r.limitedCost ? String(rules.limitedCostPercent) : sector ? String(sector.percent) : ''} onChange={(e) => set({ percent: e.target.value.replace(/[^\d.]/g, '') })} />
+      <Field label="Its own percentage" hint={r.limitedCost ? `A limited cost trader pays ${rules.limitedCostPercent}% whatever its sector.` : 'Only if HMRC gave one that differs from the sector’s.'} error={problem}>
+        <Input inputMode="decimal" className="tabular-nums" value={r.limitedCost ? '' : r.percent} disabled={r.limitedCost} placeholder={r.limitedCost ? String(rules.limitedCostPercent) : sector ? String(sector.percent) : ''} aria-invalid={problem ? true : undefined} onChange={(e) => set({ percent: e.target.value })} />
       </Field>
       <Field label="Turnover counted" hint="By payment is the cash based method (section 9); by invoice, the basic one (section 8).">
         <Select value={r.turnover} onChange={(e) => set({ turnover: e.target.value as SchemeRow['turnover'] })}>
@@ -146,88 +160,116 @@ export function FiledPeriodsMoved({ periods }: { periods: FiledVatChange[] }) {
   );
 }
 
-function SchemeForm({ v, companyId, booksUpdatedAt, onClose }: { v: VatSchemeView; companyId: string; booksUpdatedAt: string; onClose: () => void }) {
+/**
+ * The question a change that would move returns already filed is held back with, naming each. Said aloud as
+ * it appears, and it takes the focus itself: the keyboard goes on from the question, never straight onto yes.
+ */
+export function FiledVatQuestion({ periods, onConfirm, at, children }: { periods: FiledVatChange[]; onConfirm: () => void; at?: RefObject<HTMLDivElement | null>; children: ReactNode }) {
+  const one = periods.length === 1;
+  return (
+    <div ref={at} role="alert" tabIndex={-1} className="scroll-mt-20 rounded-lg">
+      <Callout tone="warn" title={one ? 'This would move a return already filed' : `This would move ${periods.length} returns already filed`}>
+        {children}
+        <FiledPeriodsMoved periods={periods} />
+        <div className="mt-3">
+          <Button size="sm" variant="danger" className="h-auto min-h-8 py-1.5 text-left whitespace-normal" onClick={onConfirm}>
+            Save it, and change what {one ? 'that return is' : 'those returns are'} compared with
+          </Button>
+        </div>
+      </Callout>
+    </div>
+  );
+}
+
+/** What the server's check calls each field, as the form does. */
+const FIELDS = { flatRatePercent: 'Its own percentage', flatRateSector: 'Trade sector', effectiveFrom: 'From', turnoverMethod: 'Turnover counted', scheme: 'Scheme' };
+
+export function SchemeForm({ v, companyId, booksUpdatedAt, onClose }: { v: VatSchemeView; companyId: string; booksUpdatedAt: string; onClose: () => void }) {
   const toast = useToast();
   const [rows, setRowsState] = useState<SchemeRow[]>(() => schemeRowsOf(v));
-  const save = useApiMutation((confirm: string[] | undefined) => api(`/company-books/${companyId}/vat/scheme`, { method: 'PUT', body: { ...schemeBody(rows), was: booksUpdatedAt, ...(confirm ? { confirmFiledPeriods: confirm } : {}) } }), {
-    onSuccess: () => {
+  const button = useRef<HTMLButtonElement>(null);
+  const question = useRef<HTMLDivElement>(null);
+  const { saving, error, filed, save, confirm, edited } = useFiledVatSave(
+    (confirmed) => api(`/company-books/${companyId}/vat/scheme`, { method: 'PUT', body: { ...schemeBody(rows), was: booksUpdatedAt, ...(confirmed ? { confirmFiledPeriods: confirmed } : {}) } }),
+    () => {
       toast({ tone: 'good', text: 'VAT scheme saved' });
       onClose();
     },
-  });
-  // Any edit takes back what was being confirmed: it was asked of another change.
+  );
+  // Refused or asked, the keyboard goes on from what was said.
+  useFocusAfter(saving, () => question.current ?? button.current);
+  // Any edit takes back what was being confirmed, whenever it is made: it was asked of another change.
   const setRows = (f: (rows: SchemeRow[]) => SchemeRow[]) => {
-    if (save.error) save.reset();
+    edited();
     setRowsState(f);
   };
   const set = (i: number, p: Partial<SchemeRow>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...p } : r)));
-  const filed = save.error?.code === 'filed-vat-periods' ? ((save.error.data as { filedPeriods?: FiledVatChange[] }).filedPeriods ?? []) : [];
-  const incomplete = rows.some((r) => !r.from || (r.scheme === 'flat-rate' && !r.sector && !r.percent && !r.limitedCost));
+  const incomplete = rows.some((r) => !r.from || percentProblem(r) || (r.scheme === 'flat-rate' && !r.sector && !r.percent.trim() && !r.limitedCost));
   return (
     <div className="flex flex-col gap-4 border-t border-line pt-4">
-      <ol className="flex flex-col gap-4">
-        {rows.map((r, i) => (
-          <li key={i} className={cn('flex flex-col gap-3', i > 0 && 'border-t border-line pt-4')}>
-            <div className="flex flex-wrap items-end gap-3">
-              {i === 0 ? (
-                <div className="flex w-44 flex-col gap-1">
-                  <span className="text-[13px] font-medium text-ink-2">From registration</span>
-                  <span className="flex h-9 items-center text-sm text-ink tabular-nums">{formatDate(r.from)}</span>
-                </div>
-              ) : (
-                <Field label="From" className="w-44">
-                  <Input type="date" value={r.from} min={v.registeredFrom ?? undefined} onChange={(e) => set(i, { from: e.target.value })} />
+      {/* Nothing may be changed while a save is on its way: what comes back is said of what was sent. */}
+      <fieldset disabled={saving} className="flex min-w-0 flex-col gap-4">
+        <legend className="sr-only">Its schemes, from registration</legend>
+        <ol className="flex flex-col gap-4">
+          {rows.map((r, i) => (
+            <li key={i} className={cn('flex flex-col gap-3', i > 0 && 'border-t border-line pt-4')}>
+              <div className="flex flex-wrap items-end gap-3">
+                {i === 0 ? (
+                  <div className="flex w-44 flex-col gap-1">
+                    <span className="text-[13px] font-medium text-ink-2">From registration</span>
+                    <span className="flex h-9 items-center text-sm text-ink tabular-nums">{formatDate(r.from)}</span>
+                  </div>
+                ) : (
+                  <Field label="From" className="w-44">
+                    <Input type="date" value={r.from} min={v.registeredFrom ?? undefined} onChange={(e) => set(i, { from: e.target.value })} />
+                  </Field>
+                )}
+                <Field label="Scheme" className="min-w-0 flex-[1_1_16rem] sm:max-w-md">
+                  <Select value={r.scheme} onChange={(e) => set(i, { scheme: e.target.value as VatScheme })}>
+                    {v.schemes.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </Select>
                 </Field>
-              )}
-              <Field label="Scheme" className="min-w-0 flex-[1_1_16rem] sm:max-w-md">
-                <Select value={r.scheme} onChange={(e) => set(i, { scheme: e.target.value as VatScheme })}>
-                  {v.schemes.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.label}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              {i > 0 && (
-                <Button variant="ghost" icon={<Trash2 className="size-3.5" aria-hidden />} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}>
-                  Remove
-                </Button>
-              )}
-            </div>
-            {r.scheme === 'flat-rate' && <FlatRateFields r={r} set={(p) => set(i, p)} sectors={v.sectors} />}
-          </li>
-        ))}
-      </ol>
-      <div className="flex flex-col gap-1.5">
-        <div>
-          <Button size="sm" icon={<Plus className="size-3.5" aria-hidden />} onClick={() => setRows((rs) => [...rs, { from: '', scheme: rs.at(-1)!.scheme === 'cash' ? 'standard' : 'cash', sector: '', percent: '', limitedCost: false, firstYear: false, turnover: 'cash' }])}>
-            Add a change of scheme
-          </Button>
-        </div>
-        <p className="max-w-[75ch] text-xs text-ink-3">Each return is worked out by the scheme of its own period, so a change leaves the ones before it as they were. Cash accounting starts and stops with a VAT period (VAT Notice 731 paras 3.1 and 6.1).</p>
-      </div>
-      {filed.length > 0 ? (
-        <Callout tone="warn" title={filed.length === 1 ? 'This would move a return already filed' : `This would move ${filed.length} returns already filed`}>
-          What was filed was right under the scheme it was filed by. Go on only to put right a scheme recorded wrongly: the filings themselves are not changed, only what they are compared with.
-          <FiledPeriodsMoved periods={filed} />
-          <div className="mt-3">
-            <Button size="sm" variant="danger" className="h-auto min-h-8 py-1.5 text-left whitespace-normal" loading={save.isPending} onClick={() => save.mutate(filed.map((p) => p.periodEnd))}>
-              Save it, and change what {filed.length === 1 ? 'that return is' : 'those returns are'} compared with
+                {i > 0 && (
+                  <Button variant="ghost" icon={<Trash2 className="size-3.5" aria-hidden />} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}>
+                    Remove
+                  </Button>
+                )}
+              </div>
+              {r.scheme === 'flat-rate' && <FlatRateFields r={r} set={(p) => set(i, p)} sectors={v.sectors} />}
+            </li>
+          ))}
+        </ol>
+        <div className="flex flex-col gap-1.5">
+          <div>
+            <Button size="sm" icon={<Plus className="size-3.5" aria-hidden />} onClick={() => setRows((rs) => [...rs, { from: '', scheme: rs.at(-1)!.scheme === 'cash' ? 'standard' : 'cash', sector: '', percent: '', limitedCost: false, firstYear: false, turnover: 'cash' }])}>
+              Add a change of scheme
             </Button>
           </div>
-        </Callout>
+          <p className="max-w-[75ch] text-xs text-ink-3">Each return is worked out by the scheme of its own period, so a change leaves the ones before it as they were. Cash accounting starts and stops with a VAT period (VAT Notice 731 paras 3.1 and 6.1).</p>
+        </div>
+      </fieldset>
+      {filed.length > 0 ? (
+        <FiledVatQuestion periods={filed} onConfirm={confirm} at={question}>
+          What was filed was right under the scheme it was filed by. Go on only to put right a scheme recorded wrongly: the filings themselves are not changed, only what they are compared with.
+        </FiledVatQuestion>
       ) : (
-        save.error && (
+        error && (
           <Callout tone="bad">
-            <PrivateText rules>{save.error.message}</PrivateText>
+            <PrivateText rules>{plainRefusal(error.message, FIELDS)}</PrivateText>
           </Callout>
         )
       )}
       <div className="flex flex-wrap gap-2">
-        <Button variant="primary" disabled={incomplete || filed.length > 0} loading={save.isPending} onClick={() => save.mutate(undefined)}>
+        <Button ref={button} variant="primary" disabled={incomplete || filed.length > 0} loading={saving} onClick={save}>
           Save
         </Button>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button disabled={saving} onClick={onClose}>
+          Cancel
+        </Button>
       </div>
     </div>
   );
@@ -237,6 +279,11 @@ function SchemeForm({ v, companyId, booksUpdatedAt, onClose }: { v: VatSchemeVie
 export function VatSchemeCard({ companyId, booksUpdatedAt }: { companyId: string; booksUpdatedAt: string }) {
   const q = useApi<VatSchemeView>(['company-vat-scheme', companyId], `/company-books/${companyId}/vat/scheme`);
   const [editing, setEditing] = useState(false);
+  const change = useRef<HTMLButtonElement>(null);
+  const form = useRef<HTMLDivElement>(null);
+  // The button leaves as the form opens, and the form as it closes: the focus goes from each to the other.
+  useFocusAfter(!editing, () => form.current?.querySelector<HTMLElement>('select, input'));
+  useFocusAfter(editing, () => change.current);
   if (q.error) return <ErrorNote error={q.error} />;
   const v = q.data;
   if (!v) return <Loading />;
@@ -249,7 +296,7 @@ export function VatSchemeCard({ companyId, booksUpdatedAt }: { companyId: string
       className="no-print"
       actions={
         !editing ? (
-          <Button size="sm" icon={<Pencil className="size-3.5" aria-hidden />} onClick={() => setEditing(true)}>
+          <Button ref={change} size="sm" icon={<Pencil className="size-3.5" aria-hidden />} onClick={() => setEditing(true)}>
             Change
           </Button>
         ) : undefined
@@ -269,7 +316,11 @@ export function VatSchemeCard({ companyId, booksUpdatedAt }: { companyId: string
             <PrivateText rules>{w}</PrivateText>
           </Callout>
         ))}
-        {editing && <SchemeForm key={booksUpdatedAt} v={v} companyId={companyId} booksUpdatedAt={booksUpdatedAt} onClose={() => setEditing(false)} />}
+        {editing && (
+          <div ref={form}>
+            <SchemeForm key={booksUpdatedAt} v={v} companyId={companyId} booksUpdatedAt={booksUpdatedAt} onClose={() => setEditing(false)} />
+          </div>
+        )}
       </div>
     </Card>
   );

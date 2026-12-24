@@ -8,6 +8,7 @@ import { today } from '../../shared/dates';
 import type { SalaryDividendInput } from '../../shared/schema';
 import { EMPLOYER_NI_RULES, EMPLOYER_NI_THROUGH, employerNiFor, taxYear, taxYearOf } from '../../shared/uk';
 import { useApi } from '../lib/api';
+import { plainRefusal } from '../lib/errors';
 import { cn } from '../lib/format';
 import { usePrefs } from '../lib/prefs';
 import { PrivateText, PublicFigure } from './Private';
@@ -32,10 +33,37 @@ interface Typed {
   allowance: boolean;
 }
 
-/** What is typed as the API takes it; undefined until there is a profit to work from. */
+/** Each field as the page calls it, by the name the API has for it. */
+const FIELDS = {
+  companyProfitBeforeSalary: 'Company profit before salary',
+  directorSalary: 'Director’s salary',
+  otherPersonalIncome: 'Other personal income',
+  dividendDrawn: 'Dividend drawn',
+  employerPensionContribution: 'Employer pension',
+  associatedCompanies: 'Associated companies',
+  taxYear: 'Tax year',
+  studentLoanPlan: 'Student loan',
+};
+/** The most the model takes for an amount, in pounds. */
+const MOST = 100_000_000;
+const MOST_ASSOCIATED = 99;
+type NumberField = 'profit' | 'salary' | 'dividend' | 'other' | 'pension' | 'associated';
+
+/** What cannot be worked out as typed, in words, by its field: nothing is asked of the server until there is none. */
+export function typedProblems(t: Pick<Typed, NumberField>): Partial<Record<NumberField, string>> {
+  const out: Partial<Record<NumberField, string>> = {};
+  for (const k of ['profit', 'salary', 'dividend', 'other', 'pension'] as const) {
+    const v = t[k];
+    if (v !== undefined && (v < 0 || v > MOST)) out[k] = `An amount from £0 to £${MOST.toLocaleString('en-GB')}.`;
+  }
+  if (t.associated !== undefined && !(Number.isInteger(t.associated) && t.associated >= 0 && t.associated <= MOST_ASSOCIATED)) out.associated = `A whole number from 0 to ${MOST_ASSOCIATED}.`;
+  return out;
+}
+
+/** What is typed as the API takes it; undefined until there is a profit to work from, and while anything typed is out of range. */
 export function modelInput(t: Typed): SalaryDividendInput | undefined {
-  if (!t.profit || t.profit <= 0) return undefined;
-  const pounds = (v: number | undefined) => Math.max(0, Math.round((v ?? 0) * 100) / 100);
+  if (!t.profit || Object.keys(typedProblems(t)).length) return undefined;
+  const pounds = (v: number | undefined) => Math.round((v ?? 0) * 100) / 100;
   return {
     companyProfitBeforeSalary: pounds(t.profit),
     taxYear: t.taxYear,
@@ -46,7 +74,7 @@ export function modelInput(t: Typed): SalaryDividendInput | undefined {
     ...(t.loan ? { studentLoanPlan: t.loan } : {}),
     employmentAllowanceEligible: t.allowance,
     employerPensionContribution: pounds(t.pension),
-    associatedCompanies: Math.min(99, Math.max(0, Math.round(t.associated ?? 0))),
+    associatedCompanies: t.associated ?? 0,
   };
 }
 
@@ -155,25 +183,26 @@ export function SalaryModelCard({ companyId }: { companyId: string }) {
   const [t, setT] = useState<Typed>({ taxYear: (YEARS.find((y) => y.startYear === now.startYear) ?? YEARS.at(-1)!).label, profit: undefined, salary: undefined, dividend: undefined, other: undefined, pension: undefined, associated: undefined, loan: '', scottish: false, allowance: false });
   const set = (p: Partial<Typed>) => setT((x) => ({ ...x, ...p }));
   // As text: an object made afresh on every draw would never settle.
-  const key = useDebounced(JSON.stringify(modelInput(t) ?? null), 300);
+  const typed = modelInput(t);
+  const key = useDebounced(JSON.stringify(typed ?? null), 300);
   const input = useMemo(() => (JSON.parse(key) as SalaryDividendInput | null) ?? undefined, [key]);
   const q = useApi<SalaryDividendModel>(['salary-dividend-model', key], `/company-books/${companyId}/salary-dividend-model`, { enabled: input !== undefined, ...(input ? { body: input as unknown as Record<string, unknown> } : {}) });
   const rules = employerNiFor(YEARS.find((y) => y.label === t.taxYear)!)!;
   const pounds = (n: number) => `£${n.toLocaleString('en-GB')}`;
+  const problems = typedProblems(t);
+  const field = (k: NumberField, label: string, hint?: string) => (
+    <Field label={label} hint={hint} error={problems[k] && <PublicFigure>{problems[k]}</PublicFigure>}>
+      <NumberInput value={t[k]} onValue={(v) => set({ [k]: v })} aria-invalid={problems[k] ? true : undefined} className="tabular-nums" />
+    </Field>
+  );
   return (
     <Card title="Salary or dividend" description="What a director’s salary and a dividend come to in tax, beside the salaries usually compared.">
       <div className="flex flex-col gap-5">
         <Callout tone="neutral">{SALARY_MODEL_BANNER}</Callout>
         <div className="grid gap-x-4 gap-y-3.5 sm:grid-cols-2 lg:grid-cols-4">
-          <Field label="Company profit before salary (£)">
-            <NumberInput value={t.profit} onValue={(profit) => set({ profit })} className="tabular-nums" />
-          </Field>
-          <Field label="Director’s salary (£)" hint="A year. Empty: none.">
-            <NumberInput value={t.salary} onValue={(salary) => set({ salary })} className="tabular-nums" />
-          </Field>
-          <Field label="Other personal income (£)" hint="Pay from another job, or a pension.">
-            <NumberInput value={t.other} onValue={(other) => set({ other })} className="tabular-nums" />
-          </Field>
+          {field('profit', 'Company profit before salary (£)')}
+          {field('salary', 'Director’s salary (£)', 'A year. Empty: none.')}
+          {field('other', 'Other personal income (£)', 'Pay from another job, or a pension.')}
           <Field label="Tax year">
             <Select value={t.taxYear} onChange={(e) => set({ taxYear: e.target.value })}>
               {YEARS.map((y) => (
@@ -183,15 +212,9 @@ export function SalaryModelCard({ companyId }: { companyId: string }) {
               ))}
             </Select>
           </Field>
-          <Field label="Dividend drawn (£)" hint="Empty: all that is left after tax.">
-            <NumberInput value={t.dividend} onValue={(dividend) => set({ dividend })} className="tabular-nums" />
-          </Field>
-          <Field label="Employer pension (£)" hint="Paid by the company, a year.">
-            <NumberInput value={t.pension} onValue={(pension) => set({ pension })} className="tabular-nums" />
-          </Field>
-          <Field label="Associated companies" hint="Each divides the profits limits further.">
-            <NumberInput value={t.associated} onValue={(associated) => set({ associated })} className="tabular-nums" />
-          </Field>
+          {field('dividend', 'Dividend drawn (£)', 'Empty: all that is left after tax.')}
+          {field('pension', 'Employer pension (£)', 'Paid by the company, a year.')}
+          {field('associated', 'Associated companies', 'Each divides the profits limits further.')}
           <Field label="Student loan">
             <Select value={t.loan} onChange={(e) => set({ loan: e.target.value as Typed['loan'] })}>
               <option value="">None</option>
@@ -212,11 +235,13 @@ export function SalaryModelCard({ companyId }: { companyId: string }) {
             </div>
           </div>
         </div>
-        {q.error ? (
+        {Object.keys(problems).length > 0 ? (
+          <p className="border-t border-line pt-4 text-[13px] text-ink-3">Nothing is worked out until what is marked above is put right.</p>
+        ) : typed && q.error ? (
           <Callout tone="bad">
-            <PrivateText rules>{q.error.message}</PrivateText>
+            <PrivateText rules>{plainRefusal(q.error.message, FIELDS)}</PrivateText>
           </Callout>
-        ) : !input ? (
+        ) : !typed ? (
           <div className="border-t border-line pt-4">
             <EmptyState compact title="Type a profit to compare">
               The comparison shows no salary, the salary at which employer’s National Insurance starts, the personal allowance, and yours.

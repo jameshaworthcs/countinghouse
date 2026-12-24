@@ -688,7 +688,9 @@ here and calls no model.
 - **A pass is recorded by hand.** A run that meets the marks prints a line for `EVAL_PASSES`. Adding it,
   with the run kept in `eval/results/`, is a change someone reviews. It counts for that model on that
   prompt: a new prompt version makes it "passed on an earlier prompt", a new set (its `id` moved on) makes
-  it "not tested".
+  it "not tested". Settings → Models says which, for the prompt a task runs on now (`promptNow` in
+  `src/shared/eval-gates.ts`, which repeats the server's versions for the page: a test holds the two
+  together, so change both).
 - **Today** only reading documents has passes recorded. Ask, the month in review and suggestions have been
   run on no real model since their sets were made, Claude and the local model included. Claude stays the
   default for the month in review and insights until another passes.

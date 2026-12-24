@@ -12,6 +12,8 @@ import { pieces } from './planning-fixtures';
 import type { FeedOrdersSyncResponse, MarketDataStatus } from '../src/shared/feeds';
 import type { ProviderStatusView } from '../src/shared/providers';
 import { SettingsSchema, type Settings } from '../src/shared/schema';
+import { PROMPT_VERSION, PROMPT_VERSION_EVERYTHING } from '../src/server/ingest/prompt';
+import { isDestinationApproved } from '../src/server/models/registry';
 import type { TaskChoiceInput } from '../src/shared/tasks';
 import { figureParts } from '../src/web/lib/privacy';
 
@@ -23,7 +25,7 @@ const mod: Record<string, Record<string, unknown>> = {};
 beforeAll(async () => {
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }), location: { origin: 'http://localhost' } });
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined });
-  const files = { market: 'components/MarketData.tsx', feed: 'components/LiveFeed.tsx', models: 'components/ModelsCard.tsx', forms: 'components/AccountForms.tsx', captions: 'components/AccountCaptions.tsx', settings: 'pages/Settings.tsx', doer: 'lib/models.ts', data: 'lib/data.tsx', prefs: 'lib/prefs.tsx' };
+  const files = { market: 'components/MarketData.tsx', feed: 'components/LiveFeed.tsx', models: 'components/ModelsCard.tsx', forms: 'components/AccountForms.tsx', captions: 'components/AccountCaptions.tsx', settings: 'pages/Settings.tsx', categorise: 'pages/Categorise.tsx', earmarks: 'pages/Earmarks.tsx', setAside: 'components/Earmarks.tsx', doer: 'lib/models.ts', data: 'lib/data.tsx', prefs: 'lib/prefs.tsx' };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (mod[k] = await web(f))));
 });
 
@@ -117,7 +119,7 @@ describe('a pension flexibly accessed', () => {
 
 const provider = (id: string, locality: 'local' | 'external', destination: string, label: string): ProviderStatusView => ({ id, label, driver: 'openai-compat', locality, destination, destinationKey: destination.toLowerCase(), billing: 'local', capabilities: { vision: true, pdfNative: false, structuredOutput: true, tools: [], hostTools: true, streaming: false, reasoning: 'none', fileMode: 'inline' }, available: true, detail: '', personalApproved: true, models: [{ id: 'example-1', label: 'Example 1' }] });
 const PROVIDERS = [provider('inference', 'local', 'this machine', 'Local model (this machine)'), provider('example-cloud', 'external', 'Example Cloud', 'Example Cloud models')];
-const withTasks = (tasks: Partial<Record<string, TaskChoiceInput>>) => settings({ models: { tasks: tasks, allowedDestinations: ['example cloud'] } });
+const withTasks = (tasks: Partial<Record<string, TaskChoiceInput>>, allowedDestinations = ['example cloud']) => settings({ models: { tasks: tasks, allowedDestinations } });
 
 describe('who does a piece of model work', () => {
   const doerOf = (s: Settings, providers: ProviderStatusView[] | undefined) => (mod.doer!.doerOf as (t: string, s: Settings, p: unknown) => { name: string; local: boolean; destination?: string } | undefined)('suggest-categories', s, providers);
@@ -132,6 +134,47 @@ describe('who does a piece of model work', () => {
     expect(outside).toMatchObject({ name: 'Example Cloud models', model: 'example-1', local: false, destination: 'Example Cloud' });
     expect(where(outside)).toBe(', which sends them to Example Cloud');
     expect(where(doerOf(settings(), PROVIDERS))).toBe(', on your own machines');
+  });
+
+  const chosen = (allowed: string[]) => withTasks({ 'suggest-categories': { allowExternal: true, engine: 'example-cloud', model: 'example-1' }, 'suggest-earmarks': { allowExternal: true, engine: 'example-cloud', model: 'example-1' } }, allowed);
+
+  it('sends nothing to a provider you chose until its destination is allowed too, and never says it does', () => {
+    const held = doerOf(chosen([]), PROVIDERS);
+    expect(held).toMatchObject({ local: false, held: true });
+    expect(where(held)).toBe('');
+    expect((mod.doer!.doerHeld as (d: unknown) => string)(held)).toBe('Nothing is sent to Example Cloud until you allow personal data to go there in Settings → Models.');
+    expect(doerOf(chosen(['example cloud']), PROVIDERS)).not.toHaveProperty('held');
+    // Another destination allowed is not this one.
+    expect(doerOf(chosen(['Anthropic']), PROVIDERS)).toHaveProperty('held', true);
+  });
+
+  it('says the same on To categorise and Set aside, and offers no button that could only be refused', () => {
+    const system: [unknown[], unknown] = [['system'], { providers: PROVIDERS, engines: [] }];
+    const draws = (s: Settings) => [
+      draw('categorise', 'SuggestCategories', {}, [system, [['suggest-categories'], { waiting: 4, running: false, last: null }]], s),
+      draw('earmarks', 'SuggestDecisions', {}, [system, [['earmarks-suggest'], { enabled: true, available: true, waiting: 4, running: false, last: null }]], s),
+    ];
+    for (const html of draws(chosen([]))) {
+      expect(text(html)).toContain('not allowed to yet. Nothing is sent to Example Cloud until you allow personal data to go there in Settings → Models.');
+      expect(text(html)).not.toContain('sends them to');
+      expect(html).toMatch(/<button[^>]*disabled=""/);
+    }
+    for (const html of draws(chosen(['example cloud']))) {
+      expect(text(html)).toContain('which sends them to Example Cloud');
+      expect(html).not.toMatch(/<button[^>]*disabled=""/);
+    }
+    // And in Settings, where it is switched on.
+    const setting = (s: Settings) => text(draw('setAside', 'EarmarksSettings', {}, [system, [['bootstrap'], { accounts: [], categories: [], institutions: [], earmarks: [{ name: 'Example pot' }], settings: s, profile: {} }]], s));
+    expect(setting(chosen([]))).toContain('it does nothing yet. Nothing is sent to Example Cloud until you allow');
+    expect(setting(chosen(['example cloud']))).toContain('each payment asked about is sent to Example Cloud.');
+    expect(setting(chosen(['example cloud']))).not.toContain('does nothing yet');
+  });
+
+  it('knows an allowed destination exactly as the server does', () => {
+    const isDestAllowed = mod.doer!.isDestAllowed as (d: { destinationKey: string }, allowed: string[] | undefined) => boolean;
+    for (const destinationKey of ['anthropic', 'google-antigravity', 'origin:https://cloud.example', 'example cloud'])
+      for (const allowed of [undefined, [], ['Anthropic'], [' anthropic '], ['Google (Antigravity)'], ['google-antigravity'], ['Example Cloud'], ['origin:https://cloud.example']])
+        expect(isDestAllowed({ destinationKey }, allowed), `${destinationKey} in ${JSON.stringify(allowed)}`).toBe(isDestinationApproved({ locality: 'external', destination: 'x', destinationKey }, { models: { tasks: {}, ...(allowed ? { allowedDestinations: allowed } : {}) } }));
   });
 
   it('claims nothing before the providers are known', () => {
@@ -168,12 +211,22 @@ describe('Settings → Models', () => {
     const picked = task(card(withTasks({ 'suggest-categories': { allowExternal: true, engine: 'example-cloud', model: 'example-1' } })), 'Suggest categories');
     expect(picked).toContain('On: Example Cloud models (example-1) does it, so the payments it is asked about are sent to Example Cloud.');
     expect(picked).toContain('sends your data to Example Cloud');
+    const held = task(card(withTasks({ 'suggest-categories': { allowExternal: true, engine: 'example-cloud', model: 'example-1' } }, [])), 'Suggest categories');
+    expect(held).toContain('On, but Example Cloud models (example-1) does nothing yet: no payment is sent to Example Cloud until you allow personal data to go there above.');
+    expect(held).toContain('not allowed to send your data to Example Cloud');
+    expect(held).not.toContain('are sent to Example Cloud');
   });
 
   it('marks a model not tested on a task, and says when one passed', () => {
     const html = card(settings());
-    expect(task(html, 'Read documents')).not.toContain('Not tested');
-    expect(task(html, 'Read documents')).toContain('vision-extract passed this task’s evaluation on 5 Oct 2026 (extract-15)');
+    // A pass on another prompt than the one it runs on now is not a pass.
+    const read = task(html, 'Read documents');
+    expect(read).toContain('Not tested on this prompt');
+    expect(read).toContain('vision-extract passed this task’s evaluation on 5 Oct 2026, but on another prompt (extract-15: 99.3% of fields on 40 documents)');
+    expect(read).toContain(`It has not been tested on the one it runs on now (${PROMPT_VERSION})`);
+    expect(task(card(settings({ extraction: { ...settings().extraction, readEverything: true } })), 'Read documents')).toContain(`the one it runs on now (${PROMPT_VERSION_EVERYTHING})`);
+    const tested = (prompt: string) => text(renderToStaticMarkup(createElement(mod.models!.TestedLine as Any, { task: 'read-document', engine: 'inference', model: 'vision-extract', prompt })));
+    expect(tested('extract-15')).toContain('vision-extract passed this task’s evaluation on 5 Oct 2026 (extract-15)');
     expect(task(html, 'Suggest categories')).toContain('Not tested');
     expect(task(html, 'Suggest categories')).toContain('has not passed this task’s evaluation');
     expect(task(html, 'Name imports')).toContain('This task has no evaluation yet');
@@ -186,7 +239,18 @@ describe('a joint account', () => {
 
   it('takes a share from 1 to 100 per cent, and nothing else', () => {
     expect([shareFrom('sole'), shareFrom('half'), shareFrom('custom', '25'), shareFrom('custom', '33.33'), shareFrom('custom', '100')]).toEqual([1, 0.5, 0.25, 0.3333, 1]);
-    for (const bad of ['', '0', '0.5', '101', 'x', '-5']) expect(shareFrom('custom', bad), bad).toBeUndefined();
+    for (const bad of ['', '0', '0.5', '101', 'x', '-5', '1e2', '1.2.3', '5 0', '+25']) expect(shareFrom('custom', bad), bad).toBeUndefined();
+  });
+
+  it('keeps what is typed as it is typed, so a slip is refused and never read as another share', () => {
+    const typed: string[] = [];
+    const field = (percent: string) => mod.forms!.OwnershipField && renderToStaticMarkup(createElement(mod.forms!.OwnershipField as Any, { ownership: 'custom', percent, onOwnership: () => undefined, onPercent: (p: string) => typed.push(p) }));
+    for (const slip of ['1e2', '-5']) {
+      expect(field(slip)).toContain(`value="${slip}"`);
+      expect(field(slip)).toContain('aria-invalid="true"');
+      expect(text(field(slip) as string)).toContain('A percentage from 1 to 100, such as 25 or 33.33.');
+    }
+    expect(field('25')).not.toContain('aria-invalid');
   });
 
   it('is offered on an account of yours, and never on a company’s', () => {

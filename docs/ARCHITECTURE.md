@@ -662,7 +662,8 @@ that holds data, so neither can reach the other's.
   (`turnId` for one waiting), `DELETE /:conversationId` (hide). Only the owner asks, signed in; a token
   can read. The company's Ask tab (`components/CompanyAskTab.tsx`) is its page and calls these routes
   alone; `/company/:id/ask#<conversation>` opens one. There is no live event: the page reads the
-  conversation again until its last turn is finished.
+  conversation again until its last turn is finished, and stops once it is not there or cannot be read.
+  Privacy mode hides the whole of what was asked and said there, as on the Ask page, not only amounts.
 
 ## Models per task
 

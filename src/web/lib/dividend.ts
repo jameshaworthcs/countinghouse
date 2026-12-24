@@ -2,6 +2,7 @@
 // pence throughout (shared/money.ts), so the parts always add up to the total the paper says.
 
 import { apportion, fromMinor, toMinor } from '../../shared/money';
+import type { CompanyDividendInput } from '../../shared/schema';
 
 export interface HolderShares {
   name: string;
@@ -39,4 +40,31 @@ export function splitDividend(given: { by: 'rate' | 'total'; figure: number | un
   }
   const total = toMinor(figure);
   return { ratePerShare: Math.round((fromMinor(total) / sharesHeld) * 1e7) / 1e7, sharesHeld, totalAmount: fromMinor(total), amounts: apportion(total, weights).map(fromMinor) };
+}
+
+/** The sums of a dividend as it is recorded. */
+export type RecordedSums = Pick<CompanyDividendInput, 'ratePerShare' | 'sharesHeld' | 'totalAmount' | 'shareholders'>;
+
+/**
+ * How a recorded dividend was given: by the share, unless its rate is the one its total works back to.
+ * £0.015 a share on 333 shares comes to £5.00, which would work back to £0.015015: it was the rate.
+ */
+export function givenBy(d: RecordedSums): 'rate' | 'total' {
+  const back = splitDividend({ by: 'total', figure: d.totalAmount }, d.shareholders);
+  return back?.ratePerShare === d.ratePerShare ? 'total' : 'rate';
+}
+
+/**
+ * The sums of a dividend being changed. While its figure and every holding are still the ones recorded,
+ * they are the recorded sums to the last place, never worked out again: its papers have been made from
+ * them, and a rate worked back from a rounded total is another rate. Anything else is `splitDividend`.
+ */
+export function dividendSums(given: { by: 'rate' | 'total'; figure: number | undefined }, holders: readonly HolderShares[], recorded: RecordedSums | undefined): DividendSplit | undefined {
+  const same =
+    recorded &&
+    given.figure === (given.by === 'total' ? recorded.totalAmount : recorded.ratePerShare) &&
+    holders.length === recorded.shareholders.length &&
+    holders.every((h, i) => h.shares === recorded.shareholders[i]!.shares);
+  if (!same) return splitDividend(given, holders);
+  return { ratePerShare: recorded.ratePerShare, sharesHeld: recorded.sharesHeld, totalAmount: recorded.totalAmount, amounts: recorded.shareholders.map((h) => h.amount) };
 }

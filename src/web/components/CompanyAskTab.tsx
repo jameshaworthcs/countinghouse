@@ -2,6 +2,8 @@
 // own books with tools of its own. It is not Ask, which is about your money: it calls only the company's own
 // routes, and lists only the conversations kept under this company. An answer is an inference: the figures
 // in it the app found in what its tools gave back are marked computed, and anything else is the model's own.
+// Privacy mode hides all of what was asked and said, as on the Ask page, not only its amounts: an answer may
+// give one as "48,000", or a name, in words of its own.
 
 import { ArrowLeft, ChevronRight, CircleStop, MessageCircleQuestion, Send, Trash2 } from 'lucide-react';
 import { useEffect, useId, useState, type ReactNode } from 'react';
@@ -10,7 +12,6 @@ import type { CompanyAskConversation, CompanyAskListResponse } from '../../share
 import type { AskAnswer, AskFigure, AskModel, AskTurn } from '../../shared/ask';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { plural, timeAgo } from '../lib/format';
-import { PrivateText } from './Private';
 import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Loading, Select, StatusBadge, Textarea, useToast } from './ui';
 
 export const COMPANY_ASK_BANNER = 'Asks only about this company’s books — personal accounts and other companies are never visible here.';
@@ -72,7 +73,7 @@ function Composer({ companyId, list, conversationId, placeholder, onAsked }: { c
         maxLength={2000}
         placeholder={placeholder}
         aria-label={conversationId ? 'A follow-up question' : 'Your question about the company'}
-        className="resize-y"
+        className="sensitive resize-y"
       />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-0 flex-[1_1_16rem] items-center gap-2">
@@ -94,13 +95,13 @@ function Composer({ companyId, list, conversationId, placeholder, onAsked }: { c
         </Button>
       </div>
       <p className="text-xs text-ink-3">
-        {external ? `What it looks up in the company’s books goes to ${chosen?.destination ?? 'an outside provider'}.` : chosen?.locality === 'local' ? 'Answered on your own machines: nothing leaves them.' : 'Settings → Models decides where it is answered.'} Up to {plural(list.maxToolCalls, 'look-up')} a question.
+        {external ? `What it looks up in the company’s books ${chosen?.available ? 'goes' : 'would go'} to ${chosen?.destination ?? 'an outside provider'}.` : chosen?.locality === 'local' ? 'Answered on your own machines: nothing leaves them.' : 'Settings → Models decides where it is answered.'} Up to {plural(list.maxToolCalls, 'look-up')} a question.
         {list.busy > 0 && ` ${plural(list.busy, 'question')} being answered or waiting: yours goes after.`}
       </p>
       {chosen && !chosen.available && !model && (
         <Callout tone="warn">
           {modelName(list, list.defaultModel)} cannot answer now{chosen.why ? `: ${chosen.why}` : '.'} Choose another model above, or in{' '}
-          <Link to="/settings#extraction" className="text-accent hover:underline">
+          <Link to="/settings#extraction" className="text-accent underline underline-offset-2">
             Settings → Models
           </Link>
           .
@@ -120,9 +121,7 @@ function LiveLine({ t }: { t: AskTurn }) {
   return (
     <div className="flex items-start gap-2 text-[13px] text-ink-2" role="status">
       <StatusBadge status="pending">Answering</StatusBadge>
-      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-        <PrivateText>{what}</PrivateText>
-      </span>
+      <span className="sensitive min-w-0 flex-1 [overflow-wrap:anywhere]">{what}</span>
     </div>
   );
 }
@@ -137,18 +136,18 @@ function Steps({ t }: { t: AskTurn }) {
         {t.steps.map((s) => (
           <li key={s.n} className="[overflow-wrap:anywhere] text-ink-2">
             <span className="text-ink-3 tabular-nums">{s.n}. </span>
-            <PrivateText>{s.why}</PrivateText>
+            <span className="sensitive">{s.why}</span>
             {s.error ? (
               <div className="text-bad-ink">
-                Failed: <PrivateText>{s.error}</PrivateText>
+                Failed: <span className="sensitive">{s.error}</span>
               </div>
             ) : (
               <div className="text-ink-3">
-                <PrivateText>{s.summary}</PrivateText>
+                <span className="sensitive">{s.summary}</span>
                 {s.href && (
                   <>
                     {' '}
-                    <Link to={s.href} className="text-accent hover:underline">
+                    <Link to={s.href} className="text-accent underline underline-offset-2">
                       Check it
                     </Link>
                   </>
@@ -165,12 +164,12 @@ function Steps({ t }: { t: AskTurn }) {
 function FigureRow({ f }: { f: AskFigure }) {
   return (
     <li className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      <span className="min-w-0 [overflow-wrap:anywhere] text-ink-2">
-        <PrivateText>{f.label}</PrivateText>: <span className="sensitive font-medium text-ink tabular-nums">{f.value}</span>
+      <span className="sensitive min-w-0 [overflow-wrap:anywhere] text-ink-2">
+        {f.label}: <span className="font-medium text-ink tabular-nums">{f.value}</span>
       </span>
       {f.computed ? <StatusBadge status="good">Computed</StatusBadge> : <StatusBadge status="warn">Model’s own</StatusBadge>}
       {f.computed && f.href && (
-        <Link to={f.href} className="text-xs text-accent hover:underline">
+        <Link to={f.href} className="text-xs text-accent underline underline-offset-2">
           Check it{f.step ? ` (step ${f.step})` : ''}
         </Link>
       )}
@@ -185,12 +184,10 @@ export function CompanyAnswer({ a }: { a: AskAnswer }) {
   return (
     <div className="flex flex-col gap-3">
       {a.cannotAnswer && <Callout tone="neutral" title="It could not answer from the company’s books" />}
-      <p className="max-w-[65ch] text-sm [overflow-wrap:anywhere] whitespace-pre-line text-ink">
-        <PrivateText>{a.answer}</PrivateText>
-      </p>
+      <p className="sensitive max-w-[65ch] text-sm [overflow-wrap:anywhere] whitespace-pre-line text-ink">{a.answer}</p>
       {madeUp.map((c) => (
         <Callout key={c} tone="warn" title="Check this answer">
-          <PrivateText>{c}</PrivateText>
+          <span className="sensitive">{c}</span>
         </Callout>
       ))}
       {a.figures.length > 0 && (
@@ -200,11 +197,7 @@ export function CompanyAnswer({ a }: { a: AskAnswer }) {
           ))}
         </ul>
       )}
-      {caveats.length > 0 && (
-        <p className="max-w-[65ch] text-[13px] text-ink-3">
-          <PrivateText>{caveats.join(' ')}</PrivateText>
-        </p>
-      )}
+      {caveats.length > 0 && <p className="sensitive max-w-[65ch] text-[13px] text-ink-3">{caveats.join(' ')}</p>}
     </div>
   );
 }
@@ -217,9 +210,7 @@ function TurnCard({ companyId, conversationId, t, list }: { companyId: string; c
     <Card>
       <article className="flex flex-col gap-3" aria-label="A question and its answer">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <h2 className="min-w-0 flex-[1_1_16rem] text-sm font-semibold [overflow-wrap:anywhere] whitespace-pre-line text-ink">
-            <PrivateText>{t.question}</PrivateText>
-          </h2>
+          <h2 className="sensitive min-w-0 flex-[1_1_16rem] text-sm font-semibold [overflow-wrap:anywhere] whitespace-pre-line text-ink">{t.question}</h2>
           {!settled(t) && (
             <Button size="sm" variant="danger" icon={<CircleStop className="size-3.5" aria-hidden />} loading={stop.isPending} disabled={stop.isSuccess} onClick={() => stop.mutate(undefined)}>
               {t.status === 'queued' ? 'Take back' : 'Stop'}
@@ -235,7 +226,7 @@ function TurnCard({ companyId, conversationId, t, list }: { companyId: string; c
           {(t.status === 'failed' || t.status === 'cancelled') && <StatusBadge status={TURN_STATUS[t.status].status}>{TURN_STATUS[t.status].label}</StatusBadge>}
           <span>Asked {timeAgo(t.askedAt)}</span>
         </div>
-        {t.fellBack && <Callout tone="warn">The model chosen could not answer ({t.fellBack}). Another answered instead, as Settings → Models allows.</Callout>}
+        {t.fellBack && <Callout tone="warn">The model chosen could not answer (<span className="sensitive">{t.fellBack}</span>). Another answered instead, as Settings → Models allows.</Callout>}
         {t.status === 'queued' && (
           <p className="text-[13px] text-ink-3" role="status">
             Waiting for the question before it to be answered.
@@ -244,7 +235,7 @@ function TurnCard({ companyId, conversationId, t, list }: { companyId: string; c
         {t.status === 'running' && <LiveLine t={t} />}
         {(t.status === 'failed' || t.status === 'cancelled') && t.error && (
           <Callout tone={t.status === 'failed' ? 'bad' : 'neutral'}>
-            <PrivateText>{t.error}</PrivateText>
+            <span className="sensitive">{t.error}</span>
           </Callout>
         )}
         {t.answer && <CompanyAnswer a={t.answer} />}
@@ -258,13 +249,19 @@ function TurnCard({ companyId, conversationId, t, list }: { companyId: string; c
 
 const askPath = (companyId: string) => `/company/${companyId}/ask`;
 
+/** How long until a conversation is read again: until its last question is answered or stopped, and never once it could not be read, which is said and left. */
+export const pollFor = (c: Pick<CompanyAskConversation, 'turns'> | undefined, error: unknown): number | false => (error || c?.turns.every(settled) ? false : 2000);
+
 function Conversation({ companyId, id, list }: { companyId: string; id: string; list: CompanyAskListResponse }) {
   const navigate = useNavigate();
+  const toast = useToast();
   const q = useApi<CompanyAskConversation>(['company-ask', companyId, id], `/company-books/${companyId}/ask/${encodeURIComponent(id)}`, {
-    // Until its last question is answered, or stopped.
-    refetchInterval: (d) => (d && d.turns.every(settled) ? false : 2000),
+    refetchInterval: pollFor,
   });
-  const hide = useApiMutation(() => api(`/company-books/${companyId}/ask/${encodeURIComponent(id)}`, { method: 'DELETE' }), { onSuccess: () => void navigate(askPath(companyId)) });
+  const hide = useApiMutation(() => api(`/company-books/${companyId}/ask/${encodeURIComponent(id)}`, { method: 'DELETE' }), {
+    onSuccess: () => void navigate(askPath(companyId)),
+    onError: (e) => toast({ tone: 'bad', text: `The conversation is still in the list. ${e.message}` }),
+  });
   const back = (
     <Link to={askPath(companyId)} className="inline-flex items-center gap-1 text-[13px] text-accent hover:underline">
       <ArrowLeft className="size-3.5" aria-hidden /> All questions
@@ -275,6 +272,14 @@ function Conversation({ companyId, id, list }: { companyId: string; id: string; 
       <div className="flex flex-col gap-4">
         {back}
         <ErrorNote error={q.error} />
+        {/* One that is not there never will be; anything else may pass. */}
+        {q.error.status !== 404 && (
+          <div>
+            <Button size="sm" loading={q.isFetching} onClick={() => void q.refetch()}>
+              Try again
+            </Button>
+          </div>
+        )}
       </div>
     );
   const c = q.data;
@@ -317,14 +322,8 @@ function Conversations({ companyId, list }: { companyId: string; list: CompanyAs
               <Link to={`${askPath(companyId)}#${c.id}`} className="flex items-start gap-3 px-5 py-3 hover:bg-panel-2">
                 <MessageCircleQuestion className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden />
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm [overflow-wrap:anywhere] text-ink">
-                    <PrivateText>{c.title}</PrivateText>
-                  </span>
-                  {c.lastAnswer && (
-                    <span className="mt-0.5 line-clamp-2 block text-[13px] text-ink-3">
-                      <PrivateText>{c.lastAnswer}</PrivateText>
-                    </span>
-                  )}
+                  <span className="sensitive block text-sm [overflow-wrap:anywhere] text-ink">{c.title}</span>
+                  {c.lastAnswer && <span className="sensitive mt-0.5 line-clamp-2 block text-[13px] text-ink-3">{c.lastAnswer}</span>}
                   <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-3">
                     <span>{timeAgo(c.updatedAt)}</span>
                     <span>{plural(c.turns, 'question')}</span>

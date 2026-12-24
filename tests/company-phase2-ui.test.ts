@@ -4,19 +4,19 @@
 
 import { readdir, readFile } from 'node:fs/promises';
 import fc from 'fast-check';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationObserver, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ComponentType, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pieces } from './planning-fixtures';
-import type { CompanyAccountsResponse, CompanyAskListResponse, CompanyCodingResponse, CompanyDividendsResponse, CompanyFilingResponse, DividendView, FiledVatChange, IxbrlReadiness, SalaryDividendRow, VatFlatRateView } from '../src/shared/api';
-import type { AskAnswer } from '../src/shared/ask';
+import type { CompanyAccountsResponse, CompanyAskListResponse, CompanyBooksResponse, CompanyCodingResponse, CompanyDividendsResponse, CompanyFilingResponse, DividendView, FiledVatChange, IxbrlReadiness, SalaryDividendRow, VatFlatRateView } from '../src/shared/api';
+import type { AskAnswer, AskTurn } from '../src/shared/ask';
 import { dividendProblems } from '../src/shared/company-books';
 import { toMinor } from '../src/shared/money';
-import type { SalaryDividendInput, VatSchemeChange } from '../src/shared/schema';
+import { SalaryDividendInputSchema, VatSchemeChangeSchema, type CompanyDividendInput, type SalaryDividendInput, type VatSchemeChange } from '../src/shared/schema';
 import { salaryDividendModel } from '../src/server/analytics/director-pack';
-import { splitDividend } from '../src/web/lib/dividend';
+import { dividendSums, givenBy, splitDividend } from '../src/web/lib/dividend';
 import { figureParts } from '../src/web/lib/privacy';
 
 type Any = ComponentType<Record<string, unknown>>;
@@ -25,14 +25,22 @@ const web = async (file: string) => (await import(/* @vite-ignore */ `../src/web
 const mod: Record<string, Record<string, unknown>> = {};
 let privacy = 'off';
 
+/** A save as a form is drawn while it is on its way, or once it was refused: undefined, the form's own. */
+const held = vi.hoisted(() => ({ save: undefined as Record<string, unknown> | undefined }));
+vi.mock('../src/web/lib/filed-vat', async (original) => {
+  const own = await original<Record<string, unknown>>();
+  return { ...own, useFiledVatSave: (...a: unknown[]) => held.save ?? (own.useFiledVatSave as (...a: unknown[]) => unknown)(...a) };
+});
+
 beforeAll(async () => {
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }), location: { origin: 'http://localhost' } });
   vi.stubGlobal('localStorage', { getItem: (k: string) => (k === 'finance.privacy' ? privacy : null), setItem: () => undefined });
-  const names = ['CompanyIxbrl', 'CompanyVatScheme', 'CompanyDividends', 'CompanySalaryModel', 'CompanyAskTab', 'CompanyRestated', 'CompanyLedger', 'CompanyChecks'];
-  await Promise.all([...names.map(async (n) => (mod[n] = await web(`components/${n}.tsx`))), (async () => (mod.prefs = await web('lib/prefs.tsx')))()]);
+  const names = ['CompanyIxbrl', 'CompanyVatScheme', 'CompanyDividends', 'CompanySalaryModel', 'CompanyAskTab', 'CompanyRestated', 'CompanyLedger', 'CompanyChecks', 'CompanySettings'];
+  await Promise.all([...names.map(async (n) => (mod[n] = await web(`components/${n}.tsx`))), ...['prefs.tsx', 'filed-vat.ts', 'api.ts', 'errors.ts', 'percent.ts'].map(async (f) => (mod[f.split('.')[0]!] = await web(`lib/${f}`)))]);
 });
 beforeEach(() => {
   privacy = 'off';
+  held.save = undefined;
 });
 
 const CO = 'example-studio';
@@ -62,6 +70,16 @@ const unnamed = (html: string): string[] => {
     return (id && labels.has(id)) || /aria-label="[^"]+"/.test(f[1]!) || html.lastIndexOf('<label', f.index) > html.lastIndexOf('</label>', f.index) ? [] : [f[0]];
   });
 };
+
+/** What privacy mode leaves readable at all, amounts or not. */
+const readable = (html: string): string =>
+  pieces(html)
+    .filter((p) => !p.hidden)
+    .map((p) => p.text)
+    .join(' ')
+    .replace(/\s+/g, ' ');
+/** Links among words told apart by colour alone. */
+const plainLinks = (html: string): string[] => [...html.matchAll(/<a\b[^>]*class="([^"]*)"/g)].map((m) => m[1]!).filter((c) => /\btext-accent\b/.test(c) && !/(?:^|\s)underline\b/.test(c));
 
 describe('the company page', () => {
   it('fetches each tab when it is opened: only the Overview comes with the page', async () => {
@@ -149,11 +167,86 @@ describe('VAT schemes', () => {
     expect(leaks(html)).toEqual([]);
   });
 
-  it('takes back what was being confirmed as soon as the form is edited', async () => {
-    const source = await readFile(new URL('../src/web/components/CompanyVatScheme.tsx', import.meta.url), 'utf8');
-    // One way in to the rows, and it drops the refusal first.
-    expect(source).toMatch(/const setRows = [^]*?if \(save\.error\) save\.reset\(\);\s*setRowsState\(f\);/);
-    expect(source.match(/setRowsState\(/g)).toHaveLength(1);
+  const FILED: FiledVatChange[] = [{ periodEnd: '2026-06-30', scheme: { before: 'cash', after: 'flat-rate' } }, { periodEnd: '2026-09-30', gone: true }];
+  const scheme = { registeredFrom: '2024-04-01', scheme: 'cash', schemeHistory: [{ effectiveFrom: '2026-10-01', scheme: 'flat-rate', flatRateSector: 'advertising' }], now: { effectiveFrom: '2026-10-01', scheme: 'flat-rate' }, warnings: [], schemes: [{ id: 'cash', label: 'Cash accounting' }, { id: 'flat-rate', label: 'Flat Rate Scheme' }], sectors: [{ id: 'advertising', label: 'Advertising', percent: 11 }] };
+  const books = { company: { id: CO, name: 'Example Studio Ltd' }, books: { incorporatedOn: '2024-04-01', periods: [{ start: '2024-04-01', end: '2025-03-31' }], ctPeriods: [], filings: [], updatedAt: '2026-12-01T10:00:00.000Z', vat: { registeredFrom: '2024-04-01', scheme: 'cash', schedule: [{ from: '2024-04-01', stagger: 'quarterly-1' }] } }, periods: { accounts: [], ct: [] }, deadlines: [] } as unknown as CompanyBooksResponse;
+  const forms: [string, () => string][] = [
+    ['the scheme', () => draw('CompanyVatScheme', 'SchemeForm', { v: scheme, companyId: CO, booksUpdatedAt: 'x', onClose: () => undefined })],
+    ['the settings', () => draw('CompanySettings', 'BooksForm', { view: books })],
+  ];
+  const state = (over: Record<string, unknown>) => ({ saving: false, error: null, filed: [], save: () => undefined, confirm: () => undefined, edited: () => undefined, ...over });
+
+  it.each(forms)('lets nothing on %s form be changed while a save is on its way', (_, form) => {
+    held.save = state({ saving: true });
+    const html = form();
+    const inside = /<fieldset disabled=""[^>]*>[^]*<\/fieldset>/.exec(html)![0];
+    const controls = (x: string) => x.match(/<(?:input|select|textarea|button)\b/g)!.length;
+    expect(controls(inside)).toBeGreaterThan(3);
+    // Whatever is outside it is disabled itself: Save, and Cancel.
+    for (const b of html.replace(inside, '').matchAll(/<(?:input|select|textarea|button)\b[^>]*>/g)) expect(b[0]).toContain('disabled=""');
+    held.save = state({});
+    expect(form()).not.toMatch(/<fieldset disabled/);
+  });
+
+  it.each(forms)('says aloud on %s form what a save would move, and holds Save until it is answered', (_, form) => {
+    held.save = state({ error: new Error('Confirm it only to put right a scheme recorded wrongly.'), filed: FILED });
+    const html = form();
+    const asked = /<div role="alert" tabindex="-1"[^>]*>[^]*/.exec(html)![0];
+    expect(text(asked)).toContain('This would move 2 returns already filed');
+    expect(text(asked)).toContain('Return to 30 Jun 2026');
+    expect(text(asked)).toContain('Save it, and change what those returns are compared with');
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Save<\/button>/);
+  });
+
+  it('asks only of the change that was sent: an edit made on the way takes the question with it', async () => {
+    const refusalOf = mod['filed-vat']!.refusalOf as (s: unknown, revision: number) => { error: unknown; filed: FiledVatChange[] };
+    const ApiError = mod.api!.ApiError as new (m: string, status: number, code?: string, data?: unknown) => Error;
+    let refuse: (e: Error) => void = () => undefined;
+    const save = new MutationObserver<unknown, Error, { revision: number; confirm?: string[] }>(new QueryClient(), { mutationFn: () => new Promise((_, no) => (refuse = no)) });
+    const sent = save.mutate({ revision: 3 }).catch(() => undefined);
+    await vi.waitFor(() => expect(save.getCurrentResult().isPending).toBe(true));
+    // Edited to revision 4 while revision 3 is on its way.
+    refuse(new ApiError('It would move two returns.', 422, 'filed-vat-periods', { filedPeriods: FILED }));
+    await sent;
+    const answered = save.getCurrentResult();
+    expect(refusalOf(answered, 4)).toEqual({ error: null, filed: [] });
+    expect(refusalOf(answered, 3)).toMatchObject({ filed: FILED });
+    // Refused for another reason, it is said and nothing is asked.
+    expect(refusalOf({ error: new ApiError('The books changed.', 409), variables: { revision: 3 } }, 3)).toMatchObject({ error: { status: 409 }, filed: [] });
+  });
+
+  it('takes back what was being confirmed with every edit, whatever has been answered', async () => {
+    const source = (f: string) => readFile(new URL(`../src/web/components/${f}.tsx`, import.meta.url), 'utf8');
+    // One way in to what each form holds, and it begins another revision, always.
+    const [vat, settings] = await Promise.all([source('CompanyVatScheme'), source('CompanySettings')]);
+    expect(vat).toMatch(/const setRows = \([^\n]*\n\s*edited\(\);\s*setRowsState\(f\);/);
+    expect(vat.match(/setRowsState\(/g)).toHaveLength(1);
+    expect(settings).toMatch(/const set = \(patch: Partial<Draft>\) => \{\s*edited\(\);\s*setD\(/);
+    expect(settings.match(/setD\(/g)).toHaveLength(1);
+  });
+
+  it('says what is wrong with a percentage before it is sent, and sends only one the books take', () => {
+    const problem = (percent: string, over = {}) => (mod.CompanyVatScheme!.percentProblem as (r: unknown) => string | undefined)({ scheme: 'flat-rate', limitedCost: false, percent, ...over });
+    for (const bad of ['1.2.3', '1e2', '-5', '250', 'x', '%', '100.01', '1,5']) expect(problem(bad), bad).toBe('A percentage from 0 to 100, such as 12.5.');
+    expect(problem('12.345')).toBe('At most two decimal places.');
+    for (const fine of ['', ' ', '12.5', '12.5%', '12.', '.5', '0', '100']) {
+      expect(problem(fine), fine).toBeUndefined();
+      const row = { from: '2026-10-01', scheme: 'flat-rate', sector: 'advertising', percent: fine, limitedCost: false, firstYear: false, turnover: 'cash' };
+      expect(VatSchemeChangeSchema.safeParse(bodyOf([row]).schemeHistory[0]).success, fine).toBe(true);
+    }
+    // One no longer asked for is not in the way.
+    expect(problem('1.2.3', { limitedCost: true })).toBeUndefined();
+    expect(problem('1.2.3', { scheme: 'cash' })).toBeUndefined();
+  });
+
+  it('puts a refusal of the server’s own check in the page’s words, and leaves every other as it is', () => {
+    held.save = state({ error: new Error('schemeHistory.0.flatRatePercent: Invalid input: expected number, received null') });
+    expect(text(forms[0]![1]())).toContain('Check “Its own percentage”, then try again.');
+    held.save = state({ error: new Error('books.periods.0.start: Invalid ISO date; books.ctPeriods.1.end: Invalid ISO date') });
+    expect(text(forms[1]![1]())).toContain('Check “Accounting periods that differ” and “Corporation Tax periods that differ”, then try again.');
+    const plain = mod.errors!.plainRefusal as (m: string, n: Record<string, string>) => string;
+    for (const said of ['Example Studio Ltd’s books changed since you opened them: reload and make your change again.', 'It is paid (1 Dec 2026) before it is declared (15 Dec 2026).']) expect(plain(said, {})).toBe(said);
+    for (const raw of ['x.0.y: Invalid input', ': Unrecognized key: "z"']) expect(plain(raw, {})).toBe('Something here is not in a form that can be used. Check each field, then try again.');
   });
 
   it('shows the scheme and its warnings, the law’s own limit readable and the company’s turnover not', () => {
@@ -263,6 +356,48 @@ describe('dividends', () => {
   });
 
   const holder = (shares: number | undefined) => ({ name: 'x', shares });
+  type Draft = Parameters<typeof dividendSums>[0] & { holders: { name: string; shares: number | undefined }[]; note: string };
+  const draftOf = (d: DividendView) => (mod.CompanyDividends!.draftOf as (d: DividendView, last?: DividendView) => Draft)(d);
+  /** What saving the form sends, once it is opened on a dividend and changed. */
+  const saved = (d: DividendView, change: Partial<Draft>) => {
+    const f = { ...draftOf(d), ...change };
+    return (mod.CompanyDividends!.dividendInput as (f: Draft, s: unknown) => CompanyDividendInput)(f, dividendSums(f, f.holders, d));
+  };
+
+  it('never moves the rate declared, or a shareholder’s part, when only a note, a date or a payment is changed', () => {
+    const d = dividend({ ratePerShare: 0.015, sharesHeld: 333, totalAmount: 5, shareholders: [{ name: 'Jo Bloggs', shares: 333, amount: 5 }], note: 'As it was' });
+    const now = saved(d, { note: 'Only this is new' });
+    expect(now.ratePerShare).toBe(0.015);
+    expect(now).toMatchObject({ sharesHeld: 333, totalAmount: 5, shareholders: d.shareholders, note: 'Only this is new' });
+    expect(saved(d, { paidOn: '2026-06-20', payments: ['tx_0123456789abcdef'] } as Partial<Draft>)).toMatchObject({ ratePerShare: 0.015, paidOn: '2026-06-20', transactionIds: ['tx_0123456789abcdef'] });
+    // It opens on the rate, which is how it was given; one given in all opens on its total.
+    expect(draftOf(d)).toMatchObject({ by: 'rate', figure: 0.015 });
+    expect(draftOf(dividend({ ratePerShare: 33.3333333, sharesHeld: 3, totalAmount: 100, shareholders: [1, 2, 3].map(() => ({ name: 'x', shares: 1, amount: 33.33 })) }))).toMatchObject({ by: 'total', figure: 100 });
+    // Looking at it the other way changes nothing either.
+    expect(saved(d, { by: 'total', figure: 5 }).ratePerShare).toBe(0.015);
+  });
+
+  it('works the sums out again once the figure or a holding is changed', () => {
+    const d = dividend({ ratePerShare: 0.015, sharesHeld: 333, totalAmount: 5, shareholders: [{ name: 'Jo Bloggs', shares: 333, amount: 5 }] });
+    expect(saved(d, { holders: [holder(666)] })).toMatchObject({ ratePerShare: 0.015, sharesHeld: 666, totalAmount: 9.99 });
+    expect(saved(d, { figure: 0.02 })).toMatchObject({ ratePerShare: 0.02, totalAmount: 6.66 });
+    expect(saved(d, { by: 'total', figure: 6 })).toMatchObject({ ratePerShare: 0.018018, totalAmount: 6 });
+    expect(saved(d, { holders: [holder(333), holder(333)] })).toMatchObject({ sharesHeld: 666, totalAmount: 10 });
+  });
+
+  it('gives back any dividend it could have recorded exactly as it was', () => {
+    fc.assert(
+      fc.property(fc.constantFrom('rate' as const, 'total' as const), fc.integer({ min: 1, max: 9_999_999 }), fc.array(fc.integer({ min: 1, max: 5_000 }), { minLength: 1, maxLength: 5 }), (by, n, shares) => {
+        const s = splitDividend({ by, figure: by === 'rate' ? n / 10_000 : n / 100 }, shares.map(holder))!;
+        const { amounts, ...sums } = s;
+        const d = dividend({ ...sums, shareholders: shares.map((x, i) => ({ name: 'x', shares: x, amount: amounts[i]! })) });
+        expect(saved(d, { note: 'n' })).toMatchObject({ ...sums, shareholders: d.shareholders });
+        for (const other of ['rate', 'total'] as const) expect(saved(d, { by: other, figure: other === 'rate' ? s.ratePerShare : s.totalAmount })).toMatchObject(sums);
+        expect(['rate', 'total']).toContain(givenBy(d));
+      }),
+    );
+  });
+
   it('shares a total to the penny, and works the rate back from it', () => {
     expect(splitDividend({ by: 'total', figure: 100 }, [holder(1), holder(1), holder(1)])).toEqual({ ratePerShare: 33.3333333, sharesHeld: 3, totalAmount: 100, amounts: [33.33, 33.34, 33.33] });
     expect(splitDividend({ by: 'rate', figure: 4.8 }, [holder(60), holder(40)])).toEqual({ ratePerShare: 4.8, sharesHeld: 100, totalAmount: 480, amounts: [288, 192] });
@@ -307,9 +442,36 @@ describe('salary or dividend', () => {
     const modelInput = mod.CompanySalaryModel!.modelInput as (t: unknown) => SalaryDividendInput | undefined;
     const typed = { taxYear: '2026/27', profit: 80_000, salary: undefined, dividend: undefined, other: undefined, pension: undefined, associated: undefined, loan: '', scottish: false, allowance: false };
     expect(modelInput(typed)).toEqual({ companyProfitBeforeSalary: 80_000, taxYear: '2026/27', directorSalary: 0, otherPersonalIncome: 0, scottish: false, employmentAllowanceEligible: false, employerPensionContribution: 0, associatedCompanies: 0 });
+    expect(modelInput({ ...typed, associated: 2, salary: 9_000.5 })).toMatchObject({ associatedCompanies: 2, directorSalary: 9_000.5 });
     // Drawing nothing is not the same as drawing all there is.
     expect(modelInput({ ...typed, dividend: 0 })).toHaveProperty('dividendDrawn', 0);
     expect(modelInput({ ...typed, profit: undefined })).toBeUndefined();
+  });
+
+  it('says what is out of range beside its field, and asks nothing of the server until it is right', () => {
+    const modelInput = mod.CompanySalaryModel!.modelInput as (t: unknown) => SalaryDividendInput | undefined;
+    const problems = mod.CompanySalaryModel!.typedProblems as (t: unknown) => Record<string, string>;
+    const typed = { taxYear: '2026/27', profit: 80_000, salary: undefined, dividend: undefined, other: undefined, pension: undefined, associated: undefined, loan: '', scottish: false, allowance: false };
+    for (const field of ['profit', 'salary', 'dividend', 'other', 'pension'])
+      for (const n of [-1, -0.01, 100_000_000.01, 1e15]) {
+        expect(problems({ ...typed, [field]: n }), `${field} ${n}`).toEqual({ [field]: 'An amount from £0 to £100,000,000.' });
+        expect(modelInput({ ...typed, [field]: n })).toBeUndefined();
+      }
+    for (const n of [-1, 1.5, 100]) expect(problems({ ...typed, associated: n })).toEqual({ associated: 'A whole number from 0 to 99.' });
+    expect(problems(typed)).toEqual({});
+    // Whatever it lets through, the server takes.
+    fc.assert(
+      fc.property(fc.record({ profit: fc.integer({ min: 1, max: 100_000_000 }), salary: fc.option(fc.double({ min: 0, max: 100_000_000, noNaN: true }), { nil: undefined }), associated: fc.option(fc.integer({ min: 0, max: 99 }), { nil: undefined }) }), (t) => {
+        expect(problems({ ...typed, ...t })).toEqual({});
+        expect(SalaryDividendInputSchema.safeParse(modelInput({ ...typed, ...t })).success).toBe(true);
+      }),
+    );
+  });
+
+  it('is told of a refusal at once: only what may pass is asked again', () => {
+    const worth = mod.api!.worthRetrying as (n: number, e: unknown) => boolean;
+    for (const status of [400, 401, 403, 404, 409, 422]) expect(worth(0, { status }), String(status)).toBe(false);
+    for (const status of [0, 500, 503]) expect([worth(0, { status }), worth(1, { status }), worth(2, { status })]).toEqual([true, true, false]);
   });
 
   it('hides every figure in privacy mode, and with them which salary is best', () => {
@@ -349,6 +511,58 @@ describe('questions about a company', () => {
     expect(text(html)).toContain('Check this answer');
     expect(warning).toContain('worked out by the model itself');
     expect(leaks(html)).toEqual([]);
+  });
+
+  const model = { id: 'inference:fast-chat', engine: 'inference', model: 'fast-chat', thinking: true };
+  const listOf = (over: Partial<CompanyAskListResponse> = {}): CompanyAskListResponse => ({ company: { id: CO, name: 'Example Studio Ltd' }, conversations: [], models: [{ id: 'local-thinking', label: 'Local model, thinking (slower, better)', engine: 'inference', locality: 'local', destination: 'this machine', available: true }], defaultModel: model, maxToolCalls: 8, busy: 0, retentionDays: 90, ...over });
+  const page = (list: CompanyAskListResponse, conversation?: unknown) => draw('CompanyAskTab', 'CompanyAskTab', { companyId: CO, companyName: 'Example Studio Ltd' }, [[['company-ask', CO], list], ...(conversation ? [[['company-ask', CO, 'cconv_a'], conversation] as [unknown[], unknown]] : [])], conversation ? `/company/${CO}/ask#cconv_a` : '/');
+
+  it('hides the whole of what was asked and said in privacy mode, not only what looks like money', () => {
+    // Every word that is about the company, with amounts no pattern would find.
+    const secret = (what: string) => `Zanzibar ${what} of 48,000 and 1234`;
+    const turn = (over: Partial<AskTurn>): AskTurn => ({ id: 't', question: secret('question'), askedAt: '2026-12-24T07:00:00Z', status: 'answered', model, defaults: {}, steps: [{ n: 1, tool: 'x', why: secret('why'), summary: secret('summary'), href: `/company/${CO}/accounts` }, { n: 2, tool: 'x', why: secret('why'), error: secret('failure') }], sessions: [], promptVersion: 'x', ...over }) as AskTurn;
+    const said: AskAnswer = { answer: secret('answer'), figures: [{ label: secret('label'), value: '48,000', step: null, computed: false }], confidence: 'low', caveats: [`One figure is not in what the app gave the model (${secret('guess')}).`, secret('caveat')], cannotAnswer: false };
+    const conversation = { id: 'cconv_a', companyId: CO, title: secret('title'), createdAt: '2026-12-24T07:00:00Z', updatedAt: '2026-12-24T07:00:00Z', turns: [turn({ answer: said }), turn({ id: 't2', status: 'failed', error: secret('error') }), turn({ id: 't3', status: 'running', live: { phase: 'looking', text: secret('live') } as AskTurn['live'] }), turn({ id: 't4', fellBack: secret('reason'), answer: said })] };
+    const shown = page(listOf(), conversation);
+    expect(text(shown).match(/Zanzibar/g)!.length).toBeGreaterThan(12);
+    const listed = page(listOf({ conversations: [{ id: 'cconv_a', title: secret('title'), createdAt: '2026-12-24T07:00:00Z', updatedAt: '2026-12-24T07:00:00Z', turns: 1, status: 'answered', lastAnswer: secret('answer') }] }));
+    expect(text(listed)).toContain('Zanzibar title');
+    for (const html of [shown, listed]) {
+      expect(readable(html)).not.toMatch(/Zanzibar|48,000|1234/);
+      // What it can see, and who answers, are about no one: they stay.
+      expect(readable(html)).toContain('Asks only about this company’s books');
+      expect(readable(html)).toContain('Local model');
+      for (const t of html.matchAll(/<textarea\b[^>]*>/g)) expect(t[0]).toMatch(/class="[^"]*\bsensitive\b/);
+    }
+  });
+
+  it('tells every link among its words apart by more than its colour', () => {
+    const html = page(listOf({ models: [{ id: 'local-thinking', label: 'Local model', engine: 'inference', locality: 'local', destination: 'this machine', available: false, why: 'It is not answering.' }] }));
+    expect(text(html)).toContain('cannot answer now: It is not answering.');
+    expect(html).toMatch(/<a [^>]*href="\/settings#extraction"/);
+    expect(plainLinks(html)).toEqual([]);
+    expect(plainLinks(draw('CompanyAskTab', 'CompanyAnswer', { a: answer() }))).toEqual([]);
+  });
+
+  it('does not say the books go to a provider that may not be asked', () => {
+    const cloud = { id: 'example-cloud:m', label: 'Example Cloud', engine: 'example-cloud', locality: 'external' as const, destination: 'Example Cloud', available: false, why: 'Not allowed for personal data.' };
+    const html = page(listOf({ models: [cloud], defaultModel: { ...model, id: cloud.id, engine: 'example-cloud', model: 'm' } }));
+    expect(text(html)).toContain('would go to Example Cloud');
+    expect(text(html)).not.toContain('books goes to');
+    expect(text(page(listOf({ models: [{ ...cloud, available: true }], defaultModel: { ...model, id: cloud.id, engine: 'example-cloud', model: 'm' } })))).toContain('books goes to Example Cloud');
+  });
+
+  it('stops reading a conversation again once it is over, not there, or could not be read', async () => {
+    const pollFor = mod.CompanyAskTab!.pollFor as (c: unknown, e: unknown) => number | false;
+    const under = (status: string) => ({ turns: [{ status: 'answered' }, { status }] });
+    expect(pollFor(undefined, null)).toBe(2000);
+    expect(pollFor(under('running'), null)).toBe(2000);
+    expect(pollFor(under('answered'), null)).toBe(false);
+    for (const c of [undefined, under('running')]) expect(pollFor(c, { status: 404 })).toBe(false);
+    const source = await readFile(new URL('../src/web/components/CompanyAskTab.tsx', import.meta.url), 'utf8');
+    expect(source).toContain('refetchInterval: pollFor');
+    // Hiding it may fail, and then it says so.
+    expect(source).toMatch(/method: 'DELETE' \}\), \{\s*onSuccess:[^\n]*\n\s*onError: \(e\) => toast\(/);
   });
 
   it('warns of nothing when every figure is the app’s', () => {

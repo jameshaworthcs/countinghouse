@@ -3,17 +3,21 @@
 // every other tab are worked out from these. How it accounts for VAT is on the VAT tab.
 
 import { Plus, Trash2 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import type { CompanyBooksResponse, FiledVatChange } from '../../shared/api';
+import type { CompanyBooksResponse } from '../../shared/api';
 import { VAT_SCHEME_LABELS, VAT_STAGGER_LABELS, formatMonthDay, vatSchemeOn } from '../../shared/company-books';
 import { ASSOCIATED_TEST, CIHC_TEST } from '../../shared/corporation-tax';
 import { formatDate, formatSpan, today } from '../../shared/dates';
 import { ASSET_REGISTER_CLASSES, FIXED_ASSET_CLASS_META } from '../../shared/ledger';
 import type { CompanyBooks, CompanyBooksSetup } from '../../shared/schema';
 import { financialYearOf, VAT_STAGGERS, type VatStagger } from '../../shared/uk';
-import { api, useApiMutation } from '../lib/api';
+import { api } from '../lib/api';
+import { plainRefusal } from '../lib/errors';
+import { useFiledVatSave } from '../lib/filed-vat';
+import { refocus, useFocusAfter } from '../lib/focus';
 import { FilingsCard } from './CompanyFilings';
+import { FiledVatQuestion } from './CompanyVatScheme';
 import { PrivateText } from './Private';
 import { Button, Callout, Card, Checkbox, Field, Input, NumberInput, Select, useToast } from './ui';
 
@@ -249,17 +253,50 @@ function CorporationTaxFields({ d, set, ctPeriods }: { d: Draft; set: (patch: Pa
   );
 }
 
-function BooksForm({ view, onSaved }: { view: CompanyBooksResponse; onSaved?: () => void }) {
+/** What the server's check calls each field, as the form does. */
+const FIELDS = {
+  incorporatedOn: 'Incorporated on',
+  accountingReferenceDate: 'Accounting reference date',
+  periods: 'Accounting periods that differ',
+  ctPeriods: 'Corporation Tax periods that differ',
+  withinChargeFrom: 'Within the charge from',
+  tradeStartedOn: 'Trade started on',
+  registeredFrom: 'Registered from',
+  firstPeriodEnd: 'First period ends',
+  deregisteredOn: 'Deregistered on',
+  schedule: 'Returns',
+  paye: 'Has a PAYE scheme',
+  confirmationStatement: 'Next confirmation statement made up to',
+  deadlinesFrom: 'List deadlines from',
+  ledgerFrom: 'Its books start on',
+  policies: 'Depreciation policies',
+  associatedCompanies: 'Associated companies',
+  aiaAllocated: 'Annual investment allowance shared',
+  taxBroughtForward: 'The tax figures carried forward',
+  lockedThrough: 'Books locked through',
+};
+
+/** `justSaved`: these are the records as this form last saved them, in a form drawn afresh for them. */
+export function BooksForm({ view, justSaved = false, onSaved }: { view: CompanyBooksResponse; justSaved?: boolean; onSaved?: (updatedAt: string) => void }) {
   const toast = useToast();
   const [d, setD] = useState<Draft>(() => draftOf(view.books));
-  const save = useApiMutation((confirm?: string[]) => api<{ updatedAt: string }>(`/companies/${view.company.id}/books`, { method: 'PUT', body: { books: setupOf(d), was: view.books?.updatedAt ?? null, company: view.company.id, ...(confirm ? { confirmFiledPeriods: confirm } : {}) } }), {
-    onSuccess: () => {
+  const button = useRef<HTMLButtonElement>(null);
+  const question = useRef<HTMLDivElement>(null);
+  const { saving, error, filed, save, confirm, edited } = useFiledVatSave<{ updatedAt: string }>(
+    (confirmed) => api(`/companies/${view.company.id}/books`, { method: 'PUT', body: { books: setupOf(d), was: view.books?.updatedAt ?? null, company: view.company.id, ...(confirmed ? { confirmFiledPeriods: confirmed } : {}) } }),
+    (r) => {
       toast({ tone: 'good', text: 'Saved' });
-      onSaved?.();
+      onSaved?.(r.updatedAt);
     },
-  });
+  );
+  // Refused or asked, the keyboard goes on from what was said; saved, from where it was.
+  useFocusAfter(saving, () => question.current ?? button.current);
+  useEffect(() => {
+    if (justSaved) refocus(button.current);
+  }, [justSaved]);
+  // Any edit takes back what was being confirmed, whenever it is made: it was asked of another change.
   const set = (patch: Partial<Draft>) => {
-    if (save.error) save.reset();
+    edited();
     setD((x) => ({ ...x, ...patch }));
   };
   const vat = d.vat!;
@@ -270,7 +307,9 @@ function BooksForm({ view, onSaved }: { view: CompanyBooksResponse; onSaved?: ()
   const nextConfirmation = view.deadlines.find((x) => x.kind === 'confirmation' && x.status !== 'done');
   return (
     <Card title="Its records" description="Its dates and registrations, as its certificates and Companies House show them. The deadlines are worked out from these.">
-      <div className="grid gap-5">
+      {/* Nothing may be changed while a save is on its way: what comes back is said of what was sent. */}
+      <fieldset disabled={saving} className="grid min-w-0 gap-5">
+        <legend className="sr-only">Its records</legend>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Incorporated on">
             <Input type="date" value={d.incorporatedOn} max={today()} onChange={(e) => set({ incorporatedOn: e.target.value })} required />
@@ -433,24 +472,27 @@ function BooksForm({ view, onSaved }: { view: CompanyBooksResponse; onSaved?: ()
           )}
         </div>
 
+      </fieldset>
+      <div className="mt-5 flex flex-col gap-3">
+        {filed.length > 0 ? (
+          <FiledVatQuestion periods={filed} onConfirm={confirm} at={question}>
+            What was filed was right for the periods it was filed for. Go on only to put right a date or a schedule recorded wrongly: the filings themselves are not changed, only what they are compared with.
+          </FiledVatQuestion>
+        ) : (
+          error && (
+            <Callout tone="bad">
+              <PrivateText>{plainRefusal(error.message, FIELDS)}</PrivateText>
+            </Callout>
+          )
+        )}
         <div className="flex flex-wrap items-center gap-3">
-          <Button variant="primary" loading={save.isPending} disabled={!d.incorporatedOn || (d.policies ?? []).some((p) => !p.months)} onClick={() => save.mutate(undefined)}>
+          <Button ref={button} variant="primary" loading={saving} disabled={filed.length > 0 || !d.incorporatedOn || (d.policies ?? []).some((p) => !p.months)} onClick={save}>
             Save
           </Button>
           {view.books && (
             <span className="text-[12px] text-ink-3">
               Last set {formatDate(view.books.updatedAt.slice(0, 10))} {view.books.setBy === 'agent' ? 'from an agent’s proposal you applied' : 'by you'}.
             </span>
-          )}
-          {save.error && (
-            <span className="text-[12px] text-bad-ink">
-              <PrivateText>{save.error.message}</PrivateText>
-            </span>
-          )}
-          {save.error?.code === 'filed-vat-periods' && (
-            <Button size="sm" className="h-auto min-h-8 py-1.5 text-left whitespace-normal" loading={save.isPending} onClick={() => save.mutate((save.error?.data as { filedPeriods: FiledVatChange[] }).filedPeriods.map((p) => p.periodEnd))}>
-              Save, and change what those returns are compared with
-            </Button>
           )}
         </div>
       </div>
@@ -460,10 +502,11 @@ function BooksForm({ view, onSaved }: { view: CompanyBooksResponse; onSaved?: ()
 
 /** The Settings tab: its records, then its filings. */
 export function SettingsTab({ view, onRecord }: { view: CompanyBooksResponse; onRecord: () => void }) {
+  const [saved, setSaved] = useState<string>();
   return (
     <>
       {/* Keyed by the company too: switching company never leaves one's draft under another's id. */}
-      <BooksForm key={`${view.company.id}:${view.books?.updatedAt ?? ''}`} view={view} />
+      <BooksForm key={`${view.company.id}:${view.books?.updatedAt ?? ''}`} view={view} justSaved={saved !== undefined && view.books?.updatedAt === saved} onSaved={setSaved} />
       <FilingsCard view={view} onRecord={onRecord} />
     </>
   );
