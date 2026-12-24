@@ -61,6 +61,9 @@ describe('what the palette lists', () => {
     expect(goes('link two')).toBe('/proposals/prop_1');
     expect(goes('budgets')).toBe('/spending#budgets');
     expect(goes('commitments')).toBe('/spending#regular-payments');
+    expect(goes('capital gains')).toBe('/tax/capital-gains');
+    expect(goes('sa108')).toBe('/tax/capital-gains');
+    expect(goes('market data')).toBe('/settings#feeds');
     expect(goes('self assessment')).toBe('/tax/self-assessment');
   });
 

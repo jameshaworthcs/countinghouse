@@ -39,9 +39,11 @@ export const PARTS: Place[] = [
   { to: '/spending#regular-payments', label: 'Regular payments', icon: Repeat, words: 'commitments subscriptions direct debits standing orders bills' },
   { to: '/spending/categorise', label: 'To categorise', icon: Tags, words: 'uncategorised rules payees' },
   { to: '/tax/pay', label: 'Pay', icon: ReceiptText, words: 'payslips salary paye employer' },
+  { to: '/tax/capital-gains', label: 'Capital gains', icon: TrendingUp, words: 'cgt sa108 shares disposals gains' },
   { to: '/tax/self-assessment', label: 'Self Assessment', icon: FileCheck, words: 'tax return sa100 hmrc' },
   { to: '/reviews', label: 'Months in review', icon: CalendarCheck, words: 'monthly review' },
   { to: '/import#proposals', label: 'Proposals', icon: Sparkles, words: 'proposed fixes agent' },
+  { to: '/settings#feeds', label: 'Feeds & market data', icon: Settings, words: 'trading 212 fx prices exchange rates' },
 ];
 
 /** What decides which places there are. */
