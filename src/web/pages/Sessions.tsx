@@ -10,7 +10,7 @@ import { actorName, type AuditEntry } from '../../shared/audit';
 import type { SessionDetail, SessionListResponse, SessionSearchResponse, SessionSummary, SessionTotalsResponse, SessionTotalsRow, TranscriptResponse } from '../../shared/sessions';
 import { when } from '../components/Audit';
 import { PrivateText } from '../components/Private';
-import { Badge, Button, Callout, Card, Checkbox, Field, Input, KeyValue, Loading, PageHeader, Select, StatusBadge, TableScroll, tableClasses, useDebounced } from '../components/ui';
+import { Badge, Button, Callout, Card, Checkbox, Field, Input, KeyValue, Loading, PageHeader, Select, StatusBadge, TableScroll, tableClasses, useDebounced, Verbatim } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn, fileSize, plural } from '../lib/format';
 import { useDemoText, useSystem } from '../lib/system';
@@ -278,7 +278,11 @@ type Ev = Record<string, unknown>;
 
 function Pre({ children, className }: { children: ReactNode; className?: string }) {
   const demoText = useDemoText();
-  return <pre className={cn('sensitive max-h-[32rem] overflow-auto rounded-md bg-panel-2 p-2.5 font-mono text-[12px] whitespace-pre-wrap [overflow-wrap:anywhere] text-ink', className)}>{typeof children === 'string' ? demoText(children) : children}</pre>;
+  return (
+    <Verbatim label="As it was written" className={cn('max-h-[32rem] p-2.5 [overflow-wrap:anywhere] text-ink', className)}>
+      {typeof children === 'string' ? demoText(children) : children}
+    </Verbatim>
+  );
 }
 
 /** A sentence from a transcript: its amounts are hidden with the rest, and on demo data so is the machine it ran on. */

@@ -321,6 +321,7 @@ function SizeTable({ e }: { e: EligibilityView }) {
         {r.within ? '' : ' (over)'}
       </span>
     );
+  // On a phone the balance sheet total and employees go under the year, so no amount is cut in half at the edge.
   return (
     <TableScroll label="Company size, year by year">
       <table className={tableClasses.table}>
@@ -328,8 +329,8 @@ function SizeTable({ e }: { e: EligibilityView }) {
           <tr>
             <th className={tableClasses.th}>Year</th>
             <th className={cn(tableClasses.th, tableClasses.num)}>Turnover</th>
-            <th className={cn(tableClasses.th, tableClasses.num)}>Balance sheet total</th>
-            <th className={cn(tableClasses.th, tableClasses.num)}>Employees</th>
+            <th className={cn(tableClasses.th, tableClasses.num, 'hidden sm:table-cell')}>Balance sheet total</th>
+            <th className={cn(tableClasses.th, tableClasses.num, 'hidden sm:table-cell')}>Employees</th>
             <th className={tableClasses.th}>Conditions</th>
           </tr>
         </thead>
@@ -339,15 +340,19 @@ function SizeTable({ e }: { e: EligibilityView }) {
             .reverse()
             .map((y) => (
               <tr key={y.end}>
-                <td className={cn(tableClasses.td, 'whitespace-nowrap')}>to {formatDate(y.end)}</td>
+                <td className={cn(tableClasses.td, 'sm:whitespace-nowrap')}>
+                  to {formatDate(y.end)}
+                  <div className="text-xs text-ink-3 sm:hidden">Balance sheet total: {req(y.assets, 'pounds')}</div>
+                  <div className="text-xs text-ink-3 sm:hidden">Employees: {req(y.employees, 'count')}</div>
+                </td>
                 <td className={cn(tableClasses.td, tableClasses.num)}>
                   {req(y.turnover, 'pence')}
                   <div className="text-xs text-ink-3">
                     limit <Pence value={y.turnover.limit} />
                   </div>
                 </td>
-                <td className={cn(tableClasses.td, tableClasses.num)}>{req(y.assets, 'pounds')}</td>
-                <td className={cn(tableClasses.td, tableClasses.num)}>{req(y.employees, 'count')}</td>
+                <td className={cn(tableClasses.td, tableClasses.num, 'hidden sm:table-cell')}>{req(y.assets, 'pounds')}</td>
+                <td className={cn(tableClasses.td, tableClasses.num, 'hidden sm:table-cell')}>{req(y.employees, 'count')}</td>
                 <td className={tableClasses.td}>{y.meets === undefined ? <Badge tone="neutral">Not known</Badge> : y.meets ? <StatusBadge status="good">Met</StatusBadge> : <StatusBadge status="bad">Not met</StatusBadge>}</td>
               </tr>
             ))}

@@ -61,7 +61,7 @@ export function FiguresEditor({ draft, onChange }: { draft: Draft; onChange: (ch
                     <Checkbox checked={f.include} onChange={(v) => set(f.key, { include: v })} ariaLabel={`Record ${f.label}`} />
                   </td>
                   <td className={tableClasses.td}>
-                    <Select value={f.kind} onChange={(e) => set(f.key, { kind: e.target.value as typeof f.kind })} className="h-8 min-w-48 text-[13px]" aria-label={`What ${f.label} is`}>
+                    <Select value={f.kind} onChange={(e) => set(f.key, { kind: e.target.value as typeof f.kind })} className="h-8 min-w-36 pr-6 pl-2 text-[13px] sm:min-w-40 sm:pr-8 sm:pl-3" aria-label={`What ${f.label} is`}>
                       {FIGURE_KINDS.map((k) => (
                         <option key={k} value={k}>
                           {k.replace(/_/g, ' ')}
@@ -77,7 +77,7 @@ export function FiguresEditor({ draft, onChange }: { draft: Draft; onChange: (ch
                   <td className={cn(tableClasses.td, 'hidden sm:table-cell')}>{label}</td>
                   <td className={cn(tableClasses.td, 'hidden sm:table-cell')}>{year}</td>
                   <td className={cn(tableClasses.td, tableClasses.num, 'align-top sm:align-middle')}>
-                    <NumberInput value={f.amount} onValue={(v) => set(f.key, { amount: v ?? 0 })} className="h-8 w-24 text-right sm:w-28" aria-label={`Amount of ${f.label}`} />
+                    <NumberInput value={f.amount} onValue={(v) => set(f.key, { amount: v ?? 0 })} className="h-8 w-20 px-2 text-right sm:w-28" aria-label={`Amount of ${f.label}`} />
                   </td>
                 </tr>
               );

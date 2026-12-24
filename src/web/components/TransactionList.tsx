@@ -603,7 +603,7 @@ function CorrectSource({ tx, onDone }: { tx: Transaction; onDone: () => void }) 
           <Input value={description} onChange={(e) => setDescription(e.target.value)} />
         </Field>
         <Field label="Why (optional)">
-          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. statement shows £12.50; the scan read £72.50" />
+          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. the statement has a 1 where the scan read a 7" />
         </Field>
         {save.error && <Callout tone="bad">{save.error.message}</Callout>}
         <div className="flex justify-end">

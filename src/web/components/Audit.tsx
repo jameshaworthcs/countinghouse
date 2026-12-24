@@ -9,7 +9,7 @@ import { api, qs, useApi } from '../lib/api';
 import { cn, fileSize, plural } from '../lib/format';
 import { useDemoText } from '../lib/system';
 import { PrivateText } from './Private';
-import { Badge, Button, Callout, Card, Checkbox, Field, Input, KeyValue, Loading, Select, StatusBadge, useDebounced } from './ui';
+import { Badge, Button, Callout, Card, Checkbox, Field, Input, KeyValue, Loading, Select, StatusBadge, useDebounced, Verbatim } from './ui';
 
 const WHO: [string, string][] = [
   ['', 'Anyone'],
@@ -148,7 +148,7 @@ function EntryDetails({ e, onSearch, onRequest }: { e: AuditEntry; onSearch: (q:
       </span>,
     ]);
     if (r.error) items.push(['Answer', <PrivateText>{demoText(r.error)}</PrivateText>]);
-    if (r.body !== undefined) items.push(['Sent', <pre key="b" className="sensitive max-h-60 overflow-auto rounded-md bg-panel-2 p-2 font-mono text-[12px] whitespace-pre-wrap">{demoText(JSON.stringify(r.body, null, 2))}</pre>]);
+    if (r.body !== undefined) items.push(['Sent', <Verbatim key="b" label="What was sent">{demoText(JSON.stringify(r.body, null, 2))}</Verbatim>]);
   }
   if (e.changes?.length) {
     items.push([
@@ -172,7 +172,7 @@ function EntryDetails({ e, onSearch, onRequest }: { e: AuditEntry; onSearch: (q:
   if (e.paths?.length) items.push(['Files', <span key="p" className="font-mono text-[12px] break-all">{demoText(e.paths.join(', '))}</span>]);
   if (e.commit) items.push(['Git commit', <Find key="g" q={e.commit} onSearch={onSearch} mono>{e.commit}</Find>]);
   if (e.diff) items.push(['Changed', <Diff key="d" diff={e.diff} onSearch={onSearch} />]);
-  if (e.details) items.push(['Details', <pre key="x" className="sensitive max-h-60 overflow-auto rounded-md bg-panel-2 p-2 font-mono text-[12px] whitespace-pre-wrap">{demoText(JSON.stringify(e.details, null, 2))}</pre>]);
+  if (e.details) items.push(['Details', <Verbatim key="x" label="Details">{demoText(JSON.stringify(e.details, null, 2))}</Verbatim>]);
   if (e.targets?.length)
     items.push([
       'Concerns',

@@ -53,6 +53,7 @@ export function ColumnChart({
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
+  const hide = usePrivateTitle();
   const margin = { top: 10, right: 8, bottom: 26, left: 58 };
   const innerW = Math.max(0, width - margin.left - margin.right);
   const innerH = height - margin.top - margin.bottom;
@@ -133,7 +134,7 @@ export function ColumnChart({
                   tabIndex={0}
                   onFocus={() => setHover(i)}
                   onBlur={() => setHover(null)}
-                  aria-label={`${l}: ${series.map((s) => `${s.label} ${format(s.values[i] ?? 0)}`).join(', ')}`}
+                  aria-label={hide(`${l}: ${series.map((s) => `${s.label} ${format(s.values[i] ?? 0)}`).join(', ')}`)}
                 />
               </g>
             );

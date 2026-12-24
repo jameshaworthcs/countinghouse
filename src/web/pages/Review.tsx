@@ -24,7 +24,7 @@ import type { Linking } from '../components/ReviewRows';
 import { ReviewSection } from '../components/ReviewSection';
 import { SessionsLink } from '../components/SessionsLink';
 import { SheetReadAs } from '../components/SheetReadAs';
-import { Badge, Button, Callout, Drawer, ErrorNote, IconButton, Input, Kbd, KeyValue, Loading, Money, StatusBadge, useMediaQuery, useToast } from '../components/ui';
+import { Badge, Button, Callout, Drawer, ErrorNote, IconButton, Input, Kbd, KeyValue, Loading, Money, StatusBadge, useMediaQuery, useToast, Verbatim } from '../components/ui';
 import { api, useApi, useApiMutation, type DraftHints, type SourceHints } from '../lib/api';
 import { useArmed } from '../lib/arrival';
 import { useAppData } from '../lib/data';
@@ -650,7 +650,7 @@ function Review({ id }: { id: string }) {
                         Amounts found: <span className="sensitive">{draft.candidates.amounts.slice(0, 20).map((a) => money(a)).join(', ')}</span>
                       </div>
                     )}
-                    <pre className="sensitive mt-2 max-h-80 overflow-auto font-mono text-xs whitespace-pre-wrap text-ink-2">{draft.ocrText}</pre>
+                    <Verbatim label="Recognised text" className="mt-2 max-h-80 text-ink-2">{draft.ocrText}</Verbatim>
                   </details>
                 )}
                 {committable && (

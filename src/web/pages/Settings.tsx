@@ -22,7 +22,7 @@ import { LiveFeedsSettings } from '../components/LiveFeed';
 import { EarmarksSettings } from '../components/Earmarks';
 import { useSystem } from '../lib/system';
 import { JobLine } from '../components/JobIds';
-import { PrivateText, PublicFigure } from '../components/Private';
+import { PrivateText, PublicFigure, usePrivateTitle } from '../components/Private';
 
 type Section = 'profile' | 'extraction' | 'categories' | 'rules' | 'tax-documents' | 'data' | 'feeds' | 'earmarks' | 'access' | 'audit' | 'health';
 
@@ -665,6 +665,7 @@ function ReapplyPayee({
   cats: ReturnType<typeof useAppData>['cats'];
 }) {
   const { accountName } = useAppData();
+  const hide = usePrivateTitle();
   const ids = p.rows.map((r) => r.id);
   const values = new Set(ids.map(valueOf));
   const all = values.size === 1 ? [...values][0]! : MIXED;
@@ -721,7 +722,7 @@ function ReapplyPayee({
             </div>
             <Money value={r.amount} className={cn('tabular text-[12.5px]', r.amount > 0 ? 'text-good-ink' : 'text-ink')} />
             <div className="col-span-2 sm:col-span-1">
-              <CategorySelect value={valueOf(r.id)} onChange={(v) => choose([r.id], v)} allowEmpty={false} leading={leading(false)} direction={r.amount >= 0 ? 'in' : 'out'} className="h-8 w-full text-[12.5px]" ariaLabel={`${formatDate(r.date)} ${money(r.amount)}`} />
+              <CategorySelect value={valueOf(r.id)} onChange={(v) => choose([r.id], v)} allowEmpty={false} leading={leading(false)} direction={r.amount >= 0 ? 'in' : 'out'} className="h-8 w-full text-[12.5px]" ariaLabel={hide(`${formatDate(r.date)} ${money(r.amount)}`)} />
             </div>
           </li>
         ))}

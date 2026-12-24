@@ -617,7 +617,7 @@ function AboutTab() {
     <div className="grid gap-5 lg:grid-cols-[1.1fr_1fr]">
       <div className="flex flex-col gap-5">
         <Card title="Tell the app" description="In plain words: what you hold, your plans, your circumstances. An agent turns it into records you confirm; the agents and insights read them. Nothing goes on the web.">
-          <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder="e.g. I hold Vanguard LifeStrategy 80 in my ISA. We plan to buy a house in 2028 for about £400,000, using my LISA for the deposit." />
+          <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder="e.g. I hold Vanguard LifeStrategy 80 in my ISA. We plan to buy a house in 2028, using my LISA for the deposit." />
           <div className="mt-2 flex justify-end">
             <Button variant="primary" disabled={!text.trim()} loading={send.isPending} onClick={() => send.mutate(undefined)} icon={<Bot className="size-4" />}>
               Send

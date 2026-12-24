@@ -339,12 +339,15 @@ function CompanyCard({ accountId }: { accountId: string }) {
                 <span className="text-ink-2">
                   {formatDate(d.date)}
                   {d.taxYear ? <span className="text-ink-3"> · {d.taxYear}</span> : null}
-                  {d.figureId ? (d.importId ? <Link to={`/import/${d.importId}`} className="text-ink-3 hover:underline"> · voucher</Link> : <span className="text-ink-3"> · voucher</span>) : <span className="text-ink-3"> · no voucher</span>}
+                  {d.figureId ? (d.importId ? <span className="text-ink-3"> · <Link to={`/import/${d.importId}`} className="underline decoration-line-strong underline-offset-[3px] hover:decoration-current">voucher</Link></span> : <span className="text-ink-3"> · voucher</span>) : <span className="text-ink-3"> · no voucher</span>}
                   {d.paidIn ? (
-                    <Link to={`/transactions?accounts=${d.paidIn.accountId}&period=custom&from=${d.paidIn.date}&to=${d.paidIn.date}`} className="text-ink-3 hover:underline">
+                    <span className="text-ink-3">
                       {' '}
-                      · paid in {formatDate(d.paidIn.date)}
-                    </Link>
+                      ·{' '}
+                      <Link to={`/transactions?accounts=${d.paidIn.accountId}&period=custom&from=${d.paidIn.date}&to=${d.paidIn.date}`} className="underline decoration-line-strong underline-offset-[3px] hover:decoration-current">
+                        paid in {formatDate(d.paidIn.date)}
+                      </Link>
+                    </span>
                   ) : null}
                 </span>
                 <Money value={d.amount} className="tabular" />

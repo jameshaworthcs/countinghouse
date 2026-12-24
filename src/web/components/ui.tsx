@@ -626,6 +626,15 @@ export function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="rounded border border-line-strong bg-panel-2 px-1 py-px font-mono text-xs text-ink-3">{children}</kbd>;
 }
 
+/** Text exactly as it is stored or was sent. It scrolls inside itself, with the keyboard too, once focused. Yours, so privacy mode hides it. */
+export function Verbatim({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
+  return (
+    <pre tabIndex={0} role="region" aria-label={label} className={cn('sensitive scrollbar-thin max-h-60 overflow-auto rounded-md bg-panel-2 p-2 font-mono text-xs whitespace-pre-wrap', className)}>
+      {children}
+    </pre>
+  );
+}
+
 export function KeyValue({ items, className }: { items: [ReactNode, ReactNode][]; className?: string }) {
   return (
     <dl className={cn('grid grid-cols-[minmax(120px,max-content)_1fr] gap-x-4 gap-y-1.5 text-[13px]', className)}>
