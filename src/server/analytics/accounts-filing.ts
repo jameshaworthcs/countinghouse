@@ -233,7 +233,7 @@ export function companyFiling({ src, company, engine, today, period }: CompanyFi
   const particulars = notes?.particulars;
   const eligible = rules.covered && micro.qualifies === true && small.qualifies === true && notes?.notExcluded === true;
   const gate: FilingGateItem[] = [
-    { key: 'ended', ok: p.ended, label: 'The period has ended', detail: p.ended ? 'Its last day has passed.' : `It runs to its last day, ${p.end}.` },
+    { key: 'ended', ok: p.ended, label: 'The period has ended', detail: p.ended ? 'Its last day has passed.' : `It runs to its last day, ${longDate(p.end)}.` },
     { key: 'accounts', ok: acc.ready, label: 'Its accounts are ready', detail: acc.ready ? 'Every check on the Accounts tab is clear.' : `${acc.checks.length} check${acc.checks.length === 1 ? '' : 's'} on the Accounts tab to clear.` },
     { key: 'employees', ok: employees !== undefined, label: 'The average number of employees is given', detail: employees !== undefined ? `${employees}.` : 'Give it below: a note every company gives (CA 2006 s411(1)).' },
     { key: 'notes', ok: notesDone, label: 'The notes are confirmed', detail: notesDone ? 'Arrangements off the balance sheet, advances and guarantees for directors, commitments.' : 'Confirm each note below, “none” where there is none.' },
