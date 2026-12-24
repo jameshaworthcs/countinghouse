@@ -74,14 +74,17 @@ function clock(p: TradePart): number | undefined {
   const [y, mo, d] = p.date.split('-').map(Number) as [number, number, number];
   return Date.UTC(y, mo - 1, d, Number(m[1]), Number(m[2]), Number(m[3] ?? 0)) / 60_000;
 }
-const summer = (date: ISODate): boolean => ukDateTimeOfUtc(`${date}T12:00:00Z`)?.time.startsWith('13') ?? false;
+const summers = new Map<ISODate, boolean>();
+const summer = (date: ISODate): boolean => summers.get(date) ?? summers.set(date, ukDateTimeOfUtc(`${date}T12:00:00Z`)?.time.startsWith('13') ?? false).get(date)!;
 
 /** How many minutes apart two trades are, or undefined when one says no time. An hour that is only the clocks' is none. */
 export function minutesApart(a: TradePart, b: TradePart): number | undefined {
   const [x, y] = [clock(a), clock(b)];
   if (x === undefined || y === undefined) return undefined;
   const apart = Math.abs(x - y);
-  return (a.ukTime && b.ukTime) || !summer(a.date) ? apart : Math.min(apart, Math.abs(apart - 60));
+  if ((a.ukTime && b.ukTime) || !summer(a.date)) return apart;
+  // UTC's clock reads an hour before the UK's, never after.
+  return Math.min(apart, Math.abs((a.ukTime ? x - y : y - x) - 60));
 }
 
 /** An older export's time is UTC's, so in summer one an hour before the UK's is surer than one that reads the same. */
@@ -95,6 +98,10 @@ const allowed = (fill: TradePart, row: TradePart): boolean => !(row.id !== undef
 
 /** Whether a fill and a row are the same trade, whatever their money says. */
 export const sameTrade = (fill: TradePart, row: TradePart): boolean => allowed(fill, row) && sameHolding(fill, row) && sameUnits(fill.units, row.units) && near(fill, row, TRADE_MATCH_RULES.minutes);
+
+/** Whether two trades are other trades for certain: another side, fund or moment, or a row known to be another order's. What one of them does not say tells nothing. */
+export const toldApart = (a: TradePart | undefined, b: TradePart | undefined): boolean =>
+  Boolean(a && b && (a.side !== b.side || (a.isin && b.isin && a.isin.toUpperCase() !== b.isin.toUpperCase()) || !allowed(a, b) || (minutesApart(a, b) ?? 0) > TRADE_MATCH_RULES.minutes));
 
 /** Which of some rows come to these units: fewest first, and only with this money when `minor` is given. */
 function comingTo(rows: readonly { at: number; part: TradePart }[], units: number, minor: number | undefined): number[] | undefined {

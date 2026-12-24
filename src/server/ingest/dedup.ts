@@ -43,7 +43,7 @@ import { descriptionKey, saysNothing } from '../../shared/merchants';
 import { formatMoney, toMinor } from '../../shared/money';
 import type { Draft, DraftTransaction, ExtraCopy, Transaction } from '../../shared/schema';
 import { tradeOf } from '../../shared/trades';
-import { matchTrades, sameTrade, type TradePart } from './split-trades';
+import { matchTrades, sameTrade, toldApart, type TradePart } from './split-trades';
 
 export interface DedupCandidate {
   date: string;
@@ -182,9 +182,9 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
   // Two ids say two payments, unless one is an order's number from the provider's API and the other its
   // export's: they number one trade each in their own way. Those were matched as trades (1b), and two that
   // were not are two trades, however alike their day, words and money.
-  const parts = new Map<string, boolean>();
-  const isTrade = (t: Transaction) => parts.get(t.id) ?? parts.set(t.id, tradePartOf(t) !== undefined).get(t.id)!;
-  const conflictingIds = (c: DedupCandidate, t: Transaction) => (Boolean(c.apiOrder) === isApiOrder(t.attributes) ? Boolean(c.sourceId && t.sourceId && c.sourceId !== t.sourceId) : c.trade !== undefined && isTrade(t));
+  const parts = new Map<string, TradePart | undefined>();
+  const partIn = (t: Transaction) => (parts.has(t.id) ? parts : parts.set(t.id, tradePartOf(t))).get(t.id);
+  const conflictingIds = (c: DedupCandidate, t: Transaction) => (Boolean(c.apiOrder) === isApiOrder(t.attributes, t.sourceId ?? null) ? Boolean(c.sourceId && t.sourceId && c.sourceId !== t.sourceId) : toldApart(c.trade, partIn(t)));
 
   // 1. Bank transaction ids.
   const bySource = new Map<string, Transaction>();
@@ -350,7 +350,7 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
 
 /** Step 1b of `classifyDuplicates`: marks what it matches in `results`, and takes the stored rows it matched them to. */
 function matchOrders(incoming: readonly DedupCandidate[], existing: readonly Transaction[], results: DedupResult[], used: Set<string>): void {
-  if (!incoming.some((c) => c.trade) || !(incoming.some((c) => c.apiOrder) || existing.some((t) => isApiOrder(t.attributes)))) return;
+  if (!incoming.some((c) => c.trade) || !(incoming.some((c) => c.apiOrder) || existing.some((t) => isApiOrder(t.attributes, t.sourceId ?? null)))) return;
   interface Side {
     part: TradePart;
     /** Its place among those incoming, or the stored row it is. */
@@ -360,7 +360,7 @@ function matchOrders(incoming: readonly DedupCandidate[], existing: readonly Tra
   const coming = (api: boolean) => incoming.flatMap((c, at): Side[] => (c.trade && results[at]!.status === 'new' && Boolean(c.apiOrder) === api ? [{ part: c.trade, at }] : []));
   const kept = (api: boolean) =>
     existing.flatMap((t): Side[] => {
-      const part = used.has(t.id) || isApiOrder(t.attributes) !== api ? undefined : tradePartOf(t);
+      const part = used.has(t.id) || isApiOrder(t.attributes, t.sourceId ?? null) !== api ? undefined : tradePartOf(t);
       return part ? [{ part, stored: t }] : [];
     });
   const units = (list: readonly Side[]) => Number(list.reduce((n, x) => n + x.part.units, 0).toPrecision(12));

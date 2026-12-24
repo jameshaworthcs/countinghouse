@@ -80,9 +80,10 @@ and [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md) before touching data or schemas.
       tasks unless explicitly approved;
     - the identity provider the owner configures for sign-in (OIDC) — only the OIDC protocol goes
       there, never financial data;
-    - the optional Trading 212 live feed (`src/server/feeds/`, approved 2026-11-09), only when its
-      key is set in `.env`. It only reads (an account's summary, positions and cash movements); the
-      key is all that goes there, and it is never logged. The app must run the same without it.
+    - the optional Trading 212 live feed (`src/server/feeds/`, approved 2026-11-09; order history
+      drafts approved 2026-12-23), only when its key is set in `.env`. It only reads (an account's
+      summary, positions, cash movements, and filled order history as reviewable drafts); the key
+      is all that goes there, and it is never logged. The app must run the same without it.
     - public market data (approved by the owner on 2026-12-23), opt-in and off unless the owner turns
       it on: daily exchange rates, asked for by currency code, and daily fund and ETF prices, asked
       for by ISIN or ticker. The code is all a request carries: never a balance, units held, an

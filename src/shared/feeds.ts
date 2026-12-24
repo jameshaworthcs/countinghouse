@@ -20,7 +20,13 @@ export const isRecordedFeed = (id: string): id is RecordedFeedId => (FEED_IDS as
  * their ids alone (src/server/ingest/dedup.ts).
  */
 export const API_ORDER_ATTRIBUTE = 'trading212.orderId';
-export const isApiOrder = (attributes: Record<string, unknown> | null | undefined): boolean => Boolean(attributes?.[API_ORDER_ATTRIBUTE]);
+export const isApiOrder = (attributes: Record<string, unknown> | null | undefined, sourceId?: string | null): boolean => {
+  const id = attributes?.[API_ORDER_ATTRIBUTE];
+  if (typeof id !== 'string' && typeof id !== 'number') return false;
+  if (id === '') return false;
+  if (sourceId === undefined) return true;
+  return typeof sourceId === 'string' && sourceId === String(id);
+};
 /** The order a fill is of: one filled in parts has "<order>-<fill>" for each. */
 export const orderNumberOf = (id: string): string => id.split('-')[0]!;
 /** On an order: the numbers its export has for other orders like it, so no check takes one of those for it. */

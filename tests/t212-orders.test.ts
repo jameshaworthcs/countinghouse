@@ -649,6 +649,35 @@ describe('POST /api/feeds/trading-212/orders/sync', () => {
     await app.ctx.imports.commit(r.importId!);
     expect(held()).toBe(20);
   });
+  it.each(['refreshed', 'read again', 'redrafted'] as const)('never stamps trading212.* onto an export row when a waiting orders import is %s', async (how) => {
+    orders = [FIRST, buy(202, '2026-07-20T09:00:00.000Z', 3, 15)];
+    const a = await sync();
+    await app.ctx.imports.commit(await uploadRows(line('EOF1', 10, 50)));
+    if (how === 'refreshed') await app.ctx.imports.refreshDraft(a.importId!);
+    else if (how === 'read again') {
+      await app.ctx.imports.reprocess(a.importId!);
+      while (['queued', 'processing'].includes(pending(a.importId!).status)) await new Promise((r) => setTimeout(r, 10));
+    } else await app.ctx.imports.redraftWaiting();
+    await app.ctx.imports.commit(a.importId!);
+    expect(held()).toBe(13);
+    expect(app.ctx.store.transactions('example-invest').find((r) => r.sourceId === 'EOF1')?.attributes?.['trading212.orderId']).toBeUndefined();
+    expect(await sync()).toMatchObject({ created: 0, left: { recorded: 2 } });
+  });
+  it('stays recorded across a real app restart when an export committed while orders waited', async () => {
+    orders = [FIRST, buy(202, '2026-07-20T09:00:00.000Z', 3, 15)];
+    const a = await sync();
+    await app.ctx.imports.commit(await uploadRows(line('EOF1', 10, 50)));
+    const before = rowsOf(pending(a.importId!)).map((t) => [t.status, t.include]);
+    await app.close();
+    const config = loadConfig({ FINANCE_DATA_DIR: path.join(dir, 'data'), FINANCE_WORK_DIR: path.join(dir, 'work'), FINANCE_WATCH: '0', FINANCE_T212_API_KEY: CFG.apiKey, FINANCE_T212_API_SECRET: CFG.apiSecret });
+    config.webDist = path.join(dir, 'no-web');
+    let clock = Date.now();
+    app = await createApp(config, { version: 'test', env: {}, inbox: true, feed: { client: new Trading212Client(CFG, { fetch: fakeT212(() => orders).fetch, now: () => (clock += 10_000) }), wait: () => Promise.resolve() } });
+    for (let i = 0; i < 100 && JSON.stringify(rowsOf(pending(a.importId!)).map((t) => [t.status, t.include])) === JSON.stringify(before); i++) await new Promise((r) => setTimeout(r, 25));
+    await app.ctx.imports.commit(a.importId!);
+    expect(held()).toBe(13);
+    expect(await sync()).toMatchObject({ created: 0, left: { recorded: 2 } });
+  }, 30_000);
   it('an order in ten parts is one order, whichever source has it in parts', async () => {
     orders = inParts(240, '2026-07-02T09:00', Array.from({ length: 10 }, () => [1, 5]));
     await app.ctx.imports.commit(await uploadRows(line('EOF1', 10, 50)));

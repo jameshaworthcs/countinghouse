@@ -116,7 +116,7 @@ export function detailToAdd(shown: Shown, recorded: Recorded): DetailAdded {
     if (Object.keys(add).length) fields.merchant = add;
   }
   if (d.attributes) {
-    const add = Object.fromEntries(Object.entries(d.attributes).filter(([k]) => recorded.attributes?.[k] === undefined));
+    const add = Object.fromEntries(Object.entries(d.attributes).filter(([k]) => recorded.attributes?.[k] === undefined && !k.startsWith('trading212.')));
     if (Object.keys(add).length) fields.attributes = add;
   }
 

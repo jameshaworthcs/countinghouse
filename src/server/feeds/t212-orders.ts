@@ -377,7 +377,7 @@ function placeOrders(orders: readonly FeedOrder[], rows: readonly TradeRow[]): M
   const fills = orders.filter((o) => !out.has(o.id));
   // A row read from the API is the order it says it is, and never another: only another source's are compared.
   const traded = rows.flatMap((r, i) => {
-    const part = isApiOrder(r.attributes) ? undefined : tradePartOf(r);
+    const part = isApiOrder(r.attributes, r.sourceId ?? null) ? undefined : tradePartOf(r);
     return part ? [{ i, part }] : [];
   });
   for (const m of matchTrades(fills.map((o) => ({ ...partOf(o), order: orderNumberOf(o.id) })), traded.map((r) => r.part))) {
@@ -471,7 +471,7 @@ export async function syncOrders({ read, accountId, rows, imports, filed, today 
   // The rows that are other orders', by the export's numbers: the import carries those of the same fund about
   // the same day, so that its own check, now and when it is committed, takes none of them for its orders.
   const taken = [...[...inData.values()].flat().map((i) => rows[i]!), ...[...inDrafts.values()].flat().map((i) => drafted[i]!)].flatMap((r) => {
-    const part = r.sourceId && !isApiOrder(r.attributes) ? tradePartOf(r) : undefined;
+    const part = r.sourceId && !isApiOrder(r.attributes, r.sourceId) ? tradePartOf(r) : undefined;
     return part ? [part] : [];
   });
   const others = (o: FeedOrder) => {
