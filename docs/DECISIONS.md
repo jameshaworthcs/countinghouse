@@ -4075,3 +4075,17 @@ has a test of the case it gave.
   already-imported rows sit collapsed; laptop widths give rows the full table while
   wide viewports (≥1440px) put the server-rendered PDF page viewer beside two-line
   rows, with `Commit & next`, arrival-paused `⌘Enter` and list-scoped `j`/`k`.
+
+## 2026-12-24: The Planning Lab after its review
+
+- **In privacy mode a page says the same of anyone.** Blurring amounts was not enough: a note shown only in
+  the allowance taper, an axis ending at your pay, or the day you turn 60 each gave a figure away. What
+  depends on yours is hidden or not said, and the marginal rates are not drawn at all.
+- **A mortgage payment is not spending that grows.** A projection takes what a period spent on the mortgage
+  out of its spending and pays what you usually pay, in the same pounds, until the mortgage is cleared.
+- **The usual payment is the middle month's**, not an average over 3 months: a first month of data, or a lump
+  sum, no longer changes it. None recorded is asked for, not taken as nothing.
+- **What comes once is not a rate.** A savings allowance that falls by £500 costs £100 or £200 at a point,
+  which is said beside the marginal rates and is in none of them.
+- **A student loan is on payroll's pay or the return's income, whichever is more.** Only a salary sacrifice
+  lowers what payroll takes it on; the return's rule for contributions with relief matters past that.

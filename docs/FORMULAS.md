@@ -368,10 +368,12 @@ rates, its limit and a card's minimum payment, as each document gives them on it
   gives that is still running, then the rate on the account, then an agent's `mortgage.rate`, then its
   fallback. A loan's or a card's: its document's (a card's is its purchase rate), then the account's,
   else not known.
-- **Payment** (`debtPayment`): the average paid a month over the last 3 whole months, in your share: the
-  debt's own rows when it has any then, else the payments your other accounts mark as its, or, for your
-  only open mortgage, those categorised as mortgage payments. It also says whether those payments are
-  spending in your cash flow (§14) or transfers. Not known with less than £1 paid.
+- **Payment** (`debtPayment`): what you usually pay a month, in your share: the middle one (the lower of
+  two) of the months with a payment among the last 3 whole ones. A month with no data does not thin it, and
+  a lump sum does not swell it. The rows are the debt's own when it has any then, else the payments your
+  other accounts mark as its, or, for your only open mortgage, those categorised as mortgage payments. It
+  also says whether those payments are spending in your cash flow (§14) or transfers. Not known with less
+  than £1 paid.
 
 ## 5. Projection (`analytics/model.ts`, `simulate`)
 
@@ -389,17 +391,23 @@ V_a ← (V_a + c_a·g(γ_c, t) + x_a·g(γ_c, t)) · m(μ̃_a) · m(−f_a) − 
 - c = personal contribution; x = external money; γ_c = contribution growth.
 
 **Cash** (current, savings, cash ISA, Premium Bonds, cards):
-C ← C · m(i) [if C > 0] + income·g(γ_s, t)·… − spending·(1+adj)·g(γ_p, t) − Σ personal contributions
+C ← C · m(i) [if C > 0] + income·g(γ_s, t)·… − other spending·(1+adj)·g(γ_p, t) − Σ personal contributions − Σ mortgage payments
 
 - i = the balance-weighted rate of cash accounts;
 - γ_s = pay growth; γ_p = spending growth; adj = the spending slider.
+- **Other spending** is the period's spending less what of it went on the mortgages below
+  (`mortgageInSpending`): rows that name one of them, or a mortgage since closed, and rows categorised as
+  mortgage payments that name none (with another open mortgage whose payment is not known, only as much of
+  these as the known ones take). So a payment is counted once, and a lump sum is not repeated every month.
+- **Mortgage payments** are fixed in pounds: they do not grow with prices and the slider does not move them.
 
 **Other buckets:**
 
 - Property: P ← P · m(g_property).
 - A mortgage whose payment is known (§4, "Debts"), and is more than its interest, is paid down:
-  D ← min(0, D·(1 + r/12) + repayment). A repayment that is in spending has left cash already, so once
-  the mortgage is cleared cash keeps it; one that is a transfer is taken from cash as it is paid.
+  D ← min(0, D·(1 + r/12) + repayment). What comes off cash is what comes off the debt with its interest:
+  in the last month only what is left, and nothing after it.
+- A mortgage whose payment does no more than cover its interest is held flat, and goes on being paid.
 - Other debts, and a mortgage with no known payment: held flat (repayments stay in spending).
 
 **Display:**
@@ -3531,7 +3539,9 @@ One year's outcome is `computeTax` (§20) on the figures given, with:
   relief on what counts. A sacrifice or net-pay contribution is at most the pay.
 - **National Insurance:** Class 1 on a twelfth of the pay after a sacrifice, twelve times (§17); Class 4 on
   profits.
-- **Student loan:** as a return works it out, on pay after a sacrifice (before net-pay contributions).
+- **Student loan:** on the greater of two incomes. Payroll takes it on the pay National Insurance is on,
+  which only a sacrifice lowers. A return takes it on taxable pay, profits and, over its limit, other income,
+  less relief-at-source contributions (§20, HMRC's stage 27), but gives back nothing payroll took.
 - **Child Benefit:** the weekly rates (`CHILD_BENEFIT_RATES`) for the weeks whose Monday is in the year.
 - **By kind of income:** the lines of the liability. Before 2027/28, and in Scotland, property income is the
   top slice of the income it is taxed with, the personal allowance going against the rest first.
@@ -3543,10 +3553,17 @@ One year's outcome is `computeTax` (§20) on the figures given, with:
   **Kept altogether** = take-home + what went into the pension, yours and the employer's.
 
 **Marginal rate.** Between two levels of pay, the change in what is taken ÷ the change in pay, with the
-student loan and Child Benefit charge before their rounding to whole pounds. The axis is cut at every £1,000
-and at each threshold of the year with the scenario's other income in place; a step whose rate falls between
-its neighbours' is cut where the two would meet. Stretches with the same rate (within 0.15 points, part by
-part) are one. For a contribution, the same with the sign changed: what each pound paid in saves.
+student loan and Child Benefit charge before their rounding to whole pounds. The axis is looked at in
+multiples of £12 (twelve equal months, and whole pairs of pounds for the tapers), between which each
+deduction is a straight line. A stretch is halved until each is straight, so the work does not grow with the
+pay. A threshold is where the lines either side of it cross. Stretches with the same rate (within 0.15
+points, part by part) are one.
+
+- **Taken once:** where the lines either side of a threshold do not cross, the gap between them is an amount,
+  not a rate, and is given apart (`steps`): the savings allowance falling to £500 or to nothing with interest
+  over it, or the pension allowance starting to taper.
+- **For a contribution,** the same with the sign changed, plus, for relief at source, the basic-rate relief
+  added on what of it counts: 1 − the fall in take-home for each pound that reaches the pension.
 
 **Out of a threshold:** adjusted net income less the threshold, in whole pounds up, as a contribution made
 the same way; its cost is the fall in take-home. Not offered when the pay cannot cover it.
@@ -3584,7 +3601,7 @@ charges and i the interest on cash:
 **The central path** has G = e^m·(1−f), the median (§5). **The range** is 400 paths from a fixed seed
 (mulberry32): each draws its mean return once from N(μ, δ), δ as in §6, then each year
 G = e^(m + s·z)·(1−f). The band is the 10th to 90th percentile of the total, in today's money; "paths that
-last" is the share never short. A simulated year is funded to within £10.
+last" is the share never short. A simulated year is funded to within £1.
 
 With nothing drawn, the central path is `momentPath`'s mean when σ = 0 (to the penny) and its median of a
 lump sum, and the simulated percentiles are its band's.
@@ -3599,6 +3616,7 @@ lump sum, and the simulated percentiles are its band's.
 - With a bonus of a quarter of what you paid, 25% of it all is the bonus part and 6.25% of your own; 20% of
   it all is exactly the bonus part. So over the cap it leaves what the same payments in an ISA would have.
 - **What the cap costs:** the charge on the day you buy; a home a pound over it costs the cap plus that.
+- The day you buy is at most 50 years ahead.
 - **To 60:** today's value grown to 60, against (1 − charge) of it grown the same way in an ISA; both ÷ (1+π)^years.
 
 ### Debts (`planning-lab/debt.ts`)
@@ -3612,10 +3630,13 @@ Month by month in whole pence, for at most 50 years:
 - **Early repayment charge** e, while it lasts: extra within the free share of the balance at the start of
   each 12 months is free; past it, x of the extra takes x/(1+e) off the debt, the rest being the charge.
 - **Saved** = interest as now − interest − charges. Not given when a payment never clears its debt.
+- **No payment recorded** is not a payment of nothing: the debt is left out of the comparison, and the page
+  asks for it. In the runway, a rise in rates then costs the interest on what is owed.
 - **Overpay or invest:** over the months the debt would take as now, for the same money each month. Overpaying
   puts the whole payment in an ISA once the debt is gone; investing puts the extra in all along. They are
   compared at the end, at the ISA's median return after charges, and at its low and high returns. The return
-  at which they match is found by bisection: with no charge, the debt's own effective yearly rate.
+  at which they match is found by bisection: with no charge, the debt's own effective yearly rate. The page
+  says when either way pays more into the ISA in one tax year than its allowance, the freed payment included.
 
 ### Runway
 
@@ -3629,9 +3650,17 @@ A tab's inputs as query parameters. The address holds only what differs from whe
 tab in privacy mode); "Copy scenario link" holds them all. A value outside its field's bounds is ignored.
 Neither holds a name or a date of birth, and debts are named from your own data or by their kind.
 
+### Privacy mode
+
+What stays readable is the same whoever the figures are. So the ages, dates and times worked out from yours
+are hidden with the amounts, in the charts' tables too; an axis of them has its labels evenly spaced, as round
+ones would give its scale away; what is said only of some incomes, prices or payments is not said; every line
+of a comparison is listed, at nothing too; and the marginal rates are not drawn, as where they turn is a tax band.
+
 **Tested** (`tests/planning.test.ts`, `tests/planning-ui.test.ts`): the outcome against `computeTax` for
 generated incomes, each kind adding up to the penny; the taper's zones and rates; the drawdown against
 `momentPath`; every retired year's sources, tax and shortfall adding up to its spending, no pension before
 it opens and no more than the Lump Sum Allowance; the 20% and 25% charges by hand; every pound of a payoff
 accounted for; the overpay break-even; links there and back; and the page's markup, for a readable figure
-or an unnamed field.
+or an unnamed field. `tests/planning-privacy.test.ts` draws each tab in privacy mode for people as unlike as
+can be, and compares what can be read.
