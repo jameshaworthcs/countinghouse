@@ -17,15 +17,17 @@
 // loan differs by exactly what the books add (worked out here from C), and the estate by exactly the
 // loan's difference; and with the loan taken away from the company, nothing at all differs again.
 //
-// A canary turns the store's scope off (a test-only hook) and checks that the property then fails:
-// the test can catch a leak. Every name and figure is invented.
+// The other way too: nothing of yours changes what a question about the company is told (company-ask.ts).
+// Canaries turn each scope off (test-only hooks) and check that its property then fails: the test can
+// catch a leak. Every name and figure is invented.
 
 import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import fc from 'fast-check';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp, type App } from '../src/server/app';
+import { COMPANY_ASK_TOOLS, runCompanyTool } from '../src/server/company-ask-tools';
 import { loadConfig } from '../src/server/config';
 import { balanceId, figureId, filingId, termsId, transactionId } from '../src/server/ids';
 import { Store } from '../src/server/store';
@@ -266,6 +268,9 @@ async function writeCompany(dir: string, w: World, personalTx: readonly Transact
         { id: filingId(COMPANY, 'confirmation', addDays(addYears(inc, 1), -1)), kind: 'confirmation', periodEnd: addDays(addYears(inc, 1), -1), filedOn: addYears(inc, 1), addedBy: 'agent' },
         { id: filingId(COMPANY, 'accounts', endOfMonth(addYears(inc, 1))), kind: 'accounts', periodStart: inc, periodEnd: endOfMonth(addYears(inc, 1)), filedOn: addMonths(endOfMonth(addYears(inc, 1)), 8), figures: { B: 1873, C: 9412, E: -2317, F: 7095, G: 8968, K: 8968 }, addedBy: 'owner' },
       ],
+      // Dividends it declared and the approval of its accounts, naming you and a sum like your pay; a scheme of VAT of its own.
+      dividends: [{ id: 'div_0000000000d1', declaredOn: `${MONTH_LIST[7]}-14`, shareClass: 'Ordinary', sharesHeld: 100, ratePerShare: 24, totalAmount: 2_400, shareholders: [{ name: 'Jo Bloggs', shares: 100, amount: 2_400 }], directorName: 'Jo Bloggs', interimOrFinal: 'interim' }],
+      accountsNotes: [{ periodEnd: endOfMonth(addYears(inc, 1)), approvalDate: addMonths(endOfMonth(addYears(inc, 1)), 7), signingDirector: 'Jo Bloggs', registeredOffice: '1 Example Street' }],
       setBy: 'owner',
       updatedAt: stamp,
     },
@@ -274,6 +279,8 @@ async function writeCompany(dir: string, w: World, personalTx: readonly Transact
   // Its book rule for its own rows, named like your rules' words, and a journal that is not about your loan.
   await store.setBookRules(COMPANY, [...store.bookRules(COMPANY), { id: 'rule_studiotax', name: 'Corporation Tax', enabled: true, priority: 100, match: { field: 'description', op: 'contains', value: 'HMRC CORPORATION TAX', caseSensitive: false, company: { id: COMPANY, rows: 'own' } }, set: { books: { ledger: 'corporation-tax' } }, createdAt: stamp, updatedAt: stamp }]);
   await store.putJournal({ id: 'jnl_0000000000a1', companyId: COMPANY, date: inc, memo: 'Shares issued at incorporation', lines: [{ ledger: 'share-capital-unpaid', amount: 100 }, { ledger: 'share-capital', amount: -100 }], createdBy: 'owner', createdAt: stamp, updatedAt: stamp }, 'test: journal');
+  // An error of its first accounting period, corrected in a later one.
+  await store.putJournal({ id: 'jnl_0000000000a3', companyId: COMPANY, date: FIRST, memo: 'Accountant’s bill left out', lines: [{ ledger: 'professional-fees', amount: 450 }, { ledger: 'creditors:trade', amount: -450 }], priorPeriodAdjustment: { forPeriodId: endOfMonth(addYears(inc, 1)), reason: 'The bill was left out' }, createdBy: 'owner', createdAt: stamp, updatedAt: stamp }, 'test: prior period');
   store.stopWatching();
 }
 
@@ -342,6 +349,16 @@ const DIFFERENT: Record<string, string> = {
   '/api/companies/:id/vat': "a company's VAT returns from its ledger (boxes, returns filed, errors, penalty points, thresholds)",
   '/api/companies/:id/corporation-tax': "a company's Corporation Tax computations and CT600 boxes from its ledger and accounts",
   '/api/companies/:id/filing': "a company's accounts as it files them (the balance sheet in the form's order, notes, statements, eligibility) from its ledger and what its owner confirmed; the book value of your shares it offers is recorded only by a POST",
+  '/api/company-books/:companyId/accounts/:periodId/ixbrl': "a company's accounts as an iXBRL file, from its filing sheet",
+  '/api/company-books/:companyId/accounts/:periodId/ixbrl/readiness': "what stops a company's iXBRL file being made",
+  '/api/company-books/:companyId/vat/scheme': 'the schemes a company accounts for VAT by',
+  '/api/company-books/:companyId/prior-period-adjustments': "a company's corrections of earlier periods, from its ledger",
+  '/api/company-books/:companyId/dividends': 'the dividends a company declared, against its reserves',
+  '/api/company-books/:companyId/dividends/:dividendId': 'one of them',
+  '/api/company-books/:companyId/dividends/:dividendId/voucher': 'its vouchers',
+  '/api/company-books/:companyId/dividends/:dividendId/minutes': 'the minutes of the board that declared it',
+  '/api/company-books/:companyId/ask': "the conversations about a company, kept apart from Ask's (tests/company-ask.test.ts)",
+  '/api/company-books/:companyId/ask/:conversationId': 'one of them',
   '/api/imports/history': 'every committed document, a company account’s statements too (no figure; an account’s own page lists its own)',
   '/api/audit': 'the log of this process: its own times and hashes',
   '/api/audit/export': 'the log of this process: its own times and hashes',
@@ -681,10 +698,44 @@ describe('company accounts never touch a personal figure', () => {
 
   describe('the canary', () => {
     let p: Pair;
-    beforeAll(async () => {
+    beforeEach(async () => {
       p = await pairFor(fc.sample(world, { seed: RUN.seed, numRuns: 1 })[0]!);
     });
-    afterAll(async () => closePair(p));
+    afterEach(async () => closePair(p));
+
+    /** Everything a question about the company could be told (company-ask-tools.ts), as its model would read it. */
+    const told = (app: App) => {
+      const scope = app.ctx.companyAsk!.scopeOf(COMPANY);
+      const args = [{}, { ledger: 'directors-loan', limit: 100 }, { ledger: 'software-hosting', limit: 100 }, { limit: 100 }, { text: 'example' }, { period: TODAY }];
+      return COMPANY_ASK_TOOLS.flatMap((tool) =>
+        args.map((a) => {
+          try {
+            return JSON.stringify([tool, a, runCompanyTool(scope, tool, a, TODAY)]);
+          } catch (err) {
+            return JSON.stringify([tool, a, (err as Error).message]);
+          }
+        }),
+      );
+    };
+    it('and the other way: nothing of yours changes what a question about the company is told, until its scope is taken away', async () => {
+      const { store, companyAsk } = p.both.app.ctx;
+      const before = told(p.both.app);
+      // More of yours: a payment, pay, a balance, a new account, your name; and your own words for what you paid for it.
+      const paidFor = store.transactions().find((t) => t.company?.as === 'paid-for')!;
+      await store.setProfile({ ...store.profile, name: 'Someone Else' });
+      await store.upsertAccount(acct('new-saver', 'New Saver', 'savings'));
+      await store.addTransactions([{ id: transactionId('new-saver', TODAY, 4_321.12, 'EXAMPLE EMPLOYER SALARY', 0), accountId: 'new-saver', date: TODAY, amount: 4_321.12, currency: 'GBP', description: 'EXAMPLE EMPLOYER SALARY', source: {}, createdAt: stamp }], 'test: more of yours');
+      await store.addBalances([balance('new-saver', TODAY, 98_765.43)], 'test: more of yours');
+      await store.updateTransactions([{ id: paidFor.id, patch: { payee: 'My Own Words', notes: 'claimed on my card' } }], 'test: your words');
+      expect(told(p.both.app)).toEqual(before);
+      const text = before.join('\n');
+      expect(text).toContain('Paid by the director for the company');
+      expect(text).not.toMatch(/my own words|4321\.12|98765\.43|someone else/i);
+      // With its scope taken away, your words are in it at once.
+      companyAsk!.widenScopeForTest();
+      expect(told(p.both.app)).not.toEqual(before);
+      expect(told(p.both.app).join('\n')).toContain('My Own Words');
+    }, 60_000);
 
     it('with the store’s scope off, the same comparison finds the company’s data in personal figures', async () => {
       expect(await differences(p)).toEqual([]);

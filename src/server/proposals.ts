@@ -23,9 +23,10 @@ import { agreementPattern, isScheduledPayment } from '../shared/agreements';
 import { CategoryIndex } from '../shared/categories';
 import { COMPANY_MARK_LABELS, companyMarkProblem, sameMark } from '../shared/company';
 import { Categoriser, isWrapperAccount, linkedPayee, transferLegCategory } from '../shared/categorise';
-import { addedBooksProblems, booksProblems, FILING_KIND_LABELS, keptWithBooks, lockAfterFiling } from '../shared/company-books';
+import { addedBooksProblems, booksProblems, FILING_KIND_LABELS, keptWithBooks, lockAfterFiling, withVatSchemesKept } from '../shared/company-books';
 import { codingPlace, codingProblems, companyLinkProblem, journalProblems, ledgerName, linkableCoding, ruleBooksProblems, VAT_TREATMENT_LABELS } from '../shared/ledger';
 import { addDays, diffDays, formatDate, formatSpan, today } from '../shared/dates';
+import { filedVatChanges, filedVatChangeText } from './analytics/vat-return';
 import { formatMoney, fromMinor, isMoney, toMinor } from '../shared/money';
 import { sameTerms, type TermsContent } from '../shared/terms';
 import { AccountSchema, AgreementSchema, BalanceSnapshotSchema, CompanyBooksSchema, CompanyBooksSetupSchema, CompanyFilingSchema, CompanySchema, EarmarkSetupSchema, EmploymentSchema, JournalSchema, POT_EFFECTS, ProposalSchema, TermsSchema, type BooksCoding, type Journal, type Earmarks, type Account, type Agreement, type BalanceSnapshot, type Category, type Company, type CompanyBooks, type CompanyFiling, type Terms, type Employment, type PensionArrangement, type Proposal, type ProposalInput, type ProposalStatus, type ProposedChange, type Provenance, type ReturnEntry, type Rule, type Transaction } from '../shared/schema';
@@ -712,7 +713,7 @@ function simulate(store: Store, changes: ProposedChange[], leaveOut: ReadonlySet
         const now = company.books;
         // The lock is the owner's alone: a proposal keeps it as it is.
         const { lockedThrough: _proposed, ...proposed } = c.books;
-        const next = CompanyBooksSchema.parse({ ...proposed, ...(now?.lockedThrough ? { lockedThrough: now.lockedThrough } : {}), ...keptWithBooks(now), setBy: 'agent', updatedAt: now?.updatedAt ?? nowISO() });
+        const next = CompanyBooksSchema.parse({ ...withVatSchemesKept(proposed, now), ...(now?.lockedThrough ? { lockedThrough: now.lockedThrough } : {}), ...keptWithBooks(now), setBy: 'agent', updatedAt: now?.updatedAt ?? nowISO() });
         // Already so whatever it was proposed against: you (or another proposal) set them so.
         if (now && booksSetupKey(now) === booksSetupKey(next)) return { alreadySo: true };
         if (now?.setBy === 'owner') return { problem: `You set up ${company.name}’s books yourself: change them on its Company page.` };
@@ -720,6 +721,9 @@ function simulate(store: Store, changes: ProposedChange[], leaveOut: ReadonlySet
         if (c.was !== was) return { problem: was ? `${company.name}’s books were changed on ${formatDate(was.slice(0, 10))}, after this was proposed: propose against them as they are now.` : `${company.name}’s books are not kept here now: propose them with was: null.` };
         const problems = booksProblems(next);
         if (problems.length) return { problem: problems.join(' ') };
+        // A return filed is not moved by an agent: whoever filed it says so, on the company's own page.
+        const moved = now ? filedVatChanges(store, { ...company, books: now }, { ...company, books: next }, today()) : [];
+        if (moved.length) return { problem: `${filedVatChangeText(company.name, moved)} Only you can confirm that, on its Company page.` };
         const set = { ...next, updatedAt: nowAfter(now?.updatedAt) };
         booksOp(company.id).setup = { books: set, seen: was };
         companyNow.set(company.id, { ...company, books: set });

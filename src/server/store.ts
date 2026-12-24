@@ -2297,6 +2297,8 @@ export class StoreError extends Error {
   constructor(
     message: string,
     readonly status = 400,
+    /** What else the answer says, beside `error`: a code, and what it is about. */
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
   }

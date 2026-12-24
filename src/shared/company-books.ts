@@ -6,11 +6,11 @@
 // (routes/company-books.ts) and never join a personal figure or route (DECISIONS 2026-11-26).
 
 import type { Alert } from './api';
-import { addDays, diffDays, formatDate, formatSpan, type ISODate } from './dates';
+import { addDays, addYears, diffDays, formatDate, formatSpan, type ISODate } from './dates';
 import { DEADLINE_LEAD_DAYS, DEADLINE_WARN_DAYS } from './deadlines';
 import { FIXED_ASSET_CLASS_META } from './ledger';
-import { addMoney, toMinor } from './money';
-import type { Company, CompanyBooks, CompanyBooksSetup, CompanyFiling, CompanyFilingKind, VatCorrection, VatDisclosure } from './schema';
+import { addMoney, formatMoney, fromMinor, toMinor } from './money';
+import type { Company, CompanyBooks, CompanyBooksSetup, CompanyDividend, CompanyDividendInput, CompanyFiling, CompanyFilingKind, Journal, VatCorrection, VatDisclosure, VatScheme, VatSchemeChange } from './schema';
 import {
   ACCOUNTING_PERIOD_RULES,
   accountsFilingDeadline,
@@ -24,6 +24,8 @@ import {
   longerThanMonths,
   monthsAfter,
   nextAccountingPeriodEnd,
+  ruleOn,
+  VAT_FLAT_RATE_RULES,
   vatPeriodEnd,
   vatReturnDue,
   type VatStagger,
@@ -221,6 +223,236 @@ export function vatPeriodsOf(books: Pick<CompanyBooksSetup, 'vat'> & { filings?:
   return out;
 }
 
+// ─── The scheme a company accounts for VAT by (FORMULAS.md §22, "VAT returns") ──────────────────────
+
+/** What each scheme is called. */
+export const VAT_SCHEME_LABELS: Record<VatScheme, string> = {
+  cash: 'Cash accounting: VAT when paid (VAT Notice 731)',
+  standard: 'Standard accounting: VAT at the tax point (VAT Notice 700)',
+  'flat-rate': 'Flat Rate Scheme: a percentage of turnover (VAT Notice 733)',
+};
+
+/** A trade sector of the Flat Rate Scheme, with its percentages by the day they apply from. */
+export interface FlatRateSector {
+  id: string;
+  label: string;
+  rates: readonly { from: ISODate; percent: number }[];
+}
+const sector = (id: string, label: string, percent: number, later: readonly { from: ISODate; percent: number }[] = []): FlatRateSector => ({ id, label, rates: [{ from: '2017-04-01', percent }, ...later] });
+/** The three sectors cut while hospitality had a temporary VAT rate (15 July 2020 to 31 March 2022). */
+const hospitality = (id: string, label: string, percent: number, first: number, second: number) =>
+  sector(id, label, percent, [
+    { from: '2020-07-15', percent: first },
+    { from: '2021-10-01', percent: second },
+    { from: '2022-04-01', percent },
+  ]);
+/**
+ * The Flat Rate Scheme's sectors and percentages (VAT Notice 733 para 4.3, which gives them on GOV.UK's
+ * "VAT Flat Rate Scheme: work out your flat rate"; as published when checked in December 2026), dated
+ * from 1 April 2017, the day of the scheme's rules here (`VAT_FLAT_RATE_RULES`); earlier ones are not
+ * covered. A new rate is a row on its sector.
+ */
+export const VAT_FLAT_RATE_SECTORS: readonly FlatRateSector[] = [
+  sector('accountancy', 'Accountancy or book-keeping', 14.5),
+  sector('advertising', 'Advertising', 11),
+  sector('agricultural-services', 'Agricultural services', 11),
+  sector('other-activity', 'Any other activity not listed elsewhere', 12),
+  sector('architecture-engineering', 'Architect, civil and structural engineer or surveyor', 14.5),
+  sector('animal-care', 'Boarding or care of animals', 12),
+  sector('business-services', 'Business services not listed elsewhere', 12),
+  hospitality('catering', 'Catering services including restaurants and takeaways', 12.5, 4.5, 8.5),
+  sector('it-consultancy', 'Computer and IT consultancy or data processing', 14.5),
+  sector('computer-repair', 'Computer repair services', 10.5),
+  sector('entertainment-journalism', 'Entertainment or journalism', 12.5),
+  sector('estate-agency', 'Estate agency or property management services', 12),
+  sector('farming', 'Farming or agriculture not listed elsewhere', 6.5),
+  sector('film-video', 'Film, radio, television or video production', 13),
+  sector('financial-services', 'Financial services', 13.5),
+  sector('forestry-fishing', 'Forestry or fishing', 10.5),
+  sector('building', 'General building or construction services', 9.5),
+  sector('hairdressing', 'Hairdressing or other beauty treatment services', 13),
+  sector('hiring', 'Hiring or renting goods', 9.5),
+  hospitality('hotel', 'Hotel or accommodation', 10.5, 0, 5.5),
+  sector('investigation-security', 'Investigation or security', 12),
+  sector('building-labour-only', 'Labour-only building or construction services', 14.5),
+  sector('laundry', 'Laundry or dry-cleaning services', 12),
+  sector('legal', 'Lawyer or legal services', 14.5),
+  sector('library-museum', 'Library, archive, museum or other cultural activity', 9.5),
+  sector('management-consultancy', 'Management consultancy', 14),
+  sector('manufacturing-metal', 'Manufacturing fabricated metal products', 10.5),
+  sector('manufacturing-food', 'Manufacturing food', 9),
+  sector('manufacturing-other', 'Manufacturing not listed elsewhere', 9.5),
+  sector('manufacturing-textiles', 'Manufacturing yarn, textiles or clothing', 9),
+  sector('membership', 'Membership organisation', 8),
+  sector('mining', 'Mining or quarrying', 10),
+  sector('packaging', 'Packaging', 9),
+  sector('photography', 'Photography', 11),
+  sector('post-office', 'Post offices', 5),
+  sector('printing', 'Printing', 8.5),
+  sector('publishing', 'Publishing', 11),
+  hospitality('pub', 'Pubs', 6.5, 1, 4),
+  sector('real-estate', 'Real estate activity not listed elsewhere', 14),
+  sector('repair-goods', 'Repairing personal or household goods', 10),
+  sector('repair-vehicles', 'Repairing vehicles', 8.5),
+  sector('retail-food', 'Retailing food, confectionery, tobacco, newspapers or children’s clothing', 4),
+  sector('retail-pharmacy', 'Retailing pharmaceuticals, medical goods, cosmetics or toiletries', 8),
+  sector('retail-other', 'Retailing not listed elsewhere', 7.5),
+  sector('retail-vehicles', 'Retailing vehicles or fuel', 6.5),
+  sector('secretarial', 'Secretarial services', 13),
+  sector('social-work', 'Social work', 11),
+  sector('sport', 'Sport or recreation', 8.5),
+  sector('transport', 'Transport or storage, including couriers, freight, removals and taxis', 10),
+  sector('travel-agency', 'Travel agency', 10.5),
+  sector('veterinary', 'Veterinary medicine', 11),
+  sector('wholesale-agricultural', 'Wholesaling agricultural products', 8),
+  sector('wholesale-food', 'Wholesaling food', 7.5),
+  sector('wholesale-other', 'Wholesaling not listed elsewhere', 8.5),
+];
+export const flatRateSector = (id: string | undefined): FlatRateSector | undefined => VAT_FLAT_RATE_SECTORS.find((s) => s.id === id);
+
+type VatSetup = NonNullable<CompanyBooksSetup['vat']>;
+const schemeRows = (vat: Pick<VatSetup, 'registeredFrom' | 'scheme' | 'schemeHistory'>): VatSchemeChange[] => [
+  { effectiveFrom: vat.registeredFrom, scheme: vat.scheme },
+  ...[...(vat.schemeHistory ?? [])].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
+];
+/** The scheme in force on a day: the latest change from then or before, else the one from registration. */
+export function vatSchemeOn(vat: Pick<VatSetup, 'registeredFrom' | 'scheme' | 'schemeHistory'>, date: ISODate): VatSchemeChange {
+  const rows = schemeRows(vat);
+  let on = rows[0]!;
+  for (const r of rows) if (r.effectiveFrom <= date) on = r;
+  return on;
+}
+/** Whether a scheme counts VAT when paid (cash accounting, the Flat Rate Scheme's cash based turnover) or at the tax point. */
+export const vatBasis = (s: Pick<VatSchemeChange, 'scheme' | 'turnoverMethod'>): 'payment' | 'tax-point' => (s.scheme === 'cash' || (s.scheme === 'flat-rate' && s.turnoverMethod !== 'basic') ? 'payment' : 'tax-point');
+
+/**
+ * Where a supply's VAT belongs, by the schemes in force (FORMULAS.md §22, "VAT returns"): the day it is
+ * counted on, and the scheme it is worked out by. `invoiced` is the day it was invoiced (else its
+ * payment's), `paid` its payment's. Its tax point is the earlier: a payment received before the invoice is
+ * itself the tax point, as far as it goes (VATA 1994 s6(4)), a deposit say. So it counts:
+ *
+ * - at its tax point when the scheme then counts by tax points (standard accounting, or flat rate
+ *   turnover by the basic method), so its later payment is not counted again (Notice 731 para 3.1);
+ * - else on payment; but not paid when the company moved to counting by tax points, on the last day
+ *   before the move, when everything outstanding is accounted for (Notice 731 para 6.4; 733 para 9.6).
+ *
+ * Made under the Flat Rate Scheme and paid under cash accounting, it keeps the flat rate (733 para 9.6);
+ * made under cash accounting and paid under the Flat Rate Scheme, it takes the flat rate (para 9.3).
+ */
+export function vatCountedOn(vat: Pick<VatSetup, 'registeredFrom' | 'scheme' | 'schemeHistory'>, invoiced: ISODate, paid: ISODate): { day: ISODate; scheme: VatSchemeChange; outstanding?: true } {
+  const taxPoint = invoiced < paid ? invoiced : paid;
+  const made = vatSchemeOn(vat, taxPoint);
+  if (vatBasis(made) === 'tax-point') return { day: taxPoint, scheme: made };
+  const left = schemeRows(vat).find((r) => r.effectiveFrom > taxPoint && r.effectiveFrom <= paid && vatBasis(r) === 'tax-point');
+  if (left) {
+    const day = addDays(left.effectiveFrom, -1);
+    return { day, scheme: vatSchemeOn(vat, day), outstanding: true };
+  }
+  const then = vatSchemeOn(vat, paid);
+  return { day: paid, scheme: made.scheme === 'flat-rate' && then.scheme === 'cash' ? made : then };
+}
+
+/** The days a company joined the Flat Rate Scheme, with the scheme it left (none: from registration). */
+export function flatRateJoins(vat: Pick<VatSetup, 'registeredFrom' | 'scheme' | 'schemeHistory'>): { on: ISODate; from?: VatScheme }[] {
+  const rows = schemeRows(vat);
+  // A row from the day of registration says more of the first one: it is no change.
+  const steps = rows.filter((r, i) => rows[i + 1]?.effectiveFrom !== r.effectiveFrom);
+  return steps.flatMap((r, i) => (r.scheme === 'flat-rate' && steps[i - 1]?.scheme !== 'flat-rate' ? [{ on: r.effectiveFrom, ...(steps[i - 1] ? { from: steps[i - 1]!.scheme } : {}) }] : []));
+}
+
+/** The Flat Rate Scheme's percentage on a day, in hundredths of a per cent (14.5% is 1450), with how it is made up. */
+export interface FlatRate {
+  hundredths: number;
+  /** Before the first-year reduction. */
+  base: number;
+  discount: number;
+  from: 'percent' | 'limited-cost' | 'sector';
+  sector?: FlatRateSector;
+}
+/**
+ * The percentage a flat rate scheme row charges on `date`: the one given, else 16.5% for a limited cost
+ * business, else its sector's then; less 1 percentage point, where taken, until the day before the
+ * first anniversary of registering for VAT (Notice 733 paras 4.3, 4.4 and 4.7). Undefined with no rate.
+ */
+export function flatRateOn(row: VatSchemeChange, registeredFrom: ISODate, date: ISODate): FlatRate | undefined {
+  const rules = ruleOn(VAT_FLAT_RATE_RULES, date);
+  const s = flatRateSector(row.flatRateSector);
+  const percent = row.flatRatePercent ?? (row.limitedCostTrader ? rules.limitedCostPercent : s && ruleOn(s.rates, date).percent);
+  if (percent === undefined) return undefined;
+  const base = Math.round(percent * 100);
+  const discount = row.firstYearDiscount && date < addYears(registeredFrom, 1) ? Math.min(base, Math.round(rules.firstYearPoints * 100)) : 0;
+  return { hundredths: base - discount, base, discount, from: row.flatRatePercent !== undefined ? 'percent' : row.limitedCostTrader ? 'limited-cost' : 'sector', ...(s ? { sector: s } : {}) };
+}
+
+/** What is wrong with a company's VAT schemes, in words. */
+function vatSchemeProblems(books: Pick<CompanyBooksSetup, 'vat'> & { filings?: readonly CompanyFiling[] }): string[] {
+  const vat = books.vat!;
+  const out: string[] = [];
+  const history = vat.schemeHistory ?? [];
+  const day = (d: ISODate) => formatDate(d);
+  if (history.some((r, i) => i > 0 && r.effectiveFrom <= history[i - 1]!.effectiveFrom)) out.push('The VAT scheme’s changes must be in order of date, one a day.');
+  for (const [i, r] of history.entries()) {
+    const what = `The VAT scheme from ${day(r.effectiveFrom)}`;
+    if (r.effectiveFrom < vat.registeredFrom) out.push(`${what} starts before registration (${day(vat.registeredFrom)}).`);
+    if (vat.deregisteredOn && r.effectiveFrom > vat.deregisteredOn) out.push(`${what} starts after deregistration.`);
+    if (r.scheme === 'flat-rate') {
+      if (r.flatRateSector && !flatRateSector(r.flatRateSector)) out.push(`${what}: there is no flat rate sector "${r.flatRateSector}" (VAT Notice 733 para 4.3).`);
+      else if (!flatRateOn(r, vat.registeredFrom, r.effectiveFrom)) out.push(`${what}: give its flat rate sector, its percentage, or that it is a limited cost business (VAT Notice 733 section 4).`);
+      if (r.limitedCostTrader && r.flatRatePercent !== undefined && r.flatRatePercent !== ruleOn(VAT_FLAT_RATE_RULES, r.effectiveFrom).limitedCostPercent) out.push(`${what}: a limited cost business pays ${ruleOn(VAT_FLAT_RATE_RULES, r.effectiveFrom).limitedCostPercent}% whatever its sector (VAT Notice 733 para 4.4), not ${r.flatRatePercent}%.`);
+    } else if (r.flatRateSector || r.flatRatePercent !== undefined || r.limitedCostTrader !== undefined || r.firstYearDiscount !== undefined || r.turnoverMethod) out.push(`${what} is not the Flat Rate Scheme: a sector, percentage or turnover method is only for that.`);
+    // Cash accounting starts and stops with a VAT period (Notice 731 paras 3.1 and 6.1); the Flat Rate Scheme may be left within one (733 para 12.1).
+    const before = i > 0 ? history[i - 1]!.scheme : vat.scheme;
+    if (r.effectiveFrom > vat.registeredFrom && before !== r.scheme && before !== 'flat-rate' && r.scheme !== 'flat-rate' && vatPeriodsOf(books, r.effectiveFrom).at(-1)?.start !== r.effectiveFrom) out.push(`${what} does not start on a VAT period’s first day: cash accounting is joined and left between periods (VAT Notice 731 paras 3.1 and 6.1).`);
+  }
+  if (vat.scheme === 'flat-rate' && !history.some((r) => r.effectiveFrom <= vat.registeredFrom && r.scheme === 'flat-rate')) out.push('The Flat Rate Scheme from registration needs its sector or percentage: give it in the scheme history, from the day of registration.');
+  return out;
+}
+
+// ─── Prior-period adjustments (FORMULAS.md §22, "Prior-period adjustments") ──────────────────────────
+
+/**
+ * Why a journal's `priorPeriodAdjustment` does not fit the company's accounting periods, in words, or
+ * undefined: the period it corrects is one of them, over before the journal's own period begins; it is
+ * not an opening balance; and no line spreads over days or brings in a fixed asset (the register works
+ * those out from the journal's own day, so they would not restate the earlier period).
+ */
+export function priorPeriodProblem(books: Pick<CompanyBooksSetup, 'incorporatedOn' | 'accountingReferenceDate' | 'periods'>, j: Pick<Journal, 'date' | 'lines' | 'opening' | 'priorPeriodAdjustment'>): string | undefined {
+  const ppa = j.priorPeriodAdjustment;
+  if (!ppa) return undefined;
+  if (j.opening) return 'An opening balance is not a prior-period adjustment: it is one or the other.';
+  const periods = accountingPeriodsOf(books, j.date);
+  const target = periods.find((p) => p.end === ppa.forPeriodId);
+  const own = periods.at(-1);
+  if (!own || own.end < j.date) return 'A prior-period adjustment is dated after incorporation, in the period the error was found.';
+  if (!target || target.end >= own.start) return `It corrects the period to ${formatDate(ppa.forPeriodId)}, which is not an accounting period over before ${formatDate(own.start)}: an error in the period of its own day is corrected with an ordinary journal.`;
+  if (j.lines.some((l) => l.covers)) return 'A line of a prior-period adjustment covers no period: it restates the period it names, whole.';
+  if (j.lines.some((l) => l.asset || l.reduces)) return 'A fixed asset is not brought in or reduced by a prior-period adjustment: its depreciation is worked out from the day it is posted, so the earlier period would not be restated.';
+  return undefined;
+}
+
+// ─── Dividends declared (FORMULAS.md §22, "Dividends") ───────────────────────────────────────────────
+
+/** Why a dividend does not add up, in words (empty: it does). Whether the company may pay it is another matter (analytics/director-pack.ts). */
+export function dividendProblems(d: CompanyDividendInput, books: Pick<CompanyBooksSetup, 'incorporatedOn'>): string[] {
+  const out: string[] = [];
+  if (d.declaredOn < books.incorporatedOn) out.push(`It is declared on ${formatDate(d.declaredOn)}, before the company was incorporated.`);
+  if (d.paidOn && d.paidOn < d.declaredOn) out.push(`It is paid (${formatDate(d.paidOn)}) before it is declared (${formatDate(d.declaredOn)}).`);
+  const paid = d.shareholders.reduce((s, h) => s + toMinor(h.amount), 0);
+  if (paid !== toMinor(d.totalAmount)) out.push(`The shareholders’ dividends add up to ${formatMoney(fromMinor(paid))}, not ${formatMoney(d.totalAmount)}.`);
+  const shares = d.shareholders.reduce((s, h) => s + h.shares, 0);
+  if (Math.abs(shares - d.sharesHeld) > 1e-6) out.push(`The shareholders hold ${shares.toLocaleString('en-GB')} shares between them, not ${d.sharesHeld.toLocaleString('en-GB')}.`);
+  // Each to the penny: a rate that does not divide evenly may be a penny out for each holder.
+  for (const h of d.shareholders) if (Math.abs(h.shares * d.ratePerShare * 100 - toMinor(h.amount)) > 1 + 1e-6) out.push(`${h.shares.toLocaleString('en-GB')} shares at £${d.ratePerShare} each are ${formatMoney(fromMinor(Math.round(h.shares * d.ratePerShare * 100)))}, not ${formatMoney(h.amount)}: every share of a class carries the same dividend.`);
+  return out;
+}
+
+/** Rows and journals more than one dividend says paid it, in words: a payment is of one dividend. */
+function sharedPaymentProblems(dividends: readonly Pick<CompanyDividend, 'declaredOn' | 'transactionIds' | 'journalIds'>[]): string[] {
+  const by = new Map<string, string[]>();
+  for (const d of dividends) for (const id of new Set([...(d.transactionIds ?? []), ...(d.journalIds ?? [])])) by.set(id, [...(by.get(id) ?? []), d.declaredOn]);
+  return [...by].filter(([, days]) => days.length > 1).map(([id, days]) => `${id} is named as paying ${days.length} dividends (declared on ${days.sort().map((x) => formatDate(x)).join(' and ')}): a payment is of one dividend, so name it on one.`);
+}
+
 /** Filings in a fixed order (by period end, start, id): what matches does not depend on the order they were recorded in. */
 function sortFilings<T extends CompanyFiling>(list: readonly T[]): T[] {
   return [...list].sort((a, b) => a.periodEnd.localeCompare(b.periodEnd) || (a.periodStart ?? '').localeCompare(b.periodStart ?? '') || a.id.localeCompare(b.id));
@@ -397,11 +629,14 @@ export function companyDeadlineAlerts(company: Pick<Company, 'id' | 'name'>, dea
     }));
 }
 
+/** A company's books as they are checked: their setup, with what is kept beside it when it is there. */
+type BooksToCheck = CompanyBooksSetup & { filings?: readonly CompanyFiling[] } & Partial<Pick<CompanyBooks, 'accountsNotes' | 'dividends'>>;
+
 /**
  * What is wrong with a company's books, in words (none: they fit). The store refuses a write that adds
  * or changes books with any, and the company's page lists those a hand edit left.
  */
-export function booksProblems(books: CompanyBooksSetup & { filings?: readonly CompanyFiling[] }): string[] {
+export function booksProblems(books: BooksToCheck): string[] {
   const out: string[] = [];
   const inc = books.incorporatedOn;
   const day = (d: ISODate) => formatDate(d);
@@ -452,7 +687,10 @@ export function booksProblems(books: CompanyBooksSetup & { filings?: readonly Co
     if (vat.firstPeriodEnd && vat.firstPeriodEnd < vat.registeredFrom) out.push('The first VAT period ends before registration.');
     if (vat.deregisteredOn && vat.deregisteredOn <= vat.registeredFrom) out.push('Deregistration is not after registration.');
     if (vat.deregisteredOn && froms.some((f) => f > vat.deregisteredOn!)) out.push('A VAT schedule change is after deregistration.');
+    out.push(...vatSchemeProblems(books));
   }
+  for (const n of books.accountsNotes ?? []) if (n.approvalDate && n.approvalDate < n.periodEnd) out.push(`The accounts to ${day(n.periodEnd)} are to be approved on ${day(n.approvalDate)}, before the balance sheet date.`);
+  out.push(...sharedPaymentProblems(books.dividends ?? []));
   const filings = books.filings ?? [];
   const ids = new Set<string>();
   const keys = new Set<string>();
@@ -499,17 +737,29 @@ export function lockAfterFiling(books: Pick<CompanyBooksSetup, 'lockedThrough'>,
 
 /**
  * What a company's books keep whoever sets them up (the owner's form, an applied proposal): its filings,
- * and what you confirmed for each period's accounts (the average number employed, the notes).
+ * what you confirmed for each period's accounts (the average number employed, the notes), and the
+ * dividends it declared.
  */
-export function keptWithBooks(books: Pick<CompanyBooks, 'filings' | 'employees' | 'accountsNotes'> | undefined): Pick<CompanyBooks, 'filings' | 'employees' | 'accountsNotes'> {
-  return { filings: books?.filings ?? [], ...(books?.employees ? { employees: books.employees } : {}), ...(books?.accountsNotes ? { accountsNotes: books.accountsNotes } : {}) };
+type Kept = Pick<CompanyBooks, 'filings' | 'employees' | 'accountsNotes' | 'dividends'>;
+export function keptWithBooks(books: Kept | undefined): Kept {
+  return { filings: books?.filings ?? [], ...(books?.employees ? { employees: books.employees } : {}), ...(books?.accountsNotes ? { accountsNotes: books.accountsNotes } : {}), ...(books?.dividends ? { dividends: books.dividends } : {}) };
+}
+
+/**
+ * The setup a form gave, with the VAT schemes it does not know of kept: a form (or an agent's proposal)
+ * that gives no `schemeHistory` says nothing about the schemes, so the ones recorded stay, the one from
+ * registration too. One that gives a history (empty: none) is taken as it is.
+ */
+export function withVatSchemesKept(next: CompanyBooksSetup, was: Pick<CompanyBooksSetup, 'vat'> | undefined): CompanyBooksSetup {
+  if (!next.vat || !was?.vat || next.vat.schemeHistory !== undefined) return next;
+  return { ...next, vat: { ...next.vat, scheme: was.vat.scheme, ...(was.vat.schemeHistory ? { schemeHistory: was.vat.schemeHistory } : {}) } };
 }
 
 /**
  * The problems `after` has that `before` did not (`booksProblems`): what a write adds. A problem a hand
  * edit left is not the write's, so the app can fix one at a time.
  */
-export function addedBooksProblems(before: (CompanyBooksSetup & { filings?: readonly CompanyFiling[] }) | undefined, after: CompanyBooksSetup & { filings?: readonly CompanyFiling[] }): string[] {
+export function addedBooksProblems(before: BooksToCheck | undefined, after: BooksToCheck): string[] {
   const had = new Set(before ? booksProblems(before) : []);
   return booksProblems(after).filter((p) => !had.has(p));
 }

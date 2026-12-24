@@ -94,11 +94,11 @@ describe('a company’s books through the app', () => {
     expect((await put({ books: { ...SETUP(), paye: { from: SETUP().incorporatedOn } }, was: now.updatedAt })).status).toBe(200);
     expect(app.ctx.store.company(COMPANY)!.books!.filings).toHaveLength(1);
     expect((await put({ books: SETUP(), was: now.updatedAt })).status).toBe(409);
-    // A period over 18 months is refused (CA 2006 s392(5)), and accrual VAT is not supported yet.
+    // A period over 18 months is refused (CA 2006 s392(5)), and a VAT scheme by a name it does not have.
     expect((await put({ books: { ...SETUP(), periods: [{ start: '2025-01-01', end: '2026-07-31' }] } })).status).toBe(422);
     const accrual = await put({ books: { ...SETUP(), vat: { ...SETUP().vat!, scheme: 'accrual' } } });
     expect(accrual.status).toBe(400);
-    expect(((await accrual.json()) as { error: string }).error).toContain('not supported yet');
+    expect(((await accrual.json()) as { error: string }).error).toContain('is "standard"');
   });
 
   it('agent tokens cannot write the books or filings: no scope opens those routes', async () => {

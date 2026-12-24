@@ -223,7 +223,7 @@ function SheetCard({ sheet, codes, filed, prior }: { sheet: BalanceSheet; codes:
       </TableScroll>
       <p className="px-5 py-3 text-[12px] text-ink-3">
         {sheet.balances ? 'Net assets (K) are capital and reserves, to the penny.' : 'Net assets (K) are not capital and reserves: please report this.'} In whole pounds the profit and loss account is K less the share capital and other reserves, so they add up to K. The accounts state that their figures are rounded to the nearest pound (FRS 105 para 3.13(d)).
-        {prior && ` The period before (to ${formatDate(prior.end)}) is ${prior.sheet === 'filed' ? 'as filed' : 'as these books work it out'}.`}
+        {prior && ` The period before (to ${formatDate(prior.end)}) is ${prior.sheet === 'filed' ? 'as filed' : prior.sheet === 'unknown' ? 'not known: these books start after it' : 'as these books work it out'}.`}
       </p>
     </Card>
   );

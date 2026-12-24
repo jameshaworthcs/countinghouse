@@ -7,11 +7,12 @@
 // This is company data: one company's books at a time, served only from its own routes
 // (routes/company-books.ts), never joining a figure of yours (ESLint's allowlist, eslint.config.js).
 
-import type { AccountsCheck, AccountsPeriodChoice, BalanceSheet, BankReconciliation, CompanyAccountsResponse, LedgerCheck, LedgerPosting, LoanStatement, ProfitAndLoss, RegisterRow, ReportCode, TrialBalance } from '../../shared/api';
+import type { AccountsCheck, AccountsPeriodChoice, BalanceSheet, BankReconciliation, CompanyAccountsResponse, LedgerCheck, LedgerPosting, LoanStatement, PriorPeriodAdjustmentsView, ProfitAndLoss, RegisterRow, ReportCode, TrialBalance } from '../../shared/api';
 import { accountingPeriodsOf, type BooksPeriod } from '../../shared/company-books';
+import { longDate } from '../../shared/accounts-filing';
 import { addDays, type ISODate } from '../../shared/dates';
 import { accountLedger, LEDGER_CODES, ledgerCode, ledgerName, PROFIT_LINE_LABELS, SHEET_LINE_LABELS, type ProfitLine, type SheetLine } from '../../shared/ledger';
-import { roundToPounds, toMinor } from '../../shared/money';
+import { formatMoney, fromMinor, roundToPounds, toMinor } from '../../shared/money';
 import { costOn, depreciationTo } from '../../shared/period-end';
 import { MICRO_ENTITY_LINES, type Company } from '../../shared/schema';
 import type { BalanceEngine } from './balances';
@@ -184,7 +185,49 @@ function statements(postings: readonly LedgerPosting[], start: ISODate, end: ISO
     },
     balances: eK === total,
   };
-  return { atEnd, inPeriod, profitAndLoss, trialBalance, balanceSheet, whole: { ...w, F: wF, G: wG, K: wK } as Record<string, number>, netAssets: eK, total };
+  return { atEnd, inPeriod, profitAndLoss, trialBalance, balanceSheet, whole: { ...w, F: wF, G: wG, K: wK } as Record<string, number>, netAssets: eK, total, openingReserves: -reOpeningBooks };
+}
+
+/**
+ * The postings as accounts drawn up to `asAt` present them (FORMULAS.md §22, "Prior-period adjustments"):
+ * each prior-period adjustment made by then counts in the period it corrects, on its last day, not on its
+ * own. So it is in no later period's profit; it is in the opening reserves of the period it was made in,
+ * and restates the period before beside it. One made after `asAt` is left where it is: accounts drawn up
+ * before the error was found, the ones filed among them, never change.
+ */
+export function presentedPostings(postings: readonly LedgerPosting[], asAt: ISODate): LedgerPosting[] {
+  return postings.map((p) => (p.adjusts && p.date <= asAt ? { ...p, date: p.adjusts } : p));
+}
+
+/** Whether a code is part of the profit and loss reserve: income, an expense, dividends or retained earnings itself. */
+const isReserve = (code: string) => isProfit(code) || code === 'dividends' || code === 'retained-earnings';
+
+/** The prior-period adjustments made in a period, what they did to its opening reserves, and the note on them; undefined when there are none. */
+function adjustmentsIn(src: LedgerSource, companyId: string, postings: readonly LedgerPosting[], start: ISODate, end: ISODate, restated: number, name: (code: string) => string): PriorPeriodAdjustmentsView | undefined {
+  const made = postings.filter((p) => p.adjusts && p.date >= start && p.date <= end);
+  if (!made.length) return undefined;
+  const byId = new Map(src.companyJournals(companyId).map((j) => [j.id, j]));
+  const journals = [...new Set(made.map((p) => p.source.id))].map((id) => {
+    const j = byId.get(id)!;
+    const own = made.filter((p) => p.source.id === id);
+    return {
+      journalId: id,
+      date: own[0]!.date,
+      memo: j.memo,
+      reason: j.priorPeriodAdjustment!.reason,
+      forPeriodId: own[0]!.adjusts!,
+      reserves: -own.filter((p) => isReserve(p.ledger)).reduce((s, p) => s + p.amount, 0),
+      lines: own.map((p) => ({ ledger: p.ledger, name: name(p.ledger), amount: p.amount })),
+    };
+  });
+  const adjustment = journals.reduce((s, j) => s + j.reserves, 0);
+  const money = (minor: number) => formatMoney(fromMinor(minor));
+  const each = journals.map((j) => `${j.reason.replace(/[.\s]+$/, '')} (the period to ${longDate(j.forPeriodId)}): ${j.reserves ? `reserves ${j.reserves > 0 ? 'increased' : 'reduced'} by ${money(Math.abs(j.reserves))}` : 'no effect on reserves'}.`);
+  return {
+    openingReserves: { original: restated - adjustment, adjustment, restated },
+    journals,
+    note: `Prior period adjustment. The comparative figures have been restated to correct ${journals.length === 1 ? 'an error' : 'errors'} in an earlier period. ${each.join(' ')} Profit and loss reserve at the start of the period: ${money(restated - adjustment)} as first stated, ${adjustment < 0 ? 'less' : 'plus'} ${money(Math.abs(adjustment))}, ${money(restated)} as restated.`,
+  };
 }
 
 /**
@@ -208,7 +251,9 @@ export function periodAccounts({ src, company, engine, today, period: wanted, le
   };
   const openingJournals = new Set(src.companyJournals(company.id).filter((j) => j.opening).map((j) => j.id));
   const name = (code: string) => ledgerName(code, (id) => src.account(id)?.name);
-  const now = statements(ledger.postings, start, end, openingJournals, name);
+  // As accounts drawn up to this period's end present them: errors of earlier periods found by then restate those.
+  const presented = presentedPostings(ledger.postings, end);
+  const now = statements(presented, start, end, openingJournals, name);
   const { atEnd, profitAndLoss, trialBalance, balanceSheet } = now;
 
   // The period before (FRS 105 para 3.7): its balance sheet as filed, where its accounts are recorded
@@ -216,17 +261,27 @@ export function periodAccounts({ src, company, engine, today, period: wanted, le
   const prior = accountingPeriodsOf(books, end).find((p) => p.end === addDays(start, -1));
   let comparative: CompanyAccountsResponse['comparative'];
   if (prior) {
-    const was = statements(ledger.postings, prior.start, prior.end, openingJournals, name);
+    // Whether these books hold its balance sheet at all: they reach its last day, or their opening balances
+    // are as at then or before. Books taken over later say nothing of it, which is not the same as nothing.
+    const openings = src.companyJournals(company.id).filter((j) => j.opening);
+    const known = openings.every((j) => j.date <= prior.end) && ((books.ledgerFrom ?? books.incorporatedOn) <= prior.end || openings.length > 0);
+    const was = statements(presented, prior.start, prior.end, openingJournals, name);
+    // The same as they stood before this period's adjustments: what a restatement is measured from.
+    const first = statements(presentedPostings(ledger.postings, prior.end), prior.start, prior.end, openingJournals, name);
     const filed = accountsFiling(prior.end);
     const figures = filed?.kind === 'accounts' && filed.figures && Object.values(filed.figures).some((v) => v !== undefined) ? filed.figures : undefined;
-    // A line the filing does not give (one left blank) is as the books work it out.
-    const priorLine = (l: string) => (figures ? (figures as Record<string, number | undefined>)[l] : undefined) ?? was.whole[l];
+    // A line the filing does not give (one left blank) is as the books work it out, when they hold it; a line filed is as filed, moved by what was restated.
+    const firstLine = (l: string) => (figures ? (figures as Record<string, number | undefined>)[l] : undefined) ?? (known ? first.whole[l] : undefined);
+    const priorLine = (l: string) => {
+      const v = firstLine(l);
+      return v === undefined ? undefined : v + (was.whole[l] ?? 0) - (first.whole[l] ?? 0);
+    };
     for (const l of balanceSheet.lines) {
       const v = priorLine(l.line);
       if (v !== undefined) l.prior = v;
       // B's and C's sub-lines before: as worked out, where the line is (a filing records the lines, not their sub-lines).
       const wasLine = was.balanceSheet.lines.find((x) => x.line === l.line);
-      if (l.parts && wasLine && (!figures || (figures as Record<string, number | undefined>)[l.line] === undefined))
+      if (known && l.parts && wasLine && (!figures || (figures as Record<string, number | undefined>)[l.line] === undefined))
         for (const label of PARTS[l.line as 'B' | 'C']) {
           const before = wasLine.parts?.find((x) => x.label === label);
           const part = l.parts.find((x) => x.label === label);
@@ -238,13 +293,13 @@ export function periodAccounts({ src, company, engine, today, period: wanted, le
     }
     const cap = balanceSheet.capital;
     const wasCap = was.balanceSheet.capital;
-    cap.shareCapital.prior = wasCap.shareCapital.whole;
-    cap.sharePremium.prior = wasCap.sharePremium.whole;
-    cap.otherReserves.prior = wasCap.otherReserves.whole;
     const k = priorLine('K');
-    if (k !== undefined) {
-      cap.total.prior = k;
-      cap.reserve.prior = k - wasCap.shareCapital.whole - wasCap.sharePremium.whole - wasCap.otherReserves.whole;
+    if (k !== undefined) cap.total.prior = k;
+    if (known) {
+      cap.shareCapital.prior = wasCap.shareCapital.whole;
+      cap.sharePremium.prior = wasCap.sharePremium.whole;
+      cap.otherReserves.prior = wasCap.otherReserves.whole;
+      if (k !== undefined) cap.reserve.prior = k - wasCap.shareCapital.whole - wasCap.sharePremium.whole - wasCap.otherReserves.whole;
     }
     // Its profit and loss is in these books when the books reach its first day.
     const inBooks = prior.start >= (books.ledgerFrom ?? books.incorporatedOn);
@@ -252,8 +307,17 @@ export function periodAccounts({ src, company, engine, today, period: wanted, le
       for (const l of profitAndLoss.lines) l.prior = was.profitAndLoss.lines.find((x) => x.line === l.line)!.amount;
       profitAndLoss.prior = { profitBeforeTax: was.profitAndLoss.profitBeforeTax, tax: was.profitAndLoss.tax, profit: was.profitAndLoss.profit };
     }
-    comparative = { start: prior.start, end: prior.end, sheet: figures ? 'filed' : 'computed', profit: inBooks };
+    const restated = ledger.postings.some((p) => p.adjusts && p.adjusts <= prior.end && p.date >= start && p.date <= end);
+    comparative = {
+      start: prior.start,
+      end: prior.end,
+      sheet: figures ? 'filed' : known ? 'computed' : 'unknown',
+      profit: inBooks,
+      ...(restated ? { restated: true as const, label: 'Restated' as const, before: { lines: MICRO_ENTITY_LINES.flatMap((l) => (firstLine(l) === undefined ? [] : [{ line: l, whole: firstLine(l)! }])), ...(inBooks ? { profit: first.profitAndLoss.profit } : {}) } } : {}),
+    };
   }
+
+  const adjustments = adjustmentsIn(src, company.id, ledger.postings, start, end, now.openingReserves, name);
 
   // The fixed asset register at the period's end.
   const register: RegisterRow[] = ledger.assets
@@ -321,6 +385,7 @@ export function periodAccounts({ src, company, engine, today, period: wanted, le
     periods: offered.map(choice),
     period: { ...choice(period), first: period.start === books.incorporatedOn },
     ...(comparative ? { comparative } : {}),
+    ...(adjustments ? { priorPeriodAdjustments: adjustments } : {}),
     ...(books.lockedThrough ? { lockedThrough: books.lockedThrough } : {}),
     profitAndLoss,
     balanceSheet,

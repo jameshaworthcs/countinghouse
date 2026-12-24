@@ -324,6 +324,25 @@ The company seen from its own side: its records and deadlines, when you keep its
   theirs (a valuation and a balance of the account carrying the shares), and only on that click. No token
   may use these. Nothing is sent to Companies House: the owner files by hand. The company's page has a
   Filing tab for it.
+- **What its books were given since** is under the company's own id at `/api/company-books/:companyId`.
+  Only the owner writes there; no token may:
+  - `/accounts/:periodId/ixbrl` (and `/readiness`): the period's accounts as an iXBRL file, made from the
+    filing sheet by `shared/ixbrl.ts` with no dependency and sent nowhere; `PUT …/approval` gives the
+    approval it states;
+  - `/vat/scheme`: the VAT schemes used, by date; each return follows its own period's
+    (`vatSchemeOn`, `vatCountedOn`). A change here, in the settings or by a proposal that would move a
+    return filed is refused until the owner confirms it (`filedVatChanges`; a refusal may say more than
+    its message: `StoreError.details`);
+  - `/prior-period-adjustments`: errors of earlier periods corrected by a journal in a later one, shown by
+    restating (`presentedPostings`) and never by changing what was filed;
+  - `/dividends`: dividends declared, each against the reserves that day less Corporation Tax not posted
+    (`companyCorporationTax` on the books as they were), with its vouchers and minutes
+    (`analytics/director-pack.ts`);
+  - `/salary-dividend-model`: arithmetic on the figures in the request alone. It reads neither the
+    company's books nor anything of yours;
+  - `/ask`: questions about the company ("Company Ask", below).
+
+  FORMULAS.md §22 has a section for each. The company's pages do not show them yet.
 - **The lock** (`books.lockedThrough`, FORMULAS.md §22, "Locking"): recording a period's accounts as
   filed locks the books through its end. The store compares what a write leaves the postings on or
   before the lock with what they were (`lockedPostingsKey` over `sourceWith`, analytics/ledger.ts) in
@@ -428,7 +447,8 @@ and an address of its own, and links back to each.
     a session. Reading again before review (reprocess) makes new sessions;
   - reading a stored document again, for comparison (first reading and check);
   - a run suggesting categories (named by its own id);
-  - a question asked (kind `ask`: one per question in a conversation, beside it in `ask/<id>/`);
+  - a question asked (kind `ask`: one per question in a conversation, beside it in `ask/<id>/`, or in
+    `company-ask/<company>/<id>/` for one about a company);
   - reading a receipt.
   `claude --version`, which looks for the engine, is not a session. Neither is `eval/` (a
   development tool that runs outside the app).
@@ -585,6 +605,42 @@ Questions about your money, asked on the Ask page (`src/server/ask.ts`, `ask-too
   /api/ask/:id/cancel` (`turnId` for one waiting), `POST /api/ask/:id/turns/:turnId/feedback`,
   `DELETE /api/ask/:id` (hide). Only the owner asks, signed in; a token can read.
 
+## Company Ask
+
+Questions about one company whose books are kept here (`src/server/company-ask.ts`,
+`company-ask-tools.ts`), answered from those books and nothing else. It is Ask's shape (turns, steps,
+figures marked computed, one question at a time, an answer labelled an inference) with nothing of Ask's
+that holds data, so neither can reach the other's.
+
+- **The scope is all its tools are given** (`companyScope`): a ledger source over one company. Asked for
+  another company, an account of yours, or a payment its books do not hold, it has none. The company's
+  record loses what is about you: your shares and their value, your job, your loan account, your notes.
+  A row of yours the books do hold (paid for the company, or lent to it) is given as an amount on a day,
+  "Paid by the director for the company" or "Money between the director and the company", never in your
+  words. Results name no shareholder or director.
+- **Seven read-only tools**: `company_summary`, `company_ledger`, `company_vat`, `company_ct`,
+  `company_accounts`, `company_director_loan` and `company_transactions` (FORMULAS.md §22, "Questions
+  about a company"). None takes a company as an argument. Figures are checked against their results by
+  `company-ask-figures.ts`, the answer's words too. The loop refuses Ask's tools here and these in
+  Ask (`HOST_TOOLS`, `checkHostTools`), before anything is sent.
+- **Kept apart**: conversations in the work area at `company-ask/<company>/<conversationId>.json` (0600),
+  transcripts beside them, for the same 90 days. A conversation is found only through its own company.
+  Each question is a session (kind `ask`, with `companyId`) titled with the company, never the question.
+- **A task of its own** (`company-ask` in Settings → Models), so its model, its fallback and what may be
+  sent where are decided apart from Ask's. It is personal data: never the web, and an outside provider
+  only where its destination is approved.
+- **Proved both ways** (`tests/company-ask.test.ts`, `tests/company-scope.test.ts`): with words and
+  amounts found nowhere else in your data and in two companies', a question about one company is shown
+  nothing of yours or the other's, by any tool, in anything sent or kept; its answers are the same with
+  and without your data in the store; and a question about your money is shown nothing of a company's.
+  Canaries take each scope away (`widenScopeForTest`, refused outside tests) and check that the same
+  search then finds the leak.
+- **API**, all under `/api/company-books/:companyId/ask`: `GET` (conversations, models), `POST` (start, or
+  a follow-up with `conversationId`; 202), `GET /:conversationId`, `POST /:conversationId/cancel`
+  (`turnId` for one waiting), `DELETE /:conversationId` (hide). Only the owner asks, signed in; a token
+  can read. There is no page for it yet, and no live event: a client reads the conversation again until
+  its last turn is finished.
+
 ## Models per task
 
 Every piece of model work is a task in `src/shared/tasks.ts` (DECISIONS 2026-10-04): what it needs
@@ -602,6 +658,7 @@ the task allows.
 | Suggest categories (`suggest-categories`) | local `fast-chat`; an outside provider only when you allow it for this task | batch | one payment description per request, as a proposal |
 | Suggest set-aside decisions (`suggest-earmarks`) | local `fast-chat`, thinking; an outside provider only when you allow it for this task | normal | one payment to check per request, as a proposal; shown in Settings → Models only when something is set aside |
 | Answer questions (`ask`) | local `fast-chat`, thinking | interactive | someone is waiting |
+| Answer questions about a company (`company-ask`) | local `fast-chat`, thinking | interactive | as above; decided apart from Ask's, and not evaluated yet |
 | Month in review, insights after imports | Claude (CLI), Opus | batch | Claude until another passes the evaluation (AGENTS.md, "Evaluations"); any provider that answers in a schema can be picked, and reads with the app's own tools |
 | Research (funds, providers, assumptions) | Claude (CLI), Opus | — | they need the web, which the local model does not have |
 

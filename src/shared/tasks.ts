@@ -52,7 +52,7 @@ export const isInferenceAlias = (model: string | undefined): boolean => INFERENC
 export type Priority = 'batch' | 'normal' | 'interactive';
 export type TaskNeed = 'vision' | 'web' | 'tools' | 'reasoning' | 'long-context' | 'structured';
 
-export const TASK_KINDS = ['read-document', 'check-reading', 'read-receipt', 'label-imports', 'interpret-note', 'suggest-categories', 'suggest-earmarks', 'ask', 'monthly-review', 'insights-after-import', 'research'] as const;
+export const TASK_KINDS = ['read-document', 'check-reading', 'read-receipt', 'label-imports', 'interpret-note', 'suggest-categories', 'suggest-earmarks', 'ask', 'company-ask', 'monthly-review', 'insights-after-import', 'research'] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 
 /** Structured fallback target (format v12): which provider and model stand in when the primary cannot. */
@@ -276,6 +276,22 @@ export const TASKS: Record<TaskKind, TaskDef> = {
     label: 'Answer questions',
     description: 'A question you ask about your money, answered by looking things up with the app’s own tools, step by step (never from the model’s own sums).',
     needs: ['reasoning', 'structured'],
+    privacy: 'personal',
+    hostTools: true,
+    engines: ['inference', 'claude-cli'],
+    default: local('fast-chat', true),
+    claude: { model: 'sonnet', effort: 'high' },
+    local: { model: 'fast-chat', thinking: true },
+    priority: 'interactive',
+    runMinutes: 30,
+    maxTokens: 8192,
+  },
+  'company-ask': {
+    kind: 'company-ask',
+    label: 'Answer questions about a company',
+    description: 'A question about one company whose books are kept here, answered from its own books with tools of its own, step by step. It sees nothing of yours and no other company; Ask, about your money, sees nothing of a company’s.',
+    needs: ['reasoning', 'structured'],
+    // The company's records are as private as yours: never the web, and an outside provider only where you approved it.
     privacy: 'personal',
     hostTools: true,
     engines: ['inference', 'claude-cli'],

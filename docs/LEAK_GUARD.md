@@ -31,10 +31,11 @@ logs and Claude transcripts stay clean.
      return's corrections of earlier errors and its own errors reported separately, with HMRC's
      reference) at a small company's threshold: £100 or more with pence, or £250 or more in whole
      pounds that is not a multiple of £10 or a year, and not a placeholder. The VAT number is not stored.
-     The director who signed accounts filed (`approvedBy`, in the books and in decided proposals), by
-     name and surname, and the registered office the accounts state (`registeredOffice`), whole, by its
+     The director who signed accounts filed (`approvedBy`, in the books and in decided proposals) or
+     is to sign them (`signingDirector`), and each dividend's director and shareholders, by name and surname;
+     where the board met, a dividend's note and its totals; and the registered office the accounts state (`registeredOffice`), whole, by its
      parts and by its own words; and what the owner wrote in each period's accounts notes (`accountsNotes`: the
-     commitments, arrangements and directors' notes and an advance's interest and conditions) when more
+     commitments, arrangements and directors' notes, an advance's interest and conditions, and what the company did) when more
      than common words, with their own distinctive words (each of them), their totals and amounts written off or waived
      at the same small company's threshold;
    - from a company's general ledger: every money figure of its own accounts' rows (their amounts,

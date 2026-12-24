@@ -38,6 +38,9 @@ const SCOPE_ALLOWLIST = {
   // the thresholds), from its ledger and its opening journals, one company at a time, served only from
   // its own routes.
   'src/server/analytics/vat-return.ts': "a company's VAT returns, one company at a time",
+  // Questions about one company: the scope its tools are given (`companyScope`), which reads that company's
+  // own accounts, rows, journals and book rules and answers for no other; the tools see only the scope.
+  'src/server/company-ask-tools.ts': "one company's books, for questions about it",
 };
 
 export default tseslint.config(

@@ -330,8 +330,7 @@ from 1 April 2019 (Making Tax Digital, every return made online).
   Wales that can end a month (Good Friday, Easter Monday, the last Mondays of May and August; Banking
   and Financial Dealings Act 1971 Sch 1): a holiday moved by proclamation is not known. Payments are
   due by the same day; annual accounting's advance payments and payments on account are not worked
-  out. Only the **cash accounting scheme** is taken for now (accrual and the flat rate scheme are
-  refused as not supported yet) (`VAT_STAGGERS`, `VAT_QUARTER_END_MONTHS`, `VAT_RETURN_RULES`,
+  out. The schemes a company may account for VAT by are below ("VAT schemes") (`VAT_STAGGERS`, `VAT_QUARTER_END_MONTHS`, `VAT_RETURN_RULES`,
   `vatReturnDue`, `lastWorkingDayOfMonth`).
 - **Micro-entity accounts.** A filing of accounts may keep the balance sheet's lines **A to K** of
   the micro-entity format 1 (Small Companies and Groups (Accounts and Directors' Report) Regulations
@@ -489,6 +488,80 @@ the penalty points rules and the thresholds.
   is over £1,000" (GOV.UK, "Cancel your VAT registration"; Notice 700/11; VATA 1994 Sch 4 para 8): not
   worked out; the final return says so (`VAT_DEREGISTRATION_ASSETS_RULES`).
 
+### VAT schemes (a company's books)
+
+A company's books say how it accounts for VAT and when that changed (`books.vat.scheme`,
+`schemeHistory`; FORMULAS.md §22, "Which return a posting is in" and "The Flat Rate Scheme"): each
+return follows the scheme in force in its own period. **Cash accounting** (Notice 731) is above.
+
+- **Standard accounting** (VAT Notice 700 section 14; VATA 1994 s6): VAT falls on the tax point, not
+  the payment. The books take the day the invoice was issued (`invoicedOn`) or the day it was paid,
+  whichever is earlier: an invoice issued or a payment received before the supply is made is the tax
+  point, "to the extent covered by the invoice or payment" (s6(4)). So a deposit is in the return for the
+  day it was received, though it is invoiced later. The rule that a VAT invoice issued within 14 days
+  after the supply sets the tax point (s6(5)) is not worked out: the books do not hold the day of supply.
+- **Changing scheme.** Cash accounting is joined and left at the start of a VAT period (Notice 731
+  paras 3.1 and 6.1), and an amount already accounted for on its invoice is not counted again when it
+  is paid. On leaving it, the VAT on everything outstanding is due on the last return under it (para
+  6.4); the further 6 months the Notice allows are not worked out. The Flat Rate Scheme may be left
+  within a period (Notice 733 para 12.1).
+- **The Flat Rate Scheme** (VAT Notice 733, updated 18 December 2025; VAT Regulations 1995 regs
+  55A–55V; `VAT_FLAT_RATE_RULES`, from 1 April 2017). VAT due is a percentage of flat rate turnover,
+  VAT included (para 7.4), and VAT on purchases is not reclaimed, but for capital goods below:
+
+  | Rule | Figure | Notice 733 |
+  |---|---|---|
+  | Joining: taxable turnover expected in the next year, VAT left out | £150,000 or less | paras 2.5, 3.1 |
+  | Leaving: total income in the year to the anniversary of joining, VAT included, sales of capital assets left out | more than £230,000 | para 12.2(a) |
+  | Leaving: total income expected in the next 30 days alone | more than £230,000 | para 12.2(b), not checked here |
+  | A limited cost business, whatever its sector | 16.5% | para 4.4 |
+  | The first year of VAT registration, until the day before its first anniversary | 1 percentage point off | para 4.7 |
+  | A single purchase of capital expenditure goods whose VAT may be reclaimed, VAT included | £2,000 or more | para 15.2 |
+
+  - **Limited cost business** (paras 4.4 and 4.6): relevant goods, VAT included, cost less than 2% of
+    flat rate turnover, or more than 2% but less than £1,000 a year (£250 for a quarter). Services,
+    capital goods, food and drink for you or your staff and most vehicle costs are not relevant goods. The books
+    cannot tell which goods qualify, so the app warns and never changes the rate by itself.
+  - **Turnover** (paras 6.2–6.4): every supply with its VAT, zero-rated, reduced rate and exempt ones
+    included; not bank interest, supplies outside the scope of UK VAT, or capital goods whose VAT was
+    reclaimed. Reverse charge purchases are dealt with outside the scheme. It is counted by payments
+    received (section 9, the default) or by tax point (section 8). The retailer's method (section 10)
+    is not covered.
+  - **Two rates in one period** (paras 4.11–4.12) are worked out apart, each on its own days.
+  - **Box 6** holds the turnover with its VAT (para 7.7 lists the figure without it as a common error).
+  - **Capital goods** (paras 15.1–15.9): bought to be used in the business and not used up within a
+    year; not for resale or hire, and never services. Sold later, one whose VAT was reclaimed bears VAT
+    at the normal rate, outside the scheme; one whose VAT was not goes in the flat rate turnover.
+  - **Stopping** (paras 9.3 and 9.6): supplies not yet paid for are accounted for in the last return
+    under the cash based method, unless the company goes straight to cash accounting, when each keeps
+    the flat rate and falls on its payment. The adjustment for stock on leaving (paras 12.8–12.9) and
+    bad debt relief (section 14) are not worked out.
+  - **The sectors** (`VAT_FLAT_RATE_SECTORS`, shared/company-books.ts; para 4.3, which gives them on
+    GOV.UK's "VAT Flat Rate Scheme"):
+
+    | Rate | Trade sectors |
+    |---|---|
+    | 14.5% | Accountancy or book-keeping; Architect, civil and structural engineer or surveyor; Computer and IT consultancy or data processing; Labour-only building or construction services; Lawyer or legal services |
+    | 14% | Management consultancy; Real estate activity not listed elsewhere |
+    | 13.5% | Financial services |
+    | 13% | Film, radio, television or video production; Hairdressing or other beauty treatment services; Secretarial services |
+    | 12.5% | Catering services including restaurants and takeaways \*; Entertainment or journalism |
+    | 12% | Any other activity not listed elsewhere; Boarding or care of animals; Business services not listed elsewhere; Estate agency or property management services; Investigation or security; Laundry or dry-cleaning services |
+    | 11% | Advertising; Agricultural services; Photography; Publishing; Social work; Veterinary medicine |
+    | 10.5% | Computer repair services; Forestry or fishing; Hotel or accommodation \*; Manufacturing fabricated metal products; Travel agency |
+    | 10% | Mining or quarrying; Repairing personal or household goods; Transport or storage, including couriers, freight, removals and taxis |
+    | 9.5% | General building or construction services; Hiring or renting goods; Library, archive, museum or other cultural activity; Manufacturing not listed elsewhere |
+    | 9% | Manufacturing food; Manufacturing yarn, textiles or clothing; Packaging |
+    | 8.5% | Printing; Repairing vehicles; Sport or recreation; Wholesaling not listed elsewhere |
+    | 8% | Membership organisation; Retailing pharmaceuticals, medical goods, cosmetics or toiletries; Wholesaling agricultural products |
+    | 7.5% | Retailing not listed elsewhere; Wholesaling food |
+    | 6.5% | Farming or agriculture not listed elsewhere; Pubs \*; Retailing vehicles or fuel |
+    | 5% | Post offices |
+    | 4% | Retailing food, confectionery, tobacco, newspapers or children’s clothing |
+
+    \* From 15 July 2020 to 30 September 2021, then from 1 October 2021 to 31 March 2022: catering 4.5%
+    then 8.5%, hotels 0% then 5.5%, pubs 1% then 4%.
+
 ### The micro-entity formats (a company's chart of accounts)
 
 The chart of accounts (`shared/ledger.ts`, FORMULAS.md §22) maps each code to a line of the
@@ -545,9 +618,10 @@ Micro-entities Regime (the Financial Reporting Council; paragraphs as in its Sep
 - **Impairment** (Section 22): not supported yet; the books refuse a hand-written write-down on a
   depreciation code.
 - **Errors** (Section 8): a material prior period error is corrected retrospectively, by restating the
-  comparatives or the opening balances (paras 8.16–8.17), with a note; accounts already delivered that
-  were defective are revised under CA 2006 s454. Neither is supported here: a correction after filing
-  goes through a journal in a later period, and the period filed shows the drift.
+  comparatives or the opening balances (paras 8.16–8.17), with a note. A journal in the period the error
+  was found names the period it corrects (FORMULAS.md §22, "Prior-period adjustments"); the accounts
+  filed stay as they were. Accounts already delivered that were defective are revised under CA 2006
+  s454, which is not supported here. An error that is not material goes through an ordinary journal.
 - **Distributions** (CA 2006 s830): a dividend only out of profits available for distribution
   (accumulated realised profits less accumulated realised losses), justified by the relevant accounts
   (ss836–838). The books check each dividend against the profit and loss reserve on the day it is paid,
@@ -612,9 +686,14 @@ app prepares them; you file them, by hand: nothing calls Companies House.
   [s478](https://www.legislation.gov.uk/ukpga/2006/46/section/478) (a public company, s478(a); a regulated
   firm, s478(b); a special register body or an employers' association, s478(c)); and where it was a group
   company at any time in the year, unless its group qualifies as small and was never ineligible in the year
-  ([s479(1)](https://www.legislation.gov.uk/ukpga/2006/46/section/479)). A dormant company's own audit
-  exemption ([s480](https://www.legislation.gov.uk/ukpga/2006/46/section/480)) and dormant accounts are
-  not covered.
+  ([s479(1)](https://www.legislation.gov.uk/ukpga/2006/46/section/479)). A company dormant all
+  period claims its own audit exemption instead
+  ([s480](https://www.legislation.gov.uk/ukpga/2006/46/section/480)). It is dormant when it has no
+  significant accounting transaction, which leaves out the shares its subscribers took, the registrar's
+  fees and penalties for late accounts
+  ([s1169(3)](https://www.legislation.gov.uk/ukpga/2006/46/section/1169); the books do not tell such a
+  penalty from others, so they take one as a transaction). Companies House's separate form
+  for dormant accounts is not covered.
 - **The notes a micro-entity gives** (FRS 105 para 6.2, at the foot of the balance sheet):
   - the **average number of persons employed** in the year
     ([s411(1)](https://www.legislation.gov.uk/ukpga/2006/46/section/411), which applies to every company;
@@ -704,6 +783,72 @@ app prepares them; you file them, by hand: nothing calls Companies House.
   GOV.UK One Login and asks for the company's authentication code. From GOV.UK's Companies House
   identity verification guidance and ICAEW (August 2026), as a specialist's review cited them; not fetched
   here.
+
+### The iXBRL file (a company's books)
+
+The accounts as a file for software filing (FORMULAS.md §22, "The iXBRL file"; `shared/ixbrl.ts`). The
+app makes the file; nothing here sends it to Companies House or HMRC.
+
+- **What Companies House takes** (its Technical Interface Specification for accounts, version 6.3, 15
+  December 2026): one self-contained Inline XBRL document whose first line is `<?xml version="1.0"?>`,
+  tagged with an FRC taxonomy of 2022 to 2026. FRS 105 accounts "should use the FRS 102 entry point"
+  and are marked as micro-entity accounts (`AccountingStandardsApplied`, `Micro-entities`).
+- **Mandatory elements**, for the current period: the company's number and name; the balance sheet
+  date; the date of approval; the director approving; dormant or not; the start and end of the period;
+  its trading status; audited or unaudited; the accounts type; the accounting standards applied; the
+  average number of employees (not for a dormant company that never traded: given here all the same). A
+  dimension's default value is never reported, so a company that trades gives its trading status with
+  no dimension.
+- **Statements** an unaudited micro-entity's balance sheet needs, each checked for set phrases: section
+  477 (section 480 when dormant), the members not requiring an audit, the directors' responsibilities,
+  and the micro-entity provisions. Filed without a profit and loss account, the last must also say
+  "small companies".
+- **Taxonomies** (`FRC_TAXONOMIES`): the FRC suite of the year the period ends in, 2023 to 2026; a
+  period ending earlier takes the 2023 suite. A new suite is one row, added once Companies House lists
+  it and every tag in `TAGS` is found in its schemas. The 65 tags and dimensions used were found in all
+  four suites on 24 December 2026.
+- **HMRC** takes the accounts beside a CT600 with their profit and loss account, which can be put in. Its
+  Joint Filing Validation Checks (3312) also make the legal form (`LegalFormEntity`, by a member of its
+  dimension) and `DescriptionPrincipalActivities` mandatory, so that file waits for what the company did.
+- **The period before** is given beside this one (FRS 105 para 3.7), so a file is not made while its
+  balance sheet, or for HMRC its profit and loss account, is not known.
+- **Checked with an XBRL processor**: files of every kind above pass Arelle 2.49's UK plug-in (HMRC's rules
+  and the joint filing checks), with one exception. HMRC's style rule 5.3 wants a value below nothing only
+  where the taxonomy's name for it has a word in brackets, and "Equity" and "Total assets less current
+  liabilities" have none: a company with net liabilities is told so. The figures and signs are right, and
+  the taxonomy has no other tag for them. The file has not been through Companies House's test service.
+
+### Dividends and a director's salary (a company's books)
+
+What the directors' papers and the salary and dividend arithmetic follow (FORMULAS.md §22, "Dividends
+declared" and "Salary and dividends"; `analytics/director-pack.ts`).
+
+- **Dividends.** Paid only out of profits available for the purpose (CA 2006
+  [s830](https://www.legislation.gov.uk/ukpga/2006/46/section/830)); a member who knew, or had reasonable
+  grounds to believe, that one was not must repay it
+  ([s847](https://www.legislation.gov.uk/ukpga/2006/46/section/847)). Whether there are is settled by
+  accounts, with their provisions and liabilities (s836(1)), Corporation Tax among them: so tax on the
+  profits to the day that the books do not hold yet is taken off first. Under the model articles for private
+  companies (SI 2008/3229 Sch 1 art 30) the directors may decide to pay an interim dividend, and the
+  members declare a final one on the directors' recommendation. There has been no tax credit with a
+  dividend since 6 April 2016, and no tax is taken off it.
+- **Employer's (secondary) Class 1 NI, category A, and the Employment Allowance** (`EMPLOYER_NI_RULES`):
+
+  | Tax year | Secondary threshold | Rate above it | Employment Allowance | Its limit on the year before's liability |
+  |---|---|---|---|---|
+  | 2024/25 | £9,100 a year (£758 a month) | 13.8% | £5,000 | less than £100,000 |
+  | 2025/26 | £5,000 a year (£417 a month) | 15% | £10,500 | none |
+  | 2026/27 | £5,000 a year (£417 a month) | 15% | £10,500 | none |
+  | 2027/28 | £5,000 a year | 15% | £10,500 | none |
+
+  The changes of 6 April 2025 are the National Insurance Contributions (Secondary Class 1 Contributions)
+  Act 2025 ss1–3. The threshold was set until 5 April 2028, and Budget 2025 keeps it at £5,000 until
+  April 2031. Years before 2024/25 and after 2027/28 are refused. A company whose only director is its
+  only employee paid above the secondary threshold cannot claim the allowance: you say whether it can.
+- **A director's own Class 1 NI** (`DIRECTOR_NI_LIMITS`) is worked out over the tax year, however often
+  they are paid (Social Security (Contributions) Regulations 2001 reg 8(3)): 8% from £12,570 to £50,270
+  and 2% above, the year's thresholds and not twelve months' ("Payroll", above, for the rates).
+- **Rounding**: contributions to the nearest penny, a halfpenny or less left out (reg 12(1)).
 
 ### Corporation Tax (a company's books)
 
@@ -1007,6 +1152,20 @@ Checked 23 December 2026:
 - GOV.UK, [Work out your tapered annual allowance](https://www.gov.uk/guidance/pension-schemes-work-out-your-tapered-annual-allowance) (threshold and adjusted income), [Check if you have unused annual allowances](https://www.gov.uk/guidance/check-if-you-have-unused-annual-allowances-on-your-pension-savings) (three years, the earliest first) and [Money purchase annual allowance](https://www.gov.uk/guidance/money-purchase-annual-allowance-split-pension-input-periods) (£10,000, with no carry-forward)
 - legislation.gov.uk, [FA 2004 s228A(3)–(7)](https://www.legislation.gov.uk/ukpga/2004/12/section/228A) and HMRC's [PTM055100](https://www.gov.uk/hmrc-internal-manuals/pensions-tax-manual/ptm055100): the current year's allowance first, then the earliest year's; an earlier year's own excess has already used up what came before it; a year counts only if you were a member of a scheme in it; a tapered year's unused amount is of its reduced allowance. The technical note above gives the starting rate for savings to those with "up to £17,570 of income not from savings or dividends", so rent uses it up. Both rules were also confirmed by the specialist review of this change
 - legislation.gov.uk, [Finance Act 2026 s7](https://www.legislation.gov.uk/ukpga/2026/11/section/7) (property rates for 2027/28 as enacted: 22%, 42% and 47%, until Finance Bill 2026-27 raises them) and [s8](https://www.legislation.gov.uk/ukpga/2026/11/section/8) (Scottish and Welsh property rates)
+
+Checked 24 December 2026 (companies: after an accountant's review of VAT schemes, iXBRL and dividends):
+
+- [Arelle](https://arelle.org/) 2.49.0 with its UK plug-in (HMRC's rules and the Joint Filing Validation Checks, 3312 and 5.3 among them), on made-up accounts of every kind the file can hold, for periods ending in 2023 to 2026; the [FRC's schemas](https://xbrl.frc.org.uk/cd/2026-01-01/business/bus-2026-01-01.xsd) for those years (`LegalFormEntity`, its members, `DescriptionPrincipalActivities`)
+- legislation.gov.uk, [CA 2006 s836](https://www.legislation.gov.uk/ukpga/2006/46/section/836) (a distribution is judged by the relevant accounts' profits, liabilities and provisions) and [VATA 1994 s6(4)](https://www.legislation.gov.uk/ukpga/1994/23/section/6) (an invoice or a payment before the supply is its tax point)
+
+Checked 23 December 2026 (companies: VAT schemes, the iXBRL file, a director's salary):
+
+- GOV.UK, [VAT Notice 733: Flat Rate Scheme for small businesses](https://www.gov.uk/guidance/flat-rate-scheme-for-small-businesses-vat-notice-733--2) (updated 18 December 2025; the paragraphs cited above) and [VAT Flat Rate Scheme](https://www.gov.uk/vat-flat-rate-scheme/how-much-you-pay) (the sectors: all 54 and the three with temporary rates compared with the table by script, no difference)
+- GOV.UK, Rates and thresholds for employers [2024 to 2025](https://www.gov.uk/guidance/rates-and-thresholds-for-employers-2024-to-2025), [2025 to 2026](https://www.gov.uk/guidance/rates-and-thresholds-for-employers-2025-to-2026) and [2026 to 2027](https://www.gov.uk/guidance/rates-and-thresholds-for-employers-2026-to-2027) (updated 1 December 2026); [Employment Allowance](https://www.gov.uk/claim-employment-allowance) (who may claim, a single director, £100,000 for 2024 to 2025 and earlier)
+- legislation.gov.uk, National Insurance Contributions (Secondary Class 1 Contributions) Act 2025 [s1](https://www.legislation.gov.uk/ukpga/2025/11/section/1) (15%), [s2](https://www.legislation.gov.uk/ukpga/2025/11/section/2) (£5,000) and [s3](https://www.legislation.gov.uk/ukpga/2025/11/section/3) (£10,500, the £100,000 limit taken away); Social Security (Contributions) Regulations 2001 [reg 8](https://www.legislation.gov.uk/uksi/2001/1004/regulation/8) and [reg 12](https://www.legislation.gov.uk/uksi/2001/1004/regulation/12)
+- GOV.UK, [Changes to the Class 1 secondary threshold from 6 April 2025](https://www.gov.uk/government/publications/changes-to-the-class-1-national-insurance-contributions-secondary-threshold-the-secondary-class-1-national-insurance-contributions-rate-and-the-empl) (£5,000 until 5 April 2028) and [Budget 2025: overview of tax legislation and rates](https://www.gov.uk/government/publications/budget-2025-overview-of-tax-legislation-and-rates-ootlar) (section 2.2: £5,000 from April 2028 until April 2031)
+- Companies House, [Technical interface specifications](https://www.gov.uk/government/publications/technical-interface-specifications-for-companies-house-software) (accounts, version 6.3, 15 December 2026: the taxonomies, the mandatory elements, the statements and their phrases); the Financial Reporting Council's [FRS 102 entry points](https://xbrl.frc.org.uk/FRS-102/2026-01-01/FRS-102-2026-01-01.xsd) and the schemas they import, 2023 to 2026
+- legislation.gov.uk, CA 2006 [s480](https://www.legislation.gov.uk/ukpga/2006/46/section/480), [s847](https://www.legislation.gov.uk/ukpga/2006/46/section/847) and [s1169](https://www.legislation.gov.uk/ukpga/2006/46/section/1169), the [model articles](https://www.legislation.gov.uk/uksi/2008/3229/schedule/1) (art 30) and [VATA 1994 s6](https://www.legislation.gov.uk/ukpga/1994/23/section/6); GOV.UK, [VAT Notice 731](https://www.gov.uk/guidance/vat-cash-accounting-scheme-notice-731) (paras 3.1, 6.1 and 6.4: joining and leaving). Not fetched: VAT Notice 700 section 14, and that the dividend tax credit ended on 6 April 2016
 
 Checked 26 November 2026 (companies: periods and deadlines):
 

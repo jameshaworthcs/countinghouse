@@ -12,7 +12,7 @@
 
 import type { BooksRowView, CompanyCodingResponse, CompanyLedgerResponse, DirectorLoanMovement, FixedAsset, LedgerCheck, LedgerPosting, LinkSuggestion, LinkView } from '../../shared/api';
 import { directorLoanKind, markCounts, movesDirectorLoan, type MarkContext } from '../../shared/company';
-import { accountingPeriodsOf, type BooksPeriod } from '../../shared/company-books';
+import { accountingPeriodsOf, priorPeriodProblem, type BooksPeriod } from '../../shared/company-books';
 import { addDays, addMonths, diffDays, formatDate, startOfMonth, type ISODate } from '../../shared/dates';
 import { CategoryIndex } from '../../shared/categories';
 import { Categoriser } from '../../shared/categorise';
@@ -73,7 +73,10 @@ const brief = (t: Transaction) => t.payee ?? t.description;
  *   it), but the fee its two sides differ by: d to `bank-charges`, −d to `directors-loan`, so the loan
  *   moves by your own side. Not linked: m to `directors-loan` and −m to `bank-not-imported` (the
  *   company's bank side is not in its imported accounts).
- * - A journal posts its lines as written. One that does not fit posts nothing, and is a check.
+ * - A journal posts its lines as written. One that does not fit posts nothing, and is a check. A
+ *   prior-period adjustment posts on its own day like any other, each posting saying the period it
+ *   corrects (`adjusts`), so what was posted by the end of a period filed never changes; how the accounts
+ *   present it is period-accounts.ts's.
  * - At each accounting period's end (`periodEnd`): each fixed asset's depreciation, its disposal, and
  *   the parts of postings with `covers` that belong to other periods, for every period up to the one
  *   holding its last posting (or `until`, when later: today, for the reports).
@@ -93,7 +96,7 @@ export function companyLedger(src: LedgerSource, companyId: string, opts: { unti
   // the company adopts it), its own day kept in its memo.
   const day = (date: ISODate) => (books && date < books.incorporatedOn ? books.incorporatedOn : date);
   const memoOf = (memo: string, date: ISODate) => (books && date < books.incorporatedOn ? `${memo} (${formatDate(date)}, before incorporation: taken in on incorporation)` : memo);
-  const post = (source: LedgerPosting['source'], date: ISODate, ledger: string, minor: number, memo: string, extra: Pick<LedgerPosting, 'vat' | 'covers' | 'asset' | 'reduces' | 'invoicedOn'> = {}) => {
+  const post = (source: LedgerPosting['source'], date: ISODate, ledger: string, minor: number, memo: string, extra: Pick<LedgerPosting, 'vat' | 'covers' | 'asset' | 'reduces' | 'invoicedOn' | 'adjusts'> = {}) => {
     if (!minor) return;
     const key = `${source.kind}:${source.id}`;
     const n = counters.get(key) ?? 0;
@@ -124,7 +127,7 @@ export function companyLedger(src: LedgerSource, companyId: string, opts: { unti
         if (Math.abs(vat - expected) > REVERSE_CHARGE_TOLERANCE_MINOR) checks.push({ kind: 'reverse-charge-rate', source: { kind: at.kind, id: at.id }, date, amount: fromMinor(vat), expected: fromMinor(expected) });
       } else {
         post(at, date, l.ledger, -(gross - vat), memo, { ...meta, ...(l.vat ? { vat: { treatment: l.vat.treatment, side, part: 'net' as const, ...claim } } : {}) });
-        if (l.vat) post(at, date, 'vat', -vat, memo, { vat: { treatment: l.vat.treatment, side, part: 'tax', ...claim } });
+        if (l.vat) post(at, date, 'vat', -vat, memo, { ...(l.invoicedOn ? { invoicedOn: l.invoicedOn } : {}), vat: { treatment: l.vat.treatment, side, part: 'tax', ...claim } });
       }
     });
   };
@@ -234,7 +237,7 @@ export function companyLedger(src: LedgerSource, companyId: string, opts: { unti
   const journalLoan: { j: Journal; minor: number }[] = [];
   for (const j of src.companyJournals(companyId)) {
     if (before(j.date) && !j.opening) continue;
-    const problem = journalProblems(j, (id) => ownIds.has(id))[0];
+    const problem = journalProblems(j, (id) => ownIds.has(id))[0] ?? (books ? priorPeriodProblem(books, j) : undefined);
     if (problem) {
       checks.push({ kind: 'journal-invalid', journalId: j.id, date: j.date, memo: j.memo, problem });
       continue;
@@ -244,7 +247,7 @@ export function companyLedger(src: LedgerSource, companyId: string, opts: { unti
     j.lines.forEach((l, line) => {
       const source = { kind: 'journal' as const, id: j.id, line };
       if (l.vat?.claim === 'reg111') reg111(source, j.date, what);
-      post(source, j.date, l.ledger, toMinor(l.amount), j.memo, { ...(l.vat ? { vat: { treatment: l.vat.treatment, side: l.vat.side, part: l.ledger === 'vat' ? ('tax' as const) : ('net' as const), ...(l.vat.claim ? { claim: l.vat.claim } : {}) } } : {}), ...lineMeta(l) });
+      post(source, j.date, l.ledger, toMinor(l.amount), j.memo, { ...(l.vat ? { vat: { treatment: l.vat.treatment, side: l.vat.side, part: l.ledger === 'vat' ? ('tax' as const) : ('net' as const), ...(l.vat.claim ? { claim: l.vat.claim } : {}) } } : {}), ...lineMeta(l), ...(j.priorPeriodAdjustment ? { adjusts: j.priorPeriodAdjustment.forPeriodId } : {}) });
       if (l.ledger === 'directors-loan') journalLoan.push({ j, minor: toMinor(l.amount) });
     });
   }
@@ -299,7 +302,7 @@ export function companyLedger(src: LedgerSource, companyId: string, opts: { unti
   // loss reserve on the day it is paid, the dividend taken off (retained earnings, every income and
   // expense posting and the dividends to that day, the period's own depreciation and accruals not yet
   // posted: interim figures).
-  const reserveTo = (d: ISODate) => -postings.filter((p) => p.date <= d && (p.ledger === 'retained-earnings' || p.ledger === 'dividends' || ['income', 'expense'].includes(ledgerCode(p.ledger)?.kind ?? ''))).reduce((sum, p) => sum + p.amount, 0);
+  const reserveTo = (d: ISODate) => reservesOn(postings, d);
   const paid = new Map<string, { source: LedgerPosting['source']; date: ISODate; minor: number }>();
   for (const p of postings) {
     if (p.ledger !== 'dividends') continue;
@@ -323,6 +326,14 @@ export function companyLedger(src: LedgerSource, companyId: string, opts: { unti
 
   return { postings, checks, links, assets: end.assets, periods: end.periods };
 }
+
+/**
+ * The profit and loss reserve on a day, in pence, from the postings to then: retained earnings, every
+ * income and expense posting, and the dividends paid (FORMULAS.md §22, "Dividends"): the practical test
+ * of the profits available for distribution (CA 2006 s830).
+ */
+export const reservesOn = (postings: readonly LedgerPosting[], d: ISODate): number =>
+  -postings.filter((p) => p.date <= d && (p.ledger === 'retained-earnings' || p.ledger === 'dividends' || ['income', 'expense'].includes(ledgerCode(p.ledger)?.kind ?? ''))).reduce((sum, p) => sum + p.amount, 0);
 
 /** What a coding's or journal's line carries onto its posting for the period end: its cover, asset, the asset it reduces and the day it was invoiced. */
 const lineMeta = (l: Pick<BooksLine, 'covers' | 'asset' | 'reduces' | 'invoicedOn'>): Pick<LedgerPosting, 'covers' | 'asset' | 'reduces' | 'invoicedOn'> => ({
@@ -371,6 +382,9 @@ type Post = (source: LedgerPosting['source'], date: ISODate, ledger: string, min
  *   (`carriedAt`) moves to the balance sheet, and back the next day: a cost paid ahead to `prepayments`,
  *   one not yet paid to `accruals`; income received ahead to `deferred-income`, not yet received to
  *   `accrued-income`.
+ * - **Invoices** (`invoicedOn` with no `covers`): a sale or a cost invoiced in one period and paid in a
+ *   later one belongs to the period it was invoiced in, VAT and all: at each period's end between, the
+ *   whole of it to its own codes against `debtors:trade` or `creditors:trade`, and back the next day.
  */
 function periodEnd(src: LedgerSource, companyId: string, books: CompanyBooks, postings: readonly LedgerPosting[], post: Post, checks: LedgerCheck[], later?: ISODate): { assets: FixedAsset[]; periods: BooksPeriod[] } {
   const snapshot = [...postings];
@@ -525,6 +539,25 @@ function periodEnd(src: LedgerSource, companyId: string, books: CompanyBooks, po
       post(source, periods[k]!.end, sheet, -carried, memo);
       post(source, addDays(periods[k]!.end, 1), p.ledger, -carried, `${memo} (reversed)`);
       post(source, addDays(periods[k]!.end, 1), sheet, carried, `${memo} (reversed)`);
+    }
+  }
+
+  // Invoices paid in a later period than they were raised in: trade debtors and creditors, VAT included.
+  // A line's VAT follows its net amount, so only lines of income or an expense (an asset counts from the day it is paid for).
+  const lineOf = (s: LedgerPosting['source']) => `${s.kind}:${s.id}:${s.line ?? ''}`;
+  const trading = new Set(snapshot.filter((p) => p.invoicedOn && !p.covers && p.vat?.part !== 'tax' && ['income', 'expense'].includes(ledgerCode(p.ledger)?.kind ?? '')).map((p) => lineOf(p.source)));
+  for (const p of snapshot) {
+    if (!p.invoicedOn || p.covers || p.source.kind === 'journal' || p.invoicedOn >= p.date || !trading.has(lineOf(p.source))) continue;
+    const side = p.vat?.part === 'tax' ? p.vat.side : ledgerCode(p.ledger)?.kind === 'income' ? 'output' : 'input';
+    const sheet = side === 'output' ? 'debtors:trade' : 'creditors:trade';
+    const memo = `${side === 'output' ? 'Invoiced, not yet received' : 'Billed, not yet paid'}: ${p.memo}`;
+    for (let k = Math.max(0, periodOf(p.invoicedOn)); k < periodOf(p.date); k++) {
+      if (periods[k]!.end < first) continue;
+      const source = { kind: 'deferral' as const, id: `${p.id}@${periods[k]!.end}` };
+      post(source, periods[k]!.end, p.ledger, p.amount, memo);
+      post(source, periods[k]!.end, sheet, -p.amount, memo);
+      post(source, addDays(periods[k]!.end, 1), p.ledger, -p.amount, `${memo} (reversed)`);
+      post(source, addDays(periods[k]!.end, 1), sheet, p.amount, `${memo} (reversed)`);
     }
   }
   return { assets, periods };

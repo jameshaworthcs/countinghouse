@@ -328,12 +328,11 @@ describe('VAT returns (VAT Regulations 1995 regs 25, 25A(20), 50)', () => {
     ]);
   });
 
-  it('only the cash accounting scheme is taken, for now', () => {
-    for (const scheme of ['accrual', 'flat-rate']) {
-      const r = CompanyVatSchema.safeParse({ registeredFrom: '2025-04-01', scheme, schedule: [{ from: '2025-04-01', stagger: 'monthly' }] });
-      expect(r.success).toBe(false);
-      expect(r.error!.issues[0]!.message).toContain('not supported yet');
-    }
+  it('takes the cash, standard and flat rate schemes, and no other', () => {
+    const schemeOf = (scheme: string) => CompanyVatSchema.safeParse({ registeredFrom: '2025-04-01', scheme, schedule: [{ from: '2025-04-01', stagger: 'monthly' }] });
+    for (const scheme of ['cash', 'standard', 'flat-rate']) expect(schemeOf(scheme).success).toBe(true);
+    expect(schemeOf('accrual').error!.issues[0]!.message).toContain('is "standard"');
+    expect(schemeOf('margin').error!.issues[0]!.message).toContain('"cash", "standard" or "flat-rate"');
   });
 });
 

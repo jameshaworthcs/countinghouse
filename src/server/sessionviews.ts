@@ -30,7 +30,8 @@ export function summaryOf(r: SessionRecord): SessionSummary {
     ...(r.jobId ? { jobId: r.jobId } : {}),
     ...(r.importId ? { importId: r.importId } : {}),
     ...(r.receiptId ? { receiptId: r.receiptId } : {}),
-    ...(r.conversationId ? { conversationId: r.conversationId } : {}),
+    // A question about a company is no conversation of Ask's: only the company is said.
+    ...(r.companyId ? { companyId: r.companyId } : r.conversationId ? { conversationId: r.conversationId } : {}),
     engine: r.engine,
     startedBy: actorName(r.startedBy.actor),
     ...(r.startedBy.reason ? { reason: r.startedBy.reason } : {}),
@@ -325,6 +326,8 @@ function askOutputs(ctx: AppContext, s: SessionSummary): SessionOutput[] {
 }
 
 async function outputsOf(ctx: AppContext, s: SessionSummary, siblings: SessionSummary[]): Promise<SessionOutput[]> {
+  // Kept with the company: said to be there, and read there.
+  if (s.companyId) return [{ type: 'answer', label: 'A question about a company: its answer is kept with the company’s own questions', href: `/company/${s.companyId}`, note: 'an inference, not a computed figure' }];
   if (s.kind === 'ask' || (s.kind === 'job' && s.jobKind === 'ask')) return askOutputs(ctx, s);
   if (s.kind === 'job' && s.jobId) return jobOutputs(ctx, s.jobId);
   if (s.kind === 'reading' && s.importId) {
@@ -448,7 +451,8 @@ export function sessionsOfEntry(index: Map<string, { id: string; title: string }
 // ─── Totals ──────────────────────────────────────────────────────────────────────────────────────
 
 /** What a session's work was, in a few words, for the totals. */
-export function taskOf(s: Pick<SessionSummary, 'kind' | 'jobKind' | 'role'>): string {
+export function taskOf(s: Pick<SessionSummary, 'kind' | 'jobKind' | 'role' | 'companyId'>): string {
+  if (s.companyId) return 'Questions about a company';
   if (s.kind === 'ask' || s.jobKind === 'ask') return 'Questions (Ask)';
   if (s.kind === 'reading') return s.role === 'second' ? 'Checking readings' : 'Reading documents';
   if (s.kind === 'reread') return 'Reading documents again';

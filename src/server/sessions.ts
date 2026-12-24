@@ -85,10 +85,10 @@ export function sanitiseEvent(v: unknown, depth = 0): unknown {
 }
 
 /** Which directory of the work area a session's transcript sits in, beside what it belongs to. */
-function transcriptDir(kind: SessionKind, r: Pick<SessionRecord, 'jobId' | 'importId' | 'receiptId' | 'conversationId'>): string {
+function transcriptDir(kind: SessionKind, r: Pick<SessionRecord, 'jobId' | 'importId' | 'receiptId' | 'conversationId' | 'companyId'>): string {
   const safe = (s: string | undefined) => (s ?? 'unknown').replace(/[^A-Za-z0-9_-]/g, '_');
   if (kind === 'job') return path.join('jobs', safe(r.jobId));
-  if (kind === 'ask') return path.join('ask', safe(r.conversationId));
+  if (kind === 'ask') return r.companyId ? path.join('company-ask', safe(r.companyId), safe(r.conversationId)) : path.join('ask', safe(r.conversationId));
   if (kind === 'reading') return path.join('imports', safe(r.importId));
   if (kind === 'reread') return path.join('rereads', safe(r.importId));
   return path.join('receipts', safe(r.receiptId));

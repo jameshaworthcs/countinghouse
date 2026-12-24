@@ -216,7 +216,7 @@ function SheetCard({ v, companyId }: { v: CompanyFilingResponse; companyId: stri
         </table>
       </TableScroll>
       <div className="flex flex-col gap-3 px-5 py-4 text-[13px] text-ink-2">
-        {v.comparative && <p className="text-[12px] text-ink-3">The period before ({formatSpan(v.comparative.start, v.comparative.end)}) is {v.comparative.sheet === 'filed' ? 'as filed: its fixed and current assets’ breakdown was not recorded, so give it as filed, or leave the breakdown out for both years' : 'as the books work it out'}. The form asks for it, as it does unless there is no period before.</p>}
+        {v.comparative && <p className="text-[12px] text-ink-3">The period before ({formatSpan(v.comparative.start, v.comparative.end)}) is {v.comparative.sheet === 'filed' ? 'as filed: its fixed and current assets’ breakdown was not recorded, so give it as filed, or leave the breakdown out for both years' : v.comparative.sheet === 'unknown' ? 'not known: these books start after it, and no balance sheet filed for it is recorded. Record those accounts as filed with their lines, or date the opening balances on its last day' : 'as the books work it out'}. The form asks for it, as it does unless there is no period before.</p>}
         <p className="text-[12px] text-ink-3">{v.rounding} (FRS 105 para 3.13(d))</p>
         <div>
           <h3 className="font-medium text-ink">Notes (at the foot of the balance sheet)</h3>

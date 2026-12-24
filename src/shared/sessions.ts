@@ -4,7 +4,7 @@
 
 import type { AuditActor, AuditEntry } from './audit';
 
-/** What a session was for: an agent job, reading an upload, reading a stored document again, a receipt, a question asked. */
+/** What a session was for: an agent job, reading an upload, reading a stored document again, a receipt, a question asked (of your money, or, with `companyId`, of a company's books). */
 export type SessionKind = 'job' | 'reading' | 'reread' | 'receipt' | 'ask';
 export type SessionStatus = 'running' | 'succeeded' | 'failed' | 'cancelled';
 /** Open provider slug id (e.g. "inference", "claude-cli", "claude-api", "antigravity"). */
@@ -34,9 +34,11 @@ export interface SessionRecord {
   importId?: string;
   receiptId?: string;
   transactionId?: string;
-  /** A question asked (Ask): its conversation and turn. */
+  /** A question asked (Ask, or about a company): its conversation and turn. */
   conversationId?: string;
   turnId?: string;
+  /** A question about a company (company-ask.ts), not about your money: its conversations and transcripts are kept apart, under the company. */
+  companyId?: string;
   engine: SessionEngine;
   /** Who started it (as the audit log names them) and why. */
   startedBy: { actor: AuditActor; reason: string };
@@ -111,7 +113,9 @@ export interface SessionSummary {
   jobId?: string;
   importId?: string;
   receiptId?: string;
+  /** Ask's conversation: absent for a question about a company, whose own is under the company. */
   conversationId?: string;
+  companyId?: string;
   tokenId?: string;
   /** A token's activity: the agent's own session id (a Claude Code session), when it sent one. */
   agentSession?: string;

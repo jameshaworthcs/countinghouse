@@ -16,18 +16,19 @@
 
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import type { CompanyBooksListItem, CompanyBooksResponse } from '../../shared/api';
-import { accountingPeriodsOf, addedBooksProblems, booksProblems, keptWithBooks, lockAfterFiling, companyDeadlineAlerts, companyDeadlines, ctPeriodsOf, FILING_KIND_LABELS, vatPeriodsOf, withinChargeAssumed, withinChargeFrom } from '../../shared/company-books';
+import type { CompanyBooksListItem, CompanyAskListResponse, CompanyBooksResponse, CompanyDividendsResponse } from '../../shared/api';
+import { accountingPeriodsOf, addedBooksProblems, booksProblems, keptWithBooks, lockAfterFiling, companyDeadlineAlerts, companyDeadlines, ctPeriodsOf, dividendProblems, FILING_KIND_LABELS, priorPeriodProblem, VAT_FLAT_RATE_SECTORS, VAT_SCHEME_LABELS, vatPeriodsOf, vatSchemeOn, withinChargeAssumed, withinChargeFrom, withVatSchemesKept } from '../../shared/company-books';
 import { formatDate, today } from '../../shared/dates';
-import { AccountsNotesSchema, BalanceSnapshotSchema, BooksCodingSchema, BooksEmployeesSchema, CompanyBooksSchema, CompanyBooksSetupSchema, CompanyFilingInputSchema, CompanyFilingSchema, CompanySchema, ISODateSchema, JournalInputSchema, MICRO_ENTITY_LINES, RuleSchema, SlugSchema, TimestampSchema, VatCorrectionSchema, VatDisclosureSchema, type Company, type CompanyFiling, type Journal, type Rule, type Transaction } from '../../shared/schema';
+import { AccountsNotesSchema, BalanceSnapshotSchema, BooksCodingSchema, BooksEmployeesSchema, CompanyBooksSchema, CompanyBooksSetupSchema, CompanyDividendInputSchema, CompanyDividendSchema, CompanyFilingInputSchema, CompanyFilingSchema, CompanySchema, ISODateSchema, JournalInputSchema, MICRO_ENTITY_LINES, RuleSchema, SalaryDividendInputSchema, SlugSchema, TimestampSchema, VatCorrectionSchema, VatDisclosureSchema, VatSchemeChangeSchema, VAT_SCHEMES, type AccountsNotes, type Company, type CompanyDividend, type CompanyDividendInput, type CompanyFiling, type Journal, type Rule, type Transaction } from '../../shared/schema';
 import { codingPlace, isLinked } from '../../shared/ledger';
-import { autoLinkPatches, bookRulePatches, codingView, companyBookRules, ledgerView } from '../analytics/ledger';
+import { availableForDividends, boardMinutes, dividendVouchers, dividendViews, documentHtml, documentText, salaryDividendModel, taxByDay } from '../analytics/director-pack';
+import { autoLinkPatches, bookRulePatches, codingView, companyBookRules, companyLedger, ledgerView } from '../analytics/ledger';
 import { periodAccounts } from '../analytics/period-accounts';
-import { companyVat, vatReturnCsv } from '../analytics/vat-return';
+import { companyVat, filedVatChanges, filedVatChangeText, flatRateJoinWarnings, vatReturnCsv } from '../analytics/vat-return';
 import { companyCorporationTax, ctComputationCsv } from '../analytics/corporation-tax';
-import { companyFiling, filingCsv, filingJson } from '../analytics/accounts-filing';
+import { accountsIxbrl, companyFiling, filingCsv, filingJson, ixbrlReadiness } from '../analytics/accounts-filing';
 import { formatMoney } from '../../shared/money';
-import { defaultAccountingReferenceDate } from '../../shared/uk';
+import { defaultAccountingReferenceDate, ruleOn } from '../../shared/uk';
 import { companyView } from '../analytics/companies';
 import { agentTokenOf, csvCell, queryDate, readJson, type AppContext } from '../context';
 import { nowAfter, nowISO, randomHex } from '../fsutil';
@@ -68,7 +69,21 @@ const AccountsFiledBody = z.object({
   lines: z.object(Object.fromEntries(MICRO_ENTITY_LINES.map((l) => [l, z.number().int()])) as Record<(typeof MICRO_ENTITY_LINES)[number], z.ZodNumber>),
 });
 
-const SetupBody = z.object({ books: CompanyBooksSetupSchema, was: TimestampSchema.nullable().optional(), /** The company the page was showing: refused when it is not this one. */ company: SlugSchema.optional() });
+/** The approval the accounts to be filed will state, before they are (each null: take it away; absent: as it is). */
+const ApprovalBody = z.object({
+  approvalDate: ISODateSchema.nullable().optional(),
+  signingDirector: AccountsNotesSchema.shape.signingDirector.unwrap().nullable().optional(),
+  registeredOffice: AccountsNotesSchema.shape.registeredOffice.unwrap().nullable().optional(),
+  principalActivities: AccountsNotesSchema.shape.principalActivities.unwrap().nullable().optional(),
+});
+const APPROVAL_FIELDS = ['approvalDate', 'signingDirector', 'registeredOffice', 'principalActivities'] as const satisfies readonly (keyof AccountsNotes)[];
+/** The VAT returns filed that the owner says may be moved, by their last days (`true`: every one it would): only then is a change that moves them written. */
+const ConfirmFiled = z.union([z.literal(true), z.array(ISODateSchema).max(500)]).optional();
+/** The schemes a company accounts for VAT by: the one from registration, and each change since (all of them: it replaces the history). */
+const VatSchemeBody = z.object({ scheme: z.enum(VAT_SCHEMES), schemeHistory: z.array(VatSchemeChangeSchema).max(20), /** The books' `updatedAt` it was made against. */ was: TimestampSchema.optional(), confirmFiledPeriods: ConfirmFiled });
+const PriorPeriodBody = z.object({ journal: JournalInputSchema.required({ priorPeriodAdjustment: true }) });
+
+const SetupBody = z.object({ books: CompanyBooksSetupSchema, was: TimestampSchema.nullable().optional(), /** The company the page was showing: refused when it is not this one. */ company: SlugSchema.optional(), confirmFiledPeriods: ConfirmFiled });
 
 export function companyBookRoutes(ctx: AppContext): Hono {
   const app = new Hono();
@@ -123,6 +138,13 @@ export function companyBookRoutes(ctx: AppContext): Hono {
     return c.json(body);
   });
 
+  /** Refuses a change that would move VAT returns filed, naming them, unless each is confirmed: they never drift unsaid. */
+  const keepFiledVat = (before: Company, after: Company, confirmed: z.infer<typeof ConfirmFiled>) => {
+    if (confirmed === true) return;
+    const moved = filedVatChanges(store, before, after, today()).filter((x) => !confirmed?.includes(x.periodEnd));
+    if (moved.length) throw new StoreError(`${filedVatChangeText(before.name, moved)} Confirm it only to put right a scheme recorded wrongly.`, 422, { code: 'filed-vat-periods', filedPeriods: moved });
+  };
+
   /**
    * Keep a company's books here, or change them: its filings stay. What you set is yours: a proposal
    * never replaces it. Built on the company as it is when written (`Store.updateCompany`), so a filing
@@ -131,7 +153,7 @@ export function companyBookRoutes(ctx: AppContext): Hono {
   app.put('/companies/:id/books', async (c) => {
     ownerOnly(c);
     const id = c.req.param('id');
-    const { books, was, company: from } = await readJson(c, SetupBody);
+    const { books, was, company: from, confirmFiledPeriods } = await readJson(c, SetupBody);
     if (from !== undefined && from !== id) throw new StoreError('These books are another company’s: reload the page and make your change again.', 409);
     const name = companyOr404(id).name;
     let updatedAt = '';
@@ -140,12 +162,15 @@ export function companyBookRoutes(ctx: AppContext): Hono {
       (company) => {
         if (!company) throw new StoreError('No such company', 404);
         if (was !== undefined && was !== (company.books?.updatedAt ?? null)) throw new StoreError(`${company.name}’s books changed since you opened them (an applied proposal, or another tab): reload and make your change again.`, 409);
-        const next = CompanyBooksSchema.parse({ ...books, ...keptWithBooks(company.books), setBy: 'owner', updatedAt: nowAfter(company.books?.updatedAt) });
+        // A form that does not know of the VAT schemes changes none of them.
+        const next = CompanyBooksSchema.parse({ ...withVatSchemesKept(books, company.books), ...keptWithBooks(company.books), setBy: 'owner', updatedAt: nowAfter(company.books?.updatedAt) });
         // Only problems this change adds: one a hand edit left can be put right a step at a time.
         const added = addedBooksProblems(company.books, next);
         if (added.length) throw new StoreError(added.join(' '), 422);
         updatedAt = next.updatedAt;
-        return CompanySchema.parse({ ...company, books: next, updatedAt: nowISO() });
+        const changed = CompanySchema.parse({ ...company, books: next, updatedAt: nowISO() });
+        keepFiledVat(company, changed, confirmFiledPeriods);
+        return changed;
       },
       `company: ${name} books`,
     );
@@ -352,7 +377,10 @@ export function companyBookRoutes(ctx: AppContext): Hono {
         if (!accountingPeriodsOf(books, today()).some((p) => p.end === body.periodEnd)) throw new StoreError(`${company.name} has no accounting period ending on ${formatDate(body.periodEnd)}.`, 422);
         const others = <T extends { periodEnd: string }>(list: readonly T[] | undefined) => (list ?? []).filter((x) => x.periodEnd !== body.periodEnd);
         const employees = body.employees === undefined ? books.employees : [...others(books.employees), ...(body.employees === null ? [] : [{ periodEnd: body.periodEnd, average: body.employees }])].sort((a, b) => a.periodEnd.localeCompare(b.periodEnd));
-        const notes = body.notes === undefined ? books.accountsNotes : [...others(books.accountsNotes), ...(body.notes === null ? [] : [{ ...body.notes, periodEnd: body.periodEnd }])].sort((a, b) => a.periodEnd.localeCompare(b.periodEnd));
+        // The approval is given on its own (below): notes saved without it leave it as it is.
+        const was = books.accountsNotes?.find((x) => x.periodEnd === body.periodEnd);
+        const approval = Object.fromEntries(APPROVAL_FIELDS.flatMap((f) => (was?.[f] === undefined ? [] : [[f, was[f]]])));
+        const notes = body.notes === undefined ? books.accountsNotes : [...others(books.accountsNotes), ...(body.notes === null ? (Object.keys(approval).length ? [{ ...approval, periodEnd: body.periodEnd }] : []) : [{ ...approval, ...body.notes, periodEnd: body.periodEnd }])].sort((a, b) => a.periodEnd.localeCompare(b.periodEnd));
         const { employees: _e, accountsNotes: _n, ...rest } = books;
         return CompanySchema.parse({ ...company, books: { ...rest, ...(employees?.length ? { employees } : {}), ...(notes?.length ? { accountsNotes: notes } : {}) }, updatedAt: nowISO() });
       },
@@ -487,11 +515,18 @@ export function companyBookRoutes(ctx: AppContext): Hono {
     return c.json({ changed: patches.length });
   });
 
+  /** A prior-period adjustment names an earlier accounting period of the company's (FORMULAS.md §22, "Prior-period adjustments"). */
+  const checkPriorPeriod = (company: Company, journal: Pick<Journal, 'date' | 'lines' | 'opening' | 'priorPeriodAdjustment'>) => {
+    const problem = priorPeriodProblem(company.books!, journal);
+    if (problem) throw new StoreError(problem, 422);
+  };
+
   /** Write a journal. */
   app.post('/companies/:id/journals', async (c) => {
     ownerOnly(c);
     const company = keptOr404(c.req.param('id'));
     const { journal } = await readJson(c, JournalBody);
+    checkPriorPeriod(company, journal);
     const stamp = nowISO();
     const saved = await store.putJournal({ ...journal, id: `jnl_${randomHex(6)}`, companyId: company.id, createdBy: 'owner', createdAt: stamp, updatedAt: stamp } satisfies Journal, `books: ${company.name} journal ${journal.memo}`);
     return c.json(saved, 201);
@@ -504,6 +539,7 @@ export function companyBookRoutes(ctx: AppContext): Hono {
     const was = store.journal(c.req.param('jid'));
     if (!was || was.companyId !== company.id) throw new StoreError('No such journal', 404);
     const body = await readJson(c, JournalBody);
+    checkPriorPeriod(company, body.journal);
     // What the form gives, whole (evidence it leaves out is taken away), on the journal's own id and company.
     const saved = await store.putJournal({ ...body.journal, id: was.id, companyId: was.companyId, createdBy: 'owner', createdAt: was.createdAt, updatedAt: nowAfter(was.updatedAt) }, `books: ${company.name} journal ${body.journal.memo}`, body.was ? { was: body.was } : {});
     return c.json(saved);
@@ -561,6 +597,302 @@ export function companyBookRoutes(ctx: AppContext): Hono {
     await store.setBookRules(company.id, rules.filter((r) => r.id !== was.id), `books: ${company.name} rule removed ${was.name ?? was.match.value}`);
     const coded = await applyBookRules(company, `${was.name ?? was.match.value} (removed)`);
     return c.json({ ok: true, coded });
+  });
+
+  // ─── /company-books/:companyId (FORMULAS.md §22: "The iXBRL file", "VAT returns", "Prior-period adjustments") ──
+  //
+  // What a company's books were given after their first routes, all under its own id. A period
+  // (`:periodId`) is an accounting period of its, by its last day.
+
+  /** An accounting period named in a path, by its last day. */
+  const periodParam = (c: Context): string => {
+    const period = queryDate(c.req.param('periodId'));
+    if (!period) throw new StoreError('A period is given by its last day, YYYY-MM-DD.', 400);
+    return period;
+  };
+  const companyParam = (c: Context): Company => keptOr404(c.req.param('companyId')!);
+
+  /** Whether the period's accounts can be made into an iXBRL file, and each thing that stops it (`?profitAndLoss=1`: the one HMRC takes). */
+  app.get('/company-books/:companyId/accounts/:periodId/ixbrl/readiness', (c) => c.json(ixbrlReadiness(filingOf(companyParam(c), periodParam(c)), today(), { profitAndLoss: c.req.query('profitAndLoss') === '1' })));
+
+  /**
+   * The period's accounts as an iXBRL file to check and file yourself (Companies House's software filing;
+   * with `?profitAndLoss=1`, the accounts HMRC takes beside a CT600). 422 with what is missing until they
+   * are ready: a file with a mandatory tag missing would be refused. Made here; sent nowhere.
+   */
+  app.get('/company-books/:companyId/accounts/:periodId/ixbrl', (c) => {
+    const company = companyParam(c);
+    const sheet = filingOf(company, periodParam(c));
+    const profitAndLoss = c.req.query('profitAndLoss') === '1';
+    const ready = ixbrlReadiness(sheet, today(), { profitAndLoss });
+    if (!ready.ready) return c.json({ error: `The iXBRL file cannot be made yet: ${ready.blockers.map((b) => b.text).join(' ')}`, blockers: ready.blockers }, 422);
+    const name = profitAndLoss ? ready.fileName.replace(/\.xhtml$/, '-with-profit-and-loss.xhtml') : ready.fileName;
+    return new Response(accountsIxbrl(sheet, { profitAndLoss }), { headers: { 'Content-Type': 'application/xhtml+xml; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"` } });
+  });
+
+  /**
+   * The approval the accounts will state, given before they are recorded as filed so their file can be
+   * made: the day the board approved them, the director who signs, the registered office, and what the
+   * company did in the period, which HMRC asks for. Yours alone.
+   */
+  app.put('/company-books/:companyId/accounts/:periodId/approval', async (c) => {
+    ownerOnly(c);
+    const company = companyParam(c);
+    const periodEnd = periodParam(c);
+    const body = await readJson(c, ApprovalBody);
+    let saved: Pick<AccountsNotes, (typeof APPROVAL_FIELDS)[number]> = {};
+    await store.updateCompany(
+      company.id,
+      (current) => {
+        if (!current) throw new StoreError('No such company', 404);
+        const books = booksOr404(current);
+        if (!accountingPeriodsOf(books, today()).some((p) => p.end === periodEnd)) throw new StoreError(`${current.name} has no accounting period ending on ${formatDate(periodEnd)}.`, 404);
+        const was = books.accountsNotes?.find((n) => n.periodEnd === periodEnd);
+        const next: Record<string, unknown> = { ...was, periodEnd };
+        for (const f of APPROVAL_FIELDS) if (body[f] === null) delete next[f];
+        else if (body[f] !== undefined) next[f] = body[f];
+        const notes = AccountsNotesSchema.parse(next);
+        saved = Object.fromEntries(APPROVAL_FIELDS.flatMap((f) => (notes[f] === undefined ? [] : [[f, notes[f]]])));
+        const accountsNotes = [...(books.accountsNotes ?? []).filter((n) => n.periodEnd !== periodEnd), notes].sort((a, b) => a.periodEnd.localeCompare(b.periodEnd));
+        const added = addedBooksProblems(books, { ...books, accountsNotes });
+        if (added.length) throw new StoreError(added.join(' '), 422);
+        return CompanySchema.parse({ ...current, books: { ...books, accountsNotes }, updatedAt: nowISO() });
+      },
+      `company: ${company.name} accounts approval to ${periodEnd}`,
+    );
+    return c.json(saved);
+  });
+
+  /** How it accounts for VAT: the scheme now and each one used, and the Flat Rate Scheme's sectors with their percentages today. */
+  app.get('/company-books/:companyId/vat/scheme', (c) => {
+    const vat = companyParam(c).books!.vat;
+    const now = today();
+    return c.json({
+      registeredFrom: vat?.registeredFrom ?? null,
+      scheme: vat?.scheme ?? null,
+      schemeHistory: vat?.schemeHistory ?? [],
+      now: vat ? vatSchemeOn(vat, now) : null,
+      warnings: flatRateJoinWarnings(store, companyParam(c), now),
+      schemes: VAT_SCHEMES.map((id) => ({ id, label: VAT_SCHEME_LABELS[id] })),
+      sectors: VAT_FLAT_RATE_SECTORS.map((s) => ({ id: s.id, label: s.label, percent: ruleOn(s.rates, now).percent })),
+    });
+  });
+
+  /**
+   * Set how it accounts for VAT, whole: the scheme from registration and every change since. A return is
+   * worked out by the scheme of its own period, so a change leaves the returns before it as they were; one
+   * that would move a return filed is refused (422, naming each) until `confirmFiledPeriods` names it.
+   */
+  app.put('/company-books/:companyId/vat/scheme', async (c) => {
+    ownerOnly(c);
+    const company = companyParam(c);
+    const { scheme, schemeHistory, was, confirmFiledPeriods } = await readJson(c, VatSchemeBody);
+    let updatedAt = '';
+    await store.updateCompany(
+      company.id,
+      (current) => {
+        if (!current) throw new StoreError('No such company', 404);
+        const books = booksOr404(current);
+        if (was !== undefined && was !== books.updatedAt) throw new StoreError(`${current.name}’s books changed since you opened them: reload and make your change again.`, 409);
+        if (!books.vat) throw new StoreError(`${current.name} is not registered for VAT here: give its registration in its settings first.`, 422);
+        const { schemeHistory: _h, ...vat } = books.vat;
+        const next = CompanyBooksSchema.parse({ ...books, vat: { ...vat, scheme, ...(schemeHistory.length ? { schemeHistory } : {}) }, setBy: 'owner', updatedAt: nowAfter(books.updatedAt) });
+        const added = addedBooksProblems(books, next);
+        if (added.length) throw new StoreError(added.join(' '), 422);
+        updatedAt = next.updatedAt;
+        const changed = CompanySchema.parse({ ...current, books: next, updatedAt: nowISO() });
+        keepFiledVat(current, changed, confirmFiledPeriods);
+        return changed;
+      },
+      `company: ${company.name} VAT scheme`,
+    );
+    return c.json({ ok: true, updatedAt, warnings: flatRateJoinWarnings(store, companyOr404(company.id), today()) });
+  });
+
+  /** The errors of earlier periods corrected in one (`?period=<its last day>`; absent: the latest ended), with what they did to its opening reserves; null when there are none. */
+  app.get('/company-books/:companyId/prior-period-adjustments', (c) => {
+    const company = companyParam(c);
+    const wanted = c.req.query('period');
+    const period = queryDate(wanted);
+    if (wanted && !period) throw new StoreError('A period is given by its last day, YYYY-MM-DD.', 400);
+    const accounts = periodAccounts({ src: store, company, engine: ctx.analytics.companyEngine(company.id), today: today(), period });
+    if (!accounts) throw new StoreError(`${company.name} has no such accounting period in its books.`, 404);
+    return c.json({ period: { start: accounts.period.start, end: accounts.period.end }, comparative: accounts.comparative ?? null, adjustments: accounts.priorPeriodAdjustments ?? null });
+  });
+
+  /** Correct an earlier period's error: a journal in the period it was found, saying which period it corrects and why. What was filed stays as it was. */
+  app.post('/company-books/:companyId/prior-period-adjustments', async (c) => {
+    ownerOnly(c);
+    const company = companyParam(c);
+    const { journal } = await readJson(c, PriorPeriodBody);
+    checkPriorPeriod(company, journal);
+    const stamp = nowISO();
+    const saved = await store.putJournal({ ...journal, id: `jnl_${randomHex(6)}`, companyId: company.id, createdBy: 'owner', createdAt: stamp, updatedAt: stamp } satisfies Journal, `books: ${company.name} prior-period adjustment ${journal.memo}`);
+    return c.json(saved, 201);
+  });
+
+  // ─── Dividends declared, their papers, and salary and dividends (analytics/director-pack.ts) ────────
+
+  /** The company's ledger to today, and the Corporation Tax on its profits to a day that the ledger does not hold. */
+  const forDividends = (company: Company) => {
+    const ledger = companyLedger(store, company.id, { until: today() });
+    return { postings: ledger.postings, taxOn: taxByDay({ src: store, company, engine: ctx.analytics.companyEngine(company.id), ledger }) };
+  };
+  const dividendsOf = (company: Company) => {
+    const { postings, taxOn } = forDividends(company);
+    return dividendViews(company, postings, taxOn);
+  };
+  const dividendParam = (c: Context, company: Company) => {
+    const d = dividendsOf(company).find((x) => x.id === c.req.param('dividendId'));
+    if (!d) throw new StoreError('No such dividend', 404);
+    return d;
+  };
+  /** A dividend that adds up, naming only rows of this company's own accounts. */
+  const checkDividend = (company: Company, d: CompanyDividendInput) => {
+    const problems = dividendProblems(d, company.books!);
+    for (const id of d.transactionIds ?? []) if (store.account(store.transaction(id)?.accountId ?? '')?.companyId !== company.id) problems.push(`${id} is not a row of ${company.name}’s own accounts.`);
+    for (const id of d.journalIds ?? []) {
+      const j = store.journal(id);
+      if (j?.companyId !== company.id || !j.lines.some((l) => l.ledger === 'dividends')) problems.push(`${id} is not a journal of ${company.name}’s that pays a dividend.`);
+    }
+    if (problems.length) throw new StoreError(problems.join(' '), 422);
+  };
+  /** Write the company's dividends as `change` leaves them. */
+  const writeDividends = (company: Company, change: (now: CompanyDividend[]) => CompanyDividend[], message: string) =>
+    store.updateCompany(
+      company.id,
+      (current) => {
+        if (!current) throw new StoreError('No such company', 404);
+        const { dividends: now, ...books } = booksOr404(current);
+        const dividends = change(now ?? []).sort((a, b) => a.declaredOn.localeCompare(b.declaredOn) || a.id.localeCompare(b.id));
+        const added = addedBooksProblems(current.books, { ...books, dividends });
+        if (added.length) throw new StoreError(added.join(' '), 422);
+        return CompanySchema.parse({ ...current, books: { ...books, ...(dividends.length ? { dividends } : {}) }, updatedAt: nowISO() });
+      },
+      message,
+    );
+
+  /** The dividends it declared, newest first, each against the reserves the books show that day (CA 2006 s830) and what they show paid of it. */
+  app.get('/company-books/:companyId/dividends', (c) => {
+    const company = companyParam(c);
+    const now = today();
+    const { postings, taxOn } = forDividends(company);
+    const available = availableForDividends(company, postings, now, taxOn);
+    return c.json({ company: { id: company.id, name: company.name }, dividends: dividendViews(company, postings, taxOn), availableToday: available.available, today: available } satisfies CompanyDividendsResponse);
+  });
+
+  /**
+   * Record a dividend the board declared. It posts nothing: its payment (or a journal crediting the
+   * director's loan) does. One the reserves do not cover is recorded, with the warning beside it: it is a
+   * record of what was done, and says it may be unlawful.
+   */
+  app.post('/company-books/:companyId/dividends', async (c) => {
+    ownerOnly(c);
+    const company = companyParam(c);
+    const input = await readJson(c, CompanyDividendInputSchema);
+    checkDividend(company, input);
+    const d = CompanyDividendSchema.parse({ ...input, id: `div_${randomHex(6)}` });
+    await writeDividends(company, (now) => [...now, d], `company: ${company.name} dividend declared ${d.declaredOn}`);
+    return c.json(dividendsOf(companyOr404(company.id)).find((x) => x.id === d.id), 201);
+  });
+
+  app.get('/company-books/:companyId/dividends/:dividendId', (c) => c.json(dividendParam(c, companyParam(c))));
+
+  app.put('/company-books/:companyId/dividends/:dividendId', async (c) => {
+    ownerOnly(c);
+    const company = companyParam(c);
+    const { id } = dividendParam(c, company);
+    const input = await readJson(c, CompanyDividendInputSchema);
+    checkDividend(company, input);
+    await writeDividends(company, (now) => now.map((x) => (x.id === id ? CompanyDividendSchema.parse({ ...input, id }) : x)), `company: ${company.name} dividend ${id} changed`);
+    return c.json(dividendsOf(companyOr404(company.id)).find((x) => x.id === id));
+  });
+
+  app.delete('/company-books/:companyId/dividends/:dividendId', async (c) => {
+    ownerOnly(c);
+    const company = companyParam(c);
+    const { id } = dividendParam(c, company);
+    await writeDividends(company, (now) => now.filter((x) => x.id !== id), `company: ${company.name} dividend ${id} removed`);
+    return c.json({ ok: true });
+  });
+
+  /** A dividend's papers: `format=html` a page to print, `format=text` plain text, else the document as JSON. */
+  const paper = (c: Context, make: typeof dividendVouchers) => {
+    const company = companyParam(c);
+    const { reserves, paid: _p, ...d } = dividendParam(c, company);
+    const doc = make(company, d, reserves);
+    const format = c.req.query('format');
+    const name = `${doc.kind === 'voucher' ? 'dividend-voucher' : 'board-minutes'}-${company.id}-${d.declaredOn}`;
+    if (format === 'html') return new Response(documentHtml(doc), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Disposition': `inline; filename="${name}.html"` } });
+    if (format === 'text') return new Response(documentText(doc), { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}.txt"` } });
+    return c.json(doc);
+  };
+  /** The voucher for each shareholder. */
+  app.get('/company-books/:companyId/dividends/:dividendId/voucher', (c) => paper(c, dividendVouchers));
+  /** The minutes of the board meeting that declared it. */
+  app.get('/company-books/:companyId/dividends/:dividendId/minutes', (c) => paper(c, boardMinutes));
+
+  /**
+   * What a salary and a dividend come to in tax: arithmetic on the figures in the body and nothing else.
+   * The company in the path is only where the page is: neither its books nor any record of yours is read.
+   */
+  app.post('/company-books/:companyId/salary-dividend-model', async (c) => {
+    companyParam(c);
+    const model = salaryDividendModel(await readJson(c, SalaryDividendInputSchema));
+    if ('problem' in model) throw new StoreError(model.problem, 422);
+    return c.json(model);
+  });
+
+  // ─── Questions about the company (company-ask.ts): its own books, its own conversations ───────────────
+
+  const Question = z.object({ question: z.string().min(1).max(2000), model: z.string().min(1).max(120).optional() });
+  const companyAsk = () => {
+    if (!ctx.companyAsk) throw new StoreError('Questions about a company are not available here.', 503);
+    return ctx.companyAsk;
+  };
+  const yours = (c: Context) => {
+    if (agentTokenOf(c)) throw new StoreError('Only you can ask, signed in.', 403);
+  };
+
+  /** This company's conversations, and the models that can answer. */
+  app.get('/company-books/:companyId/ask', async (c) => {
+    const company = companyParam(c);
+    const ask = companyAsk();
+    const [presets, { model }] = await Promise.all([ctx.models.registry.askPresets(store.settings), ask.resolveModel()]);
+    return c.json({
+      company: { id: company.id, name: company.name },
+      conversations: ask.list(company.id),
+      // How a model does on Ask's evaluation says nothing of this: none is said to have passed it.
+      models: ctx.models.registry.toAskOptionViews(presets).map(({ readiness: _r, ...m }) => m),
+      defaultModel: model,
+      maxToolCalls: store.settings.ask.maxToolCalls,
+      busy: ask.busy(),
+      retentionDays: ctx.sessions.limits.days,
+    } satisfies CompanyAskListResponse);
+  });
+
+  /** Ask about the company: a new conversation, or a follow-up in one of its own (`conversationId`). 202: it is answered in the background. */
+  app.post('/company-books/:companyId/ask', async (c) => {
+    yours(c);
+    const company = companyParam(c);
+    const { conversationId, ...input } = await readJson(c, Question.extend({ conversationId: z.string().max(60).optional() }));
+    return c.json(conversationId ? await companyAsk().ask(company.id, conversationId, input) : await companyAsk().start(company.id, input), 202);
+  });
+
+  app.get('/company-books/:companyId/ask/:conversationId', (c) => c.json(companyAsk().get(companyParam(c).id, c.req.param('conversationId'))));
+
+  /** Stop the question being answered (or take back one waiting: `turnId`). */
+  app.post('/company-books/:companyId/ask/:conversationId/cancel', async (c) => {
+    yours(c);
+    const { turnId } = await readJson(c, z.object({ turnId: z.string().optional() }));
+    return c.json(await companyAsk().cancel(companyParam(c).id, c.req.param('conversationId'), turnId));
+  });
+
+  /** Delete: off the company's list. It is kept until the retention period ends. */
+  app.delete('/company-books/:companyId/ask/:conversationId', async (c) => {
+    yours(c);
+    await companyAsk().hide(companyParam(c).id, c.req.param('conversationId'));
+    return c.json({ hidden: true });
   });
 
   return app;

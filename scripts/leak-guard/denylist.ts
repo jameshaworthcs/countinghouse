@@ -603,6 +603,10 @@ export async function buildDenylist(dataDir: string): Promise<{ denylist: Denyli
   for (const c of companies) {
     const notes = isObject(c.books) && Array.isArray(c.books.accountsNotes) ? c.books.accountsNotes.filter(isObject) : [];
     for (const nt of notes) {
+      // The approval given before filing: who signs, and the registered office.
+      addSigner(str(nt.signingDirector));
+      addOffice(str(nt.registeredOffice));
+      add('filing-note', str(nt.principalActivities), { min: 10, generic: 'words' });
       for (const k of ['offBalanceSheet', 'commitments', 'directors'] as const) {
         const text = isObject(nt[k]) ? str(nt[k].text) : undefined;
         add('filing-note', text, { min: 10, generic: 'words' });
@@ -613,6 +617,19 @@ export async function buildDenylist(dataDir: string): Promise<{ denylist: Denyli
           add('filing-note', str(nt.advances[k]), { min: 10, generic: 'words' });
           addWords('filing-note', str(nt.advances[k]));
         }
+    }
+  }
+  // Its dividends: the shareholders and the director by name, where the board met, a note, and the totals
+  // (each holder's amount is read with the books' figures below).
+  for (const c of companies) {
+    for (const d of isObject(c.books) && Array.isArray(c.books.dividends) ? c.books.dividends.filter(isObject) : []) {
+      addSigner(str(d.directorName));
+      for (const h of Array.isArray(d.shareholders) ? d.shareholders.filter(isObject) : []) addSigner(str(h.name));
+      addOffice(str(d.meetingLocation));
+      add('filing-note', str(d.note), { min: 10, generic: 'words' });
+      addWords('filing-note', str(d.note));
+      const total = typeof d.totalAmount === 'number' ? distinctiveCompanyAmount(d.totalAmount) : undefined;
+      if (total) amounts.add(total);
     }
   }
   // A company's books' own figures for Corporation Tax (tax brought forward, the AIA allocated to it), at the small-company threshold.
@@ -636,6 +653,11 @@ export async function buildDenylist(dataDir: string): Promise<{ denylist: Denyli
     addWords('journal', str(j.memo));
     add('journal', str(j.evidence), { min: 10, generic: 'words' });
     addIdentifier(str(j.evidence));
+    // Why an earlier period was put right.
+    if (isObject(j.priorPeriodAdjustment)) {
+      add('journal', str(j.priorPeriodAdjustment.reason), { min: 10, generic: 'words' });
+      addWords('journal', str(j.priorPeriodAdjustment.reason));
+    }
   }
   // What you wrote yourself: money set aside, your rules, notes, plans and return, and what receipts say.
   const publicWords = new Set([...words, ...patternWords]);

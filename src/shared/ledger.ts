@@ -291,9 +291,9 @@ export function codingLines(amount: number, books: Pick<BooksCoding, 'ledger' | 
  * Why a line's fixed asset fields do not fit it, in words, `debit` whether the line is a debit in the
  * company's books: `asset` on a debit to a fixed (or intangible) asset's cost of its class, a residual
  * value no more than the line, never `connected` on an intangible; `reduces` (the asset whose cost a
- * credit reduces) on a credit to a cost code, without `asset`; `invoicedOn` only beside `covers`.
+ * credit reduces) on a credit to a cost code, without `asset`.
  */
-export function assetLineProblems(l: Pick<BooksLine, 'ledger' | 'amount' | 'asset' | 'reduces' | 'covers' | 'invoicedOn'>, debit: boolean, where: string): string[] {
+export function assetLineProblems(l: Pick<BooksLine, 'ledger' | 'amount' | 'asset' | 'reduces'>, debit: boolean, where: string): string[] {
   const out: string[] = [];
   const entry = ledgerCode(l.ledger);
   const cost = entry?.asset?.part === 'cost';
@@ -306,7 +306,6 @@ export function assetLineProblems(l: Pick<BooksLine, 'ledger' | 'amount' | 'asse
     else if (debit) out.push(`${where}a debit to a fixed asset’s cost adds to the register (say it is an asset, with its life); only a credit reduces one.`);
     if (l.asset) out.push(`${where}a line either is a fixed asset (a debit) or reduces one (a credit), not both.`);
   }
-  if (l.invoicedOn && !l.covers) out.push(`${where}the day it was invoiced is said beside the period it covers.`);
   return out;
 }
 

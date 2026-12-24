@@ -43,10 +43,15 @@ import type {
   Earmarks,
   VatTreatment,
   VatBoxes,
+  VatScheme,
+  CompanyDividend,
+  SalaryDividendInput,
   AccountsNotes,
   MicroEntityLines,
   OwnerNote,
 } from './schema';
+import type { AskModel, AskModelOptionView, AskTurn, AskTurnStatus } from './ask';
+import type { TradingStatus } from './ixbrl';
 import type { BalanceSheetStatement, DirectorAdvances, QualificationRule, SizeTest } from './accounts-filing';
 import type { AssetRegisterClass, ProfitLine, SheetLine } from './ledger';
 import type { ProviderStatusView } from './providers';
@@ -1674,8 +1679,10 @@ export interface LedgerPosting {
   asset?: { class: AssetRegisterClass; months?: number; connected?: boolean; disposedOn?: string; residual?: number; marketValue?: number; proceeds?: number; pool?: 'main' | 'special'; used?: boolean; allowance?: 'aia' | 'first-year' | 'none' };
   /** On a credit to a fixed asset's cost: the asset on the register whose cost it reduces. */
   reduces?: string;
-  /** Beside `covers`: the day it was invoiced (an amount not yet paid at a period end is then a trade creditor or debtor). */
+  /** The day it was invoiced: for VAT its tax point under standard accounting; not yet paid at a period end, it is then a trade creditor or debtor. */
   invoicedOn?: string;
+  /** From a prior-period adjustment: the accounting period it corrects, by its last day. It posts on its own day; the accounts present it in that period. */
+  adjusts?: string;
   memo: string;
 }
 
@@ -1901,6 +1908,39 @@ export type AccountsCheck =
   /** The accounts filed for the period give lines that the books no longer work out to. */
   | { kind: 'drift'; lines: { line: string; filed: number; computed: number }[] };
 
+/** The period before, as the accounts show it beside theirs. `restated`: a prior-period adjustment made in this period changed it from what was filed (or worked out then). */
+export interface AccountsComparative {
+  start: string;
+  end: string;
+  /** Its balance sheet: as filed, as the books work it out, or unknown (the books start after it and no lines filed are recorded): its lines are then absent, never nothing. */
+  sheet: 'filed' | 'computed' | 'unknown';
+  profit: boolean;
+  restated?: true;
+  /** "Restated", to head the column with. */
+  label?: 'Restated';
+  /** What it was before: its balance sheet lines in whole pounds, and its profit (pence) when that is in these books. */
+  before?: { lines: { line: string; whole: number }[]; profit?: number };
+}
+
+/** The errors of earlier periods corrected in this one (FRS 105 Section 8), pence. */
+export interface PriorPeriodAdjustmentsView {
+  /** The profit and loss reserve at the period's start: as first stated, the adjustments, and as restated. */
+  openingReserves: { original: number; adjustment: number; restated: number };
+  journals: {
+    journalId: string;
+    date: string;
+    memo: string;
+    reason: string;
+    /** The period it corrects, by its last day. */
+    forPeriodId: string;
+    /** What it did to reserves: positive, more. */
+    reserves: number;
+    lines: { ledger: string; name: string; amount: number }[];
+  }[];
+  /** The note the accounts carry, in words. */
+  note: string;
+}
+
 /** GET /companies/:id/accounts?period=<end>: a company's accounts for one accounting period, worked out from its ledger. */
 export interface CompanyAccountsResponse {
   company: { id: string; name: string };
@@ -1908,7 +1948,9 @@ export interface CompanyAccountsResponse {
   periods: AccountsPeriodChoice[];
   period: AccountsPeriodChoice & { first: boolean };
   /** The period before, shown beside it (FRS 105 para 3.7): its balance sheet as filed when its accounts are recorded with lines (a line left blank as worked out), else worked out; its profit and loss when it is in these books. */
-  comparative?: { start: string; end: string; sheet: 'filed' | 'computed'; profit: boolean };
+  comparative?: AccountsComparative;
+  /** The prior-period adjustments made in this period, and what they did to its opening reserves (FORMULAS.md §22, "Prior-period adjustments"). */
+  priorPeriodAdjustments?: PriorPeriodAdjustmentsView;
   /** The books are locked through this day (books.lockedThrough). */
   lockedThrough?: string;
   profitAndLoss: ProfitAndLoss;
@@ -1974,7 +2016,8 @@ export interface CompanyFilingResponse {
   /** How accounts reach Companies House on the day: WebFiling until software-only filing begins (`ACCOUNTS_FILING_CHANNEL_RULES`). */
   channel: { webFiling: boolean; softwareOnlyFrom: string; enhancedAuditStatement: boolean; enhancedStatementFrom: string; identity: { directorsFrom: string; presentersNotBefore: string } };
   accounts: { ready: boolean; checks: number; lockedThrough?: string };
-  comparative?: { start: string; end: string; sheet: 'filed' | 'computed' };
+  comparative?: { start: string; end: string; sheet: 'filed' | 'computed' | 'unknown'; restated?: true };
+  priorPeriodAdjustments?: PriorPeriodAdjustmentsView;
   /** Lines A–K and the sub-lines of B and C, in the form's order. */
   sheet: FilingSheetLine[];
   capital: FilingSheetLine[];
@@ -1994,7 +2037,15 @@ export interface CompanyFilingResponse {
   /** The particulars you confirmed (CA 2006 s396(A1)); the number is the company's, the registered office the filing's. */
   particulars: NonNullable<AccountsNotes['particulars']> | null;
   statements: BalanceSheetStatement[];
-  approval: { line: string };
+  /** The approval line, and what it is made of: as filed, else as you gave it before filing (`accountsNotes`). */
+  approval: { line: string; date?: string; director?: string; registeredOffice?: string; /** What the company did in the period, in your words: HMRC asks for it beside a CT600. */ principalActivities?: string };
+  /**
+   * Whether it was dormant all period (CA 2006 s1169), and whether it has ever traded, as the books show:
+   * what its accounts say of themselves in iXBRL.
+   */
+  trading: { dormant: boolean; status: TradingStatus };
+  /** The profit and loss account in whole pounds, each line rounded and the profit their sum: not filed at Companies House, but part of the accounts HMRC takes with a CT600. */
+  profitAndLoss: { line: ProfitLine | 'H'; label: string; whole: number; prior?: number }[];
   /** Accounting policies in words from the books: optional for a micro-entity. */
   policies: string[];
   eligibility: {
@@ -2022,6 +2073,28 @@ export interface CompanyFilingResponse {
   disclaimer: string;
 }
 
+/** GET /company-books/:companyId/accounts/:periodId/ixbrl/readiness: whether the period's accounts can be made into an iXBRL file, and what stops it. */
+export interface IxbrlReadiness {
+  company: { id: string; name: string; number?: string };
+  period: { start: string; end: string };
+  ready: boolean;
+  /** Each thing to put right, in words. */
+  blockers: { key: string; text: string }[];
+  /**
+   * The file with the profit and loss account, which HMRC takes beside a CT600 (`?profitAndLoss=1`): what
+   * stops it beyond `blockers`. Asked for with `?profitAndLoss=1`, these are in `ready` and `blockers` too.
+   */
+  profitAndLoss: { ready: boolean; blockers: { key: string; text: string }[] };
+  /** What to look at that does not stop it. */
+  warnings: string[];
+  /** The FRC taxonomy it would be tagged with. */
+  taxonomy: { suite: string; schemaRef: string };
+  approval: CompanyFilingResponse['approval'];
+  trading: CompanyFilingResponse['trading'];
+  fileName: string;
+  disclaimer: string;
+}
+
 // ─── A company's VAT returns (analytics/vat-return.ts, FORMULAS.md §22, "VAT returns") ──────────────
 
 /** A VAT return's box, by the name HMRC's Making Tax Digital API gives it (`VatBoxes`). */
@@ -2037,7 +2110,8 @@ export interface VatBoxLine {
    * Why it is in this return though its day is not in the period: a claim of VAT from before
    * registration (`reg111`, the first return), or a reverse charge's tax point (`tax-point`, VAT
    * Regulations 1995 reg 82: the end of the period it covers when that comes before it was paid, or a
-   * year's end for a continuous supply neither paid nor invoiced).
+   * year's end for a continuous supply neither paid nor invoiced), or the day it was invoiced under
+   * standard accounting, or a change of scheme that brought it to account before it was paid.
    */
   counted?: 'reg111' | 'tax-point';
   ledger: string;
@@ -2069,6 +2143,63 @@ export interface VatBoxView {
 export interface VatLeftOut extends VatBoxLine {
   reason: 'outside' | 'not-a-supply' | 'untreated';
   side: 'sales' | 'purchases';
+}
+
+/** The part of a VAT period's turnover at one flat rate percentage (Notice 733 para 4.12: a calculation for each). */
+export interface VatFlatRateSegment {
+  /** The first and last days its supplies are counted on. */
+  start: string;
+  end: string;
+  /** Per cent: what it charges, what that is before any first-year reduction, and the reduction. */
+  percent: number;
+  basePercent: number;
+  discount: number;
+  from: 'percent' | 'limited-cost' | 'sector';
+  sector?: string;
+  /** Flat rate turnover, VAT included, and the VAT on it (pence). */
+  turnover: number;
+  vat: number;
+}
+
+/** What a return under the Flat Rate Scheme is worked out from (FORMULAS.md §22, "The Flat Rate Scheme"; VAT Notice 733). Pence. */
+export interface VatFlatRateView {
+  /** Turnover by payments received, or by tax point. */
+  turnoverMethod: 'cash' | 'basic';
+  segments: VatFlatRateSegment[];
+  turnover: number;
+  vat: number;
+  /** Accounted for outside the scheme: the VAT on capital goods sold whose input VAT was reclaimed, and their value before VAT. */
+  outside: { vat: number; value: number };
+  /** Single purchases of capital goods, and whether their VAT is reclaimed (£2,000 or more, VAT included). */
+  capitalGoods: { source: LedgerPosting['source']; memo: string; gross: number; vat: number; reclaimed: boolean }[];
+  /** Input VAT on everything else bought, which the flat rate already allows for. */
+  notReclaimed: number;
+  /** Joining the scheme in this period: taxable turnover in the 12 months before, VAT left out (pence), against the limit for joining (pounds; paras 2.5 and 3.1). */
+  joined: { on: string; turnover: number; limit: number; over: boolean }[];
+  /** The limited cost test (para 4.4): the most the books could count as relevant goods, against 2% of turnover and the period's share of £1,000 a year. */
+  limitedCost: { goods: number; percentOfTurnover: number; share: number; below: boolean; flagged: boolean };
+  /** Income in the 12 months to the period's end, VAT included and capital assets left out, against the limit for leaving (para 12.2). */
+  exit: { income: number; limit: number; over: boolean };
+  /** What the books' VAT for the period comes to beyond what the return declares: the scheme's gain (negative: its cost), and the journal that would take it off the VAT owed. Never posted by itself. */
+  difference: number;
+  journal?: { date: string; memo: string; lines: { ledger: string; amount: number }[] };
+  /** That journal is in the books already. */
+  journalPosted?: boolean;
+  warnings: string[];
+  /** What stops the return being worked out (no percentage set). */
+  problems: string[];
+}
+
+/**
+ * A VAT return filed that a change to a company's books would move (422, `code: "filed-vat-periods"`,
+ * `filedPeriods`), unless it is confirmed: its scheme, its boxes as the books work them out (pence for 1 to
+ * 5, whole pounds for 6 to 9), or that its period would be gone.
+ */
+export interface FiledVatChange {
+  periodEnd: string;
+  scheme?: { before: VatScheme; after: VatScheme };
+  boxes?: { box: number; before: number; after: number }[];
+  gone?: true;
 }
 
 /** What stops a VAT return being ready to file. */
@@ -2146,6 +2277,9 @@ export interface VatReturnView {
   leftOut: VatLeftOut[];
   /** What it does not cover, in words (a final return's stock and assets, say). */
   notes: string[];
+  /** The scheme in force at the period's end; for the Flat Rate Scheme, at any time in it, its working. */
+  scheme: VatScheme;
+  flatRate?: VatFlatRateView;
   filed?: VatFiledComparison;
   /**
    * For a return with VAT to pay (box 5), the late payment penalties if none of it were paid by its due
@@ -2231,7 +2365,8 @@ export interface VatThresholdView {
 /** GET /companies/:id/vat?period=<end>: a company's VAT returns from its books. */
 export interface CompanyVatResponse {
   company: { id: string; name: string };
-  registration: { registeredFrom: string; scheme: string; deregisteredOn?: string; stagger: VatStagger } | null;
+  /** `scheme`: the one in force now; `schemes`: each used, from its day. */
+  registration: { registeredFrom: string; scheme: string; schemes: { from: string; scheme: VatScheme }[]; deregisteredOn?: string; stagger: VatStagger } | null;
   periods: VatPeriodRow[];
   /** The return to file next: the earliest ended and not filed, else the one running. */
   next?: string;
@@ -2241,6 +2376,155 @@ export interface CompanyVatResponse {
   penalties: VatPenaltyView | null;
   threshold: VatThresholdView;
   disclaimer: string;
+}
+
+// ─── A company's papers for its directors (analytics/director-pack.ts, FORMULAS.md §22, "Dividends declared") ──
+
+/** The profits the books show available for a dividend on the day it was declared (CA 2006 s830), pence. */
+export interface DividendReserves {
+  on: string;
+  /** Pence. The profit and loss reserve that day, before this dividend. */
+  reserve: number;
+  /** Pence. Dividends declared before it and not yet paid. */
+  committed: number;
+  tax: DividendTax;
+  /** Pence. Before it: `reserve` less `committed` and the tax estimated. */
+  available: number;
+  /** Pence. What is left after it (negative: it is more than there was). */
+  after: number;
+  /** The books show enough for it, its tax known: only then do the minutes say the board was satisfied. */
+  sufficient: boolean;
+  /** Payments coded to dividends by then that match no dividend recorded, and how much of them may be taken off twice (pence). */
+  unmatched?: { amount: number; payments: { id: string; date: string; amount: number }[] };
+  /** Set when the books do not show enough for it, or cannot tell: what that means, in words. */
+  warning?: string;
+  /** What else to know of these figures: the tax estimated, payments to name. */
+  notes: string[];
+}
+
+/** Corporation Tax on the profits to a day that is not posted in the books yet (pence): an estimate, from the computation and the CT600s filed. */
+export interface DividendTax {
+  /** Pence. What is taken off the reserve for it. */
+  estimated: number;
+  /** Pence. The charges posted by then. */
+  posted: number;
+  /** Set when it cannot be worked out: why. Nothing is then taken off, and nothing is said to be enough. */
+  unknown?: string;
+}
+
+/** What the books show could be declared on a day. Every amount in pence. */
+export interface DividendsAvailable {
+  on: string;
+  /** Pence. The profit and loss reserve. */
+  reserve: number;
+  /** Pence. Dividends declared and not paid. */
+  unpaid: number;
+  tax: DividendTax;
+  /** Pence. `reserve` less `unpaid` and the tax estimated. */
+  available: number;
+  notes: string[];
+}
+
+/** A dividend declared, against the reserves that day (pence), with what the books show paid of it. */
+export interface DividendView extends CompanyDividend {
+  reserves: DividendReserves;
+  /** Pounds, as the dividend's own amounts are; `by`, the rows and journals that paid it. */
+  paid: { amount: number; on?: string; by?: string[] };
+}
+
+/** GET /company-books/:companyId/dividends */
+export interface CompanyDividendsResponse {
+  company: { id: string; name: string };
+  /** Newest first. */
+  dividends: DividendView[];
+  /** Pence, not pounds. What the books show could be declared now: `today.available`. */
+  availableToday: number;
+  /** How that is made up (pence). */
+  today: DividendsAvailable;
+}
+
+/** A dividend's vouchers (a page for each shareholder) or the board's minutes, as rows and paragraphs to lay out. */
+export interface DividendDocument {
+  kind: 'voucher' | 'minutes';
+  title: string;
+  /** The reserves do not cover it: shown above everything. */
+  warning?: string;
+  pages: { heading: string; rows: [string, string][]; paragraphs: string[]; signature: string }[];
+  disclaimer: string;
+}
+
+/** One salary worked through (pounds). Profit = take-home + total tax + student loan + pension + retained. */
+export interface SalaryDividendRow {
+  label: string;
+  /** The row is the salary you gave. */
+  yours?: true;
+  salary: number;
+  /** Before the Employment Allowance, which is beside it. */
+  employerNi: number;
+  employmentAllowance: number;
+  employerPension: number;
+  taxableProfit: number;
+  corporationTax: number;
+  marginalRelief: number;
+  availableForDividend: number;
+  dividend: number;
+  retained: number;
+  employeeNi: number;
+  /** Income tax the salary and dividend add to what your other income alone bears; `dividendTax`, the tax on dividends in it. */
+  incomeTax: number;
+  dividendTax: number;
+  studentLoan: number;
+  /** Corporation Tax, both National Insurances and income tax. */
+  totalTax: number;
+  takeHome: number;
+  /** Total tax as a percentage of the profit before the salary. */
+  effectiveRate: number;
+  /** The salary and its costs are more than the profit: the company makes a loss. */
+  loss?: true;
+  /** You asked for more than there is after tax: the dividend is what there is. */
+  dividendCapped?: true;
+}
+
+/** POST /company-books/:companyId/salary-dividend-model: arithmetic on what you typed in, never on your records. */
+export interface SalaryDividendModel {
+  /** "arithmetic on your inputs, not tax advice". */
+  label: string;
+  taxYear: string;
+  input: SalaryDividendInput;
+  result: SalaryDividendRow;
+  /** The salaries usually compared, and yours, in order. */
+  comparison: SalaryDividendRow[];
+  rates: { secondaryThreshold: number; employerNi: number; employmentAllowance: number; primaryThreshold: number; upperEarningsLimit: number; employeeNi: number; employeeNiUpper: number; personalAllowance: number; dividendAllowance: number; dividendRates: { basic: number; higher: number; additional: number } };
+  assumptions: string[];
+}
+
+// ─── Questions about a company (src/server/company-ask.ts) ─────────────────────────────────────────────
+
+/** A conversation about one company, kept under it: never among your own (shared/ask.ts). Its turns are as Ask's. */
+export interface CompanyAskConversation {
+  id: string;
+  companyId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Taken off the list (Delete): kept until retention removes it. */
+  hidden?: { at: string; by: string };
+  /** What every question in it starts from: the company's name, periods, accounts and ledgers. */
+  context: string;
+  turns: AskTurn[];
+}
+
+/** GET /company-books/:companyId/ask */
+export interface CompanyAskListResponse {
+  company: { id: string; name: string };
+  /** This company's alone, newest first. */
+  conversations: { id: string; title: string; createdAt: string; updatedAt: string; turns: number; status: AskTurnStatus; lastAnswer?: string }[];
+  models: AskModelOptionView[];
+  /** The model Settings → Models gives questions about a company. */
+  defaultModel: AskModel;
+  maxToolCalls: number;
+  busy: number;
+  retentionDays: number;
 }
 
 // ─── A company's Corporation Tax (analytics/corporation-tax.ts, FORMULAS.md §22, "Corporation Tax") ───
@@ -2268,6 +2552,8 @@ export interface CtPeriodRow {
   offerNothingToPay?: true;
   /** Its CT600 gives tax payable that differs from the books' figure. */
   differs?: true;
+  /** Why `payable` may be too little or wrong, each in words: something not worked out here, or income it leaves untaxed until a day is given. */
+  unsure?: string[];
 }
 
 /** A line of the profit and loss account as allocated to a Corporation Tax period (pence: income positive, charges negative). */
