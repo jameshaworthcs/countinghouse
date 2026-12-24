@@ -685,6 +685,8 @@ export const HoldingsSnapshotSchema = z.object({
   accountId: SlugSchema,
   date: ISODateSchema,
   holdings: z.array(HoldingSchema),
+  /** False: only part of what the account held, by the document's own kind (one holding's page), so it says nothing of the rest. Absent: a list of them. */
+  complete: z.boolean().optional(),
   cash: MoneySchema.optional(),
   totalValue: MoneySchema,
   source: SourceRefSchema.default({}),
@@ -2015,6 +2017,10 @@ const cgtKinds = [
     allowableCostGbp: CgtMoneySchema.optional(),
     ...CgtNote,
   }),
+  /** Shares moved from one account of yours to another, not sold: the pool is as it was. With one side alone, the other is an account that is not here. */
+  z.object({ kind: z.literal('account_transfer'), ...CgtInstrument, date: ISODateSchema, units: z.number().positive().max(1e12), fromAccountId: SlugSchema.optional(), toAccountId: SlugSchema.optional(), ...CgtNote }),
+  /** What an account held of a share at the end of a day, by you, where a list of its holdings that day left it out or cut it short. The whole account's units, as its platform counts them. */
+  z.object({ kind: z.literal('confirmed_holding'), ...CgtInstrument, date: ISODateSchema, accountId: SlugSchema, units: z.number().nonnegative().max(1e12), ...CgtNote }),
   /** A tax year's allowable loss that you told HMRC of and had not used by the end of it. */
   z.object({ kind: z.literal('prior_loss'), taxYear: z.string().refine((y) => parseTaxYear(y)?.label === y, 'A tax year such as 2024/25'), amountGbp: CgtMoneySchema.refine((v) => v > 0, { message: 'More than nothing' }), ...CgtNote }),
 ] as const;
@@ -2032,6 +2038,8 @@ export const CgtAdjustmentSchema = z.discriminatedUnion('kind', [
   z.object({ ...cgtRecord, ...cgtKinds[3].shape }),
   z.object({ ...cgtRecord, ...cgtKinds[4].shape }),
   z.object({ ...cgtRecord, ...cgtKinds[5].shape }),
+  z.object({ ...cgtRecord, ...cgtKinds[6].shape }),
+  z.object({ ...cgtRecord, ...cgtKinds[7].shape }),
 ]);
 export type CgtAdjustment = z.infer<typeof CgtAdjustmentSchema>;
 

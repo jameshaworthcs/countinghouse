@@ -3222,6 +3222,8 @@ export interface CgtResponse {
     netGains: number | null;
     /** The exempt amount less them. */
     remaining: number | null;
+    /** What those rest on, while they are given: days some account's records do not show yet, and sales whose 30 days are not up. */
+    check?: string;
     holdings: CgtHeadroomView[];
     /** Holdings with no price or no known cost. */
     left: { key: string; name: string; reason: string }[];

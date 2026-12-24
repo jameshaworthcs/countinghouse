@@ -135,6 +135,8 @@ export const CGT_PROBLEMS = [
   'identity',
   'units-mismatch',
   'missing-disposal',
+  'possible-move',
+  'not-covered',
   'window-open',
   'price-gap',
   'platform-differs',

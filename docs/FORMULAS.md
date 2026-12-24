@@ -3502,7 +3502,7 @@ when an asset leaves, that each period recognises its part of a cover and each p
 exactly what is not recognised yet, and that over generated rows every period balances and K is capital
 and reserves.
 
-## 23. Capital Gains Tax on shares and funds (`shared/cgt.ts`, `analytics/cgt.ts`)
+## 23. Capital Gains Tax on shares and funds (`shared/cgt.ts`, `analytics/cgt.ts`, `analytics/cgt-holdings.ts`)
 
 The law and its sources are in [UK_RULES.md](UK_RULES.md), "Capital Gains Tax on shares". Arithmetic on your
 records, not advice. Units are integers of 10⁻¹⁰ of a share, money integer pence, and one is divided by the other
@@ -3566,25 +3566,43 @@ Worked out, and to check:
 |---|---|
 | `rate-fallback`, `rate-unverified` | a rate not published for the day or the 4 before it; a platform's own that no money bears out |
 | `price-gap` | a sale's price and what it brought are apart, or a charge on it is in no known money |
-| `missing-disposal` | a platform holds fewer of a share than the account's trades leave, or none: a sale is missing. On every year from when the two last agreed (else the first trade) to that day, whether or not it has another sale |
-| `units-mismatch` | it holds more: a purchase or a split is missing. On what the pool gave since the two last agreed |
+| `missing-disposal` | an account's list shows fewer of a share than its trades leave, or none: a sale is missing. On every year from the list before (else the first there was) to that day, whether or not it has another sale, and on each sale it can have changed |
+| `units-mismatch` | it shows more: a purchase, a move in or a split is missing. On each sale from the pool since, and each whose 30 days it can have come in |
+| `possible-move` | fewer at one account and as many more at another, about the same time: a move, or a sale and a purchase. On the same years and sales as those two |
+| `not-covered` | a taxable account's records do not show every day of the year (so far): a sale then is in no figure |
 | `window-open` | the 30 days after a sale are not up, or some taxable account's records do not show them |
 | `split-not-recorded` | a split only a stored document shows, or an older export whose file is not there to look in |
 | `cost-with-no-holding`, `unmatched-record` | income you gave on a day none was held; a record of yours of no share here |
 | `platform-differs` | an account's trades and its platform's own figures are more than £1 apart |
 
-- **Held against traded** (`AccountRecords.apart`): for every share an account traded, by its last holdings snapshot no later than its
-  records reach (its last row, or the last day a document or your word covers, §3), at the end of that day or its start, within the
-  greater of 0.005 and 0.1%. A holding listed with no code is the share whose name it is near, else the one traded in just its units. A share not listed is held at none, unless the list comes to under 98% of the account's
-  value that day, so is a part of it. Two accounts apart by the same units opposite ways are a move between them, and agree. With an opening
-  holding or a sale you gave, only where one account alone has the share.
-- **The 30 days** (`notReaching`): once the calendar has passed them, every taxable account open in them must have them covered (§3): a
-  sale can be bought back in any. A later holdings snapshot with just the units its trades come to shows that nothing was
-  bought and kept; an account with no trades at all goes by a later value.
+- **Held against traded** (`AccountRecords.gaps`). For every share an account traded **or lists**, each list of its holdings in turn, whatever
+  day it is of: `change = listed − (units its trades and your records come to) − what the list before was already apart by`. A `change` is a gap between
+  the two lists, and stays one whatever a later list says: a share sold and bought back was sold.
+  - The units are the account's at the end of the list's day, or the start (it may be from before a trade of its own day), within half of the
+    last decimal place the list prints and never more than 0.005: a whole share is never rounding.
+  - A share not on a list is held at none, however much less than the account's value the list comes to: what is left can be the cash of the
+    sale that is missing. The one list that is of itself only part of one is a holding's own page (`holding_detail_screenshot`, `complete: false`), or several of a
+    day, which say nothing of the rest.
+  - A holding on a list is a share by its codes; with none your records have, by an instrument of yours or the one share its name is near. One
+    with **another ISIN, SEDOL or ticker** than a share is never it. One with **no code at all** and a name nothing here gives is the share short of just its units, unless
+    some list has both; it stands for one share, not for two.
+  - A holding or a sale you gave says no account: it counts in the one whose lists it explains best (the least left unexplained). A sale with a cost of
+    its own can be of none of them. A `whole` opening over several accounts is held against what their next lists come to together.
+  - Fewer at one and as many more at another, where the days they can have gone and come are no more than 60 days apart, is a `possible-move`,
+    never settled by itself: a sale at one and a purchase at the other look the same.
+  - What settles one: the missing rows; the sale (`manual_disposal`), with a cost or without; the move (`account_transfer`), which changes no pool; the
+    holding from before (`opening_pool`); or, for a list that was not all the account held, what it held that day (`confirmed_holding`).
+- **Days not covered** (`yearGaps`, `windowGaps`), by an account's covered days (§3: its documents' periods, its rows' days, and your word in Data
+  health). A year needs every taxable account's from 6 April, or its opening, to 5 April, or yesterday while it is not over, by the one rule for a
+  period (`missingDays`). A sale needs every taxable account's for the 30 days after it, since a share can be bought back in any, once the calendar has
+  passed them. A list of holdings with the same units is no answer to either: shares can have been bought and sold again between. An account
+  closed with no closing date may have been open, and is asked for them until it has one.
 
 **A year, account by account** (`cgtYear`). An account whose sales in the year all have a gain counts by them, and a platform's own figures
 for it are only compared. One with a sale that has none, or that says nothing of what was sold, counts by its platform's figures for the
-year when there are any, in place of what is known of its sales; so does one with figures and no sales here. The accounts are added
+year when there are any, in place of what is known of its sales; so does one with figures and no sales here. But never by a figure of **less** gain than its
+worked-out sales already come to (by more than £1): those stay counted, and `platform-differs` says so, so that a figure which leaves sales out never takes a year under the
+exempt amount, or out of sight of what HMRC must be told. The accounts are added
 up: a figure for one never touches another's. A share sold on one day from two of them is shared between them by units. A figure that says
 nothing of which account it is of is counted only when there are no trades to have it already, and is said. All of a share sold on one day is one disposal
 for box 23, a sale you gave with its own cost among them. A platform's figure has no days of its own: in 2024/25 it is taxed as if made
@@ -3607,11 +3625,13 @@ The return's own tax (§20) is on the boxes in whole pounds, gains down and loss
 snapshot or published price, the later): `left = max(0, A − net so far)`; unrealised gain = value − pool cost; the most
 that could be sold inside it = `units × left ÷ gain`, at most all of it, and never a penny over; a loss that would count
 now = `min(loss, max(0, net so far − A))`. A sale of it in the last 30 days is given with the day until which shares bought
-back in a taxable account are matched with it. With a gain so far not known, nothing is said to be left.
+back in a taxable account are matched with it. With a gain so far not known, nothing is said to be left. Days not covered yet, and sales whose 30 days are not up, are
+said beside it (`check`).
 
 **Tested** (`tests/cgt.test.ts`, `tests/cgt-sa108.test.ts`, `tests/company-scope.test.ts`): HMRC's examples (HS284, CG51560);
 each rule and its order; splits, before, between and after a sale and what is bought back, in lots, and from a stored document; every
-unknown and every check; platforms' figures beside trades, account by account; ISAs, pensions and
+unknown and every check; platforms' figures beside trades, account by account; lists held against trades (every list, each way a share can be named, moves,
+rounding) and, as a property over any trades of two accounts, that whole records leave nothing to check and any one sale taken out is said; ISAs, pensions and
 companies apart; rates by leg; joint shares; the boxes, the questions and the triggers; and as properties over any history,
 that every unit and penny is somewhere once, that with all of it sold the gains are what came in less what went out, that the pool
 is touched only when nothing nearer is left, that the order and grouping of rows change nothing, and that a split told in

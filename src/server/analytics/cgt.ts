@@ -29,6 +29,7 @@ import {
   unitsText,
   type CgtDisposal,
   type CgtHistory,
+  type CgtLeg,
   type CgtLoss,
   type CgtLossYear,
   type CgtMatching,
@@ -40,15 +41,14 @@ import {
 } from '../../shared/cgt';
 import { addDays, diffDays, formatDate, today, type ISODate } from '../../shared/dates';
 import { CGT_DISCLAIMER, CGT_NOT_ADVICE } from '../../shared/disclaimers';
-import { sameFundName } from '../../shared/funds';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import { applyShareMinor, isJoint, shareOf } from '../../shared/ownership';
-import type { Account, CgtAdjustment, Figure, HoldingsSnapshot, Trade, Transaction } from '../../shared/schema';
+import type { Account, CgtAdjustment, Figure, Trade, Transaction } from '../../shared/schema';
 import { holdsInvestments, splitPart, tradeOf } from '../../shared/trades';
 import { parseTaxYear, taxYear as makeTaxYear, taxYearOf, type TaxYear } from '../../shared/uk';
 import { archivedSplits } from '../ingest/archived-splits';
 import type { Store } from '../store';
-import { complement, coveredIntervals, type Interval } from './coverage';
+import { AccountRecords, type Days, type HoldingGap } from './cgt-holdings';
 import { atRate, figureAccount, fxBookOf, myFigureGbp, mySumGbp, type FxBook } from './fx';
 import { PriceBook } from './prices';
 import { matchInstrument } from './research';
@@ -75,6 +75,8 @@ interface Codes {
 }
 const ISIN = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
 const upper = (s: string | undefined) => s?.trim().toUpperCase() || undefined;
+/** A ticker without the market some platforms print beside it ("EXA.L", "LSE:EXA"). */
+const plainTicker = (s: string) => s.replace(/^[A-Z]+:/, '').replace(/\.[A-Z]{1,3}$/, '');
 const plainName = (s: string | undefined) => s?.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() || undefined;
 
 /**
@@ -87,16 +89,23 @@ class Shares {
   private readonly sedolOf = new Map<string, Set<string>>();
   private readonly known = new Set<string>();
   private readonly names = new Map<string, string>();
-  /** Every key a trade, a holding or an instrument of yours goes by, and which of them go by each name. */
+  /** Every key a trade or a taxable account's holding goes by, and which of all of them go by each name. */
   private readonly keys = new Set<string>();
+  private readonly codes = new Map<string, { sedols: Set<string>; symbols: Set<string> }>();
   private readonly byName = new Map<string, Set<string>>();
 
-  /** `renamed`: the ISIN a share has now, by the one it had (a consolidation gives it a new one). */
+  /**
+   * `own`: what your trades and taxable holdings give. `also`: the instruments you keep, which say what codes go
+   * together and hold nothing by themselves. `renamed`: the ISIN a share has now, by the one it had (a
+   * consolidation gives it a new one).
+   */
   constructor(
-    records: readonly Codes[],
+    own: readonly Codes[],
+    also: readonly Codes[],
     private readonly renamed: ReadonlyMap<string, string>,
   ) {
     const add = (map: Map<string, Set<string>>, from: string | undefined, to: string) => from && (map.get(from) ?? map.set(from, new Set()).get(from)!).add(to);
+    const records = [...own, ...also];
     for (const r of records) {
       const isin = this.isin(r.isin);
       const [sedol, symbol, name] = [upper(r.sedol), upper(r.symbol), plainName(r.name)];
@@ -109,9 +118,13 @@ class Shares {
       add(this.isins.symbol, symbol, isin);
       add(this.isins.name, name, isin);
     }
-    for (const r of records) {
+    for (const [i, r] of records.entries()) {
       const { key } = this.of(r);
-      this.keys.add(key);
+      if (i < own.length) this.keys.add(key);
+      const codes = this.codes.get(key) ?? this.codes.set(key, { sedols: new Set(), symbols: new Set() }).get(key)!;
+      const [sedol, symbol] = [upper(r.sedol), upper(r.symbol)];
+      if (sedol) codes.sedols.add(sedol);
+      if (symbol) codes.symbols.add(plainTicker(symbol));
       if (!r.name) continue;
       this.names.set(key, r.name.trim());
       add(this.byName, plainName(r.name), key);
@@ -166,6 +179,17 @@ class Shares {
       return { ...r, known: !r.problem && this.keys.has(r.key) };
     });
     return found.find((r) => r.known) ?? found.find((r) => r.problem) ?? found[0]!;
+  }
+
+  /** Whether codes are another share's than a key's: by the first kind of code that both have. */
+  differ(c: Codes, key: string): boolean {
+    const isin = this.isin(c.isin);
+    if (isin && ISIN.test(key)) return isin !== key;
+    const codes = this.codes.get(key);
+    const [sedol, symbol] = [upper(c.sedol), upper(c.symbol)];
+    const sedols = new Set([...(codes?.sedols ?? []), ...(key.startsWith('GB00') ? [key.slice(4, 11)] : [])]);
+    if (sedol && sedols.size) return !sedols.has(sedol);
+    return Boolean(symbol && codes?.symbols.size && !codes.symbols.has(plainTicker(symbol)));
   }
 
   name(key: string): string {
@@ -248,7 +272,7 @@ function rateOf(book: FxBook, currency: string, date: ISODate, trade: Pick<Trade
   return { rate: r.rate, fx, problem: { code: 'rate-fallback', effect: 'check', text: `${currency} on ${day(date)} was turned into pounds at ${what} (${r.rate}), as none is published for that day. HMRC takes each purchase and each sale at the rate for its own day (CG78310).` } };
 }
 
-interface Read {
+export interface Read {
   histories: Map<string, { purchases: CgtPurchase[]; sales: CgtSale[]; splits: { date: ISODate; to: bigint; from: bigint }[]; openings: NonNullable<CgtHistory['openings']>[number][]; additions: NonNullable<CgtHistory['additions']>[number][]; doubts: { date: ISODate; problem: CgtProblem }[] }>;
   trades: Map<string, CgtTradeView>;
   shares: Shares;
@@ -341,8 +365,8 @@ function read(store: Store): Read {
     [
       ...accounts.flatMap((a) => store.holdings(a.id).flatMap((s) => s.holdings.map((h): Codes => ({ isin: h.isin, sedol: h.sedol, symbol: h.ticker, name: h.name })))),
       ...rows.map((r) => codesOf(r.trade)),
-      ...store.instruments.flatMap((i): Codes[] => [...i.aliases.map((name) => ({ isin: i.isin, name })), { isin: i.isin, sedol: i.sedol, symbol: i.ticker, name: i.name }]),
     ],
+    store.instruments.flatMap((i): Codes[] => [...i.aliases.map((name) => ({ isin: i.isin, name })), { isin: i.isin, sedol: i.sedol, symbol: i.ticker, name: i.name }]),
     renamed,
   );
 
@@ -416,7 +440,8 @@ function read(store: Store): Read {
 
   const stated: Read['stated'] = [];
   for (const a of store.cgtAdjustments) {
-    if (a.kind === 'prior_loss' || a.kind === 'stock_split') continue;
+    // A move, or what an account held, changes no pool: only what its accounts' lists should show (./cgt-holdings.ts).
+    if (a.kind === 'prior_loss' || a.kind === 'stock_split' || a.kind === 'account_transfer' || a.kind === 'confirmed_holding') continue;
     const { key } = shares.ofRecord(a);
     if (a.kind === 'opening_pool') at(key).openings.push({ date: a.asOf, units: toUnits(a.units), costMinor: toMinor(a.allowableCostGbp), ...(a.whole ? { whole: true } : {}) });
     else if (a.kind === 'manual_disposal') {
@@ -445,6 +470,8 @@ export const RECORD_WORDS: Record<CgtAdjustment['kind'], string> = {
   notional_distribution: 'notional distribution',
   excess_reportable_income: 'excess reportable income',
   manual_disposal: 'sale',
+  account_transfer: 'move between accounts',
+  confirmed_holding: 'holding you confirmed',
   prior_loss: 'loss',
 };
 
@@ -509,8 +536,9 @@ interface Book {
   read: Read;
   /** Costs you gave for a holding there was none of that day. */
   unapplied: { key: string; problem: CgtProblem }[];
-  /** Sales that are not in your records at all, by what a platform still holds: on some day of `from` to `to`. */
-  missing: { key: string; problem: CgtProblem; from: ISODate; to: ISODate }[];
+  /** Sales that may not be in your records at all, by what a platform holds, and when they can have been. */
+  missing: { key: string; problem: CgtProblem; days: Days }[];
+  records: AccountRecords;
 }
 
 const books = new WeakMap<object, { version: number; now: ISODate; book: Book }>();
@@ -520,28 +548,36 @@ function bookOf(store: Store, now: ISODate): Book {
   const hit = books.get(store);
   if (hit && hit.version === store.version && hit.now === now) return hit.book;
   const r = read(store);
-  const records = new AccountRecords(store, r);
-  const apart = records.apart();
-  const book: Book = { disposals: [], pools: [], read: r, unapplied: [], missing: apart.filter((x) => x.problem.code === 'missing-disposal') };
+  const records = new AccountRecords(store, r, store.accounts.filter(isCgtAccount));
+  const gaps = records.gaps();
+  const book: Book = { disposals: [], pools: [], read: r, unapplied: [], missing: gaps.flatMap(({ key, problem, sold }) => (sold ? [{ key, problem, days: sold }] : [])), records };
   for (const [key, history] of r.histories) {
     const m = matchShares(history);
     const name = r.shares.name(key);
-    const wrong = apart.filter((x) => x.key === key);
+    const wrong = gaps.filter((x) => x.key === key);
     m.pool.problems.push(...wrong.map((x) => x.problem));
     const splits = r.splitsNotRecorded.filter((x) => x.key === key);
     m.pool.problems.push(...splits.map((x) => x.problem));
     const unseen = r.unseen.filter((u) => r.moves.get(u.accountId)?.has(key));
     m.pool.problems.push(...unseen.map((u) => u.problem));
     for (const d of m.disposals) {
-      // Before the day the two last agreed, the pool was right.
-      if (d.legs.some((l) => l.rule === 'section-104')) d.problems.push(...wrong.filter((x) => d.date >= x.from).map((x) => x.problem));
+      const rest = d.legs.reduce((s, l) => (l.rule === 'same-day' ? s - l.units : s), d.units) > 0n;
+      const has = (rule: CgtLeg['rule']) => d.legs.some((l) => l.rule === rule);
+      const until = addDays(d.date, THIRTY_DAYS);
+      const onDay = ({ from = '', to }: Days) => from <= d.date && to >= d.date;
+      const after = ({ from = '', to }: Days) => from <= until && to > d.date;
+      // What your records do not have changes a sale's gain when it is of the same day; when shares came before it,
+      // and it is from the pool, or in the 30 days after it; and when others were sold before it, or after it to
+      // the day it is matched with, since they were matched first.
+      const touched = ({ sold, bought }: HoldingGap) =>
+        Boolean(sold && (onDay(sold) || (rest && (sold.from ?? '') <= d.date) || (has('thirty-day') && after(sold)))) || Boolean(bought && (onDay(bought) || (has('section-104') && (bought.from ?? '') <= d.date) || (rest && after(bought))));
+      d.problems.push(...wrong.filter(touched).map((x) => x.problem));
       // One in the 30 days after it changes what a share bought back is of.
       for (const x of splits) if (x.date <= addDays(d.date, THIRTY_DAYS)) d.problems.push(x.problem);
       d.problems.push(...unseen.map((u) => u.problem));
-      const until = addDays(d.date, THIRTY_DAYS);
-      if (d.legs.reduce((s, l) => (l.rule === 'same-day' ? s - l.units : s), d.units) > 0n) {
+      if (rest) {
         if (until >= now) d.problems.push({ code: 'window-open', effect: 'check', text: `${name} was sold on ${day(d.date)}: shares of it bought in a taxable account by ${day(until)} are matched with that sale, and change its gain.` });
-        else d.problems.push(...records.notReaching(key, addDays(d.date, 1), until));
+        else d.problems.push(...records.windowGaps(addDays(d.date, 1), until));
       }
       book.disposals.push({ key, d: { ...d, problems: distinctProblems(d.problems) }, stated: false, accountIds: [...new Set(d.ids.flatMap((id) => r.trades.get(id)?.accountId ?? []))] });
     }
@@ -559,146 +595,6 @@ function bookOf(store: Store, now: ISODate): Book {
   book.disposals.sort((a, b) => a.d.date.localeCompare(b.d.date) || a.key.localeCompare(b.key));
   books.set(store, { version: store.version, now, book });
   return book;
-}
-
-/** Units as a platform lists them, often rounded, against those its trades come to. */
-const sameUnits = (held: number, traded: number): boolean => Math.abs(traded - held) <= Math.max(0.005, held * 0.001);
-
-/** A holdings list and an account's value of one day come to the same, or the list is only part of the account. */
-const WHOLE_LIST = 0.98;
-
-/** What each taxable account's records reach, and how its trades stand against what its platform says it holds. */
-class AccountRecords {
-  private readonly accounts: Account[];
-  private readonly covered = new Map<string, Interval[]>();
-
-  constructor(
-    private readonly store: Store,
-    private readonly r: Read,
-  ) {
-    this.accounts = store.accounts.filter(isCgtAccount);
-  }
-
-  private coverage(a: Account): Interval[] {
-    return this.covered.get(a.id) ?? this.covered.set(a.id, coveredIntervals(this.store, a)).get(a.id)!;
-  }
-
-  /**
-   * The units of a share an account's own trades come to at the end of a day. A holding or a sale you gave is of no
-   * one account, so with one the units are known only when a single account of yours alone has the share: null.
-   */
-  private traded(a: Account, key: string, until: ISODate): number | null {
-    const given = this.store.cgtAdjustments.filter((x) => (x.kind === 'opening_pool' || (x.kind === 'manual_disposal' && x.allowableCostGbp === undefined)) && this.r.shares.ofRecord(x).key === key);
-    if (given.length && (isJoint(a) || this.accounts.some((x) => x.id !== a.id && this.r.moves.get(x.id)?.has(key)))) return null;
-    const h = this.r.histories.get(key);
-    // A day's splits first, then a holding given at its start, then its trades (shared/cgt.ts, `matchShares`).
-    const events: { date: ISODate; at: number; next: (units: Units) => Units }[] = [
-      ...(h?.splits ?? []).map((x) => ({ date: x.date, at: 0, next: (u: Units) => (u * x.to) / x.from })),
-      ...(given.length ? (h?.openings ?? []) : []).map((x) => ({ date: x.date, at: x.whole ? 1 : 2, next: (u: Units) => (x.whole ? x.units : u + x.units) })),
-      ...(this.r.moves.get(a.id)?.get(key) ?? []).map((x) => ({ date: x.date, at: 3, next: (u: Units) => u + x.units })),
-      ...given.flatMap((x) => (x.kind === 'manual_disposal' ? [{ date: x.date, at: 3, next: (u: Units) => u - toUnits(x.units) }] : [])),
-    ];
-    return fromUnits(events.filter((e) => e.date <= until).sort((x, y) => x.date.localeCompare(y.date) || x.at - y.at).reduce((u, e) => e.next(u), 0n));
-  }
-
-  /** The units a snapshot lists of a share: 0 for one not on a list of the whole account, null when the list says nothing of it. */
-  private held(a: Account, snapshot: HoldingsSnapshot, key: string, traded: number): number | null {
-    let units: number | undefined;
-    const others: number[] = [];
-    for (const h of snapshot.holdings) {
-      const listed = this.listed(h);
-      if (listed !== key) {
-        if (!this.isTraded(listed) && h.units !== undefined) others.push(h.units);
-        continue;
-      }
-      if (h.units === undefined) return null;
-      units = (units ?? 0) + h.units;
-    }
-    if (units !== undefined) return units;
-    // Listed with no code, under a name no trade gives, in just these units: that is it.
-    const same = traded > 0 ? others.find((u) => sameUnits(u, traded)) : undefined;
-    if (same !== undefined) return same;
-    // A list shorter than the account's own value that day (one fund's screen) says nothing of what it leaves out.
-    const value = this.store.balances(a.id).filter((b) => b.date === snapshot.date).at(-1)?.balance ?? 0;
-    const listed = snapshot.holdings.reduce((x, h) => x + h.value, snapshot.cash ?? 0);
-    return value > 0 && listed < value * WHOLE_LIST ? null : 0;
-  }
-
-  private isTraded(key: string): boolean {
-    return [...this.r.moves.values()].some((m) => m.has(key));
-  }
-
-  /** The share a holding on a list is of: by its codes, else by the instrument or the one traded share its name is near enough to. */
-  private listed(h: HoldingsSnapshot['holdings'][number]): string {
-    const { key } = this.r.shares.of({ isin: h.isin, sedol: h.sedol, symbol: h.ticker, name: h.name });
-    if (this.isTraded(key) || (h.isin && ISIN.test(h.isin))) return key;
-    const i = matchInstrument(h, this.store.instruments);
-    const known = i ? this.r.shares.of({ isin: i.isin, sedol: i.sedol, symbol: i.ticker, name: i.name }).key : undefined;
-    if (known && this.isTraded(known)) return known;
-    const near = [...new Set([...this.r.moves.values()].flatMap((m) => [...m.keys()]))].filter((k) => sameFundName(this.r.shares.name(k), h.name));
-    return near.length === 1 ? near[0]! : key;
-  }
-
-  /** Whether trades and a snapshot agree on a share, at the end of its day or the start (it may be from before a trade of its own day). */
-  private agrees(a: Account, snapshot: HoldingsSnapshot, key: string): { agrees: boolean; held: number; traded: number } | null {
-    const [end, start] = [this.traded(a, key, snapshot.date), this.traded(a, key, addDays(snapshot.date, -1))];
-    if (end === null || start === null) return null;
-    const held = this.held(a, snapshot, key, end);
-    return held === null ? null : { agrees: sameUnits(held, end) || sameUnits(held, start), held, traded: end };
-  }
-
-  /**
-   * Shares whose trades do not come to the units an account's platform last said it holds, for every share it traded,
-   * listed or not: by its last snapshot no later than its records reach. More held than traded is a purchase or
-   * a split that is not here, so the pool's average is wrong; fewer is a sale that is not, some day since the two
-   * last agreed. A move between two of your accounts is neither: together they agree.
-   */
-  apart(): { key: string; problem: CgtProblem; from: ISODate; to: ISODate }[] {
-    const found: { key: string; account: Account; held: number; traded: number; from: ISODate; to: ISODate }[] = [];
-    for (const a of this.accounts) {
-      const moves = this.r.moves.get(a.id);
-      const reach = [this.store.transactions(a.id).at(-1)?.date, this.coverage(a).at(-1)?.to].filter((d) => d !== undefined).sort().at(-1);
-      const snapshots = this.store.holdings(a.id).filter((s) => reach !== undefined && s.date <= reach);
-      const last = snapshots.at(-1);
-      if (!moves || !last) continue;
-      for (const [key, list] of moves) {
-        const now = this.agrees(a, last, key);
-        if (!now || now.agrees) continue;
-        const agreed = [...snapshots].reverse().find((s) => s.date < last.date && this.agrees(a, s, key)?.agrees);
-        found.push({ key, account: a, held: now.held, traded: now.traded, from: agreed?.date ?? list.map((m) => m.date).sort()[0]!, to: last.date });
-      }
-    }
-    return found.flatMap((x) => {
-      const same = found.filter((y) => y.key === x.key);
-      const between = same.length > 1 && Math.abs(same.reduce((s, y) => s + y.held - y.traded, 0)) <= Math.max(0.005, x.held * 0.001);
-      if (between) return [];
-      const [name, traded] = [this.r.shares.name(x.key), Math.round(x.traded * 1e4) / 1e4];
-      const said = `Your trades on ${x.account.name} come to ${traded} of ${name}, but its holdings on ${day(x.to)} show ${x.held || 'none'}`;
-      const problem: CgtProblem =
-        x.held < x.traded
-          ? { code: 'missing-disposal', effect: 'check', text: `${said}: a sale of it, or a move out, is missing from your records, so its gain or loss is in no figure here. Import the statements since ${day(x.from)}, or add the sale.` }
-          : { code: 'units-mismatch', effect: 'check', text: `${said}: a purchase, a sale or a split is missing from your records, so what the rest cost may be wrong.` };
-      return [{ key: x.key, problem, from: x.from, to: x.to }];
-    });
-  }
-
-  /**
-   * The taxable accounts whose records do not show the days after a sale, when shares bought back would be matched
-   * with it: the calendar has passed them, and nothing recorded has. An account's records show a day when a document,
-   * a row or your own confirmation covers it (docs/FORMULAS.md §3); or, for one share, when a later list of its
-   * holdings has just the units its trades come to. One with no trades at all has only its value to go by.
-   */
-  notReaching(key: string, from: ISODate, to: ISODate): CgtProblem[] {
-    return this.accounts.flatMap((a): CgtProblem[] => {
-      const [start, end] = [a.openedOn && a.openedOn > from ? a.openedOn : from, a.closedOn && a.closedOn < to ? a.closedOn : to];
-      if (start > end || (a.status === 'closed' && !a.closedOn)) return [];
-      const gap = complement(this.coverage(a), start, end)[0];
-      if (!gap) return [];
-      if (this.store.holdings(a.id).some((s) => s.date >= end && this.agrees(a, s, key)?.agrees)) return [];
-      if (!this.r.moves.has(a.id) && [...this.store.balances(a.id), ...this.store.holdings(a.id)].some((x) => x.date >= end)) return [];
-      return [{ code: 'window-open', effect: 'check', text: `Records for ${a.name} do not yet cover the 30 days after each sale: nothing is recorded from ${day(gap.from)}. Shares bought back in that time are matched with the sale, and change its gain. Import what came after, or confirm in Settings → Data health that nothing is missing.` }];
-    });
-  }
 }
 
 // ─── A tax year ──────────────────────────────────────────────────────────────────────────────────
@@ -749,7 +645,8 @@ export function cgtYear(store: Store, ty: TaxYear, now: ISODate = today()): CgtY
   const disposals = book.disposals.filter((x) => inYear(x.d.date, ty));
   const unreadSales = book.read.unread.filter((u) => u.t.amount > 0 && inYear(u.date, ty));
   const problems: CgtProblemView[] = disposals.flatMap(({ key, d }) => d.problems.map((p) => ({ ...p, key })));
-  for (const m of book.missing) if (m.from <= ty.end && m.to >= ty.start) problems.push({ ...m.problem, key: m.key });
+  for (const m of book.missing) if ((m.days.from ?? '') <= ty.end && m.days.to >= ty.start) problems.push({ ...m.problem, key: m.key });
+  problems.push(...book.records.yearGaps(ty, now));
   const last = disposals.at(-1)?.d.date;
   if (disposals.length) {
     const keys = new Set(disposals.map((x) => x.key));
@@ -784,6 +681,13 @@ export function cgtYear(store: Store, ty: TaxYear, now: ISODate = today()): CgtY
       const own = sold.reduce((s, x) => s + portion(x, (a) => a === id)(x.d.gainMinor!), 0);
       const { gain, loss } = amounts(list);
       if (Math.abs(own - (gain - loss)) > PLATFORM_AGREES_MINOR) problems.push({ code: 'platform-differs', effect: 'check', text: `${name} gives ${saying(list)} for the year, and your trades there come to ${own < 0 ? 'a loss' : 'a gain'} of ${formatMoney(fromMinor(Math.abs(own)))}. Your trades are counted. ${PLATFORM_GAINS} If that is not why, a trade is missing or wrong.` });
+      continue;
+    }
+    // Gains your trades show stand while the platform's own come to less: its figure leaves some of them out, and
+    // the one that is counted decides whether HMRC must hear of the year.
+    const known = sold.filter((x) => x.d.gainMinor !== null).reduce((s, x) => s + Math.max(0, portion(x, (a) => a === id)(x.d.gainMinor!)), 0);
+    if (known > amounts(list).gain + PLATFORM_AGREES_MINOR) {
+      problems.push({ code: 'platform-differs', effect: 'check', text: `${name} gives ${saying(list)} for the year, and the sales there that are worked out come to ${formatMoney(fromMinor(known))} of gains without the rest. The larger is counted, and the rest is not in it. ${PLATFORM_GAINS} If that is not why, the platform’s figure is not of the whole year, or a trade is wrong.` });
       continue;
     }
     counted.set(id, list);
@@ -931,8 +835,10 @@ export function disposalTraces(store: Store, year: CgtYear, amount: (d: CgtDispo
   });
 }
 
+/** What says that a sale may be missing: from every box, the number of them too. */
+export const MISSING_SALE_PROBLEMS: ReadonlySet<CgtProblemCode> = new Set(['missing-disposal', 'possible-move', 'not-covered']);
 /** What leaves in doubt what the sales raised, and not only what they cost. */
-export const PROCEEDS_PROBLEMS: ReadonlySet<CgtProblemCode> = new Set(['missing-rate', 'rate-fallback', 'price-gap', 'missing-disposal']);
+export const PROCEEDS_PROBLEMS: ReadonlySet<CgtProblemCode> = new Set(['missing-rate', 'rate-fallback', 'price-gap', ...MISSING_SALE_PROBLEMS]);
 
 /** What a platform's own gains leave out. */
 export const PLATFORM_GAINS = 'A platform works out gains on its own account only: shares of the same company held elsewhere, and the 30-day rule, change them.';
@@ -958,7 +864,7 @@ export function cgtView(store: Store, ty: TaxYear, income: CgtIncome, now: ISODa
   const check = problems.map((p) => p.text).join(' ') || undefined;
   const box = (no: string, label: string, minor: number | null, note?: string) => ({ box: no, label, value: pounds(minor), ...(note ? { check: note } : {}) });
   const proceeds = problems.filter((p) => PROCEEDS_PROBLEMS.has(p.code)).map((p) => p.text).join(' ') || undefined;
-  const counting = problems.filter((p) => p.code === 'missing-disposal' || (p.code === 'unread-trade' && year.unreadSales.length)).map((p) => p.text).join(' ') || undefined;
+  const counting = problems.filter((p) => MISSING_SALE_PROBLEMS.has(p.code) || (p.code === 'unread-trade' && year.unreadSales.length)).map((p) => p.text).join(' ') || undefined;
   return {
     taxYear: { label: ty.label, start: ty.start, end: ty.end, finished: ty.end < now },
     disclaimer: CGT_DISCLAIMER,
@@ -1030,6 +936,7 @@ export function cgtShare(store: Store, a: { instrumentKey: string; isin?: string
   const { shares, histories } = bookOf(store, now).read;
   const { key, known, problem } = shares.ofRecord(a);
   const h = histories.get(key);
+  // An instrument you keep and never held is named, and not known: nothing here is of it.
   return { key, known: known || Boolean(h?.openings.length || h?.sales.length), name: shares.name(key), ...(ISIN.test(key) ? { isin: key } : {}), ...(problem ? { problem: problem.text } : {}) };
 }
 
@@ -1063,8 +970,10 @@ function headroom(store: Store, now: ISODate): CgtResponse['headroom'] {
   const book = bookOf(store, now);
   const year = cgtYear(store, ty, now);
   const { shares } = book.read;
-  // A sale in the last 30 days may yet change; one whose gain is not known, or rests on something wrong, says nothing of what is left.
-  const known = !year.unreadSales.length && !year.platform.length && year.problems.every((p) => p.code === 'window-open');
+  // A sale in the last 30 days may yet change, and records of a year not over reach only so far: both are said beside
+  // what is left. A gain that is not known, or rests on something wrong, says nothing of it.
+  const soFar = year.problems.filter((p) => p.code === 'window-open' || p.code === 'not-covered');
+  const known = !year.unreadSales.length && !year.platform.length && soFar.length === year.problems.length;
   const netMinor = known ? year.gainsMinor - year.lossesMinor : null;
   const exempt = toMinor(cgtRules(ty).annualExemptAmount);
   const remaining = netMinor === null ? null : Math.max(0, exempt - netMinor);
@@ -1112,5 +1021,5 @@ function headroom(store: Store, now: ISODate): CgtResponse['headroom'] {
       left.push({ key, name: shares.name(key), reason: 'What it cost is not known: none of your trades are of it. Import the statements it was bought on, or add it as an opening holding.' });
     }
   }
-  return { taxYear: ty.label, notAdvice: CGT_NOT_ADVICE, netGains: pounds(netMinor), remaining: pounds(remaining), holdings: holdings.sort((a, b) => a.name.localeCompare(b.name)), left };
+  return { taxYear: ty.label, notAdvice: CGT_NOT_ADVICE, netGains: pounds(netMinor), remaining: pounds(remaining), ...(known && soFar.length ? { check: soFar.map((p) => p.text).join(' ') } : {}), holdings: holdings.sort((a, b) => a.name.localeCompare(b.name)), left };
 }

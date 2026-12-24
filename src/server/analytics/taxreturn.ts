@@ -21,7 +21,7 @@ import { childBenefitWeeks, codingOutLimit, formTaxYear, parseTaxYear, saDeadlin
 import type { Store } from '../store';
 import { allowances, dividendsOf, giftAid, interestBox, interestOf, pensionTotals, reliefAtSource, unplacedText } from './allowances';
 import type { BalanceEngine } from './balances';
-import { cgtLossBoxes, cgtYear, disposalTraces, PLATFORM_GAINS, platformGains, PROCEEDS_PROBLEMS } from './cgt';
+import { cgtLossBoxes, cgtYear, disposalTraces, MISSING_SALE_PROBLEMS, PLATFORM_GAINS, platformGains, PROCEEDS_PROBLEMS } from './cgt';
 import { dividendBoxes, foreignDividends } from './foreign-dividends';
 import { figureAccount, myFigureGbp, myRowPounds, mySumFiguresGbp, mySumGbp, rowPounds, sumFiguresGbp, sumGbp, unconverted } from './fx';
 import { employerYears, jobSlug, payerKey, type EmployerYear, type PaySource } from './sources';
@@ -544,7 +544,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       const traces = (amount: (d: CgtDisposalView) => number | null, gains = false) => disposalTraces(store, cg, amount, now, { gains });
       const platformTrace = (kind: Figure['kind']) => figureTrace(store, cg.platform.filter((f) => f.kind === kind));
       const saleTrace = () => cg.unreadSales.slice(0, 50).map((t) => ({ ...txTrace(t, myRowPounds(store, t)), label: withShareText(t.payee ?? t.description, store.account(t.accountId)) }));
-      box(sa108, '23', { records: disposals || none, trace: worked ? [...traces((d) => d.units), ...saleTrace()].map(({ amount: _units, ...t }) => t) : [], basis: worked ? 'All of one share or fund sold on one day is one disposal' : 'Sales on different days, or of different shares, count separately', editable: true, required: cgNeeded, check: wrong((c) => c === 'missing-disposal' || (c === 'unread-trade' && cg.unreadSales.length > 0)) });
+      box(sa108, '23', { records: disposals || none, trace: worked ? [...traces((d) => d.units), ...saleTrace()].map(({ amount: _units, ...t }) => t) : [], basis: worked ? 'All of one share or fund sold on one day is one disposal' : 'Sales on different days, or of different shares, count separately', editable: true, required: cgNeeded, check: wrong((c) => MISSING_SALE_PROBLEMS.has(c) || (c === 'unread-trade' && cg.unreadSales.length > 0)) });
       box(sa108, '24', {
         ...whole(disposals ? proceeds : none, 'sales', raisedCheck),
         trace: worked ? [...traces((d) => d.grossProceeds), ...saleTrace()] : sales.slice(0, 50).map((t) => ({ ...txTrace(t, myRowPounds(store, t)), label: withShareText(t.payee ?? t.description, store.account(t.accountId)) })),
@@ -705,7 +705,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   else yesNo('Q5', Boolean(foreignPage) || isYes(qa(Q.residence)), foreignPage ? (dividendBox.limitUnknown ? 'Foreign dividends, and some of the year’s dividends have no exchange rate in Settings or are to check, so they are not known to be within the £500 the Income page takes' : 'Foreign dividends over the £500 the Income page takes, with relief for the foreign tax') : 'No foreign income needing the Foreign pages');
   yesNo('Q6', isYes(qa(Q.trusts)), 'Your answer below', [Q.trusts]);
   if (cgOpen.length && !cgNeeded) tr2.boxes.push(makeBox(forms, 'TR2', 'Q7', 'TR2:Q7', {}, { required: true, basis: `Not known: no exchange rate in Settings for ${cgOpen.map((c) => `${c.what.toLowerCase()} (${c.left.map(notCountedAmounts).join('; ')})`).join(' or ')}`, always: true }));
-  else if (!cgNeeded && !entry('SA108:26') && lacking.some((p) => p.code === 'missing-disposal')) tr2.boxes.push(makeBox(forms, 'TR2', 'Q7', 'TR2:Q7', {}, { required: true, basis: 'Not known: a sale is missing from your records', always: true }));
+  else if (!cgNeeded && !entry('SA108:26') && lacking.some((p) => MISSING_SALE_PROBLEMS.has(p.code))) tr2.boxes.push(makeBox(forms, 'TR2', 'Q7', 'TR2:Q7', {}, { required: true, basis: `Not known: a sale ${lacking.some((p) => p.code === 'missing-disposal') ? 'is' : 'may be'} missing from your records`, always: true }));
   else yesNo('Q7', cgNeeded, cgNeeded ? 'Over a reporting limit, or a loss to claim' : disposals || gainsFig.length ? `Not needed: ${disposals || raisedV ? `proceeds ${formatMoney(raisedV)} and ` : ''}gains ${formatMoney(gainsV)} are under the limits` : 'No disposals');
   yesNo('Q8', isYes(qa(Q.residence)), 'Your answer below', [Q.residence]);
   yesNo('Q9', isYes(qa(Q.additional)), 'Your answer below', [Q.additional]);

@@ -360,7 +360,7 @@ for the account that day are not recorded again. An agent sets a document's term
 
 ## holdings/&lt;account&gt;.jsonl
 
-`{ id, accountId, date, holdings: [{ name, isin?, ticker?, sedol?, units?, price?, value, currency, costBasis?, gain?, fxImpact?, assetClass?, weight?, attributes? }], cash?, totalValue, source, createdAt }`
+`{ id, accountId, date, holdings: [{ name, isin?, ticker?, sedol?, units?, price?, value, currency, costBasis?, gain?, fxImpact?, assetClass?, weight?, attributes? }], complete?, cash?, totalValue, source, createdAt }`
 
 `fxImpact` is the part of `gain` that exchange rates made (negative: took), as the provider reports it for a
 holding priced in another currency: the Trading 212 feed gives it.
@@ -376,6 +376,10 @@ screens, one fund's own page) merges into that day's snapshot when committed:
 A document listing all the holdings replaces the day's snapshot, keeping only the extra figures for
 funds it still lists. `totalValue` is the value the document shows, else a value recorded for that
 day, else the holdings plus cash.
+
+`complete: false` marks a day known only from pages about one holding each: it says nothing of what else was held. Capital Gains Tax reads
+any other snapshot as all the account held, whatever its value comes to ([FORMULAS.md](FORMULAS.md) §23). One recorded before the mark is
+told by its import's kind.
 
 ## figures.jsonl
 
@@ -765,12 +769,14 @@ hex digits), `createdAt`, `updatedAt`, a `note?`, and by its `kind`:
 | `notional_distribution` | the holding, `date`, `amountGbp` | income an accumulation fund kept, taxed as yours: added to what the units cost |
 | `excess_reportable_income` | the holding, `date`, `amountGbp` | an offshore reporting fund's income over what it paid, on its fund distribution date: the same |
 | `manual_disposal` | the holding, `date`, `units`, `proceedsGbp`, `feesGbp?`, `allowableCostGbp?` | a sale your records do not have. `proceedsGbp` is before `feesGbp`. Matched like any other; with `allowableCostGbp` it has that cost and takes nothing from the pool |
+| `account_transfer` | the holding, `date`, `units`, `fromAccountId?`, `toAccountId?` | shares moved from one taxable account of yours to another, and not sold: no pool changes, only what each account's lists of holdings should show. At least one account; with one alone, the other is not here. An ISA, a pension or a company's account is refused: shares put into one are sold first |
+| `confirmed_holding` | the holding, `date`, `accountId`, `units` | what an account held of it at the end of a day, by you, where a list of its holdings that day left it out or cut it short. It stands for the list for that share. The whole account's units, as its platform counts them, joint or not. One a day for each share and account |
 | `prior_loss` | `taxYear`, `amountGbp` | an allowable loss of that year that you told HMRC of and had not used by the end of it. One a year; it stands for what your trades show of that year's loss |
 
 "The holding" is `instrumentKey` (an ISIN, a ticker, or a key as the working gives it: `sedol:B0XMPL1`,
 `symbol:EXA`, `name:example fund`) or its whole name, with `isin?` and `name?`. The API keeps it under the key the share
-goes by in your trades and holdings, and refuses a split or a fund's income for one that is not there (422); a
-holding from before or a sale may be of a share nothing else has. A record in the file that is of no share here counts for
+goes by in your trades and taxable accounts' holdings, and refuses a split, a fund's income, a move or a confirmed holding for one that is not there
+(422), an instrument you keep and never held among them; a holding from before or a sale may be of a share nothing else has. A record in the file that is of no share here counts for
 nothing, and the working says so. No format change: a new optional file.
 
 ## earmarks.json
