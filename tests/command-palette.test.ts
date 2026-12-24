@@ -57,6 +57,8 @@ describe('what the palette lists', () => {
   it('goes to accounts, companies, imports and proposals by their own pages', () => {
     expect(goes('example invest')).toBe('/accounts/isa');
     expect(goes('sample works')).toBe('/company/sample-works');
+    expect(goes('sample works dividends')).toBe('/company/sample-works/dividends');
+    expect(goes('sample works ask')).toBe('/company/sample-works/ask');
     expect(goes('statement-october')).toBe('/import/imp_1');
     expect(goes('link two')).toBe('/proposals/prop_1');
     expect(goes('budgets')).toBe('/spending#budgets');

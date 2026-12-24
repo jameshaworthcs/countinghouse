@@ -8,6 +8,7 @@ import { AssumptionSet } from '../../shared/assumptions';
 import { CategoryIndex } from '../../shared/categories';
 import { addYears, type ISODate } from '../../shared/dates';
 import { fromMinor, roundMoney, toMinor } from '../../shared/money';
+import { applyShareMinor } from '../../shared/ownership';
 import { emptyTaxInputs, PLANNING_TAX_YEARS, type Debt, type DebtInputs, type DebtKind, type DrawdownInputs, type LisaInputs, type PlanningDefaults, type TaxInputs } from '../../shared/planning';
 import type { Account } from '../../shared/schema';
 import { ageOn, LISA_OVER_CAP_CHARGES, taxYear, taxYearOf, taxYearParams } from '../../shared/uk';
@@ -374,7 +375,8 @@ function debtsOf(store: Store, engine: BalanceEngine, on: ISODate): { list: Debt
     const rate = debtRate(store, resolver, a, on);
     const ends = debtRateEnds(store, a, on);
     const paid = debtPayment(store, a, on);
-    const minimum = store.terms(a.id).findLast((t) => t.asOf <= on && t.minimumPayment !== undefined)?.minimumPayment;
+    const rawMinimum = store.terms(a.id).findLast((t) => t.asOf <= on && t.minimumPayment !== undefined)?.minimumPayment;
+    const minimum = rawMinimum === undefined ? undefined : fromMinor(applyShareMinor(toMinor(rawMinimum), a));
     const r = rate?.value ?? 0;
     // What you usually pay, else a card's minimum. Neither is not nothing: the page asks for it.
     const payment = paid?.monthly ?? minimum ?? null;

@@ -113,6 +113,8 @@ export interface SimAccount {
    */
   debtRate?: number;
   repayment?: number;
+  /** Cash leaving your accounts each month while paying `repayment` (differs from `repayment` when paying a joint debt from a sole account). Defaults to `repayment`. */
+  repaymentOutflow?: number;
   /** The repayment is part of `spending`, so it is taken out of what grows and adjusts there; else it is a transfer, which `spending` does not have. */
   repaymentInSpending?: boolean;
   /** Monthly contribution paid from your cash (today's money). */
@@ -188,8 +190,8 @@ export function simulate(input: SimInput): SimPoint[] {
   const debts = input.accounts.filter((a) => a.bucket === 'debt');
   let debt = debts.reduce((s, a) => s + a.value, 0);
   // Payments on debts are fixed in pounds, so they are kept apart from the spending that grows and adjusts.
-  const paid = debts.flatMap((a) => (a.value < 0 && a.debtRate !== undefined && a.repayment !== undefined ? [{ value: a.value, rate: a.debtRate, repayment: a.repayment, falls: paysDown(a), inSpending: a.repaymentInSpending === true }] : []));
-  const otherSpending = Math.max(0, input.spending - paid.reduce((s, d) => s + (d.inSpending ? d.repayment : 0), 0)) * (1 + (input.spendingAdjustment ?? 0));
+  const paid = debts.flatMap((a) => (a.value < 0 && a.debtRate !== undefined && a.repayment !== undefined ? [{ value: a.value, rate: a.debtRate, repayment: a.repayment, outflow: a.repaymentOutflow ?? a.repayment, falls: paysDown(a), inSpending: a.repaymentInSpending === true }] : []));
+  const otherSpending = Math.max(0, input.spending - paid.reduce((s, d) => s + (d.inSpending ? d.outflow : 0), 0)) * (1 + (input.spendingAdjustment ?? 0));
 
   // The combined portfolio's contributions each month, for its moments.
   const poolContrib: number[] = [];
@@ -229,12 +231,13 @@ export function simulate(input: SimInput): SimPoint[] {
     let repaid = 0;
     for (const d of paid) {
       if (!d.falls) {
-        repaid += d.repayment;
+        repaid += d.outflow;
         continue;
       }
       const owed = d.value * (1 + d.rate / 12);
       const next = Math.min(0, owed + d.repayment);
-      repaid += next - owed;
+      const debtPaid = next - owed;
+      repaid += d.repayment > 0 ? debtPaid * (d.outflow / d.repayment) : 0;
       debt += next - d.value;
       d.value = next;
     }

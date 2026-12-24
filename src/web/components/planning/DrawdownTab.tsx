@@ -259,8 +259,18 @@ export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inpu
               <thead className="sticky top-0 z-[1] bg-panel">
                 <tr>
                   <th scope="col" className={cn(tableClasses.th, 'pl-3 pr-1.5')}>Age</th>
-                  {['Spending', 'Tax', 'Short', 'Cash', 'General', 'ISAs', 'Pension', 'All left', 'Tax-free left'].map((h, i, arr) => (
-                    <th key={h} scope="col" className={cn(tableClasses.th, i === arr.length - 1 ? 'pl-1.5 pr-3' : 'px-1.5', 'text-right whitespace-nowrap')}>{h}</th>
+                  {[
+                    { h: 'Spending', mobile: true },
+                    { h: 'Tax', mobile: true },
+                    { h: 'Short', mobile: false },
+                    { h: 'Cash', mobile: false },
+                    { h: 'General', mobile: false },
+                    { h: 'ISAs', mobile: false },
+                    { h: 'Pension', mobile: false },
+                    { h: 'All left', mobile: true },
+                    { h: 'Tax-free left', mobile: false },
+                  ].map(({ h, mobile }, i, arr) => (
+                    <th key={h} scope="col" className={cn(tableClasses.th, !mobile && 'hidden sm:table-cell', i === arr.length - 1 ? 'pl-1.5 pr-3' : h === 'All left' ? 'pl-1.5 pr-3 sm:px-1.5' : 'px-1.5', 'text-right whitespace-nowrap')}>{h}</th>
                   ))}
                 </tr>
               </thead>
@@ -277,12 +287,12 @@ export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inpu
                       {[y.target, y.tax].map((v, n) => (
                         <td key={n} className={cn(tableClasses.td, tableClasses.num, 'px-1.5 py-2')}>{y.phase === 'working' ? <span className="sensitive text-ink-3">–</span> : <Money value={v * per(y)} decimals={0} />}</td>
                       ))}
-                      <td className={cn(tableClasses.td, tableClasses.num, 'px-1.5 py-2', y.shortfall > 0 ? 'font-semibold text-bad-ink' : 'text-ink-3')}>{y.shortfall > 0 ? <Money value={y.shortfall * per(y)} decimals={0} /> : '–'}</td>
+                      <td className={cn(tableClasses.td, tableClasses.num, 'hidden px-1.5 py-2 sm:table-cell', y.shortfall > 0 ? 'font-semibold text-bad-ink' : 'text-ink-3')}>{y.shortfall > 0 ? <Money value={y.shortfall * per(y)} decimals={0} /> : '–'}</td>
                       {[y.close.cash, y.close.gia, y.close.isa + y.close.lisa, y.close.pension].map((v, n) => (
-                        <td key={n} className={cn(tableClasses.td, tableClasses.num, 'px-1.5 py-2 text-ink-2')}><Money value={v * k} decimals={0} /></td>
+                        <td key={n} className={cn(tableClasses.td, tableClasses.num, 'hidden px-1.5 py-2 text-ink-2 sm:table-cell')}><Money value={v * k} decimals={0} /></td>
                       ))}
-                      <td className={cn(tableClasses.td, tableClasses.num, 'px-1.5 py-2 font-medium')}><Money value={totalOf(y.close) * k} decimals={0} /></td>
-                      <td className={cn(tableClasses.td, tableClasses.num, 'pl-1.5 pr-3 py-2 text-ink-3')}><Money value={y.lumpSumLeft} decimals={0} /></td>
+                      <td className={cn(tableClasses.td, tableClasses.num, 'pl-1.5 pr-3 py-2 font-medium sm:px-1.5')}><Money value={totalOf(y.close) * k} decimals={0} /></td>
+                      <td className={cn(tableClasses.td, tableClasses.num, 'hidden pl-1.5 pr-3 py-2 text-ink-3 sm:table-cell')}><Money value={y.lumpSumLeft} decimals={0} /></td>
                     </tr>
                   );
                 })}

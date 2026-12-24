@@ -134,10 +134,10 @@ export function projections(store: Store, engine: BalanceEngine, opts: Projectio
   });
   const mortgages = params.flatMap((p) => {
     const r = repayments.get(p.accountId);
-    return repayments.has(p.accountId) ? [{ id: p.accountId, value: p.value, inSpending: r?.inSpending === true, ...(r && p.interest ? { debtRate: p.interest.value, repayment: r.monthly } : {}) }] : [];
+    return repayments.has(p.accountId) ? [{ id: p.accountId, value: p.value, inSpending: r?.inSpending === true, ...(r && p.interest ? { debtRate: p.interest.value, repayment: r.monthly, outflow: r.outflow } : {}) }] : [];
   });
-  // Payments that a baseline's spending has in it, as spending.
-  const inSpending = new Map(mortgages.flatMap((m) => (m.value < 0 && m.repayment !== undefined && m.inSpending ? [[m.id, m.repayment] as const] : [])));
+  // Payments that a baseline's spending has in it, as spending (in your paying account's share).
+  const inSpending = new Map(mortgages.flatMap((m) => (m.value < 0 && m.outflow !== undefined && m.inSpending ? [[m.id, m.outflow] as const] : [])));
   const invest = params.filter((p) => p.bucket === 'market' || p.bucket === 'pension');
   const pool = poolStats(invest, resolver.rho);
   const sum = (bucket: AccountParams['bucket']) => params.filter((p) => p.bucket === bucket).reduce((s, p) => s + p.value, 0);
@@ -170,7 +170,7 @@ export function projections(store: Store, engine: BalanceEngine, opts: Projectio
           : {}),
         ...(p.interest && p.bucket !== 'debt' ? { interest: p.interest.value } : {}),
         ...(p.interest && p.bucket === 'debt' ? { debtRate: p.interest.value } : {}),
-        ...(repayments.get(p.accountId) ? { repayment: repayments.get(p.accountId)!.monthly, repaymentInSpending: inSpending.has(p.accountId) } : {}),
+        ...(repayments.get(p.accountId) ? { repayment: repayments.get(p.accountId)!.monthly, repaymentOutflow: repayments.get(p.accountId)!.outflow, repaymentInSpending: inSpending.has(p.accountId) } : {}),
         ...(p.growth ? { growth: p.growth.value } : {}),
       }));
     // What was spent on those mortgages then is taken out, and what is paid on them now put in its place.

@@ -63,3 +63,9 @@ export function menuFor({ earmarks, companies }: Kept): (Place & { match: string
 
 /** Each company's books, for the palette, which lists them all. */
 export const companyPlace = (c: { id: string; name: string }): Place => ({ to: `/company/${c.id}`, label: c.name, icon: BookOpenCheck, words: 'company books' });
+
+/** Key company sub-pages worth jumping straight to in the palette. */
+export const companySubPlaces = (c: { id: string; name: string }): Place[] => [
+  { to: `/company/${c.id}/dividends`, label: 'Dividends & salary', icon: HandCoins, words: 'company dividends reserves voucher minutes salary' },
+  { to: `/company/${c.id}/ask`, label: 'Company Ask', icon: MessageCircleQuestion, words: 'company ask question books' },
+];

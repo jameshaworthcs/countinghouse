@@ -140,7 +140,8 @@ function ExtractionForm() {
   const toast = useToast();
   const sys = useSystem();
   const [s, setS] = useState<SettingsT>(data.settings);
-  const save = useApiMutation(() => api('/settings', { method: 'PUT', body: s as unknown as Record<string, unknown> }), { onSuccess: () => toast({ tone: 'good', text: 'Settings saved' }) });
+  const [fxText, setFxText] = useState<string | null>(null);
+  const save = useApiMutation(() => api('/settings', { method: 'PUT', body: s as unknown as Record<string, unknown> }), { onSuccess: () => { setFxText(null); toast({ tone: 'good', text: 'Settings saved' }); } });
   const ex = s.extraction;
   const setEx = (patch: Partial<SettingsT['extraction']>) => setS({ ...s, extraction: { ...ex, ...patch } });
   return (
@@ -187,26 +188,33 @@ function ExtractionForm() {
         </Field>
         <Field label="Exchange rates for foreign-currency accounts" hint={<span data-public="true">GBP per unit, e.g. USD=0.74, EUR=0.85</span>} className="mt-3">
           <Input
-            value={Object.entries(s.fx)
-              .map(([k, v]) => `${k}=${v}`)
-              .join(', ')}
-            onChange={(e) =>
+            data-public="true"
+            value={
+              fxText ??
+              Object.entries(s.fx)
+                .map(([k, v]) => `${k}=${v}`)
+                .join(', ')
+            }
+            onChange={(e) => {
+              const raw = e.target.value;
+              setFxText(raw);
               setS({
                 ...s,
                 fx: Object.fromEntries(
-                  e.target.value
+                  raw
                     .split(',')
                     .map((p) => p.split('=').map((x) => x.trim()))
                     .filter(([k, v]) => k && /^[A-Z]{3}$/i.test(k) && Number(v) > 0)
                     .map(([k, v]) => [k!.toUpperCase(), Number(v)]),
                 ),
-              })
-            }
+              });
+            }}
+            onBlur={() => setFxText(null)}
           />
         </Field>
       </Card>
       {save.error && <Callout tone="bad">{save.error.message}</Callout>}
-      <SaveBar dirty={!sameSettings(s, data.settings)} saving={save.isPending} onSave={() => save.mutate(undefined)} onUndo={() => setS(data.settings)} />
+      <SaveBar dirty={!sameSettings(s, data.settings)} saving={save.isPending} onSave={() => save.mutate(undefined)} onUndo={() => { setS(data.settings); setFxText(null); }} />
     </div>
   );
 }

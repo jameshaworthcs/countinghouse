@@ -4,10 +4,11 @@
 import { CategoryIndex } from '../../shared/categories';
 import { addMonths, endOfMonth, formatDate, monthKey, type ISODate } from '../../shared/dates';
 import { fromMinor, toMinor } from '../../shared/money';
+import { applyShareMinor } from '../../shared/ownership';
 import type { Account, TermsRate, Transaction } from '../../shared/schema';
 import type { Store } from '../store';
 import { classifyFlow, type FlowTx } from './cashflow';
-import { myRowGbp } from './fx';
+import { myRowGbp, rowGbp } from './fx';
 import type { Resolver, Sourced } from './params';
 
 /** The rate a debt's latest document gives that is still running on `on`: a loan's own, or a card's for purchases. */
@@ -56,10 +57,15 @@ const paysSomeMortgage = (t: Transaction) => t.category === MORTGAGE_PAYMENT && 
  * What you usually pay on a debt a month, in your share: the middle one of the months with a payment among
  * the last 3 whole ones (the lower of two), so neither a month your data lacks nor a lump sum moves it.
  * From the debt's own rows when it has any then, else from the payments to it on your other accounts:
- * marked as its, or, for your only mortgage, categorised as mortgage payments. `inSpending`: those payments
- * count as spending in your cash flow (they are not transfers). Undefined when no payment is known.
+ * marked as its, or, for your only mortgage, categorised as mortgage payments.
+ *
+ * `monthly`: your share of the debt repayment (scaled by the debt's `ownershipShare`, so paying a joint
+ * mortgage from a sole account reduces your half of the debt only by your share of the payment, matching
+ * docs/FORMULAS.md §2). `outflow`: what leaves your cash each month (scaled by the paying account's share).
+ * `inSpending`: those payments count as spending in your cash flow (they are not transfers).
+ * Undefined when no payment is known.
  */
-export function debtPayment(store: Store, account: Account, on: ISODate): { monthly: number; basis: string; inSpending: boolean } | undefined {
+export function debtPayment(store: Store, account: Account, on: ISODate): { monthly: number; outflow: number; basis: string; inSpending: boolean } | undefined {
   const to = endOfMonth(addMonths(on, -1));
   const from = `${addMonths(to, -(PAYMENT_MONTHS - 1)).slice(0, 7)}-01`;
   const within = (date: ISODate) => date >= from && date <= to;
@@ -71,12 +77,24 @@ export function debtPayment(store: Store, account: Account, on: ISODate): { mont
   const spent = (t: Transaction) => classifyFlow(t, cats, store.account(t.accountId), store) === 'spending';
   // With its own rows and none sent to it by name, one of several mortgages is paid by the payments that name none.
   const inSpending = sent.length > 0 ? sent.every(spent) : account.type === 'mortgage' && own.length > 0 && out.some((t) => paysSomeMortgage(t) && spent(t));
-  const months = new Map<string, number>();
-  for (const t of own.length ? own : sent) months.set(monthKey(t.date), (months.get(monthKey(t.date)) ?? 0) + Math.abs(myRowGbp(store, t)));
-  const paid = [...months.values()].filter((minor) => minor >= toMinor(1)).sort((a, b) => a - b);
-  const usual = paid[Math.floor((paid.length - 1) / 2)];
-  if (usual === undefined) return undefined;
-  return { monthly: fromMinor(usual), basis: paid.length === 1 ? `What was paid in the one month of the last ${PAYMENT_MONTHS} with a payment` : `The middle one of the ${paid.length} months with a payment, of the last ${PAYMENT_MONTHS}`, inSpending };
+  const median = (rows: readonly Transaction[], amount: (t: Transaction) => number): { value: number; count: number } | undefined => {
+    const months = new Map<string, number>();
+    for (const t of rows) months.set(monthKey(t.date), (months.get(monthKey(t.date)) ?? 0) + amount(t));
+    const paid = [...months.values()].filter((minor) => minor >= toMinor(1)).sort((a, b) => a - b);
+    const usual = paid[Math.floor((paid.length - 1) / 2)];
+    return usual === undefined ? undefined : { value: usual, count: paid.length };
+  };
+  // The debt falls by your share of the whole payment (`account`), whichever account paid it.
+  const debtPaid = median(own.length ? own : sent, (t) => applyShareMinor(Math.abs(rowGbp(store, t)), account));
+  if (!debtPaid) return undefined;
+  // Your cash falls by your share of the paying account when outgoing payments are recorded.
+  const cashPaid = sent.length ? median(sent, (t) => Math.abs(myRowGbp(store, t))) : undefined;
+  return {
+    monthly: fromMinor(debtPaid.value),
+    outflow: fromMinor(cashPaid?.value ?? debtPaid.value),
+    basis: debtPaid.count === 1 ? `What was paid in the one month of the last ${PAYMENT_MONTHS} with a payment` : `The middle one of the ${debtPaid.count} months with a payment, of the last ${PAYMENT_MONTHS}`,
+    inSpending,
+  };
 }
 
 /**

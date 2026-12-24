@@ -985,4 +985,37 @@ describe('a mortgage’s rate and payment', () => {
     expect(flat.accounts.find((a) => a.id === 'home-loan')!.interest).toBeUndefined();
     expect(flat.notes.join(' ')).toContain('held flat');
   });
+
+  it('reduces a joint mortgage only by your share of a sole-account payment, while deducting the full payment from cash', async () => {
+    const setup = async (ownershipShare?: number) => {
+      const accounts = [
+        acct('current', 'current'),
+        { ...acct('home-loan', 'mortgage'), interestRate: 4, ...(ownershipShare !== undefined ? { ownershipShare } : {}) },
+      ];
+      return storeWith(accounts, async (s) => {
+        await owes(s, 'home-loan', 200_000);
+        await paidOn(s, 'current', [0, 1, 2].flatMap((m) => [[m, 3_000, { category: 'salary' }], [m, -1_200, HOME], [m, -500, { category: 'groceries' }]]));
+      });
+    };
+    const sole = await setup();
+    const half = await setup(0.5);
+    expect(debtPayment(half.store, half.store.account('home-loan')!, NOW)).toMatchObject({ monthly: 600, outflow: 1_200, inSpending: true });
+    // Planning Lab seeds your half of the debt (£100k) with your half of the payment (£600), not £1,200.
+    const plan = await defaultsOf(half.dir);
+    expect(plan.inputs.debt.debts[0]).toMatchObject({ balance: 100_000, payment: 600 });
+    // Projections reduces your half of the debt to exactly half of the sole mortgage's remaining debt while taking full £1,200/mo from sole cash.
+    const soleEnd = projections(sole.store, new BalanceEngine(sole.store), { months: 60, units: 'nominal' }).series[0]!.points.at(-1)!;
+    const halfEnd = projections(half.store, new BalanceEngine(half.store), { months: 60, units: 'nominal' }).series[0]!.points.at(-1)!;
+    expect(Math.abs(halfEnd.debt - soleEnd.debt / 2)).toBeLessThan(5);
+    expect(Math.abs(halfEnd.cash - soleEnd.cash)).toBeLessThan(5);
+  });
+
+  it('scales a joint credit card’s minimum payment by your share when no regular payment is recorded', async () => {
+    const { dir } = await storeWith([acct('current', 'current'), { ...acct('card', 'credit_card'), ownershipShare: 0.5 }], async (s) => {
+      await owes(s, 'card', 2_000);
+      await s.upsertRecords('terms', [{ id: termsId('card', LAST, {}), accountId: 'card', asOf: LAST, rates: [{ applies: 'purchases', rate: 24 }], minimumPayment: 120, source: {}, createdAt: stamp }], 'test');
+    });
+    const plan = await defaultsOf(dir);
+    expect(plan.inputs.debt.debts[0]).toMatchObject({ balance: 1_000, payment: 60 });
+  });
 });

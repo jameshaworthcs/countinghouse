@@ -58,6 +58,10 @@ until you deploy.
     puts it back first (with a `daemon-reload`).
 - **Check** what is live with `npm run deploy -- --status`; **roll back** with
   `npm run deploy -- <previous commit>`.
+  - **Format upgrades:** if a release bumped `FORMAT_VERSION` and migrated `data/` (for example
+    v12 → v13), rolling back to an older commit leaves the app able to read but refusing writes
+    (`409`) because the data format is newer than that binary understands. Back up the data
+    repository before deploying a format bump, and plan to fix forward rather than rolling back.
 - **Restart** with `sudo systemctl restart finance`. It does not rebuild: it restarts the deployed
   commit exactly as it was.
 - **Data auto-commits land on `main` in the data repository.** If that checkout is on another

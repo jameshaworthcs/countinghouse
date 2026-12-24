@@ -6,7 +6,7 @@
 import { Eye, EyeOff, FileText, Moon, Search, Sparkles, Sun, Wallet, type LucideIcon } from 'lucide-react';
 import { ACCOUNT_TYPE_META } from '../../shared/accounts';
 import type { Account, ImportStatus } from '../../shared/schema';
-import { companyPlace, menuFor, PARTS, type Kept, type Place } from './nav';
+import { companyPlace, companySubPlaces, menuFor, PARTS, type Kept, type Place } from './nav';
 import { safeName } from './privacy';
 
 export type PaletteRun = { kind: 'go'; to: string } | { kind: 'privacy' } | { kind: 'theme' };
@@ -48,7 +48,7 @@ export function paletteItems(d: PaletteData): PaletteItem[] {
     { id: 'theme', group: 'Actions', label: d.dark ? 'Switch to the light theme' : 'Switch to the dark theme', words: 'toggle light dark mode appearance', icon: d.dark ? Sun : Moon, run: { kind: 'theme' } },
     ...d.imports.map((i): PaletteItem => ({ id: `import:${i.id}`, group: 'Waiting for you', label: safeName(i.name), hint: IMPORT_HINTS[i.status] ?? 'Import to review', words: 'review import document', icon: FileText, run: { kind: 'go', to: `/import/${i.id}` } })),
     ...d.proposals.map((p): PaletteItem => ({ id: `proposal:${p.id}`, group: 'Waiting for you', label: safeName(p.title), hint: 'Proposed fix', words: 'proposal', icon: Sparkles, run: { kind: 'go', to: `/proposals/${p.id}` } })),
-    ...d.companies.map((c) => ({ ...go(companyPlace(c), 'Company books'), hint: 'Company' })),
+    ...d.companies.flatMap((c) => [{ ...go(companyPlace(c), 'Company books'), hint: 'Company' }, ...companySubPlaces(c).map((p) => ({ ...go(p, 'Company books'), hint: safeName(c.name) }))]),
     ...d.accounts.map((a): PaletteItem => ({ id: `account:${a.id}`, group: 'Accounts', label: safeName(a.name), hint: `${ACCOUNT_TYPE_META[a.type].label}${a.status === 'closed' ? ', closed' : ''}`, icon: Wallet, run: { kind: 'go', to: `/accounts/${a.id}` } })),
   ];
 }
