@@ -15,7 +15,7 @@ import { ORDERS_PATH, readHistoricalOrder, Trading212Client, type T212Config } f
 import type { FeedOrder } from '../src/server/feeds/driver';
 import { readCsvRows } from '../src/server/ingest/csv';
 import { coveredIntervals, importIntervals } from '../src/server/analytics/coverage';
-import { splitTrades, type TradePart } from '../src/server/ingest/split-trades';
+import { matchTrades, TRADE_MATCH_RULES, type TradePart } from '../src/server/ingest/split-trades';
 import { addDays, today } from '../src/shared/dates';
 import { API_ORDER_ATTRIBUTE, exchangeTicker, type FeedOrdersSyncResponse } from '../src/shared/feeds';
 import { AccountSchema, type ImportRecord, type Transaction } from '../src/shared/schema';
@@ -302,9 +302,11 @@ describe('an order recorded already', () => {
     const orders = [PENCE_BUY, DOLLAR_BUY, POUND_SELL].map(order);
     expect([...alreadyIn(orders, [{ date: '2026-07-02', amount: -1, currency: 'GBP', description: 'x', sourceId: '101' }])]).toEqual(['101']);
     expect([...alreadyIn(orders, [recorded(DOLLAR_BUY)])]).toEqual(['102']);
-    // An older export's day is UTC's, so it can be the day before.
-    expect([...alreadyIn(orders, [recorded(DOLLAR_BUY, { date: '2026-07-02' })])]).toEqual(['102']);
-    expect([...alreadyIn(orders, [recorded(DOLLAR_BUY, { date: '2026-06-30' })])]).toEqual([]);
+    // With no time to go by, its day is enough, or the one before: an older export's is UTC's. Not with other money.
+    expect([...alreadyIn(orders, [recorded(DOLLAR_BUY, { date: '2026-07-02', time: undefined })])]).toEqual(['102']);
+    expect([...alreadyIn(orders, [recorded(DOLLAR_BUY, { date: '2026-07-02', time: undefined, amount: -33 })])]).toEqual([]);
+    expect([...alreadyIn(orders, [recorded(DOLLAR_BUY, { date: '2026-06-30', time: undefined })])]).toEqual([]);
+    expect([...alreadyIn(orders, [recorded(DOLLAR_BUY, { date: '2026-07-02' })])]).toEqual([]);
     expect([...alreadyIn(orders, [recorded(item({ id: 1, units: 11, net: 55 }))])]).toEqual([]);
     expect([...alreadyIn(orders, [recorded(item({ id: 1, side: 'SELL' }))])]).toEqual([]);
   });
@@ -312,7 +314,8 @@ describe('an order recorded already', () => {
   it('two alike in a day need two rows, and a row is one order at most', () => {
     const twice = [order(item({ id: 1 })), order(item({ id: 2, at: '2026-07-02T15:00:00.000Z' }))];
     expect([...alreadyIn(twice, [recorded(item({ id: 2, at: '2026-07-02T15:00:00.000Z' }))])]).toEqual(['2']);
-    expect(alreadyIn(twice, [recorded(item({ id: 1 })), recorded(item({ id: 2 }))]).size).toBe(2);
+    expect(alreadyIn(twice, [recorded(item({ id: 1 })), recorded(item({ id: 2, at: '2026-07-02T15:00:00.000Z' }))]).size).toBe(2);
+    expect([...alreadyIn(twice, [recorded(item({ id: 1 })), recorded(item({ id: 2 }))])]).toEqual(['1']);
   });
 });
 
@@ -327,7 +330,7 @@ describe('one order in different parts', () => {
         const side = sell ? ('sell' as const) : ('buy' as const);
         const each = Math.floor(total / pieces);
         const rows = Array.from({ length: pieces }, (_, i) => (i ? each : total - each * (pieces - 1)));
-        const found = splitTrades(fills.map((u) => ({ ...part(u / 100, { side }), order: '1' })), rows.map((u) => part(u / 100, { side })));
+        const found = matchTrades(fills.map((u) => ({ ...part(u / 100, { side }), order: '1' })), rows.map((u) => part(u / 100, { side })));
         expect(found).toHaveLength(1);
         expect(found[0]!.fills).toHaveLength(fills.length);
         expect(found[0]!.rows.reduce((s, i) => s + rows[i]!, 0)).toBe(total);
@@ -337,11 +340,47 @@ describe('one order in different parts', () => {
   });
   it('never across funds, sides or days, nor when the units do not come to the same', () => {
     const fills = [{ ...part(4), order: '1' }, { ...part(6), order: '1' }];
-    for (const row of [part(10, { isin: 'IE00EXAMPLE3' }), part(10, { side: 'sell' }), part(10, { date: '2026-07-05' }), part(10.01), part(9)]) expect(splitTrades(fills, [row])).toEqual([]);
-    expect(splitTrades(fills, [part(10)])).toEqual([{ fills: [0, 1], rows: [0], certain: true }]);
-    expect(splitTrades(fills, [part(10, { minor: 9999 })])).toEqual([{ fills: [0, 1], rows: [0], certain: false }]);
+    for (const row of [part(10, { isin: 'IE00EXAMPLE3' }), part(10, { side: 'sell' }), part(10, { date: '2026-07-05' }), part(10.01), part(9)]) expect(matchTrades(fills, [row])).toEqual([]);
+    expect(matchTrades(fills, [part(10)])).toEqual([{ fills: [0, 1], rows: [0], certain: true, timed: false }]);
+    expect(matchTrades(fills, [part(10, { minor: 9999 })])).toEqual([{ fills: [0, 1], rows: [0], certain: false, timed: false }]);
     // By ticker when one side has no ISIN.
-    expect(splitTrades(fills.map((f) => ({ ...f, symbol: 'EXA' })), [part(10, { isin: undefined, symbol: 'exa' })])).toHaveLength(1);
+    expect(matchTrades(fills.map((f) => ({ ...f, symbol: 'EXA' })), [part(10, { isin: undefined, symbol: 'exa' })])).toHaveLength(1);
+  });
+
+  const at = (time: string, units = 10, o: Partial<TradePart> = {}) => part(units, { time, ukTime: true, ...o });
+  const pairs = (fills: TradePart[], rows: TradePart[]) => matchTrades(fills.map((f, i) => ({ ...f, order: f.id ?? `${i}` })), rows).flatMap((m) => m.fills.map((f) => [f, m.rows.join('+')])).sort((a, b) => Number(a[0]) - Number(b[0]));
+  it('when both say when they were filled, only the same moment is the same trade', () => {
+    expect(pairs([at('10:00:00')], [at('10:01:59')])).toEqual([[0, '0']]);
+    for (const time of ['10:03:00', '11:00:00', '15:00:00']) expect(pairs([at('10:00:00')], [at(time)]), time).toEqual([]);
+    expect(pairs([at('10:00:00')], [at('10:00:00', 10, { date: '2026-07-03' })])).toEqual([]);
+    // Past midnight is a minute later all the same.
+    expect(pairs([at('23:59:30')], [at('00:00:30', 10, { date: '2026-07-03' })])).toEqual([[0, '0']]);
+    // Rows that only come to an order's units, at other times, are other orders.
+    expect(pairs([at('14:00:00')], [at('09:00:00', 4), at('10:00:00', 6)])).toEqual([]);
+  });
+  it('an older export prints UTC: an hour out in summer, and to the minute in winter', () => {
+    const older = (time: string, date = '2026-07-02') => at(time, 10, { ukTime: undefined, date });
+    expect(pairs([at('10:00:00')], [older('09:00:30')])).toEqual([[0, '0']]);
+    expect(pairs([at('10:00:00')], [older('09:30:00')])).toEqual([]);
+    expect(pairs([at('10:00:00', 10, { date: '2026-12-02' })], [older('09:00:00', '2026-12-02')])).toEqual([]);
+    // Midnight in the UK is the day before in UTC.
+    expect(pairs([at('00:30:00')], [older('23:30:00', '2026-07-01')])).toEqual([[0, '0']]);
+    // Two an hour apart are told apart, whichever comes first in the file.
+    for (const rows of [[older('09:00:00'), older('10:00:00')], [older('10:00:00'), older('09:00:00')]]) expect(pairs([at('10:00:00'), at('11:00:00')], rows)).toHaveLength(2);
+  });
+  it('a whole order has its row before one in parts can take it, and each row is one order’s', () => {
+    const fills = [at('10:00:00', 4, { id: 'b' }), at('10:00:00', 6, { id: 'b' }), at('10:00:00', 10, { id: 'a' })];
+    expect(pairs(fills, [at('10:00:00')])).toEqual([[2, '0']]);
+    expect(pairs(fills, [at('10:00:00'), at('10:00:00')])).toHaveLength(3);
+    // A row said to be another order's is never taken.
+    expect(pairs([at('10:00:00', 10, { not: ['EOF1'] })], [at('10:00:00', 10, { id: 'EOF1' })])).toEqual([]);
+  });
+  it('up to twelve parts, and an answer in no time however many rows there are', () => {
+    const rows = (n: number, units = 1) => Array.from({ length: n }, (_, i) => at('10:00:00', units + (units > 1 ? i / 97 : 0)));
+    expect(pairs([at('10:00:00', TRADE_MATCH_RULES.parts)], rows(TRADE_MATCH_RULES.parts))).toHaveLength(1);
+    const began = performance.now();
+    expect(pairs([at('10:00:00', 61.003)], rows(TRADE_MATCH_RULES.rows, 5))).toEqual([]);
+    expect(performance.now() - began).toBeLessThan(1500);
   });
 });
 
@@ -543,6 +582,97 @@ describe('POST /api/feeds/trading-212/orders/sync', () => {
     expect(held()).toBe(15);
   });
 
+  // ── A second order like the first ──
+  const buy = (id: number, at: string, units: number, net: number, o: Partial<Given> = {}) => item({ id, at, units, ordered: units, net, price: (net / units) * 100, taxes: [], ...o });
+  const inParts = (id: number, minute: string, parts: [number, number][]) => parts.map(([units, net], i) => buy(id, `${minute}:0${i}.000Z`, units, net, { fillId: id * 10 + i, ordered: parts.reduce((n, [u]) => n + u, 0) }));
+  /** Orders the export does not have are new, ticked, unmentioned, and recorded; asked again, there are none. */
+  const offers = async (ids: string[], units: number) => {
+    const r = await sync();
+    expect(r).toMatchObject({ created: ids.length });
+    expect(rowsOf(pending(r.importId!)).map((t) => [t.detail?.sourceId, t.status, t.include])).toEqual(ids.map((id) => [id, 'new', true]));
+    expect(pending(r.importId!).draft!.notes.filter((n) => !n.startsWith('Filled orders read'))).toEqual([]);
+    await app.ctx.imports.commit(r.importId!);
+    expect(held()).toBeCloseTo(units, 6);
+    expect(await sync()).toMatchObject({ created: 0, left: { leftOutByYou: 0, recorded: orders.length } });
+  };
+  const FIRST = buy(201, '2026-07-02T09:00:00.000Z', 10, 50);
+  it.each([
+    ['at another price', 51],
+    ['at the same price', 50],
+  ])('later that day, of the same units %s, is offered, and never taken for the first', async (_, net) => {
+    await app.ctx.imports.commit(await uploadRows(line('EOF1', 10, 50)));
+    orders = [FIRST, buy(202, '2026-07-02T14:00:00.000Z', 10, net)];
+    await offers(['202'], 20);
+  });
+  it('that comes to two others together is offered', async () => {
+    await app.ctx.imports.commit(await uploadRows(line('EOF1', 4, 20), line('EOF2', 6, 30, { at: '2026-07-02 10:00:00' })));
+    orders = [buy(201, '2026-07-02T09:00:00.000Z', 4, 20), buy(202, '2026-07-02T10:00:00.000Z', 6, 30), buy(203, '2026-07-02T14:00:00.000Z', 10, 50)];
+    await offers(['203'], 20);
+  });
+  it('filled in parts that come to the first is offered', async () => {
+    await app.ctx.imports.commit(await uploadRows(line('EOF1', 10, 50)));
+    orders = [FIRST, ...inParts(202, '2026-07-02T14:00', [[4, 20], [6, 30]])];
+    await offers(['202-2020', '202-2021'], 20);
+  });
+  it('one each day, with an export that stops short, is offered from where it stops', async () => {
+    await app.ctx.imports.commit(await uploadRows(line('EOF1', 1, 5, { at: '2026-07-06 09:00:00' }), line('EOF2', 1, 5.05, { at: '2026-07-07 09:00:00' })));
+    orders = [buy(201, '2026-07-06T09:00:00.000Z', 1, 5), buy(202, '2026-07-07T09:00:00.000Z', 1, 5.05), buy(203, '2026-07-08T09:00:00.000Z', 1, 5.12)];
+    await offers(['203'], 3);
+  });
+  it('in an export that has only the later ones is new, not the order recorded', async () => {
+    orders = [FIRST];
+    await app.ctx.imports.commit((await sync()).importId!);
+    const statuses = async (...lines: string[]) => rowsOf(pending(await uploadRows(...lines))).map((t) => [t.detail?.sourceId, t.status, t.include]);
+    // The next day's; and later that day, two that come to it.
+    expect(await statuses(line('EOF2', 10, 51.2, { at: '2026-07-03 09:00:00' }))).toEqual([['EOF2', 'new', true]]);
+    expect(await statuses(line('EOF2', 4, 20, { at: '2026-07-02 11:00:00' }), line('EOF3', 6, 30, { at: '2026-07-02 12:00:00' }))).toEqual([['EOF2', 'new', true], ['EOF3', 'new', true]]);
+    expect(await statuses(line('EOF1', 10, 50), line('EOF2', 10, 50, { at: '2026-07-02 14:00:00' }))).toEqual([['EOF1', 'duplicate', false], ['EOF2', 'new', true]]);
+    // Alone, and like the one recorded in all but its time, it is new, and the import says what it was taken for.
+    const alone = await uploadRows(line('EOF2', 10, 50, { at: '2026-07-02 14:00:00' }));
+    expect(rowsOf(pending(alone)).map((t) => [t.status, t.include])).toEqual([['new', true]]);
+    expect(pending(alone).draft!.notes.join()).toMatch(/10 units of EXA bought on 2 Jul 2026 at 10:00 are recorded, for the same money\. The one here is at 15:00, so it is taken as another order/);
+  });
+  it('asked for since its day is offered, whatever is recorded of the day before', async () => {
+    orders = [buy(201, '2026-07-06T09:00:00.000Z', 1, 5)];
+    await app.ctx.imports.commit((await sync()).importId!);
+    orders = [...orders, buy(202, '2026-07-07T09:00:00.000Z', 1, 5.12)];
+    const r = await sync({ since: '2026-07-07' });
+    expect(r).toMatchObject({ created: 1, left: { recorded: 0 } });
+    expect(rowsOf(pending(r.importId!)).map((t) => [t.detail?.sourceId, t.status])).toEqual([['202', 'new']]);
+  });
+  it('with both waiting is still its own at commit, when the export’s has been recorded meanwhile', async () => {
+    const id = await uploadRows(line('EOF1', 10, 50));
+    orders = [FIRST, buy(202, '2026-07-02T14:00:00.000Z', 10, 50)];
+    const r = await sync();
+    expect(r).toMatchObject({ created: 1, left: { waiting: 1 } });
+    await app.ctx.imports.commit(id);
+    await app.ctx.imports.commit(r.importId!);
+    expect(held()).toBe(20);
+  });
+  it('an order in ten parts is one order, whichever source has it in parts', async () => {
+    orders = inParts(240, '2026-07-02T09:00', Array.from({ length: 10 }, () => [1, 5]));
+    await app.ctx.imports.commit(await uploadRows(line('EOF1', 10, 50)));
+    expect(await sync()).toMatchObject({ created: 0, left: { recorded: 10 } });
+    orders = [buy(241, '2026-07-09T09:00:00.000Z', 10, 50)];
+    await app.ctx.imports.commit(await uploadRows(...Array.from({ length: 10 }, (_, i) => line(`EOF2${i}`, 1, 5, { at: `2026-07-09 09:00:0${i}` }))));
+    expect(await sync()).toMatchObject({ created: 0, left: { recorded: 11 } });
+    expect(held()).toBe(20);
+  });
+  it('one the app left out to check is no decision of yours: it is offered until something records it', async () => {
+    orders = [...PARTS];
+    await app.ctx.imports.commit(await uploadRows(line('EOF900', 10, 58)));
+    const first = await sync();
+    expect(rowsOf(pending(first.importId!)).map((t) => t.status)).toEqual(['possible_duplicate', 'possible_duplicate']);
+    await app.ctx.imports.commit(first.importId!);
+    const again = await sync();
+    expect(again).toMatchObject({ created: 2, left: { leftOutByYou: 0 } });
+    // Ticked by you, they are recorded, and that is the end of it.
+    const draft = structuredClone(pending(again.importId!).draft!);
+    for (const t of draft.sections[0]!.transactions) t.include = true;
+    await app.ctx.imports.commit(again.importId!, draft);
+    expect(await sync()).toMatchObject({ created: 0, left: { leftOutByYou: 0, recorded: 2 } });
+  });
+
   // ── Called off part way ──
   it('an order called off part way is in the import, unticked and saying why, even when it is all there is', async () => {
     orders = [PART_FILLED];
@@ -572,8 +702,9 @@ describe('POST /api/feeds/trading-212/orders/sync', () => {
     const draft = structuredClone(pending(second.importId!).draft!);
     draft.sections[0]!.transactions[0]!.include = false;
     await app.ctx.imports.commit(second.importId!, draft);
-    for (let i = 0; i < 2; i++) expect(await sync()).toMatchObject({ created: 0, skipped: 3, left: { recorded: 1, leftOutByYou: 1, notFilled: 1 }, partFilled: [] });
-    expect(app.ctx.imports.listPending()).toEqual([]);
+    for (let i = 0; i < 2; i++) expect(await sync()).toMatchObject({ created: 0, skipped: 3, left: { recorded: 1, leftOutByYou: 1, notFilled: 1 } });
+    // The one called off part way was unticked by the app, not by you: it is there again to tick, alone, once.
+    expect(app.ctx.imports.listPending().map((r) => rowsOf(r).map((t) => [t.detail?.sourceId, t.include]))).toEqual([[['105-5105', false]]]);
     // One filled since is offered alone.
     orders = [...orders, item({ id: 120, at: '2026-07-12T09:00:00.000Z', units: 3, net: 15, taxes: [] })];
     expect(await sync()).toMatchObject({ created: 1, left: { leftOutByYou: 1 } });

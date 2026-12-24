@@ -662,7 +662,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       time: t.time && /^\d{2}:\d{2}(:\d{2})?$/.test(t.time) ? t.time : undefined,
       transactionDate: t.transactionDate && t.transactionDate !== t.date ? t.transactionDate : undefined,
       apiOrder: isApiOrder(t.attributes),
-      trade: tradePartOf({ date: t.date, amount: t.amount, description: t.description, currency: t.currency ?? undefined, raw: t.raw, attributes: t.attributes }),
+      trade: tradePartOf({ date: t.date, amount: t.amount, description: t.description, time: t.time, sourceId: t.sourceId, currency: t.currency ?? undefined, raw: t.raw, attributes: t.attributes }),
     }));
     const ownDups = classifyDuplicates(
       candidates,

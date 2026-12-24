@@ -23,6 +23,12 @@ export const API_ORDER_ATTRIBUTE = 'trading212.orderId';
 export const isApiOrder = (attributes: Record<string, unknown> | null | undefined): boolean => Boolean(attributes?.[API_ORDER_ATTRIBUTE]);
 /** The order a fill is of: one filled in parts has "<order>-<fill>" for each. */
 export const orderNumberOf = (id: string): string => id.split('-')[0]!;
+/** On an order: the numbers its export has for other orders like it, so no check takes one of those for it. */
+export const OTHER_ORDERS_ATTRIBUTE = 'trading212.otherOrders';
+export const otherOrdersOf = (attributes: Record<string, unknown> | null | undefined): string[] => {
+  const v = attributes?.[OTHER_ORDERS_ATTRIBUTE];
+  return typeof v === 'string' ? v.split(' ').filter(Boolean) : [];
+};
 /** On a row of an order called off after part of it was filled: how many units it was for. Its units moved, but it is left for you to tick. */
 export const PART_FILLED_ATTRIBUTE = 'trading212.partFilledOf';
 export const isPartFilled = (attributes: Record<string, unknown> | null | undefined): boolean => attributes?.[PART_FILLED_ATTRIBUTE] !== undefined;
