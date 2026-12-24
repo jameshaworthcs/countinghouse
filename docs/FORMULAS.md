@@ -517,6 +517,13 @@ years), both paths grow at the median:
     posts late.
   - Only when every such row of that statement is within `LATE_POSTING_DAYS` = 7 of the close; a
     document with older rows spans several periods and its rows keep their dates.
+  - The same holds for an export or other import without a statement close of its own (such as a
+    card's activity CSV, which carries transaction dates and no closing balance) that continues past
+    a statement's close: when every row it added inside the statement's period (between the
+    previous strong anchor and the close) is within `LATE_POSTING_DAYS` of the close, and leaving
+    those rows out makes the statement's closing balance add up to the penny, they count from the
+    day after the close (if more than one such import is eligible, an unambiguous single one that
+    closes the difference is moved, or all of them together when their sum closes it).
   - Rows with a printed running balance keep their dates: the balance pins them.
   - Only the balance engine uses this day; the transaction's own date is unchanged everywhere else.
 - balance(D):

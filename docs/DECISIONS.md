@@ -4186,3 +4186,25 @@ has a test of the case it gave.
 - **Prompt versions stay synced with eval gates** (`src/shared/eval-gates.ts`, enforced by test) so
   Settings → Models accurately marks untested or prompt-drifted tasks without importing server code or
   Zod into the browser.
+
+## 2026-12-24: Late-posting card rows arriving in an activity export
+
+A card's activity CSV carries transaction dates and no closing balance. When imported after a monthly
+PDF statement has already closed, every earlier row is deduplicated while a purchase made on the
+statement's closing day that posted the next day is added as new on the closing day. `ledgerDates`
+only shifted late-posting rows that belonged to a later statement import, so that row broke the closed
+statement with a balance gap AND fell outside the `(close, D]` sum after the close, understating the
+running balance by the same amount — and would keep doing so even after the next PDF statement
+arrived (since deduplication keeps the CSV's `source.importId`).
+
+- **Non-statement imports crossing a statement close** (`ledgerDates`, FORMULAS §9): for each
+  statement closing anchor whose period from the previous strong anchor does not add up, a
+  non-statement import that continues past the close and whose rows added inside that period are all
+  within `LATE_POSTING_DAYS` (7) of the close (and carry no running balance) counts those rows from
+  the day after the close when leaving them out makes the statement's balance add up to the penny.
+  If several non-statement imports qualify, an unambiguous single import whose total explains the
+  difference is moved, or all of them when their combined total does; ambiguous ties are left alone.
+- **Considered:** shifting every non-statement row within 7 days of a close unconditionally. That
+  would break an export that repairs a genuine missing row from a statement, or an export imported
+  before the statement itself. Requiring exact reconciliation without the candidate rows proves the
+  statement already balanced before the export arrived.

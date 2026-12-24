@@ -350,19 +350,40 @@ function firstAnchorAfter(anchors: Anchor[], d: ISODate): Anchor | undefined {
 export const LATE_POSTING_DAYS = 7;
 
 /**
+ * Interest the documents say was added between two balances of an account whose interest is not
+ * listed as movements (docs/FORMULAS.md §9, "Gaps"), in pence: what the tax year's total grew by
+ * when both give it for the same year, or all of the later one's when the earlier balance is
+ * before its year began. Nothing otherwise, or when the total went down.
+ */
+function statedInterest(interestUnrecorded: boolean, a: Pick<Anchor, 'date' | 'interest'>, b: Pick<Anchor, 'interest'>): number {
+  if (!interestUnrecorded || !b.interest) return 0;
+  if (a.date < b.interest.from) return b.interest.minor;
+  if (a.interest?.from !== b.interest.from) return 0;
+  return Math.max(0, b.interest.minor - a.interest.minor);
+}
+
+/**
  * The day each transaction counts from in a ledger balance (docs/FORMULAS.md §9): its own date,
  * except that a row printed on one statement but dated on or before the previous statement's close
- * counts from the day after that close, since that closing balance did not include it. Rows with a
- * printed running balance keep their date: the balance pins them to it.
+ * counts from the day after that close, since that closing balance did not include it. The same
+ * holds for an export or other import without a statement close of its own that continues past a
+ * close, when every row it added inside the statement's period is within LATE_POSTING_DAYS of the
+ * close and leaving those rows out makes the statement's closing balance add up to the penny. Rows
+ * with a printed running balance keep their date: the balance pins them to it.
  */
-export function ledgerDates<T extends { date: ISODate; balanceAfter?: number | undefined; source: { importId?: string | undefined } }>(
+export function ledgerDates<T extends { date: ISODate; amount: number; balanceAfter?: number | undefined; source: { importId?: string | undefined } }>(
   txs: T[],
   snaps: { date: ISODate; kind: string; approximate?: boolean | undefined; source: { importId?: string | undefined } }[],
+  strongAnchors: readonly Pick<Anchor, 'date' | 'minor' | 'interest'>[] = [],
+  interestUnrecorded = false,
 ): (T & { countsFrom: ISODate })[] {
   const closes = new Map<string, ISODate>();
+  const statementDates = new Set<ISODate>();
   for (const s of snaps) {
+    if (s.kind !== 'statement' || s.approximate) continue;
+    statementDates.add(s.date);
     const id = s.source.importId;
-    if (s.kind !== 'statement' || s.approximate || !id) continue;
+    if (!id) continue;
     const had = closes.get(id);
     if (!had || s.date > had) closes.set(id, s.date);
   }
@@ -381,7 +402,66 @@ export function ledgerDates<T extends { date: ISODate; balanceAfter?: number | u
     const from = t.source.importId && t.balanceAfter === undefined ? floor.get(t.source.importId) : undefined;
     return { ...t, countsFrom: from && t.date < from ? from : t.date };
   });
-  return out.sort((a, b) => (a.countsFrom < b.countsFrom ? -1 : a.countsFrom > b.countsFrom ? 1 : 0));
+  out.sort((a, b) => (a.countsFrom < b.countsFrom ? -1 : a.countsFrom > b.countsFrom ? 1 : 0));
+
+  // A non-statement import (such as a card's activity CSV, which carries transaction dates and no
+  // closing balance) imported after a statement closed can add a payment made on or just before
+  // that close that posted in the next cycle. When it continues past the close, every row it added
+  // inside the statement's period is within LATE_POSTING_DAYS of the close, and leaving those rows
+  // out reconciles the statement to the penny, they count from the day after the close.
+  if (strongAnchors.length >= 2 && statementDates.size > 0) {
+    const latestByImport = new Map<string, ISODate>();
+    for (const t of out) {
+      const id = t.source.importId;
+      if (!id || closes.has(id)) continue;
+      const had = latestByImport.get(id);
+      if (!had || t.date > had) latestByImport.set(id, t.date);
+    }
+    const buckets: (T & { countsFrom: ISODate })[][] = Array.from({ length: strongAnchors.length }, () => []);
+    let k = 1;
+    for (const t of out) {
+      while (k < strongAnchors.length && t.countsFrom > strongAnchors[k]!.date) k++;
+      if (k < strongAnchors.length && t.countsFrom > strongAnchors[k - 1]!.date) buckets[k]!.push(t);
+    }
+    let shifted = false;
+    for (let i = 1; i < strongAnchors.length; i++) {
+      const a = strongAnchors[i - 1]!;
+      const b = strongAnchors[i]!;
+      if (!statementDates.has(b.date)) continue;
+      const inPeriod = buckets[i]!;
+      const periodSum = inPeriod.reduce((s, t) => s + toMinor(t.amount), 0);
+      const gap = b.minor - (a.minor + periodSum - statedInterest(interestUnrecorded, a, b));
+      if (gap === 0) continue;
+      const byImport = new Map<string, (T & { countsFrom: ISODate })[]>();
+      for (const t of inPeriod) {
+        if (t.countsFrom !== t.date) continue;
+        const id = t.source.importId;
+        if (!id || closes.has(id) || (latestByImport.get(id) ?? '') <= b.date) continue;
+        (byImport.get(id) ?? byImport.set(id, []).get(id)!).push(t);
+      }
+      const eligible: { rows: (T & { countsFrom: ISODate })[]; sum: number }[] = [];
+      for (const rows of byImport.values()) {
+        if (rows.every((t) => t.balanceAfter === undefined && diffDays(t.date, b.date) <= LATE_POSTING_DAYS)) {
+          eligible.push({ rows, sum: rows.reduce((s, t) => s + toMinor(t.amount), 0) });
+        }
+      }
+      if (!eligible.length) continue;
+      const single = eligible.filter((c) => -c.sum === gap);
+      let move: (T & { countsFrom: ISODate })[] | undefined;
+      if (single.length === 1) move = single[0]!.rows;
+      else if (single.length === 0 && eligible.length > 1 && -eligible.reduce((s, c) => s + c.sum, 0) === gap) move = eligible.flatMap((c) => c.rows);
+      if (move) {
+        const nextDay = addDays(b.date, 1);
+        for (const t of move) {
+          t.countsFrom = nextDay;
+          if (i + 1 < strongAnchors.length) buckets[i + 1]!.push(t);
+        }
+        shifted = true;
+      }
+    }
+    if (shifted) out.sort((a, b) => (a.countsFrom < b.countsFrom ? -1 : a.countsFrom > b.countsFrom ? 1 : 0));
+  }
+  return out;
 }
 
 /**
@@ -482,7 +562,7 @@ export class BalanceEngine {
       this.data.set(account.id, {
         account,
         mode,
-        tx: buildSeries(mode === 'ledger' ? ledgerDates(txs, snaps).map((t) => ({ date: t.countsFrom, amount: t.amount })) : txs),
+        tx: buildSeries(mode === 'ledger' ? ledgerDates(txs, snaps, sortedAnchors.filter(isStrong), Boolean(ACCOUNT_TYPE_META[account.type].interestUnrecorded)).map((t) => ({ date: t.countsFrom, amount: t.amount })) : txs),
         flows: buildSeries(flows),
         flowList: flows.map((t) => ({ date: t.date, minor: toMinor(t.amount) })),
         rows: mode === 'market' ? txs : [],
@@ -872,16 +952,7 @@ export class BalanceEngine {
     return { from: a.date, to: b.date, difference: fromMinor(b.minor - expected) };
   }
 
-  /**
-   * Interest the documents say was added between two balances of an account whose interest is not
-   * listed as movements (docs/FORMULAS.md §9, "Gaps"), in pence: what the tax year's total grew by
-   * when both give it for the same year, or all of the later one's when the earlier balance is
-   * before its year began. Nothing otherwise, or when the total went down.
-   */
   private statedInterest(d: AccountData, a: Anchor, b: Anchor): number {
-    if (!ACCOUNT_TYPE_META[d.account.type].interestUnrecorded || !b.interest) return 0;
-    if (a.date < b.interest.from) return b.interest.minor;
-    if (a.interest?.from !== b.interest.from) return 0;
-    return Math.max(0, b.interest.minor - a.interest.minor);
+    return statedInterest(Boolean(ACCOUNT_TYPE_META[d.account.type].interestUnrecorded), a, b);
   }
 }

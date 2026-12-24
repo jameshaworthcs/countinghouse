@@ -251,4 +251,63 @@ describe('balance engine (ledger accounts)', () => {
       await rm(dir, { recursive: true, force: true, maxRetries: 5 });
     }
   });
+
+  it('late-posting rows in a balance-less export reconcile both closes and keep the running balance exact', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'finance-prop-'));
+    try {
+      const nonzero = pence.filter((p) => p !== 0);
+      await fc.assert(
+        fc.asyncProperty(
+          pence,
+          fc.array(fc.record({ offset: fc.integer({ min: 1, max: 28 }), amount: nonzero }), { minLength: 1, maxLength: 12 }),
+          fc.array(fc.record({ back: fc.integer({ min: 0, max: 7 }), amount: nonzero }), { minLength: 1, maxLength: 4 }),
+          fc.array(fc.record({ offset: fc.integer({ min: 1, max: 25 }), amount: nonzero }), { minLength: 1, maxLength: 10 }),
+          fc.boolean(),
+          async (opening, period1, late, period2, hasNextClose) => {
+            // Skip zero-sum late batches (they never create a gap in period 1).
+            if (late.reduce((s, r) => s + r.amount, 0) === 0) return;
+            const store = await Store.open(path.join(dir, `d${Math.random().toString(36).slice(2)}`));
+            const card: Account = { ...account, id: 'card', name: 'card', type: 'credit_card' };
+            await store.setAccounts([card]);
+            const close1 = '2026-02-01';
+            const close2 = '2026-03-01';
+            const close3 = '2026-04-01';
+            const [s1, s2, csv, s3] = ['imp_20260202_000000_0001', 'imp_20260302_000000_0002', 'imp_20260329_000000_0003', 'imp_20260402_000000_0004'];
+            let seq = 0;
+            const mk = (date: string, amount: number, importId: string): Transaction => ({
+              id: transactionId('card', date, fromMinor(amount), `ROW${seq++}`, seq, importId),
+              accountId: 'card',
+              date,
+              amount: fromMinor(amount),
+              currency: 'GBP',
+              description: `ROW${seq}`,
+              source: { importId },
+            });
+            const txs: Transaction[] = [
+              ...period1.map((r) => mk(addDays(close1, r.offset), r.amount, s2)),
+              ...late.map((r) => mk(addDays(close2, -r.back), r.amount, csv)),
+              ...period2.map((r) => mk(addDays(close2, r.offset), r.amount, csv)),
+            ];
+            await store.addTransactions(txs, 't');
+            const bal2 = opening + period1.reduce((s, r) => s + r.amount, 0);
+            const bal3 = bal2 + late.reduce((s, r) => s + r.amount, 0) + period2.reduce((s, r) => s + r.amount, 0);
+            const snaps: BalanceSnapshot[] = [
+              { id: 'bal_0000000000000001', accountId: 'card', date: close1, balance: fromMinor(opening), currency: 'GBP', kind: 'statement', source: { importId: s1 }, createdAt: stamp },
+              { id: 'bal_0000000000000002', accountId: 'card', date: close2, balance: fromMinor(bal2), currency: 'GBP', kind: 'statement', source: { importId: s2 }, createdAt: stamp },
+              ...(hasNextClose ? [{ id: 'bal_0000000000000003', accountId: 'card', date: close3, balance: fromMinor(bal3), currency: 'GBP', kind: 'statement' as const, source: { importId: s3 }, createdAt: stamp }] : []),
+            ];
+            await store.addBalances(snaps, 's');
+            const engine = new BalanceEngine(store);
+            expect(engine.gaps('card')).toEqual([]);
+            expect(toMinor(engine.balanceOn('card', close2)!.value)).toBe(bal2);
+            expect(toMinor(engine.balanceOn('card', close3)!.value)).toBe(bal3);
+            store.stopWatching();
+          },
+        ),
+        { numRuns: 60 },
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
 });

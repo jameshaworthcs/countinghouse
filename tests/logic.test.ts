@@ -320,6 +320,144 @@ describe('store, balances and analytics', () => {
     expect(engine.gaps('card')).toEqual([{ from: '2026-04-03', to: '2026-05-02', difference: 20 }]);
   });
 
+  it('counts a late-posting row from a balance-less activity export after the statement close it missed', async () => {
+    await store.setAccounts([...store.accounts, acct('card', 'credit_card')]);
+    const on = (importId: string) => ({ source: { importId } });
+    const snap = (id: string, importId: string, date: string, balance: number, kind: 'statement' | 'screenshot' = 'statement') => ({ id, accountId: 'card', date, balance, currency: 'GBP', kind, ...on(importId), createdAt: stamp });
+    const [s1, shot, s2, csv, s3] = ['imp_20260416_000000_1111', 'imp_20260501_000000_2222', 'imp_20260516_000000_3333', 'imp_20260601_000000_4444', 'imp_20260616_000000_5555'];
+    // Statements on 15 Apr (-400) and 15 May (-310), with a mid-cycle screenshot on 1 May (-120).
+    await store.addTransactions(
+      [
+        tx('card', '2026-04-20', 400, 'CARD PAYMENT', on(s2)),
+        tx('card', '2026-04-25', -120, 'EXAMPLE GROCER', on(s2)),
+        tx('card', '2026-05-10', -190, 'EXAMPLE TRAVEL', on(s2)),
+        // Activity CSV (no closing balance) imported after s2: a purchase made on 15 May that
+        // posted in the next cycle, plus later purchases in May.
+        tx('card', '2026-05-15', -33.4, 'EXAMPLE CAB', on(csv)),
+        tx('card', '2026-05-18', -15, 'EXAMPLE CAFE', on(csv)),
+        tx('card', '2026-05-22', -25, 'CORNER SHOP', on(csv)),
+      ],
+      'test',
+    );
+    await store.addBalances(
+      [
+        snap('bal_0000000000000e01', s1, '2026-04-15', -400),
+        snap('bal_0000000000000e02', shot, '2026-05-01', -120, 'screenshot'),
+        snap('bal_0000000000000e03', s2, '2026-05-15', -310),
+      ],
+      'test',
+    );
+    // Before the next statement arrives: no gap, 15 May closes at -310, and the -33.40 row is
+    // counted from 16 May rather than dropped from the running balance.
+    let engine = new BalanceEngine(store);
+    expect(engine.gaps('card')).toEqual([]);
+    expect(engine.balanceOn('card', '2026-05-15')!.value).toBe(-310);
+    expect(engine.openingOn('card', '2026-05-16')!.value).toBe(-310);
+    expect(engine.balanceOn('card', '2026-05-16')!.value).toBe(-343.4);
+    expect(engine.balanceOn('card', '2026-05-22')!.value).toBe(-383.4);
+
+    // Once the next statement arrives (deduplicating the CSV rows, so source.importId stays csv),
+    // both periods still reconcile with no gap.
+    await store.addBalances([snap('bal_0000000000000e04', s3, '2026-06-15', -383.4)], 'test');
+    engine = new BalanceEngine(store);
+    expect(engine.gaps('card')).toEqual([]);
+    expect(engine.balanceOn('card', '2026-06-15')!.value).toBe(-383.4);
+  });
+
+  it('guards non-statement late-posting shifts against repairs, stray duplicates, older rows and ties', async () => {
+    await store.setAccounts([...store.accounts, acct('card', 'credit_card')]);
+    const on = (importId: string) => ({ source: { importId } });
+    const close = (id: string, importId: string, date: string, balance: number) => ({ id, accountId: 'card', date, balance, currency: 'GBP', kind: 'statement' as const, ...on(importId), createdAt: stamp });
+    const [s1, s2, csvA, csvB] = ['imp_20260416_000000_a111', 'imp_20260516_000000_a222', 'imp_20260601_000000_a333', 'imp_20260602_000000_a444'];
+
+    // 1. Repair CSV: statement s2 was missing -30 on 13 May, so csvA adding it fixes the gap instead of shifting.
+    await store.addBalances([close('bal_0000000000000f01', s1, '2026-04-15', -100), close('bal_0000000000000f02', s2, '2026-05-15', -150)], 'test');
+    await store.addTransactions([tx('card', '2026-05-05', -20, 'SHOP A', on(s2)), tx('card', '2026-05-13', -30, 'SHOP B', on(csvA)), tx('card', '2026-05-20', -10, 'SHOP C', on(csvA))], 'test');
+    let engine = new BalanceEngine(store);
+    expect(engine.gaps('card')).toEqual([]);
+    expect(engine.balanceOn('card', '2026-05-20')!.value).toBe(-160);
+
+    // 2. An import with no rows after the close does not shift (e.g. an accidental duplicate screenshot).
+    await store.setAccounts([...store.accounts, acct('card2', 'credit_card')]);
+    await store.addBalances([
+      { id: 'bal_0000000000000f03', accountId: 'card2', date: '2026-04-15', balance: -100, currency: 'GBP', kind: 'statement', ...on(s1), createdAt: stamp },
+      { id: 'bal_0000000000000f04', accountId: 'card2', date: '2026-05-15', balance: -120, currency: 'GBP', kind: 'statement', ...on(s2), createdAt: stamp },
+    ], 'test');
+    await store.addTransactions([tx('card2', '2026-05-05', -20, 'SHOP A', on(s2)), tx('card2', '2026-05-14', -15, 'STRAY COPY', on(csvA))], 'test');
+    expect(new BalanceEngine(store).gaps('card2')).toEqual([{ from: '2026-04-15', to: '2026-05-15', difference: 15 }]);
+
+    // 3. A row more than LATE_POSTING_DAYS before the close does not shift even with rows after the close.
+    await store.setAccounts([...store.accounts, acct('card3', 'credit_card')]);
+    await store.addBalances([
+      { id: 'bal_0000000000000f05', accountId: 'card3', date: '2026-04-15', balance: -100, currency: 'GBP', kind: 'statement', ...on(s1), createdAt: stamp },
+      { id: 'bal_0000000000000f06', accountId: 'card3', date: '2026-05-15', balance: -120, currency: 'GBP', kind: 'statement', ...on(s2), createdAt: stamp },
+    ], 'test');
+    await store.addTransactions([tx('card3', '2026-05-05', -20, 'SHOP A', on(s2)), tx('card3', '2026-05-07', -15, 'OLDER ROW', on(csvA)), tx('card3', '2026-05-20', -10, 'LATER ROW', on(csvA))], 'test');
+    expect(new BalanceEngine(store).gaps('card3')).toEqual([{ from: '2026-04-15', to: '2026-05-15', difference: 15 }]);
+
+    // 4. Two post-close exports whose combined rows close the gap both shift; an ambiguous tie does not.
+    await store.setAccounts([...store.accounts, acct('card4', 'credit_card')]);
+    await store.addBalances([
+      { id: 'bal_0000000000000f07', accountId: 'card4', date: '2026-04-15', balance: -100, currency: 'GBP', kind: 'statement', ...on(s1), createdAt: stamp },
+      { id: 'bal_0000000000000f08', accountId: 'card4', date: '2026-05-15', balance: -120, currency: 'GBP', kind: 'statement', ...on(s2), createdAt: stamp },
+    ], 'test');
+    await store.addTransactions(
+      [
+        tx('card4', '2026-05-05', -20, 'SHOP A', on(s2)),
+        tx('card4', '2026-05-15', -12, 'LATE A', on(csvA)),
+        tx('card4', '2026-05-19', -5, 'NEXT A', on(csvA)),
+        tx('card4', '2026-05-15', -8, 'LATE B', on(csvB)),
+        tx('card4', '2026-05-20', -6, 'NEXT B', on(csvB)),
+      ],
+      'test',
+    );
+    engine = new BalanceEngine(store);
+    expect(engine.gaps('card4')).toEqual([]);
+    expect(engine.balanceOn('card4', '2026-05-20')!.value).toBe(-151);
+
+    // Ambiguous tie: both exports add -10 while the statement itself is short by -10 (so gap is +10, matching either alone).
+    await store.setAccounts([...store.accounts, acct('card5', 'credit_card')]);
+    await store.addBalances([
+      { id: 'bal_0000000000000f09', accountId: 'card5', date: '2026-04-15', balance: -100, currency: 'GBP', kind: 'statement', ...on(s1), createdAt: stamp },
+      { id: 'bal_0000000000000f0a', accountId: 'card5', date: '2026-05-15', balance: -130, currency: 'GBP', kind: 'statement', ...on(s2), createdAt: stamp },
+    ], 'test');
+    await store.addTransactions(
+      [
+        tx('card5', '2026-05-05', -20, 'SHOP A', on(s2)),
+        tx('card5', '2026-05-15', -10, 'TIE A', on(csvA)),
+        tx('card5', '2026-05-19', -5, 'NEXT A', on(csvA)),
+        tx('card5', '2026-05-15', -10, 'TIE B', on(csvB)),
+        tx('card5', '2026-05-20', -6, 'NEXT B', on(csvB)),
+      ],
+      'test',
+    );
+    expect(new BalanceEngine(store).gaps('card5')).toEqual([{ from: '2026-04-15', to: '2026-05-15', difference: 10 }]);
+
+    // 5. One multi-month export crossing two consecutive statement closes shifts each close's late row cleanly.
+    await store.setAccounts([...store.accounts, acct('card6', 'credit_card')]);
+    const s0 = 'imp_20260316_000000_a000';
+    await store.addBalances([
+      { id: 'bal_0000000000000f0b', accountId: 'card6', date: '2026-03-15', balance: -100, currency: 'GBP', kind: 'statement', ...on(s0), createdAt: stamp },
+      { id: 'bal_0000000000000f0c', accountId: 'card6', date: '2026-04-15', balance: -120, currency: 'GBP', kind: 'statement', ...on(s1), createdAt: stamp },
+      { id: 'bal_0000000000000f0d', accountId: 'card6', date: '2026-05-15', balance: -165, currency: 'GBP', kind: 'statement', ...on(s2), createdAt: stamp },
+    ], 'test');
+    await store.addTransactions(
+      [
+        tx('card6', '2026-04-01', -20, 'SHOP 1', on(s1)),
+        tx('card6', '2026-04-15', -15, 'LATE 1', on(csvA)),
+        tx('card6', '2026-05-01', -30, 'SHOP 2', on(s2)),
+        tx('card6', '2026-05-15', -25, 'LATE 2', on(csvA)),
+        tx('card6', '2026-05-20', -10, 'SHOP 3', on(csvA)),
+      ],
+      'test',
+    );
+    engine = new BalanceEngine(store);
+    expect(engine.gaps('card6')).toEqual([]);
+    expect(engine.balanceOn('card6', '2026-04-15')!.value).toBe(-120);
+    expect(engine.balanceOn('card6', '2026-05-15')!.value).toBe(-165);
+    expect(engine.balanceOn('card6', '2026-05-20')!.value).toBe(-200);
+  });
+
   it('values market accounts from valuations plus contributions', async () => {
     await store.addBalances([{ id: 'bal_0000000000000001', accountId: 'isa', date: '2026-06-30', balance: 10_000, currency: 'GBP', kind: 'screenshot', source: {}, createdAt: stamp }], 'test');
     await store.addTransactions([tx('isa', '2026-07-15', 500, 'Contribution', { category: 'contribution' }), tx('isa', '2026-07-20', -4, 'Platform fee', { category: 'investment-fee' })], 'test');
