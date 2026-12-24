@@ -3494,3 +3494,144 @@ to date never falls and reaches the cost, that charges and disposals add up and 
 when an asset leaves, that each period recognises its part of a cover and each period end carries
 exactly what is not recognised yet, and that over generated rows every period balances and K is capital
 and reserves.
+
+## 23. The Planning Lab (`shared/planning-lab/`, `analytics/planning.ts`)
+
+Four what-ifs over your own figures: a scenario is a temporary layer over your data and assumptions,
+worked out in the browser by pure functions. Nothing is stored. Every tab says it is arithmetic on
+assumptions, not financial or tax advice.
+
+### Where it starts (`GET /api/planning/defaults`)
+
+Your own accounts only; a company's never reach it (`tests/company-scope.test.ts`).
+
+- **Tax:** pay is the salary in Settings, else a document's taxable pay with the contributions taken
+  before tax added back. Other income and contributions are the last tax year's when its documents cover
+  its pay in full, else this year's so far. Allowance carried forward is §11's; a year not known gives
+  nothing.
+- **Drawdown:** balances by wrapper today; what is paid in and spent, the last 12 covered months (else the
+  last 3) (§3); the return, its range, volatility and charges, those of your market and pension accounts
+  as one portfolio (§4), with a cash ISA in it at its interest and no volatility. With nothing invested,
+  the general assumptions. The State Pension and final-salary income are §7's.
+- **Lifetime ISA:** its value, your payments and bonuses. Recorded bonuses under 80% of the bonus rate on
+  the payments mean some came inside a transfer: then all that went in is split by the rate.
+- **Debt:** mortgages, loans and cards you owe on, with §4's rate and payment (else a card's minimum).
+  Student loans are left out. Cash is what is accessible now less cards. Essential spending is housing,
+  bills, health and education, with groceries, travel to work, childcare, insurance, tax and debt payments,
+  without the gym.
+- Choices, not forecasts: the plan runs to 95, £200 more a month, and 10% of a mortgage free of an early
+  repayment charge each year. Each is a field you can change.
+
+### Tax and taper (`planning-lab/tax.ts`)
+
+One year's outcome is `computeTax` (§20) on the figures given, with:
+
+- **Your pension contribution** P: by salary sacrifice, pay for tax and National Insurance is pay − P; by net
+  pay, pay for tax only; by relief at source, the bands are widened by P and it costs you P less basic-rate
+  relief on what counts. A sacrifice or net-pay contribution is at most the pay.
+- **National Insurance:** Class 1 on a twelfth of the pay after a sacrifice, twelve times (§17); Class 4 on
+  profits.
+- **Student loan:** as a return works it out, on pay after a sacrifice (before net-pay contributions).
+- **Child Benefit:** the weekly rates (`CHILD_BENEFIT_RATES`) for the weeks whose Monday is in the year.
+- **By kind of income:** the lines of the liability. Before 2027/28, and in Scotland, property income is the
+  top slice of the income it is taxed with, the personal allowance going against the rest first.
+- **The pension allowance:** threshold income = income − relief-at-source contributions + pay sacrificed;
+  adjusted income = income + net-pay contributions + pay sacrificed + the employer's. The taper, the carry
+  forward (earliest first) and the money purchase allowance are §11's. What nothing covers is charged as
+  the top slice of taxable income at the rates pay has (FA 2004 s227).
+- **Take-home** = income received + Child Benefit − your contribution's cost − gifts − everything taken.
+  **Kept altogether** = take-home + what went into the pension, yours and the employer's.
+
+**Marginal rate.** Between two levels of pay, the change in what is taken ÷ the change in pay, with the
+student loan and Child Benefit charge before their rounding to whole pounds. The axis is cut at every £1,000
+and at each threshold of the year with the scenario's other income in place; a step whose rate falls between
+its neighbours' is cut where the two would meet. Stretches with the same rate (within 0.15 points, part by
+part) are one. For a contribution, the same with the sign changed: what each pound paid in saves.
+
+**Out of a threshold:** adjusted net income less the threshold, in whole pounds up, as a contribution made
+the same way; its cost is the fall in take-home. Not offered when the pay cannot cover it.
+
+**2026/27 against 2027/28:** the same inputs under each year's rows of `uk.ts`. Where a row is not set yet
+(the Scottish bands, student loan thresholds, Child Benefit), the year before stands and the page says so.
+
+### Drawdown (`planning-lab/drawdown.ts`)
+
+Year by year from today's age, in future pounds; today's money = ÷ (1+π)^t. With G the year's growth after
+charges and i the interest on cash:
+
+- **While you work:** each wrapper V ← V·G + c·(1+γ_c)^t·Σ_{k=1…12} G^(k/12), c the monthly payment. A
+  Lifetime ISA's payments stop at 50 and have the bonus added, within the year's limit. Pay, tax on it and
+  a State Pension drawn early are not counted.
+- **Each retired year,** at its start, spending S·(1+π)^t is met in this order until it is covered:
+  1. the State Pension, SP·(1+g_sp)^t for the part of the year it is paid, and any other pension;
+  2. the steps of the order chosen (below); each is drawn only as far as it is needed, so that what is
+     drawn less the year's tax is the spending.
+- **Savings steps:** general investments up to the gain the year's capital gains exemption covers, cash, the
+  rest of them, ISAs, and from 60 a Lifetime ISA.
+- **Before a pension opens** (`pensionAccessDate`: 55, or 57 for anyone who reaches 55 on or after 6 April
+  2028) only those. After, by the order chosen: taxed pension to the top of the basic rate, then savings,
+  then more pension; taxed pension to the personal allowance, then the same; savings first; pension first.
+  A year counts a pension or Lifetime ISA as open when it is open as the year begins.
+- **Tax-free cash:** a quarter of each withdrawal, or in stages (flexi-access): taxed income up to the
+  personal allowance, then tax-free cash from moving pension into drawdown, then taxed income. Both stop at
+  the Lump Sum Allowance less what was already taken, in pounds of the day: it does not rise with prices.
+- **Tax:** `computeTax` on the pensions, the taxed withdrawals, the interest and dividends on what cash and
+  general investments held as the year began, and the gains sold (a sale takes its share of the cost). Its
+  bands rise with inflation, or stay in pounds, as chosen. The rates are each tax year's.
+- **Short:** what no step covers. **Locked:** short while a pension you hold is not open yet.
+- What is left grows by G; pensions over the spending go into cash.
+
+**The central path** has G = e^m·(1−f), the median (§5). **The range** is 400 paths from a fixed seed
+(mulberry32): each draws its mean return once from N(μ, δ), δ as in §6, then each year
+G = e^(m + s·z)·(1−f). The band is the 10th to 90th percentile of the total, in today's money; "paths that
+last" is the share never short. A simulated year is funded to within £10.
+
+With nothing drawn, the central path is `momentPath`'s mean when σ = 0 (to the penny) and its median of a
+lump sum, and the simulated percentiles are its band's.
+
+### Lifetime ISA (`planning-lab/lisa.ts`)
+
+- Today's value is split into your own money with its growth, and the bonus with its growth, by what was
+  paid in of each. Both grow at the median return after charges; payments go on monthly until 50.
+- **Charge** = the withdrawal × the rate for its day (`lisaWithdrawalChargeOn`), to the penny: nothing on a
+  first home at or under the cap or from 60; 20% on one over it from 29 October 2026, 25% before; 25%
+  otherwise. It takes the bonus part first, then your own.
+- With a bonus of a quarter of what you paid, 25% of it all is the bonus part and 6.25% of your own; 20% of
+  it all is exactly the bonus part. So over the cap it leaves what the same payments in an ISA would have.
+- **What the cap costs:** the charge on the day you buy; a home a pound over it costs the cap plus that.
+- **To 60:** today's value grown to 60, against (1 − charge) of it grown the same way in an ISA; both ÷ (1+π)^years.
+
+### Debts (`planning-lab/debt.ts`)
+
+Month by month in whole pence, for at most 50 years:
+
+- Interest: a mortgage's yearly rate ÷ 12; a card's or loan's APR as (1+r)^(1/12) − 1.
+- Each debt gets its own payment. Then the extra, with the payments of debts already cleared, goes on one
+  debt at a time: the dearest first (avalanche) or the least owed first (snowball). "As you pay now" does
+  neither.
+- **Early repayment charge** e, while it lasts: extra within the free share of the balance at the start of
+  each 12 months is free; past it, x of the extra takes x/(1+e) off the debt, the rest being the charge.
+- **Saved** = interest as now − interest − charges. Not given when a payment never clears its debt.
+- **Overpay or invest:** over the months the debt would take as now, for the same money each month. Overpaying
+  puts the whole payment in an ISA once the debt is gone; investing puts the extra in all along. They are
+  compared at the end, at the ISA's median return after charges, and at its low and high returns. The return
+  at which they match is found by bisection: with no charge, the debt's own effective yearly rate.
+
+### Runway
+
+Months = cash ÷ (spending + the rise in mortgage payments − income still coming in). Income falls by the
+share chosen. A rise in rates puts a mortgage's payment up to what clears it over the same months. Also at
+essential spending. "Covered" when income meets it all.
+
+### Links
+
+A tab's inputs as query parameters. The address holds only what differs from where it started (and only the
+tab in privacy mode); "Copy scenario link" holds them all. A value outside its field's bounds is ignored.
+Neither holds a name or a date of birth, and debts are named from your own data or by their kind.
+
+**Tested** (`tests/planning.test.ts`, `tests/planning-ui.test.ts`): the outcome against `computeTax` for
+generated incomes, each kind adding up to the penny; the taper's zones and rates; the drawdown against
+`momentPath`; every retired year's sources, tax and shortfall adding up to its spending, no pension before
+it opens and no more than the Lump Sum Allowance; the 20% and 25% charges by hand; every pound of a payoff
+accounted for; the overpay break-even; links there and back; and the page's markup, for a readable figure
+or an unnamed field.

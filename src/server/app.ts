@@ -33,6 +33,7 @@ import { authRoutes } from './routes/auth';
 import { dataRoutes } from './routes/data';
 import { documentRoutes, importRoutes } from './routes/imports';
 import { jobRoutes } from './routes/jobs';
+import { planningRoutes } from './routes/planning';
 import { proposalRoutes } from './routes/proposals';
 import { recordRoutes } from './routes/records';
 import { receiptRoutes } from './routes/receipts';
@@ -258,6 +259,7 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
   app.route('/api/ask', askRoutes(ctx));
   app.route('/api/feeds', feedRoutes(ctx));
   app.route('/api/earmarks', earmarkRoutes(ctx));
+  app.route('/api/planning', planningRoutes(ctx));
   app.route('/api/documents', documentRoutes(ctx));
   app.route('/api', dataRoutes(ctx));
   app.route('/api', companyBookRoutes(ctx));
