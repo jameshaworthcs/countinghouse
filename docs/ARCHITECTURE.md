@@ -852,7 +852,7 @@ figures are in [FORMULAS.md](FORMULAS.md) §9, "Live readings", and §12, "Paid 
     don't sort.
 - Clicking the sidebar link of the page you're on keeps its address (filters, sort) and scrolls it
   back to the top, as does any inner list marked `data-scroll-top`.
-- Pages: Overview, Accounts (+ detail), Transactions (virtualised), Spending (+ To categorise), Projections,
+- Pages: Overview, Accounts (+ detail), Transactions (virtualised), Spending (+ To categorise), Projections, Planning,
   Investments & pensions, Tax year (Allowances, Pay, Self Assessment prep), Assumptions & research,
   Import (+ Review), Agent sessions (+ one session; the sidebar says how many are running),
   Settings, Login.
