@@ -13,7 +13,9 @@ and [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md) before touching data or schemas.
 - `npm run dev`: demo data, API on :4760 (tsx watch), UI on :4761 (Vite, proxies `/api`). Point
   it elsewhere with `FINANCE_DATA_DIR`; data tracked in git (the real `data/`) needs a login.
 - Visual check of every page (light, dark and mobile), starting with the sign-in:
-  - It fails on any console error, or if signing in bounces back to the form.
+  - It fails on any console error, or if signing in bounces back to the form; on a page wider than
+    the screen, or an amount cut off at an edge; on an amount still readable in privacy mode (not
+    blurred, and not marked `data-public`); and on any critical or serious axe-core violation.
   - Look at the PNGs in `screens/`, don't just count them.
   - Run the demo with a throwaway login, so the sign-in is exercised:
     ```bash

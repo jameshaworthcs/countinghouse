@@ -999,6 +999,17 @@ no document gives one (FORMULAS.md §2, and §9, "After the last valuation"). Ap
   - No amount or account number is ever in it, in privacy mode or out: it is given names and ids only, and
     an amount or a long number inside a name (a file's, a proposal's title) is taken out (`safeName`).
   - An open dialog keeps the key: ⌘K does nothing until it is closed.
+- **`npm run screens`** opens every page light, dark and on a 390px phone, saves a picture of each, and
+  fails on a page that:
+  - logs an error or never finishes loading;
+  - is wider than the screen asked for, or cuts an amount off at the edge of a box;
+  - leaves an amount readable in privacy mode: text, a field, a list's options, a chart's labels, a hover
+    title or a name for screen readers, unless it is blurred or marked `data-public`;
+  - has an accessibility problem axe-core calls critical or serious.
+
+  It also works the palette by keyboard, and checks that an import waits for all its editors. What it asks
+  of a page is in `scripts/page-checks.ts`. It finds its pages from the data being served, so it runs on
+  the sparse demo too.
 - Clicking the sidebar link of the page you're on keeps its address (filters, sort) and scrolls it
   back to the top, as does any inner list marked `data-scroll-top`.
 - Pages: Overview, Accounts (+ detail), Transactions (virtualised), Spending (+ To categorise), Projections,
