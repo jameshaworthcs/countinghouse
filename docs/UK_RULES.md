@@ -63,6 +63,10 @@ Other parameters:
   - from 2024/25, it starts above £60,000 of adjusted net income, at 1% of the benefit for every
     £200, reaching the full benefit at £80,000;
   - before that, £50,000 and £60,000.
+- **Child Benefit** (`CHILD_BENEFIT_RATES` in `src/shared/planning-lab/tax.ts`, used only by the Planning Lab):
+  a week, £26.05 for the eldest or only child and £17.25 for each other in 2025/26; £27.05 and £17.90 in
+  2026/27. A tax year counts the weeks whose Monday falls in it. 2027/28's are not in the table until HMRC
+  publishes them, so 2026/27's stand and the page says so.
 - **Trading and property allowances:** £1,000 each (from 2017/18). Gross trading income above
   £1,000 must be reported; above £2,500 you must register for Self Assessment.
 - **Capital gains:**
@@ -1251,7 +1255,7 @@ Checked 29 September 2026:
 - GOV.UK, [Pension schemes rates and allowances](https://www.gov.uk/government/publications/rates-and-allowances-pension-schemes/pension-schemes-rates) and [Work out your tapered annual allowance](https://www.gov.uk/guidance/pension-schemes-work-out-your-tapered-annual-allowance)
 - GOV.UK, [Individual Savings Accounts](https://www.gov.uk/individual-savings-accounts), [Lifetime ISA](https://www.gov.uk/lifetime-isa) and [withdrawing from a Lifetime ISA](https://www.gov.uk/lifetime-isa/withdrawing-money-from-your-lifetime-isa)
 - GOV.UK, [First Time Buyer ISA: consultation](https://www.gov.uk/government/consultations/first-time-buyer-isa-consultation/first-time-buyer-isa-consultation)
-- GOV.UK, [High Income Child Benefit Charge](https://www.gov.uk/child-benefit-tax-charge)
+- GOV.UK, [High Income Child Benefit Charge](https://www.gov.uk/child-benefit-tax-charge) and [Child Benefit rates and allowances](https://www.gov.uk/government/publications/rates-and-allowances-tax-credits-child-benefit-and-guardians-allowance/tax-credits-child-benefit-and-guardians-allowance)
 - GOV.UK, [Tax on savings interest: how much is tax-free](https://www.gov.uk/apply-tax-free-interest-on-savings/how-much-is-tax-free)
 - GOV.UK, [Tax-free allowances on property and trading income](https://www.gov.uk/guidance/tax-free-allowances-on-property-and-trading-income)
 - GOV.UK, [Capital Gains Tax: work out if you need to pay](https://www.gov.uk/capital-gains-tax/work-out-need-to-pay) and [allowances](https://www.gov.uk/capital-gains-tax/allowances)

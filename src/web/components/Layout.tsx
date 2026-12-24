@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Building2, ChartPie, Eye, EyeOff, HandCoins, Landmark, LayoutDashboard, Library, LogOut, Menu, MessageCircleQuestion, Monitor, Moon, ScrollText, Settings, Sun, Telescope, TrendingUp, Upload, Wallet, X } from 'lucide-react';
+import { ArrowLeftRight, Building2, ChartPie, Eye, EyeOff, HandCoins, Landmark, LayoutDashboard, Library, LogOut, Menu, MessageCircleQuestion, Monitor, Moon, ScrollText, Settings, SlidersHorizontal, Sun, Telescope, TrendingUp, Upload, Wallet, X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
@@ -23,6 +23,7 @@ const NAV: { to: string; label: string; icon: ReactNode; end?: boolean }[] = [
   { to: '/transactions', label: 'Transactions', icon: <ArrowLeftRight className="size-[18px]" /> },
   { to: '/spending', label: 'Spending', icon: <ChartPie className="size-[18px]" /> },
   { to: '/projections', label: 'Projections', icon: <Telescope className="size-[18px]" /> },
+  { to: '/planning', label: 'Planning', icon: <SlidersHorizontal className="size-[18px]" /> },
   { to: '/investments', label: 'Investments & pensions', icon: <TrendingUp className="size-[18px]" /> },
   { to: '/tax', label: 'Tax year', icon: <Landmark className="size-[18px]" /> },
   { to: '/assumptions', label: 'Assumptions & research', icon: <Library className="size-[18px]" /> },

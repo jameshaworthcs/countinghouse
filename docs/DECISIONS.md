@@ -4108,3 +4108,19 @@ has a test of the case it gave.
 - **The salary and dividend model reads only what is typed in**, so no personal record meets a company's.
 - **Company Ask is apart from Ask**: its own tools, scope, conversations, prose+list figure checker,
   and task in Settings. Dual-direction canaries prove personal and company data cannot cross.
+
+## 2026-12-24: The Planning Lab after its review
+
+- **In privacy mode a page says the same of anyone.** Blurring amounts was not enough: a note shown only in
+  the allowance taper, a range slider's thumb position, an axis ending at your pay, the bend/length of a
+  chart, or the day you turn 60 each gave a figure away. What depends on yours is hidden or not said, and
+  personal-shape charts and range sliders are not drawn in privacy mode.
+- **A mortgage payment is not spending that grows.** A projection takes what a period spent on the mortgage
+  out of its spending and pays what you usually pay, in the same pounds, until the mortgage is cleared.
+- **The usual payment is the middle month's**, not an average over 3 months: a first month of data, or a lump
+  sum, no longer changes it. None recorded is asked for, not taken as nothing.
+- **What comes once is not a rate.** A savings allowance that falls by £500 costs £100 or £200 at a point,
+  which is said beside the marginal rates and is in none of them.
+- **A student loan is on payroll's pay or the return's income, whichever is more.** Only a salary sacrifice
+  lowers what payroll takes it on; the return's rule for contributions with relief matters past that.
+- **Child Benefit weekly rates live in `src/shared/uk.ts`** alongside all other dated UK tax-year tables.

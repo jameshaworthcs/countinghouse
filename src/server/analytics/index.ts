@@ -28,6 +28,7 @@ import { captureList } from './capture';
 import { termsAlerts } from './terms';
 import { monthlyChecklist } from './monthly';
 import { MonthContext } from './month';
+import { planningDefaults } from './planning';
 import { projections, type ProjectionOptions } from './projections';
 import { detectRecurring } from './recurring';
 import { selfAssessment, selfAssessmentAlerts } from './selfassessment';
@@ -143,6 +144,11 @@ export class Analytics {
 
   projections(opts: ProjectionOptions) {
     return this.cached(`proj:${JSON.stringify(opts)}:${today()}`, () => projections(this.store, this.engine, opts));
+  }
+
+  /** Where the Planning Lab starts (docs/FORMULAS.md §23): your own figures and assumptions, never a company's. */
+  planning() {
+    return this.cached(`planning:${today()}`, () => planningDefaults(this.store, this.engine, { allowances: (ty) => this.allowances(ty), investments: () => this.investments(), coverage: this.coverageIndex }, today()));
   }
 
   allowances(taxYear?: string) {

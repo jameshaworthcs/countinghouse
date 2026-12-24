@@ -14,6 +14,7 @@ const Transactions = lazy(() => import('./pages/Transactions'));
 const Spending = lazy(() => import('./pages/Spending'));
 const Categorise = lazy(() => import('./pages/Categorise'));
 const Projections = lazy(() => import('./pages/Projections'));
+const Planning = lazy(() => import('./pages/Planning'));
 const Investments = lazy(() => import('./pages/Investments'));
 const TaxYear = lazy(() => import('./pages/TaxYear'));
 const Import = lazy(() => import('./pages/Import'));
@@ -87,6 +88,7 @@ const router = createBrowserRouter([
           { path: 'spending', element: page(<Spending />) },
           { path: 'spending/categorise', element: page(<Categorise />) },
           { path: 'projections', element: page(<Projections />) },
+          { path: 'planning', element: page(<Planning />) },
           { path: 'investments', element: page(<Investments />) },
           { path: 'tax', element: page(<TaxYear />) },
           { path: 'tax/:tab', element: page(<TaxYear />) },

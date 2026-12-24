@@ -1459,3 +1459,13 @@ export function employerNiFor(ty: TaxYear): (typeof EMPLOYER_NI_RULES)[number] |
  */
 export const DIRECTOR_NI_LIMITS: readonly { from: number; primaryThreshold: number; upperEarningsLimit: number }[] = [{ from: 2024, primaryThreshold: 12_570, upperEarningsLimit: 50_270 }];
 export const directorNiLimitsFor = (ty: TaxYear): (typeof DIRECTOR_NI_LIMITS)[number] | undefined => DIRECTOR_NI_LIMITS.filter((r) => r.from <= ty.startYear).at(-1);
+
+/**
+ * Child Benefit weekly rates (eldest or only child and each other child), by tax year start
+ * (GOV.UK, "Rates and allowances: tax credits, Child Benefit and Guardian's Allowance"; SI 2026/232).
+ * 2027/28 rates are not yet enacted, so the latest row stands in and callers note this.
+ */
+export const CHILD_BENEFIT_RATES: readonly { from: number; eldest: number; other: number }[] = [
+  { from: 2025, eldest: 26.05, other: 17.25 },
+  { from: 2026, eldest: 27.05, other: 17.9 },
+];

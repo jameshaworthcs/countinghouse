@@ -144,6 +144,11 @@ async function main() {
     ['spending-categorise-payees', '/spending/categorise#payees'],
     ['spending-categorise-guesses', '/spending/categorise#guesses'],
     ['projections', '/projections'],
+    // The Planning Lab's tabs: a high earner in the allowance taper, retiring before a pension opens, a home over the LISA cap, and three debts.
+    ['planning-tax', '/planning?tab=tax'],
+    ['planning-drawdown', '/planning?tab=drawdown&stop=55'],
+    ['planning-lisa', '/planning?tab=lisa&price=475000'],
+    ['planning-debt', '/planning?tab=debt&debts=m_184000_4.6_1180_3_10_2029-06-30~c_3200_24.9_120_0_0~l_7400_7.2_260_0_0'],
     ['investments', '/investments'],
     ['tax', '/tax'],
     ['tax-pay', '/tax/pay'],
