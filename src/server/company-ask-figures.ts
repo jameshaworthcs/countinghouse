@@ -147,10 +147,10 @@ const stepWith = (s: AskStep, values: object): AskStep => ({ ...s, resultText: J
 
 // ─── The answer's words ──────────────────────────────────────────────────────────────────────────────
 
-/** Amounts of money in words: after a pound sign or GBP, before "pounds", or with pence. */
-const AMOUNTS = /(?:£|\bGBP)\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|m|bn|thousand|million|billion)\b)?|\b\d[\d,]*(?:\.\d+)?\s?(?:pounds|GBP)\b|(?<![\d.,£])\d[\d,]*\.\d{2}(?![\d%]|\s?(?:%|per cent|percent))/gi;
-/** As the reader takes it: "1,101.75 pounds" is £1,101.75. */
-const asPounds = (amount: string) => `£${amount.replace(/£|GBP|pounds/gi, '').trim()}`;
+/** Amounts of money in words: after a pound sign or GBP (including signed/bracketed), before "pounds", with pence, comma-grouped, or scaled (k/m/bn). */
+const AMOUNTS = /(?:£|\bGBP)\s?[-−(]?\d(?:[\d,]*\d)?(?:\.\d+)?\)?(?:\s?(?:k|m|bn|thousand|million|billion)\b)?|\b\d(?:[\d,]*\d)?(?:\.\d+)?\s?(?:pounds|GBP)\b|(?<![\d.,£-])\d(?:[\d,]*\d)?\.\d{2}(?![\d%]|\s?(?:%|per cent|percent))|(?<![\d.,£-])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d%]|\s?(?:%|per cent|percent|shares?|units?|days?|months?|years?|employees?|returns?))|(?<![\d.,£a-z-])\d+(?:\.\d+)?\s?(?:k|m|bn)\b/gi;
+/** As the reader takes it: "1,101.75 pounds" or "£(987,654)" is £1,101.75 / £987,654. */
+const asPounds = (amount: string) => `£${amount.replace(/£|GBP|pounds|[-−()]/gi, '').trim()}`;
 const plain = (amount: string) => asPounds(amount).replace(/,/g, '').replace(/\.00$/, '').toLowerCase();
 
 /** The amounts in an answer's words that no tool gave (whichever way round) and the questions did not name: each once, as written. */

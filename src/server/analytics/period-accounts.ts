@@ -302,7 +302,7 @@ export function periodAccounts({ src, company, engine, today, period: wanted, le
       if (k !== undefined) cap.reserve.prior = k - wasCap.shareCapital.whole - wasCap.sharePremium.whole - wasCap.otherReserves.whole;
     }
     // Its profit and loss is in these books when the books reach its first day.
-    const inBooks = prior.start >= (books.ledgerFrom ?? books.incorporatedOn);
+    const inBooks = prior.start >= (books.ledgerFrom ?? books.incorporatedOn) && openings.every((j) => j.date <= prior.start);
     if (inBooks) {
       for (const l of profitAndLoss.lines) l.prior = was.profitAndLoss.lines.find((x) => x.line === l.line)!.amount;
       profitAndLoss.prior = { profitBeforeTax: was.profitAndLoss.profitBeforeTax, tax: was.profitAndLoss.tax, profit: was.profitAndLoss.profit };

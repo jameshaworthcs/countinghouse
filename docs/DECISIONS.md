@@ -4075,3 +4075,25 @@ has a test of the case it gave.
   already-imported rows sit collapsed; laptop widths give rows the full table while
   wide viewports (≥1440px) put the server-rendered PDF page viewer beside two-line
   rows, with `Commit & next`, arrival-paused `⌘Enter` and list-scoped `j`/`k`.
+
+## 2026-12-24: Company books, phase 2: VAT schemes, iXBRL, dividends, Company Ask
+
+- **A VAT return follows the scheme of its own period** (`vat.schemeHistory`), so a change of scheme
+  leaves earlier returns as they were. A change that would alter a filed VAT return is refused (`422`)
+  until the owner confirms each affected period; an agent's proposal never can.
+- **The flat rate's limited cost test and £230,000 limit warn, and never change the rate.** The books
+  cannot tell which goods are relevant goods. The scheme's gain is offered as a journal, not posted,
+  and excluded from the £230,000 exit test. Under standard accounting, advance payments follow VATA 1994
+  s6(4) (earlier of payment or invoice date).
+- **An error in an earlier period is a journal in the period it was found**, naming the period it
+  corrects. Filed accounts and the lock stay; the next accounts restate the comparatives and opening
+  reserves.
+- **The iXBRL file is written by our own code, with no dependency**, from the filing sheet's figures,
+  including HMRC check 3312 tags (`LegalFormEntity`, `DescriptionPrincipalActivities`). What the books
+  do not hold is unknown, never £0, and is refused until the comparative is known. It is sent nowhere.
+- **A dividend declared posts nothing**: its payment or a journal does. Reserves are judged after
+  estimated Corporation Tax not yet posted (CA 2006 s836); while tax is unknown, board minutes do not
+  say the board was satisfied.
+- **The salary and dividend model reads only what is typed in**, so no personal record meets a company's.
+- **Company Ask is apart from Ask**: its own tools, scope, conversations, prose+list figure checker,
+  and task in Settings. Dual-direction canaries prove personal and company data cannot cross.

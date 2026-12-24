@@ -415,7 +415,22 @@ describe('through the app', () => {
     // A CT600 filed for a period over by then gives its own tax.
     await store.updateCompany(was.id, () => ({ ...was, books: { ...was.books!, filings: [{ id: 'fil_000000000001', kind: 'ct600', periodStart: '2024-02-01', periodEnd: '2025-01-31', filedOn: '2025-03-01', figures: { taxPayable: 12.34 }, addedBy: 'owner' }] } }), 'test');
     expect(await reserves()).toMatchObject({ tax: { estimated: 95_000 + 1_234 } });
+    // An earlier period's CT charge posted late in an unsure period does not settle the unsure period's tax.
+    await store.updateCompany(was.id, () => ({ ...was, books: { ...was.books!, filings: [{ id: 'fil_000000000001', kind: 'ct600', periodStart: '2024-02-01', periodEnd: '2025-01-31', filedOn: '2025-03-01', figures: { taxPayable: 1_900 }, addedBy: 'owner' }] } }), 'test');
+    const car = await call('POST', '/api/companies/example-studio/journals', { journal: { date: '2025-02-15', memo: 'Example car', lines: [{ ledger: 'fixed-assets:motor:cost', amount: 5_000, asset: { class: 'motor', description: 'Example car' } }, { ledger: 'directors-loan', amount: -5_000 }] } });
+    const late = await call('POST', '/api/companies/example-studio/journals', { journal: { date: '2025-03-31', memo: 'Prior year CT', lines: [{ ledger: 'corporation-tax-charge', amount: 1_900 }, { ledger: 'corporation-tax', amount: -1_900 }] } });
+    expect(car.status).toBe(201);
+    expect(late.status).toBe(201);
+    expect((await reserves()).tax.unknown).toBeTruthy();
+    expect(await (await call('GET', `${url}/${made.id}/minutes?format=text`)).text()).not.toContain('was satisfied');
+    await store.deleteJournal(((await car.json()) as { id: string }).id, 'test');
+    await store.deleteJournal(((await late.json()) as { id: string }).id, 'test');
+    // An old unmatched dividend payment 9 months earlier does not soften an unlawful warning.
+    const oldDiv = await call('POST', '/api/companies/example-studio/journals', { journal: { date: '2024-07-01', memo: 'Old dividend', lines: [{ ledger: 'dividends', amount: 4_000 }, { ledger: 'directors-loan', amount: -4_000 }] } });
+    expect(oldDiv.status).toBe(201);
     await store.updateCompany(was.id, () => was, 'test');
+    expect((await reserves()).warning).toMatch(/unlawful/);
+    await store.deleteJournal(((await oldDiv.json()) as { id: string }).id, 'test');
     await call('DELETE', `${url}/${made.id}`);
   });
   it('refuses a second dividend that names a payment of the first, and a journal that pays none', async () => {

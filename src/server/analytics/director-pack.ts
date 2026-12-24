@@ -131,8 +131,9 @@ export function taxNotPosted({ src, company, engine, ledger }: { src: LedgerSour
     else if (p.payable !== null && !p.unsure) total += p.payable;
     else {
       const own = charges.filter((x) => x.date >= p.start && x.date <= p.end);
-      if (!own.length) return { estimated: 0, posted, unknown: `The Corporation Tax for ${formatSpan(p.start, p.end)} cannot be worked out here: ${p.payable === null ? 'these books start within it' : p.unsure!.join('; ')}.` };
-      total += own.reduce((s, x) => s + x.amount, 0);
+      const left = posted - total;
+      if (!own.length || left <= 0) return { estimated: 0, posted, unknown: `The Corporation Tax for ${formatSpan(p.start, p.end)} cannot be worked out here: ${p.payable === null ? 'these books start within it' : p.unsure!.join('; ')}.` };
+      total += left;
     }
   }
   return { estimated: Math.max(0, total - posted), posted };
@@ -170,8 +171,9 @@ export function dividendReserves(d: CompanyDividend, all: readonly CompanyDivide
   const reserve = reservesOn(postings, d.declaredOn) + paidThen(d);
   const available = reserve - committed - tax.estimated;
   const after = available - total;
-  // Payments of dividends by then that are no dividend's here: perhaps of one that looks unpaid.
-  const loose = unmatched.filter((s) => s.date <= d.declaredOn);
+  // Payments of dividends near an unpaid or current declaration that are no dividend's here: perhaps of one that looks unpaid.
+  const earliestUnpaid = before.find((x) => toMinor(x.totalAmount) > paidThen(x))?.declaredOn ?? d.declaredOn;
+  const loose = unmatched.filter((s) => s.date >= addDays(earliestUnpaid, -PAID_BEFORE_DAYS) && s.date <= d.declaredOn);
   const twice = Math.min(loose.reduce((n, s) => n + s.minor, 0), committed + Math.max(0, total - paidThen(d)));
   const day = longDate(d.declaredOn);
   const shown = available > 0 ? `only ${pence(available)}` : 'no profits';
@@ -179,7 +181,7 @@ export function dividendReserves(d: CompanyDividend, all: readonly CompanyDivide
   const law = 'A dividend may be paid only out of profits available for the purpose (Companies Act 2006 s830): one paid beyond them is unlawful, and a shareholder who knew or should have known must repay it (s847).';
   const warning =
     after < 0 && after + twice >= 0
-      ? `The books cannot say whether there were profits enough for this dividend on ${day}: they show ${shown} available${less}, but ${unmatchedNote(twice, loose)}`
+      ? `The books cannot say whether there were profits enough for this dividend on ${day}: they show ${shown} available${less}, but ${unmatchedNote(twice, loose).replace(/^A /, 'a ')}`
       : after < 0
         ? `The books show ${shown} available for distribution on ${day}${less}, ${pence(-after)} less than this dividend. ${law} Bring the books up to date, or do not pay it.`
         : tax.unknown

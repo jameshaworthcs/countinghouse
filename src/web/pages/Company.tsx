@@ -15,6 +15,7 @@ import { financialYearOf, VAT_STAGGERS, type VatStagger } from '../../shared/uk'
 import { ASSOCIATED_TEST, CIHC_TEST } from '../../shared/corporation-tax';
 import { ASSET_REGISTER_CLASSES, FIXED_ASSET_CLASS_META } from '../../shared/ledger';
 import { Badge, Button, Callout, Card, Checkbox, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberInput, PageHeader, Select, StatusBadge, Tabs, TableScroll, tableClasses, useToast } from '../components/ui';
+import { PrivateText } from '../components/Private';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { KeepBooks } from '../components/KeepBooks';
 import { BooksTab } from '../components/CompanyLedger';
@@ -488,15 +489,18 @@ function CorporationTaxFields({ d, set, ctPeriods }: { d: Draft; set: (patch: Pa
 function BooksForm({ view, onSaved }: { view: CompanyBooksResponse; onSaved?: () => void }) {
   const toast = useToast();
   const [d, setD] = useState<Draft>(() => draftOf(view.books));
-  const set = (patch: Partial<Draft>) => setD((x) => ({ ...x, ...patch }));
-  const vat = d.vat!;
-  const setVat = (patch: Partial<NonNullable<Draft['vat']>>) => set({ vat: { ...vat, ...patch } });
   const save = useApiMutation((confirm?: string[]) => api<{ updatedAt: string }>(`/companies/${view.company.id}/books`, { method: 'PUT', body: { books: setupOf(d), was: view.books?.updatedAt ?? null, company: view.company.id, ...(confirm ? { confirmFiledPeriods: confirm } : {}) } }), {
     onSuccess: () => {
       toast({ tone: 'good', text: 'Saved' });
       onSaved?.();
     },
   });
+  const set = (patch: Partial<Draft>) => {
+    if (save.error) save.reset();
+    setD((x) => ({ ...x, ...patch }));
+  };
+  const vat = d.vat!;
+  const setVat = (patch: Partial<NonNullable<Draft['vat']>>) => set({ vat: { ...vat, ...patch } });
   const ard = d.accountingReferenceDate;
   const [ardMonth = 0, ardDay = 0] = ard ? ard.split('-').map(Number) : [];
   const defaultArd = view.accountingReferenceDate?.isDefault ? formatMonthDay(view.accountingReferenceDate.value) : 'the last day of the month of its anniversary';
@@ -663,7 +667,11 @@ function BooksForm({ view, onSaved }: { view: CompanyBooksResponse; onSaved?: ()
               Last set {formatDate(view.books.updatedAt.slice(0, 10))} {view.books.setBy === 'agent' ? 'from an agent’s proposal you applied' : 'by you'}.
             </span>
           )}
-          {save.error && <span className="text-[12px] text-bad-ink">{save.error.message}</span>}
+          {save.error && (
+            <span className="text-[12px] text-bad-ink">
+              <PrivateText>{save.error.message}</PrivateText>
+            </span>
+          )}
           {save.error?.code === 'filed-vat-periods' && (
             <Button size="sm" loading={save.isPending} onClick={() => save.mutate((save.error?.data as { filedPeriods: FiledVatChange[] }).filedPeriods.map((p) => p.periodEnd))}>
               Save, and change what those returns are compared with

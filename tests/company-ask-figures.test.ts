@@ -106,6 +106,7 @@ describe('the amounts in an answer’s words', () => {
     expect(madeUp('Its profit was £4,697.39 on sales of £6,000, after costs of £200.75; net assets are £10,799.65.')).toEqual([]);
     expect(madeUp('The tax is £440.')).toEqual(['£440']);
     expect(madeUp('It is 1,101.75 pounds, or GBP 1,101.75; not 2,222.22, nor £3k.')).toEqual(['2,222.22', '£3k']);
+    expect(madeUp('Signed £-987,654, bracketed £(987,654), bare 123,456 or 987k are caught too.')).toEqual(['£-987,654', '123,456', '987k']);
     expect(madeUp('It paid £5 twice: £5 and £5.00.')).toEqual(['£5']);
   });
   it('may be the question’s own, or an earlier answer’s', () => {

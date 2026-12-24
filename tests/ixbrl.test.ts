@@ -470,6 +470,10 @@ describe('through the app', () => {
     await store.putJournal({ ...opening, date: '2024-12-31', updatedAt: '2024-01-02T00:00:00+00:00' }, 'test');
     expect((await readiness()).ready).toBe(true);
     expect(valueOf(fact(parseXml(await (await get(`${base}/ixbrl`)).text()), 'core:NetAssetsLiabilities', 'prior-instant')!)).toBe(5_000);
+    // Without ledgerFrom set, an opening journal dated after the prior period's start still blocks ?profitAndLoss=1.
+    await store.updateCompany(CO, (c) => ({ ...c!, books: { ...c!.books!, ledgerFrom: undefined } }), 'test');
+    await store.putJournal({ ...opening, date: '2024-07-01', updatedAt: '2024-01-03T00:00:00+00:00' }, 'test');
+    expect((await get(`${base}/ixbrl?profitAndLoss=1`)).status).toBe(422);
     await store.updateCompany(CO, () => was, 'test');
     await store.deleteJournal(opening.id, 'test');
   });
