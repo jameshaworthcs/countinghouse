@@ -2383,20 +2383,53 @@ export interface CompanyVatResponse {
 /** The profits the books show available for a dividend on the day it was declared (CA 2006 s830), pence. */
 export interface DividendReserves {
   on: string;
-  /** Before it: the profit and loss reserve, less dividends declared before it and not yet paid (`committed`). */
-  available: number;
+  /** Pence. The profit and loss reserve that day, before this dividend. */
+  reserve: number;
+  /** Pence. Dividends declared before it and not yet paid. */
   committed: number;
-  /** What is left after it (negative: it is more than there was). */
+  tax: DividendTax;
+  /** Pence. Before it: `reserve` less `committed` and the tax estimated. */
+  available: number;
+  /** Pence. What is left after it (negative: it is more than there was). */
   after: number;
+  /** The books show enough for it, its tax known: only then do the minutes say the board was satisfied. */
   sufficient: boolean;
-  /** Set when it is not: what that means, in words. */
+  /** Payments coded to dividends by then that match no dividend recorded, and how much of them may be taken off twice (pence). */
+  unmatched?: { amount: number; payments: { id: string; date: string; amount: number }[] };
+  /** Set when the books do not show enough for it, or cannot tell: what that means, in words. */
   warning?: string;
+  /** What else to know of these figures: the tax estimated, payments to name. */
+  notes: string[];
 }
 
-/** A dividend declared, against the reserves that day, with what the books show paid of it (pounds). */
+/** Corporation Tax on the profits to a day that is not posted in the books yet (pence): an estimate, from the computation and the CT600s filed. */
+export interface DividendTax {
+  /** Pence. What is taken off the reserve for it. */
+  estimated: number;
+  /** Pence. The charges posted by then. */
+  posted: number;
+  /** Set when it cannot be worked out: why. Nothing is then taken off, and nothing is said to be enough. */
+  unknown?: string;
+}
+
+/** What the books show could be declared on a day. Every amount in pence. */
+export interface DividendsAvailable {
+  on: string;
+  /** Pence. The profit and loss reserve. */
+  reserve: number;
+  /** Pence. Dividends declared and not paid. */
+  unpaid: number;
+  tax: DividendTax;
+  /** Pence. `reserve` less `unpaid` and the tax estimated. */
+  available: number;
+  notes: string[];
+}
+
+/** A dividend declared, against the reserves that day (pence), with what the books show paid of it. */
 export interface DividendView extends CompanyDividend {
   reserves: DividendReserves;
-  paid: { amount: number; on?: string };
+  /** Pounds, as the dividend's own amounts are; `by`, the rows and journals that paid it. */
+  paid: { amount: number; on?: string; by?: string[] };
 }
 
 /** GET /company-books/:companyId/dividends */
@@ -2404,8 +2437,10 @@ export interface CompanyDividendsResponse {
   company: { id: string; name: string };
   /** Newest first. */
   dividends: DividendView[];
-  /** The profit and loss reserve today, less what is declared and not paid (pence): what the books show could be declared now. */
+  /** Pence, not pounds. What the books show could be declared now: `today.available`. */
   availableToday: number;
+  /** How that is made up (pence). */
+  today: DividendsAvailable;
 }
 
 /** A dividend's vouchers (a page for each shareholder) or the board's minutes, as rows and paragraphs to lay out. */
@@ -2517,6 +2552,8 @@ export interface CtPeriodRow {
   offerNothingToPay?: true;
   /** Its CT600 gives tax payable that differs from the books' figure. */
   differs?: true;
+  /** Why `payable` may be too little or wrong, each in words: something not worked out here, or income it leaves untaxed until a day is given. */
+  unsure?: string[];
 }
 
 /** A line of the profit and loss account as allocated to a Corporation Tax period (pence: income positive, charges negative). */

@@ -10,7 +10,7 @@ import { addDays, addYears, diffDays, formatDate, formatSpan, type ISODate } fro
 import { DEADLINE_LEAD_DAYS, DEADLINE_WARN_DAYS } from './deadlines';
 import { FIXED_ASSET_CLASS_META } from './ledger';
 import { addMoney, formatMoney, fromMinor, toMinor } from './money';
-import type { Company, CompanyBooks, CompanyBooksSetup, CompanyDividendInput, CompanyFiling, CompanyFilingKind, Journal, VatCorrection, VatDisclosure, VatScheme, VatSchemeChange } from './schema';
+import type { Company, CompanyBooks, CompanyBooksSetup, CompanyDividend, CompanyDividendInput, CompanyFiling, CompanyFilingKind, Journal, VatCorrection, VatDisclosure, VatScheme, VatSchemeChange } from './schema';
 import {
   ACCOUNTING_PERIOD_RULES,
   accountsFilingDeadline,
@@ -446,6 +446,13 @@ export function dividendProblems(d: CompanyDividendInput, books: Pick<CompanyBoo
   return out;
 }
 
+/** Rows and journals more than one dividend says paid it, in words: a payment is of one dividend. */
+function sharedPaymentProblems(dividends: readonly Pick<CompanyDividend, 'declaredOn' | 'transactionIds' | 'journalIds'>[]): string[] {
+  const by = new Map<string, string[]>();
+  for (const d of dividends) for (const id of new Set([...(d.transactionIds ?? []), ...(d.journalIds ?? [])])) by.set(id, [...(by.get(id) ?? []), d.declaredOn]);
+  return [...by].filter(([, days]) => days.length > 1).map(([id, days]) => `${id} is named as paying ${days.length} dividends (declared on ${days.sort().map((x) => formatDate(x)).join(' and ')}): a payment is of one dividend, so name it on one.`);
+}
+
 /** Filings in a fixed order (by period end, start, id): what matches does not depend on the order they were recorded in. */
 function sortFilings<T extends CompanyFiling>(list: readonly T[]): T[] {
   return [...list].sort((a, b) => a.periodEnd.localeCompare(b.periodEnd) || (a.periodStart ?? '').localeCompare(b.periodStart ?? '') || a.id.localeCompare(b.id));
@@ -623,7 +630,7 @@ export function companyDeadlineAlerts(company: Pick<Company, 'id' | 'name'>, dea
 }
 
 /** A company's books as they are checked: their setup, with what is kept beside it when it is there. */
-type BooksToCheck = CompanyBooksSetup & { filings?: readonly CompanyFiling[] } & Partial<Pick<CompanyBooks, 'accountsNotes'>>;
+type BooksToCheck = CompanyBooksSetup & { filings?: readonly CompanyFiling[] } & Partial<Pick<CompanyBooks, 'accountsNotes' | 'dividends'>>;
 
 /**
  * What is wrong with a company's books, in words (none: they fit). The store refuses a write that adds
@@ -683,6 +690,7 @@ export function booksProblems(books: BooksToCheck): string[] {
     out.push(...vatSchemeProblems(books));
   }
   for (const n of books.accountsNotes ?? []) if (n.approvalDate && n.approvalDate < n.periodEnd) out.push(`The accounts to ${day(n.periodEnd)} are to be approved on ${day(n.approvalDate)}, before the balance sheet date.`);
+  out.push(...sharedPaymentProblems(books.dividends ?? []));
   const filings = books.filings ?? [];
   const ids = new Set<string>();
   const keys = new Set<string>();

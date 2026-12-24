@@ -21,13 +21,13 @@ import { accountingPeriodsOf, addedBooksProblems, booksProblems, keptWithBooks, 
 import { formatDate, today } from '../../shared/dates';
 import { AccountsNotesSchema, BalanceSnapshotSchema, BooksCodingSchema, BooksEmployeesSchema, CompanyBooksSchema, CompanyBooksSetupSchema, CompanyDividendInputSchema, CompanyDividendSchema, CompanyFilingInputSchema, CompanyFilingSchema, CompanySchema, ISODateSchema, JournalInputSchema, MICRO_ENTITY_LINES, RuleSchema, SalaryDividendInputSchema, SlugSchema, TimestampSchema, VatCorrectionSchema, VatDisclosureSchema, VatSchemeChangeSchema, VAT_SCHEMES, type AccountsNotes, type Company, type CompanyDividend, type CompanyDividendInput, type CompanyFiling, type Journal, type Rule, type Transaction } from '../../shared/schema';
 import { codingPlace, isLinked } from '../../shared/ledger';
-import { boardMinutes, dividendVouchers, dividendViews, documentHtml, documentText, salaryDividendModel } from '../analytics/director-pack';
-import { autoLinkPatches, bookRulePatches, codingView, companyBookRules, companyLedger, ledgerView, reservesOn } from '../analytics/ledger';
+import { availableForDividends, boardMinutes, dividendVouchers, dividendViews, documentHtml, documentText, salaryDividendModel, taxByDay } from '../analytics/director-pack';
+import { autoLinkPatches, bookRulePatches, codingView, companyBookRules, companyLedger, ledgerView } from '../analytics/ledger';
 import { periodAccounts } from '../analytics/period-accounts';
 import { companyVat, filedVatChanges, filedVatChangeText, flatRateJoinWarnings, vatReturnCsv } from '../analytics/vat-return';
 import { companyCorporationTax, ctComputationCsv } from '../analytics/corporation-tax';
 import { accountsIxbrl, companyFiling, filingCsv, filingJson, ixbrlReadiness } from '../analytics/accounts-filing';
-import { formatMoney, toMinor } from '../../shared/money';
+import { formatMoney } from '../../shared/money';
 import { defaultAccountingReferenceDate, ruleOn } from '../../shared/uk';
 import { companyView } from '../analytics/companies';
 import { agentTokenOf, csvCell, queryDate, readJson, type AppContext } from '../context';
@@ -733,7 +733,15 @@ export function companyBookRoutes(ctx: AppContext): Hono {
 
   // ─── Dividends declared, their papers, and salary and dividends (analytics/director-pack.ts) ────────
 
-  const dividendsOf = (company: Company) => dividendViews(company, companyLedger(store, company.id, { until: today() }).postings);
+  /** The company's ledger to today, and the Corporation Tax on its profits to a day that the ledger does not hold. */
+  const forDividends = (company: Company) => {
+    const ledger = companyLedger(store, company.id, { until: today() });
+    return { postings: ledger.postings, taxOn: taxByDay({ src: store, company, engine: ctx.analytics.companyEngine(company.id), ledger }) };
+  };
+  const dividendsOf = (company: Company) => {
+    const { postings, taxOn } = forDividends(company);
+    return dividendViews(company, postings, taxOn);
+  };
   const dividendParam = (c: Context, company: Company) => {
     const d = dividendsOf(company).find((x) => x.id === c.req.param('dividendId'));
     if (!d) throw new StoreError('No such dividend', 404);
@@ -743,6 +751,10 @@ export function companyBookRoutes(ctx: AppContext): Hono {
   const checkDividend = (company: Company, d: CompanyDividendInput) => {
     const problems = dividendProblems(d, company.books!);
     for (const id of d.transactionIds ?? []) if (store.account(store.transaction(id)?.accountId ?? '')?.companyId !== company.id) problems.push(`${id} is not a row of ${company.name}’s own accounts.`);
+    for (const id of d.journalIds ?? []) {
+      const j = store.journal(id);
+      if (j?.companyId !== company.id || !j.lines.some((l) => l.ledger === 'dividends')) problems.push(`${id} is not a journal of ${company.name}’s that pays a dividend.`);
+    }
     if (problems.length) throw new StoreError(problems.join(' '), 422);
   };
   /** Write the company's dividends as `change` leaves them. */
@@ -753,6 +765,8 @@ export function companyBookRoutes(ctx: AppContext): Hono {
         if (!current) throw new StoreError('No such company', 404);
         const { dividends: now, ...books } = booksOr404(current);
         const dividends = change(now ?? []).sort((a, b) => a.declaredOn.localeCompare(b.declaredOn) || a.id.localeCompare(b.id));
+        const added = addedBooksProblems(current.books, { ...books, dividends });
+        if (added.length) throw new StoreError(added.join(' '), 422);
         return CompanySchema.parse({ ...current, books: { ...books, ...(dividends.length ? { dividends } : {}) }, updatedAt: nowISO() });
       },
       message,
@@ -762,10 +776,9 @@ export function companyBookRoutes(ctx: AppContext): Hono {
   app.get('/company-books/:companyId/dividends', (c) => {
     const company = companyParam(c);
     const now = today();
-    const { postings } = companyLedger(store, company.id, { until: now });
-    const dividends = dividendViews(company, postings);
-    const unpaid = dividends.filter((d) => d.declaredOn <= now).reduce((s, d) => s + Math.max(0, toMinor(d.totalAmount) - toMinor(d.paid.amount)), 0);
-    return c.json({ company: { id: company.id, name: company.name }, dividends, availableToday: reservesOn(postings, now) - unpaid } satisfies CompanyDividendsResponse);
+    const { postings, taxOn } = forDividends(company);
+    const available = availableForDividends(company, postings, now, taxOn);
+    return c.json({ company: { id: company.id, name: company.name }, dividends: dividendViews(company, postings, taxOn), availableToday: available.available, today: available } satisfies CompanyDividendsResponse);
   });
 
   /**

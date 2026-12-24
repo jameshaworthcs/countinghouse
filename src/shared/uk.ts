@@ -1439,6 +1439,9 @@ export const EMPLOYER_NI_RULES: readonly { from: number; secondaryThreshold: num
   { from: 2024, secondaryThreshold: 9_100, rate: 0.138, employmentAllowance: 5_000, allowanceLiabilityLimit: 100_000 },
   { from: 2025, secondaryThreshold: 5_000, rate: 0.15, employmentAllowance: 10_500, allowanceLiabilityLimit: null },
 ];
+/** The last tax year (by its first calendar year) whose Scottish income tax bands are set in the table above: a later one uses these, and says so. Move it on with the bands. */
+export const SCOTTISH_BANDS_THROUGH = 2026;
+
 /** The last tax year (by its first calendar year) whose employer's National Insurance has been checked: 2027/28. */
 export const EMPLOYER_NI_THROUGH = 2027;
 

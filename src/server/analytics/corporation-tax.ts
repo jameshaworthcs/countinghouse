@@ -296,6 +296,18 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
     view.ready = view.checks.length === 0;
     const p = view.period;
     p.payable = view.payable;
+    const unsure = view.checks.flatMap((x) =>
+      x.kind === 'unsupported'
+        ? [x.what]
+        : x.kind === 'sales-before-trade'
+          ? [`${money(x.amount)} of sales are dated before it started to trade, or no day is given for that: give the day in its settings`]
+          : x.kind === 'income-before-charge'
+            ? [`${money(x.amount)} of income is dated before it came within the charge to Corporation Tax, on ${formatDate(x.from)}`]
+            : x.kind === 'close-investment-holding'
+              ? ['whether it is a close investment-holding company is not said, and its rate depends on that']
+              : [],
+    );
+    if (unsure.length) p.unsure = unsure;
     if (p.status !== 'filed' && p.status !== 'filed-late') p.status = p.end >= today ? 'open' : view.ready ? 'ready' : 'not-ready';
     if (p.ct600?.taxPayable !== undefined && p.ct600.taxPayable !== view.payable) p.differs = true;
     if (view.ready && view.payable === 0 && !p.payment && p.ct600?.taxPayable !== 0) p.offerNothingToPay = true;

@@ -8,93 +8,218 @@
 // is a pure function of its input: it takes no store, no company and no account, so nothing of yours (your
 // pay, your other income, your loan) can reach it unless you type it.
 
-import type { DividendDocument, DividendReserves, DividendView, LedgerPosting, SalaryDividendModel, SalaryDividendRow } from '../../shared/api';
+import type { DividendDocument, DividendReserves, DividendsAvailable, DividendTax, DividendView, LedgerPosting, SalaryDividendModel, SalaryDividendRow } from '../../shared/api';
 import { longDate } from '../../shared/accounts-filing';
 import { taxOnProfits } from '../../shared/corporation-tax';
-import type { ISODate } from '../../shared/dates';
+import { addDays, formatSpan, type ISODate } from '../../shared/dates';
 import { DIVIDEND_DISCLAIMER, SALARY_DIVIDEND_LABEL } from '../../shared/disclaimers';
+import { ledgerCode } from '../../shared/ledger';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import type { Company, CompanyDividend, SalaryDividendInput } from '../../shared/schema';
 import { computeTax } from '../../shared/taxcalc';
-import { directorNiLimitsFor, EMPLOYER_NI_RULES, EMPLOYER_NI_THROUGH, employerNiFor, parseTaxYear, taxYear, taxYearParams } from '../../shared/uk';
-import { reservesOn } from './ledger';
+import { directorNiLimitsFor, EMPLOYER_NI_RULES, EMPLOYER_NI_THROUGH, employerNiFor, parseTaxYear, SCOTTISH_BANDS_THROUGH, taxYear, taxYearParams } from '../../shared/uk';
+import { companyCorporationTax, type CtInput } from './corporation-tax';
+import { reservesOn, type Ledger, type LedgerSource } from './ledger';
 
 // ─── Dividends declared ──────────────────────────────────────────────────────────────────────────────
 
-/** A source that posted to dividends: a payment's row, a journal crediting the director's loan. */
+/** What posted to dividends: a payment's row, a journal crediting the director's loan. */
 interface Paid {
+  key: string;
   id: string;
   date: ISODate;
   minor: number;
 }
 
-/**
- * Which postings paid which dividend: the rows it names; else, for one that names none, the first
- * posting to dividends on or after the day it was declared, of exactly its total, that no other has. A
- * dividend with none is declared and not paid, as far as the books show.
- */
-function paidBy(dividends: readonly CompanyDividend[], postings: readonly LedgerPosting[]): Map<string, Paid[]> {
+/** A dividend may be paid a few days before the board meets to minute it. */
+const PAID_BEFORE_DAYS = 7;
+/** Parts that only add up to the total are looked for this long after it was declared, among this many payments at most. */
+const PARTS_WITHIN_DAYS = 92;
+const PARTS_AMONG = 12;
+
+/** The postings to dividends, added up by what posted them, oldest first. Money back on one is no payment. */
+function sourcesOf(postings: readonly LedgerPosting[]): Paid[] {
   const sources = new Map<string, Paid>();
   for (const p of postings) {
     if (p.ledger !== 'dividends') continue;
     const key = `${p.source.kind}:${p.source.id}`;
-    const e = sources.get(key) ?? sources.set(key, { id: p.source.id, date: p.date, minor: 0 }).get(key)!;
+    const e = sources.get(key) ?? sources.set(key, { key, id: p.source.id, date: p.date, minor: 0 }).get(key)!;
     e.minor += p.amount;
   }
-  const free = new Map([...sources].sort(([, a], [, b]) => a.date.localeCompare(b.date)));
-  const out = new Map<string, Paid[]>();
-  const take = (d: CompanyDividend, keys: string[]) => {
-    out.set(d.id, keys.map((k) => free.get(k)!));
-    for (const k of keys) free.delete(k);
-  };
-  for (const d of dividends) if (d.transactionIds?.length) take(d, [...free].filter(([, s]) => d.transactionIds!.includes(s.id)).map(([k]) => k));
-  for (const d of inOrder(dividends)) {
-    if (d.transactionIds?.length) continue;
-    const match = [...free].find(([, s]) => s.minor === toMinor(d.totalAmount) && s.date >= d.declaredOn);
-    take(d, match ? [match[0]] : []);
+  return [...sources.values()].filter((s) => s.minor > 0).sort((x, y) => x.date.localeCompare(y.date) || x.key.localeCompare(y.key));
+}
+
+/** The earliest payment of each of these amounts, each a different one, or undefined when one is missing. */
+function eachOf(amounts: readonly number[], from: readonly Paid[]): Paid[] | undefined {
+  const left = [...from];
+  const out: Paid[] = [];
+  for (const minor of amounts) {
+    const i = left.findIndex((s) => s.minor === minor);
+    if (i < 0) return undefined;
+    out.push(...left.splice(i, 1));
   }
   return out;
+}
+
+/**
+ * The payments that add up to a total, when only one set of amounts does (its earliest payments); undefined
+ * when none does, or more than one: which paid it is then for the owner to say.
+ */
+function partsOf(total: number, from: readonly Paid[]): Paid[] | undefined {
+  const among = from.slice(0, PARTS_AMONG);
+  const found = new Map<string, number[]>();
+  for (let mask = 1; mask < 1 << among.length; mask++) {
+    const amounts = among.flatMap((s, i) => (mask & (1 << i) ? [s.minor] : []));
+    if (amounts.length < 2 || amounts.reduce((n, x) => n + x, 0) !== total) continue;
+    amounts.sort((x, y) => x - y);
+    found.set(amounts.join(), amounts);
+    if (found.size > 1) return undefined;
+  }
+  const only = [...found.values()][0];
+  return only && eachOf(only, among);
+}
+
+/**
+ * What paid each dividend: the rows and journals it names; else, for one that names none, from a week
+ * before the day it was declared, whichever is complete first of one payment of its total, a payment of
+ * each shareholder's amount, and payments that add up to it in only one way. `unmatched` are the payments
+ * of dividends that none has: a dividend with nothing paid may be one of them, which the books cannot tell.
+ */
+function paidBy(dividends: readonly CompanyDividend[], postings: readonly LedgerPosting[]): { of: Map<string, Paid[]>; unmatched: Paid[] } {
+  let free = sourcesOf(postings);
+  const of = new Map<string, Paid[]>();
+  const take = (d: CompanyDividend, sources: Paid[]) => {
+    of.set(d.id, [...sources].sort((x, y) => x.date.localeCompare(y.date)));
+    free = free.filter((s) => !sources.includes(s));
+  };
+  const named = (d: CompanyDividend) => [...(d.transactionIds ?? []), ...(d.journalIds ?? [])];
+  for (const d of dividends) if (named(d).length) take(d, free.filter((s) => named(d).includes(s.id)));
+  for (const d of inOrder(dividends)) {
+    if (named(d).length) continue;
+    const from = free.filter((s) => s.date >= addDays(d.declaredOn, -PAID_BEFORE_DAYS));
+    const total = toMinor(d.totalAmount);
+    const ways = [eachOf([total], from), eachOf(d.shareholders.map((h) => toMinor(h.amount)), from), partsOf(total, from.filter((s) => s.date <= addDays(d.declaredOn, PARTS_WITHIN_DAYS)))].filter((w): w is Paid[] => w !== undefined);
+    const last = (w: Paid[]) => w.reduce((x, s) => (s.date > x ? s.date : x), '');
+    take(d, ways.reduce<Paid[] | undefined>((best, w) => (!best || last(w) < last(best) ? w : best), undefined) ?? []);
+  }
+  return { of, unmatched: free };
 }
 
 /** Dividends in the order they were declared; two on one day in the order of their ids, so the same records always read the same. */
 const inOrder = (list: readonly CompanyDividend[]): CompanyDividend[] => [...list].sort((a, b) => a.declaredOn.localeCompare(b.declaredOn) || a.id.localeCompare(b.id));
 
+const pence = (minor: number) => formatMoney(fromMinor(minor));
+
 /**
- * The profits available for a dividend on the day it was declared, as the books show them (CA 2006 s830;
- * the same reserve the ledger checks a payment against): the profit and loss reserve that day, without
- * this dividend, less any declared before it and not yet paid. Pence. Interim figures: the period's own
- * depreciation, accruals and tax are in them only once posted.
+ * The Corporation Tax on the profits to a day that the books do not hold yet (FORMULAS.md §22, "Dividends
+ * declared"): each CT period to then, by the CT600 filed for it when it had ended, else by the computation
+ * on what was posted by that day, less every Corporation Tax charge posted by then. A period in the books
+ * whose tax cannot be worked out gives `unknown`, with why: no figure is made up for it. A charge posted on
+ * a day of that period settles it: the owner has accounted for its tax.
  */
-export function dividendReserves(d: CompanyDividend, all: readonly CompanyDividend[], postings: readonly LedgerPosting[]): DividendReserves {
-  const paid = paidBy(all, postings);
+export function taxNotPosted({ src, company, engine, ledger }: { src: LedgerSource; company: Company; engine: CtInput['engine']; ledger: Ledger }, on: ISODate): DividendTax {
+  const first = company.books?.ledgerFrom ?? company.books?.incorporatedOn ?? on;
+  const postings = ledger.postings.filter((p) => p.date <= on);
+  const ct = companyCorporationTax({ src, company, engine, today: on, ledger: { ...ledger, postings, assets: ledger.assets.filter((a) => a.acquired <= on) } });
+  const charges = postings.filter((p) => p.ledger === 'corporation-tax-charge' && p.date >= first && !(p.adjusts && p.adjusts < first));
+  const posted = charges.reduce((s, p) => s + p.amount, 0);
+  let total = 0;
+  if (!ct?.periods.length && postings.some((p) => p.date >= first && ledgerCode(p.ledger)?.kind === 'income')) return { estimated: 0, posted, unknown: 'It is said to be outside the charge to Corporation Tax, but its books have income: check that in its settings.' };
+  // A period over before the books start is in their opening balances.
+  for (const p of (ct?.periods ?? []).filter((x) => x.end >= first)) {
+    if (p.end <= on && p.ct600?.taxPayable !== undefined) total += p.ct600.taxPayable;
+    else if (p.payable !== null && !p.unsure) total += p.payable;
+    else {
+      const own = charges.filter((x) => x.date >= p.start && x.date <= p.end);
+      if (!own.length) return { estimated: 0, posted, unknown: `The Corporation Tax for ${formatSpan(p.start, p.end)} cannot be worked out here: ${p.payable === null ? 'these books start within it' : p.unsure!.join('; ')}.` };
+      total += own.reduce((s, x) => s + x.amount, 0);
+    }
+  }
+  return { estimated: Math.max(0, total - posted), posted };
+}
+
+/** `taxNotPosted`, each day worked out once. */
+export function taxByDay(input: Parameters<typeof taxNotPosted>[0]): TaxOn {
+  const days = new Map<ISODate, DividendTax>();
+  return (on) => days.get(on) ?? days.set(on, taxNotPosted(input, on)).get(on)!;
+}
+export type TaxOn = (on: ISODate) => DividendTax;
+/** With no way to work the tax out, it is not known: never nothing. */
+const TAX_UNKNOWN: TaxOn = () => ({ estimated: 0, posted: 0, unknown: 'The Corporation Tax on its profits has not been worked out.' });
+
+const taxNote = (t: DividendTax, on: ISODate) =>
+  t.unknown
+    ? `${t.unknown} Until it is, the books cannot show what is available for a dividend: post the tax, or have it worked out.`
+    : `${pence(t.estimated)} is taken off for Corporation Tax on the profits to ${longDate(on)} that the books do not hold yet: an estimate, until the charge is posted.`;
+/** Payments no dividend has, and dividends with nothing paid: the same money, perhaps, counted twice. */
+const unmatchedNote = (minor: number, sources: readonly Paid[]) =>
+  `${sources.length === 1 ? `A payment of ${pence(sources[0]!.minor)} coded to dividends on ${longDate(sources[0]!.date)} matches` : `${sources.length} payments coded to dividends match`} no dividend recorded here, so up to ${pence(minor)} may be taken off twice: once as paid, once as declared. Name the rows that paid each dividend on its record, or record the dividend they paid.`;
+
+/**
+ * The profits available for a dividend on the day it was declared, as the books show them (CA 2006 ss830
+ * and 836; the same reserve the ledger checks a payment against): the profit and loss reserve that day,
+ * without this dividend, less any declared before it and not yet paid, less Corporation Tax not posted.
+ * Pence. Interim figures: the period's own depreciation and accruals are in them only once posted.
+ */
+export function dividendReserves(d: CompanyDividend, all: readonly CompanyDividend[], postings: readonly LedgerPosting[], taxOn: TaxOn = TAX_UNKNOWN, { of: paid, unmatched } = paidBy(all, postings)): DividendReserves {
   const paidThen = (x: CompanyDividend) => (paid.get(x.id) ?? []).filter((s) => s.date <= d.declaredOn).reduce((n, s) => n + s.minor, 0);
+  const total = toMinor(d.totalAmount);
   const before = inOrder(all).slice(0, inOrder(all).findIndex((x) => x.id === d.id));
   const committed = before.reduce((n, x) => n + Math.max(0, toMinor(x.totalAmount) - paidThen(x)), 0);
-  const available = reservesOn(postings, d.declaredOn) + paidThen(d) - committed;
-  const after = available - toMinor(d.totalAmount);
-  const money = (minor: number) => formatMoney(fromMinor(minor));
+  const tax = taxOn(d.declaredOn);
+  const reserve = reservesOn(postings, d.declaredOn) + paidThen(d);
+  const available = reserve - committed - tax.estimated;
+  const after = available - total;
+  // Payments of dividends by then that are no dividend's here: perhaps of one that looks unpaid.
+  const loose = unmatched.filter((s) => s.date <= d.declaredOn);
+  const twice = Math.min(loose.reduce((n, s) => n + s.minor, 0), committed + Math.max(0, total - paidThen(d)));
+  const day = longDate(d.declaredOn);
+  const shown = available > 0 ? `only ${pence(available)}` : 'no profits';
+  const less = tax.estimated ? `, after ${pence(tax.estimated)} for Corporation Tax not posted yet` : '';
+  const law = 'A dividend may be paid only out of profits available for the purpose (Companies Act 2006 s830): one paid beyond them is unlawful, and a shareholder who knew or should have known must repay it (s847).';
+  const warning =
+    after < 0 && after + twice >= 0
+      ? `The books cannot say whether there were profits enough for this dividend on ${day}: they show ${shown} available${less}, but ${unmatchedNote(twice, loose)}`
+      : after < 0
+        ? `The books show ${shown} available for distribution on ${day}${less}, ${pence(-after)} less than this dividend. ${law} Bring the books up to date, or do not pay it.`
+        : tax.unknown
+          ? taxNote(tax, d.declaredOn)
+          : undefined;
   return {
     on: d.declaredOn,
-    available,
+    reserve,
     committed,
+    tax,
+    available,
     after,
-    sufficient: after >= 0,
-    ...(after < 0
-      ? { warning: `The books show ${available > 0 ? `only ${money(available)}` : 'no profits'} available for distribution on ${longDate(d.declaredOn)}, ${money(-after)} less than this dividend. A dividend may be paid only out of profits available for the purpose (Companies Act 2006 s830): one paid beyond them is unlawful, and a shareholder who knew or should have known must repay it (s847). Bring the books up to date, or do not pay it.` }
-      : {}),
+    sufficient: after >= 0 && !tax.unknown,
+    ...(twice ? { unmatched: { amount: twice, payments: loose.map((s) => ({ id: s.id, date: s.date, amount: s.minor })) } } : {}),
+    ...(warning ? { warning } : {}),
+    notes: [...(tax.estimated ? [taxNote(tax, d.declaredOn)] : []), ...(twice && !(after < 0 && after + twice >= 0) ? [unmatchedNote(twice, loose)] : [])],
   };
 }
 
 /** Every dividend a company declared, newest first, each with its reserves and what paid it. */
-export function dividendViews(company: Pick<Company, 'books'>, postings: readonly LedgerPosting[]): DividendView[] {
+export function dividendViews(company: Pick<Company, 'books'>, postings: readonly LedgerPosting[], taxOn: TaxOn = TAX_UNKNOWN): DividendView[] {
   const all = company.books?.dividends ?? [];
-  const paid = paidBy(all, postings);
+  const payments = paidBy(all, postings);
   return inOrder(all)
     .reverse()
     .map((d) => {
-      const sources = paid.get(d.id) ?? [];
-      return { ...d, reserves: dividendReserves(d, all, postings), paid: { amount: fromMinor(sources.reduce((n, s) => n + s.minor, 0)), ...(sources.length ? { on: sources.at(-1)!.date } : {}) } };
+      const sources = payments.of.get(d.id) ?? [];
+      return { ...d, reserves: dividendReserves(d, all, postings, taxOn, payments), paid: { amount: fromMinor(sources.reduce((n, s) => n + s.minor, 0)), ...(sources.length ? { on: sources.at(-1)!.date, by: sources.map((s) => s.id) } : {}) } };
     });
+}
+
+/** What the books show could be declared on a day (pence): the reserve, less dividends declared and not paid, less Corporation Tax not posted. */
+export function availableForDividends(company: Pick<Company, 'books'>, postings: readonly LedgerPosting[], on: ISODate, taxOn: TaxOn = TAX_UNKNOWN): DividendsAvailable {
+  const declared = (company.books?.dividends ?? []).filter((d) => d.declaredOn <= on);
+  const { of: paid, unmatched } = paidBy(declared, postings.filter((p) => p.date <= on));
+  const unpaid = declared.reduce((s, d) => s + Math.max(0, toMinor(d.totalAmount) - (paid.get(d.id) ?? []).reduce((n, x) => n + x.minor, 0)), 0);
+  const reserve = reservesOn(postings, on);
+  const tax = taxOn(on);
+  const twice = Math.min(unpaid, unmatched.reduce((n, s) => n + s.minor, 0));
+  return { on, reserve, unpaid, tax, available: reserve - unpaid - tax.estimated, notes: [...(tax.estimated || tax.unknown ? [taxNote(tax, on)] : []), ...(twice ? [unmatchedNote(twice, unmatched)] : [])] };
 }
 
 type Papers = Pick<Company, 'name' | 'number'>;
@@ -140,7 +265,8 @@ export function dividendVouchers(company: Papers, d: CompanyDividend, reserves: 
  * The minutes of the board meeting that declared a dividend. An interim dividend is the directors' own to
  * pay; a final one is for the members to declare on the board's recommendation (the model articles,
  * article 30). The minutes say the directors were satisfied of the profits available (CA 2006 s830) only
- * when the books show them: otherwise that is left for the board to settle, with the warning above it.
+ * when the books show them, Corporation Tax not posted yet taken off (`dividendReserves`): otherwise that
+ * is left for the board to settle, with the warning above it.
  */
 export function boardMinutes(company: Papers, d: CompanyDividend, reserves: DividendReserves): DividendDocument {
   const total = formatMoney(d.totalAmount);
@@ -162,8 +288,8 @@ export function boardMinutes(company: Papers, d: CompanyDividend, reserves: Divi
         paragraphs: [
           '1. The chair reported that notice of the meeting had been given and that a quorum was present.',
           reserves.sufficient
-            ? `2. The board considered the company’s financial position from its accounting records to ${longDate(d.declaredOn)}, which showed profits available for distribution of ${formatMoney(fromMinor(reserves.available))}. Having regard to those profits, to the company’s liabilities as they fell due and to section 830 of the Companies Act 2006, the board was satisfied that the dividend below could lawfully be paid.`
-            : `2. The company’s accounting records to ${longDate(d.declaredOn)} do not show profits available for distribution (Companies Act 2006, section 830) enough for the dividend below. The board is to settle this before the dividend is paid: [record here the accounts relied on, or withdraw the dividend].`,
+            ? `2. The board considered the company’s financial position from its accounting records to ${longDate(d.declaredOn)}, which showed profits available for distribution of ${pence(reserves.available)}${reserves.tax.estimated ? `, after ${pence(reserves.tax.estimated)} estimated for Corporation Tax not yet entered in them` : ''}. Having regard to those profits, to the company’s liabilities as they fell due and to section 830 of the Companies Act 2006, the board was satisfied that the dividend below could lawfully be paid.`
+            : `2. The company’s accounting records to ${longDate(d.declaredOn)} do not settle that there are profits available for distribution (Companies Act 2006, section 830) enough for the dividend below${reserves.tax.unknown ? ', the Corporation Tax on its profits not having been worked out' : ''}. The board is to settle this before the dividend is paid: [record here the accounts relied on, or withdraw the dividend].`,
           d.interimOrFinal === 'interim' ? `3. It was resolved to pay ${what}${pay}, to the shareholders on the register on ${longDate(d.declaredOn)}.` : `3. It was resolved to recommend to the members that they declare ${what}${pay}, to the shareholders on the register on ${longDate(d.declaredOn)}.`,
           `4. The dividend is payable as follows: ${d.shareholders.map((h) => `${h.name}, ${shares(h.shares)} shares, ${formatMoney(h.amount)}`).join('; ')}.`,
           ...(d.note ? [`5. ${d.note}`] : []),
@@ -176,10 +302,13 @@ export function boardMinutes(company: Papers, d: CompanyDividend, reserves: Divi
   };
 }
 
+/** On one line: a break typed into a note or a name must not look like a heading, a warning or a signature of the paper's own. */
+const oneLine = (s: string) => s.replace(/[\s\u0085\u2028\u2029]+/g, ' ').trim();
+
 /** A document as plain text. */
 export function documentText(doc: DividendDocument): string {
   const width = Math.max(...doc.pages.flatMap((p) => p.rows.map(([k]) => k.length)));
-  const page = (p: DividendDocument['pages'][number]) => [p.heading.toUpperCase(), '', ...p.rows.map(([k, v]) => `${k.padEnd(width)}  ${v}`), '', ...p.paragraphs.flatMap((x) => [x, '']), 'Signed: ______________________________', p.signature].join('\n');
+  const page = (p: DividendDocument['pages'][number]) => [p.heading.toUpperCase(), '', ...p.rows.map(([k, v]) => `${k.padEnd(width)}  ${oneLine(v)}`), '', ...p.paragraphs.flatMap((x) => [oneLine(x), '']), 'Signed: ______________________________', oneLine(p.signature)].join('\n');
   return `${[...(doc.warning ? [`WARNING: ${doc.warning}`] : []), ...doc.pages.map(page), doc.disclaimer].join('\n\n----------------------------------------\n\n')}\n`;
 }
 
@@ -324,6 +453,7 @@ export function salaryDividendModel(input: SalaryDividendInput): SalaryDividendM
       'Your other income is taxed as pay or a pension would be, before the dividends; the tax shown is what the salary and dividend add to it.',
       ...(input.studentLoanPlan ? ['A student loan is worked out as Self Assessment does: dividends count in full once income that is not earned is over £2,000. A repayment is not a tax, so it is in your take-home and not in the rate.'] : []),
       ...(input.employmentAllowanceEligible ? [`The Employment Allowance is set against this salary first, up to £${employer.employmentAllowance.toLocaleString('en-GB')}. A company cannot claim it when its only director is its only employee paid above the secondary threshold${employer.allowanceLiabilityLimit ? `, or when its employer’s National Insurance was £${employer.allowanceLiabilityLimit.toLocaleString('en-GB')} or more the year before` : ''}.`] : []),
+      ...(input.scottish && ty.startYear > SCOTTISH_BANDS_THROUGH ? [`Scotland has not set its income tax bands for ${ty.label} here yet: ${taxYear(SCOTTISH_BANDS_THROUGH).label}’s are used, until the Scottish Budget confirms them.`] : []),
       'Not looked at: State Pension years (a salary below the lower earnings limit earns none), the minimum wage for a director with a contract of employment, and whether the company has the reserves on the day (Companies Act 2006 s830).',
     ],
   };

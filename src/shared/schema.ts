@@ -1256,8 +1256,10 @@ const dividendShape = {
   directorName: z.string().trim().min(1).max(120),
   meetingLocation: z.string().trim().min(1).max(200).optional(),
   interimOrFinal: z.enum(['interim', 'final']),
-  /** The company account's rows that paid it, when they are here. */
+  /** The company account's rows that paid it, when they are here: named, only they (and `journalIds`) did. */
   transactionIds: z.array(z.string().regex(/^tx_[0-9a-f]{16}$/)).max(30).optional(),
+  /** The journals that paid it: one crediting the director's loan, say. */
+  journalIds: z.array(z.string().regex(/^jnl_[0-9a-f]{12}$/)).max(30).optional(),
   note: z.string().trim().min(1).max(500).optional(),
 };
 export const CompanyDividendInputSchema = z.object(dividendShape);

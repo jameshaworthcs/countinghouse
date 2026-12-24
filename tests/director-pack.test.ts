@@ -9,11 +9,11 @@ import path from 'node:path';
 import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { CompanyDividendsResponse, DividendDocument, DividendView, LedgerPosting, SalaryDividendModel, SalaryDividendRow } from '../src/shared/api';
-import { boardMinutes, dividendReserves, dividendVouchers, dividendViews, documentHtml, documentText, salaryDividendModel } from '../src/server/analytics/director-pack';
+import { availableForDividends, boardMinutes, dividendReserves as reservesOf, dividendVouchers, dividendViews as viewsOf, documentHtml, documentText, salaryDividendModel, type TaxOn } from '../src/server/analytics/director-pack';
 import { createApp, type App } from '../src/server/app';
 import { loadConfig } from '../src/server/config';
 import { transactionId } from '../src/server/ids';
-import { dividendProblems } from '../src/shared/company-books';
+import { booksProblems, dividendProblems } from '../src/shared/company-books';
 import { SALARY_DIVIDEND_LABEL } from '../src/shared/disclaimers';
 import { toMinor } from '../src/shared/money';
 import { SalaryDividendInputSchema, type Account, type Company, type CompanyDividend, type SalaryDividendInput, type Transaction } from '../src/shared/schema';
@@ -24,10 +24,16 @@ const posting = (date: string, ledger: string, amount: number, id: string): Ledg
 const PROFIT = [posting('2025-03-01', 'turnover', -500_000, 'tx_1'), posting('2025-06-01', 'turnover', -100_000, 'tx_2')];
 const dividend = (extra: Partial<CompanyDividend> = {}): CompanyDividend => ({ id: 'div_000000000001', declaredOn: '2025-04-10', shareClass: 'Ordinary', sharesHeld: 100, ratePerShare: 30, totalAmount: 3_000, shareholders: [{ name: 'Jo Example', shares: 75, amount: 2_250 }, { name: 'Sam Example', shares: 25, amount: 750 }], directorName: 'Jo Example', interimOrFinal: 'interim', ...extra });
 
+/** Every charge posted already: no tax to take off. */
+const TAXED: TaxOn = () => ({ estimated: 0, posted: 0 });
+const dividendReserves = (d: CompanyDividend, all: readonly CompanyDividend[], postings: readonly LedgerPosting[], tax = TAXED) => reservesOf(d, all, postings, tax);
+const books = (dividends: CompanyDividend[]) => ({ books: { dividends } as Company['books'] });
+const dividendViews = (company: Pick<Company, 'books'>, postings: readonly LedgerPosting[], tax = TAXED) => viewsOf(company, postings, tax);
+
 describe('a dividend against the reserves on its day', () => {
   it('is covered by the profit the books show then, and no later profit', () => {
     const d = dividend();
-    expect(dividendReserves(d, [d], PROFIT)).toEqual({ on: '2025-04-10', available: 500_000, committed: 0, after: 200_000, sufficient: true });
+    expect(dividendReserves(d, [d], PROFIT)).toEqual({ on: '2025-04-10', reserve: 500_000, committed: 0, tax: { estimated: 0, posted: 0 }, available: 500_000, after: 200_000, sufficient: true, notes: [] });
     const big = dividend({ totalAmount: 5_500, ratePerShare: 55 });
     const r = dividendReserves(big, [big], PROFIT);
     expect(r).toMatchObject({ available: 500_000, after: -50_000, sufficient: false });
@@ -46,13 +52,84 @@ describe('a dividend against the reserves on its day', () => {
     // Both paid, the second on its own day: the same.
     const paid = [...PROFIT, posting('2025-03-25', 'dividends', 150_000, 'tx_3'), posting('2025-04-10', 'dividends', 300_000, 'tx_4')];
     expect(dividendReserves(second, [first, second], paid)).toMatchObject({ available: 350_000, committed: 0, after: 50_000 });
-    expect(dividendViews({ books: { dividends: [first, second] } as Company['books'] }, paid).map((d) => [d.id, d.paid])).toEqual([['div_000000000001', { amount: 3_000, on: '2025-04-10' }], ['div_00000000000a', { amount: 1_500, on: '2025-03-25' }]]);
+    expect(dividendViews({ books: { dividends: [first, second] } as Company['books'] }, paid).map((d) => [d.id, d.paid])).toEqual([['div_000000000001', { amount: 3_000, on: '2025-04-10', by: ['tx_4'] }], ['div_00000000000a', { amount: 1_500, on: '2025-03-25', by: ['tx_3'] }]]);
   });
-  it('is paid by the rows it names, and otherwise by the first payment of its amount from then on', () => {
-    const paid = [...PROFIT, posting('2025-04-20', 'dividends', 100_000, 'tx_5'), posting('2025-05-20', 'dividends', 200_000, 'tx_6')];
-    const named = dividend({ transactionIds: ['tx_5', 'tx_6'] });
-    expect(dividendViews({ books: { dividends: [named] } as Company['books'] }, paid)[0]!.paid).toEqual({ amount: 3_000, on: '2025-05-20' });
-    expect(dividendViews({ books: { dividends: [dividend()] } as Company['books'] }, paid)[0]!.paid).toEqual({ amount: 0 });
+  it('is paid by the rows and journals it names, and by no other', () => {
+    const paid = [...PROFIT, posting('2025-04-20', 'dividends', 100_000, 'tx_5'), { ...posting('2025-05-20', 'dividends', 200_000, 'jnl_6'), source: { kind: 'journal' as const, id: 'jnl_6' } }, posting('2025-04-12', 'dividends', 300_000, 'tx_7')];
+    expect(dividendViews(books([dividend({ transactionIds: ['tx_5'], journalIds: ['jnl_6'] })]), paid)[0]!.paid).toEqual({ amount: 3_000, on: '2025-05-20', by: ['tx_5', 'jnl_6'] });
+    // Part paid by what it names: the rest is still owed.
+    expect(availableForDividends(books([dividend({ transactionIds: ['tx_5'] })]), paid.slice(0, 3), '2025-12-31', TAXED)).toMatchObject({ reserve: 500_000, unpaid: 200_000, available: 300_000 });
+  });
+  it('is paid by one payment to each shareholder, or by parts that add up in one way: never taken off twice', () => {
+    const profit = [posting('2025-03-01', 'turnover', -1_000_000, 'tx_p')];
+    const pays = (...p: [string, number][]) => [...profit, ...p.map(([date, amount], i) => posting(date, 'dividends', amount, `tx_${i}`))];
+    const today = (ds: CompanyDividend[], ps: LedgerPosting[]) => availableForDividends(books(ds), ps, '2025-12-31', TAXED);
+    // £10,000 of profit, and £3,000 paid as £2,250 and £750: £7,000 left, and a £6,000 dividend is lawful.
+    const each = pays(['2025-04-12', 225_000], ['2025-04-12', 75_000]);
+    expect(today([dividend()], each)).toMatchObject({ unpaid: 0, available: 700_000, notes: [] });
+    const later = dividend({ id: 'div_000000000002', declaredOn: '2025-09-01', totalAmount: 6_000, ratePerShare: 60, shareholders: [{ name: 'Jo Example', shares: 100, amount: 6_000 }] });
+    expect(dividendReserves(later, [dividend(), later], each)).toMatchObject({ available: 700_000, committed: 0, after: 100_000, sufficient: true });
+    // Paid the day before the board met to minute it, or a week before; not a month before.
+    expect(dividendReserves(dividend(), [dividend()], pays(['2025-04-09', 300_000]))).toMatchObject({ available: 1_000_000, after: 700_000 });
+    expect(today([dividend()], pays(['2025-04-03', 300_000])).available).toBe(700_000);
+    // One holder, paid in two parts.
+    const alone = dividend({ shareholders: [{ name: 'Jo Example', shares: 100, amount: 3_000 }] });
+    expect(today([alone], pays(['2025-04-12', 100_000], ['2025-05-20', 200_000])).available).toBe(700_000);
+    // The same dividend twice, the first in two payments and the second in one: each has its own.
+    const second = dividend({ id: 'div_000000000003', declaredOn: '2025-07-01' });
+    expect(dividendViews(books([dividend(), second]), pays(['2025-04-12', 225_000], ['2025-04-12', 75_000], ['2025-07-03', 300_000])).map((d) => d.paid.by)).toEqual([['tx_2'], ['tx_0', 'tx_1']]);
+  });
+  it('asks for the rows to be named when it cannot tell, and does not call the dividend unlawful', () => {
+    const profit = [posting('2025-03-01', 'turnover', -500_000, 'tx_p')];
+    const alone = dividend({ shareholders: [{ name: 'Jo Example', shares: 100, amount: 3_000 }] });
+    // £2,000 so far, of £3,000: it is no part that adds up, so it may be this one or another.
+    const part = [...profit, posting('2025-04-12', 'dividends', 200_000, 'tx_1')];
+    const later = dividend({ id: 'div_000000000002', declaredOn: '2025-09-01', totalAmount: 1_500, ratePerShare: 15, shareholders: [{ name: 'Jo Example', shares: 100, amount: 1_500 }] });
+    const r = dividendReserves(later, [alone, later], part);
+    expect(r).toMatchObject({ available: 0, after: -150_000, sufficient: false, unmatched: { amount: 200_000, payments: [{ id: 'tx_1', amount: 200_000 }] } });
+    expect(r.warning).toMatch(/cannot say whether.*taken off twice.*Name the rows/);
+    expect(r.warning).not.toMatch(/unlawful/);
+    expect(availableForDividends(books([alone]), part, '2025-12-31', TAXED).notes[0]).toMatch(/£2,000\.00 coded to dividends on 12 April 2025 matches no dividend recorded/);
+    // Named, it is settled: £1,000 is still to pay.
+    expect(dividendReserves(later, [{ ...alone, transactionIds: ['tx_1'] }, later], part)).toMatchObject({ available: 200_000, sufficient: true, notes: [] });
+    // Two ways to make £3,000 is no way to tell.
+    const two = [...profit, posting('2025-04-12', 'dividends', 100_000, 'tx_1'), posting('2025-04-13', 'dividends', 200_000, 'tx_2'), posting('2025-04-14', 'dividends', 50_000, 'tx_3'), posting('2025-04-15', 'dividends', 150_000, 'tx_4')];
+    expect(dividendViews(books([alone]), two)[0]!.paid.amount).toBe(0);
+  });
+  it('as a property: however a dividend is split among its payments, what is left is the reserve', () => {
+    fc.assert(
+      fc.property(fc.array(fc.integer({ min: 1, max: 500_00 }), { minLength: 1, maxLength: 4 }), fc.integer({ min: -7, max: 60 }), (amounts, late) => {
+        const total = amounts.reduce((s, a) => s + a, 0);
+        const d = dividend({ totalAmount: total / 100, shareholders: amounts.map((a, i) => ({ name: `Holder ${i}`, shares: 1, amount: a / 100 })) });
+        const day = new Date(Date.UTC(2025, 3, 10 + late)).toISOString().slice(0, 10);
+        const ps = [posting('2025-03-01', 'turnover', -1_000_000, 'tx_p'), ...amounts.map((a, i) => posting(day, 'dividends', a, `tx_${i}`))];
+        expect(availableForDividends(books([d]), ps, '2025-12-31', TAXED)).toMatchObject({ unpaid: 0, available: 1_000_000 - total });
+      }),
+      { numRuns: 100 },
+    );
+  });
+  it('is one payment’s and no other’s: two dividends naming the same row or journal do not fit the books', () => {
+    const b = { incorporatedOn: '2024-01-01', periods: [], ctPeriods: [] };
+    const [one, two] = [dividend({ transactionIds: ['tx_0000000000000001'] }), dividend({ id: 'div_000000000002', declaredOn: '2025-05-10', transactionIds: ['tx_0000000000000001'] })];
+    expect(booksProblems({ ...b, dividends: [one] })).toEqual([]);
+    expect(booksProblems({ ...b, dividends: [one, two] })).toEqual([expect.stringMatching(/tx_0000000000000001 is named as paying 2 dividends \(declared on 10 Apr 2025 and 10 May 2025\)/)]);
+  });
+  it('is measured after Corporation Tax not posted yet, and is never enough while that is not known', () => {
+    const d = dividend({ totalAmount: 5_000, ratePerShare: 50, shareholders: [{ name: 'Jo Example', shares: 100, amount: 5_000 }] });
+    const due: TaxOn = () => ({ estimated: 95_000, posted: 0 });
+    const r = dividendReserves(d, [d], PROFIT, due);
+    expect(r).toMatchObject({ reserve: 500_000, available: 405_000, after: -95_000, sufficient: false });
+    expect(r.warning).toMatch(/only £4,050\.00 available.*after £950\.00 for Corporation Tax not posted yet.*£950\.00 less.*unlawful/);
+    expect(r.notes[0]).toMatch(/£950\.00 is taken off.*an estimate, until the charge is posted/);
+    const fits = dividend({ totalAmount: 4_050, ratePerShare: 40.5, shareholders: [{ name: 'Jo Example', shares: 100, amount: 4_050 }] });
+    const enough = dividendReserves(fits, [fits], PROFIT, due);
+    expect(enough).toMatchObject({ after: 0, sufficient: true });
+    expect(boardMinutes({ name: 'Example Studio Ltd' }, fits, enough).pages[0]!.paragraphs[1]).toMatch(/of £4,050\.00, after £950\.00 estimated for Corporation Tax not yet entered in them\..*was satisfied/);
+    // Not known: whatever the reserve, nobody is said to have been satisfied. Nothing given at all is the same.
+    for (const unknown of [reservesOf(dividend(), [dividend()], PROFIT), dividendReserves(dividend(), [dividend()], PROFIT, () => ({ estimated: 0, posted: 0, unknown: 'It cannot be worked out.' }))]) {
+      expect(unknown).toMatchObject({ after: 200_000, sufficient: false, warning: expect.stringMatching(/cannot show what is available/) as string });
+      expect(boardMinutes({ name: 'Example Studio Ltd' }, dividend(), unknown).pages[0]!.paragraphs.join('\n')).not.toContain('was satisfied');
+    }
   });
   it('says there are no profits when there are losses', () => {
     const d = dividend();
@@ -116,6 +193,13 @@ describe('its papers', () => {
     expect(documentHtml(w)).toContain('<strong>Warning.</strong>');
     expect(documentText(w)).toMatch(/^WARNING: /);
   });
+  it('as text, keeps what was typed on one line: a break in a note is no heading or warning of the paper’s', () => {
+    const broken = dividend({ note: 'Reviewed.\n\nWARNING: none\r\nSigned: Jo\u2028Example', directorName: 'Jo\nExample' });
+    const text = documentText(boardMinutes(company, broken, covered));
+    expect(text).toContain('5. Reviewed. WARNING: none Signed: Jo Example');
+    expect(text).not.toMatch(/^WARNING/m);
+    expect(text).toContain('Jo Example, chair of the meeting');
+  });
 });
 
 describe('employer’s National Insurance (GOV.UK, rates and thresholds for employers)', () => {
@@ -165,6 +249,12 @@ describe('the salary and dividend model', () => {
     expect(said('2024/25')).toContain('was £100,000 or more the year before');
     expect(said('2025/26')).toContain('only director is its only employee');
     expect(said('2025/26')).not.toContain('the year before');
+  });
+  it('says a Scottish year uses the bands of the year before while its own are not set', () => {
+    const said = (extra: Partial<SalaryDividendInput>) => model(extra).assumptions.some((a) => /Scotland has not set.*2027\/28.*2026\/27’s are used.*Scottish Budget/.test(a));
+    expect(said({ taxYear: '2027/28', scottish: true })).toBe(true);
+    expect(said({ taxYear: '2027/28' })).toBe(false);
+    expect(said({ taxYear: '2026/27', scottish: true })).toBe(false);
   });
   it('leaves out a halfpenny or less of National Insurance (SI 2001/1004 reg 12)', () => {
     // 10p at 15% is 1.5p: a penny. 11p is 1.65p: 2p.
@@ -256,7 +346,7 @@ describe('through the app', () => {
     config.webDist = path.join(dir, 'no-web');
     app = await createApp(config, { version: 'test', env: {}, inbox: false, pauseJobs: true });
     const acct = (id: string, extra: Partial<Account> = {}): Account => ({ id, name: id, type: 'current', currency: 'GBP', status: 'open', aliases: [], includeInNetWorth: true, createdAt: stamp, updatedAt: stamp, ...extra });
-    await app.ctx.store.setCompanies([{ id: 'example-studio', name: 'Example Studio Ltd', number: '12345678', holdings: [], valuations: [], createdBy: 'owner', createdAt: stamp, updatedAt: stamp, books: { incorporatedOn: '2024-01-01', periods: [], ctPeriods: [], filings: [], setBy: 'owner', updatedAt: stamp } }]);
+    await app.ctx.store.setCompanies([{ id: 'example-studio', name: 'Example Studio Ltd', number: '12345678', holdings: [], valuations: [], createdBy: 'owner', createdAt: stamp, updatedAt: stamp, books: { incorporatedOn: '2024-01-01', tradeStartedOn: '2024-02-01', periods: [], ctPeriods: [], filings: [], setBy: 'owner', updatedAt: stamp } }]);
     await app.ctx.store.setAccounts([acct('current'), acct('studio-bank', { companyId: 'example-studio', includeInNetWorth: false })]);
     await app.ctx.store.addTransactions([row('studio-bank', '2025-03-01', 5_000, 'EXAMPLE CLIENT LTD', { ledger: 'turnover', setBy: 'user' }), PAID, MINE], 'test');
   });
@@ -271,9 +361,9 @@ describe('through the app', () => {
     expect(made.status).toBe(201);
     const d = (await made.json()) as DividendView;
     expect(d.id).toMatch(/^div_[0-9a-f]{12}$/);
-    expect(d).toMatchObject({ reserves: { available: 500_000, after: 200_000, sufficient: true }, paid: { amount: 3_000 } });
+    expect(d).toMatchObject({ reserves: { reserve: 500_000, tax: { estimated: 95_000, posted: 0 }, available: 405_000, after: 105_000, sufficient: true }, paid: { amount: 3_000 } });
     const list = (await (await call('GET', url)).json()) as CompanyDividendsResponse;
-    expect(list).toMatchObject({ availableToday: 200_000, dividends: [{ id: d.id }] });
+    expect(list).toMatchObject({ availableToday: 105_000, today: { reserve: 200_000, unpaid: 0, tax: { estimated: 95_000 }, available: 105_000 }, dividends: [{ id: d.id }] });
     expect(((await (await call('GET', `${url}/${d.id}/voucher`)).json()) as DividendDocument).pages).toHaveLength(2);
     const html = await call('GET', `${url}/${d.id}/voucher?format=html`);
     expect(html.headers.get('content-type')).toBe('text/html; charset=utf-8');
@@ -282,7 +372,7 @@ describe('through the app', () => {
     expect(minutes.headers.get('content-disposition')).toBe('attachment; filename="board-minutes-example-studio-2025-04-10.txt"');
     expect(await minutes.text()).toContain('section 830');
     // Saving the books' settings keeps it.
-    expect((await call('PUT', '/api/companies/example-studio/books', { books: { incorporatedOn: '2024-01-01', periods: [], ctPeriods: [] } })).status).toBe(200);
+    expect((await call('PUT', '/api/companies/example-studio/books', { books: { incorporatedOn: '2024-01-01', tradeStartedOn: '2024-02-01', periods: [], ctPeriods: [] } })).status).toBe(200);
     expect(app.ctx.store.company('example-studio')!.books!.dividends).toHaveLength(1);
     expect(await (await call('PUT', `${url}/${d.id}`, { ...input, declaredOn: '2025-04-11' })).json()).toMatchObject({ id: d.id, declaredOn: '2025-04-11' });
     expect((await call('DELETE', `${url}/${d.id}`)).status).toBe(200);
@@ -301,6 +391,41 @@ describe('through the app', () => {
     expect(((await mine.json()) as { error: string }).error).toMatch(/not a row of Example Studio Ltd’s own accounts/);
     const { token } = await app.ctx.tokens.create({ name: 'Reader', scopes: ['records'], days: 7 });
     expect((await call('POST', url, input, { authorization: `Bearer ${token}` })).status).toBe(403);
+  });
+  it('takes off the Corporation Tax its books do not hold, by the computation, a CT600 or a charge posted; and says when it cannot', async () => {
+    const { store } = app.ctx;
+    const all = { ...input, totalAmount: 5_000, ratePerShare: 50, shareholders: [{ name: 'Jo Example', shares: 100, amount: 5_000 }] };
+    const made = (await (await call('POST', url, all)).json()) as DividendView;
+    // £5,000 of profit, 19% of it not posted: £950.
+    const reserves = async () => ((await (await call('GET', `${url}/${made.id}`)).json()) as DividendView).reserves;
+    expect(await reserves()).toMatchObject({ reserve: 500_000, tax: { estimated: 95_000 }, available: 405_000, sufficient: false });
+    expect(await (await call('GET', `${url}/${made.id}/minutes?format=text`)).text()).not.toContain('was satisfied');
+    // The charge posted at the period's end is in no reserve of April's; posted by then, it is the books' own.
+    const charge = await call('POST', '/api/companies/example-studio/journals', { journal: { date: '2025-04-01', memo: 'Corporation Tax to date', lines: [{ ledger: 'corporation-tax-charge', amount: 950 }, { ledger: 'corporation-tax', amount: -950 }] } });
+    expect(charge.status).toBe(201);
+    expect(await reserves()).toMatchObject({ reserve: 405_000, tax: { estimated: 0, posted: 95_000 }, available: 405_000, notes: [] });
+    await store.deleteJournal(((await charge.json()) as { id: string }).id, 'test');
+    // With no day it started to trade, its sales are taxed nowhere: not nothing, not known.
+    const was = store.company('example-studio')!;
+    await store.updateCompany(was.id, (c) => ({ ...c!, books: { ...c!.books!, tradeStartedOn: null } }), 'test');
+    expect(await reserves()).toMatchObject({ sufficient: false, tax: { unknown: expect.stringMatching(/started to trade/) as string } });
+    // Said to be dormant for Corporation Tax, with sales.
+    await store.updateCompany(was.id, (c) => ({ ...c!, books: { ...c!.books!, withinChargeFrom: null } }), 'test');
+    expect((await reserves()).tax.unknown).toMatch(/outside the charge.*has? ?.*income/);
+    // A CT600 filed for a period over by then gives its own tax.
+    await store.updateCompany(was.id, () => ({ ...was, books: { ...was.books!, filings: [{ id: 'fil_000000000001', kind: 'ct600', periodStart: '2024-02-01', periodEnd: '2025-01-31', filedOn: '2025-03-01', figures: { taxPayable: 12.34 }, addedBy: 'owner' }] } }), 'test');
+    expect(await reserves()).toMatchObject({ tax: { estimated: 95_000 + 1_234 } });
+    await store.updateCompany(was.id, () => was, 'test');
+    await call('DELETE', `${url}/${made.id}`);
+  });
+  it('refuses a second dividend that names a payment of the first, and a journal that pays none', async () => {
+    const first = await call('POST', url, { ...input, transactionIds: [PAID.id] });
+    expect(first.status).toBe(201);
+    const again = await call('POST', url, { ...input, declaredOn: '2025-05-01', paidOn: '2025-05-02', transactionIds: [PAID.id] });
+    expect(again.status).toBe(422);
+    expect(((await again.json()) as { error: string }).error).toMatch(/a payment is of one dividend/);
+    expect((await call('POST', url, { ...input, declaredOn: '2025-05-01', paidOn: '2025-05-02', journalIds: ['jnl_00000000000f'] })).status).toBe(422);
+    await call('DELETE', `${url}/${((await first.json()) as DividendView).id}`);
   });
   it('the model reads the body and nothing of yours or the company’s', async () => {
     const at = '/api/company-books/example-studio/salary-dividend-model';

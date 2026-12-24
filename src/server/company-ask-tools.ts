@@ -23,7 +23,8 @@ import { formatMoney, fromMinor, toMinor } from '../shared/money';
 import type { Account, Company, Transaction } from '../shared/schema';
 import type { BalanceEngine } from './analytics/balances';
 import { companyCorporationTax } from './analytics/corporation-tax';
-import { companyLedger, reservesOn, type LedgerSource } from './analytics/ledger';
+import { availableForDividends, taxByDay } from './analytics/director-pack';
+import { companyLedger, type LedgerSource } from './analytics/ledger';
 import { periodAccounts } from './analytics/period-accounts';
 import { companyVat } from './analytics/vat-return';
 import { HostToolError } from './models/tool-loop';
@@ -87,7 +88,7 @@ export function companyScope(store: LedgerSource, companyId: string, engine: Com
 
 /** What each tool does, for the model (the system prompt lists them). */
 export const COMPANY_TOOL_HELP: Record<CompanyAskTool, string> = {
-  company_summary: 'company_summary(): what the company is: its dates, VAT scheme, accounting periods and which are filed, its latest accounts in a line, what its accounts hold today, what it must file or pay next and by when, and the dividends it has declared with the reserves its books show.',
+  company_summary: 'company_summary(): what the company is: its dates, VAT scheme, accounting periods and which are filed, its latest accounts in a line, what its accounts hold today, what it must file or pay next and by when, and the dividends it has declared with the reserves its books show and what they leave for a dividend.',
   company_ledger: 'company_ledger(from? "YYYY-MM-DD", to?, ledger?): its general ledger over a period: each ledger’s debits, credits and balance, income, costs and the profit before tax they make, and what the books ask to be put right. With ledger (a code from the list you are given) also that ledger’s entries, newest first.',
   company_vat: 'company_vat(period? "YYYY-MM-DD"): the VAT return whose period ends that day (default: the next to file): its nine boxes, whether to pay or reclaim, the scheme, what stops it being ready, and every VAT period with its state and due day.',
   company_ct: 'company_ct(period? "YYYY-MM-DD"): the Corporation Tax computation for the period ending that day (default: the one to work on next): profit, allowances, losses, tax, when it and the return are due, what to look at, and every Corporation Tax period with its state.',
@@ -155,7 +156,9 @@ export function runCompanyTool({ company, src, engine }: CompanyScope, tool: Com
 
   switch (tool) {
     case 'company_summary': {
-      const { postings } = companyLedger(src, company.id, { until: today });
+      const ledger = companyLedger(src, company.id, { until: today });
+      const { postings } = ledger;
+      const reserves = availableForDividends(company, postings, today, taxByDay({ src, company, engine, ledger }));
       const accounts = periodAccounts({ src, company, engine, today });
       const line = (l: string) => accounts?.profitAndLoss.lines.find((x) => x.line === l)?.amount ?? 0;
       const held = src.companyAccounts(company.id).map((a) => ({ name: a.name, balance: pounds(postings.filter((p) => p.ledger === accountLedger(a) && p.date <= today).reduce((s, p) => s + p.amount, 0)) }));
@@ -173,7 +176,8 @@ export function runCompanyTool({ company, src, engine }: CompanyScope, tool: Com
           accountsHeldNow: held,
           toFileOrPayNext: next.map((d) => ({ what: d.title, to: d.to, due: d.due, state: d.status })),
           dividendsDeclared: (books.dividends ?? []).map((d) => ({ declaredOn: d.declaredOn, paidOn: d.paidOn ?? null, kind: d.interimOrFinal, shareClass: d.shareClass, amount: d.totalAmount })),
-          reservesInTheBooksNow: pounds(reservesOn(postings, today)),
+          reservesInTheBooksNow: pounds(reserves.reserve),
+          forDividendsNow: { declaredAndNotPaid: pounds(reserves.unpaid), corporationTaxNotPostedYet: reserves.tax.unknown ? null : pounds(reserves.tax.estimated), available: reserves.tax.unknown ? null : pounds(reserves.available), notes: reserves.notes },
         },
         summary: `${company.name}: ${next[0] ? `next, ${next[0].title} by ${formatDate(next[0].due)}` : 'nothing to file or pay next'}`,
         href,
