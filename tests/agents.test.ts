@@ -207,6 +207,7 @@ describe('what is stale', () => {
     expect(later.budget()).toMatchObject({ spentTodayUsd: 5.42, open: false });
     // Over the budget, a job the app queues waits rather than starting.
     const queued = later.enqueue({ kind: 'research-provider', params: { institutionId: 'marcus' }, trigger: 'schedule' })!;
+    await later.flush();
     await new Promise((r) => setTimeout(r, 50));
     expect(later.list().find((j) => j.id === queued.id)!.status).toBe('queued');
     later.stop();

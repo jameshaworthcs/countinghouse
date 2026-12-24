@@ -131,6 +131,8 @@ export class JobRunner extends EventEmitter implements JobQueue {
   private labelTimer?: NodeJS.Timeout | undefined;
   private timer?: NodeJS.Timeout | undefined;
   private firstTick?: NodeJS.Timeout | undefined;
+  private stopped = false;
+  private writes = new Set<Promise<void>>();
   readonly dir: string;
 
   constructor(
@@ -176,11 +178,17 @@ export class JobRunner extends EventEmitter implements JobQueue {
   }
 
   stop(): void {
+    this.stopped = true;
     clearInterval(this.timer);
     clearTimeout(this.firstTick);
     clearTimeout(this.importTimer);
     clearTimeout(this.labelTimer);
     this.current?.abort.abort();
+  }
+
+  /** Wait for any in-flight job record writes to finish (useful in tests and shutdown). */
+  async flush(): Promise<void> {
+    await Promise.all([...this.writes]);
   }
 
   list(): JobRecord[] {
@@ -193,14 +201,23 @@ export class JobRunner extends EventEmitter implements JobQueue {
 
   private async save(job: JobRecord): Promise<void> {
     this.jobs.set(job.id, job);
-    await atomicWrite(path.join(this.dir, `${job.id}.json`), JSON.stringify(job, null, 1));
-    this.emit('update', job);
-    // Keep the most recent records.
-    const all = this.list();
-    for (const old of all.slice(MAX_KEPT)) {
-      if (old.status === 'queued' || old.status === 'running') continue;
-      this.jobs.delete(old.id);
-      await rm(path.join(this.dir, `${old.id}.json`), { force: true });
+    if (this.stopped) return;
+    const write = (async () => {
+      await atomicWrite(path.join(this.dir, `${job.id}.json`), JSON.stringify(job, null, 1));
+      this.emit('update', job);
+      // Keep the most recent records.
+      const all = this.list();
+      for (const old of all.slice(MAX_KEPT)) {
+        if (old.status === 'queued' || old.status === 'running') continue;
+        this.jobs.delete(old.id);
+        await rm(path.join(this.dir, `${old.id}.json`), { force: true });
+      }
+    })();
+    this.writes.add(write);
+    try {
+      await write;
+    } finally {
+      this.writes.delete(write);
     }
   }
 
@@ -232,7 +249,14 @@ export class JobRunner extends EventEmitter implements JobQueue {
     };
     const requestId = currentRequestId();
     if (requestId) job.requestId = requestId;
-    void this.save(job).then(() => this.pump());
+    void this.save(job).then(
+      () => {
+        if (!this.stopped) this.pump();
+      },
+      (err) => {
+        if (!this.stopped) console.error(`[agents] failed to save job ${job.id}: ${(err as Error).message}`);
+      },
+    );
     return job;
   }
 
@@ -609,5 +633,6 @@ export class JobRunner extends EventEmitter implements JobQueue {
       if (this.list().some((j) => j.kind === s.kind && JSON.stringify(j.params) === JSON.stringify(s.params) && j.status === 'failed' && j.createdAt.slice(0, 10) >= addDays(on, -1))) continue;
       this.enqueue({ kind: s.kind, params: s.params, trigger: neverDone || s.kind === 'monthly-review' ? 'schedule' : 'stale' });
     }
+    await this.flush();
   }
 }
