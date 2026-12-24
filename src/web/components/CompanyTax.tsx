@@ -43,7 +43,7 @@ function checkWords(c: CtCheck, companyId: string): ReactNode {
     case 'accounts-not-ready':
       return (
         <>
-          Its period of account’s accounts ({formatSpan(c.periodOfAccount.start, c.periodOfAccount.end)}) are not ready{c.ended ? `: ${c.checks} check${c.checks === 1 ? '' : 's'} to clear` : ': the period of account has not ended'}. The profit shared out comes from them (<Link to={`/company/${companyId}/accounts`} className="text-accent-ink hover:underline">Accounts</Link>).
+          Its period of account’s accounts ({formatSpan(c.periodOfAccount.start, c.periodOfAccount.end)}) are not ready{c.ended ? `: ${c.checks} check${c.checks === 1 ? '' : 's'} to clear` : ': the period of account has not ended'}. The profit shared out comes from them (<Link to={`/company/${companyId}/accounts`} className="text-accent underline underline-offset-2">Accounts</Link>).
         </>
       );
     case 'earlier-not-ready':
@@ -51,7 +51,7 @@ function checkWords(c: CtCheck, companyId: string): ReactNode {
     case 'brought-forward':
       return (
         <>
-          The books start on {formatDate(c.ledgerFrom)}: give the tax figures carried forward from before them (pools, losses, deficits; all may be nil) in <Link to={`/company/${companyId}/settings`} className="text-accent-ink hover:underline">Settings</Link>.
+          The books start on {formatDate(c.ledgerFrom)}: give the tax figures carried forward from before them (pools, losses, deficits; all may be nil) in <Link to={`/company/${companyId}/settings`} className="text-accent underline underline-offset-2">Settings</Link>.
         </>
       );
     case 'before-books':
@@ -75,7 +75,7 @@ function checkWords(c: CtCheck, companyId: string): ReactNode {
     case 'close-investment-holding':
       return (
         <>
-          Say whether it is a close investment-holding company in <Link to={`/company/${companyId}/settings`} className="text-accent-ink hover:underline">Settings</Link>: before it trades, the rate depends on it. {CIHC_TEST}
+          Say whether it is a close investment-holding company in <Link to={`/company/${companyId}/settings`} className="text-accent underline underline-offset-2">Settings</Link>: before it trades, the rate depends on it. {CIHC_TEST}
         </>
       );
     case 'unsupported':
@@ -170,7 +170,7 @@ function ComputationCard({ v, companyId }: { v: CtComputationView; companyId: st
               sub={
                 <>
                   {v.accounts.lines.some((l) => l.basis === 'days') ? 'Shared out from the period of account by days (CTA 2009 s52; interest, s307(2A)). ' : 'By date. '}
-                  <button type="button" className="no-print text-accent-ink hover:underline" aria-expanded={open} onClick={() => setOpen((x) => !x)}>
+                  <button type="button" className="no-print text-accent hover:underline" aria-expanded={open} onClick={() => setOpen((x) => !x)}>
                     {open ? 'Hide its lines' : `Its lines (${v.accounts.lines.length})`}
                   </button>
                 </>
@@ -504,7 +504,7 @@ function BoxesCard({ boxes, form }: { boxes: Ct600BoxView[]; form: CompanyCtResp
       description={
         <>
           From the{' '}
-          <a href={form.url} className="text-accent-ink hover:underline" rel="noreferrer noopener" target="_blank">
+          <a href={form.url} className="text-accent underline underline-offset-2" rel="noreferrer noopener" target="_blank">
             {form.name}
           </a>
           , labels as the form prints them. Profits, allowances and losses in whole pounds (to the nearest pound); tax in pounds and pence. Choose a box for its working.
@@ -568,7 +568,7 @@ function PeriodsCard({ periods, current, next, onPick }: { periods: CtPeriodRow[
             {rows.map((p) => (
               <tr key={p.end} className={cn(p.end === current && 'bg-accent-soft')}>
                 <td className={tableClasses.td}>
-                  <button type="button" className="text-left text-accent-ink hover:underline" onClick={() => onPick(p.end)} aria-current={p.end === current ? 'true' : undefined}>
+                  <button type="button" className="text-left text-accent hover:underline" onClick={() => onPick(p.end)} aria-current={p.end === current ? 'true' : undefined}>
                     {formatSpan(p.start, p.end)}
                   </button>
                   <div className="text-xs text-ink-2">
@@ -601,7 +601,7 @@ function SetupLine({ view, companyId }: { view: CompanyCtResponse; companyId: st
   return (
     <div className="pb-2 text-[12.5px] text-ink-3">
       Trade started {s.tradeStartedOn ? formatDate(s.tradeStartedOn) : 'not yet (or not given)'} · within the charge {s.withinCharge.from ? `from ${formatDate(s.withinCharge.from)}${s.withinCharge.assumed ? ' (assumed)' : ''}` : 'never (dormant)'} · close investment-holding company: {cihc} ·{' '}
-      <Link to={`/company/${companyId}/settings`} className="text-accent-ink hover:underline">
+      <Link to={`/company/${companyId}/settings`} className="text-accent underline underline-offset-2">
         Settings
       </Link>
     </div>

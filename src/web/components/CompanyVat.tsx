@@ -12,11 +12,12 @@ import { addVatCorrection, addVatDisclosure, VAT_STAGGER_LABELS } from '../../sh
 import { formatDate, formatSpan, today } from '../../shared/dates';
 import { ledgerName, VAT_TREATMENT_LABELS } from '../../shared/ledger';
 import { addMoney, fromMinor, toMinor } from '../../shared/money';
-import type { CompanyFiling } from '../../shared/schema';
+import type { CompanyFiling, VatScheme } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn } from '../lib/format';
 import { CheckEverything } from './CheckEverything';
-import { CHECK_TITLES, checkLine } from './CompanyLedger';
+import { CHECK_TITLES, checkLine } from './CompanyChecks';
+import { FlatRateCard, schemeName, VatSchemeCard } from './CompanyVatScheme';
 import { Badge, Button, Callout, Card, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberInput, Select, StatusBadge, TableScroll, tableClasses, useToast } from './ui';
 import { PrivateText, PublicFigure } from './Private';
 
@@ -75,10 +76,10 @@ function checkWords(c: VatReturnCheck): { title: string; line?: ReactNode } {
       return { title: 'Rows posted to suspense in the period', line: <><Pence value={c.amount} />: their VAT is not known until they are coded</> };
     case 'cash-limit':
       return {
-        title: `Taxable supplies reached the cash accounting scheme’s limit for leaving (£${c.limit.toLocaleString('en-GB')}) in the 12 months to ${formatDate(c.periodEnd)}`,
+        title: `Taxable supplies reached the cash accounting scheme’s limit for leaving in the 12 months to ${formatDate(c.periodEnd)}`,
         line: (
           <>
-            <Pence value={c.turnover} />: the scheme ends with that period, and the VAT on everything still outstanding is due then (VAT Notice 731 paras 2.5 and 6.4). The books do not work that out, nor later returns on the normal basis.
+            <Pence value={c.turnover} /> against <PublicFigure>£{c.limit.toLocaleString('en-GB')}</PublicFigure>: the scheme ends with that period, and the VAT on everything still outstanding is due then (VAT Notice 731 paras 2.5 and 6.4). The books do not work that out, nor later returns on the normal basis.
           </>
         ),
       };
@@ -104,7 +105,7 @@ function BoxRow({ b, filed }: { b: VatBoxView; filed?: VatFiledComparison['boxes
             </div>
           )}
           {b.lines.length > 0 && (
-            <button type="button" className="no-print mt-0.5 block text-[12px] text-accent-ink hover:underline" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+            <button type="button" className="no-print mt-0.5 block text-[12px] text-accent hover:underline" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
               {open ? 'Hide the working' : `The working (${b.lines.length})`}
             </button>
           )}
@@ -128,7 +129,7 @@ function BoxRow({ b, filed }: { b: VatBoxView; filed?: VatFiledComparison['boxes
                 {ledgerName(l.ledger)}
                 {l.treatment && ` · ${VAT_TREATMENT_LABELS[l.treatment].toLowerCase()}`}
                 {l.counted === 'reg111' && ' · from before registration: claimed in the first return'}
-                {l.counted === 'tax-point' && ' · on its tax point, not its own day (reg 82)'}
+                {l.counted === 'tax-point' && ' · on its tax point, not the day it was paid'}
               </div>
             </td>
             <td className={cn(tableClasses.td, tableClasses.num, 'py-1')}>
@@ -156,7 +157,7 @@ function ReturnCard({ ret, companyId }: { ret: VatReturnView; companyId: string 
       title={`VAT return for ${formatSpan(p.start, p.end)}`}
       description={
         <>
-          Due by {formatDate(p.due)} · {VAT_STAGGER_LABELS[p.stagger]} · cash accounting · {STATUS_WORDS[p.status]}
+          Due by {formatDate(p.due)} · {VAT_STAGGER_LABELS[p.stagger]} · {schemeName(ret.scheme)} · {STATUS_WORDS[p.status]}
           {p.first && ' · the first return after registration'}
           {p.final && ' · the final return'}
         </>
@@ -231,7 +232,8 @@ function ReturnCard({ ret, companyId }: { ret: VatReturnView; companyId: string 
         <p>
           Box 5: <Pence value={box5.value} /> {ret.direction === 'pay' ? 'to pay to HMRC' : ret.direction === 'reclaim' ? 'to reclaim from HMRC' : '(nothing to pay or reclaim)'}. Boxes 1 to 5 are in pounds and pence; boxes 6 to 9 in whole pounds, the pence left out.
         </p>
-        {ret.notes.map((n) => (
+        {/* The Flat Rate Scheme's own warnings are on its card. */}
+        {ret.notes.filter((n) => !ret.flatRate?.warnings.includes(n)).map((n) => (
           <p key={n}>
             <PrivateText rules>{n}</PrivateText>
           </p>
@@ -347,7 +349,7 @@ function PeriodsCard({ periods, current, onPick }: { periods: VatPeriodRow[]; cu
             {rows.map((p) => (
               <tr key={p.end} className={cn(p.end === current && 'bg-accent-soft')}>
                 <td className={tableClasses.td}>
-                  <button type="button" className="text-left text-accent-ink hover:underline" onClick={() => onPick(p.end)} aria-current={p.end === current ? 'true' : undefined}>
+                  <button type="button" className="text-left text-accent hover:underline" onClick={() => onPick(p.end)} aria-current={p.end === current ? 'true' : undefined}>
                     {formatSpan(p.start, p.end)}
                   </button>
                   <div className="text-[12px] text-ink-3 sm:hidden">due {formatDate(p.due)}</div>
@@ -596,7 +598,7 @@ function PenaltiesCard({ p }: { p: VatPenaltyView }) {
           {p.live} point{p.live === 1 ? '' : 's'} from these would still count today, were the threshold never reached. The threshold for {FREQ[p.frequency]} returns is {r.thresholds[p.frequency]}: check your VAT account for HMRC’s figure.
         </p>
         <p>
-          A point for each return submitted late (nil and repayment returns too) for periods starting on or after {formatDate(p.from)}; the default surcharge applied before. At the threshold (annual {r.thresholds.annual}, quarterly {r.thresholds.quarterly}, monthly {r.thresholds.monthly}) a £{r.penalty} penalty, and another for each later late return. Below it, a point expires at the end of the month {r.expiryMonths} months after the month the return was due ({r.expiryMonths + 1} when due on a month’s last day). At it, the points are reset only after a period of compliance (annual {r.complianceMonths.annual} months, quarterly {r.complianceMonths.quarterly}, monthly {r.complianceMonths.monthly}) with every return due in the previous {r.outstandingMonths} months submitted.
+          A point for each return submitted late (nil and repayment returns too) for periods starting on or after {formatDate(p.from)}; the default surcharge applied before. At the threshold (annual {r.thresholds.annual}, quarterly {r.thresholds.quarterly}, monthly {r.thresholds.monthly}) a <PublicFigure>£{r.penalty}</PublicFigure> penalty, and another for each later late return. Below it, a point expires at the end of the month {r.expiryMonths} months after the month the return was due ({r.expiryMonths + 1} when due on a month’s last day). At it, the points are reset only after a period of compliance (annual {r.complianceMonths.annual} months, quarterly {r.complianceMonths.quarterly}, monthly {r.complianceMonths.monthly}) with every return due in the previous {r.outstandingMonths} months submitted.
         </p>
         <p>
           A change of frequency adjusts the points (never below nothing): annual to quarterly +{r.frequencyChange.annual.quarterly}, annual to monthly +{r.frequencyChange.annual.monthly}, quarterly to monthly +{r.frequencyChange.quarterly.monthly}, quarterly to annual {r.frequencyChange.quarterly.annual}, monthly to quarterly {r.frequencyChange.monthly.quarterly}, monthly to annual {r.frequencyChange.monthly.annual}.
@@ -607,7 +609,7 @@ function PenaltiesCard({ p }: { p: VatPenaltyView }) {
   );
 }
 
-function ThresholdCard({ t }: { t: VatThresholdView }) {
+function ThresholdCard({ t, cash = false }: { t: VatThresholdView; /** It uses cash accounting now. */ cash?: boolean }) {
   const [open, setOpen] = useState(false);
   const pounds = (n: number) => `£${n.toLocaleString('en-GB')}`;
   return (
@@ -620,7 +622,7 @@ function ThresholdCard({ t }: { t: VatThresholdView }) {
           <Pence value={t.taxable} />
         </div>
         <p>
-          Taxable sales <Pence value={t.parts.sales} />, sales with no VAT treatment counted as taxable <Pence value={t.parts.untreated} />, services received from abroad under the reverse charge <Pence value={t.parts.reverseCharge} />. Exempt sales, interest, sales outside the scope or supplied outside the UK, and the sale of the company’s own fixed assets are left out. The law counts supplies when they are made (their tax point); the books count them when paid, so sales on credit not yet paid are missing, and for a company not registered the figure can be too low.
+          Taxable sales <Pence value={t.parts.sales} />, sales with no VAT treatment counted as taxable <Pence value={t.parts.untreated} />, services received from abroad under the reverse charge <Pence value={t.parts.reverseCharge} />. Exempt sales, interest, sales outside the scope or supplied outside the UK, and the sale of the company’s own fixed assets are left out. The law counts supplies when they are made (their tax point); the books count them when paid, or invoiced where a row says so, so sales on credit not yet paid are missing, and for a company not registered the figure can be too low.
           {t.partial && ' The books start within these 12 months: what came before is not in them.'}
         </p>
         <p data-public="true">
@@ -632,7 +634,7 @@ function ThresholdCard({ t }: { t: VatThresholdView }) {
               ? `Over the registration threshold: a business must register when its taxable turnover in the last 12 months goes over ${pounds(t.registration)}, from the first day of the second month after.`
               : `Not registered here, and under the registration threshold (${pounds(t.registration)}). It must also register if it expects to go over it in the next 30 days alone.`}
         </p>
-        {t.registered && (
+        {t.registered && cash && (
           <p>
             Cash accounting: taxable supplies with the sale of capital assets, <Pence value={t.cash.turnover} /> in these 12 months, against <PublicFigure>{pounds(t.cash.join)}</PublicFigure> to join and <PublicFigure>{pounds(t.cash.leave)}</PublicFigure> to leave (VAT Notice 731 paras 2.1 and 2.5).{' '}
             {t.cash.over ? 'Over the limit for leaving: the scheme ends with the current period, and the VAT on everything outstanding is due then.' : 'Within the scheme.'} Supplies the scheme excludes (payment not due within 6 months, or invoiced before the supply: VAT Regulations 1995 reg 58(2)) are not detected.
@@ -674,7 +676,7 @@ function ThresholdCard({ t }: { t: VatThresholdView }) {
 }
 
 /** The VAT tab: the periods, a return, and what bears on them. */
-export function VatTab({ companyId, filings }: { companyId: string; filings: CompanyFiling[] }) {
+export function VatTab({ companyId, filings, booksUpdatedAt }: { companyId: string; filings: CompanyFiling[]; booksUpdatedAt: string }) {
   const [period, setPeriod] = useState<string | undefined>(undefined);
   const q = useApi<CompanyVatResponse>(['company-vat', companyId, period ?? 'next'], `/companies/${companyId}/vat${period ? `?period=${period}` : ''}`);
   if (q.error) return <ErrorNote error={q.error} />;
@@ -706,11 +708,13 @@ export function VatTab({ companyId, filings }: { companyId: string; filings: Com
         </Field>
         <div className="pb-2 text-[12.5px] text-ink-3">
           Registered from {formatDate(view.registration.registeredFrom)}
-          {view.registration.deregisteredOn && `, deregistered ${formatDate(view.registration.deregisteredOn)}`} · cash accounting
+          {view.registration.deregisteredOn && `, deregistered ${formatDate(view.registration.deregisteredOn)}`} · {schemeName(view.registration.scheme as VatScheme)}
         </div>
       </div>
       {ret ? <ReturnCard ret={ret} companyId={companyId} /> : <EmptyState title="No VAT period yet">Its first period begins on registration.</EmptyState>}
+      {ret?.flatRate && <FlatRateCard f={ret.flatRate} />}
       {ret?.filed && <FiledCard filed={ret.filed} />}
+      <VatSchemeCard companyId={companyId} booksUpdatedAt={booksUpdatedAt} />
       <CheckEverything text={view.disclaimer} />
       <div className="no-print flex flex-col gap-5">
         <PeriodsCard periods={view.periods} current={ret?.period.end} onPick={setPeriod} />
@@ -718,7 +722,7 @@ export function VatTab({ companyId, filings }: { companyId: string; filings: Com
           <CorrectionsCard c={view.corrections} companyId={companyId} filings={vatFilings} />
           {view.penalties && <PenaltiesCard p={view.penalties} />}
         </section>
-        <ThresholdCard t={view.threshold} />
+        <ThresholdCard t={view.threshold} cash={view.registration.scheme === 'cash'} />
         <p className="text-[12px] text-ink-3">Worked out from the books on every visit, never stored; nothing is sent to HMRC. A correction is a coding or a journal, never an edit here.</p>
       </div>
     </div>

@@ -4,17 +4,19 @@
 // (routes/company-books.ts); nothing here is a figure of yours.
 
 import { Link2, Plus, Trash2, Unlink, Wand2 } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { BooksRowView, CompanyCodingResponse, CompanyLedgerResponse, LedgerCheck, LinkSuggestion } from '../../shared/api';
-import { addDays, formatDate, today } from '../../shared/dates';
+import { addDays, formatDate, formatSpan, today } from '../../shared/dates';
 import { FIXED_ASSET_CLASS_META, LEDGER_CODES, ledgerCode, ledgerName, reverseChargeVat, takesVat, vatInGross, VAT_TREATMENT_LABELS, type AssetRegisterClass, type LedgerKind } from '../../shared/ledger';
 import { fromMinor, toMinor } from '../../shared/money';
+import type { BooksPeriod } from '../../shared/company-books';
 import { VAT_TREATMENTS, type BooksCoding, type BooksLine, type Journal, type JournalInput, type JournalLine, type Rule, type VatTreatment } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn, matchWords } from '../lib/format';
 import { usePrefs } from '../lib/prefs';
-import { Badge, Button, Callout, Card, Checkbox, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberInput, Select, StatusBadge, TableScroll, tableClasses, useToast } from './ui';
-import { PublicFigure } from './Private';
+import { Badge, Button, Callout, Card, Checkbox, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberInput, Select, StatusBadge, TableScroll, tableClasses, Textarea, useToast } from './ui';
+import { CHECK_TITLES, checkLine } from './CompanyChecks';
+import { PrivateText, PublicFigure } from './Private';
 
 const KIND_LABELS: Record<LedgerKind, string> = { asset: 'Assets', liability: 'Liabilities', equity: 'Capital and reserves', income: 'Income', expense: 'Expenses' };
 const KINDS: LedgerKind[] = ['income', 'expense', 'asset', 'liability', 'equity'];
@@ -124,7 +126,7 @@ const lineOf = (d: LineDraft): BooksLine => {
     amount: d.amount ?? 0,
     ...(d.treatment ? { vat: { amount: d.vat ?? 0, treatment: d.treatment, ...(d.reg111 ? { claim: 'reg111' as const } : {}) } } : {}),
     ...covers,
-    ...(covers.covers && d.invoicedOn ? { invoicedOn: d.invoicedOn } : {}),
+    ...(d.invoicedOn && (covers.covers || takesVat(d.ledger)) ? { invoicedOn: d.invoicedOn } : {}),
     ...assetFieldsOf(d, (d.amount ?? 0) < 0),
   };
 };
@@ -184,15 +186,39 @@ function LineFields({ d, set, row, vatRegistered, vatFrom, showAmount, assets }:
       <Field label="Covers (to)">
         <Input type="date" value={d.coversTo} onChange={(e) => set({ coversTo: e.target.value })} />
       </Field>
-      {d.coversFrom && d.coversTo && (
-        <Field label="Invoiced on" hint="The day the bill or invoice for it was issued, if it was: unpaid at a period end, it is then a trade creditor or debtor rather than an accrual.">
-          <Input type="date" value={d.invoicedOn} onChange={(e) => set({ invoicedOn: e.target.value })} />
-        </Field>
-      )}
+      {(takesVat(d.ledger) || (d.coversFrom && d.coversTo)) && <InvoicedOnField value={d.invoicedOn} onChange={(invoicedOn) => set({ invoicedOn })} covers={Boolean(d.coversFrom && d.coversTo)} vat={Boolean(d.treatment)} />}
       {entry?.asset?.part === 'cost' && debit && <AssetFields d={d} set={set} assetClass={entry.asset.class} />}
       {entry?.asset?.part === 'cost' && debit && entry.asset.class !== 'intangible' && <Checkbox className="sm:col-span-2" checked={d.connected} onChange={(connected) => set({ connected })} label="Bought from a connected person (a director, or a company they control): no annual investment or first-year allowance (CAA 2001 s217), and its qualifying expenditure capped (s218)" />}
       {entry?.asset?.part === 'cost' && debit && entry.asset.class !== 'intangible' && entry.asset.class !== 'motor' && <AssetTaxFields d={d} set={set} />}
       {entry?.asset?.part === 'cost' && !debit && <ReducesField value={d.reduces} onChange={(reduces) => set({ reduces })} assets={assets.filter((a) => a.ledger === d.ledger)} />}
+    </div>
+  );
+}
+
+/**
+ * The day it was invoiced: its VAT's tax point when the company accounts for VAT by tax points, and a
+ * trade debtor or creditor at a period end it was not yet paid by. Empty: none said, so its own day.
+ */
+function InvoicedOnField({ value, onChange, covers, vat }: { value: string; onChange: (v: string) => void; covers: boolean; vat: boolean }) {
+  const id = useId();
+  return (
+    <div className="flex flex-col gap-1 sm:col-span-2">
+      <label htmlFor={id} className="text-[13px] font-medium text-ink-2">
+        Invoiced on
+      </label>
+      <div className="flex items-center gap-1.5">
+        <Input id={id} type="date" value={value} onChange={(e) => onChange(e.target.value)} className="w-44" aria-describedby={`${id}-hint`} />
+        {value && (
+          <Button size="sm" variant="ghost" onClick={() => onChange('')}>
+            Clear
+          </Button>
+        )}
+      </div>
+      <span id={`${id}-hint`} className="max-w-[75ch] text-xs text-ink-3">
+        The day the invoice or bill was issued, if there was one.{' '}
+        {vat ? 'Under standard accounting its VAT belongs to the return with this day in it, unless it was paid first: a payment before the invoice is itself the tax point (VATA 1994 s6(4)). Under cash accounting the day it was paid counts.' : 'Under standard VAT accounting it is the tax point, unless it was paid first (VATA 1994 s6(4)).'}{' '}
+        {covers ? 'Unpaid at a period’s end, it is a trade creditor or debtor rather than an accrual.' : 'Paid after a period it was invoiced in, it is a trade debtor or creditor at that period’s end.'}
+      </span>
     </div>
   );
 }
@@ -308,7 +334,7 @@ function CodingDialog({ companyId, row, vat, assets, onClose }: { companyId: str
         </>
       }
       footer={
-        <>
+        <div className="flex flex-1 flex-wrap justify-end gap-2">
           {b && (
             <Button variant="ghost" loading={save.isPending} title="No coding at all: the book rules code it, if one matches" onClick={() => save.mutate({ body: null, reset: true })}>
               Let the rules code it
@@ -322,7 +348,7 @@ function CodingDialog({ companyId, row, vat, assets, onClose }: { companyId: str
           <Button variant="primary" loading={save.isPending} disabled={lines.some((l) => !l.ledger) || (split && (left !== 0 || lines.some((l) => !toMinor(l.amount ?? 0))))} onClick={() => save.mutate({ body: books() })}>
             Save
           </Button>
-        </>
+        </div>
       }
     >
       <div className="flex flex-col gap-4">
@@ -388,6 +414,7 @@ function CodingWords({ books }: { books: BooksCoding }) {
         </span>
       ))}
       {books.covers && <span className="text-ink-3"> · covers {formatDate(books.covers.from)} – {formatDate(books.covers.to)}</span>}
+      {books.invoicedOn && <span className="text-ink-3"> · invoiced {formatDate(books.invoicedOn)}</span>}
     </span>
   );
 }
@@ -479,8 +506,8 @@ function CodedAs({ r }: { r: BooksRowView }) {
   if (r.linked) return <Badge tone="accent">Director’s loan: linked to yours</Badge>;
   if (r.problem)
     return (
-      <span className="text-warn-ink" title={r.problem}>
-        Does not fit: {r.problem}
+      <span className="text-warn-ink">
+        Does not fit: <PrivateText>{r.problem}</PrivateText>
       </span>
     );
   if (!r.books) return <StatusBadge status="warn">Not coded</StatusBadge>;
@@ -532,7 +559,7 @@ function LinksCard({ view, companyId }: { view: CompanyCodingResponse; companyId
                 <div className="mt-1 flex flex-wrap gap-1.5 text-[12px] text-ink-3">
                   <Badge tone="muted">{l.setBy === 'auto' ? 'Linked by the app' : l.setBy === 'agent' ? 'Linked by a proposal' : 'Linked by you'}</Badge>
                   {l.fee !== 0 && <span>Fee taken on the way: <span className="sensitive">{minorText(l.fee)}</span></span>}
-                  {l.problem && <span className="text-warn-ink">Does not fit: {l.problem}</span>}
+                  {l.problem && <span className="text-warn-ink">Does not fit: <PrivateText>{l.problem}</PrivateText></span>}
                 </div>
               </div>
               <Button size="sm" variant="ghost" icon={<Unlink className="size-3.5" />} loading={link.isPending} onClick={() => l.companyRows.forEach((r) => link.mutate({ row: r.id, rows: [] }))}>
@@ -598,8 +625,9 @@ const journalLineDraft = (l?: JournalLine): JournalLineDraft => {
 };
 /**
  * A journal's line from the form: what is kept from an edit only where its ledger now takes it (VAT on
- * VAT, income, an expense or an asset's cost; a period on income or an expense, the day invoiced beside
- * it), and the fixed asset fields on a cost code by its side (a debit is an asset, a credit reduces one).
+ * VAT, income, an expense or an asset's cost; a period on income or an expense; the day invoiced on any
+ * that takes VAT), and the fixed asset fields on a cost code by its side (a debit is an asset, a credit
+ * reduces one).
  */
 const journalLineOf = (d: JournalLineDraft): JournalLine => {
   const { connected, vat, covers, invoicedOn, tax } = d.rest;
@@ -609,13 +637,49 @@ const journalLineOf = (d: JournalLineDraft): JournalLine => {
     ledger: d.ledger,
     amount: d.amount!,
     ...(vat && (takesVat(d.ledger) || d.ledger === 'vat') ? { vat } : {}),
-    ...(covers && spreads ? { covers, ...(invoicedOn ? { invoicedOn } : {}) } : {}),
+    ...(covers && spreads ? { covers } : {}),
+    ...(invoicedOn && (spreads || takesVat(d.ledger) || d.ledger === 'vat') ? { invoicedOn } : {}),
     ...assetFieldsOf({ ...d, connected: connected === true, tax }, (d.amount ?? 0) > 0),
   };
 };
 
-/** A journal's lines: debits positive, credits negative, adding up to nothing before it can be saved. A journal given is changed in place. */
-function JournalDialog({ companyId, accounts, assets, initial, onClose }: { companyId: string; accounts: CompanyCodingResponse['accounts']; assets: CompanyCodingResponse['assets']; initial?: Journal; onClose: () => void }) {
+/** The accounting periods a journal of this day may correct: those over before its own period began, newest first. */
+export function correctable(periods: readonly BooksPeriod[], date: string): BooksPeriod[] {
+  const own = periods.find((p) => p.start <= date && date <= p.end);
+  return own ? periods.filter((p) => p.end < own.start).reverse() : [];
+}
+
+/** What a journal that corrects an earlier period says of it: which period, and why. */
+function CorrectsFields({ periods, date, lockedThrough, forPeriodId, reason, onPeriod, onReason }: { periods: readonly BooksPeriod[]; date: string; lockedThrough: string | undefined; forPeriodId: string; reason: string; onPeriod: (v: string) => void; onReason: (v: string) => void }) {
+  const offered = correctable(periods, date);
+  const unlocked = forPeriodId !== '' && !(lockedThrough && forPeriodId <= lockedThrough);
+  return (
+    <div className="grid gap-3 rounded-lg bg-panel-2 px-4 py-3">
+      <Field label="Period it corrects" hint={unlocked && offered.length ? 'This period is not locked: if its accounts are not filed yet, put the error right in the period itself instead.' : offered.length ? 'Its own postings, and the accounts filed for it, stay as they are: the next accounts show it restated beside them.' : 'No accounting period was over before this day’s own began: an error in the same period is put right with an ordinary journal.'}>
+        <Select value={forPeriodId} onChange={(e) => onPeriod(e.target.value)} disabled={!offered.length}>
+          <option value="">Choose a period…</option>
+          {offered.map((p) => (
+            <option key={p.end} value={p.end}>
+              {formatSpan(p.start, p.end)}
+              {lockedThrough && p.end <= lockedThrough ? ' (locked)' : ''}
+            </option>
+          ))}
+          {forPeriodId && !offered.some((p) => p.end === forPeriodId) && <option value={forPeriodId}>to {formatDate(forPeriodId)} (not before this day’s period)</option>}
+        </Select>
+      </Field>
+      <Field label="What was wrong" hint="Said in the note the accounts carry, so write it as a reader should see it.">
+        <Textarea value={reason} maxLength={500} rows={2} onChange={(e) => onReason(e.target.value)} placeholder="An accountancy bill was left out" />
+      </Field>
+    </div>
+  );
+}
+
+/**
+ * A journal's lines: debits positive, credits negative, adding up to nothing before it can be saved. A
+ * journal given is changed in place. `corrects`: it starts as a prior-period adjustment (FORMULAS.md §22),
+ * dated in the period the error was found and naming the earlier one it corrects.
+ */
+function JournalDialog({ companyId, accounts, assets, periods, lockedThrough, initial, corrects = false, onClose }: { companyId: string; accounts: CompanyCodingResponse['accounts']; assets: CompanyCodingResponse['assets']; periods: readonly BooksPeriod[]; lockedThrough: string | undefined; initial?: Journal; corrects?: boolean; onClose: () => void }) {
   const toast = useToast();
   const [date, setDate] = useState(initial?.date ?? today());
   const [memo, setMemo] = useState(initial?.memo ?? '');
@@ -623,9 +687,31 @@ function JournalDialog({ companyId, accounts, assets, initial, onClose }: { comp
   const [lines, setLines] = useState<JournalLineDraft[]>(initial ? initial.lines.map(journalLineDraft) : [journalLineDraft(), journalLineDraft()]);
   const total = lines.reduce((s, l) => s + toMinor(l.amount ?? 0), 0);
   const [opening, setOpening] = useState(initial?.opening === true);
-  const ready = memo.trim() && lines.length >= 2 && lines.every((l) => l.ledger && l.amount) && total === 0;
-  const save = useApiMutation((journal: JournalInput) => (initial ? api(`/companies/${companyId}/journals/${initial.id}`, { method: 'PUT', body: { journal, was: initial.updatedAt } }) : api(`/companies/${companyId}/journals`, { method: 'POST', body: { journal } })), {
-    onSuccess: () => (toast({ tone: 'good', text: initial ? 'Journal changed' : 'Journal written' }), onClose()),
+  const [correcting, setCorrecting] = useState(corrects || initial?.priorPeriodAdjustment !== undefined);
+  const [forPeriodId, setForPeriodId] = useState(initial?.priorPeriodAdjustment?.forPeriodId ?? (corrects ? (correctable(periods, today())[0]?.end ?? '') : ''));
+  const [reason, setReason] = useState(initial?.priorPeriodAdjustment?.reason ?? '');
+  const locked = Boolean(lockedThrough && date <= lockedThrough);
+  const ready = memo.trim() && lines.length >= 2 && lines.every((l) => l.ledger && l.amount) && total === 0 && (!correcting || (forPeriodId && reason.trim()));
+  const save = useApiMutation(
+    (journal: JournalInput) =>
+      initial
+        ? api(`/companies/${companyId}/journals/${initial.id}`, { method: 'PUT', body: { journal, was: initial.updatedAt } })
+        : journal.priorPeriodAdjustment
+          ? api(`/company-books/${companyId}/prior-period-adjustments`, { method: 'POST', body: { journal } })
+          : api(`/companies/${companyId}/journals`, { method: 'POST', body: { journal } }),
+    { onSuccess: () => (toast({ tone: 'good', text: initial ? 'Journal changed' : correcting ? 'Correction written: nothing filed has changed' : 'Journal written' }), onClose()) },
+  );
+  const journal = (): JournalInput => ({
+    date,
+    memo: memo.trim(),
+    // A correction restates the period it names whole: no line of it covers a period or brings in an asset.
+    lines: lines.map((l) => {
+      const { covers, asset, reduces, ...line } = journalLineOf(l);
+      return correcting ? line : { ...line, ...(covers ? { covers } : {}), ...(asset ? { asset } : {}), ...(reduces ? { reduces } : {}) };
+    }),
+    ...(evidence.trim() ? { evidence: evidence.trim() } : {}),
+    ...(opening ? { opening } : {}),
+    ...(correcting ? { priorPeriodAdjustment: { forPeriodId, reason: reason.trim() } } : {}),
   });
   const set = (i: number, p: Partial<JournalLineDraft>) => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, ...p } : x)));
   return (
@@ -633,27 +719,33 @@ function JournalDialog({ companyId, accounts, assets, initial, onClose }: { comp
       open
       wide
       onOpenChange={(o) => !o && onClose()}
-      title={initial ? 'Change a journal' : 'Write a journal'}
-      description="An entry in the company’s books that is not a payment: shares issued at incorporation, a month’s pay and its PAYE, a dividend declared, a fixed asset brought in at its carrying amount. Debits are positive and credits negative; the lines add up to nothing."
+      title={initial ? 'Change a journal' : corrects ? 'Correct an earlier period' : 'Write a journal'}
+      description={
+        correcting
+          ? 'A prior-period adjustment (FRS 105 Section 8): a material error in an earlier period, put right by a journal dated in the period it was found. It is in neither period’s profit now; the accounts show the earlier one restated. Debits are positive and credits negative.'
+          : 'An entry in the company’s books that is not a payment: shares issued at incorporation, a month’s pay and its PAYE, a dividend declared, a fixed asset brought in at its carrying amount. Debits are positive and credits negative; the lines add up to nothing.'
+      }
       footer={
-        <Button variant="primary" disabled={!ready} loading={save.isPending} onClick={() => save.mutate({ date, memo: memo.trim(), lines: lines.map(journalLineOf), ...(evidence.trim() ? { evidence: evidence.trim() } : {}), ...(opening ? { opening } : {}) })}>
+        <Button variant="primary" disabled={!ready} loading={save.isPending} onClick={() => save.mutate(journal())}>
           Save
         </Button>
       }
     >
       <div className="flex flex-col gap-3">
         <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
-          <Field label="Date">
+          <Field label="Date" error={locked ? `Locked through ${formatDate(lockedThrough!)}` : undefined}>
             <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </Field>
           <Field label="What it is">
-            <Input value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="June salary and PAYE" />
+            <Input value={memo} onChange={(e) => setMemo(e.target.value)} placeholder={correcting ? 'Accountancy bill left out last year' : 'June salary and PAYE'} />
           </Field>
         </div>
         <Field label="What shows it" hint="The document: a payroll summary, a board minute, an invoice.">
           <Input value={evidence} onChange={(e) => setEvidence(e.target.value)} />
         </Field>
-        <Checkbox checked={opening} onChange={setOpening} label="An opening balance: it posts even before the day its books start (Settings). A fixed asset here is its carrying amount, with its remaining life." />
+        {!correcting && <Checkbox checked={opening} onChange={setOpening} label="An opening balance: it posts even before the day its books start (Settings). A fixed asset here is its carrying amount, with its remaining life." />}
+        {!opening && !corrects && <Checkbox checked={correcting} onChange={setCorrecting} label="It corrects an error in an earlier accounting period (a prior-period adjustment)" />}
+        {correcting && <CorrectsFields periods={periods} date={date} lockedThrough={lockedThrough} forPeriodId={forPeriodId} reason={reason} onPeriod={setForPeriodId} onReason={setReason} />}
         {lines.map((l, i) => {
           const asset = ledgerCode(l.ledger)?.asset;
           return (
@@ -669,12 +761,12 @@ function JournalDialog({ companyId, accounts, assets, initial, onClose }: { comp
                   <span className="sm:sr-only">Remove</span>
                 </Button>
               </div>
-              {asset?.part === 'cost' && (l.amount ?? 0) > 0 && (
+              {!correcting && asset?.part === 'cost' && (l.amount ?? 0) > 0 && (
                 <div className="grid gap-2 rounded-lg border border-line p-3 sm:grid-cols-2">
                   <AssetFields d={l} set={(p) => set(i, p)} assetClass={asset.class} />
                 </div>
               )}
-              {asset?.part === 'cost' && (l.amount ?? 0) < 0 && <ReducesField value={l.reduces} onChange={(reduces) => set(i, { reduces })} assets={assets.filter((a) => a.ledger === l.ledger)} />}
+              {!correcting && asset?.part === 'cost' && (l.amount ?? 0) < 0 && <ReducesField value={l.reduces} onChange={(reduces) => set(i, { reduces })} assets={assets.filter((a) => a.ledger === l.ledger)} />}
             </div>
           );
         })}
@@ -693,9 +785,9 @@ function JournalDialog({ companyId, accounts, assets, initial, onClose }: { comp
 /** Journals shown before you ask for all of them, newest first. */
 const JOURNALS_SHOWN = 6;
 
-function JournalsCard({ view, companyId }: { view: CompanyCodingResponse; companyId: string }) {
+function JournalsCard({ view, companyId, periods }: { view: CompanyCodingResponse; companyId: string; periods: readonly BooksPeriod[] }) {
   const toast = useToast();
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<'journal' | 'correction' | null>(null);
   const [editing, setEditing] = useState<Journal | null>(null);
   const [all, setAll] = useState(false);
   const newest = useMemo(() => [...view.journals].reverse(), [view.journals]);
@@ -705,9 +797,16 @@ function JournalsCard({ view, companyId }: { view: CompanyCodingResponse; compan
       title="Journals"
       description="Entries that are not payments, posted as written."
       actions={
-        <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setAdding(true)}>
-          Write a journal
-        </Button>
+        <>
+          {correctable(periods, today()).length > 0 && (
+            <Button size="sm" variant="ghost" onClick={() => setAdding('correction')}>
+              Correct an earlier period
+            </Button>
+          )}
+          <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setAdding('journal')}>
+            Write a journal
+          </Button>
+        </>
       }
       padded={false}
     >
@@ -721,7 +820,7 @@ function JournalsCard({ view, companyId }: { view: CompanyCodingResponse; compan
             <li key={j.id} className="flex flex-wrap items-start justify-between gap-2 px-5 py-3 text-[13px]">
               <div className="min-w-0 flex-1 basis-64">
                 <div className="text-ink">
-                  {formatDate(j.date)} · {j.memo}
+                  {formatDate(j.date)} · <PrivateText>{j.memo}</PrivateText>
                   {j.createdBy === 'agent' && (
                     <Badge tone="muted" className="ml-1.5">
                       By a proposal
@@ -739,7 +838,16 @@ function JournalsCard({ view, companyId }: { view: CompanyCodingResponse; compan
                     </li>
                   ))}
                 </ul>
-                {j.evidence && <div className="mt-1 text-[12px] text-ink-3">{j.evidence}</div>}
+                {j.priorPeriodAdjustment && (
+                  <div className="mt-1 text-xs text-ink-3">
+                    Corrects the period to {formatDate(j.priorPeriodAdjustment.forPeriodId)}: <PrivateText>{j.priorPeriodAdjustment.reason}</PrivateText>
+                  </div>
+                )}
+                {j.evidence && (
+                  <div className="mt-1 text-[12px] text-ink-3">
+                    <PrivateText>{j.evidence}</PrivateText>
+                  </div>
+                )}
               </div>
               <span className="flex gap-1">
                 <Button size="sm" variant="ghost" onClick={() => setEditing(j)}>
@@ -760,8 +868,8 @@ function JournalsCard({ view, companyId }: { view: CompanyCodingResponse; compan
           </Button>
         </div>
       )}
-      {adding && <JournalDialog companyId={companyId} accounts={view.accounts} assets={view.assets} onClose={() => setAdding(false)} />}
-      {editing && <JournalDialog key={editing.id} companyId={companyId} accounts={view.accounts} assets={view.assets} initial={editing} onClose={() => setEditing(null)} />}
+      {adding && <JournalDialog companyId={companyId} accounts={view.accounts} assets={view.assets} periods={periods} lockedThrough={view.lockedThrough} corrects={adding === 'correction'} onClose={() => setAdding(null)} />}
+      {editing && <JournalDialog key={editing.id} companyId={companyId} accounts={view.accounts} assets={view.assets} periods={periods} lockedThrough={view.lockedThrough} initial={editing} onClose={() => setEditing(null)} />}
     </Card>
   );
 }
@@ -848,115 +956,6 @@ function BookRulesCard({ view, companyId }: { view: CompanyCodingResponse; compa
 }
 
 // ─── Checks and postings ─────────────────────────────────────────────────────────────────────────
-
-export const CHECK_TITLES: Record<LedgerCheck['kind'], string> = {
-  uncoded: 'Not coded yet: posted to suspense',
-  'coding-invalid': 'Coded where it does not fit',
-  'bank-not-imported': 'A loan of yours with no company row: posted against the company’s bank not imported',
-  'transfer-unmatched': 'One leg of a transfer between its accounts, the other not there',
-  'foreign-currency': 'In another currency: the books are kept in pounds, so it is not posted',
-  'possible-double-count': 'Maybe the same money twice: a loan of yours and a company row on the loan, not linked',
-  'link-invalid': 'A link that does not fit',
-  'journal-invalid': 'A journal that does not fit',
-  'vat-unregistered': 'VAT on a day the company was not registered for it',
-  reg111: 'VAT claimed from before registration, out of time (VAT Regulations 1995 reg 111)',
-  'reverse-charge-rate': 'A reverse charge whose VAT is not the standard rate on the amount',
-  'vat-no-invoice': 'VAT you paid claimed without an invoice addressed to the company',
-  'journal-double-count': 'Maybe the same money twice: a journal on your loan and a row of yours for the same',
-  'loan-balance-differs': 'A balance recorded on your director’s loan the books do not add up to',
-  unbalanced: 'Postings that do not add up (please report this)',
-  'no-depreciation-policy': 'A fixed asset with no life: give it one, or a depreciation policy for its class (Settings)',
-  'fixed-asset-unmarked': 'Posted to a fixed asset’s cost without saying what it is: a debit is an asset (with its life), a credit says which asset it reduces',
-  'fixed-asset-invalid': 'A fixed asset, or its depreciation, that does not fit',
-  'covers-not-spread': 'A period said on a balance sheet code: posted as it is, not spread over it',
-  'dividend-exceeds-reserves': 'A dividend more than the profit and loss reserve on the day it was paid (CA 2006 s830)',
-};
-
-export function checkLine(c: LedgerCheck): ReactNode {
-  switch (c.kind) {
-    case 'uncoded':
-    case 'coding-invalid':
-    case 'bank-not-imported':
-    case 'transfer-unmatched':
-    case 'foreign-currency':
-      return (
-        <>
-          {formatDate(c.date)} · <span className="sensitive">{c.description}</span> · <Money value={c.amount} currency={c.kind === 'foreign-currency' ? c.currency : 'GBP'} className="sensitive" />
-          {c.kind === 'coding-invalid' && <span className="text-ink-3"> · {c.problem}</span>}
-        </>
-      );
-    case 'possible-double-count':
-      return (
-        <>
-          {formatDate(c.date)} · <span className="sensitive">{c.description}</span> · <Money value={c.amount} className="sensitive" />: link them if they are the same money
-        </>
-      );
-    case 'link-invalid':
-      return c.problem;
-    case 'journal-invalid':
-      return `${formatDate(c.date)} · ${c.memo}: ${c.problem}`;
-    case 'vat-no-invoice':
-      return (
-        <>
-          {formatDate(c.date)} · <span className="sensitive">{c.description}</span> · VAT <Money value={c.amount} className="sensitive" />: say the invoice is addressed to the company, or code it without VAT
-        </>
-      );
-    case 'reg111':
-      return `${formatDate(c.date)}: ${c.problem}`;
-    case 'reverse-charge-rate':
-      return (
-        <>
-          {formatDate(c.date)} · VAT <Money value={c.amount} className="sensitive" />, where the standard rate gives <Money value={c.expected} className="sensitive" />
-        </>
-      );
-    case 'journal-double-count':
-      return (
-        <>
-          {formatDate(c.date)} · <Money value={c.amount} className="sensitive" /> beside your <span className="sensitive">{c.description}</span>: take one away if they are the same
-        </>
-      );
-    case 'loan-balance-differs':
-      return (
-        <>
-          {formatDate(c.date)}: recorded <Money value={c.recorded} className="sensitive" />, the books <Money value={c.ledger} className="sensitive" /> (a difference of <Money value={c.difference} className="sensitive" />)
-        </>
-      );
-    case 'vat-unregistered':
-      return (
-        <>
-          {formatDate(c.date)} · VAT <Money value={c.amount} className="sensitive" />
-        </>
-      );
-    case 'unbalanced':
-      return `${c.source.kind} ${c.source.id}`;
-    case 'no-depreciation-policy':
-      return (
-        <>
-          {formatDate(c.date)} · <span className="sensitive">{c.memo}</span> · <Money value={c.amount} className="sensitive" /> ({FIXED_ASSET_CLASS_META[c.class].name.toLowerCase()})
-        </>
-      );
-    case 'fixed-asset-unmarked':
-      return (
-        <>
-          {formatDate(c.date)} · <span className="sensitive">{c.memo}</span> · <Money value={c.amount} className="sensitive" />: code it again with its life, or to what it is
-        </>
-      );
-    case 'fixed-asset-invalid':
-      return `${formatDate(c.date)}: ${c.problem}`;
-    case 'dividend-exceeds-reserves':
-      return (
-        <>
-          {formatDate(c.date)} · <Money value={c.amount} className="sensitive" />, with <Money value={c.available} className="sensitive" /> available before it (the reserve that day, this period’s own depreciation and accruals not yet in it)
-        </>
-      );
-    case 'covers-not-spread':
-      return (
-        <>
-          {formatDate(c.date)} · {ledgerName(c.ledger)} · <Money value={c.amount} className="sensitive" />
-        </>
-      );
-  }
-}
 
 function ChecksCard({ checks }: { checks: LedgerCheck[] }) {
   const groups = useMemo(() => {
@@ -1091,8 +1090,8 @@ function PostingsCard({ ledger }: { ledger: CompanyLedgerResponse }) {
   );
 }
 
-/** The Books tab: a date range, and everything above for it. */
-export function BooksTab({ companyId }: { companyId: string }) {
+/** The Books tab: a date range, and everything above for it. `periods`: the company's accounting periods, for a journal that corrects an earlier one. */
+export function BooksTab({ companyId, periods }: { companyId: string; periods: readonly BooksPeriod[] }) {
   const [from, setFrom] = useState(addDays(today(), -365));
   const [to, setTo] = useState(today());
   const range = `from=${from}&to=${to}`;
@@ -1119,7 +1118,7 @@ export function BooksTab({ companyId }: { companyId: string }) {
       <RowsCard view={coding.data} companyId={companyId} />
       <LinksCard view={coding.data} companyId={companyId} />
       <section className="grid gap-5 xl:grid-cols-2">
-        <JournalsCard view={coding.data} companyId={companyId} />
+        <JournalsCard view={coding.data} companyId={companyId} periods={periods} />
         <BookRulesCard view={coding.data} companyId={companyId} />
       </section>
       <PostingsCard ledger={ledger.data} />
