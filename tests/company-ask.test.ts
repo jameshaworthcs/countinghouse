@@ -300,6 +300,27 @@ describe('a question about a company', () => {
       expect(t.answer).toMatchObject({ confidence: 'low', modelConfidence: 'high' });
     });
 
+    it('is given low confidence, and says why, when an amount in its words is not the app’s', async () => {
+      const { store, models } = all.ctx;
+      const was = store.settings;
+      const say = async (id: string, answer: string, figures: unknown[] = []) => {
+        models.registry.register(scripted(scriptedMeta({ id }), (_req, n) => (n % 2 ? callStep('company_ct', {}) : { step: 'answer', why: 'Done', tool: null, args: null, answer, figures, confidence: 'high', caveats: [], cannotAnswer: false })));
+        await store.setSettings({ ...was, models: { ...was.models, tasks: { ...was.models.tasks, 'company-ask': { engine: id, model: 'script' } } } });
+        const c = await answered(`${base}/${((await (await call('POST', base, { question: 'What is its Corporation Tax on £50.50?' })).json()) as CompanyAskConversation).id}`);
+        await call('DELETE', `${base}/${c.id}`);
+        return c.turns[0]!.answer!;
+      };
+      const invented = await say('prose', 'Profit for the year was £987,654.32 and Corporation Tax is £187,654.32.');
+      expect(invented).toMatchObject({ confidence: 'low', modelConfidence: 'high' });
+      expect(invented.caveats[0]).toMatch(/^2 figures are not in what the app gave the model \(£987,654\.32, £187,654\.32\)/);
+      // Listed and said, one figure is counted once.
+      const both = await say('both', 'It is £187,654.32.', [{ label: 'Corporation Tax', value: '£187,654.32', step: 1 }]);
+      expect(both.caveats[0]).toMatch(/^One figure is not .*\(£187,654\.32\)/);
+      // The question's own amount is not the model's.
+      expect(await say('asked', 'You asked about £50.50: see the figures.')).toMatchObject({ confidence: 'high', caveats: [] });
+      await store.setSettings(was);
+    });
+
     it('is in its file as finished by the time it is seen to be', async () => {
       const file = path.join(all.ctx.config.workDir, 'company-ask', A, `${asked.id}.json`);
       const kept = JSON.parse(await readFile(file, 'utf8')) as CompanyAskConversation;

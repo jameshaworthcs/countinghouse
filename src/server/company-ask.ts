@@ -24,8 +24,8 @@ import { today } from '../shared/dates';
 import { resolveTask, TASKS, type TaskChoice } from '../shared/tasks';
 import { fallbackChoiceOf, fallbackStands } from './agents/run-model';
 import type { BalanceEngine } from './analytics/balances';
-import { markFigures } from './ask-figures';
 import { currentActor, currentRequestId } from './audit';
+import { checkCompanyFigures } from './company-ask-figures';
 import { COMPANY_ASK_TOOLS, COMPANY_TOOL_HELP, companyOpening, companyScope, companyToolArgs, runCompanyTool, type CompanyScope } from './company-ask-tools';
 import type { Config } from './config';
 import { atomicWrite, nowISO, randomHex } from './fsutil';
@@ -85,19 +85,27 @@ const AnswerOut = z.object({
   cannotAnswer: z.boolean().nullable().default(null),
 });
 
-/** The answer as it is kept: a figure in no tool's result is the model's own, so the answer's confidence is low and a caveat says why. */
-function answerOf(raw: unknown, steps: AskStep[]): AskAnswer {
+/**
+ * The answer as it is kept: a figure in no tool's result, in its list or in its words, is the model's own,
+ * so the answer's confidence is low and a caveat says why, naming the amounts.
+ */
+function answerOf(raw: unknown, steps: AskStep[], conversation: { questions: string[]; earlier: AskStep[] }): AskAnswer {
   const out = AnswerOut.parse(raw);
-  const figures = markFigures(out.figures, steps);
-  const own = figures.filter((f) => !f.computed).length;
+  const answer = (out.answer ?? '').trim() || 'It gave no answer.';
+  const { figures, madeUp } = checkCompanyFigures({ answer, figures: out.figures }, steps, conversation);
+  const listed = figures.filter((f) => !f.computed);
+  // An amount both listed and said is one figure.
+  const words = madeUp.filter((a) => !listed.some((f) => f.value.includes(a)));
+  const own = listed.length + words.length;
   const said = out.confidence ?? 'low';
   const caveats = (out.caveats ?? []).slice(0, 8).map((x) => x.slice(0, 500));
+  const named = [...listed.map((f) => f.value), ...words].slice(0, 5).join(', ');
   return {
-    answer: (out.answer ?? '').trim() || 'It gave no answer.',
+    answer,
     figures,
     confidence: own ? 'low' : said,
     ...(own && said !== 'low' ? { modelConfidence: said } : {}),
-    caveats: own ? [`${own === 1 ? 'One figure is' : `${own} figures are`} not in what the app gave the model: worked out by the model itself, so check ${own === 1 ? 'it' : 'them'}.`, ...caveats] : caveats,
+    caveats: own ? [`${own === 1 ? 'One figure is' : `${own} figures are`} not in what the app gave the model (${named}${own > 5 ? '…' : ''}): worked out by the model itself, so check ${own === 1 ? 'it' : 'them'}.`, ...caveats] : caveats,
     cannotAnswer: Boolean(out.cannotAnswer),
   };
 }
@@ -448,7 +456,8 @@ export class CompanyAskService extends EventEmitter {
           },
         },
       );
-      t.answer = answerOf(ran.answer, t.steps);
+      const turns = c.turns.slice(0, c.turns.indexOf(t) + 1);
+      t.answer = answerOf(ran.answer, t.steps, { questions: turns.map((x) => x.question), earlier: turns.slice(0, -1).filter((x) => x.status === 'answered').flatMap((x) => x.steps) });
       sink.write({ type: 'finance.answer', answer: t.answer });
     }, signal);
   }
