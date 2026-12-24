@@ -1551,7 +1551,8 @@ out.
     apart (its date), the same date and description (its amount), or the same date and amount with
     a similar description;
   - **read now, not recorded**. When another import may have recorded it in other words (the
-    duplicate rules above), it says so, and adding it asks you to add it anyway;
+    duplicate rules above), it says so, and adding it asks you to add it anyway. It is added with its own
+    columns (`raw`) and what its reader made of them (`attributes`), so a trade keeps its units and codes;
   - **recorded, not read now**.
 
   The balance is compared too.

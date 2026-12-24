@@ -16,7 +16,7 @@ import { classifyDuplicates, similarity } from './dedup';
 const DATE_SLACK_DAYS = 7;
 
 /** A row as read now. `row` (its line in a CSV) and `balanceAfter` come from files parsed here. */
-type ReadRow = { date: string; amount: number; description: string; row?: number | undefined; balanceAfter?: number | undefined; type?: string | undefined; raw?: Record<string, string> | undefined };
+type ReadRow = { date: string; amount: number; description: string; row?: number | undefined; balanceAfter?: number | undefined; type?: string | undefined; raw?: Record<string, string> | undefined; attributes?: Transaction['attributes'] };
 
 /**
  * Pair what was read now with what is stored, for one account:
@@ -38,8 +38,8 @@ export function compareRows(read: ReadRow[], stored: Transaction[], importId: st
   const left = new Set(stored.map((t) => t.id));
   const pending: { r: ReadRow; i: number }[] = [];
   const shown = (r: ReadRow) => ({ date: r.date, amount: r.amount, description: r.description, ...(r.type ? { type: r.type } : {}) });
-  /** A row not recorded yet is added with its own columns, as an import keeps them: a trade's units and price are only there. */
-  const whole = (r: ReadRow) => ({ ...shown(r), ...(r.raw ? { raw: r.raw } : {}) });
+  /** A row not recorded yet is added with its own columns, and what its reader made of them, as an import keeps them: a trade's units and price are only there. */
+  const whole = (r: ReadRow) => ({ ...shown(r), ...(r.raw ? { raw: r.raw } : {}), ...(r.attributes ? { attributes: r.attributes } : {}) });
   const settle = (t: Transaction, r: ReadRow, i: number) => {
     left.delete(t.id);
     const changes = (['date', 'amount', 'description'] as const).filter((f) => (f === 'amount' ? toMinor(t.amount) !== toMinor(r.amount) : t[f] !== r[f]));
@@ -111,7 +111,7 @@ export function compareReading(store: Store, record: ImportRecord, draft: Draft,
       continue;
     }
     seen.add(accountId);
-    const read = s.transactions.filter((t) => !t.pending).map((t) => ({ date: t.date, amount: t.amount, description: t.description, row: t.row, balanceAfter: t.balanceAfter, type: t.detail?.type, raw: t.detail?.raw }));
+    const read = s.transactions.filter((t) => !t.pending).map((t) => ({ date: t.date, amount: t.amount, description: t.description, row: t.row, balanceAfter: t.balanceAfter, type: t.detail?.type, raw: t.detail?.raw, attributes: t.detail?.attributes }));
     const dates = read.map((r) => r.date).sort();
     const recorded = store.transactions(accountId).filter((t) => t.source.importId === record.id);
     const nearby = dates.length ? store.transactions(accountId).filter((t) => Math.abs(diffDays(t.date, dates[0]!)) <= DATE_SLACK_DAYS || Math.abs(diffDays(t.date, dates[dates.length - 1]!)) <= DATE_SLACK_DAYS || (t.date >= dates[0]! && t.date <= dates[dates.length - 1]!)) : [];

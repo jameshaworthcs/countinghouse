@@ -1601,7 +1601,7 @@ export class ImportService extends EventEmitter {
         let id = transactionId(account.id, row.read.date, row.read.amount, row.read.description, occurrence, `${importId}:reread`);
         while (this.store.transaction(id)) id = transactionId(account.id, row.read.date, row.read.amount, row.read.description, ++occurrence, `${importId}:reread`);
         await this.store.addTransactions(
-          [{ id, accountId: account.id, date: row.read.date, amount: row.read.amount, currency: account.currency, description: row.read.description, ...(row.read.type ? { type: row.read.type } : {}), ...(row.read.raw ? { raw: row.read.raw } : {}), ...(cat.payee ? { payee: cat.payee } : {}), ...(cat.category ? { category: cat.category } : {}), ...(cat.categorisedBy ? { categorisedBy: cat.categorisedBy } : {}), notes: note, source: { importId, documentId: record.document.id }, createdAt: at }],
+          [{ id, accountId: account.id, date: row.read.date, amount: row.read.amount, currency: account.currency, description: row.read.description, ...(row.read.type ? { type: row.read.type } : {}), ...(row.read.raw ? { raw: row.read.raw } : {}), ...(row.read.attributes ? { attributes: row.read.attributes } : {}), ...(cat.payee ? { payee: cat.payee } : {}), ...(cat.category ? { category: cat.category } : {}), ...(cat.categorisedBy ? { categorisedBy: cat.categorisedBy } : {}), notes: note, source: { importId, documentId: record.document.id }, createdAt: at }],
           `transaction: added from ${record.document.fileName} read again`,
         );
       } else {
