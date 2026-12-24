@@ -373,6 +373,7 @@ async function shootAll(browser: Browser, configured: boolean) {
     ...page('investments', '/investments'),
     ...page('tax', '/tax'),
     ...page('tax-pay', '/tax/pay'),
+    ...page('tax-capital-gains', '/tax/capital-gains'),
     ...page('self-assessment', '/tax/self-assessment'),
     ...page('assumptions', '/assumptions'),
     ...page('assumptions-research', '/assumptions#research'),

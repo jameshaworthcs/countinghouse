@@ -1157,7 +1157,8 @@ payments on account on the second. 2025/26 figures:
   repayments are due through the 2025/26 return (they start from April 2026).
 - Class 4 NI: 6% on profits from £12,570 to £50,270, 2% above.
 - Capital gains tax: 18% and 24% on all gains from 6 April 2025 (`cgtRates`). 2024/25's rates changed
-  on 30 October 2024: there is no return for that year here, and its tax is worked out at `/api/cgt/2024-25`.
+  on 30 October 2024: there is no return for that year here, and its tax is worked out on the Tax year page's Capital
+  gains tab (`/tax/capital-gains?year=2024/25`, from `/api/cgt/2024-25`).
 - Payments on account: none if the income tax and Class 4 left after tax taken off is under
   £1,000, or under 20% of the year's; capital gains tax and student loans never count. A balance
   under £3,000 coded out leaves none.

@@ -271,7 +271,7 @@ describe('what your records do not have', () => {
   it('units a platform shows that the trades do not come to', async () => {
     await deals(deal('broker', '2024-05-01', 'buy', 100, 1_000), deal('broker', '2025-06-02', 'sell', 10, 500), deal('broker', '2025-08-02', 'buy', 5, 60));
     await store.addHoldings([held('broker', '2025-07-20', [{ name: 'Example Widgets', ticker: 'EXA', units: 140, value: 6_000, currency: 'GBP' }])], 'test');
-    expect(cgtYear(store, ty, NOW).problems).toEqual([{ code: 'units-mismatch', effect: 'check', key: 'GB00EXAMPLE1', text: expect.stringContaining('come to 90 of Example Widgets plc, but its holdings on 20 Jul 2025 show 140') as string }]);
+    expect(cgtYear(store, ty, NOW).problems).toEqual([{ code: 'units-mismatch', effect: 'check', key: 'GB00EXAMPLE1', text: expect.stringContaining('come to 90 of Example Widgets plc, but its holdings on 20 Jul 2025 show 140') as string, about: { units: 50, date: '2025-07-20' } }]);
     // They agreed after the sale: what is missing since came the day after at the earliest, the last of its 30 days…
     const agreed = held('broker', '2025-07-01', [{ name: 'Example Widgets', ticker: 'EXA', units: 90, value: 4_000, currency: 'GBP' }]);
     await store.addHoldings([agreed], 'test');
@@ -543,7 +543,7 @@ describe('what must never pass for worked out', () => {
     expect([view().complete, ret().readiness.ready]).toEqual([true, true]);
     // 60 widgets, gone from the list.
     await only(fund(10));
-    expect(view().problems).toEqual([{ code: 'missing-disposal', effect: 'check', key: 'GB00EXAMPLE1', text: expect.stringContaining('come to 60 of Example Widgets plc, but its holdings on 1 Feb 2026 show none: a sale of it, or a move out, is missing') as string }]);
+    expect(view().problems).toEqual([{ code: 'missing-disposal', effect: 'check', key: 'GB00EXAMPLE1', text: expect.stringContaining('come to 60 of Example Widgets plc, but its holdings on 1 Feb 2026 show none: a sale of it, or a move out, is missing') as string, about: { units: 60, date: '2026-02-01' } }]);
     for (const b of ['23', '24', '26']) expect(box(b), b).toMatchObject({ state: 'check' });
     // Four of ten of the fund, which nothing here ever sold.
     await only(fund(4), widgets(60));

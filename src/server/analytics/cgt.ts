@@ -69,6 +69,10 @@ const upper = (s: string | undefined) => s?.trim().toUpperCase() || undefined;
 /** A ticker without the market some platforms print beside it ("EXA.L", "LSE:EXA"). */
 const plainTicker = (s: string) => s.replace(/^[A-Z]+:/, '').replace(/\.[A-Z]{1,3}$/, '');
 const plainName = (s: string | undefined) => s?.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() || undefined;
+/** The key of a row that gives no code and no name. */
+const UNNAMED = 'name:unknown';
+/** A key as you would type it: without the kind of code it is. */
+const plainKey = (key: string) => key.replace(/^(?:sedol|symbol|name):/i, '');
 
 /**
  * The one key each share goes by in every account: its ISIN, else its SEDOL, its ticker or its name. Platforms
@@ -151,7 +155,7 @@ class Shares {
       if (sedols?.size === 1) return { key: `sedol:${[...sedols][0]!}` };
       return { key: `${kind}:${code}` };
     }
-    return { key: 'name:unknown' };
+    return { key: UNNAMED };
   }
 
   /**
@@ -184,7 +188,17 @@ class Shares {
   }
 
   name(key: string): string {
-    return this.names.get(key) ?? key.replace(/^(?:sedol|symbol|name):/, '');
+    return this.names.get(key) ?? plainKey(key);
+  }
+
+  /** What you called a share that no trade, holding or instrument of yours names: as you wrote it, not as its key has it. */
+  call(key: string, name: string): void {
+    if (!this.names.has(key)) this.names.set(key, name);
+  }
+
+  /** Every share a trade or a taxable account's holding is of, but for a row that names none. */
+  all(): string[] {
+    return [...this.keys].filter((key) => key !== UNNAMED);
   }
 }
 
@@ -252,15 +266,16 @@ function rateOf(book: FxBook, currency: string, date: ISODate, trade: Pick<Trade
     return { rate: 1, fx: abroad ? { currency: trade.priceCurrency!, source: 'platform', ...(trade.fxRate ? { rate: trade.fxRate } : {}) } : { currency: 'GBP', source: 'pounds' } };
   }
   const r = book.rateOn(currency, date);
-  if (!r) return { rate: null, fx: { currency, source: 'none' }, problem: { code: 'missing-rate', effect: 'unknown', text: `There is no exchange rate for ${currency} on ${day(date)}: what was bought or sold that day is not in pounds until there is one.` } };
+  const about = { date, currency };
+  if (!r) return { rate: null, fx: { currency, source: 'none' }, problem: { code: 'missing-rate', effect: 'unknown', text: `There is no exchange rate for ${currency} on ${day(date)}: what was bought or sold that day is not in pounds until there is one.`, about } };
   const fx: CgtRateView = { currency, source: r.source === 'dated' ? 'dated' : 'fallback', rate: r.rate, ...(r.rateDate ? { rateDate: r.rateDate } : {}) };
   if (r.source === 'dated') {
     const apart = diffDays(r.rateDate!, date);
     if (apart <= RATE_CARRY_DAYS) return { rate: r.rate, fx };
-    return { rate: r.rate, fx, problem: { code: 'rate-fallback', effect: 'check', text: `${currency} on ${day(date)} was turned into pounds at the published rate for ${day(r.rateDate!)} (${r.rate}), ${apart} days before it. HMRC takes each purchase and each sale at the rate for its own day (CG78310).` } };
+    return { rate: r.rate, fx, problem: { code: 'rate-fallback', effect: 'check', text: `${currency} on ${day(date)} was turned into pounds at the published rate for ${day(r.rateDate!)} (${r.rate}), ${apart} days before it. HMRC takes each purchase and each sale at the rate for its own day (CG78310).`, about } };
   }
   const what = r.rateDate ? `the published rate for ${day(r.rateDate)}` : 'the one rate in Settings';
-  return { rate: r.rate, fx, problem: { code: 'rate-fallback', effect: 'check', text: `${currency} on ${day(date)} was turned into pounds at ${what} (${r.rate}), as none is published for that day. HMRC takes each purchase and each sale at the rate for its own day (CG78310).` } };
+  return { rate: r.rate, fx, problem: { code: 'rate-fallback', effect: 'check', text: `${currency} on ${day(date)} was turned into pounds at ${what} (${r.rate}), as none is published for that day. HMRC takes each purchase and each sale at the rate for its own day (CG78310).`, about } };
 }
 
 export interface Read {
@@ -361,6 +376,13 @@ function read(store: Store): Read {
     renamed,
   );
 
+  // One only your own records have goes by what you called it: the name you gave, or a whole name in place of a code.
+  for (const a of store.cgtAdjustments) {
+    if (a.kind === 'prior_loss') continue;
+    const called = a.name ?? (/\s/.test(a.instrumentKey.trim()) ? plainKey(a.instrumentKey.trim()) : undefined);
+    if (called) shares.call(shares.ofRecord(a).key, called);
+  }
+
   const histories: Read['histories'] = new Map();
   const at = (key: string) => histories.get(key) ?? histories.set(key, { purchases: [], sales: [], splits: [], openings: [], additions: [], doubts: [] }).get(key)!;
   const trades = new Map<string, CgtTradeView>();
@@ -371,7 +393,7 @@ function read(store: Store): Read {
     const { key, problem: identity } = shares.of(codesOf(trade));
     const name = trade.name ?? shares.name(key);
     if (trade.side === 'corporate_action') {
-      at(key).doubts.push({ date, problem: { code: 'corporate-action', effect: 'unknown', text: `${name} had a corporate action on ${day(date)} (${t.type ?? t.description}): what it did to the units, or to what they cost, is not worked out here. Give the whole holding after it, with what it cost, as an opening holding.` } });
+      at(key).doubts.push({ date, problem: { code: 'corporate-action', effect: 'unknown', text: `${name} had a corporate action on ${day(date)} (${t.type ?? t.description}): what it did to the units, or to what they cost, is not worked out here. Give the whole holding after it, with what it cost, as an opening holding.`, about: { date } } });
       continue;
     }
     if (trade.side !== 'buy' && trade.side !== 'sell') continue;
@@ -403,7 +425,9 @@ function read(store: Store): Read {
       if (gap) problems.push(gap);
     }
     const [paid, feesGbp, dutyGbp] = [gross === null || rate === null ? null : pounds('gross', gross), pounds('fees', fees), pounds('duty', duty)];
-    trades.set(t.id, { id: t.id, accountId: account.id, accountName: account.name, date, units: fromUnits(units), gross: paid === null ? null : fromMinor(paid), fees: fromMinor(feesGbp), stampDuty: fromMinor(dutyGbp), fx });
+    // A charge in a currency with no rate is not known in pounds: never a charge of nothing.
+    const charge = (own: number, inPounds: number) => (own && rate === null ? null : fromMinor(inPounds));
+    trades.set(t.id, { id: t.id, accountId: account.id, accountName: account.name, date, units: fromUnits(units), gross: paid === null ? null : fromMinor(paid), fees: charge(fees, feesGbp), stampDuty: charge(duty, dutyGbp), fx });
     if (trade.side === 'buy') at(key).purchases.push({ id: t.id, date, units, costMinor: paid === null ? null : paid + feesGbp + dutyGbp, problems });
     else at(key).sales.push({ id: t.id, date, units, grossMinor: paid, feesMinor: feesGbp + dutyGbp, problems });
   }
@@ -419,14 +443,14 @@ function read(store: Store): Read {
     const agrees = near && e.ratio && near.to * e.ratio.from === e.ratio.to * near.from;
     if (agrees) continue;
     if (e.ratio && !near) h.splits.push({ date: e.date, ...e.ratio });
-    else h.doubts.push({ date: e.date, problem: { code: 'split-ratio', effect: 'unknown', text: `${shares.name(key)} was split or consolidated on ${day(e.date)}, and your records do not say at what ratio: add the split, with the new shares for each old one.` } });
+    else h.doubts.push({ date: e.date, problem: { code: 'split-ratio', effect: 'unknown', text: `${shares.name(key)} was split or consolidated on ${day(e.date)}, and your records do not say at what ratio: add the split, with the new shares for each old one.`, about: { date: e.date } } });
   }
 
   const splitsNotRecorded: Read['splitsNotRecorded'] = [];
   for (const { trade, date, fileName } of fromArchive) {
     const { key } = shares.of(codesOf(trade));
     if (given.some((s) => s.key === key && Math.abs(diffDays(s.date, date)) <= SPLIT_DAYS)) continue;
-    splitsNotRecorded.push({ key, date, problem: { code: 'split-not-recorded', effect: 'check', text: `${shares.name(key)} was split on ${day(date)}. Only the document “${fileName}” says so: it was imported before splits were kept, and its rows for it are not in your records. They are counted here. Read that document again (Import → History) and add them.` } });
+    splitsNotRecorded.push({ key, date, problem: { code: 'split-not-recorded', effect: 'check', text: `${shares.name(key)} was split on ${day(date)}. Only the document “${fileName}” says so: it was imported before splits were kept, and its rows for it are not in your records. They are counted here. Read that document again (Import → History) and add them.`, about: { date } } });
   }
 
   const stated: Read['stated'] = [];
@@ -451,7 +475,7 @@ function read(store: Store): Read {
     const h = histories.get(key);
     // About a share only your own records have: a sale of yours, or a holding with a split of it.
     if (known || h?.sales.length || a.kind === 'manual_disposal' || (a.kind !== 'opening_pool' && h?.openings.length)) return [];
-    return [{ code: 'unmatched-record', effect: 'check', text: `The ${RECORD_WORDS[a.kind]} you gave for “${a.name ?? a.instrumentKey}” is of no share in your trades or holdings, so it counts for nothing. Take it away, and add it again under the share’s ISIN or ticker.` }];
+    return [{ code: 'unmatched-record', effect: 'check', text: `The ${RECORD_WORDS[a.kind]} you gave for “${a.name ?? plainKey(a.instrumentKey)}” is of no share in your trades or holdings, so it counts for nothing. Take it away, and add it again under the share’s ISIN or ticker.` }];
   });
   const unseen = archive.unseen.map(({ accountId, fileName }) => ({ accountId, problem: { code: 'split-not-recorded', effect: 'check', text: `“${fileName}” was imported to ${store.account(accountId)?.name ?? accountId} before stock splits were kept, and its file is not here to look in. Import an export of the same days again, or add any split of a share it traded.` } satisfies CgtProblem }));
   return { histories, trades, shares, unread, stated, moves, unmatched, splitsNotRecorded, unseen };
@@ -477,7 +501,7 @@ export const RECORD_WORDS: Record<CgtAdjustment['kind'], string> = {
 function givenWorth(trade: Trade, currency: string, date: ISODate, book: FxBook, what: string): { minor: number | null; fx: CgtRateView; problem?: CgtProblem } {
   const { units, unitPrice, priceCurrency, fxRate } = trade;
   const none: CgtRateView = { currency: priceCurrency ?? currency, source: 'none' };
-  if (!units || !unitPrice || !priceCurrency) return { minor: null, fx: none, problem: { code: 'unknown-cost', effect: 'unknown', text: `${what} came on ${day(date)} for no money, and nothing says what they were worth that day: that is what they cost for tax.` } };
+  if (!units || !unitPrice || !priceCurrency) return { minor: null, fx: none, problem: { code: 'unknown-cost', effect: 'unknown', text: `${what} came on ${day(date)} for no money, and nothing says what they were worth that day: that is what they cost for tax.`, about: { date } } };
   const worth = units * unitPrice;
   if (priceCurrency === 'GBP' || priceCurrency === 'GBX') return { minor: toMinor(priceCurrency === 'GBX' ? worth / 100 : worth), fx: { currency: 'GBP', source: 'pounds' } };
   const known = rateOf(book, priceCurrency, date, {});
@@ -486,12 +510,12 @@ function givenWorth(trade: Trade, currency: string, date: ISODate, book: FxBook,
   const printed = fxRate && own !== null ? [fxRate * own, own / fxRate] : [];
   if (known.fx.source === 'dated') {
     const agrees = !printed.length || printed.some((r) => Math.abs(r / known.rate! - 1) <= RATE_AGREES);
-    const differs: CgtProblem = { code: 'rate-unverified', effect: 'check', text: `${what} came on ${day(date)} for no money. They are counted at the published rate for ${priceCurrency} (${known.rate}), and the platform’s own (${fxRate}) is not that, whichever way round it is read: check what they were worth.` };
+    const differs: CgtProblem = { code: 'rate-unverified', effect: 'check', text: `${what} came on ${day(date)} for no money. They are counted at the published rate for ${priceCurrency} (${known.rate}), and the platform’s own (${fxRate}) is not that, whichever way round it is read: check what they were worth.`, about: { date, currency: priceCurrency } };
     return { minor: toMinor(worth * known.rate!), fx: known.fx, ...(known.problem ? { problem: known.problem } : agrees ? {} : { problem: differs }) };
   }
   if (printed.length) {
     const rate = known.rate === null ? printed[0]! : [...printed].sort((a, b) => Math.abs(Math.log(a / known.rate!)) - Math.abs(Math.log(b / known.rate!)))[0]!;
-    return { minor: toMinor(worth * rate), fx: { currency: priceCurrency, source: 'platform', rate }, problem: { code: 'rate-unverified', effect: 'check', text: `${what} came on ${day(date)} for no money, and are counted at the platform’s own rate for ${priceCurrency} (${Number(rate.toPrecision(6))} pounds). Nothing shows which way round it was printed: check what they were worth, or record the published rate for that day.` } };
+    return { minor: toMinor(worth * rate), fx: { currency: priceCurrency, source: 'platform', rate }, problem: { code: 'rate-unverified', effect: 'check', text: `${what} came on ${day(date)} for no money, and are counted at the platform’s own rate for ${priceCurrency} (${Number(rate.toPrecision(6))} pounds). Nothing shows which way round it was printed: check what they were worth, or record the published rate for that day.`, about: { date, currency: priceCurrency } } };
   }
   return known.rate === null ? { minor: null, fx: known.fx, ...(known.problem ? { problem: known.problem } : {}) } : { minor: toMinor(worth * known.rate), fx: known.fx, ...(known.problem ? { problem: known.problem } : {}) };
 }
@@ -812,6 +836,9 @@ function disposalView(store: Store, x: BookDisposal, now: ISODate): CgtDisposalV
   const { trades, shares } = bookOf(store, now).read;
   const { key, d } = x;
   const views = (ids: readonly string[]) => ids.flatMap((id) => trades.get(id) ?? []);
+  const sales = views(d.ids);
+  // While what it cost is not known, no part of it says a cost: one from the pool holds only what is known of that.
+  const cost = (minor: number | null) => (d.costMinor === null ? null : pounds(minor));
   return {
     id: `${key}:${d.date}${x.stated ? `:${d.ids[0]}` : ''}`,
     key,
@@ -820,22 +847,22 @@ function disposalView(store: Store, x: BookDisposal, now: ISODate): CgtDisposalV
     date: d.date,
     units: fromUnits(d.units),
     grossProceeds: pounds(d.grossMinor),
-    disposalCosts: fromMinor(d.feesMinor),
+    disposalCosts: sales.some((t) => t.fees === null || t.stampDuty === null) ? null : fromMinor(d.feesMinor),
     allowableCost: pounds(d.costMinor),
     gain: pounds(d.gainMinor),
     legs: d.legs.map((l): CgtLegView => ({
       rule: x.stated ? 'stated' : l.rule,
       units: fromUnits(l.units),
       proceeds: pounds(l.proceedsMinor),
-      allowableCost: pounds(l.costMinor),
+      allowableCost: cost(l.costMinor),
       gain: l.proceedsMinor === null || l.costMinor === null || d.gainMinor === null ? null : fromMinor(l.proceedsMinor - l.costMinor),
       ...(l.acquired ? { acquiredOn: l.acquired.date, acquiredUnits: fromUnits(l.acquired.units), trades: views(l.acquired.ids) } : {}),
-      ...(l.pool ? { pool: { units: fromUnits(l.pool.units), allowableCost: fromMinor(l.pool.costMinor) } } : {}),
+      ...(l.pool ? { pool: { units: fromUnits(l.pool.units), allowableCost: cost(l.pool.costMinor) } } : {}),
     })),
     missingCostUnits: fromUnits(d.missingUnits),
     incomplete: d.gainMinor === null,
     problems: d.problems.map((p) => ({ ...p, key })),
-    sales: views(d.ids),
+    sales,
   };
 }
 
@@ -941,14 +968,23 @@ function poolViews(book: Book): CgtPoolView[] {
       units: pool.units > UNIT_DUST ? fromUnits(pool.units) : 0,
       allowableCost: pool.problems.some((p) => p.effect === 'unknown') ? null : fromMinor(pool.costMinor),
       problems: pool.problems.map((p) => ({ ...p, key })),
-      changes: pool.changes.map((c) => ({ date: c.date, kind: c.kind, units: fromUnits(c.units), cost: fromMinor(c.costMinor), unitsAfter: fromUnits(c.after.units), costAfter: fromMinor(c.after.costMinor), ...(c.ids ? { trades: c.ids.flatMap((id) => trades.get(id) ?? []) } : {}) })),
+      changes: pool.changes.map((c) => ({ date: c.date, kind: c.kind, units: fromUnits(c.units), cost: pounds(c.costMinor), unitsAfter: fromUnits(c.after.units), costAfter: pounds(c.after.costMinor), ...(c.ids ? { trades: c.ids.flatMap((id) => trades.get(id) ?? []) } : {}) })),
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** The holdings your trades and records know, to name in a record. */
-export const cgtHoldings = (store: Store, now: ISODate = today()): { key: string; name: string; isin?: string }[] =>
-  poolViews(bookOf(store, now)).map(({ key, name, isin }) => ({ key, name, ...(isin ? { isin } : {}) }));
+/**
+ * The shares your trades, your taxable accounts' holdings and your own records know, to name in a record: one sold
+ * with no purchase among them, which is in no pool. Not a code of two shares, which a record cannot say which of.
+ */
+export function cgtHoldings(store: Store, now: ISODate = today()): { key: string; name: string; isin?: string }[] {
+  const { shares, histories } = bookOf(store, now).read;
+  return [...new Set([...shares.all(), ...histories.keys()])]
+    .map((key) => cgtShare(store, { instrumentKey: key }, now))
+    .filter((s) => s.known && !s.problem)
+    .map(({ key, name, isin }) => ({ key, name, ...(isin ? { isin } : {}) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
 
 /** The share a record of yours names, among those your trades, holdings and other records have. */
 export function cgtShare(store: Store, a: { instrumentKey: string; isin?: string | undefined; name?: string | undefined }, now: ISODate = today()): { key: string; known: boolean; name: string; isin?: string; problem?: string } {

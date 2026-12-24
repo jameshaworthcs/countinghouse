@@ -1,10 +1,12 @@
 import { ChevronRight, CircleCheck, CircleDashed, Download, Printer, TriangleAlert } from 'lucide-react';
-import { Fragment, useState } from 'react';
+import { Fragment, lazy, Suspense, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import type { AllowanceLine, AllowancesResponse, ConfirmedNilView, MissingDaysView, PayResponse, SaItem, SelfAssessmentResponse, TaxBandEstimate } from '../../shared/api';
-import { formatDate, formatSpan } from '../../shared/dates';
+import { formatDate, formatSpan, today } from '../../shared/dates';
 import type { SaStatus } from '../../shared/schema';
+import { parseTaxYear, TAX_YEAR_PARAMS, taxYearOf } from '../../shared/uk';
 import { Meter } from '../components/charts/bars';
+import { CgtText, Day } from '../components/cgt/text';
 import { CheckEverything } from '../components/CheckEverything';
 import { InsightsPanel } from '../components/Intel';
 import { PayView } from '../components/Pay';
@@ -15,6 +17,8 @@ import { useAppData } from '../lib/data';
 import { bandLabel, cn, money } from '../lib/format';
 import { Dotted, PayeReference } from '../components/JobIds';
 import { PrivateText, PublicFigure, usePrivateTitle } from '../components/Private';
+
+const CgtPanel = lazy(() => import('../components/CgtPanel'));
 
 function Lines({ lines }: { lines: AllowanceLine[] }) {
   const { accountName } = useAppData();
@@ -47,13 +51,13 @@ function Lines({ lines }: { lines: AllowanceLine[] }) {
   );
 }
 
-function Notes({ notes }: { notes: string[] }) {
+function Notes({ notes, gains = false }: { notes: string[]; gains?: boolean }) {
   if (!notes.length) return null;
   return (
     <ul className="mt-2 flex flex-col gap-1 text-xs text-ink-3">
       {notes.map((n) => (
         <li key={n} className="max-w-[75ch]">
-          <PrivateText rules>{n}</PrivateText>
+          {gains ? <CgtText>{n}</CgtText> : <PrivateText rules>{n}</PrivateText>}
         </li>
       ))}
     </ul>
@@ -361,7 +365,7 @@ function SaStatusCard({ sa }: { sa: SelfAssessmentResponse }) {
               </option>
             ))}
           </Select>
-          <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="A note, if you like" aria-label="Note" className="w-64 max-w-full" disabled={!status} />
+          <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="A note, if you like" aria-label="Note" className="sensitive w-64 max-w-full" disabled={!status} />
           <Button size="sm" variant="primary" disabled={!changed} loading={save.isPending} onClick={() => save.mutate({ status: status || null, note })}>
             Save
           </Button>
@@ -456,7 +460,9 @@ function Settlement({ sa }: { sa: SelfAssessmentResponse }) {
 }
 
 /** One section of the return: its items, each with where it goes, its basis, notes and sources. */
-function SaSectionCard({ section, items }: { section: SelfAssessmentResponse['sections'][number]; items: SaItem[] }) {
+function SaSectionCard({ section, items, taxYear }: { section: SelfAssessmentResponse['sections'][number]; items: SaItem[]; taxYear: string }) {
+  // A capital gains item says how many shares and when, which privacy mode hides with the amounts.
+  const gains = (item: SaItem) => item.id === 'capital-gains';
   return (
     <Card title={section.title} description={section.description} padded={false}>
       <ul className="divide-y divide-line border-t border-line">
@@ -475,7 +481,12 @@ function SaSectionCard({ section, items }: { section: SelfAssessmentResponse['se
             <div className="mt-1 text-[13px] text-ink-2">
               Basis: <PrivateText rules>{item.basis}</PrivateText>
             </div>
-            <Notes notes={item.notes} />
+            <Notes notes={item.notes} gains={gains(item)} />
+            {gains(item) && (
+              <Link to={`/tax/capital-gains?year=${encodeURIComponent(taxYear)}`} className="no-print mt-2 inline-block text-[13px] font-medium text-accent hover:underline">
+                Each disposal’s working, and what settles the checks
+              </Link>
+            )}
             {item.sources.length > 0 && (
               <details className="mt-2 text-[13px]">
                 <summary className="cursor-pointer text-ink-3 hover:text-ink">Sources ({item.sources.length})</summary>
@@ -483,11 +494,14 @@ function SaSectionCard({ section, items }: { section: SelfAssessmentResponse['se
                   {item.sources.map((s) => (
                     <li key={s.type + s.id} className="flex justify-between gap-3 text-ink-2">
                       <span className="truncate">
-                        {s.date ? `${formatDate(s.date)} · ` : ''}
+                        {s.date && (gains(item) ? <Day date={s.date} /> : formatDate(s.date))}
+                        {s.date && ' · '}
                         {s.type === 'account' ? (
                           <Link to={`/accounts/${s.id}`} className="hover:underline">
                             {s.label}
                           </Link>
+                        ) : gains(item) ? (
+                          <CgtText>{s.label}</CgtText>
                         ) : (
                           s.label
                         )}
@@ -504,6 +518,9 @@ function SaSectionCard({ section, items }: { section: SelfAssessmentResponse['se
     </Card>
   );
 }
+
+/** A hint that your gains or sales are over a limit: which is yours to know, so privacy mode hides all of it, as the Capital gains tab does. */
+const isGainsHint = (reason: string) => /^(?:Capital gains|Disposal proceeds) over /.test(reason);
 
 function SelfAssessment({ sa, taxYear }: { sa: SelfAssessmentResponse; taxYear: string }) {
   const [showNA, setShowNA] = useState(false);
@@ -539,7 +556,7 @@ function SelfAssessment({ sa, taxYear }: { sa: SelfAssessmentResponse; taxYear: 
             </>
           )}
           <span className="text-ink-3">As HMRC’s page showed it on {formatDate(sa.ni.asOf)}.</span>{' '}
-          <Link to="/investments" className="text-accent hover:underline">
+          <Link to="/investments" className="text-accent underline">
             Your whole record
           </Link>
         </Callout>
@@ -551,7 +568,7 @@ function SelfAssessment({ sa, taxYear }: { sa: SelfAssessmentResponse; taxYear: 
             {sa.mayNeedToFile.map((m) => (
               <li key={m.reason} className="flex gap-2">
                 <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn-ink" />
-                <span>
+                <span className={isGainsHint(m.reason) ? 'sensitive' : undefined}>
                   <span className="font-medium text-ink">
                     <PrivateText rules>{m.reason}</PrivateText>.
                   </span>{' '}
@@ -572,11 +589,11 @@ function SelfAssessment({ sa, taxYear }: { sa: SelfAssessmentResponse; taxYear: 
         if (section.id === 'employment')
           return (
             <Fragment key={section.id}>
-              <SaSectionCard section={section} items={items} />
+              <SaSectionCard section={section} items={items} taxYear={taxYear} />
               <EmploymentPages sa={sa} />
             </Fragment>
           );
-        return <SaSectionCard key={section.id} section={section} items={items} />;
+        return <SaSectionCard key={section.id} section={section} items={items} taxYear={taxYear} />;
       })}
       {!sa.taxReturn && <div className="no-print">
         <Button size="sm" variant="ghost" onClick={() => setShowNA((v) => !v)}>
@@ -601,20 +618,27 @@ function SelfAssessment({ sa, taxYear }: { sa: SelfAssessmentResponse; taxYear: 
           ))}
         </ul>
         <p className="mt-4 text-xs text-ink-3">
-          Add figures by hand (for example from a P60 you have on paper) in Settings → Tax documents, or upload the document on the <Link to="/import" className="text-accent hover:underline">Import</Link> page.
+          Add figures by hand (for example from a P60 you have on paper) in Settings → Tax documents, or upload the document on the <Link to="/import" className="text-accent underline">Import</Link> page.
         </p>
       </Card>}
     </div>
   );
 }
 
+/** The tax year an address asks for (?year=2024/25), or null when it is none there are rules for: a slip, or one not begun. */
+export function askedYear(text: string | null, now = today()): string | null {
+  const ty = parseTaxYear(text ?? '');
+  return ty && ty.startYear >= TAX_YEAR_PARAMS[0]!.from && ty.startYear <= taxYearOf(now).startYear ? ty.label : null;
+}
+
 export default function TaxYear() {
   const { tab = 'allowances' } = useParams();
   const navigate = useNavigate();
   const years = useApi<string[]>(['tax-years'], '/tax-years');
-  // An alert can open a given year (?year=2024/25).
-  const [search] = useSearchParams();
-  const [year, setYear] = useState<string>(search.get('year') ?? '');
+  // The year is in the address (?year=2024/25), so an alert can open one, and each tab keeps the one you chose.
+  const [search, setSearch] = useSearchParams();
+  const asked = search.get('year');
+  const year = askedYear(asked) ?? '';
   // Self Assessment is filed for a finished tax year, so default to the last completed one there.
   const defaultYear = tab === 'self-assessment' ? (years.data?.[1] ?? years.data?.[0]) : years.data?.[0];
   const ty = year || defaultYear || '';
@@ -627,8 +651,9 @@ export default function TaxYear() {
         title={`Tax year ${ty}`}
         subtitle={allowances.data ? `${formatDate(allowances.data.taxYear.start)} – ${formatDate(allowances.data.taxYear.end)}${allowances.data.taxYear.daysLeft !== null ? ` · ${allowances.data.taxYear.daysLeft} days left` : ''}` : undefined}
         actions={
-          <Select value={ty} onChange={(e) => setYear(e.target.value)} className="w-36" aria-label="Tax year">
-            {(years.data ?? []).map((y) => (
+          <Select value={ty} onChange={(e) => setSearch({ year: e.target.value }, { replace: true })} className="w-36" aria-label="Tax year">
+            {/* A year asked for from before your data starts is still the one shown. */}
+            {[...(years.data ?? []), ...(year && years.data && !years.data.includes(year) ? [year] : [])].map((y) => (
               <option key={y} value={y}>
                 {y}
               </option>
@@ -638,17 +663,31 @@ export default function TaxYear() {
       />
       <Tabs
         value={tab}
-        onChange={(v) => navigate(v === 'allowances' ? '/tax' : `/tax/${v}`)}
+        onChange={(v) => navigate(`${v === 'allowances' ? '/tax' : `/tax/${v}`}${qs({ year })}`)}
         tabs={[
           { value: 'allowances', label: 'Allowances' },
           { value: 'pay', label: 'Pay' },
+          { value: 'capital-gains', label: 'Capital gains' },
           { value: 'self-assessment', label: 'Self Assessment prep' },
         ]}
       />
+      {asked && !year && ty && (
+        <Callout tone="neutral" className="mb-5">
+          <span className="[overflow-wrap:anywhere]">“{asked.length > 40 ? `${asked.slice(0, 40)}…` : asked}” is not a tax year Counting House has figures for, so this is {ty}.</span>
+        </Callout>
+      )}
       {tab === 'allowances' && <InsightsPanel page="tax" title="Agent notes on your allowances" className="my-5" />}
-      {tab === 'pay' ? payQ.data ? <PayView pay={payQ.data} /> : <Loading /> : tab === 'self-assessment' ? sa.data ? <SelfAssessment sa={sa.data} taxYear={ty} /> : <Loading /> : allowances.data ? <Allowances a={allowances.data} /> : <Loading />}
+      {tab === 'capital-gains' ? (
+        ty ? (
+          <Suspense fallback={<Loading />}>
+            <CgtPanel taxYear={ty} />
+          </Suspense>
+        ) : (
+          <Loading />
+        )
+      ) : tab === 'pay' ? payQ.data ? <PayView pay={payQ.data} /> : <Loading /> : tab === 'self-assessment' ? sa.data ? <SelfAssessment sa={sa.data} taxYear={ty} /> : <Loading /> : allowances.data ? <Allowances a={allowances.data} /> : <Loading />}
       {tab === 'allowances' && (
-        <Link to="/tax/self-assessment" className="no-print mt-6 inline-flex items-center gap-1 text-[13px] font-medium text-accent hover:underline">
+        <Link to={`/tax/self-assessment${qs({ year })}`} className="no-print mt-6 inline-flex items-center gap-1 text-[13px] font-medium text-accent hover:underline">
           Preparing a Self Assessment return? <ChevronRight className="size-4" />
         </Link>
       )}

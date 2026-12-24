@@ -578,7 +578,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       // Less than one of them is known, or in pounds: no cost that would add up with the rest.
       box(sa108, '25', {
         records: disposals && known && !cgLeft ? (byTrades ? partly(cg.costsMinor) : fromMinor(toMinor(proceeds) - toMinor(gainsRec) + toMinor(lossesRec))) : none,
-        trace: traces((d) => (d.allowableCost === null ? null : fromMinor(toMinor(d.allowableCost) + toMinor(d.disposalCosts))), true),
+        trace: traces((d) => (d.allowableCost === null || d.disposalCosts === null ? null : fromMinor(toMinor(d.allowableCost) + toMinor(d.disposalCosts))), true),
         basis: byTrades ? 'What the shares sold cost, with the costs of buying and selling them' : 'Proceeds less gains plus losses',
         editable: true,
         required: cgNeeded,

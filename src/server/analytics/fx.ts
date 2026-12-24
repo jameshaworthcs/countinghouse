@@ -58,8 +58,8 @@ export interface RateOnDay {
 }
 
 /**
- * Every currency's rates by day (docs/FORMULAS.md §2, "Exchange rates"): published ones, the record as of
- * the later day winning on a day two give, and Settings' one rate for a day none covers.
+ * Every currency's rates by day (docs/FORMULAS.md §2, "Exchange rates"): published ones, the one you gave
+ * winning on a day two give, else the record as of the later day, and Settings' one rate for a day none covers.
  *
  * A day a published rate covers never reads Settings, so its figures are the same whatever you type there
  * today. A day long after the last one does: an old record says nothing of today. A day before the first
@@ -71,8 +71,10 @@ export class FxBook {
 
   constructor(private readonly store: RateStore) {
     const byBase = new Map<string, Map<ISODate, number>>();
-    // As of a later day wins, whenever it was written: a late backfill of old rates does not replace newer ones.
-    const records = (store.research ?? []).flatMap((r) => (r.kind === 'fx.rates' ? [r] : [])).sort((a, b) => a.asOf.localeCompare(b.asOf) || a.createdAt.localeCompare(b.createdAt));
+    // As of a later day wins, whenever it was written: a late backfill of old rates does not replace newer ones. One
+    // you gave wins over any other, as your records do everywhere.
+    const yours = (r: Research) => Number(r.provenance.setBy === 'owner');
+    const records = (store.research ?? []).flatMap((r) => (r.kind === 'fx.rates' ? [r] : [])).sort((a, b) => yours(a) - yours(b) || a.asOf.localeCompare(b.asOf) || a.createdAt.localeCompare(b.createdAt));
     for (const r of records) {
       const days = byBase.get(r.data.base) ?? byBase.set(r.data.base, new Map()).get(r.data.base)!;
       for (const p of r.data.points) days.set(p.date, p.rate);

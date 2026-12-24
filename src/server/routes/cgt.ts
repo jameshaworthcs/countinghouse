@@ -9,7 +9,7 @@ import { CgtAdjustmentInputSchema, CgtAdjustmentSchema, type CgtAdjustmentInput 
 import { isCgtAccount } from '../../shared/trades';
 import { parseTaxYear, TAX_YEAR_PARAMS, taxYearOf, taxYearParams, type TaxYear } from '../../shared/uk';
 import { cgtHoldings, cgtShare, cgtView, type CgtIncome } from '../analytics/cgt';
-import { agentTokenOf as tokenOf, readJson, type AppContext } from '../context';
+import { agentTokenOf as tokenOf, byField, readJson, type AppContext } from '../context';
 import { nowISO, randomHex } from '../fsutil';
 import { StoreError, type Store } from '../store';
 
@@ -24,13 +24,40 @@ const KIND_WORDS: Record<CgtAdjustmentInput['kind'], string> = {
   prior_loss: 'an earlier year’s loss',
 };
 
+const DAY_WORDS = 'The day: give one there is, such as 6 April 2025.';
+/** What to put right in a record, by its fields: in the words its form has for them, never a field's own name. */
+const recordWords = byField(
+  {
+    kind: 'What it is: choose one of the kinds of record.',
+    instrumentKey: 'The share or fund: give its ISIN, its ticker or its whole name.',
+    isin: 'The ISIN: 2 letters, then 9 letters or numbers, then a last number.',
+    name: 'The name of the share: give it in no more than 300 characters.',
+    asOf: DAY_WORDS,
+    date: DAY_WORDS,
+    units: 'The units: give a number more than 0 (or 0 for a holding of none).',
+    ratioTo: 'The new shares: give a number more than 0.',
+    ratioFrom: 'The old shares: give a number more than 0.',
+    allowableCostGbp: 'What they cost: give pounds and pence, such as 913.40, and no more than 2 decimal places.',
+    proceedsGbp: 'What it raised: give pounds and pence, such as 913.40, and no more than 2 decimal places.',
+    feesGbp: 'The costs of selling: give pounds and pence, such as 11.95, and no more than 2 decimal places.',
+    amountGbp: 'The amount: give pounds and pence, such as 913.40, more than 0 and with no more than 2 decimal places.',
+    taxYear: 'The tax year: give one such as 2024/25.',
+    accountId: 'The account: choose one of yours.',
+    fromAccountId: 'The account they left: choose one of yours.',
+    toAccountId: 'The account they came to: choose one of yours.',
+    note: 'The note: no more than 500 characters.',
+    whole: 'Whether it is all you held: yes or no.',
+  },
+  'Nothing in this record can be read. Fill it in again.',
+);
+
 /** The day a record is of. */
 const dayOf = (a: CgtAdjustmentInput): ISODate | undefined => (a.kind === 'prior_loss' ? undefined : a.kind === 'opening_pool' ? a.asOf : a.date);
 
 /** Why a record names an account it cannot: only a taxable one has shares in the pools. */
 function accountProblem(store: Store, id: string, moved: boolean): string | undefined {
   const account = store.account(id);
-  if (!account) return `There is no account “${id}”.`;
+  if (!account) return 'That account is no longer here: choose another.';
   if (isCgtAccount(account)) return undefined;
   return `${account.name} is not a taxable account that holds shares.${moved ? ' Shares put into an ISA, a pension or a company are sold first, for tax: add the sale.' : ''}`;
 }
@@ -86,14 +113,14 @@ export function cgtRoutes(ctx: AppContext): Hono {
     if (share.problem) throw new StoreError(`${share.problem} Give its ISIN.`, 422);
     // One of the instruments you keep is named in full, though nothing here holds it.
     if (a.kind === 'opening_pool' || a.kind === 'manual_disposal') return share.isin ? whole : a;
-    throw new StoreError(`No share in your trades or holdings goes by “${a.instrumentKey}”. Give its ISIN, its ticker or its whole name, or a key GET /api/cgt/adjustments lists.`, 422);
+    throw new StoreError(`No share in your trades or holdings goes by “${a.instrumentKey}”. Choose it from the list, or give its ISIN, its ticker or its whole name.`, 422);
   };
 
   app.get('/adjustments', (c) => c.json({ adjustments: store.cgtAdjustments, holdings: cgtHoldings(store) } satisfies CgtAdjustmentsResponse));
 
   app.post('/adjustments', async (c) => {
     ownerOnly(c);
-    const given = await readJson(c, CgtAdjustmentInputSchema);
+    const given = await readJson(c, CgtAdjustmentInputSchema, recordWords);
     const input = named(given);
     const stamp = nowISO();
     const record = CgtAdjustmentSchema.parse({ id: `cga_${randomHex(6)}`, ...input, createdAt: stamp, updatedAt: stamp });

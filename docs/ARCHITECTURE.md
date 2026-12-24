@@ -126,6 +126,8 @@ The equations are in [FORMULAS.md](FORMULAS.md); the rules for writing these rec
     `fxBookOf(store)` works it out once until the store's research or settings change.
   - A published rate stands for 31 days after its own; past that a day takes Settings', and no old rate is
     passed off as the day's.
+  - One you give for a day (`POST /api/exchange-rates`, `setOwnerRate`) is kept as `fx.rates` research too, and wins
+    over any other record of that day.
   - `rowGbp`, `sumGbp` and `figureGbp` give a whole amount at its own day's rate; `myRowGbp`, `mySumGbp` and
     `myFigureGbp` your share of it on a joint account. A figure about you takes the second kind; matching a
     row to something, or money that is one person's (pay, a pension contribution), the first.

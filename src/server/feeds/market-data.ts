@@ -19,7 +19,7 @@ import { addDays, diffDays, isISODate, maxDate, today, type ISODate } from '../.
 import { exchangeTicker, type MarketDataAsk, type MarketDataRefreshResponse, type MarketDataStatus } from '../../shared/feeds';
 import { isIsin } from '../../shared/isin';
 import type { Instrument, Research } from '../../shared/schema';
-import { fxBookOf } from '../analytics/fx';
+import { FxBook, fxBookOf } from '../analytics/fx';
 import { matchInstrument } from '../analytics/research';
 import { nowISO } from '../fsutil';
 import { applyRecords, researchIdOf, type RecordInput } from '../records';
@@ -276,14 +276,20 @@ export class MarketDataService {
     };
   }
 
+  /** Published rates from feeds/agents only, excluding owner-typed overrides so a recent or mistyped owner rate never skips or poisons feed fetches. */
+  private feedFxBook(): FxBook {
+    return new FxBook({ settings: this.store.settings, research: this.store.research.filter((r) => r.kind === 'fx.rates' && r.provenance.setBy !== 'owner') });
+  }
+
   /** What there is to ask for, by source: nothing for a series that is up to date. */
   private plan(source: Source, since: ISODate | undefined): Planned[] {
     // A day's rate is published that afternoon; a price is only its close once the day is over.
     const to = source === 'fx' ? this.today : addDays(this.today, -1);
     const from = (latest: ISODate | undefined) => maxDate(since ?? (latest ? addDays(latest, 1) : addDays(to, -MARKET_RULES.firstDays)), addDays(to, -MARKET_RULES.maxDays))!;
+    const feedBook = source === 'fx' ? this.feedFxBook() : undefined;
     const list: Planned[] =
       source === 'fx'
-        ? this.currencies().map((code) => ({ source, code, provider: this.fx.name, from: from(fxBookOf(this.store).span(code)?.to), to }))
+        ? this.currencies().map((code) => ({ source, code, provider: this.fx.name, from: from(feedBook!.span(code)?.to), to }))
         : this.store.instruments.flatMap((instrument) => {
             const code = this.code(instrument);
             return code ? [{ source, code: wordOf(code), provider: this.prices.name, from: from(this.latestPrice(instrument.id)), to, instrumentId: instrument.id, instrument, public: code }] : [];
@@ -358,8 +364,8 @@ export class MarketDataService {
 
   private async fetchRates(a: Planned, out: MarketDataRefreshResponse): Promise<void> {
     const got = await this.fx.daily((url) => this.ask('fx', this.fx, url), { currency: a.code, from: a.from, to: a.to });
-    const known = new Set(this.store.research.flatMap((r) => (r.kind === 'fx.rates' && r.data.base === a.code ? r.data.points.map((p) => p.date) : [])));
-    const book = fxBookOf(this.store);
+    const known = new Set(this.store.research.flatMap((r) => (r.kind === 'fx.rates' && r.data.base === a.code && r.provenance.setBy !== 'owner' ? r.data.points.map((p) => p.date) : [])));
+    const book = this.feedFxBook();
     const before = book.span(a.code) ? book.rateOn(a.code, a.from) : null;
     // The first of a currency has none before it to be checked with: yours in Settings, else about what it is worth.
     const rough = before || this.store.settings.fx[a.code] !== undefined ? undefined : ROUGH_RATES[a.code];

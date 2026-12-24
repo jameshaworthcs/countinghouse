@@ -331,9 +331,11 @@ describe('one order in different parts', () => {
         const each = Math.floor(total / pieces);
         const rows = Array.from({ length: pieces }, (_, i) => (i ? each : total - each * (pieces - 1)));
         const found = matchTrades(fills.map((u) => ({ ...part(u / 100, { side }), order: '1' })), rows.map((u) => part(u / 100, { side })));
-        expect(found).toHaveLength(1);
-        expect(found[0]!.fills).toHaveLength(fills.length);
-        expect(found[0]!.rows.reduce((s, i) => s + rows[i]!, 0)).toBe(total);
+        const sameMultiset = fills.length === rows.length && [...fills].sort((a, b) => a - b).every((u, i) => u === [...rows].sort((a, b) => a - b)[i]);
+        // Identical multisets match 1-for-1 (step 2); every other split merges into one group (step 3).
+        expect(found).toHaveLength(sameMultiset ? fills.length : 1);
+        expect(new Set(found.flatMap((m) => m.fills)).size).toBe(fills.length);
+        expect(found.flatMap((m) => m.rows).reduce((s, i) => s + rows[i]!, 0)).toBe(total);
       }),
       { numRuns: 200 },
     );

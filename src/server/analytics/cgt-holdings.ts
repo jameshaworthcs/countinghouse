@@ -118,6 +118,8 @@ export function listRounding(units: number): number {
 
 const day = (d: ISODate) => formatDate(d, { year: true });
 const count = (n: number) => String(Math.round(n * 1e4) / 1e4);
+/** The same number for a form to hold: every place a platform prints, without what adding them up leaves over. */
+const unitsOf = (n: number) => Number(n.toFixed(8));
 const sum = (list: readonly number[]) => list.reduce((s, x) => s + x, 0);
 
 export class AccountRecords {
@@ -385,6 +387,7 @@ export class AccountRecords {
                 code: 'missing-disposal',
                 effect: 'check',
                 text: `${count(idle)} of ${name} from an opening holding are in none of your accounts here${idleSince ? ` since ${day(idleSince)}` : ''}. Record any missing sale or move, or check the holdings lists.`,
+                about: { units: unitsOf(idle) },
               },
             },
           ]
@@ -397,7 +400,7 @@ export class AccountRecords {
   private arrivalProblem(l: Walk['lacking'][number], move: MoveRecord, name: string): CgtProblem {
     const [from, to] = [move.fromAccountId, move.toAccountId].map((id) => (id ? (this.store.account(id)?.name ?? id) : undefined));
     const where = from ? `from ${from}, whose records had ${l.there ? count(l.there) : 'none'} to move` : 'from an account that is not here';
-    return { code: 'missing-cost', effect: 'unknown', text: `${count(l.units)} of ${name} came${to ? ` to ${to}` : ''} on ${day(l.date)} ${where}, so what they cost is not known, nor what any sold with them did. Add them as an opening holding from before that day, with what they cost, or import the statements they were bought on.` };
+    return { code: 'missing-cost', effect: 'unknown', text: `${count(l.units)} of ${name} came${to ? ` to ${to}` : ''} on ${day(l.date)} ${where}, so what they cost is not known, nor what any sold with them did. Add them as an opening holding from before that day, with what they cost, or import the statements they were bought on.`, about: { units: unitsOf(l.units), date: l.date } };
   }
 
   /** Shares you moved to an account that is not here, while they are there: a sale of them would be in no record. */
@@ -411,7 +414,7 @@ export class AccountRecords {
         [left, b.units, until] = [left - part, b.units - part, b.date];
       }
       const from = this.store.account(x.fromAccountId!)?.name ?? x.fromAccountId!;
-      return [{ key, sold: { from: x.date, to: left > 0.005 ? '9999-12-31' : until! }, problem: { code: 'not-covered', effect: 'check', text: `${count(x.units)} of ${this.r.shares.name(key)} left ${from} on ${day(x.date)} for an account that is not here, so a sale of them since would be in no figure here. Add that account, with its statements, and give the move again with it named. If you gave them away, that counts as a sale: add it.` } }];
+      return [{ key, sold: { from: x.date, to: left > 0.005 ? '9999-12-31' : until! }, problem: { code: 'not-covered', effect: 'check', text: `${count(x.units)} of ${this.r.shares.name(key)} left ${from} on ${day(x.date)} for an account that is not here, so a sale of them since would be in no figure here. Add that account, with its statements, and give the move again with it named. If you gave them away, that counts as a sale: add it.`, about: { units: unitsOf(x.units) } } }];
     });
   }
 
@@ -425,7 +428,7 @@ export class AccountRecords {
       const up = left.find((c) => c.change > 0 && c.account?.id !== down.account?.id && Math.abs(c.change + down.change) <= 0.01 && (c.from ?? '') <= addDays(down.to, MOVE_DAYS) && c.to >= (down.from ?? ''));
       if (!up) continue;
       for (const c of [up, down]) left.splice(left.indexOf(c), 1);
-      out.push({ key, sold: days(down), bought: days(up), problem: { code: 'possible-move', effect: 'check', text: `${count(-down.change)} of ${name} left ${nameOf(down.account)} by ${day(down.to)}, and as many came to ${nameOf(up.account)} by ${day(up.to)}, with nothing recorded of either. If you moved them, add the move: nothing was sold. If you sold them at one and bought them at the other, both are missing, and the gain with them.` } });
+      out.push({ key, sold: days(down), bought: days(up), problem: { code: 'possible-move', effect: 'check', text: `${count(-down.change)} of ${name} left ${nameOf(down.account)} by ${day(down.to)}, and as many came to ${nameOf(up.account)} by ${day(up.to)}, with nothing recorded of either. If you moved them, add the move: nothing was sold. If you sold them at one and bought them at the other, both are missing, and the gain with them.`, about: { units: unitsOf(-down.change) } } });
     }
     for (const c of left) out.push({ key, [c.change < 0 ? 'sold' : 'bought']: days(c), ...(c.sale ? { minor: true } : {}), problem: changeProblem(c, name) });
     return out;
@@ -496,19 +499,21 @@ function totalGap(key: string, t: Total, name: string): HoldingGap {
   // Fewer than the records had, or on the lists after: gone. More than either: come from somewhere.
   const gone = t.before ? t.units > t.given : t.units < t.given;
   const problem: CgtProblem = t.before
-    ? { code: gone ? 'missing-disposal' : 'units-mismatch', effect: 'check', text: `Your records come to ${count(t.units)} of ${name} by ${day(t.asOf)}, and you gave the whole holding that day as ${count(t.given)}: ${gone ? 'a sale, or a move out, before it is missing, so its gain or loss is in no figure here. Import those statements, or add the sale' : 'a purchase, or a move in, before it is missing, so what any sold before it cost may be wrong. Import those statements, or add what you held'}.` }
-    : { code: gone ? 'missing-disposal' : 'units-mismatch', effect: 'check', text: `You gave the whole holding of ${name} on ${day(t.asOf)}, and your accounts’ next lists come to ${count(Math.abs(t.units - t.given))} ${gone ? 'fewer' : 'more'}: check it, or add what is missing.` };
+    ? { code: gone ? 'missing-disposal' : 'units-mismatch', effect: 'check', text: `Your records come to ${count(t.units)} of ${name} by ${day(t.asOf)}, and you gave the whole holding that day as ${count(t.given)}: ${gone ? 'a sale, or a move out, before it is missing, so its gain or loss is in no figure here. Import those statements, or add the sale' : 'a purchase, or a move in, before it is missing, so what any sold before it cost may be wrong. Import those statements, or add what you held'}.`, about: { units: unitsOf(Math.abs(t.units - t.given)) } }
+    : { code: gone ? 'missing-disposal' : 'units-mismatch', effect: 'check', text: `You gave the whole holding of ${name} on ${day(t.asOf)}, and your accounts’ next lists come to ${count(Math.abs(t.units - t.given))} ${gone ? 'fewer' : 'more'}: check it, or add what is missing.`, about: { units: unitsOf(Math.abs(t.units - t.given)) } };
   return { key, [gone ? 'sold' : 'bought']: t.days, ...(t.before && !gone ? { minor: true } : {}), problem };
 }
 
 function changeProblem(c: Change, name: string): CgtProblem {
-  if (c.sale) return { code: 'units-mismatch', effect: 'check', text: `${count(c.sale)} of ${name} were sold from ${nameOf(c.account)} on ${day(c.to)}, and its records had ${c.held ? count(c.held) : 'none'} by then. If the rest were moved there from another of your accounts, add the move. If they were bought there, what they cost is not in this gain: import those statements, or add them as an opening holding.` };
-  if (c.closed && c.change < 0) return { code: 'missing-disposal', effect: 'check', text: `${nameOf(c.account)} closed on ${day(c.to)}, and its records leave ${count(-c.change)} of ${name} there: a sale of it, or a move out, is missing from them, so its gain or loss is in no figure here. Import those statements, or add the sale or the move. If it closed later, correct its closing date.` };
+  /** How many are not explained, and the day of the list that shows it. */
+  const about = { units: unitsOf(Math.abs(c.change)), date: c.to };
+  if (c.sale) return { code: 'units-mismatch', effect: 'check', text: `${count(c.sale)} of ${name} were sold from ${nameOf(c.account)} on ${day(c.to)}, and its records had ${c.held ? count(c.held) : 'none'} by then. If the rest were moved there from another of your accounts, add the move. If they were bought there, what they cost is not in this gain: import those statements, or add them as an opening holding.`, about };
+  if (c.closed && c.change < 0) return { code: 'missing-disposal', effect: 'check', text: `${nameOf(c.account)} closed on ${day(c.to)}, and its records leave ${count(-c.change)} of ${name} there: a sale of it, or a move out, is missing from them, so its gain or loss is in no figure here. Import those statements, or add the sale or the move. If it closed later, correct its closing date.`, about: { units: about.units } };
   const said = c.before
     ? `${nameOf(c.account)}’s holdings show ${c.before.held ? count(c.before.held) : 'none'} of ${name} on ${day(c.before.date)} and ${c.held ? count(c.held) : 'none'} on ${day(c.to)}, and your trades between them come to ${count(c.traded - c.before.traded)}`
     : `Your trades on ${nameOf(c.account)} come to ${count(c.traded)} of ${name}, but its holdings on ${day(c.to)} show ${c.held ? count(c.held) : 'none'}`;
   const settle = `If that list was not all it held, confirm what it held that day.`;
   return c.change < 0
-    ? { code: 'missing-disposal', effect: 'check', text: `${said}: a sale of it, or a move out, is missing from your records${c.from && diffDays(c.from, c.to) > 0 ? ` (${formatSpan(c.from, c.to)})` : ''}, so its gain or loss is in no figure here. Import those statements, or add the sale or the move. ${settle}` }
-    : { code: 'units-mismatch', effect: 'check', text: `${said}: a purchase, a move in or a split is missing from your records, so what the rest cost may be wrong, and a share bought within ${THIRTY_DAYS} days of a sale is matched with it. Import those statements, or add the move, or what you held before your records start. ${settle}` };
+    ? { code: 'missing-disposal', effect: 'check', text: `${said}: a sale of it, or a move out, is missing from your records${c.from && diffDays(c.from, c.to) > 0 ? ` (${formatSpan(c.from, c.to)})` : ''}, so its gain or loss is in no figure here. Import those statements, or add the sale or the move. ${settle}`, about }
+    : { code: 'units-mismatch', effect: 'check', text: `${said}: a purchase, a move in or a split is missing from your records, so what the rest cost may be wrong, and a share bought within ${THIRTY_DAYS} days of a sale is matched with it. Import those statements, or add the move, or what you held before your records start. ${settle}`, about };
 }

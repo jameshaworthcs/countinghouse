@@ -14,6 +14,7 @@ import { fxBookOf } from '../src/server/analytics/fx';
 import { BalanceEngine } from '../src/server/analytics/balances';
 import { FRANKFURTER, MARKET_RULES, MarketDataService, publicCode, YAHOO, type MarketDataOptions } from '../src/server/feeds/market-data';
 import { balanceId, holdingsId, transactionId } from '../src/server/ids';
+import { setOwnerRate } from '../src/server/records';
 import { Store } from '../src/server/store';
 import { addDays, today } from '../src/shared/dates';
 import type { MarketDataRefreshResponse, MarketDataStatus } from '../src/shared/feeds';
@@ -341,6 +342,25 @@ describe('public market data', () => {
     const friday = fakeNet((u) => (u.pathname.includes('/chart/') ? chart(decodeURIComponent(u.pathname.split('/').at(-1)!), 'GBp', [['2026-06-19', u.pathname.includes('EXWD') ? 10_100 : 530]]) : undefined));
     await service(friday, { now: () => saturday }).refresh({ only: 'prices' });
     expect((await service(fakeNet(), { now: () => saturday + 86_400_000 }).refresh({ dryRun: true, only: 'prices' })).asked).toEqual([]);
+  });
+
+  it('an owner-entered rate for a recent day never makes the feed skip earlier weekdays or reject valid published rates', async () => {
+    await store.setSettings(SettingsSchema.parse({ marketData: { enabled: true, fx: { enabled: true } } }));
+    // Owner enters a recent rate (and even an inverted mistyped rate) before the feed has fetched earlier days.
+    await setOwnerRate(store, { currency: 'USD', date: '2026-06-15', rate: 1.6 });
+    const asked: string[] = [];
+    const net = fakeNet((u) => {
+      asked.push(u.pathname);
+      return json({ amount: 1, base: 'USD', rates: { '2026-06-12': { GBP: 0.75 }, '2026-06-15': { GBP: 0.75 }, '2026-06-16': { GBP: 0.76 }, '2026-06-17': { GBP: 0.75 } } });
+    });
+    const res = await service(net).refresh({ only: 'fx' });
+    expect(res.rejected).toEqual([]);
+    expect(asked.some((p) => p.includes('2026-03-19..2026-06-17'))).toBe(true);
+    const book = fxBookOf(store);
+    // Earlier weekday was fetched and dated; owner's rate still wins on 2026-06-15; later day was not rejected by the mistyped jump.
+    expect(book.rateOn('USD', '2026-06-12')).toEqual({ rate: 0.75, source: 'dated', rateDate: '2026-06-12' });
+    expect(book.rateOn('USD', '2026-06-15')).toEqual({ rate: 1.6, source: 'dated', rateDate: '2026-06-15' });
+    expect(book.rateOn('USD', '2026-06-17')).toEqual({ rate: 0.75, source: 'dated', rateDate: '2026-06-17' });
   });
 });
 

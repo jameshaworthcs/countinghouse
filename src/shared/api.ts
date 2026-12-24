@@ -3373,8 +3373,9 @@ export interface CgtTradeView {
   units: number;
   /** What the shares cost or raised, before fees and stamp duty. Null when it is not known. */
   gross: number | null;
-  fees: number;
-  stampDuty: number;
+  /** Null when there was a charge and no exchange rate for it. */
+  fees: number | null;
+  stampDuty: number | null;
   fx: CgtRateView;
 }
 
@@ -3385,6 +3386,8 @@ export interface CgtProblemView {
   effect: 'unknown' | 'check';
   /** The holding it is about. */
   key?: string;
+  /** What the words give, to fill in the record that settles it. */
+  about?: import('./cgt').CgtProblem['about'];
 }
 
 export interface CgtLegView {
@@ -3393,14 +3396,15 @@ export interface CgtLegView {
   units: number;
   /** Its share of what the sale raised, less the costs of selling. */
   proceeds: number | null;
+  /** Null while what the whole disposal cost is not known, as its gain is. */
   allowableCost: number | null;
   gain: number | null;
   /** The day bought and the units then, for shares bought the same day or in the 30 days after. */
   acquiredOn?: string;
   acquiredUnits?: number;
   trades?: CgtTradeView[];
-  /** The pool it came out of, before it. */
-  pool?: { units: number; allowableCost: number };
+  /** The pool it came out of, before it. Its cost is null while what the disposal cost is not known. */
+  pool?: { units: number; allowableCost: number | null };
 }
 
 /** All of one class of share sold on one day: one disposal on a return. */
@@ -3413,7 +3417,8 @@ export interface CgtDisposalView {
   units: number;
   /** Before the costs of selling: what the limit on proceeds takes. */
   grossProceeds: number | null;
-  disposalCosts: number;
+  /** The costs of selling. Null when there were some and no exchange rate for them. */
+  disposalCosts: number | null;
   /** What the shares cost, with the costs of buying them. */
   allowableCost: number | null;
   gain: number | null;
@@ -3434,7 +3439,8 @@ export interface CgtPoolView {
   /** Null when what some of it cost, or how much of it there is, is not known. */
   allowableCost: number | null;
   problems: CgtProblemView[];
-  changes: { date: string; kind: import('./cgt').CgtPoolChange['kind']; units: number; cost: number; unitsAfter: number; costAfter: number; trades?: CgtTradeView[] }[];
+  /** A cost not known is null, never 0. A pool with nothing left in it has a cost of 0 after. */
+  changes: { date: string; kind: import('./cgt').CgtPoolChange['kind']; units: number; cost: number | null; unitsAfter: number; costAfter: number | null; trades?: CgtTradeView[] }[];
 }
 
 /** A holding against what is left of this tax year's exempt amount: arithmetic on your records, not advice. */
@@ -3522,6 +3528,6 @@ export interface CgtResponse {
 
 export interface CgtAdjustmentsResponse {
   adjustments: import('./schema').CgtAdjustment[];
-  /** The holdings your trades know, to name in a record. */
+  /** Every share your trades, your taxable accounts' holdings and your own records know, by name, to name in a record. */
   holdings: { key: string; name: string; isin?: string }[];
 }
