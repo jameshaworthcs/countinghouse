@@ -291,6 +291,13 @@ describe('tax: marginal rates', () => {
     );
   });
 
+  it('gives a long stretch its own rate, not that of a few pounds at its start', () => {
+    // The savings allowance goes at £52,260 of pay and interest starts to be taxed at 45% within the next pound.
+    const { zones, steps } = rateSweep(tax({ taxYear: 2025, interest: 3_953.38, foreignDividends: 0.83, property: 13_289.6, selfEmployment: 39_425.3, other: 16_210.95, giftAid: 0.04 }), 'pay', 150_000);
+    expect(zones.at(-1)!.parts.incomeTax).toBeCloseTo(0.45, 5);
+    expect(steps).toEqual([{ at: 52_260, amount: 200, part: 'incomeTax' }]);
+  });
+
   it('takes no longer over a pay of millions than over a salary', () => {
     const time = (pay: number) => {
       const start = performance.now();

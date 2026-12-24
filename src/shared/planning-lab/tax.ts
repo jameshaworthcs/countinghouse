@@ -493,8 +493,15 @@ export function rateSweep(i: TaxInputs, axis: SweepAxis, upTo: number): RateSwee
     const zone = { from, to, rate: RATE_PARTS.reduce((s, k) => s + parts[k], 0), parts, taper: Math.abs(slopeAt(allowance, middle)) > 0.1 };
     const last = zones.at(-1);
     const same = last && last.taper === zone.taper && !steps.some((s) => s.at === from) && RATE_PARTS.every((k) => Math.abs(last.parts[k] - parts[k]) < SAME_RATE);
-    if (same) last.to = to;
-    else zones.push(zone);
+    if (!same) {
+      zones.push(zone);
+      continue;
+    }
+    // Each by its width: a few pounds with a threshold in them do not set the rate of all that follows.
+    const share = (to - from) / (to - last.from);
+    for (const k of RATE_PARTS) last.parts[k] += (parts[k] - last.parts[k]) * share;
+    last.rate = RATE_PARTS.reduce((s, k) => s + last.parts[k], 0);
+    last.to = to;
   }
   return { zones, steps };
 }
