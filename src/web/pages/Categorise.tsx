@@ -13,6 +13,7 @@ import { Badge, Button, Callout, Card, Checkbox, EmptyState, Field, Input, Loadi
 import { api, qs, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, matchWords, money, plural } from '../lib/format';
+import { doerHeld, doerName, doerWhere, useDoer } from '../lib/models';
 import { PrivateText, usePrivateTitle } from '../components/Private';
 
 type Tab = 'people' | 'rules' | 'payees' | 'guesses';
@@ -47,12 +48,15 @@ interface SuggestStatus {
 }
 
 /**
- * The payments nothing else placed, offered to the local model: what it suggests becomes a proposal
- * you review (src/server/suggest.ts). Nothing leaves this machine.
+ * The payments nothing else placed, offered to the model Settings → Models gives this: what it suggests
+ * becomes a proposal you review (src/server/suggest.ts). It stays on your own machines unless you allowed
+ * an outside provider for it, and says which.
  */
-function SuggestCategories() {
+export function SuggestCategories() {
   const s = useApi<SuggestStatus>(['suggest-categories'], '/suggest-categories', { refetchInterval: (d) => (d?.running ? 4000 : false) });
   const start = useApiMutation(() => api('/suggest-categories', { method: 'POST' }));
+  const doer = useDoer('suggest-categories');
+  const held = doerHeld(doer);
   const d = s.data;
   if (!d || (!d.waiting && !d.last)) return null;
   const last = d.last;
@@ -60,10 +64,10 @@ function SuggestCategories() {
     <Callout tone="neutral" className="mb-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="min-w-0 flex-1">
-          {d.waiting ? `${d.waiting} payment description${d.waiting === 1 ? '' : 's'} that nothing else placed.` : 'Every payment has a category or is yours to decide.'} The local model can suggest categories for them, on this machine; each suggestion is a change in a proposal you review.
+          {d.waiting ? `${d.waiting} payment description${d.waiting === 1 ? '' : 's'} that nothing else placed.` : 'Every payment has a category or is yours to decide.'} {held ? `${doerName(doer)} is chosen to suggest categories for them, but not allowed to yet. ${held}` : `${doerName(doer)} can suggest categories for them${doerWhere(doer)}; each suggestion is a change in a proposal you review.`}
         </span>
         {d.waiting > 0 && (
-          <Button size="sm" loading={d.running || start.isPending} onClick={() => start.mutate(undefined)}>
+          <Button size="sm" loading={d.running || start.isPending} disabled={Boolean(held)} onClick={() => start.mutate(undefined)}>
             {d.running ? 'Suggesting…' : 'Suggest categories'}
           </Button>
         )}
@@ -73,7 +77,7 @@ function SuggestCategories() {
           {last.error
             ? `The last run failed: ${last.error}`
             : last.proposalId
-              ? <>Last run: {last.suggested} suggested from {last.asked} descriptions. <Link className="text-accent hover:underline" to={`/proposals/${last.proposalId}`}>Review the proposal</Link>{last.stopped ? ` (stopped early: ${last.stopped})` : ''}</>
+              ? <>Last run: {last.suggested} suggested from {last.asked} descriptions. <Link className="text-accent underline underline-offset-2" to={`/proposals/${last.proposalId}`}>Review the proposal</Link>{last.stopped ? ` (stopped early: ${last.stopped})` : ''}</>
               : `Last run: nothing it was sure enough of, from ${last.asked ?? 0} descriptions${last.stopped ? ` (stopped early: ${last.stopped})` : ''}.`}
         </div>
       )}
@@ -113,7 +117,7 @@ export default function Categorise() {
       />
       <Callout tone="neutral" className="mb-4">
         Money with people, and cash and cheques paid in, is yours to decide, one payment at a time: a suggestion only fills in the choice, and nothing is categorised until you confirm it. Re-apply categorisation first (
-        <Link className="text-accent underline-offset-2 hover:underline" to="/settings#rules">
+        <Link className="text-accent underline underline-offset-2" to="/settings#rules">
           Settings → Rules → Preview re-applying to history
         </Link>
         ), so the app fills what it can by itself.

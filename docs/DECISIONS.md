@@ -4170,3 +4170,19 @@ has a test of the case it gave.
   before, so it is left to give: the tax year goes by it. How many an account held is the question, so it is too.
 - **A note of yours is hidden whole in privacy mode**, and a document's name with it. Masking the figures in free
   words needs every way of writing one, and a round £5,000 in them is not the law's.
+
+## 2026-12-24: Company Books phase 2 UI, feeds/market data, models opt-in, and joint ownership (Wave 3E-1)
+
+- **Company tabs load on demand.** `Company.tsx` ships only the Overview (~12.6 kB) and lazy-loads
+  Books, Accounts, Filing/iXBRL, VAT, Corporation Tax, Dividends, Company Ask, and Settings.
+- **Dividend edits preserve exact per-share rates.** Editing only a note, date, or payment link keeps
+  the recorded rate and shareholder allocations rather than recomputing from a rounded total.
+- **Filed-VAT confirmation binds to a single form revision.** Both VAT scheme forms disable while
+  saving and ignore stale 422 confirmation replies after any edit.
+- **Company Ask blurs whole turns in privacy mode**, matching personal Ask rather than relying on
+  regex-only masking.
+- **No React Query retry on 4xx refusals.** Validation and permission errors surface immediately while
+  network/5xx errors still retry.
+- **Prompt versions stay synced with eval gates** (`src/shared/eval-gates.ts`, enforced by test) so
+  Settings → Models accurately marks untested or prompt-drifted tasks without importing server code or
+  Zod into the browser.

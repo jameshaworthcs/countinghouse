@@ -11,17 +11,28 @@ import { DIRECTOR_LOAN_KIND_LABELS } from '../../shared/company';
 import { formatDate, formatSpan } from '../../shared/dates';
 import { FIXED_ASSET_CLASS_META, ledgerName, PROFIT_LINE_LABELS } from '../../shared/ledger';
 import { fromMinor } from '../../shared/money';
+import { Link } from 'react-router';
 import { useApi } from '../lib/api';
 import { cn } from '../lib/format';
 import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Field, Loading, Money, Select, StatusBadge, TableScroll, tableClasses } from './ui';
-import { CHECK_TITLES, checkLine } from './CompanyLedger';
+import { CHECK_TITLES, checkLine } from './CompanyChecks';
+import { RestatedCard } from './CompanyRestated';
+import { PrivateText } from './Private';
 
 /** Pence as money. */
 const Pence = ({ value, className }: { value: number | null; className?: string }) => <Money value={value === null ? null : fromMinor(value)} className={cn('sensitive tabular', className)} />;
 /** Whole pounds as money, no pence. */
 const Pounds = ({ value }: { value: number }) => <Money value={value} decimals={0} className="sensitive tabular" />;
 
+const wholePounds = (n: number) => `${n < 0 ? '-' : ''}£${Math.abs(n).toLocaleString('en-GB')}`;
 const periodLabel = (p: AccountsPeriodChoice) => `${formatSpan(p.start, p.end)}${p.ended ? '' : ' (running)'}${p.filed ? ' · filed' : ''}`;
+
+/** Heads the period before's column when a prior-period adjustment changed it from what was first stated. */
+const RestatedLabel = () => (
+  <Badge tone="warn" className="ml-1.5">
+    Restated
+  </Badge>
+);
 
 /** Whole pounds, or a dash when there is none. */
 const PriorPounds = ({ value }: { value: number | undefined }) => (value === undefined ? <span className="text-ink-3">—</span> : <Pounds value={value} />);
@@ -85,7 +96,12 @@ function ProfitCard({ pl, codes, prior }: { pl: ProfitAndLoss; codes: boolean; p
             <tr>
               <th className={tableClasses.th}>Line</th>
               <th className={cn(tableClasses.th, tableClasses.num)}>This period</th>
-              {withPrior && <th className={cn(tableClasses.th, tableClasses.num)}>Period before</th>}
+              {withPrior && (
+                <th className={cn(tableClasses.th, tableClasses.num)}>
+                  Period before
+                  {prior?.restated && <RestatedLabel />}
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -144,7 +160,12 @@ function SheetCard({ sheet, codes, filed, prior }: { sheet: BalanceSheet; codes:
               <th className={tableClasses.th}>Line</th>
               <th className={cn(tableClasses.th, tableClasses.num, 'hidden sm:table-cell')}>Exact</th>
               <th className={cn(tableClasses.th, tableClasses.num)}>To file</th>
-              {withPrior && <th className={cn(tableClasses.th, tableClasses.num)}>Before</th>}
+              {withPrior && (
+                <th className={cn(tableClasses.th, tableClasses.num)}>
+                  Before
+                  {prior?.restated && <RestatedLabel />}
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -223,7 +244,7 @@ function SheetCard({ sheet, codes, filed, prior }: { sheet: BalanceSheet; codes:
       </TableScroll>
       <p className="px-5 py-3 text-[12px] text-ink-3">
         {sheet.balances ? 'Net assets (K) are capital and reserves, to the penny.' : 'Net assets (K) are not capital and reserves: please report this.'} In whole pounds the profit and loss account is K less the share capital and other reserves, so they add up to K. The accounts state that their figures are rounded to the nearest pound (FRS 105 para 3.13(d)).
-        {prior && ` The period before (to ${formatDate(prior.end)}) is ${prior.sheet === 'filed' ? 'as filed' : prior.sheet === 'unknown' ? 'not known: these books start after it' : 'as these books work it out'}.`}
+        {prior && ` The period before (to ${formatDate(prior.end)}) is ${prior.restated ? 'as restated by a prior-period adjustment (below)' : prior.sheet === 'filed' ? 'as filed' : prior.sheet === 'unknown' ? 'not known: these books start after it' : 'as these books work it out'}.`}
       </p>
     </Card>
   );
@@ -478,7 +499,7 @@ function checkWords(c: AccountsCheck): { title: string; line?: ReactNode } {
           ),
       };
     case 'drift':
-      return { title: 'The books no longer work out to the accounts filed', line: `Line${c.lines.length === 1 ? '' : 's'} ${c.lines.map((l) => `${l.line} (filed £${l.filed}, now £${l.computed})`).join(', ')}. A correction goes through a journal in a later period: prior-period adjustments are not supported.` };
+      return { title: 'The books no longer work out to the accounts filed', line: <PrivateText>{`Line${c.lines.length === 1 ? '' : 's'} ${c.lines.map((l) => `${l.line} (filed ${wholePounds(l.filed)}, now ${wholePounds(l.computed)})`).join(', ')}. A correction is a journal in a later period that says it corrects this one (Books, “Correct an earlier period”).`}</PrivateText> };
   }
 }
 
@@ -525,7 +546,7 @@ function ReadyCard({ view }: { view: CompanyAccountsResponse }) {
   );
 }
 
-function FilingCard({ filing }: { filing: NonNullable<CompanyAccountsResponse['filing']> }) {
+function FilingCard({ filing, companyId }: { filing: NonNullable<CompanyAccountsResponse['filing']>; companyId: string }) {
   return (
     <Card title="As filed" description={`Accounts filed on ${formatDate(filing.filedOn)}${filing.reference ? `, ${filing.reference}` : ''}. The lines filed against those the books work out to now.`}>
       {filing.lines.length === 0 ? (
@@ -533,7 +554,12 @@ function FilingCard({ filing }: { filing: NonNullable<CompanyAccountsResponse['f
       ) : filing.matches ? (
         <p className="text-[13px] text-good-ink">Every line filed ({filing.lines.map((l) => l.line).join(', ')}) is what the books work out to.</p>
       ) : (
-        <p className="text-[13px] text-bad-ink">The books have moved since: {filing.lines.filter((l) => l.filed !== l.computed).map((l) => `${l.line} filed £${l.filed}, now £${l.computed}`).join('; ')}. Correct it with a journal in a later period (prior-period adjustments are not supported).</p>
+        <p className="text-[13px] text-bad-ink"><PrivateText>{`The books have moved since: ${filing.lines.filter((l) => l.filed !== l.computed).map((l) => `${l.line} filed ${wholePounds(l.filed)}, now ${wholePounds(l.computed)}`).join('; ')}.`}</PrivateText> Put back what moved, or correct the period with a journal in a later one: “Correct an earlier period” on the{' '}
+          <Link to={`/company/${companyId}/books`} className="text-accent underline underline-offset-2">
+            Books tab
+          </Link>
+          .
+        </p>
       )}
     </Card>
   );
@@ -564,6 +590,7 @@ export function AccountsTab({ companyId }: { companyId: string }) {
           {view.ready ? <StatusBadge status="good">Ready</StatusBadge> : view.period.ended ? <StatusBadge status="warn">Not ready</StatusBadge> : <Badge tone="neutral">Running</Badge>}
           {view.period.filed && <Badge tone="muted">Filed {formatDate(view.period.filed.filedOn)}</Badge>}
           {view.lockedThrough && view.period.end <= view.lockedThrough && <Badge tone="muted">Locked</Badge>}
+          {view.comparative?.restated && <Badge tone="warn">Period before restated</Badge>}
           <Button size="sm" variant="ghost" aria-pressed={codes} onClick={() => setCodes((v) => !v)}>
             {codes ? 'Hide the codes beneath' : 'Show the codes beneath'}
           </Button>
@@ -574,7 +601,8 @@ export function AccountsTab({ companyId }: { companyId: string }) {
         <ProfitCard pl={view.profitAndLoss} codes={codes} prior={view.comparative} />
         <SheetCard sheet={view.balanceSheet} codes={codes} filed={view.filing} prior={view.comparative} />
       </section>
-      {view.filing && <FilingCard filing={view.filing} />}
+      {view.comparative?.restated && <RestatedCard view={view} />}
+      {view.filing && <FilingCard filing={view.filing} companyId={companyId} />}
       <RegisterCard register={view.register} />
       <section className="grid gap-5 xl:grid-cols-2">
         <ReconciliationCard list={view.reconciliation} />

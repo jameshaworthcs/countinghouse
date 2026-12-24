@@ -24,6 +24,24 @@ export function classifyFailure(error: unknown): PageFailure {
   return 'other';
 }
 
+/** One field the server's check refused, as it says it: "schemeHistory.0.flatRatePercent: Invalid input". A sentence starts with a capital. */
+const REFUSED_FIELD = /^(?:[a-z]\w*(?:\.\w+)*)?: /;
+
+/**
+ * A refusal in the page's own words. The server's check of what a form sends names fields by their place in
+ * the request, which means nothing on the page: `names` says what each is called there, by the last word of
+ * its place. Any other message is written for you already, and is given as it is.
+ */
+export function plainRefusal(message: string, names: Record<string, string>): string {
+  if (!REFUSED_FIELD.test(message)) return message;
+  const fields = message.split('; ').flatMap((m) => {
+    const place = REFUSED_FIELD.exec(m)?.[0].slice(0, -2).split('.');
+    const name = place?.reverse().map((k) => names[k]).find(Boolean);
+    return name ? [name] : [];
+  });
+  return fields.length ? `Check ${[...new Set(fields)].map((f) => `“${f}”`).join(' and ')}, then try again.` : 'Something here is not in a form that can be used. Check each field, then try again.';
+}
+
 /** The sign-in page, coming back to `here` (a path plus query) afterwards. */
 export function signInPath(here: string): string {
   return `/login?next=${encodeURIComponent(here)}`;

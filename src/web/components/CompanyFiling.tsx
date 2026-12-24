@@ -18,6 +18,7 @@ import type { OwnerNote } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn } from '../lib/format';
 import { CheckEverything } from './CheckEverything';
+import { IxbrlCard } from './CompanyIxbrl';
 import { Badge, Button, Callout, Card, Checkbox, Dialog, ErrorNote, Field, Input, Loading, Money, NumberInput, Select, StatusBadge, Textarea, TableScroll, tableClasses, useToast } from './ui';
 import { PrivateText, PublicFigure } from './Private';
 
@@ -25,7 +26,7 @@ import { PrivateText, PublicFigure } from './Private';
 const Pounds = ({ value }: { value: number }) => <Money value={value} decimals={0} className="sensitive tabular" />;
 /** Pence as money. */
 const Pence = ({ value }: { value: number }) => <Money value={fromMinor(value)} className="sensitive tabular" />;
-const pounds = (n: number) => `£${n.toLocaleString('en-GB')}`;
+const pounds = (n: number) => `${n < 0 ? '-' : ''}£${Math.abs(n).toLocaleString('en-GB')}`;
 
 // ─── What you confirm: a draft of the period's notes ─────────────────────────────────────────────────
 
@@ -202,7 +203,12 @@ function SheetCard({ v, companyId }: { v: CompanyFilingResponse; companyId: stri
             <tr>
               <th className={tableClasses.th}>Balance sheet</th>
               <th className={cn(tableClasses.th, tableClasses.num)}>{formatDate(p.end)}</th>
-              {withPrior && <th className={cn(tableClasses.th, tableClasses.num)}>{formatDate(v.comparative!.end)}</th>}
+              {withPrior && (
+                <th className={cn(tableClasses.th, tableClasses.num)}>
+                  {formatDate(v.comparative!.end)}
+                  {v.comparative!.restated && <div className="font-normal">restated</div>}
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -217,6 +223,11 @@ function SheetCard({ v, companyId }: { v: CompanyFilingResponse; companyId: stri
         </table>
       </TableScroll>
       <div className="flex flex-col gap-3 px-5 py-4 text-[13px] text-ink-2">
+        {v.priorPeriodAdjustments && (
+          <p>
+            <PrivateText>{v.priorPeriodAdjustments.note}</PrivateText>
+          </p>
+        )}
         {v.comparative && <p className="text-[12px] text-ink-3">The period before ({formatSpan(v.comparative.start, v.comparative.end)}) is {v.comparative.sheet === 'filed' ? 'as filed: its fixed and current assets’ breakdown was not recorded, so give it as filed, or leave the breakdown out for both years' : v.comparative.sheet === 'unknown' ? 'not known: these books start after it, and no balance sheet filed for it is recorded. Record those accounts as filed with their lines, or date the opening balances on its last day' : 'as the books work it out'}. The form asks for it, as it does unless there is no period before.</p>}
         <p className="text-[12px] text-ink-3">{v.rounding} (FRS 105 para 3.13(d))</p>
         <div>
@@ -247,7 +258,7 @@ function SheetCard({ v, companyId }: { v: CompanyFilingResponse; companyId: stri
         <div>
           <h3 className="font-medium text-ink">Particulars</h3>
           <p className="mt-1">
-            {v.company.name}, {v.particulars ? COMPANY_TYPE_LABELS[v.particulars.type] : <span className="text-warn-ink">[its kind of company]</span>}, registered in {v.particulars ? REGISTERED_IN_LABELS[v.particulars.registeredIn] : <span className="text-warn-ink">[the part of the United Kingdom]</span>}, company number {v.company.number ?? <span className="text-warn-ink">[its number]</span>}. Registered office: {v.filing?.registeredOffice ? <span className="sensitive">{v.filing.registeredOffice}</span> : <span className="text-ink-3">as on the register, given when you record the filing.</span>}{' '}
+            {v.company.name}, {v.particulars ? COMPANY_TYPE_LABELS[v.particulars.type] : <span className="text-warn-ink">[its kind of company]</span>}, registered in {v.particulars ? REGISTERED_IN_LABELS[v.particulars.registeredIn] : <span className="text-warn-ink">[the part of the United Kingdom]</span>}, company number {v.company.number ?? <span className="text-warn-ink">[its number]</span>}. Registered office: {v.approval.registeredOffice ? <span className="sensitive">{v.approval.registeredOffice}</span> : <span className="text-warn-ink">[given with the approval]</span>}{' '}
             <span className="text-[12px] text-ink-3">(CA 2006 s396(A1); FRS 105 para 3.13A)</span>
           </p>
         </div>
@@ -260,7 +271,7 @@ function SheetCard({ v, companyId }: { v: CompanyFilingResponse; companyId: stri
               </li>
             ))}
           </ul>
-          <p className="mt-2">{v.approval.line}</p>
+          <p className={cn('mt-2', v.approval.director && 'sensitive')}>{v.approval.line}</p>
           <p className="mt-1 text-[12px] text-ink-3">
             The form asks you to accept the four statements, and for the day the board approved the accounts (on or after {formatDate(p.end)}, not in the future) and the director who signed them, named on the copy delivered (CA 2006 ss414(1)–(2), 444(6)). A micro-entity need not also say its profit and loss account is not filed (s444(5C)). A dormant company’s audit exemption (s480) is not covered: these statements are for s477.
             {v.channel.enhancedAuditStatement && ` From ${formatDate(v.channel.enhancedStatementFrom)} a company claiming audit exemption gives a strengthened statement naming the exemption and confirming it qualifies: check the words your software gives.`}
@@ -281,7 +292,7 @@ function GateCard({ v }: { v: CompanyFilingResponse }) {
   ) : (
     <>
       Recorded as filed, but the books are not locked through the period’s end, so a change to them could still move what was filed. Set “Locked through” to {formatDate(v.period.end)} in{' '}
-      <Link to={`/company/${v.company.id}/settings`} className="text-accent hover:underline">
+      <Link to={`/company/${v.company.id}/settings`} className="text-accent underline underline-offset-2">
         Settings
       </Link>
       .
@@ -528,7 +539,7 @@ function ConfirmCard({ v, draft, set, dirty, save }: { v: CompanyFilingResponse;
         )}
         <div className="flex flex-col gap-2">
           <p className="font-medium text-ink-2">Its particulars (CA 2006 s396(A1); FRS 105 para 3.13A)</p>
-          <p className="text-[12px] text-ink-3">The accounts state where it is registered, its number, what kind of company it is and its registered office. Its number is the company’s{v.company.number ? ` (${v.company.number})` : ', not given yet'}; the registered office is asked for when you record the filing, and kept with it.</p>
+          <p className="text-[12px] text-ink-3">The accounts state where it is registered, its number, what kind of company it is and its registered office. Its number is the company’s{v.company.number ? ` (${v.company.number})` : ', not given yet'}; the registered office is given with the approval above.</p>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Registered in">
               <Select value={draft.registeredIn} onChange={(e) => set({ registeredIn: e.target.value as Draft['registeredIn'] })}>
@@ -599,10 +610,11 @@ function PoliciesCard({ v }: { v: CompanyFilingResponse }) {
 function RecordDialog({ v, companyId, onClose }: { v: CompanyFilingResponse; companyId: string; onClose: () => void }) {
   const toast = useToast();
   const [filedOn, setFiledOn] = useState(today());
-  const [approvedOn, setApprovedOn] = useState(today());
-  const [approvedBy, setApprovedBy] = useState('');
+  // As the approval given before filing says, when it was.
+  const [approvedOn, setApprovedOn] = useState(v.approval.date ?? today());
+  const [approvedBy, setApprovedBy] = useState(v.approval.director ?? '');
   const [reference, setReference] = useState('');
-  const [office, setOffice] = useState('');
+  const [office, setOffice] = useState(v.approval.registeredOffice ?? '');
   const save = useApiMutation(() => api(`/companies/${companyId}/accounts/filed`, { method: 'POST', body: { periodEnd: v.period.end, filedOn, approvedOn, approvedBy: approvedBy.trim(), registeredOffice: office.trim(), ...(reference.trim() ? { reference: reference.trim() } : {}), lines: v.lines } }), {
     onSuccess: () => {
       toast({ tone: 'good', text: 'Recorded as filed: the books are locked through the period’s end' });
@@ -712,7 +724,7 @@ function FiledCard({ v }: { v: CompanyFilingResponse }) {
           .{' '}
         </>
       )}
-      {f.lines.length === 0 ? 'The filing recorded gives no lines to compare.' : f.matches ? 'Every line filed is what the books work out to.' : `The books have moved since: ${f.lines.filter((l) => l.filed !== l.computed).map((l) => `${l.line} filed £${l.filed}, now £${l.computed}`).join('; ')}.`}
+      {f.lines.length === 0 ? 'The filing recorded gives no lines to compare.' : f.matches ? 'Every line filed is what the books work out to.' : <PrivateText>{`The books have moved since: ${f.lines.filter((l) => l.filed !== l.computed).map((l) => `${l.line} filed ${pounds(l.filed)}, now ${pounds(l.computed)}`).join('; ')}.`}</PrivateText>}
     </Callout>
   );
 }
@@ -769,6 +781,7 @@ function FilingView({ v, companyId, onPeriod }: { v: CompanyFilingResponse; comp
       {v.filing && <FiledCard v={v} />}
       <section className="no-print flex flex-col gap-5">
         <GateCard v={v} />
+        <IxbrlCard v={v} companyId={companyId} />
         <EligibilityCard v={v} draft={draft} set={set} dirty={dirty} save={saver} />
       </section>
       <div className="no-print">

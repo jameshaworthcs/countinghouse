@@ -3,12 +3,13 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import './index.css';
+import { worthRetrying } from './lib/api';
 import { PrefsProvider } from './lib/prefs';
 import { ToastProvider } from './components/ui';
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { staleTime: 30_000, retry: (count, err) => count < 2 && (err as { status?: number }).status !== 401, refetchOnWindowFocus: true },
+    queries: { staleTime: 30_000, retry: worthRetrying, refetchOnWindowFocus: true },
   },
 });
 

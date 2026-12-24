@@ -3,13 +3,16 @@
 
 import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import type { LiveFigure } from '../../shared/api';
-import type { FeedsResponse, FeedStatus } from '../../shared/feeds';
-import { formatDate } from '../../shared/dates';
+import type { FeedOrdersSyncResponse, FeedsResponse, FeedStatus } from '../../shared/feeds';
+import { formatDate, today } from '../../shared/dates';
 import { sumMoney } from '../../shared/money';
 import { api, useApi, useApiMutation } from '../lib/api';
-import { money } from '../lib/format';
-import { Badge, Button, Callout, Card, KeyValue, Money } from './ui';
+import { plainRefusal } from '../lib/errors';
+import { money, plural } from '../lib/format';
+import { MarketDataCard } from './MarketData';
+import { Badge, Button, Callout, Card, Field, Input, KeyValue, Money } from './ui';
 
 /** The Trading 212 feed's state; undefined until known. The live stream ('feed') refreshes it. */
 export function useTrading212(): FeedStatus | undefined {
@@ -131,7 +134,79 @@ export function LiveAccountValue({ accountId, live }: { accountId: string; live:
   );
 }
 
-/** Settings → Live feeds: whether the optional feed is set up, and how it is doing. */
+/** What a sync of the filled orders found: how many are in the draft, what was left out and why, and where to review it. */
+export function OrdersSynced({ r }: { r: FeedOrdersSyncResponse }) {
+  const left = (
+    [
+      [r.left.recorded, 'recorded already'],
+      [r.left.waiting, 'waiting in another import'],
+      [r.left.leftOutByYou, 'left out by you before'],
+      [r.left.notFilled, 'never filled'],
+      [r.left.notTrades, 'not trades'],
+    ] as [number, string][]
+  ).filter(([n]) => n > 0);
+  return (
+    <Callout tone={r.importId ? 'good' : 'neutral'} title={r.created ? `${plural(r.created, 'filled order')} to review` : r.importId ? 'Part filled orders to review' : 'No new orders'}>
+      <div className="flex flex-col gap-1.5">
+        {r.skipped > 0 && (
+          <p>
+            {plural(r.skipped, 'order')} left out{left.length ? `: ${left.map(([n, why]) => `${n} ${why}`).join(', ')}` : ''}.
+          </p>
+        )}
+        {r.partFilled.length > 0 && (
+          <div>
+            Called off after part was filled, so in the draft unticked for you to decide:
+            <ul className="mt-0.5 list-disc pl-4">
+              {r.partFilled.map((p) => (
+                <li key={p.orderId}>
+                  {formatDate(p.date)}: {p.side === 'buy' ? 'bought' : 'sold'} <span className="sensitive tabular-nums">{p.units.toLocaleString('en-GB', { maximumFractionDigits: 6 })}</span> {p.ticker}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {r.more && <p>There is more history to read: sync again and it goes on from here.</p>}
+        {r.importId && (
+          <p>
+            Nothing is recorded until you commit it.{' '}
+            <Link to={`/import/${r.importId}`} className="font-medium text-accent underline underline-offset-2">
+              Review draft
+            </Link>
+          </p>
+        )}
+      </div>
+    </Callout>
+  );
+}
+
+/** The account's filled orders, read when asked into one import that waits for your review. */
+function OrderHistory({ feed }: { feed: FeedStatus }) {
+  const [since, setSince] = useState('');
+  const sync = useApiMutation(() => api<FeedOrdersSyncResponse>(`/feeds/${feed.id}/orders/sync`, { method: 'POST', body: since ? { since } : {} }));
+  const o = feed.orders!;
+  return (
+    <section className="mt-5 flex flex-col gap-3 border-t border-line pt-4" aria-label="Filled order history">
+      <div>
+        <h3 className="text-sm font-medium text-ink">Filled order history</h3>
+        <p className="mt-0.5 max-w-[65ch] text-[13px] text-ink-3">
+          Buys and sells not recorded yet, as one draft to review. {o.readAt ? `${plural(o.count, 'order')} read, last on ${formatDate(o.readAt.slice(0, 10))}${o.complete ? '' : ', with more still to read'}.` : 'Not read yet.'}
+        </p>
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Since (optional)" className="w-44">
+          <Input type="date" value={since} max={today()} onChange={(e) => setSince(e.target.value)} />
+        </Field>
+        <Button loading={sync.isPending} onClick={() => sync.mutate(undefined)}>
+          Sync order history
+        </Button>
+      </div>
+      {sync.error && <Callout tone="bad">{plainRefusal(sync.error.message, { since: 'Since' })}</Callout>}
+      {sync.data && !sync.isPending && <OrdersSynced r={sync.data} />}
+    </section>
+  );
+}
+
+/** Settings → Feeds & market data: whether the optional feed is set up, and how it is doing. */
 export function LiveFeedsSettings() {
   const feed = useTrading212();
   const ago = useAgo(feed?.latest?.at);
@@ -186,9 +261,11 @@ export function LiveFeedsSettings() {
                 ['Next reading', feed.nextAt ? `${timeOf(feed.nextAt)}${feed.failures ? ` (after ${feed.failures} failure${feed.failures === 1 ? '' : 's'} in a row)` : ''}` : '—'],
               ]}
             />
+            {feed.orders && <OrderHistory feed={feed} />}
           </>
         )}
       </Card>
+      <MarketDataCard />
     </div>
   );
 }

@@ -44,18 +44,14 @@ system as built, and [DECISIONS.md](DECISIONS.md) records why it is the way it i
 
 - **Capital gains beyond shares and funds in your taxable accounts** (FORMULAS.md §24): crypto, takeovers and
   other reorganisations, equalisation, transfers between spouses, and reliefs.
-- **Several currencies** with exchange-rate history. Card payments abroad keep their original amount;
-  an account in another currency takes one manual rate (Settings).
-- **Open Banking** read-only feeds, in place of exports.
-- **A household mode:** joint accounts and split ownership.
-- **A company's tax and filing:** its general ledger, its accounts for each period, its VAT returns, its
-  Corporation Tax computation and its micro-entity accounts as it files them are built (FORMULAS.md §22:
-  depreciation, prepayments and accruals, the micro-entity lines exact and in whole pounds, the bank
-  reconciled, a filed period locked; the nine boxes under cash accounting, returns filed against the
-  books, error corrections, penalty points and thresholds as information; the CT600's boxes; the filing
-  sheet with its notes, statements and eligibility, prepared to file by hand). Accrual and flat rate VAT,
-  prior-period adjustments, small (not micro) company accounts, and filing through software (iXBRL, which
-  Companies House requires from April 2028) are not built.
+- **Open Banking** read-only feeds, in place of exports (read-only Trading 212 live valuations and filled-order
+  drafts, plus opt-in public daily FX rates and fund/ETF prices, are built).
+- **Multi-person household mode:** joint accounts with split ownership (`ownershipShare`) are built; full
+  two-partner tax returns, allowances, and spouse CGT transfers are not.
+- **Small (non-micro) company accounts and direct filing submission:** micro-entity accounts, accrual/cash/flat-rate
+  VAT schemes, prior-period adjustments, distributable reserves & dividends, salary-vs-dividend modelling,
+  Companies House / HMRC iXBRL generation, and isolated Company Ask are built (FORMULAS.md §22); full FRS 102
+  small-company accounts and direct online filing submission through HMRC/Companies House APIs are not.
 
 ## Worth revisiting
 

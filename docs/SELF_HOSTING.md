@@ -541,7 +541,7 @@ now, and about one reading an hour is recorded as a valuation.
 3. **Link the account.** Readings belong to the open account at institution `trading-212` whose last
    4 digits match the account number Trading 212 gives. `FINANCE_T212_ACCOUNT` names it outright:
    the app's account id, or Trading 212's account number, of which only the last 4 digits are kept
-   (one key reads one account). Settings → Live feeds says which, or why none.
+   (one key reads one account). Settings → Feeds & market data says which, or why none.
 
 How it reads:
 
@@ -558,16 +558,17 @@ How it reads:
   21:00 UK time, is recorded as a valuation with the time it was read, and as the day's holdings,
   and committed straight away: the one thing written to `data/` without your review. A reading
   that looks wrong (a value of nothing, investments with no holdings, a jump no money paid in
-  explains) is held back, and Settings → Live feeds says so. A year of hourly valuations is about
+  explains) is held back, and Settings → Feeds & market data says so. A year of hourly valuations is about
   2.5 MB of files and 20–25 MB of git history (packed). Delete any of them like any other balance.
 - **Today's figures.** The latest reading that passed its checks, read in the last hour, is the
   account's value today: in the estate value on the Overview ("Includes … live"), on the account's
   page (with the recorded value beside it), in Accounts and on Investments. Past days, charts,
   agents and Ask use the recorded values.
-- **Your filled orders**, only when you ask (`POST /api/feeds/trading-212/orders/sync`), become an import
+- **Your filled orders**, only when you ask (Settings → Feeds & market data → Sync order history, or
+  `POST /api/feeds/trading-212/orders/sync`), become an import
   that waits for your review: nothing of them is recorded until you commit it.
 - Failures back off up to an hour; a refused key waits an hour; a rate limit waits for its reset.
-  Settings → Live feeds shows the last error, and the audit log records when the feed starts
+  Settings → Feeds & market data shows the last error, and the audit log records when the feed starts
   working or fails.
 - Only the key goes to Trading 212, as HTTP Basic auth; it is never logged. Only the last 4 digits
   of the account number are kept.

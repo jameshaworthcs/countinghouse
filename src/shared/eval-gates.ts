@@ -3,6 +3,7 @@
 // "not tested" wherever it is offered. A pass is recorded by hand, in the change that reviews the run:
 // nothing here is written by a model or by a run itself.
 
+import { ASK_PROMPT_VERSION } from './ask';
 import type { ISODate } from './dates';
 import type { TaskEngine, TaskKind } from './tasks';
 
@@ -48,6 +49,26 @@ export const EVAL_PASSES: readonly EvalPass[] = [
   { task: 'read-document', set: 'extraction', engine: 'inference', model: 'vision-extract', promptVersion: 'extract-15', on: '2026-10-05', score: '99.3% of fields on 40 documents', source: 'eval/results/2026-10-05-04-19_extract-15_local-v10-local1.json' },
   { task: 'check-reading', set: 'extraction', engine: 'inference', model: 'vision-extract', promptVersion: 'extract-15', on: '2026-10-05', score: '99.3% of fields on 40 documents', source: 'eval/results/2026-10-05-04-19_extract-15_local-v10-local1.json' },
 ];
+
+/**
+ * The prompt each task with an evaluation runs on now, for the page: a pass on another prompt says less.
+ * The prompts are the server's (src/server/agents/kinds.ts, suggest.ts, earmark-suggest.ts, ingest/prompt.ts)
+ * and each version is changed there; tests/eval-harnesses.test.ts fails until it is changed here with it.
+ */
+const PROMPTS: Partial<Record<TaskKind, string | { usual: string; everything: string }>> = {
+  'read-document': { usual: 'extract-13', everything: 'extract-18' },
+  'check-reading': { usual: 'extract-13', everything: 'extract-18' },
+  ask: ASK_PROMPT_VERSION,
+  'monthly-review': 'monthly-review-9',
+  'suggest-categories': 'suggest-categories-1',
+  'suggest-earmarks': 'suggest-earmarks-1',
+};
+
+/** The prompt a task runs on now; undefined for one with no evaluation. `readEverything`: the reader's own setting (`settings.extraction`), which changes its prompt. */
+export function promptNow(task: TaskKind, readEverything: boolean): string | undefined {
+  const p = PROMPTS[task];
+  return typeof p === 'object' ? (readEverything ? p.everything : p.usual) : p;
+}
 
 export const NOT_TESTED = 'not tested';
 

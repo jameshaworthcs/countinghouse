@@ -821,7 +821,7 @@ hours otherwise. Each reading is kept in the work area, with its checks.
     arrived) — unless the reading held back before it said the same, within max(£1, 1%): two
     readings agreeing make the move real.
 
-  A reading held back is not shown, recorded or counted, and Settings → Live feeds says why.
+  A reading held back is not shown, recorded or counted, and Settings → Feeds & market data says why.
 - **Recorded** (`dueToRecord`, `recordIfDue`). A reading that counts is written to `data/` as a
   valuation (`kind: "feed"`, `at` the moment it was read, its cash and paid in) with its holdings
   as the day's snapshot, and committed without review:

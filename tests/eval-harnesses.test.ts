@@ -14,12 +14,14 @@ import { categoryCases, earmarkCases, runSuggestEval, scoreSuggestions, suggestS
 import { buildMonthDigest } from '../src/server/agents/digest';
 import { VIEW_TOOLS } from '../src/server/ask-views';
 import { PROJECT_ROOT } from '../src/server/config';
+import { PROMPT_VERSION } from '../src/server/ingest/prompt';
 import { ModelRegistry } from '../src/server/models/registry';
 import type { UnifiedModelRequest } from '../src/server/models/types';
 import { endOfMonth } from '../src/shared/dates';
-import { EVAL_PASSES, EVAL_SETS, NOT_TESTED, readiness, shortOf, type EvalPass } from '../src/shared/eval-gates';
+import { EVAL_PASSES, EVAL_SETS, NOT_TESTED, promptNow, readiness, shortOf, type EvalPass } from '../src/shared/eval-gates';
 import { sumMoney } from '../src/shared/money';
 import type { Transaction } from '../src/shared/schema';
+import { TASK_KINDS } from '../src/shared/tasks';
 
 const script = { model: 'script' };
 
@@ -332,6 +334,13 @@ describe('which models have passed', () => {
     expect(it4([pass()], 'ask-4')).toMatchObject({ state: 'passed', label: 'passed its evaluation, 5 Nov 2026' });
     expect(it4([pass({ promptVersion: 'ask-3' })], 'ask-4')).toMatchObject({ state: 'older', label: 'passed on an earlier prompt (ask-3)' });
     for (const other of [pass({ set: 'ask-demo-0' }), pass({ model: 'm2' }), pass({ engine: 'other' }), pass({ task: 'monthly-review' })]) expect(it4([other]).state).toBe('not-tested');
+  });
+
+  it('knows the prompt each task runs on now, which is the server’s', () => {
+    for (const task of TASK_KINDS) expect(promptNow(task, true), task).toBe(PROMPTS[task]);
+    expect([promptNow('read-document', false), promptNow('check-reading', false)]).toEqual([PROMPT_VERSION, PROMPT_VERSION]);
+    // Every task with an evaluation has one: without it, a pass on any prompt would do.
+    for (const task of TASK_KINDS) expect(promptNow(task, false) !== undefined, task).toBe(EVAL_SETS[task] !== undefined);
   });
 
   it('every pass recorded is a run that is kept, of a set there is, that met its marks', () => {
