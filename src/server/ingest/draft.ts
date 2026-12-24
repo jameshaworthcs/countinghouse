@@ -38,7 +38,7 @@ import { earnedReplaced, inferPayroll } from '../analytics/earned';
 import type { Store } from '../store';
 import { doubtNote, hasNumberInDoubt, printsEnding, withPrintedNumbers, type OtherReadings } from './account-number';
 import { isTotalsOnly, summaryAgainstRecorded, summaryWords } from './annual-summary';
-import { classifyDuplicates, overlappingRows, storedTwice, tradePartOf } from './dedup';
+import { classifyDuplicates, overlappingRows, sameClockImports, storedTwice, tradePartOf } from './dedup';
 import { EMPTY_LIST_PROVIDER, readsNothing, type EmptyList } from './empty-list';
 import { saysNothing } from '../../shared/merchants';
 import { isCancelled, isReinvested } from '../../shared/review';
@@ -709,12 +709,13 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       apiOrder: isApiOrder(t.attributes),
       trade: tradePartOf({ date: t.date, amount: t.amount, description: t.description, time: t.time, sourceId: t.sourceId, currency: t.currency ?? undefined, raw: t.raw, attributes: t.attributes }),
     }));
+    const sameClock = sameClockImports(store.imports, extraction.documentType);
     const ownDups = classifyDuplicates(
       candidates,
       existingForAccount,
       3,
       // A letter or confirmation may restate payments recorded one by one (dedup.ts, step 5).
-      { sums: !TRANSACTION_LISTS.has(extraction.documentType) },
+      { sums: !TRANSACTION_LISTS.has(extraction.documentType), sameClock },
     );
     // Rows another of your accounts under the same number and provider has recorded already (the
     // older or newer product, when the two are not linked): left out, to check.

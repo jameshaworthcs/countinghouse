@@ -14,7 +14,7 @@ import { addsAnything, detailToAdd, stillAdds, type DetailFields } from '../../s
 import { isPartFilled } from '../../shared/feeds';
 import { isCancelled, isReinvested } from '../../shared/review';
 import { hasNumberInDoubt } from './account-number';
-import { candidateOf, classifyDuplicates, DIFFERENT_WORDS_FROM, sameTradeFund, similarity, type DedupResult } from './dedup';
+import { candidateOf, classifyDuplicates, DIFFERENT_WORDS_FROM, sameClockImports, sameTradeFund, similarity, type DedupResult } from './dedup';
 import { sameHolding } from './match';
 import { isEmptySection, sameMoney, sameText } from './verify';
 import { hmrcId, payslipId } from '../ids';
@@ -73,8 +73,9 @@ function factsOf(record: ImportRecord, store: Store, covered: (accountId: string
   for (const s of draft.sections) {
     const account = accountKey(record, s);
     const stored = s.target.mode === 'existing' ? s.target.accountId : undefined;
+    const sameClock = sameClockImports(store.imports, draft.documentType);
     // Rows: checked against what is stored now, which may be more than when the draft was built.
-    const dups: DedupResult[] = stored ? classifyDuplicates(s.transactions.map(candidateOf), others(store.transactions(stored))) : s.transactions.map(() => ({ status: 'new' as const }));
+    const dups: DedupResult[] = stored ? classifyDuplicates(s.transactions.map(candidateOf), others(store.transactions(stored)), 3, { sameClock }) : s.transactions.map(() => ({ status: 'new' as const }));
     // Every real movement the document offers counts, ticked or not, pending or not: leaving one out is
     // a choice to make on the review page, not a reason to call the document empty. Intrinsically
     // non-cash / non-movement rows auto-excluded by the draft (reinvested accumulation distributions,

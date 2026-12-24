@@ -155,8 +155,41 @@ export interface DedupResult {
   similar?: true;
 }
 
-/** A time a row can be placed by: to the minute, and not a midnight an export puts on every row. */
-const minuteOf = (time: string | undefined) => (time && time.slice(0, 5) !== '00:00' ? time.slice(0, 5) : undefined);
+/** A time a row can be placed by: HH:MM, and not a midnight an export puts on every row. */
+const minuteOf = (time: string | undefined) => {
+  const hm = time?.slice(0, 5);
+  return hm && /^\d{2}:\d{2}$/.test(hm) && hm !== '00:00' ? hm : undefined;
+};
+
+/**
+ * Which stored import ids share the incoming document's timestamp clock (both app screenshots, or
+ * both CSV exports): two sources on the same clock date payments by the same event, so timestamps
+ * more than 3 hours apart mean two distinct payments (unlike a CSV clearing timestamp compared with
+ * an app's purchase timestamp).
+ */
+export function sameClockImports(imports: readonly { id: string; documentType?: string | undefined }[], documentType: string | undefined): ReadonlySet<string> | undefined {
+  if (documentType !== 'transactions_screenshot' && documentType !== 'csv_export') return undefined;
+  return new Set(imports.filter((i) => i.documentType === documentType).map((i) => i.id));
+}
+
+const OTHER_TIME_MINUTES = 180;
+function otherTime(
+  a: { date: string; time?: string | undefined; transactionDate?: string | undefined },
+  b: { date: string; time?: string | undefined; transactionDate?: string | undefined; transactionTime?: string | undefined },
+): boolean {
+  const ta = minuteOf(a.time);
+  if (!ta || (a.transactionDate && a.transactionDate !== a.date)) return false;
+  const bStamps: [string, string][] = [];
+  const tb = minuteOf(b.time);
+  if (tb && (!b.transactionDate || b.transactionDate === b.date)) bStamps.push([b.date, tb]);
+  const tbt = minuteOf(b.transactionTime);
+  if (b.transactionDate && tbt) bStamps.push([b.transactionDate, tbt]);
+  if (!bStamps.length) return false;
+  // diffDays(a, b) = b - a, so diffDays('2000-01-01', d) increases with d.
+  const mins = (d: string, hm: string) => diffDays('2000-01-01', d) * 1440 + Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
+  const am = mins(a.date, ta);
+  return bStamps.every(([bd, bt]) => Math.abs(am - mins(bd, bt)) > OTHER_TIME_MINUTES);
+}
 
 function tokens(s: string): Set<string> {
   return new Set(descriptionKey(s).split(' ').filter((t) => t.length >= 3));
@@ -190,9 +223,11 @@ export function sameTradeFund(a: string, b: string): boolean {
 }
 
 /** `sums`: the document is not a list of transactions, so a row may restate several (step 5). */
-export function classifyDuplicates(incoming: DedupCandidate[], existing: Transaction[], fuzzyDays = 3, opts: { sums?: boolean } = {}): DedupResult[] {
+export function classifyDuplicates(incoming: DedupCandidate[], existing: Transaction[], fuzzyDays = 3, opts: { sums?: boolean; sameClock?: boolean | ReadonlySet<string> | undefined } = {}): DedupResult[] {
   const results: DedupResult[] = incoming.map(() => ({ status: 'new' }));
   const used = new Set<string>();
+  const sameClock = (t: Transaction) => opts.sameClock === true || (opts.sameClock instanceof Set && Boolean(t.source.importId && opts.sameClock.has(t.source.importId)));
+  const clockDiffers = (c: DedupCandidate, t: Transaction) => sameClock(t) && otherTime(c, t);
   // Two ids say two payments, unless one is an order's number from the provider's API and the other its
   // export's: they number one trade each in their own way. Those were matched as trades (1b), and two that
   // were not are two trades, however alike their day, words and money.
@@ -227,7 +262,7 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
   incoming.forEach((c, i) => {
     if (results[i]!.status !== 'new') return;
     const bucket = buckets.get(key(c.date, c.amount, c.description));
-    const idx = bucket?.findIndex((t) => !used.has(t.id) && !conflictingIds(c, t)) ?? -1;
+    const idx = bucket?.findIndex((t) => !used.has(t.id) && !conflictingIds(c, t) && !clockDiffers(c, t)) ?? -1;
     if (bucket && idx >= 0) {
       const t = bucket.splice(idx, 1)[0]!;
       used.add(t.id);
@@ -238,7 +273,7 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
     if (results[i]!.status !== 'new') return;
     const k = descriptionKey(c.description);
     if (!k) return;
-    const t = existing.find((x) => !used.has(x.id) && !conflictingIds(c, x) && !otherBalance(c, x) && toMinor(x.amount) === toMinor(c.amount) && descriptionKey(x.description) === k && shareDay(c, x));
+    const t = existing.find((x) => !used.has(x.id) && !conflictingIds(c, x) && !otherBalance(c, x) && !clockDiffers(c, x) && toMinor(x.amount) === toMinor(c.amount) && descriptionKey(x.description) === k && shareDay(c, x));
     if (t) {
       used.add(t.id);
       results[i] = { status: 'duplicate', duplicateOf: t.id, reason: 'Same amount and description, on the day it was made' };
@@ -292,7 +327,7 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
     if (incomingAlike(c) !== 1) return;
     const same = storedAlike(c);
     const t = same.length === 1 ? same[0]! : undefined;
-    if (!t || conflictingIds(c, t) || otherBalance(c, t) || saysNothing(t.description) || saysNothing(c.description)) return;
+    if (!t || conflictingIds(c, t) || otherBalance(c, t) || clockDiffers(c, t) || saysNothing(t.description) || saysNothing(c.description)) return;
     const sim = similarity(t.description, c.description);
     const large = Math.abs(toMinor(c.amount)) >= DIFFERENT_WORDS_FROM * 100;
     const alike = (large && sim >= 0.4) || sameTradeFund(t.description, c.description);
@@ -309,7 +344,7 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
     if (results[i]!.status !== 'new' || incomingAlike(c) !== 1) return;
     const same = storedAlike(c);
     const t = same.length === 1 ? same[0]! : undefined;
-    if (!t || conflictingIds(c, t) || otherBalance(c, t) || !extendsWords(t.description, c.description)) return;
+    if (!t || conflictingIds(c, t) || otherBalance(c, t) || clockDiffers(c, t) || !extendsWords(t.description, c.description)) return;
     used.add(t.id);
     results[i] = { status: 'duplicate', duplicateOf: t.id, reason: 'Same date and amount, the same name with more words, and the only one of that day and amount' };
   });
@@ -327,7 +362,7 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
     const large = Math.abs(toMinor(c.amount)) >= DIFFERENT_WORDS_FROM * 100;
     let best: { t: Transaction; score: number; similar: boolean; days: number } | null = null;
     for (const t of byAmount.get(toMinor(c.amount)) ?? []) {
-      if (used.has(t.id) || conflictingIds(c, t) || otherBalance(c, t)) continue;
+      if (used.has(t.id) || conflictingIds(c, t) || otherBalance(c, t) || clockDiffers(c, t)) continue;
       // From either of the record's days: when it cleared, or when it was made.
       const days = Math.min(...daysOf(t).flatMap((d) => daysOf(c).map((e) => Math.abs(diffDays(d, e)))));
       if (days > fuzzyDays) continue;
@@ -578,7 +613,7 @@ export function storedTwice(
  *   marked and left out, and the commit waits for you to check it.
  * Only rows that were new and included are looked at, so your own choices stand.
  */
-export function recheckDraft(draft: Draft, stored: (accountId: string) => Transaction[]): { draft: Draft; alreadyStored: number; toCheck: string[] } {
+export function recheckDraft(draft: Draft, stored: (accountId: string) => Transaction[], opts: { sameClock?: boolean | ReadonlySet<string> | undefined } = {}): { draft: Draft; alreadyStored: number; toCheck: string[] } {
   const next: Draft = structuredClone(draft);
   let alreadyStored = 0;
   const toCheck: string[] = [];
@@ -587,7 +622,7 @@ export function recheckDraft(draft: Draft, stored: (accountId: string) => Transa
     const claimed = new Set(section.transactions.flatMap((t) => (t.status !== 'new' && t.duplicateOf ? [t.duplicateOf] : [])));
     const rows = section.transactions.filter((t) => t.status === 'new' && t.include);
     if (!rows.length) continue;
-    const results = classifyDuplicates(rows.map(candidateOf), stored(section.target.accountId).filter((t) => !claimed.has(t.id)));
+    const results = classifyDuplicates(rows.map(candidateOf), stored(section.target.accountId).filter((t) => !claimed.has(t.id)), 3, opts);
     rows.forEach((t, i) => {
       const r = results[i]!;
       if (r.status === 'new') return;

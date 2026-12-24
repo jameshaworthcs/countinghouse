@@ -4236,3 +4236,11 @@ Two recurring manual steps in the import queue were traced to gaps in matching a
   cross-pending row `overlaps`; `POST /api/imports/redraft-waiting` exposes on-demand re-drafting;
   and `commitReady()` auto-files remaining `nothing new` imports once everything covering them is
   recorded (`coveredBy.length === 0`).
+- **Timestamped payments more than 3 hours apart on the same source clock are distinct (`otherTime` +
+  `sameClockImports`, `dedup.ts`):** when two imports share the same timestamp clock (both app
+  screenshots, or both CSV exports) and both rows carry an explicit non-midnight timestamp (with no
+  separate posting day) separated by more than 180 minutes, they are treated as two distinct payments
+  rather than a duplicate or fuzzy `possible_duplicate`. That keeps cross-source auth-vs-clearing
+  matching (CSV export vs app screenshot), UTC/BST offsets, same-day clock drift, undated statements
+  posting up to 3 days later, and exports with separate made-on/completed days working while
+  preventing repeat commutes or coffees on nearby days from stalling a scrolled screenshot batch.

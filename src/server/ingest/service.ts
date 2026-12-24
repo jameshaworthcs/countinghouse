@@ -45,7 +45,7 @@ import { PAYSLIP_ENGINE_VERSION, readPayslipPage } from './payslips';
 import { balanceByYou, commitDraft, reuseNewAccounts } from './commit';
 import { linkTransfers } from '../enrich';
 import { BUILTIN_CSV_PROFILES } from './csv-profiles';
-import { candidateOf, classifyDuplicates, recheckDraft, sameTradeFund } from './dedup';
+import { candidateOf, classifyDuplicates, recheckDraft, sameClockImports, sameTradeFund } from './dedup';
 import { compareReading, newPrinted } from './reread';
 import { CSV_ENGINE_VERSION, csvProblemNotes, findProfile, parseWithProfile, readCsvRows, suggestMapping, withCardSigns } from './csv';
 import { HOLDINGS_CSV_VERSION, parseHoldingsCsv } from './holdings-csv';
@@ -2314,7 +2314,8 @@ export class ImportService extends EventEmitter {
     // Rows of its own, from an attempt that stopped part way, are not another import's.
     const placed = this.withPossibleLinks(record, reuseNewAccounts(this.store, finalDraft, record));
     for (const [key, why] of placed.broken) broken.set(key, why);
-    const checked = recheckDraft(placed.draft, (accountId) => this.store.transactions(accountId).filter((t) => t.source.importId !== id));
+    const sameClock = sameClockImports(this.store.imports, placed.draft.documentType);
+    const checked = recheckDraft(placed.draft, (accountId) => this.store.transactions(accountId).filter((t) => t.source.importId !== id), { sameClock });
     if (checked.toCheck.length) {
       const n = checked.toCheck.length;
       throw await keep(checked.draft, `${n} row${n === 1 ? '' : 's'} may already be recorded: another import added similar ${n === 1 ? 'one' : 'ones'} after this draft was made. ${n === 1 ? 'It is' : 'They are'} marked and left out; check, then commit.`);
@@ -2660,7 +2661,9 @@ export class ImportService extends EventEmitter {
     const target = section.target;
     const account = target.mode === 'existing' ? this.store.account(target.accountId) : undefined;
     const recorded = account ? this.store.transactions(account.id).filter((t) => !importId || t.source.importId !== importId) : [];
-    const dups = account ? classifyDuplicates(section.transactions.map(candidateOf), recorded, 3) : section.transactions.map(() => ({ status: 'new' as const, duplicateOf: undefined }));
+    const record = importId ? this.pending.get(importId) : undefined;
+    const sameClock = sameClockImports(this.store.imports, record?.draft?.documentType);
+    const dups = account ? classifyDuplicates(section.transactions.map(candidateOf), recorded, 3, { sameClock }) : section.transactions.map(() => ({ status: 'new' as const, duplicateOf: undefined }));
     const { readAsOwed, ...rest } = section;
     return {
       ...rest,

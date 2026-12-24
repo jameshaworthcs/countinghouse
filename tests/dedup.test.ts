@@ -128,6 +128,24 @@ describe('one payment from an app and an export, worded and timed differently', 
     // Balances after both that differ: two payments.
     expect(status([{ ...rent, balanceAfter: 1 }], [tx('tx_bal', '2026-10-27', -812.34, 'To Example Lettings', { balanceAfter: 2 })])[0]).toBe('new');
   });
+
+  it('tells apart two timestamped payments on the same clock more than 3 hours apart while keeping timezone drift and cross-source clearing', () => {
+    const bus = tx('tx_bus', '2026-10-09', -2.6, 'Example Bus Co', { time: '08:45' });
+    // Another day with its own timestamp (> 3 hours apart) on the same clock (two app screenshots): a separate journey.
+    expect(classifyDuplicates([{ date: '2026-10-12', amount: -2.6, description: 'Example Bus Co', time: '18:20' }], [bus], 3, { sameClock: true })[0]!.status).toBe('new');
+    // Same day, morning vs evening (> 3 hours apart) on the same clock: two separate journeys.
+    expect(classifyDuplicates([{ date: '2026-10-09', amount: -2.6, description: 'Example Bus Co', time: '17:30' }], [bus], 3, { sameClock: true })[0]!.status).toBe('new');
+    // UTC vs BST across midnight (1 hour apart): still flagged to check.
+    const late = tx('tx_late', '2026-07-01', -14.5, 'Example Cafe', { time: '23:45' });
+    expect(classifyDuplicates([{ date: '2026-07-02', amount: -14.5, description: 'Example Cafe', time: '00:45' }], [late], 3, { sameClock: true })[0]!.status).toBe('possible_duplicate');
+    // Different source clocks (e.g. CSV clearing timestamp vs app purchase timestamp): still flagged to check.
+    expect(classifyDuplicates([{ date: '2026-10-12', amount: -2.6, description: 'Example Bus Co', time: '18:20' }], [bus])[0]!.status).toBe('possible_duplicate');
+    // Undated statement posting 3 days after a timestamped app row: still flagged to check.
+    expect(classifyDuplicates([{ date: '2026-10-12', amount: -2.6, description: 'Example Bus Co' }], [bus], 3, { sameClock: true })[0]!.status).toBe('possible_duplicate');
+    // Posting timestamp with a separate made-on day (e.g. Revolut Completed Date vs Started Date): still matched.
+    const rev = tx('tx_rev', '2026-10-11', -2.6, 'Example Bus Co', { time: '19:10', transactionDate: '2026-10-09' });
+    expect(classifyDuplicates([{ date: '2026-10-09', amount: -2.6, description: 'Example Bus Co', time: '08:45' }], [rev], 3, { sameClock: true })[0]!.status).toBe('duplicate');
+  });
 });
 
 describe('a card statement and an app, each dating and naming a payment its own way', () => {
