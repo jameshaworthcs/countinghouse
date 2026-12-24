@@ -16,7 +16,7 @@
 
 import type { AccountType } from './schema';
 import type { Assumption, AssumptionScope, AssumptionScopeKind } from './schema';
-import { ASSET_CLASSES } from './schema';
+import { ASSET_CLASSES } from './enums';
 
 export type AssetClass = (typeof ASSET_CLASSES)[number];
 export type Unit = 'rate' | 'gbpPerYear' | 'ratio';

@@ -4,7 +4,8 @@
 
 import type { PendingImport, SystemResponse } from '../../shared/api';
 import type { Settings } from '../../shared/schema';
-import { isInferenceAlias, resolveTask } from '../../shared/tasks';
+import { isInferenceAlias } from '../../shared/enums';
+import { resolveTask } from '../../shared/task-table';
 
 export interface Reader {
   name: string;

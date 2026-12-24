@@ -10,13 +10,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import type { ProposalCheckResponse, ProposalDecision, ProposalView } from '../../shared/api';
 import type { ProposedChange } from '../../shared/schema';
-import { CHANGE_LABELS, ChangeBody, DecidedNotice, ProposalStatusBadge, proposedBy, useProposals, type DecidedHandoff, type DecidedState } from '../components/Proposals';
+import { CHANGE_LABELS, ChangeBody, DecidedNotice, ProposalStatusBadge } from '../components/Proposals';
 import { PrivateText } from '../components/Private';
 import { Badge, Button, Callout, Card, Checkbox, Dialog, ErrorNote, Field, Kbd, Loading, PageHeader, StatusBadge, Textarea } from '../components/ui';
 import { api, useApiMutation, type ApiError } from '../lib/api';
 import { useArmed } from '../lib/arrival';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money, plural, timeAgo } from '../lib/format';
+import { proposedBy, useProposals, type DecidedHandoff, type DecidedState } from '../lib/proposals';
 
 const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 

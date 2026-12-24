@@ -13,7 +13,8 @@ import { COMPANY_TYPE_LABELS, REGISTERED_IN_LABELS, type QualificationRule } fro
 import type { CompanyFilingResponse, EligibilityView, FilingSheetLine } from '../../shared/api';
 import { formatDate, formatMonth, formatSpan, today } from '../../shared/dates';
 import { fromMinor } from '../../shared/money';
-import { COMPANY_TYPES, REGISTERED_IN, type OwnerNote } from '../../shared/schema';
+import { COMPANY_TYPES, REGISTERED_IN } from '../../shared/enums';
+import type { OwnerNote } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn } from '../lib/format';
 import { CheckEverything } from './CheckEverything';

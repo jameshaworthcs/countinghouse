@@ -4,9 +4,8 @@
 import { ArrowDown, ArrowRight, ArrowRightLeft, ArrowUpDown, BookOpen, Building2, CalendarDays, HandCoins, ChevronRight, CircleCheck, CircleSlash, CopyX, FileText, FolderPen, FolderPlus, Handshake, Link2, Percent, NotebookPen, PiggyBank, Sparkles, Tag, Trash2, Unlink, Wand2, X } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
-import type { ProposalBalance, ProposalListResponse, ProposalRow, ProposalSummary, ProposalView } from '../../shared/api';
-import type { ProposalStatus, ProposedChange, ProposedChangeKind, Provenance } from '../../shared/schema';
-import { useApi } from '../lib/api';
+import type { ProposalBalance, ProposalRow, ProposalSummary, ProposalView } from '../../shared/api';
+import type { ProposalStatus, ProposedChange, ProposedChangeKind } from '../../shared/schema';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, matchWords, money, plural, timeAgo } from '../lib/format';
 import { RATE_NAMES } from '../../shared/terms';
@@ -16,26 +15,9 @@ import { ledgerName } from '../../shared/ledger';
 import { limitName, RatesList, rateText } from './Terms';
 import { PrivateText } from './Private';
 import { Badge, Button, Card, IconButton, StatusBadge } from './ui';
-import { EFFECT_WORDS } from '../lib/earmarks';
-import type { EarmarkRule } from '../../shared/schema';
-
-/** A set-aside rule's conditions, in words. */
-export function earmarkRuleWords(r: EarmarkRule, accountName: (id: string) => string, categoryName: (id: string) => string): string {
-  const parts: string[] = [];
-  if (r.text) parts.push(`${r.text.field === 'payee' ? 'the payee' : 'the description'} ${r.text.op === 'contains' ? 'contains' : r.text.op === 'equals' ? 'is' : r.text.op === 'startsWith' ? 'starts with' : r.text.op === 'endsWith' ? 'ends with' : 'matches'} “${r.text.value}”`);
-  if (r.category) parts.push(`in ${categoryName(r.category)}`);
-  if (r.counterpartyAccountId) parts.push(`money to or from ${accountName(r.counterpartyAccountId)}`);
-  if (r.direction) parts.push(r.direction === 'in' ? 'money in' : 'money out');
-  if (r.amountMin !== undefined || r.amountMax !== undefined) parts.push(r.amountMin !== undefined && r.amountMax !== undefined ? `${money(r.amountMin)}–${money(r.amountMax)}` : r.amountMin !== undefined ? `at least ${money(r.amountMin)}` : `at most ${money(r.amountMax)}`);
-  if (r.accountIds) parts.push(`in ${r.accountIds.map(accountName).join(' or ')}`);
-  if (r.portion) parts.push('percent' in r.portion ? `${r.portion.percent}% of it` : `up to ${money(r.portion.upTo)} of it`);
-  if (r.limitTo) parts.push('only up to the money its sources brought in');
-  return parts.join(', ');
-}
-
-export function useProposals() {
-  return useApi<ProposalListResponse>(['proposals'], '/proposals', { refetchInterval: 30_000 });
-}
+import { EFFECT_WORDS, earmarkRuleWords } from '../lib/earmarks';
+import { proposedBy, useProposals, type DecidedHandoff, type DecidedState } from '../lib/proposals';
+import { useHashPart } from '../lib/scroll';
 
 export const CHANGE_LABELS: Record<ProposedChangeKind, { title: string; count: (n: number) => string; icon: ReactNode }> = {
   unlink_transfer: { title: 'Undo a transfer link', count: (n) => `${plural(n, 'transfer link')} undone`, icon: <Unlink className="size-4" aria-hidden /> },
@@ -94,22 +76,6 @@ export function ProposalStatusBadge({ status }: { status: ProposalStatus }) {
   }
 }
 
-/** A proposal you just decided, carried to where you land next (the next one waiting, or the queue). */
-export interface DecidedHandoff {
-  id: string;
-  title: string;
-  status: Exclude<ProposalStatus, 'pending'>;
-  /** Changes applied. */
-  applied?: number;
-  /** Other proposals it left with nothing to do, closed as already done. */
-  alsoDone?: { id: string; title: string }[];
-}
-
-/** Router state for landing after a decision. */
-export interface DecidedState {
-  decided: DecidedHandoff;
-}
-
 /**
  * Says what you just decided and that the page moved on, so the next proposal is never mistaken
  * for the last one. It takes the focus, so a screen reader says it too.
@@ -162,12 +128,6 @@ export function DecidedNotice({ decided, next, last, onHide }: { decided: Decide
       </IconButton>
     </div>
   );
-}
-
-/** "Claude Code on my-server (claude-opus-5-5)", or the in-app job that proposed it. */
-export function proposedBy(p: Provenance): string {
-  const who = p.jobId ? `an agent job${p.promptVersion ? ` (${p.promptVersion})` : ''}` : (p.session ?? 'an agent');
-  return p.model ? `${who}, ${p.model}` : who;
 }
 
 /** A transaction as a proposal shows it: where, when, how much, what it said, and where it came from. */
@@ -919,10 +879,7 @@ export function ProposalQueue() {
   }, [location, navigate]);
   const list = q.data;
   const shown = Boolean(list && (list.pending.length || list.decided.length));
-  // The card renders after its data arrives, too late for the browser's own jump to #proposals.
-  useEffect(() => {
-    if (shown && location.hash === '#proposals') document.getElementById('proposals')?.scrollIntoView({ block: 'start' });
-  }, [shown, location.hash]);
+  useHashPart(shown);
   if (!list || !shown) return null;
   const decided = list.decided.slice(0, 10);
   const waiting = list.pending.filter((v) => v.proposal.id !== justDecided?.id);

@@ -1,10 +1,10 @@
 import { Archive, ChevronRight, CircleCheck, CircleDashed, CopyCheck, FileImage, FileSpreadsheet, FileText, FolderInput, LoaderCircle, Search, Sparkles, Trash2, TriangleAlert, Upload } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router';
+import { useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import type { CaptureAskView, CaptureItemView, CaptureResponse, ImportHistoryResponse, ImportListResponse, MonthlyChecklistResponse } from '../../shared/api';
 import { coveredSpans } from '../../shared/coverage';
 import type { ImportRecord } from '../../shared/schema';
-import { resolveFallbackTarget, resolveTask } from '../../shared/tasks';
+import { resolveFallbackTarget, resolveTask } from '../../shared/task-table';
 import { Badge, Button, Callout, Card, Checkbox, EmptyState, Input, Loading, PageHeader, Pager, StatusBadge, useDebounced, useToast } from '../components/ui';
 import { LABEL_BATCH } from '../../shared/api';
 import { ProposalQueue } from '../components/Proposals';
@@ -17,6 +17,7 @@ import { DiscardDialog } from '../components/DiscardImport';
 import { PrivateText } from '../components/Private';
 import { OlderReadings } from '../components/ReadAgain';
 import { demoPath } from '../lib/demo-mask';
+import { useHashPart } from '../lib/scroll';
 import { useDemoText, useSystem } from '../lib/system';
 
 type Pending = ImportListResponse['pending'][number];
@@ -265,13 +266,9 @@ function CaptureItemRow({ item }: { item: CaptureItemView }) {
 function CaptureList() {
   const q = useApi<CaptureResponse>(['capture'], '/capture');
   const [showAll, setShowAll] = useState(false);
-  const location = useLocation();
   const c = q.data;
   const ready = Boolean(c?.items.length);
-  // The card renders after its data arrives, too late for the browser's own jump to #capture.
-  useEffect(() => {
-    if (ready && location.hash === '#capture') document.getElementById('capture')?.scrollIntoView({ block: 'start' });
-  }, [ready, location.hash]);
+  useHashPart(ready);
   if (!c || !c.items.length) return null;
   const open = c.items.filter((i) => !i.done && !i.skipped);
   const rest = c.items.length - open.length;

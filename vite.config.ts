@@ -16,6 +16,13 @@ export default defineConfig({
     emptyOutDir: true,
     sourcemap: true,
     chunkSizeWarningLimit: 1500,
+    rolldownOptions: {
+      treeshake: {
+        // Nothing in src/shared does anything by being imported, so a file used only for a list it
+        // passes on (schema.ts, from enums.ts) is left out, and Zod with it: see src/shared/enums.ts.
+        moduleSideEffects: [{ test: /\/src\/shared\//, sideEffects: false }],
+      },
+    },
   },
   server: {
     host: '127.0.0.1',

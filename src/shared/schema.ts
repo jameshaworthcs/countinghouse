@@ -11,11 +11,37 @@ import { FEED_IDS } from './feeds';
 import { z } from 'zod';
 import { ACTION_KEY, ACTION_PAGE_IDS } from './actions';
 import { isISODate } from './dates';
+import { ASSET_CLASSES, COMPANY_MARKS, COMPANY_TYPES, CONTEXT_KINDS, DETAIL_FIELDS, EARMARK_EFFECTS, EFFORTS, FIGURE_KINDS, GOAL_KINDS, INSTRUMENT_TYPES, MICRO_ENTITY_LINES, NON_MODEL_ENGINES, REGISTERED_IN, TASK_KINDS, VAT_TREATMENTS } from './enums';
 import { ASSET_REGISTER_CLASSES } from './ledger';
 import { isMoney } from './money';
-import { NON_MODEL_ENGINES, ProviderIdSchema } from './providers';
-import { EFFORTS, TASK_KINDS, TaskChoiceSchema } from './tasks';
+import { ProviderIdSchema } from './providers';
+import { TaskChoiceSchema } from './tasks';
 import { VAT_STAGGERS } from './uk';
+
+// The lists the web app needs too are kept in enums.ts, with no Zod: it imports them from there.
+export {
+  ASSET_CLASSES,
+  COMPANY_FILING_KINDS,
+  COMPANY_MARKS,
+  COMPANY_TYPES,
+  CONTEXT_KINDS,
+  DETAIL_FIELDS,
+  EARMARK_EFFECTS,
+  FIGURE_KINDS,
+  GOAL_KINDS,
+  INSTRUMENT_TYPES,
+  MICRO_ENTITY_LINES,
+  POT_EFFECTS,
+  REGISTERED_IN,
+  VAT_TREATMENTS,
+  type CompanyFilingKind,
+  type CompanyMarkKind,
+  type ContextKind,
+  type DetailField,
+  type EarmarkEffect,
+  type FigureKind,
+  type VatTreatment,
+} from './enums';
 
 // ─── Primitives ──────────────────────────────────────────────────────────────────────────────────
 
@@ -218,15 +244,6 @@ export type SplitLine = z.infer<typeof SplitLineSchema>;
 export const TimeOfDaySchema = z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/);
 
 /**
- * The source fields another document can fill in on a recorded payment when they are empty
- * (shared/detail.ts). Never the date, amount or description: those are what the payment was
- * recorded by. `pending` is the one that is taken away rather than filled in: a document showing the
- * payment settled says it is pending no more.
- */
-export const DETAIL_FIELDS = ['transactionDate', 'transactionTime', 'time', 'sourceId', 'type', 'reference', 'counterpartyName', 'merchant', 'bankCategory', 'cardLast4', 'balanceAfter', 'original', 'exchangeRate', 'fee', 'attributes', 'pending'] as const;
-export type DetailField = (typeof DETAIL_FIELDS)[number];
-
-/**
  * Another document that showed a recorded payment and filled in some of its empty source fields:
  * which, and what else that document said differently (its own description, say). Oldest first.
  */
@@ -241,15 +258,6 @@ export const SeenInSchema = z.object({
   said: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
 });
 export type SeenIn = z.infer<typeof SeenInSchema>;
-
-/**
- * What a payment of yours was to a company of yours (docs/DATA_FORMAT.md, transactions): `paid-for`, a
- * cost of the company you paid (or its refund to you); `loan`, money you lent it or it paid you back;
- * `pay` and `dividend`, what it paid you. The first two move your director's loan and are not your
- * spending or income; the last two stay your income.
- */
-export const COMPANY_MARKS = ['paid-for', 'loan', 'pay', 'dividend'] as const;
-export type CompanyMarkKind = (typeof COMPANY_MARKS)[number];
 
 /** A payment of yours marked as money with a company of yours (companies.json): what it was, and who said so. */
 export const CompanyMarkSchema = z.object({
@@ -269,17 +277,6 @@ export const LedgerCodeSchema = z
   .max(100)
   .regex(/^[a-z][a-z0-9-]*(?::[a-z0-9-]+){0,2}$/, 'A ledger code of the chart, such as "software-hosting" or "fixed-assets:computer:cost"')
   .meta({ description: 'A ledger code of the chart (src/shared/ledger.ts)' });
-
-/**
- * How VAT treats a supply: the standard or reduced rate, zero rate, exempt, outside the scope (`outside`:
- * not a supply at all, no consideration: a grant, compensation, a fine), supplied outside the UK
- * (`abroad`: a supply outside the scope of UK VAT by its place of supply, such as a sale of services to
- * a business abroad or a hotel abroad, which a VAT return still counts in box 6 or 7), or a reverse
- * charge (the buyer accounts for it). `abroad` was added after `outside`; a sale on `turnover` coded
- * `outside` before it is still read as one abroad (docs/FORMULAS.md §22, "VAT returns").
- */
-export const VAT_TREATMENTS = ['standard', 'reduced', 'zero', 'exempt', 'outside', 'abroad', 'reverse-charge'] as const;
-export type VatTreatment = (typeof VAT_TREATMENTS)[number];
 
 /**
  * The VAT in a coded amount: how much (signed like the amount, part of it; for a reverse charge the
@@ -657,8 +654,6 @@ export type Terms = z.infer<typeof TermsSchema>;
 export const ExtractedTermsSchema = z.object({ rates: z.array(TermsRateSchema).max(20).default([]), minimumPayment: MoneySchema.optional(), paymentDue: ISODateSchema.optional() });
 export type ExtractedTerms = z.infer<typeof ExtractedTermsSchema>;
 
-export const ASSET_CLASSES = ['equity', 'bond', 'mixed', 'property', 'cash', 'commodity', 'crypto', 'other'] as const;
-
 export const HoldingSchema = z.object({
   name: z.string().min(1),
   isin: z.string().optional(),
@@ -695,37 +690,6 @@ export const HoldingsSnapshotSchema = z.object({
 export type HoldingsSnapshot = z.infer<typeof HoldingsSnapshotSchema>;
 
 // ─── Figures (standalone facts from documents; the basis of Self Assessment prep) ───────────────
-
-export const FIGURE_KINDS = [
-  'interest_paid',
-  'interest_tax_deducted',
-  'dividends_paid',
-  'gross_pay',
-  'tax_deducted',
-  'national_insurance',
-  'pension_contribution_employee',
-  'pension_contribution_employer',
-  'pension_tax_relief',
-  'student_loan_deducted',
-  'benefit_in_kind',
-  'gift_aid_donation',
-  'child_benefit',
-  'self_employment_income',
-  'self_employment_expenses',
-  'capital_gain',
-  'capital_loss',
-  'rental_income',
-  'other_income',
-  /** Pay earned for work done (a timesheet), not paid yet: never income for tax, which counts pay when it is paid. */
-  'earned_pay',
-  /**
-   * A State Pension or defined-benefit pension's forecast income per year, as at `date`, on its
-   * account: a forecast has no balance to carry it (FORMULAS.md §9). Never income for tax.
-   */
-  'pension_income_forecast',
-  'other',
-] as const;
-export type FigureKind = (typeof FIGURE_KINDS)[number];
 
 /** What a timesheet says about one period's work: an `earned_pay` figure's detail. */
 export const WorkDetailSchema = z.object({
@@ -872,10 +836,6 @@ export const MonthDaySchema = z
 /** A period, its first and last days. */
 const BooksPeriodSchema = z.object({ start: ISODateSchema, end: ISODateSchema });
 
-/** What each filing is: accounts, a Corporation Tax return or payment, a VAT return, a confirmation statement. */
-export const COMPANY_FILING_KINDS = ['accounts', 'ct600', 'ct-payment', 'vat', 'confirmation'] as const;
-export type CompanyFilingKind = (typeof COMPANY_FILING_KINDS)[number];
-
 /**
  * A VAT return's nine boxes, as filed (HMRC's VAT return; the field names of its Making Tax Digital
  * API). Boxes 1–5 in pounds and pence, box 5 never negative; boxes 6–9 in whole pounds. The figures as
@@ -903,8 +863,6 @@ export const VatBoxesSchema = z.object({
 });
 export type VatBoxes = z.infer<typeof VatBoxesSchema>;
 
-/** A micro-entity's balance sheet lines (Small Companies Regulations 2008, Sch 1 Part 1 Section C, format 1), in whole pounds. */
-export const MICRO_ENTITY_LINES = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K'] as const;
 export const MicroEntityLinesSchema = z.object(Object.fromEntries(MICRO_ENTITY_LINES.map((l) => [l, z.number().int().optional()])) as Record<(typeof MICRO_ENTITY_LINES)[number], z.ZodOptional<z.ZodNumber>>);
 export type MicroEntityLines = z.infer<typeof MicroEntityLinesSchema>;
 
@@ -1148,10 +1106,6 @@ const companyBooksShape = {
    */
   lockedThrough: ISODateSchema.optional(),
 };
-/** The part of the United Kingdom a company is registered in (CA 2006 s88: England and Wales, Wales, Scotland, Northern Ireland). */
-export const REGISTERED_IN = ['england-and-wales', 'wales', 'scotland', 'northern-ireland'] as const;
-/** A micro-entity's kind of company, as its accounts state it (s396(A1)(c)). */
-export const COMPANY_TYPES = ['private-limited-by-shares', 'private-limited-by-guarantee'] as const;
 
 /**
  * A note to a micro-entity's accounts that the books cannot work out, as you confirm it: none (`none`),
@@ -1776,8 +1730,6 @@ export const RuleSchema = z.object({
 });
 export type Rule = z.infer<typeof RuleSchema>;
 
-export const GOAL_KINDS = ['savings', 'emergency-fund', 'home-deposit'] as const;
-
 /**
  * Something you are saving towards, from the accounts that fund it (docs/FORMULAS.md §16).
  * - savings: an amount, by a date if you like;
@@ -1820,16 +1772,6 @@ export const BudgetSchema = z.object({
 export type Budget = z.infer<typeof BudgetSchema>;
 
 // ─── Set aside (earmarks.json) ───────────────────────────────────────────────────────────────────
-
-/**
- * What a payment in an everyday account does to a pot (docs/FORMULAS.md §21). Only the first four
- * move the money set aside in the everyday accounts, by the payment's signed amount; the rest are
- * your own money and only say why.
- */
-export const EARMARK_EFFECTS = ['source', 'use', 'from-pot', 'to-pot', 'topped-up', 'own-back', 'own'] as const;
-export type EarmarkEffect = (typeof EARMARK_EFFECTS)[number];
-/** The effects that move the money set aside in the everyday accounts. */
-export const POT_EFFECTS: readonly EarmarkEffect[] = ['source', 'use', 'from-pot', 'to-pot'];
 
 /** A pot's rule: every condition given must hold; the first rule in the pot's list that does decides. */
 export const EarmarkRuleSchema = z
@@ -3253,8 +3195,6 @@ export type Confidence = (typeof CONFIDENCE)[number];
 
 // ─── Instruments (funds, ETFs, shares…) ──────────────────────────────────────────────────────────
 
-export const INSTRUMENT_TYPES = ['fund', 'etf', 'investment_trust', 'share', 'bond', 'gilt', 'money_market', 'crypto', 'other'] as const;
-
 /** Fractions by asset class, summing to 1 (±0.02). */
 export const AllocationSchema = z
   .object({
@@ -3604,9 +3544,6 @@ export const InsightSchema = z.object({
 export type Insight = z.infer<typeof InsightSchema>;
 
 // ─── Owner context (what you tell the app about yourself and your plans) ─────────────────────────
-
-export const CONTEXT_KINDS = ['holding', 'plan', 'goal', 'preference', 'income', 'household', 'property', 'fact'] as const;
-export type ContextKind = (typeof CONTEXT_KINDS)[number];
 
 export const ContextSchema = z.object({
   id: z.string().regex(/^ctx_[0-9a-f]{16}$/),

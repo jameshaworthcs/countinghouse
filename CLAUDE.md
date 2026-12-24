@@ -92,7 +92,7 @@ and [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md) before touching data or schemas.
   - Local model services (`inference` via `INFERENCE_BASE_URL`, or local HTTP providers in
     `FINANCE_PROVIDERS_FILE` whose URL resolves to loopback, private RFC 1918, or tailnet
     addresses) are not third parties: personal data may go to them, and nothing sent to them leaves
-    the owner's machines. Which task runs where is `src/shared/tasks.ts` (Settings → Models); a task
+    the owner's machines. Which task runs where is `src/shared/task-table.ts` (Settings → Models); a task
     falls back from local to an external provider only where the owner configured a fallback AND
     approved that destination.
   - Research sends only public, non-personal queries: fund names, ISINs, provider product pages.

@@ -2,7 +2,8 @@ import { Bot, History, Play, Plus, RefreshCw, RotateCcw, Square, Undo2 } from 'l
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { formatAssumptionValue } from '../../shared/assumptions';
-import { ASSET_CLASSES, CONTEXT_KINDS, INSTRUMENT_TYPES, type Assumption, type AssumptionScope, type ContextRecord, type Instrument, type Note, type Research } from '../../shared/schema';
+import { ASSET_CLASSES, CONTEXT_KINDS, INSTRUMENT_TYPES } from '../../shared/enums';
+import type { Assumption, AssumptionScope, ContextRecord, Instrument, Note, Research } from '../../shared/schema';
 import { SourceTag } from '../components/Intel';
 import { PrivateText } from '../components/Private';
 import { Badge, Button, Callout, Card, Dialog, EmptyState, Field, Input, Loading, PageHeader, Select, StatusBadge, Tabs, Textarea, tableClasses, useToast } from '../components/ui';

@@ -9,7 +9,8 @@ import type { BooksRowView, CompanyCodingResponse, CompanyLedgerResponse, Ledger
 import { addDays, formatDate, today } from '../../shared/dates';
 import { FIXED_ASSET_CLASS_META, LEDGER_CODES, ledgerCode, ledgerName, reverseChargeVat, takesVat, vatInGross, VAT_TREATMENT_LABELS, type AssetRegisterClass, type LedgerKind } from '../../shared/ledger';
 import { fromMinor, toMinor } from '../../shared/money';
-import { VAT_TREATMENTS, type BooksCoding, type BooksLine, type Journal, type JournalInput, type JournalLine, type Rule, type VatTreatment } from '../../shared/schema';
+import { VAT_TREATMENTS } from '../../shared/enums';
+import type { BooksCoding, BooksLine, Journal, JournalInput, JournalLine, Rule, VatTreatment } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn, matchWords } from '../lib/format';
 import { usePrefs } from '../lib/prefs';

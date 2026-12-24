@@ -6,18 +6,19 @@ import { ChevronRight, CircleCheck, HandCoins, Pencil, RotateCcw, TriangleAlert 
 import { createContext, useContext, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { EarmarkLine, EarmarkPotResult, EarmarkRow, EarmarksResult } from '../../shared/api';
-import { EARMARK_EFFECTS, POT_EFFECTS, type EarmarkEffect, type Earmarks } from '../../shared/schema';
+import { EARMARK_EFFECTS, POT_EFFECTS } from '../../shared/enums';
+import type { EarmarkEffect, Earmarks } from '../../shared/schema';
 import { subMoney, sumMoney } from '../../shared/money';
 import { DecisionDialog, useEarmarks, type DecidePayment } from '../components/Earmarks';
 import { EarmarkSetupForm } from '../components/EarmarkSetup';
 import { ChartFrame, SERIES } from '../components/charts/common';
 import { TimeChart } from '../components/charts/TimeChart';
-import { earmarkRuleWords, proposedBy, useProposals } from '../components/Proposals';
 import { Badge, Button, Callout, Card, Dialog, EmptyState, ErrorNote, IconButton, Loading, Money, PageHeader, Stat, useToast } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
-import { BY_WORDS, EFFECT_WORDS } from '../lib/earmarks';
+import { BY_WORDS, EFFECT_WORDS, earmarkRuleWords } from '../lib/earmarks';
 import { cn, formatDate, money, plural } from '../lib/format';
+import { proposedBy, useProposals } from '../lib/proposals';
 
 export default function EarmarksPage() {
   const { data } = useAppData();

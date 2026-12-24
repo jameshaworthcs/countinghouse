@@ -4,7 +4,7 @@
 import { RefreshCw } from 'lucide-react';
 import { Link } from 'react-router';
 import type { Reread, RereadRow } from '../../shared/api';
-import { isModelEngine } from '../../shared/providers';
+import { isModelEngine } from '../../shared/enums';
 import type { ImportRecord } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';

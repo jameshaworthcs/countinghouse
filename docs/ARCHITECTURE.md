@@ -54,7 +54,7 @@ Source layout:
 
 | Path | What lives there |
 |---|---|
-| `src/shared/` | Isomorphic code: schemas (`schema.ts`), money, dates, UK rules, account-type metadata, categories, merchants, categoriser, who a payment is with when a person and what it looks like (`people.ts`), which payments an agreement schedules (`agreements.ts`), an account's terms as a reading gives them (`terms.ts`), reconciliation, what a document adds to a recorded payment (`detail.ts`), identifiers kept out of the data (`privacy.ts`), a trade in its parts read from its row (`trades.ts`), your share of a joint account (`ownership.ts`), API types |
+| `src/shared/` | Isomorphic code: schemas (`schema.ts`), the fixed lists they are built on, with no Zod in them, for the web app (`enums.ts`), the table of model tasks (`task-table.ts`), money, dates, UK rules, account-type metadata, categories, merchants, categoriser, who a payment is with when a person and what it looks like (`people.ts`), which payments an agreement schedules (`agreements.ts`), an account's terms as a reading gives them (`terms.ts`), reconciliation, what a document adds to a recorded payment (`detail.ts`), identifiers kept out of the data (`privacy.ts`), a trade in its parts read from its row (`trades.ts`), your share of a joint account (`ownership.ts`), API types |
 | `src/server/` | Store, git, auth, security, migrations, enrichment, routes, app composition; `employments.ts` matches a document's employer to one of your jobs |
 | `src/server/ingest/` | Everything from bytes to committed records; `govuk.ts` reads HMRC's gov.uk pages and its P60, P45 and SA302 forms, `payslips.ts` known payslip layouts and `ii-pdf.ts` interactive investor's transactions from their text, on this machine; `bundle.ts` gives the first two one form at a time when a PDF has several; `pdf-grounding.ts` looks what a model read up in a PDF's own text, and `pdf-pages.ts` gives its pages as pictures; `investment-csv.ts` reads platforms' lists of trades, and `pension-csv.ts` a pension or fund provider's trade histories and contribution summaries; `schedules.ts` drafts a document's schedules of payments as agreements (and student finance's as its student loan's movements) |
 | `src/server/analytics/` | Read-only computations over the store; `company-accounts.ts` is a company's own accounts on their own ("Company accounts", below); `model.ts` is pure (no store access); `sources.ts` decides which document's figure counts when several state one job's year; `taxreturn.ts` is a year's Self Assessment return box by box, worked out by `shared/taxcalc.ts` on the forms of `shared/saforms.ts`; `payslips.ts` reads payslips in full (their year to date, gaps, employer costs); `taxdocuments.ts` is Settings → Tax documents; `companies.ts` is your shares in companies; `director-loan.ts` is a director's loan's movements, worked out from the payments you mark (or, once the company keeps books here, from its ledger), and its warnings; `ledger.ts` is a company's general ledger, worked out from its rows, your rows with it, its journals and book rules, with what each period's end works out (depreciation, disposals, prepayments and accruals) ("A company's books", below); `period-accounts.ts` is a company's accounts for one accounting period from that ledger (trial balance, profit and loss, balance sheet exact and in whole pounds, register, loan, bank reconciliation, what stops it being ready); `vat-return.ts` is a company's VAT returns from that ledger (the boxes and their working, returns filed against them, errors, penalty points, thresholds); `corporation-tax.ts` is a company's Corporation Tax computations from that ledger and its period accounts (the accounts' profit shared out to each CT period, adjustments, pre-trading expenditure, capital allowances, losses, the tax by financial year, the CT600's boxes of `shared/ct600.ts`, the arithmetic in `shared/corporation-tax.ts`); `accounts-filing.ts` is a company's micro-entity accounts as it files them at Companies House, from its period accounts and what the owner confirms (the balance sheet in the form's order, the notes, the statements, eligibility by size, what must be done first, the book value of the owner's shares to offer; the pure rules in `shared/accounts-filing.ts`); `arrangements.ts` checks what employers set up to pay into your pensions; `payroll-pensions.ts` pairs a pension's rows with the payslips whose money they are; `agreements.ts` checks an agreement's schedule against your payments; `terms.ts` is an account's terms over time and what ends soon; `queue.ts` is the To categorise page (people's payments and cash and cheques paid in, rules your decisions point to, what's left by payee, the categories the app guessed); `month.ts` is a month's figures, for the Overview's month card and the month in review's digest alike; `prices.ts` is published prices and what they say an account of investments was worth between its valuations (its holdings path, or a price index); `fx.ts` is exchange rates by day and every amount turned into pounds ("Exchange rates and joint accounts", below); `attribution.ts` splits a foreign investment's gain between its own price and exchange rates |
@@ -662,7 +662,7 @@ that holds data, so neither can reach the other's.
 
 ## Models per task
 
-Every piece of model work is a task in `src/shared/tasks.ts` (DECISIONS 2026-10-04): what it needs
+Every piece of model work is a task in `src/shared/task-table.ts` (DECISIONS 2026-10-04): what it needs
 (images, the web, tools, reasoning), whose data it sees, which engines may run it, its default
 engine and model, the priority it asks the local model service for, and how long a run may take.
 Settings → Models (`settings.models.tasks`) overrides it per task, and `resolveTask` keeps only what
@@ -725,7 +725,7 @@ the task allows.
   while the first model worked, nothing stands in. Its destination is checked then too. Not chosen, or not
   approved, the first failure stands and nothing is sent.
 - **Suggestions stay local unless you say otherwise.** Suggesting categories and set-aside decisions
-  (`localByDefault` in `src/shared/tasks.ts`) reads many payments at once, so an outside provider needs
+  (`localByDefault` in `src/shared/task-table.ts`) reads many payments at once, so an outside provider needs
   two things: `allowExternal: true` on that very task (`settings.models.tasks`; not set: no), and its
   destination approved for personal data, as for any task. Both are asked again before every question
   (`ModelRuntime.assertAuthorized`). Without the first, one picked as the task's provider is refused
@@ -749,7 +749,7 @@ tool on this machine and gives back the result as the next message.
 - **Which providers can.** One that answers in a schema says so with `capabilities.hostTools`. It says
   nothing about tools of its own (`capabilities.tools`), which stay off in such a run: an ACP agent
   still passes its canary first, and any tool it tries is refused. A task that can use the app's tools
-  says so with `hostTools` (`src/shared/tasks.ts`), and only a task that sees your data can.
+  says so with `hostTools` (`src/shared/task-table.ts`), and only a task that sees your data can.
 - **Consent, at every step.** Before each step is sent, the provider is authorised again with the
   settings as they are then. Approval taken back, a fallback cleared, or the task given to another
   provider stops an outside one at its next step with nothing more sent, and no other provider stands in
@@ -981,6 +981,16 @@ no document gives one (FORMULAS.md §2, and §9, "After the last valuation"). Ap
     because the list is capped, and keeps the sort in the address.
   - Tables whose order is the meaning (tax breakdowns, import review, proposals, key/value lists)
     don't sort.
+- **What the browser downloads** (`npm run build`). Each page is a file of its own, loaded when it is
+  opened. `tests/client-bundle.test.ts` builds the app in memory and checks:
+  - Zod is in none of it. `schema.ts`, `tasks.ts` and `providers.ts` give the web app types only (a lint
+    rule); the lists and the task table it needs are in `enums.ts` and `task-table.ts`, which those three
+    export again for the server.
+  - The drawing of a proposal is not in the first load. Asking how many proposals wait is
+    `lib/proposals.ts`, apart from `components/Proposals.tsx`, which draws them.
+  - The import review leaves out the editors few documents need (a payslip in full, HMRC's records,
+    schedules, a CSV's columns). `LazyPart` loads each when an import has one. While one is on its way, or
+    if it cannot be fetched, its place says so and nothing can be committed: you have not seen it all.
 - Clicking the sidebar link of the page you're on keeps its address (filters, sort) and scrolls it
   back to the top, as does any inner list marked `data-scroll-top`.
 - Pages: Overview, Accounts (+ detail), Transactions (virtualised), Spending (+ To categorise), Projections,

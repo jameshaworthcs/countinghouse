@@ -8,8 +8,9 @@ import { useAppData, useLiveUpdates } from '../lib/data';
 import { useFeedWatch } from './LiveFeed';
 import { cn } from '../lib/format';
 import { usePrefs } from '../lib/prefs';
+import { useProposals } from '../lib/proposals';
 import { scrollToTop } from '../lib/scroll';
-import { useProposals } from './Proposals';
+
 import { GlobalDrop, GlobalPaste } from './Upload';
 import { IconButton, useMediaQuery } from './ui';
 
