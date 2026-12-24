@@ -50,7 +50,7 @@ import { archivedSplits } from '../ingest/archived-splits';
 import type { Store } from '../store';
 import { AccountRecords, type Days, type HoldingGap, type Settled } from './cgt-holdings';
 import { atRate, figureAccount, fxBookOf, myFigureGbp, mySumGbp, type FxBook } from './fx';
-import { PriceBook } from './prices';
+import { brokenFrom, PRICE_RULES, PriceBook } from './prices';
 import { matchInstrument } from './research';
 
 const day = (d: ISODate) => formatDate(d, { year: true });
@@ -1012,8 +1012,16 @@ function priceNow(store: Store, shares: Shares, key: string, now: ISODate, price
   const span = instrument ? prices.span(instrument.id) : undefined;
   if (instrument && span) {
     const date = span.to < now ? span.to : now;
+    // As the account itself is valued (prices.ts, `forwardValue`): a series well off what a unit was worth in the
+    // last holdings is another share class's, so only how it moved is used; one that jumped since is not used.
+    const held = [...found].sort((a, b) => b.date.localeCompare(a.date))[0];
+    const own = held ? held.pounds / 100 / fromUnits(held.per) : undefined;
+    const then = held ? prices.quote(instrument.id, held.date) : undefined;
+    const published = held && then && diffDays(then.date, held.date) <= PRICE_RULES.startSlackDays ? then.price : undefined;
+    const scale = own && published && Math.abs(own / published - 1) > PRICE_RULES.standInFrom ? own / published : 1;
+    const broken = held && own ? brokenFrom(prices.after(instrument.id, held.date), own / scale) : undefined;
     // A price has more places than a penny: of ten thousand units, so none is lost.
-    if (span.from <= now) found.push({ pounds: toMinor(prices.on(instrument.id, date)! * 10_000), per: toUnits(10_000), date, from: 'prices' });
+    if (span.from <= now && !(broken && broken <= date)) found.push({ pounds: toMinor(prices.on(instrument.id, date)! * scale * 10_000), per: toUnits(10_000), date, from: 'prices' });
   }
   const best = found.sort((a, b) => b.date.localeCompare(a.date))[0];
   return best ? { valueOf: (units) => partOf(best.pounds, units, best.per), date: best.date, from: best.from } : undefined;

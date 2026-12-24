@@ -9,10 +9,11 @@ import { agentArgs } from '../src/server/agents/claude';
 import { JobRunner } from '../src/server/agents/jobs';
 import { JOB_DEFS, outputJsonSchema, type JobContext } from '../src/server/agents/kinds';
 import { Analytics } from '../src/server/analytics';
+import { createApp } from '../src/server/app';
 import { loadConfig } from '../src/server/config';
 import { transactionId } from '../src/server/ids';
 import { recordInstrumentsFromHoldings } from '../src/server/instruments';
-import { Store } from '../src/server/store';
+import { Store, StoreError } from '../src/server/store';
 import { AssumptionSet } from '../src/shared/assumptions';
 import type { Account, Transaction } from '../src/shared/schema';
 
@@ -269,6 +270,25 @@ describe('what is stale', () => {
     await runner.tick('2027-01-05');
     expect(runner.list().filter((j) => j.status === 'queued').map((j) => j.kind)).toContain('research-instrument');
     runner.stop();
+  });
+
+  it('returns 404 when cancelling or rerunning an unknown job', async () => {
+    const config = loadConfig({ FINANCE_DATA_DIR: path.join(dir, 'data'), FINANCE_WORK_DIR: path.join(dir, 'work'), FINANCE_WATCH: '0' });
+    const runner = new JobRunner(store, new Analytics(store), config, { autoRun: false });
+    await runner.init();
+    await expect(runner.cancel('job_missing')).rejects.toThrow(StoreError);
+    await expect(runner.cancel('job_missing')).rejects.toMatchObject({ status: 404, message: 'Unknown job' });
+    expect(() => runner.rerun('job_missing')).toThrow(StoreError);
+    runner.stop();
+
+    const app = await createApp(config, { version: 'test', env: {}, inbox: false });
+    try {
+      const headers = { host: '127.0.0.1', 'x-finance-csrf': '1' };
+      expect((await app.app.request('http://127.0.0.1/api/jobs/job_missing/cancel', { method: 'POST', headers })).status).toBe(404);
+      expect((await app.app.request('http://127.0.0.1/api/jobs/job_missing/rerun', { method: 'POST', headers })).status).toBe(404);
+    } finally {
+      await app.close();
+    }
   });
 });
 

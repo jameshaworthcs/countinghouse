@@ -27,7 +27,7 @@ import { isDestinationApproved } from '../models/registry';
 import { ModelRuntime } from '../models/runtime';
 import type { ProposalService } from '../proposals';
 import { SessionStopped, type SessionLog } from '../sessions';
-import type { Store } from '../store';
+import { StoreError, type Store } from '../store';
 import { callModel, fallbackChoiceOf, fallbackStands, mayFallBack, primaryStands, sessionEngine } from './run-model';
 import { ProviderIdSchema } from '../../shared/providers';
 import { resolveTask, taskOfJob, type TaskChoice } from '../../shared/tasks';
@@ -262,7 +262,7 @@ export class JobRunner extends EventEmitter implements JobQueue {
 
   async cancel(id: string): Promise<JobRecord> {
     const job = this.jobs.get(id);
-    if (!job) throw new Error('Unknown job');
+    if (!job) throw new StoreError('Unknown job', 404);
     if (job.status === 'running' && this.current?.id === id) this.current.abort.abort();
     if (job.status === 'queued' || job.status === 'running') await this.save({ ...job, status: 'cancelled', finishedAt: nowISO() });
     return this.jobs.get(id)!;
@@ -270,7 +270,7 @@ export class JobRunner extends EventEmitter implements JobQueue {
 
   rerun(id: string, trigger: 'owner' | 'agent' = 'owner'): JobRecord | undefined {
     const job = this.jobs.get(id);
-    if (!job) throw new Error('Unknown job');
+    if (!job) throw new StoreError('Unknown job', 404);
     return this.enqueue({ kind: job.kind, params: job.params, trigger });
   }
 

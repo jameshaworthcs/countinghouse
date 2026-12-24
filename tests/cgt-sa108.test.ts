@@ -13,10 +13,11 @@ import { createApp, type App } from '../src/server/app';
 import { loadConfig } from '../src/server/config';
 import { FORMAT_VERSION, Store } from '../src/server/store';
 import type { CgtAdjustmentsResponse, CgtResponse, ReturnBoxView } from '../src/shared/api';
+import { addDays, today } from '../src/shared/dates';
 import { CGT_NOT_ADVICE } from '../src/shared/disclaimers';
 import { ExtractionSchema, ResearchSchema, type Account, type CgtAdjustment, type CgtAdjustmentInput, type Figure, type HoldingsSnapshot, type Trade, type Transaction } from '../src/shared/schema';
 import { tradeOf } from '../src/shared/trades';
-import { parseTaxYear } from '../src/shared/uk';
+import { parseTaxYear, taxYearOf } from '../src/shared/uk';
 import { importing } from './importing';
 
 const stamp = '2026-01-01T00:00:00+00:00';
@@ -1279,5 +1280,58 @@ describe('over the API', () => {
     expect((await call('POST', '/cgt/adjustments', good, agent)).status).toBe(403);
     expect((await call('DELETE', `/cgt/adjustments/${record.id}`, undefined, agent)).status).toBe(403);
     expect((await call('DELETE', '/cgt/adjustments/cga_ffffffffffff')).status).toBe(404);
+  });
+
+  it('scales a stand-in share-class price series by movement in headroom and ignores broken jumps, matching account valuation', async () => {
+    const now = today();
+    const bought = addDays(now, -200);
+    const listed = addDays(now, -6);
+    const priced = addDays(now, -1);
+    await store.addCoverageConfirmations([{ id: 'cov_000000000099', accountId: 'broker', from: bought, to: now, confirmedAt: stamp }]);
+    await deals(deal('broker', bought, 'buy', 100, 4_000, FUND));
+    await store.setInstruments([{ id: 'example-world', name: FUND.name, isin: FUND.isin, ticker: FUND.symbol, type: 'fund', aliases: [], currency: 'GBP', createdAt: stamp, updatedAt: stamp }]);
+    // Holdings snapshot values 100 units at £50 each (£5,000); published series is another class at £200 -> £210 (+5%).
+    await store.addHoldings([held('broker', listed, [{ name: FUND.name, isin: FUND.isin, units: 100, value: 5_000, currency: 'GBP' }])], 'test');
+    await store.addBalances([{ id: `bal_${hex()}`, accountId: 'broker', date: listed, balance: 5_000, currency: 'GBP', kind: 'statement', source: {}, createdAt: stamp }], 'test');
+    await store.appendRecords('research', [
+      ResearchSchema.parse({
+        id: `res_${hex()}`,
+        kind: 'instrument.prices',
+        subject: { instrumentId: 'example-world' },
+        asOf: priced,
+        sources: [{ title: 'Example published series' }],
+        confidence: 'medium',
+        data: { currency: 'GBP', listing: 'Example World Fund Acc', points: [{ date: listed, price: 200 }, { date: priced, price: 210 }] },
+        provenance: { setBy: 'agent' },
+        createdAt: stamp,
+      }),
+    ], 'test');
+
+    const account = app.ctx.analytics.investments().accounts[0]!;
+    const currentTy = taxYearOf(now);
+    const view = cgtView(store, currentTy, { basicBandLeft: 0, basis: 'documents' }, now);
+    const h = view.headroom.holdings[0]!;
+    expect(account.value).toBeCloseTo(5_250, 0);
+    expect(h.value).toBeCloseTo(account.value!, 0);
+    expect(h.valueFrom).toBe('prices');
+    expect(h.unrealisedGain).toBeCloseTo(1_250, 0);
+
+    // A series that jumps past runWithin (>2x in a step) is ignored, falling back to the holdings snapshot.
+    await store.appendRecords('research', [
+      ResearchSchema.parse({
+        id: `res_${hex()}`,
+        kind: 'instrument.prices',
+        subject: { instrumentId: 'example-world' },
+        asOf: now,
+        sources: [{ title: 'Example broken jump' }],
+        confidence: 'medium',
+        data: { currency: 'GBP', listing: 'Example World Fund Acc', points: [{ date: listed, price: 200 }, { date: priced, price: 800 }] },
+        provenance: { setBy: 'agent' },
+        createdAt: stamp,
+      }),
+    ], 'test');
+    const fallback = cgtView(store, currentTy, { basicBandLeft: 0, basis: 'documents' }, now).headroom.holdings[0]!;
+    expect(fallback.value).toBeCloseTo(5_000, 0);
+    expect(fallback.valueFrom).toBe('holdings');
   });
 });

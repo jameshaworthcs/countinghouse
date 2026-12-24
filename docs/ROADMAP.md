@@ -18,10 +18,12 @@ system as built, and [DECISIONS.md](DECISIONS.md) records why it is the way it i
 5. **Local and private.** The server binds to loopback and sits behind a login, reached on your own
    machine or private network. The only third parties are ones you set up: the model providers whose
    destination you approved in Settings → Models (Anthropic, Google through Antigravity, or an endpoint
-   you declare; a local model sends nothing out), the identity provider you configure for sign-in, and
-   the optional Trading 212 live feed, which only reads. Personal data goes to no outside model until
-   you approve its destination. Research sends public queries only: fund names, ISINs, provider product
-   pages.
+   you declare; a local model sends nothing out), the identity provider you configure for sign-in, the
+   optional Trading 212 live feed (read-only), and the opt-in public market data feeds (Frankfurter for
+   daily exchange rates and Yahoo Finance for fund/ETF prices, which send only public currency codes,
+   ISINs, tickers and dates — never holdings, quantities or balances). Personal data goes to no outside
+   model until you approve its destination. Research sends public queries only: fund names, ISINs,
+   provider product pages.
 6. **UK-native.** The tax year runs from 6 April to 5 April. ISA, LISA, pension, Personal Savings
    Allowance and FSCS rules are dated tables with sources ([UK_RULES.md](UK_RULES.md)).
 7. **Deterministic where possible, AI where necessary, verified always.** CSV, OFX, QIF and text

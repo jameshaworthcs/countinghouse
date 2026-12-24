@@ -106,8 +106,6 @@ A figure that adds up rows is in pounds, so each row counts at its currency's ra
   before's, whose close it is), a price its own day's (§9). So a foreign cash account's change in worth over a
   month is its rows at their days' rates plus what the rate did to the rest of it; in the month's worth split
   that is in the rest (§18).
-- Two places still take Settings' rate alone, whatever is published: Ask's tools (`server/ask-tools.ts`,
-  `inPence`) and the month in review's file of payments (`agents/digest.ts`, `monthTransactionsFile`).
 
 **Joint accounts** (`shared/ownership.ts`). `Account.ownershipShare` *s* is how much of an account is yours
 (1 when not given; a company's account is always taken whole, and in nothing of yours).
@@ -4169,7 +4167,9 @@ from 30 October. An ISA's or a pension's figures are left out.
 The return's own tax (§20) is on the boxes in whole pounds, gains down and losses up, so it can be a little under this.
 
 **What is left of this year's exempt amount** (`headroom`), for each holding of known cost and price (its last holdings
-snapshot or published price, the later): `left = max(0, A − net so far)`; unrealised gain = value − pool cost; the most
+snapshot or published price, the later — where a published series differs by more than 5% from a unit's value in the
+last holdings it is scaled as a stand-in share class and moved by ratio, and a series that jumps more than `runWithin`
+is ignored, matching §9): `left = max(0, A − net so far)`; unrealised gain = value − pool cost; the most
 that could be sold inside it = `units × left ÷ gain`, at most all of it, and never a penny over; a loss that would count
 now = `min(loss, max(0, net so far − A))`. A sale of it in the last 30 days is given with the day until which shares bought
 back in a taxable account are matched with it. With a gain so far not known, nothing is said to be left. Days not covered yet, and sales whose 30 days are not up, are

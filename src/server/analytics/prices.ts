@@ -303,7 +303,7 @@ type ForwardRow = Pick<Transaction, 'date' | 'amount' | 'currency' | 'descriptio
 const SOLD = /\b(?:sell|sold|sale|redemption|disposal)\b/i;
 
 /** The first day of a series that runs on from `price` by more than a day's trading could. */
-function brokenFrom(points: readonly PricePoint[], price: number): ISODate | undefined {
+export function brokenFrom(points: readonly PricePoint[], price: number): ISODate | undefined {
   let last = price;
   for (const p of points) {
     if (p.price > last * PRICE_RULES.runWithin || p.price < last / PRICE_RULES.runWithin) return p.date;
