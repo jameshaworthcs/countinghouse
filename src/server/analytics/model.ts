@@ -6,26 +6,12 @@
 
 import { addMonths, endOfMonth, type ISODate } from '../../shared/dates';
 import type { Range } from '../../shared/assumptions';
+import { logParams, medianGrowth, monthly } from '../../shared/growth';
+
+export { logParams, medianGrowth, monthly };
 
 /** z-score of the 90th percentile of a standard normal. */
 export const Z90 = 1.2815515655446004;
-
-/**
- * Log-return parameters of a lognormal annual growth factor with arithmetic mean return μ and
- * standard deviation σ: s² = ln(1 + σ²/(1+μ)²), m = ln(1+μ) − s²/2.
- */
-export function logParams(mu: number, sigma: number): { m: number; s2: number } {
-  const s2 = Math.log(1 + (sigma * sigma) / ((1 + mu) * (1 + mu)));
-  return { m: Math.log(1 + mu) - s2 / 2, s2 };
-}
-
-/** Median annual growth, e^m − 1: what a typical year compounds at (below the mean μ). */
-export function medianGrowth(mu: number, sigma: number): number {
-  return Math.exp(logParams(mu, sigma).m) - 1;
-}
-
-/** Monthly factor for an annual rate: (1+r)^(1/12). */
-export const monthly = (annual: number) => Math.pow(1 + annual, 1 / 12);
 
 export interface MomentInput {
   /** Value today. */
@@ -120,6 +106,14 @@ export interface SimAccount {
   interest?: number;
   /** Property: annual growth. */
   growth?: number;
+  /**
+   * A mortgage whose rate and monthly payment are known: it is paid down (interest a month at a twelfth
+   * of `debtRate`, less `repayment`). Any other debt is held flat.
+   */
+  debtRate?: number;
+  repayment?: number;
+  /** The repayment is part of `spending` already, so spending falls by it once the debt is cleared; else it is a transfer, which leaves cash as it is paid. */
+  repaymentInSpending?: boolean;
   /** Monthly contribution paid from your cash (today's money). */
   contribution?: number;
   /** Monthly money arriving from outside your cash: employer, tax relief, LISA bonus. */
@@ -164,7 +158,7 @@ export interface SimPoint {
 /**
  * Month-by-month projection (FORMULAS.md §5). Each account compounds at its own median growth net
  * of charges; cash earns its interest and takes income − spending − contributions; property
- * grows; debts stay flat. The band combines the portfolio's lognormal spread with the uncertainty
+ * grows; a mortgage whose payment is known is paid down, and other debts stay flat. The band combines the portfolio's lognormal spread with the uncertainty
  * of the monthly saving estimate, which grows linearly with time.
  */
 export function simulate(input: SimInput): SimPoint[] {
@@ -184,7 +178,11 @@ export function simulate(input: SimInput): SimPoint[] {
     const v = p.reduce((s, a) => s + Math.max(0, a.value), 0);
     return v > 0 ? p.reduce((s, a) => s + Math.max(0, a.value) * (a.growth ?? 0), 0) / v : 0;
   })();
-  const debt = input.accounts.filter((a) => a.bucket === 'debt').reduce((s, a) => s + a.value, 0);
+  const debts = input.accounts.filter((a) => a.bucket === 'debt');
+  let debt = debts.reduce((s, a) => s + a.value, 0);
+  // Debts being paid down: what is owed, as the negative balance it is recorded as. Only one that its
+  // payment is shrinking: a payment short of the interest is held flat, as a debt with no known payment is.
+  const paying = debts.flatMap((a) => (a.value < 0 && a.debtRate !== undefined && a.repayment !== undefined && a.repayment > (-a.value * a.debtRate) / 12 ? [{ value: a.value, rate: a.debtRate, repayment: a.repayment, inSpending: a.repaymentInSpending === true }] : []));
 
   // The combined portfolio's contributions each month, for its moments.
   const poolContrib: number[] = [];
@@ -219,7 +217,18 @@ export function simulate(input: SimInput): SimPoint[] {
     into += u;
     unassigned = (unassigned + u) * poolGrowth;
     poolContrib.push(into);
-    cash = cash * (cash > 0 ? monthly(cashRate) : 1) + inc - spend - paid;
+    // The month's payment comes off what is owed. One that is in spending has left cash already, until
+    // the debt is cleared; one that is a transfer leaves it here.
+    let freed = 0;
+    for (const d of paying) {
+      const owed = d.value * (1 + d.rate / 12);
+      const next = Math.min(0, owed + d.repayment);
+      const took = next - owed;
+      freed += d.inSpending ? d.repayment - took : -took;
+      debt += next - d.value;
+      d.value = next;
+    }
+    cash = cash * (cash > 0 ? monthly(cashRate) : 1) + inc - spend - paid + freed;
     property *= monthly(propertyGrowth);
     push(t + 1, { p10: 0, p50: 0, p90: 0 });
   }

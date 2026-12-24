@@ -12,6 +12,7 @@ import type { Store } from '../store';
 import type { BalanceEngine } from './balances';
 import { computeBaseline, DAYS_PER_MONTH, standardPeriods, type Baseline } from './baseline';
 import { Coverage } from './coverage';
+import { debtPayment, debtRate } from './debts';
 import { estateSeries, firstDataDate } from './estate';
 import { simulate, medianGrowth, type SimAccount } from './model';
 import { accountParams, makeResolver, poolStats, type AccountParams } from './params';
@@ -89,6 +90,8 @@ export function summariseBaseline(store: Store, b: Baseline): Omit<ProjectionSce
   };
 }
 
+const repaymentOf = (r: ReturnType<typeof debtPayment>) => (r ? { repayment: r.monthly, repaymentInSpending: r.inSpending } : {});
+
 const GLOBAL_KEYS = ['inflation', 'salary.growth', 'spending.growth', 'contribution.growth', 'correlation.assetClasses', 'cashflow.uncertainty'];
 
 export function projections(store: Store, engine: BalanceEngine, opts: ProjectionOptions = {}): ProjectionResponse {
@@ -102,7 +105,13 @@ export function projections(store: Store, engine: BalanceEngine, opts: Projectio
   const notes: string[] = [];
 
   const included = store.accounts.filter((a) => a.includeInNetWorth && a.status === 'open');
-  const params = included.map((a) => accountParams(store, engine, resolver, a, start));
+  // What you pay on a mortgage, and, when that is known, its rate (your assumption, its document's, or
+  // `mortgage.rate`): it is paid down. With no payment known it is held flat, so it has no rate here.
+  const repayments = new Map(included.flatMap((a) => (a.type === 'mortgage' ? [[a.id, debtPayment(store, a, start)] as const] : [])));
+  const params = included.map((a) => {
+    const p = accountParams(store, engine, resolver, a, start);
+    return repayments.get(a.id) ? { ...p, interest: debtRate(store, resolver, a, start) } : p;
+  });
   const invest = params.filter((p) => p.bucket === 'market' || p.bucket === 'pension');
   const pool = poolStats(invest, resolver.rho);
   const sum = (bucket: AccountParams['bucket']) => params.filter((p) => p.bucket === bucket).reduce((s, p) => s + p.value, 0);
@@ -133,7 +142,8 @@ export function projections(store: Store, engine: BalanceEngine, opts: Projectio
         ...(p.bucket === 'market' || p.bucket === 'pension'
           ? { mu: p.expectedReturn.value, sigma: p.volatility.value, fee: p.fundFee.value + p.platformFee.value, fixedFee: p.platformFixed.value, contribution: flowsFor.get(p.accountId)?.personal ?? 0, external: flowsFor.get(p.accountId)?.external ?? 0 }
           : {}),
-        ...(p.interest ? { interest: p.interest.value } : {}),
+        ...(p.interest && p.bucket !== 'debt' ? { interest: p.interest.value } : {}),
+        ...(p.interest && p.bucket === 'debt' ? { debtRate: p.interest.value, ...repaymentOf(repayments.get(p.accountId)) } : {}),
         ...(p.growth ? { growth: p.growth.value } : {}),
       }));
     const points = simulate({
@@ -202,7 +212,12 @@ export function projections(store: Store, engine: BalanceEngine, opts: Projectio
   notes.push('Each account grows at its own expected return, at the median (what a typical path compounds at), after its fund and platform charges. Cash earns its interest rate.');
   notes.push('The shaded range covers 80% of outcomes (10th to 90th percentile): market swings, uncertainty in the expected returns themselves, and how well the months of data pin down your saving.');
   if (fallbacks) notes.push(`${fallbacks} value${fallbacks > 1 ? 's use' : ' uses'} a fallback rather than research or your own figure; see "What this assumes" below.`);
-  notes.push('Property grows at its assumed rate; loans and mortgages are held flat (repayments stay in spending).');
+  const [paidDown, flat] = [true, false].map((known) => [...repayments.values()].filter((r) => Boolean(r) === known).length);
+  notes.push(
+    paidDown
+      ? `Property grows at its assumed rate. ${paidDown === 1 ? 'Your mortgage is' : 'Mortgages are'} paid down by what you have been paying a month, at ${paidDown === 1 ? 'its' : 'their'} rate now; other debts${flat ? ', and a mortgage whose payments are not in your data,' : ''} are held flat (repayments stay in spending).`
+      : 'Property grows at its assumed rate; loans and mortgages are held flat (repayments stay in spending).',
+  );
   if (retirement) notes.push(`Your retirement (${retirement.date}) falls within this horizon; the scenarios assume today's pattern carries on regardless.`);
   if (adj) notes.push(`Spending adjusted by ${adj > 0 ? '+' : ''}${Math.round(adj * 100)}% in every scenario.`);
   if (!scenarios.some((s) => s.available)) notes.push('Import a month of statements for every account to unlock projections.');

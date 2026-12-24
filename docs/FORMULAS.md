@@ -362,6 +362,17 @@ rates, its limit and a card's minimum payment, as each document gives them on it
   (a boost, a fixed term), what follows is not known from the documents, and the next source
   stands in, its basis saying which rate ended when.
 
+**Debts** (`analytics/debts.ts`). What a debt costs and what you pay on it:
+
+- **Rate** (`debtRate`), a mortgage's: your own `mortgage.rate` record, then the rate its latest document
+  gives that is still running, then the rate on the account, then an agent's `mortgage.rate`, then its
+  fallback. A loan's or a card's: its document's (a card's is its purchase rate), then the account's,
+  else not known.
+- **Payment** (`debtPayment`): the average paid a month over the last 3 whole months, in your share: the
+  debt's own rows when it has any then, else the payments your other accounts mark as its, or, for your
+  only open mortgage, those categorised as mortgage payments. It also says whether those payments are
+  spending in your cash flow (§14) or transfers. Not known with less than £1 paid.
+
 ## 5. Projection (`analytics/model.ts`, `simulate`)
 
 The projection runs month by month, t = 0…T−1, in nominal pounds.
@@ -386,7 +397,10 @@ C ← C · m(i) [if C > 0] + income·g(γ_s, t)·… − spending·(1+adj)·g(γ
 **Other buckets:**
 
 - Property: P ← P · m(g_property).
-- Debts: held flat.
+- A mortgage whose payment is known (§4, "Debts"), and is more than its interest, is paid down:
+  D ← min(0, D·(1 + r/12) + repayment). A repayment that is in spending has left cash already, so once
+  the mortgage is cleared cash keeps it; one that is a transfer is taken from cash as it is paid.
+- Other debts, and a mortgage with no known payment: held flat (repayments stay in spending).
 
 **Display:**
 
