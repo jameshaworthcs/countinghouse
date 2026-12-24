@@ -4208,3 +4208,31 @@ arrived (since deduplication keeps the CSV's `source.importId`).
   would break an export that repairs a genuine missing row from a statement, or an export imported
   before the statement itself. Requiring exact reconciliation without the candidate rows proves the
   statement already balanced before the export arrived.
+
+## 2026-12-24: Brandless app screenshots, redundant investment tabs, and Commit all ready auto-filing
+
+Two recurring manual steps in the import queue were traced to gaps in matching and novelty:
+1. Banking apps whose activity screen prints only a generic heading ("Credit card") with no provider
+   or card number fell past `onlyKind` (proposing a bogus new account) and missed statements uploaded
+   in the same session.
+2. Investment apps with both a cash-activity tab and a trades/orders tab left the trades tab stuck:
+   sub-£20 fund trades fell under step 3c's £20 floor, reinvested accumulation distributions blocked
+   `nothing new`, `detail.type` ("Purchase"/"Sale") was treated as new detail even when the recorded
+   description started with that word, waiting drafts did not refresh after another import committed
+   into the same account, and trades-only tabs claimed full cash-ledger coverage.
+
+- **Multi-tier account matching:** `onlyKind` treats generic type labels as saying only the kind;
+  `batchEvidence` adds Tier 2 upload-session matching (statements/exports within 3 minutes, unique
+  open account of the same kind and currency, contiguous within 40 days) and Tier 3 batch-pooled
+  `recordedEvidence` across `takenTogether` screenshots; and `extract-14`/`extract-19` adds
+  disambiguation-only `appProvider` (separate from printed `institutionName`, never creates a new
+  account or overrides printed text).
+- **Redundant views, live refresh, and auto-filing:** `sameTradeFund` extends same-day exact-pence
+  step 3c matching to fund trades below £20 (while keeping everyday retail `< £20` rules intact);
+  `detailToAdd` skips `type` words already in `recorded.description`; market-account trade tabs are
+  marked `tradesOnly`; `factsOf` treats auto-excluded non-movement rows (reinvested distributions,
+  cancelled rows, partial fills, internal Space moves) as accounted for; `commit()` refreshes
+  unedited waiting drafts on touched accounts (preserving broken-link notices); `ImportView` exposes
+  cross-pending row `overlaps`; `POST /api/imports/redraft-waiting` exposes on-demand re-drafting;
+  and `commitReady()` auto-files remaining `nothing new` imports once everything covering them is
+  recorded (`coveredBy.length === 0`).

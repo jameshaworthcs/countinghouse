@@ -472,11 +472,11 @@ export default function Import() {
   const q = useApi<ImportListResponse>(['imports'], '/imports', { refetchInterval: 5000 });
   const { data } = useAppData();
   const toast = useToast();
-  const commitReady = useApiMutation(() => api<{ committed: string[] } & Outcomes>('/imports/commit-ready', { method: 'POST' }), {
+  const commitReady = useApiMutation(() => api<{ committed: string[]; dismissed: string[] } & Outcomes>('/imports/commit-ready', { method: 'POST' }), {
     onSuccess: (r) =>
       toast({
         tone: r.failed.length ? 'bad' : 'good',
-        text: `${plural(r.committed.length, 'import')} committed${needALook(r)}${r.failed.length ? `, ${r.failed.length} could not be committed` : ''}`,
+        text: `${plural(r.committed.length, 'import')} committed${r.dismissed.length ? `, ${plural(r.dismissed.length, 'file')} with nothing new filed` : ''}${needALook(r)}${r.failed.length ? `, ${r.failed.length} could not be committed` : ''}`,
       }),
     onError: () => undefined,
   });
@@ -502,16 +502,16 @@ export default function Import() {
             title="Waiting for you"
             padded={false}
             actions={
-              ready > 1 || nothingNew > 1 ? (
+              ready > 1 || nothingNew > 1 || (ready > 0 && nothingNew > 0) ? (
                 <div className="flex flex-wrap justify-end gap-2">
                   {nothingNew > 1 && (
                     <Button size="sm" icon={<Archive className="size-3.5" />} loading={dismissAll.isPending} onClick={() => dismissAll.mutate(undefined)}>
                       Dismiss {nothingNew} with nothing new
                     </Button>
                   )}
-                  {ready > 1 && (
+                  {(ready > 1 || (ready > 0 && nothingNew > 0)) && (
                     <Button size="sm" variant="primary" loading={commitReady.isPending} onClick={() => commitReady.mutate(undefined)}>
-                      Commit all ready ({ready})
+                      {nothingNew > 0 ? `Commit ${ready} ready & file ${nothingNew}` : `Commit all ready (${ready})`}
                     </Button>
                   )}
                 </div>

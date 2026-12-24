@@ -81,7 +81,13 @@ export function importRoutes(ctx: AppContext): Hono {
   const viewOf = (rec: ImportRecord): ImportView => {
     const pending = svc.getPending(rec.id);
     const nothingNew = pending ? svc.novelty().get(pending.id) : undefined;
-    return { ...rec, ...(pending ? { readiness: svc.readiness(pending, nothingNew), links: svc.linkViews(pending) } : {}), ...(nothingNew ? { nothingNew } : {}) };
+    const overlaps = pending ? svc.overlapViews(pending) : undefined;
+    return {
+      ...rec,
+      ...(pending ? { readiness: svc.readiness(pending, nothingNew), links: svc.linkViews(pending) } : {}),
+      ...(overlaps && Object.keys(overlaps).length ? { overlaps } : {}),
+      ...(nothingNew ? { nothingNew } : {}),
+    };
   };
 
   // A change refused because the import moved on says how, and gives the import as it is now.
@@ -181,11 +187,23 @@ export function importRoutes(ctx: AppContext): Hono {
       rereads: svc.listRereads(),
     });
   });
-  /** `{ committed, skipped, failed }`: each import's own outcome (one that fails stops no other). */
+  /** `{ committed, dismissed, skipped, failed }`: each import's own outcome (one that fails stops no other). */
   app.post('/commit-ready', async (c) => c.json(await svc.commitReady()));
 
   /** Dismiss every import that adds nothing new (their documents are filed, nothing recorded): `{ dismissed, skipped, failed }`. */
   app.post('/dismiss-nothing-new', async (c) => c.json(await svc.dismissNothingNew()));
+
+  /** Re-draft every unedited import waiting for review from its stored reading (no model calls). */
+  app.post('/redraft-waiting', async (c) => {
+    await svc.redraftWaiting();
+    const novelty = svc.novelty();
+    return c.json({
+      pending: svc.listPending().map((r) => {
+        const nothingNew = novelty.get(r.id);
+        return { ...r, readiness: svc.readiness(r, nothingNew), ...(nothingNew ? { nothingNew } : {}) };
+      }),
+    });
+  });
 
   app.get('/:id', async (c) => {
     const rec = await svc.get(c.req.param('id'));

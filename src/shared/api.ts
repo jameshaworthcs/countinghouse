@@ -996,8 +996,15 @@ export interface LinkCandidate {
   included?: boolean;
 }
 
+/** Another pending import in the queue that also shows the same row (same account, day and amount). */
+export interface DraftOverlapView {
+  importId: string;
+  fileName: string;
+  key: string;
+}
+
 /** One import, as the review page has it. */
-export type ImportView = PendingImport & { links?: Record<string, DraftLinkView> };
+export type ImportView = PendingImport & { links?: Record<string, DraftLinkView>; overlaps?: Record<string, DraftOverlapView[]> };
 
 /** `GET /imports/:id/pages`: a PDF's pages, each with its size in points, upright as it is shown. */
 export interface ImportPagesResponse {

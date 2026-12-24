@@ -11,9 +11,9 @@
 
 import { ACCOUNT_TYPES, AGREEMENT_PAYMENT_STATUSES, ASSET_CLASSES, EXTRACTION_DOC_TYPES, FIGURE_KINDS, SCHEDULE_DIRECTIONS, TERMS_RATE_APPLIES } from '../../shared/schema';
 
-// extract-13 and extract-18: rule 18 says what an annual summary is, and its totals go in `printed`.
-export const PROMPT_VERSION = 'extract-13';
-export const PROMPT_VERSION_EVERYTHING = 'extract-18';
+// extract-14 and extract-19: rule 11 adds appProvider for brandless app screenshots (disambiguation only).
+export const PROMPT_VERSION = 'extract-14';
+export const PROMPT_VERSION_EVERYTHING = 'extract-19';
 
 /** The prompt version a reading is made with. */
 export const promptVersion = (everything: boolean) => (everything ? PROMPT_VERSION_EVERYTHING : PROMPT_VERSION);
@@ -54,6 +54,7 @@ Accuracy matters more than completeness:
    - Credit cards → credit_card.
 10. last4 is the last four digits of the account, card, plan or policy number shown ("••••4471" → "4471"); null when the number ends in letters ("QK7WM3P"). Never output a full account number, card number or sort code anywhere.
 11. institutionName is the provider or app named anywhere on the document, including only in a row description (a platform's own "Dodl charge" names Dodl). accountName is the account's own name or product ("Lifetime ISA"), never a fund's name or a nickname the app gives one holding.
+    appProvider is only for an app screenshot where institutionName is null and no account prints a provider name: if the app's own interface (navigation bar, layout, icons, styling) unmistakably identifies a known UK bank, card, savings, investment or pension app (such as Chase, Monzo, Starling, Amex, Dodl, Hargreaves Lansdown, Trading 212, Vanguard or interactive investor), name that provider here. Never guess from a generic layout, never take a fund manager's name as the app, and always null on statements, exports or whenever a provider is printed.
     Screens that show only part of an account:
     - A screen about one holding (its amount invested, current value, units, price) is holding_detail_screenshot. Report that one holding; closingBalance, contributionsToDate, gainLoss and cashBalance stay null, because its figures are the holding's, not the account's.
     - A list of holdings cut off at the top or bottom is still reported as seen; say in notes that the list continues. Its value is not the account's total unless a total is printed.
@@ -340,6 +341,7 @@ export function extractionJsonSchema(everything = false): Record<string, unknown
   return object({
     documentType: { type: 'string', enum: [...EXTRACTION_DOC_TYPES] },
     institutionName: nullable(str()),
+    appProvider: nullable(str('Known UK app provider recognised only from screenshot UI chrome when no provider is printed; otherwise null')),
     documentDate: nullable(date()),
     accounts: { type: 'array', items: account },
     figures: { type: 'array', items: figure },

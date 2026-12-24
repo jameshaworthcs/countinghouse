@@ -8,7 +8,8 @@
 import { ChevronDown, ChevronRight, Ellipsis, FileSearch, Link2, Pencil, TriangleAlert, Wand2 } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import type { DraftLinkView } from '../../shared/api';
+import { Link } from 'react-router';
+import type { DraftLinkView, DraftOverlapView } from '../../shared/api';
 import { describeDetail, describeDifference } from '../../shared/detail';
 import { isReinvested } from '../../shared/review';
 import type { DraftSection, DraftTransaction, ImportRecord, Rule } from '../../shared/schema';
@@ -27,6 +28,8 @@ import { Button, Callout, Checkbox, Dialog, Field, Input, Kbd, Money, NumberInpu
 export interface Linking {
   importId: string;
   views: Record<string, DraftLinkView> | undefined;
+  /** Rows also present in another waiting import of the same account or batch. */
+  overlaps?: Record<string, DraftOverlapView[]> | undefined;
   /** Waiting for review: links can change. */
   editable: boolean;
   onChanged: (r: ImportRecord) => void;
@@ -165,9 +168,24 @@ interface RowProps {
 function RowNotes({ t, flags, linking }: Pick<RowProps, 't' | 'flags' | 'linking'>) {
   const unread = Array.isArray(t.notInText) ? (t.notInText.length ? `Not in the PDF’s own text: ${t.notInText.join(', ')}` : undefined) : t.notInText ? 'Not all of it is in the PDF’s own text' : undefined;
   const warnings = [...(flags ?? []), ...(unread ? [unread] : [])];
+  const overlaps = linking.overlaps?.[t.key];
   return (
     <>
       <LinkLine importId={linking.importId} row={t} view={linking.views?.[t.key]} onChanged={linking.onChanged} />
+      {overlaps && overlaps.length > 0 && (
+        <div className="text-xs text-ink-3">
+          Also on{' '}
+          {overlaps.map((o, i) => (
+            <Fragment key={`${o.importId}:${o.key}`}>
+              {i > 0 && ', '}
+              <Link to={`/import/${o.importId}`} className="text-accent hover:underline">
+                <PrivateText>{o.fileName}</PrivateText>
+              </Link>
+            </Fragment>
+          ))}{' '}
+          (deduplicated on commit)
+        </div>
+      )}
       {t.pending && <div className="text-xs text-ink-3">Pending</div>}
       {isReinvested(t) && (
         <div className="text-xs text-ink-3" title="On accumulation units the income buys more of the fund: the fund’s value holds it already, and the account’s cash never sees it.">

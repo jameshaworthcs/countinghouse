@@ -91,7 +91,11 @@ export function detailToAdd(shown: Shown, recorded: Recorded): DetailAdded {
     else if (shown.date === made && (fields.transactionDate ?? recorded.transactionDate) === made) fill('transactionTime', d.time, recorded.transactionTime, sameTime);
   }
 
-  for (const f of STRING_FIELDS) fill(f, d[f], recorded[f], sameWords);
+  for (const f of STRING_FIELDS) {
+    // A type word already stated in the recorded description ("Purchase" on "Purchase 106.473 …") adds nothing.
+    if (f === 'type' && recorded.type === undefined && typeof d.type === 'string' && sameWords(d.type, recorded.description)) continue;
+    fill(f, d[f], recorded[f], sameWords);
+  }
   for (const f of EXACT_FIELDS) fill(f, d[f], recorded[f], (a, b) => a === b);
   // A running balance places a payment in one day's ledger: only from a document that posts it the
   // same day. Cards' balances are signed either way by different sources.

@@ -688,6 +688,12 @@
                 "null"
               ]
             },
+            "appProvider": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "documentDate": {
               "default": null,
               "anyOf": [
@@ -2649,6 +2655,12 @@
                 "null"
               ]
             },
+            "appProvider": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "documentDate": {
               "default": null,
               "anyOf": [
@@ -4559,6 +4571,9 @@
                 "type": "object",
                 "properties": {
                   "institutionName": {
+                    "type": "string"
+                  },
+                  "appProvider": {
                     "type": "string"
                   },
                   "accountName": {

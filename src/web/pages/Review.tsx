@@ -413,6 +413,7 @@ function Review({ id }: { id: string }) {
   const linking: Linking = {
     importId: rec.id,
     views: rec.links,
+    overlaps: rec.overlaps,
     editable: rec.status === 'review',
     // The server keeps the links: take its rows' links into the draft here, keeping unsaved edits.
     onChanged: (r) => setReview((s) => receive(s, r)),

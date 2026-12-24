@@ -5,11 +5,11 @@ import { copyFile, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ACCOUNT_TYPE_META, sideOf, slugify } from '../../shared/accounts';
 import { fallbackPayeeOf, type CategoriseResult } from '../../shared/categorise';
-import type { DraftLinkView, LinkCandidate, Reread } from '../../shared/api';
+import type { DraftLinkView, DraftOverlapView, LinkCandidate, Reread } from '../../shared/api';
 import { CategoryIndex } from '../../shared/categories';
 import { catalogInstitution, findInstitution } from '../../shared/institutions';
-import { today } from '../../shared/dates';
-import { formatMoney } from '../../shared/money';
+import { diffDays, today } from '../../shared/dates';
+import { formatMoney, toMinor } from '../../shared/money';
 import { tidyPlace } from '../../shared/places';
 import { isCancelled, isReinvested, sectionChecks } from '../../shared/review';
 import {
@@ -45,18 +45,19 @@ import { PAYSLIP_ENGINE_VERSION, readPayslipPage } from './payslips';
 import { balanceByYou, commitDraft, reuseNewAccounts } from './commit';
 import { linkTransfers } from '../enrich';
 import { BUILTIN_CSV_PROFILES } from './csv-profiles';
-import { candidateOf, classifyDuplicates, recheckDraft } from './dedup';
+import { candidateOf, classifyDuplicates, recheckDraft, sameTradeFund } from './dedup';
 import { compareReading, newPrinted } from './reread';
 import { CSV_ENGINE_VERSION, csvProblemNotes, findProfile, parseWithProfile, readCsvRows, suggestMapping, withCardSigns } from './csv';
 import { HOLDINGS_CSV_VERSION, parseHoldingsCsv } from './holdings-csv';
 import { INVESTMENT_CSV_VERSION, parseInvestmentCsv } from './investment-csv';
 import { PENSION_CSV_VERSION, parseContributionsCsv, parseFundTradesCsv } from './pension-csv';
 import { decodeTextFile, detectKind, MAX_UPLOAD_BYTES, mediaTypeFor } from './detect';
-import { buildDraft, emptyListDraft, draftIsClean, exportDate, movedTo, rowInAccount, type BatchEvidence, type ChosenAccount } from './draft';
+import { buildDraft, emptyListDraft, draftIsClean, exportDate, fitsStoreAccount, matchBatchRows, movedTo, providerOf, rowInAccount, type BatchEvidence, type ChosenAccount } from './draft';
+import { onlyKind } from './match';
 import { asTransferLeg, checkPlaces, findRow, hasYourLinks, keepLinks, keepLinksAcross, keepYourLinks, linkCandidates, linkedDraft, linkViews, notATransfer, notTwoSides, oppositeAmounts, placesOf, replaceRow, restoreLegs, sameAccount, sectionAccount, withoutLink, yourMatches, type FoundRow, type RowRef, type SectionAccount } from './links';
 import { KeyedLock } from './locks';
 import { assessNovelty, mentionedPayments, type NothingNew } from './novelty';
-import { assessReading, chooseReading, compareReadings, shortModel } from './verify';
+import { assessReading, chooseReading, compareReadings, sameText, shortModel } from './verify';
 import type { EngineResult } from './engines';
 import { normaliseExtraction } from './normalise';
 import { fallbackChoiceOf } from '../agents/run-model';
@@ -142,15 +143,52 @@ export interface Outcomes {
   /** Could not be done, though nothing on them needed a look: each still waits. */
   failed: { id: string; fileName: string; error: string }[];
 }
-export type CommitReadyResult = Outcomes & { committed: string[] };
+export type CommitReadyResult = Outcomes & { committed: string[]; dismissed: string[] };
 export type DismissNothingNewResult = Outcomes & { dismissed: string[] };
 
 const CARD_STYLE_WARNING = 'The amounts were read card style, money out positive: the file is for a credit card, and its purchases and payments only have the right signs that way round.';
 
 /** Screenshots uploaded within this long of each other were uploaded together. */
 const UPLOADED_TOGETHER_MS = 2 * 60_000;
+/** Statements/exports and screenshots uploaded within this long are part of one upload session. */
+const SESSION_UPLOAD_MS = 3 * 60_000;
+/** Max gap (days) between a statement's dates and a follow-on screenshot uploaded in the same session. */
+const SESSION_CONTINUITY_DAYS = 40;
 /** Screenshots taken within this long of each other, on one phone, were taken together. */
 const TAKEN_TOGETHER_MS = 10 * 60_000;
+
+/** The earliest and latest date shown on a document's first section or raw extraction. */
+function dateBoundsOf(record: ImportRecord): { from: string; to: string } | undefined {
+  const dates: string[] = [];
+  const rawAcc = record.extraction.raw?.accounts[0];
+  if (rawAcc) {
+    for (const t of rawAcc.transactions) dates.push(t.date);
+    if (rawAcc.periodStart) dates.push(rawAcc.periodStart);
+    if (rawAcc.periodEnd) dates.push(rawAcc.periodEnd);
+    if (rawAcc.balanceDate) dates.push(rawAcc.balanceDate);
+    if (rawAcc.listShows?.from) dates.push(rawAcc.listShows.from);
+    if (rawAcc.listShows?.to) dates.push(rawAcc.listShows.to);
+  }
+  const sec = record.draft?.sections.find((s) => s.target.mode !== 'skip');
+  if (sec) {
+    for (const t of sec.transactions) dates.push(t.date);
+    if (sec.periodStart) dates.push(sec.periodStart);
+    if (sec.periodEnd) dates.push(sec.periodEnd);
+    if (sec.balanceDate) dates.push(sec.balanceDate);
+  }
+  if (!dates.length && record.document.capturedOn) dates.push(record.document.capturedOn);
+  if (!dates.length) return undefined;
+  dates.sort();
+  return { from: dates[0]!, to: dates.at(-1)! };
+}
+
+/** Two date ranges overlap, or sit within `maxDays` of each other. */
+function spansNear(a: { from: string; to: string } | undefined, b: { from: string; to: string } | undefined, maxDays: number): boolean {
+  if (!a || !b) return true;
+  if (a.from <= b.to && b.from <= a.to) return true;
+  const gap = a.to < b.from ? diffDays(b.from, a.to) : diffDays(a.from, b.to);
+  return gap <= maxDays;
+}
 
 /** Taken and uploaded together, on the same phone (docs/INGESTION.md, "Screenshots taken together"). */
 export function takenTogether(a: ImportRecord, b: ImportRecord): boolean {
@@ -374,13 +412,22 @@ export class ImportService extends EventEmitter {
   /**
    * Drafts you have not edited are drafted again from their readings when the app starts, so what a
    * newer version matches, categorises or checks applies to imports already waiting; after a commit
-   * sets up an account or a job, teaches a job, adds HMRC's records or records an agreement, so they
-   * can match them; and after a proposal you applied changes an account or adds an agreement (an
-   * account linked to the one it carries on from splits a statement waiting). Nothing is read
-   * again, and a draft you saved changes to is left alone.
+   * sets up an account or a job, teaches a job, adds HMRC's records, records an agreement or adds
+   * data to an account another waiting import targets; and after a proposal you applied changes an
+   * account or adds an agreement. Nothing is read again, and a draft you saved changes to is left alone.
    */
-  async redraftWaiting(): Promise<void> {
-    const waiting = [...this.pending.values()].filter((r) => r.status === 'review' && r.draft && r.extraction.raw && !r.draftEditedAt).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  async redraftWaiting(accounts?: ReadonlySet<string>, committed?: ImportRecord): Promise<void> {
+    const committedAt = committed ? Date.parse(committed.createdAt) : NaN;
+    const waiting = [...this.pending.values()]
+      .filter((r) => {
+        if (r.status !== 'review' || !r.draft || !r.extraction.raw || r.draftEditedAt) return false;
+        if (!accounts) return true;
+        if (r.draft.sections.some((s) => s.target.mode === 'existing' && accounts.has(s.target.accountId))) return true;
+        // A waiting unmatched screenshot uploaded beside the document just committed may now match it.
+        if (committed && !committed.document.image && r.document.image && !Number.isNaN(committedAt) && Math.abs(Date.parse(r.createdAt) - committedAt) <= SESSION_UPLOAD_MS) return true;
+        return false;
+      })
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
     for (const r of waiting) {
       try {
         await this.withLinked(r.id, async () => {
@@ -927,12 +974,15 @@ export class ImportService extends EventEmitter {
     const before = linkedDraft(record);
     const { draft, moved } = keepYourLinks(before, fresh, this.pointedAt(record.id));
     const { draft: possible, broken } = this.withPossibleLinks(record, draft);
+    // Keep any notice explaining a transfer link that was taken away on an earlier commit/edit.
+    const linkNotes = (before?.notes ?? []).filter((n) => /: the link was taken away\.$/.test(n) && !possible.notes.includes(n));
+    const next = linkNotes.length ? { ...possible, notes: [...possible.notes, ...linkNotes] } : possible;
     // Its rows are not all where the draft it takes the place of had them (a statement split between
     // two accounts linked since, or an earlier reading's rows): a page still showing that one is told
     // apart, as after another reading.
-    if (record.draft && (record.draftRunId !== undefined || placesOf(record.draft).join() !== placesOf(possible).join())) startRun(record, newRunId());
-    this.noteLegs(record, before, possible);
-    record.draft = possible;
+    if (record.draft && (record.draftRunId !== undefined || placesOf(record.draft).join() !== placesOf(next).join())) startRun(record, newRunId());
+    this.noteLegs(record, before, next);
+    record.draft = next;
     delete record.previousDraft;
     // From the latest reading, whichever the last one was from.
     delete record.draftRunId;
@@ -1685,41 +1735,135 @@ export class ImportService extends EventEmitter {
   }
 
   /**
-   * The account a screenshot taken and uploaded with this one shows, as evidence for matching
-   * (docs/INGESTION.md). The nearest such screenshots before and after it must agree: a batch can
-   * move from one account's screens to another's.
+   * The account another import of the same moment or upload session shows, as evidence for matching
+   * (docs/INGESTION.md):
+   * 1. Screenshots taken and uploaded together on the same phone (nearest before and after must agree).
+   * 2. A statement or export uploaded in the same session, of the same account kind and currency,
+   *    when unique in the session and contiguous in dates (for brandless generic app screens).
+   * 3. Rows pooled across screenshots taken together that match recorded rows of one open account.
    */
   async batchEvidence(record: ImportRecord): Promise<BatchEvidence | undefined> {
-    const at = record.document.capturedAt ? Date.parse(record.document.capturedAt) : NaN;
-    if (Number.isNaN(at) || !record.document.image) return undefined;
+    if (!record.document.image) return undefined;
     const created = Date.parse(record.createdAt);
-    const committed = await Promise.all(
-      this.store.imports.filter((i) => i.mediaType.startsWith('image/') && Math.abs(Date.parse(i.createdAt) - created) <= UPLOADED_TOGETHER_MS).map((i) => this.store.readImport(i.id)),
-    );
-    const shown = [...[...this.pending.values()].filter((r) => r.status === 'review'), ...committed.filter((r): r is ImportRecord => r !== undefined)]
-      .filter((r) => takenTogether(record, r))
-      .flatMap((r) => {
-        const accountId = accountShown(r);
-        return accountId && this.store.account(accountId) ? [{ r, accountId, dt: Date.parse(r.document.capturedAt!) - at }] : [];
+    const at = record.document.capturedAt ? Date.parse(record.document.capturedAt) : NaN;
+    // Tier 1: screenshots taken and uploaded together on the same phone.
+    if (!Number.isNaN(at)) {
+      const committed = await Promise.all(
+        this.store.imports.filter((i) => i.mediaType.startsWith('image/') && Math.abs(Date.parse(i.createdAt) - created) <= UPLOADED_TOGETHER_MS).map((i) => this.store.readImport(i.id)),
+      );
+      const shown = [...[...this.pending.values()].filter((r) => r.status === 'review'), ...committed.filter((r): r is ImportRecord => r !== undefined)]
+        .filter((r) => takenTogether(record, r))
+        .flatMap((r) => {
+          const accountId = accountShown(r);
+          return accountId && this.store.account(accountId) ? [{ r, accountId, dt: Date.parse(r.document.capturedAt!) - at }] : [];
+        });
+      const before = shown.filter((x) => x.dt <= 0).sort((a, b) => b.dt - a.dt)[0];
+      const after = shown.filter((x) => x.dt > 0).sort((a, b) => a.dt - b.dt)[0];
+      if (before && after && before.accountId !== after.accountId) return undefined;
+      const nearest = [before, after].filter((x) => x !== undefined).sort((a, b) => Math.abs(a.dt) - Math.abs(b.dt))[0];
+      if (nearest) {
+        return { accountId: nearest.accountId, importId: nearest.r.id, fileName: nearest.r.document.fileName, minutes: Math.round(-nearest.dt / 60_000), via: 'phone' };
+      }
+    }
+
+    const raw = record.extraction.raw;
+    if (!raw || raw.accounts.length !== 1) return undefined;
+    const acc = raw.accounts[0]!;
+    const detected = {
+      institutionName: providerOf(acc, raw),
+      accountName: acc.accountName ?? undefined,
+      accountType: acc.accountType ?? undefined,
+      last4: acc.last4 ?? undefined,
+      currency: acc.currency ?? undefined,
+    };
+
+    // Tier 2: non-image statement/export uploaded in the same session, for a generic brandless screen.
+    if (detected.accountType && onlyKind(detected) && !Number.isNaN(created)) {
+      const committedDocs = await Promise.all(
+        this.store.imports
+          .filter((i) => !i.mediaType.startsWith('image/') && Math.abs(Date.parse(i.createdAt) - created) <= SESSION_UPLOAD_MS)
+          .map((i) => this.store.readImport(i.id)),
+      );
+      const docs = [...[...this.pending.values()].filter((r) => r.status === 'review' && !r.document.image), ...committedDocs.filter((r): r is ImportRecord => r !== undefined)]
+        .filter((r) => r.id !== record.id && Math.abs(Date.parse(r.createdAt) - created) <= SESSION_UPLOAD_MS)
+        .flatMap((r) => {
+          const accountId = accountShown(r);
+          const account = accountId ? this.store.account(accountId) : undefined;
+          if (!account || account.status === 'closed' || !fitsStoreAccount(this.store, detected, account)) return [];
+          return [{ r, accountId: account.id, dt: created - Date.parse(r.createdAt) }];
+        });
+      const distinct = new Set(docs.map((d) => d.accountId));
+      if (distinct.size === 1) {
+        const myBounds = dateBoundsOf(record);
+        const continuous = docs.filter((d) => spansNear(myBounds, dateBoundsOf(d.r), SESSION_CONTINUITY_DAYS)).sort((a, b) => Math.abs(a.dt) - Math.abs(b.dt))[0];
+        if (continuous) {
+          return {
+            accountId: continuous.accountId,
+            importId: continuous.r.id,
+            fileName: continuous.r.document.fileName,
+            minutes: Math.round(continuous.dt / 60_000),
+            via: 'session',
+          };
+        }
+      }
+    }
+
+    // Tier 3: pool settled transactions across screenshots taken together on the same phone and
+    // match against recorded transactions (`recordedEvidence`), when each screenshot alone has too few.
+    if (!Number.isNaN(at) && !detected.institutionName && !detected.last4) {
+      const peers = [...this.pending.values()].filter((r) => {
+        if (r.id === record.id || r.status !== 'review' || !takenTogether(record, r)) return false;
+        const a = r.extraction.raw?.accounts[0];
+        if (!a || r.extraction.raw!.accounts.length !== 1) return false;
+        if (detected.accountType && a.accountType && a.accountType !== detected.accountType) return false;
+        if (detected.currency && a.currency && a.currency !== detected.currency) return false;
+        return !providerOf(a, r.extraction.raw!) && !a.last4;
       });
-    const before = shown.filter((x) => x.dt <= 0).sort((a, b) => b.dt - a.dt)[0];
-    const after = shown.filter((x) => x.dt > 0).sort((a, b) => a.dt - b.dt)[0];
-    if (before && after && before.accountId !== after.accountId) return undefined;
-    const nearest = [before, after].filter((x) => x !== undefined).sort((a, b) => Math.abs(a.dt) - Math.abs(b.dt))[0];
-    if (!nearest) return undefined;
-    return { accountId: nearest.accountId, importId: nearest.r.id, fileName: nearest.r.document.fileName, minutes: Math.round(-nearest.dt / 60_000) };
+      if (peers.length) {
+        const seenRow = new Set<string>();
+        const pooled = [record, ...peers].flatMap((r) =>
+          (r.extraction.raw?.accounts[0]?.transactions ?? []).filter((t) => {
+            if (t.pending) return false;
+            const k = `${t.date}|${toMinor(t.amount)}|${t.description.toLowerCase()}`;
+            if (seenRow.has(k)) return false;
+            seenRow.add(k);
+            return true;
+          }),
+        );
+        const winner = matchBatchRows(this.store, detected, pooled);
+        if (winner) {
+          return {
+            accountId: winner.accountId,
+            importId: record.id,
+            fileName: record.document.fileName,
+            minutes: 0,
+            via: 'batch-rows',
+            matchedRows: winner.rows,
+          };
+        }
+      }
+    }
+
+    return undefined;
   }
 
   /**
-   * A screenshot was read (or dropped, or its account chosen): the screenshots taken with it that
-   * could use what it shows are drafted again. Never one you have edited.
+   * An import was read (or dropped, or its account chosen): screenshots taken or uploaded with it
+   * that could use what it shows are drafted again. Never one you have edited.
    */
   private async refreshBatch(changed: ImportRecord): Promise<void> {
-    const together = (r: ImportRecord) => this.pending.get(r.id) === r && r.status === 'review' && r.draft && r.extraction.raw && !r.draftEditedAt && takenTogether(changed, r);
+    const changedAt = Date.parse(changed.createdAt);
+    const related = (r: ImportRecord) =>
+      this.pending.get(r.id) === r &&
+      r.status === 'review' &&
+      r.draft &&
+      r.extraction.raw &&
+      !r.draftEditedAt &&
+      (takenTogether(changed, r) || (!changed.document.image && Boolean(r.document.image) && Math.abs(Date.parse(r.createdAt) - changedAt) <= SESSION_UPLOAD_MS));
     for (const r of [...this.pending.values()]) {
-      if (!together(r)) continue;
+      if (!related(r)) continue;
       await this.withLinked(r.id, async () => {
-        if (!together(r) || !r.draft) return;
+        if (!related(r) || !r.draft) return;
         if (!r.draft.batchMatch && r.draft.sections.every((s) => s.target.mode === 'existing')) return;
         const evidence = await this.batchEvidence(r);
         const now = r.draft.batchMatch;
@@ -1797,6 +1941,49 @@ export class ImportService extends EventEmitter {
 
   linkViews(record: ImportRecord): Record<string, DraftLinkView> {
     return linkViews(this.store, this.pending, record);
+  }
+
+  /**
+   * Rows of `record` that also appear on another import waiting for review (same target account or
+   * same screenshot batch, same date and exact amount, matching description, time or fund). Shown
+   * on the review page so overlapping scrolled screenshots are clear before commit.
+   */
+  overlapViews(record: ImportRecord): Record<string, DraftOverlapView[]> {
+    if (!record.draft || record.status !== 'review') return {};
+    const out: Record<string, DraftOverlapView[]> = {};
+    const peers = [...this.pending.values()].filter((r) => r.id !== record.id && r.status === 'review' && r.draft);
+    if (!peers.length) return out;
+    const sectionKey = (s: DraftSection) => (s.target.mode === 'existing' ? `existing:${s.target.accountId}` : s.target.mode === 'new' ? `new:${s.target.account.id}` : undefined);
+    const sameRow = (a: DraftTransaction, b: DraftTransaction) => {
+      if (a.date !== b.date || toMinor(a.amount) !== toMinor(b.amount)) return false;
+      if (sameText(a.description, b.description)) return true;
+      if (a.detail?.time && b.detail?.time && a.detail.time.slice(0, 5) === b.detail.time.slice(0, 5)) return true;
+      if (toMinor(a.amount) % 100 !== 0) {
+        return sameTradeFund(a.description, b.description);
+      }
+      return false;
+    };
+    for (const s of record.draft.sections) {
+      const k = sectionKey(s);
+      for (const other of peers) {
+        const together = takenTogether(record, other);
+        for (const os of other.draft!.sections) {
+          const ok = sectionKey(os);
+          const sameTarget = (k && ok && k === ok) || (together && s.currency === os.currency && (!s.detected.accountType || !os.detected.accountType || s.detected.accountType === os.detected.accountType));
+          if (!sameTarget) continue;
+          for (const t of s.transactions) {
+            if (t.status !== 'new') continue;
+            const match = os.transactions.find((o) => o.status !== 'duplicate' && sameRow(t, o));
+            if (!match) continue;
+            const list = (out[t.key] ??= []);
+            if (!list.some((x) => x.importId === other.id && x.key === match.key)) {
+              list.push({ importId: other.id, fileName: other.document.fileName, key: match.key });
+            }
+          }
+        }
+      }
+    }
+    return out;
   }
 
   /** Change rows of imports waiting for review (several at once, maybe in one import), saving each import once. */
@@ -2014,7 +2201,14 @@ export class ImportService extends EventEmitter {
       // uploaded with the new account's first statement, a P60 beside HMRC's page for the same job),
       // and HMRC's records it added match payslips to their job: drafts you have not edited are matched
       // again, so they are not committed into another account or job, or into a second new one.
-      if (committed.result?.accountsCreated.length || committed.result?.jobs?.length || committed.result?.hmrcAdded || committed.result?.agreementsAdded) await this.redraftWaiting();
+      // Likewise, committing transactions/balances/holdings into an account refreshes unedited waiting
+      // imports targeting that account so overlapping rows immediately reflect what is now stored.
+      const touchedAccounts = new Set((committed.result?.sections ?? []).map((s) => s.accountId));
+      if (committed.result?.accountsCreated.length || committed.result?.jobs?.length || committed.result?.hmrcAdded || committed.result?.agreementsAdded) {
+        await this.redraftWaiting();
+      } else if (touchedAccounts.size) {
+        await this.redraftWaiting(touchedAccounts, committed);
+      }
       // Funds on it become instruments. The import is committed whatever happens here: the app
       // records any it missed when it next starts.
       if (committed.result?.holdingsAdded) {
@@ -2528,11 +2722,12 @@ export class ImportService extends EventEmitter {
   }
 
   /**
-   * Commit every import that needs no look, one after another. One that cannot be committed stops
-   * none of the others: what was committed, what was left for you and what failed are all said.
+   * Commit every import that needs no look, one after another, and file any remaining imports that
+   * add nothing new once everything covering them is recorded. One that cannot be committed stops
+   * none of the others: what was committed, filed, left for you and failed are all said.
    */
   async commitReady(): Promise<CommitReadyResult> {
-    const out: CommitReadyResult = { committed: [], skipped: [], failed: [] };
+    const out: CommitReadyResult = { committed: [], dismissed: [], skipped: [], failed: [] };
     for (const record of this.listPending()) {
       if (this.pending.get(record.id) !== record || record.status !== 'review') continue;
       await this.outcome(record, out, async () => {
@@ -2544,6 +2739,20 @@ export class ImportService extends EventEmitter {
         }
         await this.commit(record.id, undefined, { revision: record.revision ?? 0 });
         out.committed.push(record.id);
+      });
+    }
+    // File imports that add nothing new when everything covering them is already stored (never one
+    // covered only by another import still waiting for review).
+    const afterNovelty = this.novelty();
+    for (const [id, info] of afterNovelty) {
+      if (info.coveredBy.length > 0) continue;
+      const record = this.pending.get(id);
+      if (!record || record.status !== 'review') continue;
+      const skipIdx = out.skipped.findIndex((s) => s.id === id);
+      await this.outcome(record, out, async () => {
+        await this.dismiss(id, { revision: record.revision ?? 0 });
+        if (skipIdx >= 0) out.skipped.splice(skipIdx, 1);
+        out.dismissed.push(id);
       });
     }
     return out;

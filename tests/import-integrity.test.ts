@@ -1081,13 +1081,17 @@ describe('imports waiting, when several things happen at once', () => {
     };
     const out = await svc.commitReady();
     expect(out.committed).toHaveLength(1);
-    expect(out.skipped).toEqual([{ id: [x, y].find((id) => id !== out.committed[0]), reasons: ['nothing new'] }]);
+    const other = [x, y].find((id) => id !== out.committed[0])!;
+    // The second becomes nothing new once the first commits, and Commit all ready files it automatically.
+    expect(out.dismissed).toEqual([other]);
+    expect(out.skipped).toEqual([]);
     svc.novelty = asked;
     // One whose file has gone is not filed, and says so; the others are.
+    const w = await waiting(same, 'current');
     const z = await waiting(same, 'current');
     await start();
     const left = svc.listPending().map((r) => r.id);
-    expect(left).toHaveLength(2);
+    expect(left).toEqual(expect.arrayContaining([w, z]));
     await rm(work.filePath(of(z).document));
     expect(await svc.dismissNothingNew()).toEqual({ dismissed: left.filter((id) => id !== z), skipped: [], failed: [{ id: z, fileName: of(z).document.fileName, error: expect.stringMatching(/file is missing from the work area/) as string }] });
   });

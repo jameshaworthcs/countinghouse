@@ -85,16 +85,33 @@ export interface ChosenAccount {
   rows: readonly Pick<DraftTransaction, 'key' | 'date' | 'amount' | 'description'>[];
 }
 
-/** Another screenshot of the same moment, on the same phone, that shows which account it is. */
+/** Another import of the same moment or upload session that shows which account this screen is of. */
 export interface BatchEvidence {
   accountId: string;
   importId: string;
   fileName: string;
-  /** Whole minutes from that screenshot to this one: negative when this one was taken first. */
+  /** Whole minutes from that import to this one: negative when this one came first. */
   minutes: number;
+  /**
+   * How it was linked:
+   * - `phone` (default): screenshots taken and uploaded together on the same phone;
+   * - `session`: a statement or export uploaded in the same session, of the same kind and dates;
+   * - `batch-rows`: rows pooled across screenshots taken together match recorded rows of this account.
+   */
+  via?: 'phone' | 'session' | 'batch-rows' | undefined;
+  /** For `batch-rows`: how many rows across the batch matched this account. */
+  matchedRows?: number | undefined;
 }
 
 function batchReason(b: BatchEvidence, account: Account): string {
+  if (b.via === 'session') {
+    const when = b.minutes === 0 ? 'beside' : `${Math.abs(b.minutes)} minute${Math.abs(b.minutes) === 1 ? '' : 's'} ${b.minutes > 0 ? 'after' : 'before'}`;
+    return `Nothing on this screen names the account. It was uploaded ${when} ${b.fileName}, which shows ${account.name}, and continues its dates`;
+  }
+  if (b.via === 'batch-rows') {
+    const n = b.matchedRows ?? 2;
+    return `Nothing on this screen names the account. ${n} rows across the screenshots taken with this one are already recorded in ${account.name}`;
+  }
   const when = b.minutes === 0 ? 'within a minute of' : `${Math.abs(b.minutes)} minute${Math.abs(b.minutes) === 1 ? '' : 's'} ${b.minutes > 0 ? 'after' : 'before'}`;
   return `Nothing on this screen names the account. It was taken ${when} ${b.fileName}, which shows ${account.name}, on the same phone, and uploaded with it`;
 }
@@ -405,6 +422,32 @@ export function emptyListDraft(store: Store, draft: Draft, extraction: Extractio
   return only([{ ...verified, ...(s!.coversFrom ? { coversFrom: s!.coversFrom } : {}), ...(s!.coversTo ? { coversTo: s!.coversTo } : {}) }]);
 }
 
+/** Could `detected` belong to `account`, using all institutions (personal and company)? */
+export function fitsStoreAccount(store: Store, detected: Detected, account: Account): boolean {
+  return fitsAccount(detected, account, store.allInstitutions);
+}
+
+/**
+ * Pool settled rows from screenshots taken together and check whether they match a single open
+ * account in `store` (`recordedEvidence`). Returns the winning account and matched row count, or
+ * undefined if ambiguous or fewer than 2 rows (and no running-balance match).
+ */
+export function matchBatchRows(store: Store, detected: Detected, pooled: readonly Pick<ExtractedAccount['transactions'][number], 'date' | 'amount' | 'balanceAfter' | 'pending'>[]): { accountId: string; rows: number } | undefined {
+  if (pooled.length < 2) return undefined;
+  const byAmount = new Map<number, Transaction[]>();
+  for (const t of store.allTransactions()) {
+    const k = Math.abs(toMinor(t.amount));
+    (byAmount.get(k) ?? byAmount.set(k, []).get(k)!).push(t);
+  }
+  const ev = recordedEvidence(store, { transactions: pooled as ExtractedAccount['transactions'], openingBalance: null, periodStart: null }, byAmount);
+  const matching = [...ev.entries()].flatMap(([accountId, e]) => {
+    const account = store.account(accountId);
+    if (!account || account.status === 'closed' || !fitsAccount(detected, account, store.allInstitutions)) return [];
+    return e.balances > 0 || e.rows >= 2 ? [{ accountId, rows: e.rows }] : [];
+  });
+  return matching.length === 1 ? matching[0] : undefined;
+}
+
 export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
   const { store } = ctx;
   const { extraction, notPrinted, inDoubt } = withPrintedNumbers(read, ctx.pageText, ctx.otherReadings);
@@ -486,8 +529,10 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     const typeFromRows: AccountType | undefined = !acc.accountType && acc.transactions.some((t) => LISA_ROW.test(t.description)) ? 'lisa' : undefined;
     const named = acc.institutionName ?? extraction.institutionName ?? undefined;
     const provider0 = providerOf(acc, extraction);
+    const appProvider = !provider0 && liveView && extraction.appProvider ? extraction.appProvider : undefined;
     const detected: Detected = {
       institutionName: provider0,
+      ...(appProvider ? { appProvider } : {}),
       accountName: holdingDetail ? undefined : (acc.accountName ?? undefined),
       accountType: acc.accountType ?? typeFromRows,
       last4: acc.last4 ?? undefined,
@@ -848,6 +893,18 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     if (!periodShown && acc.periodStart && acc.periodEnd) notes.push(`${detected.accountName ?? 'An account'}: no rows or opening balance for ${formatDate(acc.periodStart)} to ${formatDate(acc.periodEnd)}, so those days are not counted as covered.`);
     const printed = grounder?.account(acc, currency);
     const page = printed?.sourcePage ?? transactions.find((t) => t.sourcePage !== undefined)?.sourcePage;
+    // A market account's trades/orders tab lists only buys, sells and reinvested distributions (never
+    // fees, bonuses or deposits), so it must not claim full cash-ledger coverage over its date range.
+    const tradesOnly =
+      Boolean(acc.tradesOnly) ||
+      Boolean(
+        liveView &&
+          !cashLedger &&
+          ACCOUNT_TYPE_META[targetType].balanceMode === 'market' &&
+          transactions.length > 0 &&
+          transactions.every((t) => t.category === 'trade' || isReinvested(t)) &&
+          (transactions.some(isReinvested) || existingForAccount.some((t) => t.balanceAfter !== undefined || (t.category !== undefined && t.category !== 'trade'))),
+      );
     const section: DraftSection = {
       key: `s${si}`,
       detected: Object.fromEntries(Object.entries(detected).filter(([, v]) => v !== undefined)),
@@ -885,7 +942,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       recordHoldings: holdings.length > 0,
       transactions,
       holdings,
-      ...(acc.tradesOnly ? { tradesOnly: true } : {}),
+      ...(tradesOnly ? { tradesOnly: true } : {}),
       ...(cashLedger ? { cashLedger: true } : {}),
       ...(holdingsPartial ? { holdingsPartial: true } : {}),
       ...(extraCopies.length ? { extraCopies } : {}),
@@ -896,7 +953,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       ...(acc.periodStart && periodShown ? { periodStart: acc.periodStart } : {}),
       ...(acc.periodEnd && periodShown ? { periodEnd: acc.periodEnd } : {}),
       // A statement split between two linked accounts covers each part's own rows.
-      ...(split || acc.tradesOnly ? {} : coverageBeyondRows(extraction, acc, ctx.document, ctx.uploadedOn)),
+      ...(split || tradesOnly ? {} : coverageBeyondRows(extraction, acc, ctx.document, ctx.uploadedOn)),
       ...(opening !== undefined ? { openingBalance: opening } : acc.openingBalance !== null ? { openingBalance: acc.openingBalance } : {}),
       ...(acc.availableBalance !== null ? { availableBalance: acc.availableBalance } : {}),
       ...(acc.creditLimit !== null ? { creditLimit: acc.creditLimit } : {}),

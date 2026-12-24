@@ -56,8 +56,8 @@ export const EVAL_PASSES: readonly EvalPass[] = [
  * and each version is changed there; tests/eval-harnesses.test.ts fails until it is changed here with it.
  */
 const PROMPTS: Partial<Record<TaskKind, string | { usual: string; everything: string }>> = {
-  'read-document': { usual: 'extract-13', everything: 'extract-18' },
-  'check-reading': { usual: 'extract-13', everything: 'extract-18' },
+  'read-document': { usual: 'extract-14', everything: 'extract-19' },
+  'check-reading': { usual: 'extract-14', everything: 'extract-19' },
   ask: ASK_PROMPT_VERSION,
   'monthly-review': 'monthly-review-9',
   'suggest-categories': 'suggest-categories-1',

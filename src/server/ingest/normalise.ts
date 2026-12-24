@@ -304,6 +304,10 @@ export function normaliseExtraction(raw: unknown): { extraction: Extraction; war
   if (Array.isArray(fixed.figures)) {
     fixed.figures = (fixed.figures as Record<string, unknown>[]).filter((f) => typeof f.amount === 'number' && typeof f.kind === 'string');
   }
+  if (typeof fixed.appProvider === 'string') {
+    const trimmed = fixed.appProvider.trim();
+    fixed.appProvider = trimmed && !fixed.institutionName ? trimmed : null;
+  }
   readEverything(fixed, (raw ?? {}) as Record<string, unknown>, warnings);
   const parsed = ExtractionSchema.safeParse(fixed);
   if (!parsed.success) throw new Error(`Extraction did not match the expected shape: ${formatZodError(parsed.error)}`);

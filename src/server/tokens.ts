@@ -77,6 +77,7 @@ export function requiredScope(method: string, pathname: string): TokenScope | nu
   if (p === '/api/tokens' || p.startsWith('/api/tokens/') || p.startsWith('/api/auth/')) return null;
   if (method === 'GET' || method === 'HEAD') return 'read';
   const routes: [string, RegExp, TokenScope][] = [
+    ['POST', /^\/api\/imports\/redraft-waiting$/, 'imports'],
     ['POST', /^\/api\/imports\/imp_[0-9a-z_]+\/(reprocess|refresh|hint)$/, 'imports'],
     ['PUT', /^\/api\/imports\/imp_[0-9a-z_]+\/draft$/, 'imports'],
     ['POST', /^\/api\/imports\/imp_[0-9a-z_]+\/rows\/[0-9a-z-]+\/link$/, 'imports'],

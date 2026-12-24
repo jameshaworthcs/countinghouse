@@ -2481,6 +2481,12 @@ export type PrintedValue = z.infer<typeof PrintedValueSchema>;
 export const ExtractionSchema = z.object({
   documentType: z.enum(EXTRACTION_DOC_TYPES).default('other'),
   institutionName: z.string().nullable().default(null),
+  /**
+   * Provider recognised solely from an app screenshot's interface when no provider is printed in
+   * text (extract-14/19). Kept apart from `institutionName`: used only to disambiguate existing
+   * accounts, never to create a new account or override printed text.
+   */
+  appProvider: z.string().nullable().optional(),
   /** Date printed on the document / screenshot, if any. */
   documentDate: ISODateSchema.nullable().default(null),
   accounts: z.array(ExtractedAccountSchema).default([]),
@@ -2626,6 +2632,7 @@ export const DraftSectionSchema = z.object({
   key: z.string(),
   detected: z.object({
     institutionName: z.string().optional(),
+    appProvider: z.string().optional(),
     accountName: z.string().optional(),
     accountType: AccountTypeSchema.optional(),
     last4: z.string().optional(),

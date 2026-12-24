@@ -11,8 +11,10 @@ import type { Store } from '../store';
 import { complement, coveredIntervals, wouldCover, type Interval } from '../analytics/coverage';
 import { sectionSpan } from '../../shared/coverage';
 import { addsAnything, detailToAdd, stillAdds, type DetailFields } from '../../shared/detail';
+import { isPartFilled } from '../../shared/feeds';
+import { isCancelled, isReinvested } from '../../shared/review';
 import { hasNumberInDoubt } from './account-number';
-import { candidateOf, classifyDuplicates, type DedupResult } from './dedup';
+import { candidateOf, classifyDuplicates, DIFFERENT_WORDS_FROM, sameTradeFund, similarity, type DedupResult } from './dedup';
 import { sameHolding } from './match';
 import { isEmptySection, sameMoney, sameText } from './verify';
 import { hmrcId, payslipId } from '../ids';
@@ -32,6 +34,8 @@ type BalanceField = (typeof BALANCE_FIELDS)[number];
 type Fact =
   // `adds`: what the row fills in on the payment it matches (shared/detail.ts).
   | { kind: 'row'; account: string; date: string; amount: number; description: string; adds?: DetailFields }
+  // A non-cash or cancelled row auto-excluded by the draft (reinvested accumulation distribution, cancelled order, Space move).
+  | { kind: 'non-movement'; reason: 'reinvested' | 'cancelled' | 'internal' }
   | { kind: 'balance'; account: string; date: string; values: Partial<Record<BalanceField, number>> }
   // An account's terms on a day (its rates, limit and minimum payment): kept whether or not its balance is.
   | { kind: 'terms'; account: string; date: string; terms: TermsContent }
@@ -71,10 +75,26 @@ function factsOf(record: ImportRecord, store: Store, covered: (accountId: string
     const stored = s.target.mode === 'existing' ? s.target.accountId : undefined;
     // Rows: checked against what is stored now, which may be more than when the draft was built.
     const dups: DedupResult[] = stored ? classifyDuplicates(s.transactions.map(candidateOf), others(store.transactions(stored))) : s.transactions.map(() => ({ status: 'new' as const }));
-    // Every row the document offers counts, ticked or not, pending or not: leaving one out is a
-    // choice to make on the review page, not a reason to call the document empty. A row already
-    // recorded that fills in some of the record's details is something to record too.
+    // Every real movement the document offers counts, ticked or not, pending or not: leaving one out is
+    // a choice to make on the review page, not a reason to call the document empty. Intrinsically
+    // non-cash / non-movement rows auto-excluded by the draft (reinvested accumulation distributions,
+    // cancelled orders, partial fills, internal Space moves) are recorded as already accounted for so
+    // a trades tab holding only them (or already-imported trades beside them) can be filed as nothing new.
     s.transactions.forEach((t, i) => {
+      if (!t.include && !t.duplicateOf) {
+        if (isReinvested(t)) {
+          out.push({ fact: { kind: 'non-movement', reason: 'reinvested' }, stored: true });
+          return;
+        }
+        if (isCancelled(t) || isPartFilled(t.detail?.attributes)) {
+          out.push({ fact: { kind: 'non-movement', reason: 'cancelled' }, stored: true });
+          return;
+        }
+        if (t.insideAccount) {
+          out.push({ fact: { kind: 'non-movement', reason: 'internal' }, stored: true });
+          return;
+        }
+      }
       const dup = dups[i]!;
       const recorded = dup.status === 'duplicate' && dup.duplicateOf && !dup.sum ? store.transaction(dup.duplicateOf) : undefined;
       const found = recorded ? detailToAdd(t, recorded) : undefined;
@@ -179,9 +199,19 @@ function addsNoMore(fresh: DetailFields | undefined, known: DetailFields | undef
   return !fresh || JSON.stringify(stillAdds(known ?? {}, fresh)) === JSON.stringify(fresh);
 }
 
+/** Two pending rows on the same account, day and exact amount that describe the same movement. */
+function samePendingRow(a: Extract<Fact, { kind: 'row' }>, b: Extract<Fact, { kind: 'row' }>): boolean {
+  if (a.account !== b.account || a.date !== b.date || !sameMoney(a.amount, b.amount)) return false;
+  if (sameText(a.description, b.description)) return true;
+  if (toMinor(a.amount) % 100 === 0) return false;
+  const sim = similarity(a.description, b.description);
+  const large = Math.abs(toMinor(a.amount)) >= DIFFERENT_WORDS_FROM * 100;
+  return (large && sim >= 0.4) || sameTradeFund(a.description, b.description);
+}
+
 /** Does `k`, a fact another import will record, record `f` too? */
 function covers(k: Fact, f: Fact): boolean {
-  if (k.kind === 'row' && f.kind === 'row') return k.account === f.account && k.date === f.date && sameMoney(k.amount, f.amount) && sameText(k.description, f.description) && addsNoMore(f.adds, k.adds);
+  if (k.kind === 'row' && f.kind === 'row') return samePendingRow(k, f) && addsNoMore(f.adds, k.adds);
   if (k.kind === 'balance' && f.kind === 'balance') return k.account === f.account && k.date === f.date && BALANCE_FIELDS.every((x) => f.values[x] === undefined || sameMoney(f.values[x], k.values[x]));
   if (k.kind === 'holding' && f.kind === 'holding') return k.account === f.account && k.date === f.date && holdingKnown(f.holding, k.holding);
   if (k.kind === 'terms' && f.kind === 'terms') return k.account === f.account && k.date === f.date && sameTerms(k.terms, f.terms);
@@ -222,6 +252,12 @@ function describe(facts: { fact: Fact; where: string }[]): string {
     if (kind === 'row') {
       const detail = list.some((f) => f.kind === 'row' && f.adds) && where !== 'stored' ? ', with the details it adds' : '';
       return `${list.length === 1 ? 'its transaction is' : `its ${plural(list.length, 'transaction')} are`} ${where === 'stored' ? 'already imported' : place}${detail}`;
+    }
+    if (kind === 'non-movement') {
+      const first = list[0] as Extract<Fact, { kind: 'non-movement' }>;
+      if (first.reason === 'reinvested') return list.length === 1 ? 'its reinvested distribution stays inside the fund' : `its ${list.length} reinvested distributions stay inside the fund`;
+      if (first.reason === 'cancelled') return list.length === 1 ? 'its cancelled row is not a movement' : `its ${list.length} cancelled rows are not movements`;
+      return list.length === 1 ? 'its internal Space move stays inside the account' : `its ${list.length} internal Space moves stay inside the account`;
     }
     if (kind === 'holding') return `${list.length === 1 ? 'its holding is' : `its ${plural(list.length, 'holding')} are`} ${place}`;
     if (kind === 'terms') return `${list.length === 1 ? 'its terms (rates and limit) are' : `its terms for ${plural(list.length, 'account')} are`} ${place}`;

@@ -144,7 +144,7 @@ describe('when a screenshot was taken', () => {
 
 describe('the reader: views that are not the account’s movements', () => {
   it('no longer teaches that prizes go to another account, and says a list is not movements', () => {
-    expect(PROMPT_VERSION).toBe('extract-13');
+    expect(PROMPT_VERSION).toBe('extract-14');
     expect(SYSTEM_PROMPT).not.toMatch(/paid to a bank account/i);
     expect(SYSTEM_PROMPT).toMatch(/never where money went/);
     expect(SYSTEM_PROMPT).toMatch(/Premium Bond numbers[^.]*are not holdings/);
@@ -358,16 +358,18 @@ describe('rows another import recorded meanwhile', () => {
     work = new WorkArea(path.join(dir, 'work'));
   });
 
-  it('two scrolled screens of one list share a row: it is recorded once, and the second says so', async () => {
+  it('two scrolled screens of one list share a row: it is recorded once, and the waiting screen refreshes immediately', async () => {
     // The bottom row of the first is the first of three on 2 December on the second.
     const top = await make(tab([prize('2026-01-05', 100), prize('2025-12-02', 25)]), '2026-09-29T22:06:27+01:00');
     const next = await make(tab([prize('2025-12-02', 25), prize('2025-12-02', 25), prize('2025-12-02', 100), prize('2025-11-04', 50)]), '2026-09-29T22:06:32+01:00');
     await start();
     await svc.commit(top);
+    // Waiting screen on the same account is refreshed immediately: the shared row is already marked duplicate.
+    const refreshed = svc.getPending(next)!.draft!.sections[0]!.transactions;
+    expect(refreshed.filter((t) => t.status === 'duplicate')).toHaveLength(1);
     const committed = await svc.commit(next);
     expect(stored()).toEqual(['2025-11-04 50', '2025-12-02 100', '2025-12-02 25', '2025-12-02 25', '2026-01-05 100']);
     expect(committed.result).toMatchObject({ transactionsAdded: 3, transactionsSkipped: 1 });
-    expect(committed.draft!.notes.at(-1)).toMatch(/^1 row was already recorded when this was committed/);
   });
 
   it('a section you pointed at an account is checked against that account’s rows', async () => {
@@ -425,10 +427,10 @@ describe('rows another import recorded meanwhile', () => {
     const b = await make(tab([{ date: '2026-06-03', description: 'Auto prize reinvestment June', amount: 25 }], { accountName: 'Premium Bonds' }), '2026-09-29T22:06:27+01:00');
     await start();
     await svc.commit(a);
-    expect(svc.getPending(b)!.draft!.sections[0]!.transactions[0]!.status).toBe('new');
-    expect((await svc.commitReady()).skipped).toEqual([{ id: b, reasons: ['possible duplicates to check'] }]);
+    // Unedited waiting draft on the same account is refreshed immediately, marking the fuzzy match.
     const marked = svc.getPending(b)!.draft!.sections[0]!.transactions[0]!;
     expect(marked).toMatchObject({ status: 'possible_duplicate', include: false });
+    expect((await svc.commitReady()).skipped).toEqual([{ id: b, reasons: ['possible duplicates to check'] }]);
     await expect(svc.commit(b)).resolves.toMatchObject({ status: 'committed', result: { transactionsAdded: 0 } });
     // Had you ticked it again, it would be yours to keep.
   });

@@ -9,6 +9,8 @@ import type { Account, AccountType, Holding, Institution, NewAccountInput } from
 
 export interface Detected {
   institutionName?: string | undefined;
+  /** Provider recognised from screenshot UI chrome alone: only disambiguates existing accounts. */
+  appProvider?: string | undefined;
   accountName?: string | undefined;
   accountType?: AccountType | undefined;
   last4?: string | undefined;
@@ -82,9 +84,21 @@ export function identifies(detected: Detected): boolean {
   return Boolean(detected.institutionName || detected.accountName || detected.accountType || detected.last4 || detected.holdings?.length);
 }
 
-/** The screen says only what kind of account it is: no provider, name, number or holdings. */
+/** Does `name` say nothing beyond the account type's own generic label ("Credit card", "Savings account")? */
+export function isGenericAccountName(name: string | undefined, type: AccountType | undefined): boolean {
+  if (!name?.trim()) return true;
+  if (!type) return false;
+  const tokensOf = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 2 && w !== 'and');
+  const nameTokens = tokensOf(name);
+  if (!nameTokens.length) return true;
+  const meta = ACCOUNT_TYPE_META[type];
+  const allowed = new Set([...tokensOf(meta.label), ...tokensOf(meta.shortLabel), 'account']);
+  return nameTokens.every((w) => allowed.has(w));
+}
+
+/** The screen says only what kind of account it is: no provider, distinguishing name, number or holdings. */
 export function onlyKind(detected: Detected): boolean {
-  return Boolean(detected.accountType) && !detected.institutionName && !detected.accountName && !detected.last4 && !detected.holdings?.length;
+  return Boolean(detected.accountType) && !detected.institutionName && isGenericAccountName(detected.accountName, detected.accountType) && !detected.last4 && !detected.holdings?.length;
 }
 
 /**
@@ -127,6 +141,8 @@ function words(s: string | undefined): Set<string> {
 
 export function matchAccount(detected: Detected, accounts: Account[], institutions: Institution[], hintAccountId?: string, held?: Map<string, Pick<Holding, 'name' | 'isin' | 'ticker'>[]>): AccountMatch {
   const inst = findInstitution(detected.institutionName) ?? findInstitution(detected.accountName);
+  // Visual app cue: only when no provider was printed in text, and only to disambiguate existing open accounts.
+  const visualInst = !inst ? findInstitution(detected.appProvider) : undefined;
   let best: AccountMatch = { score: 0, reason: 'No existing account looked like this one' };
   // Accounts scoring the same as the best, with their reasons: a tie is not a match.
   let level: { account: Account; reasons: string[] }[] = [];
@@ -134,6 +150,7 @@ export function matchAccount(detected: Detected, accounts: Account[], institutio
   const ofType = detected.accountType ? accounts.filter((a) => a.status !== 'closed' && a.type === detected.accountType).length : 0;
   // A scrolled screen may name only the provider: being your only open account there is evidence.
   const atProvider = inst ? accounts.filter((a) => a.status !== 'closed' && a.institutionId === inst.id).length : 0;
+  const atVisual = visualInst ? accounts.filter((a) => a.status !== 'closed' && a.institutionId === visualInst.id).length : 0;
   for (const a of accounts) {
     // A director's loan takes no document: its movements are the payments you mark.
     if (ACCOUNT_TYPE_META[a.type].derived) continue;
@@ -167,6 +184,10 @@ export function matchAccount(detected: Detected, accounts: Account[], institutio
     } else if (detected.institutionName && instName && words(detected.institutionName).size && [...words(detected.institutionName)].some((w) => words(instName).has(w))) {
       score += 20;
       reasons.push(`provider (${instName})`);
+    } else if (visualInst && accountInst === visualInst.id && a.status !== 'closed' && (detected.accountType === a.type || (!detected.accountType && atVisual === 1))) {
+      // Disambiguation only: never penalises other accounts and never creates a new one.
+      score += 25;
+      reasons.push(`${visualInst.name} app`);
     }
     if (detected.accountType) {
       if (detected.accountType === a.type) {

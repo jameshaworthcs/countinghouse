@@ -39,6 +39,7 @@
 
 import { addDays, diffDays, formatDate } from '../../shared/dates';
 import { exchangeTicker, isApiOrder, orderNumberOf, otherOrdersOf } from '../../shared/feeds';
+import { likeFundName } from '../../shared/funds';
 import { descriptionKey, saysNothing } from '../../shared/merchants';
 import { formatMoney, toMinor } from '../../shared/money';
 import type { Draft, DraftTransaction, ExtraCopy, Transaction } from '../../shared/schema';
@@ -175,6 +176,19 @@ export function similarity(a: string, b: string): number {
   return (2 * common) / (ta.size + tb.size);
 }
 
+/** Strip leading trade verb + unit count ("Purchase 106.473 ", "Sale 2 ") to compare the underlying fund name. */
+const TRADE_LEAD = /^\s*(?:purchase|buy|bought|sale|sell|sold)\s+(?:[\d,.]+\s+)?/i;
+/** Words indicating a fund or security description rather than an everyday retail merchant. */
+const FUND_CUE = /\b(?:fund|index|etf|ucits|trust|accumulation|acc|equity|bond|gilt|tracker|vanguard|ishares|hsbc\s+ftse|l\s*&\s*g|legal\s*&\s*general|fidelity|spdr|invesco|blackrock|lifestrategy)\b/i;
+/** Two trade descriptions that name the same fund ("Sale 2 Example Equity Index (UK) D Acc" vs "Example Equity Index Fund (UK) D Acc"). */
+export function sameTradeFund(a: string, b: string): boolean {
+  if (!(TRADE_LEAD.test(a) || TRADE_LEAD.test(b) || (FUND_CUE.test(a) && FUND_CUE.test(b)))) return false;
+  const clean = (s: string) => s.replace(TRADE_LEAD, '').replace(/\bL\s*&\s*G\b/gi, 'Legal & General').trim();
+  const [fa, fb] = [clean(a), clean(b)];
+  if (!fa || !fb) return false;
+  return likeFundName(fa, fb);
+}
+
 /** `sums`: the document is not a list of transactions, so a row may restate several (step 5). */
 export function classifyDuplicates(incoming: DedupCandidate[], existing: Transaction[], fuzzyDays = 3, opts: { sums?: boolean } = {}): DedupResult[] {
   const results: DedupResult[] = incoming.map(() => ({ status: 'new' }));
@@ -266,18 +280,23 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
     }
   });
 
-  // 3c. The same day, the same amount with pence (from £20) and like words, where each side has only
-  // that one row of that day and amount: a statement or export and an app's screen of one payment,
-  // each worded and timed its own way ("To Example Lettings" at 01:06, "Example Lettings - REF" at
-  // 01:07). Two such payments on one day would be two rows on at least one side, and are left to step 4.
+  // 3c. The same day, the same amount with pence and like words, where each side has only that one
+  // row of that day and amount: a statement or export and an app's screen of one payment, worded and
+  // timed differently ("To Example Lettings" at 01:06, "Example Lettings - REF" at 01:07), or an
+  // investment app's trades tab alongside its cash ledger ("Example Equity Index Fund (UK) D Acc"
+  // vs "Sale 2 Example Equity Index (UK) D Acc"). Below £20, requires the same fund name so
   const incomingAlike = (c: DedupCandidate) => incoming.filter((x, j) => results[j]!.status === 'new' && toMinor(x.amount) === toMinor(c.amount) && shareDay(x, c)).length;
   const storedAlike = (c: DedupCandidate) => existing.filter((x) => !used.has(x.id) && toMinor(x.amount) === toMinor(c.amount) && shareDay(c, x));
   incoming.forEach((c, i) => {
-    if (results[i]!.status !== 'new' || toMinor(c.amount) % 100 === 0 || Math.abs(toMinor(c.amount)) < DIFFERENT_WORDS_FROM * 100) return;
+    if (results[i]!.status !== 'new' || toMinor(c.amount) % 100 === 0) return;
     if (incomingAlike(c) !== 1) return;
     const same = storedAlike(c);
     const t = same.length === 1 ? same[0]! : undefined;
-    if (!t || conflictingIds(c, t) || otherBalance(c, t) || saysNothing(t.description) || saysNothing(c.description) || similarity(t.description, c.description) < 0.4) return;
+    if (!t || conflictingIds(c, t) || otherBalance(c, t) || saysNothing(t.description) || saysNothing(c.description)) return;
+    const sim = similarity(t.description, c.description);
+    const large = Math.abs(toMinor(c.amount)) >= DIFFERENT_WORDS_FROM * 100;
+    const alike = (large && sim >= 0.4) || sameTradeFund(t.description, c.description);
+    if (!alike) return;
     used.add(t.id);
     results[i] = { status: 'duplicate', duplicateOf: t.id, reason: 'Same date and amount, alike in words, and the only one of that day and amount' };
   });

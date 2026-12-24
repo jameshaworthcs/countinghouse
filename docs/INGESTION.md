@@ -364,11 +364,12 @@ is paid ([FORMULAS.md §17](FORMULAS.md), "Earned pay").
   stays in `figures.jsonl` and no longer counts. The draft says what it replaces, and is held back
   from "Commit all ready".
 
-### Reading everything (`extract-18`)
+### Reading everything (`extract-19`)
 
 The reader keeps every value a document prints when **Read everything a document prints** is on
 (Settings → Models & import; `settings.extraction.readEverything`). With it off, readings are
-`extract-13`, which keeps printed values only for an annual summary's headline totals. The gov.uk pages and payslip layouts read on this machine (above) are read in full
+`extract-14`, which keeps printed values only for an annual summary's headline totals (and adds
+`appProvider` for brandless app screenshots). The gov.uk pages and payslip layouts read on this machine (above) are read in full
 either way. Six rules are added to the prompt (`prompt.ts`), each with its part of the schema:
 
 - **20. Payslips in full**, as the local readers keep them (`payslips.jsonl`): every payment and
@@ -803,9 +804,16 @@ the page shows it, and committing that is your answer. Nothing committed changes
   - Premium Bonds are the exception. A person can hold only one, so a Premium Bonds screen is your
     Premium Bonds unless it shows another number, provider or name. Only NS&I issues them, so a new
     Premium Bonds account gets NS&I as its provider.
-  - A screen that shows only what kind of account it is (a scrolled list of a LISA's rows) is
-    one of your accounts of that kind, never a new one. The section waits for you to choose, and
-    offers your only account of that kind in one click.
+  - A screen that shows only what kind of account it is (a scrolled list of a LISA's rows, or a
+    generic heading like "Credit card" or "Current account" that adds nothing beyond the account
+    kind) is one of your accounts of that kind, never a new one (`onlyKind`). The section waits for
+    you to choose, and offers your only account of that kind in one click.
+  - **App interface recognition (`appProvider`, `extract-14` / `extract-19`).** When a screenshot
+    prints no provider in text, the reader may report a known UK provider recognised unmistakably
+    from the app's own interface chrome in `appProvider`, kept separate from printed
+    `institutionName`. It is disambiguation-only: it boosts an existing open account of that kind at
+    that provider, never overrides printed text or an account number, never breaks a tie between two
+    open accounts of that kind there, and never creates a new account.
   - A screen naming only the provider (a scrolled app screen) matches your only open account
     there.
   - **A provider taken from the accounts beside it.** One bank's list of its accounts ("Banking
@@ -849,24 +857,28 @@ the page shows it, and committing that is your answer. Nothing committed changes
     rather than an older one, or a second new one.
   - An existing account set up without its number learns the last digits its first statement
     shows, so later statements match it by themselves. An account that has its number keeps it.
-- **Screenshots taken together.** Scrolled app screens rarely name their account; the one at the
-  top of the account usually does. Two screenshots were taken together when they were uploaded
-  within 2 minutes of each other, taken within 10 minutes (their capture times), and have the same
-  width in pixels (and the same device, when both name one).
-  - A screenshot *shows* an account when it is of one account, matched by what is on it (or by
-    you), not by this rule. Pending and committed screenshots both count, so one that created its
-    account on commit counts too.
-  - A section takes that account only when its screen shows one account, has no confident match
-    of its own and no account you pinned, and nothing on it says otherwise (another number,
-    provider, kind of account, currency or name). Being your only account of a kind does not
-    count as a confident match here, so such a screen no longer proposes a new account.
-  - The nearest screenshot before it and the nearest after that show an account must agree: a
-    batch can move from one account's screens to another's. With no agreement, you choose.
-  - The review page says why ("taken 1 minute before IMG_0102.PNG, which shows Premium Bonds, on the
-    same phone, and uploaded with it"), and the draft records which import it came from.
-  - When a screenshot of the batch is read, discarded or given its account by you, the others are
-    drafted again from their readings (nothing is read twice). A draft you have saved changes to is
-    never redrafted by itself.
+- **Screenshots taken together, upload sessions, and batch-pooled rows.** Scrolled app screens
+  rarely name their account; the one at the top of the account, or a statement uploaded beside them,
+  usually does.
+  - **Phone batch:** two screenshots were taken together when they were uploaded within 2 minutes of
+    each other, taken within 10 minutes (their capture times), and have the same width in pixels
+    (and the same device, when both name one). A screenshot *shows* an account when it is of one
+    account, matched by what is on it (or by you), not by this rule; nearest before and after must
+    agree.
+  - **Upload session:** a brandless generic screenshot (`onlyKind`) with no phone-batch match checks
+    statements and exports uploaded within 3 minutes of it (pending or committed). When every such
+    document of the same account kind and currency agrees on one single open account and its dates
+    overlap or sit within 40 days of the screenshot's, the screenshot takes that account.
+  - **Batch-pooled recorded rows:** when screenshots taken together on one phone still have no match
+    individually, their settled rows are pooled and matched against recorded transactions
+    (`matchBatchRows`), matching a single open account when at least 2 rows (or a running balance)
+    agree.
+  - When a screenshot or statement of the session is read, discarded or given its account by you,
+    waiting unedited screenshots are drafted again from their readings (nothing is read twice).
+  - Committing an import that adds transactions, balances, holdings or terms also refreshes unedited
+    waiting drafts targeting those accounts so overlapping rows immediately show their updated
+    duplicate status, and the review page flags rows that also appear on another waiting import in
+    the same account or batch (`overlaps`).
 - **Accounts with nothing to import** (the account an interest certificate names, say) are left
   out of the draft.
 - **Foreign amounts** take the sign of the sterling amount; documents often print them unsigned.
@@ -1465,8 +1477,10 @@ import's page, the inbox, a restart half way. What keeps them apart (`ImportServ
 - **A committed import stays as it was committed.** A copy left in the work area by a stop between
   the two is taken away when the app starts, and the store refuses to replace a record of what was
   recorded with one that says "nothing new".
-- **"Commit all ready"** and dismissing everything with nothing new answer with each import's outcome:
-  `committed` or `dismissed`, `skipped` (yours to look at, with why) and `failed` (with the error).
+- **"Commit all ready"** answers with each import's outcome: `committed`, `dismissed` (remaining
+  imports that add nothing new once everything covering them is recorded, never one still covered
+  only by another waiting import), `skipped` (yours to look at, with why) and `failed` (with the
+  error). Dismissing everything with nothing new answers with `dismissed`, `skipped` and `failed`.
   Each import is asked about as it is reached, and one that fails stops no other.
 
 These fields are the work area's: a committed import has none of them.
@@ -1494,10 +1508,15 @@ click, not left looking failed or stuck (`src/server/ingest/novelty.ts`).
   Sep 2026) is also on IMG_0102.PNG, and its 5 transactions are already imported".
   - Of imports waiting together, the one with the most to add is kept and the others are checked
     against it; of two identical ones, the earlier upload is kept.
-  - Everything counts: rows left unticked or pending, another day, one more figure (cash, rate,
-    paid in), a section still waiting for its account. A rough balance you gave covers nothing.
-  - A row already imported that would fill in details its record lacks is something to add. Another
-    import waiting beside it covers it only if it fills in the same.
+  - Everything real counts: pending rows, user-unticked movements, another day, one more figure
+    (cash, rate, paid in), a section still waiting for its account. Intrinsically non-cash /
+    auto-excluded rows (reinvested accumulation distributions, cancelled rows, partial fills,
+    internal Space moves) count as already accounted for, so a trades tab holding only them (or
+    already-imported trades beside them) is classified as nothing new. A trades-only tab on a market
+    account that tracks cash flows is flagged `tradesOnly` so it does not claim cash-ledger coverage.
+  - A row already imported that would fill in details its record lacks is something to add (a `type`
+    word already stated in the recorded description, such as "Purchase" on "Purchase 100 …", adds
+    nothing). Another import waiting beside it covers it only if it fills in the same.
     Once filled in, the same screen uploaded again adds nothing.
   - **Days it would cover** that the account's records do not (docs/FORMULAS.md §3) are something
     to add: a list of payments recorded already still says nothing else happened on its days. Its
@@ -1536,7 +1555,7 @@ what you entered. A reading that found nothing is still read again by the checki
 
 ## Reading a stored document again
 
-The reader improves (`PROMPT_VERSION`: `extract-4` … `extract-13`), and a document read by an earlier
+The reader improves (`PROMPT_VERSION`: `extract-4` … `extract-14`), and a document read by an earlier
 version may hold something it missed or misread. A CSV whose columns were worked out automatically
 may have been read with the wrong ones, and a layout may fit it now. A committed document can be
 read again from its page (Import → History → the document → *Read it again*). The Import page lists
