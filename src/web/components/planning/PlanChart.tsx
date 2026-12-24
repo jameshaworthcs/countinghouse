@@ -30,11 +30,9 @@ interface Props {
   xTick?: (v: number) => string;
   yFormat: (v: number) => string;
   yTick?: (v: number) => string;
-  /** The value axis is of rates, not of anyone's money: it stays readable in privacy mode. */
-  publicScale?: boolean;
   /** Cut the value axis here: what is over it runs off the top (say so beside the chart). */
   yMax?: number | undefined;
-  /** The axis is of ages: yours, so hidden in privacy mode as the ages beside it are. */
+  /** The axis is of your ages, or ends or turns where your own figures do: its labels are hidden in privacy mode. */
   privateX?: boolean;
   /** Where you are on the axis now. Not drawn in privacy mode: beside a readable axis its place would say the figure. */
   marker?: { x: number; label: string } | undefined;
@@ -45,7 +43,7 @@ interface Props {
 
 const MARGIN = { top: 14, right: 12, bottom: 26, left: 52 };
 
-export function PlanChart({ x: xs, series, height = 260, xFormat, xTick = xFormat, yFormat, yTick = yFormat, publicScale = false, yMax, privateX = false, marker, detail, ariaLabel }: Props) {
+export function PlanChart({ x: xs, series, height = 260, xFormat, xTick = xFormat, yFormat, yTick = yFormat, yMax, privateX = false, marker, detail, ariaLabel }: Props) {
   const clip = useId();
   const { privacy } = usePrefs();
   const [ref, width] = useWidth<HTMLDivElement>();
@@ -81,8 +79,11 @@ export function PlanChart({ x: xs, series, height = 260, xFormat, xTick = xForma
   const barWidth = Math.max(1, slot - Math.min(3, slot * 0.25));
   const [first, last] = [xs[0]!, xs.at(-1)!];
   const x = scaleLinear().domain([first, last === first ? first + 1 : last]).range([slot / 2, innerW - slot / 2]);
-  const ticks = x.ticks(Math.max(2, Math.min(xs.length, Math.floor(innerW / 64)))).filter((t) => t <= last && (!columns.length || Number.isInteger(t)));
-  const scale = publicScale ? { 'data-public': 'true' } : {};
+  // At round figures; or, when they are hidden, evenly along the axis, as where a round one falls would give its scale away.
+  const ticks =
+    privateX && privacy
+      ? [...new Set([0.1, 0.3, 0.5, 0.7, 0.9].map((k) => (columns.length ? xs[Math.round(k * (xs.length - 1))]! : first + k * (last - first))))]
+      : x.ticks(Math.max(2, Math.min(xs.length, Math.floor(innerW / 64)))).filter((t) => t <= last && (!columns.length || Number.isInteger(t)));
   const xClass = privateX ? 'sensitive tabular' : 'tabular';
   const xScale = privateX ? {} : { 'data-public': 'true' };
 
@@ -126,7 +127,7 @@ export function PlanChart({ x: xs, series, height = 260, xFormat, xTick = xForma
           {y.ticks(5).map((t) => (
             <g key={t} transform={`translate(0,${y(t)})`}>
               <line x1={0} x2={innerW} stroke={t === 0 ? 'var(--axis)' : 'var(--grid)'} strokeWidth={1} shapeRendering="crispEdges" />
-              <text x={-8} dy="0.32em" textAnchor="end" className={publicScale ? 'tabular' : 'sensitive tabular'} {...scale}>
+              <text x={-8} dy="0.32em" textAnchor="end" className="sensitive tabular">
                 {yTick(t)}
               </text>
             </g>

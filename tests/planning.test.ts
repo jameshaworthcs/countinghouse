@@ -9,7 +9,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/server/app';
 import { BalanceEngine } from '../src/server/analytics/balances';
 import { debtPayment, debtRate } from '../src/server/analytics/debts';
-import { lognormalBand, momentPath, muSdFromRange, simulate, type SimInput } from '../src/server/analytics/model';
+import { lognormalBand, momentPath, muSdFromRange, paysDown, simulate, type SimInput } from '../src/server/analytics/model';
 import { makeResolver } from '../src/server/analytics/params';
 import { pensionTaperIncome } from '../src/server/analytics/allowances';
 import { projections } from '../src/server/analytics/projections';
@@ -34,11 +34,14 @@ import {
   encodeScenario,
   escapeThreshold,
   levelPayment,
+  MAX_AMOUNT,
   lisaOutcomes,
   overpayOrInvest,
   payoff,
   PLANNING_TABS,
   PLANNING_TAX_YEARS,
+  LISA_YEARS_AHEAD,
+  rateSweep,
   rateZones,
   runway,
   TAX_FREE_STYLES,
@@ -140,6 +143,22 @@ describe('tax: one year’s outcome', () => {
     expect(over.takeHome).toBe(0);
   });
 
+  it('takes a student loan on pay after a sacrifice only: no other contribution lowers what payroll takes', () => {
+    const p = taxYearParams(2026).studentLoan!;
+    const loan = (x: Partial<TaxInputs>) => taxOutcome(tax({ pay: 45_000, pension: 5_000, studentLoan: 'plan2', ...x })).studentLoan;
+    const on = (income: number) => Math.floor((income - p.plan2) * p.rate + 1e-9);
+    expect(loan({ pensionMethod: 'salary-sacrifice' })).toBe(on(40_000));
+    expect(loan({ pensionMethod: 'net-pay' })).toBe(on(45_000));
+    expect(loan({ pensionMethod: 'relief-at-source' })).toBe(on(45_000));
+    expect(on(45_000)).toBe(1_405);
+    // A return takes contributions with relief off the income it counts, but gives back nothing payroll took.
+    expect(loan({ pensionMethod: 'relief-at-source', selfEmployment: 10_000 })).toBe(on(50_000));
+    expect(loan({ pensionMethod: 'relief-at-source', selfEmployment: 3_000 })).toBe(on(45_000));
+    // Other income counts in full once it is over the limit.
+    expect(loan({ pension: 0, interest: p.unearnedIncomeLimit })).toBe(on(45_000));
+    expect(loan({ pension: 0, interest: p.unearnedIncomeLimit + 1 })).toBe(on(47_001));
+  });
+
   it('counts Child Benefit for the weeks whose Monday is in the year, and takes it back between the thresholds', () => {
     // 6 April 2026 and 5 April 2027 are both Mondays: 53 weeks.
     expect(childBenefitFor(taxYear(2026), 2)).toBe(Math.round((27.05 + 17.9) * 53 * 100) / 100);
@@ -214,18 +233,74 @@ describe('tax: marginal rates', () => {
   it('covers the axis without a gap, and its rates add back up to what is taken', () => {
     fc.assert(
       fc.property(anyTax, fc.constantFrom('pay' as const, 'pension' as const), (i, axis) => {
-        const zones = rateZones(i, axis, 150_000);
+        const { zones, steps } = rateSweep(i, axis, 150_000);
         expect(zones[0]!.from).toBe(0);
         expect(zones.at(-1)!.to).toBe(150_000);
         zones.slice(1).forEach((z, n) => expect(z.from).toBe(zones[n]!.to));
         const [a, b] = [0, 150_000].map((x) => taxOutcome(axis === 'pay' ? { ...i, pay: x } : { ...i, pension: x }));
-        const lost = zones.reduce((s, z) => s + z.rate * (z.to - z.from), 0);
+        const lost = zones.reduce((s, z) => s + z.rate * (z.to - z.from), 0) + steps.reduce((s, x) => s + x.amount, 0);
+        const saved = axis === 'pay' ? 0 : toMinor(b!.reliefAdded) / 100 - a!.reliefAdded;
         // The Child Benefit charge moves a whole percent of the benefit at a time, and the student loan by the
         // pound: the rates are of the line through those steps, so an end part-way up one is within it.
-        expect(Math.abs(lost - (axis === 'pay' ? 1 : -1) * (b!.deductions - a!.deductions))).toBeLessThan(a!.childBenefit * 0.01 + 5);
+        expect(Math.abs(lost - (axis === 'pay' ? 1 : -1) * (b!.deductions - a!.deductions) - saved)).toBeLessThan(a!.childBenefit * 0.01 + 5);
       }),
       { numRuns: 25 },
     );
+  });
+
+  it('counts the basic-rate relief added at source in what a contribution saves', () => {
+    for (const [pay, saved] of [[40_000, 0.2], [70_000, 0.4], [110_000, 0.6], [150_000, 0.45]] as const) {
+      const i = tax({ pay, pension: 2_000, pensionMethod: 'relief-at-source' });
+      const z = zoneAt(rateZones(i, 'pension', 30_000), 2_000)!;
+      expect(z.rate).toBeCloseTo(saved, 4);
+      expect(z.parts.relief).toBeCloseTo(0.2, 4);
+      // The next £100 to reach the pension takes that much less out of what you keep.
+      const cost = taxOutcome(i).takeHome - taxOutcome({ ...i, pension: 2_100 }).takeHome;
+      expect(1 - cost / 100).toBeCloseTo(saved, 4);
+    }
+    // Past your earnings no relief is added, and a net-pay contribution never has any.
+    expect(zoneAt(rateZones(tax({ pay: 20_000, pensionMethod: 'relief-at-source' }), 'pension', 60_000), 30_000)!.rate).toBeCloseTo(0, 4);
+    expect(zoneAt(rateZones(tax({ pay: 70_000, pensionMethod: 'net-pay' }), 'pension', 30_000), 2_000)!.parts.relief).toBe(0);
+  });
+
+  it('keeps what a savings allowance costs at its threshold out of the rates either side', () => {
+    // £1,973.90 of interest: £500 more of it is taxed at 20% at the higher rate threshold, and £500 at 40% at the additional.
+    const { zones, steps } = rateSweep(tax({ pay: 115_000, interest: 1_973.9, pension: 5_000, pensionMethod: 'relief-at-source', employerPension: 21_600 }), 'pay', 200_000);
+    expect(steps.map((s) => [s.part, s.amount])).toEqual([['incomeTax', 100], ['incomeTax', 200]]);
+    expect(Math.max(...zones.map((z) => z.rate))).toBeCloseTo(0.62, 4);
+    const crowded = rateSweep(tax({ pay: 113_400, property: 6_400, interest: 1_870, children: 2, studentLoan: 'plan2', pension: 5_000 }), 'pay', 200_000);
+    expect(crowded.steps.map((s) => s.amount)).toEqual([100, 200]);
+    expect(Math.max(...crowded.zones.map((z) => z.rate))).toBeCloseTo(0.71, 4);
+    // With no interest nothing comes all at once.
+    expect(rateSweep(tax({ children: 2, studentLoan: 'plan2', ukDividends: 4_000 }), 'pay', 200_000).steps).toEqual([]);
+  });
+
+  it('gives each stretch the rate that is really taken in it, whatever other income there is', () => {
+    const other = fc.record({ interest: pounds(9_000), ukDividends: pounds(9_000), property: pounds(9_000), scottish: fc.boolean(), taxYear: fc.constantFrom(...PLANNING_TAX_YEARS), pension: pounds(9_000), pensionMethod: fc.constantFrom('salary-sacrifice' as const, 'net-pay' as const, 'relief-at-source' as const) });
+    fc.assert(
+      fc.property(other, (x) => {
+        const i = tax(x);
+        const taken = (pay: number) => taxOutcome({ ...i, pay }).deductions;
+        for (const z of rateZones(i, 'pay', 160_000)) {
+          if (z.to - z.from < 240) continue;
+          const middle = Math.round((z.from + z.to) / 2);
+          for (const at of [z.from + 110, middle, z.to - 110]) expect(Math.abs((taken(at + 100) - taken(at - 100)) / 200 - z.rate), `£${at} of £${z.from} to £${z.to}`).toBeLessThan(0.012);
+        }
+      }),
+      { numRuns: 40 },
+    );
+  });
+
+  it('takes no longer over a pay of millions than over a salary', () => {
+    const time = (pay: number) => {
+      const start = performance.now();
+      rateSweep(tax({ pay, interest: 2_000 }), 'pay', pay + 10_000);
+      return performance.now() - start;
+    };
+    const quickest = (pay: number) => Math.min(...Array.from({ length: 5 }, () => time(pay)));
+    // An address may hold £100,000,000: a point every £1,000 of it would be a thousand times the work.
+    expect(quickest(MAX_AMOUNT)).toBeLessThan(quickest(100_000) * 25);
+    expect(rateSweep(tax({ pay: MAX_AMOUNT }), 'pay', MAX_AMOUNT).zones.length).toBeLessThan(12);
   });
 
   it('says what more into a pension brings income down to a threshold, and what it costs', () => {
@@ -312,6 +387,15 @@ describe('drawdown: against the projection model, with nothing drawn', () => {
     expect(Math.abs((end.p50 * deflator) / model.p50 - 1)).toBeLessThan(0.04);
     expect(Math.abs((end.p10 * deflator) / model.p10 - 1)).toBeLessThan(0.07);
     expect(Math.abs((end.p90 * deflator) / model.p90 - 1)).toBeLessThan(0.07);
+  });
+
+  it('follows the central path within a few pounds a year when nothing is uncertain', () => {
+    const still = plan({ volatility: 0, returnUncertainty: 0 });
+    const central = drawdownPath(still, ctx).years;
+    drawdownRange(still, ctx, { paths: 3 }).bands.slice(1).forEach((b, t) => {
+      const y = central[t]!;
+      expect(Math.abs(b.p50 - totalOf(y.close) / (y.deflator * 1.02))).toBeLessThan(2 * (t + 1));
+    });
   });
 
   it('gives the same figures every time', () => {
@@ -475,6 +559,12 @@ describe('Lifetime ISA', () => {
     expect(none.breakEvenPrice).toBe(none.cap);
   });
 
+  it('plans for a home no further ahead than anyone waits, whatever day an address gives', () => {
+    const r = lisaOutcomes(lisa({ buyOn: '9999-12-31' }), ctx);
+    expect(r.outcomes[0]!.on).toBe(addYears(ON, LISA_YEARS_AHEAD));
+    expect(r.points.length).toBeLessThan(LISA_YEARS_AHEAD + 3);
+  });
+
   it('charges to the penny, and never takes more than there is', () => {
     fc.assert(
       fc.property(pounds(200_000), pounds(100_000), pounds(25_000), (balance, paidIn, bonus) => {
@@ -566,6 +656,25 @@ describe('debts', () => {
     // An early repayment charge makes overpaying worth less.
     expect(overpayOrInvest(debts({ debts: [mortgage({ ercRate: 0.05, ercFree: 0 })] }), ON)!.breakEven!).toBeLessThan(effective);
     expect(overpayOrInvest(debts({ debts: [mortgage()], extra: 2_000 }), ON)!.overIsaAllowance).toBe(true);
+  });
+
+  it('counts the freed payment against the ISA allowance too, not the extra alone', () => {
+    // £700 a month is £8,400 a year; with the £1,111.67 freed once the mortgage is gone, £21,740.
+    const over = overpayOrInvest(debts({ debts: [mortgage()], extra: 700 }), ON)!;
+    expect(over.isaYear.invest).toBe(8_400);
+    expect(over.isaYear.overpay).toBeCloseTo(12 * (1_111.67 + 700), 2);
+    expect(over.overIsaAllowance).toBe(true);
+    expect(overpayOrInvest(debts({ debts: [mortgage()], extra: 250 }), ON)!.overIsaAllowance).toBe(false);
+  });
+
+  it('says nothing of a debt whose payment is not known', () => {
+    const unknown = mortgage({ payment: null });
+    expect(overpayOrInvest(debts({ debts: [unknown] }), ON)).toBeNull();
+    // A rise in rates still costs the interest on what is owed.
+    expect(runway(debts({ debts: [unknown], rateRise: 0.03 }), ON).mortgageRise).toBeCloseTo((200_000 * 0.03) / 12, 2);
+    const there = new URLSearchParams(encodeScenario('debt', debts({ debts: [unknown] })).toString());
+    expect(there.get('debts')).toBe('m_200000_4.5__0_0');
+    expect(decodeScenario('debt', there, debts()).debts[0]!.payment).toBeNull();
   });
 });
 
@@ -740,6 +849,31 @@ describe('a mortgage’s rate and payment', () => {
     expect(debtPayment(two.store, two.store.account('home-loan')!, NOW)).toBeUndefined();
   });
 
+  const paidOn = (store: Store, accountId: string, rows: [month: number, amount: number, extra?: object][]) =>
+    store.addTransactions(rows.map(([m, amount, extra], n) => ({ id: transactionId(accountId, addMonths(`${LAST.slice(0, 7)}-05`, -m), amount, `EXAMPLE ROW ${n}`, 0), accountId, date: addMonths(`${LAST.slice(0, 7)}-05`, -m), amount, currency: 'GBP', description: `EXAMPLE ROW ${n}`, categorisedBy: 'user' as const, source: {}, createdAt: stamp, ...extra })), 'test');
+  const HOME = { category: 'mortgage-payment' };
+
+  it('is the usual month’s payment: not thinned by months with no data, nor swollen by a lump sum', async () => {
+    const usual = async (rows: [number, number][]) => {
+      const { store } = await storeWith([acct('current', 'current'), acct('home-loan', 'mortgage')], (s) => paidOn(s, 'current', rows.map(([m, v]) => [m, v, HOME])));
+      return debtPayment(store, store.account('home-loan')!, NOW)?.monthly;
+    };
+    expect(await usual([[0, -900]])).toBe(900);
+    expect(await usual([[0, -900], [1, -900], [1, -10_000], [2, -900]])).toBe(900);
+    expect(await usual([[0, -900], [1, -10_900]])).toBe(900);
+    // A payment that slipped into the next month, and one made in weekly parts.
+    expect(await usual([[0, -900], [2, -1_800]])).toBe(900);
+    expect(await usual([[0, -450], [0, -450], [1, -450], [1, -450]])).toBe(900);
+    expect(await usual([])).toBeUndefined();
+  });
+
+  it('starts at not recorded, never at nothing, when no payment is in your data', async () => {
+    const { dir } = await storeWith([acct('current', 'current'), acct('home-loan', 'mortgage')], (s) => owes(s, 'home-loan', 150_000));
+    const d = await defaultsOf(dir);
+    expect(d.inputs.debt.debts[0]!.payment).toBeNull();
+    expect(d.seeds.debt.notes.join(' ')).toContain('What you pay a month on home-loan is not recorded');
+  });
+
   const sim = (x: Partial<SimInput>): SimInput => ({ start: ON, months: 24, accounts: [], income: 3_000, spending: 2_000, unassignedInvesting: 0, netUncertainty: 0, inflation: 0, salaryGrowth: 0, spendingGrowth: 0, contributionGrowth: 0, pool: { mu: 0, sigma: 0, fee: 0 }, ...x });
   const loan = (x: object) => [{ id: 'cash', bucket: 'cash' as const, value: 1_000 }, { id: 'm', bucket: 'debt' as const, value: -10_000, ...x }];
 
@@ -758,6 +892,70 @@ describe('a mortgage’s rate and payment', () => {
     // A payment that does not cover the interest, or one not known, is held flat as before.
     expect(simulate(sim({ accounts: loan({ debtRate: 0.06, repayment: 40 }) })).at(-1)!.debt).toBe(-10_000);
     expect(simulate(sim({ accounts: loan({ debtRate: 0.06 }) }))).toEqual(flat);
+  });
+
+  it('is a fixed payment: it neither grows nor adjusts with the rest of spending, and every pound of it comes off the debt', () => {
+    const [value, rate, repayment] = [150_000, 0.045, 1_000];
+    const run = (x: Partial<SimInput>, inSpending = true) =>
+      simulate(sim({ months: 360, spending: 3_000, spendingGrowth: 0.02, salaryGrowth: 0.02, accounts: [{ id: 'cash', bucket: 'cash', value: 0 }, { id: 'm', bucket: 'debt', value: -value, debtRate: rate, repayment, repaymentInSpending: inSpending }], ...x }));
+    const { months, paid } = payoff([debt({ kind: 'mortgage', balance: value, rate, payment: repayment })], 0, 'as-now', ON);
+    const grown = (monthly: number) => Array.from({ length: 360 }, (_, t) => monthly * Math.pow(1.02, t / 12)).reduce((s, v) => s + v, 0);
+    const end = run({}).at(-1)!;
+    expect(end.debt).toBe(0);
+    expect(run({}).findIndex((p) => p.debt === 0)).toBe(months);
+    // £3,000 in, £2,000 of other spending, both growing, and what the mortgage really took.
+    expect(Math.abs(end.cash - (grown(3_000 - 2_000) - paid))).toBeLessThan(5);
+    // Spending 20% less is 20% less of the other £2,000: the lender is paid all the same.
+    const less = run({ spendingAdjustment: -0.2 }).at(-1)!;
+    expect(less.cash - end.cash).toBeCloseTo(grown(400), 4);
+    expect(less.debt).toBe(0);
+    // One that only covers its interest goes on for ever, in the same pounds.
+    const interestOnly = run({ accounts: [{ id: 'cash', bucket: 'cash', value: 0 }, { id: 'm', bucket: 'debt', value: -value, debtRate: rate, repayment: 562.5, repaymentInSpending: true }] }).at(-1)!;
+    expect(interestOnly.debt).toBe(-value);
+    expect(interestOnly.cash).toBeCloseTo(grown(3_000 - 2_437.5) - 562.5 * 360, 4);
+    expect([1_000, 562.5, undefined].map((r) => paysDown({ value: -value, debtRate: rate, ...(r ? { repayment: r } : {}) }))).toEqual([true, false, false]);
+  });
+
+  it('takes from a baseline what it spent on the mortgage, and puts what you usually pay in its place', async () => {
+    const pay = (m: number): [number, number, object] => [m, 3_000, { category: 'salary' }];
+    const first = async (accounts: Account[], fill: (s: Store) => Promise<unknown>, spendingAdjustment = 0) => {
+      const { store } = await storeWith(accounts, fill);
+      const { points } = projections(store, new BalanceEngine(store), { months: 6, units: 'nominal', spendingAdjustment }).series[0]!;
+      return points[1]!.cash - points[0]!.cash;
+    };
+    const one = [acct('current', 'current'), acct('home-loan', 'mortgage')];
+    const regular = (s: Store) => owes(s, 'home-loan', 150_000).then(() => paidOn(s, 'current', [0, 1, 2].flatMap((m) => [pay(m), [m, -900, HOME]])));
+    // £3,000 in and £900 to the lender leaves £2,100, whatever is done to spending: there is no other.
+    expect(Math.abs((await first(one, regular)) - 2_100)).toBeLessThan(15);
+    expect(Math.abs((await first(one, regular, -0.5)) - 2_100)).toBeLessThan(15);
+    // A £10,000 lump sum is not paid every month for ever.
+    expect(Math.abs((await first(one, (s) => regular(s).then(() => paidOn(s, 'current', [[1, -10_000, HOME]])))) - 2_100)).toBeLessThan(15);
+    // Two mortgages with rows of their own, paid from the current account by payments that name neither: each is paid once.
+    const two = [...one, acct('flat-loan', 'mortgage')];
+    const both = async (s: Store) => {
+      await owes(s, 'home-loan', 150_000);
+      await owes(s, 'flat-loan', 90_000);
+      await paidOn(s, 'home-loan', [0, 1, 2].map((m) => [m, 900, { category: 'transfer' }]));
+      await paidOn(s, 'flat-loan', [0, 1, 2].map((m) => [m, 600, { category: 'transfer' }]));
+      await paidOn(s, 'current', [0, 1, 2].flatMap((m) => [pay(m), [m, -900, HOME], [m, -600, HOME]]));
+    };
+    expect(Math.abs((await first(two, both)) - 1_500)).toBeLessThan(15);
+  });
+
+  it('is called paid down only when it is', async () => {
+    const said = async (monthly: number) => {
+      const { store } = await storeWith([acct('current', 'current'), acct('home-loan', 'mortgage')], async (s) => {
+        await owes(s, 'home-loan', 150_000);
+        await pays(s, 'current', monthly, HOME);
+      });
+      return projections(store, new BalanceEngine(store), { months: 24 }).notes.join(' ');
+    };
+    expect(await said(900)).toContain('Your mortgage is paid down');
+    // £562.50 is the interest on it: nothing comes off.
+    for (const monthly of [562, 300]) {
+      expect(await said(monthly)).not.toContain('paid down');
+      expect(await said(monthly)).toContain('does no more than cover its interest');
+    }
   });
 
   it('reaches the projections page with its source, and says what it did', async () => {

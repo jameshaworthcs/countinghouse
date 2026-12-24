@@ -2,11 +2,11 @@
 // the rate a projection and the Planning Lab start from, and the payment a month that has been going to it.
 
 import { CategoryIndex } from '../../shared/categories';
-import { addMonths, endOfMonth, formatDate, type ISODate } from '../../shared/dates';
+import { addMonths, endOfMonth, formatDate, monthKey, type ISODate } from '../../shared/dates';
 import { fromMinor, toMinor } from '../../shared/money';
-import type { Account, TermsRate } from '../../shared/schema';
+import type { Account, TermsRate, Transaction } from '../../shared/schema';
 import type { Store } from '../store';
-import { classifyFlow } from './cashflow';
+import { classifyFlow, type FlowTx } from './cashflow';
 import { myRowGbp } from './fx';
 import type { Resolver, Sourced } from './params';
 
@@ -49,25 +49,52 @@ export const debtRateEnds = (store: Store, account: Account, on: ISODate): ISODa
 /** Whole months looked back over for what goes to a debt each month. */
 const PAYMENT_MONTHS = 3;
 const MORTGAGE_PAYMENT = 'mortgage-payment';
+/** A payment on a mortgage that does not say which one. */
+const paysSomeMortgage = (t: Transaction) => t.category === MORTGAGE_PAYMENT && !t.counterpartyAccountId;
 
 /**
- * What has been paid on a debt a month, over the last 3 whole months, in your share. From the debt's own
- * rows when it has any then, else from the payments to it on your other accounts: marked as its, or, for
- * your only mortgage, categorised as mortgage payments. `inSpending`: those payments count as spending in
- * your cash flow (they are not transfers). Undefined when no payment is known.
+ * What you usually pay on a debt a month, in your share: the middle one of the months with a payment among
+ * the last 3 whole ones (the lower of two), so neither a month your data lacks nor a lump sum moves it.
+ * From the debt's own rows when it has any then, else from the payments to it on your other accounts:
+ * marked as its, or, for your only mortgage, categorised as mortgage payments. `inSpending`: those payments
+ * count as spending in your cash flow (they are not transfers). Undefined when no payment is known.
  */
 export function debtPayment(store: Store, account: Account, on: ISODate): { monthly: number; basis: string; inSpending: boolean } | undefined {
   const to = endOfMonth(addMonths(on, -1));
   const from = `${addMonths(to, -(PAYMENT_MONTHS - 1)).slice(0, 7)}-01`;
   const within = (date: ISODate) => date >= from && date <= to;
-  const average = (minor: number) => fromMinor(Math.round(minor / PAYMENT_MONTHS));
   const own = store.transactions(account.id).filter((t) => within(t.date) && t.amount > 0);
   const onlyMortgage = account.type === 'mortgage' && store.accounts.filter((a) => a.type === 'mortgage' && a.status === 'open').length === 1;
-  const sent = store.transactions().filter((t) => t.accountId !== account.id && within(t.date) && t.amount < 0 && (t.counterpartyAccountId === account.id || (onlyMortgage && t.category === MORTGAGE_PAYMENT && !t.counterpartyAccountId)));
+  const out = store.transactions().filter((t) => t.accountId !== account.id && within(t.date) && t.amount < 0);
+  const sent = out.filter((t) => t.counterpartyAccountId === account.id || (onlyMortgage && paysSomeMortgage(t)));
   const cats = new CategoryIndex(store.categories);
-  const inSpending = sent.length > 0 && sent.every((t) => classifyFlow(t, cats, store.account(t.accountId), store) === 'spending');
-  const total = (rows: typeof own) => rows.reduce((s, t) => s + Math.abs(myRowGbp(store, t)), 0);
-  const minor = own.length ? total(own) : total(sent);
-  if (minor < toMinor(1)) return undefined;
-  return { monthly: average(minor), basis: `The average paid a month over the last ${PAYMENT_MONTHS} whole months`, inSpending };
+  const spent = (t: Transaction) => classifyFlow(t, cats, store.account(t.accountId), store) === 'spending';
+  // With its own rows and none sent to it by name, one of several mortgages is paid by the payments that name none.
+  const inSpending = sent.length > 0 ? sent.every(spent) : account.type === 'mortgage' && own.length > 0 && out.some((t) => paysSomeMortgage(t) && spent(t));
+  const months = new Map<string, number>();
+  for (const t of own.length ? own : sent) months.set(monthKey(t.date), (months.get(monthKey(t.date)) ?? 0) + Math.abs(myRowGbp(store, t)));
+  const paid = [...months.values()].filter((minor) => minor >= toMinor(1)).sort((a, b) => a - b);
+  const usual = paid[Math.floor((paid.length - 1) / 2)];
+  if (usual === undefined) return undefined;
+  return { monthly: fromMinor(usual), basis: paid.length === 1 ? `What was paid in the one month of the last ${PAYMENT_MONTHS} with a payment` : `The middle one of the ${paid.length} months with a payment, of the last ${PAYMENT_MONTHS}`, inSpending };
+}
+
+/**
+ * What of a baseline's spending a month went on mortgages whose payment a projection follows on its own
+ * (`followed`: what each is paid a month), so that it is not counted twice, nor lost when the two differ (a
+ * lump sum, a payment that has changed). Payments that name one of them, or a mortgage since closed, count,
+ * and those that name none; with a mortgage that is not followed, only as much of these as the followed ones take.
+ */
+export function mortgageInSpending(store: Store, flows: readonly FlowTx[], months: number, followed: ReadonlyMap<string, number>): number {
+  if (!followed.size || !(months > 0)) return 0;
+  const monthly = (pick: (t: Transaction) => boolean) => flows.filter((f) => f.cls === 'spending' && pick(f.t)).reduce((s, f) => s + f.minor, 0) / months;
+  const mine = (id: string | undefined) => {
+    const a = id ? store.account(id) : undefined;
+    return a?.type === 'mortgage' && (followed.has(a.id) || a.status !== 'open');
+  };
+  const named = monthly((t) => mine(t.counterpartyAccountId));
+  const unnamed = monthly(paysSomeMortgage);
+  const others = store.accounts.some((a) => a.type === 'mortgage' && a.status === 'open' && !followed.has(a.id));
+  const taken = [...followed.values()].reduce((s, v) => s + toMinor(v), 0);
+  return fromMinor(Math.round(Math.max(0, named + (others ? Math.min(unnamed, Math.max(0, taken - named)) : unnamed))));
 }

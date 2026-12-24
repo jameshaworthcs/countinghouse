@@ -449,7 +449,7 @@ const normalFrom = (r: () => number) => Math.sqrt(-2 * Math.log(r() || 1e-12)) *
 export const DRAWDOWN_SEED = 20_260_406;
 export const DRAWDOWN_PATHS = 400;
 /** How close, in pounds, a simulated year is funded: well inside what a path's growth moves it by. */
-const RANGE_TOLERANCE = 20;
+const RANGE_TOLERANCE = 1;
 
 export interface DrawdownRange {
   paths: number;

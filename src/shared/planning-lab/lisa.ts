@@ -6,7 +6,7 @@
 // Pure: the charges, the cap, the bonus and the ages are uk.ts's. The charge is on the whole
 // withdrawal, growth included, to the penny.
 
-import { addDays, addYears, diffDays, maxDate, type ISODate } from '../dates';
+import { addDays, addYears, diffDays, maxDate, minDate, type ISODate } from '../dates';
 import { medianGrowth, monthly } from '../growth';
 import { fromMinor, toMinor } from '../money';
 import { ageOn, LISA_OVER_CAP_CHARGES, lisaRules, lisaWithdrawalChargeOn, taxYearOf, taxYearParams } from '../uk';
@@ -82,6 +82,8 @@ export interface LisaResult {
 }
 
 const MONTH_DAYS = 365.25 / 12;
+/** A home is planned for at most this far ahead: past 60 for anyone who can hold one, and no further to work through. */
+export const LISA_YEARS_AHEAD = 50;
 const share = (minor: number, rate: number) => Math.round(minor * rate);
 
 /** What a LISA, and the same payments in an ISA, come to on each of a list of days. */
@@ -119,7 +121,7 @@ function outcome(id: LisaOutcomeId, on: ISODate, rate: number, v: ReturnType<typ
 export function lisaOutcomes(i: LisaInputs, ctx: LisaContext): LisaResult {
   const dateOfBirth = ctx.dateOfBirth && ageOn(ctx.dateOfBirth, ctx.on) === i.age ? ctx.dateOfBirth : addYears(ctx.on, -i.age);
   const rules = lisaRules(dateOfBirth, ctx.on);
-  const buyOn = maxDate(i.buyOn, ctx.on)!;
+  const buyOn = minDate(maxDate(i.buyOn, ctx.on), addYears(ctx.on, LISA_YEARS_AHEAD))!;
   const sixtyOn = maxDate(rules.penaltyFreeFrom, ctx.on)!;
   const cap = taxYearParams(taxYearOf(buyOn)).lisaPropertyPriceCap;
   const lowerChargeFrom = LISA_OVER_CAP_CHARGES[0]!.from;

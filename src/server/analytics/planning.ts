@@ -376,12 +376,12 @@ function debtsOf(store: Store, engine: BalanceEngine, on: ISODate): { list: Debt
     const paid = debtPayment(store, a, on);
     const minimum = store.terms(a.id).findLast((t) => t.asOf <= on && t.minimumPayment !== undefined)?.minimumPayment;
     const r = rate?.value ?? 0;
-    // What you have been paying, else a card's minimum.
-    const payment = paid?.monthly ?? minimum ?? 0;
-    list.push({ name: a.name, kind, balance: roundMoney(owed), rate: four(r), payment: roundMoney(payment), ercRate: 0, ercFree: kind === 'mortgage' ? MORTGAGE_FREE_OVERPAYMENT : 0, ...(kind === 'mortgage' && ends ? { ercUntil: ends } : {}) });
+    // What you usually pay, else a card's minimum. Neither is not nothing: the page asks for it.
+    const payment = paid?.monthly ?? minimum ?? null;
+    list.push({ name: a.name, kind, balance: roundMoney(owed), rate: four(r), payment: payment === null ? null : roundMoney(payment), ercRate: 0, ercFree: kind === 'mortgage' ? MORTGAGE_FREE_OVERPAYMENT : 0, ...(kind === 'mortgage' && ends ? { ercUntil: ends } : {}) });
     if (!rate) notes.push(`No document gives ${a.name}’s interest rate: enter it.`);
     else if (rate.source === 'fallback') notes.push(`${a.name}’s rate is the fallback for a mortgage: enter yours.`);
-    if (!payment) notes.push(`What you pay a month on ${a.name} is not known: enter it.`);
+    if (payment === null) notes.push(`What you pay a month on ${a.name} is not recorded: enter it.`);
   }
   if (list.some((d) => d.kind === 'credit-card')) notes.push('A card you pay off in full each month costs no interest: take it out, or set its rate to nothing.');
   if (list.some((d) => d.kind === 'mortgage')) notes.push(`Early repayment charges are not in your documents, so none is counted. Your mortgage offer has yours; many let you overpay ${formatShare(MORTGAGE_FREE_OVERPAYMENT)} a year without one.`);

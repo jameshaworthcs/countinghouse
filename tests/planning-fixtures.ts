@@ -1,6 +1,7 @@
-// Invented starting points for the Planning Lab's page (planning-ui.test.ts): someone with some of
-// everything, and someone whose app has nothing in it.
+// Invented starting points for the Planning Lab's page (planning-ui.test.ts, planning-privacy.test.ts):
+// someone with some of everything, and someone whose app has nothing in it. And a reader of its markup.
 
+import { expect } from 'vitest';
 import { emptyTaxInputs, type PlanningDefaults } from '../src/shared/planning';
 
 export const DISCLAIMED = 'Arithmetic on assumptions, not financial or tax advice.';
@@ -45,3 +46,26 @@ export const NOTHING: PlanningDefaults = {
   seeds: { tax: none, drawdown: none, lisa: none, debt: none },
   has: { lisa: false, debts: false },
 };
+
+interface Node {
+  tag: string;
+  attrs: string;
+  hidden: boolean;
+  open: boolean;
+}
+const VOID = new Set(['input', 'line', 'path', 'rect', 'circle', 'br', 'img']);
+
+/** The text of the page with, for each piece, whether privacy mode hides it and whether it is marked as anyone's to read. */
+export function pieces(html: string): { text: string; hidden: boolean; open: boolean }[] {
+  const stack: Node[] = [];
+  const out: { text: string; hidden: boolean; open: boolean }[] = [];
+  for (const m of html.matchAll(/<(\/?)([a-z0-9]+)((?:\s[^<>]*?)?)(\/?)>|([^<]+)/gi)) {
+    const [, close, tag, attrs = '', self, text] = m;
+    const top = stack.at(-1);
+    if (text !== undefined) out.push({ text: text.replace(/&#x27;/g, '’').replace(/&amp;/g, '&'), hidden: top?.hidden ?? false, open: top?.open ?? false });
+    else if (close) stack.pop();
+    else if (!self && !VOID.has(tag!)) stack.push({ tag: tag!, attrs, hidden: (top?.hidden ?? false) || /class="[^"]*\bsensitive\b/.test(attrs), open: (top?.open ?? false) || attrs.includes('data-public="true"') });
+  }
+  expect(stack).toEqual([]);
+  return out;
+}

@@ -66,6 +66,8 @@ export interface TableView {
   rows: (string | number | null)[][];
   /** Column indexes that are numbers (right-aligned, tabular). */
   numeric?: number[];
+  /** Column indexes hidden in privacy mode though they are not numbers: an age, a date worked out from your birthday. */
+  private?: number[];
   /** Raw values to sort by, parallel to `rows`; without them numeric cells are read back from their text. */
   sortValues?: (string | number | null)[][];
 }
@@ -125,6 +127,7 @@ export function ChartFrame({
 
 export function DataTable({ table }: { table: TableView }) {
   const numeric = new Set(table.numeric ?? table.columns.map((_, i) => i).slice(1));
+  const hidden = new Set(table.private);
   const cellValue = (ri: number, ci: number): SortValue => {
     const raw = table.sortValues?.[ri]?.[ci];
     if (raw !== undefined) return raw;
@@ -150,7 +153,7 @@ export function DataTable({ table }: { table: TableView }) {
           {rows.map((ri) => (
             <tr key={ri}>
               {table.rows[ri]!.map((v, i) => (
-                <td key={i} className={cn('border-b border-line px-2 py-1 text-ink', numeric.has(i) ? 'sensitive tabular text-right' : '')}>
+                <td key={i} className={cn('border-b border-line px-2 py-1 text-ink', numeric.has(i) ? 'sensitive tabular text-right' : hidden.has(i) ? 'sensitive tabular' : '')}>
                   {v ?? '—'}
                 </td>
               ))}

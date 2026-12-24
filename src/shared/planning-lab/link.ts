@@ -80,15 +80,15 @@ export const DEBT_KIND_LABELS: Record<DebtKind, string> = { mortgage: 'Mortgage'
 /** More debts than this in an address are left out. */
 const MAX_DEBTS = 12;
 
-/** "m-184000-4.5-1020-3-10-2028-06-30": kind, owed, rate %, payment, charge %, free %, the day the charge ends. */
-const writeDebt = (d: Debt) => [KIND_CODE[d.kind], tidy(d.balance, 2), tidy(d.rate * 100, 4), tidy(d.payment, 2), tidy(d.ercRate * 100, 4), tidy(d.ercFree * 100, 4), ...(d.ercUntil ? [d.ercUntil] : [])].join('_');
+/** "m_184000_4.5_1020_3_10_2028-06-30": kind, owed, rate %, payment (empty when not known), charge %, free %, the day the charge ends. */
+const writeDebt = (d: Debt) => [KIND_CODE[d.kind], tidy(d.balance, 2), tidy(d.rate * 100, 4), d.payment === null ? '' : tidy(d.payment, 2), tidy(d.ercRate * 100, 4), tidy(d.ercFree * 100, 4), ...(d.ercUntil ? [d.ercUntil] : [])].join('_');
 function readDebt(text: string): Omit<Debt, 'name'> | undefined {
   const [code, balance, yearly, payment, ercRate, ercFree, until, ...rest] = text.split('_');
   const kind = DEBT_KINDS.find((k) => KIND_CODE[k] === code);
-  const n = [number(balance ?? '', 0, MAX_AMOUNT), number(yearly ?? '', 0, 100), number(payment ?? '', 0, MAX_AMOUNT), number(ercRate ?? '', 0, 100), number(ercFree ?? '', 0, 100)];
+  const n = [number(balance ?? '', 0, MAX_AMOUNT), number(yearly ?? '', 0, 100), payment === '' ? 0 : number(payment ?? '', 0, MAX_AMOUNT), number(ercRate ?? '', 0, 100), number(ercFree ?? '', 0, 100)];
   if (!kind || rest.length || n.some((x) => x === undefined) || (until !== undefined && !isISODate(until))) return undefined;
   const pct = (v: number) => Number((v / 100).toFixed(6));
-  return { kind, balance: n[0]!, rate: pct(n[1]!), payment: n[2]!, ercRate: pct(n[3]!), ercFree: pct(n[4]!), ...(until ? { ercUntil: until } : {}) };
+  return { kind, balance: n[0]!, rate: pct(n[1]!), payment: payment === '' ? null : n[2]!, ercRate: pct(n[3]!), ercFree: pct(n[4]!), ...(until ? { ercUntil: until } : {}) };
 }
 /** Debts, one after another. An address says what kind each is, never its name: names come back from your own data, else the kind. */
 const debtList: Field<Debt[]> = {

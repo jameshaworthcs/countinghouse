@@ -3,11 +3,12 @@
 
 import { Plus, Trash2 } from 'lucide-react';
 import { useDeferredValue, useMemo } from 'react';
-import { comparePlans, DEBT_KIND_LABELS, DEBT_KINDS, MAX_AMOUNT, MAX_MONTHS, monthlyRate, overpayOrInvest, runway, type Debt, type DebtInputs, type DebtStrategy, type PlanningSeed } from '../../../shared/planning';
+import { comparePlans, DEBT_KIND_LABELS, DEBT_KINDS, MAX_AMOUNT, MAX_MONTHS, monthlyRate, overpayOrInvest, paymentKnown, runway, type Debt, type DebtInputs, type DebtStrategy, type PlanningSeed } from '../../../shared/planning';
 import type { AssumptionInUse } from '../../../shared/api';
 import { isISODate, type ISODate } from '../../../shared/dates';
 import { taxYearOf, taxYearParams } from '../../../shared/uk';
 import { cn, compact, formatMonth, money } from '../../lib/format';
+import { usePrefs } from '../../lib/prefs';
 import { ChartFrame, SERIES } from '../charts/common';
 import { Button, Callout, Card, EmptyState, Field, IconButton, Input, Money, Stat, TableScroll, tableClasses } from '../ui';
 import { AmountField, ChoiceField, Disclaimer, duration, FieldGroup, Rate, RateField, StartedFrom, Threshold, Workbench } from './fields';
@@ -23,7 +24,9 @@ const months = (v: number) => (v < 24 ? v.toFixed(1) : String(Math.round(v)));
 
 function DebtFields({ debt, on, onDebt, onRemove }: { debt: Debt; on: ISODate; onDebt: (d: Debt) => void; onRemove: () => void }) {
   const set = <K extends keyof Debt>(key: K) => (v: Debt[K]) => onDebt({ ...debt, [key]: v });
-  const short = debt.balance > 0 && debt.payment <= debt.balance * monthlyRate(debt.kind, debt.rate);
+  const { privacy } = usePrefs();
+  const short = debt.balance > 0 && debt.payment !== null && debt.payment <= debt.balance * monthlyRate(debt.kind, debt.rate);
+  const payment = !paymentKnown(debt) ? 'Not recorded: enter it' : privacy || !short ? undefined : <span className="text-bad-ink">{debt.payment === 0 ? 'Nothing comes off it' : 'Does not cover the interest'}</span>;
   return (
     <fieldset className="min-w-0 border-t border-line pt-4 first:border-t-0 first:pt-0">
       <legend className="sr-only">{debt.name}</legend>
@@ -36,7 +39,7 @@ function DebtFields({ debt, on, onDebt, onRemove }: { debt: Debt; on: ISODate; o
       <div className="grid grid-cols-2 gap-x-3 gap-y-3.5">
         <AmountField label="You owe" value={debt.balance} onValue={set('balance')} max={MAX_AMOUNT} />
         <RateField label="Interest a year" value={debt.rate} onValue={set('rate')} max={1} mine />
-        <AmountField label="You pay a month" value={debt.payment} onValue={set('payment')} max={MAX_AMOUNT} hint={debt.balance > 0 && debt.payment === 0 ? 'Not known: enter it' : short ? <span className="text-bad-ink">Does not cover the interest</span> : undefined} />
+        <AmountField label="You pay a month" value={debt.payment} onValue={set('payment')} onClear={() => onDebt({ ...debt, payment: null })} max={MAX_AMOUNT} hint={payment} />
         <ChoiceField label="Kind" value={debt.kind} onValue={set('kind')} options={DEBT_KINDS.map((k) => ({ value: k, label: DEBT_KIND_LABELS[k] }))} />
         {debt.kind !== 'credit-card' && (
           <>
@@ -66,13 +69,18 @@ function DebtFields({ debt, on, onDebt, onRemove }: { debt: Debt; on: ISODate; o
 export function DebtTab({ inputs, on, seed, assumptions, mortgageRate, onChange }: { inputs: DebtInputs; on: ISODate; seed: PlanningSeed; assumptions: AssumptionInUse[]; mortgageRate: number; onChange: (next: DebtInputs) => void }) {
   const set = <K extends keyof DebtInputs>(key: K) => (v: DebtInputs[K]) => onChange({ ...inputs, [key]: v });
   const settled = useDeferredValue(inputs);
-  const plans = useMemo(() => comparePlans(settled, on), [settled, on]);
-  const choice = useMemo(() => overpayOrInvest(settled, on), [settled, on]);
+  const { privacy } = usePrefs();
+  // A debt with no payment recorded is neither cleared nor never cleared: it is asked about, and left out until then.
+  const known = useMemo(() => ({ ...settled, debts: settled.debts.filter(paymentKnown) }), [settled]);
+  const plans = useMemo(() => comparePlans(known, on), [known, on]);
+  const choice = useMemo(() => overpayOrInvest(known, on), [known, on]);
   const lasts = useMemo(() => runway(inputs, on), [inputs, on]);
   const plain = useMemo(() => runway({ ...inputs, incomeDrop: 1, rateRise: 0 }, on), [inputs, on]);
   const isaAllowance = taxYearParams(taxYearOf(on)).isaAllowance;
-  const owing = inputs.debts.filter((d) => d.balance > 0);
-  const add = () => onChange({ ...inputs, debts: [...inputs.debts, { name: `Mortgage${inputs.debts.some((d) => d.kind === 'mortgage') ? ' (another)' : ''}`, kind: 'mortgage', balance: 0, rate: mortgageRate, payment: 0, ercRate: 0, ercFree: 0.1 }] });
+  const owing = known.debts.filter((d) => d.balance > 0);
+  const unpaid = settled.debts.filter((d) => !paymentKnown(d)).map((d) => d.name);
+  const named = unpaid.length > 1 ? `${unpaid.slice(0, -1).join(', ')} and ${unpaid.at(-1)}` : unpaid[0];
+  const add = () => onChange({ ...inputs, debts: [...inputs.debts, { name: `Mortgage${inputs.debts.some((d) => d.kind === 'mortgage') ? ' (another)' : ''}`, kind: 'mortgage', balance: 0, rate: mortgageRate, payment: null, ercRate: 0, ercFree: 0.1 }] });
 
   // A point every month over a short time, every quarter over a long one: enough for the line, and for the table.
   const longest = Math.max(1, ...plans.map((p) => p.owed.length - 1));
@@ -117,7 +125,13 @@ export function DebtTab({ inputs, on, seed, assumptions, mortgageRate, onChange 
           </>
         }
       >
-        {owing.length === 0 ? (
+        {owing.length === 0 && named ? (
+          <Card>
+            <EmptyState compact title="What do you pay a month?">
+              What you pay on {named} is not recorded, so there is no saying yet when it would be cleared. Enter it in “You pay a month” to see how long it would take and what more would save.
+            </EmptyState>
+          </Card>
+        ) : owing.length === 0 ? (
           <Card>
             <EmptyState compact title="No debts to clear">
               You owe nothing here that this compares. Add a mortgage, a loan or a card to see how long it would take and what more a month would save. Your runway is below.
@@ -125,6 +139,11 @@ export function DebtTab({ inputs, on, seed, assumptions, mortgageRate, onChange 
           </Card>
         ) : (
           <>
+            {named && (
+              <Callout tone="neutral" title="A monthly payment is missing">
+                What you pay on {named} is not recorded, so it is left out of everything below but your runway. Enter it in “You pay a month” to count it.
+              </Callout>
+            )}
             <Card title="Ways to clear what you owe" description={<>With <Money value={inputs.extra} decimals={0} /> more a month, and the payment of each debt you clear moved on to the next</>} padded={false}>
               <TableScroll label="Ways to clear what you owe">
                 <table className={tableClasses.table} aria-label="Ways to clear debts compared">
@@ -144,7 +163,7 @@ export function DebtTab({ inputs, on, seed, assumptions, mortgageRate, onChange 
                           <div className="text-xs text-ink-3">{STRATEGY[p.strategy].detail}</div>
                         </th>
                         <td className={cn(tableClasses.td, tableClasses.num)}>
-                          {p.months === null ? <span className="text-bad-ink">not within {MAX_MONTHS / 12} years</span> : <span className="sensitive">{duration(p.months)}</span>}
+                          {p.months === null ? <span className="sensitive text-bad-ink">not within {MAX_MONTHS / 12} years</span> : <span className="sensitive">{duration(p.months)}</span>}
                           {p.clearOn && <div className="sensitive text-xs text-ink-3">{formatMonth(p.clearOn)}</div>}
                         </td>
                         <td className={cn(tableClasses.td, tableClasses.num)}>{p.months === null ? <span className="text-ink-3">–</span> : <Money value={p.interest} decimals={0} />}</td>
@@ -173,9 +192,9 @@ export function DebtTab({ inputs, on, seed, assumptions, mortgageRate, onChange 
               title="What you owe, over time"
               subtitle="Every debt together, each way of paying"
               legend={plans.map((p, n) => ({ label: STRATEGY[p.strategy].label, color: SERIES[n]!, kind: n === 2 ? ('dash' as const) : ('line' as const) }))}
-              table={{ columns: ['When', ...plans.map((p) => STRATEGY[p.strategy].label)], rows: at.map((m) => [when(m), ...plans.map((p) => { const v = owedAt(p, m); return v === null ? '–' : whole(v); })]) }}
+              table={{ private: [0], columns: ['When', ...plans.map((p) => STRATEGY[p.strategy].label)], rows: at.map((m) => [when(m), ...plans.map((p) => { const v = owedAt(p, m); return v === null ? '–' : whole(v); })]) }}
             >
-              <PlanChart x={at.map((m) => m / unit)} series={plans.map((p, n) => ({ id: p.strategy, label: STRATEGY[p.strategy].label, color: SERIES[n]!, kind: 'line', dashed: n === 2, values: at.map((m) => owedAt(p, m)) }))} height={240} xFormat={(v) => when(Math.round(v * unit))} xTick={(v) => `${Number(v.toFixed(1))}${unit === 1 ? 'm' : 'y'}`} yFormat={whole} yTick={(v) => compact(v)} ariaLabel="What is owed over time under each way of paying" />
+              <PlanChart x={at.map((m) => m / unit)} series={plans.map((p, n) => ({ id: p.strategy, label: STRATEGY[p.strategy].label, color: SERIES[n]!, kind: 'line', dashed: n === 2, values: at.map((m) => owedAt(p, m)) }))} height={240} xFormat={(v) => when(Math.round(v * unit))} xTick={(v) => `${Number(v.toFixed(1))}${unit === 1 ? 'm' : 'y'}`} privateX yFormat={whole} yTick={(v) => compact(v)} ariaLabel="What is owed over time under each way of paying" />
             </ChartFrame>
 
             {choice ? (
@@ -188,10 +207,14 @@ export function DebtTab({ inputs, on, seed, assumptions, mortgageRate, onChange 
                   At a typical <Rate value={choice.growth} decimals={1} /> a year after charges, {Math.abs(choice.difference) < 1 ? 'the two come out the same' : <>{choice.difference > 0 ? 'investing' : 'overpaying'} ends <Money value={Math.abs(choice.difference)} decimals={0} /> ahead</>}.
                   {choice.breakEven !== null && <> They match at <span className="sensitive tabular-nums">{(choice.breakEven * 100).toFixed(1)}%</span>.</>} What overpaying saves is certain and needs no tax; what an ISA earns is not certain, though you can take the money back out.
                 </p>
-                {choice.overIsaAllowance && <p className="mt-2 text-[13px] text-ink-2">The extra is more than the <Threshold value={isaAllowance} /> a year an ISA takes.</p>}
+                {!privacy && choice.overIsaAllowance && (
+                  <p className="mt-2 max-w-[70ch] text-[13px] text-ink-2">
+                    {choice.isaYear.invest > isaAllowance ? 'The extra is more than' : 'Once the debt is gone, its payment and the extra come to more than'} the <Threshold value={isaAllowance} /> a year an ISA takes. The rest would have to go somewhere its growth can be taxed.
+                  </p>
+                )}
               </Card>
             ) : (
-              plans[0]!.months === null && <Callout tone="warn" title="These payments do not clear the debt">At least one payment does not cover its interest, or takes longer than {MAX_MONTHS / 12} years. Raise what you pay a month to compare overpaying with an ISA.</Callout>
+              !privacy && plans[0]!.months === null && <Callout tone="warn" title="These payments do not clear the debt">At least one payment does not cover its interest, or takes longer than {MAX_MONTHS / 12} years. Raise what you pay a month to compare overpaying with an ISA.</Callout>
             )}
           </>
         )}

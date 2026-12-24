@@ -5,11 +5,12 @@ import { useDeferredValue, useMemo, useState } from 'react';
 import {
   compareOutcomes,
   compareTaxYears,
+  emptyTaxInputs,
   escapeThreshold,
   MAX_AMOUNT,
   PENSION_METHODS,
   PLANNING_TAX_YEARS,
-  rateZones,
+  rateSweep,
   STUDENT_LOAN_CHOICES,
   taxOutcome,
   yearCaveats,
@@ -17,11 +18,12 @@ import {
   type ComparedLine,
   type PensionMethod,
   type PlanningSeed,
+  type RateParts,
+  type RateStep,
   type RateZone,
   type StudentLoanChoice,
   type SweepAxis,
   type TaxInputs,
-  type TaxOutcome,
 } from '../../../shared/planning';
 import { taxYear, taxYearParams } from '../../../shared/uk';
 import { cn, compact, money, pct } from '../../lib/format';
@@ -37,12 +39,12 @@ const LOAN_LABELS: Record<StudentLoanChoice, string> = { none: 'None', plan1: 'P
 const label = (year: number) => taxYear(year).label;
 const rateText = (v: number) => `${Number((v * 100).toFixed(1))}%`;
 
-/** Zones narrower than this are where one limit follows another by a few pounds: on the chart, not in the table. */
+/** Zones narrower than this are where one limit follows another by a few pounds: a spike a pixel or two wide, so neither drawn nor listed. */
 const NARROW = 500;
-const SLIVER = 20;
 const SWEEP_TO: Record<SweepAxis, number> = { pay: 200_000, pension: 60_000 };
 
 function CompareTable({ lines, from, to, caption }: { lines: ComparedLine[]; from: string; to: string; caption: string }) {
+  const { privacy } = usePrefs();
   return (
     <TableScroll label={caption}>
       <table className={tableClasses.table} aria-label={caption}>
@@ -60,8 +62,8 @@ function CompareTable({ lines, from, to, caption }: { lines: ComparedLine[]; fro
               <th scope="row" className={cn(tableClasses.td, 'text-left', l.total ? 'font-semibold' : 'font-normal')}>{l.label}</th>
               <td className={cn(tableClasses.td, tableClasses.num)}><Money value={l.a} decimals={0} /></td>
               <td className={cn(tableClasses.td, tableClasses.num)}><Money value={l.b} decimals={0} /></td>
-              <td className={cn(tableClasses.td, tableClasses.num, Math.round(l.change) === 0 ? 'text-ink-3' : l.change > 0 === l.cost ? 'text-bad-ink' : 'text-good-ink')}>
-                {Math.round(l.change) === 0 ? <span aria-label="no change">–</span> : <Money value={l.change} decimals={0} sign />}
+              <td className={cn(tableClasses.td, tableClasses.num, privacy ? '' : Math.round(l.change) === 0 ? 'text-ink-3' : l.change > 0 === l.cost ? 'text-bad-ink' : 'text-good-ink')}>
+                {Math.round(l.change) === 0 && !privacy ? <span aria-label="no change">–</span> : <Money value={l.change} decimals={0} sign />}
               </td>
             </tr>
           ))}
@@ -71,35 +73,45 @@ function CompareTable({ lines, from, to, caption }: { lines: ComparedLine[]; fro
   );
 }
 
-function MarginalCurve({ inputs, outcome }: { inputs: TaxInputs; outcome: TaxOutcome }) {
+/** What takes each pound, by the axis it is along: a contribution saves the first five and gains the last. */
+const PART_LABELS: [keyof RateParts, string][] = [
+  ['incomeTax', 'Income tax'],
+  ['ni', 'National Insurance'],
+  ['studentLoan', 'Student loan'],
+  ['hicbc', 'Child Benefit charge'],
+  ['pensionCharge', 'Pension charge'],
+  ['relief', 'Relief added at source'],
+];
+/** Why an amount comes all at once: the two allowances that change by a step. */
+const stepReason = (s: RateStep, more: boolean) => (s.part === 'pensionCharge' ? `your pension allowance is ${more ? 'larger' : 'smaller'} from there` : `${more ? 'more' : 'less'} of your interest is tax-free from there`);
+
+/**
+ * The marginal rate along pay or your contribution. Not drawn in privacy mode: with every label hidden, how
+ * far it goes and where it turns would still say which tax band you are in.
+ */
+function MarginalCurve({ inputs }: { inputs: TaxInputs }) {
   const [axis, setAxis] = useState<SweepAxis>('pay');
-  // Beside thresholds anyone can read, which stretch you are in would say what you are paid.
-  const { privacy } = usePrefs();
-  const upTo = Math.max(SWEEP_TO[axis], Math.ceil(((axis === 'pay' ? inputs.pay : inputs.pension) * 1.15) / 10_000) * 10_000);
+  const at = axis === 'pay' ? inputs.pay : inputs.pension;
+  const upTo = Math.max(SWEEP_TO[axis], Math.ceil((at * 1.15) / 10_000) * 10_000);
   // Beyond pay there is nothing to sacrifice; beyond any allowance a contribution is charged.
   const end = axis === 'pay' || inputs.pensionMethod === 'relief-at-source' ? Math.min(upTo, 1_000_000) : Math.min(upTo, Math.max(1_000, inputs.pay));
-  const zones = useMemo(() => rateZones(inputs, axis, end), [inputs, axis, end]);
-  const at = axis === 'pay' ? inputs.pay : inputs.pension;
-  // Two points a zone, so the step is drawn at the threshold itself and the tooltip finds it. The few
-  // pounds between two thresholds that nearly meet (£50,268 and £50,270) are no step to draw.
-  const drawn = zones.filter((z) => z.to - z.from >= SLIVER);
-  const xs = drawn.flatMap((z) => [z.from, z.to - 0.01]);
-  const rates = drawn.flatMap((z) => [z.rate, z.rate]);
-  const part = (n: number): RateZone => drawn[Math.floor(n / 2)]!;
-  const rows = zones.filter((z) => z.to - z.from >= NARROW);
-  const parts: [string, (z: RateZone) => number][] = [
-    ['Income tax', (z) => z.parts.incomeTax],
-    ['National Insurance', (z) => z.parts.ni],
-    ['Student loan', (z) => z.parts.studentLoan],
-    ['Child Benefit charge', (z) => z.parts.hicbc],
-    ['Pension charge', (z) => z.parts.pensionCharge],
-  ];
-  const shown = parts.filter(([, of]) => rows.some((z) => Math.abs(of(z)) >= 0.0005));
+  const { zones, steps } = useMemo(() => rateSweep(inputs, axis, end), [inputs, axis, end]);
+  const wide = zones.filter((z) => z.to - z.from >= NARROW);
+  const rows = wide.length ? wide : zones;
+  // Two points a zone, so the step is drawn at the threshold itself and the tooltip finds it. One runs on to
+  // the next listed, over any too narrow to be, so every step is upright.
+  const xs = rows.flatMap((z, n) => [z.from, (rows[n + 1]?.from ?? z.to) - 0.01]);
+  const rates = rows.flatMap((z) => [z.rate, z.rate]);
+  const part = (n: number): RateZone => rows[Math.floor(n / 2)]!;
+  const shown = PART_LABELS.filter(([key]) => rows.some((z) => Math.abs(z.parts[key]) >= 0.0005));
+  // What is taken once between the row before and this one.
+  const stepInto = (n: number) => steps.filter((s) => s.at <= rows[n]!.from && s.at >= (rows[n - 1]?.to ?? 0)).reduce((sum, s) => sum + s.amount, 0);
+  const pounds = (v: number) => money(v, { decimals: 0 });
   return (
     <>
       <ChartFrame
         title={axis === 'pay' ? 'Marginal rate, by pay' : 'What a pension contribution saves'}
-        subtitle={axis === 'pay' ? 'The share of the next pound of pay that goes in tax, National Insurance, student loan and Child Benefit' : 'The share of the next pound you pay in that you would not have kept anyway'}
+        subtitle={axis === 'pay' ? 'The share of the next pound of pay that goes in tax, National Insurance, student loan and Child Benefit' : 'The share of the next pound to reach your pension that does not come out of your take-home'}
         actions={
           <Segmented
             size="sm"
@@ -113,30 +125,44 @@ function MarginalCurve({ inputs, outcome }: { inputs: TaxInputs; outcome: TaxOut
           />
         }
         table={{
-          columns: ['From', 'To', axis === 'pay' ? 'Marginal rate' : 'Saved', ...shown.map(([name]) => name)],
-          rows: rows.map((z) => [money(z.from, { decimals: 0 }), money(z.to, { decimals: 0 }), pct(z.rate), ...shown.map(([, of]) => pct(of(z)))]),
+          columns: ['From', 'To', axis === 'pay' ? 'Marginal rate' : 'Saved', ...shown.map(([, name]) => name)],
+          rows: rows.map((z) => [pounds(z.from), pounds(z.to), pct(z.rate), ...shown.map(([key]) => pct(z.parts[key]))]),
           numeric: Array.from({ length: 3 + shown.length }, (_, n) => n),
         }}
       >
         <PlanChart
           x={xs}
           series={[{ id: 'rate', label: axis === 'pay' ? 'Marginal rate' : 'Saved', color: SERIES[0]!, kind: 'line', values: rates }]}
-          xFormat={(v) => `${axis === 'pay' ? 'Pay' : 'Your contribution'} from ${money(zoneAt(zones, v)?.from ?? v, { decimals: 0 })}`}
+          xFormat={(v) => `${axis === 'pay' ? 'Pay' : 'Your contribution'} from ${pounds(zoneAt(zones, v)?.from ?? v)}`}
           xTick={(v) => compact(v)}
           yFormat={(v) => rateText(v)}
           yTick={(v) => pct(v, 0)}
-          publicScale
           marker={{ x: Math.min(at, end), label: axis === 'pay' ? 'Your pay' : 'Yours now' }}
           detail={(n) => (
             <div className="mt-1 border-t border-line pt-1 text-xs text-ink-3">
-              {shown.map(([name, of]) => (Math.abs(of(part(n))) >= 0.0005 ? <div key={name} className="flex justify-between gap-4"><span>{name}</span><span className="tabular-nums" data-public="true">{rateText(of(part(n)))}</span></div> : null))}
+              {shown.map(([key, name]) => (Math.abs(part(n).parts[key]) >= 0.0005 ? <div key={key} className="flex justify-between gap-4"><span>{name}</span><span className="tabular-nums">{rateText(part(n).parts[key])}</span></div> : null))}
               {part(n).taper && <div className="mt-0.5">The personal allowance is being withdrawn here.</div>}
             </div>
           )}
           ariaLabel={axis === 'pay' ? 'Marginal rate by pay' : 'Relief by pension contribution'}
         />
+        {steps.length > 0 && (
+          <div className="mt-3 text-[13px] text-ink-2">
+            Once, and not in the rate:
+            <ul className="mt-1 max-w-[70ch] list-disc space-y-0.5 pl-4">
+              {steps.map((s) => {
+                const saves = axis === 'pay' ? s.amount < 0 : s.amount > 0;
+                return (
+                  <li key={`${s.part}-${s.at}`}>
+                    <Money value={Math.abs(s.amount)} decimals={0} /> {saves ? 'saved' : 'more taken'} as {axis === 'pay' ? 'pay' : 'your contribution'} passes <Money value={s.at} decimals={0} />: {stepReason(s, saves)}.
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
       </ChartFrame>
-      {axis === 'pay' && outcome.inputs.pay > 0 && (
+      {axis === 'pay' && inputs.pay > 0 && (
         <Card title="Where the rate changes" description="Each stretch of pay with one rate, on top of your other income" padded={false}>
           <TableScroll label="Where the rate changes">
             <table className={tableClasses.table} aria-label="Marginal rate by stretch of pay">
@@ -145,27 +171,29 @@ function MarginalCurve({ inputs, outcome }: { inputs: TaxInputs; outcome: TaxOut
                   <th scope="col" className={tableClasses.th}>Pay from</th>
                   <th scope="col" className={cn(tableClasses.th, 'text-right')}>To</th>
                   <th scope="col" className={cn(tableClasses.th, 'text-right')}>Marginal rate</th>
-                  {shown.map(([name]) => (
-                    <th key={name} scope="col" className={cn(tableClasses.th, 'text-right')}>{name}</th>
+                  {shown.map(([key, name]) => (
+                    <th key={key} scope="col" className={cn(tableClasses.th, 'text-right')}>{name}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {rows.map((z) => {
-                  const here = !privacy && at >= z.from && at < z.to;
+                {rows.map((z, n) => {
+                  const here = at >= z.from && at < z.to;
+                  const step = stepInto(n);
                   return (
                     <tr key={z.from} className={here ? 'bg-accent-soft' : ''} aria-current={here ? 'true' : undefined}>
                       <td className={cn(tableClasses.td, 'whitespace-nowrap tabular-nums')}>
-                        <Threshold value={z.from} />
+                        <Money value={z.from} decimals={0} />
                         {here && <span className="ml-2 text-xs text-ink-3">you are here</span>}
+                        {step > 0 && <div className="text-xs text-ink-3">and <Money value={step} decimals={0} /> once, to reach it</div>}
                       </td>
-                      <td className={cn(tableClasses.td, tableClasses.num)}><Threshold value={z.to} /></td>
+                      <td className={cn(tableClasses.td, tableClasses.num)}><Money value={z.to} decimals={0} /></td>
                       <td className={cn(tableClasses.td, tableClasses.num, 'font-semibold')}>
-                        <Rate value={z.rate} />
+                        <Rate value={z.rate} mine />
                         {z.taper && <div className="text-xs font-normal text-ink-3">allowance withdrawn</div>}
                       </td>
-                      {shown.map(([name, of]) => (
-                        <td key={name} className={cn(tableClasses.td, tableClasses.num, 'text-ink-2')}>{Math.abs(of(z)) < 0.0005 ? '–' : <Rate value={of(z)} />}</td>
+                      {shown.map(([key]) => (
+                        <td key={key} className={cn(tableClasses.td, tableClasses.num, 'text-ink-2')}>{Math.abs(z.parts[key]) < 0.0005 ? '–' : <Rate value={z.parts[key]} mine />}</td>
                       ))}
                     </tr>
                   );
@@ -196,10 +224,12 @@ function whatChanges(from: number, to: number): string {
 export function TaxTab({ inputs, base, seed, onChange }: { inputs: TaxInputs; base: TaxInputs; seed: PlanningSeed; onChange: (next: TaxInputs) => void }) {
   const set = <K extends keyof TaxInputs>(key: K) => (v: TaxInputs[K]) => onChange({ ...inputs, [key]: v });
   const settled = useDeferredValue(inputs);
+  // What is said only of some incomes says which yours is, so in privacy mode the page says what it would of anyone's.
+  const { privacy } = usePrefs();
   const now = useMemo(() => taxOutcome(inputs), [inputs]);
   const before = useMemo(() => taxOutcome({ ...base, taxYear: inputs.taxYear }), [base, inputs.taxYear]);
   const years = useMemo(() => compareTaxYears(settled, 2026, 2027), [settled]);
-  const next = useMemo(() => zoneAt(rateZones({ ...settled }, 'pay', Math.max(20_000, settled.pay + 10_000)), settled.pay), [settled]);
+  const next = useMemo(() => zoneAt(rateSweep(settled, 'pay', Math.max(20_000, settled.pay + 10_000)).zones, settled.pay), [settled]);
   const p = taxYearParams(inputs.taxYear);
   const year = label(inputs.taxYear);
   const ani = now.calc.adjustedNetIncome;
@@ -210,8 +240,9 @@ export function TaxTab({ inputs, base, seed, onChange }: { inputs: TaxInputs; ba
   const outOfClawback = clawback ? escapeThreshold(inputs, p.hicbc.threshold, now) : null;
   const top = inputs.scottish && p.scottishBands ? p.scottishBands.findLast((b) => b.upTo !== null)!.rate : p.incomeTaxRates.higher;
   const pen = now.pension;
-  const lines = compareOutcomes(before, now);
-  const caveats = [...new Set([...yearCaveats(inputs), ...yearCaveats({ ...inputs, taxYear: 2027 })])];
+  const lines = compareOutcomes(before, now, privacy);
+  const caveated: TaxInputs = privacy ? { ...emptyTaxInputs(inputs.taxYear), scottish: true, studentLoan: 'plan2', children: 1 } : inputs;
+  const caveats = [...new Set([...yearCaveats(caveated), ...yearCaveats({ ...caveated, taxYear: 2027 })])];
   const against = (change: number) => (Math.round(change) === 0 ? 'as your figures are' : <Delta value={Math.round(change)} label="on your figures" />);
   const earlier = (n: number) => label(inputs.taxYear - inputs.carryForward.length + n);
 
@@ -223,8 +254,8 @@ export function TaxTab({ inputs, base, seed, onChange }: { inputs: TaxInputs; ba
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label="Take-home a year" value={<Money value={now.takeHome} decimals={0} />} sub={against(now.takeHome - before.takeHome)} />
             <Stat label="With your pension" value={<Money value={now.retained} decimals={0} />} sub={against(now.retained - before.retained)} />
-            <Stat label="Marginal rate on your pay" value={<span className="sensitive">{next ? rateText(next.rate) : '–'}</span>} sub={next?.taper ? 'personal allowance being withdrawn' : 'of the next pound: tax, NI, loan and Child Benefit'} />
-            <Stat label="Pension allowance left" value={<Money value={pen.remaining} decimals={0} />} sub={pen.excess > 0 ? 'over it: a charge applies' : pen.tapered ? 'after the high-income taper' : 'with what is carried forward'} />
+            <Stat label="Marginal rate on your pay" value={<span className="sensitive">{next ? rateText(next.rate) : '–'}</span>} sub={next?.taper && !privacy ? 'personal allowance being withdrawn' : 'of the next pound: tax, NI, loan and Child Benefit'} />
+            <Stat label="Pension allowance left" value={<Money value={pen.remaining} decimals={0} />} sub={!privacy && pen.excess > 0 ? 'over it: a charge applies' : !privacy && pen.tapered ? 'after the high-income taper' : 'with what is carried forward'} />
           </div>
         }
         inputs={
@@ -240,7 +271,7 @@ export function TaxTab({ inputs, base, seed, onChange }: { inputs: TaxInputs; ba
               <AmountField label="Rent, less its costs" value={inputs.property} onValue={set('property')} max={MAX_AMOUNT} hint="Not mortgage interest: its relief is not worked out here" />
             </FieldGroup>
             <FieldGroup title="Pension contributions a year">
-              <AmountField label="Yours, as it reaches the pension" value={inputs.pension} onValue={set('pension')} max={MAX_AMOUNT} step={500} slider hint={now.pensionLimited ? 'More than your pay: only your pay is counted' : undefined} />
+              <AmountField label="Yours, as it reaches the pension" value={inputs.pension} onValue={set('pension')} max={MAX_AMOUNT} step={500} slider hint={now.pensionLimited && !privacy ? 'More than your pay: only your pay is counted' : undefined} />
               <ChoiceField label="How yours is paid" value={inputs.pensionMethod} onValue={set('pensionMethod')} options={PENSION_METHODS.map((m) => ({ value: m, label: METHOD_LABELS[m] }))} />
               <AmountField label="Your employer’s" value={inputs.employerPension} onValue={set('employerPension')} max={MAX_AMOUNT} />
             </FieldGroup>
@@ -266,7 +297,12 @@ export function TaxTab({ inputs, base, seed, onChange }: { inputs: TaxInputs; ba
           </>
         }
       >
-        {inTaper && (
+        {privacy && (
+          <Callout tone="neutral" title="Your marginal rates are hidden">
+            Where your rate changes, what a contribution saves, and which allowances and charges apply to you would say roughly what you earn. Turn privacy mode off to see them.
+          </Callout>
+        )}
+        {inTaper && !privacy && (
           <Callout tone="warn" title={<>You are in the <PublicFigure>£{p.personalAllowanceTaperThreshold.toLocaleString('en-GB')} to £{gone.toLocaleString('en-GB')}</PublicFigure> trap</>}>
             Every pound over it takes half a pound off your personal allowance, so income tax on it is <Rate value={top * 1.5} />, not <Rate value={top} />. You have <Money value={now.personalAllowance} decimals={0} /> of the allowance left.
             {outOfTaper && (
@@ -278,7 +314,7 @@ export function TaxTab({ inputs, base, seed, onChange }: { inputs: TaxInputs; ba
             )}
           </Callout>
         )}
-        {clawback && (
+        {clawback && !privacy && (
           <Callout tone="warn" title="Child Benefit is being taken back">
             Between <PublicFigure>£{p.hicbc.threshold.toLocaleString('en-GB')} and £{p.hicbc.fullAt.toLocaleString('en-GB')}</PublicFigure> of income, 1% of it goes for each <PublicFigure>£{(p.hicbc.fullAt - p.hicbc.threshold) / 100}</PublicFigure>. You keep <Money value={now.childBenefit - now.hicbc} decimals={0} /> of <Money value={now.childBenefit} decimals={0} />.
             {outOfClawback && (
@@ -289,20 +325,20 @@ export function TaxTab({ inputs, base, seed, onChange }: { inputs: TaxInputs; ba
             )}
           </Callout>
         )}
-        {pen.excess > 0 && (
+        {pen.excess > 0 && !privacy && (
           <Callout tone="warn" title="More than your pension allowance">
             <Money value={pen.excess} decimals={0} /> of what goes in is over this year’s allowance and all that is carried forward, so a charge of <Money value={pen.charge} decimals={0} /> would be due on it.
           </Callout>
         )}
 
-        <MarginalCurve inputs={settled} outcome={now} />
+        {!privacy && <MarginalCurve inputs={settled} />}
 
         <Card title={`Your figures and this scenario, ${year}`} description="Income tax by what it is on, and everything else taken" padded={false}>
           <CompareTable lines={lines} from="Your figures" to="Scenario" caption="Your figures and this scenario" />
         </Card>
 
         <Card title={`The same income in ${label(2026)} and ${label(2027)}`} description={<PrivateText rules>{whatChanges(2026, 2027)}</PrivateText>} padded={false}>
-          <CompareTable lines={years.lines} from={label(2026)} to={label(2027)} caption={`The same income in ${label(2026)} and ${label(2027)}`} />
+          <CompareTable lines={privacy ? compareOutcomes(years.from, years.to, true) : years.lines} from={label(2026)} to={label(2027)} caption={`The same income in ${label(2026)} and ${label(2027)}`} />
           {caveats.length > 0 && <p className="max-w-[75ch] px-5 py-3 text-xs text-ink-3"><PrivateText rules>{caveats.join(' ')}</PrivateText></p>}
         </Card>
 
@@ -311,7 +347,7 @@ export function TaxTab({ inputs, base, seed, onChange }: { inputs: TaxInputs; ba
             {(
               [
                 ['Paid in, yours and your employer’s', <Money key="v" value={pen.paidIn} decimals={0} />],
-                [inputs.flexiblyAccessed ? 'Money purchase allowance' : pen.tapered ? 'The year’s allowance, tapered' : 'The year’s allowance', <Threshold key="v" value={pen.allowance} />],
+                [privacy ? 'The year’s allowance' : inputs.flexiblyAccessed ? 'Money purchase allowance' : pen.tapered ? 'The year’s allowance, tapered' : 'The year’s allowance', <Money key="v" value={pen.allowance} decimals={0} />],
                 ['Carried forward, and used', <span key="v"><Money value={pen.carriedIn} decimals={0} /> <span className="text-ink-3">/</span> <Money value={pen.carriedUsed} decimals={0} /></span>],
                 ['Still free', <Money key="v" value={pen.remaining} decimals={0} />],
                 [<>Threshold income (taper over <Threshold value={p.pensionTaperThresholdIncome} />)</>, <Money key="v" value={pen.thresholdIncome} decimals={0} />],

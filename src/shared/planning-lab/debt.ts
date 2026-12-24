@@ -18,8 +18,8 @@ export interface Debt {
   balance: number;
   /** Interest a year, as a decimal: a mortgage's is charged monthly at a twelfth; a card's or a loan's is an APR. */
   rate: number;
-  /** What you pay a month. */
-  payment: number;
+  /** What you pay a month; null when nothing says, which is not the same as paying nothing. */
+  payment: number | null;
   /** Early repayment charge on what is paid over the free allowance, as a decimal; 0 for none. */
   ercRate: number;
   /** Overpayment free of the charge each year, as a share of the balance at the start of it. */
@@ -51,6 +51,9 @@ export interface DebtInputs {
   incomeDrop: number;
   rateRise: number;
 }
+
+/** Is what you pay a month on it known? A debt whose payment is not cannot be said to clear, nor never to. */
+export const paymentKnown = (d: Pick<Debt, 'balance' | 'payment'>) => d.payment !== null || !(d.balance > 0);
 
 /** No plan is followed further than this: a debt still owed then is said not to clear. */
 export const MAX_MONTHS = 50 * 12;
@@ -92,7 +95,7 @@ export interface PayoffPlan {
  * is over, with the payments of debts already cleared, goes on one debt at a time in the strategy's order.
  */
 export function payoff(debts: readonly Debt[], extra: number, strategy: DebtStrategy, on: ISODate): PayoffPlan {
-  const state = debts.map((d) => ({ d, r: monthlyRate(d.kind, Math.max(0, d.rate)), owed: Math.max(0, toMinor(d.balance)), pay: Math.max(0, toMinor(d.payment)), interest: 0, charges: 0, over: 0, free: 0, cleared: null as number | null }));
+  const state = debts.map((d) => ({ d, r: monthlyRate(d.kind, Math.max(0, d.rate)), owed: Math.max(0, toMinor(d.balance)), pay: Math.max(0, toMinor(d.payment ?? 0)), interest: 0, charges: 0, over: 0, free: 0, cleared: null as number | null }));
   for (const s of state) if (s.owed === 0) s.cleared = 0;
   const total = () => state.reduce((sum, s) => sum + s.owed, 0);
   const owed = [total()];
@@ -187,8 +190,20 @@ export interface OverpayOrInvest {
   breakEven: number | null;
   /** The central return used, after charges. */
   growth: number;
-  /** The extra is more than a year's ISA allowance takes. */
+  /** The most each way pays into the ISA in one tax year: overpaying, the freed payment and the extra once the debt is gone. */
+  isaYear: { overpay: number; invest: number };
+  /** Either is more than a year's ISA allowance takes. */
   overIsaAllowance: boolean;
+}
+
+/** The most of a list of monthly payments, the first from `on`, that falls in one tax year. */
+function mostInTaxYear(payments: readonly number[], on: ISODate): number {
+  const years = new Map<number, number>();
+  for (const [m, p] of payments.entries()) {
+    const { startYear } = taxYearOf(addMonths(on, m));
+    years.set(startYear, (years.get(startYear) ?? 0) + toMinor(p));
+  }
+  return fromMinor(Math.max(0, ...years.values()));
 }
 
 /** What monthly payments come to, each growing from the month it is paid. */
@@ -200,24 +215,26 @@ function potOf(payments: readonly number[], growth: number): number {
 /**
  * The extra on one debt, or in an ISA, over the same months and for the same money: overpaying, then
  * the whole payment into the ISA once the debt is gone; or the extra into the ISA all along. Null
- * with no extra, no debt, or one that never clears as you pay now.
+ * with no extra, no debt, a payment that is not known, or one that never clears the debt.
  */
 export function overpayOrInvest(i: DebtInputs, on: ISODate): OverpayOrInvest | null {
   const index = i.debts.some((d) => d.kind === 'mortgage' && d.balance > 0) ? i.debts.findIndex((d) => d.kind === 'mortgage' && d.balance > 0) : i.debts.reduce((best, d, n) => (d.balance > 0 && (best < 0 || d.rate > i.debts[best]!.rate) ? n : best), -1);
   const debt = i.debts[index];
-  if (!debt || !(i.extra > 0)) return null;
+  if (!debt || debt.payment === null || !(i.extra > 0)) return null;
   const now = payoff([debt], 0, 'as-now', on);
   const over = payoff([debt], i.extra, 'avalanche', on);
   if (now.months === null || over.months === null) return null;
   const horizon = now.months;
   // What each way pays out in all is the same every month: the debt's payment and the extra.
-  const budget = debt.payment + i.extra;
-  const lastNow = now.paid - debt.payment * (now.months - 1);
+  const own = debt.payment;
+  const budget = own + i.extra;
+  const lastNow = now.paid - own * (now.months - 1);
   const lastOver = over.paid - budget * (over.months - 1);
   const after = Array.from({ length: horizon }, (_, m) => (m < over.months! - 1 ? 0 : m === over.months! - 1 ? Math.max(0, budget - lastOver) : budget));
   const alongside = Array.from({ length: horizon }, (_, m) => (m === horizon - 1 ? Math.max(0, budget - lastNow) : i.extra));
   const net = (mean: number) => (1 + medianGrowth(mean, i.isaVolatility)) * (1 - i.isaFee) - 1;
   const growth = net(i.isaReturn);
+  const isaYear = { overpay: mostInTaxYear(after, on), invest: mostInTaxYear(alongside, on) };
   const gap = (g: number) => potOf(alongside, g) - potOf(after, g);
   let breakEven: number | null = null;
   let [lo, hi] = [-0.5, 1];
@@ -238,7 +255,8 @@ export function overpayOrInvest(i: DebtInputs, on: ISODate): OverpayOrInvest | n
     difference: gap(growth),
     breakEven,
     growth,
-    overIsaAllowance: i.extra * 12 > taxYearParams(taxYearOf(on)).isaAllowance,
+    isaYear,
+    overIsaAllowance: Math.max(isaYear.overpay, isaYear.invest) > taxYearParams(taxYearOf(on)).isaAllowance,
   };
 }
 
@@ -258,10 +276,10 @@ export interface Runway {
 export function runway(i: DebtInputs, on: ISODate): Runway {
   const income = Math.max(0, i.income) * (1 - Math.min(1, Math.max(0, i.incomeDrop)));
   const mortgageRise = i.debts
-    .filter((d) => d.kind === 'mortgage' && d.balance > 0 && d.payment > 0)
+    .filter((d) => d.kind === 'mortgage' && d.balance > 0 && d.payment !== 0)
     .reduce((sum, d) => {
       const months = payoff([d], 0, 'as-now', on).months;
-      // One that never clears pays its interest: the rise is the interest on the rise.
+      // One that never clears, or whose payment is not known, pays more interest: the rise on what is owed.
       const rise = months === null ? (d.balance * i.rateRise) / 12 : levelPayment(d.balance, d.rate + i.rateRise, d.kind, months) - levelPayment(d.balance, d.rate, d.kind, months);
       return sum + Math.max(0, rise);
     }, 0);

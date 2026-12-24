@@ -138,7 +138,7 @@ export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inpu
               <AmountField label="Cash savings" value={inputs.payCash} onValue={set('payCash')} max={MAX_AMOUNT} step={50} />
             </FieldGroup>
             <FieldGroup title="Pensions paid to you" folded>
-              <AmountField label="State Pension a year" value={inputs.statePension} onValue={set('statePension')} max={MAX_AMOUNT} hint={`In today’s money, from age ${ages.statePensionAge}`} />
+              <AmountField label="State Pension a year" value={inputs.statePension} onValue={set('statePension')} max={MAX_AMOUNT} hint={<>In today’s money, from age <span className="sensitive">{ages.statePensionAge}</span></>} />
               <AmountField label="Final-salary or other pension a year" value={inputs.otherPension} onValue={set('otherPension')} max={MAX_AMOUNT} hint="In today’s money" />
               <AmountField label="From age" value={inputs.otherPensionAge} onValue={set('otherPensionAge')} min={50} max={100} step={1} unit="age" whole />
               <AmountField label="Tax-free cash already taken" value={inputs.lumpSumTaken} onValue={set('lumpSumTaken')} max={MAX_AMOUNT} />
@@ -159,12 +159,12 @@ export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inpu
       >
         {planned && locked && (
           <Callout tone="warn" title="Your pension cannot fill this gap">
-            Savings and ISAs run out at <span className="sensitive">{locked.age}</span>, before your pension opens at <PublicFigure>{ages.pensionAge}</PublicFigure>. Stopping later, spending less, or saving more outside your pension would cover it.
+            Savings and ISAs run out at <span className="sensitive">{locked.age}</span>, before your pension opens at <span className="sensitive">{ages.pensionAge}</span>. Stopping later, spending less, or saving more outside your pension would cover it.
           </Callout>
         )}
         {planned && bridge && !locked && (
           <Callout tone="neutral" title="The years before your pension opens">
-            You can take a private pension from <PublicFigure>{ages.pensionAge}</PublicFigure>. From <span className="sensitive">{inputs.retireAge}</span> to <span className="sensitive">{firstPension ?? ages.pensionAge}</span> this plan spends savings, general investments and ISAs, in that order.
+            You can take a private pension from <span className="sensitive">{ages.pensionAge}</span>. From <span className="sensitive">{inputs.retireAge}</span> to <span className="sensitive">{firstPension ?? ages.pensionAge}</span> this plan spends savings, general investments and ISAs, in that order.
           </Callout>
         )}
 
@@ -190,10 +190,11 @@ export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inpu
           loading={rested !== inputs}
           table={{
             columns: ['Age', 'Central path', '10th percentile', '50th percentile', '90th percentile'],
+            private: [0],
             rows: range.bands.map((b, t) => [String(b.age), whole((central[t] ?? 0) * grown(t)), whole(b.p10 * grown(t)), whole(b.p50 * grown(t)), whole(b.p90 * grown(t))]),
           }}
         >
-          <PlanChart x={ageAxis} series={balances} height={280} yMax={cut ? reach : undefined} xFormat={(v) => `Age ${v}`} xTick={String} privateX yFormat={whole} yTick={(v) => compact(v)} marker={retired.length && inputs.retireAge > inputs.age ? { x: inputs.retireAge, label: 'Stop work' } : undefined} ariaLabel="What is left at each age, with a range" />
+          <PlanChart x={ageAxis} series={balances} height={280} yMax={cut ? reach : undefined} xFormat={(v) => `Age ${v}`} xTick={(v) => String(Math.round(v))} privateX yFormat={whole} yTick={(v) => compact(v)} marker={retired.length && inputs.retireAge > inputs.age ? { x: inputs.retireAge, label: 'Stop work' } : undefined} ariaLabel="What is left at each age, with a range" />
         </ChartFrame>
 
         {planned && (
@@ -203,10 +204,11 @@ export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inpu
             legend={[...used.map((s) => ({ label: s.label, color: s.color, kind: 'bar' as const })), { label: 'Spending, after tax', color: 'var(--ink-2)', kind: 'dash' }]}
             table={{
               columns: ['Age', ...used.map((s) => s.label), 'Tax', 'Spending'],
+              private: [0],
               rows: retired.map((y) => [String(y.age), ...used.map((s) => whole(y.sources[s.key] * per(y))), whole(y.tax * per(y)), whole((y.target - y.shortfall) * per(y))]),
             }}
           >
-            <PlanChart x={retired.map((y) => y.age)} series={income} height={280} xFormat={(v) => `Age ${v}`} xTick={String} privateX yFormat={whole} yTick={(v) => compact(v)} detail={(n) => <div className="mt-1 flex justify-between gap-4 border-t border-line pt-1 text-ink-3"><span>Tax</span><Money value={(retired[n]?.tax ?? 0) * (retired[n] ? per(retired[n]) : 1)} decimals={0} /></div>} ariaLabel="Where each year of retirement is paid from" />
+            <PlanChart x={retired.map((y) => y.age)} series={income} height={280} xFormat={(v) => `Age ${v}`} xTick={(v) => String(Math.round(v))} privateX yFormat={whole} yTick={(v) => compact(v)} detail={(n) => <div className="mt-1 flex justify-between gap-4 border-t border-line pt-1 text-ink-3"><span>Tax</span><Money value={(retired[n]?.tax ?? 0) * (retired[n] ? per(retired[n]) : 1)} decimals={0} /></div>} ariaLabel="Where each year of retirement is paid from" />
           </ChartFrame>
         )}
 
@@ -253,15 +255,16 @@ export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inpu
                 </tr>
               </thead>
               <tbody>
+                {/* The phase is hidden with the age: rows counted back from the one a pension opens in would give it. */}
                 {path.years.map((y) => {
                   const k = units === 'real' ? 1 / (y.deflator * (1 + settled.inflation)) : 1;
                   return (
                     <tr key={y.age}>
                       <td className={cn(tableClasses.td, 'whitespace-nowrap')}>
-                        <span className="sensitive font-medium tabular-nums">{y.age}</span> <span className="text-xs text-ink-3">{PHASES[y.phase]}</span>
+                        <span className="sensitive font-medium tabular-nums">{y.age}</span> <span className="sensitive text-xs text-ink-3">{PHASES[y.phase]}</span>
                       </td>
                       {[y.target, y.tax].map((v, n) => (
-                        <td key={n} className={cn(tableClasses.td, tableClasses.num)}>{y.phase === 'working' ? <span className="text-ink-3">–</span> : <Money value={v * per(y)} decimals={0} />}</td>
+                        <td key={n} className={cn(tableClasses.td, tableClasses.num)}>{y.phase === 'working' ? <span className="sensitive text-ink-3">–</span> : <Money value={v * per(y)} decimals={0} />}</td>
                       ))}
                       <td className={cn(tableClasses.td, tableClasses.num, y.shortfall > 0 ? 'font-semibold text-bad-ink' : 'text-ink-3')}>{y.shortfall > 0 ? <Money value={y.shortfall * per(y)} decimals={0} /> : '–'}</td>
                       {[y.close.cash, y.close.gia, y.close.isa + y.close.lisa, y.close.pension].map((v, n) => (
@@ -279,7 +282,7 @@ export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inpu
 
         <Card title="The rules it follows">
           <ul className="max-w-[65ch] list-disc space-y-1 pl-4 text-[13px] text-ink-2">
-            <li>A private pension opens at <PublicFigure>{ages.pensionAge}</PublicFigure> for you, and the State Pension starts at <PublicFigure>{ages.statePensionAge}</PublicFigure>, under the law as it is.</li>
+            <li>A private pension opens at <span className="sensitive">{ages.pensionAge}</span> for you, and the State Pension starts at <span className="sensitive">{ages.statePensionAge}</span>, under the law as it is.</li>
             <li>A quarter of a pension is tax-free, up to <PublicFigure className="whitespace-nowrap tabular-nums">£{lumpSumAllowance.toLocaleString('en-GB')}</PublicFigure> over your life. The rest is taxed as income, with the State Pension.</li>
             <li>General investments are sold up to the year’s capital gains exemption first, then cash is used, then the rest of them, then ISAs.</li>
             <li>A year counts a pension or a Lifetime ISA as open only when it is open as the year begins.</li>

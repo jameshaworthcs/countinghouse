@@ -1,19 +1,25 @@
 // Planning, "Lifetime ISA" (docs/FORMULAS.md §23): what one is worth on a first home under or over the
 // price cap, taken out for something else, or kept to 60, beside the same money in an ordinary ISA.
 
-import { useMemo } from 'react';
-import { lisaOutcomes, MAX_AMOUNT, type LisaContext, type LisaInputs, type LisaOutcomeId, type PlanningSeed } from '../../../shared/planning';
+import { useMemo, type ReactNode } from 'react';
+import { LISA_YEARS_AHEAD, lisaOutcomes, MAX_AMOUNT, type LisaContext, type LisaInputs, type LisaOutcomeId, type PlanningSeed } from '../../../shared/planning';
 import type { AssumptionInUse } from '../../../shared/api';
-import { addDays, isISODate } from '../../../shared/dates';
+import { addDays, addYears, isISODate } from '../../../shared/dates';
 import { taxYearOf, taxYearParams } from '../../../shared/uk';
 import { cn, compact, formatDate, money } from '../../lib/format';
+import { usePrefs } from '../../lib/prefs';
 import { ChartFrame, SERIES } from '../charts/common';
 import { Callout, Card, EmptyState, Field, Input, Money, Stat, TableScroll, tableClasses } from '../ui';
 import { AmountField, Disclaimer, FieldGroup, Rate, RateField, StartedFrom, Threshold, Workbench } from './fields';
 import { PlanChart } from './PlanChart';
 
+/** A day worked out from your birthday, or one you plan to buy on: hidden in privacy mode. */
+const PrivateDay = ({ date }: { date: string }) => <span className="sensitive whitespace-nowrap tabular-nums">{formatDate(date, { year: true })}</span>;
+
 export function LisaTab({ inputs, ctx, seed, assumptions, has, onChange }: { inputs: LisaInputs; ctx: LisaContext; seed: PlanningSeed; assumptions: AssumptionInUse[]; has: boolean; onChange: (next: LisaInputs) => void }) {
   const set = <K extends keyof LisaInputs>(key: K) => (v: LisaInputs[K]) => onChange({ ...inputs, [key]: v });
+  // What is said only of some prices or ages would say which yours is.
+  const { privacy } = usePrefs();
   const r = useMemo(() => lisaOutcomes(inputs, ctx), [inputs, ctx]);
   const p = taxYearParams(taxYearOf(ctx.on));
   const of = (id: LisaOutcomeId) => r.outcomes.find((o) => o.id === id)!;
@@ -21,12 +27,12 @@ export function LisaTab({ inputs, ctx, seed, assumptions, has, onChange }: { inp
   const sixty = of('sixty');
   const empty = inputs.balance <= 0 && inputs.paying <= 0;
   const growth = inputs.balance - inputs.paidIn - inputs.bonus;
-  const labels: Record<LisaOutcomeId, { label: string; note: string }> = {
+  const labels: Record<LisaOutcomeId, { label: string; note: ReactNode }> = {
     'home-in-cap': { label: 'First home at or under the cap', note: 'no charge' },
     'home-over-cap-before': { label: 'First home over the cap, old charge', note: `until ${formatDate(addDays(r.lowerChargeFrom, -1), { year: true })}` },
     'home-over-cap-after': { label: 'First home over the cap, new charge', note: `from ${formatDate(r.lowerChargeFrom, { year: true })}` },
     other: { label: 'Anything else before 60', note: 'not a first home' },
-    sixty: { label: 'Kept until 60', note: formatDate(r.sixtyOn, { year: true }) },
+    sixty: { label: 'Kept until 60', note: <PrivateDay date={r.sixtyOn} /> },
   };
   const whole = (v: number) => money(v, { decimals: 0 });
   const against = (v: number) => <Money value={Math.round(v)} decimals={0} sign className={Math.round(v) > 0 ? 'text-good-ink' : Math.round(v) < 0 ? 'text-bad-ink' : 'text-ink-3'} />;
@@ -39,10 +45,10 @@ export function LisaTab({ inputs, ctx, seed, assumptions, has, onChange }: { inp
         headline={
           empty ? undefined : (
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <Stat label="For this home, you would get" value={<Money value={applies.net} decimals={0} />} sub={applies.charge > 0 ? <span>of <Money value={applies.value} decimals={0} /></span> : 'all of it'} />
-              <Stat label="The charge" value={<Money value={applies.charge} decimals={0} />} sub={<span><Rate value={applies.chargeRate} /> of the withdrawal</span>} />
+              <Stat label="For this home, you would get" value={<Money value={applies.net} decimals={0} />} sub={privacy ? 'after any charge' : applies.charge > 0 ? <span>of <Money value={applies.value} decimals={0} /></span> : 'all of it'} />
+              <Stat label="The charge" value={<Money value={applies.charge} decimals={0} />} sub={<span><Rate value={applies.chargeRate} mine /> of the withdrawal</span>} />
               <Stat label="Against an ISA without a bonus" value={<Money value={Math.round(applies.againstIsa)} decimals={0} sign />} sub="the same payments and growth" />
-              <Stat label="Kept until 60" value={<Money value={r.sixtyToday} decimals={0} />} sub={r.yearsToSixty > 0 ? <span>today’s money, nothing more paid in, <span className="sensitive">{Math.round(r.yearsToSixty)}</span> years away</span> : 'you are 60: no charge'} />
+              <Stat label="Kept until 60" value={<Money value={r.sixtyToday} decimals={0} />} sub={privacy ? 'today’s money, nothing more paid in' : r.yearsToSixty > 0 ? <span>today’s money, nothing more paid in, <span className="sensitive">{Math.round(r.yearsToSixty)}</span> years away</span> : 'you are 60: no charge'} />
             </div>
           )
         }
@@ -51,7 +57,7 @@ export function LisaTab({ inputs, ctx, seed, assumptions, has, onChange }: { inp
             <FieldGroup title="The home">
               <AmountField label="Price on the day you buy" value={inputs.price} onValue={set('price')} max={MAX_AMOUNT} step={5_000} slider hint={<>The cap is <Threshold value={r.cap} /></>} />
               <Field label="The day you buy">
-                <Input type="date" value={inputs.buyOn} min={ctx.on} onChange={(e) => isISODate(e.target.value) && set('buyOn')(e.target.value)} />
+                <Input type="date" className="sensitive" value={inputs.buyOn} min={ctx.on} max={addYears(ctx.on, LISA_YEARS_AHEAD)} onChange={(e) => isISODate(e.target.value) && set('buyOn')(e.target.value)} />
               </Field>
             </FieldGroup>
             <FieldGroup title="Your Lifetime ISA">
@@ -79,7 +85,7 @@ export function LisaTab({ inputs, ctx, seed, assumptions, has, onChange }: { inp
           </Card>
         ) : (
           <>
-            {r.applies !== 'home-in-cap' && applies.charge > 0 && (
+            {!privacy && r.applies !== 'home-in-cap' && applies.charge > 0 && (
               <Callout tone="warn" title="This home is over the cap">
                 {applies.ownTaken < 1 ? (
                   <>The <Rate value={applies.chargeRate} /> charge takes back the bonus and the growth on it. You keep all of your own money and its growth: the same as an ISA would have given you.</>
@@ -89,7 +95,7 @@ export function LisaTab({ inputs, ctx, seed, assumptions, has, onChange }: { inp
               </Callout>
             )}
 
-            <Card title="Every way out of it" description={<>On <span className="tabular-nums">{formatDate(applies.on, { year: true })}</span>, but for the last. “Against an ISA” sets it beside your own payments in an ISA with the same growth.</>} padded={false}>
+            <Card title="Every way out of it" description={<>On <PrivateDay date={applies.on} />, but for the last. “Against an ISA” sets it beside your own payments in an ISA with the same growth.</>} padded={false}>
               <TableScroll label="Every way out of it">
                 <table className={tableClasses.table} aria-label="What each way out of a Lifetime ISA leaves">
                   <thead>
@@ -102,15 +108,15 @@ export function LisaTab({ inputs, ctx, seed, assumptions, has, onChange }: { inp
                   </thead>
                   <tbody>
                     {r.outcomes.map((o) => (
-                      <tr key={o.id} className={o.id === r.applies ? 'bg-accent-soft' : ''}>
+                      <tr key={o.id} className={!privacy && o.id === r.applies ? 'bg-accent-soft' : ''}>
                         <th scope="row" className={cn(tableClasses.td, 'min-w-[190px] text-left font-normal')}>
                           <div className="font-medium text-ink">{labels[o.id].label}</div>
-                          <div className="text-xs text-ink-3">{labels[o.id].note}{o.id === r.applies ? ' · this home' : ''}</div>
+                          <div className="text-xs text-ink-3">{labels[o.id].note}{!privacy && o.id === r.applies ? ' · this home' : ''}</div>
                         </th>
                         <td className={cn(tableClasses.td, tableClasses.num)}><Money value={o.value} decimals={0} /></td>
-                        <td className={cn(tableClasses.td, tableClasses.num)}><Rate value={o.chargeRate} /></td>
+                        <td className={cn(tableClasses.td, tableClasses.num)}><Rate value={o.chargeRate} mine={o.id !== 'home-in-cap' && o.id !== 'sixty'} /></td>
                         <td className={cn(tableClasses.td, tableClasses.num)}><Money value={o.charge} decimals={0} /></td>
-                        <td className={cn(tableClasses.td, tableClasses.num)}>{o.ownTaken < 1 ? <span className="text-ink-3">none</span> : <><Money value={o.ownTaken} decimals={0} /> <span className="text-xs text-ink-3">(<Rate value={o.ownTakenShare} decimals={2} />)</span></>}</td>
+                        <td className={cn(tableClasses.td, tableClasses.num)}>{o.ownTaken < 1 ? <span className="sensitive text-ink-3">none</span> : <><Money value={o.ownTaken} decimals={0} /> <span className="sensitive text-xs text-ink-3">(<Rate value={o.ownTakenShare} decimals={2} mine />)</span></>}</td>
                         <td className={cn(tableClasses.td, tableClasses.num, 'font-semibold')}><Money value={o.net} decimals={0} /></td>
                         <td className={cn(tableClasses.td, tableClasses.num)}>{against(o.againstIsa)}</td>
                       </tr>
@@ -134,7 +140,7 @@ export function LisaTab({ inputs, ctx, seed, assumptions, has, onChange }: { inp
               </ul>
             </Card>
 
-            {r.yearsToSixty > 0.5 && (
+            {(privacy || r.yearsToSixty > 0.5) && (
               <ChartFrame
                 title="What it would leave you, year by year"
                 subtitle="If you go on paying in as above. Future pounds, with a typical year’s return."
@@ -145,6 +151,7 @@ export function LisaTab({ inputs, ctx, seed, assumptions, has, onChange }: { inp
                 ]}
                 table={{
                   columns: ['Date', 'No charge', 'Home over the cap', 'Anything else', 'Your payments in an ISA'],
+                  private: [0],
                   rows: r.points.map((x) => [formatDate(x.date, { year: true }), whole(x.value), whole(x.overCap), whole(x.other), whole(x.isa)]),
                 }}
               >
@@ -157,6 +164,7 @@ export function LisaTab({ inputs, ctx, seed, assumptions, has, onChange }: { inp
                   ]}
                   xFormat={(v) => formatDate(r.points[years.indexOf(v)]?.date ?? ctx.on, { year: true })}
                   xTick={(v) => `${Number(v.toFixed(1))}y`}
+                  privateX
                   yFormat={whole}
                   yTick={(v) => compact(v)}
                   ariaLabel="What a Lifetime ISA would leave you each year to 60"

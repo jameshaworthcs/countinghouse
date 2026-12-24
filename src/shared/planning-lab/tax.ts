@@ -137,6 +137,8 @@ export interface TaxOutcome {
   pension: PensionYear;
   /** Your own contribution could not all be made (more than your pay). */
   pensionLimited: boolean;
+  /** Basic-rate tax the provider claims and adds to a relief-at-source contribution, on what of it counts. */
+  reliefAdded: number;
   /** Everything taken: income tax, National Insurance, student loan, Child Benefit clawed back, pension charge. */
   deductions: number;
   /** What reaches you in the year, Child Benefit included, after your pension contributions and gifts. */
@@ -219,6 +221,12 @@ export function taxOutcome(i: TaxInputs): TaxOutcome {
   const foreignTax = Math.min(pence(i.foreignTax), foreignDiv);
   const gift = pence(i.giftAid);
   const childBenefit = childBenefitFor(ty, i.children);
+  // Payroll takes a student loan on the pay National Insurance is on, which only a sacrifice lowers. A return
+  // counts other income over its limit too, and takes off contributions with relief on it (HMRC's stage 27),
+  // but gives back nothing payroll took: so the loan is on whichever of the two incomes is more.
+  const unearned = interest + ukDiv + foreignDiv + property + other;
+  const onReturn = taxablePay + profit + (p.studentLoan && unearned > toMinor(p.studentLoan.unearnedIncomeLimit) ? unearned : 0) - Math.ceil(atSource / 100) * 100;
+  const loanIncome = Math.max(cashPay, onReturn);
   const plans: StudentLoanPlan[] = [...(i.studentLoan === 'none' ? [] : [i.studentLoan]), ...(i.postgraduateLoan ? (['postgraduate'] as const) : [])];
 
   const calc = computeTax({
@@ -230,8 +238,7 @@ export function taxOutcome(i: TaxInputs): TaxOutcome {
     ...(foreignTax > 0 ? { foreignDividends: [{ label: 'Foreign dividends', amount: fromMinor(foreignDiv), taxTaken: fromMinor(foreignTax) }] } : {}),
     bandExtension: { reliefAtSource: fromMinor(atSource), giftAid: gift > 0 ? grossUpReliefAtSource(fromMinor(gift), ty) : 0 },
     ...(childBenefit > 0 ? { childBenefit } : {}),
-    // Repayments are on pay after a sacrifice but before net-pay contributions, as payroll works them out.
-    ...(plans.length ? { studentLoan: { plans, deductedByEmployers: 0, earned: fromMinor(cashPay + profit), unearned: fromMinor(interest + ukDiv + foreignDiv + property + other) } } : {}),
+    ...(plans.length ? { studentLoan: { plans, deductedByEmployers: 0, earned: fromMinor(loanIncome), unearned: 0, deductions: 0 } } : {}),
   });
 
   // National Insurance on twelve equal months.
@@ -289,6 +296,7 @@ export function taxOutcome(i: TaxInputs): TaxOutcome {
       charge: fromMinor(charge),
     },
     pensionLimited: own < asked,
+    reliefAdded: fromMinor(relief),
     deductions: fromMinor(deductions),
     takeHome: fromMinor(takeHome),
     retained: fromMinor(takeHome + paidIn),
@@ -304,29 +312,42 @@ export interface RateParts {
   studentLoan: number;
   hicbc: number;
   pensionCharge: number;
+  /** Basic-rate relief the provider adds to a relief-at-source contribution. It is saved, not taken: nothing along the pay axis. */
+  relief: number;
 }
+const RATE_PARTS = ['incomeTax', 'ni', 'studentLoan', 'hicbc', 'pensionCharge', 'relief'] as const;
 
 export interface RateZone {
   from: number;
   to: number;
-  /** Of each pound more in the zone: what is lost (pay), or what relief saves (a pension contribution). */
+  /** Of each pound more in the zone: what is lost (pay), or what is saved (a pension contribution). */
   rate: number;
   parts: RateParts;
   /** The personal allowance is being withdrawn in this zone. */
   taper: boolean;
 }
 
+/**
+ * An amount that comes all at once at a point on the axis, whatever the size of the step over it: a savings
+ * allowance that falls from £1,000 to £500, or a pension allowance that starts to taper. It is a sum, not a
+ * rate, so it is in no zone's rate.
+ */
+export interface RateStep {
+  at: number;
+  /** Lost by passing it (pay), or saved (a pension contribution). */
+  amount: number;
+  part: keyof RateParts;
+}
+
+export interface RateSweep {
+  zones: RateZone[];
+  steps: RateStep[];
+}
+
 export type SweepAxis = 'pay' | 'pension';
 
 /** What each £1 a year more of an axis changes, without the whole-pound roundings that would jitter a rate. */
-interface Smooth {
-  incomeTax: number;
-  ni: number;
-  studentLoan: number;
-  hicbc: number;
-  pensionCharge: number;
-  allowance: number;
-}
+type Smooth = Record<keyof RateParts | 'allowance', number>;
 
 function smoothed(o: TaxOutcome): Smooth {
   const p = taxYearParams(o.year);
@@ -338,84 +359,148 @@ function smoothed(o: TaxOutcome): Smooth {
     studentLoan: (o.calc.studentLoan?.lines ?? []).reduce((s, l) => s + l.amount * (l.rate ?? 0), 0),
     hicbc: o.childBenefit * share,
     pensionCharge: o.pension.charge,
+    relief: -o.reliefAdded,
     allowance: o.personalAllowance,
   };
 }
 
-/** Pay at which each of the year's thresholds is met, with the scenario's other income in place. */
-function payBreaks(i: TaxInputs, upTo: number): number[] {
-  const p = taxYearParams(i.taxYear);
-  const base = taxOutcome({ ...i, pay: Math.max(i.pension, 0) });
-  // Pay already given to a pension before tax, and what other income adds to the total and takes off it.
-  const beforeTax = i.pensionMethod === 'relief-at-source' ? 0 : Math.max(0, i.pension);
-  const sacrificed = i.pensionMethod === 'salary-sacrifice' ? Math.max(0, i.pension) : 0;
-  const otherTotal = base.calc.totalIncome - base.taxablePay;
-  const nonSavings = i.selfEmployment + i.property + i.other;
-  const ext = base.calc.bandExtension;
-  const ani = (x: number) => x - otherTotal + ext + beforeTax;
-  const out: number[] = [sacrificed, beforeTax];
-  if (p.employeeNi) out.push(p.employeeNi.primaryThresholdMonthly * 12 + sacrificed, p.employeeNi.upperEarningsLimitMonthly * 12 + sacrificed);
-  out.push(p.personalAllowance - nonSavings + beforeTax);
-  out.push(ani(p.personalAllowanceTaperThreshold), ani(p.personalAllowanceTaperThreshold + 2 * p.personalAllowance));
-  if (i.children > 0) out.push(ani(p.hicbc.threshold), ani(p.hicbc.fullAt));
-  const limits = i.scottish && p.scottishBands ? p.scottishBands.flatMap((b, n) => (b.upTo === null ? [] : [b.upTo + (n === 0 ? 0 : ext)])) : [p.basicRateLimit + ext, p.additionalRateThreshold + ext];
-  for (const l of limits) out.push(p.personalAllowance + l - nonSavings + beforeTax, l - nonSavings + beforeTax);
-  if (p.studentLoan) {
-    if (i.studentLoan !== 'none') out.push((p.studentLoan[i.studentLoan] ?? 0) - i.selfEmployment + sacrificed);
-    if (i.postgraduateLoan) out.push(p.studentLoan.postgraduate - i.selfEmployment + sacrificed);
-  }
-  return out.filter((x) => x > 0 && x < upTo).map(Math.round);
-}
-
-const AXIS_STEP = 1_000;
-/** Two rates this close are one zone: the pennies and pounds a step rounds by, not a threshold. */
+/**
+ * The sweep looks only at multiples of £12: twelve equal months of pay, and whole pairs of pounds for the
+ * allowance tapers, so between two thresholds every deduction is a straight line to the penny.
+ */
+const LATTICE = 12;
+const CELL = 420 * LATTICE;
+/** Past this no threshold is looked for one by one: each stretch is twice the last, so any axis has few of them. */
+const CELLS_TO = 80 * CELL;
+/** Pennies a deduction may be off a straight line by rounding. */
+const PENNIES = 0.03;
+/** Two rates this close are one. */
 const SAME_RATE = 0.0015;
 
-/**
- * The marginal rate along an axis, as the stretches where it is constant: the change in each deduction
- * over the change in pay (or in your own pension contribution), between a grid of £1,000 steps and every
- * threshold of the year. Where a step has one threshold in it that the list does not know (interest or
- * dividends pushed over a limit), the point it is met is worked out from the rates either side.
- */
-export function rateZones(i: TaxInputs, axis: SweepAxis, upTo: number): RateZone[] {
-  const evaluate = (x: number) => smoothed(taxOutcome(axis === 'pay' ? { ...i, pay: x } : { ...i, pension: x }));
-  const end = Math.max(AXIS_STEP, Math.round(upTo));
-  const points = [...new Set([...Array.from({ length: Math.floor(end / AXIS_STEP) + 1 }, (_, n) => n * AXIS_STEP), end, ...(axis === 'pay' ? payBreaks(i, end) : [])])].sort((a, b) => a - b);
-  const values = points.map(evaluate);
-  const sign = axis === 'pay' ? 1 : -1;
-  const between = (a: number, b: number, va: Smooth, vb: Smooth): RateZone => {
-    const d = (k: keyof Smooth) => (sign * (vb[k] - va[k])) / (b - a);
-    const parts = { incomeTax: d('incomeTax'), ni: d('ni'), studentLoan: d('studentLoan'), hicbc: d('hicbc'), pensionCharge: d('pensionCharge') };
-    return { from: a, to: b, rate: parts.incomeTax + parts.ni + parts.studentLoan + parts.hicbc + parts.pensionCharge, parts, taper: Math.abs(vb.allowance - va.allowance) >= 1 };
+interface SweepPoint {
+  x: number;
+  v: Smooth;
+}
+/** A stretch of the axis where one deduction is a straight line, with its value at each end. */
+interface Run {
+  from: number;
+  to: number;
+  start: number;
+  end: number;
+}
+const slopeOf = (r: Run) => (r.end - r.start) / (r.to - r.from);
+
+/** Points along the axis with every deduction straight between each and the next, but across single steps of the lattice. */
+function sweepPoints(evaluate: (x: number) => SweepPoint, end: number): SweepPoint[] {
+  const last = Math.ceil(end / LATTICE) * LATTICE;
+  const out = [evaluate(0)];
+  const straight = (a: SweepPoint, m: SweepPoint, b: SweepPoint) => {
+    const share = (m.x - a.x) / (b.x - a.x);
+    return (Object.keys(m.v) as (keyof Smooth)[]).every((k) => Math.abs(a.v[k] + (b.v[k] - a.v[k]) * share - m.v[k]) <= PENNIES);
   };
-  let steps = points.slice(1).map((b, n) => between(points[n]!, b, values[n]!, values[n + 1]!));
-  // A step whose rate lies between its neighbours' has one kink in it.
-  steps = steps.flatMap((s, n) => {
-    const [before, after] = [steps[n - 1], steps[n + 1]];
-    if (!before || !after || s.to - s.from < 2) return [s];
-    const [lo, hi] = [Math.min(before.rate, after.rate), Math.max(before.rate, after.rate)];
-    if (hi - lo < SAME_RATE || s.rate <= lo + SAME_RATE || s.rate >= hi - SAME_RATE) return [s];
-    const kink = Math.round(s.from + ((s.to - s.from) * (after.rate - s.rate)) / (after.rate - before.rate));
-    if (kink <= s.from || kink >= s.to) return [s];
-    const mid = evaluate(kink);
-    return [between(s.from, kink, evaluate(s.from), mid), between(kink, s.to, mid, evaluate(s.to))];
-  });
-  const zones: RateZone[] = [];
-  for (const s of steps) {
-    const last = zones.at(-1);
-    const same = last && Math.abs(last.rate - s.rate) < SAME_RATE && last.taper === s.taper && (Object.keys(s.parts) as (keyof RateParts)[]).every((k) => Math.abs(last.parts[k] - s.parts[k]) < SAME_RATE);
-    if (!same) {
-      zones.push({ ...s });
+  const refine = (a: SweepPoint, b: SweepPoint): void => {
+    const steps = (b.x - a.x) / LATTICE;
+    if (steps > 1) {
+      // Off centre, so two thresholds either side of the middle do not cancel out there.
+      const m = evaluate(a.x + LATTICE * Math.max(1, Math.round(steps * 0.45)));
+      if (!straight(a, m, b)) {
+        refine(a, m);
+        refine(m, b);
+        return;
+      }
+    }
+    out.push(b);
+  };
+  for (let x = 0; x < last; ) {
+    const next = Math.min(last, x < CELLS_TO ? x + CELL : x * 2);
+    refine(out.at(-1)!, evaluate(next));
+    x = next;
+  }
+  return out;
+}
+
+/**
+ * One deduction as straight runs that meet at whole pounds. A threshold inside a step of the lattice is where
+ * the lines either side of it cross; lines that do not cross there are an amount taken at once.
+ */
+function runsOf(points: readonly SweepPoint[], key: keyof Smooth, exact: (x: number) => number): { runs: Run[]; steps: { at: number; amount: number }[] } {
+  const straight: Run[] = [];
+  for (const [n, b] of points.slice(1).entries()) {
+    const a = points[n]!;
+    const cell = { from: a.x, to: b.x, start: a.v[key], end: b.v[key] };
+    const last = straight.at(-1);
+    if (last && Math.abs(slopeOf(last) - slopeOf(cell)) <= PENNIES / (last.to - last.from) + PENNIES / (cell.to - cell.from)) Object.assign(last, { to: cell.to, end: cell.end });
+    else straight.push(cell);
+  }
+  const wide = (r: Run) => r.to - r.from > LATTICE;
+  const runs: Run[] = [];
+  const steps: { at: number; amount: number }[] = [];
+  for (let n = 0; n < straight.length; n++) {
+    const cell = straight[n]!;
+    const [left, right] = [runs.at(-1), straight[n + 1]];
+    if (wide(cell) || !left || !right || !wide(left) || !wide(right)) {
+      runs.push({ ...cell });
       continue;
     }
-    const w = (last.to - last.from) / (s.to - last.from);
-    const mix = (a: number, b: number) => a * w + b * (1 - w);
-    last.parts = Object.fromEntries((Object.keys(s.parts) as (keyof RateParts)[]).map((k) => [k, mix(last.parts[k], s.parts[k])])) as unknown as RateParts;
-    last.rate = mix(last.rate, s.rate);
-    last.to = s.to;
+    const [before, after] = [(x: number) => left.end + slopeOf(left) * (x - cell.from), (x: number) => right.start - slopeOf(right) * (cell.to - x)];
+    const turn = slopeOf(right) - slopeOf(left);
+    const crossing = Math.abs(turn) < 1e-6 ? NaN : cell.from + (before(cell.from) - after(cell.from)) / turn;
+    let at = Math.round(crossing);
+    if (!(at >= cell.from && at <= cell.to)) {
+      at = cell.from + 1;
+      while (at < cell.to && Math.abs(exact(at) - after(at)) > Math.abs(exact(at) - before(at))) at++;
+      steps.push({ at, amount: after(at) - before(at) });
+    }
+    // Both lines run on to the threshold: at it, one deduction may have two values, before and after the step.
+    Object.assign(left, { end: before(at), to: at });
+    Object.assign(right, { start: after(at), from: at });
   }
-  return zones;
+  return { runs: runs.filter((r) => r.to > r.from), steps };
 }
+
+/**
+ * The marginal rate along an axis, as the stretches where it is constant: the change in each deduction over
+ * the change in pay (or in your own pension contribution), with the thresholds found where the rates either
+ * side meet, and what is taken all at once at a threshold kept apart from the rates.
+ */
+export function rateSweep(i: TaxInputs, axis: SweepAxis, upTo: number): RateSweep {
+  const seen = new Map<number, SweepPoint>();
+  const evaluate = (x: number): SweepPoint => {
+    let p = seen.get(x);
+    if (!p) seen.set(x, (p = { x, v: smoothed(taxOutcome(axis === 'pay' ? { ...i, pay: x } : { ...i, pension: x })) }));
+    return p;
+  };
+  const end = Math.max(1_000, Math.round(upTo));
+  const points = sweepPoints(evaluate, end);
+  const sign = axis === 'pay' ? 1 : -1;
+  const lines = RATE_PARTS.filter((part) => axis === 'pension' || part !== 'relief').map((part) => ({ part, ...runsOf(points, part, (x) => evaluate(x).v[part]) }));
+  const steps = lines
+    .flatMap(({ part, steps: list }) => list.map((s) => ({ at: s.at, amount: Math.round(sign * s.amount), part })))
+    .filter((s) => s.at < end && s.amount !== 0)
+    .sort((a, b) => a.at - b.at);
+  const allowance = runsOf(points, 'allowance', (x) => evaluate(x).v.allowance).runs;
+  const slopeAt = (runs: readonly Run[], x: number) => {
+    const r = runs.find((q) => x < q.to) ?? runs.at(-1);
+    return r ? slopeOf(r) : 0;
+  };
+  const cuts = [...new Set([0, ...lines.flatMap((l) => l.runs.map((r) => r.from)), ...steps.map((s) => s.at)])].filter((x) => x < end).sort((a, b) => a - b);
+  const zones: RateZone[] = [];
+  for (const [n, from] of cuts.entries()) {
+    const to = cuts[n + 1] ?? end;
+    const middle = (from + to) / 2;
+    const parts: RateParts = { incomeTax: 0, ni: 0, studentLoan: 0, hicbc: 0, pensionCharge: 0, relief: 0 };
+    for (const l of lines) parts[l.part] = sign * slopeAt(l.runs, middle) || 0;
+    const zone = { from, to, rate: RATE_PARTS.reduce((s, k) => s + parts[k], 0), parts, taper: Math.abs(slopeAt(allowance, middle)) > 0.1 };
+    const last = zones.at(-1);
+    const same = last && last.taper === zone.taper && !steps.some((s) => s.at === from) && RATE_PARTS.every((k) => Math.abs(last.parts[k] - parts[k]) < SAME_RATE);
+    if (same) last.to = to;
+    else zones.push(zone);
+  }
+  return { zones, steps };
+}
+
+/** The sweep's zones alone. */
+export const rateZones = (i: TaxInputs, axis: SweepAxis, upTo: number): RateZone[] => rateSweep(i, axis, upTo).zones;
 
 /** The zone a point on the axis is in (the one starting there, at a threshold). */
 export const zoneAt = (zones: readonly RateZone[], x: number): RateZone | undefined => zones.find((z) => x >= z.from && x < z.to) ?? zones.at(-1);
@@ -480,10 +565,10 @@ export interface ComparedLine {
   total: boolean;
 }
 
-/** Two outcomes line by line, leaving out what neither has. */
-export function compareOutcomes(a: TaxOutcome, b: TaxOutcome): ComparedLine[] {
+/** Two outcomes line by line, leaving out what neither has (`every`: leaving out nothing, so that which lines there are says nothing). */
+export function compareOutcomes(a: TaxOutcome, b: TaxOutcome, every = false): ComparedLine[] {
   return OUTCOME_LINES.map((l) => ({ id: l.id, label: l.label, a: l.value(a), b: l.value(b), change: fromMinor(toMinor(l.value(b)) - toMinor(l.value(a))), cost: l.cost, total: Boolean(l.total), always: l.always }))
-    .filter((l) => l.always || l.a !== 0 || l.b !== 0)
+    .filter((l) => every || l.always || l.a !== 0 || l.b !== 0)
     .map(({ always: _always, ...l }) => l);
 }
 

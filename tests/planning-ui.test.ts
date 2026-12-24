@@ -7,7 +7,7 @@ import { createElement, type ComponentType, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { DISCLAIMED, FULL, NOTHING } from './planning-fixtures';
+import { DISCLAIMED, FULL, NOTHING, pieces } from './planning-fixtures';
 import { PLANNING_DISCLAIMER, PLANNING_TABS, type PlanningDefaults, type PlanningTab } from '../src/shared/planning';
 import { figureParts } from '../src/web/lib/privacy';
 
@@ -39,29 +39,6 @@ function draw(tab: PlanningTab, d: PlanningDefaults): string {
   };
   const page: ReactNode = createElement(tabs[tab], { ...props[tab], onChange: () => undefined });
   return renderToStaticMarkup(createElement(MemoryRouter, null, createElement(Prefs, null, page)));
-}
-
-interface Node {
-  tag: string;
-  attrs: string;
-  hidden: boolean;
-  open: boolean;
-}
-const VOID = new Set(['input', 'line', 'path', 'rect', 'circle', 'br', 'img']);
-
-/** The text of the page with, for each piece, whether privacy mode hides it and whether it is marked as anyone's to read. */
-function pieces(html: string): { text: string; hidden: boolean; open: boolean }[] {
-  const stack: Node[] = [];
-  const out: { text: string; hidden: boolean; open: boolean }[] = [];
-  for (const m of html.matchAll(/<(\/?)([a-z0-9]+)((?:\s[^<>]*?)?)(\/?)>|([^<]+)/gi)) {
-    const [, close, tag, attrs = '', self, text] = m;
-    const top = stack.at(-1);
-    if (text !== undefined) out.push({ text: text.replace(/&#x27;/g, '’').replace(/&amp;/g, '&'), hidden: top?.hidden ?? false, open: top?.open ?? false });
-    else if (close) stack.pop();
-    else if (!self && !VOID.has(tag!)) stack.push({ tag: tag!, attrs, hidden: (top?.hidden ?? false) || /class="[^"]*\bsensitive\b/.test(attrs), open: (top?.open ?? false) || attrs.includes('data-public="true"') });
-  }
-  expect(stack).toEqual([]);
-  return out;
 }
 
 describe.each([

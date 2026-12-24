@@ -26,19 +26,19 @@ function Shell({ id, label, hint, children, className }: { id: string; label: Re
   );
 }
 
-/** Pounds, or an age: yours, so privacy mode hides the field and the slider's place. */
-export function AmountField({ label, hint, value, onValue, min = 0, max, step = 100, slider = false, unit = '£', whole = false, className }: { label: string; hint?: ReactNode; value: number; onValue: (v: number) => void; min?: number; max: number; step?: number; slider?: boolean; unit?: '£' | 'age'; whole?: boolean; className?: string }) {
+/** Pounds, or an age: yours, so privacy mode hides the field and the slider's place. With `onClear` it may be empty (null): not known, which is not nothing. */
+export function AmountField({ label, hint, value, onValue, onClear, min = 0, max, step = 100, slider = false, unit = '£', whole = false, className }: { label: string; hint?: ReactNode; value: number | null; onValue: (v: number) => void; onClear?: () => void; min?: number; max: number; step?: number; slider?: boolean; unit?: '£' | 'age'; whole?: boolean; className?: string }) {
   const id = useId();
   const set = (v: number) => onValue(Math.min(max, Math.max(min, whole ? Math.round(v) : Math.round(v * 100) / 100)));
   // A slider reaches a useful amount; the field takes more.
-  const reach = Math.max(slider && unit === '£' ? Math.min(max, step * 200) : max, value);
+  const reach = Math.max(slider && unit === '£' ? Math.min(max, step * 200) : max, value ?? 0);
   return (
     <Shell id={id} label={label} hint={hint} className={className}>
       <div className="relative">
         {unit === '£' && <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-ink-3" aria-hidden>£</span>}
-        <NumberInput id={id} value={value} onValue={(v) => set(v ?? min)} className={cn('tabular-nums', unit === '£' && 'pl-7')} />
+        <NumberInput id={id} value={value ?? undefined} onValue={(v) => (v === undefined && onClear ? onClear() : set(v ?? min))} placeholder={onClear ? 'Not recorded' : undefined} className={cn('tabular-nums', unit === '£' && 'pl-7')} />
       </div>
-      {slider && <input type="range" min={min} max={reach} step={step} value={Math.min(reach, value)} onChange={(e) => set(Number(e.target.value))} className={cn(SLIDER, 'sensitive')} aria-label={`${label}, slider`} />}
+      {slider && <input type="range" min={min} max={reach} step={step} value={Math.min(reach, value ?? 0)} onChange={(e) => set(Number(e.target.value))} className={cn(SLIDER, 'sensitive')} aria-label={`${label}, slider`} />}
     </Shell>
   );
 }
@@ -145,9 +145,10 @@ export function Threshold({ value }: { value: number }) {
   return value === 0 || isStatutory(text) ? <PublicFigure className="whitespace-nowrap tabular-nums">{text}</PublicFigure> : <Money value={value} decimals={0} />;
 }
 
-/** A rate from the tax tables, or worked out from them: anyone could look it up. */
-export function Rate({ value, decimals = 1 }: { value: number; decimals?: number }) {
-  return <PublicFigure className="whitespace-nowrap tabular-nums">{`${Number((value * 100).toFixed(decimals))}%`}</PublicFigure>;
+/** A rate from the tax tables, or worked out from them: anyone could look it up. `mine`: one your own figures give, so hidden in privacy mode. */
+export function Rate({ value, decimals = 1, mine = false }: { value: number; decimals?: number; mine?: boolean }) {
+  const text = `${Number((value * 100).toFixed(decimals))}%`;
+  return mine ? <span className="sensitive whitespace-nowrap tabular-nums">{text}</span> : <PublicFigure className="whitespace-nowrap tabular-nums">{text}</PublicFigure>;
 }
 
 /** Where a tab's figures started, and the assumptions it reads. */

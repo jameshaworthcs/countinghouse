@@ -107,12 +107,13 @@ export interface SimAccount {
   /** Property: annual growth. */
   growth?: number;
   /**
-   * A mortgage whose rate and monthly payment are known: it is paid down (interest a month at a twelfth
-   * of `debtRate`, less `repayment`). Any other debt is held flat.
+   * A mortgage whose rate and monthly payment are known. The payment leaves cash each month, the same pounds
+   * however prices rise, and pays the debt down (interest a month at a twelfth of `debtRate`) until it is
+   * cleared. One that does no more than cover the interest leaves the debt flat. Any other debt is held flat.
    */
   debtRate?: number;
   repayment?: number;
-  /** The repayment is part of `spending` already, so spending falls by it once the debt is cleared; else it is a transfer, which leaves cash as it is paid. */
+  /** The repayment is part of `spending`, so it is taken out of what grows and adjusts there; else it is a transfer, which `spending` does not have. */
   repaymentInSpending?: boolean;
   /** Monthly contribution paid from your cash (today's money). */
   contribution?: number;
@@ -124,9 +125,11 @@ export interface SimInput {
   start: ISODate;
   months: number;
   accounts: SimAccount[];
-  /** Monthly income and spending in today's money. */
+  /** Monthly income and spending in today's money, the spending with any mortgage payment marked as in it. */
   income: number;
   spending: number;
+  /** Spending changed by this share (-0.1: 10% less), but for mortgage payments, which are what they are. */
+  spendingAdjustment?: number;
   /** Monthly investing not tied to a known account (joins the combined portfolio). */
   unassignedInvesting: number;
   /** Standard error of the monthly saving estimate, in pounds. */
@@ -155,11 +158,15 @@ export interface SimPoint {
   deflator: number;
 }
 
+/** Does what is paid on a debt bring it down? Only when its rate and payment are known and the payment is more than the interest. */
+export const paysDown = (a: Pick<SimAccount, 'value' | 'debtRate' | 'repayment'>): boolean => a.value < 0 && a.debtRate !== undefined && a.repayment !== undefined && a.repayment > (-a.value * a.debtRate) / 12;
+
 /**
  * Month-by-month projection (FORMULAS.md §5). Each account compounds at its own median growth net
  * of charges; cash earns its interest and takes income − spending − contributions; property
- * grows; a mortgage whose payment is known is paid down, and other debts stay flat. The band combines the portfolio's lognormal spread with the uncertainty
- * of the monthly saving estimate, which grows linearly with time.
+ * grows; a mortgage whose payment is known is paid down by it, and other debts stay flat. The band
+ * combines the portfolio's lognormal spread with the uncertainty of the monthly saving estimate, which
+ * grows linearly with time.
  */
 export function simulate(input: SimInput): SimPoint[] {
   const T = Math.max(0, Math.round(input.months));
@@ -180,9 +187,9 @@ export function simulate(input: SimInput): SimPoint[] {
   })();
   const debts = input.accounts.filter((a) => a.bucket === 'debt');
   let debt = debts.reduce((s, a) => s + a.value, 0);
-  // Debts being paid down: what is owed, as the negative balance it is recorded as. Only one that its
-  // payment is shrinking: a payment short of the interest is held flat, as a debt with no known payment is.
-  const paying = debts.flatMap((a) => (a.value < 0 && a.debtRate !== undefined && a.repayment !== undefined && a.repayment > (-a.value * a.debtRate) / 12 ? [{ value: a.value, rate: a.debtRate, repayment: a.repayment, inSpending: a.repaymentInSpending === true }] : []));
+  // Payments on debts are fixed in pounds, so they are kept apart from the spending that grows and adjusts.
+  const paid = debts.flatMap((a) => (a.value < 0 && a.debtRate !== undefined && a.repayment !== undefined ? [{ value: a.value, rate: a.debtRate, repayment: a.repayment, falls: paysDown(a), inSpending: a.repaymentInSpending === true }] : []));
+  const otherSpending = Math.max(0, input.spending - paid.reduce((s, d) => s + (d.inSpending ? d.repayment : 0), 0)) * (1 + (input.spendingAdjustment ?? 0));
 
   // The combined portfolio's contributions each month, for its moments.
   const poolContrib: number[] = [];
@@ -201,34 +208,37 @@ export function simulate(input: SimInput): SimPoint[] {
   const poolGrowth = monthly(medianGrowth(input.pool.mu, input.pool.sigma)) * monthly(-input.pool.fee);
   for (let t = 0; t < T; t++) {
     const inc = input.income * g(input.salaryGrowth, t);
-    const spend = input.spending * g(input.spendingGrowth, t);
+    const spend = otherSpending * g(input.spendingGrowth, t);
     const cg = g(input.contributionGrowth, t);
-    let paid = 0;
+    let invested = 0;
     let into = 0;
     for (const a of invest) {
       const c = (a.contribution ?? 0) * cg;
       const e = (a.external ?? 0) * cg;
-      paid += c;
+      invested += c;
       into += c + e - (a.fixedFee ?? 0) / 12;
       state.set(a.id, (state.get(a.id)! + c + e) * growthOf.get(a.id)! - (a.fixedFee ?? 0) / 12);
     }
     const u = input.unassignedInvesting * cg;
-    paid += u;
+    invested += u;
     into += u;
     unassigned = (unassigned + u) * poolGrowth;
     poolContrib.push(into);
-    // The month's payment comes off what is owed. One that is in spending has left cash already, until
-    // the debt is cleared; one that is a transfer leaves it here.
-    let freed = 0;
-    for (const d of paying) {
+    // Each month's payment leaves cash and comes off what is owed with its interest: no more than is owed in
+    // the last month, and nothing after it.
+    let repaid = 0;
+    for (const d of paid) {
+      if (!d.falls) {
+        repaid += d.repayment;
+        continue;
+      }
       const owed = d.value * (1 + d.rate / 12);
       const next = Math.min(0, owed + d.repayment);
-      const took = next - owed;
-      freed += d.inSpending ? d.repayment - took : -took;
+      repaid += next - owed;
       debt += next - d.value;
       d.value = next;
     }
-    cash = cash * (cash > 0 ? monthly(cashRate) : 1) + inc - spend - paid + freed;
+    cash = cash * (cash > 0 ? monthly(cashRate) : 1) + inc - spend - invested - repaid;
     property *= monthly(propertyGrowth);
     push(t + 1, { p10: 0, p50: 0, p90: 0 });
   }
