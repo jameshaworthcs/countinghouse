@@ -4040,6 +4040,17 @@ has a test of the case it gave.
   Interest, dividends, gains, spending and the estate count your share. Pay, Gift Aid and pension
   or ISA payments count whole. Rows and balances stay as their documents give them.
 - **A company's account takes no share**: none of it is yours.
+- **Two trades of the same units are one order only at the same moment** (2026-12-24). Matching by the day
+  took a second order placed that afternoon for the morning's, and one bought daily for the day before's.
+  Trading 212 gives a time in its export and its API, so the times must agree to 2 minutes, or be the hour
+  an older export is out by in summer. Considered: the price (two orders can have the same one, and one
+  order's charges can make it look like two).
+  - The import of orders carries the numbers of the other orders like them (`trading212.otherOrders`). The
+    draft and the check at commit see only the import's own orders, and could take a row the sync had matched
+    to another. Considered: matching again from the orders read so far, which are only in the work area.
+  - Only your own untick leaves an order out for good. What the app left out is offered again, even as an
+    import with the same contents as one filed. That can ask twice about an order called off part way; the
+    other way could lose a real one with nothing said.
 
 ## 2026-12-23: Any provider can review a month; every figure is traced
 

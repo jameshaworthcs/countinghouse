@@ -9,7 +9,7 @@ import { formatMoney, fromMinor, roundMoney, subMoney, toMinor } from '../../sha
 import { applyShareMinor, isJoint, shareOf } from '../../shared/ownership';
 import type { Account, HmrcRecord, HoldingsSnapshot } from '../../shared/schema';
 import { ageOn, birthdayAt, lisaPenaltyAdjustedValue, pensionAccessDate, statePensionDate, statePensionFullYearly, taxYearOf, taxYearParams } from '../../shared/uk';
-import type { LiveOverride } from '../feeds/live';
+import { liveFor, type LiveOverrides } from '../feeds/live';
 import type { Store } from '../store';
 import { attributeGain, sumAtRates, type AtRate } from './attribution';
 import { providerPaidIn, type BalanceEngine } from './balances';
@@ -93,7 +93,7 @@ function myHoldings(snapshot: HoldingsSnapshot, account: Account): HoldingsSnaps
 }
 
 /** Investments today. `live` is an account's value from a live reading that stands for today (feeds/live.ts). */
-export function investments(store: Store, engine: BalanceEngine, live?: LiveOverride): InvestmentsResponse {
+export function investments(store: Store, engine: BalanceEngine, live?: LiveOverrides): InvestmentsResponse {
   const now = today();
   const dob = store.profile.dateOfBirth;
   const resolver = makeResolver(store, now);
@@ -127,7 +127,7 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
   for (const a of store.accounts.filter((x) => x.status === 'open' && isInvestmentAccount(x))) {
     const meta = ACCOUNT_TYPE_META[a.type];
     const latest = engine.latest(a.id, now);
-    const mine = live && live.accountId === a.id ? live : undefined;
+    const mine = liveFor(live, a.id);
     // Approximate figures stand in for the value only: they are not history, and they give the
     // total paid in only when you entered one with them.
     const all = store.balances(a.id);
@@ -236,6 +236,7 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
       typeLabel: meta.label,
       value,
       estimated: mine ? false : (latest?.estimated ?? false),
+      ...(!mine && latest?.estimatedFrom ? { estimatedFrom: latest.estimatedFrom } : {}),
       asOf: mine ? now : engine.lastDataDate(a.id),
       contributions,
       contributionsSource,

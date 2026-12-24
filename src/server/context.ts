@@ -15,6 +15,7 @@ import type { OidcClient } from './oidc';
 import type { ProposalService } from './proposals';
 import type { AskService } from './ask';
 import type { CompanyAskService } from './company-ask';
+import type { MarketDataService } from './feeds/market-data';
 import type { LiveFeedService } from './feeds/service';
 import type { ModelRuntime } from './models/runtime';
 import type { SessionLog } from './sessions';
@@ -60,6 +61,8 @@ export interface AppContext {
   companyAsk?: CompanyAskService | undefined;
   /** Optional live readings from a provider's API (feeds/); off unless its key is set. */
   feeds: LiveFeedService;
+  /** Public daily exchange rates and fund prices (feeds/market-data.ts); off unless turned on in Settings. */
+  marketData: MarketDataService;
   /** Names the tailnet device behind an address, when on. */
   devices?: DeviceNames | undefined;
   /** The demo's throwaway login in a codespace (codespace.ts), shown on the sign-in form. */

@@ -45,7 +45,8 @@
       "enum": [
         "upload",
         "inbox",
-        "cli"
+        "cli",
+        "feed"
       ]
     },
     "hintAccountId": {
@@ -1046,6 +1047,9 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "tradesOnly": {
+                    "type": "boolean"
                   },
                   "runningBalanceOf": {
                     "default": null,
@@ -3005,6 +3009,9 @@
                       }
                     ]
                   },
+                  "tradesOnly": {
+                    "type": "boolean"
+                  },
                   "runningBalanceOf": {
                     "default": null,
                     "anyOf": [
@@ -4727,6 +4734,9 @@
                 "maxLength": 6
               },
               "fromSchedule": {
+                "type": "boolean"
+              },
+              "tradesOnly": {
                 "type": "boolean"
               },
               "sourcePage": {

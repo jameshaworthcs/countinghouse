@@ -120,7 +120,7 @@ export interface ToolLoopResult {
  * can reach: a tool made elsewhere and passed in runs nowhere until then.
  */
 export const HOST_TOOLS: Partial<Record<TaskKind, readonly string[]>> = {
-  ask: ['find_transactions', 'spending_by', 'compare', 'trips', 'month', 'balances', 'coverage', 'sum', 'set_aside'],
+  ask: ['find_transactions', 'spending_by', 'compare', 'trips', 'month', 'balances', 'coverage', 'sum', 'set_aside', 'investments', 'tax_year', 'self_assessment', 'pay', 'projection', 'commitments', 'plans'],
   // One company's books, through its own scope (company-ask-tools.ts): none of Ask's tools, and Ask has none of these.
   'company-ask': ['company_summary', 'company_ledger', 'company_vat', 'company_ct', 'company_accounts', 'company_director_loan', 'company_transactions'],
   'monthly-review': ['list_files', 'read_section', 'search_payments'],

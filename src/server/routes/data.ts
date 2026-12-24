@@ -66,6 +66,7 @@ import { taxDocuments } from '../analytics/taxdocuments';
 import { matchEmployment } from '../employments';
 import { StoreError } from '../store';
 import { accountSummary, sampleDates } from '../analytics/estate';
+import { liveFor } from '../feeds/live';
 import { paidIn } from '../analytics/investments';
 import { handoverOf } from '../analytics/handover';
 import { categoriseQueue, payeeRuleMatch } from '../analytics/queue';
@@ -354,7 +355,7 @@ export function dataRoutes(ctx: AppContext): Hono {
 
   // ─── Accounts ────────────────────────────────────────────────────────────────────────────────
 
-  app.get('/accounts', (c) => c.json(ctx.analytics.accountSummaries(ctx.feeds.liveOverride())));
+  app.get('/accounts', (c) => c.json(ctx.analytics.accountSummaries(ctx.feeds.liveOverrides())));
 
   app.post('/accounts', async (c) => {
     const body = await readJson(c, NewAccountBody);
@@ -420,13 +421,12 @@ export function dataRoutes(ctx: AppContext): Hono {
     const successor = store.accountsBeside(account.id).find((a) => a.continues?.accountId === account.id);
     const carriedOnAs = successor ? (handoverOf(store, engine, successor) ?? undefined) : undefined;
     // Today's value and paid in count a live reading that stands for today (FORMULAS.md §9, "Live readings").
-    const live = ctx.feeds.liveOverride();
-    const mine = live?.accountId === account.id ? live : undefined;
+    const mine = liveFor(ctx.feeds.liveOverrides(), account.id);
     const paid = balanceModeOf(account) === 'market' ? (mine?.contributions !== undefined ? { amount: mine.contributions, source: 'provider' as const, asOf: today() } : paidIn(store, engine, account)) : null;
     const body: AccountDetailResponse = {
       account,
       ...(carriesOnFrom || carriedOnAs ? { links: { ...(carriesOnFrom ? { carriesOnFrom } : {}), ...(carriedOnAs ? { carriedOnAs } : {}) } } : {}),
-      summary: accountSummary(store, engine, account, today(), live),
+      summary: accountSummary(store, engine, account, today(), mine),
       balances: store.balances(account.id),
       holdings: store.holdings(account.id),
       series,

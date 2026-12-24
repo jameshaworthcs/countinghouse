@@ -12,7 +12,9 @@
 // out from outside (contributions, withdrawals, bonus, relief) is added to them. Between two
 // valuations the growth between them is shared out: as the holdings' published prices moved, when
 // there are prices for enough of them (prices.ts), else evenly over the days; either way an
-// estimate that meets both valuations exactly. After the last valuation only money moving counts.
+// estimate that meets both valuations exactly. After the last valuation only money moving counts, unless
+// its holdings have prices published since: then it is what it held at those prices, an estimate that
+// says which snapshot it is from, and never a valuation.
 // Before the first valuation, value is estimated: rolled back from it as the prices moved, or, with
 // no prices, from contributions plus growth accrued linearly when the data goes back to the
 // account's start, else rolled back by the money that arrived since.
@@ -23,7 +25,8 @@
 
 import { ACCOUNT_TYPE_META, balanceModeOf } from '../../shared/accounts';
 import { EXTERNAL_FLOW_CATEGORIES } from '../../shared/categories';
-import { addDays, diffDays, today, type ISODate } from '../../shared/dates';
+import { addDays, diffDays, minDate, today, type ISODate } from '../../shared/dates';
+import { isApiOrder } from '../../shared/feeds';
 import { fromMinor, toMinor } from '../../shared/money';
 import { applyShareMinor, isJoint } from '../../shared/ownership';
 import { parseTaxYear, taxYearOf } from '../../shared/uk';
@@ -32,7 +35,7 @@ import type { Account, BalanceEvidence, BalanceSnapshot, Figure, HoldingsSnapsho
 import type { Store } from '../store';
 import { directorLoanRows } from './director-loan';
 import { atRate, fxBookOf, type FxBook } from './fx';
-import { covers, holdingsPath, indexNear, PriceBook, type HoldingsPath, type PriceIndex } from './prices';
+import { covers, forwardValue, holdingsPath, indexNear, PriceBook, type ForwardValue, type HoldingsPath, type PriceIndex } from './prices';
 
 /** What the engine reads: a store, or a store as a proposal would leave it; holdings and prices when it has them. */
 export type BalanceSource = Pick<Store, 'accounts' | 'transactions' | 'balances' | 'settings'> & Partial<Pick<Store, 'holdings' | 'instruments' | 'research' | 'figures' | 'coverageConfirmations' | 'companies' | 'imports'>>;
@@ -219,6 +222,8 @@ export interface BalancePoint {
   estimated: boolean;
   /** The balance or valuation it is worked out from; none for a running sum of rows alone, or a closed account. */
   basis?: BalanceBasis;
+  /** After its last valuation, at prices published since: the day of the holdings snapshot it is worked out from (always `estimated`). */
+  estimatedFrom?: ISODate;
 }
 
 const BASIS_KIND: Record<Anchor['source'], BalanceBasis['kind']> = { snapshot: 'balance', running: 'running', screenshot: 'screenshot', approximate: 'approximate' };
@@ -398,6 +403,7 @@ export class BalanceEngine {
   private readonly prices = new Map<string, PriceBook | undefined>();
   private readonly indexes = new Map<string, PriceIndex | null>();
   private readonly paths = new Map<string, HoldingsPath | null>();
+  private readonly forwards = new Map<string, ForwardValue | null>();
 
   constructor(private readonly store: BalanceSource) {
     this.fx = fxBookOf(store);
@@ -469,7 +475,10 @@ export class BalanceEngine {
       const statements = mode === 'ledger' ? (statementsByAccount.get(account.id) ?? []) : [];
       const confirmedFromOpening = Boolean(firstData && account.openedOn && account.openedOn < firstData && confirmedThrough([...confirmed, ...statements], account.openedOn, addDays(firstData, -1)));
       const firstDate = confirmedFromOpening ? account.openedOn! : firstData;
-      const lastDate = [lastTx, lastSnapshot].filter(Boolean).sort().reverse()[0] ?? null;
+      // Orders read from a provider's API are trades alone, with none of the account's other rows and no value:
+      // they say nothing of how up to date a valued account is.
+      const lastRow = mode === 'market' ? txs.findLast((t) => !isApiOrder(t.attributes))?.date : lastTx;
+      const lastDate = [lastRow, lastSnapshot].filter(Boolean).sort().reverse()[0] ?? null;
       this.data.set(account.id, {
         account,
         mode,
@@ -525,6 +534,7 @@ export class BalanceEngine {
     let minor: number;
     let estimated = false;
     let basis: BalanceBasis | undefined;
+    let estimatedFrom: ISODate | undefined;
     if (d.mode === 'ledger') {
       // Interest its documents do not list (a student loan's) makes any day but a statement's own an estimate.
       const unrecorded = Boolean(ACCOUNT_TYPE_META[account.type].interestUnrecorded);
@@ -562,6 +572,16 @@ export class BalanceEngine {
         minor = a1.minor + (sumTo(d.flows, date) - sumTo(d.flows, a1.date));
         estimated = a1.source === 'approximate';
         basis = basisOf(a1);
+        // Past its last valuation, as its holdings are worth at the prices published since, while there are any.
+        const ahead = date > a1.date ? this.forwardFor(d, a1) : undefined;
+        const to = minDate(date, today())!;
+        const worth = ahead?.at(to);
+        if (ahead && worth !== undefined) {
+          minor = worth + (sumTo(d.flows, date) - sumTo(d.flows, to));
+          estimated = true;
+          estimatedFrom = ahead.snapshot;
+          basis = { ...basis, prices: true };
+        }
       } else {
         const contributed = sumTo(d.flows, date);
         estimated = true;
@@ -601,7 +621,7 @@ export class BalanceEngine {
       }
     }
     const value = fromMinor(minor);
-    return { value, ...this.inPounds(account, minor, date), estimated, ...(basis ? { basis } : {}) };
+    return { value, ...this.inPounds(account, minor, date), estimated, ...(basis ? { basis } : {}), ...(estimatedFrom ? { estimatedFrom } : {}) };
   }
 
   /** An amount on an account in pounds at a day's rate: your share of it, and the whole when that is not all yours. */
@@ -629,14 +649,44 @@ export class BalanceEngine {
     for (const snap of snaps) {
       let path = this.paths.get(snap.id);
       if (path === undefined) {
-        // Its cash: as the snapshot gives it, else a balance of that day or the next.
-        const cash = snap.cash ?? this.store.balances(d.account.id).find((b) => b.cash !== undefined && (b.date === snap.date || b.date === addDays(snap.date, 1)))?.cash;
-        path = holdingsPath(snap, cash, d.rows, this.store.instruments, prices) ?? null;
+        path = holdingsPath(snap, this.cashOn(d, snap), d.rows, this.store.instruments, prices) ?? null;
         this.paths.set(snap.id, path);
       }
       if (path && path.from <= from && diffDays(path.to, to) <= PRICES_END_SLACK_DAYS) return path;
     }
     return undefined;
+  }
+
+  /** A holdings snapshot's cash: as it gives it, else a balance's of that day or the next. */
+  private cashOn(d: AccountData, snap: HoldingsSnapshot): number | undefined {
+    return snap.cash ?? this.store.balances(d.account.id).find((b) => b.cash !== undefined && (b.date === snap.date || b.date === addDays(snap.date, 1)))?.cash;
+  }
+
+  /**
+   * What a market account's latest holdings are worth after its last valuation, at published prices
+   * (prices.ts, `forwardValue`), in the account's own currency. None for a rough figure you gave.
+   */
+  private forwardFor(d: AccountData, last: Anchor): ForwardValue | undefined {
+    let ahead = this.forwards.get(d.account.id);
+    if (ahead === undefined) {
+      const prices = last.source === 'approximate' ? undefined : this.pricesIn(d.account.currency);
+      const snapshot = prices ? this.store.holdings?.(d.account.id).at(-1) : undefined;
+      ahead =
+        (prices && snapshot
+          ? forwardValue({
+              valuation: last,
+              snapshot,
+              cash: this.cashOn(d, snapshot),
+              rows: d.rows,
+              isExternal: (r) => r.category !== undefined && EXTERNAL_FLOW_CATEGORIES.has(r.category),
+              external: (date) => sumTo(d.flows, date) - sumTo(d.flows, last.date),
+              instruments: this.store.instruments!,
+              prices,
+            })
+          : undefined) ?? null;
+      this.forwards.set(d.account.id, ahead);
+    }
+    return ahead ?? undefined;
   }
 
   /**

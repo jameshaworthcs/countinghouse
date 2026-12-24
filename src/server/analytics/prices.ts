@@ -2,11 +2,14 @@
 // investments was worth between its valuations (docs/FORMULAS.md §9, "Between valuations"):
 //   - its holdings path: the units it held each day, walked from a holdings snapshot through its
 //     trades, at each day's published price, with its cash;
-//   - failing that, its price index: its holdings' prices weighted as on a snapshot.
+//   - failing that, its price index: its holdings' prices weighted as on a snapshot;
+// and after the last of them ("After the last valuation"): what it held then at the prices published
+// since (`forwardValue`), always an estimate.
 
 import { addDays, diffDays, type ISODate } from '../../shared/dates';
 import { toMinor } from '../../shared/money';
-import type { HoldingsSnapshot, Instrument, Research, Transaction } from '../../shared/schema';
+import { tradeOf } from '../../shared/trades';
+import type { HoldingsSnapshot, Instrument, Research, Trade, Transaction } from '../../shared/schema';
 import type { FxBook } from './fx';
 import { matchInstrument } from './research';
 
@@ -20,6 +23,12 @@ export const PRICE_RULES = {
   tradePriceTolerance: 0.15,
   /** Holdings with no prices may be at most this share of the value for a holdings path. */
   maxUnpricedShare: 0.05,
+  /** After the last valuation, a price stands for at most this many days after its own (weekends, holidays): older, and it is not used. */
+  forwardStaleDays: 7,
+  /** A series this far from what a unit was worth in the snapshot is another share class's: only how it moves is used. */
+  standInFrom: 0.05,
+  /** Two prices running further apart than this many times are a split, or two kinds of unit, not a day's trading: nothing after is used. */
+  runWithin: 1.4,
 } as const;
 
 interface PricePoint {
@@ -79,8 +88,17 @@ export class PriceBook {
 
   /** The price on a day: the last published on or before it, else the first after it. */
   on(instrumentId: string, date: ISODate): number | undefined {
-    const s = this.series.get(instrumentId);
-    if (!s?.length) return undefined;
+    return (this.quote(instrumentId, date) ?? this.series.get(instrumentId)?.[0])?.price;
+  }
+
+  /** The prices published after a day, oldest first. */
+  after(instrumentId: string, date: ISODate): readonly PricePoint[] {
+    return (this.series.get(instrumentId) ?? []).filter((p) => p.date > date);
+  }
+
+  /** The last price published on or before a day, and the day it is for; none before the first. */
+  quote(instrumentId: string, date: ISODate): PricePoint | undefined {
+    const s = this.series.get(instrumentId) ?? [];
     let lo = 0;
     let hi = s.length - 1;
     let found = -1;
@@ -91,7 +109,7 @@ export class PriceBook {
         lo = mid + 1;
       } else hi = mid - 1;
     }
-    return (found >= 0 ? s[found] : s[0])!.price;
+    return s[found];
   }
 }
 
@@ -252,6 +270,202 @@ export function holdingsPath(snapshot: Pick<HoldingsSnapshot, 'date' | 'holdings
       let value = c + toMinor(unpriced);
       for (const id of held.keys()) value += Math.max(0, unitsOn(id, date)) * prices.on(id, date)! * 100;
       return value;
+    },
+  };
+}
+
+// ─── After the last valuation ────────────────────────────────────────────────────────────────────
+
+/** What an account is worth on days after its last valuation, at published prices. */
+export interface ForwardValue {
+  /** In pence (or its currency's own); undefined on a day the prices do not reach: the valuation then stands. */
+  at(date: ISODate): number | undefined;
+  /** The holdings snapshot it is worked out from. */
+  snapshot: ISODate;
+}
+
+interface ForwardHolding {
+  id: string;
+  /** Units on the snapshot's day. */
+  units: number;
+  /** What the published price is multiplied by: 1, but for a series standing in for another share class. */
+  scale: number;
+  /** Worth on the valuation's day, in pence. */
+  base: number;
+  /** The first day its prices are not to be believed from. */
+  until?: ISODate;
+}
+
+/** Rows as the forward value reads them. */
+type ForwardRow = Pick<Transaction, 'date' | 'amount' | 'currency' | 'description'> & Partial<Pick<Transaction, 'category' | 'type' | 'payee' | 'raw' | 'attributes' | 'trade'>>;
+
+/** Words of a sale, on a row nothing categorised. */
+const SOLD = /\b(?:sell|sold|sale|redemption|disposal)\b/i;
+
+/** The first day of a series that runs on from `price` by more than a day's trading could. */
+function brokenFrom(points: readonly PricePoint[], price: number): ISODate | undefined {
+  let last = price;
+  for (const p of points) {
+    if (p.price > last * PRICE_RULES.runWithin || p.price < last / PRICE_RULES.runWithin) return p.date;
+    last = p.price;
+  }
+  return undefined;
+}
+
+/**
+ * An account's value after its last valuation V on day v (docs/FORMULAS.md §9, "After the last
+ * valuation"), from its latest holdings snapshot:
+ *
+ *   value(t) = V + Σ (units(t) × price(t) − worth on v) + the cash that moved since
+ *
+ * which, when the snapshot is the valuation's own, is Σ units × price(t) + cash. The units follow the
+ * trades recorded since. Something bought that the snapshot does not hold changes nothing (cash became a
+ * holding, at cost). From the day of a sale that cannot be followed (no units given, of what is not known, or of
+ * more units than were held), a split or another corporate action, there is no estimate: the units held then are
+ * not known, and valuing the old ones would count what was sold as well as the money for it. A holding with no price since v, or only an
+ * old one, stays as it was valued.
+ *
+ * None at all when the holdings cannot be told to be most of the valuation: when what has a price since
+ * v, with the cash, is under half of it, or a snapshot of another day does not come to it within 5%.
+ * `external`: the money moved in or out since v, by a day, in pence; `rows`: the account's own rows.
+ */
+export function forwardValue(o: {
+  valuation: { date: ISODate; minor: number };
+  snapshot: Pick<HoldingsSnapshot, 'date' | 'holdings' | 'cash'>;
+  cash: number | undefined;
+  rows: readonly ForwardRow[];
+  isExternal: (row: ForwardRow) => boolean;
+  external: (date: ISODate) => number;
+  instruments: Instrument[];
+  prices: PriceBook;
+}): ForwardValue | undefined {
+  const { valuation, snapshot, prices, instruments } = o;
+  const [v, S] = [valuation.date, snapshot.date];
+  if (valuation.minor <= 0) return undefined;
+
+  // What the rows between the two days, and since, did: units of a holding held, or cash.
+  const start = v < S ? v : S;
+  const trades: { date: ISODate; id: string; units: number; minor: number }[] = [];
+  const cashRows: { date: ISODate; minor: number }[] = [];
+  const heldIds = new Set(snapshot.holdings.flatMap((h) => matchInstrument(h, instruments)?.id ?? []));
+  // Bought since, and not among the snapshot's: selling one of these sells none of what the snapshot has. Its
+  // units, or undefined when a purchase did not say.
+  const boughtSince = new Map<string, number | undefined>();
+  const more = (sold: number, had: number) => sold > had + 1e-6 + had * 1e-6;
+  const nameOf = (t: Trade) => (t.isin ?? t.sedol ?? t.symbol ?? t.name ?? '').toUpperCase();
+  let unclear: ISODate | undefined;
+  /** The first day units may have changed that nothing here can follow: what is held from then on is not known. */
+  const unclearFrom = (date: ISODate) => {
+    if (!unclear || date < unclear) unclear = date;
+  };
+  // What was bought in a day comes before what was sold in it.
+  for (const r of [...o.rows].sort((a, b) => a.date.localeCompare(b.date) || a.amount - b.amount)) {
+    if (r.date <= start || o.isExternal(r)) continue;
+    const dealt = r.category === 'trade' || r.category === undefined;
+    const t = dealt ? tradeOf(r) : undefined;
+    const inst = t && matchInstrument({ name: t.name ?? t.symbol ?? r.description, ...(t.isin ? { isin: t.isin } : {}), ...(t.symbol ? { ticker: t.symbol } : {}), sedol: t.sedol }, instruments);
+    const ours = Boolean(inst && heldIds.has(inst.id));
+    if (t && (t.side === 'buy' || t.side === 'sell')) {
+      if (ours && t.units) trades.push({ date: r.date, id: inst!.id, units: t.side === 'buy' ? t.units : -t.units, minor: toMinor(r.amount) });
+      // Money that became a holding is worth what it cost, whatever it bought.
+      else if (t.side === 'buy') {
+        const had = boughtSince.has(nameOf(t)) ? boughtSince.get(nameOf(t)) : 0;
+        boughtSince.set(nameOf(t), had === undefined || !t.units ? undefined : had + t.units);
+      } else if (ours || !boughtSince.has(nameOf(t))) unclearFrom(r.date);
+      else {
+        const had = boughtSince.get(nameOf(t));
+        if (had !== undefined && t.units && more(t.units, had)) unclearFrom(r.date);
+        else if (had !== undefined && t.units) boughtSince.set(nameOf(t), Math.max(0, had - t.units));
+      }
+    } else if (t && (t.side === 'split' || t.side === 'corporate_action')) unclearFrom(r.date);
+    else if (dealt) {
+      // A trade its source gives no more of than words and money. Money in is a sale, of what is not said; no
+      // money at all is units that came or went.
+      if (!t && r.amount >= 0 && (r.category === 'trade' || SOLD.test(r.description))) unclearFrom(r.date);
+    } else cashRows.push({ date: r.date, minor: toMinor(r.amount) });
+  }
+  const unitsOn = (h: Pick<ForwardHolding, 'id' | 'units'>, t: ISODate): number => {
+    let units = h.units;
+    for (const x of trades) if (x.id === h.id) units += t >= S ? (x.date > S && x.date <= t ? x.units : 0) : x.date > t && x.date <= S ? -x.units : 0;
+    return Math.max(0, units);
+  };
+  const moved = (list: readonly { date: ISODate; minor: number }[], from: ISODate, to: ISODate) => list.reduce((s, r) => s + (r.date > from && r.date <= to ? r.minor : 0), 0);
+
+  const near = (id: string, day: ISODate) => {
+    const q = prices.quote(id, day);
+    return q && diffDays(q.date, day) <= PRICE_RULES.startSlackDays ? q.price : undefined;
+  };
+  // More sold than the snapshot has, with what was bought since: some came from what is not here.
+  const inSnapshot = new Map<string, { units: number | undefined; value: number }>();
+  for (const h of snapshot.holdings) {
+    const id = matchInstrument(h, instruments)?.id;
+    if (!id) continue;
+    const had = inSnapshot.get(id) ?? { units: 0, value: 0 };
+    inSnapshot.set(id, { units: had.units === undefined || !h.units ? undefined : had.units + h.units, value: had.value + h.value });
+  }
+  for (const [id, had] of inSnapshot) {
+    const price = had.units === undefined ? near(id, S) : undefined;
+    // Units worked out from a price are only about right.
+    let left = had.units ?? (price && (had.value / price) * (1 + PRICE_RULES.standInFrom));
+    if (left === undefined) continue;
+    const days = new Map<ISODate, number>();
+    for (const x of trades) if (x.id === id && x.date > S) days.set(x.date, (days.get(x.date) ?? 0) + x.units);
+    for (const [date, units] of days) {
+      if (more(-units, left)) unclearFrom(date);
+      left = Math.max(0, left + units);
+    }
+  }
+  // One holding on two lines (bought twice, or in two pots) is one.
+  const lines = new Map<string, { units: number | undefined; value: number }>();
+  let unpriced = 0;
+  for (const h of snapshot.holdings) {
+    const inst = matchInstrument(h, instruments);
+    if (!inst || !prices.has(inst.id) || h.value <= 0) {
+      unpriced += Math.max(0, toMinor(h.value));
+      continue;
+    }
+    const line = lines.get(inst.id) ?? { units: 0, value: 0 };
+    lines.set(inst.id, { units: line.units === undefined || h.units === undefined ? undefined : line.units + h.units, value: line.value + h.value });
+  }
+  const held: ForwardHolding[] = [];
+  for (const [id, line] of lines) {
+    const published = near(id, S);
+    const units = line.units ? line.units : published ? line.value / published : undefined;
+    const own = units ? line.value / units : undefined;
+    const scale = own && published && Math.abs(own / published - 1) > PRICE_RULES.standInFrom ? own / published : 1;
+    // Its worth on the valuation's day: as the snapshot gives it, when it is the same day.
+    const onDay = v === S ? undefined : near(id, v);
+    const base = v === S ? toMinor(line.value) : units && onDay ? unitsOn({ id, units }, v) * onDay * scale * 100 : undefined;
+    if (!units || !own || base === undefined) {
+      unpriced += toMinor(line.value);
+      continue;
+    }
+    const until = brokenFrom(prices.after(id, v), v === S ? own / scale : onDay!);
+    held.push({ id, units, scale, base, ...(until ? { until } : {}) });
+  }
+  if (!held.length) return undefined;
+  // The cash on the valuation's day: the snapshot's, carried there by every row between.
+  const between = o.rows.reduce((s, r) => s + (r.date > start && r.date <= (v > S ? v : S) ? toMinor(r.amount) : 0), 0);
+  const cash = o.cash === undefined ? 0 : Math.max(0, toMinor(o.cash) + (v > S ? between : v < S ? -between : 0));
+  const based = held.reduce((s, h) => s + h.base, 0);
+  if (v !== S && Math.abs(based + unpriced + cash - valuation.minor) > valuation.minor * PRICE_RULES.maxUnpricedShare) return undefined;
+  return {
+    snapshot: S,
+    at(date: ISODate) {
+      if (date <= v || (unclear && date >= unclear)) return undefined;
+      let change = 0;
+      let moving = 0;
+      for (const h of held) {
+        const q = prices.quote(h.id, date);
+        const fresh = q && q.date > v && diffDays(q.date, date) <= PRICE_RULES.forwardStaleDays && !(h.until && h.until <= date);
+        // Units bought or sold since, with no price to value them at, are worth what they cost.
+        const since = trades.filter((t) => t.id === h.id && t.date > v && t.date <= date).reduce((s, t) => s + t.minor, 0);
+        if (!fresh) continue;
+        moving += h.base;
+        change += unitsOn(h, date) * q.price * h.scale * 100 - h.base + since;
+      }
+      if (moving <= 0 || moving + cash < valuation.minor * PRICE_RULES.minPricedShare) return undefined;
+      return Math.max(0, Math.round(valuation.minor + change + o.external(date) + moved(cashRows, v, date)));
     },
   };
 }

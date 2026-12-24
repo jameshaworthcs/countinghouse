@@ -23,7 +23,7 @@ import { accountSummary, estateKnownOn, estateOn, estateSeries, firstDataDate } 
 import { dataHealth } from './health';
 import { closedHolding, handovers } from './handover';
 import { investments } from './investments';
-import type { LiveOverride } from '../feeds/live';
+import { liveList, type LiveOverrides } from '../feeds/live';
 import { captureList } from './capture';
 import { termsAlerts } from './terms';
 import { monthlyChecklist } from './monthly';
@@ -33,8 +33,11 @@ import { detectRecurring } from './recurring';
 import { selfAssessment, selfAssessmentAlerts } from './selfassessment';
 import { monthToDate as monthToDateSpending, spending } from './spending';
 
-/** A cache key part for a live reading: its account, moment and figures. */
-const liveKey = (live: LiveOverride | undefined) => (live ? `${live.accountId}@${live.at}:${live.value}:${live.contributions ?? ''}` : '');
+/** A cache key part for live readings: each one's account, moment and figures. */
+const liveKey = (live: LiveOverrides) =>
+  liveList(live)
+    .map((l) => `${l.accountId}@${l.at}:${l.value}:${l.contributions ?? ''}`)
+    .join('|');
 
 export class Analytics {
   private cache = new Map<string, { version: number; value: unknown }>();
@@ -79,7 +82,7 @@ export class Analytics {
   }
 
   /** Every account today; `live`, an account's live reading standing for today (feeds/live.ts). */
-  accountSummaries(live?: LiveOverride) {
+  accountSummaries(live?: LiveOverrides) {
     return this.cached(`accounts:${today()}:${liveKey(live)}`, () => this.store.accounts.map((a) => accountSummary(this.store, this.engine, a, today(), live)));
   }
 
@@ -151,7 +154,7 @@ export class Analytics {
   }
 
   /** Investments today; with `live`, an account's live reading stands for its value (pages only: agents get the recorded values). */
-  investments(live?: LiveOverride) {
+  investments(live?: LiveOverrides) {
     return this.cached(`inv:${today()}:${liveKey(live)}`, () => investments(this.store, this.engine, live));
   }
 
@@ -185,7 +188,7 @@ export class Analytics {
     });
   }
 
-  summary(importCounts: Record<string, number>, live?: LiveOverride): SummaryResponse {
+  summary(importCounts: Record<string, number>, live?: LiveOverrides): SummaryResponse {
     const now = today();
     return this.cached(`summary:${now}:${JSON.stringify(importCounts)}:${liveKey(live)}`, () => {
       const engine = this.engine;
@@ -334,11 +337,14 @@ export class Analytics {
       }
       // Self Assessment for the two tax years before this one: tell HMRC, send the return, pay (FORMULAS.md §11).
       for (const back of [1, 2]) alerts.push(...selfAssessmentAlerts(this.selfAssessment(taxYear(ty.startYear - back).label), now));
-      const liveAccount = live ? this.store.account(live.accountId) : undefined;
+      const liveAccounts = liveList(live).flatMap((l) => {
+        const account = this.store.account(l.accountId);
+        return account?.includeInNetWorth ? [{ accountId: l.accountId, name: account.name, feed: l.feed, at: l.at }] : [];
+      });
       return {
         asOf: now,
         estate: { value: e.total, assets: e.assets, liabilities: e.liabilities },
-        ...(live && liveAccount?.includeInNetWorth ? { live: [{ accountId: live.accountId, name: liveAccount.name, feed: live.feed, at: live.at }] } : {}),
+        ...(liveAccounts.length ? { live: liveAccounts } : {}),
         deltas,
         groups: WRAPPER_GROUPS.map((id) => ({ id, label: WRAPPER_GROUP_LABELS[id], value: e.wrapper.get(id) ?? 0 })).filter((g) => g.value !== 0),
         access: ACCESS_GROUPS.map((id) => ({ id, label: ACCESS_GROUP_LABELS[id], value: e.access.get(id) ?? 0 })).filter((g) => g.value !== 0),

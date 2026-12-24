@@ -26,8 +26,9 @@ import { resolveTask, TASKS } from '../shared/tasks';
 import { fallbackChoiceOf, fallbackStands } from './agents/run-model';
 import { trips } from './agents/digest';
 import type { Analytics } from './analytics';
-import { markFigures } from './ask-figures';
+import { markFigures, speaksAhead } from './ask-figures';
 import { ASK_TOOLS, runTool, TOOL_ARGS_SCHEMA, TOOL_HELP, toolsFor, type AskTool, type ToolResult } from './ask-tools';
+import { captionOf, labelsFor, withoutLabels } from './ask-labels';
 import { currentActor, currentRequestId, type AuditLog } from './audit';
 import type { Config } from './config';
 import { atomicWrite, nowISO, randomHex } from './fsutil';
@@ -47,9 +48,9 @@ const HISTORY_CHARS = 60_000;
 const SWEEP_EVERY_MS = 6 * 3600_000;
 const LIVE_EVERY_MS = 1000;
 
-// ─── The prompt (ask-4) ──────────────────────────────────────────────────────────────────────────
+// ─── The prompt (ask-5) ──────────────────────────────────────────────────────────────────────────
 
-/** `tools`: the tools this question may use (set_aside only when something is set aside). */
+/** `tools`: the tools this question may use (`toolsFor`: those with something to give). */
 export function systemPrompt(maxToolCalls: number, tools: readonly AskTool[] = ASK_TOOLS): string {
   return `You answer the owner's questions about their money, for a private UK personal-finance app. You look things up with the app's tools: the app runs them on its own data and gives you the results.
 
@@ -62,8 +63,8 @@ ${tools.map((t) => `- ${TOOL_HELP[t]}`).join('\n')}
 
 Rules:
 - Every figure in your answer is from a tool's result, quoted as the result gives it, with the number of the step it came from (figures[].step). Never add up, subtract, average, project or estimate a figure yourself, not even months into a year: the tools give totals (total, byYear, averagePerMonth, difference, changePercent). When you need a total no result gives, make the call that gives it: sum with the ids, compare for two periods, or find_transactions or spending_by with filters that select exactly those rows.
-- To compare periods ("more or less", "than last year", "has it changed"), call compare. Read its verdict and difference; when the periods differ in length or one is not complete, say so, and compare averagePerMonth or the same dates instead. Never forecast the rest of a period.
-- Your headline must agree with the figures you give.
+- To compare periods ("more or less", "than last year", "has it changed"), call compare. Read its verdict and difference; when the periods differ in length or one is not complete, say so, and compare averagePerMonth or the same dates instead. Never forecast the rest of a period yourself.
+${tools.includes('projection') || tools.includes('plans') ? `- The future: ${tools.includes('projection') ? 'net worth on a day to come is projection’s' : ''}${tools.includes('projection') && tools.includes('plans') ? ', ' : ''}${tools.includes('plans') ? 'when a goal is reached is plans’' : ''}, and anything under projected. Say "projected", or "if … carried on": never that it will be so. What no tool projects (what one shop will cost next year, an investment to buy) you cannot answer.\n` : ''}${tools.some((t) => ['investments', 'tax_year', 'self_assessment', 'pay', 'projection', 'commitments', 'plans'].includes(t)) ? '- The tools with sections give a summary first, which is most often enough. Ask for a section only for what the summary does not give. A tool not listed here has nothing recorded for it.\n' : ''}- Your headline must agree with the figures you give.
 - Look before you say you cannot answer. A country rarely appears in a payment's description: look for its currency (currency: MYR, EUR, THB…), its towns, the Holidays category, or trips. A shop or service: text. A kind of spending: spending_by or categories.
 - Use the ids from the lists you are given for accounts and categories.
 - When the results cannot answer it, set cannotAnswer and say what is missing; coverage says which days have no data.
@@ -207,6 +208,10 @@ export class AskService extends EventEmitter {
   private queue: { conversationId: string; turnId: string }[] = [];
   private running?: Running | undefined;
   private liveTimers = new Map<string, NodeJS.Timeout>();
+  /** Each conversation's latest save, which the next waits for. */
+  private readonly saves = new WeakMap<AskConversation, Promise<void>>();
+  /** Turns that are over, and how they ended, until that is on disk and shown (`answer`). */
+  private readonly ending = new Map<AskTurn, Pick<AskTurn, 'status' | 'error' | 'finishedAt'>>();
   private sweepTimer?: NodeJS.Timeout | undefined;
   readonly dir: string;
   /** Tests only: stand in for the network. */
@@ -374,13 +379,21 @@ export class AskService extends EventEmitter {
       running.abort.abort(new Error(`Stopped by ${actorName(actor)}`));
       return c;
     }
-    const t = c.turns.find((x) => x.id === turnId && x.status === 'queued');
+    const t = c.turns.find((x) => x.id === turnId && x.status === 'queued' && !this.ending.has(x));
     if (!t) throw new StoreError('Nothing to stop: that question is not waiting or being answered.', 409);
     this.queue = this.queue.filter((q) => q.turnId !== t.id);
-    Object.assign(t, { status: 'cancelled', stoppedBy: actorName(actor), finishedAt: nowISO() });
+    t.stoppedBy = actorName(actor);
+    // As an answer is: on disk before anyone is told it is over.
+    const done = { status: 'cancelled' as const, finishedAt: nowISO() };
+    this.ending.set(t, done);
     this.audit?.record({ category: 'session', action: 'ask.cancel', actor, summary: `Question taken back before it was answered: ${t.question.slice(0, 120)}`, targets: [c.id, t.id] });
-    await this.save(c);
-    this.changed(c, t);
+    try {
+      await this.save(c);
+    } finally {
+      Object.assign(t, done);
+      this.ending.delete(t);
+      this.changed(c, t);
+    }
     return c;
   }
 
@@ -389,7 +402,7 @@ export class AskService extends EventEmitter {
     const c = this.conversations.get(conversationId);
     if (!c) throw new StoreError('No such conversation.', 404);
     if (this.running?.conversationId === conversationId) await this.cancel(conversationId, undefined, actor);
-    for (const t of c.turns.filter((x) => x.status === 'queued')) await this.cancel(conversationId, t.id, actor);
+    for (const t of c.turns.filter((x) => x.status === 'queued' && !this.ending.has(x))) await this.cancel(conversationId, t.id, actor);
     c.hidden = { at: nowISO(), by: actorName(actor) };
     await this.save(c);
     this.changed(c);
@@ -432,9 +445,28 @@ export class AskService extends EventEmitter {
     return removed;
   }
 
-  private async save(c: AskConversation): Promise<void> {
-    const kept = { ...c, turns: c.turns.map(({ live: _live, ...t }) => t) };
-    await atomicWrite(path.join(this.dir, `${c.id}.json`), JSON.stringify(kept, null, 1), 0o600);
+  /**
+   * Write a conversation down. Its saves are made one after another, each with the conversation as it is when
+   * its own turn comes, so an older copy never lands on a newer one. A turn that is over is written as over by
+   * every save from when that is known (`ending`), whoever asked for the save.
+   */
+  private save(c: AskConversation): Promise<void> {
+    const write = async () => {
+      // Gone meanwhile (its retention ended): not to be brought back.
+      if (this.conversations.get(c.id) !== c) return;
+      const kept = {
+        ...c,
+        turns: c.turns.map((t) => {
+          const { live: _live, ...own } = t;
+          return { ...own, ...this.ending.get(t) };
+        }),
+      };
+      await atomicWrite(path.join(this.dir, `${c.id}.json`), JSON.stringify(kept, null, 1), 0o600);
+    };
+    // One that failed was its caller's to hear of: the next is made all the same.
+    const mine = (this.saves.get(c) ?? Promise.resolve()).then(write, write);
+    this.saves.set(c, mine);
+    return mine;
   }
 
   private changed(c: AskConversation, t?: AskTurn): void {
@@ -463,7 +495,8 @@ export class AskService extends EventEmitter {
     if (!next) return;
     const c = this.conversations.get(next.conversationId);
     const t = c?.turns.find((x) => x.id === next.turnId);
-    if (!c || !t || t.status !== 'queued') return this.pump();
+    // One taken back while it was still being saved is not begun.
+    if (!c || !t || t.status !== 'queued' || this.ending.has(t)) return this.pump();
     const abort = new AbortController();
     this.running = { conversationId: c.id, turnId: t.id, abort };
     void this.answer(c, t, abort.signal).finally(() => {
@@ -478,6 +511,7 @@ export class AskService extends EventEmitter {
     this.live(c, t, { phase: 'reading', reasoningChars: 0 });
     await this.save(c);
     this.changed(c, t);
+    let done: Pick<AskTurn, 'status' | 'error'>;
     try {
       let model = t.model;
       // Capture Settings' Ask default & fallback before the turn begins so mid-turn edits or manual
@@ -512,18 +546,23 @@ export class AskService extends EventEmitter {
         const stillAllowed = fallbackStands('ask', preChoice, fb, () => this.store.settings, preSummaries);
         await this.run(c, t, model, signal, { fallbackOf: t.sessions.at(-1), fallbackReason: t.fellBack }, stillAllowed);
       }
-      t.status = 'answered';
+      done = { status: 'answered' };
     } catch (err) {
       const stopped = signal.aborted || err instanceof SessionStopped;
-      t.status = stopped ? 'cancelled' : 'failed';
-      t.error = stopped ? `Stopped${t.stoppedBy ? ` by ${t.stoppedBy}` : ''}.` : (err as Error).message.slice(0, 1000);
-    } finally {
-      clearTimeout(this.liveTimers.get(t.id));
-      this.liveTimers.delete(t.id);
-      delete t.live;
-      t.finishedAt = nowISO();
-      c.updatedAt = t.finishedAt;
+      done = { status: stopped ? 'cancelled' : 'failed', error: stopped ? `Stopped${t.stoppedBy ? ` by ${t.stoppedBy}` : ''}.` : (err as Error).message.slice(0, 1000) };
+    }
+    clearTimeout(this.liveTimers.get(t.id));
+    this.liveTimers.delete(t.id);
+    delete t.live;
+    const finishedAt = nowISO();
+    // On disk before anyone is told it is done: a restart in between would find it unfinished, and fail it.
+    this.ending.set(t, { ...done, finishedAt });
+    c.updatedAt = finishedAt;
+    try {
       await this.save(c);
+    } finally {
+      Object.assign(t, done, { finishedAt });
+      this.ending.delete(t);
       this.changed(c, t);
     }
   }
@@ -537,7 +576,7 @@ export class AskService extends EventEmitter {
         { role: 'assistant' as const, content: s.said },
         { role: 'user' as const, content: s.resultText },
       ]),
-      { role: 'assistant' as const, content: JSON.stringify({ step: 'answer', why: 'Answered', ...x.answer, figures: x.answer!.figures.map((f) => ({ label: f.label, value: f.value, step: f.step })) }) },
+      { role: 'assistant' as const, content: JSON.stringify({ step: 'answer', why: 'Answered', ...withoutLabels(x.answer!), figures: x.answer!.figures.map((f) => ({ label: f.label, value: f.value, step: f.step })) }) },
     ];
     let out = earlier.flatMap((x, i) => whole(x, i));
     if (out.reduce((n, m) => n + m.content.length, 0) > HISTORY_CHARS) {
@@ -552,7 +591,7 @@ export class AskService extends EventEmitter {
   /** One turn on one engine, as a session: steps until it answers, or the tool calls run out. */
   private async run(c: AskConversation, t: AskTurn, model: AskModel, signal: AbortSignal, fallback?: { fallbackOf?: string | undefined; fallbackReason: string }, stillAllowed?: () => void): Promise<void> {
     const maxCalls = this.store.settings.ask.maxToolCalls;
-    const tools = toolsFor(this.store);
+    const tools = toolsFor(this.store, this.analytics);
     const system = systemPrompt(maxCalls, tools);
     const history = this.history(c, t);
     const first = history.length ? questionText(t, this.store) : `${c.context}\n\n${questionText(t, this.store)}`;
@@ -634,7 +673,8 @@ export class AskService extends EventEmitter {
           },
         },
       );
-      t.answer = toAnswer(StepOut.parse(ran.answer), t.steps);
+      const earlier = c.turns.slice(0, c.turns.indexOf(t)).flatMap((x) => x.steps);
+      t.answer = toAnswer(StepOut.parse(ran.answer), t.steps, earlier);
       sink.write({ type: 'finance.answer', answer: t.answer });
     };
     await session.run(runSteps, signal);
@@ -644,13 +684,18 @@ export class AskService extends EventEmitter {
 /**
  * The answer as the page shows it. A figure the app cannot find in what it gave the model is the
  * model's own: the answer's confidence is then low whatever the model said, and a caveat says why
- * (the first live question summed months itself, wrongly, with high confidence).
+ * (the first live question summed months itself, wrongly, with high confidence). What the app must say
+ * of Self Assessment and of projections it says itself, first (`labelsFor`); `earlier`: the calls of the
+ * questions before it in the conversation.
  */
-export function toAnswer(step: StepOut, steps: AskStep[]): AskAnswer {
+export function toAnswer(step: StepOut, steps: AskStep[], earlier: readonly AskStep[] = []): AskAnswer {
   const figures = markFigures(step.figures, steps);
-  const own = figures.filter((f) => !f.computed).length;
+  const own = figures.filter((f) => !f.computed && !f.projected).length;
   const said = step.confidence ?? 'low';
-  const caveats = (step.caveats ?? []).slice(0, 8).map((x) => x.slice(0, 500));
+  // A figure the app computed is of now, whatever it is of ("Pension pot"), unless it says otherwise.
+  const listed = figures.map((f) => ({ ...f, text: `${f.label} ${f.value}` })).filter((f) => !f.computed || speaksAhead(f.text));
+  const labels = labelsFor(steps, earlier, figures, [step.answer ?? '', ...listed.map((f) => f.text)].join('\n'));
+  const caveats = [...labels.map(captionOf), ...(step.caveats ?? []).slice(0, 8).map((x) => x.slice(0, 500))];
   return {
     answer: (step.answer ?? '').trim() || 'It gave no answer.',
     figures,
@@ -658,6 +703,7 @@ export function toAnswer(step: StepOut, steps: AskStep[]): AskAnswer {
     ...(own && said !== 'low' ? { modelConfidence: said } : {}),
     caveats: own ? [`${own === 1 ? 'One figure is' : `${own} figures are`} not in what the app gave the model: worked out by the model itself, so check ${own === 1 ? 'it' : 'them'}.`, ...caveats] : caveats,
     cannotAnswer: Boolean(step.cannotAnswer),
+    ...(labels.length ? { labels } : {}),
   };
 }
 

@@ -79,7 +79,7 @@ export function systemRoutes(ctx: AppContext): Hono {
       const onProposal = (p: { id: string; status: string }) => send('proposal', { id: p.id, status: p.status });
       const onSession = (s: { id: string; status: string; transcript: { events: number } }) => send('session', { id: s.id, status: s.status, events: s.transcript.events });
       const onAsk = (a: { id: string; turnId?: string; status?: string }) => send('ask', a);
-      const onFeed = () => send('feed', { id: 'trading-212' });
+      const onFeed = (e?: { feed?: string }) => send('feed', { id: e?.feed ?? 'trading-212' });
       ctx.store.on('change', onData);
       ctx.store.on('reload', onData);
       ctx.imports.on('update', onImport);

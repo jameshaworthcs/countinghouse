@@ -4,7 +4,7 @@
 
 import type { AuditActor } from './audit';
 
-export const ASK_PROMPT_VERSION = 'ask-4';
+export const ASK_PROMPT_VERSION = 'ask-5';
 
 /** The models a question can be asked of (Settings → Models gives the default). */
 export const ASK_MODEL_OPTIONS = [
@@ -37,8 +37,25 @@ export interface AskFigure {
   step: number | null;
   /** The app found the figure in that step's result: computed by the app, not by the model. */
   computed: boolean;
+  /**
+   * Found in what the app gave, but for a day still to come: the app's model's, resting on assumptions.
+   * Never `computed`.
+   */
+  projected?: true;
   /** Where it can be checked (the step's evidence). */
   href?: string;
+}
+
+/**
+ * What the app says of an answer, whatever the model said (src/server/ask-labels.ts): Self Assessment's
+ * "check everything yourself", or that it is a projection, with the assumptions it rests on. Its words are
+ * among the caveats too, so every page that shows an answer shows them.
+ */
+export interface AskLabel {
+  kind: 'self-assessment' | 'projection';
+  title: string;
+  text: string;
+  assumptions?: { label: string; value: string; source: string }[];
 }
 
 export interface AskAnswer {
@@ -49,6 +66,8 @@ export interface AskAnswer {
   modelConfidence?: 'high' | 'medium' | 'low';
   caveats: string[];
   cannotAnswer: boolean;
+  /** What the app added: the disclaimers and labels an answer must carry. */
+  labels?: AskLabel[];
 }
 
 /** One tool call the model made, and what the app gave back. */

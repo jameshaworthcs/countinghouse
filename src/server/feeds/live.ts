@@ -23,6 +23,15 @@ export interface LiveOverride {
   feed: string;
 }
 
+/** Today's values from live readings: none, one account's, or several accounts' (one each). */
+export type LiveOverrides = LiveOverride | readonly LiveOverride[] | undefined;
+
+/** The live values as a list. */
+export const liveList = (live: LiveOverrides): readonly LiveOverride[] => (live === undefined ? [] : 'accountId' in live ? [live] : live);
+
+/** The live value that stands for one account today, if any. */
+export const liveFor = (live: LiveOverrides, accountId: string): LiveOverride | undefined => liveList(live).find((x) => x.accountId === accountId);
+
 /**
  * The live reading as today's value of its account, when it may stand for it:
  *   - it passed its checks and is linked to an open account in the same currency, GBP;
@@ -30,7 +39,7 @@ export interface LiveOverride {
  *   - it is newer than the account's latest recorded balance (a close recorded today, with no
  *     time, is the latest of its day and wins).
  */
-export function liveOverride(reading: FeedReading | undefined, account: Account | undefined, balances: readonly BalanceSnapshot[], now: Date): LiveOverride | undefined {
+export function liveOverride(reading: FeedReading | undefined, account: Account | undefined, balances: readonly BalanceSnapshot[], now: Date, feed = 'Trading 212'): LiveOverride | undefined {
   if (!reading || !account || !reading.check?.ok || reading.accountId !== account.id) return undefined;
   if (account.status !== 'open' || reading.currency !== account.currency || account.currency !== 'GBP') return undefined;
   const readAt = Date.parse(reading.at);
@@ -46,7 +55,7 @@ export function liveOverride(reading: FeedReading | undefined, account: Account 
     accountId: account.id,
     value: reading.totalValue,
     at: reading.at,
-    feed: 'Trading 212',
+    feed,
     ...(reading.contributions !== undefined ? { contributions: reading.contributions } : {}),
   };
 }

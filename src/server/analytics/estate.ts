@@ -16,7 +16,7 @@ import { fromMinor, toMinor } from '../../shared/money';
 import { applyShareMinor, isJoint, shareOf } from '../../shared/ownership';
 import type { Account } from '../../shared/schema';
 import type { Store } from '../store';
-import type { LiveOverride } from '../feeds/live';
+import { liveFor, type LiveOverride, type LiveOverrides } from '../feeds/live';
 import { lastUpdated, type BalanceEngine } from './balances';
 
 /** Sampling dates for a chart over [from, to]: daily, weekly or month-ends depending on span. */
@@ -48,14 +48,15 @@ const myLiveValue = (live: LiveOverride, account: Account): number => fromMinor(
  * The estate on a date: your share of each account, in pounds at the day's rates. `live` is today's value of accounts with a live reading that stands for it
  * (feeds/live.ts), in place of what the engine says.
  */
-export function estateOn(store: Store, engine: BalanceEngine, date: ISODate, live?: LiveOverride) {
+export function estateOn(store: Store, engine: BalanceEngine, date: ISODate, live?: LiveOverrides) {
   let assets = 0;
   let liabilities = 0;
   let estimated = false;
   const wrapper = new Map<WrapperGroup, number>();
   const access = new Map<AccessGroup, number>();
   for (const a of includedAccounts(store)) {
-    const p = live && live.accountId === a.id ? { gbp: myLiveValue(live, a), estimated: false } : engine.balanceOn(a.id, date);
+    const mine = liveFor(live, a.id);
+    const p = mine ? { gbp: myLiveValue(mine, a), estimated: false } : engine.balanceOn(a.id, date);
     if (!p || p.gbp === null) continue;
     const minor = toMinor(p.gbp);
     if (p.estimated) estimated = true;
@@ -173,10 +174,10 @@ export function estateSeries(store: Store, engine: BalanceEngine, from: ISODate,
   };
 }
 
-export function accountSummary(store: Store, engine: BalanceEngine, account: Account, on: ISODate = today(), live?: LiveOverride): AccountSummary {
+export function accountSummary(store: Store, engine: BalanceEngine, account: Account, on: ISODate = today(), live?: LiveOverrides): AccountSummary {
   const meta = ACCOUNT_TYPE_META[account.type];
   const recorded = engine.latest(account.id, on);
-  const mine = live && live.accountId === account.id ? live : undefined;
+  const mine = liveFor(live, account.id);
   const latest = mine ? { value: mine.value, gbp: myLiveValue(mine, account), estimated: false } : recorded;
   const recordedAsOf = lastUpdated(store, engine, account.id);
   const asOf = mine ? on : recordedAsOf;
@@ -200,6 +201,7 @@ export function accountSummary(store: Store, engine: BalanceEngine, account: Acc
     balance: latest?.value ?? null,
     balanceGBP: latest?.gbp ?? null,
     estimated: latest?.estimated ?? false,
+    ...(!mine && recorded?.estimatedFrom ? { estimatedFrom: recorded.estimatedFrom } : {}),
     asOf,
     staleDays,
     stale: account.status === 'open' && (staleDays === null || staleDays > staleAfterDays(account.type, store.settings.staleAfterDays)),

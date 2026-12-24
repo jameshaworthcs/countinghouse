@@ -33,6 +33,7 @@ Hono server  (Node 24, tsx; 127.0.0.1:4750 live, 4760 in development)
    ├─ LiveFeedService (feeds/, optional) ─► Trading 212's API ─► work area feeds/<feed>/<yyyy-mm>.jsonl
    │    (only with its key in .env; read-only; 'feed' events; about hourly a reading → Store as a valuation;
    │     the latest stands for today's value: feeds/live.ts)
+   ├─ MarketDataService (feeds/, opt-in) ─► public rates and prices, by code ─► research.jsonl
    └─ Analytics (cached per store version)
         BalanceEngine · Coverage · estate · cashflow · spending (+ computed signals) · recurring · budgets · goals · pay
         · set aside (earmarks: only with earmarks.json)
@@ -549,13 +550,14 @@ Questions about your money, asked on the Ask page (`src/server/ask.ts`, `ask-too
 2026-10-05). Each conversation has a page of its own, `/ask/:id`.
 
 - **Kept** in the work area, `ask/<conversationId>.json` (0600), never in `data/`: an answer is an
-  inference. A conversation goes 90 days after its last question (the transcripts' retention).
+  inference. Its saves are made one after another, each of the conversation as it then is, and an answer is
+  on disk before it is shown as done. A conversation goes 90 days after its last question (the transcripts' retention).
   Delete only takes it off the list (the owner's choice); a follow-up puts it back.
 - **A question is a turn**, and each turn a session (kind `ask`) with its transcript in
   `ask/<conversationId>/`. Follow-ups wait behind the turn running, and one turn runs at a time
   across conversations (the local model has one interactive slot). Stop works on the one running,
   and takes back one waiting; the audit log records both, with who did it.
-- **Step by step (prompt `ask-4`).** The model is given the accounts, categories, the last 13
+- **Step by step (prompt `ask-5`).** The model is given the accounts, categories, the last 13
   months' totals, this year to date and last year (to the same date and whole), and recent trips (`openingContext`, about 2,000 tokens, kept with the
   conversation so every turn starts from the same prefix and the local model reuses its cached
   prompt). Each step is either a call of one tool or the answer, as one flat JSON schema. The app
@@ -571,7 +573,12 @@ Questions about your money, asked on the Ask page (`src/server/ask.ts`, `ask-too
   the same dates a year earlier: totals, averages, completeness, the difference, the change and the
   categories that moved most), `trips`, `month`, `balances`, `coverage` (missing days), `sum`
   (of chosen ids), and `set_aside` (the Set aside page's figures, offered only when something is set
-  aside). Every sum is in integer pence (FORMULAS.md §19). The results give the totals a
+  aside). Seven more give what a page shows (`ask-views.ts`): `investments`, `tax_year`,
+  `self_assessment`, `pay`, `projection`, `commitments` (regular payments, agreements, accounts' terms) and
+  `plans` (budgets and goals). Each has a `section`, a summary when none is given, and is offered only when
+  it has something to give (`toolsFor`). Every tool shares one flat set of arguments, each null when not
+  used, for a local model's grammar. None gives an identifier (a PAYE reference, a payroll, account or
+  document number) or anything of a company's. Every sum is in integer pence (FORMULAS.md §19). The results give the totals a
   question needs, so the model has nothing left to add up. Each result links to where it can be checked: the Transactions page with the
   same filters (which takes `currency` too), or the page it came from.
 - **The answer**: its text, figures with the step each is from, confidence, caveats, and whether
@@ -580,6 +587,18 @@ Questions about your money, asked on the Ask page (`src/server/ask.ts`, `ask-too
   FORMULAS.md §19); otherwise the page says it is the model's own, the answer's confidence is set to low
   (the model's own is kept beside it), and a caveat says why. The whole answer is labelled an
   inference.
+- **What the app says itself** (`ask-labels.ts`): worked out from the tools called, never left to the
+  model, and put first among the caveats (so every page that shows an answer shows it) as well as in
+  `answer.labels`.
+  - Once `self_assessment` has been called in a conversation, every answer from then on carries the "check
+    everything yourself" disclaimer.
+  - Once `projection` has been called, or when an answer uses something projected from any tool (a pension's
+    pot, a goal's date, where a budget is heading), it is labelled a projection, with the assumptions it rests
+    on and their values. Its words count, not only the figures it lists: a projected amount however rounded,
+    or any talk of a time to come or of a pension beside a result that has one. "Your pension pot is worth
+    £81,000 today" is of now, and is not labelled.
+  - The page says of each figure whether the app computed it, projected it, or neither.
+  - A follow-up's model is not given these back.
 - **The loop** is the app's own (`runWithTools`; "The app's own tool loop", below), shared with the
   month in review and insights after imports.
 - **The model** is picked per question: the local model thinking (the default, from Settings →
@@ -841,7 +860,16 @@ and a card in credit counts as cash.
 ## Live feeds
 
 Optional, and off unless its key is set in `.env` (docs/SELF_HOSTING.md, "Trading 212 live feed").
-`src/server/feeds/` reads one Invest or Stocks ISA account at Trading 212 through its public
+
+- **A feed is a driver** (`feeds/driver.ts`, `FeedDriver`): its id, name and cadence, `read()` a reading,
+  `check()` whether it can be believed, `link()` it to an account of the app's, and, when it can,
+  `readOrders()`. It only reads. `LiveFeedService` does what every feed needs: when to read, the work
+  area, backing off, today's value, the events. Several can run, each for its own account.
+- **Nothing a driver reads is recorded unless you review it** (`recording: 'draft'`, the default). Only a
+  feed in `FEED_IDS` may be `'auto'`: Trading 212's, your one exception. Any other that says so is refused
+  when the app starts, and the format has no name for its readings (`source.feed`).
+
+Trading 212's (`trading212-driver.ts`) reads one Invest or Stocks ISA account at Trading 212 through its public
 API: the account summary (value, cash, cost, gain) and the open positions, two requests a reading,
 and the list of cash movements, read in full once and then at most hourly (`cash.ts`). The
 figures are in [FORMULAS.md](FORMULAS.md) §9, "Live readings", and §12, "Paid in".
@@ -870,6 +898,30 @@ figures are in [FORMULAS.md](FORMULAS.md) §9, "Live readings", and §12, "Paid 
   positions 1 per 1s, cash movements 20 a minute) and waits for `x-ratelimit-reset` when one runs
   out. Failures back off up to an hour; the audit log records when the feed starts working and when
   it fails.
+- **Filled orders** (`t212-orders.ts`; `POST /api/feeds/trading-212/orders/sync`, `{since?}`, the owner's to
+  ask for). They are not part of the exception: they become one import that waits for review.
+  - The list is read page by page, 20 a minute at most, waiting for a rate limit to reset; all of it once
+    (at most 2,000 orders a request: `more` says to ask again), then only what is new. `since` reads back to a
+    day, which also finds an old order filled lately. What was read is kept in the work area (`orders.json`).
+  - Orders filled whole are ticked. One called off after part of it was filled did move units, so it is in the
+    import too (alone, when there is nothing else), unticked, saying how many of how many, for you to tick.
+  - The import's document is a CSV in the export's columns, each order whole beside them, so its trades are
+    read as any export's are (`tradeOf`). `origin: "feed"`. A row whose units, price and rate do not come to
+    its cash is marked to check: the API does not say which way round a rate is, or whether the cash holds
+    the charges.
+  - An order recorded already, or waiting in another import, is not offered again: by its number, or, as
+    Trading 212's export numbers trades its own way, as the same trade (side, fund, units, and the moment it
+    was filled). An order the API gives in several fills is matched whole with the row or rows its export has
+    for it, and the other way about (`ingest/split-trades.ts`). An export uploaded afterwards, and the last
+    check at commit, match them the same way (INGESTION.md, "Duplicates", 3e).
+  - Each recorded row is one order's. The import carries the export's numbers for the other orders of the same
+    fund about its days (the `Other orders` column, `trading212.otherOrders`), so that no later check takes one
+    of those rows for an order here that is only like it.
+  - Nor is one you left out when you filed an import of orders (`leftOutByYou`): one it offered ticked, and you
+    unticked. One the app left out itself (a duplicate, one to check, one called off part way) is no decision of
+    yours, so it is offered again until something records it. Discarding the import offers all its orders again.
+  - A list of trades says nothing of deposits, dividends or the account's value. So it covers no days
+    (`tradesOnly`), and makes a valued account no more up to date: its last valuation still says how old it is.
 - **Linking.** A reading belongs to the account `FINANCE_T212_ACCOUNT` names (an account id, or
   Trading 212's account number, of which only the last 4 digits are kept), else the open
   `trading-212` account whose last 4 digits match the account number Trading 212 gives (only those
@@ -877,6 +929,28 @@ figures are in [FORMULAS.md](FORMULAS.md) §9, "Live readings", and §12, "Paid 
 - **Shown** as the account's value (labelled live, with the recorded value beside it), in the
   Overview's estate value ("Includes … live"), in Accounts and Investments, and in Settings → Live
   feeds, which also says when it is not set up.
+
+### Public market data
+
+`feeds/market-data.ts`: daily exchange rates and closing prices, for the figures that need them on days
+no document gives one (FORMULAS.md §2, and §9, "After the last valuation"). Approved 2026-12-23.
+
+- **Off** unless `settings.marketData.enabled` and the part's own (`fx.enabled`, `prices.enabled`) are both
+  true, which only you set. Nothing is asked otherwise: the service refuses (409), and looks at the
+  settings again before every request, so turning it off stops a refresh half way.
+- **Only when you ask:** `POST /api/feeds/market-data/refresh` (`{only?, since?, dryRun?}`; `dryRun` lists what
+  would be asked and asks for nothing). `GET /api/feeds/market-data` says what is on and how far each series goes.
+  There is no schedule, and an agent's token cannot ask.
+- **What leaves.** A currency's code, or a fund's ISIN or ticker, and the days asked for. Codes come from
+  `instruments.json` and must have a public code's shape (`publicCode`: an ISIN's check digit, a short
+  ticker); a fund with none is not asked about. One function makes every request: GET, over https, to the
+  provider's own hosts, with fixed headers, no cookie, no body and no redirect. `tests/market-data.test.ts`
+  reads every request for anything of the owner's.
+- **Providers** are an interface each. Rates: the European Central Bank's, through Frankfurter. Prices: Yahoo
+  Finance's chart, which needs no key and is not a documented service, so it may stop: another
+  `PriceProvider` can take its place.
+- **What comes back** is checked (FORMULAS.md §9, "Public prices and rates") and recorded as `fx.rates` and
+  `instrument.prices` research by the app (`setBy: "system"`, session `market-data`), through `applyRecords`.
 
 ## Web app
 
@@ -977,8 +1051,9 @@ figures are in [FORMULAS.md](FORMULAS.md) §9, "Live readings", and §12, "Paid 
     tokens. A request with a token ignores any cookie.
   - Every use, refused ones included, is logged in the work area.
 - **Outbound calls.** Only Claude (the engine chosen), the OIDC provider when configured, the local
-  model service when configured, and, when its key is set, Trading 212's API for the optional live
-  feed (read-only; only the key goes there, and it is never logged).
+  model service when configured, when its key is set, Trading 212's API for the optional live
+  feed (read-only; only the key goes there, and it is never logged), and, once turned on in Settings, the
+  public market data's providers (a public code and days, nothing else).
 - **Audit log.** Every change, sign-in and refused request, with who and from where (see "Audit
   log" above).
 - **Claude CLI extraction** runs with `--tools Read`, `--restricted` (file tools confined to the

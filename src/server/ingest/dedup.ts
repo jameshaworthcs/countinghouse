@@ -5,6 +5,11 @@
 // day the card was used. Where a step below says "same date", either day of each side will do.
 //
 //   1. Same bank transaction id (sourceId) → duplicate.
+//   1b. A trade read from a provider's API as an order, and the same trade in its export: matched by side,
+//      fund, units and the moment it was filled, whatever the ids and the money say, and an order's fills
+//      together with the row or rows that come to the same units (./split-trades.ts). When the money
+//      agrees too → duplicate; when it does not → possible duplicate. Two that are not matched here are
+//      two trades, and no step below makes them one.
 //   2. Same date, amount and simplified description → duplicate, as a multiset: two identical £3
 //      coffees on one day stay two transactions if the new file also has two.
 //   2b. Same amount and simplified description, with the same date printed in both ("S Date
@@ -32,10 +37,13 @@
 //      stored rows add up to (two or three, within ±3 days, the same way, from £100) → possible
 //      duplicate: a deposit made in two payments, confirmed by letter as one.
 
-import { addDays, diffDays } from '../../shared/dates';
+import { addDays, diffDays, formatDate } from '../../shared/dates';
+import { exchangeTicker, isApiOrder, orderNumberOf, otherOrdersOf } from '../../shared/feeds';
 import { descriptionKey, saysNothing } from '../../shared/merchants';
 import { formatMoney, toMinor } from '../../shared/money';
 import type { Draft, DraftTransaction, ExtraCopy, Transaction } from '../../shared/schema';
+import { tradeOf } from '../../shared/trades';
+import { matchTrades, sameTrade, type TradePart } from './split-trades';
 
 export interface DedupCandidate {
   date: string;
@@ -47,6 +55,31 @@ export interface DedupCandidate {
   time?: string | undefined;
   /** The day the payment was made, when its source posts it on another (`date`). */
   transactionDate?: string | undefined;
+  /** Its id is the provider's API's number for an order (shared/feeds.ts, `isApiOrder`). */
+  apiOrder?: boolean | undefined;
+  /** The trade it is, when its source gives one with its units. */
+  trade?: TradePart | undefined;
+}
+
+/** What a row's source says of the trade it is, to match it by; none for any other row. */
+export function tradePartOf(t: Pick<Transaction, 'date' | 'amount' | 'description'> & Partial<Pick<Transaction, 'currency' | 'trade'>> & { time?: string | null | undefined; sourceId?: string | null | undefined; raw?: Transaction['raw'] | null; attributes?: Transaction['attributes'] | null }): TradePart | undefined {
+  if (!t.trade && !t.raw && !t.attributes) return undefined;
+  const trade = tradeOf({ amount: t.amount, currency: t.currency ?? 'GBP', description: t.description, ...(t.trade ? { trade: t.trade } : {}), ...(t.raw ? { raw: t.raw } : {}), ...(t.attributes ? { attributes: t.attributes } : {}) });
+  if (!trade?.units || (trade.side !== 'buy' && trade.side !== 'sell')) return undefined;
+  const not = otherOrdersOf(t.attributes);
+  return {
+    side: trade.side,
+    units: trade.units,
+    isin: trade.isin,
+    symbol: trade.symbol && exchangeTicker(trade.symbol).ticker,
+    date: t.date,
+    time: t.time ?? undefined,
+    // Its source says the time is UTC's, so it was put in the UK's (ingest/csv.ts); any other is as it was printed.
+    ukTime: Object.keys(t.raw ?? {}).some((k) => /^time \(utc\)$/i.test(k.trim())),
+    minor: Math.abs(toMinor(t.amount)),
+    id: t.sourceId ?? undefined,
+    ...(not.length ? { not } : {}),
+  };
 }
 
 /** A draft row as dedup sees it: its bank id and time are in its detail. */
@@ -58,6 +91,8 @@ export const candidateOf = (t: Pick<DraftTransaction, 'date' | 'amount' | 'descr
   balanceAfter: t.balanceAfter,
   time: t.detail?.time,
   transactionDate: t.detail?.transactionDate,
+  apiOrder: isApiOrder(t.detail?.attributes),
+  trade: tradePartOf({ date: t.date, amount: t.amount, description: t.description, time: t.detail?.time, sourceId: t.detail?.sourceId, raw: t.detail?.raw, attributes: t.detail?.attributes }),
 });
 
 /** The days a row can be placed on: the day it was posted, and the day it was made when known. */
@@ -111,8 +146,10 @@ export interface DedupResult {
   status: 'new' | 'duplicate' | 'possible_duplicate';
   duplicateOf?: string;
   reason?: string;
-  /** Matched to several recorded rows adding up to it (step 5): `duplicateOf` is only the first. */
+  /** Matched to several recorded rows adding up to it, or with others to one (steps 1b and 5): `duplicateOf` is only the first. */
   sum?: true;
+  /** `reason` is for you to see: an order matched with a trade in other parts or with other money, or not matched with one like it (step 1b). */
+  parts?: true;
   /** A possible duplicate on the same amount whose descriptions are alike (or one names no one): close to certain. */
   similar?: true;
 }
@@ -142,7 +179,12 @@ export function similarity(a: string, b: string): number {
 export function classifyDuplicates(incoming: DedupCandidate[], existing: Transaction[], fuzzyDays = 3, opts: { sums?: boolean } = {}): DedupResult[] {
   const results: DedupResult[] = incoming.map(() => ({ status: 'new' }));
   const used = new Set<string>();
-  const conflictingIds = (c: DedupCandidate, t: Transaction) => Boolean(c.sourceId && t.sourceId && c.sourceId !== t.sourceId);
+  // Two ids say two payments, unless one is an order's number from the provider's API and the other its
+  // export's: they number one trade each in their own way. Those were matched as trades (1b), and two that
+  // were not are two trades, however alike their day, words and money.
+  const parts = new Map<string, boolean>();
+  const isTrade = (t: Transaction) => parts.get(t.id) ?? parts.set(t.id, tradePartOf(t) !== undefined).get(t.id)!;
+  const conflictingIds = (c: DedupCandidate, t: Transaction) => (Boolean(c.apiOrder) === isApiOrder(t.attributes) ? Boolean(c.sourceId && t.sourceId && c.sourceId !== t.sourceId) : c.trade !== undefined && isTrade(t));
 
   // 1. Bank transaction ids.
   const bySource = new Map<string, Transaction>();
@@ -155,6 +197,9 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
       results[i] = { status: 'duplicate', duplicateOf: t.id, reason: 'Same bank transaction id' };
     }
   });
+
+  // 1b. An order from a provider's API, and the same trade in its export, in as many parts as each gives it.
+  matchOrders(incoming, existing, results, used);
 
   // 2. Exact date + amount + description, as a multiset: on the posted day first, then on either
   // day of each side (a statement's processed day, an app's day the card was used).
@@ -301,6 +346,51 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
     });
   }
   return results;
+}
+
+/** Step 1b of `classifyDuplicates`: marks what it matches in `results`, and takes the stored rows it matched them to. */
+function matchOrders(incoming: readonly DedupCandidate[], existing: readonly Transaction[], results: DedupResult[], used: Set<string>): void {
+  if (!incoming.some((c) => c.trade) || !(incoming.some((c) => c.apiOrder) || existing.some((t) => isApiOrder(t.attributes)))) return;
+  interface Side {
+    part: TradePart;
+    /** Its place among those incoming, or the stored row it is. */
+    at?: number;
+    stored?: Transaction;
+  }
+  const coming = (api: boolean) => incoming.flatMap((c, at): Side[] => (c.trade && results[at]!.status === 'new' && Boolean(c.apiOrder) === api ? [{ part: c.trade, at }] : []));
+  const kept = (api: boolean) =>
+    existing.flatMap((t): Side[] => {
+      const part = used.has(t.id) || isApiOrder(t.attributes) !== api ? undefined : tradePartOf(t);
+      return part ? [{ part, stored: t }] : [];
+    });
+  const units = (list: readonly Side[]) => Number(list.reduce((n, x) => n + x.part.units, 0).toPrecision(12));
+  const told = (list: readonly Side[]) => {
+    const { part } = list[0]!;
+    return `${units(list)} unit${units(list) === 1 ? '' : 's'} of ${part.symbol ?? part.isin ?? 'it'} ${part.side === 'buy' ? 'bought' : 'sold'} on ${formatDate(part.date)}${part.time ? ` at ${part.time.slice(0, 5)}` : ''}`;
+  };
+  // The API's fills against the export's rows, whichever of them is coming in.
+  for (const apiComes of [true, false]) {
+    const [fills, rows] = apiComes ? [coming(true), kept(false)] : [kept(true), coming(false)];
+    for (const m of matchTrades(fills.map((x, i) => ({ ...x.part, order: orderNumberOf(x.part.id ?? `#${i}`) })), rows.map((x) => x.part))) {
+      const [f, r] = [m.fills.map((i) => fills[i]!), m.rows.map((i) => rows[i]!)];
+      const [fresh, stored] = apiComes ? [f, r] : [r, f];
+      const several = fresh.length > 1 || stored.length > 1;
+      const reason = several
+        ? `${fresh.length === 1 ? 'A row' : `${fresh.length} rows`} here and ${stored.length === 1 ? 'one' : stored.length} recorded are one order in different parts: ${told(stored)}${m.certain ? '. Left out, so it is not recorded twice.' : ', but the money differs. Left out: check which is right, so it is not recorded twice.'}`
+        : m.certain
+          ? 'The same trade, by its units and when it was made'
+          : `${told(stored)} ${units(stored) === 1 ? 'is' : 'are'} recorded already, with another amount of money: left out, to check.`;
+      for (const x of fresh) results[x.at!] = { status: m.certain ? 'duplicate' : 'possible_duplicate', duplicateOf: stored[0]!.stored!.id, reason, ...(several ? { sum: true as const } : {}), ...(several || !m.certain ? { parts: true as const } : {}) };
+      for (const x of stored) used.add(x.stored!.id);
+    }
+    // One like a trade recorded that day in all but the time, which nothing else here is: taken as another
+    // order, as it says, and said, in case the two sources mean different moments by it.
+    const [left, alike] = apiComes ? [coming(true), kept(false)] : [coming(false), kept(true)];
+    for (const x of left) {
+      const other = alike.find((y) => y.part.minor === x.part.minor && y.part.date === x.part.date && sameTrade({ ...x.part, time: undefined }, { ...y.part, time: undefined }));
+      if (other) results[x.at!] = { status: 'new', reason: `${told([other])} ${units([other]) === 1 ? 'is' : 'are'} recorded, for the same money. The one here is at ${x.part.time?.slice(0, 5) ?? 'no time given'}, so it is taken as another order: untick it if they are one.`, parts: true };
+    }
+  }
 }
 
 interface ListedRow {
@@ -485,6 +575,7 @@ export function recheckDraft(draft: Draft, stored: (accountId: string) => Transa
       t.status = r.status;
       t.include = false;
       if (r.duplicateOf) t.duplicateOf = r.duplicateOf;
+      if (r.parts && r.reason && !next.notes.includes(r.reason)) next.notes.push(r.reason);
       if (r.status === 'duplicate') alreadyStored++;
       else toCheck.push(t.key);
     });

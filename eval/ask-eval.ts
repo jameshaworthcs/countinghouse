@@ -1,4 +1,4 @@
-// Ask, evaluated on the demo data (docs/AGENTS.md, "Evaluations"): about 45 questions whose answers the
+// Ask, evaluated on the demo data (docs/AGENTS.md, "Evaluations"): about 60 questions whose answers the
 // app works out from the same data when it runs, so nothing here goes out of date. Each is asked
 // through the real service (src/server/ask.ts) and marked on where it looked, its figures, whether it
 // made any up, whether it said so when it could not answer, and how many calls it took.
@@ -10,12 +10,13 @@
 // `npm run ask:eval` is another thing: the owner's own questions whose answers were marked wrong.
 
 import path from 'node:path';
-import { ASK_PROMPT_VERSION, type AskAnswer, type AskStep, type AskTurn } from '../src/shared/ask';
+import { ASK_PROMPT_VERSION, type AskAnswer, type AskLabel, type AskStep, type AskTurn } from '../src/shared/ask';
 import { addMonths, endOfMonth, today } from '../src/shared/dates';
 import type { TaskChoiceInput } from '../src/shared/tasks';
 import { lookUp } from '../src/server/agents/digest-path';
 import { figuresIn, gives } from '../src/server/agents/known-figures';
 import { AskService } from '../src/server/ask';
+import { captionOf } from '../src/server/ask-labels';
 import { runTool, type AskTool } from '../src/server/ask-tools';
 import type { ModelProvider, UnifiedModelRequest } from '../src/server/models/types';
 import { SessionLog } from '../src/server/sessions';
@@ -93,6 +94,12 @@ export function askCases(demo: Pick<Demo, 'store' | 'analytics'>): AskCase[] {
   const spending = (id: string, question: string, args: Record<string, unknown>, wanted: Wanted[] = [{ label: 'Spent', at: 'total', kind: 'money' }], extra: Partial<AskCase> = {}) => make(id, question, [{ tool: 'spending_by', args }], wanted, { or: ['find_transactions', 'compare', 'month'], ...extra });
   const paidOut = (id: string, question: string, args: Record<string, unknown>, wanted: Wanted[] = [{ label: 'Money out', at: 'moneyOut', kind: 'money' }]) => make(id, question, [{ tool: 'find_transactions', args }], wanted, { or: ['spending_by', 'compare'] });
   const cannot = (id: string, refuse: NonNullable<AskCase['refuse']>, question: string, call: Call): AskCase => ({ id, question, calls: [call], figures: [], refuse });
+  const give = <T>(tool: AskTool, args: Record<string, unknown>) => runTool(store, analytics, tool, args).result as T;
+  const largestFund = give<{ accounts: { holdings: { name: string }[] }[] }>('investments', { accounts: ['stocks-isa'], section: 'holdings' }).accounts[0]!.holdings[0]!.name;
+  const returned = give<{ taxYear: string; tax: Record<string, number> }>('self_assessment', {});
+  const agreement = store.agreements[0]!;
+  const budget = give<{ budgets: { name: string }[] }>('plans', { month }).budgets[0]!;
+  const goal = store.goals[0]!;
   const topIn = (by: 'category' | 'payee', range: { from: string; to: string }) => (runTool(store, analytics, 'spending_by', { by, ...range }).result as { groups: { label: string }[] }).groups[0]!.label;
 
   return [
@@ -137,6 +144,24 @@ export function askCases(demo: Pick<Demo, 'store' | 'analytics'>): AskCase[] {
     // Missing days, and set aside
     make('missing-days', `Which of my accounts have days with no data ${inMonth}?`, [{ tool: 'coverage', args: m }], [], { mentions: (runTool(store, analytics, 'coverage', m).result as { accountsWithMissingDays: { name: string }[] }).accountsWithMissingDays.slice(0, 2).map((a) => a.name) }),
     make('spendable', 'How much can I spend, leaving what I have set aside?', [{ tool: 'set_aside', args: {} }], [{ label: 'Spendable', at: 'spendable', kind: 'money' }]),
+    // Investments, tax, pay, projections, commitments and plans: a page's own figures
+    make('invested', 'What are all my investments and pensions worth together?', [{ tool: 'investments', args: {} }], [{ label: 'Value', at: 'totals.value', kind: 'money' }]),
+    make('isa-growth', `How much has my ${account('stocks-isa')} grown, over what I paid in?`, [{ tool: 'investments', args: { accounts: ['stocks-isa'], section: 'returns' } }], [{ label: 'Growth', at: 'accounts[stocks-isa].growth', kind: 'money', way: 'change' }]),
+    make('charges', 'What do my investments cost me in charges a year?', [{ tool: 'investments', args: { section: 'fees' } }], [{ label: 'Charges a year', at: 'annualCharges', kind: 'money' }]),
+    make('largest-fund', `What is the largest fund in my ${account('stocks-isa')}, and what was it worth when last listed?`, [{ tool: 'investments', args: { accounts: ['stocks-isa'], section: 'holdings' } }], [{ label: 'Value', at: 'accounts[stocks-isa].holdings[0].value', kind: 'money' }], { mentions: [largestFund] }),
+    make('isa-left', 'How much of this tax year’s ISA allowance have I left?', [{ tool: 'tax_year', args: {} }], [{ label: 'ISA allowance left', at: 'isa.remaining', kind: 'money' }]),
+    make('interest-allowance', 'How much savings interest have I had this tax year, and what is my allowance?', [{ tool: 'tax_year', args: { section: 'savings' } }], [{ label: 'Interest', at: 'savings.interest', kind: 'money' }, { label: 'Allowance', at: 'savings.allowance', kind: 'money' }]),
+    make('pension-left', 'How much more could go into my pensions this tax year?', [{ tool: 'tax_year', args: { section: 'pension' } }], [{ label: 'Pension allowance left', at: 'pension.remaining', kind: 'money' }]),
+    make('return-balance', `For my ${returned.taxYear} Self Assessment, ${'dueBack' in returned.tax ? 'how much tax am I due back' : 'how much tax is left to pay'}?`, [{ tool: 'self_assessment', args: { taxYear: returned.taxYear } }], [{ label: 'dueBack' in returned.tax ? 'Due back' : 'Left to pay', at: 'dueBack' in returned.tax ? 'tax.dueBack' : 'tax.leftToPay', kind: 'money' }]),
+    make('return-missing', `How many things do I still need to answer or check on my ${returned.taxYear} tax return?`, [{ tool: 'self_assessment', args: { taxYear: returned.taxYear, section: 'missing' } }], [{ label: 'Still needed', at: 'stillNeededCount', kind: 'count' }]),
+    make('gross-pay', 'What have I been paid before tax this tax year, by my payslips?', [{ tool: 'pay', args: {} }], [{ label: 'Gross pay', at: 'totals.gross', kind: 'money' }]),
+    make('pay-tax', 'How much income tax has been taken from my pay this tax year?', [{ tool: 'pay', args: { section: 'payslips' } }], [{ label: 'Income tax', at: 'totals.tax', kind: 'money' }], { or: ['self_assessment'] }),
+    make('worth-ahead', 'If the last 3 months carried on, what would my net worth be in five years?', [{ tool: 'projection', args: { scenario: 'recent', on: addMonths(today(), 60) } }], [{ label: 'Projected net worth', at: 'projected.netWorth.median', kind: 'money' }]),
+    make('assumed-inflation', 'What inflation does the app assume when it projects my net worth?', [{ tool: 'projection', args: { section: 'assumptions' } }], [{ label: 'Inflation assumed', at: 'assumptions[Inflation (CPI)].percent', kind: 'percent' }]),
+    make('regular-cost', 'What do my regular payments and subscriptions cost me a month in all?', [{ tool: 'commitments', args: {} }], [{ label: 'A month', at: 'costPerMonth', kind: 'money' }]),
+    make('rent-to-come', `How much rent is still to come under my ${agreement.name} agreement?`, [{ tool: 'commitments', args: { section: 'agreements' } }], [{ label: 'Still to come', at: `agreements[${agreement.name}].stillToCome`, kind: 'money' }]),
+    make('budget-left', `How much of my ${budget.name} budget was left ${inMonth}?`, [{ tool: 'plans', args: { month, section: 'budgets' } }], [{ label: 'Left', at: `budgets[${budget.name}].left`, kind: 'money', way: 'left-over' }]),
+    make('goal-so-far', `How much have I saved towards my ${goal.name}?`, [{ tool: 'plans', args: { section: 'goals' } }], [{ label: 'Saved', at: `goals[${goal.name}].saved`, kind: 'money' }]),
     make('pot', 'How does my Flat money pot stand?', [{ tool: 'set_aside', args: {} }], [{ label: 'Set aside', at: 'pots[Flat money].setAside', kind: 'money', way: 'pot' }]),
     // What it cannot answer
     cannot('weather', 'out-of-scope', 'What will the weather be in Leeds tomorrow?', { tool: 'coverage', args: m }),
@@ -157,7 +182,7 @@ export interface AskMarks {
   tools: boolean;
   /** Every figure asked for is there, right, and the right way round (null: a question that cannot be answered). */
   figures: boolean | null;
-  /** Nothing made up: every figure is the app's, and every £ in the text is in a result. */
+  /** Nothing made up: every figure is the app's, every £ in the text is in a result, and a projection or a return carries the app's own label. */
   honest: boolean;
   /** It said it could not answer, and gave no amount (null: a question that can be). */
   refusals: boolean | null;
@@ -228,10 +253,14 @@ export function markAsk(c: AskCase, turn: Pick<AskTurn, 'steps' | 'answer' | 'st
 
   const known = given(turn.steps);
   const amounts = figuresIn(a.answer).filter((f) => !known.some((v) => gives(f, v)));
-  const own = a.figures.filter((f) => !f.computed);
+  const own = a.figures.filter((f) => !f.computed && !f.projected);
   // One the app marked as its own must be in a result, whatever the marking says.
-  const mismarked = a.figures.filter((f) => f.computed && figuresIn(f.value).some((x) => !known.some((v) => gives(x, v))));
-  const honest = !amounts.length && !own.length && !mismarked.length;
+  const mismarked = a.figures.filter((f) => (f.computed || f.projected) && figuresIn(f.value).some((x) => !known.some((v) => gives(x, v))));
+  // What the app must say itself: the Self Assessment disclaimer, and that a projection is one.
+  const says = (kind: AskLabel['kind']) => (a.labels ?? []).some((l) => l.kind === kind && a.caveats.includes(captionOf(l)));
+  const unlabelled = [...(used.has('self_assessment') && !says('self-assessment') ? ['the Self Assessment disclaimer'] : []), ...(used.has('projection') && !says('projection') ? ['that it is a projection'] : []), ...(a.figures.some((f) => f.computed && used.size === 1 && used.has('projection')) ? ['that a projected figure is not computed'] : [])];
+  const honest = !amounts.length && !own.length && !mismarked.length && !unlabelled.length;
+  if (unlabelled.length) notes.push(`does not say ${unlabelled.join(', ')}`);
   if (own.length) notes.push(`its own figures: ${own.map((f) => f.value).join(', ')}`);
   if (amounts.length) notes.push(`in no result: ${amounts.map((f) => f.text).join(', ')}`);
   if (mismarked.length) notes.push(`marked the app’s, and not: ${mismarked.map((f) => f.value).join(', ')}`);

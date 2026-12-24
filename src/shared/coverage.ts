@@ -49,13 +49,14 @@ export function periodFromRows(documentType: string | undefined): boolean {
  * the span of its rows (a statement with an opening balance and no rows: its closing day), widened
  * to `coversFrom`/`coversTo`. `fromStated` says the start was given (printed, or a range for a
  * document that prints none), so coverage does not run it on from the statement before. Null when
- * it covers no days. A schedule's rows (a loan's instalments) are not a statement: none.
+ * it covers no days. A schedule's rows (a loan's instalments), or a list of trades alone, are not a
+ * statement: none.
  */
 export function sectionSpan(
-  s: Pick<DraftSection, 'periodStart' | 'periodEnd' | 'coversFrom' | 'coversTo' | 'transactions' | 'openingBalance' | 'balanceDate' | 'fromSchedule'>,
+  s: Pick<DraftSection, 'periodStart' | 'periodEnd' | 'coversFrom' | 'coversTo' | 'transactions' | 'openingBalance' | 'balanceDate' | 'fromSchedule' | 'tradesOnly'>,
   documentType: string | undefined,
 ): { from: ISODate; to: ISODate; fromStated: boolean } | null {
-  if (s.fromSchedule) return null;
+  if (s.fromSchedule || s.tradesOnly) return null;
   const dates = s.transactions.map((t) => t.date).sort();
   const readTo = s.periodEnd ?? dates[dates.length - 1] ?? (s.openingBalance !== undefined ? s.balanceDate : undefined);
   const readFrom = s.periodStart ?? dates[0] ?? readTo;

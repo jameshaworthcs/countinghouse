@@ -529,7 +529,8 @@ years), both paths grow at the median:
   taken from March's pay is in a statement of 5 April although the provider invested it on 7 April,
   and adding it again after the statement would count it twice. Only when the flows go back to the
   start (§12), so that "the flows up to its day" is everything.
-- After the last valuation: the valuation + the flows since. Nothing grows, and nothing is flagged.
+- After the last valuation: the valuation + the flows since. Nothing grows, and nothing is flagged,
+  unless its holdings have prices published since (**After the last valuation**, below).
 - **Between valuations** (a day after one valuation V₁ on d₁ and before the next V₂ on d₂, not a
   rough figure you gave): flagged estimated, and meeting both valuations exactly. The first of
   these that applies (`analytics/prices.ts`):
@@ -565,6 +566,30 @@ years), both paths grow at the median:
   I(t) ÷ I(s) × e^{g (t − s)}, and g is the one steady daily rate (within ±2%) that makes it come
   to V₂ on d₂ (bisection). With no such rate, what is left at d₂ is shared out by days. Money
   grows only from the day it arrives: a contribution mid-way gets none of the growth before it.
+- **After the last valuation** (`forwardValue`), with prices published since for the account's latest
+  holdings snapshot: what it held then at those prices, always flagged estimated, with the day of the
+  snapshot (`estimatedFrom`). It is worked out on each reading and never recorded, so the account's
+  latest data, its history and its return (§12) are still the valuations'.
+  - value(t) = V + Σ_h (units_h(t) × price_h(t) − worth_h(v)) + the money moved in or out since v,
+    V being the last valuation, on day v. When the snapshot is of that day, worth_h(v) is its value
+    there, so this is Σ units × price(t) + cash. t is today at the latest.
+  - Units follow the trades recorded since (`tradeOf`), and their cash with them; income and fees
+    since are added. Something bought that the snapshot does not hold changes nothing: cash became a
+    holding, at what it cost.
+  - From the day of a sale that cannot be followed (no units given, of something neither in the
+    snapshot nor bought since, or of more units than were held by then), a split or another corporate
+    action, there is no estimate, and the valuation stands. What is held from then on is not known: the old units would count what was sold
+    beside the money it was sold for.
+  - price_h(t) is the last published on or before t, after v, and at most 7 days before t
+    (`forwardStaleDays`: weekends and holidays). In the account's own currency, as for the price
+    index: a price in another at the rate published for its own day (§2). A holding with no such
+    price stays as it was valued.
+  - A series more than 5% from what a unit was worth in the snapshot (`standInFrom`) is another share
+    class's: only how it moved is used. Two prices running more than 1.4 times apart (`runWithin`) are
+    a split, or pence beside pounds: nothing from there on is used.
+  - The valuation alone stands on a day when the holdings with a fresh price, and the cash, are under
+    half of V; when a snapshot of another day than v does not come to V within 5%; and after a rough
+    figure you gave.
 - Before the first valuation, flagged estimated:
   - with a holdings path good back to the day: H(t) + (V₁ − H(d₁)), never below nothing;
   - else with a price index covering the days: (V₁ − Σ flows f on (t, d₁] × I(d₁) ÷ I(d_f)) ×
@@ -793,6 +818,22 @@ hours otherwise. Each reading is kept in the work area, with its checks.
   its value, paid in (when the reading has one) and growth on Investments use it, each labelled
   with the moment it was read and the recorded value it stands in for. Past days, charts, agents'
   digests and Ask keep the recorded values. Otherwise everything is as recorded.
+- **Several feeds** stand for an account each (`liveOverrides`); when two read one account, the newer
+  reading does. Only a feed listed in `FEED_IDS` is ever recorded: Trading 212's.
+
+**Public prices and rates** (`src/server/feeds/market-data.ts`; opt-in). What is fetched is checked before
+it is recorded as research (`MARKET_RULES`):
+
+- **A price** quoted in a hundredth of its currency (GBp, GBX) is put in the whole. Each is compared
+  with the one before it, and the first with the newest price known here: the last published, or value ÷
+  units in the newest holdings snapshot that has it. Over 10 times it, or under a tenth, it is left out
+  and said: a hundredfold is pence taken for pounds. With nothing to compare it with, or quoted in
+  another currency than the prices recorded, none is taken. Today's is not: it is not the close yet.
+- **A rate** is over 0 and at most 100 pounds, and within twice or half of the one before it: at first, the
+  last published, else the one in Settings, else about what the currency is worth (`ROUGH_RATES`, for the
+  European Central Bank's currencies: a check alone, never a rate anything is worked out at). With none of
+  these, none is taken.
+- A day already recorded is left as it is. New days are one record a month for each series.
 
 **Stale accounts:** an open account whose latest data is more than `settings.staleAfterDays` old
 (default 35), or `YEARLY_STALE_AFTER_DAYS` = 400 for accounts updated once a year (pensions with
@@ -1989,6 +2030,11 @@ and money in are §14's, through `flows`; every sum is in integer pence.
   and what it was), so a paid-for or loan row in the totals is never read as spending.
 - **Set aside** (`set_aside`, only when something is set aside): §21's figures as the page gives
   them; `everydayTotal` includes money on its way, and `setAside` is the pots' sum.
+- **A page's own figures** (`server/ask-views.ts`: `investments`, `tax_year`, `self_assessment`, `pay`,
+  `projection`, `commitments`, `plans`): §5, §7–§12, §15–§17 and §20 as the pages give them. The only sums made
+  here, in integer pence, are of what one page lists: the accounts asked about, a job's payslips, the
+  regular payments' costs, an agreement's payments still to come. Rates are given in per cent, to 2 dp.
+  Lists are cut by whole rows, with how many are left out (`…LeftOut`) beside them.
 - **Cut to size** (`fitResult`): totals and `byYear` come before the lists. A result over 12,000
   characters loses whole entries of its longest list (the earliest months; the last of any other
   list), and `cut` says which list and how many. It is always whole JSON.
@@ -1998,6 +2044,21 @@ and money in are §14's, through `flows`; every sum is in integer pence.
   - Typed values are the result's numbers: money with its currency, a count or per cent (by its field),
     and its amounts in another currency. Digits in a date, an id or a description are never one: £30 is
     not the 30th, nor 25% the 25th.
+  - **Never one still to come.** Values under a field called `projected` (a goal's date, a pension's
+    income, what charges will have cost), and all of the projection tool's result, today's figures in it
+    included, are the app's model's. A figure found only there is `projected`, not computed; "(projected)"
+    is added to its name unless it says so already; and the answer carries the label (ARCHITECTURE.md, "Ask").
+    It is not the model's own either, so it lowers nothing.
+    - One amount can be both (a rent paid already is what its month is heading for). A figure whose words
+      speak of a time to come ("in five years", "at age 60", "by the end of December", a day after today) is
+      looked for among the projected values first, then among those of now: a payment due next month is no
+      projection. "Estimated" or "likely" is enough to look there first, unless the figure says "today".
+    - It is looked for there as it is rounded: "£250k" in 2050 is the projected £250,431.12, though today's
+      value is £250,000 exactly. A figure written with pence is matched to the penny.
+    - One that says it is a projection or a forecast is never computed. It is projected when any step
+      projects it, whichever step it names, and the model's own when none does.
+    - What things are called says nothing of when: a "Garden project", or a goal or fund whose name in the
+      result has a year in it.
   - The same amount to the penny, of the same kind and currency. With no unit, a number may be a count
     or pounds.
   - The same sign: +£412.50 is not −412.50. A negative value matches only with a minus, or words for money

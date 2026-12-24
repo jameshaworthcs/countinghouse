@@ -1,7 +1,8 @@
 // The tools Ask's model may call for the data a question needs (src/server/ask.ts; DECISIONS
 // 2026-10-05). Each is read-only and built by fixed rules from the app's own code: the search the
 // Transactions page runs, the cash-flow classes the Spending page uses, the trips the month in
-// review reads, a month's figures, balances and missing days. None reaches the web, so a question's
+// review reads, a month's figures, balances and missing days; and what the pages for investments, tax,
+// pay, projections, commitments and plans show (ask-views.ts). None reaches the web, so a question's
 // privacy class stays "your data, no web". Every sum is the app's, in integer pence: the model is
 // told to quote them, never to add up rows itself. Results are cut to a size the model reads well;
 // counts and totals always cover every row, cut or not.
@@ -13,21 +14,27 @@ import { addDays, addMonths, diffDays, eachMonth, endOfMonth, isISODate, maxDate
 import { formatMoney, fromMinor, toMinor } from '../shared/money';
 import type { Transaction } from '../shared/schema';
 import { trips } from './agents/digest';
-import type { Analytics } from './analytics';
+import { Analytics } from './analytics';
 import { classifyFlow, scanFlows, type FlowTx } from './analytics/cashflow';
 import { estateOn } from './analytics/estate';
 import { isTransactionAccount, missingDays } from './analytics/coverage';
 import { gbpMinor } from './analytics/fx';
+import { ALL_SECTIONS, hasView, runView, VIEW_HELP, VIEW_TOOLS, type ViewTool } from './ask-views';
 import { HostToolError } from './models/tool-loop';
 import { filterTransactions } from './routes/data';
 import type { Store } from './store';
 
-export const ASK_TOOLS = ['find_transactions', 'spending_by', 'compare', 'trips', 'month', 'balances', 'coverage', 'sum', 'set_aside'] as const;
+export const ASK_TOOLS = ['find_transactions', 'spending_by', 'compare', 'trips', 'month', 'balances', 'coverage', 'sum', 'set_aside', ...VIEW_TOOLS] as const;
 export type AskTool = (typeof ASK_TOOLS)[number];
 
-/** The tools a question may use: set_aside only when something is set aside (earmarks.json). */
-export function toolsFor(store: Pick<Store, 'earmarks'>): AskTool[] {
-  return ASK_TOOLS.filter((t) => t !== 'set_aside' || store.earmarks !== null);
+const isView = (t: AskTool): t is ViewTool => (VIEW_TOOLS as readonly string[]).includes(t);
+
+/**
+ * The tools a question may use: set_aside only when something is set aside (earmarks.json), and a page's
+ * own (ask-views.ts) only when there is something on it. Any other tool can answer on no data at all.
+ */
+export function toolsFor(store: Store, analytics: Analytics = new Analytics(store)): AskTool[] {
+  return ASK_TOOLS.filter((t) => (t === 'set_aside' ? store.earmarks !== null : isView(t) ? hasView(store, analytics, t) : true));
 }
 
 /** What each tool does, for the model (the system prompt lists them). */
@@ -41,6 +48,7 @@ export const TOOL_HELP: Record<AskTool, string> = {
   coverage: 'coverage(from?, to?, accounts?): the days each account has no data for in the period, so an answer can say what it does not cover.',
   sum: 'sum(ids): the exact count and total of the transactions with these ids, in and out apart. Use it whenever you need a total of rows you chose.',
   set_aside: 'set_aside(): money in the everyday accounts that is set aside in pots (earmarks) and what is spendable, as the Set aside page works it out: spendable, each pot\'s set aside (negative: the owner has covered that much for it), what each kind of payment did to it, the everyday accounts\' balances and the latest day each has data for, money on its way, and the payments still to check. Use it for "how much can I spend", "how much is set aside" or "what is in my pot".',
+  ...VIEW_HELP,
 };
 
 /** The arguments a step may give (one flat object: the step's schema stays flat for the local model). */
@@ -61,6 +69,9 @@ export const ToolArgs = z.object({
   month: z.string().nullish(),
   on: z.string().nullish(),
   ids: z.array(z.string()).max(500).nullish(),
+  section: z.string().max(40).nullish(),
+  taxYear: z.string().max(12).nullish(),
+  scenario: z.string().max(20).nullish(),
 });
 export type ToolArgs = z.infer<typeof ToolArgs>;
 
@@ -68,7 +79,7 @@ export type ToolArgs = z.infer<typeof ToolArgs>;
 export const TOOL_ARGS_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['text', 'accounts', 'categories', 'from', 'to', 'compareFrom', 'compareTo', 'direction', 'min', 'max', 'currency', 'limit', 'by', 'month', 'on', 'ids'],
+  required: ['text', 'accounts', 'categories', 'from', 'to', 'compareFrom', 'compareTo', 'direction', 'min', 'max', 'currency', 'limit', 'by', 'month', 'on', 'ids', 'section', 'taxYear', 'scenario'],
   properties: {
     text: { type: ['string', 'null'] },
     accounts: { type: ['array', 'null'], items: { type: 'string' } },
@@ -86,6 +97,9 @@ export const TOOL_ARGS_SCHEMA = {
     month: { type: ['string', 'null'] },
     on: { type: ['string', 'null'] },
     ids: { type: ['array', 'null'], items: { type: 'string' } },
+    section: { type: ['string', 'null'], enum: [...ALL_SECTIONS, null] },
+    taxYear: { type: ['string', 'null'] },
+    scenario: { type: ['string', 'null'] },
   },
 };
 
@@ -235,6 +249,7 @@ export function runTool(store: Store, analytics: Analytics, tool: AskTool, raw: 
   const args = parsed.data;
   const cats = new CategoryIndex(store.categories);
   const accountName = (id: string) => store.account(id)?.name ?? id;
+  if (isView(tool)) return runView(store, analytics, tool, args, tool === 'investments' ? accountsOf(store, args, defaults) : undefined);
   switch (tool) {
     case 'find_transactions': {
       // A search with nothing to search by lists everything: on the real service, the local model
@@ -455,7 +470,7 @@ export function runTool(store: Store, analytics: Analytics, tool: AskTool, raw: 
         .filter((a) => !accounts || accounts.includes(a.id))
         .map((a) => {
           const p = engine.balanceOn(a.id, on);
-          return { id: a.id, name: a.name, type: a.type, ...(p ? { balance: p.gbp, ...(a.currency !== 'GBP' ? { ownCurrency: `${p.value} ${a.currency}` } : {}), estimated: p.estimated } : { balance: null, note: 'no data on that day' }) };
+          return { id: a.id, name: a.name, type: a.type, ...(p ? { balance: p.gbp, ...(a.currency !== 'GBP' ? { ownCurrency: `${p.value} ${a.currency}` } : {}), estimated: p.estimated, ...(p.estimatedFrom ? { estimatedFromHoldingsOf: p.estimatedFrom } : {}) } : { balance: null, note: 'no data on that day' }) };
         });
       const estate = estateOn(store, engine, on);
       return {

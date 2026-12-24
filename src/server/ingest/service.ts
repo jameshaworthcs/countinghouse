@@ -59,6 +59,8 @@ import { assessReading, chooseReading, compareReadings, shortModel } from './ver
 import type { EngineResult } from './engines';
 import { normaliseExtraction } from './normalise';
 import { fallbackChoiceOf } from '../agents/run-model';
+import { ORDERS_CSV_VERSION, parseOrdersCsv } from '../feeds/t212-orders';
+import { isPartFilled } from '../../shared/feeds';
 import { isDestinationApproved } from '../models/registry';
 import { isFallbackEligibleError, ModelRuntime } from '../models/runtime';
 import type { ModelAttachment } from '../models/types';
@@ -591,7 +593,7 @@ export class ImportService extends EventEmitter {
     };
     if (kind === 'image') await describeCapture(record, input.bytes);
     await this.add(record, input.bytes);
-    const from = { upload: 'Uploaded', inbox: 'Dropped in the inbox folder', cli: 'Queued with npm run import' }[input.origin];
+    const from = { upload: 'Uploaded', inbox: 'Dropped in the inbox folder', cli: 'Queued with npm run import', feed: 'Read by a live feed' }[input.origin];
     this.schedule(record.id, record.runId!, { startedBy: { actor: currentActor(), reason: `${from}: ${record.document.fileName}` } });
     return { record };
   }
@@ -765,12 +767,14 @@ export class ImportService extends EventEmitter {
         const table = kind === 'xlsx' ? (xlsxTable ?? (await sheetRowsSafe(bytes, undefined, { signal: abort.signal }))) : undefined;
         // What is wrong with the file holds the import back until you have looked.
         const { rows, problems: damage } = table ? { rows: table.rows, problems: [] } : csvRowsOf(bytes);
-        const match = findProfile(rows, this.store.csvProfiles);
+        // Filled orders a live feed read from the provider's API, in its export's layout (feeds/t212-orders.ts).
+        const orders = parseOrdersCsv(rows);
+        const match = orders ? null : findProfile(rows, this.store.csvProfiles);
         const goingTo = record.hintAccountId ? this.store.account(record.hintAccountId)?.type : undefined;
         // An export with no date in it is as at the day it was downloaded.
         const asOf = exportDate(record.document, record.createdAt.slice(0, 10))?.date;
         // An investment platform's own list of trades, dividends and money in and out.
-        const ledger = match ? null : parseInvestmentCsv(rows);
+        const ledger = match ? null : (orders ?? parseInvestmentCsv(rows));
         // A pension or fund provider's trades, with their units and prices.
         const left = { trades: [] as string[], holdings: [] as string[], contributions: [] as string[] };
         const trades = match || ledger ? null : parseFundTradesCsv(rows, { asOf, left: left.trades });
@@ -828,7 +832,7 @@ export class ImportService extends EventEmitter {
           detail = 'auto-detected';
         }
         engine = 'csv';
-        engineVersion = holdings ? HOLDINGS_CSV_VERSION : ledger ? INVESTMENT_CSV_VERSION : own ? PENSION_CSV_VERSION : CSV_ENGINE_VERSION;
+        engineVersion = holdings ? HOLDINGS_CSV_VERSION : orders ? ORDERS_CSV_VERSION : ledger ? INVESTMENT_CSV_VERSION : own ? PENSION_CSV_VERSION : CSV_ENGINE_VERSION;
         if (table) {
           engineVersion = `${XLSX_ENGINE_VERSION}+${engineVersion}`;
           detail = `sheet “${table.sheet}”${detail ? `, ${detail}` : ''}`;
@@ -1453,7 +1457,8 @@ export class ImportService extends EventEmitter {
       const bytes = await readFile(this.store.documentAbsPath(record.document.path!));
       const table = detectKind(record.document.fileName, bytes) === 'xlsx' ? await sheetRowsSafe(bytes) : undefined;
       const { rows } = table ?? csvRowsOf(bytes);
-      const match = findProfile(rows, this.store.csvProfiles);
+      const orders = parseOrdersCsv(rows);
+      const match = orders ? null : findProfile(rows, this.store.csvProfiles);
       const own = !/auto-detected|holdings export/.test(record.extraction.detail ?? '') && record.mapping?.profile ? { profile: record.mapping.profile, headerIndex: record.mapping.headerIndex, headerless: false } : undefined;
       // The account it went to, as if you had pinned the upload to it.
       const accountIds = record.result?.accountIds ?? [];
@@ -1471,10 +1476,10 @@ export class ImportService extends EventEmitter {
       } else if (own) {
         parsed = parseWithProfile(rows, own, wentTo);
         layout = 'the columns you chose';
-      } else if ((ledger = parseInvestmentCsv(rows))) {
-        parsed = { extraction: ledger.extraction, rowCount: ledger.extraction.accounts[0]!.transactions.length, skipped: 0, problems: [] };
+      } else if ((ledger = orders ?? parseInvestmentCsv(rows))) {
+        parsed = { extraction: ledger.extraction, rowCount: ledger.extraction.accounts.reduce((n, a) => n + a.transactions.length, 0), skipped: 0, problems: [] };
         layout = `the ${ledger.detail} layout`;
-        version = INVESTMENT_CSV_VERSION;
+        version = orders ? ORDERS_CSV_VERSION : INVESTMENT_CSV_VERSION;
       } else if ((trades = parseFundTradesCsv(rows, { asOf: exportDate(record.document, record.createdAt.slice(0, 10))?.date }))) {
         parsed = { extraction: trades, rowCount: trades.accounts[0]!.transactions.length, skipped: 0, problems: [] };
         layout = 'a fund trade history';
@@ -2469,7 +2474,7 @@ export class ImportService extends EventEmitter {
         const insideAccount = spaceMove(account, { description: t.description, type: t.detail?.type, counterpartyName: t.detail?.counterpartyName })?.slice(0, 80);
         // What it adds is known only for the payment it was matched to before.
         const adds = duplicateOf && duplicateOf === t.duplicateOf ? t.adds : undefined;
-        return rowInAccount(t, { status, include: status === 'new' && !t.pending && !insideAccount && !isCancelled(t) && !isReinvested(t), duplicateOf, adds, insideAccount });
+        return rowInAccount(t, { status, include: status === 'new' && !t.pending && !insideAccount && !isCancelled(t) && !isReinvested(t) && !isPartFilled(t.detail?.attributes), duplicateOf, adds, insideAccount });
       }),
       ...(section.extraCopies ? { extraCopies: account ? section.extraCopies.filter((c) => !c.accountId || c.accountId === account.id) : [] } : {}),
     };
