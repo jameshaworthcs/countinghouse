@@ -52,7 +52,7 @@ logs and Claude transcripts stay clean.
      reviews asked of you and what you answered (`actions.json`); what you noted when confirming an
      account's records (`coverage.json`); why you set an assumption (`assumptions.jsonl`; an agent's
      come from published research, so only their figures); what receipts say (`receipts.jsonl`: the shop, its lines and notes); and your
-     return's answers (`returns.json`). A short phrase is taken whole. From any of them, a capitalised
+     return's answers (`returns.json`); and your notes on capital gains records (`cgt.json`). A short phrase is taken whole. From any of them, a capitalised
      word that no dictionary, name list or public list has is taken alone, and so is a distinctive
      amount written with a £;
    - amounts that are distinctive (£100 or more with pence, or £1,000 or more in whole pounds that

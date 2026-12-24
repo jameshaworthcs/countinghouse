@@ -7,7 +7,7 @@
 // `trade` of its own reads the same through `tradeOf`, so read trades through it: on the rows of an account
 // that holds investments (`holdsInvestments`), the only ones that have any.
 
-import { balanceModeOf } from './accounts';
+import { ACCOUNT_TYPE_META, balanceModeOf } from './accounts';
 import { isISODate } from './dates';
 import { fromMinor, roundMoney, toMinor } from './money';
 import { TradeSchema, type Account, type Trade, type TradeSide, type Transaction } from './schema';
@@ -85,9 +85,18 @@ function t212Side(action: string): TradeSide | undefined {
   return undefined;
 }
 
-/** A rate that makes the units come to the money within this is the row's: the money's own rounding, and a price printed short. */
+/**
+ * Which half of a split a Trading 212 row is. It prints two, a "Stock split close" with the units held before it
+ * and a "Stock split open" with those after, each beside what the holding was worth: no money moved.
+ */
+export function splitPart(raw: Record<string, string> | undefined): 'before' | 'after' | undefined {
+  const m = raw ? /^stock split\s+(close|open)\b/i.exec(columnsOf(raw).text('Action') ?? '') : null;
+  return m ? (m[1]!.toLowerCase() === 'close' ? 'before' : 'after') : undefined;
+}
+
+/** Units at their price come to the money within this, or the price is of something else: the money's own rounding, and a price printed short. */
 const CLOSE = 0.005;
-/** And one that does not come within this of it is no rate for the row, whichever way round it is read. */
+/** A rate that does not bring the units within this of the money is no rate for the row, whichever way round it is read. */
 const FAR = 0.1;
 
 /**
@@ -95,10 +104,12 @@ const FAR = 0.1;
  * price's currency for one of the account's (1.25 dollars to the pound, 100 pence to the pound) and a
  * dividend's the other way round, and a price in pence with a rate in pounds. `cash`: what each reading of the
  * rate would make of the units, with the row's own charges and withheld tax, against what moved. The usual way
- * is taken when it comes to that; else whichever does; and none when neither does, or a rate for the wrong
- * thing would be kept as the trade's. When tax was withheld in a currency the row gives no rate for
- * (`taxUnknown`), the money falls short by an amount not known, which can make the wrong way look right: it
- * tells pence from pounds and nothing more, and the usual way stands.
+ * is taken when it comes to that; else whichever comes nearest; and none when neither is near, or a rate for the
+ * wrong thing would be kept as the trade's. `off` counts a dividend's price as it is printed, or as given with its
+ * tax off already: a rate read the wrong way round can come near the money by the one when the right rate comes to
+ * it by the other, so the nearest of them all is taken, never the first that is near. When tax was withheld in a
+ * currency the row gives no rate for (`taxUnknown`), the money falls short by an amount not known, which can make
+ * the wrong way look right: it tells pence from pounds and nothing more, and the usual way stands.
  */
 function ownRate(side: TradeSide, printed: number | undefined, pence: 'pounds' | 'abroad' | undefined, off: ((rate: number) => number) | undefined, taxUnknown: boolean): number | undefined {
   // Pence are always a hundredth of a pound, whatever is printed beside them.
@@ -107,7 +118,7 @@ function ownRate(side: TradeSide, printed: number | undefined, pence: 'pounds' |
   const usual = side === 'dividend' ? [printed, 1 / printed] : [1 / printed, printed];
   const read = taxUnknown ? usual.slice(0, 1) : usual;
   const ways = pence ? [...read, ...read.map((r) => r / 100)] : read;
-  const pick = !off ? usual[0]! : (ways.find((r) => off(r) <= CLOSE) ?? ways.map((r) => ({ r, off: off(r) })).sort((a, b) => a.off - b.off).find((x) => taxUnknown || x.off <= FAR)?.r);
+  const pick = !off ? usual[0]! : ways.map((r) => ({ r, off: off(r) })).sort((a, b) => a.off - b.off).find((x) => taxUnknown || x.off <= FAR)?.r;
   return pick === undefined ? undefined : Number(pick.toPrecision(12));
 }
 
@@ -251,6 +262,15 @@ export function readTrade(t: TradeRow): Trade | undefined {
 /** Whether an account can hold units of anything: one valued at market, but for a house, another thing you own and a pension that is an income. */
 export const holdsInvestments = (a: Pick<Account, 'type'> & Partial<Pick<Account, 'balanceMode'>>): boolean =>
   a.type === 'gia' || a.type === 'crypto' || (balanceModeOf(a) === 'market' && !['property', 'other_asset', 'state_pension', 'db_pension'].includes(a.type));
+
+/**
+ * An account whose gains are taxed: one that holds investments and is no ISA, no pension and not a company's.
+ * Crypto is pooled the same way but goes on a section of the return of its own, and is not worked out here.
+ */
+export function isCgtAccount(a: Pick<Account, 'type'> & Partial<Pick<Account, 'balanceMode' | 'companyId'>>): boolean {
+  const meta = ACCOUNT_TYPE_META[a.type];
+  return !a.companyId && a.type !== 'crypto' && !meta.isa && !meta.pension && !meta.liability && holdsInvestments(a);
+}
 
 /** A row's trade: the one recorded on it, else what its source describes (a row recorded before its reader wrote trades). */
 export const tradeOf = (t: TradeRow): Trade | undefined => t.trade ?? readTrade(t);

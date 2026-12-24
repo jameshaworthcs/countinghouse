@@ -9,6 +9,12 @@ export const CHECK_EVERYTHING_TITLE = 'You must check everything before you subm
 export const SA_DISCLAIMER =
   'This page gathers figures from your own data to help you fill in your Self Assessment return. It is not tax advice and it can be incomplete or wrong: bank data shows net pay, may miss interest paid into accounts you have not imported, and cannot know which donations were Gift Aided. Check every figure against your P60, P11D, bank interest statements, pension and dividend statements before you submit. You are responsible for your return.';
 
+export const CGT_DISCLAIMER =
+  'These gains and losses are worked out from the trades in your records to help you prepare your return. They are not tax advice and can be incomplete or wrong: they are only as good as the trades imported, the holdings from before them that you gave and the exchange rates recorded, and they do not work out crypto, takeovers and other company reorganisations, equalisation, or any relief. HMRC wants the computations with the return. Check every disposal against your contract notes and statements before you submit. You are responsible for your return.';
+
+/** Beside what selling some of a holding would realise. */
+export const CGT_NOT_ADVICE = 'Arithmetic on your records, not advice: what these holdings would gain or lose at their last known price, against what is left of this tax year’s exempt amount. It says nothing of whether to sell.';
+
 export const VAT_RETURN_DISCLAIMER =
   'These boxes are worked out from the company’s books to help you prepare its VAT return. They are not tax advice and can be incomplete or wrong: they are only as good as the coding of every payment, and an invoice not paid yet is in them only when the books have it. Nothing here is sent to HMRC. Check every box against the company’s records, invoices and bank statements before you submit it through your Making Tax Digital software. The company is responsible for its return.';
 

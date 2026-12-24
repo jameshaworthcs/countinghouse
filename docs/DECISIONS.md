@@ -4124,3 +4124,18 @@ has a test of the case it gave.
 - **A student loan is on payroll's pay or the return's income, whichever is more.** Only a salary sacrifice
   lowers what payroll takes it on; the return's rule for contributions with relief matters past that.
 - **Child Benefit weekly rates live in `src/shared/uk.ts`** alongside all other dated UK tax-year tables.
+
+## 2026-12-24: A year's gains are whole only when nothing can be missing
+
+- **Shares are matched here** for the Capital Gains page (it was left to the platform's figures), and a
+  return is ready only when no sale can be missing from it. A question more is cheaper than a sale
+  left out.
+- **Every list of holdings is held against the trades, and none is taken to be partial** because it comes
+  to less than the account is worth: the rest can be the cash of the missing sale. Considered: the last
+  list only (a share sold and bought back passes), and lists under 98% of the value ignored.
+- **Fewer at one account and as many more at another is asked about**, never taken as a move. The owner
+  records the move (`account_transfer`), or what an account held when a list was short
+  (`confirmed_holding`): new kinds in `cgt.json`, which no older file has, so no new format.
+- **A year needs every taxable account's days to its end, and a sale the 30 after it.** A later list
+  with the same units is no answer.
+- **A platform's figure never brings down gains the trades already show.**

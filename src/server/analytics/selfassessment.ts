@@ -15,7 +15,8 @@ import { parseTaxYear, personalSavingsAllowance, saDeadlines, taxYearOf, taxYear
 import type { Store } from '../store';
 import { allowances, dividendsOf, giftAid, incomeRecords, interestOf, pensionTotals, reliefAtSource, unplacedText, type Unplaced } from './allowances';
 import type { BalanceEngine } from './balances';
-import { mySumFiguresGbp, myRowPounds, rowPounds, sumFiguresGbp, sumGbp } from './fx';
+import { cgtLossBoxes, cgtYear, disposalTraces } from './cgt';
+import { mySumFiguresGbp, mySumGbp, myRowPounds, rowPounds, sumFiguresGbp, sumGbp } from './fx';
 import { employerYears, jobSlug, type PaySource } from './sources';
 import { jobStartedOn } from './pay';
 import { rateKey, ratesOf, rateText, taxCurrencies } from './tax-currencies';
@@ -307,23 +308,51 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
     });
     if (sideTotal > params.tradingAllowance) mayNeedToFile.push({ reason: `Self-employment income over £${params.tradingAllowance.toLocaleString('en-GB')}`, detail: `${formatMoney(sideTotal)} of side income this tax year. Sole traders earning more than this must send a return.`, requiresNotice: true });
   }
+  // Sales outside ISAs and pensions: their gains from your trades where they can be worked out (./cgt.ts), else a platform's own.
+  const cg = cgtYear(store, ty);
   const giaSales = store.accounts
     .filter((a) => a.type === 'gia' || a.type === 'crypto')
     .flatMap((a) => store.transactions(a.id).filter((t) => inYear(t.date, ty) && t.category === 'trade' && t.amount > 0));
-  if (giaSales.length || figuresOf(store, ty, 'capital_gain').length) {
+  const byTrades = cg.basis === 'trades' || cg.basis === 'part';
+  const crypto = giaSales.filter((t) => store.account(t.accountId)?.type === 'crypto');
+  const exempt = toMinor(params.cgtAnnualExemptAmount);
+  const proceedsLimit = params.cgtReportingProceeds ?? params.cgtAnnualExemptAmount * 4;
+  // Before the costs of selling, whoever's gains are counted: what the limit is on (TMA 1970 s8C).
+  const grossMinor = cg.disposals.length ? cg.grossMinor + mySumGbp(store, crypto) : mySumGbp(store, giaSales);
+  const lacking = cg.disposals.length ? cg.problems : cg.problems.filter((p) => p.code !== 'unread-trade');
+  const netMinor = cg.gainsMinor - cg.lossesMinor;
+  if (giaSales.length || cg.disposals.length || lacking.length || cg.basis === 'platform') {
+    const done = cg.basis === 'trades' && !crypto.length;
+    const past = cgtLossBoxes(store, ty, cg.gainsMinor, cg.lossesMinor);
+    const limits = `The annual exempt amount is ${formatMoney(params.cgtAnnualExemptAmount, { decimals: 0 })}; you must report if gains exceed it, or, if you are registered for Self Assessment, if total sale proceeds exceed ${formatMoney(proceedsLimit, { decimals: 0 })}.`;
     other.push({
       id: 'capital-gains',
       label: 'Disposals in taxable accounts',
       where: 'SA108 Capital gains summary',
-      amount: null,
-      status: 'check',
-      basis: 'Sales in general investment or crypto accounts',
+      // The net gain, once every sale is worked out: part of it would look like the whole.
+      amount: done ? fromMinor(netMinor) : null,
+      status: done && !past.check ? 'ready' : 'check',
+      basis: byTrades ? 'Your trades: gains less losses, matched by HMRC’s share rules' : 'Sales in general investment or crypto accounts',
       notes: [
         ...currencyNotes((id) => id === 'sales' || id === 'gains' || id === 'losses'),
-        `Gains are not calculated here. The annual exempt amount is ${formatMoney(params.cgtAnnualExemptAmount, { decimals: 0 })}; you must report if gains exceed it, or, if you are registered for Self Assessment, if total sale proceeds exceed ${formatMoney(params.cgtReportingProceeds ?? params.cgtAnnualExemptAmount * 4, { decimals: 0 })}.`,
+        ...(byTrades
+          ? [`${cg.count} ${cg.count === 1 ? 'disposal' : 'disposals'} for ${formatMoney(fromMinor(cg.grossMinor))}: ${formatMoney(fromMinor(cg.gainsMinor))} of gains and ${formatMoney(fromMinor(cg.lossesMinor))} of losses${done ? '' : ' worked out so far'}.`, ...cg.problems.map((p) => p.text), ...(past.check ? [past.check] : []), ...(crypto.length ? ['Gains on crypto are not worked out here.'] : []), limits]
+          : [...lacking.map((p) => p.text), `Gains are not calculated here${giaSales.length ? ': these sales do not say what was sold and how many units' : ''}. ${limits}`]),
       ],
-      sources: giaSales.slice(0, 30).map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: withShareText(t.description, store.account(t.accountId)), amount: myRowPounds(store, t) })),
+      sources: byTrades
+        ? disposalTraces(store, cg, (d) => d.gain, undefined, { gains: true }).map((t) => ({ type: 'transaction' as const, id: t.ref?.id ?? t.disposal!.id, date: t.date!, label: t.label, ...(t.amount === undefined ? {} : { amount: t.amount }) }))
+        : giaSales.slice(0, 30).map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: withShareText(t.description, store.account(t.accountId)), amount: myRowPounds(store, t) })),
     });
+    const said = `${formatMoney(fromMinor(cg.gainsMinor))} of gains${cg.lossesMinor ? ` and ${formatMoney(fromMinor(cg.lossesMinor))} of losses` : ''}${cg.basis === 'part' ? `, ${cg.platform.length ? 'some of it by a platform’s own figures, and ' : 'with '}something still to check` : cg.basis === 'platform' ? ', by your platform’s own figures' : ''}`;
+    const allowance = formatMoney(params.cgtAnnualExemptAmount, { decimals: 0 });
+    if (netMinor > exempt) {
+      // Losses of earlier years bring them down to the exempt amount: then there is no tax to tell HMRC of by itself.
+      const due = netMinor - past.usedMinor > exempt;
+      mayNeedToFile.push({ reason: `Capital gains over ${allowance} annual exempt amount`, detail: `${said} this tax year.${past.usedMinor ? ` ${formatMoney(fromMinor(past.usedMinor))} of earlier years’ losses ${due ? 'come off them' : 'bring them down to it'}.` : ''} They go on the Capital Gains pages of a Self Assessment return${due ? ', with tax to pay' : ''}.`, requiresNotice: due });
+    } else if (cg.gainsMinor > exempt) {
+      mayNeedToFile.push({ reason: `Capital gains over ${allowance} before losses (must report if registered for Self Assessment)`, detail: `${said} this tax year. The losses bring them within the annual exempt amount, so there is no tax to pay, but a return must have them.`, requiresNotice: false });
+    }
+    if (grossMinor > toMinor(proceedsLimit)) mayNeedToFile.push({ reason: `Disposal proceeds over ${formatMoney(proceedsLimit, { decimals: 0 })} (must report if registered for Self Assessment)`, detail: `${formatMoney(fromMinor(grossMinor))} of sales this tax year, before the costs of selling. If you send a return, it must have them, whatever they gained.`, requiresNotice: false });
   }
   if (other.length) sections.push({ id: 'other', title: 'Other income and charges', description: 'Only shown when something in your data suggests it applies.', items: other });
 

@@ -10,7 +10,7 @@ import path from 'node:path';
 import { tokenKey } from './text.ts';
 
 /** Bump when the build changes what it collects, so caches are rebuilt. */
-const BUILDER_VERSION = 20;
+const BUILDER_VERSION = 21;
 
 export interface Denylist {
   version: number;
@@ -233,7 +233,9 @@ const MONEY_KEYS = new Set(
     // A company's accounts notes: an advance to a director written off or waived.
     'writtenOff waived ' +
     // Money set aside (earmarks.json): what a pot opened with, what was checked, and a rule's most.
-    'opening setAside spendable upTo'
+    'opening setAside spendable upTo ' +
+    // Capital gains records (cgt.json).
+    'allowableCostGbp amountGbp proceedsGbp feesGbp'
   ).split(/\s+/),
 );
 
@@ -756,6 +758,11 @@ export async function buildDenylist(dataDir: string): Promise<{ denylist: Denyli
       addIdentifier(/^[\w /-]{5,30}$/.test(str(e.value) ?? '') && !/^\d{4}-\d{2}-\d{2}$/.test(str(e.value)!) ? str(e.value) : undefined);
     }
   }
+
+  // What you gave for capital gains: a holding's units and cost, a sale, a loss, and your notes.
+  const cgt = readJson(file('cgt.json'));
+  collectAmounts(cgt, amounts, units);
+  for (const a of list(cgt, 'adjustments')) addWritten('capital gains', a.note);
 
   for (const a of publicAmounts()) amounts.delete(a);
   stats.amount = amounts.size;

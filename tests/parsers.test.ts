@@ -1,3 +1,4 @@
+import { tradeOf } from '../src/shared/trades';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -219,7 +220,7 @@ describe('CSV bank formats', () => {
     expect(acc!.transactions[1]!.description).toBe('Market buy · Vanguard FTSE All-World');
   });
 
-  it('Trading 212 (UTC layout): UK dates, cash moved, no stock-split rows, no account type', () => {
+  it('Trading 212 (UTC layout): UK dates, cash moved, a stock split at nothing, no account type', () => {
     const { match, result } = parseCsvFixture('trading212-utc.csv');
     expect(match.profile.id).toBe('trading-212-utc');
     const [acc] = result.extraction.accounts;
@@ -233,6 +234,9 @@ describe('CSV bank formats', () => {
       ['2026-07-03', '01:20:00', 0.12],
       ['2026-07-15', '13:00:00', 0.34],
       ['2026-07-16', '02:00:00', 0.01],
+      // What the holding was worth is in the rows' Total: no money moved.
+      ['2026-07-20', '07:00:00', 0],
+      ['2026-07-20', '07:00:00', 0],
       ['2026-07-21', '16:00:00', 35.15],
       ['2026-07-22', '11:00:00', -100],
       // GMT in winter: the UK time is the UTC time.
@@ -240,7 +244,11 @@ describe('CSV bank formats', () => {
     ]);
     expect(acc!.transactions[1]!.description).toBe('Market buy · Example Holdings plc');
     expect(acc!.transactions[4]!.sourceId).toBeNull();
-    expect(result.skipped).toBe(2);
+    expect(result.skipped).toBe(0);
+    const [close, open] = acc!.transactions.filter((t) => t.type?.startsWith('Stock split'));
+    // Each keeps its row, and not the id of the purchase it is of, which would make it a copy of that.
+    expect(close).toMatchObject({ category: 'trade', type: 'Stock split close', sourceId: null, raw: { 'No. of shares': '1.0000000000', Total: '32.00', ID: 'EOF101' } });
+    expect(tradeOf({ ...open!, currency: 'GBP', raw: open!.raw!, category: 'trade', type: open!.type!, payee: undefined, attributes: undefined })).toEqual({ side: 'split', isin: 'US00EXAMPLE2', symbol: 'EXUS', name: 'Example Widgets Inc', units: 4, unitPrice: 10, priceCurrency: 'USD', fxRate: 0.8 });
   });
 
   it('Chase UK: the description column, not the type column beside it', () => {

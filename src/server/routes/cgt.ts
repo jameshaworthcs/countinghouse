@@ -1,0 +1,126 @@
+// Capital Gains Tax (docs/FORMULAS.md §24): a tax year's working, and the records of yours it needs that no
+// trade gives (cgt.json). Changing those is the owner's alone: no token may (tokens.ts lists neither route).
+
+import { Hono } from 'hono';
+import type { CgtAdjustmentsResponse } from '../../shared/api';
+import { formatDate, today, type ISODate } from '../../shared/dates';
+import { fromMinor, toMinor } from '../../shared/money';
+import { CgtAdjustmentInputSchema, CgtAdjustmentSchema, type CgtAdjustmentInput } from '../../shared/schema';
+import { isCgtAccount } from '../../shared/trades';
+import { parseTaxYear, TAX_YEAR_PARAMS, taxYearOf, taxYearParams, type TaxYear } from '../../shared/uk';
+import { cgtHoldings, cgtShare, cgtView, type CgtIncome } from '../analytics/cgt';
+import { agentTokenOf as tokenOf, readJson, type AppContext } from '../context';
+import { nowISO, randomHex } from '../fsutil';
+import { StoreError, type Store } from '../store';
+
+const KIND_WORDS: Record<CgtAdjustmentInput['kind'], string> = {
+  opening_pool: 'an opening holding',
+  stock_split: 'a split',
+  notional_distribution: 'a notional distribution',
+  excess_reportable_income: 'excess reportable income',
+  manual_disposal: 'a sale',
+  account_transfer: 'a move between accounts',
+  confirmed_holding: 'a holding you confirmed',
+  prior_loss: 'an earlier year’s loss',
+};
+
+/** The day a record is of. */
+const dayOf = (a: CgtAdjustmentInput): ISODate | undefined => (a.kind === 'prior_loss' ? undefined : a.kind === 'opening_pool' ? a.asOf : a.date);
+
+/** Why a record names an account it cannot: only a taxable one has shares in the pools. */
+function accountProblem(store: Store, id: string, moved: boolean): string | undefined {
+  const account = store.account(id);
+  if (!account) return `There is no account “${id}”.`;
+  if (isCgtAccount(account)) return undefined;
+  return `${account.name} is not a taxable account that holds shares.${moved ? ' Shares put into an ISA, a pension or a company are sold first, for tax: add the sale.' : ''}`;
+}
+
+/** Why a record cannot be kept, beyond its shape. */
+function problemOf(store: Store, a: CgtAdjustmentInput, current: readonly CgtAdjustmentInput[], now: ISODate): string | undefined {
+  const date = dayOf(a);
+  if (date && date > now) return `${formatDate(date, { year: true })} is in the future.`;
+  if (a.kind === 'stock_split' && a.ratioFrom === a.ratioTo) return 'A split gives a different number of shares from the ones before it.';
+  if (a.kind === 'manual_disposal' && (a.feesGbp ?? 0) > a.proceedsGbp) return 'The costs of selling are more than it raised.';
+  if (a.kind === 'account_transfer') {
+    const ids = [a.fromAccountId, a.toAccountId].filter((id) => id !== undefined);
+    if (!ids.length) return 'Say which account the shares left, or came to.';
+    if (a.fromAccountId === a.toAccountId) return 'The shares left one account and came to another.';
+    return ids.map((id) => accountProblem(store, id, true)).find((p) => p !== undefined);
+  }
+  if (a.kind === 'confirmed_holding') {
+    if (current.some((x) => x.kind === 'confirmed_holding' && x.accountId === a.accountId && x.date === a.date && x.instrumentKey === a.instrumentKey)) return 'You confirmed what that account held of it that day already: take that away first.';
+    return accountProblem(store, a.accountId, false);
+  }
+  if (a.kind === 'prior_loss') {
+    if (parseTaxYear(a.taxYear)!.startYear > taxYearOf(now).startYear) return `${a.taxYear} has not begun.`;
+    if (current.some((x) => x.kind === 'prior_loss' && x.taxYear === a.taxYear)) return `There is a loss for ${a.taxYear} already: take it away first, and give the year’s whole loss.`;
+  }
+  return undefined;
+}
+
+export function cgtRoutes(ctx: AppContext): Hono {
+  const app = new Hono();
+  const { store } = ctx;
+  const ownerOnly = (c: Parameters<typeof tokenOf>[0]) => {
+    if (tokenOf(c)) throw new StoreError('Only the owner changes these records.', 403);
+  };
+
+  /** What your income leaves of the basic rate band: from the return of a year that has ended, else the band's own estimate. */
+  const incomeOf = (ty: TaxYear): CgtIncome => {
+    const r = ty.end < today() ? ctx.analytics.selfAssessment(ty.label).taxReturn : null;
+    if (r) return { basicBandLeft: fromMinor(Math.max(0, toMinor(r.calculation.basicRateLimit) - toMinor(r.calculation.taxableIncome))), basis: 'return' };
+    const band = ctx.analytics.allowances(ty.label).taxBand;
+    const limit = band.lines.reduce((s, l) => (l.kind === 'extension' ? s + toMinor(l.amount) : s), toMinor(taxYearParams(ty).basicRateLimit));
+    return { basicBandLeft: fromMinor(Math.max(0, limit - toMinor(band.taxable))), basis: band.basis };
+  };
+
+  /**
+   * A record under the key its share goes by here, whichever way it was named. One of no share here is refused,
+   * but for a holding from before or a sale, which may be all there is of it: it would change nothing, unseen.
+   */
+  const named = (a: CgtAdjustmentInput): CgtAdjustmentInput => {
+    if (a.kind === 'prior_loss') return a;
+    const share = cgtShare(store, a);
+    const whole = { ...a, instrumentKey: share.key, ...(share.isin ? { isin: share.isin } : {}), name: a.name ?? share.name };
+    if (share.known) return whole;
+    if (share.problem) throw new StoreError(`${share.problem} Give its ISIN.`, 422);
+    // One of the instruments you keep is named in full, though nothing here holds it.
+    if (a.kind === 'opening_pool' || a.kind === 'manual_disposal') return share.isin ? whole : a;
+    throw new StoreError(`No share in your trades or holdings goes by “${a.instrumentKey}”. Give its ISIN, its ticker or its whole name, or a key GET /api/cgt/adjustments lists.`, 422);
+  };
+
+  app.get('/adjustments', (c) => c.json({ adjustments: store.cgtAdjustments, holdings: cgtHoldings(store) } satisfies CgtAdjustmentsResponse));
+
+  app.post('/adjustments', async (c) => {
+    ownerOnly(c);
+    const given = await readJson(c, CgtAdjustmentInputSchema);
+    const input = named(given);
+    const stamp = nowISO();
+    const record = CgtAdjustmentSchema.parse({ id: `cga_${randomHex(6)}`, ...input, createdAt: stamp, updatedAt: stamp });
+    await store.updateCgtAdjustments((current) => {
+      const problem = problemOf(store, input, current, today());
+      if (problem) throw new StoreError(problem, 422);
+      return [...current, record];
+    }, `capital gains: add ${KIND_WORDS[input.kind]}`);
+    return c.json(record, 201);
+  });
+
+  app.delete('/adjustments/:id', async (c) => {
+    ownerOnly(c);
+    const id = c.req.param('id');
+    const record = store.cgtAdjustments.find((a) => a.id === id);
+    if (!record) throw new StoreError('That record is no longer there.', 404);
+    await store.updateCgtAdjustments((current) => current.filter((a) => a.id !== id), `capital gains: take away ${KIND_WORDS[record.kind]}`);
+    return c.json({ ok: true });
+  });
+
+  /** A tax year as "2025-26" (or its first year, "2025"). */
+  app.get('/:taxYear', (c) => {
+    const ty = parseTaxYear(c.req.param('taxYear'));
+    const [first, current] = [TAX_YEAR_PARAMS[0]!.from, taxYearOf(today())];
+    if (!ty || ty.startYear < first || ty.startYear > current.startYear) throw new StoreError(`A tax year from ${first}-${String(first + 1).slice(2)} to ${current.label.replace('/', '-')}.`, 400);
+    return c.json(cgtView(store, ty, incomeOf(ty)));
+  });
+
+  return app;
+}

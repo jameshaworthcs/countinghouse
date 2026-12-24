@@ -442,6 +442,8 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
       const cash = section.cash ?? prior?.cash;
       // The total is the value shown, else a value already recorded for that day, else what the holdings come to.
       const dayValue = section.balance ?? [...balances, ...store.balances(account.id)].find((b) => b.accountId === account.id && b.date === date && !b.approximate)?.balance;
+      // One holding's own page says nothing of the others, nor do several; beside a list of the day they are part of it.
+      const page = draft.documentType === 'holding_detail_screenshot' && section.holdings.length === 1 && (!prior || prior.complete === false);
       const total = dayValue ?? fromMinor(list.reduce((s, h) => s + toMinor(h.value), 0) + toMinor(cash ?? 0));
       for (const h of sameDay) {
         const i = holdings.indexOf(h);
@@ -453,6 +455,7 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
         accountId: account.id,
         date,
         holdings: list,
+        ...(page ? { complete: false } : {}),
         totalValue: Math.round(total * 100) / 100,
         source,
         createdAt: stamp,

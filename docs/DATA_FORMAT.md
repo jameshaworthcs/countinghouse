@@ -50,6 +50,7 @@ data/
   coverage.json        { confirmations: [...] }  stretches you confirmed nothing is missing from, which count as covered
   people.json          { people: [...] }         people you send money to or get money from: the names their payments carry, and how money with them usually goes
   returns.json         { returns: [...] }        what you told the app for each tax year's Self Assessment return: answers and box figures
+  cgt.json             { adjustments: [...] }    what the Capital Gains Tax working needs and your trades do not say (optional: no file, none)
   earmarks.json        { everyday, setAside, pots, decisions, updatedAt }  optional: money set aside inside your everyday accounts (no file, no feature)
   transactions/<account-id>/<yyyy>.jsonl    one transaction per line, by posting date
   balances/<account-id>.jsonl               balance / valuation snapshots
@@ -291,7 +292,14 @@ never guessed.
   other, since a receipt on a current account can have a quantity and a price too.
 - Read trades with `tradeOf(row)`: the one recorded, else what the row's source describes. Imports do not
   write `trade` yet, so a row imported since format v13 has none of its own and reads the same through it.
-- Trading 212's stock split rows move no cash and are left out of imports, so no `split` is recorded from them.
+- Trading 212 prints a stock split as two rows, both recorded at `amount` 0: `splitPart(raw)` says which has the
+  units before it and which those after, and the ratio is worked out from the two (FORMULAS.md §24).
+- An import from before `csv-3` left those rows out, and nothing needs importing again for them. The Capital Gains
+  Tax working finds them in the document the import kept (`src/server/ingest/archived-splits.ts`), counts them, and
+  says they are not in your records until they are. Reading that document again (Import → History → *Read it
+  again*; for a CSV, on this machine) lists the two rows, and adding them records them with their columns (`raw`).
+  Uploading the same file does nothing: it is one you have already.
+- Capital Gains Tax reads them all, with what you gave in `cgt.json` (below).
 
 ## balances/&lt;account&gt;.jsonl
 
@@ -354,7 +362,7 @@ for the account that day are not recorded again. An agent sets a document's term
 
 ## holdings/&lt;account&gt;.jsonl
 
-`{ id, accountId, date, holdings: [{ name, isin?, ticker?, sedol?, units?, price?, value, currency, costBasis?, gain?, fxImpact?, assetClass?, weight?, attributes? }], cash?, totalValue, source, createdAt }`
+`{ id, accountId, date, holdings: [{ name, isin?, ticker?, sedol?, units?, price?, value, currency, costBasis?, gain?, fxImpact?, assetClass?, weight?, attributes? }], complete?, cash?, totalValue, source, createdAt }`
 
 `fxImpact` is the part of `gain` that exchange rates made (negative: took), as the provider reports it for a
 holding priced in another currency: the Trading 212 feed gives it.
@@ -370,6 +378,10 @@ screens, one fund's own page) merges into that day's snapshot when committed:
 A document listing all the holdings replaces the day's snapshot, keeping only the extra figures for
 funds it still lists. `totalValue` is the value the document shows, else a value recorded for that
 day, else the holdings plus cash.
+
+`complete: false` marks a day known only from pages about one holding each: it says nothing of what else was held. Capital Gains Tax reads
+any other snapshot as all the account held, whatever its value comes to ([FORMULAS.md](FORMULAS.md) §24). One recorded before the mark is
+told by its import's kind.
 
 ## figures.jsonl
 
@@ -768,6 +780,30 @@ which rates or days it was of (`…:USD:dated-1a2b3c4d`).
 
 An entry wins over the records' figure for its box, as a category you set does. Keys are checked
 against the year's return when set: only a box or question it has, with a value of its kind.
+
+## cgt.json
+
+What the Capital Gains Tax working ([FORMULAS.md](FORMULAS.md) §24) needs and no trade says. Optional: without
+the file there is none. Written by `POST` and `DELETE /api/cgt/adjustments`, by you alone (no agent's token
+may). Amounts are in pounds, and on a joint holding your own share. Each record has an `id` (`cga_` and 12
+hex digits), `createdAt`, `updatedAt`, a `note?`, and by its `kind`:
+
+| `kind` | Fields | What it does |
+|---|---|---|
+| `opening_pool` | the holding, `asOf`, `units`, `allowableCostGbp`, `whole?` | shares held before your records start, with what they cost and the costs of buying them. They join the pool at the start of `asOf`, beside what the records show; with `whole`, they are the whole holding that day and every earlier row is inside them (a pool you worked out after a merger) |
+| `stock_split` | the holding, `date`, `ratioFrom`, `ratioTo` | `ratioTo` new shares for every `ratioFrom` old, from the start of `date` (4 for 1; 1 for 10 for a consolidation). Stands for any split a platform records within 7 days of it |
+| `notional_distribution` | the holding, `date`, `amountGbp` | income an accumulation fund kept, taxed as yours: added to what the units cost |
+| `excess_reportable_income` | the holding, `date`, `amountGbp` | an offshore reporting fund's income over what it paid, on its fund distribution date: the same |
+| `manual_disposal` | the holding, `date`, `units`, `proceedsGbp`, `feesGbp?`, `allowableCostGbp?` | a sale your records do not have. `proceedsGbp` is before `feesGbp`. Matched like any other, so its shares leave the pool; with `allowableCostGbp` its gain rests on that cost, which is to check when it is more than your records make it |
+| `account_transfer` | the holding, `date`, `units`, `fromAccountId?`, `toAccountId?` | shares moved from one taxable account of yours to another, and not sold: no pool changes, only what each account's lists of holdings should show. At least one account; with one alone, the other is not here. Shares that came from an account with none recorded, or from one not here, have no known cost until you give an `opening_pool` of them from before the move; those that went to one not here are to check in every year they are there. An ISA, a pension or a company's account is refused: shares put into one are sold first |
+| `confirmed_holding` | the holding, `date`, `accountId`, `units` | what an account held of it at the end of a day, by you, where a list of its holdings that day left it out or cut it short. It stands for the list for that share. The whole account's units, as its platform counts them, joint or not. One a day for each share and account |
+| `prior_loss` | `taxYear`, `amountGbp` | an allowable loss of that year that you told HMRC of and had not used by the end of it. One a year; it stands for what your trades show of that year's loss |
+
+"The holding" is `instrumentKey` (an ISIN, a ticker, or a key as the working gives it: `sedol:B0XMPL1`,
+`symbol:EXA`, `name:example fund`) or its whole name, with `isin?` and `name?`. The API keeps it under the key the share
+goes by in your trades and taxable accounts' holdings, and refuses a split, a fund's income, a move or a confirmed holding for one that is not there
+(422), an instrument you keep and never held among them; a holding from before or a sale may be of a share nothing else has. A record in the file that is of no share here counts for
+nothing, and the working says so. No format change: a new optional file.
 
 ## earmarks.json
 

@@ -46,6 +46,8 @@ beforeEach(async () => {
   app = await createApp(loadConfig({ FINANCE_DATA_DIR: path.join(dir, 'data'), FINANCE_WORK_DIR: path.join(dir, 'work'), FINANCE_WATCH: '0' }), { version: 'test', env: {}, inbox: false });
   store = app.ctx.store;
   await store.setAccounts([acct('current', 'current'), acct('dollars', 'savings', 'USD'), acct('broker', 'gia', 'USD'), acct('platform', 'gia'), acct('isa', 'stocks_isa'), acct('sipp', 'sipp')]);
+  // The taxable accounts' records are whole, so no sale can be missing from them: what is left open is the money's alone.
+  await store.addCoverageConfirmations(['broker', 'platform', 'euro'].map((accountId, i) => ({ id: `cov_00000000000${i}`, accountId, from: ty.start, to: ty.end, confirmedAt: stamp })));
 });
 afterEach(async () => {
   await app.close();

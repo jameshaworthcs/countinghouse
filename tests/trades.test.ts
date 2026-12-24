@@ -79,6 +79,19 @@ describe('a Trading 212 export row', () => {
     });
   });
 
+  it('a rate that comes to the money with the tax off is taken before one that does only when the tax is left out', () => {
+    // €5.59 less 20% is £5.01 at 1.12 pounds to the euro. Read the other way round, €5.59 with no tax off is £4.99: near, and wrong.
+    const dividend = (rate: string, tax = '1.118', cash = 5.01) => readTrade(t212(cash, { Action: 'Dividend (Dividend)', ISIN: 'DE000EXAMPL1', 'No. of shares': '1', 'Price / share': '5.59', 'Currency (Price / share)': 'EUR', 'Exchange rate': rate, 'Withholding tax': tax, 'Currency (Withholding tax)': 'EUR' }));
+    expect(dividend(String(1 / 1.12))).toMatchObject({ fxRate: 1.12, tax: 1.25, grossAmount: 6.26 });
+    expect(dividend('1.12')).toMatchObject({ fxRate: 1.12, tax: 1.25, grossAmount: 6.26 });
+    // A price given after its tax is still read so, when nothing else comes to the money: €5.59 at 0.8 is the £4.47 paid.
+    expect(dividend('0.8', '1.5', 4.47)?.fxRate).toBe(0.8);
+    // And when something else comes near it: of $100 less 30%, 250 shares' $17,500 at 0.756 is the £13,230 paid, to the
+    // penny. Turned over, 1.32 a dollar with the tax taken off again is £13,227.51.
+    const after = readTrade(t212(13_230, { Action: 'Dividend (Dividend)', ISIN: 'US00EXAMPLE2', 'No. of shares': '250', 'Price / share': '70', 'Currency (Price / share)': 'USD', 'Exchange rate': '0.756', 'Withholding tax': '7500', 'Currency (Withholding tax)': 'USD' }));
+    expect(after?.fxRate).toBe(0.756);
+  });
+
   it('finds the rate whichever way it is printed, whatever tax was withheld or fee charged', () => {
     fc.assert(
       fc.property(fc.integer({ min: 1, max: 5000 }), fc.integer({ min: 100, max: 90_000 }), fc.integer({ min: 30, max: 300 }).filter((r) => Math.abs(r - 100) > 8), fc.integer({ min: 0, max: 35 }), fc.constantFrom('Market buy', 'Market sell', 'Dividend (Dividend)'), fc.boolean(), fc.boolean(), (units, pence, percent, off, Action, asPrinted, own) => {

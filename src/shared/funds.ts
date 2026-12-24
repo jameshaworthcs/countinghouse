@@ -37,3 +37,41 @@ export function fullerName(a: string, b: string): string {
   if (cutShort(b) && !cutShort(a)) return a;
   return b.length > a.length ? b : a;
 }
+
+/** Words that say what kind of security it is, and not which: a name has them or leaves them out. */
+const KIND_WORDS = new Set(['plc', 'ltd', 'limited', 'llc', 'corp', 'corporation', 'co', 'company', 'the', 'of', 'and', 'ord', 'ordinary', 'shs', 'share', 'shares', 'stock', 'unit', 'units', 'class', 'fund', 'fd', 'funds', 'trust', 'tst', 'etf', 'ucits', 'icvc', 'oeic', 'npv', 'gbp', 'gbx', 'usd', 'eur']);
+/** And which of a fund's classes: one that pays its income out is another security than one that keeps it. */
+const KEEPS = /^acc(?:um(?:ulation|ulating|ul)?)?$/;
+const PAYS = /^(?:inc(?:ome)?|dist(?:ributing|ribution)?)$/;
+
+/** Whether a word is another cut short: as it begins, or by some of its letters in turn from its first ("hldgs"). */
+function shortFor(short: string, full: string): boolean {
+  if (short === full) return true;
+  if (/\d/.test(short + full) || short.length < 2 || short.length >= full.length || short[0] !== full[0]) return false;
+  let at = 0;
+  for (const c of full) if (c === short[at]) at++;
+  return at === short.length;
+}
+
+/**
+ * One security's name written two ways: every word of the shorter that says which it is has its own in the other,
+ * whole or cut short, in any order ("EX WIDGETS ORD 1P", "Example Widgets plc"). Two words at least, or all there are;
+ * one word, or a manager's name they share, is not enough. For names with nothing better to tell them by.
+ */
+export function likeFundName(a: string, b: string): boolean {
+  if (sameFundName(a, b)) return true;
+  const read = (name: string) => {
+    const words = name.toLowerCase().replace(/&/g, ' and ').split(/[^a-z0-9]+/).filter((w) => w && !/^\d+p$/.test(w));
+    return { which: words.filter((w) => !KIND_WORDS.has(w) && !KEEPS.test(w) && !PAYS.test(w)), keeps: words.some((w) => KEEPS.test(w)), pays: words.some((w) => PAYS.test(w)) };
+  };
+  const [x, y] = [read(a), read(b)];
+  if ((x.keeps && y.pays) || (x.pays && y.keeps)) return false;
+  const [fewer, more] = x.which.length <= y.which.length ? [x.which, y.which] : [y.which, x.which];
+  if (!fewer.length || (fewer.length < 2 && more.length > 1)) return false;
+  const left = [...more];
+  return fewer.every((w) => {
+    const i = [left.indexOf(w), left.findIndex((m) => shortFor(w, m) || shortFor(m, w))].find((n) => n >= 0) ?? -1;
+    if (i >= 0) left.splice(i, 1);
+    return i >= 0;
+  });
+}

@@ -29,6 +29,7 @@ import { SessionLog, sessionLimitsFromEnv } from './sessions';
 import { analyticsRoutes } from './routes/analytics';
 import { earmarkRoutes } from './routes/earmarks';
 import { companyBookRoutes } from './routes/company-books';
+import { cgtRoutes } from './routes/cgt';
 import { authRoutes } from './routes/auth';
 import { dataRoutes } from './routes/data';
 import { documentRoutes, importRoutes } from './routes/imports';
@@ -272,6 +273,7 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
   app.route('/api/feeds', feedRoutes(ctx));
   app.route('/api/earmarks', earmarkRoutes(ctx));
   app.route('/api/planning', planningRoutes(ctx));
+  app.route('/api/cgt', cgtRoutes(ctx));
   app.route('/api/documents', documentRoutes(ctx));
   app.route('/api', dataRoutes(ctx));
   app.route('/api', companyBookRoutes(ctx));
