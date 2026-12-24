@@ -727,6 +727,146 @@ describe('what must never pass for worked out', () => {
     );
   });
 
+  it('a whole holding you give takes nothing back of what was missing before it', async () => {
+    const [a, b] = [acct('broker', 'gia', { name: 'Broker A' }), acct('second', 'gia', { name: 'Broker B' })];
+    await store.setAccounts([a, b]);
+    await deals(deal('broker', '2024-05-01', 'buy', 100, 1_000), deal('second', '2024-05-01', 'buy', 5, 60));
+    await answerAll();
+    await store.addHoldings([held('broker', '2025-05-01', [lot(WIDGETS, 100)]), held('broker', '2025-08-01', [lot(WIDGETS, 40)]), held('second', '2025-08-01', [lot(WIDGETS, 5)])], 'test');
+    const missing = [{ code: 'missing-disposal', text: expect.stringContaining('show 40: a sale of it, or a move out, is missing from your records (2 May – 1 Aug 2025)') as string }];
+    expect(view().problems).toMatchObject(missing);
+    const whole = await add({ kind: 'opening_pool', instrumentKey: 'EXA', asOf: '2025-10-01', units: 45, allowableCostGbp: 460, whole: true });
+    expect([view().problems.length, view().problems, ret().readiness.ready]).toMatchObject([1, missing, false]);
+    // What it is of is right from that day: a year after it has nothing to answer for.
+    await store.addHoldings([held('broker', '2026-05-01', [lot(WIDGETS, 40)]), held('second', '2026-05-01', [lot(WIDGETS, 5)])], 'test');
+    await deals(deal('broker', '2026-06-01', 'sell', 10, 500));
+    expect(cgtYear(store, parseTaxYear('2026/27')!, NOW).disposals[0]!.d).toMatchObject({ gainMinor: 39_778, problems: [] });
+    // The sale given, the year has all of it.
+    await add({ kind: 'manual_disposal', instrumentKey: 'EXA', date: '2025-07-01', units: 60, proceedsGbp: 900 });
+    expect([view().complete, ret().readiness.ready]).toEqual([true, true]);
+    // Fewer than your records had by then is a sale missing too, with no list to show it; so are fewer on the lists after.
+    await call('DELETE', `/cgt/adjustments/${whole.id}`);
+    await add({ kind: 'opening_pool', instrumentKey: 'EXA', asOf: '2025-10-01', units: 30, allowableCostGbp: 300, whole: true });
+    expect(view().problems).toMatchObject([{ code: 'missing-disposal', text: expect.stringContaining('Your records come to 45 of Example Widgets plc by 1 Oct 2025, and you gave the whole holding that day as 30') as string }]);
+    // On one account, the same: and its later lists agree with what you said.
+    await store.updateCgtAdjustments(() => []);
+    await store.setAccounts([a]);
+    await store.addHoldings([held('broker', '2025-12-01', [lot(WIDGETS, 40)])], 'test', store.holdings('broker').filter((x) => x.date > '2025-10-01').map((x) => x.id));
+    await add({ kind: 'opening_pool', instrumentKey: 'EXA', asOf: '2025-10-01', units: 40, allowableCostGbp: 400, whole: true });
+    expect([view().problems.length, view().problems]).toMatchObject([1, missing]);
+  });
+
+  it('a sale you gave the cost of takes its shares from the pool, and none of them is sold twice', async () => {
+    await deals(deal('broker', '2023-05-01', 'buy', 100, 10_000), deal('broker', '2025-03-01', 'buy', 40, 400), deal('broker', '2025-07-01', 'sell', 80, 8_800));
+    await store.addHoldings([held('broker', '2025-02-01', [lot(WIDGETS, 40)]), held('broker', '2025-09-01', [])], 'test');
+    const own = { kind: 'manual_disposal', instrumentKey: 'EXA', date: '2024-08-01', units: 60, proceedsGbp: 6_000 } as const;
+    const sale = await add({ ...own, allowableCostGbp: 6_000 });
+    await answerAll();
+    // £10,400 for all of them, £6,000 of it for the 60: £4,400 for the 80, and over the exempt amount.
+    expect(view()).toMatchObject({ complete: true, disposals: [{ allowableCost: 4_400, gain: 4_400 }], pools: [{ units: 0, allowableCost: 0 }] });
+    expect(reasons()).toEqual([['Capital gains over £3,000 annual exempt amount', true]]);
+    expect(ret().readiness.ready).toBe(true);
+    // More than your records make them cost would be counted twice.
+    await call('DELETE', `/cgt/adjustments/${sale.id}`);
+    const dear = await add({ ...own, allowableCostGbp: 9_000 });
+    expect(view('2024/25').problems).toMatchObject([{ code: 'stated-cost', text: expect.stringContaining('You gave £9,000.00 as what the 60 of Example Widgets plc sold on 1 Aug 2024 cost, and your records come to £6,000.00') as string }]);
+    // With them still on a list after it, they were others than these, and these are as they were.
+    await call('DELETE', `/cgt/adjustments/${dear.id}`);
+    await store.addHoldings([held('broker', '2025-02-01', [lot(WIDGETS, 100)]), held('broker', '2025-09-01', [lot(WIDGETS, 60)])], 'test', store.holdings('broker').map((h) => h.id));
+    await add({ ...own, allowableCostGbp: 9_000 });
+    expect(view()).toMatchObject({ problems: [], disposals: [{ gain: 2_857.14 }], pools: [{ units: 60 }] });
+    expect(view('2024/25').problems).toEqual([]);
+  });
+
+  it('shares moved in from where none are recorded cost something no one has said', async () => {
+    await store.setAccounts([acct('broker', 'gia', { name: 'Broker A' }), acct('second', 'gia', { name: 'Broker B' })]);
+    await deals(deal('broker', '2024-05-01', 'buy', 100, 5_000), deal('broker', '2025-07-01', 'sell', 100, 6_000));
+    await answerAll();
+    await store.addHoldings([held('broker', '2025-05-01', [lot(WIDGETS, 200)]), held('broker', '2026-02-01', [lot(WIDGETS, 100)])], 'test');
+    expect(view().problems.map((p) => p.code)).toEqual(['units-mismatch']);
+    for (const [from, where] of [[{}, 'from an account that is not here'], [{ fromAccountId: 'second' }, 'from Broker B, whose records had none to move']] as const) {
+      const move = await add({ kind: 'account_transfer', instrumentKey: 'EXA', date: '2025-01-10', units: 100, toAccountId: 'broker', ...from });
+      expect(view()).toMatchObject({ complete: false, disposals: [{ gain: null, allowableCost: null }], problems: [{ code: 'missing-cost', effect: 'unknown', text: expect.stringContaining(`100 of Example Widgets plc came to Broker A on 10 Jan 2025 ${where}`) as string }], pools: [{ units: 100, allowableCost: null }] });
+      expect(ret().readiness.blockers).toMatchObject([{ key: 'SA108:26', kind: 'missing' }]);
+      // What they cost, held there before the move: half of all 200 were sold, for £2,550.
+      const opening = await add({ kind: 'opening_pool', instrumentKey: 'EXA', asOf: '2020-01-01', units: 100, allowableCostGbp: 100 });
+      expect(view()).toMatchObject({ complete: true, disposals: [{ allowableCost: 2_550, gain: 3_450 }], pools: [{ units: 100, allowableCost: 2_550 }] });
+      expect(ret().readiness.ready).toBe(true);
+      // Of only some of them, the rest are as unknown as before.
+      await call('DELETE', `/cgt/adjustments/${opening.id}`);
+      const some = await add({ kind: 'opening_pool', instrumentKey: 'EXA', asOf: '2020-01-01', units: 60, allowableCostGbp: 60 });
+      expect(view().problems, where).toMatchObject([{ code: 'missing-cost', text: expect.stringContaining('40 of Example Widgets plc came to Broker A') as string }]);
+      for (const x of [some, move]) await call('DELETE', `/cgt/adjustments/${x.id}`);
+    }
+  });
+
+  it('nor were shares there that an account sold with none on its records, though another has some', async () => {
+    await store.setAccounts([acct('broker', 'gia', { name: 'Broker A' }), acct('second', 'gia', { name: 'Broker B' })]);
+    await deals(deal('broker', '2024-05-01', 'buy', 100, 1_000), deal('second', '2025-06-02', 'sell', 40, 4_000));
+    await answerAll();
+    expect(view()).toMatchObject({ disposals: [{ gain: 3_600 }], problems: [{ code: 'units-mismatch', text: expect.stringContaining('40 of Example Widgets plc were sold from Broker B on 2 Jun 2025, and its records had none by then') as string }] });
+    expect(ret().readiness.ready).toBe(false);
+    // Moved there from the other, they are the ones it bought.
+    const move = await add({ kind: 'account_transfer', instrumentKey: 'EXA', date: '2025-05-01', units: 40, fromAccountId: 'broker', toAccountId: 'second' });
+    expect([view().complete, ret().readiness.ready]).toEqual([true, true]);
+    // Bought there before its records, they cost what you say.
+    await call('DELETE', `/cgt/adjustments/${move.id}`);
+    await add({ kind: 'opening_pool', instrumentKey: 'EXA', asOf: '2020-01-01', units: 40, allowableCostGbp: 3_200 });
+    expect(view()).toMatchObject({ complete: true, disposals: [{ allowableCost: 1_200 }] });
+  });
+
+  it('shares moved to an account that is not here are somewhere a sale would not show', async () => {
+    await deals(deal('broker', '2024-05-01', 'buy', 100, 1_000));
+    await store.addHoldings([held('broker', '2026-02-01', [])], 'test');
+    await answerAll();
+    await add({ kind: 'account_transfer', instrumentKey: 'EXA', date: '2025-06-02', units: 100, fromAccountId: 'broker' });
+    expect(view().problems).toMatchObject([{ code: 'not-covered', effect: 'check', key: 'GB00EXAMPLE1', text: expect.stringContaining('100 of Example Widgets plc left Example Broker on 2 Jun 2025 for an account that is not here') as string }]);
+    expect(ret().readiness.ready).toBe(false);
+    // In every year since, and none before.
+    expect(['2024/25', '2026/27'].map((y) => cgtYear(store, parseTaxYear(y)!, NOW).problems.filter((p) => p.key).map((p) => p.code))).toEqual([[], ['not-covered']]);
+    // Back again within the year, they are here to be seen from then on.
+    await add({ kind: 'account_transfer', instrumentKey: 'EXA', date: '2026-03-01', units: 100, toAccountId: 'broker' });
+    expect([YEAR, '2026/27'].map((y) => cgtYear(store, parseTaxYear(y)!, NOW).problems.filter((p) => p.key).map((p) => p.code))).toEqual([['not-covered'], []]);
+    // Named, the account they went to answers for them.
+    await store.updateCgtAdjustments(() => []);
+    await store.setAccounts([...store.accounts, acct('second', 'gia', { name: 'Broker B' })]);
+    await add({ kind: 'account_transfer', instrumentKey: 'EXA', date: '2025-06-02', units: 100, fromAccountId: 'broker', toAccountId: 'second' });
+    expect([view().complete, ret().readiness.ready]).toEqual([true, true]);
+  });
+
+  it('nothing is left in an account that has closed: shares its records leave there went somewhere', async () => {
+    await deals(deal('broker', '2024-05-01', 'buy', 100, 1_000));
+    await answerAll();
+    expect(ret().readiness.ready).toBe(true);
+    const closed = (closedOn: string) => store.setAccounts([acct('broker', 'gia', { name: 'Example Broker', status: 'closed', closedOn })]);
+    await closed('2025-12-31');
+    expect(view().problems).toMatchObject([{ code: 'missing-disposal', key: 'GB00EXAMPLE1', text: expect.stringContaining('Example Broker closed on 31 Dec 2025, and its records leave 100 of Example Widgets plc there') as string }]);
+    expect(ret().readiness.ready).toBe(false);
+    // Sold by then, or closed on another day than that, there is nothing to say.
+    await add({ kind: 'manual_disposal', instrumentKey: 'EXA', date: '2025-12-01', units: 100, proceedsGbp: 2_000 });
+    expect([view().complete, ret().readiness.ready]).toEqual([true, true]);
+    await store.updateCgtAdjustments(() => []);
+    await closed('2026-05-31');
+    expect(cgtYear(store, ty, NOW).problems).toMatchObject([{ code: 'missing-disposal' }]);
+    await store.addHoldings([held('broker', '2026-04-06', [lot(WIDGETS, 100)])], 'test');
+    expect(cgtYear(store, ty, NOW).problems).toEqual([]);
+  });
+
+  it('the days a return waits for are listed where it sends you to confirm them', async () => {
+    await store.removeCoverageConfirmation('cov_000000000000');
+    await store.setAccounts([acct('broker', 'gia', { name: 'Example Broker' }), acct('coins', 'crypto'), acct('isa', 'stocks_isa')]);
+    await deals(deal('broker', '2025-04-14', 'buy', 100, 1_000), deal('broker', '2026-03-20', 'buy', 1, 10));
+    await answerAll();
+    expect(view().problems).toMatchObject([{ code: 'not-covered', text: expect.stringContaining('do not cover 6 Apr – 13 Apr 2025, 21 Mar – 5 Apr 2026') as string }]);
+    const gaps = async () => ((await (await call('GET', '/data-health')).json()) as { coverageGaps: { accountId: string; from: string; to: string }[] }).coverageGaps;
+    expect((await gaps()).map((g) => g.accountId)).toEqual(expect.arrayContaining(['broker', 'coins']));
+    // Each of them can be confirmed from there, and that settles the return.
+    const stretches = (await gaps()).filter((g) => g.accountId === 'broker').map(({ accountId, from, to }) => ({ accountId, from, to }));
+    expect(stretches[0]).toEqual({ accountId: 'broker', from: '2025-04-06', to: '2025-04-13' });
+    expect((await call('POST', '/coverage/confirmations', { stretches })).status).toBe(200);
+    expect([view().complete, ret().readiness.ready, (await gaps()).filter((g) => g.accountId === 'broker')]).toEqual([true, true, []]);
+  });
+
   it('a share an account lists and never traded, bought there in the 30 days after a sale', async () => {
     await store.setAccounts([acct('broker', 'gia', { name: 'Broker A' }), acct('second', 'gia', { name: 'Broker B' })]);
     await deals(deal('broker', '2024-05-01', 'buy', 100, 1_000), deal('broker', '2025-06-02', 'sell', 100, 9_000), deal('second', '2024-05-01', 'buy', 5, 60, FUND));
@@ -743,12 +883,14 @@ describe('what must never pass for worked out', () => {
   it('nor one a list names another way, with no code', async () => {
     await deals(deal('broker', '2024-05-01', 'buy', 100, 1_000), deal('broker', '2024-05-01', 'buy', 12.5, 100, FUND));
     const list = (first: string, second: string, units = 12.5) => store.addHoldings([held('broker', '2026-02-01', [{ name: first, units: 100, value: 2_000, currency: 'GBP' }, { name: second, units, value: 250, currency: 'GBP' }])], 'test', store.holdings('broker').map((h) => h.id));
-    // Under its own name, and under one no trade gives, in just the units traded.
-    await list('Example Widgets plc', 'World Equity Tracker (Acc)');
+    // Under its own name, and under it cut short and in another order, in just the units traded.
+    await list('Example Widgets plc', 'WORLD EX FD (Acc)');
     expect(cgtYear(store, ty, NOW).problems).toEqual([]);
-    // In others, nothing says it is that.
-    await list('Example Widgets plc', 'World Equity Tracker (Acc)', 9);
-    expect(cgtYear(store, ty, NOW).problems).toMatchObject([{ code: 'missing-disposal', key: 'IE00EXAMPLE3' }]);
+    // In others, or under a name that is another's, nothing says it is that.
+    for (const [name, units] of [['WORLD EX FD (Acc)', 9], ['World Equity Tracker (Acc)', 12.5], ['Quite Another Trust', 12.5], ['Example Bond Fund', 12.5]] as const) {
+      await list('Example Widgets plc', name, units);
+      expect(cgtYear(store, ty, NOW).problems, name).toMatchObject([{ code: 'missing-disposal', key: 'IE00EXAMPLE3' }]);
+    }
     // An instrument of yours that has the name says so.
     await store.setInstruments([{ id: 'world', name: 'Example World Fund', isin: 'IE00EXAMPLE3', aliases: ['World Equity Tracker (Acc)'], createdAt: stamp, updatedAt: stamp }]);
     await list('Example Widgets plc', 'World Equity Tracker (Acc)');
@@ -934,6 +1076,30 @@ describe('a document read again', () => {
       await imp.svc.applyReread(r.id, added[0]!.key);
       expect([sale()!.attributes, sale()!.raw, sale()!.category, tradeOf(sale()!)]).toEqual([was.attributes, was.raw, was.category, tradeOf(was)]);
       expect([seen().complete, seen().summary.gains]).toEqual([true, 4_000]);
+    } finally {
+      await imp.close();
+    }
+  });
+});
+
+describe('a fund with no ticker, read again', () => {
+  it('is still the fund its other rows are of', async () => {
+    const imp = await importing([acct('van', 'gia', { name: 'Vanguard', institutionId: 'vanguard' })]);
+    try {
+      const rows = ['Cash Transactions', 'Date,Details,Amount,Balance', '03/06/2025,Bought 4 Example World Fund,-393.40,120.03', '25/06/2025,Sold 1 Example World Fund,101.00,221.03', 'Balance,221.03', '', 'Investment Transactions', 'Date,InvestmentName,TransactionDetails,Quantity,Price,Cost', '03/06/2025,Example World Fund,Bought 4 Example World Fund,4,98.3500,393.40', '25/06/2025,Example World Fund,Sold 1 Example World Fund,-1,101.0000,-101.00', 'Cost,292.40'];
+      const r = await imp.upload('transactions.csv', Buffer.from(rows.join('\n')));
+      await imp.svc.commit(r.id);
+      const sale = () => imp.store.transactions('van').find((t) => t.amount === 101)!;
+      const { id: _id, notes: _notes, createdAt: _at, source: _source, ...was } = structuredClone(sale());
+      const seen = () => cgtView(imp.store, ty, { basicBandLeft: 0, basis: 'documents' }, NOW);
+      expect([was.payee, seen().disposals.map((d) => [d.name, d.gain])]).toEqual(['Example World Fund', [['Example World Fund', 2.65]]]);
+      await imp.store.deleteTransactions([sale().id], 'test');
+      const added = (await imp.svc.startReread(r.id)).sections[0]!.rows.filter((x) => x.kind === 'added');
+      await imp.svc.applyReread(r.id, added[0]!.key);
+      // All an import keeps of it, who it was with and the balance after it among them.
+      expect(sale()).toMatchObject(was);
+      expect(tradeOf(sale())).toEqual(tradeOf(was));
+      expect([seen().disposals.map((d) => [d.name, d.gain]), seen().pools.length]).toEqual([[['Example World Fund', 2.65]], 1]);
     } finally {
       await imp.close();
     }

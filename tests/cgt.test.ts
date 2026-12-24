@@ -21,6 +21,7 @@ import {
   unitsText,
   type CgtHistory,
   type CgtMatching,
+  type CgtProblem,
   type CgtPurchase,
   type CgtSale,
 } from '../src/shared/cgt';
@@ -231,6 +232,27 @@ describe('what no trade says', () => {
     expect(legs(match([buy('2025-01-10', 100, 400), buy('2025-06-20', 3, 135)], [sell('2025-06-02', 50, 250)], { splits: [{ date: '2025-06-10', to: 1n, from: 10n }] }))).toEqual([[['thirty-day', 30, 135, '2025-06-20'], ['section-104', 20, 80]]]);
   });
 
+  it('a sale with a cost of its own takes its shares from the pool, as many as are there', () => {
+    const history = [buy('2024-01-10', 100, 10_000), buy('2025-03-01', 40, 400)];
+    const stated = (units: number, from?: number) => ({ stated: [{ id: 'own', date: '2024-08-01', units: toUnits(units), ...(from === undefined ? {} : { from: toUnits(from) }) }] });
+    // 60 of the 100 are gone, with £6,000 of what they cost: the other 80 cost £4,400.
+    const m = match(history, [sell('2025-07-01', 80, 8_800)], stated(60));
+    expect(gains(m)).toEqual([4_400]);
+    expect(m.stated).toMatchObject([{ id: 'own', units: toUnits(60), costMinor: 600_000, missingUnits: 0n }]);
+    // Of shares that are not these, it takes none; but what these cost before it rests on those, which were in one pool with them.
+    const apart = match(history, [sell('2024-05-01', 10, 2_000), sell('2025-07-01', 80, 8_800)], stated(60, 0));
+    expect(apart.disposals.map((d) => [d.gainMinor === null, d.problems.map((p) => [p.code, p.effect])])).toEqual([[false, [['units-mismatch', 'check']]], [false, []]]);
+    expect(apart.stated).toMatchObject([{ units: 0n, missingUnits: toUnits(60) }]);
+  });
+
+  it('shares that came in with no cost known leave what is sold with them unknown, and what was sold before in doubt', () => {
+    const problem: CgtProblem = { code: 'missing-cost', effect: 'unknown', text: 'Not known' };
+    const m = match([buy('2024-01-10', 100, 5_000)], [sell('2024-05-01', 10, 900), sell('2025-07-01', 90, 6_000)], { arrivals: [{ date: '2025-01-10', units: toUnits(100), problem }] });
+    expect(m.disposals.map((d) => [d.gainMinor, d.problems.map((p) => p.effect)])).toEqual([[40_000, ['check']], [null, ['unknown']]]);
+    // They were not bought that day: nothing sold in the 30 days before is matched with them.
+    expect(match([buy('2024-01-10', 100, 5_000)], [sell('2025-01-02', 10, 900)], { arrivals: [{ date: '2025-01-10', units: toUnits(100), problem }] }).disposals[0]!.legs.map((l) => l.rule)).toEqual(['section-104']);
+  });
+
   it('income a fund kept adds to the cost and not to the units, so it is not taxed twice', () => {
     const add = (date: string) => ({ additions: [{ id: 'a1', date, amountMinor: 5_000 }] });
     const trades = [[buy('2025-01-10', 100, 1000)], [sell('2025-06-02', 50, 700)]] as const;
@@ -347,6 +369,23 @@ describe('any history of trades', () => {
         }
       }),
       { numRuns: 300 },
+    );
+  });
+
+  it('a sale you gave the cost of leaves the pool, and every other gain, as it would with no cost given', () => {
+    fc.assert(
+      fc.property(histories, fc.nat(), (h, pick) => {
+        const own = h.sales[pick % Math.max(1, h.sales.length)];
+        // Of its own day: with another that day, the two are one disposal, and which of its shares were whose is by turn.
+        fc.pre(own !== undefined && h.sales.filter((x) => x.date === own.date).length === 1);
+        const [without, all] = [matchShares({ ...h, sales: h.sales.filter((x) => x !== own), stated: [{ id: own.id, date: own.date, units: own.units }] }), matchShares(h)];
+        const theirs = all.disposals.find((d) => d.ids[0] === own.id)!;
+        fc.pre(all.disposals.every((d) => !d.missingUnits));
+        expect([without.pool.units, without.pool.costMinor]).toEqual([all.pool.units, all.pool.costMinor]);
+        expect(without.disposals.map((d) => [d.date, d.gainMinor])).toEqual(all.disposals.filter((d) => d !== theirs).map((d) => [d.date, d.gainMinor]));
+        expect(without.stated).toEqual([{ id: own.id, date: own.date, units: own.units, costMinor: theirs.costMinor, missingUnits: 0n }]);
+      }),
+      { numRuns: 400 },
     );
   });
 

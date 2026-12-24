@@ -44,23 +44,14 @@ import { CGT_DISCLAIMER, CGT_NOT_ADVICE } from '../../shared/disclaimers';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import { applyShareMinor, isJoint, shareOf } from '../../shared/ownership';
 import type { Account, CgtAdjustment, Figure, Trade, Transaction } from '../../shared/schema';
-import { holdsInvestments, splitPart, tradeOf } from '../../shared/trades';
+import { isCgtAccount, splitPart, tradeOf } from '../../shared/trades';
 import { parseTaxYear, taxYear as makeTaxYear, taxYearOf, type TaxYear } from '../../shared/uk';
 import { archivedSplits } from '../ingest/archived-splits';
 import type { Store } from '../store';
-import { AccountRecords, type Days, type HoldingGap } from './cgt-holdings';
+import { AccountRecords, type Days, type HoldingGap, type Settled } from './cgt-holdings';
 import { atRate, figureAccount, fxBookOf, myFigureGbp, mySumGbp, type FxBook } from './fx';
 import { PriceBook } from './prices';
 import { matchInstrument } from './research';
-
-/**
- * An account whose gains are taxed: one that holds investments and is no ISA, no pension and not a company's.
- * Crypto is pooled the same way but goes on a section of the return of its own, and is not worked out here.
- */
-export function isCgtAccount(a: Account): boolean {
-  const meta = ACCOUNT_TYPE_META[a.type];
-  return !a.companyId && a.type !== 'crypto' && !meta.isa && !meta.pension && !meta.liability && holdsInvestments(a);
-}
 
 const day = (d: ISODate) => formatDate(d, { year: true });
 const inYear = (d: ISODate, ty: TaxYear) => d >= ty.start && d <= ty.end;
@@ -277,7 +268,7 @@ export interface Read {
   trades: Map<string, CgtTradeView>;
   shares: Shares;
   unread: UnreadRow[];
-  /** Your own sales with a cost of their own: they stand apart from the pools. */
+  /** Your own sales with a cost of their own: their shares leave the pools, and their gains rest on that cost. */
   stated: { key: string; adjustment: Extract<CgtAdjustment, { kind: 'manual_disposal' }> }[];
   /** What each account's own trades did to the units it holds, by share: the whole account's, whoever's share is whose. */
   moves: Map<string, Map<string, { date: ISODate; units: Units }[]>>;
@@ -447,7 +438,10 @@ function read(store: Store): Read {
     else if (a.kind === 'manual_disposal') {
       const fees = toMinor(a.feesGbp ?? 0);
       trades.set(a.id, { id: a.id, yours: true, date: a.date, units: a.units, gross: a.proceedsGbp, fees: fromMinor(fees), stampDuty: 0, fx: { currency: 'GBP', source: 'pounds' } });
-      if (a.allowableCostGbp !== undefined) stated.push({ key, adjustment: a });
+      if (a.allowableCostGbp !== undefined) {
+        stated.push({ key, adjustment: a });
+        at(key);
+      }
       else at(key).sales.push({ id: a.id, date: a.date, units: toUnits(a.units), grossMinor: toMinor(a.proceedsGbp), feesMinor: fees });
     } else at(key).additions.push({ id: a.id, date: a.date, amountMinor: toMinor(a.amountGbp) });
   }
@@ -549,13 +543,22 @@ function bookOf(store: Store, now: ISODate): Book {
   if (hit && hit.version === store.version && hit.now === now) return hit.book;
   const r = read(store);
   const records = new AccountRecords(store, r, store.accounts.filter(isCgtAccount));
-  const gaps = records.gaps();
+  const settled = records.settled();
+  const gaps = [...settled.values()].flatMap((s) => s.gaps);
   const book: Book = { disposals: [], pools: [], read: r, unapplied: [], missing: gaps.flatMap(({ key, problem, sold }) => (sold ? [{ key, problem, days: sold }] : [])), records };
+  const ownCost = new Map<string, CgtProblem>();
   for (const [key, history] of r.histories) {
-    const m = matchShares(history);
+    const own = settled.get(key);
+    const stated = r.stated.filter((x) => x.key === key).map(({ adjustment: a }) => ({ id: a.id, date: a.date, units: toUnits(a.units), cost: toMinor(a.allowableCostGbp!), ...(own ? { from: own.stated.get(a.id) ?? 0n } : {}) }));
+    const m = matchShares({ ...history, stated, arrivals: own?.arrivals ?? [] });
     const name = r.shares.name(key);
-    const wrong = gaps.filter((x) => x.key === key);
-    m.pool.problems.push(...wrong.map((x) => x.problem));
+    for (const s of m.stated) {
+      const over = s.units > 0n && s.missingUnits <= UNIT_DUST && s.costMinor !== null ? stated.find((x) => x.id === s.id)!.cost - s.costMinor : 0;
+      if (over > PLATFORM_AGREES_MINOR) ownCost.set(s.id, { code: 'stated-cost', effect: 'check', text: `You gave ${formatMoney(fromMinor(over + s.costMinor!))} as what the ${unitsText(s.units)} of ${name} sold on ${day(s.date)} cost, and your records come to ${formatMoney(fromMinor(s.costMinor!))}: the rest is counted again when the others are sold. Take the cost off that sale for the one your records give, or add what is missing from them.` });
+    }
+    const wholes = history.openings.filter((o) => o.whole).map((o) => o.date);
+    const wrong = [...gaps.filter((x) => x.key === key), ...unheld(key, name, m, own, now)];
+    m.pool.problems.push(...wrong.filter((x) => !wholes.some((w) => w > lastDay(x))).map((x) => x.problem));
     const splits = r.splitsNotRecorded.filter((x) => x.key === key);
     m.pool.problems.push(...splits.map((x) => x.problem));
     const unseen = r.unseen.filter((u) => r.moves.get(u.accountId)?.has(key));
@@ -571,7 +574,9 @@ function bookOf(store: Store, now: ISODate): Book {
       // the day it is matched with, since they were matched first.
       const touched = ({ sold, bought }: HoldingGap) =>
         Boolean(sold && (onDay(sold) || (rest && (sold.from ?? '') <= d.date) || (has('thirty-day') && after(sold)))) || Boolean(bought && (onDay(bought) || (has('section-104') && (bought.from ?? '') <= d.date) || (rest && after(bought))));
-      d.problems.push(...wrong.filter(touched).map((x) => x.problem));
+      // A whole holding you gave since has what was missing before it, and one whose cost is not known is said already.
+      const settledBy = (x: HoldingGap) => wholes.some((w) => w > lastDay(x) && w <= d.date) || (x.minor && d.problems.some((p) => p.code === 'missing-cost'));
+      d.problems.push(...wrong.filter((x) => touched(x) && !settledBy(x)).map((x) => x.problem));
       // One in the 30 days after it changes what a share bought back is of.
       for (const x of splits) if (x.date <= addDays(d.date, THIRTY_DAYS)) d.problems.push(x.problem);
       d.problems.push(...unseen.map((u) => u.problem));
@@ -590,11 +595,25 @@ function bookOf(store: Store, now: ISODate): Book {
   }
   for (const { key, adjustment: a } of r.stated) {
     const [gross, fees, cost, units] = [toMinor(a.proceedsGbp), toMinor(a.feesGbp ?? 0), toMinor(a.allowableCostGbp!), toUnits(a.units)];
-    book.disposals.push({ key, stated: true, accountIds: [], d: { date: a.date, ids: [a.id], units, grossMinor: gross, feesMinor: fees, legs: [{ rule: 'section-104', units, proceedsMinor: gross - fees, costMinor: cost }], missingUnits: 0n, costMinor: cost, gainMinor: gross - fees - cost, problems: [] } });
+    book.disposals.push({ key, stated: true, accountIds: [], d: { date: a.date, ids: [a.id], units, grossMinor: gross, feesMinor: fees, legs: [{ rule: 'section-104', units, proceedsMinor: gross - fees, costMinor: cost }], missingUnits: 0n, costMinor: cost, gainMinor: gross - fees - cost, problems: [ownCost.get(a.id)].filter((p) => p !== undefined) } });
   }
   book.disposals.sort((a, b) => a.d.date.localeCompare(b.d.date) || a.key.localeCompare(b.key));
   books.set(store, { version: store.version, now, book });
   return book;
+}
+
+const lastDay = (x: HoldingGap): ISODate => [x.sold?.to, x.bought?.to].filter((d) => d !== undefined).sort().at(-1)!;
+
+/**
+ * Every share in a pool is in some account, and none is in an account and not in the pool: whatever else was looked
+ * at, units left in one with nowhere to be, or held with no cost, are never passed over.
+ */
+function unheld(key: string, name: string, m: CgtMatching, own: Settled | undefined, now: ISODate): HoldingGap[] {
+  if (!own || own.units === null || own.gaps.length || m.pool.problems.some((p) => p.effect === 'unknown')) return [];
+  const [pool, held] = [fromUnits(m.pool.units), own.units];
+  if (Math.abs(pool - held) <= Math.max(0.01, held * 1e-6)) return [];
+  const units = (n: number) => String(Math.round(n * 1e4) / 1e4);
+  return [{ key, sold: { to: now }, bought: { to: now }, problem: { code: 'units-mismatch', effect: 'check', text: `Your records leave ${units(pool)} of ${name} to work out gains from, and your accounts come to ${units(held)}: a record of yours is missing or wrong, so what any of them cost may be too.` } }];
 }
 
 // ─── A tax year ──────────────────────────────────────────────────────────────────────────────────

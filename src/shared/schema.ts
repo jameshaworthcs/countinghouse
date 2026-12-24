@@ -2005,7 +2005,7 @@ const cgtKinds = [
   z.object({ kind: z.literal('notional_distribution'), ...CgtInstrument, date: ISODateSchema, amountGbp: CgtMoneySchema.refine((v) => v > 0, { message: 'More than nothing' }), ...CgtNote }),
   /** An offshore reporting fund's income over what it paid, on its fund distribution date: taxed as income, and added to the cost. */
   z.object({ kind: z.literal('excess_reportable_income'), ...CgtInstrument, date: ISODateSchema, amountGbp: CgtMoneySchema.refine((v) => v > 0, { message: 'More than nothing' }), ...CgtNote }),
-  /** A sale of shares your records do not have. With no `allowableCostGbp`, matched like any other sale; with one, it stands by itself and takes nothing from the pool. */
+  /** A sale of shares your records do not have. It is matched like any other, and its shares leave the pool; with an `allowableCostGbp`, its gain rests on that and not on what they cost there. */
   z.object({
     kind: z.literal('manual_disposal'),
     ...CgtInstrument,
@@ -2017,7 +2017,7 @@ const cgtKinds = [
     allowableCostGbp: CgtMoneySchema.optional(),
     ...CgtNote,
   }),
-  /** Shares moved from one account of yours to another, not sold: the pool is as it was. With one side alone, the other is an account that is not here. */
+  /** Shares moved from one account of yours to another, not sold: the pool is as it was. With one side alone, the other is an account that is not here: what came from it has no known cost until you give it (`opening_pool`), and a sale of what went there would be in no record. */
   z.object({ kind: z.literal('account_transfer'), ...CgtInstrument, date: ISODateSchema, units: z.number().positive().max(1e12), fromAccountId: SlugSchema.optional(), toAccountId: SlugSchema.optional(), ...CgtNote }),
   /** What an account held of a share at the end of a day, by you, where a list of its holdings that day left it out or cut it short. The whole account's units, as its platform counts them. */
   z.object({ kind: z.literal('confirmed_holding'), ...CgtInstrument, date: ISODateSchema, accountId: SlugSchema, units: z.number().nonnegative().max(1e12), ...CgtNote }),

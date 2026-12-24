@@ -212,8 +212,9 @@ does not include:
   return can still be sent or corrected (`oldestOpenTaxYear`, docs/UK_RULES.md; 6 April 2024 on
   any day to 31 January 2027), or the coverage grid's first month if that is earlier. It lists
   every transaction account in the estate that has data or an opening date, and the valued
-  accounts a tax figure rests on (ISAs, the LISA, pensions), whose balances cannot show what moved,
-  so their days are never "adds up". Days before the grid's months are listed apart. Every other
+  accounts a tax figure rests on (`taxFigureAccounts`: ISAs, the LISA, pensions, and the taxable
+  investment accounts and crypto whose sales are taxed), whose balances cannot show what moved, so
+  their days are never "adds up". Days before the grid's months are listed apart. Every other
   account in the estate lists the days from its opening to its first data (`beforeData`), which
   the estate leaves it out of: confirming them counts it from its opening (§9, "Known from its
   opening").
@@ -3540,9 +3541,12 @@ no crypto account and not a company's. A trade's day is the day it was made (`tr
 2. 30 days: for each disposal, the earliest first, the purchases with `day < bought ≤ day + 30`, the earliest first, of what is
    left of each. Across a split of `to` for `from`, `u` sold are `u × to ÷ from` bought. A unit is matched once, and what is
    matched here never enters the pool;
-3. the pool. Each day in turn: splits (units × to ÷ from, cost unchanged); opening holdings; purchases not matched;
-   income a fund kept (cost up, units unchanged); then what is left of the day's disposal, at
+3. the pool. Each day in turn: splits (units × to ÷ from, cost unchanged); opening holdings; shares moved in at no known cost; purchases
+   not matched; income a fund kept (cost up, units unchanged); then what is left of the day's disposal, at
    `part(pool cost, units, pool units)`.
+
+A sale you gave with a cost of its own is matched the same way, after the day's others, so its shares leave the pool with what they cost there;
+only its own gain rests on the cost you gave.
 
 `gain = net proceeds − the cost of every part`. The 1,500 shares of HMRC's Example 3 (HS284) cost £6,280: 700 sold for £3,360
 less £100 cost £6,280 × 700 ÷ 1,500 = £2,930.67, a gain of £329.33 (HMRC, in whole pounds: £329).
@@ -3554,7 +3558,7 @@ rounds at.
 
 | | |
 |---|---|
-| `missing-cost` | more sold than was bought. Every later sale of that share from the pool rests on the same gap, and earlier ones are to check, until a `whole` opening holding |
+| `missing-cost` | more sold than was bought. Every later sale of that share from the pool rests on the same gap, and earlier ones are to check, until a `whole` opening holding. Or shares moved in from where none are recorded |
 | `unknown-cost` | shares that came for no money, with no price |
 | `missing-rate` | no exchange rate at all |
 | `split-ratio`, `corporate-action` | the units after it are not known, until a split or a `whole` opening holding is given |
@@ -3567,11 +3571,12 @@ Worked out, and to check:
 | `rate-fallback`, `rate-unverified` | a rate not published for the day or the 4 before it; a platform's own that no money bears out |
 | `price-gap` | a sale's price and what it brought are apart, or a charge on it is in no known money |
 | `missing-disposal` | an account's list shows fewer of a share than its trades leave, or none: a sale is missing. On every year from the list before (else the first there was) to that day, whether or not it has another sale, and on each sale it can have changed |
-| `units-mismatch` | it shows more: a purchase, a move in or a split is missing. On each sale from the pool since, and each whose 30 days it can have come in |
+| `units-mismatch` | it shows more, or more were sold there than its records had: a purchase, a move in or a split is missing. On each sale from the pool since, and each whose 30 days it can have come in |
 | `possible-move` | fewer at one account and as many more at another, about the same time: a move, or a sale and a purchase. On the same years and sales as those two |
-| `not-covered` | a taxable account's records do not show every day of the year (so far): a sale then is in no figure |
+| `not-covered` | a taxable account's records do not show every day of the year (so far): a sale then is in no figure. Or shares were moved to an account that is not here, while they are there |
 | `window-open` | the 30 days after a sale are not up, or some taxable account's records do not show them |
 | `split-not-recorded` | a split only a stored document shows, or an older export whose file is not there to look in |
+| `stated-cost` | the cost you gave for a sale is over £1 more than its shares cost by the rules: the rest would count again |
 | `cost-with-no-holding`, `unmatched-record` | income you gave on a day none was held; a record of yours of no share here |
 | `platform-differs` | an account's trades and its platform's own figures are more than £1 apart |
 
@@ -3584,10 +3589,20 @@ Worked out, and to check:
     sale that is missing. The one list that is of itself only part of one is a holding's own page (`holding_detail_screenshot`, `complete: false`), or several of a
     day, which say nothing of the rest.
   - A holding on a list is a share by its codes; with none your records have, by an instrument of yours or the one share its name is near. One
-    with **another ISIN, SEDOL or ticker** than a share is never it. One with **no code at all** and a name nothing here gives is the share short of just its units, unless
-    some list has both; it stands for one share, not for two.
+    with **another ISIN, SEDOL or ticker** than a share is never it. One with **no code at all** and a name nothing here gives is the share short of just its units, when that is its
+    name written another way (`likeFundName`: every word of the shorter that says which security it is, whole or cut short, in any order) and no list has both; it
+    stands for one share, not for two.
   - A holding or a sale you gave says no account: it counts in the one whose lists it explains best (the least left unexplained). A sale with a cost of
-    its own can be of none of them. A `whole` opening over several accounts is held against what their next lists come to together.
+    its own can be of none of them: then it takes nothing from the pool.
+    That can be an account that is not here: a holding you gave is of one when it came from there, or was sold there.
+  - **No account holds fewer than none.** A sale of more than an account's records had by then is a `units-mismatch`, though another of your
+    accounts has enough: they were moved there, or bought there at a cost that is not in the pool. A move of more than were there brings shares
+    in at a cost not known (`missing-cost`): into the pool from that day, and yours before it, until an opening holding from before it has them.
+  - **A `whole` opening** starts again from what you said, and takes nothing back of what was missing before it: the lists before it are held
+    against the records before it, and those after against it. What the records come to by then must be the holding you gave, but for a merger or a
+    split of no known ratio since the last; fewer given is a sale missing before it.
+  - **A closed account** holds nothing on its closing day.
+  - **Every unit is somewhere** (`unheld`): with nothing else to say, what is left in the pool is what the accounts should hold, all told.
   - Fewer at one and as many more at another, where the days they can have gone and come are no more than 60 days apart, is a `possible-move`,
     never settled by itself: a sale at one and a purchase at the other look the same.
   - What settles one: the missing rows; the sale (`manual_disposal`), with a cost or without; the move (`account_transfer`), which changes no pool; the
@@ -3633,6 +3648,6 @@ each rule and its order; splits, before, between and after a sale and what is bo
 unknown and every check; platforms' figures beside trades, account by account; lists held against trades (every list, each way a share can be named, moves,
 rounding) and, as a property over any trades of two accounts, that whole records leave nothing to check and any one sale taken out is said; ISAs, pensions and
 companies apart; rates by leg; joint shares; the boxes, the questions and the triggers; and as properties over any history,
-that every unit and penny is somewhere once, that with all of it sold the gains are what came in less what went out, that the pool
+that every unit and penny is somewhere once, that a sale you gave the cost of leaves the pool as any other would, that with all of it sold the gains are what came in less what went out, that the pool
 is touched only when nothing nearer is left, that the order and grouping of rows change nothing, and that a split told in
 either side's units gives the same gains.

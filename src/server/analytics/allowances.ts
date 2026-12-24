@@ -13,6 +13,7 @@ import { notCountedText } from '../../shared/not-counted';
 import { applyShareMinor, isJoint, withShareText } from '../../shared/ownership';
 import { saFormsFor } from '../../shared/saforms';
 import type { Account, Figure, ReturnEntry, Transaction } from '../../shared/schema';
+import { isCgtAccount } from '../../shared/trades';
 import {
   ageOn,
   cashIsaLimit,
@@ -64,12 +65,17 @@ export function pensionAccountsOf(store: Pick<Store, 'accounts'>): Account[] {
   return store.accounts.filter((a) => ACCOUNT_TYPE_META[a.type].pension && a.type !== 'state_pension' && a.type !== 'db_pension');
 }
 
+/** Accounts whose sales are taxed: taxable ones that hold investments (docs/FORMULAS.md §23), and crypto, whose sales count towards the limit on proceeds. */
+export function gainsAccountsOf(store: Pick<Store, 'accounts'>): Account[] {
+  return store.accounts.filter((a) => isCgtAccount(a) || (a.type === 'crypto' && !a.companyId));
+}
+
 /**
- * Every account a tax figure here rests on (interest, subscriptions, contributions): Settings → Data
+ * Every account a tax figure rests on (interest, subscriptions, contributions, gains): Settings → Data
  * health lists their missing days back to the oldest tax year still open (docs/FORMULAS.md §3).
  */
 export function taxFigureAccounts(store: Pick<Store, 'accounts'>): Account[] {
-  const ids = new Set([...interestAccounts(store), ...isaAccountsOf(store), ...pensionAccountsOf(store)].map((a) => a.id));
+  const ids = new Set([...interestAccounts(store), ...isaAccountsOf(store), ...pensionAccountsOf(store), ...gainsAccountsOf(store)].map((a) => a.id));
   return store.accounts.filter((a) => ids.has(a.id));
 }
 

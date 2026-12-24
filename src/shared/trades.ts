@@ -7,7 +7,7 @@
 // `trade` of its own reads the same through `tradeOf`, so read trades through it: on the rows of an account
 // that holds investments (`holdsInvestments`), the only ones that have any.
 
-import { balanceModeOf } from './accounts';
+import { ACCOUNT_TYPE_META, balanceModeOf } from './accounts';
 import { isISODate } from './dates';
 import { fromMinor, roundMoney, toMinor } from './money';
 import { TradeSchema, type Account, type Trade, type TradeSide, type Transaction } from './schema';
@@ -262,6 +262,15 @@ export function readTrade(t: TradeRow): Trade | undefined {
 /** Whether an account can hold units of anything: one valued at market, but for a house, another thing you own and a pension that is an income. */
 export const holdsInvestments = (a: Pick<Account, 'type'> & Partial<Pick<Account, 'balanceMode'>>): boolean =>
   a.type === 'gia' || a.type === 'crypto' || (balanceModeOf(a) === 'market' && !['property', 'other_asset', 'state_pension', 'db_pension'].includes(a.type));
+
+/**
+ * An account whose gains are taxed: one that holds investments and is no ISA, no pension and not a company's.
+ * Crypto is pooled the same way but goes on a section of the return of its own, and is not worked out here.
+ */
+export function isCgtAccount(a: Pick<Account, 'type'> & Partial<Pick<Account, 'balanceMode' | 'companyId'>>): boolean {
+  const meta = ACCOUNT_TYPE_META[a.type];
+  return !a.companyId && a.type !== 'crypto' && !meta.isa && !meta.pension && !meta.liability && holdsInvestments(a);
+}
 
 /** A row's trade: the one recorded on it, else what its source describes (a row recorded before its reader wrote trades). */
 export const tradeOf = (t: TradeRow): Trade | undefined => t.trade ?? readTrade(t);
