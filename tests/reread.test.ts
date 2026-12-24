@@ -23,10 +23,12 @@ const t = (id: string, date: string, amount: number, description: string, import
 describe('comparing a new reading with what was recorded', () => {
   it('a row to add keeps its type and its own columns, which are all that say what a trade was; one there already needs neither', () => {
     const raw = { Action: 'Stock split open', ISIN: 'US00EXAMPLE2', 'No. of shares': '40' };
-    const split = { date: '2026-06-01', amount: 0, description: 'Stock split open · Example Inc', type: 'Stock split open', raw, attributes: { tradeType: 'split', units: 40 } };
-    expect(compareRows([split], [], 'imp_20260601_100000_0001')).toEqual([{ key: 'r0', kind: 'added', read: split }]);
-    const { raw: _raw, attributes: _attributes, ...shown } = split;
-    expect(compareRows([split], [t('tx_00000000000000c1', split.date, 0, split.description, 'imp_20260601_100000_0001')], 'imp_20260601_100000_0001')).toEqual([{ key: 'r0', kind: 'same', stored: expect.any(Object) as unknown, read: shown }]);
+    const detail = { type: 'Stock split open', raw, attributes: { tradeType: 'split', units: 40 }, reference: 'REF-1' };
+    const split = { date: '2026-06-01', amount: 0, description: 'Stock split open · Example Inc', type: 'Stock split open', payee: 'Example Inc', balanceAfter: 12.5, detail };
+    const { detail: _detail, ...shown } = split;
+    expect(compareRows([split], [], 'imp_20260601_100000_0001')).toEqual([{ key: 'r0', kind: 'added', read: { ...shown, ...detail } }]);
+    const { payee: _payee, balanceAfter: _balance, ...compared } = shown;
+    expect(compareRows([split], [t('tx_00000000000000c1', split.date, 0, split.description, 'imp_20260601_100000_0001')], 'imp_20260601_100000_0001')).toEqual([{ key: 'r0', kind: 'same', stored: expect.any(Object) as unknown, read: compared }]);
   });
 
   it('pairs rows: the same, read differently, read now only, recorded only', () => {

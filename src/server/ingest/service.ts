@@ -10,6 +10,7 @@ import { CategoryIndex } from '../../shared/categories';
 import { catalogInstitution, findInstitution } from '../../shared/institutions';
 import { today } from '../../shared/dates';
 import { formatMoney } from '../../shared/money';
+import { tidyPlace } from '../../shared/places';
 import { isCancelled, isReinvested, sectionChecks } from '../../shared/review';
 import {
   CsvProfileSchema,
@@ -1595,13 +1596,15 @@ export class ImportService extends EventEmitter {
       } else if (row.kind === 'added' && row.read) {
         const account = this.store.account(section.accountId)!;
         const categoriser = categoriserFor(this.store);
-        const input = { accountId: account.id, description: row.read.description, amount: row.read.amount, date: row.read.date, type: row.read.type };
+        const { date, amount, description, payee, balanceAfter, ...detail } = row.read;
+        const input = { accountId: account.id, description, amount, date, payee, aiPayee: payee, type: detail.type, bankCategory: detail.bankCategory };
         const cat: CategoriseResult = account.companyId ? { payee: fallbackPayeeOf(input) } : categoriser.categorise(input);
+        const place = tidyPlace(detail.merchant);
         let occurrence = 0;
-        let id = transactionId(account.id, row.read.date, row.read.amount, row.read.description, occurrence, `${importId}:reread`);
-        while (this.store.transaction(id)) id = transactionId(account.id, row.read.date, row.read.amount, row.read.description, ++occurrence, `${importId}:reread`);
+        let id = transactionId(account.id, date, amount, description, occurrence, `${importId}:reread`);
+        while (this.store.transaction(id)) id = transactionId(account.id, date, amount, description, ++occurrence, `${importId}:reread`);
         await this.store.addTransactions(
-          [{ id, accountId: account.id, date: row.read.date, amount: row.read.amount, currency: account.currency, description: row.read.description, ...(row.read.type ? { type: row.read.type } : {}), ...(row.read.raw ? { raw: row.read.raw } : {}), ...(row.read.attributes ? { attributes: row.read.attributes } : {}), ...(cat.payee ? { payee: cat.payee } : {}), ...(cat.category ? { category: cat.category } : {}), ...(cat.categorisedBy ? { categorisedBy: cat.categorisedBy } : {}), notes: note, source: { importId, documentId: record.document.id }, createdAt: at }],
+          [{ id, accountId: account.id, date, amount, currency: account.currency, description, ...detail, ...(place ? { place } : {}), ...(balanceAfter !== undefined ? { balanceAfter } : {}), ...(cat.payee ? { payee: cat.payee } : {}), ...(cat.category ? { category: cat.category } : {}), ...(cat.categorisedBy ? { categorisedBy: cat.categorisedBy } : {}), notes: note, source: { importId, documentId: record.document.id }, createdAt: at }],
           `transaction: added from ${record.document.fileName} read again`,
         );
       } else {
