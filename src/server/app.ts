@@ -305,7 +305,7 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
     if (err instanceof ProposalProblems) return c.json({ error: err.message, problems: err.problems }, err.status as 400);
     if (err instanceof DestinationNotApprovedError) return c.json({ error: err.message }, 403);
     if (err instanceof ProviderUnavailableError) return c.json({ error: err.message }, 503);
-    if (err instanceof StoreError) return c.json({ error: err.message }, err.status as 400);
+    if (err instanceof StoreError) return c.json({ error: err.message, ...err.details }, err.status as 400);
     if (err instanceof ZodError) return c.json({ error: err.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') }, 400);
     console.error(`[api] ${c.req.method} ${c.req.path}:`, err);
     return c.json({ error: (err).message || 'Internal error' }, 500);

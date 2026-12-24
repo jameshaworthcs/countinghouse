@@ -24,7 +24,7 @@ import { codingPlace, isLinked } from '../../shared/ledger';
 import { boardMinutes, dividendVouchers, dividendViews, documentHtml, documentText, salaryDividendModel } from '../analytics/director-pack';
 import { autoLinkPatches, bookRulePatches, codingView, companyBookRules, companyLedger, ledgerView, reservesOn } from '../analytics/ledger';
 import { periodAccounts } from '../analytics/period-accounts';
-import { companyVat, vatReturnCsv } from '../analytics/vat-return';
+import { companyVat, filedVatChanges, filedVatChangeText, flatRateJoinWarnings, vatReturnCsv } from '../analytics/vat-return';
 import { companyCorporationTax, ctComputationCsv } from '../analytics/corporation-tax';
 import { accountsIxbrl, companyFiling, filingCsv, filingJson, ixbrlReadiness } from '../analytics/accounts-filing';
 import { formatMoney, toMinor } from '../../shared/money';
@@ -77,11 +77,13 @@ const ApprovalBody = z.object({
   principalActivities: AccountsNotesSchema.shape.principalActivities.unwrap().nullable().optional(),
 });
 const APPROVAL_FIELDS = ['approvalDate', 'signingDirector', 'registeredOffice', 'principalActivities'] as const satisfies readonly (keyof AccountsNotes)[];
+/** The VAT returns filed that the owner says may be moved, by their last days (`true`: every one it would): only then is a change that moves them written. */
+const ConfirmFiled = z.union([z.literal(true), z.array(ISODateSchema).max(500)]).optional();
 /** The schemes a company accounts for VAT by: the one from registration, and each change since (all of them: it replaces the history). */
-const VatSchemeBody = z.object({ scheme: z.enum(VAT_SCHEMES), schemeHistory: z.array(VatSchemeChangeSchema).max(20), /** The books' `updatedAt` it was made against. */ was: TimestampSchema.optional() });
+const VatSchemeBody = z.object({ scheme: z.enum(VAT_SCHEMES), schemeHistory: z.array(VatSchemeChangeSchema).max(20), /** The books' `updatedAt` it was made against. */ was: TimestampSchema.optional(), confirmFiledPeriods: ConfirmFiled });
 const PriorPeriodBody = z.object({ journal: JournalInputSchema.required({ priorPeriodAdjustment: true }) });
 
-const SetupBody = z.object({ books: CompanyBooksSetupSchema, was: TimestampSchema.nullable().optional(), /** The company the page was showing: refused when it is not this one. */ company: SlugSchema.optional() });
+const SetupBody = z.object({ books: CompanyBooksSetupSchema, was: TimestampSchema.nullable().optional(), /** The company the page was showing: refused when it is not this one. */ company: SlugSchema.optional(), confirmFiledPeriods: ConfirmFiled });
 
 export function companyBookRoutes(ctx: AppContext): Hono {
   const app = new Hono();
@@ -136,6 +138,13 @@ export function companyBookRoutes(ctx: AppContext): Hono {
     return c.json(body);
   });
 
+  /** Refuses a change that would move VAT returns filed, naming them, unless each is confirmed: they never drift unsaid. */
+  const keepFiledVat = (before: Company, after: Company, confirmed: z.infer<typeof ConfirmFiled>) => {
+    if (confirmed === true) return;
+    const moved = filedVatChanges(store, before, after, today()).filter((x) => !confirmed?.includes(x.periodEnd));
+    if (moved.length) throw new StoreError(`${filedVatChangeText(before.name, moved)} Confirm it only to put right a scheme recorded wrongly.`, 422, { code: 'filed-vat-periods', filedPeriods: moved });
+  };
+
   /**
    * Keep a company's books here, or change them: its filings stay. What you set is yours: a proposal
    * never replaces it. Built on the company as it is when written (`Store.updateCompany`), so a filing
@@ -144,7 +153,7 @@ export function companyBookRoutes(ctx: AppContext): Hono {
   app.put('/companies/:id/books', async (c) => {
     ownerOnly(c);
     const id = c.req.param('id');
-    const { books, was, company: from } = await readJson(c, SetupBody);
+    const { books, was, company: from, confirmFiledPeriods } = await readJson(c, SetupBody);
     if (from !== undefined && from !== id) throw new StoreError('These books are another company’s: reload the page and make your change again.', 409);
     const name = companyOr404(id).name;
     let updatedAt = '';
@@ -159,7 +168,9 @@ export function companyBookRoutes(ctx: AppContext): Hono {
         const added = addedBooksProblems(company.books, next);
         if (added.length) throw new StoreError(added.join(' '), 422);
         updatedAt = next.updatedAt;
-        return CompanySchema.parse({ ...company, books: next, updatedAt: nowISO() });
+        const changed = CompanySchema.parse({ ...company, books: next, updatedAt: nowISO() });
+        keepFiledVat(company, changed, confirmFiledPeriods);
+        return changed;
       },
       `company: ${name} books`,
     );
@@ -661,6 +672,7 @@ export function companyBookRoutes(ctx: AppContext): Hono {
       scheme: vat?.scheme ?? null,
       schemeHistory: vat?.schemeHistory ?? [],
       now: vat ? vatSchemeOn(vat, now) : null,
+      warnings: flatRateJoinWarnings(store, companyParam(c), now),
       schemes: VAT_SCHEMES.map((id) => ({ id, label: VAT_SCHEME_LABELS[id] })),
       sectors: VAT_FLAT_RATE_SECTORS.map((s) => ({ id: s.id, label: s.label, percent: ruleOn(s.rates, now).percent })),
     });
@@ -668,12 +680,13 @@ export function companyBookRoutes(ctx: AppContext): Hono {
 
   /**
    * Set how it accounts for VAT, whole: the scheme from registration and every change since. A return is
-   * worked out by the scheme of its own period, so a change leaves the returns before it as they were.
+   * worked out by the scheme of its own period, so a change leaves the returns before it as they were; one
+   * that would move a return filed is refused (422, naming each) until `confirmFiledPeriods` names it.
    */
   app.put('/company-books/:companyId/vat/scheme', async (c) => {
     ownerOnly(c);
     const company = companyParam(c);
-    const { scheme, schemeHistory, was } = await readJson(c, VatSchemeBody);
+    const { scheme, schemeHistory, was, confirmFiledPeriods } = await readJson(c, VatSchemeBody);
     let updatedAt = '';
     await store.updateCompany(
       company.id,
@@ -687,11 +700,13 @@ export function companyBookRoutes(ctx: AppContext): Hono {
         const added = addedBooksProblems(books, next);
         if (added.length) throw new StoreError(added.join(' '), 422);
         updatedAt = next.updatedAt;
-        return CompanySchema.parse({ ...current, books: next, updatedAt: nowISO() });
+        const changed = CompanySchema.parse({ ...current, books: next, updatedAt: nowISO() });
+        keepFiledVat(current, changed, confirmFiledPeriods);
+        return changed;
       },
       `company: ${company.name} VAT scheme`,
     );
-    return c.json({ ok: true, updatedAt });
+    return c.json({ ok: true, updatedAt, warnings: flatRateJoinWarnings(store, companyOr404(company.id), today()) });
   });
 
   /** The errors of earlier periods corrected in one (`?period=<its last day>`; absent: the latest ended), with what they did to its opening reserves; null when there are none. */

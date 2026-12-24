@@ -26,6 +26,7 @@ import { Categoriser, isWrapperAccount, linkedPayee, transferLegCategory } from 
 import { addedBooksProblems, booksProblems, FILING_KIND_LABELS, keptWithBooks, lockAfterFiling, withVatSchemesKept } from '../shared/company-books';
 import { codingPlace, codingProblems, companyLinkProblem, journalProblems, ledgerName, linkableCoding, ruleBooksProblems, VAT_TREATMENT_LABELS } from '../shared/ledger';
 import { addDays, diffDays, formatDate, formatSpan, today } from '../shared/dates';
+import { filedVatChanges, filedVatChangeText } from './analytics/vat-return';
 import { formatMoney, fromMinor, isMoney, toMinor } from '../shared/money';
 import { sameTerms, type TermsContent } from '../shared/terms';
 import { AccountSchema, AgreementSchema, BalanceSnapshotSchema, CompanyBooksSchema, CompanyBooksSetupSchema, CompanyFilingSchema, CompanySchema, EarmarkSetupSchema, EmploymentSchema, JournalSchema, POT_EFFECTS, ProposalSchema, TermsSchema, type BooksCoding, type Journal, type Earmarks, type Account, type Agreement, type BalanceSnapshot, type Category, type Company, type CompanyBooks, type CompanyFiling, type Terms, type Employment, type PensionArrangement, type Proposal, type ProposalInput, type ProposalStatus, type ProposedChange, type Provenance, type ReturnEntry, type Rule, type Transaction } from '../shared/schema';
@@ -720,6 +721,9 @@ function simulate(store: Store, changes: ProposedChange[], leaveOut: ReadonlySet
         if (c.was !== was) return { problem: was ? `${company.name}’s books were changed on ${formatDate(was.slice(0, 10))}, after this was proposed: propose against them as they are now.` : `${company.name}’s books are not kept here now: propose them with was: null.` };
         const problems = booksProblems(next);
         if (problems.length) return { problem: problems.join(' ') };
+        // A return filed is not moved by an agent: whoever filed it says so, on the company's own page.
+        const moved = now ? filedVatChanges(store, { ...company, books: now }, { ...company, books: next }, today()) : [];
+        if (moved.length) return { problem: `${filedVatChangeText(company.name, moved)} Only you can confirm that, on its Company page.` };
         const set = { ...next, updatedAt: nowAfter(now?.updatedAt) };
         booksOp(company.id).setup = { books: set, seen: was };
         companyNow.set(company.id, { ...company, books: set });

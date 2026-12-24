@@ -8,6 +8,8 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     readonly code?: string,
+    /** The whole answer, for a refusal that says more than its message. */
+    readonly data?: unknown,
   ) {
     super(message);
   }
@@ -39,7 +41,7 @@ export async function api<T>(path: string, init: { method?: string; body?: Json 
   const data = type.includes('application/json') ? ((await res.json()) as unknown) : await res.text();
   if (!res.ok) {
     const err = data as { error?: string; code?: string };
-    throw new ApiError(err?.error ?? `Request failed (${res.status})`, res.status, err?.code);
+    throw new ApiError(err?.error ?? `Request failed (${res.status})`, res.status, err?.code, data);
   }
   return data as T;
 }

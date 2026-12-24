@@ -5,8 +5,8 @@
 import { ArrowRight, Building2, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import type { CompanyAccountsGroup, CompanyBooksListItem, CompanyBooksResponse } from '../../shared/api';
-import { FILING_KIND_LABELS, VAT_STAGGER_LABELS, formatMonthDay, type CompanyDeadline } from '../../shared/company-books';
+import type { CompanyAccountsGroup, CompanyBooksListItem, CompanyBooksResponse, FiledVatChange } from '../../shared/api';
+import { FILING_KIND_LABELS, VAT_SCHEME_LABELS, VAT_STAGGER_LABELS, formatMonthDay, vatSchemeOn, type CompanyDeadline } from '../../shared/company-books';
 import { formatDate, formatSpan, today } from '../../shared/dates';
 import { DEADLINE_WARN_DAYS } from '../../shared/deadlines';
 import { toMinor, fromMinor } from '../../shared/money';
@@ -491,7 +491,7 @@ function BooksForm({ view, onSaved }: { view: CompanyBooksResponse; onSaved?: ()
   const set = (patch: Partial<Draft>) => setD((x) => ({ ...x, ...patch }));
   const vat = d.vat!;
   const setVat = (patch: Partial<NonNullable<Draft['vat']>>) => set({ vat: { ...vat, ...patch } });
-  const save = useApiMutation(() => api<{ updatedAt: string }>(`/companies/${view.company.id}/books`, { method: 'PUT', body: { books: setupOf(d), was: view.books?.updatedAt ?? null, company: view.company.id } }), {
+  const save = useApiMutation((confirm?: string[]) => api<{ updatedAt: string }>(`/companies/${view.company.id}/books`, { method: 'PUT', body: { books: setupOf(d), was: view.books?.updatedAt ?? null, company: view.company.id, ...(confirm ? { confirmFiledPeriods: confirm } : {}) } }), {
     onSuccess: () => {
       toast({ tone: 'good', text: 'Saved' });
       onSaved?.();
@@ -584,7 +584,7 @@ function BooksForm({ view, onSaved }: { view: CompanyBooksResponse; onSaved?: ()
                   <Input type="date" value={vat.deregisteredOn ?? ''} onChange={(e) => setVat({ deregisteredOn: e.target.value || undefined })} />
                 </Field>
               </div>
-              <p className="text-[12.5px] text-ink-3">Accounting scheme: cash accounting (accrual and flat rate are not supported yet).</p>
+              <p className="text-[12.5px] text-ink-3">{view.books?.vat ? `${VAT_SCHEME_LABELS[vatSchemeOn(view.books.vat, today()).scheme]}. Saving here leaves it as it is.` : 'It is taken to use cash accounting: VAT when paid (VAT Notice 731).'}</p>
               <div className="flex flex-col gap-1.5">
                 <span className="text-[12.5px] font-medium text-ink-2">Returns</span>
                 {vat.schedule.map((s, i) => (
@@ -664,6 +664,11 @@ function BooksForm({ view, onSaved }: { view: CompanyBooksResponse; onSaved?: ()
             </span>
           )}
           {save.error && <span className="text-[12px] text-bad-ink">{save.error.message}</span>}
+          {save.error?.code === 'filed-vat-periods' && (
+            <Button size="sm" loading={save.isPending} onClick={() => save.mutate((save.error?.data as { filedPeriods: FiledVatChange[] }).filedPeriods.map((p) => p.periodEnd))}>
+              Save, and change what those returns are compared with
+            </Button>
+          )}
         </div>
       </div>
     </Card>

@@ -327,24 +327,20 @@ export const vatBasis = (s: Pick<VatSchemeChange, 'scheme' | 'turnoverMethod'>):
 
 /**
  * Where a supply's VAT belongs, by the schemes in force (FORMULAS.md §22, "VAT returns"): the day it is
- * counted on, and the scheme it is worked out by. `taxPoint` is the day it was invoiced (else its
- * payment's), `paid` its payment's:
+ * counted on, and the scheme it is worked out by. `invoiced` is the day it was invoiced (else its
+ * payment's), `paid` its payment's. Its tax point is the earlier: a payment received before the invoice is
+ * itself the tax point, as far as it goes (VATA 1994 s6(4)), a deposit say. So it counts:
  *
  * - at its tax point when the scheme then counts by tax points (standard accounting, or flat rate
  *   turnover by the basic method), so its later payment is not counted again (Notice 731 para 3.1);
  * - else on payment; but not paid when the company moved to counting by tax points, on the last day
- *   before the move, when everything outstanding is accounted for (Notice 731 para 6.4; 733 para 9.6);
- * - paid before it is invoiced: on payment when the scheme then counts payments, else on the day the
- *   coding says it was invoiced.
+ *   before the move, when everything outstanding is accounted for (Notice 731 para 6.4; 733 para 9.6).
  *
  * Made under the Flat Rate Scheme and paid under cash accounting, it keeps the flat rate (733 para 9.6);
  * made under cash accounting and paid under the Flat Rate Scheme, it takes the flat rate (para 9.3).
  */
-export function vatCountedOn(vat: Pick<VatSetup, 'registeredFrom' | 'scheme' | 'schemeHistory'>, taxPoint: ISODate, paid: ISODate): { day: ISODate; scheme: VatSchemeChange; outstanding?: true } {
-  if (taxPoint > paid) {
-    const scheme = vatSchemeOn(vat, paid);
-    return vatBasis(scheme) === 'payment' ? { day: paid, scheme } : { day: taxPoint, scheme: vatSchemeOn(vat, taxPoint) };
-  }
+export function vatCountedOn(vat: Pick<VatSetup, 'registeredFrom' | 'scheme' | 'schemeHistory'>, invoiced: ISODate, paid: ISODate): { day: ISODate; scheme: VatSchemeChange; outstanding?: true } {
+  const taxPoint = invoiced < paid ? invoiced : paid;
   const made = vatSchemeOn(vat, taxPoint);
   if (vatBasis(made) === 'tax-point') return { day: taxPoint, scheme: made };
   const left = schemeRows(vat).find((r) => r.effectiveFrom > taxPoint && r.effectiveFrom <= paid && vatBasis(r) === 'tax-point');
@@ -354,6 +350,14 @@ export function vatCountedOn(vat: Pick<VatSetup, 'registeredFrom' | 'scheme' | '
   }
   const then = vatSchemeOn(vat, paid);
   return { day: paid, scheme: made.scheme === 'flat-rate' && then.scheme === 'cash' ? made : then };
+}
+
+/** The days a company joined the Flat Rate Scheme, with the scheme it left (none: from registration). */
+export function flatRateJoins(vat: Pick<VatSetup, 'registeredFrom' | 'scheme' | 'schemeHistory'>): { on: ISODate; from?: VatScheme }[] {
+  const rows = schemeRows(vat);
+  // A row from the day of registration says more of the first one: it is no change.
+  const steps = rows.filter((r, i) => rows[i + 1]?.effectiveFrom !== r.effectiveFrom);
+  return steps.flatMap((r, i) => (r.scheme === 'flat-rate' && steps[i - 1]?.scheme !== 'flat-rate' ? [{ on: r.effectiveFrom, ...(steps[i - 1] ? { from: steps[i - 1]!.scheme } : {}) }] : []));
 }
 
 /** The Flat Rate Scheme's percentage on a day, in hundredths of a per cent (14.5% is 1450), with how it is made up. */

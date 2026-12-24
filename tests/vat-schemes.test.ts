@@ -8,7 +8,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { CompanyVatResponse, VatBoxKey, VatReturnView } from '../src/shared/api';
 import { companyLedger, type LedgerSource } from '../src/server/analytics/ledger';
-import { companyVat, vatReturnCsv } from '../src/server/analytics/vat-return';
+import { companyVat, filedVatChanges, vatFigures, vatReturnCsv } from '../src/server/analytics/vat-return';
 import { transactionId } from '../src/server/ids';
 import { booksProblems, flatRateOn, flatRateSector, VAT_FLAT_RATE_SECTORS, vatCountedOn, vatSchemeOn, withVatSchemesKept } from '../src/shared/company-books';
 import { codingProblems } from '../src/shared/ledger';
@@ -136,7 +136,9 @@ describe('standard accounting', () => {
     expect(boxes(retOf(src, '2024-09-30'))).toMatchObject({ 1: 100, 4: 0, 6: 500, 7: 0 });
     addsUp(june);
     expect(june).toMatchObject({ scheme: 'standard', ready: true });
-    expect(june.notes.join(' ')).toMatch(/tax point, the day it was invoiced/);
+    expect(june.notes.join(' ')).toMatch(/tax point: the day it was invoiced, or paid if that came first/);
+    // Nothing here is a reverse charge.
+    expect(june.notes.join(' ')).not.toMatch(/reverse charge/);
     expect(vatReturnCsv({ name: 'Example Kiln Ltd' }, june, String)).toContain('Standard accounting');
   });
   it('is what cash accounting is not: the same rows on payment there', () => {
@@ -153,12 +155,18 @@ describe('standard accounting', () => {
     expect(boxes(retOf(paid, '2024-06-30'))).toMatchObject({ 1: 240, 4: 20 });
     expect(boxes(retOf(paid, '2024-09-30'))).toMatchObject({ 1: 0, 4: 0, 6: 0, 7: 0 });
   });
-  it('says when a payment came before the invoice, which is normally the tax point', () => {
-    const src = memory([bank('2024-06-20', 1_200, 'EXAMPLE CLIENT LTD DEPOSIT', { ledger: 'turnover', vat: std(200), invoicedOn: '2024-07-02' })], vatOf('standard'));
-    expect(boxes(retOf(src, '2024-06-30'))).toMatchObject({ 1: 0 });
-    const next = retOf(src, '2024-09-30');
-    expect(boxes(next)).toMatchObject({ 1: 200 });
-    expect(next.notes.join(' ')).toMatch(/before the invoice.*VATA 1994 s6\(4\)/);
+  it('counts a payment made before the invoice on the day it was made, its tax point (VATA 1994 s6(4)), and says so there', () => {
+    // A deposit on 20 June, invoiced on 5 July: June's, never a quarter late.
+    const src = memory([bank('2024-06-20', 1_200, 'EXAMPLE CLIENT LTD DEPOSIT', { ledger: 'turnover', vat: std(200), invoicedOn: '2024-07-05' }), bank('2024-06-21', -600, 'EXAMPLE SUPPLIER LTD', { ledger: 'cost-of-sales', vat: std(-100), invoicedOn: '2024-07-06' })], vatOf('standard'));
+    const june = retOf(src, '2024-06-30');
+    expect(boxes(june)).toMatchObject({ 1: 200, 4: 100, 6: 1_000, 7: 500 });
+    expect(june.notes.join(' ')).toMatch(/A payment received before the invoice.*tax point.*s6\(4\)/);
+    expect(june.notes.join(' ')).toMatch(/Reclaim the VAT here only if the company holds the VAT invoice.*reg 29\(2\)/);
+    expect(boxes(retOf(src, '2024-09-30'))).toMatchObject({ 1: 0, 4: 0, 6: 0, 7: 0 });
+    // Invoiced later in the same quarter, there is nothing to say; and it is never counted on the later day.
+    const same = retOf(memory([bank('2024-06-01', 1_200, 'EXAMPLE CLIENT LTD DEPOSIT', { ledger: 'turnover', vat: std(200), invoicedOn: '2024-06-15' })], vatOf('standard')), '2024-06-30');
+    expect(same.notes.join(' ')).not.toMatch(/before the invoice/);
+    expect(vatCountedOn(vatOf('standard'), '2024-07-05', '2024-06-20').day).toBe('2024-06-20');
   });
   it('leaves a reverse charge on its own tax point, and says nothing of the cash accounting limit', () => {
     const src = memory([bank('2024-08-03', -36, 'EXAMPLE CLOUD INC', { ledger: 'software-hosting', vat: { amount: -7.2, treatment: 'reverse-charge' }, covers: { from: '2024-06-01', to: '2024-06-30' } }), bank('2024-08-04', 1_980_000, 'EXAMPLE CLIENT LTD', { ledger: 'turnover', vat: std(330_000) })], vatOf('standard'));
@@ -392,5 +400,72 @@ describe('a company that changes scheme', () => {
       }),
       { numRuns: 40 },
     );
+  });
+});
+
+describe('a VAT return filed', () => {
+  const rows = [bank('2024-05-10', 1_200, 'EXAMPLE CLIENT LTD', { ledger: 'turnover', vat: std(200), invoicedOn: '2024-05-01' }), bank('2024-07-10', 2_400, 'EXAMPLE CLIENT LTD', { ledger: 'turnover', vat: std(400), invoicedOn: '2024-06-15' })];
+  const cash = memory(rows, vatOf('cash'));
+  const filings = ['2024-06-30', '2024-09-30'].map((periodEnd, i) => ({ id: `fil_${String(i).padStart(12, '0')}`, kind: 'vat' as const, periodEnd, filedOn: '2024-11-01', addedBy: 'owner' as const, figures: vatFigures(retOf(cash, periodEnd).boxes) }));
+  const src = memory(rows, vatOf('cash'), [], { filings });
+  const change = (vat: Vat | undefined, more: Partial<NonNullable<Company['books']>> = {}) => {
+    const now = src.company(CO)!;
+    const { vat: _v, ...rest } = now.books!;
+    return filedVatChanges(src, now, { ...now, books: { ...rest, ...more, ...(vat ? { vat } : {}) } }, '2025-06-01');
+  };
+  it('is moved by a scheme set back over it, each named with what would change', () => {
+    const back = change(vatOf('cash', [flat()]));
+    expect(back.map((c) => [c.periodEnd, c.scheme])).toEqual([['2024-06-30', { before: 'cash', after: 'flat-rate' }], ['2024-09-30', { before: 'cash', after: 'flat-rate' }]]);
+    expect(back[0]!.boxes!.find((b) => b.box === 1)).toEqual({ box: 1, before: 20_000, after: 13_200 });
+    expect(change(vatOf('standard'))).toHaveLength(2);
+    // A period that is no longer one of its own, and no VAT at all.
+    const gone = [{ periodEnd: '2024-06-30', gone: true }, { periodEnd: '2024-09-30', gone: true }];
+    expect(change({ ...vatOf('cash'), registeredFrom: '2024-06-01', schedule: [{ from: '2024-06-01', stagger: 'quarterly-1' }] })[0]).toEqual(gone[0]);
+    expect(change(undefined)).toEqual(gone);
+  });
+  it('is not by a change from after it, nor by one that says nothing of VAT', () => {
+    expect(change(vatOf('cash', [flat({}, '2024-10-01')]))).toEqual([]);
+    expect(change(vatOf('cash'), { tradeStartedOn: '2024-04-01' })).toEqual([]);
+    // Moving to standard accounting brings what was outstanding into the last return before: filed, it would move.
+    const owed = memory([...rows, bank('2024-10-20', 600, 'EXAMPLE CLIENT LTD', { ledger: 'turnover', vat: std(100), invoicedOn: '2024-09-10' })], vatOf('cash'), [], { filings });
+    const now = owed.company(CO)!;
+    expect(filedVatChanges(owed, now, { ...now, books: { ...now.books!, vat: vatOf('cash', [{ effectiveFrom: '2024-10-01', scheme: 'standard' }]) } }, '2025-06-01')).toEqual([{ periodEnd: '2024-09-30', boxes: [{ box: 1, before: 40_000, after: 50_000 }, { box: 3, before: 40_000, after: 50_000 }, { box: 5, before: 40_000, after: 50_000 }, { box: 6, before: 2_000, after: 2_500 }] }]);
+  });
+});
+
+describe('joining the Flat Rate Scheme', () => {
+  const big = [bank('2024-05-10', 180_001.2, 'EXAMPLE CLIENT LTD', { ledger: 'turnover', vat: std(30_000.2) })];
+  const warned = (rows: Transaction[], vat: Vat, period = '2025-03-31') => retOf(memory(rows, vat), period).flatRate!;
+  it('says when turnover in the year before was over £150,000, VAT left out (paras 2.5 and 3.1): only then, and only in the return it joined in', () => {
+    const vat = vatOf('standard', [flat({}, '2025-01-01')]);
+    const f = warned(big, vat);
+    expect(f.joined).toEqual([{ on: '2025-01-01', turnover: 15_000_100, limit: 150_000, over: true }]);
+    expect(f.warnings[0]).toMatch(/£150,001\.00.*£150,000 or less in the next year/);
+    expect(warned(big, vat, '2025-06-30').warnings.join(' ')).not.toMatch(/may join only/);
+    // £180,000 with its VAT is £150,000 without: it may join.
+    const just = warned([bank('2024-05-10', 180_000, 'EXAMPLE CLIENT LTD', { ledger: 'turnover', vat: std(30_000) })], vat);
+    expect(just.joined[0]).toMatchObject({ turnover: 15_000_000, over: false });
+    expect(just.warnings.join(' ')).not.toMatch(/may join only/);
+    // A change of rate within the scheme is no joining.
+    expect(warned(big, vatOf('flat-rate', [flat({}, '2024-04-01'), flat({ flatRateSector: 'printing' }, '2025-01-01')])).joined).toEqual([]);
+  });
+  it('from cash accounting, says what VAT on purchases invoiced before and paid since is not reclaimed', () => {
+    const paidAfter = [bank('2025-01-20', -600, 'EXAMPLE SUPPLIER LTD', { ledger: 'professional-fees', vat: std(-100), invoicedOn: '2024-12-10' }), bank('2025-01-21', -240, 'EXAMPLE SUPPLIER LTD', { ledger: 'professional-fees', vat: std(-40), invoicedOn: '2025-01-05' })];
+    const f = warned(paidAfter, vatOf('cash', [flat({}, '2025-01-01')]));
+    expect(f.warnings.join(' ')).toMatch(/VAT of £100\.00 on purchases invoiced under cash accounting.*not reclaimed.*para/);
+    expect(f.notReclaimed).toBe(14_000);
+    // From standard accounting it was reclaimed on the invoice: nothing to say.
+    expect(warned(paidAfter, vatOf('standard', [flat({}, '2025-01-01')])).warnings.join(' ')).not.toMatch(/invoiced under cash accounting/);
+  });
+  it('leaves the journal of its own gain out of every test of turnover', () => {
+    const rows = [bank('2024-05-10', 229_900, 'EXAMPLE CLIENT LTD', { ledger: 'turnover', vat: std(38_316.67) })];
+    const before = vatOn(memory(rows, vatOf('flat-rate', [flat()])), '2024-12-01', '2024-06-30');
+    const gain = before.ret!.flatRate!.journal!;
+    const after = vatOn(memory(rows, vatOf('flat-rate', [flat()]), [journal(gain.date, gain.memo, gain.lines)]), '2024-12-01', '2024-06-30');
+    expect(after.ret!.flatRate).toMatchObject({ exit: { income: 22_990_000, over: false }, journalPosted: true, difference: before.ret!.flatRate!.difference });
+    expect(after.ret!.leftOut).toEqual([]);
+    expect(after.threshold).toEqual(before.threshold);
+    // A sale in a journal with no VAT said is still a sale left out, and listed.
+    expect(vatOn(memory(rows, vatOf('flat-rate', [flat()]), [journal('2024-06-01', 'A sale owed', [{ ledger: 'debtors:trade', amount: 100 }, { ledger: 'turnover', amount: -100 }])]), '2024-12-01', '2024-06-30').ret!.leftOut).toHaveLength(1);
   });
 });

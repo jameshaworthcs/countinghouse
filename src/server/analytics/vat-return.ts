@@ -8,15 +8,15 @@
 // This is company data: one company's books at a time, served only from its own routes
 // (routes/company-books.ts), never joining a figure of yours (ESLint's allowlist, eslint.config.js).
 
-import type { CompanyVatResponse, FixedAsset, LedgerCheck, LedgerPosting, VatBoxKey, VatBoxLine, VatBoxView, VatCorrectionsView, VatErrorRow, VatFiledComparison, VatFlatRateSegment, VatFlatRateView, VatLeftOut, VatPenaltyView, VatPeriodRow, VatReturnCheck, VatReturnView, VatThresholdView } from '../../shared/api';
-import { flatRateOn, VAT_SCHEME_LABELS, vatBasis, vatCountedOn, vatPeriodsOf, vatSchemeOn, type FlatRate, type VatPeriod } from '../../shared/company-books';
+import type { CompanyVatResponse, FiledVatChange, FixedAsset, LedgerCheck, LedgerPosting, VatBoxKey, VatBoxLine, VatBoxView, VatCorrectionsView, VatErrorRow, VatFiledComparison, VatFlatRateSegment, VatFlatRateView, VatLeftOut, VatPenaltyView, VatPeriodRow, VatReturnCheck, VatReturnView, VatThresholdView } from '../../shared/api';
+import { flatRateJoins, flatRateOn, VAT_SCHEME_LABELS, vatBasis, vatCountedOn, vatPeriodsOf, vatSchemeOn, type FlatRate, type VatPeriod } from '../../shared/company-books';
 import { addDays, addMonths, diffDays, endOfMonth, formatDate, startOfMonth, type ISODate } from '../../shared/dates';
 import { VAT_RETURN_DISCLAIMER } from '../../shared/disclaimers';
 import { ledgerCode, takesVat } from '../../shared/ledger';
 import { formatMoney, fromMinor, mulDivRound, poundsWithoutPence, toMinor } from '../../shared/money';
 import type { Company, CompanyFiling, VatBoxes, VatSchemeChange } from '../../shared/schema';
 import { lastDayOfMonths, ruleOn, VAT_CASH_ACCOUNTING_RULES, VAT_DEREGISTRATION_ASSETS_RULES, VAT_ERROR_CORRECTION_RULES, VAT_FLAT_RATE_RULES, VAT_LATE_PAYMENT_RULES, VAT_PENALTY_POINTS_FROM, VAT_PENALTY_RULES, vatCorrectionDeadline, vatCorrectionMethod, vatFrequencyOf, vatFrequencyOfPeriod, vatPointExpiry, vatReturnDue, vatThresholdsOn } from '../../shared/uk';
-import { companyLedger, sameJournal, type Ledger, type LedgerSource } from './ledger';
+import { companyLedger, sameJournal, sourceWith, type Ledger, type LedgerSource } from './ledger';
 
 /** The nine boxes in order: their key (HMRC's Making Tax Digital names) and what VAT Notice 700/12 calls them. */
 export const VAT_BOX_META: readonly { box: number; key: VatBoxKey; label: string }[] = [
@@ -65,7 +65,7 @@ interface Worked {
   outsideSales: number;
   /** Brought to account by a change of scheme before it was paid, and paid before the invoice its tax point is. */
   outstanding: number;
-  paidFirst: number;
+  paidFirst: { sales: number; purchases: number };
   /** The VAT on VAT itself as the books post it, for what this return counts (pence: output less input). */
   posted: number;
   flat?: FlatWorked;
@@ -83,11 +83,13 @@ interface FlatWorked {
   goods: number;
   /** Fixed assets sold with no asset on the register seen to leave then. */
   unmatchedDisposals: number;
+  /** VAT on purchases invoiced under cash accounting and paid since joining: not reclaimed. */
+  beforeJoining: number;
   abroad: number;
 }
 
-const emptyWorked = (): Worked => ({ box1: 0, box4: 0, box6: 0, box7: 0, lines: { 1: [], 4: [], 6: [], 7: [] }, leftOut: [], sources: new Set(), reverseTax: 0, reverseNet: 0, uncovered: 0, outsideSales: 0, outstanding: 0, paidFirst: 0, posted: 0 });
-const emptyFlat = (): FlatWorked => ({ segments: new Map(), outsideVat: 0, outsideValue: 0, capital: [], notReclaimed: 0, goods: 0, unmatchedDisposals: 0, abroad: 0 });
+const emptyWorked = (): Worked => ({ box1: 0, box4: 0, box6: 0, box7: 0, lines: { 1: [], 4: [], 6: [], 7: [] }, leftOut: [], sources: new Set(), reverseTax: 0, reverseNet: 0, uncovered: 0, outsideSales: 0, outstanding: 0, paidFirst: { sales: 0, purchases: 0 }, posted: 0 });
+const emptyFlat = (): FlatWorked => ({ segments: new Map(), outsideVat: 0, outsideValue: 0, capital: [], notReclaimed: 0, goods: 0, unmatchedDisposals: 0, beforeJoining: 0, abroad: 0 });
 
 /**
  * Codes whose purchases are capital expenditure goods under the Flat Rate Scheme (Notice 733 para 15.1:
@@ -99,6 +101,17 @@ const isCapitalGoods = (code: string): boolean => {
   const asset = ledgerCode(code)?.asset;
   return (asset?.part === 'cost' && asset.class !== 'intangible') || code === 'small-equipment';
 };
+/**
+ * The journals that take a flat rate's gain off the VAT owed (`flatRateView` suggests them), or put a cost
+ * on: VAT against turnover, no VAT treatment on either. They move VAT already in what customers paid from
+ * one code to the other, so they are no supply: not turnover of any test, nor a sale left out of box 6.
+ */
+function gainJournals(postings: readonly LedgerPosting[]): ReadonlySet<string> {
+  const lines = new Map<string, LedgerPosting[]>();
+  for (const p of postings) if (p.source.kind === 'journal') (lines.get(p.source.id) ?? lines.set(p.source.id, []).get(p.source.id)!).push(p);
+  return new Set([...lines].filter(([, l]) => l.every((p) => !p.vat && (p.ledger === 'vat' || p.ledger === 'turnover')) && new Set(l.map((p) => p.ledger)).size === 2).map(([id]) => id));
+}
+
 /** Codes whose purchases could be relevant goods for the limited cost test (para 4.6): materials, and stationery and the like; never services, capital goods, food, or vehicle costs. */
 const MAYBE_RELEVANT_GOODS: ReadonlySet<string> = new Set(['cost-of-sales', 'office-costs', 'stock']);
 
@@ -133,7 +146,7 @@ export interface VatInput {
  * Where each posting's VAT and value belong: the VAT period of the day its rule gives (FORMULAS.md §22,
  * "VAT returns"). By the scheme in force (`vatCountedOn`): under cash accounting the posting's own day,
  * its payment's (VAT Regulations 1995 reg 57; VAT Notice 731 paras 4.4–4.5); under standard accounting
- * its tax point, the day the coding says it was invoiced, else its own (Notice 700 section 14); under
+ * its tax point, the earlier of the day the coding says it was invoiced and its own (VATA 1994 s6(4)); under
  * the Flat Rate Scheme one or the other, by how its turnover is counted. A row of yours paid for the
  * company falls on its day, when you paid the supplier as the company's agent (a judgment: FORMULAS.md
  * §22 gives the cautious alternative of the day the company repays you); a claim under reg 111 in the
@@ -182,9 +195,11 @@ function workOut(postings: readonly LedgerPosting[], periods: readonly VatPeriod
     return at.scheme.scheme !== 'flat-rate' || reclaimable(sourceId, at.day);
   };
   const assetSource = (id: string) => id.split(':').slice(0, 2).join(':');
+  const gains = gainJournals(postings);
+  const joinedFromCash = flatRateJoins(vat).filter((j) => j.from === 'cash').map((j) => j.on);
 
   for (const p of postings) {
-    if (!own(p)) continue;
+    if (!own(p) || (p.source.kind === 'journal' && gains.has(p.source.id))) continue;
     const entry = ledgerCode(p.ledger);
     let day = p.date;
     let counted: VatBoxLine['counted'];
@@ -213,7 +228,8 @@ function workOut(postings: readonly LedgerPosting[], periods: readonly VatPeriod
     if (i < 0) continue;
     const w = out[i]!;
     if (p.vat?.part === 'net' && outstanding) w.outstanding++;
-    if (p.vat?.part === 'net' && day > p.date && scheme) w.paidFirst++;
+    // Paid before it was invoiced: here on its payment, its tax point, though its invoice is in a later period.
+    if (p.vat?.part === 'net' && scheme && vatBasis(scheme) === 'tax-point' && p.invoicedOn && p.invoicedOn > p.date && periodOf(p.invoicedOn) !== i) w.paidFirst[p.vat.side === 'output' ? 'sales' : 'purchases']++;
     if (p.vat?.treatment === 'reverse-charge' && p.vat.part === 'net' && p.source.kind !== 'journal' && !reverse.get(rcKey(p.source))?.covers) w.uncovered++;
     const line = (amount: number): VatBoxLine => ({ postingId: p.id, source: p.source, date: p.date, ...(counted && periodOf(p.date) !== i ? { counted } : {}), ledger: p.ledger, ...(p.vat ? { treatment: p.vat.treatment } : {}), amount, memo: p.memo });
     const add = (box: 1 | 4 | 6 | 7, amount: number) => {
@@ -286,7 +302,10 @@ function workOut(postings: readonly LedgerPosting[], periods: readonly VatPeriod
         add(p.vat.part === 'tax' ? 4 : 7, p.amount);
         if (p.vat.part === 'net' && !supply.reduces && purchases.get(key)?.first.id === p.id) flat.capital.push({ source: p.source, memo: p.memo, gross: purchases.get(key)!.gross, vat: purchases.get(key)!.vat, reclaimed: true });
       } else {
-        if (p.vat.part === 'tax') flat.notReclaimed += p.amount;
+        if (p.vat.part === 'tax') {
+          flat.notReclaimed += p.amount;
+          if (p.invoicedOn && joinedFromCash.some((on) => p.invoicedOn! < on && p.date >= on)) flat.beforeJoining += p.amount;
+        }
         if (p.vat.part === 'net' && isCapitalGoods(supply.ledger) && purchases.get(key)?.first.id === p.id) flat.capital.push({ source: p.source, memo: p.memo, gross: purchases.get(key)!.gross, vat: purchases.get(key)!.vat, reclaimed: false });
       }
       continue;
@@ -358,7 +377,7 @@ function limitedCostShare(yearly: number, p: { start: ISODate; end: ISODate }): 
 }
 
 /** The Flat Rate Scheme's working for a period, with what to look at (Notice 733). */
-function flatRateView(w: Worked, flat: FlatWorked, p: VatPeriod, vat: NonNullable<NonNullable<Company['books']>['vat']>, income: number): VatFlatRateView {
+function flatRateView(w: Worked, flat: FlatWorked, p: VatPeriod, vat: NonNullable<NonNullable<Company['books']>['vat']>, income: number, joins: readonly FlatRateJoin[]): VatFlatRateView {
   const rules = ruleOn(VAT_FLAT_RATE_RULES, p.end);
   const percent = (h: number) => h / 100;
   const segments: VatFlatRateSegment[] = [...flat.segments.values()]
@@ -377,12 +396,13 @@ function flatRateView(w: Worked, flat: FlatWorked, p: VatPeriod, vat: NonNullabl
   const money = (minor: number) => formatMoney(fromMinor(minor));
   const pounds = (n: number) => `£${n.toLocaleString('en-GB')}`;
   const over = income > toMinor(rules.leave);
-  const warnings: string[] = [];
+  const warnings: string[] = joins.filter((j) => j.over && j.on >= p.start && j.on <= p.end).map(joinWarning);
   if (over) warnings.push(`Total income in the 12 months to ${formatDate(p.end)} is ${money(income)}, VAT included: over ${pounds(rules.leave)} at the anniversary of joining, the company must leave the Flat Rate Scheme (VAT Notice 733 para 12.2).`);
   if (below && !flagged) warnings.push(`It may be a limited cost business, which pays ${rules.limitedCostPercent}% whatever its sector: at most ${money(flat.goods)} of what the books show it bought could be relevant goods, under ${flat.goods < two ? `${rules.limitedCostTurnoverPercent}% of its flat rate turnover (${money(two)})` : `this period’s share of ${pounds(rules.limitedCostYearly)} a year (${money(share)})`} (VAT Notice 733 para 4.4). Services, capital goods, food and vehicle costs do not count.`);
   if (!below && flagged && turnover > 0) warnings.push(`It is set as a limited cost business, but up to ${money(flat.goods)} of what it bought could be relevant goods, enough to pass the test this period (VAT Notice 733 para 4.4): check what they were.`);
   if (flat.unmatchedDisposals) warnings.push('A fixed asset sold with VAT is taken as one whose VAT was reclaimed, so the VAT on the sale is accounted for in full outside the scheme (VAT Notice 733 para 15.9): no asset on the register is marked as leaving then. If its VAT was never reclaimed, mark the asset it was, and the sale goes in the flat rate turnover.');
   if (flat.capital.some((c) => c.reclaimed)) warnings.push(`VAT is reclaimed on capital goods bought for ${pounds(rules.capitalGoodsFrom)} or more in one purchase, VAT included. Goods to resell, hire out or use up within a year do not count, nor do services (VAT Notice 733 paras 15.1–15.2).`);
+  if (flat.beforeJoining) warnings.push(`VAT of ${money(flat.beforeJoining)} on purchases invoiced under cash accounting, before the company joined the Flat Rate Scheme, and paid since is not reclaimed: it was not reclaimed before, as they were not paid, and under the scheme the flat rate allows for the VAT on purchases (VAT Notice 733 paras 9.3 and 15.2). Sales made before and paid since bear the flat rate, as the Notice says.`);
   if (flat.abroad) warnings.push('Sales supplied outside the UK are left out of the flat rate turnover (VAT Notice 733 para 6.3), their value before VAT in box 6.');
   const problems = [...flat.segments.values()].some((s) => !s.rate) ? ['The Flat Rate Scheme has no percentage: give its sector, its percentage, or that it is a limited cost business, in the VAT settings.'] : [];
   // What the books hold on VAT for these supplies, less what the return declares: the scheme's gain.
@@ -395,6 +415,7 @@ function flatRateView(w: Worked, flat: FlatWorked, p: VatPeriod, vat: NonNullabl
     outside: { vat: flat.outsideVat, value: flat.outsideValue },
     capitalGoods: flat.capital,
     notReclaimed: flat.notReclaimed,
+    joined: joins.filter((j) => j.on >= p.start && j.on <= p.end).map(({ on, turnover: t, limit, over: o }) => ({ on, turnover: t, limit, over: o })),
     limitedCost: { goods: flat.goods, percentOfTurnover: two, share, below, flagged },
     exit: { income, limit: rules.leave, over },
     difference,
@@ -407,15 +428,47 @@ function flatRateView(w: Worked, flat: FlatWorked, p: VatPeriod, vat: NonNullabl
 /** Total income in a range, VAT included, sales of capital assets left out (Notice 733 para 12.2(a)): by payment, or by tax point under the basic method. */
 function flatRateIncome(postings: readonly LedgerPosting[], opening: ReadonlySet<string>, basis: 'payment' | 'tax-point', from: ISODate, to: ISODate): number {
   let total = 0;
+  const gains = gainJournals(postings);
   const onDisposals = new Set(postings.filter((p) => p.ledger === 'disposals').map((p) => lineKey(p.source)));
   for (const p of postings) {
     if (!(p.source.kind === 'row' || p.source.kind === 'personal' || (p.source.kind === 'journal' && !opening.has(p.source.id)))) continue;
     // Sales with no VAT treatment said count too: they are income, whatever their VAT.
-    if (!(p.vat ? p.vat.side === 'output' && p.vat.treatment !== 'reverse-charge' && p.vat.treatment !== 'outside' : p.ledger === 'turnover') || p.ledger === 'interest-receivable' || onDisposals.has(lineKey(p.source))) continue;
-    const day = basis === 'tax-point' ? (p.invoicedOn ?? p.date) : p.date;
+    if (!(p.vat ? p.vat.side === 'output' && p.vat.treatment !== 'reverse-charge' && p.vat.treatment !== 'outside' : p.ledger === 'turnover') || p.ledger === 'interest-receivable' || onDisposals.has(lineKey(p.source)) || (p.source.kind === 'journal' && gains.has(p.source.id))) continue;
+    const day = basis === 'tax-point' && p.invoicedOn && p.invoicedOn < p.date ? p.invoicedOn : p.date;
     if (day >= from && day <= to) total -= p.amount;
   }
   return total;
+}
+
+/** Joining the Flat Rate Scheme, against its limit: taxable turnover, VAT left out, in the 12 months before (pence). */
+export interface FlatRateJoin {
+  on: ISODate;
+  turnover: number;
+  /** Pounds. */
+  limit: number;
+  over: boolean;
+}
+/**
+ * Each time a company joined the Flat Rate Scheme, with its taxable turnover in the 12 months before, VAT
+ * and capital assets left out, against the limit for joining (Notice 733 paras 2.5 and 3.1). The test is of
+ * the year ahead, so the year behind is a sign of it, never the answer.
+ */
+function flatRateJoiners(postings: readonly LedgerPosting[], opening: ReadonlySet<string>, vat: NonNullable<NonNullable<Company['books']>['vat']>): FlatRateJoin[] {
+  return flatRateJoins(vat).map(({ on }) => {
+    const t = taxableTurnover(postings, opening, addMonths(on, -12), addDays(on, -1));
+    const limit = ruleOn(VAT_FLAT_RATE_RULES, on).join;
+    return { on, turnover: t.sales + t.untreated, limit, over: t.sales + t.untreated > toMinor(limit) };
+  });
+}
+const joinWarning = (j: FlatRateJoin): string =>
+  `Taxable turnover in the 12 months before the company joined the Flat Rate Scheme on ${formatDate(j.on)} was ${formatMoney(fromMinor(j.turnover))}, VAT left out: a business may join only when it expects £${j.limit.toLocaleString('en-GB')} or less in the next year (VAT Notice 733 paras 2.5 and 3.1). Check that it could.`;
+
+/** What to look at in a company's VAT schemes as they are set: joining the Flat Rate Scheme with more turnover than it allows. */
+export function flatRateJoinWarnings(src: LedgerSource, company: Company, today: ISODate): string[] {
+  const vat = company.books?.vat;
+  if (!vat) return [];
+  const opening = new Set(src.companyJournals(company.id).filter((j) => j.opening).map((j) => j.id));
+  return flatRateJoiners(companyLedger(src, company.id, { until: today }).postings, opening, vat).filter((j) => j.over).map(joinWarning);
 }
 
 /** A return's nine boxes from its worked figures (boxes 1–5 pence, 6–9 whole pounds with the pence left out). */
@@ -455,13 +508,8 @@ function checkWhere(c: LedgerCheck): { date?: ISODate; source?: string } {
   return date ? { date } : {};
 }
 
-/**
- * A company's VAT returns from its books (FORMULAS.md §22, "VAT returns"): its VAT periods with their
- * state, the return asked for (or the next to file) with its boxes and working, the errors on returns
- * filed, penalty points information and taxable turnover against the thresholds. Undefined when its
- * books are not kept here.
- */
-export function companyVat({ src, company, today, period: wanted, ledger: given }: VatInput): CompanyVatResponse | undefined {
+/** Every VAT return of a company, worked out once each, oldest first, with what they were worked out from. */
+function returnsOf({ src, company, today, ledger: given }: Omit<VatInput, 'period'>) {
   const books = company.books;
   if (!books) return undefined;
   const ledger = given ?? companyLedger(src, company.id, { until: today });
@@ -469,6 +517,7 @@ export function companyVat({ src, company, today, period: wanted, ledger: given 
   const periods = vatPeriodsOf(books, today);
   const opening = new Set(src.companyJournals(company.id).filter((j) => j.opening).map((j) => j.id));
   const worked = workOut(ledger.postings, periods, opening, vat, ledger.assets);
+  const joins = vat ? flatRateJoiners(ledger.postings, opening, vat) : [];
   const first = books.ledgerFrom ?? books.incorporatedOn;
   const vatFilings = books.filings.filter((f): f is Extract<CompanyFiling, { kind: 'vat' }> => f.kind === 'vat');
 
@@ -512,7 +561,7 @@ export function companyVat({ src, company, today, period: wanted, ledger: given 
     }
     const scheme = vat ? vatSchemeOn(vat, p.end) : undefined;
     const flat = inBooks && vat && (w.flat ?? (scheme?.scheme === 'flat-rate' ? emptyFlat() : undefined));
-    const flatRate = flat && vat ? flatRateView(w, flat, p, vat, flatRateIncome(ledger.postings, opening, vatBasis(scheme!), addDays(addMonths(p.end, -12), 1), p.end)) : undefined;
+    const flatRate = flat && vat ? flatRateView(w, flat, p, vat, flatRateIncome(ledger.postings, opening, vatBasis(scheme!), addDays(addMonths(p.end, -12), 1), p.end), joins) : undefined;
     if (flatRate?.journal && sameJournal(src, company.id, flatRate.journal)) flatRate.journalPosted = true;
     const boxes = inBooks ? boxesOf(w) : boxesOf(emptyWorked());
     const box3 = boxValue(boxes, 'totalVatDue');
@@ -540,13 +589,15 @@ export function companyVat({ src, company, today, period: wanted, ledger: given 
     const notes: string[] = [];
     if (isFirst && w.lines[4]!.some((l) => l.counted === 'reg111' || l.date < p.start)) notes.push('It includes VAT claimed on goods and services bought before registration: treated as input tax of the first return (VAT Regulations 1995 reg 111(3); VAT Notice 731 para 3.2).');
     if (isFinal) notes.push(`The final return after deregistration also accounts for VAT on the stock and assets held then, when VAT on them was or could have been reclaimed and the VAT due on them is over £${ruleOn(VAT_DEREGISTRATION_ASSETS_RULES, p.end).limit.toLocaleString('en-GB')} (VAT Notice 700/11): not worked out here.`);
-    if (w.lines[1]!.some((l) => l.counted === 'tax-point')) notes.push('A reverse charge dated outside the period is in it on its tax point: the end of the period of service it covers when that came before payment, or a year’s end for a continuous supply neither paid nor invoiced (VAT Regulations 1995 reg 82; Notice 700 para 15.12).');
+    if (w.lines[1]!.some((l) => l.counted === 'tax-point' && l.treatment === 'reverse-charge')) notes.push('A reverse charge dated outside the period is in it on its tax point: the end of the period of service it covers when that came before payment, or a year’s end for a continuous supply neither paid nor invoiced (VAT Regulations 1995 reg 82; Notice 700 para 15.12).');
     if (w.uncovered) notes.push(`${w.uncovered === 1 ? 'A reverse charge is' : `${w.uncovered} reverse charges are`} taken on the day paid, with no period said for the service: if the service ended before it was paid, its tax point was then (reg 82), perhaps in an earlier return. Say the period it covers on the coding.`);
     if (w.outsideSales) notes.push(`${w.outsideSales === 1 ? 'A sale' : `${w.outsideSales} sales`} on Sales coded outside the scope ${w.outsideSales === 1 ? 'is' : 'are'} counted in box 6 as supplied outside the UK, as the books read that before the treatment existed: code ${w.outsideSales === 1 ? 'it' : 'them'} “Supplied outside the UK”, or, if not a supply at all, move ${w.outsideSales === 1 ? 'it' : 'them'} off Sales.`);
     if (isFirst && w.lines[7]!.some((l) => l.counted === 'reg111')) notes.push('The amounts of those purchases are in box 7 beside their VAT in box 4: the VAT is treated as this return’s input tax.');
-    if (inBooks && scheme && vatBasis(scheme) === 'tax-point') notes.push(`${scheme.scheme === 'standard' ? 'Under standard accounting' : 'With turnover by tax point'}, a sale${scheme.scheme === 'standard' ? ' or a purchase' : ''} counts on its tax point, the day it was invoiced (VAT Notice 700 section 14). One not paid yet is here only once the books have it: a journal on its invoice’s day against trade debtors or creditors, or its payment with the day it was invoiced.`);
+    if (inBooks && scheme && vatBasis(scheme) === 'tax-point') notes.push(`${scheme.scheme === 'standard' ? 'Under standard accounting' : 'With turnover by tax point'}, a sale${scheme.scheme === 'standard' ? ' or a purchase' : ''} counts on its tax point: the day it was invoiced, or paid if that came first (VATA 1994 s6(4); VAT Notice 700 section 14). One not paid yet is here only once the books have it: a journal on its invoice’s day against trade debtors or creditors, or its payment with the day it was invoiced.`);
     if (w.outstanding) notes.push(`${w.outstanding === 1 ? 'A supply' : `${w.outstanding} supplies`} not paid when the company stopped counting VAT by payments ${w.outstanding === 1 ? 'is' : 'are'} accounted for here, on the last day before the change (VAT Notice 731 para 6.4; 733 para 9.6). The further 6 months Notice 731 allows is not worked out.`);
-    if (w.paidFirst) notes.push(`${w.paidFirst === 1 ? 'A payment' : `${w.paidFirst} payments`} made before the invoice ${w.paidFirst === 1 ? 'is' : 'are'} here on the invoice’s day, as coded: a payment before the supply is normally its tax point (VATA 1994 s6(4)), so check the day given.`);
+    const { sales: early, purchases: earlyPaid } = w.paidFirst;
+    if (early) notes.push(`${early === 1 ? 'A payment received' : `${early} payments received`} before the invoice, which is in a later period, ${early === 1 ? 'is' : 'are'} in this return: being paid first is the tax point, for the amount paid (VATA 1994 s6(4)).`);
+    if (earlyPaid) notes.push(`${earlyPaid === 1 ? 'A purchase' : `${earlyPaid} purchases`} paid for before the invoice, which is in a later period, ${earlyPaid === 1 ? 'is' : 'are'} in this return, on the day paid (VATA 1994 s6(4)). Reclaim the VAT here only if the company holds the VAT invoice when it makes the return (VAT Regulations 1995 reg 29(2)); else in the return for the period it has it.`);
     if (flatRate) notes.push(...flatRate.problems, ...flatRate.warnings);
     let filed: VatFiledComparison | undefined;
     // Only a period the books cover whole is compared: part of one would differ by what is not in them.
@@ -555,6 +606,21 @@ export function companyVat({ src, company, today, period: wanted, ledger: given 
     const latePayment = box3 > box4 && p.start >= VAT_PENALTY_POINTS_FROM ? latePaymentOf(due, box3 - box4) : undefined;
     return { period: row, boxes, direction: box3 > box4 ? 'pay' : box3 < box4 ? 'reclaim' : 'nil', inBooks, checks, ready, leftOut: inBooks ? w.leftOut : [], notes, scheme: scheme?.scheme ?? 'cash', ...(flatRate ? { flatRate } : {}), ...(filed ? { filed } : {}), ...(latePayment ? { latePayment } : {}) };
   });
+
+  return { books, ledger, vat, periods, opening, vatFilings, views };
+}
+
+/**
+ * A company's VAT returns from its books (FORMULAS.md §22, "VAT returns"): its VAT periods with their
+ * state, the return asked for (or the next to file) with its boxes and working, the errors on returns
+ * filed, penalty points information and taxable turnover against the thresholds. Undefined when its
+ * books are not kept here.
+ */
+export function companyVat({ period: wanted, ...input }: VatInput): CompanyVatResponse | undefined {
+  const worked = returnsOf(input);
+  if (!worked) return undefined;
+  const { company, today } = input;
+  const { books, ledger, vat, periods, opening, vatFilings, views } = worked;
 
   // The return to file next: the earliest ended and not filed (that the books reach, and not settled
   // before they were kept here), else the one running.
@@ -719,8 +785,9 @@ function penalties(views: readonly VatReturnView[], schedule: NonNullable<NonNul
  */
 export function taxableTurnover(postings: readonly LedgerPosting[], opening: ReadonlySet<string>, from: ISODate, to: ISODate): VatThresholdView['parts'] & { capital: number } {
   const parts = { sales: 0, untreated: 0, reverseCharge: 0, capital: 0 };
+  const gains = gainJournals(postings);
   for (const p of postings) {
-    if (p.date < from || p.date > to) continue;
+    if (p.date < from || p.date > to || (p.source.kind === 'journal' && gains.has(p.source.id))) continue;
     if (!(p.source.kind === 'row' || p.source.kind === 'personal' || (p.source.kind === 'journal' && !opening.has(p.source.id)))) continue;
     const entry = ledgerCode(p.ledger);
     if (p.vat?.treatment === 'reverse-charge' && p.vat.part === 'net') {
@@ -797,4 +864,40 @@ export function vatReturnCsv(company: Pick<Company, 'name'>, ret: VatReturnView,
   lines.push(cell('Boxes 1 to 5 are in pounds and pence; boxes 6 to 9 in whole pounds, the pence left out. Boxes 2, 8 and 9 (goods between Northern Ireland and the EU) are not supported here.'));
   lines.push('', cell(VAT_RETURN_DISCLAIMER));
   return lines.join('\n') + '\n';
+}
+
+// ─── Returns filed, when a company's books change ─────────────────────────────────────────────────────
+
+/**
+ * The VAT returns filed that a change to a company's books would move: each whose period would be worked
+ * out by another scheme, whose boxes would come out differently, or whose period would no longer be one of
+ * the company's. A return filed is a record: what it was worked out by never changes under it unsaid, or
+ * the difference would be offered as an error to correct on the next (FORMULAS.md §22, "Schemes").
+ */
+export function filedVatChanges(src: LedgerSource, before: Company, after: Company, today: ISODate): FiledVatChange[] {
+  const filed = (before.books?.filings ?? []).filter((f) => f.kind === 'vat');
+  if (!filed.length) return [];
+  const of = (company: Company) => {
+    const views = returnsOf({ src: sourceWith(src, { company }), company, today })?.views ?? [];
+    return new Map(views.map((v) => [v.period.end, { start: v.period.start, scheme: v.scheme, boxes: v.boxes }]));
+  };
+  const [was, now] = [of(before), of(after)];
+  return filed.flatMap((f): FiledVatChange[] => {
+    const [a, b] = [was.get(f.periodEnd), now.get(f.periodEnd)];
+    if (!a) return [];
+    if (!b || a.start !== b.start) return [{ periodEnd: f.periodEnd, gone: true }];
+    const boxes = a.boxes.flatMap((x, i) => (x.value === b.boxes[i]!.value ? [] : [{ box: x.box, before: x.value, after: b.boxes[i]!.value }]));
+    if (a.scheme === b.scheme && !boxes.length) return [];
+    return [{ periodEnd: f.periodEnd, ...(a.scheme === b.scheme ? {} : { scheme: { before: a.scheme, after: b.scheme } }), ...(boxes.length ? { boxes } : {}) }];
+  });
+}
+
+/** Those changes in words, for a refusal. */
+export function filedVatChangeText(name: string, changes: readonly FiledVatChange[]): string {
+  const each = changes.map((c) => {
+    if (c.gone) return `the return to ${formatDate(c.periodEnd)} would no longer be for one of its VAT periods`;
+    const said = [...(c.scheme ? [`${VAT_SCHEME_LABELS[c.scheme.before].split(':')[0]} would become ${VAT_SCHEME_LABELS[c.scheme.after].split(':')[0]}`] : []), ...(c.boxes ?? []).filter((b) => b.box === 1 || b.box === 4).map((b) => `box ${b.box} ${formatMoney(fromMinor(b.before))} would become ${formatMoney(fromMinor(b.after))}`)];
+    return `the return to ${formatDate(c.periodEnd)}${said.length ? `: ${said.join(', ')}` : ' (boxes 6 to 9)'}`;
+  });
+  return `This would change what ${name}’s VAT returns already filed are worked out from: ${each.join('; ')}. What was filed was right under the scheme it was filed by, so a change of scheme starts after the last return filed.`;
 }

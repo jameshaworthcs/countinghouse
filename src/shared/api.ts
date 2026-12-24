@@ -2174,6 +2174,8 @@ export interface VatFlatRateView {
   capitalGoods: { source: LedgerPosting['source']; memo: string; gross: number; vat: number; reclaimed: boolean }[];
   /** Input VAT on everything else bought, which the flat rate already allows for. */
   notReclaimed: number;
+  /** Joining the scheme in this period: taxable turnover in the 12 months before, VAT left out (pence), against the limit for joining (pounds; paras 2.5 and 3.1). */
+  joined: { on: string; turnover: number; limit: number; over: boolean }[];
   /** The limited cost test (para 4.4): the most the books could count as relevant goods, against 2% of turnover and the period's share of £1,000 a year. */
   limitedCost: { goods: number; percentOfTurnover: number; share: number; below: boolean; flagged: boolean };
   /** Income in the 12 months to the period's end, VAT included and capital assets left out, against the limit for leaving (para 12.2). */
@@ -2186,6 +2188,18 @@ export interface VatFlatRateView {
   warnings: string[];
   /** What stops the return being worked out (no percentage set). */
   problems: string[];
+}
+
+/**
+ * A VAT return filed that a change to a company's books would move (422, `code: "filed-vat-periods"`,
+ * `filedPeriods`), unless it is confirmed: its scheme, its boxes as the books work them out (pence for 1 to
+ * 5, whole pounds for 6 to 9), or that its period would be gone.
+ */
+export interface FiledVatChange {
+  periodEnd: string;
+  scheme?: { before: VatScheme; after: VatScheme };
+  boxes?: { box: number; before: number; after: number }[];
+  gone?: true;
 }
 
 /** What stops a VAT return being ready to file. */

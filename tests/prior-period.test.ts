@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { CompanyAccountsResponse, PriorPeriodAdjustmentsView } from '../src/shared/api';
+import type { CompanyAccountsResponse, PriorPeriodAdjustmentsView, FiledVatChange } from '../src/shared/api';
 import { accountsIxbrl, companyFiling, filingLines } from '../src/server/analytics/accounts-filing';
 import { BalanceEngine } from '../src/server/analytics/balances';
 import { companyCorporationTax } from '../src/server/analytics/corporation-tax';
@@ -274,5 +274,72 @@ describe('through the app', () => {
     expect((await call('PUT', scheme, { scheme: 'cash', schemeHistory: [] }, { authorization: `Bearer ${token}` })).status).toBe(403);
     expect((await call('PUT', scheme, { scheme: 'cash', schemeHistory: [] })).status).toBe(200);
     expect(app.ctx.store.company(CO)!.books!.vat!.schemeHistory).toBeUndefined();
+  });
+
+  it('never moves a VAT return filed unsaid: not by the schemes, the settings or a proposal, until the owner confirms each', async () => {
+    const { store } = app.ctx;
+    const was = store.company(CO)!;
+    const vat = { registeredFrom: '2025-01-01', scheme: 'cash' as const, schedule: [{ from: '2025-01-01', stagger: 'quarterly-1' as const }] };
+    const row: Transaction = { ...tx('2025-02-20', 1_200, 'EXAMPLE CLIENT LTD INV 4', 'turnover'), books: { ledger: 'turnover', vat: { amount: 200, treatment: 'standard' }, setBy: 'user' } };
+    await store.addTransactions([row], 'test');
+    const filing: CompanyFiling = { id: 'fil_00000000000b', kind: 'vat', periodStart: '2025-01-01', periodEnd: '2025-03-31', filedOn: '2025-05-01', figures: { vatDueSales: 200, vatDueAcquisitions: 0, totalVatDue: 200, vatReclaimedCurrPeriod: 0, netVatDue: 200, totalValueSalesExVAT: 1_000, totalValuePurchasesExVAT: 0, totalValueGoodsSuppliedExVAT: 0, totalAcquisitionsExVAT: 0 }, addedBy: 'owner' };
+    const books = { ...was.books!, vat, filings: [...was.books!.filings, filing] };
+    await store.updateCompany(CO, (c) => ({ ...c!, books }), 'test');
+    const scheme = `/api/company-books/${CO}/vat/scheme`;
+    const kept = () => store.company(CO)!.books!.vat;
+    const flat = [{ effectiveFrom: '2025-01-01', scheme: 'flat-rate', flatRateSector: 'photography' }];
+
+    // The schemes: refused, naming the return, its scheme and its boxes; nothing written.
+    const refused = await call('PUT', scheme, { scheme: 'cash', schemeHistory: flat });
+    expect(refused.status).toBe(422);
+    const body = (await refused.json()) as { error: string; code: string; filedPeriods: FiledVatChange[] };
+    expect(body).toMatchObject({ code: 'filed-vat-periods', filedPeriods: [{ periodEnd: '2025-03-31', scheme: { before: 'cash', after: 'flat-rate' } }] });
+    expect(body.filedPeriods[0]!.boxes!.find((b) => b.box === 1)).toEqual({ box: 1, before: 20_000, after: 13_200 });
+    expect(body.error).toMatch(/return to 31 Mar 2025: Cash accounting would become Flat Rate Scheme, box 1 £200\.00 would become £132\.00/);
+    expect(kept()).toEqual(vat);
+    // Confirming another period is not confirming this one.
+    expect((await call('PUT', scheme, { scheme: 'cash', schemeHistory: flat, confirmFiledPeriods: ['2025-06-30'] })).status).toBe(422);
+    // One from after the return is nobody's to confirm.
+    expect((await call('PUT', scheme, { scheme: 'cash', schemeHistory: [{ ...flat[0], effectiveFrom: '2025-04-01' }] })).status).toBe(200);
+    expect((await call('PUT', scheme, { scheme: 'cash', schemeHistory: [] })).status).toBe(200);
+
+    // The settings: registered from a later day, the return would be for no VAT period of its own. Quarters
+    // that end in other months leave it as it is: a return filed keeps its own days.
+    const { incorporatedOn, accountingReferenceDate, tradeStartedOn } = books;
+    const setup = { incorporatedOn, accountingReferenceDate, tradeStartedOn, periods: [], ctPeriods: [], lockedThrough: '2024-12-31' };
+    expect((await call('PUT', `/api/companies/${CO}/books`, { books: { ...setup, vat: { ...vat, schedule: [{ from: '2025-01-01', stagger: 'quarterly-2' as const }] } } })).status).toBe(200);
+    const moved = { ...setup, vat: { ...vat, registeredFrom: '2025-02-01', schedule: [{ from: '2025-02-01', stagger: 'quarterly-1' as const }] } };
+    const settings = await call('PUT', `/api/companies/${CO}/books`, { books: moved });
+    expect(settings.status).toBe(422);
+    expect(((await settings.json()) as { filedPeriods: FiledVatChange[] }).filedPeriods).toEqual([{ periodEnd: '2025-03-31', gone: true }]);
+    expect((await call('PUT', `/api/companies/${CO}/books`, { books: { ...setup, vat } })).status).toBe(200);
+
+    // An agent's proposal cannot, over books an agent set.
+    await store.updateCompany(CO, (c) => ({ ...c!, books: { ...c!.books!, setBy: 'agent' } }), 'test');
+    const { token } = await app.ctx.tokens.create({ name: 'Fixer', scopes: ['records'], days: 7 });
+    const propose = (books: object) => call('POST', '/api/proposals', { title: 'VAT', summary: 'Its VAT.', changes: [{ kind: 'set_company_books', why: 'Its certificate.', company: CO, books, was: store.company(CO)!.books!.updatedAt }] }, { authorization: `Bearer ${token}` });
+    const proposed = await propose({ ...setup, vat: { ...vat, schemeHistory: flat } });
+    expect(proposed.status).toBe(422);
+    expect(JSON.stringify(await proposed.json())).toMatch(/return to 31 Mar 2025.*Only you can confirm that/);
+
+    // Confirmed, by the period or for all, it is written.
+    expect((await call('PUT', scheme, { scheme: 'cash', schemeHistory: flat, confirmFiledPeriods: ['2025-03-31'] })).status).toBe(200);
+    expect(kept()!.schemeHistory).toEqual(flat);
+    expect((await call('PUT', scheme, { scheme: 'cash', schemeHistory: [], confirmFiledPeriods: true })).status).toBe(200);
+    await store.updateCompany(CO, () => was, 'test');
+  });
+
+  it('warns on setting a flat rate with more turnover than joining it allows', async () => {
+    const { store } = app.ctx;
+    const was = store.company(CO)!;
+    await store.updateCompany(CO, (c) => ({ ...c!, books: { ...c!.books!, vat: { registeredFrom: '2025-01-01', scheme: 'standard', schedule: [{ from: '2025-01-01', stagger: 'quarterly-1' }] } } }), 'test');
+    const big: Transaction = { ...tx('2025-03-20', 180_006, 'EXAMPLE CLIENT LTD INV 5', 'turnover'), books: { ledger: 'turnover', vat: { amount: 30_001, treatment: 'standard' }, setBy: 'user' } };
+    await store.addTransactions([big], 'test');
+    const scheme = `/api/company-books/${CO}/vat/scheme`;
+    const set = await call('PUT', scheme, { scheme: 'standard', schemeHistory: [{ effectiveFrom: '2025-07-01', scheme: 'flat-rate', flatRateSector: 'photography' }] });
+    expect(set.status).toBe(200);
+    expect(((await set.json()) as { warnings: string[] }).warnings).toEqual([expect.stringMatching(/joined the Flat Rate Scheme on 1 Jul 2025.*£150,000 or less/)]);
+    expect(((await (await call('GET', scheme)).json()) as { warnings: string[] }).warnings).toHaveLength(1);
+    await store.updateCompany(CO, () => was, 'test');
   });
 });
