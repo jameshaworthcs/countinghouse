@@ -411,6 +411,21 @@ describe('2027/28: the order of the personal allowance, and property income', ()
     // Moving the allowance off pay to keep interest within the savings allowance still works to 2026/27 (ITA 2007 s25(2)).
     expect(on(2026, { nonSavings: { employment: 50_070 }, savings: 700, dividends: 0 }).incomeTaxCharged).toBe(7540);
     expect(on(2027, { nonSavings: { employment: 50_070 }, savings: 700, dividends: 0 }).allowanceUsed.savings).toBe(0);
+    // Just above the higher-rate threshold with band extension: setting PA on interest down to the £500 PSA saves £49.98.
+    const bandEdge = computeTax({ ty: taxYear(2026), nonSavings: { employment: 53_546 }, savings: 1973.9, dividends: 0, bandExtension: { reliefAtSource: 5000 } });
+    expect(bandEdge.incomeTaxCharged).toBe(8489.98);
+    expect(bandEdge.allowanceUsed.savings).toBe(1473.9);
+  });
+
+  it('to 2026/27, no split of the personal allowance leaves less tax than the one chosen (ITA 2007 s25(2))', () => {
+    fc.assert(
+      fc.property(people, fc.constantFrom(2025, 2026), fc.integer({ min: 0, max: 12_570 }), fc.integer({ min: 0, max: 12_570 }), (i, year, toNs, toSv) => {
+        const input = inputOf(year, i);
+        const r = computeTax(input);
+        expect(r.incomeTaxCharged).toBeLessThanOrEqual(taxForAllowanceSplit(input, toNs, toSv) + 0.05);
+      }),
+      { numRuns: 1500 },
+    );
   });
 
   it('a Scottish taxpayer’s rent stays with their pay at the Scottish rates: the UK property rates are not Scotland’s', () => {

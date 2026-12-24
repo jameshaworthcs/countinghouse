@@ -322,9 +322,14 @@ function allocateFreely(ty: TaxYear, scottish: boolean, ns: number, sv: number, 
   const nsMax = Math.min(used, ns);
   const nsMin = clamp0(used - sv - dv);
   const nsPoints = new Set<number>([nsMax, nsMin]);
-  const limits = [0, srb, basic, higher, basic - psa, basic - sv, basic - sv - da, ...(scottish && p.scottishBands ? p.scottishBands.flatMap((b, i) => (b.upTo === null ? [] : [minor(b.upTo) + (i === 0 ? 0 : extension)])) : [])];
+  const limits = [0, srb, basic, higher, basic - psa, basic - sv, basic - sv - da, basic - psa - da, srb - sv, srb - sv + psa, ...(scottish && p.scottishBands ? p.scottishBands.flatMap((b, i) => (b.upTo === null ? [] : [minor(b.upTo) + (i === 0 ? 0 : extension)])) : [])];
   for (const k of limits) {
     const a = ns - k;
+    if (a > nsMin && a < nsMax) nsPoints.add(a);
+  }
+  // Points where the allowance left for savings and dividends lands exactly on their 0% bands (e.g. paSv = sv - psa).
+  for (const r of [sv, sv - psa, dv, dv - da, sv + dv - da, sv - psa + dv - da]) {
+    const a = used - r;
     if (a > nsMin && a < nsMax) nsPoints.add(a);
   }
   let best: Allocated | null = null;
