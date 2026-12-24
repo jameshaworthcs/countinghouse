@@ -379,13 +379,21 @@ export class AskService extends EventEmitter {
       running.abort.abort(new Error(`Stopped by ${actorName(actor)}`));
       return c;
     }
-    const t = c.turns.find((x) => x.id === turnId && x.status === 'queued');
+    const t = c.turns.find((x) => x.id === turnId && x.status === 'queued' && !this.ending.has(x));
     if (!t) throw new StoreError('Nothing to stop: that question is not waiting or being answered.', 409);
     this.queue = this.queue.filter((q) => q.turnId !== t.id);
-    Object.assign(t, { status: 'cancelled', stoppedBy: actorName(actor), finishedAt: nowISO() });
+    t.stoppedBy = actorName(actor);
+    // As an answer is: on disk before anyone is told it is over.
+    const done = { status: 'cancelled' as const, finishedAt: nowISO() };
+    this.ending.set(t, done);
     this.audit?.record({ category: 'session', action: 'ask.cancel', actor, summary: `Question taken back before it was answered: ${t.question.slice(0, 120)}`, targets: [c.id, t.id] });
-    await this.save(c);
-    this.changed(c, t);
+    try {
+      await this.save(c);
+    } finally {
+      Object.assign(t, done);
+      this.ending.delete(t);
+      this.changed(c, t);
+    }
     return c;
   }
 
@@ -394,7 +402,7 @@ export class AskService extends EventEmitter {
     const c = this.conversations.get(conversationId);
     if (!c) throw new StoreError('No such conversation.', 404);
     if (this.running?.conversationId === conversationId) await this.cancel(conversationId, undefined, actor);
-    for (const t of c.turns.filter((x) => x.status === 'queued')) await this.cancel(conversationId, t.id, actor);
+    for (const t of c.turns.filter((x) => x.status === 'queued' && !this.ending.has(x))) await this.cancel(conversationId, t.id, actor);
     c.hidden = { at: nowISO(), by: actorName(actor) };
     await this.save(c);
     this.changed(c);
@@ -487,7 +495,8 @@ export class AskService extends EventEmitter {
     if (!next) return;
     const c = this.conversations.get(next.conversationId);
     const t = c?.turns.find((x) => x.id === next.turnId);
-    if (!c || !t || t.status !== 'queued') return this.pump();
+    // One taken back while it was still being saved is not begun.
+    if (!c || !t || t.status !== 'queued' || this.ending.has(t)) return this.pump();
     const abort = new AbortController();
     this.running = { conversationId: c.id, turnId: t.id, abort };
     void this.answer(c, t, abort.signal).finally(() => {

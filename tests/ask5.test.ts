@@ -3,6 +3,7 @@
 // never names an identifier or a company's books; and the app itself says what an answer must carry: the
 // Self Assessment disclaimer, and that a projection is one. The demo's invented data only; no model.
 
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openDemo, type Demo } from '../eval/demo';
@@ -390,6 +391,43 @@ describe('through Ask itself', () => {
     expect(again.get(id)!.turns.map((t) => [t.status, t.error, Boolean(t.answer), t.feedback?.note])).toEqual([['answered', undefined, true, 'An example note'], ['answered', undefined, true, undefined]]);
     for (const s of [service, again]) s.stop();
     sessions.stop();
+  });
+
+  it('a question taken back is said to be over only once that is on disk, and is never begun', async () => {
+    let asked = 0;
+    const provider = scripted(scriptedMeta(), async () => {
+      asked++;
+      await new Promise((r) => setTimeout(r, 30));
+      return askAnswer('Fine.', []);
+    });
+    await useModel(demo, 'ask', provider, { model: 'script' });
+    const workDir = path.join(demo.dir, 'work-taken-back');
+    const sessions = new SessionLog(workDir);
+    await sessions.init({ sweep: false });
+    const service = new AskService(demo.store, demo.analytics, { ...demo.config, workDir }, sessions, undefined, only(provider));
+    await service.init({ sweep: false });
+    try {
+      const { id } = await service.start({ question: 'What is in my accounts?' });
+      const turn = (await service.ask(id, { question: 'And what else is there?' })).turns[1]!;
+      const onDisk = () => (JSON.parse(readFileSync(path.join(workDir, 'ask', `${id}.json`), 'utf8')) as { turns: { status: string; finishedAt?: string }[] }).turns[1]!;
+      const back = service.cancel(id, turn.id);
+      expect([turn.status, onDisk().status]).toEqual(['queued', 'queued']);
+      // Twice is refused, not counted twice.
+      await expect(service.cancel(id, turn.id)).rejects.toMatchObject({ status: 409 });
+      await back;
+      expect([turn.status, onDisk().status, onDisk().finishedAt]).toEqual(['cancelled', 'cancelled', turn.finishedAt]);
+      // One taken back while it is still being saved for the first time.
+      const third = service.ask(id, { question: 'And one more thing?' });
+      while (service.get(id)!.turns.length < 3) await new Promise((r) => setImmediate(r));
+      await service.cancel(id, service.get(id)!.turns[2]!.id);
+      await third;
+      while (service.get(id)!.turns.some((t) => ['queued', 'running'].includes(t.status))) await new Promise((r) => setTimeout(r, 5));
+      expect(service.get(id)!.turns.map((t) => t.status)).toEqual(['answered', 'cancelled', 'cancelled']);
+      expect(asked).toBe(1);
+    } finally {
+      service.stop();
+      sessions.stop();
+    }
   });
 
   it('is there when the call failed, or the model says it cannot answer', async () => {
