@@ -148,6 +148,28 @@ describe('after the last valuation', () => {
     expect(on(engineOf({ ...base, research, rows: [row(day(2), 1000, 'Sale of units', whole), row(day(3), -1000, 'Withdrawal', { category: 'withdrawal' })] }), 4)).toMatchObject({ value: 600, estimated: false });
   });
 
+  it('a sale of more units than are held ends the estimate from its day too, a day’s trades and all counted', () => {
+    const research = [prices('alpha', [[D0, 100], [day(1), 100], [day(4), 110]]), prices('beta', [[D0, 25], [day(1), 25], [day(4), 25]])];
+    const from = (...rows: Transaction[]) => engineOf({ ...base, research, rows });
+    const valued = { value: 1600, gbp: 1600, estimated: false, basis: { date: D0, kind: 'balance' } };
+    for (const rows of [
+      [trade(day(2), 'sell', 'alpha', 25, 2500)],
+      // By the second sale, and with more bought between.
+      [trade(day(1), 'sell', 'alpha', 6, 600), trade(day(2), 'sell', 'alpha', 6, 600)],
+      [trade(day(1), 'buy', 'alpha', 2, 200), trade(day(2), 'sell', 'alpha', 12.5, 1250)],
+      // Of a fund bought since: 1 unit in, 5 out.
+      [trade(day(1), 'buy', 'gamma', 1, 100), trade(day(2), 'sell', 'gamma', 5, 500)],
+    ]) {
+      const e = from(...rows);
+      expect(on(e, 1), rows[0]!.description).toMatchObject({ value: 1600, estimated: true });
+      expect(on(e, 4), rows[0]!.description).toEqual(valued);
+    }
+    // All of it, to a rounding, is followed; so is a sale the day more was bought, whichever comes first.
+    expect(on(from(trade(day(2), 'sell', 'alpha', 10.000001, 1000)), 4)).toMatchObject({ value: 1600, estimated: true });
+    expect(on(from(trade(day(2), 'sell', 'alpha', 12, 1200), trade(day(2), 'buy', 'alpha', 2, 200)), 4)).toMatchObject({ value: 1600, estimated: true });
+    expect(on(from(trade(day(2), 'sell', 'gamma', 3, 300), trade(day(2), 'buy', 'gamma', 3, 300)), 4)).toMatchObject({ value: 1700, estimated: true });
+  });
+
   it('a purchase that gives no units is worth what it cost, and selling it again sells nothing of the rest', () => {
     const research = [prices('alpha', [[D0, 100], [day(4), 110]]), prices('beta', [[D0, 25], [day(4), 25]])];
     const from = (...rows: Transaction[]) => on(engineOf({ ...base, research, rows }), 4);

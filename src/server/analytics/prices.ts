@@ -320,9 +320,9 @@ function brokenFrom(points: readonly PricePoint[], price: number): ISODate | und
  *
  * which, when the snapshot is the valuation's own, is Σ units × price(t) + cash. The units follow the
  * trades recorded since. Something bought that the snapshot does not hold changes nothing (cash became a
- * holding, at cost). From the day of a sale that cannot be followed (no units given, or of what is not known),
- * a split or another corporate action, there is no estimate: the units held then are not known, and valuing the
- * old ones would count what was sold as well as the money for it. A holding with no price since v, or only an
+ * holding, at cost). From the day of a sale that cannot be followed (no units given, of what is not known, or of
+ * more units than were held), a split or another corporate action, there is no estimate: the units held then are
+ * not known, and valuing the old ones would count what was sold as well as the money for it. A holding with no price since v, or only an
  * old one, stays as it was valued.
  *
  * None at all when the holdings cannot be told to be most of the valuation: when what has a price since
@@ -348,15 +348,18 @@ export function forwardValue(o: {
   const trades: { date: ISODate; id: string; units: number; minor: number }[] = [];
   const cashRows: { date: ISODate; minor: number }[] = [];
   const heldIds = new Set(snapshot.holdings.flatMap((h) => matchInstrument(h, instruments)?.id ?? []));
-  // Bought since, and not among the snapshot's: selling one of these sells none of what the snapshot has.
-  const boughtSince = new Set<string>();
+  // Bought since, and not among the snapshot's: selling one of these sells none of what the snapshot has. Its
+  // units, or undefined when a purchase did not say.
+  const boughtSince = new Map<string, number | undefined>();
+  const more = (sold: number, had: number) => sold > had + 1e-6 + had * 1e-6;
   const nameOf = (t: Trade) => (t.isin ?? t.sedol ?? t.symbol ?? t.name ?? '').toUpperCase();
   let unclear: ISODate | undefined;
   /** The first day units may have changed that nothing here can follow: what is held from then on is not known. */
   const unclearFrom = (date: ISODate) => {
     if (!unclear || date < unclear) unclear = date;
   };
-  for (const r of [...o.rows].sort((a, b) => a.date.localeCompare(b.date))) {
+  // What was bought in a day comes before what was sold in it.
+  for (const r of [...o.rows].sort((a, b) => a.date.localeCompare(b.date) || a.amount - b.amount)) {
     if (r.date <= start || o.isExternal(r)) continue;
     const dealt = r.category === 'trade' || r.category === undefined;
     const t = dealt ? tradeOf(r) : undefined;
@@ -365,8 +368,15 @@ export function forwardValue(o: {
     if (t && (t.side === 'buy' || t.side === 'sell')) {
       if (ours && t.units) trades.push({ date: r.date, id: inst!.id, units: t.side === 'buy' ? t.units : -t.units, minor: toMinor(r.amount) });
       // Money that became a holding is worth what it cost, whatever it bought.
-      else if (t.side === 'buy') boughtSince.add(nameOf(t));
-      else if (ours || !boughtSince.has(nameOf(t))) unclearFrom(r.date);
+      else if (t.side === 'buy') {
+        const had = boughtSince.has(nameOf(t)) ? boughtSince.get(nameOf(t)) : 0;
+        boughtSince.set(nameOf(t), had === undefined || !t.units ? undefined : had + t.units);
+      } else if (ours || !boughtSince.has(nameOf(t))) unclearFrom(r.date);
+      else {
+        const had = boughtSince.get(nameOf(t));
+        if (had !== undefined && t.units && more(t.units, had)) unclearFrom(r.date);
+        else if (had !== undefined && t.units) boughtSince.set(nameOf(t), Math.max(0, had - t.units));
+      }
     } else if (t && (t.side === 'split' || t.side === 'corporate_action')) unclearFrom(r.date);
     else if (dealt) {
       // A trade its source gives no more of than words and money. Money in is a sale, of what is not said; no
@@ -385,6 +395,26 @@ export function forwardValue(o: {
     const q = prices.quote(id, day);
     return q && diffDays(q.date, day) <= PRICE_RULES.startSlackDays ? q.price : undefined;
   };
+  // More sold than the snapshot has, with what was bought since: some came from what is not here.
+  const inSnapshot = new Map<string, { units: number | undefined; value: number }>();
+  for (const h of snapshot.holdings) {
+    const id = matchInstrument(h, instruments)?.id;
+    if (!id) continue;
+    const had = inSnapshot.get(id) ?? { units: 0, value: 0 };
+    inSnapshot.set(id, { units: had.units === undefined || !h.units ? undefined : had.units + h.units, value: had.value + h.value });
+  }
+  for (const [id, had] of inSnapshot) {
+    const price = had.units === undefined ? near(id, S) : undefined;
+    // Units worked out from a price are only about right.
+    let left = had.units ?? (price && (had.value / price) * (1 + PRICE_RULES.standInFrom));
+    if (left === undefined) continue;
+    const days = new Map<ISODate, number>();
+    for (const x of trades) if (x.id === id && x.date > S) days.set(x.date, (days.get(x.date) ?? 0) + x.units);
+    for (const [date, units] of days) {
+      if (more(-units, left)) unclearFrom(date);
+      left = Math.max(0, left + units);
+    }
+  }
   // One holding on two lines (bought twice, or in two pots) is one.
   const lines = new Map<string, { units: number | undefined; value: number }>();
   let unpriced = 0;
