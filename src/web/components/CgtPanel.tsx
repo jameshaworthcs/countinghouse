@@ -1,0 +1,106 @@
+// The Tax year page's Capital gains tab (docs/FORMULAS.md §24): a year's gains on shares and funds held outside ISAs
+// and pensions, each disposal down to the shares it was matched with, what is still to settle, what is left of this
+// year's exempt amount, and your own records of what no trade says. Loaded only when the tab is opened.
+
+import { useState } from 'react';
+import type { CgtAdjustmentsResponse, CgtResponse } from '../../shared/api';
+import { useApi } from '../lib/api';
+import { useAppData } from '../lib/data';
+import { Checks } from './cgt/Checks';
+import { taxable, type RecordDraft } from './cgt/kinds';
+import { RecordDialog, RecordsCard } from './cgt/Records';
+import { TaxRate } from './cgt/text';
+import { DisposalsTable, PoolsTable } from './cgt/Trace';
+import { Headlines, Headroom, Limit, ReturnBoxes, TaxWorking } from './cgt/Working';
+import { CheckEverything } from './CheckEverything';
+import { Button, Card, EmptyState, ErrorNote, Loading } from './ui';
+
+const FRAMING = 'Arithmetic on your records, not tax advice.';
+
+/** Nothing sold, held, given or to settle: what counts, and what could still be worth recording. */
+function Nothing({ v, onAdd }: { v: CgtResponse; onAdd: (d: RecordDraft) => void }) {
+  const rate = v.rules.rates.at(-1);
+  return (
+    <Card>
+      <EmptyState
+        className="py-8"
+        title={`Nothing to work out for ${v.taxYear.label}`}
+        action={
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button onClick={() => onAdd({ kind: 'prior_loss' })}>Add a loss from an earlier year</Button>
+            <Button onClick={() => onAdd({ kind: 'opening_pool' })}>Add an opening holding</Button>
+          </div>
+        }
+      >
+        <p>Capital Gains Tax is on shares and funds held outside ISAs and pensions, such as in a general investment account (GIA). Your records have none. What you sell inside an ISA, a Lifetime ISA or a pension is not taxed.</p>
+        <p className="mt-2">
+          The first <Limit value={v.rules.annualExemptAmount} /> of gains in {v.taxYear.label} is tax-free.
+          {rate && <> Above it, shares are taxed at <TaxRate value={rate.lower} /> within the basic rate band and <TaxRate value={rate.higher} /> over it.</>}
+        </p>
+        <p className="mt-2">{FRAMING}</p>
+      </EmptyState>
+    </Card>
+  );
+}
+
+/** Whether a year has nothing in it at all: no sale, no holding, no platform's figure, no loss and no question. */
+export const nothingIn = (v: CgtResponse): boolean => !v.summary.disposals && !v.summary.gains && !v.summary.losses && !v.summary.lossesBroughtForward && !v.pools.length && !v.problems.length && !v.headroom.holdings.length && !v.headroom.left.length;
+
+/** The panel, with what it shows given: the page fetches it, and tests draw it. */
+export function CgtView({ v, records, onAdd }: { v: CgtResponse; records: CgtAdjustmentsResponse; onAdd: (d: RecordDraft) => void }) {
+  const { data } = useAppData();
+  const accounts = data.accounts.filter(taxable);
+  if (nothingIn(v))
+    return (
+      <div className="flex flex-col gap-5">
+        <Nothing v={v} onAdd={onAdd} />
+        {records.adjustments.length > 0 && <RecordsCard data={records} onAdd={onAdd} />}
+      </div>
+    );
+  const open = v.pools.filter((p) => p.units > 0);
+  const toRecords = () => document.getElementById('cgt-records')?.scrollIntoView({ block: 'start' });
+  return (
+    <div className="flex flex-col gap-5">
+      <CheckEverything text={`${FRAMING} ${v.disclaimer}`} />
+      <Headlines v={v} />
+      <Checks key={v.taxYear.label} v={v} accounts={accounts} onAdd={onAdd} onRecords={toRecords} />
+      <Card title={`Disposals in ${v.taxYear.label}`} description="All of one share sold on one day is one disposal. Open one to see which shares it was matched with, by HMRC’s rules (HS284)." padded={false}>
+        {v.disposals.length ? (
+          <DisposalsTable key={v.taxYear.label} disposals={v.disposals} label={`Disposals in ${v.taxYear.label}`} />
+        ) : (
+          <div className="border-t border-line px-5 py-4">
+            <EmptyState compact title={v.summary.disposals || v.summary.gains || v.summary.losses ? 'No sale here says what was sold' : `No sales recorded in ${v.taxYear.label}`}>
+              {v.summary.disposals || v.summary.gains || v.summary.losses ? 'The figures above are a platform’s own, or of sales that do not say how many units. Its export of your transactions says more.' : 'Sales in your taxable accounts are listed here, each with its working.'}
+            </EmptyState>
+          </div>
+        )}
+      </Card>
+      <div className="grid items-start gap-5 lg:grid-cols-2">
+        <TaxWorking v={v} />
+        <ReturnBoxes v={v} />
+      </div>
+      {open.length > 0 && (
+        <Card title="Section 104 pools" description="What you hold now of each share and fund in your taxable accounts, all together, at its average cost." padded={false}>
+          <PoolsTable pools={open} label="Section 104 pools" />
+        </Card>
+      )}
+      <Headroom v={v} onAdd={onAdd} />
+      <RecordsCard data={records} onAdd={onAdd} />
+    </div>
+  );
+}
+
+export default function CgtPanel({ taxYear }: { taxYear: string }) {
+  const { data } = useAppData();
+  const year = useApi<CgtResponse>(['cgt', taxYear], `/cgt/${taxYear.replace('/', '-')}`);
+  const records = useApi<CgtAdjustmentsResponse>(['cgt', 'adjustments'], '/cgt/adjustments');
+  const [draft, setDraft] = useState<RecordDraft | null>(null);
+  if (year.error || records.error) return <ErrorNote error={year.error ?? records.error} />;
+  if (!year.data || !records.data) return <Loading />;
+  return (
+    <>
+      <CgtView v={year.data} records={records.data} onAdd={setDraft} />
+      {draft && <RecordDialog draft={draft} holdings={records.data.holdings} accounts={data.accounts.filter(taxable)} onClose={() => setDraft(null)} />}
+    </>
+  );
+}
