@@ -489,7 +489,7 @@ dismisses it on the Import page, under "Proposed fixes", change by change. The c
 
 ## 7. In-app jobs
 
-Each job runs on the engine Settings → Models gives its task (`src/shared/tasks.ts`; ARCHITECTURE.md,
+Each job runs on the engine Settings → Models gives its task (`src/shared/task-table.ts`; ARCHITECTURE.md,
 "Models per task"; `agents/run-model.ts`), with the same check-and-retry (`check`, `recheck`) on
 either engine. Naming imports and understanding notes run on the local model service by default: the prompt holds
 everything the job sees, and nothing leaves the machine. Research needs the web, so it runs on a

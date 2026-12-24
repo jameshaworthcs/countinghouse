@@ -158,18 +158,18 @@ export function DebtTab({ inputs, on, seed, assumptions, mortgageRate, onChange 
                   <tbody>
                     {plans.map((p) => (
                       <tr key={p.strategy}>
-                        <th scope="row" className={cn(tableClasses.td, 'min-w-[180px] text-left font-normal')}>
+                        <th scope="row" className={cn(tableClasses.td, 'min-w-[128px] px-2.5 text-left font-normal sm:min-w-[180px] sm:px-4')}>
                           <div className="font-medium text-ink">{STRATEGY[p.strategy].label}</div>
                           <div className="text-xs text-ink-3">{STRATEGY[p.strategy].detail}</div>
                         </th>
-                        <td className={cn(tableClasses.td, tableClasses.num)}>
+                        <td className={cn(tableClasses.td, tableClasses.num, 'px-2.5 sm:px-4')}>
                           {p.months === null ? <span className="sensitive text-bad-ink">not within {MAX_MONTHS / 12} years</span> : <span className="sensitive">{duration(p.months)}</span>}
                           {p.clearOn && <div className="sensitive text-xs text-ink-3">{formatMonth(p.clearOn)}</div>}
                         </td>
-                        <td className={cn(tableClasses.td, tableClasses.num)}>{p.months === null ? <span className="text-ink-3">–</span> : <Money value={p.interest} decimals={0} />}</td>
-                        <td className={cn(tableClasses.td, tableClasses.num)}>{p.charges > 0 ? <Money value={p.charges} decimals={0} /> : <span className="text-ink-3">none</span>}</td>
-                        <td className={cn(tableClasses.td, tableClasses.num, 'font-semibold')}>{p.saved === null || p.strategy === 'as-now' ? <span className="font-normal text-ink-3">–</span> : <Money value={p.saved} decimals={0} />}</td>
-                        <td className={cn(tableClasses.td, tableClasses.num)}>{p.monthsSooner ? <span className="sensitive">{duration(p.monthsSooner)}</span> : <span className="text-ink-3">–</span>}</td>
+                        <td className={cn(tableClasses.td, tableClasses.num, 'px-2.5 sm:px-4')}>{p.months === null ? <span className="text-ink-3">–</span> : <Money value={p.interest} decimals={0} />}</td>
+                        <td className={cn(tableClasses.td, tableClasses.num, 'px-2.5 sm:px-4')}>{p.charges > 0 ? <Money value={p.charges} decimals={0} /> : <span className="text-ink-3">none</span>}</td>
+                        <td className={cn(tableClasses.td, tableClasses.num, 'px-2.5 font-semibold sm:px-4')}>{p.saved === null || p.strategy === 'as-now' ? <span className="font-normal text-ink-3">–</span> : <Money value={p.saved} decimals={0} />}</td>
+                        <td className={cn(tableClasses.td, tableClasses.num, 'px-2.5 sm:px-4')}>{p.monthsSooner ? <span className="sensitive">{duration(p.monthsSooner)}</span> : <span className="text-ink-3">–</span>}</td>
                       </tr>
                     ))}
                   </tbody>

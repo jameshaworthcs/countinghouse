@@ -72,6 +72,16 @@ export default tseslint.config(
       'react-hooks/exhaustive-deps': 'warn',
     },
   },
+  // Zod stays on the server: the files built on it give the web app types only, and the lists it needs
+  // are in src/shared/enums.ts and task-table.ts (tests/client-bundle.test.ts checks the built app).
+  {
+    files: ['src/web/**/*.{ts,tsx}'],
+    // Takes two lists by way of schema.ts, which the build drops (vite.config.ts).
+    ignores: ['src/web/pages/Company.tsx'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': ['error', { patterns: [{ regex: '/shared/(schema|tasks|providers)$', allowTypeImports: true, message: 'Built on Zod, which stays out of the browser: import types only, and lists from shared/enums or shared/task-table.' }] }],
+    },
+  },
   {
     files: ['src/server/**/*.ts', 'scripts/**/*.ts', 'tests/**/*.ts', 'eval/**/*.ts', '*.config.{js,ts}'],
     languageOptions: { globals: globals.node },

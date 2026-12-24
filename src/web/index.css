@@ -199,6 +199,18 @@
   }
 }
 
+/*
+  A link among words is told apart by more than its colour, which is too near the text's own: a line
+  under it, faint until it is pointed at. Once here, for every link in the accent.
+*/
+a.text-accent.hover\:underline {
+  text-decoration: underline 1px color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 3px;
+}
+a.text-accent.hover\:underline:hover {
+  text-decoration-color: currentColor;
+}
+
 /* Tabular figures so amounts, percentages, counts, and dates align cleanly without jitter. */
 .tabular {
   font-variant-numeric: tabular-nums;

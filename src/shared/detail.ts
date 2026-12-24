@@ -15,7 +15,8 @@
 
 import { formatDate } from './dates';
 import { formatMoney, toMinor } from './money';
-import { DETAIL_FIELDS, type DetailField, type DraftTransaction, type SeenIn, type Transaction } from './schema';
+import { DETAIL_FIELDS, type DetailField } from './enums';
+import type { DraftTransaction, SeenIn, Transaction } from './schema';
 
 export type DetailFields = NonNullable<DraftTransaction['adds']>['fields'];
 

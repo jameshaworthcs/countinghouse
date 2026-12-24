@@ -109,16 +109,16 @@ export function LisaTab({ inputs, ctx, seed, assumptions, has, onChange }: { inp
                   <tbody>
                     {r.outcomes.map((o) => (
                       <tr key={o.id} className={!privacy && o.id === r.applies ? 'bg-accent-soft' : ''}>
-                        <th scope="row" className={cn(tableClasses.td, 'min-w-[190px] text-left font-normal')}>
+                        <th scope="row" className={cn(tableClasses.td, 'min-w-[136px] px-2.5 text-left font-normal sm:min-w-[190px] sm:px-4')}>
                           <div className="font-medium text-ink">{labels[o.id].label}</div>
                           <div className="text-xs text-ink-3">{labels[o.id].note}{!privacy && o.id === r.applies ? ' · this home' : ''}</div>
                         </th>
-                        <td className={cn(tableClasses.td, tableClasses.num)}><Money value={o.value} decimals={0} /></td>
-                        <td className={cn(tableClasses.td, tableClasses.num)}><Rate value={o.chargeRate} mine={o.id !== 'home-in-cap' && o.id !== 'sixty'} /></td>
-                        <td className={cn(tableClasses.td, tableClasses.num)}><Money value={o.charge} decimals={0} /></td>
-                        <td className={cn(tableClasses.td, tableClasses.num)}>{o.ownTaken < 1 ? <span className="sensitive text-ink-3">none</span> : <><Money value={o.ownTaken} decimals={0} /> <span className="sensitive text-xs text-ink-3">(<Rate value={o.ownTakenShare} decimals={2} mine />)</span></>}</td>
-                        <td className={cn(tableClasses.td, tableClasses.num, 'font-semibold')}><Money value={o.net} decimals={0} /></td>
-                        <td className={cn(tableClasses.td, tableClasses.num)}>{against(o.againstIsa)}</td>
+                        <td className={cn(tableClasses.td, tableClasses.num, 'px-2.5 sm:px-4')}><Money value={o.value} decimals={0} /></td>
+                        <td className={cn(tableClasses.td, tableClasses.num, 'px-2.5 sm:px-4')}><Rate value={o.chargeRate} mine={o.id !== 'home-in-cap' && o.id !== 'sixty'} /></td>
+                        <td className={cn(tableClasses.td, tableClasses.num, 'px-2.5 sm:px-4')}><Money value={o.charge} decimals={0} /></td>
+                        <td className={cn(tableClasses.td, tableClasses.num, 'px-2.5 sm:px-4')}>{o.ownTaken < 1 ? <span className="sensitive text-ink-3">none</span> : <><Money value={o.ownTaken} decimals={0} /> <span className="sensitive text-xs text-ink-3">(<Rate value={o.ownTakenShare} decimals={2} mine />)</span></>}</td>
+                        <td className={cn(tableClasses.td, tableClasses.num, 'px-2.5 font-semibold sm:px-4')}><Money value={o.net} decimals={0} /></td>
+                        <td className={cn(tableClasses.td, tableClasses.num, 'px-2.5 sm:px-4')}>{against(o.againstIsa)}</td>
                       </tr>
                     ))}
                   </tbody>

@@ -7,24 +7,9 @@ import { CircleAlert, CircleCheck } from 'lucide-react';
 import type { SystemResponse } from '../../shared/api';
 import type { ModelDescriptor, ProviderStatusView } from '../../shared/providers';
 import type { Settings } from '../../shared/schema';
-import {
-  CLAUDE_MODELS,
-  EFFORTS,
-  fallbackTargetFor,
-  INFERENCE_ALIASES,
-  modelFits,
-  providerFitsTask,
-  reasoningOf,
-  resolveInstitutionOverrides,
-  resolveTask,
-  TASK_KINDS,
-  TASKS,
-  type Effort,
-  type ProviderSummaryForTask,
-  type TaskChoiceInput,
-  type TaskEngine,
-  type TaskKind,
-} from '../../shared/tasks';
+import { CLAUDE_MODELS, EFFORTS, INFERENCE_ALIASES, TASK_KINDS, type Effort, type TaskEngine, type TaskKind } from '../../shared/enums';
+import { fallbackTargetFor, modelFits, providerFitsTask, reasoningOf, resolveInstitutionOverrides, resolveTask, TASKS, type ProviderSummaryForTask } from '../../shared/task-table';
+import type { TaskChoiceInput } from '../../shared/tasks';
 import { useAppData } from '../lib/data';
 import { Badge, Callout, Card, Field, Input, Select, Switch } from './ui';
 

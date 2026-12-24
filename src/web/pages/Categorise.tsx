@@ -13,7 +13,7 @@ import { Badge, Button, Callout, Card, Checkbox, EmptyState, Field, Input, Loadi
 import { api, qs, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, matchWords, money, plural } from '../lib/format';
-import { PrivateText } from '../components/Private';
+import { PrivateText, usePrivateTitle } from '../components/Private';
 
 type Tab = 'people' | 'rules' | 'payees' | 'guesses';
 type Period = '12m' | 'all';
@@ -179,6 +179,7 @@ function quickCategory(r: PersonRow, choice: 'gift' | 'back' | 'own', cash: bool
 }
 
 function PersonCard({ group, saved }: { group: PersonGroup; saved: Person[] }) {
+  const hide = usePrivateTitle();
   const { cats, accountName } = useAppData();
   const toast = useToast();
   const [choice, setChoice] = useState<Record<string, string | undefined>>({});
@@ -299,7 +300,7 @@ function PersonCard({ group, saved }: { group: PersonGroup; saved: Person[] }) {
           <ul className="divide-y divide-line">
             {shown.map((r) => (
               <li key={r.id} className="grid grid-cols-[auto_1fr_auto] items-start gap-x-3 gap-y-1.5 px-5 py-2.5 sm:grid-cols-[auto_1fr_auto_15rem]">
-                <Checkbox checked={ticked(r)} onChange={(v) => setTicked([r], v)} ariaLabel={`Tick ${formatDate(r.date)} ${money(r.amount)}`} className="pt-0.5" />
+                <Checkbox checked={ticked(r)} onChange={(v) => setTicked([r], v)} ariaLabel={hide(`Tick ${formatDate(r.date)} ${money(r.amount)}`)} className="pt-0.5" />
                 <div className="min-w-0">
                   <div className="truncate text-[13px] text-ink" title={r.description}>
                     {r.reference ? `“${r.reference}”` : r.description}

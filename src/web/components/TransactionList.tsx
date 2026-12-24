@@ -6,7 +6,8 @@ import { ACCOUNT_TYPE_META, balanceModeOf } from '../../shared/accounts';
 import { COMPANY_MARK_LABELS, markCounts, movesDirectorLoan, type MarkContext } from '../../shared/company';
 import { describeDifference, fieldsInWords } from '../../shared/detail';
 import { parseAmount } from '../../shared/money';
-import { COMPANY_MARKS, type CompanyMarkKind, type Rule, type Transaction } from '../../shared/schema';
+import { COMPANY_MARKS } from '../../shared/enums';
+import type { CompanyMarkKind, Rule, Transaction } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money } from '../lib/format';
@@ -602,7 +603,7 @@ function CorrectSource({ tx, onDone }: { tx: Transaction; onDone: () => void }) 
           <Input value={description} onChange={(e) => setDescription(e.target.value)} />
         </Field>
         <Field label="Why (optional)">
-          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. statement shows £12.50; the scan read £72.50" />
+          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. the statement has a 1 where the scan read a 7" />
         </Field>
         {save.error && <Callout tone="bad">{save.error.message}</Callout>}
         <div className="flex justify-end">

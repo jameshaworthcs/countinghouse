@@ -160,6 +160,7 @@ export function BudgetsCard() {
   return (
     <Card
       id="budgets"
+      className="scroll-mt-16 lg:scroll-mt-5"
       title={
         <span className="inline-flex items-center gap-2">
           <Wallet className="size-4 text-ink-3" aria-hidden /> Budgets

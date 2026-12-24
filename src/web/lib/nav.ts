@@ -1,0 +1,63 @@
+// The app's places, once for the menu and the command palette: a page added here is in both.
+
+import { ArrowLeftRight, BookOpenCheck, Building2, CalendarCheck, ChartPie, FileCheck, HandCoins, Landmark, LayoutDashboard, Library, MessageCircleQuestion, ReceiptText, Repeat, ScrollText, Settings, SlidersHorizontal, Sparkles, Tags, Telescope, TrendingUp, Upload, Wallet, type LucideIcon } from 'lucide-react';
+
+export interface Place {
+  to: string;
+  label: string;
+  icon: LucideIcon;
+  /** The menu marks it only on this very address, not on the pages under it. */
+  end?: boolean;
+  /** Other words the palette finds it by. */
+  words?: string;
+}
+
+/** The menu, in its order. */
+export const MENU: Place[] = [
+  { to: '/', label: 'Overview', icon: LayoutDashboard, end: true, words: 'home dashboard estate net worth' },
+  { to: '/accounts', label: 'Accounts', icon: Wallet, words: 'banks balances' },
+  /** Only when something is set aside (earmarks.json). */
+  { to: '/earmarks', label: 'Set aside', icon: HandCoins, words: 'pots earmarks' },
+  /** Only when a company's books are kept here: "Company", or its name when there is one (the company's own routes). */
+  { to: '/company', label: 'Company', icon: Building2 },
+  { to: '/transactions', label: 'Transactions', icon: ArrowLeftRight, words: 'payments search' },
+  { to: '/spending', label: 'Spending', icon: ChartPie, words: 'categories merchants habits' },
+  { to: '/projections', label: 'Projections', icon: Telescope, words: 'forecast goals retirement future' },
+  { to: '/planning', label: 'Planning', icon: SlidersHorizontal, words: 'lab taper drawdown lisa mortgage runway' },
+  { to: '/investments', label: 'Investments & pensions', icon: TrendingUp, words: 'funds shares isa sipp holdings' },
+  { to: '/tax', label: 'Tax year', icon: Landmark, words: 'allowances hmrc' },
+  { to: '/assumptions', label: 'Assumptions & research', icon: Library, words: 'about you agent jobs funds' },
+  { to: '/import', label: 'Import', icon: Upload, words: 'upload statements review documents history' },
+  { to: '/ask', label: 'Ask', icon: MessageCircleQuestion, words: 'questions agent' },
+  { to: '/sessions', label: 'Agent sessions', icon: ScrollText, words: 'claude jobs transcripts' },
+  { to: '/settings', label: 'Settings', icon: Settings, words: 'profile models rules categories data audit' },
+];
+
+/** Parts of a page worth going straight to: in the palette only. */
+export const PARTS: Place[] = [
+  { to: '/spending#budgets', label: 'Budgets', icon: ReceiptText, words: 'monthly limits spending' },
+  { to: '/spending#regular-payments', label: 'Regular payments', icon: Repeat, words: 'commitments subscriptions direct debits standing orders bills' },
+  { to: '/spending/categorise', label: 'To categorise', icon: Tags, words: 'uncategorised rules payees' },
+  { to: '/tax/pay', label: 'Pay', icon: ReceiptText, words: 'payslips salary paye employer' },
+  { to: '/tax/self-assessment', label: 'Self Assessment', icon: FileCheck, words: 'tax return sa100 hmrc' },
+  { to: '/reviews', label: 'Months in review', icon: CalendarCheck, words: 'monthly review' },
+  { to: '/import#proposals', label: 'Proposals', icon: Sparkles, words: 'proposed fixes agent' },
+];
+
+/** What decides which places there are. */
+export interface Kept {
+  /** Something is set aside. */
+  earmarks: boolean;
+  /** The companies whose books are kept here. */
+  companies: { id: string; name: string }[];
+}
+
+/** The menu for this data. `match`: what an address begins with when it is this place. */
+export function menuFor({ earmarks, companies }: Kept): (Place & { match: string })[] {
+  return MENU.filter((p) => (p.to !== '/earmarks' || earmarks) && (p.to !== '/company' || companies.length > 0)).map((p) =>
+    p.to === '/company' ? { ...p, to: `/company/${companies[0]!.id}`, label: companies.length === 1 ? companies[0]!.name : p.label, match: '/company/' } : { ...p, match: p.to },
+  );
+}
+
+/** Each company's books, for the palette, which lists them all. */
+export const companyPlace = (c: { id: string; name: string }): Place => ({ to: `/company/${c.id}`, label: c.name, icon: BookOpenCheck, words: 'company books' });

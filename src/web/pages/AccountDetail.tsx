@@ -14,7 +14,7 @@ import { LinkedAccounts } from '../components/Handover';
 import { InsightsPanel } from '../components/Intel';
 import { TermsCard } from '../components/Terms';
 import { TransactionList } from '../components/TransactionList';
-import { PrivateText } from '../components/Private';
+import { PrivateText, PublicFigure } from '../components/Private';
 import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Loading, Money, PageHeader, Select, SortHeader, Stat, Tabs, TableScroll, tableClasses, useToast } from '../components/ui';
 import { NotCounted } from '../components/NotCounted';
 import { FilePickerButton } from '../components/Upload';
@@ -339,12 +339,15 @@ function CompanyCard({ accountId }: { accountId: string }) {
                 <span className="text-ink-2">
                   {formatDate(d.date)}
                   {d.taxYear ? <span className="text-ink-3"> · {d.taxYear}</span> : null}
-                  {d.figureId ? (d.importId ? <Link to={`/import/${d.importId}`} className="text-ink-3 hover:underline"> · voucher</Link> : <span className="text-ink-3"> · voucher</span>) : <span className="text-ink-3"> · no voucher</span>}
+                  {d.figureId ? (d.importId ? <span className="text-ink-3"> · <Link to={`/import/${d.importId}`} className="underline decoration-line-strong underline-offset-[3px] hover:decoration-current">voucher</Link></span> : <span className="text-ink-3"> · voucher</span>) : <span className="text-ink-3"> · no voucher</span>}
                   {d.paidIn ? (
-                    <Link to={`/transactions?accounts=${d.paidIn.accountId}&period=custom&from=${d.paidIn.date}&to=${d.paidIn.date}`} className="text-ink-3 hover:underline">
+                    <span className="text-ink-3">
                       {' '}
-                      · paid in {formatDate(d.paidIn.date)}
-                    </Link>
+                      ·{' '}
+                      <Link to={`/transactions?accounts=${d.paidIn.accountId}&period=custom&from=${d.paidIn.date}&to=${d.paidIn.date}`} className="underline decoration-line-strong underline-offset-[3px] hover:decoration-current">
+                        paid in {formatDate(d.paidIn.date)}
+                      </Link>
+                    </span>
                   ) : null}
                 </span>
                 <Money value={d.amount} className="tabular" />
@@ -427,14 +430,14 @@ export default function AccountDetail() {
         {market && paidIn ? (
           <Stat label="Paid in" value={<Money value={paidIn.amount} currency={account.currency} />} sub={summary.balance !== null ? <span>growth <Money value={summary.balance - paidIn.amount - (lastBal?.bonusToDate ?? 0)} currency={account.currency} sign /> ({pct((summary.balance - paidIn.amount - (lastBal?.bonusToDate ?? 0)) / Math.max(1, paidIn.amount + (lastBal?.bonusToDate ?? 0)))})</span> : undefined} />
         ) : loan ? (
-          <Stat label="Movements" value={loan.movements.length.toLocaleString()} sub={loan.movements[0] ? `latest ${formatDate(loan.movements[0].date)}` : 'none marked yet'} />
+          <Stat label="Movements" value={<PublicFigure>{loan.movements.length.toLocaleString()}</PublicFigure>} sub={loan.movements[0] ? `latest ${formatDate(loan.movements[0].date)}` : 'none marked yet'} />
         ) : (
-          <Stat label="Transactions" value={summary.transactionCount.toLocaleString()} sub={summary.lastTransaction ? `latest ${formatDate(summary.lastTransaction)}` : undefined} />
+          <Stat label="Transactions" value={<PublicFigure>{summary.transactionCount.toLocaleString()}</PublicFigure>} sub={summary.lastTransaction ? `latest ${formatDate(summary.lastTransaction)}` : undefined} />
         )}
         {account.type === 'lisa' && lastBal?.bonusToDate !== undefined ? (
           <Stat label="Government bonus" value={<Money value={lastBal.bonusToDate} />} sub="received to date" />
         ) : (
-          <Stat label="Snapshots" value={balances.length.toLocaleString()} sub={lastBal ? `latest ${formatDate(lastBal.date)}` : 'none yet'} />
+          <Stat label="Snapshots" value={<PublicFigure>{balances.length.toLocaleString()}</PublicFigure>} sub={lastBal ? `latest ${formatDate(lastBal.date)}` : 'none yet'} />
         )}
       </div>
 

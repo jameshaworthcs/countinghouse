@@ -4139,3 +4139,19 @@ has a test of the case it gave.
 - **A year needs every taxable account's days to its end, and a sale the 30 after it.** A later list
   with the same units is no answer.
 - **A platform's figure never brings down gains the trades already show.**
+
+## 2026-12-24: Command palette, no Zod in the browser, and page checks (Wave 4A)
+
+- **The palette (`⌘K`, `Ctrl+K`) is given names and ids only.** Any amount, grouped whole number,
+  sort code or card/account number inside a name is stripped (`safeName`), in privacy mode or not.
+  Holding Enter after activating an item swallows repeat events until key release so focus returning
+  to a Commit button cannot fire it.
+- **The menu and palette share `src/web/lib/nav.ts`.**
+- **Lists the browser needs live in `src/shared/enums.ts` and `task-table.ts`**; `schema.ts`,
+  `tasks.ts` and `providers.ts` give the web app types only (enforced by ESLint and
+  `tests/client-bundle.test.ts`), removing Zod from client bundles (−201 to −217 KB per page).
+- **The import review loads its rarer editors on demand**, and nothing can be committed until all
+  of them have mounted.
+- **`npm run screens` fails** on a page wider than the viewport, an amount or field cut off at an
+  edge, an amount (including whole-pound fields and grouped whole numbers) readable in privacy mode,
+  or a critical/serious `axe-core` violation. `axe-core` is a dev dependency only.

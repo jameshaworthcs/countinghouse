@@ -491,7 +491,7 @@ function focused(): HTMLElement | null {
  * Radix's, which would otherwise leave the focus on nothing. Noted as it opens, before a field in it
  * takes the focus.
  */
-function useFocusBack(open: boolean): (e: Event) => void {
+export function useFocusBack(open: boolean): (e: Event) => void {
   const [was, setWas] = useState(false);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   if (open !== was) {
@@ -626,6 +626,15 @@ export function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="rounded border border-line-strong bg-panel-2 px-1 py-px font-mono text-xs text-ink-3">{children}</kbd>;
 }
 
+/** Text exactly as it is stored or was sent. It scrolls inside itself, with the keyboard too, once focused. Yours, so privacy mode hides it. */
+export function Verbatim({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
+  return (
+    <pre tabIndex={0} role="region" aria-label={label} className={cn('sensitive scrollbar-thin max-h-60 overflow-auto rounded-md bg-panel-2 p-2 font-mono text-xs whitespace-pre-wrap', className)}>
+      {children}
+    </pre>
+  );
+}
+
 export function KeyValue({ items, className }: { items: [ReactNode, ReactNode][]; className?: string }) {
   return (
     <dl className={cn('grid grid-cols-[minmax(120px,max-content)_1fr] gap-x-4 gap-y-1.5 text-[13px]', className)}>
@@ -667,19 +676,25 @@ export function useMediaQuery(q: string): boolean {
  */
 export function TableScroll({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [wide, setWide] = useState(false);
+  const [scrolls, setScrolls] = useState({ x: false, y: false });
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const measure = () => setWide(el.scrollWidth > el.clientWidth + 1);
+    const measure = () => {
+      const s = getComputedStyle(el);
+      const x = (s.overflowX === 'auto' || s.overflowX === 'scroll') && el.scrollWidth > el.clientWidth + 1;
+      const y = (s.overflowY === 'auto' || s.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 1;
+      setScrolls((prev) => (prev.x === x && prev.y === y ? prev : { x, y }));
+    };
     measure();
     const seen = new ResizeObserver(measure);
     seen.observe(el);
     if (el.firstElementChild) seen.observe(el.firstElementChild);
     return () => seen.disconnect();
   }, []);
+  const hint = scrolls.x && scrolls.y ? 'scrolls' : scrolls.x ? 'scrolls sideways' : scrolls.y ? 'scrolls vertically' : null;
   return (
-    <div ref={ref} data-scroll-x className={cn('scroll-cue scrollbar-thin relative overflow-x-auto', className)} {...(wide ? { tabIndex: 0, role: 'region', 'aria-label': `${label}, scrolls sideways` } : {})}>
+    <div ref={ref} data-scroll-x className={cn('scroll-cue scrollbar-thin relative overflow-x-auto', className)} {...(hint ? { tabIndex: 0, role: 'region', 'aria-label': `${label}, ${hint}` } : {})}>
       {children}
     </div>
   );

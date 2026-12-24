@@ -6,41 +6,24 @@
 // adding or removing a provider never requires changing data schemas or losing history.
 
 import { z } from 'zod';
-import type { Effort } from './tasks';
+import { PROVIDER_ID_RE, type Effort, type ProviderId } from './enums';
 
-/** Deterministic file parsers, offline OCR and sentinel routing values: never a model provider. */
-export const DETERMINISTIC_ENGINES = ['csv', 'ofx', 'qif', 'santander-txt', 'govuk', 'payslip', 'ii-pdf', 'manual'] as const;
-export type DeterministicEngine = (typeof DETERMINISTIC_ENGINES)[number];
+// The engine and provider ids, without Zod: the web app takes them from there.
+export {
+  DETERMINISTIC_ENGINES,
+  isDeterministicEngine,
+  isModelEngine,
+  isValidProviderId,
+  NON_MODEL_ENGINES,
+  PROVIDER_ID_RE,
+  RESERVED_PROVIDER_IDS,
+  type DeterministicEngine,
+  type NonModelEngine,
+  type ProviderId,
+} from './enums';
 
-/** Every built-in non-model engine id stored in data/ or settings.json. */
-export const NON_MODEL_ENGINES = [...DETERMINISTIC_ENGINES, 'ocr', 'off'] as const;
-export type NonModelEngine = (typeof NON_MODEL_ENGINES)[number];
-
-/** Reserved ids that a configured model provider may never take. */
-export const RESERVED_PROVIDER_IDS = new Set<string>([...NON_MODEL_ENGINES, 'auto']);
-
-const NON_MODEL_SET = new Set<string>(NON_MODEL_ENGINES);
-const DETERMINISTIC_SET = new Set<string>(DETERMINISTIC_ENGINES);
-
-/** Slug identifier for any model provider (e.g. "inference", "claude-cli", "claude-api", "antigravity"). */
-export const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9-]{0,59}$/;
+/** Slug identifier for any model provider, checked. */
 export const ProviderIdSchema = z.string().regex(PROVIDER_ID_RE, 'Provider id must be a lowercase slug (a-z, 0-9, -)');
-export type ProviderId = z.infer<typeof ProviderIdSchema>;
-
-/** True when `id` is a valid slug and not one of the reserved non-model engine ids. */
-export function isValidProviderId(id: string | undefined): id is ProviderId {
-  return typeof id === 'string' && PROVIDER_ID_RE.test(id) && !RESERVED_PROVIDER_IDS.has(id);
-}
-
-/** True when `engine` names a model provider (rather than a deterministic parser, OCR, off, or auto). */
-export function isModelEngine(engine: string | undefined): boolean {
-  return Boolean(engine) && !NON_MODEL_SET.has(engine!) && engine !== 'auto';
-}
-
-/** True when `engine` is a deterministic file parser whose output never changes without code changes. */
-export function isDeterministicEngine(engine: string | undefined): boolean {
-  return Boolean(engine) && DETERMINISTIC_SET.has(engine!);
-}
 
 /** Built-in protocol drivers supported by Counting House. */
 export type DriverKind = 'openai-compat' | 'anthropic' | 'acp' | 'claude-cli';

@@ -76,7 +76,19 @@ export function RateField({ label, hint, value, onValue, min = 0, max, step = 0.
         <Typed id={id} value={shown} onValue={(v) => set((v ?? 0) / 100)} className="pr-8 tabular-nums" />
         <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-ink-3" aria-hidden>%</span>
       </div>
-      {slider && !(mine && privacy) && <input type="range" min={min * 100} max={max * 100} step={step * 100} value={shown} onChange={(e) => set(Number(e.target.value) / 100)} className={cn(SLIDER, mine && 'sensitive')} aria-label={`${label}, slider`} />}
+      {slider && !(mine && privacy) && (
+        <input
+          type="range"
+          min={min * 100}
+          max={max * 100}
+          step={step * 100}
+          value={shown}
+          onChange={(e) => set(Number(e.target.value) / 100)}
+          className={cn(SLIDER, mine && 'sensitive')}
+          aria-label={`${label}, slider`}
+          {...(mine ? {} : { 'data-public': 'true' })}
+        />
+      )}
     </Shell>
   );
 }

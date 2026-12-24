@@ -6,7 +6,8 @@
  * with pence and no sign (1,234.56). A date, a count, a percentage, a plain whole number and a
  * paragraph of a standard (FRS 105 para 12.18) are not. The £ and the minus go with the number: blurred apart they would say which way it went.
  */
-const FIGURE = /(?:[-−+]\s?)?(?:[A-Z]{0,3}[£$€]|(?<![A-Za-z])(?:GBP|USD|EUR|CHF|JPY)\s?)\s?-?\d+(?:,\d{3})*(?:\.\d+)?(?:\s?(?:k|m|bn)\b)?|(?<![\d.,/]|\bparas?\s|§\s?)[-−+]?\d+(?:,\d{3})*\.\d{2}(?![\d%]|\.\d)(?!\s?%)/g;
+const FIGURE =
+  /(?:[-−+]\s?)?(?:[A-Z]{0,3}[£$€¥]|(?<![A-Za-z])(?:GBP|USD|EUR|CHF|JPY)\s?)\s?-?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:\s?(?:k|m|bn)\b)?|(?<![\d.,/])[-−+]?\d+(?:,\d{3})*(?:\.\d+)?\s?(?:[£$€¥]|(?:GBP|USD|EUR|CHF|JPY)\b)|(?<![\d.,/]|\bparas?\s|§\s?)[-−+]?\d+(?:,\d{3})*\.\d{2}(?![\d%]|\.\d)(?!\s?%)/g;
 
 export interface TextPart {
   text: string;
@@ -32,3 +33,17 @@ export const withoutFigures = (text: string): string =>
   figureParts(text)
     .map((p) => (p.figure ? '•••' : p.text))
     .join('');
+
+/** A date written as digits together: 20260924, or 24092026. */
+const DIGIT_DATE = /^(?:(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])(?:19|20)\d{2})$/;
+/** Six digits or more together, a sort code, or fours as on a card or in an IBAN (with spaces, underscores, dots or dashes). A year beside a year is neither. */
+const LONG_NUMBER =
+  /\d{6,}|(?<!\d)\d{2}[ _./\u00A0–—-]{1,2}\d{2}[ _./\u00A0–—-]{1,2}\d{2}(?!\d)|(?<!\d)(?!(?:19|20)\d{2}[ -](?:19|20)\d{2}(?!\d))\d{4}(?:[ _./\u00A0–—-]{1,2}\d{4})+(?:[ _./\u00A0–—-]{1,2}\d{1,3})?(?!\d)/g;
+/** A comma-grouped whole number in a name or title (e.g. "Owed 1,234"). */
+const GROUPED_WHOLE = /(?<![\d.,])[-−+]?\d{1,3}(?:,\d{3})+(?![\d.,])/g;
+
+/**
+ * A name of something of yours (a file's, a proposal's title) for where it is always readable: any
+ * amount in it, and any number long enough to be an account's or a card's, taken out.
+ */
+export const safeName = (name: string): string => withoutFigures(name).replace(LONG_NUMBER, (n) => (DIGIT_DATE.test(n) ? n : '•••')).replace(GROUPED_WHOLE, '•••');

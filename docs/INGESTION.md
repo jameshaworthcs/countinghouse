@@ -277,7 +277,7 @@ transactions", below), and neither goes to a model.
 
 PDF statements, P60s, interest certificates, pension statements and screenshots of any banking,
 ISA, LISA, SIPP or pension app go to the model Settings → Models gives reading documents
-(`src/shared/tasks.ts`, task `read-document`; DECISIONS 2026-10-04):
+(`src/shared/task-table.ts`, task `read-document`; DECISIONS 2026-10-04):
 
 | Engine | When | How |
 |---|---|---|

@@ -13,7 +13,9 @@ and [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md) before touching data or schemas.
 - `npm run dev`: demo data, API on :4760 (tsx watch), UI on :4761 (Vite, proxies `/api`). Point
   it elsewhere with `FINANCE_DATA_DIR`; data tracked in git (the real `data/`) needs a login.
 - Visual check of every page (light, dark and mobile), starting with the sign-in:
-  - It fails on any console error, or if signing in bounces back to the form.
+  - It fails on any console error, or if signing in bounces back to the form; on a page wider than
+    the screen, or an amount cut off at an edge; on an amount still readable in privacy mode (not
+    blurred, and not marked `data-public`); and on any critical or serious axe-core violation.
   - Look at the PNGs in `screens/`, don't just count them.
   - Run the demo with a throwaway login, so the sign-in is exercised:
     ```bash
@@ -92,7 +94,7 @@ and [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md) before touching data or schemas.
   - Local model services (`inference` via `INFERENCE_BASE_URL`, or local HTTP providers in
     `FINANCE_PROVIDERS_FILE` whose URL resolves to loopback, private RFC 1918, or tailnet
     addresses) are not third parties: personal data may go to them, and nothing sent to them leaves
-    the owner's machines. Which task runs where is `src/shared/tasks.ts` (Settings → Models); a task
+    the owner's machines. Which task runs where is `src/shared/task-table.ts` (Settings → Models); a task
     falls back from local to an external provider only where the owner configured a fallback AND
     approved that destination.
   - Research sends only public, non-personal queries: fund names, ISINs, provider product pages.

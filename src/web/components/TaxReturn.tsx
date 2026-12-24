@@ -205,7 +205,8 @@ function Questions({ r }: { r: TaxReturnView }) {
                 )}
                 {q.coverage === 'not-covered' && q.answer === true && <div className="mt-1 text-[13px] text-warn-ink">{q.notCovered}</div>}
               </div>
-              <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
+              {/* Named by the question, whose amounts are the rule's own. */}
+              <div data-public="true" className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
                 {q.state === 'answered' ? <Badge tone="accent">Your answer</Badge> : q.state === 'inferred' ? <Badge tone="neutral">Suggested</Badge> : <Badge tone="warn">To answer</Badge>}
                 {q.choices ? (
                   <Select aria-label={q.text} value={typeof q.answer === 'string' ? q.answer : ''} onChange={(e) => save.mutate({ key: q.key, value: e.target.value })} className="sm:w-72">

@@ -1,29 +1,30 @@
 // One import, to check against its document before anything is recorded: what was read beside the
 // original, each account's rows and balance, and what else it holds. Its parts are components of
-// their own (ReviewSection, ReviewRows, ReviewCards, CsvMapping, DocumentViewer, ReadDocument).
+// their own (ReviewSection, ReviewRows, ReviewCards, DocumentViewer, ReadDocument); the bigger ones
+// that few documents need (CsvMapping, review/) are loaded when one does.
 
 import { Archive, ArrowLeft, ArrowRight, CopyCheck, FileText, Pencil, Sparkles, Trash2, TriangleAlert } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useBlocker, useLocation, useNavigate, useParams } from 'react-router';
 import type { ImportListResponse, ImportView, NothingNewView } from '../../shared/api';
 import { coveredSpans } from '../../shared/coverage';
 import { formatDate } from '../../shared/dates';
 import { fieldsInWords } from '../../shared/detail';
-import { isModelEngine } from '../../shared/providers';
+import { isInferenceAlias, isModelEngine } from '../../shared/enums';
 import type { Draft, DraftSection, DraftTransaction, ImportRecord } from '../../shared/schema';
-import { isInferenceAlias } from '../../shared/tasks';
-import { CsvMapping, SheetReadAs } from '../components/CsvMapping';
 import { DiscardDialog } from '../components/DiscardImport';
 import { DocumentViewer, OpenFile, useDocumentPages, type LookAt } from '../components/DocumentViewer';
+import { LazyPart, type Hold } from '../components/LazyPart';
 import { PrintedValues } from '../components/PrintedValues';
 import { PrivateText } from '../components/Private';
 import { ReadAgainCard } from '../components/ReadAgain';
 import { ReadAgainMenu, Reading, readsLocally, ReadWithOther } from '../components/ReadDocument';
-import { AgreementsEditor, EarnedEditor, FiguresEditor, HmrcEditor, JobsEditor, PayslipEditor } from '../components/ReviewCards';
+import { EarnedEditor, FiguresEditor, JobsEditor } from '../components/ReviewCards';
 import type { Linking } from '../components/ReviewRows';
 import { ReviewSection } from '../components/ReviewSection';
 import { SessionsLink } from '../components/SessionsLink';
-import { Badge, Button, Callout, Drawer, ErrorNote, IconButton, Input, Kbd, KeyValue, Loading, Money, StatusBadge, useMediaQuery, useToast } from '../components/ui';
+import { SheetReadAs } from '../components/SheetReadAs';
+import { Badge, Button, Callout, Drawer, ErrorNote, IconButton, Input, Kbd, KeyValue, Loading, Money, StatusBadge, useMediaQuery, useToast, Verbatim } from '../components/ui';
 import { api, useApi, useApiMutation, type DraftHints, type SourceHints } from '../lib/api';
 import { useArmed } from '../lib/arrival';
 import { useAppData } from '../lib/data';
@@ -32,6 +33,11 @@ import { cn, money, plural } from '../lib/format';
 import { lookFor, nextWaiting, tickedTotals } from '../lib/review-rows';
 import { choose, chosen as accountChecked, edit, editSection, EMPTY_REVIEW, isChecking, isDirty, keepMine, keptByServer, load, notChecked, receive, savedAs, type ReviewState } from '../lib/review-state';
 import { importStatus } from './Import';
+
+const CsvMapping = lazy(() => import('../components/CsvMapping').then((m) => ({ default: m.CsvMapping })));
+const PayslipEditor = lazy(() => import('../components/review/PayslipEditor'));
+const HmrcEditor = lazy(() => import('../components/review/HmrcEditor'));
+const AgreementsEditor = lazy(() => import('../components/review/AgreementsEditor'));
 
 type Rec = ImportView;
 
@@ -368,10 +374,16 @@ function Review({ id }: { id: string }) {
   }, [draft]);
 
   const totals = useMemo(() => (draft ? tickedTotals(draft) : []), [draft]);
+  // Parts still loading (LazyPart): nothing is committed before all that it records is on the page.
+  const [unseen, setUnseen] = useState(0);
+  const hold = useCallback<Hold>(() => {
+    setUnseen((n) => n + 1);
+    return () => setUnseen((n) => n - 1);
+  }, []);
   const pages = useDocumentPages(rec ?? NO_DOCUMENT);
   const nothingNew = rec?.status === 'review' ? rec.nothingNew : undefined;
   const committable = Boolean(draft) && rec?.status === 'review' && (!nothingNew || dirty);
-  const ready = committable && armed && !checking && review.newer === null && !commit.isPending && !commit.isSuccess;
+  const ready = committable && armed && unseen === 0 && !checking && review.newer === null && !commit.isPending && !commit.isSuccess;
   const send = (onward: boolean, byKey = false) => {
     if (ready) commit.mutate({ edits: review.edits, onward, byKey, order: waiting.data?.pending ?? [] });
   };
@@ -535,12 +547,14 @@ function Review({ id }: { id: string }) {
               </Callout>
             )}
             {(rec.status === 'needs_mapping' || rec.status === 'review') && rec.mapping && (
-              <CsvMapping
-                key={rec.runId ?? ''}
-                rec={rec}
-                // The draft is made again from the new columns, replacing any unsaved changes.
-                onApplied={(r) => setReview((s) => load(s, r))}
-              />
+              <LazyPart name="its columns" hold={hold}>
+                <CsvMapping
+                  key={rec.runId ?? ''}
+                  rec={rec}
+                  // The draft is made again from the new columns, replacing any unsaved changes.
+                  onApplied={(r) => setReview((s) => load(s, r))}
+                />
+              </LazyPart>
             )}
             {review.newer && rec.status === 'review' && (
               <Callout tone="warn" title={review.newer === 'reading' ? 'It has been read again, and you have changes that are not saved' : 'It was changed elsewhere, and you have changes here that are not saved'}>
@@ -604,10 +618,11 @@ function Review({ id }: { id: string }) {
                   draft={draft}
                   onChange={change}
                 />
-                <PayslipEditor
-                  draft={draft}
-                  onChange={change}
-                />
+                {draft.payslips?.length ? (
+                  <LazyPart name="the payslip in full" hold={hold}>
+                    <PayslipEditor draft={draft} onChange={change} />
+                  </LazyPart>
+                ) : null}
                 <EarnedEditor
                   draft={draft}
                   onChange={change}
@@ -616,14 +631,16 @@ function Review({ id }: { id: string }) {
                   draft={draft}
                   onChange={change}
                 />
-                <HmrcEditor
-                  draft={draft}
-                  onChange={change}
-                />
-                <AgreementsEditor
-                  draft={draft}
-                  onChange={change}
-                />
+                {draft.hmrc?.length ? (
+                  <LazyPart name="HMRC’s records" hold={hold}>
+                    <HmrcEditor draft={draft} onChange={change} />
+                  </LazyPart>
+                ) : null}
+                {draft.agreements?.length ? (
+                  <LazyPart name="its schedules" hold={hold}>
+                    <AgreementsEditor draft={draft} onChange={change} />
+                  </LazyPart>
+                ) : null}
                 <PrintedValues printed={rec.extraction.raw?.printed ?? []} later={rec.readAgain} />
                 {draft.ocrText && (
                   <details className="rounded-xl border border-line bg-panel p-4">
@@ -633,7 +650,7 @@ function Review({ id }: { id: string }) {
                         Amounts found: <span className="sensitive">{draft.candidates.amounts.slice(0, 20).map((a) => money(a)).join(', ')}</span>
                       </div>
                     )}
-                    <pre className="sensitive mt-2 max-h-80 overflow-auto font-mono text-xs whitespace-pre-wrap text-ink-2">{draft.ocrText}</pre>
+                    <Verbatim label="Recognised text" className="mt-2 max-h-80 text-ink-2">{draft.ocrText}</Verbatim>
                   </details>
                 )}
                 {committable && (

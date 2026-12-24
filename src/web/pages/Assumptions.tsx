@@ -2,7 +2,8 @@ import { Bot, History, Play, Plus, RefreshCw, RotateCcw, Square, Undo2 } from 'l
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { formatAssumptionValue } from '../../shared/assumptions';
-import { ASSET_CLASSES, CONTEXT_KINDS, INSTRUMENT_TYPES, type Assumption, type AssumptionScope, type ContextRecord, type Instrument, type Note, type Research } from '../../shared/schema';
+import { ASSET_CLASSES, CONTEXT_KINDS, INSTRUMENT_TYPES } from '../../shared/enums';
+import type { Assumption, AssumptionScope, ContextRecord, Instrument, Note, Research } from '../../shared/schema';
 import { SourceTag } from '../components/Intel';
 import { PrivateText } from '../components/Private';
 import { Badge, Button, Callout, Card, Dialog, EmptyState, Field, Input, Loading, PageHeader, Select, StatusBadge, Tabs, Textarea, tableClasses, useToast } from '../components/ui';
@@ -616,7 +617,7 @@ function AboutTab() {
     <div className="grid gap-5 lg:grid-cols-[1.1fr_1fr]">
       <div className="flex flex-col gap-5">
         <Card title="Tell the app" description="In plain words: what you hold, your plans, your circumstances. An agent turns it into records you confirm; the agents and insights read them. Nothing goes on the web.">
-          <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder="e.g. I hold Vanguard LifeStrategy 80 in my ISA. We plan to buy a house in 2028 for about £400,000, using my LISA for the deposit." />
+          <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder="e.g. I hold Vanguard LifeStrategy 80 in my ISA. We plan to buy a house in 2028, using my LISA for the deposit." />
           <div className="mt-2 flex justify-end">
             <Button variant="primary" disabled={!text.trim()} loading={send.isPending} onClick={() => send.mutate(undefined)} icon={<Bot className="size-4" />}>
               Send
