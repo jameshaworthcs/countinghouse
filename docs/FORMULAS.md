@@ -576,9 +576,9 @@ years), both paths grow at the median:
   - Units follow the trades recorded since (`tradeOf`), and their cash with them; income and fees
     since are added. Something bought that the snapshot does not hold changes nothing: cash became a
     holding, at what it cost.
-  - From the day of a sale that cannot be followed (no units given, or of something neither in the
-    snapshot nor bought since), a split or another corporate action, there is no estimate, and the
-    valuation stands. What is held from then on is not known: the old units would count what was sold
+  - From the day of a sale that cannot be followed (no units given, of something neither in the
+    snapshot nor bought since, or of more units than were held by then), a split or another corporate
+    action, there is no estimate, and the valuation stands. What is held from then on is not known: the old units would count what was sold
     beside the money it was sold for.
   - price_h(t) is the last published on or before t, after v, and at most 7 days before t
     (`forwardStaleDays`: weekends and holidays). In the account's own currency, as for the price
@@ -2050,10 +2050,15 @@ and money in are §14's, through `flows`; every sum is in integer pence.
     is added to its name unless it says so already; and the answer carries the label (ARCHITECTURE.md, "Ask").
     It is not the model's own either, so it lowers nothing.
     - One amount can be both (a rent paid already is what its month is heading for). A figure whose words
-      speak of a time to come ("in five years", "by the end of the month", a day after today) is looked for
-      among the projected values first, then among those of now: a payment due next month is no projection.
+      speak of a time to come ("in five years", "at age 60", "by the end of December", a day after today) is
+      looked for among the projected values first, then among those of now: a payment due next month is no
+      projection. "Estimated" or "likely" is enough to look there first, unless the figure says "today".
+    - It is looked for there as it is rounded: "£250k" in 2050 is the projected £250,431.12, though today's
+      value is £250,000 exactly. A figure written with pence is matched to the penny.
     - One that says it is a projection or a forecast is never computed. It is projected when any step
       projects it, whichever step it names, and the model's own when none does.
+    - What things are called says nothing of when: a "Garden project", or a goal or fund whose name in the
+      result has a year in it.
   - The same amount to the penny, of the same kind and currency. With no unit, a number may be a count
     or pounds.
   - The same sign: +£412.50 is not −412.50. A negative value matches only with a minus, or words for money

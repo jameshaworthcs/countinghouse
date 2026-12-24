@@ -998,10 +998,16 @@ the page shows it, and committing that is your answer. Nothing committed changes
      side. It is step 2 with words added: two identical payments on one day would be two rows on at
      least one side, and are left to step 4, as are different balances or bank ids;
   3e. a trade read from a platform's API as an order, and the same trade in its export (side, fund, units, and
-     day give or take one), whatever ids they have. An order's fills count together: 4 units and 6 are the
-     export's one row of 10, and the other way about (`split-trades.ts`). A duplicate when the money agrees
-     too; when it does not, or the parts are not all one order's, a possible one. The import's notes say what
-     was matched;
+     the moment it was filled), whatever ids they have (`split-trades.ts`):
+     - the moment is within 2 minutes when both give a time. An older export's time is UTC's, so in summer an
+       hour before the UK's is the same. Another time that day is another order: the same units are often
+       bought twice. With no time on one side, the day will do, give or take one;
+     - each fill and each row is used once. An order of one fill takes a row of its units first; then an
+       order's fills count together: 4 units and 6 are the export's one row of 10, and the other way about,
+       in up to 12 parts;
+     - a duplicate when the money agrees too, and a possible one when it does not. The import's notes say what
+       was matched. One like a recorded trade in all but its time is new, and the notes say so;
+     - no step below makes an order and an export's trade one that are not matched here;
   4. same amount within ±3 days (of when it cleared, or when it was made), flagged as a *possible* duplicate for you to decide, when the
      descriptions are similar. Described differently, only from £20 (`DIFFERENT_WORDS_FROM`), and
      then on the same day or for an amount with pence. Sources date a payment differently (made, or

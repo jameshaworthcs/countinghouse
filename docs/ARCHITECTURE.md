@@ -575,7 +575,8 @@ Questions about your money, asked on the Ask page (`src/server/ask.ts`, `ask-too
   - Once `projection` has been called, or when an answer uses something projected from any tool (a pension's
     pot, a goal's date, where a budget is heading), it is labelled a projection, with the assumptions it rests
     on and their values. Its words count, not only the figures it lists: a projected amount however rounded,
-    or any talk of a time to come beside a result that has one.
+    or any talk of a time to come or of a pension beside a result that has one. "Your pension pot is worth
+    £81,000 today" is of now, and is not labelled.
   - The page says of each figure whether the app computed it, projected it, or neither.
   - A follow-up's model is not given these back.
 - **The loop** is the app's own (`runWithTools`; "The app's own tool loop", below), shared with the
@@ -852,12 +853,16 @@ figures are in [FORMULAS.md](FORMULAS.md) §9, "Live readings", and §12, "Paid 
     its cash is marked to check: the API does not say which way round a rate is, or whether the cash holds
     the charges.
   - An order recorded already, or waiting in another import, is not offered again: by its number, or, as
-    Trading 212's export numbers trades its own way, as the same trade (side, fund, units, day). An order
-    the API gives in several fills is matched whole with the row or rows its export has for it, and the other
-    way about (`ingest/split-trades.ts`). An export uploaded afterwards, and the last check at commit,
-    match them the same way (INGESTION.md, "Duplicates", 3e).
-  - Nor is one you left out when you filed an import of orders (`leftOutByYou`). Discarding the import instead
-    offers its orders again.
+    Trading 212's export numbers trades its own way, as the same trade (side, fund, units, and the moment it
+    was filled). An order the API gives in several fills is matched whole with the row or rows its export has
+    for it, and the other way about (`ingest/split-trades.ts`). An export uploaded afterwards, and the last
+    check at commit, match them the same way (INGESTION.md, "Duplicates", 3e).
+  - Each recorded row is one order's. The import carries the export's numbers for the other orders of the same
+    fund about its days (the `Other orders` column, `trading212.otherOrders`), so that no later check takes one
+    of those rows for an order here that is only like it.
+  - Nor is one you left out when you filed an import of orders (`leftOutByYou`): one it offered ticked, and you
+    unticked. One the app left out itself (a duplicate, one to check, one called off part way) is no decision of
+    yours, so it is offered again until something records it. Discarding the import offers all its orders again.
   - A list of trades says nothing of deposits, dividends or the account's value. So it covers no days
     (`tradesOnly`), and makes a valued account no more up to date: its last valuation still says how old it is.
 - **Linking.** A reading belongs to the account `FINANCE_T212_ACCOUNT` names (an account id, or
