@@ -70,7 +70,8 @@ export interface AppContext {
   version: string;
 }
 
-export async function readJson<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
+/** `words`: what is wrong in plain English, for a route whose answer the owner reads in a form; else each field's path and the schema's own message. */
+export async function readJson<T>(c: Context, schema: z.ZodType<T>, words?: (issues: readonly z.core.$ZodIssue[]) => string): Promise<T> {
   let raw: unknown;
   try {
     raw = await c.req.json();
@@ -80,10 +81,16 @@ export async function readJson<T>(c: Context, schema: z.ZodType<T>): Promise<T> 
   }
   const parsed = schema.safeParse(raw);
   if (!parsed.success) {
-    throw new StoreError(parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '), 400);
+    throw new StoreError(words ? words(parsed.error.issues) : parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '), 400);
   }
   return parsed.data;
 }
+
+/** One sentence for each field that is wrong, whatever is wrong with it, by the first part of its path; `other` for the rest. */
+export const byField =
+  (fields: Readonly<Record<string, string>>, other: string) =>
+  (issues: readonly z.core.$ZodIssue[]): string =>
+    [...new Set(issues.map((i) => fields[String(i.path[0])] ?? other))].join(' ');
 
 export function queryDate(value: string | undefined): string | undefined {
   return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;

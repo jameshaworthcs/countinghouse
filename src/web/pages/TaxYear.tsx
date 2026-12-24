@@ -2,8 +2,9 @@ import { ChevronRight, CircleCheck, CircleDashed, Download, Printer, TriangleAle
 import { Fragment, lazy, Suspense, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import type { AllowanceLine, AllowancesResponse, ConfirmedNilView, MissingDaysView, PayResponse, SaItem, SelfAssessmentResponse, TaxBandEstimate } from '../../shared/api';
-import { formatDate, formatSpan } from '../../shared/dates';
+import { formatDate, formatSpan, today } from '../../shared/dates';
 import type { SaStatus } from '../../shared/schema';
+import { parseTaxYear, TAX_YEAR_PARAMS, taxYearOf } from '../../shared/uk';
 import { Meter } from '../components/charts/bars';
 import { CgtText, Day } from '../components/cgt/text';
 import { CheckEverything } from '../components/CheckEverything';
@@ -518,6 +519,9 @@ function SaSectionCard({ section, items, taxYear }: { section: SelfAssessmentRes
   );
 }
 
+/** A hint that your gains or sales are over a limit: which is yours to know, so privacy mode hides all of it, as the Capital gains tab does. */
+const isGainsHint = (reason: string) => /^(?:Capital gains|Disposal proceeds) over /.test(reason);
+
 function SelfAssessment({ sa, taxYear }: { sa: SelfAssessmentResponse; taxYear: string }) {
   const [showNA, setShowNA] = useState(false);
   return (
@@ -564,7 +568,7 @@ function SelfAssessment({ sa, taxYear }: { sa: SelfAssessmentResponse; taxYear: 
             {sa.mayNeedToFile.map((m) => (
               <li key={m.reason} className="flex gap-2">
                 <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn-ink" />
-                <span>
+                <span className={isGainsHint(m.reason) ? 'sensitive' : undefined}>
                   <span className="font-medium text-ink">
                     <PrivateText rules>{m.reason}</PrivateText>.
                   </span>{' '}
@@ -621,13 +625,20 @@ function SelfAssessment({ sa, taxYear }: { sa: SelfAssessmentResponse; taxYear: 
   );
 }
 
+/** The tax year an address asks for (?year=2024/25), or null when it is none there are rules for: a slip, or one not begun. */
+export function askedYear(text: string | null, now = today()): string | null {
+  const ty = parseTaxYear(text ?? '');
+  return ty && ty.startYear >= TAX_YEAR_PARAMS[0]!.from && ty.startYear <= taxYearOf(now).startYear ? ty.label : null;
+}
+
 export default function TaxYear() {
   const { tab = 'allowances' } = useParams();
   const navigate = useNavigate();
   const years = useApi<string[]>(['tax-years'], '/tax-years');
   // The year is in the address (?year=2024/25), so an alert can open one, and each tab keeps the one you chose.
   const [search, setSearch] = useSearchParams();
-  const year = search.get('year') ?? '';
+  const asked = search.get('year');
+  const year = askedYear(asked) ?? '';
   // Self Assessment is filed for a finished tax year, so default to the last completed one there.
   const defaultYear = tab === 'self-assessment' ? (years.data?.[1] ?? years.data?.[0]) : years.data?.[0];
   const ty = year || defaultYear || '';
@@ -660,6 +671,11 @@ export default function TaxYear() {
           { value: 'self-assessment', label: 'Self Assessment prep' },
         ]}
       />
+      {asked && !year && ty && (
+        <Callout tone="neutral" className="mb-5">
+          “{asked}” is not a tax year Counting House has figures for, so this is {ty}.
+        </Callout>
+      )}
       {tab === 'allowances' && <InsightsPanel page="tax" title="Agent notes on your allowances" className="my-5" />}
       {tab === 'capital-gains' ? (
         ty ? (

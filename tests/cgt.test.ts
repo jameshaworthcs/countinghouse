@@ -209,6 +209,15 @@ describe('what no trade says', () => {
     expect(gains(match([], [sell('2025-04-06', 10, 150)], { openings: [{ date: '2025-04-06', units: toUnits(10), costMinor: 10_000 }] }))).toEqual([50]);
   });
 
+  it('a cost that is not known is null in the pool’s own history, and 0 only when nothing is left', () => {
+    const history = (m: CgtMatching) => m.pool.changes.map((c) => [c.kind, c.costMinor, fromUnits(c.after.units), c.after.costMinor]);
+    // More sold than was bought: what left the pool was not all of it, so neither is what it cost.
+    expect(history(match([buy('2025-01-10', 50, 750)], [sell('2025-06-02', 75, 1500)]))).toEqual([['purchase', 75_000, 50, 75_000], ['disposal', null, 0, null]]);
+    // Bought at a cost not known, and sold in two: nothing of it is known until none is left.
+    const problems: CgtProblem[] = [{ code: 'missing-rate', effect: 'unknown', text: 'No rate.' }];
+    expect(history(match([buy('2025-01-10', 10, 100), buy('2025-02-10', 10, null, { problems })], [sell('2025-06-02', 5, 80), sell('2025-09-02', 15, 300)]))).toEqual([['purchase', 10_000, 10, 10_000], ['purchase', null, 20, null], ['disposal', null, 15, null], ['disposal', null, 0, 0]]);
+  });
+
   it('a split changes the units and not the cost', () => {
     const splits = [{ date: '2025-05-01', to: 4n, from: 1n }];
     const m = match([buy('2025-01-10', 10, 400)], [sell('2025-06-02', 20, 300)], { splits });

@@ -5,11 +5,11 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { ASSUMPTION_DEFS, AssumptionSet, assumptionDef, scopeKey } from '../../shared/assumptions';
 import { today } from '../../shared/dates';
-import { AllocationSchema, ASSET_CLASSES, AssumptionScopeSchema, CONTEXT_KINDS, INSIGHT_PAGES, INSTRUMENT_TYPES, SlugSchema, type ContextRecord, type Note } from '../../shared/schema';
-import { readJson, type AppContext } from '../context';
+import { AllocationSchema, ASSET_CLASSES, AssumptionScopeSchema, CONTEXT_KINDS, CurrencySchema, INSIGHT_PAGES, INSTRUMENT_TYPES, ISODateSchema, SlugSchema, type ContextRecord, type Note } from '../../shared/schema';
+import { byField, readJson, type AppContext } from '../context';
 import { nowISO, randomHex, shortHash } from '../fsutil';
 import { actionsView, decideAction } from '../actions';
-import { applyRecords, RecordBatchSchema, setOwnerAssumption } from '../records';
+import { applyRecords, RecordBatchSchema, setOwnerAssumption, setOwnerRate } from '../records';
 import { StoreError } from '../store';
 
 export function recordRoutes(ctx: AppContext): Hono {
@@ -124,6 +124,29 @@ export function recordRoutes(ctx: AppContext): Hono {
       `instrument: edit ${existing.name}`,
     );
     return c.json(store.instrument(existing.id));
+  });
+
+  const RateBody = z.object({
+    currency: CurrencySchema.refine((c) => c !== 'GBP'),
+    date: ISODateSchema.refine((d) => d <= today()),
+    rate: z.number().positive().max(1e6),
+    source: z.string().trim().max(300).optional(),
+  });
+  const rateWords = byField(
+    {
+      currency: 'The currency: give its 3-letter code, such as USD. Pounds need no rate.',
+      date: 'The day: give one there has been, such as 6 April 2025.',
+      rate: 'The rate: give how many pounds one unit was worth that day, more than 0.',
+      source: 'Where it comes from: no more than 300 characters.',
+    },
+    'Nothing in this rate can be read. Fill it in again.',
+  );
+
+  // One day's published exchange rate, typed in by the owner (no token may: tokens.ts does not list it).
+  app.post('/exchange-rates', async (c) => {
+    const body = await readJson(c, RateBody, rateWords);
+    await setOwnerRate(store, body);
+    return c.json({ currency: body.currency, date: body.date, rate: body.rate }, 201);
   });
 
   app.get('/research', (c) => {

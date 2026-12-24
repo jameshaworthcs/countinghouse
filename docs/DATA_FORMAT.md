@@ -1190,7 +1190,9 @@ One record per line, **append-only**, content-addressed (the same findings get t
 `fx.rates` is a currency's published exchange rates by day: `data` is `{base: "USD", quote: "GBP", points:
 [{date, rate}]}`, with 1 to 5,000 points, each the pounds for one unit of `base` (the way round of
 `settings.fx`). Its subject is a topic, `fx:USD` by convention; `data.base` is what counts. On a day two
-records give, the one with the later `asOf` wins. What they are used for: [FORMULAS.md §2](FORMULAS.md), "Exchange rates".
+records give, the owner's wins, else the one with the later `asOf`. The owner's (`provenance.setBy: "owner"`) hold one
+day each and are written by `POST /api/exchange-rates`, by you alone (no agent's token may); one given again stands for
+the one before it. What they are used for: [FORMULAS.md §2](FORMULAS.md), "Exchange rates".
 
 ### insights.jsonl
 

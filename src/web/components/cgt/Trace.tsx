@@ -81,6 +81,7 @@ const orUnknown = (v: number | null) => (v === null ? <Unknown /> : <Money value
 /** A recorded trade in a line: where, when, how many, for what, with its charges and its exchange rate. */
 function TradeLine({ t }: { t: CgtTradeView }) {
   const where = t.yours ? 'A sale you gave' : (t.accountName ?? 'An account');
+  const charge = (label: string, v: number | null) => (v === null ? `, ${label} not known` : v > 0 && <>, {label} <Money value={v} /></>);
   return (
     <li className="[overflow-wrap:anywhere]">
       {t.accountId ? (
@@ -91,8 +92,8 @@ function TradeLine({ t }: { t: CgtTradeView }) {
         where
       )}
       , <Day date={t.date} />: <Units value={t.units} unit /> for {t.gross === null ? 'an amount not known' : <Money value={t.gross} />}
-      {t.fees > 0 && <>, fees <Money value={t.fees} /></>}
-      {t.stampDuty > 0 && <>, stamp duty <Money value={t.stampDuty} /></>}
+      {charge('fees', t.fees)}
+      {charge('stamp duty', t.stampDuty)}
       {t.fx.source !== 'pounds' && <>; <FxRate fx={t.fx} /></>}
     </li>
   );
@@ -138,7 +139,7 @@ export function Matching({ d }: { d: CgtDisposalView }) {
             <div className="font-medium text-ink">{RULES[l.rule].label}</div>
             <div className="text-xs text-ink-3">
               {RULES[l.rule].what}
-              {l.pool && <>: <Units value={l.pool.units} unit /> held for <Money value={l.pool.allowableCost} />, <PerUnit cost={l.pool.allowableCost} units={l.pool.units} /> each</>}
+              {l.pool && <>: <Units value={l.pool.units} unit /> held{l.pool.allowableCost === null ? ', at a cost not known' : <> for <Money value={l.pool.allowableCost} />, <PerUnit cost={l.pool.allowableCost} units={l.pool.units} /> each</>}</>}
               {l.acquiredOn && l.acquiredUnits !== undefined && l.acquiredUnits !== l.units && <>: <Units value={l.acquiredUnits} unit /> as they were counted then</>}
             </div>
             {l.trades && l.trades.length > 0 && (
@@ -222,7 +223,7 @@ export function DisposalsTable({ disposals, label }: { disposals: CgtDisposalVie
                     <td className={cn(td, num)}><Units value={d.units} /></td>
                     <td className={cn(td, num)}>{orUnknown(d.grossProceeds)}</td>
                     <td className={cn(td, num)}>{orUnknown(d.allowableCost)}</td>
-                    <td className={cn(td, num)}><Money value={d.disposalCosts} /></td>
+                    <td className={cn(td, num)}>{orUnknown(d.disposalCosts)}</td>
                     <td className={cn(td, num, 'font-semibold')}>{orUnknown(d.gain)}</td>
                   </>
                 }
@@ -255,7 +256,7 @@ export function PoolHistory({ p }: { p: CgtPoolView }) {
       <Problems list={p.problems} />
       <Breakdown first="What changed it" heads={POOL_HEADS}>
         {p.changes.map((c, i) => (
-          <Line key={i} heads={POOL_HEADS} figures={[<Units value={c.units} />, <Money value={c.cost} />, <Units value={c.unitsAfter} />, <Money value={c.costAfter} />]}>
+          <Line key={i} heads={POOL_HEADS} figures={[<Units value={c.units} />, c.kind === 'split' ? '—' : orUnknown(c.cost), <Units value={c.unitsAfter} />, orUnknown(c.costAfter)]}>
             <span className="text-ink">{CHANGES[c.kind]}</span> <Day date={c.date} className="text-ink-3" />
             {c.kind === 'purchase' && c.trades && c.trades.length > 0 && (
               <ul className="text-xs text-ink-3">

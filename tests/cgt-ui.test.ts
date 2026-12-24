@@ -9,14 +9,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { createElement, type ComponentType, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { pieces } from './planning-fixtures';
 import { cgtHoldings, cgtView } from '../src/server/analytics/cgt';
+import { selfAssessment } from '../src/server/analytics/selfassessment';
 import { taxReturn } from '../src/server/analytics/taxreturn';
 import { createApp, type App } from '../src/server/app';
 import { loadConfig } from '../src/server/config';
-import type { CgtAdjustmentsResponse, CgtProblemView, CgtResponse, TaxReturnView } from '../src/shared/api';
+import type { CgtAdjustmentsResponse, CgtProblemView, CgtResponse, SelfAssessmentResponse, TaxReturnView } from '../src/shared/api';
 import { ACCOUNT_TYPE_META } from '../src/shared/accounts';
 import { CGT_PROBLEMS } from '../src/shared/cgt';
 import { sumMoney } from '../src/shared/money';
@@ -24,7 +25,7 @@ import { CgtAdjustmentInputSchema, ResearchSchema, type Account, type AccountTyp
 import { isCgtAccount } from '../src/shared/trades';
 import { parseTaxYear } from '../src/shared/uk';
 import { actionsFor, PROBLEM_TITLES } from '../src/web/components/cgt/actions';
-import { formInput, KIND_GROUPS, KINDS, OTHER, startForm, taxable, type CgtKind, type RecordForm } from '../src/web/components/cgt/kinds';
+import { formInput, KIND_GROUPS, KINDS, OTHER, rateInput, startForm, taxable, type CgtKind, type Draft, type RecordDraft, type RecordForm } from '../src/web/components/cgt/kinds';
 
 type Any = ComponentType<Record<string, unknown>>;
 
@@ -62,7 +63,8 @@ let empty: CgtResponse;
 let records: CgtAdjustmentsResponse;
 let ret: TaxReturnView;
 const posted: [CgtKind, number, string][] = [];
-const web = {} as Record<'CgtView' | 'Matching' | 'PoolHistory' | 'RecordFields' | 'RecordError' | 'TaxReturn' | 'CgtText' | 'Prefs' | 'Data', Any>;
+const web = {} as Record<'CgtView' | 'Headlines' | 'DisposalsTable' | 'Matching' | 'PoolHistory' | 'RecordFields' | 'RecordError' | 'RecordsCard' | 'RateFields' | 'FormProblems' | 'TaxReturn' | 'TaxYear' | 'CgtText' | 'Prefs' | 'Data', Any>;
+let askedYear: (text: string | null, now?: string) => string | null;
 let parts: (text: string) => { text: string; own: boolean }[];
 
 const call = (method: string, url: string, body?: unknown) => app.app.request(`http://127.0.0.1/api${url}`, { method, headers: { host: '127.0.0.1', 'x-finance-csrf': '1', 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -72,8 +74,9 @@ beforeAll(async () => {
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined });
   // By name at run time: the web app is type-checked by its own project (tsconfig.web.json).
   const module = async (file: string) => (await import(/* @vite-ignore */ `../src/web/${file}`)) as Record<string, Any>;
-  const [panel, trace, forms, text, back, prefs, data] = await Promise.all([module('components/CgtPanel.tsx'), module('components/cgt/Trace.tsx'), module('components/cgt/Records.tsx'), module('components/cgt/text.tsx'), module('components/TaxReturn.tsx'), module('lib/prefs.tsx'), module('lib/data.tsx')]);
-  Object.assign(web, { CgtView: panel.CgtView, Matching: trace.Matching, PoolHistory: trace.PoolHistory, RecordFields: forms.RecordFields, RecordError: forms.RecordError, CgtText: text.CgtText, TaxReturn: back.TaxReturn, Prefs: prefs.PrefsProvider, Data: data.DataProvider });
+  const [panel, trace, working, forms, rate, form, text, back, page, prefs, data] = await Promise.all([module('components/CgtPanel.tsx'), module('components/cgt/Trace.tsx'), module('components/cgt/Working.tsx'), module('components/cgt/Records.tsx'), module('components/cgt/Rate.tsx'), module('components/cgt/form.tsx'), module('components/cgt/text.tsx'), module('components/TaxReturn.tsx'), module('pages/TaxYear.tsx'), module('lib/prefs.tsx'), module('lib/data.tsx')]);
+  Object.assign(web, { CgtView: panel.CgtView, Headlines: working.Headlines, DisposalsTable: trace.DisposalsTable, Matching: trace.Matching, PoolHistory: trace.PoolHistory, RecordFields: forms.RecordFields, RecordError: forms.RecordError, RecordsCard: forms.RecordsCard, RateFields: rate.RateFields, FormProblems: form.FormProblems, CgtText: text.CgtText, TaxReturn: back.TaxReturn, TaxYear: page.default, Prefs: prefs.PrefsProvider, Data: data.DataProvider });
+  askedYear = page.askedYear as unknown as typeof askedYear;
   parts = text.cgtParts as unknown as typeof parts;
 
   dir = await mkdtemp(path.join(os.tmpdir(), 'finance-cgt-ui-'));
@@ -127,14 +130,16 @@ afterAll(async () => {
 });
 
 /** A part of the page, with the app around it. */
-function draw(component: Any, props: Record<string, unknown>): string {
+function draw(component: Any, props: Record<string, unknown>, at?: { path: string; url: string; data: [unknown[], unknown][] }): string {
   const client = new QueryClient();
+  for (const [key, value] of at?.data ?? []) client.setQueryData(key, value);
   client.setQueryData(['bootstrap'], { accounts: ACCOUNTS, categories: [], institutions: [], earmarks: [] });
   client.setQueryData(['company-accounts'], []);
   const wrap = (c: Any, p: Record<string, unknown>, child: ReactNode) => createElement(c, p, child);
-  return renderToStaticMarkup(createElement(MemoryRouter, null, createElement(QueryClientProvider, { client }, wrap(web.Prefs, {}, wrap(web.Data, { fallback: 'loading' }, createElement(component, props))))));
+  const shown = at ? createElement(Routes, null, createElement(Route, { path: at.path, element: createElement(component, props) })) : createElement(component, props);
+  return renderToStaticMarkup(createElement(MemoryRouter, at ? { initialEntries: [at.url] } : null, createElement(QueryClientProvider, { client }, wrap(web.Prefs, {}, wrap(web.Data, { fallback: 'loading' }, shown)))));
 }
-const panel = (v: CgtResponse, r: CgtAdjustmentsResponse = records) => draw(web.CgtView, { v, records: r, onAdd: () => undefined });
+const panel = (v: CgtResponse, r: CgtAdjustmentsResponse = records) => draw(web.CgtView, { v, records: r, onAdd: () => undefined, onRemoved: () => undefined });
 const words = (html: string) => pieces(html).map((p) => p.text).join('').replace(/\s+/g, ' ');
 
 describe('the Capital gains tab', () => {
@@ -242,8 +247,14 @@ describe('what settles each check', () => {
     expect(labels(problem('not-covered', 'x', null))[0]).toBe('Open Data health');
     expect(labels(problem('stated-cost'))).toEqual(['See your records']);
     expect(labels(problem('window-open', 'confirm in Settings → Data health'))).toEqual(['Open Data health']);
-    // Time alone, or a contract note, settles these.
-    for (const code of ['window-open', 'price-gap'] as const) expect(labels(problem(code))).toEqual([]);
+    // Each of these had none to begin with.
+    expect(labels(problem('missing-rate'))).toEqual(['Add exchange rate']);
+    expect(labels(problem('rate-fallback'))).toEqual(['Add exchange rate']);
+    expect(labels(problem('rate-unverified'))).toEqual(['Add exchange rate', 'Add opening holding']);
+    expect(labels(problem('identity'))).toEqual(['Import a statement with its ISIN']);
+    expect(labels(problem('price-gap'))).toEqual(['Import a statement that shows the charge']);
+    // Time alone settles this one, and no other is left without a way out.
+    expect(CGT_PROBLEMS.filter((code) => !labels(problem(code)).length)).toEqual(['window-open']);
   });
 
   it('links only to pages and tabs there are', async () => {
@@ -252,7 +263,7 @@ describe('what settles each check', () => {
     expect(to.length).toBeGreaterThan(4);
     for (const link of new Set(to)) {
       const [page, tab] = link.split('#');
-      expect(['/settings', '/import']).toContain(page);
+      expect(['/settings', '/import', '/transactions']).toContain(page!.split('?')[0]);
       if (tab) expect(settings).toContain(`section === '${tab}'`);
     }
   });
@@ -266,6 +277,15 @@ describe('what settles each check', () => {
     expect(add('missing-cost')).toEqual({ kind: 'opening_pool', share: 'symbol:RCKT', units: 127 });
     // "Example Broker" begins the other's name, and is not taken for it.
     expect(add('possible-move')).toEqual({ kind: 'account_transfer', share: MILLS.isin, units: 404, fromAccountId: 'one', toAccountId: 'two' });
+    const draft = (p: CgtProblemView, label: string): Draft | undefined => actionsFor(p, v, ACCOUNTS).flatMap((a) => (a.label === label && 'add' in a ? [a.add] : []))[0];
+    const about = { units: 60, date: '2026-02-01' };
+    // What an account held on the day of its list is the question: the day is filled in, and how many is not.
+    expect(draft({ ...problem('missing-disposal', 'Your trades on Example Broker come to 60'), about }, 'Confirm holding')).toEqual({ kind: 'confirmed_holding', share: WIDGETS.isin, accountId: 'one', date: '2026-02-01' });
+    // A missing sale was some day before it, which only you know, and the tax year goes by it.
+    expect(draft({ ...problem('missing-disposal'), about }, 'Add manual disposal')).toEqual({ kind: 'manual_disposal', share: WIDGETS.isin, units: 60 });
+    expect(draft({ ...problem('split-ratio'), about: { date: '2025-07-16' } }, 'Record split')).toEqual({ kind: 'stock_split', share: WIDGETS.isin, date: '2025-07-16' });
+    // All of a holding after something is counted from the start of the day after it.
+    expect(draft({ ...problem('corporate-action'), about: { date: '2025-07-31' } }, 'Add opening holding')).toEqual({ kind: 'opening_pool', share: WIDGETS.isin, whole: true, date: '2025-08-01' });
   });
 
   it('puts the ones that leave a gain unknown first, each with its button beside it', () => {
@@ -403,6 +423,308 @@ describe('the return’s Capital Gains page', () => {
     const days = [...page.boxes.flatMap((b) => b.trace), ...views['2025/26'].disposals].flatMap((t) => (t.date ? [t.date] : []));
     expect(days.length).toBeGreaterThan(5);
     expect(left.filter((t) => /(?:2 Jun|21 Aug|1 Sep|4 Nov) 2025|15 Jan 2026|31 May 2025|30 Jun 2025/.test(t))).toEqual([]);
+  });
+});
+
+// Records made of gaps: an unknown cost of each kind, a sale that does not say what was sold, and a code of two shares.
+const NOTE = 'Certificate 03/05/2024, £5,000 for 250 with Pat, or 1.5k on 2025-05-03';
+const SHARES = {
+  yen: { symbol: 'YENN', name: 'Example Kabushiki' },
+  free: { symbol: 'FREE', name: 'Example Gifts plc' },
+  gift: { symbol: 'GIFT', name: 'Example Presents plc' },
+  merged: { symbol: 'MRG', name: 'Example Merged plc' },
+  split: { symbol: 'SPLT', name: 'Example Splitters plc' },
+  gap: { symbol: 'GAP', name: 'Example Gaps plc' },
+  rockets: { symbol: 'RCKT', name: 'Example Rockets plc' },
+  one: { isin: 'GB00EXAMPLE1', symbol: 'DUP', name: 'Example Doubles plc' },
+  two: { isin: 'GB00EXAMPLM5', symbol: 'DUP', name: 'Example Doubles Trust' },
+};
+const GAPS: Transaction[] = [
+  // Bought and sold in yen, with a charge, and no rate for either day.
+  deal('one', '2023-07-05', 'buy', 25, 1_200, SHARES.yen, { fee: 30 }, 'JPY'),
+  deal('one', '2025-08-18', 'sell', 10, 700, SHARES.yen, { fee: 20 }, 'JPY'),
+  // Given, with nothing to say what they were worth; and given in euros, at the platform's own rate.
+  deal('one', '2024-07-05', 'buy', 12, 0, SHARES.free),
+  deal('one', '2025-08-19', 'sell', 5, 240, SHARES.free),
+  deal('one', '2024-07-08', 'buy', 8, 0, SHARES.gift, { unitPrice: 10, priceCurrency: 'EUR', fxRate: 0.85 }),
+  deal('one', '2025-08-21', 'sell', 4, 90, SHARES.gift),
+  deal('one', '2023-07-03', 'buy', 90, 900, SHARES.merged),
+  { ...deal('one', '2025-07-15', 'buy', 1, 0, SHARES.merged), type: 'Merger', trade: { side: 'corporate_action', ...SHARES.merged } },
+  deal('one', '2025-08-15', 'sell', 40, 700, SHARES.merged),
+  deal('one', '2023-07-04', 'buy', 60, 660, SHARES.split),
+  { ...deal('one', '2025-07-16', 'buy', 1, 0, SHARES.split), trade: { side: 'split', ...SHARES.split } },
+  // Sold whole, for less than its price: a pool with nothing left in it.
+  deal('one', '2024-07-06', 'buy', 100, 1_000, SHARES.gap),
+  deal('one', '2025-08-20', 'sell', 100, 1_500, SHARES.gap, { unitPrice: 17, priceCurrency: 'GBP' }),
+  deal('one', '2026-01-15', 'sell', 127, 5_643.2, SHARES.rockets),
+  deal('one', '2024-07-09', 'buy', 10, 100, SHARES.one),
+  deal('one', '2024-07-09', 'buy', 10, 100, SHARES.two),
+  deal('one', '2025-08-22', 'sell', 3, 45, { symbol: 'DUP', name: 'Example Doubles' }),
+  // Gains over the exempt amount of a year with no return here.
+  deal('one', '2023-05-02', 'buy', 1_000, 1_000, MILLS),
+  deal('one', '2024-08-12', 'sell', 900, 9_900, MILLS),
+  { id: `tx_${hex()}`, accountId: 'one', date: '2025-10-02', amount: 812.34, currency: 'GBP', description: 'Sale of investment', category: 'trade', source: {} },
+];
+
+describe('a year with gaps', () => {
+  let where: string;
+  let gappy: App;
+  let year: CgtResponse;
+  const view = (label = '2025/26') => cgtView(gappy.ctx.store, parseTaxYear(label)!, { basicBandLeft: 6_123.45, basis: 'estimate' }, NOW);
+  const holdings = () => cgtHoldings(gappy.ctx.store, NOW);
+  const send = async (method: string, url: string, body?: unknown) => gappy.app.request(`http://127.0.0.1/api${url}`, { method, headers: { host: '127.0.0.1', 'x-finance-csrf': '1', 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const problemOf = (code: CgtProblemView['code'], name?: string) => view().problems.find((p) => p.code === code && (!name || p.text.includes(name)));
+  const pressed = (p: CgtProblemView, label: string): Draft => actionsFor(p, view(), ACCOUNTS).flatMap((a) => (a.label === label && 'add' in a ? [a.add] : []))[0]!;
+  /** A check's own button pressed, the rest typed in, and saved as the page saves it. */
+  const settle = async (p: CgtProblemView, label: string, typed: Partial<RecordForm>) => {
+    const made = formInput({ ...startForm(pressed(p, label) as RecordDraft, holdings(), ACCOUNTS), ...typed }, holdings());
+    if ('errors' in made) throw new Error(JSON.stringify(made.errors));
+    const res = await send('POST', '/cgt/adjustments', made.input);
+    expect(res.status, await res.clone().text()).toBe(201);
+    return (await res.json()) as CgtAdjustment;
+  };
+  const open = (html: string) => pieces(html).filter((p) => !p.hidden).map((p) => p.text).join(' ');
+
+  beforeAll(async () => {
+    where = await mkdtemp(path.join(os.tmpdir(), 'finance-cgt-gaps-'));
+    gappy = await createApp(loadConfig({ FINANCE_DATA_DIR: path.join(where, 'data'), FINANCE_WORK_DIR: path.join(where, 'work'), FINANCE_WATCH: '0' }), { version: 'test', env: {}, inbox: false });
+    const { store } = gappy.ctx;
+    await store.setAccounts([ACCOUNTS[0]!]);
+    await store.addCoverageConfirmations([{ id: 'cov_000000000001', accountId: 'one', from: '2023-04-06', to: '2026-11-24', confirmedAt: stamp }]);
+    await store.addTransactions(GAPS, 'test');
+    year = view();
+  });
+  afterAll(async () => {
+    await gappy.close();
+    await rm(where, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  it('never shows a cost that is not known as nothing: not of a part of a sale, not of a pool, not in its history', () => {
+    const unknown = year.disposals.filter((d) => d.allowableCost === null);
+    expect(unknown.map((d) => d.name).sort()).toEqual(['Example Doubles', 'Example Gifts plc', 'Example Kabushiki', 'Example Merged plc', 'Example Rockets plc']);
+    for (const d of unknown) {
+      for (const l of d.legs) expect([l.allowableCost, l.pool?.allowableCost ?? null], d.name).toEqual([null, null]);
+      const text = words(draw(web.Matching, { d }));
+      expect(text, d.name).toContain('Not known');
+      expect(text, d.name).not.toContain('£0.00');
+    }
+    // From the pool, its words say so too: neither a total nor an average.
+    for (const name of ['Example Kabushiki', 'Example Gifts plc', 'Example Merged plc']) expect(words(draw(web.Matching, { d: unknown.find((d) => d.name === name)! })), name).toContain('held, at a cost not known');
+
+    const pool = (name: string) => year.pools.find((p) => p.name === name)!;
+    expect(pool('Example Kabushiki')).toMatchObject({ units: 15, allowableCost: null, changes: [{ kind: 'purchase', cost: null, costAfter: null }, { kind: 'disposal', cost: null, costAfter: null }] });
+    expect(pool('Example Gifts plc')).toMatchObject({ units: 7, allowableCost: null, changes: [{ cost: null, costAfter: null }, { cost: null, costAfter: null }] });
+    // What was paid before a merger is known, and nothing after it is.
+    expect(pool('Example Merged plc')).toMatchObject({ allowableCost: null, changes: [{ kind: 'purchase', cost: 900, costAfter: 900 }, { kind: 'disposal', cost: null, costAfter: null }] });
+    for (const p of year.pools.filter((x) => x.allowableCost === null)) expect(words(draw(web.PoolHistory, { p })), p.name).not.toContain('£0.00');
+  });
+
+  it('and shows a pool with nothing left in it as what it is: a cost of £0.00', () => {
+    const p = year.pools.find((x) => x.name === 'Example Gaps plc')!;
+    expect(p).toMatchObject({ units: 0, allowableCost: 0, changes: [{ cost: 1_000, costAfter: 1_000 }, { cost: -1_000, unitsAfter: 0, costAfter: 0 }] });
+    expect(words(draw(web.PoolHistory, { p }))).toMatch(/Cost after£0\.00/);
+  });
+
+  it('nor shows a charge with no exchange rate as nothing', () => {
+    const d = year.disposals.find((x) => x.name === 'Example Kabushiki')!;
+    expect(d).toMatchObject({ grossProceeds: null, disposalCosts: null, sales: [{ fees: null, stampDuty: 0 }] });
+    const text = words(draw(web.DisposalsTable, { disposals: [d], label: 'Disposals' }));
+    expect(text).not.toContain('£0.00');
+    expect(words(draw(web.Matching, { d }))).toContain('fees not known');
+  });
+
+  it('says of every total it touches that sales are left out of it', () => {
+    const caveat = 'Leaves out sales not worked out';
+    const said = (v: CgtResponse) => words(draw(web.Headlines, { v })).split(caveat).length - 1;
+    // Net gain, taxable gain and tax.
+    expect(said(year)).toBe(3);
+    // The one gap is a sale that does not say what was sold: no disposal is incomplete, and the year is.
+    const unread = { ...year, disposals: year.disposals.filter((d) => !d.incomplete), problems: year.problems.filter((p) => p.code === 'unread-trade') };
+    expect([unread.disposals.length, unread.problems.map((p) => p.effect)]).toEqual([2, ['unknown']]);
+    expect(said(unread)).toBe(3);
+    expect(words(panel(unread))).toContain('Some sales are not worked out, so this is not the whole year’s gains or tax.');
+    // Only something to check, a sale that may be missing among them: the totals may change.
+    const check = { ...unread, problems: [{ code: 'not-covered' as const, effect: 'check' as const, text: 'x' }] };
+    expect(words(draw(web.Headlines, { v: check })).match(/May change: checks to settle/g)?.length).toBeGreaterThanOrEqual(3);
+    expect(words(draw(web.Headlines, { v: { ...check, problems: [], complete: true, boxes: check.boxes.map(({ check: _check, ...b }) => b) } }))).not.toMatch(/May change|Leaves out/);
+  });
+
+  it('names a share as you would, and never saves the working’s own key as its name', async () => {
+    const p = problemOf('missing-cost', '127')!;
+    // It was sold and never bought, so it is in no pool: it is on the list all the same.
+    expect(holdings()).toContainEqual({ key: 'symbol:RCKT', name: 'Example Rockets plc' });
+    expect(holdings().some((h) => /^(?:symbol|sedol|name):/.test(h.name))).toBe(false);
+    // A code of two shares is of neither.
+    expect(holdings().map((h) => h.key)).not.toContain('symbol:DUP');
+    const record = await settle(p, 'Add opening holding', { date: '2024-05-01', cost: 2_000 });
+    expect(record).toMatchObject({ instrumentKey: 'symbol:RCKT', name: 'Example Rockets plc', units: 127 });
+    expect(problemOf('missing-cost', '127')).toBeUndefined();
+    expect((await send('DELETE', `/cgt/adjustments/${record.id}`)).status).toBe(200);
+    // Not on the list, it is typed in as you would type it, and sent by the key that settles the check.
+    const start = startForm({ kind: 'opening_pool', share: 'symbol:RCKT', units: 1 }, [{ key: 'X', name: 'X' }], []);
+    expect(start).toMatchObject({ share: OTHER, otherShare: 'RCKT', otherName: '' });
+    const made = (over: Partial<RecordForm>) => formInput({ ...start, date: '2024-05-01', cost: 1, ...over }, []);
+    expect(made({})).toMatchObject({ input: { instrumentKey: 'symbol:RCKT' } });
+    expect(made({})).not.toHaveProperty('input.name');
+    expect(made({ otherShare: 'EXA' })).toMatchObject({ input: { instrumentKey: 'EXA' } });
+    for (const share of ['name:example private ltd', 'sedol:B0XMPL1']) expect(JSON.stringify(startForm({ kind: 'opening_pool', share }, [], [])).match(/"otherShare":"(?:name|sedol):/), share).toBeNull();
+  });
+
+  it('keeps a name you typed as you typed it', async () => {
+    const made = await send('POST', '/cgt/adjustments', { kind: 'manual_disposal', instrumentKey: 'Example Private Ltd', name: 'Example Private Ltd', date: '2025-08-23', units: 11, proceedsGbp: 2_517.3, allowableCostGbp: 419.2 });
+    const { id } = (await made.json()) as CgtAdjustment;
+    const d = view().disposals.find((x) => x.date === '2025-08-23')!;
+    expect(d.name).toBe('Example Private Ltd');
+    // Its key is no code to show under it.
+    expect(words(draw(web.DisposalsTable, { disposals: [d], label: 'x' }))).not.toContain('EXAMPLE PRIVATE LTD');
+    expect((await send('DELETE', `/cgt/adjustments/${id}`)).status).toBe(200);
+  });
+
+  it('a check with no rate of its day opens a rate of that day, and saving it settles the check', async () => {
+    const missing = problemOf('missing-rate', '18 Aug 2025')!;
+    expect(pressed(missing, 'Add exchange rate')).toEqual({ kind: 'exchange_rate', currency: 'JPY', date: '2025-08-18' });
+    const give = (input: unknown) => send('POST', '/exchange-rates', input);
+    const typed = rateInput({ currency: 'jpy', date: '2025-08-18', rate: 0.005, source: ' ' });
+    expect(typed).toEqual({ input: { currency: 'JPY', date: '2025-08-18', rate: 0.005 } });
+    expect((await give('input' in typed && typed.input)).status).toBe(201);
+    expect(problemOf('missing-rate')).toBeUndefined();
+    // The purchase now goes by that later rate, to check until it has one of its own.
+    const other = view().problems.find((p) => p.code === 'rate-fallback' && p.about?.date === '2023-07-05')!;
+    expect(pressed(other, 'Add exchange rate')).toEqual({ kind: 'exchange_rate', currency: 'JPY', date: '2023-07-05' });
+    expect((await give({ currency: 'JPY', date: '2023-07-05', rate: 0.006 })).status).toBe(201);
+    expect(view().problems.filter((p) => p.about?.currency === 'JPY')).toEqual([]);
+    // ¥1,200 at 0.006, for 25: 10 of them, and ¥720 raised at 0.005 less its charge.
+    expect(view().disposals.find((d) => d.name === 'Example Kabushiki')).toMatchObject({ allowableCost: 2.88, grossProceeds: 3.6, disposalCosts: 0.1, gain: 0.62 });
+    // Typed wrong, it is given again: back to the first figure too.
+    for (const rate of [0.05, 0.005]) expect((await give({ currency: 'JPY', date: '2025-08-18', rate })).status).toBe(201);
+    expect(view().disposals.find((d) => d.name === 'Example Kabushiki')!.sales[0]!.fx).toEqual({ currency: 'JPY', source: 'dated', rate: 0.005, rateDate: '2025-08-18' });
+
+    const unsure = problemOf('rate-unverified')!;
+    expect(pressed(unsure, 'Add exchange rate')).toEqual({ kind: 'exchange_rate', currency: 'EUR', date: '2024-07-08' });
+    expect((await give({ currency: 'EUR', date: '2024-07-08', rate: 0.846 })).status).toBe(201);
+    expect(problemOf('rate-unverified')).toBeUndefined();
+  });
+
+  it('a rate of yours wins over one an agent or a feed records for its day, and only you give one', async () => {
+    const { store } = gappy.ctx;
+    await store.appendRecords('research', [ResearchSchema.parse({ id: `res_${hex()}`, kind: 'fx.rates', subject: { topic: 'fx:JPY' }, asOf: '2099-01-01', sources: [{ title: 'Example published series' }], data: { base: 'JPY', quote: 'GBP', points: [{ date: '2025-08-18', rate: 0.0099 }] }, provenance: { setBy: 'agent' }, createdAt: '2099-01-01T00:00:00+00:00' })], 'test');
+    expect(view().disposals.find((d) => d.name === 'Example Kabushiki')!.sales[0]!.fx.rate).toBe(0.005);
+    const token = (await gappy.ctx.tokens.create({ name: 'Test agent', scopes: ['records', 'imports', 'jobs'], days: 1 })).token;
+    const res = await gappy.app.request('http://127.0.0.1/api/exchange-rates', { method: 'POST', headers: { host: '127.0.0.1', 'x-finance-csrf': '1', 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ currency: 'JPY', date: '2025-08-18', rate: 1 }) });
+    expect(res.status).toBe(403);
+    for (const [bad, says] of [[{ currency: 'GBP', date: '2025-08-18', rate: 1 }, 'currency'], [{ currency: 'JPY', date: '2099-08-18', rate: 1 }, 'day'], [{ currency: 'JPY', date: '2025-08-18', rate: 0 }, 'rate']] as const) {
+      const refused = await send('POST', '/exchange-rates', bad);
+      expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([400, expect.stringMatching(new RegExp(`^The ${says}: `)) as string]);
+    }
+    expect(rateInput({ currency: '', date: '', source: '' })).toEqual({ errors: { currency: expect.any(String) as string, date: 'Give the day.', rate: 'Give a number more than 0.' } });
+    expect(rateInput({ currency: 'GBP', date: '2099-01-01', rate: 1, source: '' })).toMatchObject({ errors: { currency: 'Pounds need no rate.', date: 'That day has not come yet.' } });
+  });
+
+  it('shares given with no price, and a merger, are settled by the whole holding the button starts', async () => {
+    await settle(problemOf('unknown-cost')!, 'Add opening holding', { units: 12, cost: 180 });
+    expect(problemOf('unknown-cost')).toBeUndefined();
+    expect(view().disposals.find((d) => d.name === 'Example Gifts plc')).toMatchObject({ allowableCost: 75, gain: 165 });
+    await settle(problemOf('corporate-action')!, 'Add opening holding', { units: 90, cost: 900 });
+    expect(problemOf('corporate-action')).toBeUndefined();
+    expect(view().disposals.find((d) => d.name === 'Example Merged plc')).toMatchObject({ allowableCost: 400, gain: 300 });
+  });
+
+  it('a code of two shares, and a price that does not agree, lead to the sale itself', () => {
+    const to = (p: CgtProblemView) => actionsFor(p, year, ACCOUNTS).flatMap((a) => ('to' in a ? [[a.label, a.to]] : []));
+    expect(to(year.problems.find((p) => p.code === 'identity')!)[0]).toEqual(['See the sale', '/transactions?accounts=one&period=custom&from=2025-08-22&to=2025-08-22']);
+    expect(to(year.problems.find((p) => p.code === 'price-gap')!)[0]).toEqual(['See the sale', '/transactions?accounts=one&period=custom&from=2025-08-20&to=2025-08-20']);
+  });
+
+  it('hides all of a note of yours, and every way a day or an amount is written in a sentence', () => {
+    const data = { holdings: [], adjustments: [{ id: 'cga_000000000001', kind: 'prior_loss', taxYear: '2023/24', amountGbp: 1_200, note: NOTE, createdAt: stamp, updatedAt: stamp }] };
+    const card = draw(web.RecordsCard, { data, onAdd: () => undefined, onRemoved: () => undefined });
+    expect(words(card)).toContain(NOTE);
+    for (const word of ['Certificate', '£5,000', '250', 'Pat', '03/05/2024', '1.5k', '2025-05-03']) expect(open(card), word).not.toContain(word);
+    const own = (s: string) => parts(s).filter((p) => p.own).map((p) => p.text);
+    expect(own('On 2025-05-03, 03/05/2025, 3-5-25 and 3.5.2025; 3rd May 2025, May 3, 2025, May 2025, 3 September 2025 and 3 Sept')).toEqual(['2025-05-03', '03/05/2025', '3-5-25', '3.5.2025', '3rd May 2025', 'May 3, 2025', 'May 2025', '3 September 2025', '3 Sept']);
+    expect(own('1.5k units, 20K of it, 2m and 3bn')).toEqual(['1.5k', '20K', '2m', '3bn']);
+    // A document's name is yours, whatever is in it; a share's in the same marks is not a figure.
+    expect(own('Only the document “trades £5,000 2025-06-04 to 2025-07-01.csv” says so, of “EXA”.')).toEqual(['trades £5,000 2025-06-04 to 2025-07-01.csv']);
+    expect(own('for 2024/25 and 2025-26, GB00EXAMPLE1, 18% and “EXA”')).not.toContain('2024/25');
+    expect(open(draw(web.CgtText, { children: '“from_2025-05-01_to_2025-06-01.csv” was imported to Example Broker.' }))).not.toMatch(/\d/);
+  });
+
+  it('SA108 hides the day of a sale that does not say what was sold, and how many there were', () => {
+    const r = taxReturn(gappy.ctx.store, '2025/26', undefined, NOW)!;
+    const page = r.pages.find((p) => p.id === 'SA108')!;
+    const boxes = page.boxes.map((b) => ({ ...b, state: 'missing' as const, notes: [...b.notes, `Your note: ${NOTE}`] }));
+    const loose = boxes.flatMap((b) => b.trace).filter((t) => t.date === '2025-10-02');
+    expect([loose.length, loose.some((t) => t.disposal)]).toEqual([2, false]);
+    const q = r.questions.find((x) => x.key === 'q:capital-gains')!;
+    expect(q.help).toMatch(/^Your records show \d+ disposals worth £/);
+    const html = draw(web.TaxReturn, { r: { ...r, pages: [{ ...page, boxes }], questions: [q], readiness: { ready: false, blockers: [] }, checks: [] } });
+    expect(words(html)).toContain('2 Oct 2025 · Sale of investment');
+    const left = open(html);
+    expect(left).not.toMatch(/2 Oct 2025|\d+ disposals|Certificate|£5,000 for/);
+    expect(left).toContain('Sale of investment');
+    // The law's own limits stay readable.
+    expect(left).toContain('£50,000');
+    // Whether yours are over one is not, on the page that asks for SA108.
+    const first = r.pages.find((p) => p.id === 'TR2')!;
+    const q7 = first.boxes.filter((b) => b.key === 'TR2:Q7').map((b) => ({ ...b, state: 'missing' as const }));
+    expect(q7).toHaveLength(1);
+    expect(open(draw(web.TaxReturn, { r: { ...r, pages: [{ ...first, boxes: q7 }], questions: [], readiness: { ready: false, blockers: [] }, checks: [] } }))).not.toContain(q7[0]!.basis);
+  });
+
+  it('a year with no return hides that its gains are over the exempt amount', () => {
+    const sa = JSON.parse(JSON.stringify(selfAssessment(gappy.ctx.store, '2024/25'))) as SelfAssessmentResponse;
+    expect([sa.taxReturn, sa.mayNeedToFile.map((m) => m.reason)]).toEqual([null, expect.arrayContaining(['Capital gains over £3,000 annual exempt amount']) as string[]]);
+    const html = draw(web.TaxYear, {}, { path: '/tax/:tab', url: '/tax/self-assessment?year=2024/25', data: [[['tax-years'], ['2026/27', '2025/26', '2024/25']], [['self-assessment', '2024/25'], { ...sa, sections: [] }]] });
+    expect(words(html)).toContain('Capital gains over £3,000 annual exempt amount');
+    expect(open(html)).not.toMatch(/Capital gains over|annual exempt amount|this tax year/);
+  });
+
+  it('an address with no tax year in it opens the latest, and says so', () => {
+    expect(['2024/25', '2024-25', '2024'].map((y) => askedYear(y, NOW))).toEqual(['2024/25', '2024/25', '2024/25']);
+    expect([null, '', 'foo', '2024/26', '1990/91', '2030/31'].map((y) => askedYear(y, NOW))).toEqual([null, null, null, null, null, null]);
+    const at = (url: string) => words(draw(web.TaxYear, {}, { path: '/tax/:tab', url, data: [[['tax-years'], ['2026/27', '2025/26']]] }));
+    expect(at('/tax/capital-gains?year=foo')).toContain('“foo” is not a tax year Counting House has figures for, so this is 2026/27.');
+    expect(at('/tax/capital-gains?year=2025/26')).not.toContain('is not a tax year');
+  });
+
+  it('says what is wrong with a record in the words of its form, before it is sent and after', async () => {
+    const wrong = (kind: CgtKind, typed: Partial<RecordForm>) => {
+      const made = formInput({ ...startForm({ kind }, records.holdings, ACCOUNTS), ...TYPED[kind], ...typed }, records.holdings);
+      return 'errors' in made ? made.errors : {};
+    };
+    expect(wrong('opening_pool', { cost: 10.123 })).toEqual({ cost: 'Give pounds and pence, with no more than 2 decimal places.' });
+    expect(wrong('opening_pool', { units: 1e13 })).toEqual({ units: 'That is more units than there can be.' });
+    expect(wrong('opening_pool', { date: '2099-01-01' })).toEqual({ date: 'That day has not come yet.' });
+    expect(wrong('stock_split', { ratioTo: 2, ratioFrom: 2 })).toHaveProperty('ratioTo');
+    expect(wrong('manual_disposal', { fees: 9_999 })).toEqual({ fees: 'The costs of selling are more than it raised.' });
+    expect(wrong('account_transfer', { toAccountId: 'one' })).toHaveProperty('toAccountId');
+    for (const kind of KIND_LIST) expect(wrong(kind, {}), kind).toEqual({});
+    // What the server says of one sent some other way names no field of its own, and no address.
+    const good = { kind: 'opening_pool', instrumentKey: 'EXA', asOf: '2024-04-06', units: 1, allowableCostGbp: 90 };
+    const bad: [unknown, number][] = [[{ ...good, allowableCostGbp: 10.005 }, 400], [{ ...good, asOf: '2024-02-30' }, 400], [{ ...good, isin: 'NOT' }, 400], [{ ...good, units: 0 }, 400], [{ ...good, kind: 'nothing' }, 400], [{}, 400], [[], 400], [{ kind: 'prior_loss', taxYear: '2024/26', amountGbp: 0 }, 400], [{ kind: 'stock_split', instrumentKey: 'symbol:NOPE', date: '2024-05-01', ratioFrom: 1, ratioTo: 2 }, 422], [{ kind: 'confirmed_holding', instrumentKey: 'GAP', date: '2024-05-01', units: 1, accountId: 'gone' }, 422]];
+    for (const [body, status] of bad) {
+      const res = await send('POST', '/cgt/adjustments', body);
+      const { error } = (await res.json()) as { error: string };
+      expect(res.status, error).toBe(status);
+      const read = words(draw(web.RecordError, { error: new Error(error) })).replace(/^Not saved/, '');
+      expect(read).not.toMatch(/[a-z][A-Z]|Gbp|finite|\/api|\bGET\b|symbol:|Invalid|expected/);
+      expect(read).toMatch(/^[A-Z“].*\.$/);
+    }
+  });
+
+  it('ties what is wrong with a field to it, and announces a try that failed', () => {
+    const html = draw(web.RecordFields, { form: startForm({ kind: 'opening_pool' }, records.holdings, ACCOUNTS), errors: { share: 'Choose the share or fund.', date: 'Give the day.', units: 'Give a number more than 0.' }, holdings: records.holdings, accounts: ACCOUNTS.slice(0, 1), onChange: () => undefined });
+    const invalid = [...html.matchAll(/<(?:input|select)\b[^>]*aria-invalid="true"[^>]*>/g)].map((m) => /aria-describedby="([^"]+)"/.exec(m[0])?.[1]);
+    expect(invalid).toHaveLength(3);
+    for (const id of invalid) expect(html).toMatch(new RegExp(`id="${id}"[^>]*>(?:Choose|Give) `));
+    // One with nothing wrong says nothing.
+    expect(draw(web.RecordFields, { form: startForm({ kind: 'opening_pool' }, [], ACCOUNTS), errors: {}, holdings: [], accounts: [], onChange: () => undefined })).not.toMatch(/aria-invalid="true"|aria-describedby/);
+    expect(draw(web.FormProblems, { count: 3, tries: 1 })).toMatch(/role="alert".*3 fields to put right/);
+    expect(draw(web.FormProblems, { count: 0, tries: 1 })).toBe('');
+    const rate = draw(web.RateFields, { form: { currency: 'JPY', date: '2025-08-18', source: '' }, errors: { rate: 'Give a number more than 0.' }, onChange: () => undefined });
+    expect(words(rate)).toContain('Pounds for one unit of JPY');
+    expect(rate).toMatch(/type="date"[^>]*value="2025-08-18"|value="2025-08-18"[^>]*type="date"/);
+    expect(rate).toContain('aria-invalid="true"');
   });
 });
 

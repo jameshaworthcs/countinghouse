@@ -40,8 +40,14 @@ function StateBadge({ state }: { state: ReturnBoxView['state'] }) {
 
 /** The Capital gains tab of a year: every disposal with its working, and what settles each check. */
 const gainsLink = (taxYear: string) => `/tax/capital-gains?year=${encodeURIComponent(taxYear)}`;
-/** Capital gains sentences say how many shares and when, which privacy mode hides with the amounts. */
+/** On the Capital Gains page, SA108: by the page alone, since a sale that does not say what was sold has no disposal behind it. */
 const isGains = (key: string) => key.startsWith('SA108');
+/** Whether you must report gains, on the first page: its reason says whether yours are over a limit. */
+const GAINS_NEEDED = 'TR2:Q7';
+/** Words about the return: those about gains say how many shares, how many sales and when, which privacy mode hides with the amounts. */
+function Said({ of, children }: { of: string; children: string }) {
+  return isGains(of) || of === 'q:capital-gains' || of === FUND_INCOME ? <CgtText>{children}</CgtText> : <PrivateText rules>{children}</PrivateText>;
+}
 
 const anchor = (key: string) => `ret-${key.replace(/[^a-zA-Z0-9]+/g, '-')}`;
 
@@ -166,7 +172,7 @@ function ToDo({ r }: { r: TaxReturnView }) {
                   <li key={b.key + b.text} className="flex gap-2">
                     {g.kind === 'not-covered' ? <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn-ink" /> : <CircleDashed className="mt-0.5 size-4 shrink-0 text-ink-3" />}
                     <a href={`#${anchor(b.key)}`} className="text-ink-2 hover:text-ink hover:underline">
-                      {isGains(b.key) ? <CgtText>{b.text}</CgtText> : <PrivateText rules>{b.text.replace(/^Answer: /, '')}</PrivateText>}
+                      <Said of={b.key}>{b.text.replace(/^Answer: /, '')}</Said>
                     </a>
                   </li>
                 ))}
@@ -209,7 +215,7 @@ function Questions({ r }: { r: TaxReturnView }) {
                 </div>
                 {q.help && (
                   <div className="mt-0.5 max-w-[75ch] text-xs text-ink-3">
-                    {q.key === FUND_INCOME ? <CgtText>{q.help}</CgtText> : <PrivateText rules>{q.help}</PrivateText>}
+                    <Said of={q.key}>{q.help}</Said>
                     {q.key === FUND_INCOME && (
                       <>
                         {' '}
@@ -272,14 +278,15 @@ function Questions({ r }: { r: TaxReturnView }) {
   );
 }
 
-function Trace({ trace }: { trace: ReturnTrace[] }) {
+/** Where a box's figure came from. `gains`: on SA108, where each day is one you dealt on. */
+function Trace({ trace, gains }: { trace: ReturnTrace[]; gains: boolean }) {
   if (!trace.length) return null;
   return (
     <ul className="mt-1 flex flex-col gap-0.5 text-[13px]">
       {trace.map((t, i) => (
         <li key={i} className="flex justify-between gap-3 text-ink-2">
           <span className="min-w-0 break-words">
-            {t.date && (t.disposal ? <Day date={t.date} /> : formatDate(t.date))}
+            {t.date && (gains ? <Day date={t.date} /> : formatDate(t.date))}
             {t.date && ' · '}
             {t.ref?.type === 'account' ? (
               <Link to={`/accounts/${t.ref.id}`} className="hover:underline">
@@ -287,9 +294,9 @@ function Trace({ trace }: { trace: ReturnTrace[] }) {
               </Link>
             ) : t.ref?.type === 'transaction' && t.ref.accountId && t.date ? (
               <Link to={`/transactions?accounts=${t.ref.accountId}&period=custom&from=${t.date}&to=${t.date}`} className="hover:underline">
-                {t.disposal ? <CgtText>{t.label}</CgtText> : t.label}
+                {gains ? <CgtText>{t.label}</CgtText> : t.label}
               </Link>
-            ) : t.disposal ? (
+            ) : gains ? (
               <CgtText>{t.label}</CgtText>
             ) : (
               t.label
@@ -354,6 +361,13 @@ function BoxEditor({ b, taxYear, onDone }: { b: ReturnBoxView; taxYear: string; 
   );
 }
 
+const YOUR_NOTE = 'Your note: ';
+/** A note under a box. One you typed is hidden whole: it can say any figure in any way. */
+function BoxNote({ of, children }: { of: string; children: string }) {
+  if (children.startsWith(YOUR_NOTE)) return <>{YOUR_NOTE}<span className="sensitive">{children.slice(YOUR_NOTE.length)}</span></>;
+  return isGains(of) ? <CgtText>{children}</CgtText> : <PrivateText>{children}</PrivateText>;
+}
+
 function BoxRow({ b, taxYear }: { b: ReturnBoxView; taxYear: string }) {
   const [open, setOpen] = useState(b.state === 'missing');
   const [editing, setEditing] = useState(false);
@@ -378,19 +392,19 @@ function BoxRow({ b, taxYear }: { b: ReturnBoxView; taxYear: string }) {
       {open && (
         <div className="mt-1.5 ml-[4rem] text-[13px]">
           <div className="text-ink-2">
-            <PrivateText rules>{b.basis}</PrivateText>
+            {b.key === GAINS_NEEDED ? <span className="sensitive">{b.basis}</span> : <Said of={b.key}>{b.basis}</Said>}
           </div>
           {b.paper && <div className="text-ink-3">On paper: <span className="sensitive">{b.paper}</span> (whole pounds, rounded as the form says).</div>}
           {b.check && <div className="mt-0.5 text-warn-ink">
-              {isGains(b.key) ? <CgtText>{b.check}</CgtText> : <PrivateText rules>{b.check}</PrivateText>}
+              <Said of={b.key}>{b.check}</Said>
             </div>}
           {b.state === 'yours' && b.fromRecords !== undefined && b.fromRecords !== null && <div className="text-ink-3">Your records give <span className="sensitive tabular-nums">{typeof b.fromRecords === 'number' ? formatMoneyPlain(b.fromRecords) : String(b.fromRecords)}</span>.</div>}
           {b.notes.map((n, i) => (
             <div key={i} className="text-ink-3">
-              <PrivateText>{n}</PrivateText>
+              <BoxNote of={b.key}>{n}</BoxNote>
             </div>
           ))}
-          <Trace trace={b.trace} />
+          <Trace trace={b.trace} gains={isGains(b.key)} />
           {b.editable && !editing && (
             <Button size="sm" variant="ghost" className="mt-1 -ml-2" onClick={() => setEditing(true)}>
               {b.state === 'missing' || b.state === 'blank' ? 'Fill in' : 'Change'}
@@ -498,7 +512,7 @@ function Working({ r }: { r: TaxReturnView }) {
                 <Row label="Less the annual exempt amount" amount={-Math.min(c.capitalGains.net - c.capitalGains.broughtForwardUsed, c.capitalGains.annualExemptAmount)} sub />
                 {c.capitalGains.broughtForwardUsed > 0 && <Row label="Less losses brought forward" amount={-c.capitalGains.broughtForwardUsed} sub />}
                 {lines(c.capitalGains.lines)}
-                {!c.capitalGains.lines.length && <Row label="No capital gains tax: the gains are within the annual exempt amount" tax={0} sub />}
+                {!c.capitalGains.lines.length && <Row label={<span className="sensitive">No capital gains tax: the gains are within the annual exempt amount</span>} tax={0} sub />}
               </>
             )}
             {c.studentLoan && (

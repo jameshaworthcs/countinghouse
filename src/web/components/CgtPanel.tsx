@@ -2,13 +2,14 @@
 // and pensions, each disposal down to the shares it was matched with, what is still to settle, what is left of this
 // year's exempt amount, and your own records of what no trade says. Loaded only when the tab is opened.
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CgtAdjustmentsResponse, CgtResponse } from '../../shared/api';
 import { useApi } from '../lib/api';
 import { useAppData } from '../lib/data';
-import { Checks } from './cgt/Checks';
-import { taxable, type RecordDraft } from './cgt/kinds';
-import { RecordDialog, RecordsCard } from './cgt/Records';
+import { Checks, CHECKS_ID } from './cgt/Checks';
+import { taxable, type Draft } from './cgt/kinds';
+import { RateDialog } from './cgt/Rate';
+import { ADD_RECORD_ID, RecordDialog, RecordsCard } from './cgt/Records';
 import { TaxRate } from './cgt/text';
 import { DisposalsTable, PoolsTable } from './cgt/Trace';
 import { Headlines, Headroom, Limit, ReturnBoxes, TaxWorking } from './cgt/Working';
@@ -18,7 +19,7 @@ import { Button, Card, EmptyState, ErrorNote, Loading } from './ui';
 const FRAMING = 'Arithmetic on your records, not tax advice.';
 
 /** Nothing sold, held, given or to settle: what counts, and what could still be worth recording. */
-function Nothing({ v, onAdd }: { v: CgtResponse; onAdd: (d: RecordDraft) => void }) {
+function Nothing({ v, onAdd }: { v: CgtResponse; onAdd: (d: Draft) => void }) {
   const rate = v.rules.rates.at(-1);
   return (
     <Card>
@@ -47,14 +48,14 @@ function Nothing({ v, onAdd }: { v: CgtResponse; onAdd: (d: RecordDraft) => void
 export const nothingIn = (v: CgtResponse): boolean => !v.summary.disposals && !v.summary.gains && !v.summary.losses && !v.summary.lossesBroughtForward && !v.pools.length && !v.problems.length && !v.headroom.holdings.length && !v.headroom.left.length;
 
 /** The panel, with what it shows given: the page fetches it, and tests draw it. */
-export function CgtView({ v, records, onAdd }: { v: CgtResponse; records: CgtAdjustmentsResponse; onAdd: (d: RecordDraft) => void }) {
+export function CgtView({ v, records, onAdd, onRemoved }: { v: CgtResponse; records: CgtAdjustmentsResponse; onAdd: (d: Draft) => void; onRemoved: () => void }) {
   const { data } = useAppData();
   const accounts = data.accounts.filter(taxable);
   if (nothingIn(v))
     return (
       <div className="flex flex-col gap-5">
         <Nothing v={v} onAdd={onAdd} />
-        {records.adjustments.length > 0 && <RecordsCard data={records} onAdd={onAdd} />}
+        {records.adjustments.length > 0 && <RecordsCard data={records} onAdd={onAdd} onRemoved={onRemoved} />}
       </div>
     );
   const open = v.pools.filter((p) => p.units > 0);
@@ -85,22 +86,47 @@ export function CgtView({ v, records, onAdd }: { v: CgtResponse; records: CgtAdj
         </Card>
       )}
       <Headroom v={v} onAdd={onAdd} />
-      <RecordsCard data={records} onAdd={onAdd} />
+      <RecordsCard data={records} onAdd={onAdd} onRemoved={onRemoved} />
     </div>
   );
+}
+
+const PANEL_ID = 'cgt-panel';
+
+/**
+ * Settling a check, or taking a record away, takes away the button it was done from, and the focus with it. Once the
+ * year is worked out again, it goes to the first of the places given that is still there; a button still there keeps it.
+ */
+function useFocusKept(busy: boolean): (...places: string[]) => void {
+  const places = useRef<string[]>([]);
+  useEffect(() => {
+    if (busy || !places.current.length) return;
+    const to = places.current.map((id) => document.getElementById(id)).find((el) => el !== null);
+    places.current = [];
+    if (!document.activeElement || document.activeElement === document.body) to?.focus();
+  }, [busy]);
+  return (...ids) => {
+    places.current = [...ids, PANEL_ID];
+  };
 }
 
 export default function CgtPanel({ taxYear }: { taxYear: string }) {
   const { data } = useAppData();
   const year = useApi<CgtResponse>(['cgt', taxYear], `/cgt/${taxYear.replace('/', '-')}`);
   const records = useApi<CgtAdjustmentsResponse>(['cgt', 'adjustments'], '/cgt/adjustments');
-  const [draft, setDraft] = useState<RecordDraft | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const keepFocus = useFocusKept(year.isFetching || records.isFetching);
   if (year.error || records.error) return <ErrorNote error={year.error ?? records.error} />;
   if (!year.data || !records.data) return <Loading />;
+  const dialog = { onSaved: () => keepFocus(CHECKS_ID, ADD_RECORD_ID), onClose: () => setDraft(null) };
   return (
-    <>
-      <CgtView v={year.data} records={records.data} onAdd={setDraft} />
-      {draft && <RecordDialog draft={draft} holdings={records.data.holdings} accounts={data.accounts.filter(taxable)} onClose={() => setDraft(null)} />}
-    </>
+    <div id={PANEL_ID} tabIndex={-1} className="outline-none">
+      <CgtView v={year.data} records={records.data} onAdd={setDraft} onRemoved={() => keepFocus(ADD_RECORD_ID)} />
+      {draft?.kind === 'exchange_rate' ? (
+        <RateDialog draft={draft} {...dialog} />
+      ) : (
+        draft && <RecordDialog draft={draft} holdings={records.data.holdings} accounts={data.accounts.filter(taxable)} {...dialog} />
+      )}
+    </div>
   );
 }

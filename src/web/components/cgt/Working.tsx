@@ -11,7 +11,8 @@ import { cn, money, plural } from '../../lib/format';
 import { usePrefs } from '../../lib/prefs';
 import { PublicFigure } from '../Private';
 import { Card, Money, Stat, TableScroll, tableClasses } from '../ui';
-import type { RecordDraft } from './kinds';
+import { actionsFor } from './actions';
+import type { Draft } from './kinds';
 import { CgtText, codeOf, Day, Share, TaxRate, Units } from './text';
 
 const { th, td, num } = tableClasses;
@@ -26,29 +27,49 @@ const BASIS: Record<NonNullable<CgtResponse['tax']>['basis'], string> = {
   minimum: 'By the least your income can be: it may be more',
 };
 
+/**
+ * What a year's totals lack: `unknown`, a sale whose gain is not worked out, among the disposals or one that does not
+ * say what was sold; `check`, something they rest on is still to settle (a sale may be missing, days have no records).
+ */
+export function gapOf(v: Pick<CgtResponse, 'complete' | 'disposals' | 'problems'>): 'unknown' | 'check' | null {
+  if (v.disposals.some((d) => d.incomplete) || v.problems.some((p) => p.effect === 'unknown')) return 'unknown';
+  return v.complete ? null : 'check';
+}
+
+/** Beside each total it touches, not only the first: each is read alone. */
+function Caveat({ gap }: { gap: 'unknown' | 'check' | null }) {
+  if (!gap) return null;
+  return (
+    <span className="flex items-start gap-1 font-medium text-warn-ink">
+      <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+      {gap === 'unknown' ? 'Leaves out sales not worked out' : 'May change: checks to settle'}
+    </span>
+  );
+}
+
 export function Headlines({ v }: { v: CgtResponse }) {
   const s = v.summary;
-  const unknown = v.disposals.filter((d) => d.incomplete).length;
+  const gap = gapOf(v);
+  const box = (no: string) => (v.boxes.find((b) => b.box === no)?.check ? 'check' : null);
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
       <Stat
         label="Net gain or loss"
         value={<Money value={s.net} />}
         sub={
-          unknown ? (
-            <span className="font-medium text-warn-ink">Leaves out sales not worked out</span>
-          ) : (
+          <>
+            <Caveat gap={gap} />
             <span>
               <Money value={s.gains} /> of gains, <Money value={s.losses} /> of losses
             </span>
-          )
+          </>
         }
       />
       <Stat label="Annual exempt amount" value={<Limit value={v.rules.annualExemptAmount} />} sub={<span><Money value={s.exemptAmountUsed} /> used</span>} />
-      <Stat label="Taxable gain" value={<Money value={s.taxable} />} sub={s.lossesBroughtForward ? <span><Money value={s.lossesUsed} /> of earlier losses used</span> : 'After the exempt amount'} />
-      <Stat label="Estimated Capital Gains Tax" value={v.tax ? <Money value={v.tax.amount} /> : '—'} sub={v.tax ? BASIS[v.tax.basis] : 'Not worked out before 2016/17'} />
-      <Stat label="Disposals" value={<span className="sensitive">{s.disposals}</span>} sub="One for each share and day" />
-      <Stat label="Gross proceeds" value={<Money value={s.grossProceeds} />} sub={<span>Reported over <Limit value={v.rules.reportingProceeds} /></span>} />
+      <Stat label="Taxable gain" value={<Money value={s.taxable} />} sub={<><Caveat gap={gap} />{s.lossesBroughtForward ? <span><Money value={s.lossesUsed} /> of earlier losses used</span> : 'After the exempt amount'}</>} />
+      <Stat label="Estimated Capital Gains Tax" value={v.tax ? <Money value={v.tax.amount} /> : '—'} sub={v.tax ? <><Caveat gap={gap} />{BASIS[v.tax.basis]}</> : 'Not worked out before 2016/17'} />
+      <Stat label="Disposals" value={<span className="sensitive">{s.disposals}</span>} sub={<><Caveat gap={box('23')} />One for each share and day</>} />
+      <Stat label="Gross proceeds" value={<Money value={s.grossProceeds} />} sub={<><Caveat gap={box('24')} /><span>Reported over <Limit value={v.rules.reportingProceeds} /></span></>} />
     </div>
   );
 }
@@ -86,6 +107,7 @@ function Losses({ title, list }: { title: string; list: CgtLossView[] }) {
 /** The tax, step by step. A year with two sets of rates has a part for each. */
 export function TaxWorking({ v }: { v: CgtResponse }) {
   const { summary: s, tax } = v;
+  const gap = gapOf(v);
   const parted = (tax?.periods.length ?? 0) > 1;
   return (
     <Card title="How the tax is worked out" description="This year’s losses come off first, then the exempt amount, then losses from earlier years." className="min-w-0">
@@ -124,6 +146,12 @@ export function TaxWorking({ v }: { v: CgtResponse }) {
         </table>
       </TableScroll>
       <div className="mt-3 flex flex-col gap-2 border-t border-line pt-3 text-xs text-ink-3">
+        {gap && (
+          <p className="flex max-w-[65ch] items-start gap-1.5 font-medium text-warn-ink">
+            <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            {gap === 'unknown' ? 'Some sales are not worked out, so this is not the whole year’s gains or tax. Settle the checks above.' : 'Something these figures rest on is still to settle, so they may change. See the checks above.'}
+          </p>
+        )}
         {tax && (
           <p className="max-w-[65ch]">
             Your income leaves <Money value={tax.basicBandLeft} /> of the basic rate band for gains. {BASIS[tax.basis]}.
@@ -189,8 +217,13 @@ function Amount({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Each holding against what is left of this year's exempt amount: what could be sold inside it, and the losses that would count. */
-export function Headroom({ v, onAdd }: { v: CgtResponse; onAdd: (d: RecordDraft) => void }) {
+export function Headroom({ v, onAdd }: { v: CgtResponse; onAdd: (d: Draft) => void }) {
   const h = v.headroom;
+  /** The opening holding that settles what leaves a share out, as the same check above would start it: the whole of it after a merger. */
+  const opening = (x: (typeof h.left)[number]): Draft => {
+    const p = v.pools.find((y) => y.key === x.key)?.problems.find((y) => y.text === x.reason);
+    return (p ? actionsFor(p, v, []) : []).flatMap((a) => ('add' in a && a.add.kind === 'opening_pool' ? [a.add] : []))[0] ?? { kind: 'opening_pool', share: x.key };
+  };
   const known = h.remaining !== null;
   // With nothing to sell inside it, no line says what that would raise; in privacy mode every row has one, as a missing one would tell.
   const { privacy } = usePrefs();
@@ -285,7 +318,7 @@ export function Headroom({ v, onAdd }: { v: CgtResponse; onAdd: (d: RecordDraft)
                   <span className="font-medium text-ink">{x.name}</span>: <CgtText>{x.reason}</CgtText>
                 </span>
                 {/opening holding/.test(x.reason) && (
-                  <button type="button" onClick={() => onAdd({ kind: 'opening_pool', share: x.key })} className="no-print font-medium text-accent hover:underline">
+                  <button type="button" onClick={() => onAdd(opening(x))} className="no-print font-medium text-accent hover:underline">
                     Add opening holding
                   </button>
                 )}

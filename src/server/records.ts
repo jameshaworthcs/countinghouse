@@ -340,6 +340,28 @@ function slugForInstrument(record: { name: string; isin?: string | undefined }, 
   for (let i = 2; ; i++) if (!ids.has(`${base}-${i}`)) return `${base}-${i}`;
 }
 
+/**
+ * The rate published for one day, given by the owner (docs/FORMULAS.md §2, "Exchange rates"): pounds for one unit of
+ * a currency. Given again, the later stands, so one typed wrong is put right by typing it again: each is a record of
+ * its own, not one by its contents, which giving the first figure back would find there already.
+ */
+export async function setOwnerRate(store: Store, input: { currency: string; date: string; rate: number; source?: string | undefined }): Promise<Research> {
+  const now = nowISO();
+  const record = ResearchSchema.parse({
+    id: `res_${shortHash('res', 'fx.rates', input.currency, input.date, input.rate, now, randomHex(4))}`,
+    kind: 'fx.rates',
+    subject: { topic: `fx:${input.currency}` },
+    asOf: now.slice(0, 10),
+    sources: [{ title: input.source?.trim() || 'A published rate, as you gave it' }],
+    confidence: 'high',
+    data: { base: input.currency, quote: 'GBP', points: [{ date: input.date, rate: input.rate }] },
+    provenance: { setBy: 'owner' },
+    createdAt: now,
+  });
+  await store.appendRecords('research', [record], `research: ${input.currency} exchange rate for ${input.date} by owner`);
+  return record;
+}
+
 /** Your override for an assumption (or its removal, with `retire`). */
 export async function setOwnerAssumption(
   store: Store,

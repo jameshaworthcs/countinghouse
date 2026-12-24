@@ -2,7 +2,7 @@
 // A record is yours alone to change (no token may), and the server checks it against your trades before it is kept.
 
 import { Plus, Trash2 } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import type { CgtAdjustmentsResponse } from '../../../shared/api';
 import { today } from '../../../shared/dates';
 import type { Account, CgtAdjustment } from '../../../shared/schema';
@@ -10,17 +10,20 @@ import { TAX_YEAR_PARAMS, taxYear, taxYearOf } from '../../../shared/uk';
 import { api, useApiMutation } from '../../lib/api';
 import { useAppData } from '../../lib/data';
 import { Button, Callout, Card, Checkbox, Dialog, EmptyState, Field, IconButton, Input, Money, NumberInput, Select, useToast } from '../ui';
-import { dayOf, formInput, KIND_GROUPS, KINDS, OTHER, startForm, type CgtKind, type FormErrors, type RecordDraft, type RecordForm } from './kinds';
+import { FormProblems, useFailedTries } from './form';
+import { dayOf, formInput, KIND_GROUPS, KINDS, OTHER, plainKey, startForm, type CgtKind, type FormErrors, type RecordDraft, type RecordForm } from './kinds';
 import { CgtText, Day, Units } from './text';
 
 type Holdings = CgtAdjustmentsResponse['holdings'];
+/** Where the focus goes once a record is taken away, and its own button with it. */
+export const ADD_RECORD_ID = 'cgt-add-record';
 
-/** What the server said of a record it would not keep, with its amounts, days and shares hidden in privacy mode. */
+/** What the server said of a record it would not keep, with its amounts, days and shares hidden in privacy mode, and a share named as you would. */
 export function RecordError({ error }: { error: Error | null }) {
   if (!error) return null;
   return (
     <Callout tone="bad" title="Not saved">
-      <CgtText>{error.message}</CgtText>
+      <CgtText>{error.message.replace(/“[^“”]+”/g, (said) => `“${plainKey(said.slice(1, -1))}”`)}</CgtText>
     </Callout>
   );
 }
@@ -33,17 +36,17 @@ export function RecordFields({ form, errors, holdings, accounts, onChange }: { f
   const { kind } = form;
   const number = (key: 'units' | 'cost' | 'proceeds' | 'fees' | 'amount' | 'ratioTo' | 'ratioFrom', label: string, hint?: ReactNode) => (
     <Field label={label} hint={hint} error={errors[key]}>
-      <NumberInput value={form[key]} onValue={set(key)} className="tabular-nums" aria-invalid={Boolean(errors[key])} />
+      <NumberInput value={form[key]} onValue={set(key)} className="tabular-nums" />
     </Field>
   );
   const day = (label: string, hint?: ReactNode) => (
     <Field label={label} hint={hint} error={errors.date}>
-      <Input type="date" className="sensitive tabular-nums" value={form.date} max={today()} onChange={(e) => set('date')(e.target.value)} aria-invalid={Boolean(errors.date)} />
+      <Input type="date" className="sensitive tabular-nums" value={form.date} max={today()} onChange={(e) => set('date')(e.target.value)} />
     </Field>
   );
   const account = (key: 'accountId' | 'fromAccountId' | 'toAccountId', label: string, none: string) => (
     <Field label={label} error={errors[key]}>
-      <Select value={form[key]} onChange={(e) => set(key)(e.target.value)} aria-invalid={Boolean(errors[key])}>
+      <Select value={form[key]} onChange={(e) => set(key)(e.target.value)}>
         <option value="">{none}</option>
         {accounts.map((a) => (
           <option key={a.id} value={a.id}>
@@ -74,7 +77,7 @@ export function RecordFields({ form, errors, holdings, accounts, onChange }: { f
       {kind !== 'prior_loss' && (
         <div className="flex flex-col gap-3">
           <Field label="Share or fund" error={errors.share}>
-            <Select value={form.share} onChange={(e) => set('share')(e.target.value)} aria-invalid={Boolean(errors.share)}>
+            <Select value={form.share} onChange={(e) => set('share')(e.target.value)}>
               <option value="">Choose…</option>
               {holdings.map((h) => (
                 <option key={h.key} value={h.key}>
@@ -87,7 +90,7 @@ export function RecordFields({ form, errors, holdings, accounts, onChange }: { f
           {form.share === OTHER && (
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="ISIN, ticker or name" error={errors.otherShare}>
-                <Input value={form.otherShare} maxLength={200} onChange={(e) => set('otherShare')(e.target.value)} aria-invalid={Boolean(errors.otherShare)} />
+                <Input value={form.otherShare} maxLength={200} onChange={(e) => set('otherShare')(e.target.value)} />
               </Field>
               <Field label="Its name, if that is a code">
                 <Input value={form.otherName} maxLength={300} onChange={(e) => set('otherName')(e.target.value)} />
@@ -157,7 +160,7 @@ export function RecordFields({ form, errors, holdings, accounts, onChange }: { f
       {kind === 'prior_loss' && (
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Tax year of the loss" error={errors.taxYear}>
-            <Select value={form.taxYear} onChange={(e) => set('taxYear')(e.target.value)} aria-invalid={Boolean(errors.taxYear)}>
+            <Select value={form.taxYear} onChange={(e) => set('taxYear')(e.target.value)}>
               <option value="">Choose…</option>
               {Array.from({ length: now - first + 1 }, (_, i) => taxYear(now - i).label).map((y) => (
                 <option key={y} value={y}>
@@ -177,14 +180,17 @@ export function RecordFields({ form, errors, holdings, accounts, onChange }: { f
 }
 
 /** The dialog that adds one, opened with what is known filled in. */
-export function RecordDialog({ draft, holdings, accounts, onClose }: { draft: RecordDraft; holdings: Holdings; accounts: readonly Account[]; onClose: () => void }) {
+export function RecordDialog({ draft, holdings, accounts, onSaved, onClose }: { draft: RecordDraft; holdings: Holdings; accounts: readonly Account[]; onSaved: () => void; onClose: () => void }) {
   const toast = useToast();
   const id = useId();
+  const ref = useRef<HTMLFormElement>(null);
   const [form, setForm] = useState(() => startForm(draft, holdings, accounts));
   const [errors, setErrors] = useState<FormErrors>({});
+  const [tries, failed] = useFailedTries(ref);
   const save = useApiMutation((body: Record<string, unknown>) => api('/cgt/adjustments', { method: 'POST', body }), {
     onSuccess: () => {
       toast({ tone: 'good', text: 'Saved. The year is worked out again.' });
+      onSaved();
       onClose();
     },
   });
@@ -192,6 +198,7 @@ export function RecordDialog({ draft, holdings, accounts, onClose }: { draft: Re
     const result = formInput(form, holdings);
     setErrors('errors' in result ? result.errors : {});
     if ('input' in result) save.mutate(result.input);
+    else failed();
   };
   return (
     <Dialog
@@ -210,6 +217,7 @@ export function RecordDialog({ draft, holdings, accounts, onClose }: { draft: Re
     >
       <form
         id={id}
+        ref={ref}
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
@@ -229,6 +237,7 @@ export function RecordDialog({ draft, holdings, accounts, onClose }: { draft: Re
             if (save.error) save.reset();
           }}
         />
+        <FormProblems count={Object.keys(errors).length} tries={tries} />
         <RecordError error={save.error} />
       </form>
     </Dialog>
@@ -264,13 +273,14 @@ function RecordWords({ a }: { a: CgtAdjustment }) {
   }
 }
 
-const nameOf = (a: CgtAdjustment, holdings: Holdings): string | undefined => (a.kind === 'prior_loss' ? undefined : (a.name ?? holdings.find((h) => h.key === a.instrumentKey)?.name ?? a.instrumentKey));
+const nameOf = (a: CgtAdjustment, holdings: Holdings): string | undefined => (a.kind === 'prior_loss' ? undefined : (a.name ?? holdings.find((h) => h.key === a.instrumentKey)?.name ?? plainKey(a.instrumentKey)));
 
-function RemoveDialog({ a, holdings, onClose }: { a: CgtAdjustment; holdings: Holdings; onClose: () => void }) {
+function RemoveDialog({ a, holdings, onRemoved, onClose }: { a: CgtAdjustment; holdings: Holdings; onRemoved: () => void; onClose: () => void }) {
   const toast = useToast();
   const remove = useApiMutation((id: string) => api(`/cgt/adjustments/${encodeURIComponent(id)}`, { method: 'DELETE' }), {
     onSuccess: () => {
       toast({ tone: 'good', text: 'Removed. The year is worked out again.' });
+      onRemoved();
       onClose();
     },
   });
@@ -306,7 +316,7 @@ function RemoveDialog({ a, holdings, onClose }: { a: CgtAdjustment; holdings: Ho
 }
 
 /** Every record you have given, the newest day first. */
-export function RecordsCard({ data, onAdd }: { data: CgtAdjustmentsResponse; onAdd: (d: RecordDraft) => void }) {
+export function RecordsCard({ data, onAdd, onRemoved }: { data: CgtAdjustmentsResponse; onAdd: (d: RecordDraft) => void; onRemoved: () => void }) {
   const [removing, setRemoving] = useState<CgtAdjustment | null>(null);
   const list = [...data.adjustments].sort((a, b) => dayOf(b).localeCompare(dayOf(a)));
   return (
@@ -316,7 +326,7 @@ export function RecordsCard({ data, onAdd }: { data: CgtAdjustmentsResponse; onA
       title="Your capital gains records"
       description="What no trade says: holdings from before your records, moves, splits, sales, losses and income a fund kept."
       actions={
-        <Button size="sm" className="no-print" icon={<Plus className="size-3.5" />} onClick={() => onAdd({ kind: 'opening_pool' })}>
+        <Button id={ADD_RECORD_ID} size="sm" className="no-print scroll-mt-20" icon={<Plus className="size-3.5" />} onClick={() => onAdd({ kind: 'opening_pool' })}>
           Add a record
         </Button>
       }
@@ -337,7 +347,8 @@ export function RecordsCard({ data, onAdd }: { data: CgtAdjustmentsResponse; onA
                     <RecordWords a={a} />
                   </div>
                   <div className="mt-0.5 text-xs [overflow-wrap:anywhere] text-ink-3">
-                    {a.note && <><CgtText>{a.note}</CgtText> · </>}Added <Day date={a.createdAt.slice(0, 10)} />
+                    {/* Your own words can say any figure in any way: all of it is hidden, as it is where it is typed. */}
+                    {a.note && <><span className="sensitive">{a.note}</span> · </>}Added <Day date={a.createdAt.slice(0, 10)} />
                   </div>
                 </div>
                 <IconButton label={`Remove ${KINDS[a.kind].label.toLowerCase()}${name ? `: ${name}` : ''}`} className="no-print -my-1 -mr-2" onClick={() => setRemoving(a)}>
@@ -354,7 +365,7 @@ export function RecordsCard({ data, onAdd }: { data: CgtAdjustmentsResponse; onA
           </EmptyState>
         </div>
       )}
-      {removing && <RemoveDialog a={removing} holdings={data.holdings} onClose={() => setRemoving(null)} />}
+      {removing && <RemoveDialog a={removing} holdings={data.holdings} onRemoved={onRemoved} onClose={() => setRemoving(null)} />}
     </Card>
   );
 }

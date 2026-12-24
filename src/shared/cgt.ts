@@ -152,6 +152,11 @@ export interface CgtProblem {
   text: string;
   /** `unknown`: the gain cannot be worked out. `check`: it is worked out, resting on something to check. */
   effect: 'unknown' | 'check';
+  /**
+   * What the words above give, for the record that settles it: the day a rate, a split or a list of holdings is
+   * of, how many units, and the currency there is no rate of that day's for.
+   */
+  about?: { date?: ISODate; units?: number; currency?: string };
 }
 
 /** Shares bought in one row, in pence with fees and stamp duty in the cost (TCGA 1992 s38). A cost not known is null, never 0. */
@@ -233,8 +238,10 @@ export interface CgtPoolChange {
   date: ISODate;
   kind: 'opening' | 'arrival' | 'purchase' | 'split' | 'addition' | 'disposal';
   units: Units;
-  costMinor: number;
-  after: { units: Units; costMinor: number };
+  /** What it added to the pool's cost, or took from it. Null when that is not known, never 0. */
+  costMinor: number | null;
+  /** What the pool holds after it. Its cost is null while any of it is not known; a pool with nothing left in it cost nothing. */
+  after: { units: Units; costMinor: number | null };
   /** The rows bought, for a purchase. */
   ids?: readonly string[];
 }
@@ -366,7 +373,10 @@ export function matchShares(history: CgtHistory): CgtMatching {
   let costProblems: CgtProblem[] = [];
   /** Units that may be there and are not known: until you say what the whole holding was. */
   let unitProblems: CgtProblem[] = [];
-  const log = (date: ISODate, kind: CgtPoolChange['kind'], units: Units, costMinor: number, ids?: readonly string[]) => changes.push({ date, kind, units, costMinor, after: { ...pool }, ...(ids ? { ids } : {}) });
+  /** Whether what the pool cost, or how much of it there is, is not known: `pool.costMinor` is then only what is known of it. */
+  const unsure = () => [...costProblems, ...unitProblems].some((p) => p.effect === 'unknown');
+  const log = (date: ISODate, kind: CgtPoolChange['kind'], units: Units, costMinor: number | null, ids?: readonly string[]) =>
+    changes.push({ date, kind, units, costMinor, after: { units: pool.units, costMinor: unsure() ? null : pool.costMinor }, ...(ids ? { ids } : {}) });
   const openings = history.openings ?? [];
   const additions = history.additions ?? [];
   const arrivals = history.arrivals ?? [];
@@ -401,7 +411,7 @@ export function matchShares(history: CgtHistory): CgtMatching {
       pool.units += a.units;
       costProblems.push(a.problem);
       heldBefore(date, a.problem);
-      log(date, 'arrival', a.units, 0);
+      log(date, 'arrival', a.units, null);
     }
     const b = boughtOn.get(date);
     if (b && b.units > b.taken) {
@@ -410,7 +420,7 @@ export function matchShares(history: CgtHistory): CgtMatching {
       pool.units += units;
       pool.costMinor += cost ?? 0;
       costProblems.push(...b.problems);
-      log(date, 'purchase', units, cost ?? 0, b.ids);
+      log(date, 'purchase', units, cost, b.ids);
     }
     for (const a of additions) {
       if (a.date !== date) continue;
@@ -428,6 +438,8 @@ export function matchShares(history: CgtHistory): CgtMatching {
   function fromPool(s: SoldDay, date: ISODate): void {
     const before = { ...pool };
     const short = s.left - pool.units;
+    /** What left the pool, said once it is known whether that was all of the sale. */
+    let left: { units: Units; costMinor: number | null } | undefined;
     if (pool.units > 0n) {
       const all = short >= -dustOf(s.units);
       const units = short > 0n && short > dustOf(s.units) ? pool.units : s.left;
@@ -437,7 +449,7 @@ export function matchShares(history: CgtHistory): CgtMatching {
       pool.units = all ? 0n : pool.units - s.left;
       pool.costMinor -= cost;
       s.left -= units;
-      log(date, 'disposal', -(before.units - pool.units), -cost);
+      left = { units: -(before.units - pool.units), costMinor: unsure() ? null : -cost };
       if (pool.units === 0n) costProblems = [];
     } else {
       s.problems.push(...unitProblems);
@@ -452,14 +464,17 @@ export function matchShares(history: CgtHistory): CgtMatching {
       s.missing = s.left;
       s.left = 0n;
       // One with a cost of its own needs none from here.
-      if (s.stated) return;
-      const problem = missingCost(s.missing, date);
-      s.problems.push(problem);
-      // There may have been more of them: whatever is sold after rests on the same gap.
-      unitProblems.push(problem);
-      // And they were held all along.
-      heldBefore(date, problem);
+      if (!s.stated) {
+        const problem = missingCost(s.missing, date);
+        s.problems.push(problem);
+        // There may have been more of them: whatever is sold after rests on the same gap.
+        unitProblems.push(problem);
+        // And they were held all along, so what was in the pool was not all it cost.
+        heldBefore(date, problem);
+        if (left) left.costMinor = null;
+      }
     }
+    if (left) log(date, 'disposal', left.units, left.costMinor);
   }
   for (const s of history.stated ?? []) {
     const own = stated.find((d) => d.stated === s.id)!;

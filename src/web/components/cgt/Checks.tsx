@@ -8,13 +8,15 @@ import type { Account } from '../../../shared/schema';
 import { plural } from '../../lib/format';
 import { Button, Card, StatusBadge } from '../ui';
 import { actionsFor, PROBLEM_TITLES, type CgtAction } from './actions';
-import type { RecordDraft } from './kinds';
+import type { Draft } from './kinds';
 import { CgtText } from './text';
 
 /** Problems listed before the rest are asked for: a year with many has the ones that leave a gain unknown first. */
 const FIRST = 6;
+/** Where the focus goes once a record settles the check it was added from, and that check's button with it. */
+export const CHECKS_ID = 'cgt-checks';
 
-export function ActionButtons({ actions, onAdd, onRecords }: { actions: CgtAction[]; onAdd: (d: RecordDraft) => void; onRecords: () => void }) {
+export function ActionButtons({ actions, onAdd, onRecords }: { actions: CgtAction[]; onAdd: (d: Draft) => void; onRecords: () => void }) {
   if (!actions.length) return null;
   return (
     <div className="no-print mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -33,7 +35,7 @@ export function ActionButtons({ actions, onAdd, onRecords }: { actions: CgtActio
   );
 }
 
-function Problem({ title, text, unknown, actions, onAdd, onRecords }: { title: string; text: string; unknown: boolean; actions: CgtAction[]; onAdd: (d: RecordDraft) => void; onRecords: () => void }) {
+function Problem({ title, text, unknown, actions, onAdd, onRecords }: { title: string; text: string; unknown: boolean; actions: CgtAction[]; onAdd: (d: Draft) => void; onRecords: () => void }) {
   const Icon = unknown ? CircleAlert : TriangleAlert;
   return (
     <li className="flex gap-3 px-5 py-3.5">
@@ -52,7 +54,7 @@ function Problem({ title, text, unknown, actions, onAdd, onRecords }: { title: s
   );
 }
 
-export function Checks({ v, accounts, onAdd, onRecords }: { v: CgtResponse; accounts: readonly Account[]; onAdd: (d: RecordDraft) => void; onRecords: () => void }) {
+export function Checks({ v, accounts, onAdd, onRecords }: { v: CgtResponse; accounts: readonly Account[]; onAdd: (d: Draft) => void; onRecords: () => void }) {
   const [all, setAll] = useState(false);
   // What earlier years' losses rest on is on their own boxes, and in none of the year's problems.
   const losses = v.boxes.find((b) => b.box === '45')?.check;
@@ -61,7 +63,7 @@ export function Checks({ v, accounts, onAdd, onRecords }: { v: CgtResponse; acco
   if (!count) {
     if (!v.summary.disposals) return null;
     return (
-      <div role="status" className="flex gap-2.5 rounded-lg bg-good-soft px-3.5 py-3 text-[13px] text-ink-2">
+      <div id={CHECKS_ID} tabIndex={-1} role="status" className="flex scroll-mt-20 gap-2.5 rounded-lg bg-good-soft px-3.5 py-3 text-[13px] text-ink-2">
         <CircleCheck className="mt-0.5 size-4 shrink-0 text-good-ink" aria-hidden />
         <p>
           <span className="font-semibold text-ink">Every sale is worked out.</span> Your records show no gap in {v.taxYear.label}. Check each against its contract note.
@@ -71,7 +73,16 @@ export function Checks({ v, accounts, onAdd, onRecords }: { v: CgtResponse; acco
   }
   const shown = all ? problems : problems.slice(0, FIRST);
   return (
-    <Card title="Checks" description="What these figures rest on. Settle each, and the year is worked out again." actions={<StatusBadge status="warn">{plural(count, 'thing')} to settle</StatusBadge>} padded={false}>
+    <Card
+      title={
+        <span id={CHECKS_ID} tabIndex={-1} className="scroll-mt-20 rounded">
+          Checks
+        </span>
+      }
+      description="What these figures rest on. Settle each, and the year is worked out again."
+      actions={<StatusBadge status="warn">{plural(count, 'thing')} to settle</StatusBadge>}
+      padded={false}
+    >
       <ul className="divide-y divide-line border-t border-line">
         {losses && <Problem title="Losses from earlier years" text={losses} unknown={false} actions={[{ label: 'Add a loss you told HMRC of', add: { kind: 'prior_loss' } }]} onAdd={onAdd} onRecords={onRecords} />}
         {shown.map((p) => (

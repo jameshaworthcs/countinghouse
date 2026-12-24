@@ -4139,3 +4139,15 @@ has a test of the case it gave.
 - **A year needs every taxable account's days to its end, and a sale the 30 after it.** A later list
   with the same units is no answer.
 - **A platform's figure never brings down gains the trades already show.**
+
+## 2026-12-24: The Capital gains tab after its review
+
+- **A cost not known is null where it is worked out**, in every part of a sale and every line of a pool, not a £0
+  the page has to know to hide.
+- **A dated exchange rate is typed in where it is missing.** The one rate in Settings has no day, so it could
+  never settle a check that asks for the rate of one. It is `fx.rates` research, as a fetched one is, so there is
+  no new file and no new format, and the owner's wins.
+- **What fills a form in is what a check knows.** The day a missing sale was made is not known, only a day it was
+  before, so it is left to give: the tax year goes by it. How many an account held is the question, so it is too.
+- **A note of yours is hidden whole in privacy mode**, and a document's name with it. Masking the figures in free
+  words needs every way of writing one, and a round £5,000 in them is not the law's.

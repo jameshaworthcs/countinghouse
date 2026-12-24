@@ -96,8 +96,10 @@ A figure that adds up rows is in pounds, so each row counts at its currency's ra
 - A day before the first published rate takes the first one, not Settings': it is nearer to the day than
   today's rate is, and does not move. It is not that day's rate, so it is a fallback and says so.
 - A currency has a rate on every day or on none, so what is left out for want of one never depends on dates.
-- On a day two records give, the one as of the later day wins (then the one written later): old rates added
-  late never replace newer ones.
+- On a day two records give, one you gave wins; else the one as of the later day (then the one written later):
+  old rates added late never replace newer ones.
+- You give a day's published rate where a check asks for it (Tax year → Capital gains, "Add exchange rate"). It is
+  a published rate like any other, so it is used from that day as the table says.
 - A document's figure is turned into pounds on the last day it is for, and never after the tax year it is of:
   a certificate for 2025/26 issued in June is of money paid by 5 April.
 - A row takes its own day's rate, a balance the day it is given for (and a day's opening balance the day
@@ -4081,7 +4083,10 @@ less £100 cost £6,280 × 700 ÷ 1,500 = £2,930.67, a gain of £329.33 (HMRC, 
 A sale over the pool by no more than a millionth of itself (and of a share) is of all of it: the last place a platform
 rounds at.
 
-**What is not known is never £0.** A disposal's gain is null, and the year is not complete, with:
+**What is not known is never £0.** A disposal's gain is null, and so are the cost of each part of it and of the pool it
+came from. A pool's cost is null while any of it is not known, in its history too: what an unknown purchase added to it,
+what was sold from it since, and what it held after each. A pool with nothing left in it cost £0, and says so. A charge in
+a currency with no rate is null. The year is not complete, with:
 
 | | |
 |---|---|

@@ -285,10 +285,17 @@ export function Stat({ label, value, sub, delta, trend, surface = 'card', classN
 
 // ─── Forms ───────────────────────────────────────────────────────────────────────────────────────
 
+/** The id of what is wrong with a field, for the control in it to say so to a screen reader. */
+const FieldError = createContext<string | undefined>(undefined);
+function useFieldError(): { 'aria-invalid'?: true; 'aria-describedby'?: string } {
+  const id = useContext(FieldError);
+  return id ? { 'aria-invalid': true, 'aria-describedby': id } : {};
+}
+
 const inputBase = 'h-9 w-full rounded-lg border border-line-strong bg-panel px-3 text-sm text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none disabled:opacity-60';
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, ...rest }, ref) {
-  return <input ref={ref} className={cn(inputBase, className)} {...rest} />;
+  return <input ref={ref} className={cn(inputBase, className)} {...useFieldError()} {...rest} />;
 });
 
 type AmountProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> & {
@@ -347,24 +354,29 @@ export function NumberInput({ value, onValue, onBlur, ...rest }: AmountProps & {
 }
 
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea({ className, ...rest }, ref) {
-  return <textarea ref={ref} className={cn(inputBase, 'h-auto min-h-[72px] py-2', className)} {...rest} />;
+  return <textarea ref={ref} className={cn(inputBase, 'h-auto min-h-[72px] py-2', className)} {...useFieldError()} {...rest} />;
 });
 
 export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(function Select({ className, children, ...rest }, ref) {
   return (
-    <select ref={ref} className={cn(inputBase, 'appearance-none bg-[length:12px] bg-[right_10px_center] bg-no-repeat pr-8', className)} style={{ backgroundImage: 'url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 12 12%27%3E%3Cpath d=%27M3 4.5l3 3 3-3%27 stroke=%27%23898781%27 stroke-width=%271.5%27 fill=%27none%27/%3E%3C/svg%3E")' }} {...rest}>
+    <select ref={ref} className={cn(inputBase, 'appearance-none bg-[length:12px] bg-[right_10px_center] bg-no-repeat pr-8', className)} style={{ backgroundImage: 'url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 12 12%27%3E%3Cpath d=%27M3 4.5l3 3 3-3%27 stroke=%27%23898781%27 stroke-width=%271.5%27 fill=%27none%27/%3E%3C/svg%3E")' }} {...useFieldError()} {...rest}>
       {children}
     </select>
   );
 });
 
 export function Field({ label, hint, error, children, className }: { label: ReactNode; hint?: ReactNode; error?: ReactNode; children: ReactNode; className?: string }) {
+  const id = useId();
   return (
     <label className={cn('flex flex-col gap-1', className)}>
       <span className="text-[13px] font-medium text-ink-2">{label}</span>
-      {children}
+      <FieldError.Provider value={error ? id : undefined}>{children}</FieldError.Provider>
       {hint && !error && <span className="text-xs text-ink-3">{hint}</span>}
-      {error && <span className="text-xs text-bad-ink">{error}</span>}
+      {error && (
+        <span id={id} className="text-xs text-bad-ink">
+          {error}
+        </span>
+      )}
     </label>
   );
 }
