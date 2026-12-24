@@ -495,9 +495,11 @@ A company's books say how it accounts for VAT and when that changed (`books.vat.
 return follows the scheme in force in its own period. **Cash accounting** (Notice 731) is above.
 
 - **Standard accounting** (VAT Notice 700 section 14; VATA 1994 s6): VAT falls on the tax point, not
-  the payment. The books take the day the invoice was issued (`invoicedOn`), else the payment's day.
-  A payment made before the supply is normally its own tax point (s6(4)): the return says so where a
-  coding gives a later invoice.
+  the payment. The books take the day the invoice was issued (`invoicedOn`) or the day it was paid,
+  whichever is earlier: an invoice issued or a payment received before the supply is made is the tax
+  point, "to the extent covered by the invoice or payment" (s6(4)). So a deposit is in the return for the
+  day it was received, though it is invoiced later. The rule that a VAT invoice issued within 14 days
+  after the supply sets the tax point (s6(5)) is not worked out: the books do not hold the day of supply.
 - **Changing scheme.** Cash accounting is joined and left at the start of a VAT period (Notice 731
   paras 3.1 and 6.1), and an amount already accounted for on its invoice is not counted again when it
   is paid. On leaving it, the VAT on everything outstanding is due on the last return under it (para
@@ -803,11 +805,18 @@ app makes the file; nothing here sends it to Companies House or HMRC.
   "small companies".
 - **Taxonomies** (`FRC_TAXONOMIES`): the FRC suite of the year the period ends in, 2023 to 2026; a
   period ending earlier takes the 2023 suite. A new suite is one row, added once Companies House lists
-  it and every tag in `TAGS` is found in its schemas. The 60 tags and dimensions used were found in all
-  four suites on 23 December 2026.
-- **HMRC** takes the accounts beside a CT600 with their profit and loss account, which can be put in.
-- The file has not been through Companies House's test service or an XBRL processor: check it in filing
-  software before relying on it.
+  it and every tag in `TAGS` is found in its schemas. The 65 tags and dimensions used were found in all
+  four suites on 24 December 2026.
+- **HMRC** takes the accounts beside a CT600 with their profit and loss account, which can be put in. Its
+  Joint Filing Validation Checks (3312) also make the legal form (`LegalFormEntity`, by a member of its
+  dimension) and `DescriptionPrincipalActivities` mandatory, so that file waits for what the company did.
+- **The period before** is given beside this one (FRS 105 para 3.7), so a file is not made while its
+  balance sheet, or for HMRC its profit and loss account, is not known.
+- **Checked with an XBRL processor**: files of every kind above pass Arelle 2.49's UK plug-in (HMRC's rules
+  and the joint filing checks), with one exception. HMRC's style rule 5.3 wants a value below nothing only
+  where the taxonomy's name for it has a word in brackets, and "Equity" and "Total assets less current
+  liabilities" have none: a company with net liabilities is told so. The figures and signs are right, and
+  the taxonomy has no other tag for them. The file has not been through Companies House's test service.
 
 ### Dividends and a director's salary (a company's books)
 
@@ -817,7 +826,9 @@ declared" and "Salary and dividends"; `analytics/director-pack.ts`).
 - **Dividends.** Paid only out of profits available for the purpose (CA 2006
   [s830](https://www.legislation.gov.uk/ukpga/2006/46/section/830)); a member who knew, or had reasonable
   grounds to believe, that one was not must repay it
-  ([s847](https://www.legislation.gov.uk/ukpga/2006/46/section/847)). Under the model articles for private
+  ([s847](https://www.legislation.gov.uk/ukpga/2006/46/section/847)). Whether there are is settled by
+  accounts, with their provisions and liabilities (s836(1)), Corporation Tax among them: so tax on the
+  profits to the day that the books do not hold yet is taken off first. Under the model articles for private
   companies (SI 2008/3229 Sch 1 art 30) the directors may decide to pay an interim dividend, and the
   members declare a final one on the directors' recommendation. There has been no tax credit with a
   dividend since 6 April 2016, and no tax is taken off it.
@@ -1141,6 +1152,11 @@ Checked 23 December 2026:
 - GOV.UK, [Work out your tapered annual allowance](https://www.gov.uk/guidance/pension-schemes-work-out-your-tapered-annual-allowance) (threshold and adjusted income), [Check if you have unused annual allowances](https://www.gov.uk/guidance/check-if-you-have-unused-annual-allowances-on-your-pension-savings) (three years, the earliest first) and [Money purchase annual allowance](https://www.gov.uk/guidance/money-purchase-annual-allowance-split-pension-input-periods) (£10,000, with no carry-forward)
 - legislation.gov.uk, [FA 2004 s228A(3)–(7)](https://www.legislation.gov.uk/ukpga/2004/12/section/228A) and HMRC's [PTM055100](https://www.gov.uk/hmrc-internal-manuals/pensions-tax-manual/ptm055100): the current year's allowance first, then the earliest year's; an earlier year's own excess has already used up what came before it; a year counts only if you were a member of a scheme in it; a tapered year's unused amount is of its reduced allowance. The technical note above gives the starting rate for savings to those with "up to £17,570 of income not from savings or dividends", so rent uses it up. Both rules were also confirmed by the specialist review of this change
 - legislation.gov.uk, [Finance Act 2026 s7](https://www.legislation.gov.uk/ukpga/2026/11/section/7) (property rates for 2027/28 as enacted: 22%, 42% and 47%, until Finance Bill 2026-27 raises them) and [s8](https://www.legislation.gov.uk/ukpga/2026/11/section/8) (Scottish and Welsh property rates)
+
+Checked 24 December 2026 (companies: after an accountant's review of VAT schemes, iXBRL and dividends):
+
+- [Arelle](https://arelle.org/) 2.49.0 with its UK plug-in (HMRC's rules and the Joint Filing Validation Checks, 3312 and 5.3 among them), on made-up accounts of every kind the file can hold, for periods ending in 2023 to 2026; the [FRC's schemas](https://xbrl.frc.org.uk/cd/2026-01-01/business/bus-2026-01-01.xsd) for those years (`LegalFormEntity`, its members, `DescriptionPrincipalActivities`)
+- legislation.gov.uk, [CA 2006 s836](https://www.legislation.gov.uk/ukpga/2006/46/section/836) (a distribution is judged by the relevant accounts' profits, liabilities and provisions) and [VATA 1994 s6(4)](https://www.legislation.gov.uk/ukpga/1994/23/section/6) (an invoice or a payment before the supply is its tax point)
 
 Checked 23 December 2026 (companies: VAT schemes, the iXBRL file, a director's salary):
 

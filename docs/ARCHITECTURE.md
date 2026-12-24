@@ -330,10 +330,13 @@ The company seen from its own side: its records and deadlines, when you keep its
     filing sheet by `shared/ixbrl.ts` with no dependency and sent nowhere; `PUT …/approval` gives the
     approval it states;
   - `/vat/scheme`: the VAT schemes used, by date; each return follows its own period's
-    (`vatSchemeOn`, `vatCountedOn`);
+    (`vatSchemeOn`, `vatCountedOn`). A change here, in the settings or by a proposal that would move a
+    return filed is refused until the owner confirms it (`filedVatChanges`; a refusal may say more than
+    its message: `StoreError.details`);
   - `/prior-period-adjustments`: errors of earlier periods corrected by a journal in a later one, shown by
     restating (`presentedPostings`) and never by changing what was filed;
-  - `/dividends`: dividends declared, each against the reserves that day, with its vouchers and minutes
+  - `/dividends`: dividends declared, each against the reserves that day less Corporation Tax not posted
+    (`companyCorporationTax` on the books as they were), with its vouchers and minutes
     (`analytics/director-pack.ts`);
   - `/salary-dividend-model`: arithmetic on the figures in the request alone. It reads neither the
     company's books nor anything of yours;
@@ -617,7 +620,8 @@ that holds data, so neither can reach the other's.
   words. Results name no shareholder or director.
 - **Seven read-only tools**: `company_summary`, `company_ledger`, `company_vat`, `company_ct`,
   `company_accounts`, `company_director_loan` and `company_transactions` (FORMULAS.md §22, "Questions
-  about a company"). None takes a company as an argument. The loop refuses Ask's tools here and these in
+  about a company"). None takes a company as an argument. Figures are checked against their results by
+  `company-ask-figures.ts`, the answer's words too. The loop refuses Ask's tools here and these in
   Ask (`HOST_TOOLS`, `checkHostTools`), before anything is sent.
 - **Kept apart**: conversations in the work area at `company-ask/<company>/<conversationId>.json` (0600),
   transcripts beside them, for the same 90 days. A conversation is found only through its own company.

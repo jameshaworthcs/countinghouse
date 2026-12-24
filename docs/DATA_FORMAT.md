@@ -525,7 +525,8 @@ confirmationStatement?, tradeStartedOn?, ctPeriods, associatedCompanies?, aiaAll
   the sector's). `firstYearDiscount` takes 1 point off in the first year of registration;
   `turnoverMethod` is `cash` (absent: the default) or `basic`. One on the Flat Rate Scheme from
   registration has a row from that day. A form or proposal that gives no `schemeHistory` changes no
-  scheme; set them with `PUT /api/company-books/:companyId/vat/scheme`. Optional and additive.
+  scheme; set them with `PUT /api/company-books/:companyId/vat/scheme`. A change that would move a VAT
+  return filed needs that return confirmed (FORMULAS.md §22, "Schemes"). Optional and additive.
   `schedule` is
   `[{from, stagger}]`, how often it makes returns from a day, in order of date: `monthly`,
   `quarterly-1` (quarters to March, June, September, December), `quarterly-2` (April, July,
@@ -617,7 +618,7 @@ confirmationStatement?, tradeStartedOn?, ctPeriods, associatedCompanies?, aiaAll
   s411(1), (3)–(4)): yours to give, one per period, never worked out (FORMULAS.md §22, "Filing the
   accounts"). Optional and additive.
 - `accountsNotes`: `[{periodEnd, offBalanceSheet?, commitments?, directors?, advances?, notExcluded?,
-  previousQualified?, particulars?, approvalDate?, signingDirector?, registeredOffice?}]`, what you confirm for a
+  previousQualified?, particulars?, approvalDate?, signingDirector?, registeredOffice?, principalActivities?}]`, what you confirm for a
   period's micro-entity accounts before filing them, one per period: `offBalanceSheet` (arrangements not
   on the balance sheet, s410A), `commitments` (financial commitments, guarantees and contingencies not on it, SI 2008/409 Sch 1 para 57) and
   `directors` (advances, credits and guarantees for directors that the books do not hold, s413) are
@@ -630,16 +631,18 @@ confirmationStatement?, tradeStartedOn?, ctPeriods, associatedCompanies?, aiaAll
   it that the books do not hold (s396(A1)): `registeredIn` is `england-and-wales`, `wales`, `scotland` or
   `northern-ireland`, `type` `private-limited-by-shares` or `private-limited-by-guarantee`. Optional and
   additive.
-  The last three are the approval as the accounts to be filed will state it, so that their iXBRL file can
-  be made before they are recorded as filed: the day the board approved them (on or after the balance
-  sheet date), the director who signs and the registered office. They are set on their own with `PUT
+  The last four are for the iXBRL file, which can be made before the accounts are recorded as filed:
+  the approval as they will state it, the day the board approved them (on or after the balance sheet
+  date), the director who signs and the registered office; and `principalActivities`, what the company did
+  in the period (up to 300 characters), which HMRC asks for beside a CT600. They are set on their own with `PUT
   /api/company-books/:companyId/accounts/:periodId/approval`; notes saved without them leave them.
 - `dividends`: `[{id, declaredOn, paidOn?, shareClass, sharesHeld, ratePerShare, totalAmount,
-  shareholders, directorName, meetingLocation?, interimOrFinal, transactionIds?, note?}]`, the dividends it
-  declared, from which their vouchers and minutes are made (FORMULAS.md §22, "Dividends declared"). `id`
+  shareholders, directorName, meetingLocation?, interimOrFinal, transactionIds?, journalIds?, note?}]`, the
+  dividends it declared, from which their vouchers and minutes are made (FORMULAS.md §22, "Dividends declared"). `id`
   is `div_` + 12 hex; `shareholders` is `[{name, shares, amount}]`, adding up to `sharesHeld` and
   `totalAmount`; `ratePerShare` is pounds a share, not rounded to pence; `interimOrFinal` is `interim` or
-  `final`; `transactionIds` are rows of the company's own accounts that paid it. A record posts nothing in
+  `final`; `transactionIds` and `journalIds` are the rows of the company's own accounts and the journals
+  that paid it, each named by one dividend only. A record posts nothing in
   the ledger. The names are kept only here. Set with `POST /api/company-books/:companyId/dividends`, and
   `PUT` or `DELETE` on one; no token may. Optional and additive.
 - `employees`, `accountsNotes` and `dividends` are kept whoever sets the books up again (your form, an

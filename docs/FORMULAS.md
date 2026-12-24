@@ -2801,8 +2801,11 @@ and *E* its last:
   else as these books work them out at its end (for a period before the books start, its opening
   balances); its profit and loss only when the books reach its first day. The sub-lines of B and C
   before are given where the line is worked out (a filing records lines A–K, not their sub-lines), a
-  sub-line held before and not now shown at nothing now. A prior-period adjustment made in the period
-  restates them ("Prior-period adjustments", below).
+  sub-line held before and not now shown at nothing now. **Not known is not nothing**: when the books hold
+  no balance sheet for the period before, `sheet` is `unknown` and a line not filed is left blank. They
+  hold one when they reach its last day (`ledgerFrom`, else incorporation, on or before it) or have
+  opening journals, and no opening journal is dated after it. A prior-period adjustment made in the
+  period restates them ("Prior-period adjustments", below).
 - **The register** at *E*: each asset acquired by *E* that had not left before *S*: its cost at *E*
   (after reductions), depreciation to *S* − 1, the period's charge, depreciation to *E* (to the day it
   left), net book value (0 once it has left), its lives, residual value and reductions.
@@ -3061,20 +3064,27 @@ time, never stored, and sent nowhere. The rules are in UK_RULES.md, "The iXBRL f
 - **Contexts and units** are written only when a fact uses them, once each: the period and its last day,
   this one's and the one before's, with a dimension's member where a tag needs one.
 - **Taxonomy** (`taxonomyFor`): the row of `FRC_TAXONOMIES` for the period's last day.
+- **The company**: its legal form (`LegalFormEntity`, by the member for a company limited by shares or by
+  guarantee, from its particulars) and, when given, what it did (`DescriptionPrincipalActivities`).
 - **Text** is escaped, and characters XML 1.0 does not allow are left out. The same accounts give the same
   bytes: no clock is read.
 - **Ready** (`GET …/ixbrl/readiness`) when every item of "Ready to file" holds (once the accounts are
   recorded as filed, what was confirmed then stands) and there are: a company number of Companies House's
   form; the day of approval, on or after the balance sheet date and not in the future; the director who
-  signs; the registered office; and a balance sheet that adds up in whole pounds: F = C + D − E,
-  G = A + B + F, K = G − H − I − J and K = capital and reserves. Otherwise the file is refused (422), each
-  thing missing said in `blockers`. `warnings` are what to look at that stops nothing.
+  signs; the registered office; a balance sheet that adds up in whole pounds: F = C + D − E,
+  G = A + B + F, K = G − H − I − J and K = capital and reserves; and, when there is a period before, every
+  line of its balance sheet (`comparative`: a figure not known is never tagged as 0). Otherwise the file is
+  refused (422), each thing missing said in `blockers`. `warnings` are what to look at that stops nothing.
+- **For HMRC** (`?profitAndLoss=1`), also: the period before's profit and loss account, which the books
+  must reach (`comparative-profit`), and what the company did (`principal-activities`). The readiness gives
+  these apart (`profitAndLoss`), and among its `blockers` when asked with `?profitAndLoss=1`.
 - **The approval** is set with `PUT …/accounts/:periodId/approval` (`{approvalDate?, signingDirector?,
-  registeredOffice?}`, each `null` to take it away), yours alone.
+  registeredOffice?, principalActivities?}`, each `null` to take it away), yours alone.
 
 **Tested** (`tests/ixbrl.test.ts`): two golden files, byte for byte; well-formed XHTML; each context and
 unit defined once and used; every mandatory fact and each statement's phrases; signs, costs and
-comparatives; a first period, a restated one, a dormant one; escaping, as a property over any text; as a
+comparatives; the legal form and principal activities; a first period, a restated one, a dormant one, a
+period before that is not known; escaping, as a property over any text; as a
 property, that any sheet that adds up is tagged with exactly its figures; the suite by day; each blocker;
 and through the app, before and after the approval.
 
@@ -3086,19 +3096,40 @@ and through the app, before and after the approval.
 - **Adds up** (`dividendProblems`), or it is refused: the shareholders' amounts are the total and their
   shares the shares held; each amount is shares × rate to within a penny; it is not declared before
   incorporation, nor paid before it is declared; and any rows it names are the company's own.
-- **What paid it** (`paidBy`): the rows it names; else the first posting to `dividends` on or after the
-  day it was declared, of exactly its total, that no other dividend has. Dividends are taken in the
-  order they were declared.
-- **Reserves on the day it was declared** (`dividendReserves`; CA 2006 s830): available = the profit and
-  loss reserve that day (`reservesOn`) + what was already paid of this dividend by then − *committed*, the
-  dividends declared before it and not yet paid by then. After it = available − its total. Below nothing,
-  the record is kept with a warning, and its papers carry the warning. These are interim figures, as
-  "Dividends" under "At a period's end" says.
-- **`availableToday`** = the reserve today less every dividend declared by today and not paid.
+- **What paid it** (`paidBy`): the rows and journals it names (`transactionIds`, `journalIds`), and only
+  they. For one that names none, among the payments to `dividends` from 7 days before the day it was
+  declared that no other dividend has, whichever is complete first of: one of its total; one of each
+  shareholder's amount; and, within 92 days and among the first 12, payments that add up to it in only one
+  way. Dividends are taken in the order they were declared. Two that name the same row or journal are
+  refused (`booksProblems`).
+- **Corporation Tax not posted** (`taxNotPosted`): Σ over the CT periods to a day of the tax each bears −
+  every `corporation-tax-charge` posted by then, never below nothing. A period's tax is its CT600's
+  `taxPayable` when it had ended and one is recorded, else `payable` of its computation from what was
+  posted by that day, a running period's profits so far among them. It is an estimate until the charge is
+  posted, and says so. It is **not known**, and nothing is made up, when the computation leaves income
+  untaxed or something out (`unsure`: a trade with no start day, a car, a chargeable gain…), when the
+  books start within the period, or when a company said to be dormant has income. A charge posted on a day
+  of that period settles it.
+- **Reserves on the day it was declared** (`dividendReserves`; CA 2006 ss830, 836), in pence: *reserve* =
+  the profit and loss reserve that day (`reservesOn`) + what was already paid of this dividend by then;
+  available = *reserve* − *committed* (the dividends declared before it and not yet paid by then) −
+  Corporation Tax not posted; after it = available − its total. It is `sufficient` when that is not below
+  nothing **and** the tax is known. Otherwise the record is kept with a warning, and its papers carry it.
+  These are interim figures, as "Dividends" under "At a period's end" says.
+- **Payments that match no dividend** may be one that looks unpaid, taken off twice: up to min(those
+  payments by then, *committed* + what is unpaid of this one). It is said (`unmatched`, `notes`), asking for
+  the rows to be named; where it is what makes the dividend look too large, the warning says the books
+  cannot tell, not that it is unlawful.
+- **`availableToday`** (pence) = the reserve today − every dividend declared by today and not paid −
+  Corporation Tax not posted; `today` gives each part.
+
+  Example: £10,000 of profit in 2025, no tax posted, and a £3,000 dividend paid as £2,250 and £750.
+  Reserve £7,000, nothing unpaid, tax £1,900: £5,100 is available. A £10,000 dividend at the start would
+  have been £1,900 more than there was.
 - **Papers**: a voucher for each shareholder (`…/:dividendId/voucher`) and the board's minutes
-  (`…/:dividendId/minutes`), as JSON, `?format=html` to print or `?format=text`. The minutes say the board
-  was satisfied of the profits only when the books show them; otherwise they leave it for the board to
-  settle. An interim dividend is resolved to be paid, a final one recommended to the members. Each ends
+  (`…/:dividendId/minutes`), as JSON, `?format=html` to print or `?format=text` (where whatever was typed
+  is kept on one line). The minutes say the board was satisfied of the profits only when the dividend is
+  `sufficient`, naming any tax estimated; otherwise they leave it for the board to settle. An interim dividend is resolved to be paid, a final one recommended to the members. Each ends
   with `DIVIDEND_DISCLAIMER`.
 
 ### Salary and dividends (`salaryDividendModel`)
@@ -3123,6 +3154,9 @@ not tax advice". Rates are the tax year's (UK_RULES.md, "Dividends and a directo
 | Take-home | *S* + *D* − your NI − income tax − student loan |
 | Effective rate | total tax ÷ *P*, per cent to two places (0 when *P* is 0) |
 
+For a Scottish taxpayer in a year whose bands are not set yet (after `SCOTTISH_BANDS_THROUGH`), the last
+bands set are used, and the assumptions say so.
+
 So *P* = take-home + total tax + student loan + *N* + what is left in the company. Beside your salary it
 shows none, the secondary threshold and the personal allowance, lowest first.
 
@@ -3132,7 +3166,9 @@ Example, 2026/27: £50,000 of profit, a salary of £12,570 and the rest as a div
 (22.28%); take-home £38,862.04.
 
 **Tested** (`tests/director-pack.test.ts`): reserves on the day and in order, what paid each dividend, the
-papers, records refused; the rates by year; the example, a higher salary with marginal relief, the
+papers, records refused; one payment for each shareholder, parts, payments before the day, payments that
+cannot be told, and as a property that however a dividend is split what is left is the reserve; tax
+estimated, filed, posted and not known; the rates by year; the example, a higher salary with marginal relief, the
 allowance, the rounding, other income, a student loan, a loss, a year not covered; and as a property,
 that every pound of profit is accounted for as above.
 
@@ -3151,6 +3187,13 @@ is worked out by its own period's scheme, so a change leaves earlier returns as 
 (`vatSchemeProblems`): rows out of order, before registration or after deregistration; a flat rate with no
 sector, percentage or limited cost; and a move between cash and standard accounting inside a VAT period.
 
+**A return filed is never moved unsaid** (`filedVatChanges`). A change to the schemes, or to the books'
+settings, is worked out before and after for every VAT return filed. Where one's scheme or boxes would
+change, or its period would be gone, the change is refused (422, `code: "filed-vat-periods"`, each in
+`filedPeriods`) until `confirmFiledPeriods` names each such period (or is `true`). An agent's proposal that
+would is refused outright. So moving to standard accounting the day after a filed return, with something
+still unpaid from before, asks too: what was outstanding belongs in that return.
+
 **Periods** are `vatPeriodsOf` (Deadlines, above), each with its due day (`vatReturnDue`), up to the
 one running.
 
@@ -3158,8 +3201,9 @@ one running.
 journal, which is balances brought in, nor a period-end posting, which carries no VAT) is in the VAT
 period holding the day its rule gives:
 
-- by the scheme (`vatCountedOn`), with *t* the tax point (`invoicedOn`, else the payment's day), *p* the
-  payment's day, and a scheme counting either payments (`cash`; `flat-rate` by its cash method, the
+- by the scheme (`vatCountedOn`), with *p* the payment's day, *t* the tax point, the earlier of *p* and
+  the day it was invoiced (`invoicedOn`; VATA 1994 s6(4): a payment received first is itself the tax
+  point, as a deposit is), and a scheme counting either payments (`cash`; `flat-rate` by its cash method, the
   default) or tax points (`standard`; `flat-rate` by its `basic` method):
   - cash accounting: on *p*, the day paid or received (VAT Regulations 1995 reg 57; VAT Notice 731 paras
     4.4–4.5);
@@ -3167,8 +3211,9 @@ period holding the day its rule gives:
     para 3.1);
   - made while payments counted, and not paid when the company moved to tax points: on the last day
     before the move, when all outstanding VAT is due (Notice 731 para 6.4; Notice 733 para 9.6);
-  - paid before its invoice (*t* > *p*): on *p* when payments then count, else on *t*, with a note that a
-    payment is normally the tax point;
+  - paid before an invoice in a later period, it is in the return for the day it was paid, which says so.
+    For a purchase it also says that the VAT is reclaimed there only if the VAT invoice is held when the
+    return is made (VAT Regulations 1995 reg 29(2));
   - made under the Flat Rate Scheme and paid under cash accounting, it keeps the flat rate (Notice 733
     para 9.6); the other way, it takes the flat rate (para 9.3);
   - an invoice not yet paid is counted only once the books have it: a journal on its day against
@@ -3233,9 +3278,16 @@ what it covers:
   whole months, else by days). It says so when the setting and the figures disagree.
 - **Leaving**, a warning only: total income in the 12 months to the period's end, VAT included and sales of
   capital assets left out, over £230,000. The Notice tests it at the anniversary of joining.
+- **Joining**, a warning only (`flatRateJoiners`): taxable turnover in the 12 months before the day it
+  joined, VAT and capital assets left out, over £150,000. The Notice's test is of the year ahead. It is on
+  the return it joined in, and in the answer to setting the schemes.
+- **Purchases invoiced under cash accounting and paid after joining**: their VAT is not reclaimed, and the
+  return says how much.
 - **The gain.** The books post VAT as charged and paid; the return declares less. Difference = the VAT
   posted for these supplies (output less input) − (box 1 − box 4). The return offers a journal for it
-  (Dr `vat`, Cr `turnover`), written only when you post it, and says when it is posted.
+  (Dr `vat`, Cr `turnover`), written only when you post it, and says when it is posted. A journal of VAT
+  against turnover alone, with no VAT treatment (`gainJournals`), is no supply: it is in no test of
+  turnover (leaving, joining, the registration threshold) and is not listed as left out.
 - With no percentage the return is not ready.
 
 Example: a photographer (11%) paid £1,200 with £200 of VAT: box 1 is £132.00 and box 6 £1,200. With £60 of
@@ -3650,7 +3702,15 @@ returns figures worked out elsewhere in this section, and the model adds up noth
   pence; only the rows listed are cut. Rows in another currency are counted and in no total.
 - The scope (`companyScope`) changes no figure: a row of yours the books hold keeps its amount, day and
   coding, and loses only what says anything of you.
-- A figure is marked computed as Ask's are (`markFigures`, §19).
+- **A figure the app computed** (`checkCompanyFigures`, `server/company-ask-figures.ts`) is read as Ask's
+  are (§19), against these tools' own names:
+  - a box's number says which box it is, and is never an amount; "Box 4" is the amount in box 4 alone;
+  - net assets, net current assets, net VAT, reserves, profit before and after tax, turnover, tax, losses
+    and the loan are each only the figure of that name; a plain "Profit" may be before or after tax;
+  - a cost or money out may be given without its minus; a profit, net assets and the like without a sign
+    are above nothing, and "Loss" or "Net liabilities" below it; net VAT "to pay" is not "to reclaim";
+  - **the amounts in the answer's own words** are checked too: each is one a tool gave in the conversation,
+    or one the question named. Any other lowers the confidence, and the caveat names it.
 
 ### The director's loan from the books (`director-loan.ts`, `loanMovements`)
 
