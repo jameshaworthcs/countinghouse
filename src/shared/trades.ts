@@ -94,9 +94,9 @@ export function splitPart(raw: Record<string, string> | undefined): 'before' | '
   return m ? (m[1]!.toLowerCase() === 'close' ? 'before' : 'after') : undefined;
 }
 
-/** A rate that makes the units come to the money within this is the row's: the money's own rounding, and a price printed short. */
+/** Units at their price come to the money within this, or the price is of something else: the money's own rounding, and a price printed short. */
 const CLOSE = 0.005;
-/** And one that does not come within this of it is no rate for the row, whichever way round it is read. */
+/** A rate that does not bring the units within this of the money is no rate for the row, whichever way round it is read. */
 const FAR = 0.1;
 
 /**
@@ -104,22 +104,21 @@ const FAR = 0.1;
  * price's currency for one of the account's (1.25 dollars to the pound, 100 pence to the pound) and a
  * dividend's the other way round, and a price in pence with a rate in pounds. `cash`: what each reading of the
  * rate would make of the units, with the row's own charges and withheld tax, against what moved. The usual way
- * is taken when it comes to that; else whichever does; and none when neither does, or a rate for the wrong
- * thing would be kept as the trade's. `afterTax`: the same for a dividend whose price was given with its tax
- * off already, which few are: it is asked only when no reading comes to the money the way rows are printed, or
- * one that is wrong by just the tax would be taken over the one that is right. When tax was withheld in a currency the row gives no rate for
- * (`taxUnknown`), the money falls short by an amount not known, which can make the wrong way look right: it
- * tells pence from pounds and nothing more, and the usual way stands.
+ * is taken when it comes to that; else whichever comes nearest; and none when neither is near, or a rate for the
+ * wrong thing would be kept as the trade's. `off` counts a dividend's price as it is printed, or as given with its
+ * tax off already: a rate read the wrong way round can come near the money by the one when the right rate comes to
+ * it by the other, so the nearest of them all is taken, never the first that is near. When tax was withheld in a
+ * currency the row gives no rate for (`taxUnknown`), the money falls short by an amount not known, which can make
+ * the wrong way look right: it tells pence from pounds and nothing more, and the usual way stands.
  */
-function ownRate(side: TradeSide, printed: number | undefined, pence: 'pounds' | 'abroad' | undefined, off: ((rate: number) => number) | undefined, afterTax: ((rate: number) => number) | undefined, taxUnknown: boolean): number | undefined {
-  const nearest = (rate: number) => Math.min(off?.(rate) ?? Infinity, afterTax?.(rate) ?? Infinity);
+function ownRate(side: TradeSide, printed: number | undefined, pence: 'pounds' | 'abroad' | undefined, off: ((rate: number) => number) | undefined, taxUnknown: boolean): number | undefined {
   // Pence are always a hundredth of a pound, whatever is printed beside them.
-  if (pence === 'pounds') return !off || taxUnknown || nearest(0.01) <= FAR ? 0.01 : undefined;
+  if (pence === 'pounds') return !off || taxUnknown || off(0.01) <= FAR ? 0.01 : undefined;
   if (!printed || printed <= 0) return undefined;
   const usual = side === 'dividend' ? [printed, 1 / printed] : [1 / printed, printed];
   const read = taxUnknown ? usual.slice(0, 1) : usual;
   const ways = pence ? [...read, ...read.map((r) => r / 100)] : read;
-  const pick = !off ? usual[0]! : (ways.find((r) => off(r) <= CLOSE) ?? ways.find((r) => nearest(r) <= CLOSE) ?? ways.map((r) => ({ r, off: nearest(r) })).sort((a, b) => a.off - b.off).find((x) => taxUnknown || x.off <= FAR)?.r);
+  const pick = !off ? usual[0]! : ways.map((r) => ({ r, off: off(r) })).sort((a, b) => a.off - b.off).find((x) => taxUnknown || x.off <= FAR)?.r;
   return pick === undefined ? undefined : Number(pick.toPrecision(12));
 }
 
@@ -151,15 +150,15 @@ function fromTrading212(t: TradeRow, raw: Record<string, string>): Trade | undef
     return sum;
   };
   const beforeTax = units && unitPrice ? units * unitPrice : undefined;
-  /** How far a rate is from making this row's units come to its money, as a share of it, with what was taken off (`taxed`: but for the tax). */
-  const offBy = (rate: number, taxed: boolean): number => {
-    const charges = (total(T212_FEES, rate) ?? 0) + (taxed ? 0 : (total(T212_TAXES, rate) ?? 0));
+  /** How far a rate is from making this row's units come to its money, as a share of it: with what was taken off, or with a price given after tax. */
+  const off = (rate: number): number => {
+    const [fee, tax] = [total(T212_FEES, rate) ?? 0, total(T212_TAXES, rate) ?? 0];
     const value = beforeTax! * rate * 100;
+    const ways = side === 'buy' ? [value + fee + tax] : side === 'dividend' ? [value - fee - tax, value - fee] : [value - fee - tax];
     // Within a penny is the money's own rounding.
-    return Math.max(0, Math.abs((side === 'buy' ? value + charges : value - charges) - cash) - 1) / cash;
+    return Math.min(...ways.map((v) => Math.max(0, Math.abs(v - cash) - 1) / cash));
   };
-  const known = Boolean(priced && beforeTax && cash > 0);
-  const fxRate = abroad ? ownRate(side, col.number('Exchange rate'), priceCurrency === 'GBX' ? (t.currency === 'GBP' ? 'pounds' : 'abroad') : undefined, known ? (r) => offBy(r, false) : undefined, known && side === 'dividend' ? (r) => offBy(r, true) : undefined, total(['Withholding tax'], 1) === undefined) : undefined;
+  const fxRate = abroad ? ownRate(side, col.number('Exchange rate'), priceCurrency === 'GBX' ? (t.currency === 'GBP' ? 'pounds' : 'abroad') : undefined, priced && beforeTax && cash > 0 ? off : undefined, total(['Withholding tax'], 1) === undefined) : undefined;
   const [fee, tax] = [total(T212_FEES, fxRate), total(T212_TAXES, fxRate)];
   const gross = priced && cash > 0 && fee !== undefined && tax !== undefined ? (side === 'buy' ? cash - fee - tax : cash + fee + tax) : undefined;
   return finish({
