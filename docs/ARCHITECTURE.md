@@ -986,11 +986,19 @@ no document gives one (FORMULAS.md §2, and §9, "After the last valuation"). Ap
   - Zod is in none of it. `schema.ts`, `tasks.ts` and `providers.ts` give the web app types only (a lint
     rule); the lists and the task table it needs are in `enums.ts` and `task-table.ts`, which those three
     export again for the server.
-  - The drawing of a proposal is not in the first load. Asking how many proposals wait is
-    `lib/proposals.ts`, apart from `components/Proposals.tsx`, which draws them.
+  - The command palette and the drawing of a proposal are not in the first load. Asking how many
+    proposals wait is `lib/proposals.ts`, apart from `components/Proposals.tsx`, which draws them.
   - The import review leaves out the editors few documents need (a payslip in full, HMRC's records,
     schedules, a CSV's columns). `LazyPart` loads each when an import has one. While one is on its way, or
     if it cannot be fetched, its place says so and nothing can be committed: you have not seen it all.
+- **The command palette** (`CommandPalette.tsx`, `lib/palette.ts`): ⌘K or Ctrl+K anywhere, or Search in
+  the sidebar and the top bar.
+  - It goes to any page, account, company, waiting import or proposal by its name, searches the
+    transactions for what is typed (`/transactions?q=`), and switches privacy mode and the theme.
+  - The menu and the palette share one list of places (`lib/nav.ts`): a page added to it is in both.
+  - No amount or account number is ever in it, in privacy mode or out: it is given names and ids only, and
+    an amount or a long number inside a name (a file's, a proposal's title) is taken out (`safeName`).
+  - An open dialog keeps the key: ⌘K does nothing until it is closed.
 - Clicking the sidebar link of the page you're on keeps its address (filters, sort) and scrolls it
   back to the top, as does any inner list marked `data-scroll-top`.
 - Pages: Overview, Accounts (+ detail), Transactions (virtualised), Spending (+ To categorise), Projections,

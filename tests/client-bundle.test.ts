@@ -33,10 +33,10 @@ describe('the web app’s bundle', () => {
     for (const c of chunks) expect(c.code, c.fileName).not.toMatch(/\bZodError\b|\b_zod\b/);
   });
 
-  it('starts without the proposals’ drawing', () => {
+  it('starts without the proposals’ drawing or the command palette', () => {
     const entry = chunks.find((c) => c.isEntry)!;
     const first = withImports(entry);
-    for (const file of ['/components/Proposals.tsx']) {
+    for (const file of ['/components/Proposals.tsx', '/components/CommandPalette.tsx']) {
       const [chunk, ...rest] = holding(file);
       expect(rest, file).toEqual([]);
       expect(first.has(chunk!.fileName), file).toBe(false);

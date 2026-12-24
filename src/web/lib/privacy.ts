@@ -32,3 +32,14 @@ export const withoutFigures = (text: string): string =>
   figureParts(text)
     .map((p) => (p.figure ? '•••' : p.text))
     .join('');
+
+/** A date written as digits together: 20260924, or 24092026. */
+const DIGIT_DATE = /^(?:(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])(?:19|20)\d{2})$/;
+/** Six digits or more together, a sort code, or fours as on a card or in an IBAN. A year beside a year is neither. */
+const LONG_NUMBER = /\d{6,}|(?<!\d)\d{2}[ -]\d{2}[ -]\d{2}(?!\d)|(?<!\d)(?!(?:19|20)\d{2}[ -](?:19|20)\d{2}(?!\d))\d{4}(?:[ -]\d{4})+(?:[ -]?\d{1,3})?(?!\d)/g;
+
+/**
+ * A name of something of yours (a file's, a proposal's title) for where it is always readable: any
+ * amount in it, and any number long enough to be an account's or a card's, taken out.
+ */
+export const safeName = (name: string): string => withoutFigures(name).replace(LONG_NUMBER, (n) => (DIGIT_DATE.test(n) ? n : '•••'));

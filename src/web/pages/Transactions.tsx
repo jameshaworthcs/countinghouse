@@ -1,7 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Download, Search, SlidersHorizontal, StickyNote, Tag, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { NavigationType, useLocation, useNavigationType, useSearchParams } from 'react-router';
 import type { TransactionsResponse } from '../../shared/api';
 import { addDays, addMonths, endOfMonth, startOfMonth, today } from '../../shared/dates';
 import type { Transaction } from '../../shared/schema';
@@ -38,6 +38,15 @@ export default function Transactions() {
   const toast = useToast();
   const hide = usePrivateTitle();
   const [search, setSearch] = useState(params.get('q') ?? '');
+  // Sent here again with another search (the command palette), or back to an earlier one: show that one.
+  // What is typed here replaces the address, and is in the box already.
+  const { key: visit } = useLocation();
+  const arriving = useNavigationType();
+  const [shown, setShown] = useState(visit);
+  if (visit !== shown) {
+    setShown(visit);
+    if (arriving !== NavigationType.Replace) setSearch(params.get('q') ?? '');
+  }
   const q = useDebounced(search);
   const period = params.get('period') ?? (params.get('from') ? 'custom' : 'all');
   const [from, to] = period === 'custom' ? [params.get('from') ?? undefined, params.get('to') ?? undefined] : (PERIODS.find((p) => p.id === period) ?? PERIODS[0]!).range();

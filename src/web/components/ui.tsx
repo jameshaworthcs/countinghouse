@@ -491,7 +491,7 @@ function focused(): HTMLElement | null {
  * Radix's, which would otherwise leave the focus on nothing. Noted as it opens, before a field in it
  * takes the focus.
  */
-function useFocusBack(open: boolean): (e: Event) => void {
+export function useFocusBack(open: boolean): (e: Event) => void {
   const [was, setWas] = useState(false);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   if (open !== was) {

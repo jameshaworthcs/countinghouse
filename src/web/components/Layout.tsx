@@ -1,37 +1,66 @@
-import { ArrowLeftRight, Building2, ChartPie, Eye, EyeOff, HandCoins, Landmark, LayoutDashboard, Library, LogOut, Menu, MessageCircleQuestion, Monitor, Moon, ScrollText, Settings, Sun, Telescope, TrendingUp, Upload, Wallet, X } from 'lucide-react';
+import { Eye, EyeOff, LogOut, Menu, Monitor, Moon, Search, Sun, X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 import type { CompanyBooksListItem, ImportListResponse } from '../../shared/api';
 import { api, useApi } from '../lib/api';
 import { useAppData, useLiveUpdates } from '../lib/data';
 import { useFeedWatch } from './LiveFeed';
 import { cn } from '../lib/format';
+import { menuFor } from '../lib/nav';
+import { isEditableElement } from '../lib/paste';
 import { usePrefs } from '../lib/prefs';
 import { useProposals } from '../lib/proposals';
 import { scrollToTop } from '../lib/scroll';
-
+import { isPaletteShortcut } from '../lib/shortcut';
 import { GlobalDrop, GlobalPaste } from './Upload';
-import { IconButton, useMediaQuery } from './ui';
+import { IconButton, Kbd, useMediaQuery, useToast } from './ui';
 
-const NAV: { to: string; label: string; icon: ReactNode; end?: boolean }[] = [
-  { to: '/', label: 'Overview', icon: <LayoutDashboard className="size-[18px]" />, end: true },
-  { to: '/accounts', label: 'Accounts', icon: <Wallet className="size-[18px]" /> },
-  /** Only when something is set aside (earmarks.json). */
-  { to: '/earmarks', label: 'Set aside', icon: <HandCoins className="size-[18px]" /> },
-  /** Only when a company's books are kept here: "Company", or its name when there is one (the company's own routes). */
-  { to: '/company', label: 'Company', icon: <Building2 className="size-[18px]" /> },
-  { to: '/transactions', label: 'Transactions', icon: <ArrowLeftRight className="size-[18px]" /> },
-  { to: '/spending', label: 'Spending', icon: <ChartPie className="size-[18px]" /> },
-  { to: '/projections', label: 'Projections', icon: <Telescope className="size-[18px]" /> },
-  { to: '/investments', label: 'Investments & pensions', icon: <TrendingUp className="size-[18px]" /> },
-  { to: '/tax', label: 'Tax year', icon: <Landmark className="size-[18px]" /> },
-  { to: '/assumptions', label: 'Assumptions & research', icon: <Library className="size-[18px]" /> },
-  { to: '/import', label: 'Import', icon: <Upload className="size-[18px]" /> },
-  { to: '/ask', label: 'Ask', icon: <MessageCircleQuestion className="size-[18px]" /> },
-  { to: '/sessions', label: 'Agent sessions', icon: <ScrollText className="size-[18px]" /> },
-  { to: '/settings', label: 'Settings', icon: <Settings className="size-[18px]" /> },
-];
+/** Loaded the first time it is opened: few visits need it, and none before the page is there. */
+const loadPalette = () => import('./CommandPalette');
+const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
+
+const IS_MAC = /mac|iphone|ipad/i.test(navigator.platform);
+
+/** The command palette, opened by its buttons here or by ⌘K (Ctrl+K) from anywhere. */
+function usePalette() {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  // Once it has been opened it stays, so closing it gives the focus back to where it was.
+  const [loaded, setLoaded] = useState(false);
+  const show = useCallback(() => {
+    loadPalette().then(
+      () => {
+        setLoaded(true);
+        setOpen(true);
+      },
+      // The app was updated since this page opened, or it is offline: the page itself, and what is typed on it, stays.
+      () => toast({ tone: 'bad', text: 'Couldn’t open the command palette. Reload the page and try again.' }),
+    );
+  }, [toast]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isPaletteShortcut(e, { mac: IS_MAC, editing: isEditableElement(e.target) }) || e.defaultPrevented) return;
+      if (open) {
+        e.preventDefault();
+        setOpen(false);
+        return;
+      }
+      // A dialog, a drawer or a menu has the page: it is finished with first.
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      e.preventDefault();
+      show();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, show]);
+  const element = loaded ? (
+    <Suspense fallback={null}>
+      <CommandPalette open={open} onOpenChange={setOpen} />
+    </Suspense>
+  ) : null;
+  return { show, element };
+}
 
 function ThemeButton() {
   const { theme, setTheme } = usePrefs();
@@ -59,9 +88,7 @@ function NavList({ reviewCount, running, onNavigate }: { reviewCount: number; ru
   // Companies whose books are kept here, from their own route: never part of your bootstrap.
   const books = useApi<CompanyBooksListItem[]>(['company-books'], '/company-books');
   const kept = books.data ?? [];
-  const items = NAV.filter((n) => (n.to !== '/earmarks' || data.earmarks.length > 0) && (n.to !== '/company' || kept.length > 0)).map((n) =>
-    n.to === '/company' ? { ...n, to: `/company/${kept[0]!.id}`, label: kept.length === 1 ? kept[0]!.name : 'Company', match: '/company/' } : { ...n, match: n.to },
-  );
+  const items = menuFor({ earmarks: data.earmarks.length > 0, companies: kept });
   return (
     <nav aria-label="Main" className="flex flex-col gap-0.5">
       {items.map((n) => (
@@ -81,7 +108,7 @@ function NavList({ reviewCount, running, onNavigate }: { reviewCount: number; ru
             cn('flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors', isActive || (n.match === '/company/' && pathname.startsWith('/company/')) ? 'bg-panel text-ink shadow-sm ring-1 ring-line' : 'text-ink-2 hover:bg-panel-2 hover:text-ink')
           }
         >
-          <span className="text-ink-3">{n.icon}</span>
+          <n.icon className="size-[18px] shrink-0 text-ink-3" aria-hidden />
           <span className="min-w-0 flex-1 truncate">{n.label}</span>
           {n.match === '/company/' && kept.some((c) => c.overdue > 0) && (
             <span className="rounded-full bg-bad-soft px-1.5 text-xs leading-5 font-semibold text-bad-ink tabular-nums" title="Company deadlines overdue">
@@ -108,6 +135,7 @@ export function Layout() {
   const { data } = useAppData();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
+  const palette = usePalette();
   // Turned or widened to where the sidebar shows, there is no menu to hold the focus.
   const sidebar = useMediaQuery('(min-width: 1024px)');
   const imports = useApi<ImportListResponse>(['imports'], '/imports', { refetchInterval: 15_000 });
@@ -128,6 +156,7 @@ export function Layout() {
     <div className="min-h-dvh bg-canvas">
       <GlobalDrop />
       <GlobalPaste />
+      {palette.element}
       {/* Sidebar (desktop) */}
       <aside className="no-print fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-line bg-canvas px-3 py-4 lg:flex">
         <div className="mb-5 flex items-center gap-2 px-2">
@@ -137,6 +166,17 @@ export function Layout() {
             <div className="text-xs text-ink-3">{data.demo ? 'Demo data' : 'Private · local'}</div>
           </div>
         </div>
+        <button
+          type="button"
+          onClick={palette.show}
+          aria-haspopup="dialog"
+          aria-keyshortcuts="Meta+K Control+K"
+          className="mb-3 flex h-9 shrink-0 items-center gap-2.5 rounded-lg border border-line px-2.5 text-[13px] text-ink-3 transition-colors hover:border-line-strong hover:text-ink"
+        >
+          <Search className="size-4 shrink-0" aria-hidden />
+          <span className="flex-1 text-left">Search</span>
+          <Kbd>{IS_MAC ? '⌘K' : 'Ctrl K'}</Kbd>
+        </button>
         <NavList reviewCount={reviewCount} running={running} />
         <div className="mt-auto flex items-center gap-1 border-t border-line px-1 pt-3">
           <PrivacyButton />
@@ -183,6 +223,9 @@ export function Layout() {
           <span className="font-semibold text-ink">Counting House</span>
         </div>
         <div className="ml-auto flex items-center">
+          <IconButton label="Search" onClick={palette.show} aria-haspopup="dialog">
+            <Search className="size-[18px]" />
+          </IconButton>
           <PrivacyButton />
           <ThemeButton />
         </div>

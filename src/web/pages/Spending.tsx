@@ -15,6 +15,7 @@ import { NotCounted } from '../components/NotCounted';
 import { qs, useApi } from '../lib/api';
 import { cn, formatDate, money, pct } from '../lib/format';
 import { usePrefs } from '../lib/prefs';
+import { useHashPart } from '../lib/scroll';
 import { Sorted } from '../lib/sort';
 import { PublicFigure } from '../components/Private';
 
@@ -76,6 +77,7 @@ export default function Spending() {
   const drill = (category: string, f = from, t = to) => void navigate(`/transactions?categories=${category}&period=custom&from=${f}&to=${t}`);
   const rows = s ? (level === 'groups' ? s.groups : s.categories) : [];
   const recurring = s?.recurring.filter((r) => r.active) ?? [];
+  useHashPart(Boolean(s));
   // Compare spending rates over covered days, and only when both periods are at least half covered.
   const rateChange =
     s && s.previousTotal > 0 && s.coverage.days >= s.coverage.totalDays / 2 && s.coverage.previousDays >= s.coverage.totalDays / 2
@@ -299,7 +301,7 @@ export default function Spending() {
             )}
           </div>
 
-          <Card title={<span className="inline-flex items-center gap-2"><Repeat className="size-4 text-ink-3" /> Regular payments and subscriptions</span>} description="Detected from repeating payments to the same payee" padded={false}>
+          <Card id="regular-payments" className="scroll-mt-16 lg:scroll-mt-5" title={<span className="inline-flex items-center gap-2"><Repeat className="size-4 text-ink-3" /> Regular payments and subscriptions</span>} description="Detected from repeating payments to the same payee" padded={false}>
             {s.recurring.length ? (
               <TableScroll label="Regular payments">
                 <Sorted rows={s.recurring.slice(0, 40)} columns={{ payee: { value: (r) => r.payee }, cadence: { value: (r) => CADENCE_ORDER.indexOf(r.cadence), first: 'asc' }, amount: { value: (r) => r.typicalAmount }, monthly: { value: (r) => r.monthlyCost }, next: { value: (r) => (r.active ? r.nextDate : null) } }}>
