@@ -6,6 +6,8 @@ import { formatDate } from '../../shared/dates';
 import { AllocationBar } from '../components/charts/bars';
 import { ChartFrame, SERIES } from '../components/charts/common';
 import { TimeChart } from '../components/charts/TimeChart';
+import { estimatedWords, ShareCaption } from '../components/AccountCaptions';
+import { isJoint } from '../../shared/ownership';
 import { formatAssumptionValue } from '../../shared/assumptions';
 import { AssumptionsLink, InsightsPanel, SourceTag } from '../components/Intel';
 import { Callout, Card, EmptyState, KeyValue, Loading, Money, PageHeader, Select, SortHeader, Stat, TableScroll, tableClasses } from '../components/ui';
@@ -100,7 +102,7 @@ export default function Investments() {
   }
   const current = d.accounts.find((a) => a.id === selected) ?? d.accounts.find((a) => a.history.length > 1) ?? d.accounts[0]!;
   const lisas = d.accounts.filter((a) => a.lisa);
-  const funds = d.accounts.flatMap((a) => a.params.holdings.filter((h) => h.name !== 'Uninvested cash' && a.params.holdingsKnown).map((h) => ({ ...h, account: a.name, accountId: a.id })));
+  const funds = d.accounts.flatMap((a) => a.params.holdings.filter((h) => h.name !== 'Uninvested cash' && a.params.holdingsKnown).map((h) => ({ ...h, account: a.name, accountId: a.id, estimatedFrom: a.estimatedFrom })));
   const r = d.retirement;
   return (
     <div>
@@ -133,11 +135,20 @@ export default function Investments() {
                 <tbody>
                   {rows.map((a) => (
                     <tr key={a.id} className="hover:bg-panel-2">
-                      <td className={tableClasses.td}>
+                      <td className={cn(tableClasses.td, 'min-w-44')}>
                         <Link to={`/accounts/${a.id}`} className="font-medium hover:underline">
                           {a.name}
                         </Link>
-                        <div className="text-[12px] text-ink-3">{a.typeLabel}</div>
+                        <div className="text-xs text-ink-3">
+                          {a.typeLabel}
+                          {isJoint(a) && (
+                            <>
+                              {' · '}
+                              <ShareCaption account={a} />
+                            </>
+                          )}
+                        </div>
+                        {a.estimatedFrom && <div className="text-xs text-ink-3">{estimatedWords(a)}</div>}
                       </td>
                       <td className={cn(tableClasses.td, tableClasses.num, 'font-medium')}>
                         <Money value={a.value} decimals={0} />
@@ -264,6 +275,7 @@ export default function Investments() {
                         <td className={tableClasses.td}>
                           <div className="font-medium text-ink">{h.name}</div>
                           {!h.instrumentId && <div className="text-xs text-ink-3">Not researched yet</div>}
+                          {h.estimatedFrom && <div className="text-xs text-ink-3">{estimatedWords({ estimated: true, estimatedFrom: h.estimatedFrom })}</div>}
                         </td>
                         <td className={cn(tableClasses.td, 'text-ink-2')}>{h.account}</td>
                         <td className={cn(tableClasses.td, tableClasses.num)}>

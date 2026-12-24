@@ -5,7 +5,7 @@ import type { AllowancesResponse, DataHealthResponse, EnrichGroup, EnrichPreview
 import { notCountedText, type WithNotCounted } from '../../shared/not-counted';
 import { formatDate, today } from '../../shared/dates';
 import { FIGURE_KINDS, type Category, type Figure, type Profile, type Rule, type Settings as SettingsT } from '../../shared/schema';
-import { taxYearOf } from '../../shared/uk';
+import { taxYearOf, taxYearParams } from '../../shared/uk';
 import { AuditLog } from '../components/Audit';
 import { CoverageGaps, CoverageGrid } from '../components/Coverage';
 import { HandoverText } from '../components/Handover';
@@ -21,7 +21,7 @@ import { LiveFeedsSettings } from '../components/LiveFeed';
 import { EarmarksSettings } from '../components/Earmarks';
 import { useSystem } from '../lib/system';
 import { JobLine } from '../components/JobIds';
-import { PrivateText, PublicFigure } from '../components/Private';
+import { PrivateText, PublicFigure, usePrivateTitle } from '../components/Private';
 
 type Section = 'profile' | 'extraction' | 'categories' | 'rules' | 'tax-documents' | 'data' | 'feeds' | 'earmarks' | 'access' | 'audit' | 'health';
 
@@ -71,6 +71,24 @@ function SaveBar({ dirty, saving, label = 'Save', onSave, onUndo }: { dirty: boo
   );
 }
 
+/** The day a pension was first flexibly accessed: from then the money purchase annual allowance caps what may be paid in. */
+export function FlexiblyAccessedField({ value, onChange }: { value: string | undefined; onChange: (v: string | undefined) => void }) {
+  const mpaa = taxYearParams(taxYearOf(today())).moneyPurchaseAnnualAllowance;
+  return (
+    <Field
+      label="Pension flexibly accessed on (optional)"
+      className="sm:col-span-2"
+      hint={
+        <>
+          The day you first took flexible income from a pension: drawdown income, or a lump sum that was not all tax-free. From then the Money Purchase Annual Allowance limits what may be paid in to <PublicFigure className="tabular-nums">{money(mpaa, { decimals: 0 })}</PublicFigure> a tax year, with nothing carried forward. Taking only tax-free cash does not count. Empty: you never have.
+        </>
+      }
+    >
+      <Input type="date" value={value ?? ''} max={today()} onChange={(e) => onChange(e.target.value || undefined)} className="sensitive sm:w-56" />
+    </Field>
+  );
+}
+
 function ProfileForm() {
   const { data } = useAppData();
   const toast = useToast();
@@ -103,8 +121,9 @@ function ProfileForm() {
         <Field label="Retirement age">
           <Input type="number" min={50} max={80} value={p.retirementAge} onChange={(e) => set({ retirementAge: Number(e.target.value) || 67 })} />
         </Field>
+        <FlexiblyAccessedField value={p.pensionFlexiblyAccessedOn} onChange={(pensionFlexiblyAccessedOn) => set({ pensionFlexiblyAccessedOn })} />
         <div className="text-[13px] text-ink-3 sm:col-span-2">
-          Returns, inflation, charges, interest and the withdrawal rate are assumption records, set from research and overridable by you: see <Link to="/assumptions" className="text-accent hover:underline">Assumptions &amp; research</Link>.
+          Returns, inflation, charges, interest and the withdrawal rate are assumption records, set from research and overridable by you: see <Link to="/assumptions" className="text-accent underline underline-offset-2">Assumptions &amp; research</Link>.
         </div>
       </div>
       {save.error && <Callout tone="bad" className="mt-3">{save.error.message}</Callout>}
@@ -157,7 +176,7 @@ function ExtractionForm() {
             </Field>
           </div>
           <div className="text-[12.5px] text-ink-3">
-            See what is queued, running or stale on <Link to="/assumptions#jobs" className="text-accent hover:underline">Assumptions &amp; research → Agent jobs</Link>. Every agent session the app has run (jobs, import readings, receipts) and what it did, with its transcript: <SessionsLink />.
+            See what is queued, running or stale on <Link to="/assumptions#jobs" className="text-accent underline underline-offset-2">Assumptions &amp; research → Agent jobs</Link>. Every agent session the app has run (jobs, import readings, receipts) and what it did, with its transcript: <SessionsLink />.
           </div>
         </div>
       </Card>
@@ -664,6 +683,7 @@ function ReapplyPayee({
   cats: ReturnType<typeof useAppData>['cats'];
 }) {
   const { accountName } = useAppData();
+  const hide = usePrivateTitle();
   const ids = p.rows.map((r) => r.id);
   const values = new Set(ids.map(valueOf));
   const all = values.size === 1 ? [...values][0]! : MIXED;
@@ -720,7 +740,7 @@ function ReapplyPayee({
             </div>
             <Money value={r.amount} className={cn('tabular text-[12.5px]', r.amount > 0 ? 'text-good-ink' : 'text-ink')} />
             <div className="col-span-2 sm:col-span-1">
-              <CategorySelect value={valueOf(r.id)} onChange={(v) => choose([r.id], v)} allowEmpty={false} leading={leading(false)} direction={r.amount >= 0 ? 'in' : 'out'} className="h-8 w-full text-[12.5px]" ariaLabel={`${formatDate(r.date)} ${money(r.amount)}`} />
+              <CategorySelect value={valueOf(r.id)} onChange={(v) => choose([r.id], v)} allowEmpty={false} leading={leading(false)} direction={r.amount >= 0 ? 'in' : 'out'} className="h-8 w-full text-[12.5px]" ariaLabel={hide(`${formatDate(r.date)} ${money(r.amount)}`)} />
             </div>
           </li>
         ))}
@@ -1501,7 +1521,7 @@ export default function Settings() {
     { value: 'rules', label: 'Rules' },
     { value: 'tax-documents', label: 'Tax documents' },
     { value: 'data', label: 'Data & git' },
-    { value: 'feeds', label: 'Live feeds' },
+    { value: 'feeds', label: 'Feeds & market data' },
     { value: 'earmarks', label: 'Set aside' },
     { value: 'access', label: 'Agent access' },
     { value: 'audit', label: 'Audit log' },

@@ -261,9 +261,12 @@ The company seen from its own side: its records and deadlines, when you keep its
   company books with filings in its company data and lists only the company's GET routes as answering
   for the company.
 - **On the web**, a nav item (the company's name, when there is one) shows only when a company has
-  books, from `/api/company-books`; `/company/:id` and `/company/:id/settings` read the company's
-  routes and its accounts' group from `/api/company-accounts`. The Overview fetches
-  `/api/company-alerts` itself and shows them beside its own alerts, in the same list.
+  books, from `/api/company-books`; `/company/:id` and its tabs (`/company/:id/books`, `accounts`,
+  `filing`, `vat`, `corporation-tax`, `dividends`, `ask`, `settings`) read the company's routes and its
+  accounts' group from `/api/company-accounts`. The company's Overview opens with the page
+  (`pages/Company.tsx`); every other tab is a file of its own (`components/Company*.tsx`), fetched when
+  it is opened. The app's Overview fetches `/api/company-alerts` itself and shows them beside its own
+  alerts, in the same list.
 - **Agents propose** (`set_company_books`, `add_filing`; AGENTS.md §5), never over books you set.
 - **Its general ledger is worked out, never stored** (`analytics/ledger.ts`, `companyLedger`; FORMULAS.md
   §22, "The general ledger"), from a small chart of accounts (`shared/ledger.ts`): its own accounts'
@@ -657,8 +660,9 @@ that holds data, so neither can reach the other's.
 - **API**, all under `/api/company-books/:companyId/ask`: `GET` (conversations, models), `POST` (start, or
   a follow-up with `conversationId`; 202), `GET /:conversationId`, `POST /:conversationId/cancel`
   (`turnId` for one waiting), `DELETE /:conversationId` (hide). Only the owner asks, signed in; a token
-  can read. There is no page for it yet, and no live event: a client reads the conversation again until
-  its last turn is finished.
+  can read. The company's Ask tab (`components/CompanyAskTab.tsx`) is its page and calls these routes
+  alone; `/company/:id/ask#<conversation>` opens one. There is no live event: the page reads the
+  conversation again until its last turn is finished.
 
 ## Models per task
 
@@ -940,7 +944,8 @@ no document gives one (FORMULAS.md §2, and §9, "After the last valuation"). Ap
   settings again before every request, so turning it off stops a refresh half way.
 - **Only when you ask:** `POST /api/feeds/market-data/refresh` (`{only?, since?, dryRun?}`; `dryRun` lists what
   would be asked and asks for nothing). `GET /api/feeds/market-data` says what is on and how far each series goes.
-  There is no schedule, and an agent's token cannot ask.
+  There is no schedule, and an agent's token cannot ask. Settings → Feeds & market data
+  (`components/MarketData.tsx`) has a switch for each part, the button, and every code that would be sent.
 - **What leaves.** A currency's code, or a fund's ISIN or ticker, and the days asked for. Codes come from
   `instruments.json` and must have a public code's shape (`publicCode`: an ISIN's check digit, a short
   ticker); a fund with none is not asked about. One function makes every request: GET, over https, to the

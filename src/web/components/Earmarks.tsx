@@ -11,6 +11,7 @@ import { useAppData } from '../lib/data';
 import { BY_WORDS, EFFECT_WORDS } from '../lib/earmarks';
 import { subMoney, sumMoney } from '../../shared/money';
 import { cn, formatDate, money } from '../lib/format';
+import { useDoer } from '../lib/models';
 import { Button, Card, Dialog, ErrorNote, Field, IconButton, Input, Money, NumberInput, Select, Switch, useToast } from './ui';
 
 /** Which effects a payment in or out can have (as the server checks). */
@@ -274,6 +275,7 @@ export function EarmarkSection({ tx }: { tx: Transaction }) {
 /** Settings → Set aside: optional, and the only trace of it until it is set up. */
 export function EarmarksSettings() {
   const { data } = useAppData();
+  const doer = useDoer('suggest-earmarks');
   const toast = useToast();
   const save = useApiMutation((on: boolean) => api('/settings', { method: 'PUT', body: { ...data.settings, agents: { ...data.settings.agents, earmarkSuggest: on } } as unknown as Json }), { onSuccess: () => toast({ tone: 'good', text: 'Saved' }) });
   return (
@@ -290,8 +292,8 @@ export function EarmarksSettings() {
           <Switch
             checked={data.settings.agents.earmarkSuggest}
             onChange={(v) => save.mutate(v)}
-            label="Let the local model suggest decisions"
-            description="On the Set aside page, “Suggest decisions” then asks the local model about each payment to check, with the pot’s rules and your earlier decisions and their reasons, and what it is sure of becomes one proposal you review. It runs only when you press it, only on the local model (nothing leaves this machine), and never changes a decision of yours."
+            label="Let a model suggest decisions"
+            description={`On the Set aside page, “Suggest decisions” then asks ${doer ? `${doer.name} (${doer.model})` : 'the model set in Settings → Models'} about each payment to check, with the pot’s rules and your earlier decisions and their reasons, and what it is sure of becomes one proposal you review. It runs only when you press it and never changes a decision of yours. ${!doer || doer.local ? 'It stays on your own machines unless you allow an outside provider for it in Settings → Models.' : `You allowed an outside provider for it in Settings → Models, so each payment asked about is sent to ${doer.destination}.`}`}
           />
         )}
       </div>

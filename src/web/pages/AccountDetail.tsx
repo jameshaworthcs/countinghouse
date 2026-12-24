@@ -3,9 +3,11 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ACCOUNT_TYPE_META, balanceModeOf } from '../../shared/accounts';
 import { formatMonth, today } from '../../shared/dates';
+import { isJoint } from '../../shared/ownership';
 import type { AccountDetailResponse, CompanyBooksListItem, CompanyView, CoverageResponse, DirectorLoanView, PensionArrangementsResponse, TransactionsResponse } from '../../shared/api';
 import { KeepBooks } from '../components/KeepBooks';
 import { DIRECTOR_LOAN_KIND_LABELS } from '../../shared/company';
+import { estimatedWords, ShareCaption } from '../components/AccountCaptions';
 import { AccountDialog, BalanceDialog } from '../components/AccountForms';
 import { ChartFrame } from '../components/charts/common';
 import { TimeChart } from '../components/charts/TimeChart';
@@ -398,6 +400,7 @@ export default function AccountDetail() {
             {[summary.institutionName, meta.label].filter(Boolean).join(' · ')}
             {account.last4 && <span className="sensitive tabular-nums">•••• {account.last4}</span>}
             {account.status === 'closed' && <Badge tone="muted">closed</Badge>}
+            {isJoint(account) && <span>· held jointly</span>}
             {account.companyId ? <CompanyBadge companyId={account.companyId} /> : !account.includeInNetWorth && <Badge tone="muted">not in estate value</Badge>}
           </span>
         }
@@ -421,7 +424,7 @@ export default function AccountDetail() {
         <Stat
           label={market ? 'Value' : 'Balance'}
           value={<Money value={summary.balance} currency={account.currency} />}
-          sub={summary.live ? <LiveSub live={summary.live} currency={account.currency} /> : summary.asOf ? `as of ${formatDate(summary.asOf)}${summary.estimated ? ' (estimated)' : ''}` : summary.balance !== null ? 'estimated: no statement data yet' : 'no data yet'}
+          sub={summary.live ? <LiveSub live={summary.live} currency={account.currency} /> : summary.estimatedFrom ? estimatedWords(summary) : summary.asOf ? `as of ${formatDate(summary.asOf)}${summary.estimated ? ' (estimated)' : ''}` : summary.balance !== null ? 'estimated: no statement data yet' : 'no data yet'}
         />
         <Stat label="Last updated" value={summary.asOf ? timeAgo(summary.asOf) : '—'} sub={summary.stale ? <span className="inline-flex items-center gap-1 text-warn-ink"><TriangleAlert className="size-3.5" /> needs new data</span> : 'up to date'} />
         {market && paidIn ? (
@@ -438,6 +441,19 @@ export default function AccountDetail() {
         )}
       </div>
 
+      {isJoint(account) && (
+        <p className="mb-5 max-w-[75ch] text-[13px] text-ink-3">
+          <span className="font-medium text-ink-2">
+            <ShareCaption account={account} value={summary.balanceGBP} />
+          </span>
+          . That is what your estate, spending and tax count; the figures here are the whole account’s.
+        </p>
+      )}
+      {summary.estimatedFrom && (
+        <p className="mb-5 max-w-[75ch] text-[13px] text-ink-3">
+          Worked out from the holdings recorded on {formatDate(summary.estimatedFrom)}, at prices and exchange rates published since. It is not a value the platform stated: record a new one to replace it.
+        </p>
+      )}
       <LiveAccountValue accountId={account.id} live={Boolean(summary.live)} />
       <LinkedAccounts links={q.data.links} />
       <InsightsPanel page="accounts" accountId={id} title="Agent notes on this account" className="mb-5" />

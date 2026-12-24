@@ -18,6 +18,7 @@ import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { BY_WORDS, EFFECT_WORDS } from '../lib/earmarks';
 import { cn, formatDate, money, plural } from '../lib/format';
+import { doerName, doerWhere, useDoer } from '../lib/models';
 
 export default function EarmarksPage() {
   const { data } = useAppData();
@@ -305,12 +306,13 @@ function ToCheck({ result: r, setup }: { result: EarmarksResult; setup: Earmarks
   );
 }
 
-/** The local model's suggestions for the payments to check: only with its switch on, only when you press it. */
+/** A model's suggestions for the payments to check (Settings → Models says whose): only with its switch on, only when you press it. */
 function SuggestDecisions() {
   const q = useApi<{ enabled: boolean; available: boolean; running: boolean; waiting: number; last: { asked?: number; suggested?: number; proposalId?: string; stopped?: string; error?: string; at: string } | null }>(['earmarks-suggest'], '/earmarks/suggest', {
     refetchInterval: (d) => (d?.running ? 3000 : false),
   });
   const start = useApiMutation(() => api('/earmarks/suggest', { body: {} }));
+  const doer = useDoer('suggest-earmarks');
   const s = q.data;
   if (!s?.enabled) return null;
   const last = s.last;
@@ -321,11 +323,11 @@ function SuggestDecisions() {
       </Button>
       <span>
         {!s.available
-          ? 'The local model service is not set up here.'
+          ? `${doerName(doer)} cannot be used now: see Settings → Models.`
           : s.running
-            ? 'The local model is reading them…'
+            ? `${doerName(doer)} is reading them…`
             : s.waiting
-              ? `The local model reads the ${plural(s.waiting, 'payment')} not yet decided or proposed, and what it is sure of becomes a proposal you review.`
+              ? `${doerName(doer)} reads the ${plural(s.waiting, 'payment')} not yet decided or proposed${doerWhere(doer)}, and what it is sure of becomes a proposal you review.`
               : 'Every payment to check is decided or proposed.'}
       </span>
       {last && !s.running && (

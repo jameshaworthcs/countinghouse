@@ -4,11 +4,13 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { WRAPPER_GROUP_LABELS, WRAPPER_GROUPS } from '../../shared/accounts';
 import type { AccountSummary, CompanyAccountsGroup, DataHealthResponse } from '../../shared/api';
+import { estimatedWords, ShareCaption } from '../components/AccountCaptions';
 import { AccountDialog } from '../components/AccountForms';
 import { Sparkline } from '../components/charts/bars';
 import { Badge, Button, Callout, Card, EmptyState, Loading, Money, PageHeader } from '../components/ui';
 import { DropZone } from '../components/Upload';
 import { useApi } from '../lib/api';
+import { isJoint } from '../../shared/ownership';
 import { cn, formatDate, money, timeAgo } from '../lib/format';
 import { wrapperColor } from '../lib/groups';
 import { PublicFigure } from '../components/Private';
@@ -26,6 +28,14 @@ function Row({ a }: { a: AccountSummary }) {
           {[a.institutionName, a.typeLabel].filter(Boolean).join(' · ')}
           {a.transactionCount ? ` · ${a.transactionCount.toLocaleString()} transactions` : ''}
         </div>
+        {/* Beside the name, not under the amount, so a phone still has room for the name. */}
+        {(isJoint(a) || a.estimatedFrom) && (
+          <div className="mt-0.5 text-xs text-ink-3">
+            <ShareCaption account={a} value={a.balanceGBP} />
+            {isJoint(a) && a.estimatedFrom && ' · '}
+            {a.estimatedFrom && estimatedWords(a)}
+          </div>
+        )}
       </div>
       <div className="hidden text-xs tabular-nums sm:block">
         {a.stale ? (
@@ -48,8 +58,12 @@ function Row({ a }: { a: AccountSummary }) {
         ) : (
           <Money value={a.balance} currency={a.currency} className="text-sm font-semibold" />
         )}
-        {a.currency !== 'GBP' && a.balanceGBP !== null && <div className="text-xs text-ink-3 tabular-nums"><Money value={a.balanceGBP} /></div>}
-        {a.estimated && <div className="text-xs text-ink-3">estimated</div>}
+        {a.currency !== 'GBP' && !isJoint(a) && a.balanceGBP !== null && (
+          <div className="text-xs text-ink-3">
+            <Money value={a.balanceGBP} />
+          </div>
+        )}
+        {a.estimated && !a.estimatedFrom && <div className="text-xs text-ink-3">estimated</div>}
         {a.live && (
           <div className="text-xs text-ink-3">
             live, <LiveAt at={a.live.at} />

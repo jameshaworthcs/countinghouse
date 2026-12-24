@@ -8,6 +8,36 @@ import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { AmountInput, Button, Callout, Checkbox, Dialog, Field, Input, Select, Textarea, useToast } from './ui';
 
+type Ownership = 'sole' | 'half' | 'custom';
+const ownershipOf = (share: number | undefined): Ownership => (share === undefined || share === 1 ? 'sole' : share === 0.5 ? 'half' : 'custom');
+/** Your share as the account keeps it, 0 to 1: undefined while a custom one is not a percentage from 1 to 100. */
+export function shareFrom(ownership: Ownership, percent: string): number | undefined {
+  if (ownership !== 'custom') return ownership === 'half' ? 0.5 : 1;
+  const n = Number(percent);
+  return percent.trim() && n >= 1 && n <= 100 ? Math.round(n * 100) / 10_000 : undefined;
+}
+
+/** How much of an account is yours: all of it, half, or another share. Only ever for an account of yours, never a company's. */
+export function OwnershipField({ ownership, percent, onOwnership, onPercent }: { ownership: Ownership; percent: string; onOwnership: (o: Ownership) => void; onPercent: (p: string) => void }) {
+  const bad = ownership === 'custom' && percent.trim() !== '' && shareFrom(ownership, percent) === undefined;
+  return (
+    <>
+      <Field label="Your share" hint={ownership === 'sole' ? undefined : 'Your estate, spending and tax count your share. Its balance and payments stay the whole account’s, as its statements give them.'} className={ownership === 'custom' ? undefined : 'sm:col-span-2'}>
+        <Select value={ownership} onChange={(e) => onOwnership(e.target.value as Ownership)}>
+          <option value="sole">100% (sole)</option>
+          <option value="half">50% (joint)</option>
+          <option value="custom">Another share (joint)</option>
+        </Select>
+      </Field>
+      {ownership === 'custom' && (
+        <Field label="Your share, per cent" error={bad ? 'From 1 to 100.' : undefined}>
+          <Input inputMode="decimal" className="tabular-nums" value={percent} onChange={(e) => onPercent(e.target.value.replace(/[^\d.]/g, ''))} placeholder="e.g. 25" />
+        </Field>
+      )}
+    </>
+  );
+}
+
 export function AccountTypeSelect({ value, onChange }: { value: AccountType; onChange: (t: AccountType) => void }) {
   return (
     <Select value={value} onChange={(e) => onChange(e.target.value as AccountType)}>
@@ -34,6 +64,8 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
   const [institution, setInstitution] = useState(account?.institutionId ? (allInstitutions.find((i) => i.id === account.institutionId)?.name ?? institutionName ?? INSTITUTION_CATALOG.find((i) => i.id === account.institutionId)?.name ?? '') : '');
   // Whose it is: yours (""), or a company's (docs/DATA_FORMAT.md, accounts.json).
   const [companyId, setCompanyId] = useState(account?.companyId ?? '');
+  const [ownership, setOwnership] = useState<Ownership>(() => ownershipOf(account?.ownershipShare));
+  const [percent, setPercent] = useState(ownershipOf(account?.ownershipShare) === 'custom' ? String(Math.round(account!.ownershipShare! * 10_000) / 100) : '');
   const [last4, setLast4] = useState(account?.last4 ?? '');
   const [currency, setCurrency] = useState(account?.currency ?? 'GBP');
   const [aliases, setAliases] = useState((account?.aliases ?? []).join(', '));
@@ -51,6 +83,9 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
   const meta = ACCOUNT_TYPE_META[type];
   // A company's money is never in your estate: the box is unticked and cannot be ticked.
   const counts = include && !companyId;
+  // A company's account is none of yours, so it takes no share; nor does a director's loan, which is owed to you alone.
+  const shares = !companyId && !meta.derived;
+  const share = shares ? shareFrom(ownership, percent) : 1;
   // It carries on only from an account on its own side: yours, or the same company's.
   const beside = companyId ? (companyAccounts.data?.find((g) => g.company.id === companyId)?.accounts ?? []) : data.accounts;
   const save = useApiMutation(
@@ -62,6 +97,8 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
         currency: currency.trim().toUpperCase() || 'GBP',
         includeInNetWorth: counts,
         ...(companyId ? { companyId } : account?.companyId ? { companyId: null } : {}),
+        // All of it is said by leaving the share out: on an account that had one, taking it away.
+        ...(share !== undefined && share !== 1 ? { ownershipShare: share } : account?.ownershipShare !== undefined ? { ownershipShare: null } : {}),
         aliases: aliases
           .split(',')
           .map((a) => a.trim())
@@ -99,7 +136,7 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
       footer={
         <>
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="primary" loading={save.isPending} disabled={!name.trim()} onClick={() => save.mutate(undefined)}>
+          <Button variant="primary" loading={save.isPending} disabled={!name.trim() || share === undefined} onClick={() => save.mutate(undefined)}>
             {account ? 'Save' : 'Add account'}
           </Button>
         </>
@@ -210,6 +247,7 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
             </Select>
           </Field>
         ) : null}
+        {shares && <OwnershipField ownership={ownership} percent={percent} onOwnership={setOwnership} onPercent={setPercent} />}
         <div className="flex flex-col gap-2 sm:col-span-2">
           <Checkbox checked={counts} disabled={Boolean(companyId)} onChange={setInclude} label={companyId ? 'Include in estate value (never, for a company’s account)' : 'Include in estate value'} />
           {meta.isa && type !== 'lisa' && <Checkbox checked={flexible} onChange={setFlexible} label="Flexible ISA (withdrawals can be replaced in the same tax year)" />}
