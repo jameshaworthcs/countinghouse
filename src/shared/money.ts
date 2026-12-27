@@ -120,17 +120,17 @@ export function parseAmount(input: string | number | null | undefined): number |
   }
   const crdr = /\s*(CR|DR|Cr|Dr|cr|dr)\.?$/.exec(s);
   if (crdr) {
-    if (crdr[1]!.toUpperCase() === 'DR') negative = !negative;
+    if (crdr[1]!.toUpperCase() === 'DR') negative = true;
     s = s.slice(0, crdr.index);
   }
   s = s.replace(AMOUNT_NOISE, '');
   if (s.endsWith('-')) {
-    negative = !negative;
+    negative = true;
     s = s.slice(0, -1);
   }
   if (s.startsWith('+')) s = s.slice(1);
   if (s.startsWith('-')) {
-    negative = !negative;
+    negative = true;
     s = s.slice(1);
   }
   // Thousands separators: "1,234.56". A lone comma followed by exactly 2 digits and no dot is a

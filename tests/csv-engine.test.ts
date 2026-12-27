@@ -1,6 +1,7 @@
 // The CSV engine on files that are damaged or say things only as a whole: malformed quotes, one
 // day's rows newest first, US dates, several currencies, a stray byte. All data here is invented.
 
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { csvProblemNotes, findProfile, parseWithProfile, readCsvRows, suggestMapping } from '../src/server/ingest/csv';
 import { decodeText, decodeTextFile } from '../src/server/ingest/detect';
@@ -355,4 +356,9 @@ describe('other banks’ columns', () => {
     // In a layout of its own, such a column is an amount, not money out.
     expect(suggestMapping(readCsvRows('Date,Details,Debit/Credit\n01/09/2026,SHOP,-12.00\n').rows)!.profile.columns).toMatchObject({ amount: 'Debit/Credit' });
   });
+});
+
+it('keeps debits negative when two markers agree on the sign', () => {
+  const csv = readFileSync(new URL('./fixtures/debit-markers.csv', import.meta.url), 'utf8');
+  expect(simple(csv)[0]?.map((row) => row[2])).toEqual([-12.34, -5, -7.5]);
 });
