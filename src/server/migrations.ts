@@ -365,14 +365,20 @@ export const MIGRATIONS: Migration[] = [
         if (e.payLagMonths === undefined || employments.some((x) => [x.employer as string, ...(x.aliases as string[])].some((n) => payerKey(n) === payerKey(e.name)))) continue;
         employments.push({ id: slug(e.name), employer: e.name, aliases: [], payrollNumbers: [], payLagMonths: e.payLagMonths, owed: [], createdBy: 'migration', createdAt: stamp, updatedAt: stamp });
       }
+      // The complete job list is written atomically before any source is removed. A retry
+      // may already have linked the figures or removed the profile's pay lags, so it cannot
+      // rebuild that list from the remaining inputs. Unlinked figures still get the same ids.
+      const saved = (await ctx.readJson('employments.json')) as { employments: Employment[] } | undefined;
+      const jobs = new Map(employments.map((job) => [job.id, job]));
+      for (const job of saved?.employments ?? []) jobs.set(job.id, job);
+      await ctx.writeJson('employments.json', { $schema: '../schemas/employments.schema.json', employments: [...jobs.values()] });
+      await ctx.writeText('hmrc.jsonl', hmrcLines.length ? `${hmrcLines.join('\n')}\n` : '');
+      await ctx.writeText('figures.jsonl', figures.length ? `${figures.map((f) => JSON.stringify(f)).join('\n')}\n` : '');
       if ('employers' in profile) {
         delete profile.employers;
         await ctx.writeJson('profile.json', profile);
       }
-      await ctx.writeJson('employments.json', { $schema: '../schemas/employments.schema.json', employments });
-      await ctx.writeText('figures.jsonl', figures.length ? `${figures.map((f) => JSON.stringify(f)).join('\n')}\n` : '');
-      await ctx.writeText('hmrc.jsonl', hmrcLines.length ? `${hmrcLines.join('\n')}\n` : '');
-      ctx.log(`[migrate] ${employments.length} job${employments.length === 1 ? '' : 's'} set up; ${placed} pay figure${placed === 1 ? '' : 's'} put under ${placed === 1 ? 'its job' : 'their jobs'}`);
+      ctx.log(`[migrate] ${jobs.size} job${jobs.size === 1 ? '' : 's'} set up; ${placed} pay figure${placed === 1 ? '' : 's'} put under ${placed === 1 ? 'its job' : 'their jobs'}`);
     },
   },
   {

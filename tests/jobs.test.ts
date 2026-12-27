@@ -392,6 +392,20 @@ describe('pay that carries your payroll number', () => {
 });
 
 describe('format v5 migration', () => {
+  it('keeps jobs and pay lags if the v4 upgrade restarts before the version was saved', async () => {
+    const data = await mkdtemp(path.join(os.tmpdir(), 'finance-v5-retry-'));
+    try {
+      const job = { id: 'example', employer: 'Example Ltd', payLagMonths: 1, aliases: [], payrollNumbers: [], owed: [], createdBy: 'migration', createdAt: stamp, updatedAt: stamp };
+      await writeFile(path.join(data, 'meta.json'), JSON.stringify({ format: 'finance-data', version: 4, baseCurrency: 'GBP', createdAt: stamp }));
+      await writeFile(path.join(data, 'employments.json'), JSON.stringify({ employments: [job] }));
+      await writeFile(path.join(data, 'figures.jsonl'), JSON.stringify({ id: 'fig_00000000000000a2', kind: 'gross_pay', payer: job.employer, employmentId: job.id, amount: 100 }));
+      await runMigrations(data, () => undefined);
+      expect(JSON.parse(await readFile(path.join(data, 'employments.json'), 'utf8')).employments).toEqual([job]);
+    } finally {
+      await rm(data, { recursive: true, force: true });
+    }
+  });
+
   withPdf('sets up jobs from the pay figures, and reads HMRC pages already imported again', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'finance-v5-'));
     try {
