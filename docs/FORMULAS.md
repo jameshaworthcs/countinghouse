@@ -1141,7 +1141,8 @@ schedules and the names the merchant list knows are not guesses.
   - the provider-reported `taxYearContributions` for that tax year, if any;
   - else positive `contribution` rows (net of withdrawals for flexible ISAs);
   - plus bank payments to it on dates its own statements do not cover (allowing 10 days to
-    arrive).
+    arrive). For a flexible ISA, subtract same-year withdrawals from the combined total
+    before flooring it at zero.
 - The LISA counts within the £20,000.
 - A separate cash-ISA cap applies only in a year whose UK table sets one (none does: Budget 2026
   dropped the 2027/28 under-65 cap).

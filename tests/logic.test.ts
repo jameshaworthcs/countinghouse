@@ -644,6 +644,20 @@ describe('store, balances and analytics', () => {
     expect(allowances(store, '2026/27', '2026-09-29').dividends.amount).toBe(57.75);
   });
 
+  it('nets flexible ISA withdrawals against replacements recorded only at the bank', async () => {
+    await store.setCategories(defaultCategories());
+    await store.setAccounts([...store.accounts, acct('flex', 'cash_isa', { flexibleIsa: true })]);
+    await store.addTransactions(
+      [
+        tx('flex', '2026-04-06', -800, 'Withdrawal', { category: 'withdrawal' }),
+        tx('current', '2026-06-01', -1000, 'To flexible ISA', { category: 'savings-transfer', counterpartyAccountId: 'flex' }),
+        tx('flex', '2026-04-05', -500, 'Earlier withdrawal', { category: 'withdrawal' }),
+      ],
+      'test',
+    );
+    expect(allowances(store, '2026/27', '2026-09-29').isa).toMatchObject({ used: 200, remaining: 19_800, cashUsed: 200 });
+  });
+
   it('counts ISA subscriptions, provider figures and one-sided transfers', async () => {
     await store.setCategories(defaultCategories());
     await store.setAccounts([...store.accounts, acct('lisa', 'lisa'), acct('cash-isa', 'cash_isa')]);

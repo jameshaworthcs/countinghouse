@@ -178,7 +178,6 @@ export function wrapperContributions(store: Store, account: Account, ty: TaxYear
   }
   if (account.flexibleIsa) {
     for (const t of own) if (t.amount < 0 && t.category === 'withdrawal') minor += rowGbp(store, t);
-    minor = Math.max(0, minor);
   }
   // Payments recorded only in the paying account. Where the wrapper's own records cover the date
   // (allowing 10 days for the money to arrive), they are the record and the payment is not counted
@@ -199,6 +198,7 @@ export function wrapperContributions(store: Store, account: Account, ty: TaxYear
     ids.push(t.id);
     rows.push({ id: t.id, date: t.date, minor: -rowGbp(store, t) });
   }
+  if (account.flexibleIsa) minor = Math.max(0, minor);
   const lines: AllowanceLine[] = minor
     ? [{ accountId: account.id, label: account.name, amount: fromMinor(minor), source: 'transactions', transactionIds: ids }]
     : [];
