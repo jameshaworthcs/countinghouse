@@ -451,7 +451,8 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
       balanceDate = lastTx.date;
     }
     if (firstTx && firstTx.balanceAfter !== null) openingBalance = roundMoney(firstTx.balanceAfter - balanceSense(txs, owes) * firstTx.amount);
-    const ownBalances = balanceRows.filter((b) => groups.size === 1 || groupOf(b.groupValues, b.currency ?? 'GBP') === group);
+    const currency = list[0]!.tx.currency ?? 'GBP';
+    const ownBalances = balanceRows.filter((b) => (!b.currency || b.currency === currency) && (groups.size === 1 || groupOf(b.groupValues, b.currency ?? 'GBP') === group));
     const openingRow = ownBalances.find((b) => b.opening);
     if (openingBalance === null && openingRow) openingBalance = openingRow.balance;
     const closingRow = [...ownBalances].reverse().find((b) => !b.opening);
@@ -464,7 +465,6 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
       balanceDate = lastTx?.date ?? null;
     }
     const gv = list[0]!.groupValues;
-    const currency = list[0]!.tx.currency ?? 'GBP';
     const accountNumber = list.find((r) => r.accountNumber)?.accountNumber ?? preamble['account number'] ?? preamble['account name'];
     const productName = gv.Product ?? gv.product;
     const isSavingsProduct = productName ? /saving|vault|pocket/i.test(productName) : false;

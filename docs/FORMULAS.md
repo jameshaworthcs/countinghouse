@@ -1526,6 +1526,7 @@ the penny too: $1,000 at 0.8 grown to $1,200 at 0.75 is £100, £160 of its own 
 ## 13. Reconciliation and review checks (`shared/reconcile.ts`, `shared/review.ts`)
 
 - **Opening and closing balance:** opening + Σ settled rows = closing.
+  A CSV balance labelled in another currency is excluded even if only one currency has transactions.
   - **An opening balance printed at the end of the first day** (`openingBeforeFirstDay`): some
     banks print "Balance on 01 October" after that day's rows. When the printed opening does not
     add up, opening − Σ the first day's settled rows does, and the running balance at the end of
