@@ -51,6 +51,7 @@ in this order:
 - A value is valid money iff `round(100x)/100 = x`, exactly. That is the double a 2-dp decimal
   parses to; an absolute tolerance would reject amounts above about £86 million.
 - Signs are from your point of view: money in and assets positive; money out and debts negative.
+  Repeated debit markers on one amount (such as a minus sign and DR) mean one negative amount.
 
 **Accounts in another currency** (`analytics/fx.ts`). An account keeps its rows in its own currency.
 A figure that adds up rows is in pounds, so each row counts at its currency's rate *r* for its own day
