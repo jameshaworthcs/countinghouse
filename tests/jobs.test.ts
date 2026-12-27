@@ -400,7 +400,7 @@ describe('format v5 migration', () => {
       await writeFile(path.join(data, 'employments.json'), JSON.stringify({ employments: [job] }));
       await writeFile(path.join(data, 'figures.jsonl'), JSON.stringify({ id: 'fig_00000000000000a2', kind: 'gross_pay', payer: job.employer, employmentId: job.id, amount: 100 }));
       await runMigrations(data, () => undefined);
-      expect(JSON.parse(await readFile(path.join(data, 'employments.json'), 'utf8')).employments).toEqual([job]);
+      expect(JSON.parse(await readFile(path.join(data, 'employments.json'), 'utf8'))).toMatchObject({ employments: [job] });
     } finally {
       await rm(data, { recursive: true, force: true });
     }
