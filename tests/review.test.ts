@@ -19,6 +19,23 @@ describe('review checks', () => {
     expect(bad).toMatchObject({ status: 'warn', title: 'Balances don’t add up' });
   });
 
+  it('warns when no settled rows explain a change in balance', () => {
+    const rows = [row('2026-09-02', -20, 'Pending', { pending: true })];
+    expect(byId(sectionChecks(section(rows, { openingBalance: 100, balance: 80 }), ctx), 'reconcile')).toMatchObject({ status: 'warn' });
+  });
+
+  it('warns when all rows are missing even if the printed totals cancel out', () => {
+    const checks = sectionChecks(section([], { statedTotals: { moneyIn: 25, moneyOut: 25 } }), ctx);
+    expect(byId(checks, 'totals')).toMatchObject({ status: 'warn' });
+  });
+
+  it('checks the movement between printed balances across rows without a balance', () => {
+    const rows = [row('2026-09-01', -10, 'A', { balanceAfter: 90 }), row('2026-09-02', -10, 'B'), row('2026-09-03', 5, 'C', { balanceAfter: 75 })];
+    expect(byId(sectionChecks(section(rows), ctx), 'reconcile')).toMatchObject({ status: 'warn', rows: [rows[2]!.key] });
+    rows[2]!.balanceAfter = 85;
+    expect(byId(sectionChecks(section([...rows].reverse()), ctx), 'reconcile')).toMatchObject({ status: 'ok' });
+  });
+
   it('points at the rows that break a running balance', () => {
     const rows = [row('2026-09-01', -10, 'A', { balanceAfter: 90 }), row('2026-09-02', -10, 'B', { balanceAfter: 80 }), row('2026-09-03', 10, 'C', { balanceAfter: 70 })];
     const c = byId(sectionChecks(section(rows), ctx), 'reconcile');

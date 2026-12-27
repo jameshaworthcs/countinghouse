@@ -1533,7 +1533,10 @@ the penny too: $1,000 at 0.8 grown to $1,200 at 0.75 is £100, £160 of its own 
     opening − Σ first day, with a note. Otherwise it stays as printed and the check warns.
 - **Running balances:** each row's running balance = the previous row's running balance + its
   amount, in whichever order the rows fit. Statements list rows oldest first and apps newest
-  first; the order with fewer breaks is used.
+  first; the order with fewer breaks is used. Between two printed balances, include every
+  intervening settled amount even when its row has no printed balance.
+- With no settled rows, the movement and both transaction totals are zero. Check these against
+  the printed figures too, as an extraction can miss every row.
 - Pending rows are excluded: statement and export balances are of settled transactions.
 - Income a fund keeps (an accumulation distribution, equalisation on accumulation units) is
   excluded too: it buys more of the fund and never reaches the cash a running balance follows.
