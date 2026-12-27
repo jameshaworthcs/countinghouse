@@ -247,6 +247,11 @@ describe('a row that cannot be read', () => {
 });
 
 describe('several currencies in one file', () => {
+  it('ignores balances in another currency even when only one currency has transactions', () => {
+    const csv = readFileSync(new URL('./fixtures/currency-balances.csv', import.meta.url), 'utf8');
+    expect(parse(csv).extraction.accounts).toMatchObject([{ currency: 'GBP', openingBalance: null, closingBalance: 90 }]);
+  });
+
   const mixed = 'When,Details,Amount,Balance,Currency\n01/09/2026,PAY IN,100.00,100.00,GBP\n02/09/2026,HOTEL,-40.00,60.00,EUR\n03/09/2026,SHOP,-10.00,90.00,GBP\n';
 
   it('give an account for each, with its own balances', () => {
