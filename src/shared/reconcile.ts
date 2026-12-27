@@ -29,7 +29,7 @@ export function reconcile(input: ReconcileInput): ReconcileResult {
   const result: ReconcileResult = { status, runningBreaks, checks };
 
   const sum = input.transactions.reduce((s, t) => s + toMinor(t.amount), 0);
-  if (input.openingBalance !== undefined && input.closingBalance !== undefined && input.transactions.length > 0) {
+  if (input.openingBalance !== undefined && input.closingBalance !== undefined) {
     const expected = toMinor(input.openingBalance) + sum;
     result.expectedClosing = fromMinor(expected);
     result.difference = fromMinor(toMinor(input.closingBalance) - expected);
@@ -51,7 +51,7 @@ export function reconcile(input: ReconcileInput): ReconcileResult {
     for (const i of order) {
       const t = input.transactions[i]!;
       if (t.balanceAfter === undefined) {
-        prev = null;
+        if (prev) prev.minor += toMinor(t.amount);
         continue;
       }
       const bal = toMinor(t.balanceAfter);

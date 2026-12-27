@@ -152,7 +152,7 @@ export function sectionChecks(section: DraftSection, ctx: CheckContext): ReviewC
   }
 
   // The totals printed on the statement ("money in", "money out").
-  if (section.statedTotals && settled.length) {
+  if (section.statedTotals) {
     const inMinor = settled.reduce((s, t) => s + Math.max(0, toMinor(t.amount)), 0);
     const outMinor = settled.reduce((s, t) => s + Math.max(0, -toMinor(t.amount)), 0);
     const parts: { label: string; read: number; stated: number }[] = [];
