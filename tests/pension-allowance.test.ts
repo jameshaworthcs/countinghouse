@@ -11,7 +11,7 @@ import { allowances } from '../src/server/analytics/allowances';
 import { selfAssessment } from '../src/server/analytics/selfassessment';
 import { Store } from '../src/server/store';
 import { defaultCategories } from '../src/shared/categories';
-import type { Account, Figure, Transaction } from '../src/shared/schema';
+import { PayslipRecordSchema, type Account, type Employment, type Figure, type PayslipRecord, type Transaction } from '../src/shared/schema';
 import { computeTax } from '../src/shared/taxcalc';
 import { PENSION_CARRY_FORWARD_YEARS, pensionAnnualAllowance, pensionCarryForward, taxYear, type PensionLedgerYear } from '../src/shared/uk';
 
@@ -116,6 +116,94 @@ describe('on Tax → Allowances', () => {
     const p = pension();
     expect(p).toMatchObject({ annualAllowance: 60_000, total: 80_000, remaining: 0 });
     expect(p.notes).toContain('What was paid in is £20,000.00 over the year’s allowance: unused allowance covers £10,000.00 of 2023/24’s and £5,000.00 of 2024/25’s, and £5,000.00 is not covered. A tax charge may be due on what is not covered.');
+  });
+
+  describe('a payslip whose year to date covers payslips that are not here', () => {
+    const job = (id: string, extra: Partial<Employment> = {}): Employment => ({ id, employer: `Example ${id}`, aliases: [], pensionAccountId: 'pension', payrollNumbers: [], owed: [], pensionArrangements: [], createdBy: 'owner', createdAt: stamp, updatedAt: stamp, ...extra });
+    /** £2,000 a month, and no pension line unless given: only the year to date says what went in. */
+    const payslip = (payDate: string, pension: number, extra: Partial<PayslipRecord> = {}) =>
+      PayslipRecordSchema.parse({ id: `pay_${hex()}`, employmentId: 'job', employer: 'Example job', payDate, taxYear: '2026/27', payments: [{ label: 'Salary', amount: 2000 }], deductions: [], totals: { payments: 2000, deductions: 0, net: 2000 }, yearToDate: { gross: 8000, pension }, employerCosts: {}, createdAt: stamp, ...extra });
+    const setUp = async (payslips: PayslipRecord[], jobs = [job('job')]) => {
+      await store.setEmployments(jobs);
+      await store.upsertRecords('payslips', payslips, 'test');
+    };
+    const came = (amount: number, category: 'contribution' | 'employer-contribution', ...dates: string[]) => store.addTransactions(dates.map((d) => tx('pension', d, amount, category)), 'test');
+    const [april, may, june, july, august, september] = ['2026-04-28', '2026-05-28', '2026-06-28', '2026-07-28', '2026-08-28', '2026-09-28'] as const;
+
+    it('counts once what the account shows came in for them', async () => {
+      await setUp([payslip('2026-07-25', 800)]);
+      expect(pension()).toMatchObject({ personal: 800, total: 800 });
+      // July's own money has not arrived yet; then it has; then another payment of your own.
+      await came(200, 'contribution', april, may, june);
+      expect(pension()).toMatchObject({ personal: 800, total: 800 });
+      await came(200, 'contribution', july);
+      expect(pension()).toMatchObject({ personal: 800, total: 800, remaining: 59_200 });
+      await came(1000, 'contribution', '2026-11-10');
+      expect(pension()).toMatchObject({ personal: 1800, total: 1800 });
+    });
+
+    it('takes none of the employer’s money for yours', async () => {
+      await setUp([payslip('2026-07-25', 320)]);
+      await came(80, 'contribution', april, may, june);
+      await came(120, 'employer-contribution', april, may, june);
+      expect(pension()).toMatchObject({ personal: 320, employer: 360, total: 680 });
+    });
+
+    it('counts the employer’s money on the payslip once, when it arrives apart from yours', async () => {
+      await setUp([payslip('2026-07-25', 800, { employerCosts: { pension: 300 } })]);
+      await came(200, 'contribution', april, may, june, july);
+      await came(300, 'employer-contribution', april, may, june, july);
+      expect(pension()).toMatchObject({ personal: 800, employer: 1200, total: 2000 });
+    });
+
+    it('leaves what came after the pay date to count: later months, and a payment of your own', async () => {
+      await setUp([payslip('2026-07-25', 800)]);
+      await came(1000, 'contribution', '2026-08-10');
+      expect(pension()).toMatchObject({ personal: 1800 });
+    });
+
+    it('counts too much, never too little, when the rows do not add up to it', async () => {
+      await setUp([payslip('2026-07-25', 800)]);
+      // £1,200 at the least: April to June are not in the account, and July's could be any of these.
+      await came(200, 'contribution', july, august, september);
+      expect(pension().personal).toBe(1400);
+    });
+
+    it.each([
+      ['a month missing from the account', [[200, 'contribution', [april, may]]], 1200],
+      ['a payment of your own among them', [[200, 'contribution', [april, may, june]], [1000, 'contribution', ['2026-05-10']]], 2400],
+      ['only rows that are both together', [[300, 'employer-contribution', [april, may, june, july]]], 2000],
+    ] as const)('counts in full with %s', async (_what, rows, total) => {
+      await setUp([payslip('2026-07-25', 800)]);
+      for (const [amount, category, dates] of rows) await came(amount, category, ...dates);
+      expect(pension().total).toBe(total);
+    });
+
+    it('does not take the next month’s money for the payslip’s own, when its own can have come before its pay date', async () => {
+      await setUp([payslip('2026-07-25', 800)]);
+      // April's is not in the account and July's is. August's, on top of the £800 to July, looks just like July's.
+      await came(200, 'contribution', '2026-05-20', '2026-06-20', '2026-07-20', '2026-08-20');
+      expect(pension()).toMatchObject({ personal: 1000, total: 1000 });
+    });
+
+    it('knows of a gap when the payslip before does not print its pay to date', async () => {
+      const first = payslip('2026-04-25', 200, { deductions: [{ label: 'Pension', amount: 200 }], yearToDate: { pension: 200 } });
+      await setUp([first, payslip('2026-07-25', 800)]);
+      await came(200, 'contribution', april, may, june, july);
+      expect(pension()).toMatchObject({ personal: 800, total: 800 });
+    });
+
+    it('looks no further back than the job, and at no account another job pays into at the time', async () => {
+      const before = job('before', { startedOn: '2024-01-01', endedOn: '2026-08-31' });
+      const slip = payslip('2026-11-25', 600, { yearToDate: { gross: 6000, pension: 600 } });
+      await setUp([slip], [before, job('job', { startedOn: '2026-09-01' })]);
+      await came(200, 'contribution', april, may, june, july, august, september, '2026-10-28', '2026-11-28');
+      // £1,000 of the job before, and £600 of this one.
+      expect(pension()).toMatchObject({ personal: 1600, total: 1600 });
+      // Both at once: whose money it is cannot be told, so none is taken off.
+      await store.setEmployments([job('before', { startedOn: '2024-01-01' }), job('job', { startedOn: '2026-09-01' })]);
+      expect(pension().personal).toBe(2200);
+    });
   });
 
   it('£300,000 of salary tapers the allowance to £40,000', async () => {
