@@ -6,6 +6,7 @@ import type { TransactionsResponse } from '../../shared/api';
 import { addDays, addMonths, endOfMonth, startOfMonth, today } from '../../shared/dates';
 import type { Transaction } from '../../shared/schema';
 import { formatSortParam, parseSortParam, type SortDir } from '../../shared/sort';
+import { amountLimit, dateLimit } from '../../shared/transaction-filters';
 import { taxYearOf } from '../../shared/uk';
 import { CategorySelect, COMPANY_MARK_HINT, CompanyMarkSelect, NoteDialog, parseMark, SelectionBar, TAG_LIST_ID, TagOptions, TAGS_HINT, TransactionDrawer, useCompanies } from '../components/TransactionList';
 import { Button, Checkbox, EmptyState, ErrorNote, Input, Loading, Money, PageHeader, Segmented, Select, SortHeader, useDebounced, useMediaQuery, useToast } from '../components/ui';
@@ -48,8 +49,11 @@ export default function Transactions() {
     if (arriving !== NavigationType.Replace) setSearch(params.get('q') ?? '');
   }
   const q = useDebounced(search);
-  const period = params.get('period') ?? (params.get('from') ? 'custom' : 'all');
-  const [from, to] = period === 'custom' ? [params.get('from') ?? undefined, params.get('to') ?? undefined] : (PERIODS.find((p) => p.id === period) ?? PERIODS[0]!).range();
+  const start = dateLimit(params.get('from'));
+  const end = dateLimit(params.get('to'));
+  const preset = PERIODS.find((p) => p.id === params.get('period'));
+  const period = preset?.id ?? (start || end ? 'custom' : 'all');
+  const [from, to] = preset ? preset.range() : [start, end];
   const filters = {
     from,
     to,
@@ -61,8 +65,8 @@ export default function Transactions() {
     transfers: params.get('transfers') ?? undefined,
     tag: params.get('tag') ?? undefined,
     source: params.get('source') ?? undefined,
-    min: params.get('min') || undefined,
-    max: params.get('max') || undefined,
+    min: amountLimit(params.get('min')),
+    max: amountLimit(params.get('max')),
     currency: params.get('currency') ?? undefined,
     sort: params.get('sort') ?? undefined,
     limit: 5000,
@@ -133,7 +137,8 @@ export default function Transactions() {
     parentRef.current?.scrollTo({ top: 0 });
   }, [filters.sort]);
   const secondary = [filters.accounts, filters.categories, filters.direction, filters.transfers].filter(Boolean).length;
-  const active = [filters.accounts, filters.categories, filters.direction, filters.transfers, filters.tag, filters.source, filters.currency, filters.min, filters.max, q].some(Boolean);
+  const hasLimits = filters.min !== undefined || filters.max !== undefined;
+  const active = hasLimits || [filters.accounts, filters.categories, filters.direction, filters.transfers, filters.tag, filters.source, filters.currency, q].some(Boolean);
 
   return (
     <div>
@@ -166,7 +171,7 @@ export default function Transactions() {
               {p.label}
             </option>
           ))}
-          {period === 'custom' && <option value="custom">{from} – {to ?? 'today'}</option>}
+          {period === 'custom' && <option value="custom">{from && to ? `${from} – ${to}` : from ? `From ${from}` : `To ${to}`}</option>}
         </Select>
         <Button className="sm:hidden" icon={<SlidersHorizontal className="size-4" />} aria-expanded={filtering} aria-controls="more-filters" onClick={() => setFiltering((f) => !f)}>
           Filters{secondary > 0 ? ` (${secondary})` : ''}
@@ -228,10 +233,10 @@ export default function Transactions() {
           </button>
         </div>
       )}
-      {(filters.min || filters.max) && (
+      {hasLimits && (
         <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[13px] text-ink-3">
-          {filters.min && <>At least <Money value={Number(filters.min)} /></>}
-          {filters.max && <>Up to <Money value={Number(filters.max)} /></>}
+          {filters.min !== undefined && <>At least <Money value={filters.min} /></>}
+          {filters.max !== undefined && <>Up to <Money value={filters.max} /></>}
           <button type="button" className="rounded p-0.5 hover:bg-panel-2 hover:text-ink" onClick={() => {
             const next = new URLSearchParams(params);
             next.delete('min');

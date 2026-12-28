@@ -8,6 +8,7 @@ import type { AccountDetailResponse, BootstrapResponse, EnrichGroup, EnrichPrevi
 import { addTags, appendNote, removeTags } from '../../shared/annotations';
 import { CategoryIndex } from '../../shared/categories';
 import { DIRECTOR_LOAN_MARKS } from '../../shared/company';
+import { amountLimit, dateLimit, matchesAmount } from '../../shared/transaction-filters';
 import { today } from '../../shared/dates';
 import { catalogInstitution, findInstitution, INSTITUTION_CATALOG } from '../../shared/institutions';
 import { cleanPayee, descriptionKey } from '../../shared/merchants';
@@ -276,15 +277,17 @@ export function sortTransactions(ctx: AppContext, list: Transaction[], sort: str
 }
 
 export function filterTransactions(ctx: Pick<AppContext, 'store'>, q: Record<string, string | undefined>): Transaction[] {
-  const from = queryDate(q.from);
-  const to = queryDate(q.to);
+  const from = dateLimit(q.from);
+  const to = dateLimit(q.to);
   const accounts = q.accounts ? new Set(q.accounts.split(',')) : null;
   const ids = q.ids ? new Set(q.ids.split(',')) : null;
   const categories = q.categories ? new Set(q.categories.split(',')) : null;
   const cats = new CategoryIndex(ctx.store.categories);
   const text = q.q?.trim().toLowerCase();
-  const min = q.min ? Number(q.min) : undefined;
-  const max = q.max ? Number(q.max) : undefined;
+  const min = amountLimit(q.min);
+  const max = amountLimit(q.max);
+  const minPence = min === undefined ? undefined : toMinor(min);
+  const maxPence = max === undefined ? undefined : toMinor(max);
   const tag = q.tag?.toLowerCase();
   // Yours, unless accounts are named: a company's account is listed only when asked for by name
   // (its own page), and never by an unfiltered list.
@@ -306,9 +309,7 @@ export function filterTransactions(ctx: Pick<AppContext, 'store'>, q: Record<str
     if (min !== undefined || max !== undefined) {
       // The bounds are pounds, whatever the account is in; an amount with no exchange rate is in no range of them.
       const pence = gbpMinor(t, ctx.store.account(t.accountId), ctx.store);
-      if (pence === null) return false;
-      if (min !== undefined && Math.abs(pence) < toMinor(min)) return false;
-      if (max !== undefined && Math.abs(pence) > toMinor(max)) return false;
+      if (!matchesAmount(pence, minPence, maxPence)) return false;
     }
     if (tag && !t.tags?.some((x) => x.toLowerCase() === tag)) return false;
     if (q.source && t.source.importId !== q.source) return false;

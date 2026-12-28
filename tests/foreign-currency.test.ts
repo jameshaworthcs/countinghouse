@@ -439,6 +439,31 @@ describe('money with no exchange rate is never shown as nothing', () => {
     for (const route of ['/self-assessment?taxYear=2025/26', '/allowances?taxYear=2025/26', '/cashflow?from=2025-08-01&to=2025-09-30', '/transactions', '/month/2025-09', '/spending?from=2025-08-01&to=2025-09-30']) expect((await app.app.request(`http://127.0.0.1/api${route}`, { headers: { host: '127.0.0.1' } })).status, route).toBe(200);
   });
 
+  it.each([
+    [{ min: 33.333 }, '33.33', 3],
+    [{ max: 33.333 }, '33.33', 3],
+    [{ min: 99.995 }, '100', 1],
+    [{ min: 0.1 + 0.2 }, '0.3', 4],
+    [{ min: 1e21 }, null, 0],
+    [{ max: 1e21 }, null, 5],
+    [{ max: -0.3 }, '0.3', 2],
+  ] as const)('Ask applies %j in pence and counts the missing rate once', async (args, limit, count) => {
+    const { store, analytics } = app.ctx;
+    const payments = [0.29, 0.3, 33.33, 99.99, 100].map((amount, i) => tx('current', `2026-08-0${i + 1}`, -amount));
+    await store.addTransactions([...payments, usd('dollars', '2026-08-06', -50)], 'test');
+    const { result, href } = runTool(store, analytics, 'find_transactions', args);
+    expect(result).toMatchObject({ count, notInPounds: 1 });
+    if (limit === null) {
+      expect(href).toBeUndefined();
+    } else {
+      const url = new URL(href!, 'https://example.org');
+      expect(url.pathname).toBe('/transactions');
+      expect(url.searchParams.get('min' in args ? 'min' : 'max')).toBe(limit);
+      const matches = filterTransactions({ store }, Object.fromEntries(url.searchParams));
+      expect(result).toMatchObject({ rows: matches.reverse().map(({ id }) => ({ id })) });
+    }
+  });
+
   it('min and max are pounds: ¥1,000 is £5, not over £100', async () => {
     const { store, analytics } = app.ctx;
     await store.setSettings({ ...store.settings, fx: { JPY: 0.005 } });
@@ -448,6 +473,8 @@ describe('money with no exchange rate is never shown as nothing', () => {
     expect(ids({ min: '100' })).toEqual(['02', '03']);
     expect(ids({ max: '100' })).toEqual(['01']);
     expect(ids({ min: '5', max: '5' })).toEqual(['01']);
+    // An invalid bound must not exclude payments with no exchange rate.
+    expect(ids({ min: 'abc', max: 'Infinity' })).toEqual(['01', '02', '03', '04']);
     // The dollars have no rate, so they are in no range of pounds, and Ask is told there were some.
     expect(runTool(store, analytics, 'find_transactions', { min: 100 }).result).toMatchObject({ count: 2, moneyOut: -270, notInPounds: 1 });
   });

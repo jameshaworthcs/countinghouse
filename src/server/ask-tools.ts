@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { CategoryIndex } from '../shared/categories';
 import { addDays, addMonths, diffDays, eachMonth, endOfMonth, isISODate, maxDate, minDate, today, type ISODate } from '../shared/dates';
 import { formatMoney, fromMinor, toMinor } from '../shared/money';
+import { matchesAmount } from '../shared/transaction-filters';
 import type { Transaction } from '../shared/schema';
 import { trips } from './agents/digest';
 import { Analytics } from './analytics';
@@ -266,21 +267,23 @@ export function runTool(store: Store, analytics: Analytics, tool: AskTool, raw: 
         accounts: accounts?.join(','),
         categories: categories?.join(','),
         direction: args.direction ?? undefined,
-        min: args.min !== null && args.min !== undefined ? String(Math.abs(args.min)) : undefined,
-        max: args.max !== null && args.max !== undefined ? String(Math.abs(args.max)) : undefined,
         currency: args.currency?.trim().toUpperCase() || undefined,
       };
-      const rows = filterTransactions({ store }, q).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+      const min = args.min == null ? undefined : toMinor(Math.abs(args.min));
+      const max = args.max == null ? undefined : toMinor(Math.abs(args.max));
+      const candidates = filterTransactions({ store }, q).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+      const rows: Transaction[] = [];
       let inMinor = 0;
       let outMinor = 0;
-      // Bounds are pounds: an amount with no exchange rate is in no range, so it is not a match, and is counted here.
-      let noRate = q.min || q.max ? filterTransactions({ store }, { ...q, min: undefined, max: undefined }).filter((t) => inPence(store, t) === null).length : 0;
+      let noRate = 0;
       const byCurrency = new Map<string, { minor: number; payments: number }>();
       const byYear = new Map<string, { in: number; out: number; payments: number }>();
-      for (const t of rows) {
+      for (const t of candidates) {
         // In pounds, whatever the account is in; one with no exchange rate is counted and left out of the totals.
         const m = inPence(store, t);
         if (m === null) noRate++;
+        if (!matchesAmount(m, min, max)) continue;
+        rows.push(t);
         if ((m ?? 0) >= 0) inMinor += m ?? 0;
         else outMinor += m ?? 0;
         const y = byYear.get(t.date.slice(0, 4)) ?? { in: 0, out: 0, payments: 0 };
@@ -297,6 +300,8 @@ export function runTool(store: Store, analytics: Analytics, tool: AskTool, raw: 
       }
       const limit = Math.min(Math.max(args.limit ?? ROWS_DEFAULT, 1), ROWS_MAX);
       const shown = rows.slice(0, limit);
+      // A link outside the page’s safe range would silently lose the limit.
+      const canLink = [min, max].every((bound) => bound === undefined || Number.isSafeInteger(bound));
       return {
         result: {
           period: { from, to },
@@ -323,7 +328,11 @@ export function runTool(store: Store, analytics: Analytics, tool: AskTool, raw: 
           })),
         },
         summary: `${rows.length} payment${rows.length === 1 ? '' : 's'} found${outMinor ? `, money out ${pounds(outMinor)}` : ''}${inMinor ? `, money in ${pounds(inMinor)}` : ''}`,
-        href: transactionsHref(q),
+        ...(canLink ? { href: transactionsHref({
+          ...q,
+          min: min === undefined ? undefined : String(fromMinor(min)),
+          max: max === undefined ? undefined : String(fromMinor(max)),
+        }) } : {}),
       };
     }
     case 'spending_by': {
