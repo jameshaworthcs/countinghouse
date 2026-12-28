@@ -350,6 +350,41 @@ describe('a projected figure', () => {
     expect(marked('Forecast investment loss', '£75', [{ projected: { growth: -75 } }])).toBe('projected');
   });
 
+  it.each([
+    ['Paid in', '£75', { paidIn: 150, value: 75, growth: -75, pensions: 75, isas: 0 }],
+    ['Value', '£150', { paidIn: 150, value: 210, growth: 60, pensions: 150, isas: 60 }],
+    ['Investment value', '£150', { paidIn: 150, value: 210, growth: 60, pensions: 150, isas: 60 }],
+  ] as const)('keeps %s to its field when one object gives both amounts', (label, value, totals) => {
+    expect(marked(label, value, [{ totals }])).toBe('its own');
+    const correct = label === 'Paid in' ? totals.paidIn : totals.value;
+    expect(marked(label, '£' + correct, [{ totals }])).toBe('computed');
+  });
+
+  it.each([
+    ['Value', '£1,075, up 7.5%', rose],
+    ['Investment value', '£1,075 (up £75)', rose],
+    ['Paid in', '£1,000 of £1,075', rose],
+    ['Value', '£600 in pensions', { totals: { ...rose.totals, pensions: 600 } }],
+  ] as const)('leaves the ordinary match to %s %s, which says more than the one amount', (label, value, result) => {
+    expect(marked(label, value, [result])).toBe('computed');
+  });
+
+  it('keeps what a paired result projects', () => {
+    const result = { ...rose, projected: { on: '2050-01-01', pensionPot: { median: 250_431 } } };
+    for (const value of ['£250,431 at retirement', 'about £250k by 2050', '£250,431']) expect(marked('Value', value, [result]), value).toBe('projected');
+  });
+
+  it('applies the restriction to one result at a time and only when the fields occur together', () => {
+    const investments = step('investments', { accounts: [{ paidIn: 120, value: 84 }], total: 84 });
+    const tax = step('self_assessment', { boxes: [{ value: 84 }] }, { n: 2 });
+    const figure = { label: 'Paid in', value: '£84', step: null };
+    expect(markFigures([figure], [tax])[0]?.computed).toBe(true);
+    expect(markFigures([figure], [investments, tax])[0]?.computed).toBe(true);
+    expect(markFigures([{ ...figure, step: 1 }], [investments, tax])[0]?.computed).toBe(false);
+    expect(marked('Paid in', '£84', [{ accounts: [{ paidIn: 120 }, { value: 84 }] }])).toBe('computed');
+    expect(marked('Investment value today', '£84', [{ paidIn: 120, value: 84 }])).toBe('computed');
+  });
+
   const both = { totals: { value: 250_000 }, projected: { on: '2050-01-01', pensionPot: { median: 250_000 } } };
   const monthName = new Date(`${today()}T12:00:00Z`).toLocaleString('en-GB', { month: 'long', timeZone: 'UTC' });
   const monthEnd = addDays(`${addMonths(today(), 1).slice(0, 7)}-01`, -1);
