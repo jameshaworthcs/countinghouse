@@ -289,6 +289,67 @@ describe('a projected figure', () => {
     const f = markFigures([{ label, value, step: at }], results.map((r, i) => step('investments', r, { n: i + 1 })))[0]!;
     return f.computed ? 'computed' : f.projected ? 'projected' : 'its own';
   };
+  it.each([
+    ['Growth today', '£75', { growth: 75 }],
+    ['Investment value today', '£150', { value: 150, paidIn: 75, growth: 75 }],
+    ['Total growth', '£75', { totals: { paidIn: 320, value: 395, growth: 75 } }],
+    ['Investment gain', '£44', { accounts: [{ holdings: [{ cost: 120, value: 164, gain: 44 }] }] }],
+    ['Growth', '£2k', { growth: 2000 }],
+    ['Growth', '£2 million', { growth: 2_000_000 }],
+    ['Growth lower than last year', '£75', { growth: 75 }],
+    ['Growth, smaller', '£75', { growth: 75 }],
+  ] as const)('keeps the ordinary match for %s %s', (label, value, result) => {
+    expect(marked(label, value, [result])).toBe('computed');
+  });
+
+  it.each(['Investment return, negative', 'Investment return, less than paid in', 'Loss on investments', 'Investment loss this year', 'Lost', 'Below paid in'])('checks the sign of %s', (label) => {
+    for (const [key, value] of [['growth', '£75'], ['growthPercent', '75%']] as const) {
+      expect.soft(marked(label, value, [{ [key]: 75, value: 75, yearlyReturnPercent: 75 }])).toBe('its own');
+      expect.soft(marked(label, value, [{ [key]: -75 }])).toBe('computed');
+      expect.soft(marked(label, '+' + value, [{ [key]: -75 }])).toBe('its own');
+    }
+  });
+
+  it.each(['Investment gain', 'Gained', 'Profit', 'Positive', 'More than paid in'])('checks the sign of %s', (label) => {
+    expect(marked(label, '£75', [{ growth: 75 }])).toBe('computed');
+    expect(marked(label, '£75', [{ growth: -75, value: 75 }])).toBe('its own');
+    // A negative gain, written as one, is what it is.
+    expect(marked(label, '-£75', [{ growth: -75 }])).toBe('computed');
+  });
+
+  const [rose, dropped] = [{ totals: { paidIn: 1_000, value: 1_075, growth: 75, growthPercent: 7.5 } }, { totals: { paidIn: 1_000, value: 925, growth: -75, growthPercent: -7.5 } }];
+  const accounts = { accounts: [{ growth: 120 }, { growth: -45 }] };
+  it.each([
+    ['Gain/loss', '£75', rose],
+    ['Gain/loss', '-£75', dropped],
+    ['Unrealised gain/loss', '+£75', rose],
+    ['Total gain/loss', '£75 (7.5%)', rose],
+    ['Profit and loss', '£75', rose],
+    ['Profit/loss', '£75', rose],
+    ['Profit/loss', '-£75', dropped],
+    ['Growth, down from last year', '£75', rose],
+    ['Growth fell from last year', '£75', rose],
+    ['Growth, up from last year', '-£75', dropped],
+    ['Growth up to 5 April 2026', '-£75', dropped],
+    ['Growth since the account was set up', '-£75', dropped],
+    ['Growth since the top up', '-£75', dropped],
+    ['ISA up, pension down', '+£120, -£45', accounts],
+    ['Best and worst accounts', '+£120, -£45 lost', accounts],
+    ['Loss this year, and growth last year', '-£45, £120', accounts],
+  ] as const)('leaves the ordinary match to %s %s, which says no one direction', (label, value, result) => {
+    expect(marked(label, value, [result])).toBe('computed');
+  });
+
+  it('does not take what else went down for a loss', () => {
+    for (const label of ['Mortgage paid down', 'Set up', 'Top up']) expect(marked(label, '£75', [dropped]), label).toBe('its own');
+  });
+
+  it('checks the direction of a projected loss without changing its status', () => {
+    expect(marked('Projected growth next year', '£75', [{ projected: { growth: 75 } }])).toBe('projected');
+    expect(marked('Forecast investment loss', '£75', [{ projected: { growth: 75 } }])).toBe('its own');
+    expect(marked('Forecast investment loss', '£75', [{ projected: { growth: -75 } }])).toBe('projected');
+  });
+
   const both = { totals: { value: 250_000 }, projected: { on: '2050-01-01', pensionPot: { median: 250_000 } } };
   const monthName = new Date(`${today()}T12:00:00Z`).toLocaleString('en-GB', { month: 'long', timeZone: 'UTC' });
   const monthEnd = addDays(`${addMonths(today(), 1).slice(0, 7)}-01`, -1);

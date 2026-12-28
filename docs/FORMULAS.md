@@ -2101,6 +2101,15 @@ and money in are §14's, through `flows`; every sum is in integer pence.
     out ("spent", "money out", "fees") and none for money in; a negative difference or change, only with a
     minus or "less". So "Interest £412.50" is not money out of £412.50. Nor is a money-in value matched as
     spending, or spending as income.
+  - A figure called a loss ("loss", "lost", "negative", "less than paid in", "below paid in") is never
+    positive investment growth, and matches negative growth written without a minus. One called a gain
+    ("gain", "gained", "profit", "positive", "more than paid in") is negative growth only when written with
+    one. A figure that says both ("gain/loss"), or gives amounts of different signs, has the ordinary sign
+    check alone, as has one with any other word: "up", "down" and "fell" are as often of a date, a debt or
+    an earlier year. Known limits: the word may be about something else, so "Growth after last year's loss
+    £75" is not matched with growth of £75, and "Lost luggage £75" is matched with a fall of £75; a loss
+    of the same size as positive growth is not matched, even when another value (a yearly return) is that loss;
+    and a total is not told from one account's, so "Total investment loss £75" is matched with one account's.
   - The value it is called: a figure labelled net, balance, change or difference, average, net worth,
     spendable or set aside is compared only with the values of that name (`METRICS`). Net worth is the
     estate's total, not its assets; "net of refunds" is what was spent less refunds, not what was paid.

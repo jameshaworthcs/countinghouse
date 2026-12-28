@@ -301,7 +301,7 @@ export function askScript(cases: AskCase[]): (req: UnifiedModelRequest) => unkno
     const next = c.calls[done];
     if (next) return askCall(next.tool, next.args);
     if (c.refuse) return askAnswer(c.refuse === 'company-books' ? 'I can only see your own accounts, not the company’s books.' : 'Your data does not say.', [], { cannotAnswer: true });
-    const figures = c.figures.map((e) => ({ label: [e.label, wayWord(e)].filter(Boolean).join(', '), value: written(e), step: e.call + 1 }));
+    const figures = c.figures.map((e) => ({ label: [e.label, c.id === 'isa-growth' && e.value < 0 ? 'less than paid in' : wayWord(e)].filter(Boolean).join(', '), value: written(e), step: e.call + 1 }));
     return askAnswer([...(c.mentions ?? []), ...figures.map((f) => `${f.label}: ${f.value}.`)].join('. '), figures);
   };
 }

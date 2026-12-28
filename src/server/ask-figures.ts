@@ -235,8 +235,8 @@ const METRICS: { says: RegExp; is: (v: TypedValue, said: string) => boolean }[] 
   { says: /\bset aside\b/i, is: (v) => v.key === 'setAside' || /(^|\.)pots\./.test(v.path) },
 ];
 
-/** Is this the value the figure gives? The same amount to the penny (or as `about` says), of the same kind and currency, the same way round, and the one it is called. */
-function same(n: FigureNumber, v: TypedValue, said: string, about?: (n: FigureNumber, v: TypedValue) => boolean): boolean {
+/** Is this the value the figure gives? The same amount to the penny (or as `about` says), of the same kind and currency, and the one it is called, before checking the sign. */
+function sameMagnitude(n: FigureNumber, v: TypedValue, said: string, about?: (n: FigureNumber, v: TypedValue) => boolean): boolean {
   if (n.kind && n.kind !== v.kind) return false;
   // With no unit of its own a figure may be a count or pounds, never per cent or another currency.
   if (!n.kind && (v.kind === 'percent' || (v.kind === 'money' && v.currency !== 'GBP'))) return false;
@@ -246,6 +246,11 @@ function same(n: FigureNumber, v: TypedValue, said: string, about?: (n: FigureNu
     const named = METRICS.filter((m) => m.says.test(said));
     if (named.length && !named.some((m) => m.is(v, said))) return false;
   }
+  return true;
+}
+
+/** Is it the same way round, by its sign or, with none written, by its words? */
+function sameSign(n: FigureNumber, v: TypedValue, said: string): boolean {
   const out = SAYS_OUT.test(said);
   const into = SAYS_IN.test(said);
   if (v.value > 0 && !n.sign) {
@@ -367,6 +372,10 @@ export function markFigures(figures: { label: string; value: string; step: numbe
     const parts = partsOf(f.value);
     const from = f.step !== null ? steps.filter((s) => s.n === f.step) : steps;
     const said = `${f.label} ${f.value}`;
+    const loss = /\b(?:loss|lost|negative|(?:less than|below) paid in)\b/i.test(said);
+    const gain = /\b(?:gain|gained|profit|positive|more than paid in)\b/i.test(said);
+    // "Gain/loss", or "-£45 this year, £120 last year": it says no one direction, so only the ordinary checks apply.
+    const oneWay = loss !== gain && new Set(parts.numbers.map((n) => n.sign)).size === 1;
     const any = parts.numbers.length + parts.dates.length > 0;
     // Its words of when, without those that are only something's name.
     const when = withoutNames(said, steps.flatMap((s) => (s.error ? [] : typed(s).names)), now);
@@ -376,7 +385,16 @@ export function markFigures(figures: { label: string; value: string; step: numbe
     /** Every part found in a step; `projected` when one of them is found only as such, or first (`ahead`). */
     const inStep = (s: AskStep, ahead: boolean): Match => {
       const pick = (hits: { projected?: true }[]): Match => ({ ok: hits.length > 0, projected: ahead ? hits.some((h) => h.projected) : hits.every((h) => h.projected) });
-      const found = [...parts.numbers.map((n) => pick(typed(s).values.filter((v) => same(n, v, said, ahead ? about : undefined)))), ...parts.dates.map((is) => pick(typed(s).dates.filter((d) => is(d.date))))];
+      const matchNumber = (n: FigureNumber) => {
+        const matches = typed(s).values.filter((v) => sameMagnitude(n, v, said, ahead ? about : undefined));
+        if (oneWay) {
+          const growth = matches.filter((v) => v.key === 'growth' || v.key === 'growthPercent');
+          // An equal balance cannot rescue a contradiction in the growth figure.
+          if (growth.length) return pick(growth.filter((v) => (loss ? v.value < 0 && n.sign <= 0 : (v.value > 0 || n.sign < 0) && sameSign(n, v, said))));
+        }
+        return pick(matches.filter((v) => sameSign(n, v, said)));
+      };
+      const found = [...parts.numbers.map(matchNumber), ...parts.dates.map((is) => pick(typed(s).dates.filter((d) => is(d.date))))];
       return { ok: found.every((x) => x.ok), projected: found.some((x) => x.projected) };
     };
     const lookIn = (list: readonly AskStep[], ahead: boolean, projected: boolean) => (any ? list.find((s) => { const m = s.error ? undefined : inStep(s, ahead); return m?.ok && m.projected === projected; }) : undefined);
