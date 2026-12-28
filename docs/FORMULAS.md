@@ -1738,8 +1738,9 @@ pay", below).
   like "Salary Advance Deduction" or "Advance of pay", `ADVANCE_LINE`; an advance of a season
   ticket, a bike or a loan is not pay) was partly paid early. For each such line, the advance is a
   salary credit not yet used of exactly the line's amount, to the penny, from 62 days before the
-  pay period's start (`ADVANCE_DAYS`) to its pay date: one from the job first, else whatever name
-  the bank gives it (an advance is often sent by another company of the group), the latest. It is
+  pay period's start (`ADVANCE_DAYS`) to its pay date, even when the period ends later. Take the
+  latest match from the job, or the latest match under any name if none names the job
+  (another company in the group may send the advance). It is
   that payslip's pay: shown beside the credit that paid its net, counted in the year's *into your
   bank*, and never pay with no payslip (nor, for the tax band, salary received: §11). Its net is
   still the one the payslip prints, so the status is the net credit's. An advance taken back over

@@ -188,6 +188,19 @@ describe('a salary advance a payslip takes back', () => {
     expect(unexplainedSalary(store, ty, payByEmployer(store, ty)).map((t) => t.amount)).not.toContain(600);
   });
 
+  it('stops at payday when the pay period ends later', async () => {
+    const dec = slip('2026-12', '31', 2000, [...usual, { label: 'Salary advance', amount: 450 }], 1170);
+    dec.record.payDate = '2026-12-23';
+    for (const f of dec.figures) f.date = dec.record.payDate;
+    await store.addFigures(dec.figures, 'test: December pay');
+    await store.upsertRecords('payslips', [dec.record], 'test: December payslip');
+    await store.addTransactions(
+      [credit('2026-12-10', 450, 'Hollin Ridge', 'HOLLIN RIDGE'), credit('2026-12-23', 1170, 'Hollin Ridge', 'HOLLIN RIDGE'), credit('2026-12-29', 450, 'Hollin Ridge', 'HOLLIN RIDGE')],
+      'test: equal payments either side of payday',
+    );
+    expect(hollin().months.find((m) => m.periodEnd === '2026-12-31')?.advanced?.map((a) => a.date)).toEqual(['2026-12-10']);
+  });
+
   it('an advance of another amount, or after the pay date, is not the one taken back', async () => {
     const [advance] = store.transactions().filter((t) => t.amount === 600);
     await store.deleteTransactions([advance!.id], 'test: no advance');
