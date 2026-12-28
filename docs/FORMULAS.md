@@ -2111,6 +2111,10 @@ and money in are §14's, through `flows`; every sum is in integer pence.
     £75" is not matched with growth of £75, and "Lost luggage £75" is matched with a fall of £75; a loss
     of the same size as positive growth is not matched, even when another value (a yearly return) is that loss;
     and a total is not told from one account's, so "Total investment loss £75" is matched with one account's.
+  - When one object of a result gives both `paidIn` and `value`, an amount on its own called just "Paid in" is
+    compared only with that result's `paidIn` fields, and one called "Value" or "Investment value" only with its
+    `value` fields and what it projects. With anything more said in the figure ("£600 in pensions"), or in
+    another result, nothing changes, so a swap written that way is not caught.
   - The value it is called: a figure labelled net, balance, change or difference, average, net worth,
     spendable or set aside is compared only with the values of that name (`METRICS`). Net worth is the
     estate's total, not its assets; "net of refunds" is what was spent less refunds, not what was paid.

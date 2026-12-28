@@ -77,6 +77,8 @@ interface TypedValue {
 }
 
 interface Typed {
+  /** One object of the result gives both, so a bare "Paid in" or "Value" can be told from the other. */
+  hasPaidInAndValue?: boolean;
   values: TypedValue[];
   /** Days, months and years the result gives as such: "2026-03-25", "2026-03", "2026". */
   dates: { date: string; projected?: true }[];
@@ -107,6 +109,7 @@ function typedOf(value: unknown, key = '', path = '', currency = 'GBP', out: Typ
     }
   } else if (Array.isArray(value)) for (const v of value) typedOf(v, key, path, currency, out);
   else if (value && typeof value === 'object') {
+    if ('paidIn' in value && 'value' in value) out.hasPaidInAndValue = true;
     // An amount beside its currency is in it.
     const own = 'currency' in value && typeof value.currency === 'string' ? value.currency : currency;
     for (const [k, v] of Object.entries(value)) typedOf(v, k, path ? `${path}.${k}` : k, own, out);
@@ -369,6 +372,9 @@ export function markFigures(figures: { label: string; value: string; step: numbe
   const typed = (s: AskStep) => results.get(s) ?? results.set(s, resultOf(s)).get(s)!;
   const now = today();
   return (figures ?? []).slice(0, 20).map((f) => {
+    // What a bare "Paid in" or "Value" is of: with more said ("£600 in pensions", "£1,000 of £1,075"), it may be of something else.
+    const labelKey = /^\s*[+-]?£?[\d,]+(?:\.\d+)?\s*$/.test(f.value) ? f.label.trim().toLowerCase() : '';
+    const field = labelKey === 'paid in' ? 'paidIn' : labelKey === 'value' || labelKey === 'investment value' ? 'value' : undefined;
     const parts = partsOf(f.value);
     const from = f.step !== null ? steps.filter((s) => s.n === f.step) : steps;
     const said = `${f.label} ${f.value}`;
@@ -385,8 +391,10 @@ export function markFigures(figures: { label: string; value: string; step: numbe
     /** Every part found in a step; `projected` when one of them is found only as such, or first (`ahead`). */
     const inStep = (s: AskStep, ahead: boolean): Match => {
       const pick = (hits: { projected?: true }[]): Match => ({ ok: hits.length > 0, projected: ahead ? hits.some((h) => h.projected) : hits.every((h) => h.projected) });
+      const result = typed(s);
+      const values = field && result.hasPaidInAndValue ? result.values.filter((v) => v.key === field || v.projected) : result.values;
       const matchNumber = (n: FigureNumber) => {
-        const matches = typed(s).values.filter((v) => sameMagnitude(n, v, said, ahead ? about : undefined));
+        const matches = values.filter((v) => sameMagnitude(n, v, said, ahead ? about : undefined));
         if (oneWay) {
           const growth = matches.filter((v) => v.key === 'growth' || v.key === 'growthPercent');
           // An equal balance cannot rescue a contradiction in the growth figure.
