@@ -336,6 +336,7 @@ describe('the denylist', () => {
 
   // One word is only taken when a dictionary can say it is not an ordinary one.
   it.skipIf(!hasWordList())('collects the names in what you wrote, and no ordinary or public word', () => {
+    expect(has('Tarrowmere')).toBe('capital gains');
     for (const w of ['Brackenridge', 'Thistlewick', 'Zorvel', 'Wexcombe', 'Marchbanksy']) expect(has(w), w).toBe('earmark');
     for (const w of ['Vantongeren', 'Skelderwick']) expect(has(w), w).toBe('note');
     expect([has('Quernmoor'), has('Fenwright'), has('Wimpole')]).toEqual(['context', 'receipt', 'return']);
@@ -373,7 +374,7 @@ describe('the denylist', () => {
     expect(denylist.amounts).toContain('28417.00');
     expect(denylist.amounts).toContain('6413.27');
     expect(denylist.units).toContain('87.65432');
-    expect(has('Tarrowmere')).toBe('capital gains');
+    expect(has('From Tarrowmere Nominees')).toBe('capital gains');
   });
 
   it('keeps distinctive amounts only', () => {
