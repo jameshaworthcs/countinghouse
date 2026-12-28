@@ -4129,7 +4129,7 @@ Worked out, and to check:
 |---|---|
 | `rate-fallback`, `rate-unverified` | a rate not published for the day or the 4 before it; a platform's own that no money bears out |
 | `price-gap` | a sale's price and what it brought are apart, or a charge on it is in no known money |
-| `missing-disposal` | an account's list shows fewer of a share than its trades leave, or none: a sale is missing. On every year from the list before (else the first there was) to that day, whether or not it has another sale, and on each sale it can have changed. A list from a day with trades may be from before or after them, so it is taken as whichever fits: a missing sale it hides that way shows on the next list |
+| `missing-disposal` | an account's list shows fewer of a share than its trades leave, or none: a sale is missing. Said of every tax year it can have been in, whether or not the year has another sale, and of each sale it can have changed ("Lists and the days they give", below) |
 | `units-mismatch` | it shows more, or more were sold there than its records had: a purchase, a move in or a split is missing. On each sale from the pool since, and each whose 30 days it can have come in |
 | `possible-move` | fewer at one account and as many more at another, about the same time: a move, or a sale and a purchase. On the same years and sales as those two |
 | `not-covered` | a taxable account's records do not show every day of the year (so far): a sale then is in no figure. Or shares were moved to an account that is not here, while they are there |
@@ -4139,11 +4139,28 @@ Worked out, and to check:
 | `cost-with-no-holding`, `unmatched-record` | income you gave on a day none was held; a record of yours of no share here |
 | `platform-differs` | an account's trades and its platform's own figures are more than £1 apart |
 
+**Lists and the days they give** (`missingBefore`). A list says what was held on a day, and not at what time.
+
+- **All of a day's lists are read together,** before, between or after its trades, in any order that never leaves fewer
+  than none. Nothing is said while some order explains them all. With more than 6 trades of the share that day, a
+  list is read only as from before or after them all.
+- **A sale can be hidden by such a day:** the same lists can fit with some already missing before it. That reading is
+  kept until a later list settles it, or a later sale shows the shares were there.
+- **When a list shows some missing,** the days run from the first reading kept that has as many missing, or fewer;
+  else from the day after the last list that agreed with the records; else from the first trade. Every tax year in
+  them says so.
+- **When no order explains a day,** one change is said for it. For one list, it is from the end of the day. For several,
+  it is the least missing before the day that explains them all, or else a sale or a purchase within the day. Where a
+  missing sale explains it as well as a missing purchase of as many, the sale is said.
+- **A list that agrees with the records at the end of its day** is taken to be from then. A sale missing later that
+  same day is said of the days after, with that day given in words. So a list of 5 April raises no doubt about the
+  tax year it ends.
+
 - **Held against traded** (`AccountRecords.gaps`). For every share an account traded **or lists**, each list of its holdings in turn, whatever
   day it is of: `change = listed − (units its trades and your records come to) − what the list before was already apart by`. A `change` is a gap between
   the two lists, and stays one whatever a later list says: a share sold and bought back was sold.
-  - The units are the account's at the end of the list's day, or the start (it may be from before a trade of its own day), within half of the
-    last decimal place the list prints and never more than 0.005: a whole share is never rounding.
+  - The units are the account's at some time in the list's day ("Lists and the days they give", above), within half of the last
+    decimal place the list prints and never more than 0.005: a whole share is never rounding.
   - A share not on a list is held at none, however much less than the account's value the list comes to: what is left can be the cash of the
     sale that is missing. The one list that is of itself only part of one is a holding's own page (`holding_detail_screenshot`, `complete: false`), or several of a
     day, which say nothing of the rest.

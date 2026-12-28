@@ -13,7 +13,7 @@ import { createApp, type App } from '../src/server/app';
 import { loadConfig } from '../src/server/config';
 import { FORMAT_VERSION, Store } from '../src/server/store';
 import type { CgtAdjustmentsResponse, CgtResponse, ReturnBoxView } from '../src/shared/api';
-import { addDays, today } from '../src/shared/dates';
+import { addDays, formatDate, today } from '../src/shared/dates';
 import { CGT_NOT_ADVICE } from '../src/shared/disclaimers';
 import { ExtractionSchema, ResearchSchema, type Account, type CgtAdjustment, type CgtAdjustmentInput, type Figure, type HoldingsSnapshot, type Trade, type Transaction } from '../src/shared/schema';
 import { tradeOf } from '../src/shared/trades';
@@ -723,6 +723,31 @@ describe('what must never pass for worked out', () => {
     expect(view().problems).toEqual([]);
   });
 
+  it('a sale missing is said in every year it can have been in, though a list since fits the records at the start of its day', async () => {
+    const years = () => ['2023/24', '2024/25', '2025/26'].map((y) => cgtYear(store, parseTaxYear(y)!, NOW).problems.map((p) => p.code));
+    const list = (date: string, units: number) => store.addHoldings([held('broker', date, [lot(WIDGETS, units)])], 'test');
+    // 10 bought, and 10 more in June 2025. The 10 sold in March 2025, the year before, are not here.
+    await deals(deal('broker', '2024-05-01', 'buy', 10, 100), deal('broker', '2025-06-15', 'buy', 10, 100));
+    await list('2025-06-15', 10);
+    expect(years()).toEqual([[], [], []]);
+    await list('2025-06-16', 10);
+    expect(years()).toEqual([[], ['missing-disposal'], ['missing-disposal']]);
+    expect(view().problems[0]!.text).toContain('(1 May 2024 – 16 Jun 2025)');
+    // With it, nothing is said of any year.
+    const sold = deal('broker', '2025-03-01', 'sell', 10, 100);
+    await deals(sold);
+    expect(years()).toEqual([[], [], []]);
+    await store.deleteTransactions([sold.id], 'test');
+    // Fewer gone than were bought that day: the first list was from before them, and is right to then.
+    await store.addHoldings([held('broker', '2025-06-15', [lot(WIDGETS, 10)]), held('broker', '2025-06-16', [lot(WIDGETS, 15)])], 'test', store.holdings('broker').map((h) => h.id));
+    expect(years()).toEqual([[], [], ['missing-disposal']]);
+    // A list between that fits by the end of its day leaves only the days since.
+    await list('2025-05-01', 10);
+    await store.addHoldings([held('broker', '2025-06-16', [lot(WIDGETS, 10)])], 'test', store.holdings('broker').filter((h) => h.date === '2025-06-16').map((h) => h.id));
+    expect(years()).toEqual([[], [], ['missing-disposal']]);
+    expect(view().problems[0]!.text).toContain('(2 May – 16 Jun 2025)');
+  });
+
   it('any one sale taken out of any records is said, and whole ones have nothing to say', async () => {
     await store.setAccounts([acct('broker', 'gia'), acct('second', 'gia')]);
     const step = fc.record({ second: fc.boolean(), sell: fc.boolean(), quarters: fc.integer({ min: 1, max: 80 }), listed: fc.boolean() });
@@ -750,6 +775,131 @@ describe('what must never pass for worked out', () => {
         expect(view().problems.map((p) => p.code)).toContain('missing-disposal');
       }),
       { numRuns: 30 },
+    );
+  });
+
+  it('a list that fits the end of a day with a sale can be from before it, with as many missing by then', async () => {
+    const years = () => ['2023/24', '2024/25', '2025/26'].map((y) => cgtYear(store, parseTaxYear(y)!, NOW).problems.map((p) => p.code));
+    // 20 bought. 10 sold in March 2025, which are not here, and 10 in June. The list of 15 June is of that morning.
+    await deals(deal('broker', '2024-05-01', 'buy', 20, 200), deal('broker', '2025-06-15', 'sell', 10, 100));
+    await store.addHoldings([held('broker', '2025-06-15', [lot(WIDGETS, 10)])], 'test');
+    expect(years()).toEqual([[], [], []]);
+    await store.addHoldings([held('broker', '2025-06-16', [])], 'test');
+    expect(years()).toEqual([[], ['missing-disposal'], ['missing-disposal']]);
+    expect(view().problems[0]!.text).toContain('(1 May 2024 – 16 Jun 2025)');
+    await deals(deal('broker', '2025-03-01', 'sell', 10, 100));
+    expect(years()).toEqual([[], [], []]);
+  });
+
+  it('several lists of one day are read together, in any order among its trades', async () => {
+    await deals(deal('broker', '2024-05-01', 'buy', 10, 100), deal('broker', '2025-06-15', 'buy', 10, 100), deal('broker', '2025-06-15', 'buy', 5, 50));
+    const problems = async (...units: number[]) => {
+      await store.addHoldings(units.map((u) => held('broker', '2025-06-15', [lot(WIDGETS, u)])), 'test', store.holdings('broker').map((h) => h.id));
+      return ['2024/25', '2025/26'].map((y) => cgtYear(store, parseTaxYear(y)!, NOW).problems.map((p) => p.code));
+    };
+    // Twice that morning; before and after; and between the two purchases, whichever came first.
+    for (const units of [[10, 10], [10, 25], [25, 10], [20], [15], [25, 20, 10], [10, 15, 25]]) expect(await problems(...units), units.join()).toEqual([[], []]);
+    // 15 and 20 cannot both have been there, and nor can 12: a sale can be missing, of either year.
+    for (const units of [[15, 20], [20, 15], [12]]) expect(await problems(...units), units.join()).toEqual([['missing-disposal'], ['missing-disposal']]);
+  });
+
+  it('a list is not doubted for a sale of its own day after it was taken: the message says there may be one', async () => {
+    await deals(deal('broker', '2024-05-01', 'buy', 10, 100));
+    // 10 on the last day of 2024/25, and none two days after. The sale can have been late on 5 April.
+    await store.addHoldings([held('broker', '2025-04-05', [lot(WIDGETS, 10)]), held('broker', '2025-04-07', [])], 'test');
+    expect(cgtYear(store, parseTaxYear('2024/25')!, NOW).problems).toEqual([]);
+    expect(view().problems).toMatchObject([{ code: 'missing-disposal', text: expect.stringContaining('(6 Apr – 7 Apr 2025), or went on 5 Apr 2025 after that day’s list was taken') as string }]);
+  });
+
+  describe('a day’s lists and trades that can be read more than one way', () => {
+    const [none, sale] = [[] as string[], ['missing-disposal']];
+    const says = () => ['2023/24', '2024/25', '2025/26'].map((y) => cgtYear(store, parseTaxYear(y)!, NOW).problems.map((p) => p.code));
+    const lists = (...of: [string, number][]) => store.addHoldings(of.map(([date, units]) => held('broker', date, units ? [lot(WIDGETS, units)] : [])), 'test');
+
+    it('a sale missing between two lists of 5 April is of the tax year that ends that day', async () => {
+      // 20 that morning and none that evening, with a sale of 10 here and another that is not.
+      await deals(deal('broker', '2024-05-04', 'buy', 20, 200), deal('broker', '2025-04-05', 'sell', 10, 100));
+      await lists(['2025-04-05', 20], ['2025-04-05', 0]);
+      expect(says()).toEqual([none, sale, none]);
+      expect(cgtYear(store, parseTaxYear('2024/25')!, NOW).problems).toMatchObject([{ about: { units: 10, date: '2025-04-05' } }]);
+    });
+
+    it('is a sale before the day when a purchase of as many after its trades would explain the list too', async () => {
+      await deals(deal('broker', '2023-12-23', 'buy', 5, 50), deal('broker', '2024-07-13', 'sell', 2, 20));
+      // 4 that morning, after a sale of 1 in March that is not here; or 4 that evening, after buying 1.
+      await lists(['2024-07-13', 4], ['2024-07-14', 2]);
+      expect(says()).toEqual([sale, sale, none]);
+    });
+
+    it('lists that round their own way agree when each is within its last place', async () => {
+      await deals(deal('broker', '2024-05-01', 'buy', 10.002, 100), deal('broker', '2025-06-15', 'buy', 5, 50));
+      await lists(['2025-06-15', 10], ['2025-06-15', 10.002]);
+      expect(says()).toEqual([none, none, none]);
+    });
+
+    it('nor does their rounding hide that a sale can have been before an earlier list', async () => {
+      // 2 sold in June 2024 are not here. The list of 9 July 2025 is of that morning, to 2 places; the next is too.
+      await deals(deal('broker', '2024-05-01', 'buy', 9.006, 90), deal('broker', '2025-07-09', 'sell', 2, 20), deal('broker', '2025-11-10', 'buy', 4.012, 40));
+      await lists(['2025-07-09', 7.01], ['2025-11-11', 9.02]);
+      expect(says()).toEqual([none, sale, sale]);
+    });
+
+    it('no reading has fewer than none held: all of a year’s shares sold later were not missing from it', async () => {
+      await deals(deal('broker', '2024-05-01', 'buy', 10, 100), deal('broker', '2025-06-15', 'sell', 10, 100), deal('broker', '2025-07-01', 'buy', 10, 100));
+      await lists(['2025-06-15', 0], ['2025-08-01', 0]);
+      expect(says()).toEqual([none, none, sale]);
+    });
+
+    it('nor has one that a later sale shows to be wrong', async () => {
+      // The sale of 20 June needs all 20 to have been there: the list of 15 June was from after that day's sale.
+      await deals(deal('broker', '2024-05-01', 'buy', 20, 200), deal('broker', '2025-06-15', 'sell', 10, 100), deal('broker', '2025-06-20', 'sell', 10, 100), deal('broker', '2025-07-01', 'buy', 10, 100));
+      await lists(['2025-06-15', 10], ['2025-08-01', 0]);
+      expect(says()).toEqual([none, none, sale]);
+    });
+
+    it('says the one day it can have been, and the day before after its list', async () => {
+      await deals(deal('broker', '2024-05-01', 'buy', 10, 100));
+      await lists(['2025-04-05', 10], ['2025-04-06', 0]);
+      expect(view().problems[0]!.text).toContain('is missing from your records (6 Apr 2025), or went on 5 Apr 2025 after that day’s list was taken, so');
+    });
+  });
+
+  it('whichever sale is missing, the tax year it was in says so, and whole records say nothing of any year', async () => {
+    await store.setAccounts([acct('broker', 'gia', { openedOn: '2023-04-06' })]);
+    // Few sizes, so that a day's lists can often be read two ways: taken before its trades, between them or after.
+    const trade = fc.record({ sell: fc.boolean(), units: fc.integer({ min: 1, max: 3 }), listed: fc.boolean() });
+    const day = fc.record({ after: fc.integer({ min: 1, max: 200 }), trades: fc.array(trade, { minLength: 1, maxLength: 3 }), listed: fc.boolean() });
+    const YEARS = ['2023/24', '2024/25', '2025/26', '2026/27'];
+    await fc.assert(
+      fc.asyncProperty(fc.array(day, { minLength: 2, maxLength: 6 }), fc.nat(), fc.boolean(), async (days, pick, backwards) => {
+        let [had, date] = [0, '2023-06-10'];
+        const [rows, lists]: [Transaction[], HoldingsSnapshot[]] = [[], []];
+        const list = (on: string) => lists.push(held('broker', on, had ? [lot(WIDGETS, had)] : []));
+        for (const d of days) {
+          date = addDays(date, d.after);
+          for (const t of d.trades) {
+            if (t.listed) list(date);
+            const units = t.sell ? Math.min(had, t.units) : t.units;
+            if (units) rows.push(deal('broker', date, t.sell ? 'sell' : 'buy', units, units * 10));
+            had += t.sell ? -units : units;
+          }
+          if (d.listed) list(date);
+        }
+        list(addDays(date, 1));
+        await store.deleteTransactions(store.transactions().map((t) => t.id), 'test');
+        await store.addHoldings(backwards ? lists.reverse() : lists, 'test', store.holdings().map((h) => h.id));
+        await deals(...rows);
+        const said = (y: string) => cgtYear(store, parseTaxYear(y)!, NOW).problems.filter((p) => p.code !== 'not-covered');
+        for (const y of YEARS) expect(said(y), y).toEqual([]);
+        const sales = rows.filter((t) => t.amount > 0);
+        if (!sales.length) return;
+        const gone = sales[pick % sales.length]!;
+        await store.deleteTransactions([gone.id], 'test');
+        const missing = (y: string) => said(y).filter((p) => p.code === 'missing-disposal');
+        // Its own year says so; or another does, and that it may have been on the day of a list, after it (the case above).
+        if (!missing(taxYearOf(gone.date).label).length) expect(YEARS.flatMap((y) => missing(y).map((p) => p.text)).join()).toContain(`or went on ${formatDate(gone.date, { year: true })} after that day’s list`);
+      }),
+      { numRuns: 40 },
     );
   });
 

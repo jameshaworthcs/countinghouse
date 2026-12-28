@@ -60,7 +60,19 @@ interface Listed {
   partial: boolean;
 }
 
+/** Since when a change can have been: `from`, or `after` a list of the day before it was taken. */
+interface Since {
+  from?: ISODate;
+  after?: ISODate;
+}
+interface Reading {
+  since: Since;
+  change: number;
+}
+
 interface Change extends Days {
+  /** A list of this day bears the records out, and it can have been later that day too. */
+  after?: ISODate;
   /** None: an account that is not here. */
   account: Account | null;
   change: number;
@@ -114,6 +126,67 @@ const ELSEWHERE = -1;
 export function listRounding(units: number): number {
   const places = /\.(\d+)$/.exec(units.toFixed(10).replace(/0+$/, ''))?.[1]?.length ?? 0;
   return Math.min(0.005, Math.max(1e-6, 0.5 / 10 ** places));
+}
+
+/** How far apart two lists' rounding can put what each says is missing: half the last place of each (`listRounding`), at most. */
+const TWO_LISTS = 0.01;
+/** Whether as much as `part`, or more, is in `all`, both the same way. */
+const within = (part: number, all: number, near: number) => part * all > 0 && Math.abs(all) >= Math.abs(part) - near;
+
+/** A day's trades past this many are taken in one: all done, or none. */
+const MAX_DAY_TRADES = 6;
+/**
+ * What can have been missing before a day, for its lists to be what the account held at some time in it: 0, given
+ * first, when nothing need be. Its trades can have been in any order that never leaves fewer than none, and each list
+ * before, between or after them.
+ */
+export function missingBefore(start: number, trades: readonly number[], lists: readonly { held: number; near: number }[]): number[] {
+  const moved = trades.filter((t) => t !== 0);
+  const steps = moved.length > MAX_DAY_TRADES ? [sum(moved)] : moved;
+  const all = 2 ** steps.length - 1;
+  const came = Array.from({ length: all + 1 }, (_, done) => sum(steps.filter((_t, i) => done & (1 << i))));
+  // Lists can be rounded each their own way: the one that prints the most places gives the amounts to try.
+  const sharpest = lists.reduce((a, b) => (b.near < a.near ? b : a));
+  const slack = Math.max(...lists.map((l) => l.near));
+  /** Whether the lists are all met on one way through the day, with that much missing at its start. */
+  const met = (missing: number) => {
+    const there = (done: number) => start + missing + came[done]!;
+    if (there(0) < -slack || there(all) < -slack) return false;
+    const seen = new Set<string>();
+    const go = (done: number, left: typeof lists): boolean => {
+      const still = left.filter((l) => Math.abs(l.held - there(done)) > l.near);
+      const id = `${done}|${still.map((l) => l.held).join()}`;
+      if (!still.length) return true;
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return steps.some((_, i) => !(done & (1 << i)) && there(done | (1 << i)) >= -slack && go(done | (1 << i), still));
+    };
+    return go(0, lists);
+  };
+  const out: number[] = [];
+  for (const missing of [0, ...came.map((c) => sharpest.held - start - c)]) {
+    if (!out.some((n) => Math.abs(n - missing) <= slack) && met(missing)) out.push(missing);
+  }
+  return out;
+}
+
+/**
+ * How far what a day leaves is from its lists, when its trades do not explain them: under nothing for shares gone.
+ * One list is taken to be from the end of the day, unless that makes it a purchase and a sale of no more, missing
+ * before the day (`missing`), explains it too: the sale is the one to say, since its gain would be left out. Several
+ * are explained by the least that can have been missing before them all, again a sale before a purchase of as many.
+ * Failing that, something is missing within the day: a sale when a list shows fewer than its trades could leave, a
+ * purchase when one shows more than they could make.
+ */
+function dayChange(end: number, start: number, trades: readonly number[], lists: readonly { held: number; near: number }[], missing: readonly number[]): number {
+  const [fewest, most] = [Math.min(...lists.map((l) => l.held)), Math.max(...lists.map((l) => l.held))];
+  const least = missing.length ? [...missing].sort((m, n) => m - n).reduce((m, n) => (Math.abs(n) < Math.abs(m) - 1e-6 ? n : m)) : undefined;
+  if (lists.every((l) => l.held - fewest <= l.near)) return least !== undefined && least < 0 && fewest > end ? least : fewest - end;
+  if (least !== undefined) return least;
+  const slack = Math.max(...lists.map((l) => l.near));
+  const [low, high] = [start + sum(trades.filter((t) => t < 0)), start + sum(trades.filter((t) => t > 0))];
+  const bought = most > high + slack && fewest >= low - slack;
+  return (bought || fewest >= end ? most : fewest) - end;
 }
 
 const day = (d: ISODate) => formatDate(d, { year: true });
@@ -236,15 +309,22 @@ export class AccountRecords {
     /** What is there over what the records come to, by the lists and by what was sold or moved: and how exact that is. */
     let [apart, loose, known] = [0, 0, true];
     let [from, first, last] = [undefined as ISODate | undefined, undefined as ISODate | undefined, undefined as Change['before']];
+    /** The list `from` is the day after: something can have gone that same day, once it was taken. */
+    let after: ISODate | undefined;
+    /** Other ways of reading the lists so far: with `change` missing already, on some day since `since`. */
+    let readings: Reading[] = [];
+    /** The first day a change can have been on: that of the first reading with as much of it, or less, missing. */
+    const sinceWhen = (change: number): Since => readings.find((x) => within(x.change, change, TWO_LISTS + loose))?.since ?? { ...(from ? { from } : {}), ...(after ? { after } : {}) };
     const have = () => fromUnits(units) + apart;
     const end = () => {
-      const since = from ?? first;
+      const since = (readings[0]?.since ?? { from }).from ?? first;
       walk.ends.push({ units: known ? have() : null, ...(since ? { since } : {}) });
     };
     const take = (s: Step) => {
       if (s.split) {
         const ratio = Number(s.split.to) / Number(s.split.from);
         [units, apart, loose] = [(units * s.split.to) / s.split.from, apart * ratio, loose * ratio];
+        readings = readings.map((x) => ({ ...x, change: x.change * ratio }));
         return;
       }
       if (s.at === 1) {
@@ -252,6 +332,7 @@ export class AccountRecords {
         const start = alone ? fromUnits(s.units) : (starts[walk.bases.length] ?? null);
         walk.bases.push(undefined);
         [units, apart, loose, known, from, first, last] = [start === null ? 0n : toUnits(start), 0, 0, start !== null, s.date, s.date, undefined];
+        [after, readings] = [undefined, []];
         return;
       }
       const need = fromUnits(-s.units);
@@ -263,36 +344,62 @@ export class AccountRecords {
           return;
         }
         if (s.move) walk.lacking.push({ date: s.date, units: need - there, there, move: s.move });
-        else walk.changes.push({ account: a, ...(from ? { from } : {}), to: s.date, change: need - there, held: there, traded: there, sale: need });
+        else walk.changes.push({ account: a, ...sinceWhen(need - there), to: s.date, change: need - there, held: there, traded: there, sale: need });
         apart += need - there;
       } else if (s.stated) walk.stated.set(s.stated, -s.units);
       units += s.units;
+      // Shares sold later were there: a reading that has fewer than none left of them is not so.
+      readings = readings.filter((x) => have() + x.change >= -(TWO_LISTS + loose));
       first ??= s.date;
     };
     let next = 0;
     const until = (date: ISODate) => {
       for (; next < steps.length && steps[next]!.date <= date; next++) take(steps[next]!);
     };
-    for (const p of a ? this.points(a, key, given) : []) {
-      // At the end of its day, or the start: a list may be from before a trade of its own day.
-      until(addDays(p.date, -1));
+    const points = a ? this.points(a, key, given) : [];
+    for (const date of new Set(points.map((p) => p.date))) {
+      until(addDays(date, -1));
       const start = known ? have() : null;
-      until(p.date);
-      const said = p.held(known ? have() / share : 0);
-      if (!said) continue;
-      if (said.as && p.list) walk.taken.push({ list: p.list, as: said.as });
-      const held = said.units * share;
-      const near = (n: number) => Math.abs(n) <= listRounding(said.units) + loose;
-      const change = held - have();
-      if (!known) walk.bases[walk.bases.length - 1] = { date: p.date, units: change };
-      if (known && near(change)) from = addDays(p.date, 1);
-      else if (start !== null && near(held - start)) from = p.date;
-      else {
-        const since = from ?? (change < 0 ? first : undefined);
-        if (known) walk.changes.push({ account: a, ...(since ? { from: since } : {}), to: p.date, change, held: said.units, traded: fromUnits(units) / share, ...(said.closed ? { closed: true } : last && !near(apart) ? { before: last } : {}) });
-        [apart, loose, known, from] = [apart + change, listRounding(said.units), true, addDays(p.date, 1)];
+      const [at, found] = [next, walk.changes.length + walk.lacking.length];
+      until(date);
+      const said = points.flatMap((p) => {
+        const held = p.date === date ? p.held(known ? have() / share : 0) : null;
+        if (held?.as && p.list) walk.taken.push({ list: p.list, as: held.as });
+        return held ? [{ ...held, held: held.units * share, near: listRounding(held.units) }] : [];
+      });
+      if (!said.length) continue;
+      const fits = (n: number, l: (typeof said)[number]) => Math.abs(n) <= l.near + loose;
+      const own = steps.slice(at, next);
+      // The day's trades can have been in any order, with its lists anywhere among them; a split, or what is not all there, only before or after.
+      const whole = own.every((x) => !x.split && x.at !== 1 && !x.stated) && walk.changes.length + walk.lacking.length === found;
+      const trades = start === null ? [] : whole ? own.map((x) => fromUnits(x.units)) : [have() - start];
+      const missing = known ? missingBefore(start ?? have(), trades, said.map((l) => ({ held: l.held, near: l.near + loose }))) : [];
+      const others = missing.filter((n) => n !== 0);
+      if (others.length < missing.length) {
+        const mine = sinceWhen(0);
+        readings = [
+          ...readings.flatMap((x) => {
+            const more = others.filter((n) => within(x.change, n, TWO_LISTS + loose)).sort((m, n) => Math.abs(m) - Math.abs(n))[0];
+            return more === undefined ? [] : [{ since: x.since, change: more }];
+          }),
+          ...others.map((change) => ({ since: mine, change })),
+        ];
+        [from, after] = said.every((l) => fits(l.held - have(), l)) ? [addDays(date, 1), date] : [date, undefined];
+      } else {
+        // Said once for the day, whatever its lists are: a change before them all that explains them, else one during it.
+        const change = dayChange(have(), start ?? have(), trades, said, missing);
+        const shown = said.find((l) => fits(l.held - have() - change, l)) ?? said.at(-1)!;
+        if (!known) walk.bases[walk.bases.length - 1] = { date, units: change };
+        else {
+          const largest = missing.filter((n) => n * change > 0).reduce((m, n) => (Math.abs(n) > Math.abs(m) ? n : m), change);
+          const since = sinceWhen(largest);
+          walk.changes.push({ account: a, ...(since.from ?? change >= 0 ? since : { ...since, ...(first ? { from: first } : {}) }), to: date, change, held: shown.units, traded: fromUnits(units) / share, ...(shown.closed ? { closed: true } : last && !fits(apart, shown) ? { before: last } : {}) });
+          // Read another way, the lists since would be that much apart from this.
+          readings = others.filter((n) => !fits(n - change, shown)).map((n) => ({ since: sinceWhen(n), change: n - change }));
+        }
+        [apart, loose, known, from, after] = [apart + change, shown.near, true, addDays(date, 1), date];
       }
-      last = { date: p.date, held: said.units, traded: fromUnits(units) / share };
+      last = { date, held: said.at(-1)!.units, traded: fromUnits(units) / share };
     }
     until('9999-12-31');
     end();
@@ -514,6 +621,6 @@ function changeProblem(c: Change, name: string): CgtProblem {
     : `Your trades on ${nameOf(c.account)} come to ${count(c.traded)} of ${name}, but its holdings on ${day(c.to)} show ${c.held ? count(c.held) : 'none'}`;
   const settle = `If that list was not all it held, confirm what it held that day.`;
   return c.change < 0
-    ? { code: 'missing-disposal', effect: 'check', text: `${said}: a sale of it, or a move out, is missing from your records${c.from && diffDays(c.from, c.to) > 0 ? ` (${formatSpan(c.from, c.to)})` : ''}, so its gain or loss is in no figure here. Import those statements, or add the sale or the move. ${settle}`, about }
+    ? { code: 'missing-disposal', effect: 'check', text: `${said}: a sale of it, or a move out, is missing from your records${c.from && (c.after || diffDays(c.from, c.to) > 0) ? ` (${formatSpan(c.from, c.to)})` : ''}${c.after ? `, or went on ${day(c.after)} after that day’s list was taken` : ''}, so its gain or loss is in no figure here. Import those statements, or add the sale or the move. ${settle}`, about }
     : { code: 'units-mismatch', effect: 'check', text: `${said}: a purchase, a move in or a split is missing from your records, so what the rest cost may be wrong, and a share bought within ${THIRTY_DAYS} days of a sale is matched with it. Import those statements, or add the move, or what you held before your records start. ${settle}`, about };
 }
