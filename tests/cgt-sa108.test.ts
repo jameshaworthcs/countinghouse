@@ -711,6 +711,18 @@ describe('what must never pass for worked out', () => {
     expect(ret().readiness.ready).toBe(false);
   });
 
+  it('a list from a day as many were bought may be from before they were, and a sale missing shows on the next', async () => {
+    // 10 bought, 10 sold and 10 bought back. Without the sale the trades come to 20, and to 10 before the last of them.
+    await deals(deal('broker', '2025-05-01', 'buy', 10, 100), deal('broker', '2025-06-15', 'buy', 10, 100));
+    const list = (date: string) => store.addHoldings([held('broker', date, [lot(WIDGETS, 10)])], 'test');
+    await list('2025-06-15');
+    expect(view().problems).toEqual([]);
+    await list('2025-06-16');
+    expect(view().problems.map((p) => p.code)).toEqual(['missing-disposal']);
+    await deals(deal('broker', '2025-05-15', 'sell', 10, 100));
+    expect(view().problems).toEqual([]);
+  });
+
   it('any one sale taken out of any records is said, and whole ones have nothing to say', async () => {
     await store.setAccounts([acct('broker', 'gia'), acct('second', 'gia')]);
     const step = fc.record({ second: fc.boolean(), sell: fc.boolean(), quarters: fc.integer({ min: 1, max: 80 }), listed: fc.boolean() });
@@ -726,6 +738,8 @@ describe('what must never pass for worked out', () => {
           had[id] += s.sell ? -units : units;
           if (s.listed || i === steps.length - 1) for (const a of ['broker', 'second'] as const) lists.push(held(a, date, had[a] ? [lot(WIDGETS, had[a])] : []));
         });
+        // And once more the day after the last trade: a list of a trade's own day may be from before it (the case above).
+        for (const a of ['broker', 'second'] as const) lists.push(held(a, addDays(rows.at(-1)?.date ?? '2025-05-01', 1), had[a] ? [lot(WIDGETS, had[a])] : []));
         await store.deleteTransactions(store.transactions().map((t) => t.id), 'test');
         await store.addHoldings(lists, 'test', store.holdings().map((h) => h.id));
         await deals(...rows);
