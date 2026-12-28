@@ -258,6 +258,25 @@ describe('API without login configured', () => {
     expect(await (await req('/api/imports')).json()).toEqual({ pending: [] });
   });
 
+  it('limits the list and CSV to the transactions cited by an insight', async () => {
+    const headers = { ...CSRF, 'content-type': 'application/json' };
+    await req('/api/accounts', { method: 'POST', headers, body: JSON.stringify({ id: 'bank', name: 'Bank', type: 'current' }) });
+    const add = async (description: string) => {
+      const body = { accountId: 'bank', date: '2026-09-01', amount: -5, description };
+      const response = await req('/api/transactions', { method: 'POST', headers, body: JSON.stringify(body) });
+      return ((await response.json()) as { id: string }).id;
+    };
+    const first = await add('Coffee');
+    await add('Train');
+    const last = await add('Lunch');
+    const query = `?ids=${first},${last}`;
+    expect(await (await req(`/api/transactions${query}`)).json()).toMatchObject({ total: 2, sum: { out: -10 } });
+    const csv = await (await req(`/api/transactions/export.csv${query}`)).text();
+    expect(csv).toContain('Coffee');
+    expect(csv).toContain('Lunch');
+    expect(csv).not.toContain('Train');
+  });
+
   it('sorts transactions by any column, with no category last either way', async () => {
     const json = { ...CSRF, 'content-type': 'application/json' };
     for (const a of [{ id: 'zed', name: 'Zed Bank', type: 'current' }, { id: 'amex', name: 'Amex', type: 'credit_card' }]) {

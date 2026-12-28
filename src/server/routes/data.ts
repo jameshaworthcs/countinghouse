@@ -279,6 +279,7 @@ export function filterTransactions(ctx: Pick<AppContext, 'store'>, q: Record<str
   const from = queryDate(q.from);
   const to = queryDate(q.to);
   const accounts = q.accounts ? new Set(q.accounts.split(',')) : null;
+  const ids = q.ids ? new Set(q.ids.split(',')) : null;
   const categories = q.categories ? new Set(q.categories.split(',')) : null;
   const cats = new CategoryIndex(ctx.store.categories);
   const text = q.q?.trim().toLowerCase();
@@ -289,6 +290,7 @@ export function filterTransactions(ctx: Pick<AppContext, 'store'>, q: Record<str
   // (its own page), and never by an unfiltered list.
   const rows = accounts ? ctx.store.transactionsOf(accounts) : ctx.store.transactions();
   return rows.filter((t) => {
+    if (ids && !ids.has(t.id)) return false;
     if (from && t.date < from) return false;
     if (to && t.date > to) return false;
     if (accounts && !accounts.has(t.accountId)) return false;

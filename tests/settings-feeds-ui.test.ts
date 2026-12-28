@@ -277,6 +277,12 @@ describe('a value carried forward', () => {
   });
 });
 
+it('keeps the transactions cited by an insight in the CSV link', () => {
+  const ids = 'tx_0000000000000001,tx_0000000000000002';
+  const html = draw('transactions', 'default', {}, [], settings(), `/transactions?ids=${ids}`);
+  expect(html).toContain(`ids=${encodeURIComponent(ids)}`);
+});
+
 it('carries both amount bounds from a Transactions link into the filtered CSV request', () => {
   const html = draw('transactions', 'default', {}, [], settings(), '/transactions?min=0&max=42.75');
   const href = html.match(/href="([^"]*export.csv[^"]*)"/)![1]!.replaceAll('&amp;', '&');

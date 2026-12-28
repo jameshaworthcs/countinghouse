@@ -118,6 +118,8 @@ sign-in with your OpenID Connect provider, backups), see
 4. Click **Commit all ready** for the clean ones, and review the rest side by side with the
    original. Each commit becomes one git commit in your data repository.
 
+Follow a transaction link in an insight to see the payments it cites or export them as CSV.
+
 ## Privacy
 
 Nothing leaves your machine except:
