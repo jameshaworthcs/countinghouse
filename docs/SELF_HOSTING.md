@@ -142,7 +142,7 @@ Do B first and live with it for a few days; C builds on it. Both go in a **drop-
 `finance.service`, so a drop-in outlives deploys, and taking either option back is removing one file.
 
 The examples use `/home/you`, and systemd needs the full paths (`~`, `$HOME` and, in a system unit, `%h`
-are not your home). Take a backup first ("Operations"), and have a terminal open on the machine. B's
+are not your home). Take a backup first ("Backups"), and have a terminal open on the machine. B's
 drop-in was tried with the demo data (start, health check, a data commit, `claude --version`); a reading by
 `claude` in it was not, and C has not been run from end to end: rehearse it with a copy of the data.
 
@@ -577,6 +577,106 @@ How it reads:
 - Only the key goes to Trading 212, as HTTP Basic auth; it is never logged. Only the last 4 digits
   of the account number are kept.
 
+## Backups
+
+A `git bundle` alone is not a full backup. It holds only what is committed to git, so it leaves out:
+
+- your original documents, when *Keep original documents in git* is off (Settings → Data & git);
+- any change not committed yet, such as those made while *Commit changes automatically* is off;
+- the work area (imports waiting for review, the audit log) and the inbox, which are never in git.
+
+Documents kept out of git are not counted as uncommitted changes, so nothing in the app warns you. Copy
+the files as well as the history, whatever your settings are.
+
+### Make one
+
+Stop the app first, so that nothing changes while you copy. The paths are the examples from "The layout".
+
+```bash
+sudo systemctl stop finance
+umask 077                                        # only you can read the copies
+B=~/finance-backup-$(date +%F)
+mkdir "$B" && cd ~/dev/finance-data
+git bundle create "$B/history.bundle" --all      # every data commit
+cp -a data .work inbox "$B/"                     # the files as they are now
+cp -a .git/hooks/pre-push "$B/pre-push"          # the hook that refuses pushes
+cp -a .git/config "$B/git-config"                # the name and email on data commits, if set here
+cp -a ~/dev/finance-live/.env "$B/env"           # the live settings, with their secrets
+```
+
+If `.env` names a file or folder kept elsewhere, such as `FINANCE_PROVIDERS_FILE` or your own
+`FINANCE_WORK_DIR` or `FINANCE_INBOX_DIR`, copy that too. After option C, use its paths and run these
+commands as root.
+
+### Check it
+
+Do this in the same terminal, before you start the app again. It restores the backup into a new folder
+and compares the two. `mktemp` makes that folder in `/tmp`, which can be a small one in memory: with many
+documents, use `R=$(mktemp -d -p ~)` for one on disk.
+
+```bash
+R=$(mktemp -d)
+git clone "$B/history.bundle" "$R/finance-data"
+git -C "$R/finance-data" remote remove origin    # the clone's link to the bundle
+rm -r "${R:?}/finance-data/data"                 # the committed copy; the files replace it
+cp -a "$B/data" "$B/.work" "$B/inbox" "$R/finance-data/"
+cp -a "$B/pre-push" "$R/finance-data/.git/hooks/pre-push"
+cp -a "$B/git-config" "$R/finance-data/.git/config"
+
+for d in data .work inbox; do diff -r ~/dev/finance-data/$d "$R/finance-data/$d" && echo "$d: the same"; done
+git -C ~/dev/finance-data rev-parse HEAD; git -C "$R/finance-data" rev-parse HEAD
+cd ~/dev/finance && FINANCE_DATA_DIR="$R/finance-data/data" npm run validate
+```
+
+The backup is complete when:
+
+- each of the three folders says `the same`, with no difference listed;
+- the two commit ids match;
+- `npm run validate` ends with `valid`.
+
+The test copy can be read like the original, so delete it. Then start the app:
+
+```bash
+rm -rf "${R:?}"
+sudo systemctl start finance
+```
+
+### Keep it
+
+Encrypt the backup folder before it leaves the machine, and keep the key somewhere else: the folder holds
+your finances and your sign-in secrets. Delete the unencrypted copy once you have opened the encrypted
+one. Keep a few generations, and try a restore from an encrypted copy now and then. The data repository
+has no remote on purpose: never push it anywhere.
+
+### Restore it
+
+Set `B` to the decrypted backup folder. The second line keeps any data repository already there, under
+another name.
+
+```bash
+sudo systemctl stop finance
+[ ! -e ~/dev/finance-data ] || mv ~/dev/finance-data ~/dev/finance-data.before-restore
+umask 077                                        # only you can read what is made here
+git clone "$B/history.bundle" ~/dev/finance-data
+cd ~/dev/finance-data && chmod 700 .
+git remote remove origin
+rm -r ~/dev/finance-data/data                    # the committed copy; the files replace it
+cp -a "$B/data" "$B/.work" "$B/inbox" ~/dev/finance-data/
+cp -a "$B/pre-push" .git/hooks/pre-push
+cp -a "$B/git-config" .git/config
+cp "$B/env" ~/dev/finance-live/.env && chmod 600 ~/dev/finance-live/.env
+```
+
+Then, before you start the app:
+
+- **The name on data commits.** On a new machine, give git a name and email if it has none. After option B,
+  `git config --local --list` in the data repository should show both; if not, repeat its step 2.
+- **After option C,** use its paths, and give everything back to the app's user:
+  `sudo chown -R finance:finance /var/lib/finance/finance-data`. Its `.env` keeps the group and mode of
+  step 2, and a new machine needs its git set up again (step 4).
+
+Start the app (`sudo systemctl start finance`), and look at Settings → Data health.
+
 ## Operations
 
 - **Logs:** `journalctl -u finance -f`.
@@ -587,10 +687,8 @@ How it reads:
 - **Audit log:** Settings → Audit log, from the work area's `audit/`. On a tailnet, device names
   come from the local `tailscale whois`; `FINANCE_AUDIT_DEVICES=0` turns that off.
 - **Update:** commit to `main` in the code checkout, then `npm run deploy`.
-- **Backups:** back up the data repository every night, encrypted and off the machine: a
-  `git bundle --all` of it (every data commit), the live `.env`, the work area (imports waiting for
-  review, the audit log) and the inbox. Verify the bundle by cloning it, keep a few generations, and
-  rehearse a restore. The data repository has no remote on purpose: nothing is pushed anywhere.
+- **Backups:** every night, encrypted and off the machine. What to copy, and how to check it, is in
+  [Backups](#backups).
 - **Sign everyone out:** sign out on any device; or, if you cannot sign in, change `FINANCE_SESSION_SECRET` in the live `.env` (or delete the work
   area's `session-secret` if it is not set) and restart. Agent tokens are separate: revoke them in
   Settings → Agent access, or delete the work area's `agent-tokens.json` and restart.

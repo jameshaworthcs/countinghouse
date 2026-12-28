@@ -88,8 +88,9 @@ reads and writes \`data/\` and commits each change, so git's history is the audi
 - \`inbox/\`: drop statements and screenshots here while the app runs (not in git).
 - \`schemas\`: a link to the code checkout's JSON schemas, which the data files name.
 
-It has no remote, and its pre-push hook refuses every push: back it up instead (an encrypted
-\`git bundle\`, off the machine). Never push it anywhere.
+It has no remote, and its pre-push hook refuses every push. Never push it anywhere: back it up instead,
+encrypted and off the machine. A \`git bundle\` alone leaves out whatever is not in git, which can be your
+original documents: "Backups" in docs/SELF_HOSTING.md in the code checkout has the steps.
 `;
 
 const PRE_PUSH = `#!/bin/sh
