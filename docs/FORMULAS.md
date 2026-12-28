@@ -4107,7 +4107,7 @@ Worked out, and to check:
 |---|---|
 | `rate-fallback`, `rate-unverified` | a rate not published for the day or the 4 before it; a platform's own that no money bears out |
 | `price-gap` | a sale's price and what it brought are apart, or a charge on it is in no known money |
-| `missing-disposal` | an account's list shows fewer of a share than its trades leave, or none: a sale is missing. On every year from the list before (else the first there was) to that day, whether or not it has another sale, and on each sale it can have changed |
+| `missing-disposal` | an account's list shows fewer of a share than its trades leave, or none: a sale is missing. On every year from the list before (else the first there was) to that day, whether or not it has another sale, and on each sale it can have changed. A list from a day with trades may be from before or after them, so it is taken as whichever fits: a missing sale it hides that way shows on the next list |
 | `units-mismatch` | it shows more, or more were sold there than its records had: a purchase, a move in or a split is missing. On each sale from the pool since, and each whose 30 days it can have come in |
 | `possible-move` | fewer at one account and as many more at another, about the same time: a move, or a sale and a purchase. On the same years and sales as those two |
 | `not-covered` | a taxable account's records do not show every day of the year (so far): a sale then is in no figure. Or shares were moved to an account that is not here, while they are there |
