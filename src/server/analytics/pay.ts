@@ -248,7 +248,7 @@ export function pairPay(store: Store, ty: TaxYear): { periods: PayPeriod[]; othe
     const lines = p.payslip?.deductions.filter((d) => d.amount > 0 && ADVANCE_LINE.test(d.label)) ?? [];
     if (!lines.length) continue;
     const start = p.figures[0]!.periodStart ?? p.periodEnd ?? p.payDate!;
-    const end = maxDate(p.payDate, p.periodEnd) ?? start;
+    const end = p.payDate ?? p.periodEnd ?? start;
     for (const d of lines) {
       const t = salary
         .filter((x) => !used.has(x.id) && x.date >= addDays(start, -ADVANCE_DAYS) && x.date <= end && toMinor(x.amount) === toMinor(d.amount))
