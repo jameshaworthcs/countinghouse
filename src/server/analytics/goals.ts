@@ -134,7 +134,9 @@ export function goalsProgress(store: Store, engine: BalanceEngine, now: ISODate 
 
     // Follow it month by month: each account at its own growth and inflow, the spreads added
     // (as if the accounts moved together, which errs wide).
-    const untilDate = goal.targetDate ? Math.max(eachMonth(now, goal.targetDate).length - 1, 0) : 0;
+    // Whole months to the date, as `reach` counts them: from the 15th to the 1st is not one.
+    const begun = goal.targetDate ? Math.max(eachMonth(now, goal.targetDate).length - 1, 0) : 0;
+    const untilDate = begun > 0 && addMonths(now, begun) > goal.targetDate! ? begun - 1 : begun;
     const months = Math.min(GOAL_RULES.horizonMonths, Math.max(untilDate + 60, 120));
     const paths = parts.map((p) => ({ path: accountPath(p.params, p.inflow.monthly, months), share: p.lisa.share }));
     const at = (t: number) => {
@@ -162,7 +164,7 @@ export function goalsProgress(store: Store, engine: BalanceEngine, now: ISODate 
       let annuity = 0;
       for (let t = 0; t < untilDate; t++) annuity += Math.pow(1 + g, untilDate - t);
       neededMonthly = Math.ceil((target - atTarget.p50) / annuity);
-    } else if (target !== null && atTarget) {
+    } else if (target !== null && atTarget && atTarget.p50 >= target) {
       neededMonthly = 0;
     }
 

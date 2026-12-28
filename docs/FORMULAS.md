@@ -1705,7 +1705,7 @@ earliest likely month, and the p10 path the latest.
 3. **behind**: it is after, or beyond the horizon;
 4. with no target date, just the dates.
 
-**More a month:** to reach the target by its date *T* months away, at the median:
+**More a month:** to reach the target by its date, *T* whole months away (none given when there is not one left), at the median:
 *X* = (target − p50<sub>T</sub>) ÷ Σ<sub>t=0..T−1</sub> (1 + *g*)<sup>T−t</sup>, rounded up.
 *g* is the accounts' median monthly growth after charges, weighted by value.
 

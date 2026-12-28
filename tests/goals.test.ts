@@ -69,6 +69,20 @@ describe('progress and when it is reached', () => {
     expect(g!.neededMonthly).toBe(750);
   });
 
+  it('counts whole months to the date, so what is behind says what would reach it', async () => {
+    // From 15 September to 1 February is four whole months: £500 in each makes £7,000, not £7,500.
+    await store.setGoals([goal({ id: 'trip', targetAmount: 7400, targetDate: '2027-02-01' })]);
+    const [trip] = progress().goals;
+    expect(trip).toMatchObject({ status: 'behind', reach: { median: '2027-02-15' }, atTargetDate: { p50: 7000 }, neededMonthly: 100 });
+    // The day it is reached is in time, and with no whole month left no monthly amount can do it.
+    await store.setGoals([goal({ id: 'trip', targetAmount: 7000, targetDate: '2027-01-15' }), goal({ id: 'soon', targetAmount: 5400, targetDate: '2026-10-01' }), goal({ id: 'past', targetAmount: 5400, targetDate: '2026-08-01' })]);
+    expect(progress().goals.map((g) => [g.status, g.atTargetDate?.p50, g.neededMonthly])).toEqual([
+      ['on-track', 7000, 0],
+      ['behind', 5000, null],
+      ['behind', 5000, null],
+    ]);
+  });
+
   it('an emergency fund is months of your spending', async () => {
     await store.setGoals([goal({ id: 'rainy-day', kind: 'emergency-fund', months: 3 })]);
     const [g] = progress().goals;
