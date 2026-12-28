@@ -369,16 +369,15 @@ export const MIGRATIONS: Migration[] = [
       // may already have linked the figures or removed the profile's pay lags, so it cannot
       // rebuild that list from the remaining inputs. Unlinked figures still get the same ids.
       const saved = (await ctx.readJson('employments.json')) as { employments: Employment[] } | undefined;
-      const jobs = new Map(employments.map((job) => [job.id, job]));
-      for (const job of saved?.employments ?? []) jobs.set(job.id, job);
-      await ctx.writeJson('employments.json', { $schema: '../schemas/employments.schema.json', employments: [...jobs.values()] });
+      const jobs = saved?.employments?.length ? saved.employments : employments;
+      await ctx.writeJson('employments.json', { $schema: '../schemas/employments.schema.json', employments: jobs });
       await ctx.writeText('hmrc.jsonl', hmrcLines.length ? `${hmrcLines.join('\n')}\n` : '');
       await ctx.writeText('figures.jsonl', figures.length ? `${figures.map((f) => JSON.stringify(f)).join('\n')}\n` : '');
       if ('employers' in profile) {
         delete profile.employers;
         await ctx.writeJson('profile.json', profile);
       }
-      ctx.log(`[migrate] ${jobs.size} job${jobs.size === 1 ? '' : 's'} set up; ${placed} pay figure${placed === 1 ? '' : 's'} put under ${placed === 1 ? 'its job' : 'their jobs'}`);
+      ctx.log(`[migrate] ${jobs.length} job${jobs.length === 1 ? '' : 's'} set up; ${placed} pay figure${placed === 1 ? '' : 's'} put under ${placed === 1 ? 'its job' : 'their jobs'}`);
     },
   },
   {
