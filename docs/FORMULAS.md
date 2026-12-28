@@ -1202,6 +1202,18 @@ schedules and the names the merchant list knows are not guesses.
     the employer's as the payslip splits them. The rest of its rows count by their own dates.
   - Its job's payslips in the year count on the account (labelled "with its payslips"), even
     before their money arrives.
+  - When the two arrive apart, a `contribution` row of your amount and an `employer-contribution` row of
+    the employer's, both in that time, are the payslip's money.
+  - **Payslips not imported.** With no pension line, a payslip's rise in its year to date also has the money of any
+    payslips missing before it, which the account's own rows can give as well. It counts once only when your
+    `contribution` rows prove to be that money: those since the payslip before (else since the tax year or the job
+    began), up to the pay date, add up to the rise to the penny; or all are of one amount, and one more of it, the
+    payslip's own, makes the rise.
+  - In any other case both count: too much of the allowance can show as used, not too little. So it is with
+    a month missing from the account, a payment of your own among the rows, rows that hold both contributions
+    together, and two jobs paying into one account at the time.
+  - The proof is by amounts, so it can be wrong in one way: payments of your own that add up to the rise, or are
+    each of the payslip's own amount, in an account with no row for the payroll's. They then count as payroll money.
 - **A statement's figures to a day before the year ends** (a summary of the year so far) stand for
   the year up to that day; the account's own money after it (rows by date, payslips by pay date)
   is added.
