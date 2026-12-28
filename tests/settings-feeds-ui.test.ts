@@ -25,20 +25,20 @@ const mod: Record<string, Record<string, unknown>> = {};
 beforeAll(async () => {
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }), location: { origin: 'http://localhost' } });
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined });
-  const files = { market: 'components/MarketData.tsx', feed: 'components/LiveFeed.tsx', models: 'components/ModelsCard.tsx', forms: 'components/AccountForms.tsx', captions: 'components/AccountCaptions.tsx', settings: 'pages/Settings.tsx', categorise: 'pages/Categorise.tsx', earmarks: 'pages/Earmarks.tsx', setAside: 'components/Earmarks.tsx', doer: 'lib/models.ts', data: 'lib/data.tsx', prefs: 'lib/prefs.tsx' };
+  const files = { transactions: 'pages/Transactions.tsx', market: 'components/MarketData.tsx', feed: 'components/LiveFeed.tsx', models: 'components/ModelsCard.tsx', forms: 'components/AccountForms.tsx', captions: 'components/AccountCaptions.tsx', settings: 'pages/Settings.tsx', categorise: 'pages/Categorise.tsx', earmarks: 'pages/Earmarks.tsx', setAside: 'components/Earmarks.tsx', doer: 'lib/models.ts', data: 'lib/data.tsx', prefs: 'lib/prefs.tsx' };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (mod[k] = await web(f))));
 });
 
 const settings = (over: Partial<Settings> = {}): Settings => ({ ...SettingsSchema.parse({}), ...over });
 /** A component as the page first draws it, inside the app's data. */
-function draw(file: string, name: string, props: Record<string, unknown>, data: [unknown[], unknown][] = [], s = settings()): string {
+function draw(file: string, name: string, props: Record<string, unknown>, data: [unknown[], unknown][] = [], s = settings(), path = '/'): string {
   const client = new QueryClient();
   client.setQueryData(['bootstrap'], { accounts: [], categories: [], institutions: [], earmarks: [], settings: s, profile: {} });
   client.setQueryData(['company-accounts'], []);
   for (const [key, value] of data) client.setQueryData(key, value);
   const page: ReactNode = createElement(mod[file]![name] as Any, props);
   const app = createElement(mod.data!.DataProvider as Any, { fallback: 'loading' }, page);
-  return renderToStaticMarkup(createElement(MemoryRouter, null, createElement(QueryClientProvider, { client }, createElement(mod.prefs!.PrefsProvider as Any, null, app))));
+  return renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [path] }, createElement(QueryClientProvider, { client }, createElement(mod.prefs!.PrefsProvider as Any, null, app))));
 }
 const text = (html: string) =>
   pieces(html)
@@ -275,4 +275,13 @@ describe('a value carried forward', () => {
     expect(words({ estimated: true })).toBe('Estimated');
     expect(words({ estimated: false })).toBeUndefined();
   });
+});
+
+it('carries both amount bounds from a Transactions link into the filtered CSV request', () => {
+  const html = draw('transactions', 'default', {}, [], settings(), '/transactions?min=0&max=42.75');
+  const href = html.match(/href="([^"]*export.csv[^"]*)"/)![1]!.replaceAll('&amp;', '&');
+  const query = new URL(href, 'http://localhost').searchParams;
+  expect(query.get('min')).toBe('0');
+  expect(query.get('max')).toBe('42.75');
+  expect(html).toContain('Remove amount limits');
 });
