@@ -807,6 +807,8 @@ its first data; one whose data starts on or before its opening leaves out nothin
 split wherever the set of accounts left out changes. An account opened after the rest only
 leaves out its own days, never the history before it.
 
+- The chart includes both ends of the date range. Between them it samples daily through 120 days,
+  weekly through 800 days and at month-ends for longer spans.
 - The chart marks each stretch's sampled dates as partial ("No data yet for …"), with no total line
   there: the areas show what is known.
 - It draws a history from two sampled dates on which some account has data; otherwise it says
