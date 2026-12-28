@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as fsutil from '../src/server/fsutil';
 import type { PayResponse } from '../src/shared/api';
 import { BalanceEngine } from '../src/server/analytics/balances';
 import { Coverage } from '../src/server/analytics/coverage';
@@ -392,6 +393,43 @@ describe('pay that carries your payroll number', () => {
 });
 
 describe('format v5 migration', () => {
+  it('retries every v4 write with the same jobs, figures and profile as a clean upgrade', async () => {
+    const files = ['employments.json', 'hmrc.jsonl', 'figures.jsonl', 'profile.json', 'meta.json'];
+    const write = fsutil.atomicWrite;
+    const upgrade = async (stopAfter?: string) => {
+      const data = await mkdtemp(path.join(os.tmpdir(), 'finance-v5-write-'));
+      try {
+        await writeFile(path.join(data, 'meta.json'), JSON.stringify({ format: 'finance-data', version: 4, baseCurrency: 'GBP', createdAt: stamp }));
+        await writeFile(path.join(data, 'profile.json'), JSON.stringify({ employers: [{ name: 'North Ltd', payLagMonths: 1 }, { name: 'West Ltd', payLagMonths: 2 }] }));
+        const figures = ['North UK Ltd', 'East Ltd', 'South Ltd'].map((payer, i) => ({ id: 'fig_' + String(i).padStart(16, '0'), kind: 'gross_pay', payer, amount: 100 }));
+        await writeFile(path.join(data, 'figures.jsonl'), figures.map((f) => JSON.stringify(f)).join('\n'));
+        if (stopAfter) {
+          const spy = vi.spyOn(fsutil, 'atomicWrite').mockImplementation(async (file, content, mode) => {
+            await write(file, content, mode);
+            if (path.basename(file) === stopAfter) throw new Error('interrupted');
+          });
+          try {
+            await expect(runMigrations(data, () => undefined)).rejects.toThrow('interrupted');
+          } finally {
+            spy.mockRestore();
+          }
+        }
+        await runMigrations(data, () => undefined);
+        return await Promise.all(files.map((file) => readFile(path.join(data, file), 'utf8')));
+      } finally {
+        await rm(data, { recursive: true, force: true });
+      }
+    };
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const clean = await upgrade();
+      expect(JSON.parse(clean[0]!)).toMatchObject({ employments: [{ id: 'north-uk', payLagMonths: 1 }, { id: 'east' }, { id: 'south' }, { id: 'west', payLagMonths: 2 }] });
+      for (const file of files) expect.soft(await upgrade(file), file).toEqual(clean);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps jobs and pay lags if the v4 upgrade restarts before the version was saved', async () => {
     const data = await mkdtemp(path.join(os.tmpdir(), 'finance-v5-retry-'));
     try {
