@@ -130,3 +130,10 @@ describe('an account with no opening date', () => {
     ]);
   });
 });
+
+it('starts a three-year chart on the requested day and includes each month-end once', () => {
+  const engine = new BalanceEngine(store);
+  const series = (from: string) => estateSeries(store, engine, from, '2029-01-15', 'wrapper').dates;
+  expect(series('2026-01-15').slice(0, 3)).toEqual(['2026-01-15', '2026-01-31', '2026-02-28']);
+  expect(series('2026-01-31').slice(0, 2)).toEqual(['2026-01-31', '2026-02-28']);
+});

@@ -32,6 +32,7 @@ export function sampleDates(from: ISODate, to: ISODate): ISODate[] {
     if (out[0] !== from) out.unshift(from);
     return out;
   }
+  if (from !== endOfMonth(from)) out.push(from);
   for (let d = endOfMonth(from); d < to; d = endOfMonth(addMonths(d, 1))) out.push(d);
   out.push(to);
   return out;
