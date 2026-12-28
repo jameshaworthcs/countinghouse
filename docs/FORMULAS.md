@@ -1728,7 +1728,11 @@ pay", below).
   10 days and the later of the pay date and the period's end + 10 days (`PAY_MATCH_DAYS`). A
   payslip that prints no period (a last one, dated the day you left) is looked for 10 days either
   side of the pay date on HMRC's record of it, when it has one. Each credit is used once, found in
-  these passes over the year's payslips in date order (`pairPay`):
+  the passes below independently for each year (`pairPay`). If two years claim the same
+  credit, prefer the period covering its date, then the nearest payday, then the job named
+  on the credit. The other payslip cannot take a replacement from the following week.
+  A matched credit or advance appears with its payslip. Only unmatched credits appear as
+  pay without a payslip in the year they reached the bank.
   1. one from the job: its text names the job (any name it comes under) or carries your payroll
      number there (5 characters or more, not inside a longer number). First one within £1 of
      *after these*, so no payslip takes another's own payment. Then pay brought forward (before

@@ -969,10 +969,9 @@ export function unexplainedSalary(store: Store, ty: TaxYear, employers: { payer:
   if (employers.some((e) => !payerKey(e.payer))) return [];
   // Any name an employer's figures give it (its P60's, its payslips', HMRC's).
   const keys = [...new Set(employers.flatMap((e) => [e.payer, ...(e.names ?? [])]).map((n) => payerKey(n).slice(0, 8)))].filter((k) => k.length >= 4);
-  // Pay the Pay tab pairs with a payslip, or puts under an employer with payslips, is that employer's.
-  const { periods, others } = pairPay(store, ty);
-  const explained = new Set([...periods.flatMap((p) => [...(p.credit ? [p.credit.id] : []), ...(p.advances ?? []).map((a) => a.t.id)]), ...others.flatMap((o) => (o.employer ? [o.t.id] : []))]);
-  return store.transactions().filter((t) => inYear(t, ty) && t.category === category && t.amount > 0 && !movesDirectorLoan(t, store) && !explained.has(t.id) && !keys.some((k) => payerKey(`${t.description} ${t.payee ?? ''}`).includes(k)));
+  // Only unmatched salary can be extra pay. A payslip in another year can explain this year's credit.
+  const candidates = category === 'salary' ? pairPay(store, ty).others.filter((o) => !o.employer).map((o) => o.t) : store.transactions();
+  return candidates.filter((t) => inYear(t, ty) && t.category === category && t.amount > 0 && !movesDirectorLoan(t, store) && !keys.some((k) => payerKey(`${t.description} ${t.payee ?? ''}`).includes(k)));
 }
 
 const figuresFor = (store: Store, ty: TaxYear, kind: Figure['kind']) => store.figures.filter((f) => f.kind === kind && ofYear(f, ty));

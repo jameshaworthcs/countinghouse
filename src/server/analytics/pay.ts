@@ -7,7 +7,7 @@ import { addDays, diffDays, formatDate, formatMonth, maxDate, today, type ISODat
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import type { Employment, Figure, HmrcRecord, PayslipRecord, Transaction } from '../../shared/schema';
 import { employerCostsOf, jobPayslips, payslipGaps, payslipOf } from './payslips';
-import { taxYearOf, type TaxYear } from '../../shared/uk';
+import { parseTaxYear, taxYearOf, type TaxYear } from '../../shared/uk';
 import { earnedPay } from './earned';
 import type { Store } from '../store';
 import { covers, type Coverage } from './coverage';
@@ -143,17 +143,10 @@ function payslipDetail(store: Store, p: PayPeriod, ty: TaxYear): Pick<PayMonth, 
 /** Nothing to pay into the bank: the deductions read are as much as the pay (a £0 payslip). */
 const nothingDue = (p: PayPeriod) => p.expectedNet !== null && toMinor(p.expectedNet) <= 0;
 
-/**
- * The year's payslips paired with the salary payments that paid them, and the salary payments no
- * payslip explains, each under the job it came from when that is known (FORMULAS.md §17). The Pay
- * tab shows this; the tax band counts pay it puts under a job as that job's.
- */
-export function pairPay(store: Store, ty: TaxYear): { periods: PayPeriod[]; others: { t: Transaction; employer: { key: string; payer: string } | null }[]; salary: Transaction[] } {
-  const payslipFigures = store.figures.filter((f) => f.kind !== 'earned_pay' && isPayslipFigure(store, f) && (f.taxYear === ty.label || (!f.taxYear && inYear(f.periodEnd ?? f.date, ty))));
-  // Pay received: salary credits in the year, plus the days either side of it for pay dates near its
-  // edges, and later ones for pay that is owed.
-  // Money the company lent you back, or a cost of its you paid, is not pay, whatever its category.
-  const salary = store.transactions().filter((t) => t.category === 'salary' && t.amount > 0 && !movesDirectorLoan(t, store) && t.date >= addDays(ty.start, -PAY_MATCH_DAYS));
+// Keep each year's matching passes independent. A missing week must not shift the next year's pay.
+function matchYear(store: Store, ty: TaxYear, payslipFigures: Figure[], credits: Transaction[]): PayPeriod[] {
+  const start = addDays(ty.start, -PAY_MATCH_DAYS);
+  const salary = credits.filter((t) => t.date >= start);
 
   // Payslips: one pay period per job (else employer) and period.
   const byEmployer = new Map<string, { payer: string; names: string[]; payrollNumbers: string[]; employmentId?: string; periods: Map<string, Figure[]> }>();
@@ -250,7 +243,7 @@ export function pairPay(store: Store, ty: TaxYear): { periods: PayPeriod[]; othe
     const start = p.figures[0]!.periodStart ?? p.periodEnd ?? p.payDate!;
     const end = p.payDate ?? p.periodEnd ?? start;
     for (const d of lines) {
-      const t = salary
+      const t = credits
         .filter((x) => !used.has(x.id) && x.date >= addDays(start, -ADVANCE_DAYS) && x.date <= end && toMinor(x.amount) === toMinor(d.amount))
         .sort((a, b) => Number(fromJob(b, p)) - Number(fromJob(a, p)) || b.date.localeCompare(a.date))[0];
       if (!t) continue;
@@ -272,6 +265,58 @@ export function pairPay(store: Store, ty: TaxYear): { periods: PayPeriod[]; othe
     const late = salary.filter((t) => !used.has(t.id) && t.date > p.to && fromJob(t, p) && toMinor(t.amount) === toMinor(p.expectedNet!));
     pair(p, late.sort((a, b) => Number(b.description.toLowerCase().includes(month)) - Number(a.description.toLowerCase().includes(month)) || a.date.localeCompare(b.date))[0]);
   }
+  return periods;
+}
+
+/**
+ * The year's payslips paired with the salary payments that paid them, and the salary payments no
+ * payslip explains, each under the job it came from when that is known (FORMULAS.md §17). The Pay
+ * tab shows this; the tax band counts pay it puts under a job as that job's.
+ */
+export function pairPay(store: Store, ty: TaxYear): { periods: PayPeriod[]; others: { t: Transaction; employer: { key: string; payer: string } | null }[]; salary: Transaction[] } {
+  const salary = store.transactions().filter((t) => t.category === 'salary' && t.amount > 0 && !movesDirectorLoan(t, store));
+  const byYear = new Map<string, Figure[]>();
+  for (const f of store.figures) {
+    if (f.kind === 'earned_pay' || !isPayslipFigure(store, f)) continue;
+    const date = f.periodEnd ?? f.date;
+    const year = f.taxYear ?? (date && taxYearOf(date).label);
+    if (year) (byYear.get(year) ?? byYear.set(year, []).get(year)!).push(f);
+  }
+
+  // Resolve only duplicate claims. A credit inside its pay period beats one spilling past
+  // another period. Otherwise prefer the nearest payday, then the job named on the credit.
+  const used = new Map<string, PayPeriod>();
+  const claim = (p: PayPeriod, t: Transaction) => {
+    const previous = used.get(t.id);
+    if (previous) {
+      const coversDate = (q: PayPeriod) => {
+        const start = q.figures[0]!.periodStart;
+        return start && q.periodEnd && start <= t.date && t.date <= q.periodEnd ? 1 : 0;
+      };
+      const distance = (q: PayPeriod) => Math.abs(diffDays(t.date, q.payDate ?? q.periodEnd!));
+      const preference = coversDate(p) - coversDate(previous) || distance(previous) - distance(p) || Number(fromJob(t, p)) - Number(fromJob(t, previous));
+      if (preference <= 0) return;
+    }
+    used.set(t.id, p);
+  };
+  let periods: PayPeriod[] = [];
+  for (const [label, figures] of byYear) {
+    const year = parseTaxYear(label);
+    if (!year) continue;
+    const matched = matchYear(store, year, figures, salary);
+    if (label === ty.label) periods = matched;
+    for (const p of matched) {
+      if (p.credit) claim(p, p.credit);
+      for (const a of p.advances ?? []) claim(p, a.t);
+    }
+  }
+  for (const p of periods) {
+    if (p.credit && used.get(p.credit.id) !== p) delete p.credit;
+    if (p.advances) {
+      p.advances = p.advances.filter((a) => used.get(a.t.id) === p);
+      if (!p.advances.length) delete p.advances;
+    }
+  }
   // 4. Pay no payslip explains: under the job its text names (or its payroll number), else the one
   //    the same payer paid (the nearest such payment), else under its own name.
   const payersOf = new Map<string, PayPeriod[]>();
@@ -286,7 +331,9 @@ export function pairPay(store: Store, ty: TaxYear): { periods: PayPeriod[]; othe
         payersOf.get(paidBy(t))?.slice().sort((a, b) => Math.abs(diffDays(a.credit!.date, t.date)) - Math.abs(diffDays(b.credit!.date, t.date)))[0];
       return { t, employer: by ? { key: by.key, payer: by.payer } : null };
     });
-  return { periods, others, salary: salary.filter((t) => t.date <= addDays(ty.end, PAY_MATCH_DAYS)) };
+  const from = addDays(ty.start, -PAY_MATCH_DAYS);
+  const to = addDays(ty.end, PAY_MATCH_DAYS);
+  return { periods, others, salary: salary.filter((t) => t.date >= from && t.date <= to) };
 }
 
 /**

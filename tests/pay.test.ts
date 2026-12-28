@@ -4,13 +4,15 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { payByEmployer, unexplainedSalary } from '../src/server/analytics/allowances';
 import { Coverage } from '../src/server/analytics/coverage';
-import { ADVANCE_LINE, fromEmployer, pay } from '../src/server/analytics/pay';
+import { ADVANCE_LINE, fromEmployer, pairPay, pay } from '../src/server/analytics/pay';
 import { figureId, payslipId, transactionId } from '../src/server/ids';
 import { Store } from '../src/server/store';
 import type { Account, Figure, PayslipRecord, Transaction } from '../src/shared/schema';
+import { addDays, addMonths } from '../src/shared/dates';
 import { taxYearOf } from '../src/shared/uk';
 
 const stamp = '2026-01-01T00:00:00+00:00';
@@ -77,6 +79,120 @@ describe('pay month by month', () => {
     const p = pay(store, new Coverage(store), '2026/27', '2026-09-29');
     const oak = p.employers.find((e) => e.payer === 'Oakfield Engineering')!;
     expect(oak.months.map((m) => [m.status, m.payDate, m.paidIn?.amount])).toEqual([['no-payslip', '2026-06-25', 2000]]);
+  });
+});
+
+describe('one bank credit across 5 April', () => {
+  const before = taxYearOf('2026-04-05');
+  const after = taxYearOf('2026-04-06');
+
+  it('keeps a late credit with its March payslip, including a refund, only once', async () => {
+    const march = payslip('2026-03', '2026-04-05', { gross_pay: 900, tax_deducted: -40 }, 'Alder Works');
+    for (const f of march) f.taxYear = before.label;
+    await store.addFigures(march, 'test: March pay');
+    const bank = credit('2026-04-06', 940, 'Group payroll', 'GROUP PAYROLL');
+    await store.addTransactions([bank], 'test: pay after year end');
+    expect(pairPay(store, before).periods[0]?.credit?.id).toBe(bank.id);
+    expect(pairPay(store, after).others.map((o) => o.t.id)).not.toContain(bank.id);
+    expect(unexplainedSalary(store, after, payByEmployer(store, after)).map((t) => t.id)).not.toContain(bank.id);
+  });
+
+  it('keeps back pay with the job owed it when a job started mid-month pays the same amount', async () => {
+    await store.setEmployments([{ id: 'alder', employer: 'Alder Works', aliases: [], payrollNumbers: [], owed: [{ periodEnd: '2026-03-31', markedAt: stamp }], pensionArrangements: [], createdBy: 'owner', createdAt: stamp, updatedAt: stamp }]);
+    const march = payslip('2026-03', '2026-03-31', { gross_pay: 850 }, 'Alder Works');
+    for (const f of march) {
+      f.taxYear = before.label;
+      f.employmentId = 'alder';
+    }
+    const april = payslip('2026-04', '2026-04-30', { gross_pay: 850 }, 'Elm Design');
+    for (const f of april) {
+      f.periodStart = '2026-04-16';
+      f.periodEnd = '2026-04-30';
+    }
+    await store.addFigures([...march, ...april], 'test: back pay and a new job');
+    const late = credit('2026-04-29', 850, 'Alder Works', 'ALDER WORKS MARCH');
+    const current = credit('2026-04-29', 850, 'Elm Design', 'ELM DESIGN');
+    await store.addTransactions([late, current], 'test: both employers paid');
+    expect(pairPay(store, before).periods[0]?.credit?.id).toBe(late.id);
+    const next = pairPay(store, after);
+    expect(next.periods.find((p) => p.payer === 'Elm Design')?.credit?.id).toBe(current.id);
+    expect(next.others.map((o) => o.t.id)).not.toContain(late.id);
+  });
+
+  it('keeps the new job’s payment even when the payroll company names neither job', async () => {
+    const march = payslip('2026-03', '2026-03-31', { gross_pay: 930 }, 'Alder Works');
+    for (const f of march) f.taxYear = before.label;
+    const april = payslip('2026-04', '2026-04-08', { gross_pay: 930 }, 'Elm Design');
+    for (const f of april) f.periodEnd = '2026-04-08';
+    await store.addFigures([...march, ...april], 'test: job change');
+    const bank = credit('2026-04-08', 930, 'Group payroll', 'GROUP PAYROLL');
+    await store.addTransactions([bank], 'test: group payroll');
+    const view = (year: string) => pay(store, new Coverage(store), year, '2026-05-31').employers.flatMap((e) => e.months.map((m) => m.paidIn?.transactionId));
+    expect(view(after.label)).toContain(bank.id);
+    expect(view(before.label)).not.toContain(bank.id);
+    expect(view(after.label)).toContain(bank.id);
+  });
+
+  for (const frequency of ['weekly', 'fortnightly', 'monthly']) {
+    for (const missing of [0, 1, 2]) {
+      it(`keeps the new year's ${frequency} pay with ${missing} missing earlier payments`, async () => {
+        const end = (i: number) => frequency === 'monthly' ? addMonths('2026-04-08', i) : addDays('2026-04-08', i * (frequency === 'weekly' ? 7 : 14));
+        const rows: Transaction[] = [];
+        const figures: Figure[] = [];
+        const expected: string[] = [];
+        for (let i = -5; i <= 6; i++) {
+          const day = end(i);
+          const date = addDays(day, -4);
+          const [f] = payslip(day.slice(0, 7), day, { gross_pay: 380 }, 'Ferry Works');
+          figures.push({ ...f!, periodStart: addDays(end(i - 1), 1), periodEnd: day, taxYear: taxYearOf(day).label });
+          if (i >= -4 && i < -4 + missing) continue;
+          rows.push(credit(date, 380, 'Ferry Works', 'FERRY WORKS'));
+          if (i >= 0) expected.push(date);
+        }
+        await store.addFigures(figures, 'test: regular payslips');
+        await store.addTransactions(rows, 'test: regular pay');
+        const view = (year: string) => pay(store, new Coverage(store), year, '2026-12-31').employers.find((e) => e.payer === 'Ferry Works')!.months.map((m) => m.paidIn?.date);
+        const earlier = view(before.label);
+        expect(view(after.label)).toEqual(expected);
+        expect(earlier.filter((d) => d && expected.includes(d))).toEqual([]);
+      });
+    }
+  }
+
+  it('keeps isolated yearly matches in 300 single-job histories without competing claims', () => {
+    const histories = fc.sample(fc.record({
+      interval: fc.constantFrom(7, 14, 28),
+      payments: fc.array(fc.record({ offset: fc.integer({ min: -4, max: 4 }), missing: fc.boolean(), named: fc.boolean() }), { minLength: 16, maxLength: 16 }),
+    }), { seed: 4231, numRuns: 300 });
+    for (const { interval, payments } of histories) {
+      const rows: Transaction[] = [];
+      const figures = payments.map(({ offset, missing, named }, i) => {
+        const end = addDays(i < 8 ? '2026-03-21' : '2026-04-21', (i < 8 ? i - 7 : i - 8) * interval);
+        const [f] = payslip(end.slice(0, 7), end, { gross_pay: 420 }, 'Ferry Works');
+        const payer = named ? 'Ferry Works' : 'Group Payroll';
+        if (!missing) rows.push(credit(addDays(end, offset), 420, payer, payer));
+        return { ...f!, periodStart: addDays(end, 1 - interval), periodEnd: end, taxYear: taxYearOf(end).label };
+      });
+      const data = (slips: Figure[]): Store => Object.create(store, { figures: { value: slips }, transactions: { value: () => rows } }) as Store;
+      for (const year of [before, after]) {
+        const isolated = pairPay(data(figures.filter((f) => f.taxYear === year.label)), year);
+        const together = pairPay(data(figures), year);
+        expect(together.periods.map((p) => p.credit?.id)).toEqual(isolated.periods.map((p) => p.credit?.id));
+        expect(together.others.map((o) => o.t.id)).toEqual(isolated.others.map((o) => o.t.id));
+      }
+    }
+  });
+
+  it('reserves the named job’s payment before another job can take it by amount', async () => {
+    const march = payslip('2026-03', '2026-04-05', { gross_pay: 930 }, 'Alder Works');
+    for (const f of march) f.taxYear = before.label;
+    const april = payslip('2026-04', '2026-04-10', { gross_pay: 930 }, 'Elm Design');
+    for (const f of april) f.periodEnd = '2026-04-10';
+    await store.addFigures([...march, ...april], 'test: changed jobs');
+    const bank = credit('2026-04-06', 930, 'Elm Design', 'ELM DESIGN');
+    await store.addTransactions([bank], 'test: new job payment');
+    expect(pairPay(store, after).periods.find((p) => p.payer === 'Elm Design')?.credit?.id).toBe(bank.id);
+    expect(pairPay(store, before).periods[0]?.credit).toBeUndefined();
   });
 });
 
@@ -164,6 +280,18 @@ describe('a salary advance a payslip takes back', () => {
     );
   });
   const hollin = () => pay(store, new Coverage(store), '2026/27', '2026-11-28').employers.find((e) => e.employmentId === job)!;
+
+  it('finds a March advance taken back in April without counting it as other pay in March', async () => {
+    const apr = slip('2026-04', '30', 2000, [...usual, { label: 'Salary advance', amount: 460 }], 1160);
+    await store.addFigures(apr.figures, 'test: April pay');
+    await store.upsertRecords('payslips', [apr.record], 'test: April payslip');
+    const early = credit('2026-03-19', 460, 'Hollin Group', 'HOLLIN GROUP');
+    await store.addTransactions([early, credit('2026-04-30', 1160, 'Hollin Ridge', 'HOLLIN RIDGE')], 'test: advance');
+    expect(hollin().months.find((m) => m.periodEnd === '2026-04-30')?.advanced?.map((a) => a.date)).toEqual([early.date]);
+    const march = taxYearOf(early.date);
+    expect(pairPay(store, march).others.map((o) => o.t.id)).not.toContain(early.id);
+    expect(unexplainedSalary(store, march, []).map((t) => t.id)).not.toContain(early.id);
+  });
 
   it('knows a salary advance line from other advances', () => {
     for (const label of ['Salary Advance Deductio', 'Salary advance recovery', 'Pay Adv', 'Advance of salary', 'Advance']) expect(ADVANCE_LINE.test(label)).toBe(true);
