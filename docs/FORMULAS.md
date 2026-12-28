@@ -149,6 +149,11 @@ A figure that adds up rows is in pounds, so each row counts at its currency's ra
   pension, all of which uses your allowance; money set aside (§21), whose pots are made of whole payments;
   matching a row to a document or another row; and lists of rows with their totals (the Transactions page,
   Ask's tools, the To categorise page), which add up the rows they show.
+- Transactions filters include both end dates. Amount limits apply to the absolute value in pounds,
+  including both limits. A payment without a rate cannot match a pound limit. Invalid dates and
+  amounts (including negative limits) in links are ignored independently. Ask takes the absolute
+  value of each numeric limit and rounds it to pence. If a limit exceeds the safe integer range
+  in pence, Ask still applies it but omits the link.
 - Money you move into a joint account, or onto a joint mortgage, leaves the other owner's share of it with
   them, and money out of a joint account into one of yours brings theirs. "Where it went" and the worth split
   (§18) say how much, so their items still add up.

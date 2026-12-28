@@ -27,6 +27,7 @@ validated, git-versioned data in a repository of your own, and shows you the who
   wrapper (cash, ISAs, LISA, investments, pensions, property, debts) or by when you could spend it.
 - **Spending habits.** Where the money goes and how that is changing, regular payments and price
   rises, weekday and time-of-day patterns, top merchants, and plain-English insights.
+  Links to the Transactions page can filter by date and by the size of a payment in pounds. The CSV export uses the same filters.
 - **Projections.** Where your estate value heads if your income, spending and saving carried on,
   with each account growing at its own rate after charges. Shown as a range, not a single line, in
   today's money or future pounds, with a spending slider and a comparison against any past period.

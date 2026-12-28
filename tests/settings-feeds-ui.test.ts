@@ -291,3 +291,17 @@ it('carries both amount bounds from a Transactions link into the filtered CSV re
   expect(query.get('max')).toBe('42.75');
   expect(html).toContain('Remove amount limits');
 });
+
+it.each(['abc', '£5', '1,000', 'NaN', '0x10', '１２', '%205', '5%20', '33.333', '1e2', '-1', 'Infinity', '1e309', '999999999999999', '%20'])('ignores invalid amount limits in Transactions links (%s)', (value) => {
+  const html = draw('transactions', 'default', {}, [], settings(), `/transactions?min=${value}&max=${value}`);
+  expect(html).not.toContain('Remove amount limits');
+  expect(html).not.toMatch(/(min|max)=/);
+});
+
+it('keeps a valid end date and amount when the other bounds are invalid', () => {
+  const html = draw('transactions', 'default', {}, [], settings(), '/transactions?from=2025-02-29&to=2025-03-01&min=abc&max=10');
+  expect(html).not.toContain('2025-02-29');
+  expect(html).toContain('to=2025-03-01');
+  expect(html).toContain('max=10');
+  expect(html).not.toContain('At least');
+});
