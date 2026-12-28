@@ -544,6 +544,54 @@ describe('store, balances and analytics', () => {
     expect(sub!.priceChange).toMatchObject({ from: 10.99, to: 12.99 });
   });
 
+  describe('a bill that comes as several payments on one day', () => {
+    const MONTHS = ['2026-02-10', '2026-03-10', '2026-04-10', '2026-05-10', '2026-06-10', '2026-07-10', '2026-08-10', '2026-09-10'];
+    /** What is found for one payee, from what was paid on the 10th of each month to September. */
+    const found = async (...days: number[][]) => {
+      await store.setCategories(defaultCategories());
+      const rows = days.flatMap((amounts, i) => amounts.map((amount) => tx('current', MONTHS[MONTHS.length - days.length + i]!, -amount, 'EXAMPLE MOBILE', { payee: 'Example Mobile', category: 'phone' })));
+      await store.addTransactions(rows, 'test');
+      const [item, ...others] = detectRecurring(store, '2026-09-20');
+      expect(others).toEqual([]);
+      return { typical: item!.typicalAmount, monthly: item!.monthlyCost, change: item!.priceChange ?? null, count: item!.count };
+    };
+    const times = (n: number, ...amounts: number[]) => Array.from({ length: n }, () => amounts);
+    const steady = (amount: number, count: number) => ({ typical: amount, monthly: amount, change: null, count });
+
+    it('is priced by the day’s total', async () => {
+      expect(await found(...times(8, 12, 18))).toEqual(steady(30, 16));
+    });
+
+    it.each([
+      ['a line taken twice', [12, 18, 18]],
+      ['the whole bill taken twice', [12, 18, 12, 18]],
+      ['something bought the same day', [65, 12, 18]],
+      ['the same, after the bill', [12, 18, 65]],
+    ])('is not changed in price by %s, in the first month or the last', async (_what, odd) => {
+      expect(await found(odd, ...times(7, 12, 18))).toEqual(steady(30, 14 + odd.length));
+      await store.deleteTransactions(store.transactions().map((t) => t.id), 'test');
+      expect(await found(...times(7, 12, 18), odd)).toEqual(steady(30, 14 + odd.length));
+    });
+
+    it('shows a rise as a rise and a fall as a fall, however large', async () => {
+      expect(await found(...times(4, 12, 18), ...times(3, 20, 20))).toMatchObject({ typical: 40, change: { from: 30, to: 40, date: '2026-06-11' } });
+      await store.deleteTransactions(store.transactions().map((t) => t.id), 'test');
+      expect(await found(...times(4, 20, 20), ...times(3, 12, 12))).toMatchObject({ typical: 24, change: { from: 40, to: 24, date: '2026-06-11' } });
+    });
+
+    it('counts a second line from when it was added', async () => {
+      expect(await found(...times(3, 15), ...times(3, 15, 15))).toEqual(steady(30, 9));
+    });
+
+    it('leaves a bill of one payment as it is, with one taken twice or something bought besides', async () => {
+      for (const odd of [[40, 40], [65, 40], [40, 65]]) {
+        expect(await found(odd, ...times(7, 40)), odd.join()).toMatchObject({ typical: 40, monthly: 40 });
+        await store.deleteTransactions(store.transactions().map((t) => t.id), 'test');
+      }
+      expect(await found([40, 40], ...times(7, 40))).toEqual(steady(40, 9));
+    });
+  });
+
   it('follows a subscription moved to another account, and keeps concurrent ones apart', async () => {
     await store.setCategories(defaultCategories());
     await store.setAccounts([...store.accounts, acct('card', 'credit_card')]);

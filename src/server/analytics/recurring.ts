@@ -58,6 +58,28 @@ function charged(store: Store, list: readonly FlowTx[]): number[] | undefined {
   return undefined;
 }
 
+/** One payment, as it is priced: what it was in pounds, and in the currency it was charged in. */
+interface Priced {
+  date: string;
+  minor: number;
+  charged: number;
+}
+
+/**
+ * A bill that comes as several payments on one day (two lines on a phone bill, a payment each) is priced by the
+ * day's total. It is one when the last three days it was paid on had several, as the middle of the three counts.
+ * A day with another number of payments, such as one taken twice, says nothing of its price and is left out.
+ */
+function billTotals(payments: readonly Priced[]): readonly Priced[] {
+  const days = new Map<string, Priced[]>();
+  for (const p of payments) (days.get(p.date) ?? days.set(p.date, []).get(p.date)!).push(p);
+  const usual = median([...days.values()].slice(-3).map((day) => day.length));
+  if (usual < 2) return payments;
+  const whole = [...days.values()].filter((day) => day.length === usual);
+  if (whole.length < RECURRING_RULES.minPayments) return payments;
+  return whole.map((day) => day.reduce((sum, p) => ({ date: p.date, minor: sum.minor + p.minor, charged: sum.charged + p.charged })));
+}
+
 const byDate = (a: FlowTx, b: FlowTx) => (a.t.date < b.t.date ? -1 : a.t.date > b.t.date ? 1 : 0);
 
 /**
@@ -101,10 +123,12 @@ export function detectRecurring(store: Store, on: string = today()): RecurringIt
     if (!cadence) continue;
     const onTime = intervals.filter((iv) => Math.abs(iv - m) <= Math.max(R.minSlackDays, m * R.slack)).length / intervals.length;
     if (onTime < R.minOnTime) continue;
-    const pounds = list.map((f) => f.minor);
+    const inOwnCurrency = charged(store, list);
+    const bills = billTotals(list.map((f, i) => ({ date: f.t.date, minor: f.minor, charged: inOwnCurrency?.[i] ?? f.minor })));
+    const pounds = bills.map((b) => b.minor);
     const typical = median(pounds.slice(-3));
     // Whether it is steady, and whether its price changed, go by what was charged; what it costs, by pounds.
-    const amounts = charged(store, list) ?? pounds;
+    const amounts = bills.map((b) => b.charged);
     const recent = amounts.slice(-3);
     const spread = median(amounts.map((a) => Math.abs(a - median(amounts)))) / Math.max(1, median(amounts));
     if (spread > R.maxSpread && new Set(recent).size > 1) continue;
@@ -116,10 +140,10 @@ export function detectRecurring(store: Store, on: string = today()): RecurringIt
     const lastAmount = amounts[amounts.length - 1]!;
     let priceChange: RecurringItem['priceChange'];
     if (cadence.id !== 'weekly' && Math.abs(lastAmount - firstAmount) / Math.max(1, firstAmount) > R.priceChange && new Set(recent).size === 1) {
-      const changedAt = list.findLast((_, i) => amounts[i] !== lastAmount);
+      const changedAt = bills.findLast((b) => b.charged !== lastAmount);
       // Both in pounds as the last was: the change in price alone.
       const now = pounds[pounds.length - 1]!;
-      priceChange = { from: fromMinor(Math.round((now * firstAmount) / lastAmount)), to: fromMinor(now), date: changedAt ? addDays(changedAt.t.date, 1) : last.t.date };
+      priceChange = { from: fromMinor(Math.round((now * firstAmount) / lastAmount)), to: fromMinor(now), date: changedAt ? addDays(changedAt.date, 1) : last.t.date };
     }
     const payee = last.t.payee ?? cleanPayee(last.t.description);
     out.push({
