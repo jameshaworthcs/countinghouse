@@ -60,6 +60,8 @@ export default function Transactions() {
     transfers: params.get('transfers') ?? undefined,
     tag: params.get('tag') ?? undefined,
     source: params.get('source') ?? undefined,
+    min: params.get('min') || undefined,
+    max: params.get('max') || undefined,
     currency: params.get('currency') ?? undefined,
     sort: params.get('sort') ?? undefined,
     limit: 5000,
@@ -130,7 +132,7 @@ export default function Transactions() {
     parentRef.current?.scrollTo({ top: 0 });
   }, [filters.sort]);
   const secondary = [filters.accounts, filters.categories, filters.direction, filters.transfers].filter(Boolean).length;
-  const active = [filters.accounts, filters.categories, filters.direction, filters.transfers, filters.tag, filters.source, filters.currency, q].some(Boolean);
+  const active = [filters.accounts, filters.categories, filters.direction, filters.transfers, filters.tag, filters.source, filters.currency, filters.min, filters.max, q].some(Boolean);
 
   return (
     <div>
@@ -213,6 +215,21 @@ export default function Transactions() {
         <div className="mb-2 flex items-center gap-1.5 text-[13px] text-ink-3">
           <Tag className="size-3.5" aria-hidden /> Tagged “{filters.tag}”
           <button type="button" className="rounded p-0.5 hover:bg-panel-2 hover:text-ink" onClick={() => set('tag', undefined)} aria-label={`Stop filtering by ${filters.tag}`}>
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+      {(filters.min || filters.max) && (
+        <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[13px] text-ink-3">
+          {filters.min && <>At least <Money value={Number(filters.min)} /></>}
+          {filters.max && <>Up to <Money value={Number(filters.max)} /></>}
+          <button type="button" className="rounded p-0.5 hover:bg-panel-2 hover:text-ink" onClick={() => {
+            const next = new URLSearchParams(params);
+            next.delete('min');
+            next.delete('max');
+            setParams(next, { replace: true });
+            clearSelection();
+          }} aria-label="Remove amount limits">
             <X className="size-3.5" />
           </button>
         </div>
