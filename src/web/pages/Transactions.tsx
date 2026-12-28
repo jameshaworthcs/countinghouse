@@ -54,6 +54,7 @@ export default function Transactions() {
     from,
     to,
     q,
+    ids: params.get('ids') || undefined,
     accounts: params.get('accounts') ?? undefined,
     categories: params.get('categories') ?? undefined,
     direction: params.get('direction') ?? undefined,
@@ -211,6 +212,14 @@ export default function Transactions() {
           </Button>
         )}
       </div>
+      {filters.ids && (
+        <div className="mb-2 flex items-center gap-1.5 text-[13px] text-ink-3">
+          Transactions cited by this insight
+          <button type="button" className="rounded p-0.5 hover:bg-panel-2 hover:text-ink" onClick={() => set('ids', undefined)} aria-label="Remove insight filter">
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
       {filters.tag && (
         <div className="mb-2 flex items-center gap-1.5 text-[13px] text-ink-3">
           <Tag className="size-3.5" aria-hidden /> Tagged “{filters.tag}”
