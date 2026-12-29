@@ -8,6 +8,9 @@ export { formatDate, formatMonth, formatMoney, formatPercent, relativeDays, toda
 
 export const money = (v: number | null | undefined, opts: Parameters<typeof formatMoney>[1] = {}) => (v === null || v === undefined ? '—' : formatMoney(v, opts));
 
+/** A currency's sign on its own, for an empty amount field: "£", "€", "US$". */
+export const currencySign = (currency: string) => formatMoney(0, { currency, decimals: 0 }).replace(/[\d\s]/g, '');
+
 /** A rule's match in words: "the description holds “Tesco”, money out, £5 to £50". */
 export function matchWords(m: Rule['match']): string {
   const field = m.field === 'payee' ? 'the payee' : 'the description';
