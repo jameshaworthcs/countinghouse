@@ -475,8 +475,8 @@ export function TransactionDrawer({ tx, onClose }: { tx: Transaction; onClose: (
 
 const CORRECTION_LABEL = { date: 'Date', amount: 'Amount', description: 'Description' } as const;
 
-function correctionValue(field: keyof typeof CORRECTION_LABEL, v: string | number): string {
-  if (field === 'amount' && typeof v === 'number') return money(v);
+function correctionValue(field: keyof typeof CORRECTION_LABEL, v: string | number, currency: string): string {
+  if (field === 'amount' && typeof v === 'number') return money(v, { currency });
   if (field === 'date' && typeof v === 'string') return formatDate(v);
   return String(v);
 }
@@ -494,7 +494,7 @@ export function OriginalRow({ raw }: { raw: Record<string, string> }) {
 }
 
 /** What you corrected, oldest first: the document's reading is kept alongside your value. */
-function CorrectionTrail({ tx }: { tx: Transaction }) {
+export function CorrectionTrail({ tx }: { tx: Transaction }) {
   return (
     <section>
       <h3 className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-ink">
@@ -503,7 +503,7 @@ function CorrectionTrail({ tx }: { tx: Transaction }) {
       <ul className="flex flex-col gap-1.5 text-[13px] text-ink-2">
         {(tx.corrections ?? []).map((c, i) => (
           <li key={i}>
-            <span className="font-medium text-ink">{CORRECTION_LABEL[c.field]}</span> <PrivateText>{`was ${correctionValue(c.field, c.from)}, now ${correctionValue(c.field, c.to)}`}</PrivateText>
+            <span className="font-medium text-ink">{CORRECTION_LABEL[c.field]}</span> <PrivateText>{`was ${correctionValue(c.field, c.from, tx.currency)}, now ${correctionValue(c.field, c.to, tx.currency)}`}</PrivateText>
             <span className="text-ink-3 tabular-nums"> · {formatDate(c.at.slice(0, 10))}</span>
             {c.note && <div className="text-ink-3"><PrivateText>{c.note}</PrivateText></div>}
           </li>

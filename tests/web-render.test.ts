@@ -15,7 +15,7 @@ const web = (path: string) => {
   const file = `../src/web/${path}`;
   return import(/* @vite-ignore */ file) as Promise<Record<string, Component>>;
 };
-const [{ Meter }, { SignalList }, { PrivateText }, { OriginalRow, TransactionList }, { AmountInput, Checkbox, EmptyState, Money }, { DataProvider }, { PrintedList }, { JobLine }, { EmploymentPages }, { TextCheck }, { descriptionSelects }, { ReducesField }, { PrefsProvider }] = await Promise.all([
+const [{ Meter }, { SignalList }, { PrivateText }, { CorrectionTrail, OriginalRow, TransactionList }, { AmountInput, Checkbox, EmptyState, Money }, { DataProvider }, { PrintedList }, { JobLine }, { EmploymentPages }, { TextCheck }, { descriptionSelects }, { ReducesField }, { PrefsProvider }, { ReceiptsSection, SplitSection }] = await Promise.all([
   web('components/charts/bars'),
   web('components/Intel'),
   web('components/Private'),
@@ -29,6 +29,7 @@ const [{ Meter }, { SignalList }, { PrivateText }, { OriginalRow, TransactionLis
   web('components/CsvMapping'),
   web('components/CompanyLedger'),
   web('lib/prefs'),
+  web('components/SplitReceipts'),
 ]);
 
 const h = (component: Component | undefined, props: Record<string, unknown>, children?: ReactNode) => createElement(component!, props, ...(children === undefined ? [] : [children]));
@@ -36,13 +37,14 @@ const text = (html: string) => html.replace(/<[^>]+>/g, '');
 /** What privacy mode leaves readable: everything outside `.sensitive`. */
 const readable = (html: string) => text(html.replace(/<span class="[^"]*\bsensitive\b[^"]*">[^<]*<\/span>/g, '▒'));
 
-function app(children: ReactNode): string {
+function app(children: ReactNode, answers: [key: string[], answer: unknown][] = []): string {
   const client = new QueryClient();
+  for (const [key, answer] of answers) client.setQueryData(key, answer);
   const accounts = [
     { id: 'euro', name: 'Example euro account', type: 'current', currency: 'EUR', status: 'open' },
     { id: 'main', name: 'Example current account', type: 'current', currency: 'GBP', status: 'open' },
   ];
-  client.setQueryData(['bootstrap'], { accounts, categories: [], institutions: [], earmarks: [] } satisfies Partial<Record<keyof BootstrapResponse, unknown>>);
+  client.setQueryData(['bootstrap'], { accounts, categories: [], institutions: [], earmarks: [], settings: { extraction: { readReceipts: false } } } satisfies Partial<Record<keyof BootstrapResponse, unknown>>);
   client.setQueryData(['company-accounts'], []);
   client.setQueryData(['companies'], []);
   return renderToStaticMarkup(createElement(MemoryRouter, null, createElement(QueryClientProvider, { client }, h(DataProvider, { fallback: 'loading' }, children))));
@@ -55,6 +57,39 @@ describe('the list of transactions', () => {
     expect(text(html)).toContain('-€25.50');
     expect(text(html).match(/-£25\.50/g)).toHaveLength(1);
     expect(readable(html)).not.toMatch(/25\.50/);
+  });
+});
+
+describe('a transaction’s split, receipts and corrections', () => {
+  const tx = (currency: string, over: Partial<Transaction> = {}) => ({ id: 'tx_00000000000000aa', accountId: currency === 'EUR' ? 'euro' : 'main', currency, date: '2026-10-05', amount: -25.5, description: 'EXAMPLE SHOP', source: {}, ...over }) satisfies Partial<Transaction>;
+  const splits = [{ category: 'groceries', amount: -20 }, { category: 'household', amount: -5.5 }];
+  const line = (amount: string) => ({ category: 'groceries', amount, note: '' });
+  const split = (t: unknown, proposal: unknown) => app(h(SplitSection, { tx: t, proposal, onProposalUsed: () => undefined }));
+
+  it.each([
+    ['EUR', '€'],
+    ['USD', 'US$'],
+    ['GBP', '£'],
+  ])('are in its own currency (%s)', (currency, sign) => {
+    const others = ['€', 'US$', '£'].filter((s) => s !== sign);
+    const pages = [
+      [split(tx(currency, { splits }), null), `-${sign}20.00`, `-${sign}5.50`],
+      [split(tx(currency), [line('20.00'), line('')]), `${sign}5.50 left to split`],
+      [split(tx(currency), [line('20.00'), line('6.00')]), `${sign}0.50 more than the payment`],
+      [app(h(CorrectionTrail, { tx: tx(currency, { corrections: [{ field: 'amount', from: -26, to: -25.5, at: '2026-10-06T09:00:00.000Z' }] }) })), `was -${sign}26.00, now -${sign}25.50`],
+      [
+        app(h(ReceiptsSection, { tx: tx(currency), onPropose: () => undefined }), [
+          [['receipts', 'tx_00000000000000aa'], [{ id: 'rct_00000000000000aa', status: 'read', document: { id: 'd1', fileName: 'receipt.png' }, reading: { model: 'example', merchant: 'Example shop', date: null, total: -25.5, lines: [{ description: 'APPLES', amount: -20, category: null }], notes: [] } }]],
+        ]),
+        `total -${sign}25.50`,
+        `-${sign}20.00`,
+      ],
+    ] as const;
+    for (const [html, ...amounts] of pages) {
+      for (const amount of amounts) expect(text(html)).toContain(amount);
+      for (const other of others) expect(html).not.toContain(other);
+    }
+    expect(pages[1][0]).toContain(`placeholder="${sign}"`);
   });
 });
 
