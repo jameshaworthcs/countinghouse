@@ -12,6 +12,11 @@ export function shortHash(...parts: (string | number | undefined)[]): string {
   return sha256(parts.map((p) => String(p ?? '')).join('␟')).slice(0, 16);
 }
 
+/** Whole milliseconds since `started`, a `performance.now()`: never negative, as it is by `Date.now()` when the system clock is set back. */
+export function msSince(started: number): number {
+  return Math.round(performance.now() - started);
+}
+
 export function randomHex(bytes: number): string {
   return randomBytes(bytes).toString('hex');
 }

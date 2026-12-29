@@ -13,6 +13,7 @@ import { spawn } from 'node:child_process';
 import { access, constants, readdir, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { msSince } from '../fsutil';
 import { stopSignal, type TranscriptSink } from '../sessions';
 import { cliEnv } from '../models/env';
 import { normaliseExtraction } from './normalise';
@@ -217,7 +218,7 @@ export async function runClaudeCli(
 
 export async function extractWithClaudeCli(opts: CliOptions): Promise<EngineResult> {
   const args = ['-p', opts.userPrompt, ...lockedDownArgs({ schema: opts.schema, tools: 'Read', model: opts.model, effort: opts.effort, systemPrompt: opts.systemPrompt })];
-  const started = Date.now();
+  const started = performance.now();
   const { result, stderr, stdout, code } = await runClaudeCli(opts.bin, args, {
     cwd: opts.cwd,
     timeoutMs: opts.timeoutMs,
@@ -239,6 +240,6 @@ export async function extractWithClaudeCli(opts: CliOptions): Promise<EngineResu
     ...(notices.length ? { notices } : {}),
     model,
     ...(typeof result.total_cost_usd === 'number' ? { costUsd: result.total_cost_usd } : {}),
-    durationMs: result.duration_ms ?? Date.now() - started,
+    durationMs: result.duration_ms ?? msSince(started),
   };
 }

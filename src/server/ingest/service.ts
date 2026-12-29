@@ -29,7 +29,7 @@ import {
 import { currentActor, runAs } from '../audit';
 import { categoriserFor } from '../categoriser';
 import type { Config } from '../config';
-import { Limiter, Mutex, nowISO, randomHex, sha256 } from '../fsutil';
+import { Limiter, msSince, Mutex, nowISO, randomHex, sha256 } from '../fsutil';
 import { balanceId, documentId, importId, transactionId } from '../ids';
 import { recordInstrumentsFromHoldings } from '../instruments';
 import type { SessionRecord } from '../../shared/sessions';
@@ -750,7 +750,7 @@ export class ImportService extends EventEmitter {
 
   private async process(id: string, runId: string, opts: ProcessOptions): Promise<void> {
     const abort = new AbortController();
-    const started = Date.now();
+    const started = performance.now();
     const record = await this.locks.run(id, () => {
       const r = this.beingRead(id, runId);
       if (r) this.aborts.set(id, abort);
@@ -835,19 +835,19 @@ export class ImportService extends EventEmitter {
         const unread = trades ? left.trades : holdings ? left.holdings : contributions ? left.contributions : [];
         if (unread.length) damage.push(`${unread.length === 1 ? 'A row is' : `${unread.length} rows are`} not here, as ${unread.length === 1 ? 'it' : 'they'} could not be read (${unread.slice(0, 10).join('; ')}): check the file.`);
         if (holdings) {
-          result = { extraction: holdings, warnings: damage, durationMs: Date.now() - started };
+          result = { extraction: holdings, warnings: damage, durationMs: msSince(started) };
           detail = 'holdings export';
         } else if (ledger) {
-          result = { extraction: ledger.extraction, warnings: [...damage, ...ledger.problems], durationMs: Date.now() - started };
+          result = { extraction: ledger.extraction, warnings: [...damage, ...ledger.problems], durationMs: msSince(started) };
           detail = ledger.detail;
         } else if (own) {
-          result = { extraction: own, warnings: damage, durationMs: Date.now() - started };
+          result = { extraction: own, warnings: damage, durationMs: msSince(started) };
           detail = trades ? 'fund trades' : 'contributions summary';
         } else if (match) {
           const layout = withCardSigns(rows, match, goingTo);
           const parsed = parseWithProfile(rows, layout, goingTo);
           const flipped = layout.profile.amountSign !== match.profile.amountSign;
-          result = { extraction: parsed.extraction, warnings: [...(flipped ? [CARD_STYLE_WARNING] : []), ...damage, ...parsed.problems], durationMs: Date.now() - started };
+          result = { extraction: parsed.extraction, warnings: [...(flipped ? [CARD_STYLE_WARNING] : []), ...damage, ...parsed.problems], durationMs: msSince(started) };
           // Signs chosen for you can be changed on the review page, as with columns worked out.
           if (flipped) mapping = { profile: layout.profile, headers: rows[layout.headerIndex]!, sample: rows.slice(layout.headerIndex + 1).filter((r) => r.length >= 2).slice(0, 8), headerIndex: layout.headerIndex };
           detail = match.profile.id;
@@ -859,7 +859,7 @@ export class ImportService extends EventEmitter {
               if (this.beingRead(id, runId) !== record) return;
               record.mapping = { profile: suggestion.profile, headers: suggestion.headers, sample: suggestion.sample, headerIndex: suggestion.headerIndex };
               record.status = 'needs_mapping';
-              record.extraction = { ...record.extraction, engine: 'csv', finishedAt: nowISO(), durationMs: Date.now() - started, warnings: [...(noClaude ? [noClaude] : []), ...damage] };
+              record.extraction = { ...record.extraction, engine: 'csv', finishedAt: nowISO(), durationMs: msSince(started), warnings: [...(noClaude ? [noClaude] : []), ...damage] };
               await this.save(record);
             });
             return;
@@ -874,7 +874,7 @@ export class ImportService extends EventEmitter {
               ...damage,
               ...parsed.problems,
             ],
-            durationMs: Date.now() - started,
+            durationMs: msSince(started),
           };
           mapping = { profile: suggestion.profile, headers: suggestion.headers, sample: suggestion.sample, headerIndex: suggestion.headerIndex };
           detail = 'auto-detected';
@@ -887,23 +887,23 @@ export class ImportService extends EventEmitter {
         }
       } else if (kind === 'ofx') {
         const { text, note } = decodeTextFile(bytes);
-        result = { extraction: parseOfx(text), warnings: note ? [note] : [], durationMs: Date.now() - started };
+        result = { extraction: parseOfx(text), warnings: note ? [note] : [], durationMs: msSince(started) };
         engine = 'ofx';
         engineVersion = OFX_ENGINE_VERSION;
       } else if (kind === 'qif') {
         const { text, note } = decodeTextFile(bytes);
-        result = { extraction: parseQif(text), warnings: note ? [note] : [], durationMs: Date.now() - started };
+        result = { extraction: parseQif(text), warnings: note ? [note] : [], durationMs: msSince(started) };
         engine = 'qif';
         engineVersion = QIF_ENGINE_VERSION;
       } else if (kind === 'santander-txt') {
         const { text, note } = decodeTextFile(bytes);
-        result = { extraction: parseSantanderTxt(text), warnings: note ? [note] : [], durationMs: Date.now() - started };
+        result = { extraction: parseSantanderTxt(text), warnings: note ? [note] : [], durationMs: msSince(started) };
         engine = 'santander-txt';
         engineVersion = SANTANDER_ENGINE_VERSION;
       } else if (kind === 'pdf' && !askedForEngine(opts) && (local = await readTextPdf(this.work.filePath(record.document)))) {
         // Read from its text on this machine. That text is kept, for drafting an empty list's days.
         await this.readPage(record.document, this.work.filePath(record.document));
-        result = { extraction: local.extraction, warnings: [], durationMs: Date.now() - started };
+        result = { extraction: local.extraction, warnings: [], durationMs: msSince(started) };
         engine = local.engine;
         engineVersion = local.engineVersion;
         detail = local.detail;
@@ -928,7 +928,7 @@ export class ImportService extends EventEmitter {
           engine,
           engineVersion,
           finishedAt: nowISO(),
-          durationMs: Date.now() - started,
+          durationMs: msSince(started),
           warnings: result.warnings,
           raw: result.extraction,
           ...(detail ? { detail } : {}),
@@ -955,7 +955,7 @@ export class ImportService extends EventEmitter {
         }
         record.status = 'failed';
         const { waiting: _waiting, ...extraction } = record.extraction;
-        record.extraction = { ...extraction, error: failureInWords(err as NodeJS.ErrnoException), finishedAt: nowISO(), durationMs: Date.now() - started };
+        record.extraction = { ...extraction, error: failureInWords(err as NodeJS.ErrnoException), finishedAt: nowISO(), durationMs: msSince(started) };
         await this.save(record);
       });
     } finally {
