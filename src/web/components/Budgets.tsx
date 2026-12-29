@@ -7,14 +7,12 @@ import type { BudgetLine, BudgetsResponse } from '../../shared/api';
 import { addMonths, formatMonth, monthKey, today } from '../../shared/dates';
 import type { Budget } from '../../shared/schema';
 import { api, qs, useApi, useApiMutation } from '../lib/api';
+import { ALL_SPENDING as ALL, budgetsOf, positiveAmount, type BudgetDraft as Draft } from '../lib/amount-forms';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money } from '../lib/format';
 import { BudgetMeter } from './charts/bars';
 import { PrivateText, usePrivateTitle } from './Private';
 import { Button, Callout, Card, Dialog, EmptyState, Input, Loading, Money, Select, useToast } from './ui';
-
-type Draft = { category: string; monthly: string; notes?: string };
-const ALL = '*';
 
 /** What a line says under its meter: what is left, how far over, or where it is heading. */
 function LineSub({ line: l, complete }: { line: BudgetLine; complete: boolean }) {
@@ -60,7 +58,7 @@ function BudgetEditor({ open, onOpenChange, suggestions }: { open: boolean; onOp
     () =>
       api<Budget[]>('/budgets', {
         method: 'PUT',
-        body: rows.filter((r) => Number(r.monthly) > 0).map((r) => ({ ...(r.category !== ALL ? { category: r.category } : {}), monthly: Math.round(Number(r.monthly) * 100) / 100, ...(r.notes ? { notes: r.notes } : {}) })) as unknown as Record<string, unknown>,
+        body: budgetsOf(rows) as unknown as Record<string, unknown>,
       }),
     {
       onSuccess: () => {
@@ -95,7 +93,7 @@ function BudgetEditor({ open, onOpenChange, suggestions }: { open: boolean; onOp
   );
   const firstFree = [ALL, ...groups.map((g) => g.id)].find((id) => !used.has(id)) ?? ALL;
   const suggestionFor = (category: string) => suggestions.find((s) => (s.category ?? ALL) === category)?.suggested;
-  const invalid = rows.some((r) => !(Number(r.monthly) > 0));
+  const invalid = !budgetsOf(rows);
   return (
     <Dialog
       open={open}
@@ -119,7 +117,7 @@ function BudgetEditor({ open, onOpenChange, suggestions }: { open: boolean; onOp
             <Select value={r.category} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, category: e.target.value } : x)))} aria-label="Budget for">
               {options(r.category)}
             </Select>
-            <Input value={r.monthly} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, monthly: e.target.value } : x)))} inputMode="decimal" placeholder={suggestionFor(r.category) ? String(suggestionFor(r.category)) : '£ a month'} aria-label="Monthly amount" className={cn('sensitive', !(Number(r.monthly) > 0) && 'border-bad')} />
+            <Input value={r.monthly} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, monthly: e.target.value } : x)))} inputMode="decimal" placeholder={suggestionFor(r.category) ? String(suggestionFor(r.category)) : '£ a month'} aria-label="Monthly amount" className={cn('sensitive', !positiveAmount(r.monthly) && 'border-bad')} />
             <button className="rounded p-1.5 text-ink-3 hover:bg-panel-2" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label="Remove budget">
               <Trash2 className="size-4" />
             </button>

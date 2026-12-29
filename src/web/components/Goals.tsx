@@ -10,6 +10,7 @@ import { formatMonth } from '../../shared/dates';
 import { GOAL_KINDS } from '../../shared/enums';
 import type { Account, Goal } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
+import { goalAmountsOf, goalErrorsOf, type GoalDraft as Draft } from '../lib/amount-forms';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money, pct } from '../lib/format';
 import { PrivateText, usePrivateTitle } from './Private';
@@ -118,8 +119,6 @@ function GoalRow({ g, full }: { g: GoalProgress; full: boolean }) {
   );
 }
 
-type Draft = { id: string; name: string; kind: (typeof GOAL_KINDS)[number]; amount: string; months: string; price: string; date: string; accountIds: string[]; notes: string; createdAt?: string };
-
 function toDraft(g: Goal): Draft {
   return { id: g.id, name: g.name, kind: g.kind ?? 'savings', amount: g.targetAmount !== undefined ? String(g.targetAmount) : '', months: g.months !== undefined ? String(g.months) : '', price: g.propertyPrice !== undefined ? String(g.propertyPrice) : '', date: g.targetDate ?? '', accountIds: g.accountIds, notes: g.notes ?? '', createdAt: g.createdAt };
 }
@@ -160,9 +159,7 @@ function GoalEditor({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
           name: r.name.trim() || KIND_LABEL[r.kind],
           kind: r.kind,
           accountIds: r.accountIds,
-          ...(r.kind !== 'emergency-fund' && r.amount ? { targetAmount: Math.round(Number(r.amount) * 100) / 100 } : {}),
-          ...(r.kind === 'emergency-fund' && r.months ? { months: Number(r.months) } : {}),
-          ...(r.kind === 'home-deposit' && r.price ? { propertyPrice: Math.round(Number(r.price) * 100) / 100 } : {}),
+          ...goalAmountsOf(r),
           ...(r.date ? { targetDate: r.date } : {}),
           ...(r.notes.trim() ? { notes: r.notes.trim() } : {}),
           ...(r.createdAt ? { createdAt: r.createdAt } : {}),
@@ -179,7 +176,7 @@ function GoalEditor({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
     const taken = rows.map((r) => r.id);
     setRows([...rows, { id: slugify(`goal ${rows.length + 1}`, taken), name: '', kind: 'savings', amount: '', months: '6', price: '', date: '', accountIds: [], notes: '' }]);
   };
-  const invalid = rows.some((r) => (r.kind === 'emergency-fund' ? !(Number(r.months) >= 1) : !(Number(r.amount) > 0)));
+  const invalid = rows.some((r) => !goalAmountsOf(r));
   return (
     <Dialog
       open={open}
@@ -225,7 +222,7 @@ function GoalEditor({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
                   <Input value={r.months} onChange={(e) => set(i, { months: e.target.value })} inputMode="decimal" />
                 </Field>
               ) : (
-                <Field label="Amount">
+                <Field label="Amount" error={goalErrorsOf(r).amount}>
                   <AmountInput value={r.amount} onText={(amount) => set(i, { amount })} placeholder="£" />
                 </Field>
               )}
@@ -233,7 +230,7 @@ function GoalEditor({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
                 <Input type="date" value={r.date} onChange={(e) => set(i, { date: e.target.value })} />
               </Field>
               {r.kind === 'home-deposit' && (
-                <Field label="Home’s price (optional)" hint="For the LISA’s price cap">
+                <Field label="Home’s price (optional)" hint="For the LISA’s price cap" error={goalErrorsOf(r).price}>
                   <AmountInput value={r.price} onText={(price) => set(i, { price })} placeholder="£" />
                 </Field>
               )}
