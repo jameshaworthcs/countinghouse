@@ -68,6 +68,7 @@ export function taxDocuments(store: Store, label?: string, now: ISODate = today(
       const list = y.sources[kind];
       return list?.length ? [{ kind, label: PAY_LABELS[kind], chosen: view(list[0]!), others: list.slice(1).map(view) }] : [];
     });
+    if (y.postgraduateLoan) values.push({ kind: 'student_loan_deducted', label: 'Postgraduate loan', chosen: view(y.postgraduateLoan[0]!), others: y.postgraduateLoan.slice(1).map(view) });
     // Pension on its payslips: the year to date when they were read in full, else the payslips added up.
     if (y.employmentId) {
       for (const kind of ['pension_contribution_employee', 'pension_contribution_employer'] as const) {

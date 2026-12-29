@@ -24,6 +24,7 @@ import type { BalanceEngine } from './balances';
 import { cgtLossBoxes, cgtYear, disposalTraces, MISSING_SALE_PROBLEMS, PLATFORM_GAINS, platformGains, PROCEEDS_PROBLEMS } from './cgt';
 import { dividendBoxes, foreignDividends } from './foreign-dividends';
 import { figureAccount, myFigureGbp, myRowPounds, mySumFiguresGbp, mySumGbp, rowPounds, sumFiguresGbp, sumGbp, unconverted } from './fx';
+import { childBenefitOf } from './child-benefit';
 import { employerYears, figureInYear, jobSlug, payerKey, type EmployerYear, type PaySource } from './sources';
 import { ownerStatusOf } from './selfassessment';
 import { leftOutText, notInBox, rateKey, ratesOf, rateText, taxCurrencies } from './tax-currencies';
@@ -162,7 +163,8 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const isYes = (v: Value | undefined) => v === true;
 
   // ─── Employment (SA102), one page per job ──────────────────────────────────────────────────
-  const jobs = employerYears(store, ty).filter((e) => e.chosen.gross_pay || e.chosen.tax_deducted);
+  const years = employerYears(store, ty);
+  const jobs = years.filter((e) => e.chosen.gross_pay || e.chosen.tax_deducted);
   ask(Q.employment, 'Were you an employee, director, office holder or agency worker in the year?', {
     coverage: 'covered',
     ...(jobs.length ? { inferred: { answer: true, why: `${jobs.length} ${jobs.length === 1 ? 'job has' : 'jobs have'} pay in your records for the year` } } : {}),
@@ -189,14 +191,13 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const companies = store.companies;
   const dividends = dividendsOf(store, ty);
   const dividendLines = dividends.lines;
-  const sa102Inputs: { key: string; pay: number; income: number; slEarned: number; tax: number; studentLoan: number }[] = [];
+  const sa102Inputs: { key: string; pay: number; income: number; slEarned: number; tax: number }[] = [];
   for (const job of jobs) {
     const slug = jobSlug(job.key);
     const base = `SA102:${slug}`;
     const page = newPage(forms, 'SA102', job.payer || 'An employer', base);
     const p = job.chosen.gross_pay;
     const t = job.chosen.tax_deducted;
-    const sl = job.chosen.student_loan_deducted;
     const company = companies.find((c) => (job.employmentId && c.employmentId === job.employmentId) || payerKey(c.name) === payerKey(job.payer));
     const so = (s: PaySource | undefined) => (s && !s.final ? `${describe(s)}: not the whole year yet. Its P60 (or a P45 for a job you left) gives the figure to enter.` : undefined);
     const pay = box(page, '1', {
@@ -278,7 +279,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     const expenseGroup = ceilPounds(expenses);
     const income = payGroup + benefitGroup - Math.min(floorPounds(toMinor(payV) + toMinor(tipsV) + benefits), expenseGroup);
     const slEarned = floorPounds(toMinor(payV) + toMinor(tipsV) + slBenefits - payrolled) - expenseGroup;
-    sa102Inputs.push({ key: base, income: fromMinor(income), slEarned: fromMinor(slEarned), tax: typeof tax === 'number' ? tax : 0, studentLoan: sl ? sl.amount : 0, pay: payV });
+    sa102Inputs.push({ key: base, income: fromMinor(income), slEarned: fromMinor(slEarned), tax: typeof tax === 'number' ? tax : 0, pay: payV });
     pages.push(page);
   }
 
@@ -417,32 +418,35 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   // ─── Student loans, Child Benefit, Marriage Allowance (TR 5) ───────────────────────────────
   const tr5 = newPage(forms, 'TR5');
   const hasLoanAccount = store.accounts.some((a) => a.type === 'student_loan');
-  const slDeducted = sa102Inputs.reduce((s, j) => s + toMinor(j.studentLoan), 0);
+  // Every job's, one with no pay in your records too.
+  const slDeducted = years.reduce((s, y) => s + toMinor(y.chosen.student_loan_deducted?.amount ?? 0), 0);
+  const postgraduate = years.flatMap((y) => (y.postgraduateLoan ? [y.postgraduateLoan[0]!] : []));
+  const loansTogether = years.some((y) => y.loansTogether);
+  // A P60 can print nil: only an amount taken says that repayments were due.
+  const postgraduateTaken = postgraduate.some((s) => s.amount > 0 || s.figures.some((f) => f.amount > 0));
+  const partYear = (list: (PaySource | undefined)[]) => (list.some((s) => s && !s.final) ? 'Not the whole year yet: each job’s P60 (or the last payslip of a job you left) gives the figure to enter.' : undefined);
   const slQ = ask(Q.studentLoan, 'Had Student Loans Company told you your repayments were due before 6 April? Which plan?', {
     coverage: 'covered',
     ...(!hasLoanAccount && slDeducted === 0 ? { inferred: { answer: 'none', why: 'No student loan in your records' } } : {}),
     help: `${slDeducted > 0 ? `Your employers took ${formatMoney(fromMinor(slDeducted))} of student loan repayments off your pay, so repayments were due: choose your plan. ` : ''}${params.studentLoan?.plan5 === null ? `Plan 5 loans (courses from August 2023) have no repayments due for ${ty.label}.` : ''}`,
   });
   const plans: StudentLoanPlan[] = typeof slQ === 'string' && /^plan[1245]$/.test(slQ) && !(slQ === 'plan5' && params.studentLoan?.plan5 === null) ? [slQ as StudentLoanPlan] : [];
-  const pgQ = ask(Q.postgraduate, 'Did you have a Postgraduate Loan with repayments due before 6 April?', { coverage: 'covered', ...(!hasLoanAccount ? { inferred: { answer: false, why: 'No student loan in your records' } } : {}) });
+  const pgQ = ask(Q.postgraduate, 'Did you have a Postgraduate Loan with repayments due before 6 April?', { coverage: 'covered', ...(postgraduateTaken ? { inferred: { answer: true, why: 'Repayments were taken off your pay' } } : !hasLoanAccount ? { inferred: { answer: false, why: 'No student loan in your records' } } : {}) });
   if (isYes(pgQ)) plans.push('postgraduate');
   box(tr5, 'SL1', { records: plans.length ? true : null, basis: plans.length ? `Repayments were due (${plans.map(planLabel).join(', ')})` : 'Leave blank: no repayments were due before 6 April' });
-  const slBox = plans.some((x) => x !== 'postgraduate') || slDeducted > 0 ? num(box(tr5, 'SL2', { ...whole(fromMinor(slDeducted), 'student-loan'), trace: jobs.flatMap((j) => (j.chosen.student_loan_deducted ? sourceTrace(store, j.chosen.student_loan_deducted, 'student loan') : [])), basis: 'Taken off your pay: from each job’s P60 or payslips', editable: true })) : 0;
-  const pgBox = isYes(pgQ) ? num(box(tr5, 'SL3', { editable: true, required: true, basis: 'Postgraduate Loan repayments taken off your pay (P60)' })) : 0;
+  const slBox = plans.some((x) => x !== 'postgraduate') || slDeducted > 0 ? num(box(tr5, 'SL2', { ...whole(fromMinor(slDeducted), 'student-loan', [loansTogether && 'Payslips here take a Postgraduate Loan too, which may be in this figure: the P60 gives each, and that one goes in the box below.', partYear(years.map((y) => y.chosen.student_loan_deducted))].filter(Boolean).join(' ') || undefined), trace: years.flatMap((j) => (j.chosen.student_loan_deducted ? sourceTrace(store, j.chosen.student_loan_deducted, 'student loan') : [])), basis: 'Taken off your pay: from each job’s P60 or payslips', editable: true })) : 0;
+  const pgBox = isYes(pgQ) || postgraduateTaken ? num(box(tr5, 'SL3', { ...whole(postgraduate.length ? fromMinor(postgraduate.reduce((x, s) => x + toMinor(s.amount), 0)) : undefined, 'postgraduate-loan', partYear(postgraduate)), trace: postgraduate.flatMap((s) => sourceTrace(store, s, 'Postgraduate Loan')), editable: true, required: true, basis: 'Postgraduate Loan repayments taken off your pay (P60)' })) : 0;
 
-  const cbTx = store.transactions().filter((t) => inYear(t.date, ty) && t.amount > 0 && /CHILD BENEFIT/i.test(t.description));
-  const cbFigures = store.figures.filter((f) => f.kind === 'child_benefit' && figureInYear(f, ty));
+  const benefit = childBenefitOf(store, ty);
   const cbQ = ask(Q.childBenefit, 'Did you or a partner get Child Benefit in the year, with your income the higher of the two?', {
     coverage: 'covered',
-    ...(cbTx.length || cbFigures.length ? { inferred: { answer: true, why: 'Child Benefit payments are in your records: say No if your partner’s income was higher' } } : {}),
+    ...(benefit.rows.length || benefit.figures.length ? { inferred: { answer: true, why: 'Child Benefit payments are in your records: say No if your partner’s income was higher' } } : {}),
     help: `The charge applies only to the partner with the higher income, once it is over ${formatMoney(params.hicbc.threshold, { decimals: 0 })} (also when someone else claims for a child living with you and pays you for its upkeep).`,
   });
   let childBenefit = 0;
   if (isYes(cbQ)) {
     const cbWeeks = childBenefitWeeks(ty);
-    // A document's figure for the year, else the payments: never both, which would count it twice.
-    const recorded = cbFigures.length ? fromMinor(sumFiguresGbp(store, cbFigures)) : fromMinor(sumGbp(store, cbTx));
-    childBenefit = num(box(tr5, 'CB1', { records: recorded || undefined, trace: cbFigures.length ? figureTrace(store, cbFigures) : cbTx.map((t) => txTrace(t, rowPounds(store, t))), basis: `Child Benefit for the weeks whose Monday falls in the year (${formatDate(cbWeeks.from, { year: true })} to ${formatDate(cbWeeks.to, { year: true })}), yours and your partner’s`, editable: true, required: true, nil: 'refused', check: recorded ? 'Payments in your records: check they are the year’s weeks, not arrears for an earlier year' : undefined }));
+    childBenefit = num(box(tr5, 'CB1', { records: benefit.amount || undefined, trace: [...figureTrace(store, benefit.figures), ...benefit.rows.map((t) => txTrace(t, rowPounds(store, t)))], basis: `Child Benefit for the weeks whose Monday falls in the year (${formatDate(cbWeeks.from, { year: true })} to ${formatDate(cbWeeks.to, { year: true })}), yours and your partner’s`, editable: true, required: true, nil: 'refused', check: benefit.amount ? 'Payments in your records: check they are the year’s weeks, not arrears for an earlier year' : undefined }));
     box(tr5, 'CB2', { editable: true, required: true });
     box(tr5, 'CB3', { editable: true });
   }
@@ -867,7 +871,7 @@ function describe(s: PaySource): string {
   if (s.kind === 'year') return 'A document for the whole year';
   if (s.kind === 'payslips') return `${s.label}`;
   if (s.records) return `HMRC’s record of its payments to ${formatDate(s.asOf)}${s.final ? ' (the job has ended)' : ''}`;
-  if (s.payslipId) return `The year to date on its payslip of ${formatDate(s.asOf)}${s.final ? ' (the job has ended)' : ''}`;
+  if (s.payslipId) return `The year to date on its payslip of ${formatDate(s.payslip?.date ?? s.asOf)}${s.later ? `, and ${s.later.length} payslip${s.later.length === 1 ? '' : 's'} after it` : ''}${s.final ? ' (the job has ended)' : ''}`;
   return `A document ${s.label}${s.final ? ' (the job has ended)' : ''}`;
 }
 
@@ -875,7 +879,8 @@ function sourceTrace(store: Store, s: PaySource, what: string): ReturnTrace[] {
   return [
     ...figureTrace(store, s.figures),
     ...(s.records ?? []).map((r) => ({ label: `HMRC’s record of a payment: ${what}`, amount: what === 'tax' ? r.tax : r.taxablePay, date: r.payDate, ref: { type: 'hmrc' as const, id: r.id } })),
-    ...(s.payslipId ? [{ label: `Payslip: ${what} for the year to date`, amount: s.amount, date: s.asOf, ref: { type: 'payslip' as const, id: s.payslipId } }] : []),
+    ...(s.payslipId ? [{ label: `Payslip: ${what} for the year to date`, amount: s.payslip?.amount ?? s.amount, date: s.payslip?.date ?? s.asOf, ref: { type: 'payslip' as const, id: s.payslipId } }] : []),
+    ...(s.later ?? []).map((f) => ({ label: `Payslip after it: ${what}`, amount: f.amount, date: f.date ?? f.periodEnd ?? s.asOf, ref: { type: 'figure' as const, id: f.id } })),
   ];
 }
 

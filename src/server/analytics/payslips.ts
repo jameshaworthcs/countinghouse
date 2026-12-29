@@ -97,18 +97,38 @@ export function ytdOf(p: PayslipRecord, kind: Figure['kind']): number | undefine
   return undefined;
 }
 
+export interface YearSoFar {
+  amount: number;
+  asOf: string;
+  payslip: PayslipRecord;
+  printed: number;
+  later: Figure[];
+}
+
+/** A job's year so far of a figure kind by the payroll's own count (`countedSoFar`). */
+export function yearSoFar(store: Store, employmentId: string, ty: TaxYear, kind: Figure['kind'], payslipFigures: Figure[]): YearSoFar | undefined {
+  return countedSoFar(store, jobPayslips(store, employmentId, ty), kind, payslipFigures.filter((f) => f.employmentId === employmentId));
+}
+
 /**
- * A job's year so far of a figure kind by the payroll's own count: the year to date on its latest
- * payslip that prints it, plus that kind's figures from payslips paid after it that have no record
- * (a scan read by Claude). Undefined when no payslip prints it.
+ * The year to date on the latest of one employer's payslips (oldest first) that prints it, plus that
+ * kind's figures from its payslips paid after that one, which are given apart (`later`): one with no
+ * record (a scan read by a model), or whose record does not print it. Undefined when no payslip prints it.
  */
-export function yearSoFar(store: Store, employmentId: string, ty: TaxYear, kind: Figure['kind'], payslipFigures: Figure[]): { amount: number; asOf: string; payslip: PayslipRecord } | undefined {
-  const latest = jobPayslips(store, employmentId, ty)
-    .filter((p) => ytdOf(p, kind) !== undefined)
-    .at(-1);
+export function countedSoFar(store: Store, slips: PayslipRecord[], kind: Figure['kind'], payslipFigures: Figure[]): YearSoFar | undefined {
+  const latest = slips.filter((p) => ytdOf(p, kind) !== undefined).at(-1);
   if (!latest) return undefined;
-  const later = payslipFigures.filter((f) => f.employmentId === employmentId && f.kind === kind && (f.date ?? f.periodEnd ?? '') > latest.payDate && !payslipOf(store, [f]));
-  const amount = fromMinor(toMinor(ytdOf(latest, kind)!) + later.reduce((x, f) => x + toMinor(f.amount), 0));
-  const asOf = [latest.payDate, ...later.map((f) => f.date ?? f.periodEnd ?? '')].sort().at(-1)!;
-  return { amount, asOf, payslip: latest };
+  const paidOn = (f: Figure) => payslipOf(store, [f])?.payDate ?? f.date ?? f.periodEnd ?? '';
+  const after = payslipFigures.filter((f) => f.kind === kind && paidOn(f) > latest.payDate);
+  // A year to date of taxable pay goes on in taxable pay, where the later payslip prints it: its figure is its gross.
+  const taxable = (f: Figure): number | undefined => {
+    if (kind !== 'gross_pay' || latest.yearToDate.taxable === undefined) return undefined;
+    const slip = payslipOf(store, [f]);
+    return slip && after.filter((x) => payslipOf(store, [x]) === slip).length === 1 ? slip.totals.taxable : undefined;
+  };
+  const later = after.map((f) => ({ ...f, amount: taxable(f) ?? f.amount }));
+  const printed = ytdOf(latest, kind)!;
+  const amount = fromMinor(toMinor(printed) + later.reduce((x, f) => x + toMinor(f.amount), 0));
+  const asOf = [latest.payDate, ...later.map(paidOn)].sort().at(-1)!;
+  return { amount, asOf, payslip: latest, printed, later };
 }

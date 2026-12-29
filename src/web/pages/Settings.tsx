@@ -866,7 +866,7 @@ function TaxDocuments() {
                   </thead>
                   <tbody>
                     {job.values.map((v) => (
-                      <tr key={v.kind}>
+                      <tr key={`${v.kind}:${v.label}`}>
                         <td className={cn(tableClasses.td, 'align-top sm:whitespace-nowrap')}>
                           {v.label}
                           {/* On a phone the amount goes under what it is. */}

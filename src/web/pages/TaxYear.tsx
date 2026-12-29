@@ -401,6 +401,7 @@ export function EmploymentPages({ sa }: { sa: SelfAssessmentResponse }) {
                 ['Pay', e.pay !== null ? <Money value={e.pay} /> : '—'],
                 ['UK tax taken off', e.tax !== null ? <Money value={e.tax} /> : 'Not known'],
                 ...(e.studentLoan !== null ? ([['Student loan deducted', <Money value={e.studentLoan} />]] as [string, React.ReactNode][]) : []),
+                ...(e.postgraduateLoan !== undefined ? ([['Postgraduate loan deducted', <Money value={e.postgraduateLoan} />]] as [string, React.ReactNode][]) : []),
                 ['From', e.basis],
               ]}
             />
