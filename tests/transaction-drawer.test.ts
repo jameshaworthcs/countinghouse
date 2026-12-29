@@ -103,11 +103,22 @@ const BOOT = {
     { id: 'living', name: 'Living', kind: 'expense' },
     { id: 'groceries', name: 'Groceries', kind: 'expense', parentId: 'living' },
     { id: 'household', name: 'Household', kind: 'expense', parentId: 'living' },
+    { id: 'gifts', name: 'Gifts', kind: 'expense', parentId: 'living' },
   ],
   institutions: [],
   earmarks: [],
   settings: { extraction: { readReceipts: false } },
 };
+/** A receipt for the payment, read: £15 of its £25.50 on groceries, unless the lines say otherwise. */
+const receipt = (lines: [category: string, amount: number][] = [['groceries', -15], ['household', -8], ['gifts', -2.5]]) => ({
+  id: 'rct_00000000000000c3',
+  transactionId: PAYMENT.id,
+  document: { id: 'doc_00000000000000d4', fileName: 'receipt.png' },
+  status: 'read',
+  reading: { engine: 'claude-cli', model: 'example', merchant: 'Example Shop', date: null, total: 25.5, notes: [], lines: lines.map(([category, amount]) => ({ description: `Example ${category}`, amount, category })) },
+});
+/** The payment's receipts, as the server has them. */
+let receipts: Props[];
 /** The payment as the server has it, and each change it was sent. */
 let stored: Props;
 let sent: Props[];
@@ -125,6 +136,7 @@ function answer(url: string, init: { method?: string; body?: string } = {}): Pro
     stored = Object.fromEntries(Object.entries({ ...stored, ...change }).filter(([, v]) => v !== null));
     body = stored;
   } else if (url.includes('/bootstrap')) body = BOOT;
+  else if (url.includes('/receipts?')) body = receipts;
   else if (url.includes('/similar')) body = { count: 0, differentCategory: 0, suggestedMatch: 'Example Shop' };
   return Promise.resolve(Response.json(body));
 }
@@ -145,6 +157,7 @@ afterAll(() => {
 });
 beforeEach(() => {
   stored = { ...PAYMENT };
+  receipts = [];
   sent = [];
   sentTo = [];
 });
@@ -168,13 +181,16 @@ async function mount(what: ReactNode) {
   const draw = (el: ReactNode) => settled(() => app.render(h(MemoryRouter, null, h(QueryClientProvider, { client }, h(Prefs, null, h(Toasts, null, h(Data, { fallback: 'Loading' }, el)))))));
   await draw(what);
   const find = (what: (n: FakeNode) => boolean) => root.all().find(what);
-  const button = (words: string) => find((n) => n.nodeName === 'BUTTON' && n.textContent.includes(words));
+  /** A button by its words, or by its label when it has none. */
+  const button = (words: string) => find((n) => n.nodeName === 'BUTTON' && (n.textContent.includes(words) || n.props['aria-label'] === words));
   const event = { preventDefault: () => undefined };
   return {
     draw,
     /** What the form's own fields hold: payee, category, notes and tags. */
     fields: () => find((n) => n.nodeName === 'FORM')!.all().filter((n) => ['INPUT', 'SELECT', 'TEXTAREA'].includes(n.nodeName)).map((n) => n.props.value),
     type: (words: string) => settled(() => (find((n) => n.nodeName === 'TEXTAREA')!.props.onChange as (e: unknown) => void)({ target: { value: words } })),
+    /** The amounts of the split's lines, as they stand. */
+    amounts: () => root.all().filter((n) => n.nodeName === 'INPUT' && String(n.props['aria-label']).startsWith('Amount of line')).map((n) => n.props.value),
     text: () => root.textContent,
     offers: (words: string) => button(words) !== undefined,
     press: (words: string) => settled(() => (button(words)!.props.onClick as (e: unknown) => void)(event)),
@@ -218,6 +234,45 @@ it('shows a split once it is saved, and takes it away once it is removed', async
   expect(stored.splits).toBeUndefined();
   expect(drawer.offers('Remove the split')).toBe(false);
   expect(drawer.offers('Split this payment')).toBe(true);
+});
+
+it('takes a line off a split proposed from a receipt, and puts what is left on the last one', async () => {
+  receipts = [receipt()];
+  const drawer = await open();
+  await drawer.press('Use as a split');
+  expect(drawer.amounts()).toEqual(['15.00', '8.00', '2.50']);
+  await drawer.press('Remove line 3');
+  expect(drawer.amounts()).toEqual(['15.00', '8.00']);
+  expect(drawer.text()).toContain('£2.50 left to split');
+  await drawer.press('Put the rest on the last line');
+  expect(drawer.amounts()).toEqual(['15.00', '10.50']);
+  await drawer.press('Save the split');
+  expect(sent).toEqual([{ splits: [{ category: 'groceries', amount: -15 }, { category: 'household', amount: -10.5 }] }]);
+});
+
+it('adds a line to a split proposed from a receipt that is all in one category', async () => {
+  receipts = [receipt([['groceries', -25.5]])];
+  const drawer = await open();
+  await drawer.press('Use as a split');
+  expect(drawer.amounts()).toEqual(['25.50']);
+  await drawer.press('Line');
+  expect(drawer.amounts()).toEqual(['25.50', '']);
+  await drawer.fill('Amount of line 1', '20');
+  await drawer.fill('Category of line 2', 'gifts');
+  await drawer.press('Put the rest on the last line');
+  await drawer.press('Save the split');
+  expect(sent).toEqual([{ splits: [{ category: 'groceries', amount: -20 }, { category: 'gifts', amount: -5.5 }] }]);
+});
+
+it('goes back to the receipt’s own lines when they are used again after a change', async () => {
+  receipts = [receipt()];
+  const drawer = await open();
+  await drawer.press('Use as a split');
+  await drawer.press('Remove line 1');
+  await drawer.press('Use as a split');
+  expect(drawer.amounts()).toEqual(['15.00', '8.00', '2.50']);
+  await drawer.press('Cancel');
+  expect(drawer.amounts()).toEqual([]);
 });
 
 it('starts afresh when it is given another payment, even after a save', async () => {

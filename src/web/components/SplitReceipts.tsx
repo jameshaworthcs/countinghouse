@@ -40,11 +40,12 @@ export function SplitSection({ tx, proposal, onProposalUsed, onSaved }: { tx: Tr
     },
   );
   if (tx.transferGroup) return null;
-  const set = (i: number, patch: Partial<Line>) => {
-    const next = (lines ?? []).map((l, j) => (j === i ? { ...l, ...patch } : l));
+  /** Any change to the lines makes them yours: a proposal shows in place of them until it is used. */
+  const change = (next: Line[]) => {
     if (proposal) onProposalUsed();
     setEditing(next);
   };
+  const set = (i: number, patch: Partial<Line>) => change((lines ?? []).map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const valid = lines && lines.length >= 2 && left === 0 && lines.every((l) => l.category && (parseAmount(l.amount) ?? 0) > 0);
   return (
     <section>
@@ -86,7 +87,7 @@ export function SplitSection({ tx, proposal, onProposalUsed, onSaved }: { tx: Tr
             <div key={i} className="grid grid-cols-[1fr_6.5rem_auto] items-center gap-2">
               <CategorySelect value={l.category} onChange={(v) => set(i, { category: v })} placeholder="Category…" ariaLabel={`Category of line ${i + 1}`} />
               <AmountInput value={l.amount} onText={(amount) => set(i, { amount })} placeholder={currencySign(tx.currency)} aria-label={`Amount of line ${i + 1}`} />
-              <button className="rounded p-1.5 text-ink-3 hover:bg-panel-2 disabled:opacity-40" disabled={lines.length <= 2} onClick={() => setEditing(lines.filter((_, j) => j !== i))} aria-label={`Remove line ${i + 1}`}>
+              <button className="rounded p-1.5 text-ink-3 hover:bg-panel-2 disabled:opacity-40" disabled={lines.length <= 2} onClick={() => change(lines.filter((_, j) => j !== i))} aria-label={`Remove line ${i + 1}`}>
                 <Trash2 className="size-4" />
               </button>
             </div>
@@ -97,11 +98,11 @@ export function SplitSection({ tx, proposal, onProposalUsed, onSaved }: { tx: Tr
             </span>
             <span className="flex gap-2">
               {left > 0 && (
-                <Button size="sm" onClick={() => setEditing(lines.map((x, j) => (j === lines.length - 1 ? { ...x, amount: fromMinor(Math.abs(toMinor(parseAmount(x.amount) ?? 0)) + left).toFixed(2) } : x)))}>
+                <Button size="sm" onClick={() => change(lines.map((x, j) => (j === lines.length - 1 ? { ...x, amount: fromMinor(Math.abs(toMinor(parseAmount(x.amount) ?? 0)) + left).toFixed(2) } : x)))}>
                   Put the rest on the last line
                 </Button>
               )}
-              <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setEditing([...lines, { category: undefined, amount: '', note: '' }])}>
+              <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => change([...lines, { category: undefined, amount: '', note: '' }])}>
                 Line
               </Button>
             </span>
