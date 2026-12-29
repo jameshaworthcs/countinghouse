@@ -28,7 +28,7 @@ import { codingPlace, codingProblems, companyLinkProblem, journalProblems, ledge
 import { addDays, diffDays, formatDate, formatSpan, today } from '../shared/dates';
 import { filedVatChanges, filedVatChangeText } from './analytics/vat-return';
 import { formatMoney, fromMinor, isMoney, toMinor } from '../shared/money';
-import { sameTerms, type TermsContent } from '../shared/terms';
+import { sameTerms, type TermsContent, type TermsShown } from '../shared/terms';
 import { AccountSchema, AgreementSchema, BalanceSnapshotSchema, CompanyBooksSchema, CompanyBooksSetupSchema, CompanyFilingSchema, CompanySchema, EarmarkSetupSchema, EmploymentSchema, JournalSchema, POT_EFFECTS, ProposalSchema, TermsSchema, type BooksCoding, type Journal, type Earmarks, type Account, type Agreement, type BalanceSnapshot, type Category, type Company, type CompanyBooks, type CompanyFiling, type Terms, type Employment, type PensionArrangement, type Proposal, type ProposalInput, type ProposalStatus, type ProposedChange, type Provenance, type ReturnEntry, type Rule, type Transaction } from '../shared/schema';
 import { paidToText } from './analytics/agreements';
 import { sumGbp } from './analytics/fx';
@@ -69,6 +69,106 @@ function termsContent(t: Terms): TermsContent {
   return { rates: t.rates, ...(t.limit !== undefined ? { limit: t.limit } : {}), ...(t.minimumPayment !== undefined ? { minimumPayment: t.minimumPayment } : {}), ...(t.paymentDue ? { paymentDue: t.paymentDue } : {}) };
 }
 
+/**
+ * Of an account's terms, those one document gave for a day: one record most often, more when it gave
+ * different terms (each has an id of its own then). The one with the usual id first.
+ */
+function termsGiven(terms: readonly Terms[], accountId: string, asOf: string, source: { importId: string; documentId?: string | undefined }): Terms[] {
+  const document = source.documentId ?? source.importId;
+  const id = termsId(accountId, asOf, source);
+  return terms.filter((t) => t.accountId === accountId && t.asOf === asOf && (t.id === id || (t.source.documentId ?? t.source.importId) === document)).sort((a, b) => Number(b.id === id) - Number(a.id === id));
+}
+
+/** What several records of one document and day say: the first, with the others beside it. Undefined for none. */
+function termsTogether([first, ...rest]: readonly Terms[]): TermsShown | undefined {
+  return first && { ...termsContent(first), ...(rest.length ? { also: rest.map(termsContent) } : {}) };
+}
+
+/**
+ * Terms as a proposal's changes leave them, one change after another: `kept` is an account's terms
+ * before any of them. `put` holds the records to write, and `taken` those of `kept` to take away.
+ */
+function termsSteps(kept: (accountId: string) => readonly Terms[], put = new Map<string, Terms>(), taken = new Map<string, Terms>()) {
+  /** An account's terms as the changes so far leave them. */
+  const now = (accountId: string) => [...kept(accountId).filter((t) => !taken.has(t.id) && !put.has(t.id)), ...[...put.values()].filter((t) => t.accountId === accountId)];
+  /** Take a record away: one of `kept` is noted in `taken`; one a change here added just goes. */
+  const take = (t: Terms) => {
+    if (!put.delete(t.id)) taken.set(t.id, t);
+  };
+  /** The terms a document gave an account for a day, taken away. */
+  const takeGiven = (accountId: string, asOf: string, source: { importId: string; documentId?: string | undefined }) => {
+    const was = termsGiven(now(accountId), accountId, asOf, source);
+    for (const t of was) take(t);
+    return was;
+  };
+  /** The terms a balance's reading gave go with it to another account. */
+  const moveWith = (b: BalanceSnapshot, from: string, to: string) => {
+    for (const t of now(from)) {
+      if (t.asOf !== b.date || !t.source.importId || t.source.importId !== b.source.importId) continue;
+      take(t);
+      // Beside what the account has of that day, and what goes there with it: the same terms once, and
+      // different ones each under an id of its own, though one document and day gave them all.
+      const there = now(to);
+      if (there.some((x) => x.asOf === t.asOf && sameTerms(x, t))) continue;
+      let id = termsId(to, t.asOf, t.source);
+      for (let n = 2; there.some((x) => x.id === id); n++) id = termsId(to, t.asOf, { documentId: `${t.source.documentId ?? t.source.importId}|${n}` });
+      put.set(id, TermsSchema.parse({ ...t, accountId: to, id }));
+    }
+  };
+  return { now, take, takeGiven, moveWith, put };
+}
+
+/**
+ * What each `remove_terms` change takes away, by change key: the changes run in order over `kept`, so a
+ * balance moved, or terms set, before it count. `balances` are those moved, as they were before.
+ */
+function termsTakenBy(store: Store, p: Proposal, changes: readonly ProposedChange[], kept: readonly Terms[], balances: readonly BalanceSnapshot[]): Map<string, Terms[]> {
+  const steps = termsSteps((accountId) => kept.filter((t) => t.accountId === accountId));
+  const at = new Map<string, string>();
+  const taken = new Map<string, Terms[]>();
+  for (const c of changes) {
+    if (c.kind === 'move_balance') {
+      const b = balances.find((x) => x.id === c.balance);
+      const from = b && (at.get(b.id) ?? b.accountId);
+      if (!b || !from || from === c.to) continue;
+      steps.moveWith(b, from, c.to);
+      at.set(b.id, c.to);
+    } else if (c.kind === 'set_terms' || c.kind === 'remove_terms') {
+      const documentId = store.imports.find((i) => i.id === c.importId)?.documentId;
+      const source = { importId: c.importId, ...(documentId ? { documentId } : {}) };
+      const was = steps.takeGiven(c.account, c.asOf, source);
+      if (c.kind === 'remove_terms') {
+        taken.set(c.key, was);
+        continue;
+      }
+      const id = termsId(c.account, c.asOf, source);
+      steps.put.set(id, TermsSchema.parse({ id, accountId: c.account, asOf: c.asOf, ...c.terms, source, createdAt: was[0]?.createdAt ?? p.createdAt }));
+    }
+  }
+  return taken;
+}
+
+/**
+ * The terms each `remove_terms` change takes away, by change key. Waiting, from your data as it is;
+ * decided, only from what was kept then, so nothing added or deleted since changes it.
+ */
+function removedTermsOf(store: Store, p: Proposal, outcome?: Outcome): Record<string, TermsShown> {
+  const removals = p.changes.filter((c) => c.kind === 'remove_terms');
+  if (p.removedTerms || !removals.length) return p.removedTerms ?? {};
+  let taken: Map<string, Terms[]>;
+  if (p.status === 'pending') taken = termsTakenBy(store, p, p.changes, store.terms(), store.balances());
+  // Decided before `removedTerms` was kept: `before` says what an applied one took away, and nothing
+  // says what another would have.
+  else if (p.status === 'applied') taken = termsTakenBy(store, p, p.changes.filter((c) => p.applied?.includes(c.key)), p.before?.terms ?? [], p.before?.balances ?? []);
+  else return {};
+  return Object.fromEntries(
+    removals.flatMap((c) => {
+      const t = outcome?.results.get(c.key)?.terms?.before ?? termsTogether(taken.get(c.key) ?? []);
+      return t ? [[c.key, t]] : [];
+    }),
+  );
+}
+
 interface ChangeResult {
   problem?: string;
   alreadySo?: true;
@@ -81,7 +181,7 @@ interface ChangeResult {
   /** An agreement added: the payments in your data it files under its category, with the category each has now. */
   files?: { transactionId: string; accountId: string; date: string; amount: number; category?: string }[];
   /** Terms set: the document they are from, and the terms its reading kept, which they replace. */
-  terms?: { fileName?: string; before?: TermsContent };
+  terms?: { fileName?: string; before?: TermsShown };
   /** A rule made: the payments it categorises now, the guesses in its category it settles, and how many of yours it matches but leaves. */
   rule?: { count: number; amount: number; examples: ProposalRuleExample[]; settles: number; yours: number };
   /** A category added or changed: its group after, and how it was. */
@@ -283,6 +383,8 @@ function simulate(store: Store, changes: ProposedChange[], leaveOut: ReadonlySet
   const booksOp = (id: string) => out.books.get(id) ?? out.books.set(id, { filings: [] }).get(id)!;
   /** Your rules as the changes so far leave them: those removed gone, those made added. */
   const rulesNow = () => [...store.rules.filter((r) => !out.removedRules.has(r.id)), ...out.rules.filter((r) => !r.match.company)];
+  /** Terms as the changes so far leave them. */
+  const terms = termsSteps((accountId) => store.terms(accountId), out.terms, out.termsRemoved);
   const balanceById = new Map(store.balances().map((b) => [b.id, b]));
   // Rows as the changes so far leave them (null: removed), and transfer pairs likewise.
   const rows = new Map<string, Transaction | null>();
@@ -525,18 +627,9 @@ function simulate(store: Store, changes: ProposedChange[], leaveOut: ReadonlySet
         if (to.openedOn && b.date < to.openedOn) return { problem: `${to.name} opened on ${formatDate(to.openedOn)}, after it (${formatDate(b.date)}).` };
         if (to.closedOn && b.date > to.closedOn) return { problem: `${to.name} closed on ${formatDate(to.closedOn)}, before it (${formatDate(b.date)}).` };
         out.moves.set(b.id, { balance: b, from, to: c.to });
-        // The terms its reading gave go with it: they were read into the wrong account too.
-        for (const t of store.terms(from)) {
-          if (t.asOf !== b.date || !t.source.importId || t.source.importId !== b.source.importId) continue;
-          out.termsRemoved.set(t.id, t);
-          // Beside what the account has of that day, and what goes there with it: the same terms once, and
-          // different ones each under an id of its own, though one document and day gave them all.
-          const there = [...store.terms(c.to).filter((x) => !out.termsRemoved.has(x.id) && !out.terms.has(x.id)), ...[...out.terms.values()].filter((x) => x.accountId === c.to)];
-          if (there.some((x) => x.asOf === t.asOf && sameTerms(x, t))) continue;
-          let id = termsId(c.to, t.asOf, t.source);
-          for (let n = 2; there.some((x) => x.id === id); n++) id = termsId(c.to, t.asOf, { documentId: `${t.source.documentId ?? t.source.importId}|${n}` });
-          out.terms.set(id, TermsSchema.parse({ ...t, accountId: c.to, id }));
-        }
+        // The terms its reading gave go with it, as the changes before this one leave them: they were read
+        // into the wrong account too.
+        terms.moveWith(b, from, c.to);
         // Whether it is wrong where it is, and fits where it goes, is checked once every change has run.
         return {};
       }
@@ -598,25 +691,24 @@ function simulate(store: Store, changes: ProposedChange[], leaveOut: ReadonlySet
         if (!c.terms.rates.length && c.terms.limit === undefined && c.terms.minimumPayment === undefined) return { problem: 'It gives no rate, limit or minimum payment.' };
         const source = { importId: imp.id, ...(imp.documentId ? { documentId: imp.documentId } : {}) };
         const id = termsId(acc.id, c.asOf, source);
-        const was = out.terms.get(id) ?? store.terms(acc.id).find((t) => t.id === id);
+        const was = termsGiven(terms.now(acc.id), acc.id, c.asOf, source);
         const fileName = imp.fileName;
-        if (was && sameTerms(was, c.terms)) return { alreadySo: true };
-        if (was && !out.terms.has(id)) out.termsRemoved.set(id, was);
-        out.terms.set(id, TermsSchema.parse({ id, accountId: acc.id, asOf: c.asOf, ...c.terms, source, createdAt: was?.createdAt ?? nowISO() }));
-        return { terms: { fileName, ...(was ? { before: termsContent(was) } : {}) } };
+        // There already only when it is all the document's terms say: another record of them may differ.
+        if (was.length === 1 && sameTerms(was[0]!, c.terms)) return { alreadySo: true };
+        for (const t of was) terms.take(t);
+        out.terms.set(id, TermsSchema.parse({ id, accountId: acc.id, asOf: c.asOf, ...c.terms, source, createdAt: was[0]?.createdAt ?? nowISO() }));
+        const before = termsTogether(was);
+        return { terms: { fileName, ...(before ? { before } : {}) } };
       }
       case 'remove_terms': {
         const acc = account(c.account);
         if (!acc) return { problem: `Account ${c.account} is not in your data.` };
         const imp = store.imports.find((i) => i.id === c.importId);
         if (!imp) return { problem: `Import ${c.importId} is not one of your documents.` };
-        const id = termsId(acc.id, c.asOf, { importId: imp.id, ...(imp.documentId ? { documentId: imp.documentId } : {}) });
-        const was = out.terms.get(id) ?? (out.termsRemoved.has(id) ? undefined : store.terms(acc.id).find((t) => t.id === id));
+        const before = termsTogether(terms.takeGiven(acc.id, c.asOf, { importId: imp.id, documentId: imp.documentId }));
         // Gone already, or taken away by another change here: nothing left to do.
-        if (!was) return { alreadySo: true };
-        if (!out.terms.has(id)) out.termsRemoved.set(id, was);
-        out.terms.delete(id);
-        return { terms: { fileName: imp.fileName, before: termsContent(was) } };
+        if (!before) return { alreadySo: true };
+        return { terms: { fileName: imp.fileName, before } };
       }
       case 'add_company': {
         const there = out.companies.get(c.company.id) ?? store.company(c.company.id);
@@ -1399,8 +1491,8 @@ export class ProposalService extends EventEmitter {
       for (const job of outcome.jobs.values()) await this.store.upsertEmployment(job, message);
       for (const agreement of outcome.agreements.values()) await this.store.upsertAgreement(agreement, message);
       const termsGone = [...outcome.termsRemoved.keys()].filter((tid) => !outcome.terms.has(tid));
-      if (termsGone.length) await this.store.removeRecords('terms', termsGone, message);
-      if (outcome.terms.size) await this.store.upsertRecords('terms', [...outcome.terms.values()], message);
+      // In one write: were it two, one that failed between them would lose a record from `before` when it is applied again.
+      if (termsGone.length || outcome.terms.size) await this.store.upsertRecords('terms', [...outcome.terms.values()], message, termsGone);
       if (outcome.balances.length) await this.store.addBalances(outcome.balances, message);
       for (const [taxYear, entries] of outcome.returns) {
         await this.store.setReturns([...this.store.returns.filter((r) => r.taxYear !== taxYear), { id: taxYear.replace('/', '-'), taxYear, entries, updatedAt: nowISO() }], message);
@@ -1412,7 +1504,9 @@ export class ProposalService extends EventEmitter {
       const rulesBefore = [...outcome.removedRules.values()];
       const journalsBefore = [...outcome.journalsRemoved.values()];
       const before = { transactions: [...outcome.touchedRows.values()], accounts: [...outcome.touchedAccounts.values()], ...(balances.length ? { balances } : {}), ...(termsBefore.length ? { terms: termsBefore } : {}), ...(categoriesBefore.length ? { categories: categoriesBefore } : {}), ...(rulesBefore.length ? { rules: rulesBefore } : {}), ...(earmarksBefore !== undefined ? { earmarks: earmarksBefore } : {}), ...(companiesBefore.length ? { companies: companiesBefore } : {}), ...(journalsBefore.length ? { journals: journalsBefore } : {}) };
-      const decided = await this.decide(p, { status: 'applied', applied: doing.map((c) => c.key), before }, message);
+      // As the changes were checked, before any was written.
+      const removedTerms = Object.fromEntries(doing.flatMap((c) => (c.kind === 'remove_terms' && outcome.results.get(c.key)?.terms?.before ? [[c.key, outcome.results.get(c.key)!.terms!.before!]] : [])));
+      const decided = await this.decide(p, { status: 'applied', applied: doing.map((c) => c.key), before, removedTerms }, message);
       await this.commit();
       // Another proposal it has left with nothing to do closes now, in a commit of its own.
       const alsoDone = await this.sweep();
@@ -1543,14 +1637,14 @@ export class ProposalService extends EventEmitter {
       const r = (pending ? undefined : before?.rules?.find((x) => x.id === c.rule)) ?? this.store.rules.find((x) => x.id === c.rule);
       if (r) rules[r.id] = { ...(r.name ? { name: r.name } : {}), match: r.match, ...(r.set.category ? { category: r.set.category } : {}) };
     }
-    // Terms a change takes away, as they are now (a decided proposal: as they were before it), by change.
+    // Terms a change takes away, as the changes before it leave them, by change.
     const removedTerms: NonNullable<ProposalView['removedTerms']> = {};
+    const taken = removedTermsOf(this.store, p, outcome);
     for (const c of p.changes) {
       if (c.kind !== 'remove_terms') continue;
       const imp = this.store.imports.find((i) => i.id === c.importId);
-      const id = termsId(c.account, c.asOf, { importId: c.importId, ...(imp?.documentId ? { documentId: imp.documentId } : {}) });
-      const t = (pending ? undefined : before?.terms?.find((x) => x.id === id)) ?? this.store.terms(c.account).find((x) => x.id === id);
-      if (t) removedTerms[c.key] = { ...termsContent(t), ...(imp ? { fileName: imp.fileName } : {}) };
+      const t = Object.hasOwn(taken, c.key) ? taken[c.key] : undefined;
+      if (t) removedTerms[c.key] = { ...t, ...(imp ? { fileName: imp.fileName } : {}) };
     }
     const ready = changes.filter((c) => !c.problem && !c.alreadySo).length;
     const done = outcome !== undefined && leavesNothing(this.store, p, outcome);
@@ -1569,10 +1663,13 @@ export class ProposalService extends EventEmitter {
     return closed;
   }
 
-  /** Keep it in the data as decided, and stop it waiting. */
-  private async decide(p: Proposal, outcome: Pick<Proposal, 'status'> & Partial<Pick<Proposal, 'applied' | 'dismissedReason' | 'before'>>, message: string): Promise<Proposal> {
+  /** Keep it in the data as decided, with the terms it takes away as they are now (or as `outcome` has them), and stop it waiting. */
+  private async decide(p: Proposal, outcome: Pick<Proposal, 'status'> & Partial<Pick<Proposal, 'applied' | 'dismissedReason' | 'before' | 'removedTerms'>>, message: string): Promise<Proposal> {
     const stamp = nowISO();
-    const decided: Proposal = { ...p, ...outcome, updatedAt: stamp, decidedAt: stamp };
+    const { removedTerms: given, ...rest } = outcome;
+    const removes = p.changes.some((c) => c.kind === 'remove_terms');
+    const removedTerms = removes ? (given ?? removedTermsOf(this.store, p, simulate(this.store, p.changes, new Set(), p.id))) : undefined;
+    const decided: Proposal = { ...p, ...rest, ...(removedTerms ? { removedTerms } : {}), updatedAt: stamp, decidedAt: stamp };
     await this.store.saveProposal(decided, message);
     await this.forget(p.id);
     this.emit('update', decided);

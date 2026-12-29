@@ -396,14 +396,16 @@ dismisses it on the Import page, under "Proposed fixes", change by change. The c
     transfer link categorised.
   - Terms set (`set_terms`) come from one of the owner's committed imports (`importId`), for a day
     that is not in the future, and give at least a rate, a limit or a minimum payment. They replace
-    what that document's reading kept for the account and day, which the proposal shows; the same
-    terms again are there already. Each rate is as printed: what it applies to, the rate, how it is
+    what that document's reading kept for the account and day (every record of it), which the
+    proposal shows; the same terms again are there already. Each rate is as printed: what it applies to, the rate, how it is
     stated, whether it is variable, when it ends and the amount at it. Never a rate worked out from
     others (a standard rate from a boosted one less its boost).
   - Terms taken away (`remove_terms`) are the ones a committed import (`importId`) was read as
-    giving the account on that day, still there; gone already, there is nothing to do. Its `why`
+    giving the account on that day, every record of them; gone already, there is nothing to do. Its `why`
     says whose they are instead: a statement split at a link gave the older account the rate it
-    prints for the newer one as at its end. The proposal shows them, and `before.terms` keeps them.
+    prints for the newer one as at its end. The proposal shows them (those a balance moved earlier in it brings
+    along too), and `before.terms` keeps them as they were. Once decided it shows them as they were
+    then (`removedTerms`), whatever is added or deleted later.
   - A category exists, and a row linked as a transfer keeps a transfer category. A category that
     is not a transfer one, on a row not linked as one, also takes away the account of yours the row
     named as the other side, and works its payee out again when that was one of your accounts'

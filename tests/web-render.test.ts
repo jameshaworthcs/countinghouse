@@ -15,7 +15,7 @@ const web = (path: string) => {
   const file = `../src/web/${path}`;
   return import(/* @vite-ignore */ file) as Promise<Record<string, Component>>;
 };
-const [{ Meter }, { SignalList }, { PrivateText }, { CorrectionTrail, OriginalRow, TransactionList }, { AmountInput, Checkbox, EmptyState, Money }, { DataProvider }, { PrintedList }, { JobLine }, { EmploymentPages }, { TextCheck }, { descriptionSelects }, { ReducesField }, { PrefsProvider }, { ReceiptsSection, SplitSection }, { EarmarkSetupForm }] = await Promise.all([
+const [{ Meter }, { SignalList }, { PrivateText }, { CorrectionTrail, OriginalRow, TransactionList }, { AmountInput, Checkbox, EmptyState, Money }, { DataProvider }, { PrintedList }, { JobLine }, { EmploymentPages }, { TextCheck }, { descriptionSelects }, { ReducesField }, { PrefsProvider }, { ReceiptsSection, SplitSection }, { EarmarkSetupForm }, { ChangeBody }] = await Promise.all([
   web('components/charts/bars'),
   web('components/Intel'),
   web('components/Private'),
@@ -31,6 +31,7 @@ const [{ Meter }, { SignalList }, { PrivateText }, { CorrectionTrail, OriginalRo
   web('lib/prefs'),
   web('components/SplitReceipts'),
   web('components/EarmarkSetup'),
+  web('components/Proposals'),
 ]);
 
 const h = (component: Component | undefined, props: Record<string, unknown>, children?: ReactNode) => createElement(component!, props, ...(children === undefined ? [] : [children]));
@@ -273,5 +274,38 @@ describe('the small kit', () => {
   it('has an empty state for inside a card, without the room of an empty page', () => {
     expect(renderToStaticMarkup(h(EmptyState, { title: 'Nothing yet' }))).toContain('py-12');
     expect(renderToStaticMarkup(h(EmptyState, { title: 'Nothing yet', compact: true }))).not.toContain('py-12');
+  });
+});
+
+describe('a decided proposal that takes terms away', () => {
+  const change = { key: 'rm', kind: 'remove_terms', account: 'main', asOf: '2026-09-01', importId: 'imp_20260902_090000_0a01', why: 'They are another account’s.' };
+  const page = (proposal: Record<string, unknown>) => text(app(h(ChangeBody, { change, view: { proposal: { changes: [change], ...proposal }, changes: [{ change }], rows: {}, balances: {}, accounts: {} } })));
+
+  it('says they are gone only when it was applied, not when it was left out', () => {
+    expect(page({ status: 'applied', applied: ['rm'] })).toContain('They are no longer in your data.');
+    const left = page({ status: 'applied', applied: ['other'] });
+    expect(left).toContain('This change was not applied');
+    expect(left).not.toMatch(/no longer in your data|taken away/);
+  });
+
+  it('dismissed or closed, it says they were gone then, or that its record does not have them', () => {
+    expect(page({ status: 'dismissed', removedTerms: {} })).toContain('They were no longer in your data.');
+    expect(page({ status: 'superseded' })).toContain('They were no longer in your data.');
+    const older = page({ status: 'dismissed' });
+    expect(older).toContain('Which terms they were was not kept.');
+    expect(older).not.toContain('no longer in your data');
+  });
+
+  it('shows every record it takes away after a balance moved there, waiting, applied and dismissed', () => {
+    const move = { key: 'move', kind: 'move_balance', balance: 'bal_00000000000000a1', to: 'main', why: 'The statement names this card.' };
+    const view = { changes: [{ change: move }, { change }], rows: {}, balances: {}, accounts: {}, removedTerms: { rm: { rates: [{ applies: 'purchases', rate: 24.9 }], limit: 10000, also: [{ rates: [], limit: 9000 }] } } };
+    for (const decided of [{ status: 'pending' }, { status: 'applied', applied: ['move', 'rm'] }, { status: 'dismissed' }]) {
+      const shown = text(app(h(ChangeBody, { change, view: { ...view, proposal: { changes: [move, change], ...decided } } })));
+      expect(shown).toContain('taken away:');
+      expect(shown).toContain('24.9');
+      expect(shown).toContain('10,000');
+      expect(shown).toContain('9,000');
+      expect(shown).not.toContain('no longer in your data');
+    }
   });
 });

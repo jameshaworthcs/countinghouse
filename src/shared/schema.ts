@@ -651,6 +651,13 @@ export const TermsSchema = z.object({
 });
 export type Terms = z.infer<typeof TermsSchema>;
 
+const TermsContentSchema = TermsSchema.pick({ rates: true, limit: true, minimumPayment: true, paymentDue: true });
+/** What a terms record holds, without where it is from. */
+export type TermsContent = z.infer<typeof TermsContentSchema>;
+/** A document's terms for an account and day as a proposal shows them. `also`: its other records of that day, when it gave different ones. */
+export const TermsShownSchema = TermsContentSchema.extend({ also: z.array(TermsContentSchema).optional() });
+export type TermsShown = z.infer<typeof TermsShownSchema>;
+
 /** An account's terms as a reading gives them: with its limit and headline rate, kept as a terms record. */
 export const ExtractedTermsSchema = z.object({ rates: z.array(TermsRateSchema).max(20).default([]), minimumPayment: MoneySchema.optional(), paymentDue: ISODateSchema.optional() });
 export type ExtractedTerms = z.infer<typeof ExtractedTermsSchema>;
@@ -3246,6 +3253,11 @@ export const ProposalSchema = z.object({
   dismissedReason: z.string().max(1000).optional(),
   /** The rows, accounts, balances, categories, rules and companies the applied changes touched, as they were before: the audit trail. */
   before: z.object({ transactions: z.array(TransactionSchema), accounts: z.array(AccountSchema), balances: z.array(BalanceSnapshotSchema).optional(), terms: z.array(TermsSchema).optional(), categories: z.array(CategorySchema).optional(), rules: z.array(RuleSchema).optional(), earmarks: EarmarksSchema.nullable().optional(), companies: z.array(CompanySchema).optional(), journals: z.array(JournalSchema).optional() }).optional(),
+  /**
+   * The terms each `remove_terms` change took away (one not applied: would have), by change key, as they
+   * were when it was decided. Not on one waiting, nor on one decided before this was kept.
+   */
+  removedTerms: z.record(ChangeKeySchema, TermsShownSchema).optional(),
 });
 export type Proposal = z.infer<typeof ProposalSchema>;
 

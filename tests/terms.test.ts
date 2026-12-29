@@ -337,6 +337,231 @@ describe('an agent sets an account’s terms from its document', () => {
     expect(await problems(change({ asOf: '2099-01-01' }))).toMatch(/is in the future/);
     expect(await problems(change({ terms: { rates: [] } }))).toBe('It gives no rate, limit or minimum payment.');
   });
+
+  it('they replace every record the document gave for that day, and the proposal shows each', async () => {
+    const { store } = app.ctx;
+    const source = { importId: imp, documentId: 'doc_00000000000000a1' };
+    // A second record of the same document and day, as a moved balance leaves one: a limit of its own.
+    const second = termsId('card', '2026-09-01', { documentId: 'doc_00000000000000a1|2' });
+    // Another document's, and another day's: neither is touched.
+    const others = [terms('card', '2026-09-01', { limit: 700 }, 'imp_20260903_090000_0c03'), { ...terms('card', '2026-08-01', { limit: 800 }), source }];
+    await store.upsertRecords('terms', [{ id: second, accountId: 'card', asOf: '2026-09-01', limit: 9000, rates: [], source, createdAt: stamp }, ...others], 'test: a second record');
+    const view = (await (await post([change()])).json()) as ProposalView;
+    expect((await req(`/api/proposals/${view.proposal.id}/apply`, { method: 'POST', headers: CSRF, body: '{}' })).status).toBe(200);
+    const left = store.terms('card');
+    expect(left.filter((t) => t.source.importId === imp && t.asOf === '2026-09-01')).toMatchObject([{ limit: 10000, minimumPayment: 5 }]);
+    expect(left.map((t) => t.limit).sort((x, y) => x! - y!)).toEqual([700, 800, 10000]);
+    expect(view.changes[0]!.terms).toEqual({ fileName: 'Statement_Sep_2026.pdf', before: { rates: [{ applies: 'purchases', rate: 24.9 }], limit: 10000, also: [{ rates: [], limit: 9000 }] } });
+  });
+
+  it('they are not there already while another record of that document and day says otherwise', async () => {
+    const { store } = app.ctx;
+    const source = { importId: imp, documentId: 'doc_00000000000000a1' };
+    await store.upsertRecords('terms', [{ id: termsId('card', '2026-09-01', { documentId: 'doc_00000000000000a1|2' }), accountId: 'card', asOf: '2026-09-01', limit: 9000, rates: [], source, createdAt: stamp }], 'test: a second record');
+    const same = change({ terms: { limit: 10000, rates: [{ applies: 'purchases', rate: 24.9 }] } });
+    const res = await post([same]);
+    expect(res.status).toBe(201);
+    const view = (await res.json()) as ProposalView;
+    expect((await req(`/api/proposals/${view.proposal.id}/apply`, { method: 'POST', headers: CSRF, body: '{}' })).status).toBe(200);
+    expect(store.terms('card')).toMatchObject([{ limit: 10000, rates: [{ rate: 24.9 }] }]);
+    expect((await post([same])).status).toBe(422);
+  });
+
+  describe('beside a balance of that document moved to another card', () => {
+    const source = { importId: imp, documentId: 'doc_00000000000000a1' };
+    const usual = termsId('card', '2026-09-01', source);
+    const second = termsId('card', '2026-09-01', { documentId: 'doc_00000000000000a1|2' });
+    const move = { key: 'move', kind: 'move_balance', balance: 'bal_00000000000000a1', to: 'card2', why: 'The statement names the new card.' };
+    const take = { key: 'rm', kind: 'remove_terms', account: 'card', asOf: '2026-09-01', importId: imp, why: 'They are another card’s.' };
+    beforeEach(async () => {
+      const { store } = app.ctx;
+      await store.setAccounts([acct('card', 'credit_card', { status: 'closed', closedOn: '2026-08-31' }), acct('card2', 'credit_card', { openedOn: '2026-09-01' })]);
+      await store.addTransactions([{ id: 'tx_00000000000000a1', accountId: 'card2', date: '2026-09-10', amount: -30, currency: 'GBP', description: 'EXAMPLE SHOP', source: { importId: 'imp_20261002_090000_0c04' }, createdAt: stamp }], 'test: a payment');
+      const bal = (id: string, accountId: string, date: string, balance: number, importId: string) => ({ id, accountId, date, balance, currency: 'GBP', kind: 'statement' as const, source: { importId }, createdAt: stamp });
+      await store.addBalances([bal(move.balance, 'card', '2026-09-01', -120, imp), bal('bal_00000000000000a2', 'card2', '2026-10-01', -150, 'imp_20261002_090000_0c04')], 'test: balances');
+    });
+    const apply = async (changes: unknown[]) => {
+      const res = await post(changes);
+      expect(res.status).toBe(201);
+      const { proposal } = (await res.json()) as ProposalView;
+      expect((await req(`/api/proposals/${proposal.id}/apply`, { method: 'POST', headers: CSRF, body: '{}' })).status).toBe(200);
+      expect(app.ctx.store.balances('card2').map((b) => b.id)).toContain(move.balance);
+      return JSON.parse(await readFile(path.join(dir, 'data', app.ctx.store.proposals[0]!.path), 'utf8')) as { before: { terms?: Terms[] } };
+    };
+
+    it.each([
+      ['the usual id', [usual]],
+      ['a second id only', [second]],
+      ['both ids', [usual, second]],
+    ])('terms taken away first do not go with it: %s', async (_, ids) => {
+      const { store } = app.ctx;
+      await store.upsertRecords('terms', [{ id: second, accountId: 'card', asOf: '2026-09-01', limit: 9000, rates: [], source, createdAt: stamp }], 'test: a second record');
+      await store.removeRecords('terms', [usual, second].filter((id) => !ids.includes(id)), 'test: only those');
+      const { before } = await apply([take, move]);
+      expect(store.terms('card')).toEqual([]);
+      expect(store.terms('card2')).toEqual([]);
+      expect(before.terms?.map((t) => t.id).sort()).toEqual([...ids].sort());
+    });
+
+    it('terms set first are the ones that go with it, and the old ones are kept in before.terms', async () => {
+      const { store } = app.ctx;
+      const { before } = await apply([change(), move]);
+      expect(store.terms('card')).toEqual([]);
+      expect(store.terms('card2')).toMatchObject([{ id: termsId('card2', '2026-09-01', source), limit: 10000, minimumPayment: 5, rates: [{ label: 'Promotional purchases' }, { label: 'Standard purchases' }] }]);
+      expect(before.terms).toMatchObject([{ id: usual, accountId: 'card', rates: [{ rate: 24.9 }] }]);
+      expect(before.terms).toHaveLength(1);
+    });
+
+    describe('and then taken away there', () => {
+      const takeThere = { ...take, account: 'card2' };
+      const first = { rates: [{ applies: 'purchases', rate: 24.9 }], limit: 10000 };
+      const both = { ...first, also: [{ rates: [], limit: 9000 }], fileName: 'Statement_Sep_2026.pdf' };
+      const propose = async (changes: unknown[]) => {
+        const res = await post(changes);
+        expect(res.status).toBe(201);
+        return (await res.json()) as ProposalView;
+      };
+      const read = async (id: string) => (await (await req(`/api/proposals/${id}`)).json()) as ProposalView;
+      const decide = async (id: string, action: string, body: unknown = {}) => {
+        expect((await req(`/api/proposals/${id}/${action}`, { method: 'POST', headers: CSRF, body: JSON.stringify(body) })).status).toBe(200);
+        return read(id);
+      };
+      beforeEach(async () => {
+        await app.ctx.store.upsertRecords('terms', [{ id: second, accountId: 'card', asOf: '2026-09-01', limit: 9000, rates: [], source, createdAt: stamp }], 'test: a second record');
+      });
+
+      it('every record is shown while it waits, and still is once applied', async () => {
+        const { store } = app.ctx;
+        const view = await propose([move, takeThere]);
+        expect(view.removedTerms).toEqual({ rm: both });
+        expect((await read(view.proposal.id)).removedTerms).toEqual({ rm: both });
+        const applied = await decide(view.proposal.id, 'apply');
+        expect(store.terms()).toEqual([]);
+        expect(applied.proposal.applied).toEqual(['move', 'rm']);
+        expect(applied.removedTerms).toEqual({ rm: both });
+        // The same terms from a later document do not change what it says it took away.
+        await store.upsertRecords('terms', [{ ...terms('card2', '2026-09-01', { limit: 9000 }, 'imp_20261101_090000_0d04'), createdAt: new Date(Date.now() + 60_000).toISOString() }], 'test: a later document');
+        expect((await read(view.proposal.id)).removedTerms).toEqual({ rm: both });
+      });
+
+      it('dismissed, it still shows every record it would have taken away', async () => {
+        const view = await propose([move, takeThere]);
+        expect((await decide(view.proposal.id, 'dismiss')).removedTerms).toEqual({ rm: both });
+      });
+
+      it('left out of what was applied, it shows none', async () => {
+        const left = await propose([move, takeThere]);
+        expect(await decide(left.proposal.id, 'apply', { leaveOut: ['rm'] })).not.toHaveProperty('removedTerms');
+        expect(app.ctx.store.terms('card2')).toHaveLength(2);
+      });
+
+      it('terms set before the move are the ones shown, not those they replaced', async () => {
+        const set = change();
+        const shown = { rm: { ...set.terms, fileName: 'Statement_Sep_2026.pdf' } };
+        const view = await propose([set, move, takeThere]);
+        expect(view.removedTerms).toEqual(shown);
+        expect((await decide(view.proposal.id, 'apply')).removedTerms).toEqual(shown);
+      });
+
+      it('terms the account had from another document are not shown as taken away with them', async () => {
+        const { store } = app.ctx;
+        await store.upsertRecords('terms', [terms('card2', '2026-09-01', { limit: 9000 }, 'imp_20261002_090000_0c04')], 'test: the same limit');
+        const shown = { rm: { ...first, fileName: 'Statement_Sep_2026.pdf' } };
+        const view = await propose([move, takeThere]);
+        expect(view.removedTerms).toEqual(shown);
+        expect((await decide(view.proposal.id, 'apply')).removedTerms).toEqual(shown);
+        expect(store.terms('card2')).toMatchObject([{ limit: 9000 }]);
+      });
+
+      describe('and the terms change after it is decided', () => {
+        const shown = { rm: { ...first, fileName: 'Statement_Sep_2026.pdf' } };
+        const recordFile = () => path.join(dir, 'data', app.ctx.store.proposals[0]!.path);
+        const record = async () => JSON.parse(await readFile(recordFile(), 'utf8')) as Record<string, unknown>;
+        /** Another record of the same document, account and day, kept at `createdAt`. */
+        const addLater = (accountId: string, createdAt: string) =>
+          app.ctx.store.upsertRecords('terms', [{ id: termsId(accountId, '2026-09-01', { documentId: 'doc_00000000000000a1|3' }), accountId, asOf: '2026-09-01', limit: 7777, rates: [], source, createdAt }], 'test: a later record');
+
+        it('dismissed, it shows none added later and all it showed then', async () => {
+          const { store } = app.ctx;
+          const view = await propose([take]);
+          const dismissed = await decide(view.proposal.id, 'dismiss');
+          expect(dismissed.removedTerms).toEqual({ rm: both });
+          await addLater('card', dismissed.proposal.decidedAt!);
+          expect((await read(view.proposal.id)).removedTerms).toEqual({ rm: both });
+          await store.removeRecords('terms', store.terms().map((t) => t.id), 'test: all gone');
+          expect((await read(view.proposal.id)).removedTerms).toEqual({ rm: both });
+        });
+
+        it('applied, it shows none added in the same second', async () => {
+          const view = await propose([move, takeThere]);
+          const applied = await decide(view.proposal.id, 'apply');
+          await addLater('card2', applied.proposal.decidedAt!);
+          expect((await read(view.proposal.id)).removedTerms).toEqual({ rm: both });
+        });
+
+        it('applied, it shows the same once another document’s equal terms are deleted', async () => {
+          const { store } = app.ctx;
+          const other = terms('card2', '2026-09-01', { limit: 9000 }, 'imp_20261002_090000_0c04');
+          await store.upsertRecords('terms', [other], 'test: the same limit');
+          const view = await propose([move, takeThere]);
+          expect((await decide(view.proposal.id, 'apply')).removedTerms).toEqual(shown);
+          await store.removeRecords('terms', [other.id], 'test: deleted');
+          expect((await read(view.proposal.id)).removedTerms).toEqual(shown);
+        });
+
+        it('closed as already done, it shows none that come back', async () => {
+          const { store } = app.ctx;
+          const view = await propose([take]);
+          await store.removeRecords('terms', [usual, second], 'test: gone already');
+          const closed = await decide(view.proposal.id, 'close');
+          expect(closed.proposal.status).toBe('superseded');
+          await addLater('card', closed.proposal.decidedAt!);
+          expect(await read(view.proposal.id)).not.toHaveProperty('removedTerms');
+          expect(await record()).toMatchObject({ removedTerms: {} });
+        });
+
+        it.each(['apply', 'dismiss'])('its record keeps what it showed, and one from before that was kept never shows your data as it is: %s', async (action) => {
+          const view = await propose([move, takeThere]);
+          const decided = await decide(view.proposal.id, action);
+          const { fileName: _f, ...kept } = both;
+          const { removedTerms, ...older } = await record();
+          expect(removedTerms).toEqual({ rm: kept });
+          await writeFile(recordFile(), JSON.stringify(older));
+          await addLater(action === 'apply' ? 'card2' : 'card', decided.proposal.decidedAt!);
+          const again = await read(view.proposal.id);
+          // Applied, `before.terms` still says; dismissed, nothing does.
+          if (action === 'apply') expect(again.removedTerms).toEqual({ rm: both });
+          else expect(again).not.toHaveProperty('removedTerms');
+        });
+      });
+    });
+  });
+
+  it('a write that fails loses no record: applied again, before.terms still has each as it was', async () => {
+    const { store } = app.ctx;
+    const source = { importId: imp, documentId: 'doc_00000000000000a1' };
+    await store.upsertRecords('terms', [{ id: termsId('card', '2026-09-01', { documentId: 'doc_00000000000000a1|2' }), accountId: 'card', asOf: '2026-09-01', limit: 9000, rates: [], source, createdAt: stamp }], 'test: a second record');
+    const was = store.terms('card');
+    const { proposal } = (await (await post([change()])).json()) as ProposalView;
+    const apply = () => req(`/api/proposals/${proposal.id}/apply`, { method: 'POST', headers: CSRF, body: '{}' });
+    // The write that would hold the new terms fails; any before it goes through.
+    const write = fsutil.atomicWrite;
+    const spy = vi.spyOn(fsutil, 'atomicWrite').mockImplementation(async (file, content, mode) => {
+      if (path.basename(file) === 'terms.jsonl' && String(content).includes('Promotional purchases')) throw new Error('disk full');
+      await write(file, content, mode);
+    });
+    try {
+      expect((await apply()).status).toBe(500);
+      expect(spy.mock.calls.some(([file]) => path.basename(file) === 'terms.jsonl')).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(store.terms('card')).toEqual(was);
+    expect((await apply()).status).toBe(200);
+    expect(store.terms('card')).toMatchObject([{ limit: 10000, minimumPayment: 5 }]);
+    const { before } = JSON.parse(await readFile(path.join(dir, 'data', store.proposals[0]!.path), 'utf8')) as { before: { terms: Terms[] } };
+    expect(before.terms.map((t) => t.limit).sort()).toEqual([10000, 9000]);
+  });
 });
 
 describe('an agent takes away terms read into the wrong account', () => {
@@ -391,5 +616,39 @@ describe('an agent takes away terms read into the wrong account', () => {
     expect(await problems(change())).toBe('Your data already says this: leave the change out.');
     expect(await problems(change({ importId: 'imp_20260101_090000_ffff' }))).toMatch(/is not one of your documents/);
     expect(await problems(change({ account: 'gone' }))).toMatch(/is not in your data/);
+  });
+
+  it('every record the document gave for that day goes at once, and none is left when they are said to be gone', async () => {
+    const { store } = app.ctx;
+    await store.upsertRecords('terms', [{ id: termsId('fixed', '2024-09-13', { documentId: `${source.documentId}|2` }), accountId: 'fixed', asOf: '2024-09-13', limit: 500, rates: [], source, createdAt: stamp }], 'test: a second record');
+    const view = (await (await post([change()])).json()) as ProposalView;
+    const both = { rates: [{ applies: 'interest', rate: 2.25, label: 'Interest Rate' }], also: [{ rates: [], limit: 500 }], fileName: 'Statement.pdf' };
+    expect((await req(`/api/proposals/${view.proposal.id}/apply`, { method: 'POST', headers: CSRF, body: '{}' })).status).toBe(200);
+    expect(store.terms('fixed')).toEqual([]);
+    expect(store.terms('easy')).toHaveLength(1);
+    // It shows both, and still does once decided; asked for again, there is nothing left to take away.
+    expect(view.removedTerms?.rm).toEqual(both);
+    expect(((await (await req(`/api/proposals/${view.proposal.id}`)).json()) as ProposalView).removedTerms?.rm).toEqual(both);
+    expect((await post([change()])).status).toBe(422);
+  });
+
+  it('left out of an applied proposal, they are not shown as taken away; dismissed, they are still shown as they are', async () => {
+    const { store } = app.ctx;
+    const other = change({ key: 'other', account: 'easy', asOf: '2026-10-01' });
+    const decide = async (changes: unknown[], action: string, body: unknown) => {
+      const res = await post(changes);
+      expect(res.status).toBe(201);
+      const { proposal } = (await res.json()) as ProposalView;
+      expect((await req(`/api/proposals/${proposal.id}/${action}`, { method: 'POST', headers: CSRF, body: JSON.stringify(body) })).status).toBe(200);
+      return (await (await req(`/api/proposals/${proposal.id}`)).json()) as ProposalView;
+    };
+    const shown = { rates: [{ applies: 'interest', rate: 2.25, label: 'Interest Rate' }], fileName: 'Statement.pdf' };
+    const dismissed = await decide([change()], 'dismiss', {});
+    expect(dismissed.proposal.status).toBe('dismissed');
+    expect(dismissed.removedTerms).toEqual({ rm: shown });
+    const applied = await decide([change(), other], 'apply', { leaveOut: ['rm'] });
+    expect(applied.proposal).toMatchObject({ status: 'applied', applied: ['other'] });
+    expect(store.terms('fixed')).toHaveLength(1);
+    expect(applied.removedTerms).toEqual({ other: shown });
   });
 });
