@@ -17,7 +17,7 @@ import { applyShareMinor, isJoint, shareOf } from '../../shared/ownership';
 import type { Account } from '../../shared/schema';
 import type { Store } from '../store';
 import { liveFor, type LiveOverride, type LiveOverrides } from '../feeds/live';
-import { lastUpdated, type BalanceEngine } from './balances';
+import { lastUpdated, yearlyIncomes, type BalanceEngine } from './balances';
 
 /** Sampling dates for a chart over [from, to]: daily, weekly or month-ends depending on span. */
 export function sampleDates(from: ISODate, to: ISODate): ISODate[] {
@@ -206,7 +206,7 @@ export function accountSummary(store: Store, engine: BalanceEngine, account: Acc
     asOf,
     staleDays,
     stale: account.status === 'open' && (staleDays === null || staleDays > staleAfterDays(account.type, store.settings.staleAfterDays)),
-    annualIncome: store.balances(account.id).findLast((b) => b.annualIncome !== undefined)?.annualIncome ?? null,
+    annualIncome: yearlyIncomes(store, account.id).at(-1)?.annualIncome ?? null,
     lastSnapshot: info?.lastSnapshot ?? null,
     lastTransaction: info?.lastTransaction ?? null,
     transactionCount: store.transactions(account.id).length,

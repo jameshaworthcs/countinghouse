@@ -12,7 +12,7 @@ import { ageOn, birthdayAt, lisaPenaltyAdjustedValue, pensionAccessDate, statePe
 import { liveFor, type LiveOverrides } from '../feeds/live';
 import type { Store } from '../store';
 import { attributeGain, sumAtRates, type AtRate } from './attribution';
-import { providerPaidIn, type BalanceEngine } from './balances';
+import { providerPaidIn, yearlyIncomes, type BalanceEngine } from './balances';
 import { computeBaseline, standardPeriods } from './baseline';
 import { Coverage } from './coverage';
 import { fxBookOf } from './fx';
@@ -318,10 +318,7 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
   const forecast = [
     ...store.accounts
       .filter((a) => a.type === 'state_pension')
-      .flatMap((a) => [
-        ...store.balances(a.id).flatMap((b) => (b.annualIncome !== undefined ? [{ date: b.date, annualIncome: b.annualIncome, payableFrom: undefined, hmrc: undefined }] : [])),
-        ...store.figures.flatMap((f) => (f.kind === 'pension_income_forecast' && f.accountId === a.id && f.date ? [{ date: f.date, annualIncome: f.amount, payableFrom: undefined, hmrc: undefined }] : [])),
-      ]),
+      .flatMap((a) => yearlyIncomes(store, a.id).map((y) => ({ ...y, payableFrom: undefined, hmrc: undefined }))),
     ...store.hmrc.flatMap((r) => (r.type === 'state-pension-forecast' ? [{ date: r.asOf, annualIncome: r.annual, payableFrom: r.payableFrom, hmrc: r }] : [])),
   ]
     .sort((a, b) => a.date.localeCompare(b.date))
@@ -360,7 +357,7 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
   }
   const dbIncome = store.accounts
     .filter((a) => a.type === 'db_pension' && a.status === 'open')
-    .reduce((s, a) => s + (store.balances(a.id).findLast((b) => b.annualIncome !== undefined)?.annualIncome ?? 0), 0);
+    .reduce((s, a) => s + (yearlyIncomes(store, a.id).at(-1)?.annualIncome ?? 0), 0);
   const ty = taxYearParams(taxYearOf(now));
 
   const allocTotal = [...allocation.values()].reduce((s, v) => s + v, 0);

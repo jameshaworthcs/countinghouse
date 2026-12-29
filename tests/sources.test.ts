@@ -7,6 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { allowances } from '../src/server/analytics/allowances';
 import { BalanceEngine } from '../src/server/analytics/balances';
+import { accountSummary } from '../src/server/analytics/estate';
 import { investments } from '../src/server/analytics/investments';
 import { selfAssessment } from '../src/server/analytics/selfassessment';
 import { payByEmployer, payeReference } from '../src/server/analytics/sources';
@@ -238,6 +239,28 @@ describe('a pension forecast with no balance', () => {
     expect(rec.result?.figuresAdded).toBe(1);
     expect(store.figures.find((f) => f.kind === 'pension_income_forecast')).toMatchObject({ accountId: 'state', amount: 11500.5, date: '2026-09-30' });
     expect(investments(store, new BalanceEngine(store)).retirement.statePension).toMatchObject({ annual: 11500.5, source: 'forecast' });
+  });
+
+  it('of a final-salary pension is its yearly income too, the newest its documents give', async () => {
+    await store.setProfile({ ...store.profile, dateOfBirth: '1990-03-01' });
+    await store.setAccounts([account('current', 'current', 'Current account'), account('scheme', 'db_pension', 'Larchwood Final Salary', { includeInNetWorth: false })]);
+    const statement = (annualIncome: number, balanceDate: string, extra: object = {}) =>
+      importDocument('pension_statement', [], { accounts: [{ accountName: 'Larchwood Final Salary', accountType: 'db_pension', annualIncome, balanceDate, ...extra }], hintAccountId: 'scheme' });
+    const seen = () => {
+      const engine = new BalanceEngine(store);
+      const { annualIncome, asOf } = accountSummary(store, engine, store.account('scheme')!, '2026-10-01');
+      return { income: investments(store, engine).retirement.dbIncome, annualIncome, asOf };
+    };
+    expect((await statement(8000, '2025-09-30')).result?.figuresAdded).toBe(1);
+    expect(seen()).toEqual({ income: 8000, annualIncome: 8000, asOf: '2025-09-30' });
+    // One with a transfer value carries its income on the balance; the newest counts, whichever way it came.
+    await statement(8200, '2026-03-31', { closingBalance: 150_000 });
+    expect(seen()).toEqual({ income: 8200, annualIncome: 8200, asOf: '2026-03-31' });
+    await statement(8400, '2026-09-30');
+    expect(seen()).toEqual({ income: 8400, annualIncome: 8400, asOf: '2026-09-30' });
+    // A closed one pays nothing more here.
+    await store.setAccounts(store.accounts.map((a) => (a.id === 'scheme' ? { ...a, status: 'closed' as const } : a)));
+    expect(seen().income).toBe(0);
   });
 
   it('HMRC’s forecast, when newer, takes over, from the State Pension age it gives', async () => {
