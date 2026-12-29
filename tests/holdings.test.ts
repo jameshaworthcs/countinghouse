@@ -150,3 +150,68 @@ describe('funds become instruments with agents off', () => {
     }
   });
 });
+
+describe('holdings prices and currencies', () => {
+  it.each(['Price (GBX)', 'Price (p)', 'Price (GBp)', 'Unit Price (pence)', 'GBp'])('reads %s as pence once', (header) => {
+    const rows = [['Name', 'Units', header, 'Value'], ['Fund', '2', '125.5', '2.51'], ['Trust', '1', '250p', '2.50'], ['Bond', '1', '£3', '3']];
+    expect(parseHoldingsCsv(rows, 'funds.csv')!.accounts[0]!.holdings.map((h) => h.price)).toEqual([1.255, 2.5, 3]);
+  });
+
+  it('keeps each currency and its balance separate from a combined total', () => {
+    const rows = [
+      ['Name', 'Units', 'Price (GBP)', 'Value', 'Currency'],
+      ['Fund', '2', '3', '6', 'GBP'],
+      ['Trust', '3', '', '12', 'usd'],
+      ['Bond', '1', '', '15', 'EUR'],
+      ['Stock', '2', '', '6', 'USD'],
+      ['Total', '', '', '39', ''],
+    ];
+    expect(parseHoldingsCsv(rows, 'funds.csv')!.accounts).toMatchObject([
+      { currency: 'GBP', closingBalance: 6, holdings: [{ currency: 'GBP', price: 3 }] },
+      { currency: 'USD', closingBalance: 18, holdings: [{ currency: 'USD' }, { currency: 'USD' }] },
+      { currency: 'EUR', closingBalance: 15, holdings: [{ currency: 'EUR' }] },
+    ]);
+  });
+
+  it('uses the stated sterling value without treating a dollar quote as pounds', () => {
+    const rows = [['Name', 'Units', 'Price', 'Value (£)', 'Currency'], ['Fund', '1', '10', '8', 'USD']];
+    expect(parseHoldingsCsv(rows, 'funds.csv')!.accounts[0]).toMatchObject({ currency: 'GBP', closingBalance: 8, holdings: [{ price: null, value: 8, currency: 'GBP' }] });
+  });
+});
+
+describe('currency labels in holdings exports', () => {
+  it.each(['USD', 'EUR'])('leaves out the %s total but keeps a holding with that name', (code) => {
+    const rows = [['Name', 'Units', 'Price', 'Value', 'Currency'], [code, '2', '10', '20', code], [code, '', '', '20', code]];
+    expect(parseHoldingsCsv(rows, 'funds.csv')?.accounts[0]).toMatchObject({ closingBalance: 20, holdings: [{ name: code, units: 2 }] });
+  });
+
+  it.each([['USD', '$'], ['EUR', '€']])('reads %s symbols', (code, symbol) => {
+    const rows = [['Name', 'Units', 'Price', 'Value', 'Currency'], ['Fund', '2', symbol + '10.00', symbol + '20.00', code]];
+    expect(parseHoldingsCsv(rows, 'funds.csv')?.accounts[0]?.holdings[0]).toMatchObject({ price: 10, value: 20 });
+  });
+
+  it.each([
+    ['Price (USD)', 'Value', 'USD', 10],
+    ['Price (EUR)', 'Value', 'EUR', 10],
+    ['Price (GBX)', 'Value (GBP)', 'GBP', 0.1],
+    ['Price', 'Value (USD)', 'USD', 10],
+    ['Price (USD)', 'Value (EUR)', 'EUR', null],
+    ['GBP', 'Value', 'GBP', null],
+  ] as const)('reads %s alongside %s', (quote, value, currency, price) => {
+    const rows = [['Name', 'Units', quote, value], ['Fund', '2', '10', '20']];
+    expect(parseHoldingsCsv(rows, 'funds.csv')?.accounts[0]).toMatchObject({ currency, holdings: [{ price }] });
+  });
+
+  it('omits a euro quote from a dollar holding', () => {
+    const rows = [['Name', 'Units', 'Price', 'Value', 'Currency'], ['Fund', '2', '€10', '22', 'USD']];
+    expect(parseHoldingsCsv(rows, 'funds.csv')?.accounts[0]?.holdings[0]?.price).toBeNull();
+  });
+});
+
+it('recognises currency subtotals even when only the name gives the currency', () => {
+  const { rows } = readCsvRows(decodeText(readFileSync(path.join(import.meta.dirname, 'fixtures', 'currency-holdings.csv'))));
+  expect(parseHoldingsCsv(rows, 'funds.csv')?.accounts).toMatchObject([
+    { currency: 'USD', closingBalance: 20, holdings: [{ name: 'Sample fund', price: 10 }] },
+    { currency: 'EUR', closingBalance: 15, holdings: [{ name: 'Sample trust', price: 5 }] },
+  ]);
+});

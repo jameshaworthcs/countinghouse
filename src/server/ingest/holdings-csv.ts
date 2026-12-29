@@ -7,13 +7,22 @@ import { formatMoney, parseAmount } from '../../shared/money';
 import { ExtractionSchema, type AccountType, type Extraction } from '../../shared/schema';
 import { normHeader } from './csv';
 
-export const HOLDINGS_CSV_VERSION = 'holdings-csv-4';
+export const HOLDINGS_CSV_VERSION = 'holdings-csv-5';
 
 const NAME = /^(name|investment|holding|security|stock|description|fund)( name)?$/;
 /** "Holding" is the units only where no other column gives them and it has numbers in it: it can be what is held. */
 const UNITS = [/^(qty|quantity|units|units held|shares)$/, /^holding$/];
-const PRICE = /^(price|last price|current price|unit price|price \((?:pence|p|£)\)|price £)$/;
-const VALUE = [/^market value £$/, /^(market value|value|value £|value \(£\)|market value \(£\)|current value)$/];
+const PRICE = /^(?:last |current |unit )?price(?: \(?(pence|p|[a-z]{3}|[£$€])\)?)?$/;
+const VALUE_HEADER = /^(?:market value|value|current value)(?: \(?([a-z]{3}|[£$€])\)?)?$/;
+const VALUE = [/^market value £$/, VALUE_HEADER];
+
+function currencyOf(label: string | undefined): string | undefined {
+  if (!label) return undefined;
+  if (label === '£' || /^(p|pence|gbx)$/i.test(label)) return 'GBP';
+  if (label === '$') return 'USD';
+  if (label === '€') return 'EUR';
+  return label.toUpperCase();
+}
 
 const pick = (headers: string[], ...names: RegExp[]) => {
   for (const re of names) {
@@ -26,7 +35,8 @@ const pick = (headers: string[], ...names: RegExp[]) => {
 /** A price as printed: "290.19p" is pence, "£7.1375" pounds; any precision. */
 export function price(cell: string | undefined): number | null {
   if (!cell) return null;
-  const s = cell.replace(/[£,\s]/g, '');
+  const s = cell.replace(/[£$€,\s]/g, '');
+  if (!s || /^p$/i.test(s)) return null;
   const pence = /p$/i.test(s);
   const n = Number(s.replace(/p$/i, ''));
   if (!Number.isFinite(n)) return null;
@@ -38,10 +48,12 @@ const HL_COLUMNS = ['code', 'stock', 'units held', 'price (pence)', 'value (£)'
 
 /** What an export says above its columns, a label and its value on each line ("Total cash:", "12.34"). */
 function above(rows: readonly string[][]): Map<string, string> {
-  return new Map(rows.flatMap((r) => {
-    const [label, value] = r.filter(Boolean);
-    return label && value ? [[normHeader(label), value] as const] : [];
-  }));
+  return new Map(
+    rows.flatMap((r) => {
+      const [label, value] = r.filter(Boolean);
+      return label && value ? [[normHeader(label), value] as const] : [];
+    }),
+  );
 }
 
 /** SEDOL (7 characters, no vowels, check digit), ISIN, or else a ticker. */
@@ -79,36 +91,64 @@ export function parseHoldingsCsv(rows: string[][], fileName: string, left: strin
   const headers = rows[headerIndex]!.map(normHeader);
   if (headers.some((h) => /^(date|trade date|settlement date|transaction date)$/.test(h))) return null;
   const unitsAt = pick(headers, ...UNITS);
-  const cells = rows.slice(headerIndex + 1).map((r) => (r[unitsAt] ?? '').replace(/[,\s]/g, '')).filter((c) => c && !/^(total|totals|gbp)$/i.test(c));
+  const cells = rows
+    .slice(headerIndex + 1)
+    .map((r) => (r[unitsAt] ?? '').replace(/[,\s]/g, ''))
+    .filter((c) => c && !/^(total|totals|gbp)$/i.test(c));
   const counts = cells.filter((c) => Number.isFinite(Number(c))).length;
   // Where "Holding" is the units, the name is another column's, if there is one.
-  const otherName = unitsAt >= 0 && NAME.test(headers[unitsAt]!) && counts > cells.length / 2 ? headers.findIndex((h, i) => i !== unitsAt && NAME.test(h)) : -1;
+  const otherName =
+    unitsAt >= 0 && NAME.test(headers[unitsAt]!) && counts > cells.length / 2
+      ? headers.findIndex((h, i) => i !== unitsAt && NAME.test(h))
+      : -1;
   const col = {
     name: otherName >= 0 ? otherName : pick(headers, NAME),
     symbol: pick(headers, /^(symbol|ticker|epic|code|sedol|isin)$/),
     units: unitsAt,
-    price: pick(headers, PRICE),
+    price: headers.findIndex((h, i) => PRICE.test(h) || rows[headerIndex]![i]?.trim() === 'GBp'),
+    currency: pick(headers, /^currency$/),
     // The day the prices are from, when the file prints one (a pension provider's "Price Date").
     priced: pick(headers, /^(price date|priced at|valuation date|value date|as at|as of)$/),
     value: pick(headers, ...VALUE),
-    cost: pick(headers, /^(book cost|cost|total cost|amount invested|cost £|book cost £|cost \(£\)|book cost \(£\))$/),
-    gain: pick(headers, /^(gain\/loss|gain \/ loss|profit\/loss|total gain\/loss|gain|gain\/loss £|gain ?\/ ?loss \(£\)|profit\/loss \(£\))$/),
+    cost: pick(
+      headers,
+      /^(book cost|cost|total cost|amount invested|cost £|book cost £|cost \(£\)|book cost \(£\))$/,
+    ),
+    gain: pick(
+      headers,
+      /^(gain\/loss|gain \/ loss|profit\/loss|total gain\/loss|gain|gain\/loss £|gain ?\/ ?loss \(£\)|profit\/loss \(£\))$/,
+    ),
   };
   // A column headed in pence has its prices in pence, whether or not each says so; one that says "£" is in pounds.
-  const inPence = col.price >= 0 && /\b(pence|p)\b/.test(headers[col.price]!);
+  const priceHeader = rows[headerIndex]![col.price] ?? '';
+  const inPence = /\b(pence|p|gbx)\b/i.test(priceHeader) || /\bGBp\b/.test(priceHeader);
+  const priceCurrency = inPence ? 'GBP' : currencyOf(PRICE.exec(headers[col.price] ?? '')?.[1]);
+  const valueHeader = headers[col.value] ?? '';
+  const valueCurrency = currencyOf(VALUE_HEADER.exec(valueHeader)?.[1]);
   if (col.name < 0 || col.units < 0 || col.value < 0) return null;
 
-  const holdings: Extraction['accounts'][number]['holdings'] = [];
+  type Holdings = Extraction['accounts'][number]['holdings'];
+  const groups = new Map<string, { holdings: Holdings; pricedOn: ISODate[] }>();
   let printedTotal: number | null = null;
   let printedGain: number | null = null;
   const notes: string[] = [];
-  const pricedOn: ISODate[] = [];
   for (const row of rows.slice(headerIndex + 1)) {
     const name = row[col.name]?.trim() ?? '';
     const value = parseAmount(row[col.value]);
+    const cell = row[col.price]?.trim();
+    const code = row[col.currency]?.trim();
+    const penceQuote = code === 'GBp' || code?.toUpperCase() === 'GBX';
+    const quote = penceQuote ? 'GBP' : code?.toUpperCase() || undefined;
+    const currency = valueCurrency ?? quote ?? priceCurrency ?? 'GBP';
+    const label = name.toUpperCase();
+    const currencyTotal =
+      /^[A-Z]{3}$/.test(label) &&
+      !row[col.units]?.trim() &&
+      !cell &&
+      (label === currency || (!code && !valueCurrency && groups.has(label)));
     // The totals line: no holding name, a value, and the growth on all of them.
-    if (!name || /^(total|totals|gbp)$/i.test(name)) {
-      if (value !== null && row.some((c) => /^(gbp|total|totals)$/i.test(c.trim()))) {
+    if (!name || currencyTotal || /^totals?$/i.test(name)) {
+      if (value !== null && (currencyTotal || row.some((c) => /^(gbp|total|totals)$/i.test(c.trim())))) {
         printedTotal = value;
         printedGain = col.gain >= 0 ? parseAmount(row[col.gain]) : null;
       }
@@ -119,6 +159,18 @@ export function parseHoldingsCsv(rows: string[][], fileName: string, left: strin
       left.push(`“${name.slice(0, 60)}” has no value`);
       continue;
     }
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      notes.push('A holding with an unreadable currency was left out.');
+      left.push('Unrecognised holding currency');
+      continue;
+    }
+    const group = groups.get(currency) ?? { holdings: [] as Holdings, pricedOn: [] as ISODate[] };
+    groups.set(currency, group);
+    const { holdings, pricedOn } = group;
+    const symbol = cell?.match(/[£$€]|p$/i)?.[0];
+    const quotedIn = currencyOf(symbol) ?? priceCurrency ?? quote ?? currency;
+    const asPence = !symbol && (inPence || (penceQuote && !priceCurrency));
+    const unitPrice = quotedIn === currency ? price(asPence && cell ? cell + 'p' : cell) : null;
     const day = col.priced >= 0 ? parseFlexibleDate(row[col.priced], 'DMY') : null;
     if (day) pricedOn.push(day);
     const units = Number((row[col.units] ?? '').replace(/,/g, ''));
@@ -131,53 +183,75 @@ export function parseHoldingsCsv(rows: string[][], fileName: string, left: strin
       ticker: id.ticker ?? null,
       sedol: id.sedol ?? null,
       units: Number.isFinite(units) && units > 0 ? units : null,
-      price: col.price >= 0 ? price(inPence && /^[^£]*\d$/.test(row[col.price] ?? '') ? `${row[col.price]}p` : row[col.price]) : null,
+      price: unitPrice,
       value,
-      currency: 'GBP',
+      currency,
       assetClass: null,
       costBasis: cost,
       gain,
     });
   }
-  if (!holdings.length) return null;
-  const sum = Math.round(holdings.reduce((s, h) => s + h.value * 100, 0)) / 100;
-  if (printedTotal !== null && Math.abs(printedTotal - sum) > 0.01) notes.push(`The file's own total (£${printedTotal.toFixed(2)}) differs from its rows (£${sum.toFixed(2)}).`);
-  const gains = holdings.map((h) => h.gain).filter((g): g is number => g !== null);
-  const gainSum = gains.length === holdings.length ? Math.round(gains.reduce((s, g) => s + g * 100, 0)) / 100 : null;
-  if (printedGain !== null && gainSum !== null && Math.abs(printedGain - gainSum) > 0.01) notes.push(`The file's own total growth (£${printedGain.toFixed(2)}) differs from its rows (£${gainSum.toFixed(2)}).`);
+  if (!groups.size) return null;
+  if (groups.size > 1) {
+    notes.push('Holdings are grouped by currency. Each balance is the sum in that currency alone.');
+    printedTotal = printedGain = null;
+  }
   // interactive investor's export has its own set of columns, and so has Hargreaves Lansdown's, which
   // gives its cash and total above them: used when the two and the holdings add up.
   const ii = headers.includes('day gain/loss') && headers.includes('average price');
   const hl = HL_COLUMNS.every((h) => headers.includes(h));
   const top = hl ? above(rows.slice(0, headerIndex)) : new Map<string, string>();
   const [cash, whole] = [parseAmount(top.get('total cash')), parseAmount(top.get('total value'))];
-  const withCash = cash !== null && whole !== null && Math.abs(Math.round(whole * 100) - Math.round(cash * 100) - Math.round((printedTotal ?? sum) * 100)) <= 1;
-  notes.push(
-    withCash
-      ? `The value recorded is the account’s total, with its uninvested cash of ${formatMoney(cash)}, as the export gives them.`
-      : 'A holdings export lists investments only: any uninvested cash is not in it, so the value recorded is what the investments are worth.',
-  );
   const provider = ii ? 'interactive investor' : hl ? 'Hargreaves Lansdown' : null;
   const createdOn = parseFlexibleDate(top.get('spreadsheet created at'), 'DMY');
-  // Priced on one day: the holdings' value is as at that day, whenever the file was saved.
-  const valuedOn = pricedOn.length === holdings.length && new Set(pricedOn).size === 1 ? pricedOn[0]! : null;
-  if (pricedOn.length && !valuedOn) notes.push(`Its funds are priced on different days (${[...new Set(pricedOn)].sort().join(', ')}), so it is dated by the file.`);
+  const accounts = Array.from(groups, ([currency, { holdings, pricedOn }]) => {
+    const sum = Math.round(holdings.reduce((s, h) => s + h.value * 100, 0)) / 100;
+    if (printedTotal !== null && Math.abs(printedTotal - sum) > 0.01)
+      notes.push(
+        `The file's own total (${currency} ${printedTotal.toFixed(2)}) differs from its rows (${currency} ${sum.toFixed(2)}).`,
+      );
+    const gains = holdings.map((h) => h.gain).filter((g): g is number => g !== null);
+    const gainSum =
+      gains.length === holdings.length ? Math.round(gains.reduce((s, g) => s + g * 100, 0)) / 100 : null;
+    if (printedGain !== null && gainSum !== null && Math.abs(printedGain - gainSum) > 0.01)
+      notes.push(
+        `The file's own total growth (${currency} ${printedGain.toFixed(2)}) differs from its rows (${currency} ${gainSum.toFixed(2)}).`,
+      );
+    const withCash =
+      groups.size === 1 &&
+      currency === 'GBP' &&
+      cash !== null &&
+      whole !== null &&
+      Math.abs(Math.round(whole * 100) - Math.round(cash * 100) - Math.round((printedTotal ?? sum) * 100)) <=
+        1;
+    notes.push(
+      withCash
+        ? `The value recorded is the account’s total, with its uninvested cash of ${formatMoney(cash)}, as the export gives them.`
+        : 'A holdings export lists investments only: any uninvested cash is not in it, so the value recorded is what the investments are worth.',
+    );
+    // Priced on one day: the holdings' value is as at that day, whenever the file was saved.
+    const valuedOn =
+      pricedOn.length === holdings.length && new Set(pricedOn).size === 1 ? pricedOn[0]! : null;
+    if (pricedOn.length && !valuedOn)
+      notes.push(
+        `Its funds are priced on different days (${[...new Set(pricedOn)].sort().join(', ')}), so it is dated by the file.`,
+      );
+    return {
+      institutionName: provider,
+      accountType: typeFromName(fileName) ?? (hl ? typeFromName(rows[0]?.find(Boolean) ?? '') : null),
+      currency,
+      closingBalance: withCash ? whole : (printedTotal ?? sum),
+      ...(withCash ? { cashBalance: cash } : {}),
+      balanceDate: valuedOn ?? createdOn,
+      gainLoss: printedGain,
+      holdings,
+    };
+  });
   return ExtractionSchema.parse({
     documentType: 'csv_export',
     institutionName: provider,
-    accounts: [
-      {
-        institutionName: provider,
-        accountType: typeFromName(fileName) ?? (hl ? typeFromName(rows[0]?.find(Boolean) ?? '') : null),
-        currency: 'GBP',
-        closingBalance: withCash ? whole : (printedTotal ?? sum),
-        ...(withCash ? { cashBalance: cash } : {}),
-        balanceDate: valuedOn ?? createdOn,
-        gainLoss: printedGain,
-        holdings,
-      },
-    ],
-    notes,
+    accounts,
+    notes: [...new Set(notes)],
     confidence: 'high',
   });
 }
