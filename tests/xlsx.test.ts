@@ -1,7 +1,7 @@
 // Spreadsheet exports (src/server/ingest/xlsx.ts): .xlsx, legacy .xls and HTML tables saved as .xls,
 // read into rows for the CSV profiles. The workbooks are made here; all data is invented.
 
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp, type App } from '../src/server/app';
 import { loadConfig } from '../src/server/config';
 import { detectKind } from '../src/server/ingest/detect';
-import { SHEET_LIMITS, sheetRows, sheetRowsSafe, workbookSheets, workbookSheetsSafe } from '../src/server/ingest/xlsx';
+import { SHEET_LIMITS, sheetRows, sheetRowsSafe, workbookSheets, workbookSheetsSafe, workbookText } from '../src/server/ingest/xlsx';
 import type { ImportRecord } from '../src/shared/schema';
 
 const CSRF = { 'x-finance-csrf': '1' };
@@ -51,6 +51,146 @@ describe('reading a spreadsheet', () => {
       ['01/09/2026', 'TESCO', '-12.50'],
     ]);
     expect(() => sheetRows(XLSX.write(XLSX.utils.book_new(), { type: 'buffer', bookType: 'xlsx' }) as Buffer)).toThrow();
+  });
+});
+
+describe('times and dates in a spreadsheet', () => {
+  const written = (cells: [value: number, format: string][], bookType: XLSX.BookType = 'xlsx', date1904 = false) => {
+    const ws: XLSX.WorkSheet = { '!ref': `A1:A${cells.length + 1}`, A1: { t: 's', v: 'Heading' } };
+    cells.forEach(([v, z], i) => (ws[`A${i + 2}`] = { t: 'n', v, z }));
+    return XLSX.write({ SheetNames: ['S'], Sheets: { S: ws }, Workbook: { WBProps: { date1904 } } }, { type: 'buffer', bookType }) as Buffer;
+  };
+  const read = (bytes: Buffer) => sheetRows(bytes).rows.slice(1).map((r) => r[0]);
+
+  it('reads a time of day as one, not as a day in 1900', () => {
+    const cells: [number, string][] = [[0.375, 'h:mm'], [0, 'hh:mm:ss'], [17.5 / 24, 'h:mm AM/PM'], [(9 * 3600 + 5 * 60 + 7) / 86_400, '[$-F400]h:mm:ss AM/PM'], [0.5, 'hh:mm;@']];
+    for (const bookType of ['xlsx', 'xls'] as const) expect(read(written(cells, bookType)), bookType).toEqual(['09:00', '00:00', '17:30', '09:05:07', '12:00']);
+  });
+
+  it('reads a length of time in hours, past a day too', () => {
+    expect(read(written([[37.5 / 24, '[h]:mm'], [7.25 / 24, '[hh]:mm:ss'], [90 / 1440, '[mm]:ss']]))).toEqual(['37:30', '07:15', '01:30']);
+  });
+
+  it('reads a cell shown only as a time as the time, whatever day it also holds', () => {
+    expect(read(written([[46266.375, 'hh:mm'], [46266.375, '[$-409]h:mm AM/PM;@'], [46266, 'h:mm'], [46266.375, 'dd/mm/yyyy hh:mm']]))).toEqual(['09:00', '09:00', '00:00', '2026-09-01']);
+  });
+
+  it('takes only an elapsed-time code for a length of time, not text, a colour or a language', () => {
+    const formats = ['h:mm "[h]"', 'h:mm \\[\\h\\]', '[Red]h:mm', '[$-409]h:mm', '[$h]h:mm'];
+    expect(read(written(formats.map((z) => [1.375, z])))).toEqual(formats.map(() => '09:00'));
+    expect(read(written([[1.375, '[Red][h]:mm'], [1.375, '[h]:mm "days"'], [1.375, '[$-409][hh]:mm:ss;@']]))).toEqual(['33:00', '33:00', '33:00']);
+  });
+
+  it('goes by the part of a format that shows the value, not by another', () => {
+    const cells: [value: number, format: string, text: string][] = [
+      [1.375, 'hh:mm;[Red][h]:mm', '09:00'],
+      [46266.375, 'hh:mm;[Red]yyyy-mm-dd', '09:00'],
+      // Below nothing: the second part, or the only one there is for numbers.
+      [-1.375, 'hh:mm;[Red][h]:mm', '-33:00'],
+      [-1.375, '[h]:mm;hh:mm', '-09:00'],
+      [-1.375, '[h]:mm', '-33:00'],
+      [-1.375, '[h]:mm;@', '-33:00'],
+      [-1.5, 'hh:mm;0.00', '-1.5'],
+      // Nothing: the third part, or the first when there is none for it.
+      [0, 'yyyy-mm-dd;0.00;hh:mm', '00:00'],
+      [0, 'hh:mm;0.00;0', '0'],
+      [0, 'hh:mm;yyyy-mm-dd', '00:00'],
+      [0, 'hh:mm;yyyy-mm-dd;@', '00:00'],
+      [46266, '0;0;hh:mm', '46266'],
+      [46266, 'yyyy-mm-dd;0;hh:mm;@', '2026-09-01'],
+    ];
+    expect(read(written(cells.map(([v, z]) => [v, z])))).toEqual(cells.map(([, , text]) => text));
+  });
+
+  it('does not end a part of a format at a semicolon it prints', () => {
+    const formats = ['hh:mm";";[h]:mm', 'hh:mm\\;;[h]:mm', '";"hh:mm;yyyy-mm-dd', 'hh:mm_;;[h]:mm'];
+    expect(read(written(formats.map((z) => [1.375, z])))).toEqual(formats.map(() => '09:00'));
+    expect(read(written(formats.map((z) => [-1.375, z])))).toEqual(['-33:00', '-33:00', '-1.375', '-33:00']);
+  });
+
+  it('goes by the conditions of a format that has them', () => {
+    const cells: [value: number, format: string, text: string][] = [
+      [0.375, '[<1]hh:mm;[h]:mm', '09:00'],
+      [1.375, '[<1]hh:mm;[h]:mm', '33:00'],
+      [1, '[<=1][h]:mm;hh:mm', '24:00'],
+      [0, '[=0]0;[<1]hh:mm;[h]:mm', '0'],
+      [0.375, '[=0]0;[<1]hh:mm;[h]:mm', '09:00'],
+      [1.375, '[=0]0;[<1]hh:mm;[h]:mm', '33:00'],
+      [1.375, '[>=1.5]yyyy-mm-dd;[<0]0;[h]:mm', '33:00'],
+      [-0.375, 'yyyy-mm-dd;[<0]hh:mm', '-09:00'],
+      // A condition it prints is not one.
+      [1.375, '"[<1]"hh:mm;[h]:mm', '09:00'],
+    ];
+    expect(read(written(cells.map(([v, z]) => [v, z])))).toEqual(cells.map(([, , text]) => text));
+  });
+
+  it('goes by the part left over when a value meets no condition', () => {
+    const formats = ['[>=1]yyyy-mm-dd;hh:mm;0', '[>=1]hh:mm;[<0]yyyy-mm-dd', '[>=1.]yyyy-mm-dd;hh:mm'];
+    const cells = workbookSheets(written(formats.map((z) => [0.375, z])))[0]!.rows.slice(1).map((r) => r.cells[0]!);
+    expect(cells.map((c) => [c.text, c.date])).toEqual(formats.map(() => ['09:00', undefined]));
+  });
+
+  it('takes a condition only as SheetJS reads one, with a digit before any point', () => {
+    const cell = workbookSheets(written([[0, '[<.5]yyyy-mm-dd;hh:mm;hh:mm']]))[0]!.rows[1]!.cells[0]!;
+    expect([cell.text, cell.date]).toEqual(['00:00', undefined]);
+  });
+
+  it('chooses the part of a format that SheetJS shows', () => {
+    const SSF = XLSX.SSF as unknown as { format(format: string, value: number): string };
+    // Few enough formats for SheetJS's own list of them, which is one for the whole process.
+    const conditions = ['', '[<0]', '[=0]', '[>=1.]', '[<1.5]'];
+    const values = [-1.375, -0.375, 0, 0.375, 1, 1.375];
+    const cases: { value: number; codes: string; shown: string }[] = [];
+    for (const a of conditions) {
+      for (const b of conditions) {
+        for (const [parts, text] of [[2, ''], [3, ''], [2, ';@']] as const) {
+          const withParts = (codes: string[]) => [`${a}${codes[0]}`, `${b}${codes[1]}`, codes[2]].slice(0, parts).join(';') + text;
+          for (const value of values) cases.push({ value, codes: withParts(['hh:mm', '[h]:mm', '0.0']), shown: SSF.format(withParts(['"A"', '"B"', '"C"']), value).replace('-', '') });
+        }
+      }
+    }
+    const texts = read(written(cases.map((c) => [c.value, c.codes])));
+    const shownAs = (value: number, part: string) => read(written([[value, { A: 'hh:mm', B: '[h]:mm', C: '0.0' }[part]!]]))[0];
+    const expected = new Map(values.flatMap((v) => ['A', 'B', 'C'].map((part) => [`${v} ${part}`, shownAs(v, part)])));
+    expect(cases.map((c, i) => `${c.value} ${c.codes}: ${texts[i]}`)).toEqual(cases.map((c) => `${c.value} ${c.codes}: ${expected.get(`${c.value} ${c.shown}`)}`));
+  });
+
+  it('takes a cell for a date only when the part that shows it is one', () => {
+    const cells = workbookSheets(written([[46266.375, 'hh:mm;yyyy-mm-dd'], [12.5, '0.00;yyyy-mm-dd'], [46266, 'yyyy-mm-dd;0.00']]))[0]!.rows.slice(1).map((r) => r.cells[0]!);
+    expect(cells.map((c) => [c.text, c.value, c.date])).toEqual([['09:00', undefined, undefined], ['12.5', 12.5, undefined], ['2026-09-01', undefined, true]]);
+  });
+
+  it('keeps the sign of a time below nothing, and never takes it or a day below nothing for a date', () => {
+    for (const date1904 of [false, true]) {
+      const bytes = written([[-0.375, 'h:mm'], [-37.5 / 24, '[h]:mm'], [-0.000001, '[h]:mm'], [-3, 'dd/mm/yyyy']], 'xlsx', date1904);
+      const cells = workbookSheets(bytes)[0]!.rows.slice(1).map((r) => r.cells[0]!);
+      expect(cells.map((c) => c.text)).toEqual(['-09:00', '-37:30', '00:00', '-3']);
+      expect(cells.some((c) => c.date)).toBe(false);
+    }
+  });
+
+  it('reads the times and lengths of time of a timesheet’s file', async () => {
+    const bytes = await readFile(path.join(import.meta.dirname, 'fixtures/timesheet-times.xlsx'));
+    expect(sheetRows(bytes).rows).toEqual([['Date', 'Start', 'End', 'Hours'], ['2026-09-01', '09:00', '17:30', '08:30'], ['2026-09-02', '08:45', '17:15', '08:30'], ['Total', '', '', '37:30']]);
+    expect(workbookSheets(bytes)[0]!.rows.map((r) => r.cells.filter((c) => c.date).length)).toEqual([0, 1, 1, 0]);
+  });
+
+  it('still reads a day, with a time or without, as the day', () => {
+    expect(read(written([[46266, 'dd/mm/yyyy'], [46266.75, 'dd/mm/yyyy hh:mm'], [46266, 'mmm'], [46266, '[$-809]dd mmmm yyyy;@']]))).toEqual(Array(4).fill('2026-09-01'));
+  });
+
+  it('counts days from 1904 in a workbook that does', () => {
+    for (const bookType of ['xlsx', 'xls'] as const) {
+      const bytes = written([[46266 - 1462, 'dd/mm/yyyy'], [0.375, 'h:mm'], [37.5 / 24, '[h]:mm']], bookType, true);
+      expect(read(bytes), bookType).toEqual(['2026-09-01', '09:00', '37:30']);
+      expect(workbookSheets(bytes)[0]!.rows[1]!.cells[0], bookType).toMatchObject({ text: '2026-09-01', date: true });
+    }
+  });
+
+  it('gives the reader of a timesheet its times, and does not take them for dates', () => {
+    const sheets = workbookSheets(written([[46266, 'dd/mm/yyyy'], [0.375, 'h:mm'], [37.5 / 24, '[h]:mm']]));
+    expect(sheets[0]!.rows.slice(1).map((r) => r.cells[0])).toEqual([{ ref: 'A2', text: '2026-09-01', date: true }, { ref: 'A3', text: '09:00' }, { ref: 'A4', text: '37:30' }]);
+    expect(workbookText(sheets, 'hours.xlsx')).toMatch(/A3=09:00\n4: A4=37:30\n/);
   });
 });
 
@@ -328,7 +468,7 @@ describe('importing a spreadsheet', () => {
     expect(rec!.status).toBe('review');
     expect(rec!.document.mediaType).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     expect(rec!.extraction.engine).toBe('csv');
-    expect(rec!.extraction.engineVersion).toMatch(/^xlsx-1\+/);
+    expect(rec!.extraction.engineVersion).toMatch(/^xlsx-2\+/);
     expect(rec!.extraction.detail).toMatch(/^sheet “Transactions”/);
     expect(rec!.draft!.sections[0]!.transactions.map((t) => [t.date, t.amount, t.description])).toEqual([
       ['2026-09-01', -12.5, 'TESCO STORES 3297'],

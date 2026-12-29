@@ -1,6 +1,6 @@
 // Spreadsheet exports (.xlsx, .xls, and the HTML tables some banks save as .xls), read into rows of
-// text for the CSV profiles and column mapping (docs/INGESTION.md). Dates become YYYY-MM-DD and
-// numbers keep full precision, whatever the cell's format.
+// text for the CSV profiles and column mapping (docs/INGESTION.md). Dates become YYYY-MM-DD, times
+// HH:MM, and numbers keep full precision, whatever the cell's format.
 //
 // A spreadsheet that is not a list of payments (a timesheet, a form, a sheet a month) is read by
 // Claude instead, from `workbookText`: every sheet's cells as text, the only thing sent.
@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { crc32, inflateRawSync } from 'node:zlib';
 import * as XLSX from 'xlsx';
 
-export const XLSX_ENGINE_VERSION = 'xlsx-1';
+export const XLSX_ENGINE_VERSION = 'xlsx-2';
 
 /** The most a spreadsheet may hold: far more than any statement, and a few seconds' reading at worst. */
 export const SHEET_LIMITS = {
@@ -40,19 +40,81 @@ export const SHEET_LIMITS = {
 const shortName = (name: string) => (name.length > 80 ? `${name.slice(0, 77)}…` : name);
 
 /** SheetJS's number-format helpers, which its types leave untyped. */
-const SSF = XLSX.SSF as unknown as { is_date(format: string): boolean; parse_date_code(value: number): { y: number; m: number; d: number } | null };
+const SSF = XLSX.SSF as unknown as { is_date(format: string): boolean; parse_date_code(value: number, opts?: { date1904?: boolean }): { y: number; m: number; d: number } | null };
 
-/** One cell as text: a date as YYYY-MM-DD, a number as written in full, text as it is. */
-function cellText(cell: XLSX.CellObject | undefined): string {
+/** A number format's colours, conditions and language: all but its codes, once what it prints is out. */
+const NOT_CODES = /\[(?!(?:h+|m+|s+)\])[^\]]*\]/gi;
+
+/** What a number format prints as it is, which may hold a semicolon, a bracket or an "@". */
+const PRINTED = /"[^"]*"?|[\\_*][^]/g;
+const CONDITION = /\[(<=|>=|<>|<|>|=)(-?\d+(?:\.\d*)?)\]/;
+
+/** Whether a number meets the condition a part of a format has ("[<1]"); undefined when it has none. */
+function meets(value: number, part: string): boolean | undefined {
+  const [, sign, text] = CONDITION.exec(part) ?? [];
+  if (sign === undefined) return undefined;
+  const limit = Number(text);
+  if (sign === '=') return value === limit;
+  if (sign === '<>') return value !== limit;
+  return (sign.includes('=') && value === limit) || (sign.startsWith('<') ? value < limit : value > limit);
+}
+
+/**
+ * The part of a number format that shows this value, without the text it prints. A format has up to
+ * four, split by semicolons: above nothing, below nothing, nothing, and text. Nothing goes by the first
+ * when there is no third, and so does a number below nothing when there is no second. When the first or
+ * the second has a condition, they are for the numbers that meet theirs, the first before the second,
+ * and what is left over goes by the third when both have one, else by the second. As SheetJS chooses
+ * (its `choose_fmt`), so that the value read is the one it shows.
+ */
+function partFor(format: string, value: number): string {
+  const all = format.replace(PRINTED, ' ').split(';');
+  // The last of fewer than four is for text when it has an "@".
+  const parts = all.length > 1 && all.length < 4 && all.at(-1)!.includes('@') ? all.slice(0, -1) : all;
+  const first = parts[0]!;
+  const [, second = first, third = first] = parts;
+  const [one, two] = [meets(value, first), meets(value, second)];
+  if (one === undefined && two === undefined) return value > 0 ? first : value < 0 ? second : third;
+  if (one) return first;
+  if (two) return second;
+  return one !== undefined && two !== undefined ? third : second;
+}
+
+/** The part of a number cell's format that shows its value, when that is a day or a time. */
+function dateFormat(cell: XLSX.CellObject): string | undefined {
+  if (cell.t !== 'n' || typeof cell.v !== 'number' || typeof cell.z !== 'string') return undefined;
+  const format = partFor(cell.z, cell.v);
+  return SSF.is_date(format) ? format : undefined;
+}
+
+/**
+ * A number shown only as a time: a time of day ("09:00"), whatever day it also holds, or a length of
+ * time in hours ("37:30" for `[h]:mm`), with its seconds when it has any and its sign when it is below
+ * nothing. Undefined for any other cell, one that shows a day as well included.
+ */
+function timeText(cell: XLSX.CellObject): string | undefined {
+  const format = dateFormat(cell);
+  if (format === undefined || typeof cell.v !== 'number') return undefined;
+  const codes = format.replace(NOT_CODES, ' ');
+  const length = /\[[hms]+\]/i.test(codes);
+  if (/[dy]|mmm/i.test(codes.replace(/\[[hms]+\]/gi, ' ')) || !(length || /[hs]/i.test(codes))) return undefined;
+  const seconds = Math.round(Math.abs(cell.v) * 86_400) % (length ? Infinity : 86_400);
+  const parts = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, ...(seconds % 60 ? [seconds % 60] : [])];
+  return `${cell.v < 0 && seconds ? '-' : ''}${parts.map((n) => String(n).padStart(2, '0')).join(':')}`;
+}
+
+/** One cell as text: a date as YYYY-MM-DD, a time as HH:MM, a number as written in full, text as it is. `date1904`: the workbook counts its days from 1904. */
+function cellText(cell: XLSX.CellObject | undefined, date1904: boolean): string {
   if (!cell || cell.v === undefined || cell.v === null) return '';
   if (cell.t === 'd' && cell.v instanceof Date) {
     const d = cell.v;
     return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
   }
   if (cell.t === 'n' && typeof cell.v === 'number') {
-    const format = typeof cell.z === 'string' ? cell.z : undefined;
-    if (format && SSF.is_date(format)) {
-      const p = SSF.parse_date_code(cell.v);
+    const time = timeText(cell);
+    if (time !== undefined) return time;
+    if (dateFormat(cell) !== undefined) {
+      const p = SSF.parse_date_code(cell.v, { date1904 });
       if (p) return `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;
     }
     return String(cell.v);
@@ -68,6 +130,9 @@ function cellText(cell: XLSX.CellObject | undefined): string {
 // shared one out for every cell that shares it, and looks through every array formula at each cell.
 const readBook = (bytes: Uint8Array, shown = false) =>
   XLSX.read(unpacked(bytes), { type: 'buffer', raw: true, cellDates: false, cellNF: true, cellFormula: false, cellText: shown, dense: false });
+
+/** Whether a workbook counts its days from 1904, as Excel for Mac once did, and not from 1900. */
+const from1904 = (wb: XLSX.WorkBook) => wb.Workbook?.WBProps?.date1904 === true;
 
 const tooBig = (what: string) => new Error(`This spreadsheet is too big to read: ${what}. Export a shorter period, or save it as a CSV, and upload that.`);
 const damaged = (what: string) => new Error(`This spreadsheet is damaged (${what}). Download or export it again, or save it as a CSV, and upload that.`);
@@ -197,7 +262,7 @@ interface FilledCell {
  * the range it claims (`!ref`) can be 17 thousand million cells for one stray value, so it is used
  * only as SheetJS uses it, to leave out what is outside it. `spent` counts towards the workbook's limits.
  */
-function filledRows(ws: XLSX.WorkSheet, name: string, spent: { cells: number; text: number }): { first: number; rows: { r: number; cells: FilledCell[] }[] } {
+function filledRows(ws: XLSX.WorkSheet, name: string, date1904: boolean, spent: { cells: number; text: number }): { first: number; rows: { r: number; cells: FilledCell[] }[] } {
   const range = XLSX.utils.decode_range(ws['!ref']!);
   const byRow = new Map<number, FilledCell[]>();
   for (const ref of Object.keys(ws)) {
@@ -205,7 +270,7 @@ function filledRows(ws: XLSX.WorkSheet, name: string, spent: { cells: number; te
     const { r, c } = XLSX.utils.decode_cell(ref);
     if (r < range.s.r || r > range.e.r || c < range.s.c || c > range.e.c) continue;
     const cell = ws[ref] as XLSX.CellObject;
-    const text = cellText(cell);
+    const text = cellText(cell, date1904);
     if (text === '') continue;
     if (c >= SHEET_LIMITS.columns) throw tooBig(`sheet "${shortName(name)}" has a value in cell ${ref}, past column ${XLSX.utils.encode_col(SHEET_LIMITS.columns - 1)}`);
     if (++spent.cells > SHEET_LIMITS.cells) throw tooBig(`it has more than ${SHEET_LIMITS.cells.toLocaleString('en-GB')} cells with a value`);
@@ -238,7 +303,7 @@ export function sheetRows(bytes: Uint8Array, only?: string): SheetTable {
   for (const name of wb.SheetNames) {
     const ws = wb.Sheets[name];
     if (!ws?.['!ref']) continue;
-    const { first, rows: filled } = filledRows(ws, name, spent);
+    const { first, rows: filled } = filledRows(ws, name, from1904(wb), spent);
     if (filled.length < 2) continue;
     // Each row runs from the sheet's first column to its own last value, with '' for the gaps.
     let padded = 0;
@@ -288,11 +353,14 @@ export function workbookSheets(bytes: Uint8Array): Sheet[] {
   wb.SheetNames.forEach((name, i) => {
     const ws = wb.Sheets[name];
     if (!ws?.['!ref']) return;
-    const rows: Sheet['rows'] = filledRows(ws, name, spent).rows.map(({ r, cells }) => ({
+    const rows: Sheet['rows'] = filledRows(ws, name, from1904(wb), spent).rows.map(({ r, cells }) => ({
       r: r + 1,
       cells: cells.map(({ ref, cell, text }) => {
         const format = typeof cell.z === 'string' ? cell.z : '';
-        const date = cell.t === 'd' || (cell.t === 'n' && Boolean(format) && SSF.is_date(format));
+        // A time is its text alone: neither a day nor a number to add up.
+        if (timeText(cell) !== undefined) return { ref, text };
+        // A number no day has (one below nothing) is a number still, whatever its format.
+        const date = cell.t === 'd' || (dateFormat(cell) !== undefined && SSF.parse_date_code(cell.v as number) !== null);
         const item: SheetCell = { ref, text };
         if (date) item.date = true;
         else if (cell.t === 'n' && typeof cell.v === 'number') {
@@ -317,10 +385,10 @@ const numberText = (v: number) => String(Number(v.toFixed(6)));
 
 /**
  * The workbook as text for the reader: each sheet's rows, each cell as REF=value, with how the
- * sheet shows it in brackets when that differs ("P10=115 [£115.00]"). Dates are YYYY-MM-DD.
+ * sheet shows it in brackets when that differs ("P10=115 [£115.00]"). Dates are YYYY-MM-DD, times HH:MM.
  */
 export function workbookText(sheets: Sheet[], fileName: string): string {
-  const lines = [`Spreadsheet "${fileName}": ${sheets.length} sheet${sheets.length === 1 ? '' : 's'} with content (${sheets.map((s) => `"${s.name}"`).join(', ')}).`, 'Each line is one row: its number, then its non-empty cells as CELL=value; [brackets] show how the sheet displays a value. Dates are YYYY-MM-DD.', ''];
+  const lines = [`Spreadsheet "${fileName}": ${sheets.length} sheet${sheets.length === 1 ? '' : 's'} with content (${sheets.map((s) => `"${s.name}"`).join(', ')}).`, 'Each line is one row: its number, then its non-empty cells as CELL=value; [brackets] show how the sheet displays a value. Dates are YYYY-MM-DD; times and lengths of time are HH:MM.', ''];
   for (const s of sheets) {
     lines.push(`=== Sheet "${s.name}"${s.hidden ? ' (hidden)' : ''} ===`);
     for (const row of s.rows) lines.push(`${row.r}: ${row.cells.map((c) => `${c.ref}=${c.value !== undefined ? numberText(c.value) : c.text.replace(/\s+/g, ' ')}${c.shown ? ` [${c.shown}]` : ''}`).join(' | ')}`);
