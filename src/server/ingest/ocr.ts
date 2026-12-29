@@ -7,6 +7,7 @@ import path from 'node:path';
 import { parseFlexibleDate, type ISODate } from '../../shared/dates';
 import { parseAmount, roundMoney, toMinor } from '../../shared/money';
 import { ExtractionSchema, type ExtractedTransaction } from '../../shared/schema';
+import { msSince } from '../fsutil';
 import { runProcess } from './claude-cli';
 import type { EngineResult } from './engines';
 
@@ -107,7 +108,7 @@ export function parseStatementText(text: string, year: number): ExtractedTransac
 }
 
 export async function extractWithOcr(file: { path: string; mediaType: string }, workDir: string, year: number): Promise<EngineResult & { ocrText: string; candidates: { amounts: number[]; dates: string[] } }> {
-  const started = Date.now();
+  const started = performance.now();
   let text = '';
   let headline: number | null = null;
   const notes: string[] = ['Read offline with OCR. Check every value against the original.'];
@@ -145,5 +146,5 @@ export async function extractWithOcr(file: { path: string; mediaType: string }, 
     notes,
     confidence: 'low',
   });
-  return { extraction, warnings: [], model: 'tesseract', durationMs: Date.now() - started, ocrText: text.slice(0, 20_000), candidates };
+  return { extraction, warnings: [], model: 'tesseract', durationMs: msSince(started), ocrText: text.slice(0, 20_000), candidates };
 }

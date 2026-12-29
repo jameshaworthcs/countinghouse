@@ -9,6 +9,7 @@
 import { readFile } from 'node:fs/promises';
 import Anthropic from '@anthropic-ai/sdk';
 import type { BetaContentBlockParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
+import { msSince } from '../fsutil';
 import { stopSignal, type TranscriptSink } from '../sessions';
 import { normaliseExtraction } from './normalise';
 import type { EngineResult } from './engines';
@@ -64,7 +65,7 @@ export async function extractWithClaudeApi(opts: ApiOptions): Promise<EngineResu
   content.push({ type: 'text', text: opts.userPrompt });
 
   const model = apiModelId(opts.model);
-  const started = Date.now();
+  const started = performance.now();
   const params = {
     model,
     max_tokens: 64000,
@@ -120,6 +121,6 @@ export async function extractWithClaudeApi(opts: ApiOptions): Promise<EngineResu
   };
   const [pin, pout] = price[message.model] ?? price[model] ?? [0, 0];
   const costUsd = ((usage.input_tokens ?? 0) * pin + (usage.output_tokens ?? 0) * pout) / 1_000_000;
-  sink?.write({ type: 'result', subtype: 'success', model: message.model, stop_reason: message.stop_reason, usage, total_cost_usd: costUsd, duration_ms: Date.now() - started, num_turns: 1 });
-  return { extraction, warnings, ...(notices.length ? { notices } : {}), model: message.model, costUsd, durationMs: Date.now() - started };
+  sink?.write({ type: 'result', subtype: 'success', model: message.model, stop_reason: message.stop_reason, usage, total_cost_usd: costUsd, duration_ms: msSince(started), num_turns: 1 });
+  return { extraction, warnings, ...(notices.length ? { notices } : {}), model: message.model, costUsd, durationMs: msSince(started) };
 }

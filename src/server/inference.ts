@@ -15,6 +15,7 @@ import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import type { InferenceProvenance } from '../shared/schema';
 import type { Priority } from '../shared/tasks';
+import { msSince } from './fsutil';
 import { stopSignal, type TranscriptSink } from './sessions';
 import { insecureTransport, resolveUrlLocality, type LookupAllFn } from './models/locality';
 
@@ -295,7 +296,7 @@ export async function chat(cfg: InferenceConfig | undefined, req: ChatRequest): 
     ...(texts.length ? (described === undefined && texts.length === 1 ? { prompt: texts[0] } : { texts }) : {}),
     files: req.content.filter((p): p is Extract<ContentPart, { type: 'image' }> => p.type === 'image').map((p) => ({ name: p.name, mediaType: p.mediaType, bytes: p.data.length, ...(p.source ? { source: p.source } : {}) })),
   });
-  const started = Date.now();
+  const started = performance.now();
   const waitUpTo = req.waitUpToMs ?? cfg.waitUpToMs ?? DEFAULT_WAIT_MS;
   const attemptMs = QUEUE_LIMIT_MS[req.priority] + req.runMinutes * 60_000 + 2 * 60_000;
   const payload = JSON.stringify(body);
@@ -307,7 +308,7 @@ export async function chat(cfg: InferenceConfig | undefined, req: ChatRequest): 
     let json: Record<string, unknown> | undefined;
     let retryAfterMs: number | undefined;
     let netError: string | undefined;
-    const sent = Date.now();
+    const sent = performance.now();
     try {
       const res = await inTurn(req.priority, signal, () =>
         doFetch(`${cfg.baseUrl}/chat/completions`, {
@@ -330,7 +331,7 @@ export async function chat(cfg: InferenceConfig | undefined, req: ChatRequest): 
       netError = (err as NodeJS.ErrnoException).code ?? (err as Error).message.slice(0, 120);
       // A connection that drops after the service took the request (a minute or more in) wastes
       // the work done: the second time, the request fails rather than run again and again.
-      if (Date.now() - sent > 60_000 && ++dropped >= 2) {
+      if (msSince(sent) > 60_000 && ++dropped >= 2) {
         sink?.write({ type: 'finance.api_error', status: 0, error: netError });
         throw new InferenceFailed(`The connection to the local model dropped twice while it was answering (${netError}).`);
       }
@@ -345,9 +346,9 @@ export async function chat(cfg: InferenceConfig | undefined, req: ChatRequest): 
     const waitMs = Math.min(Math.max(retryAfterMs ?? 30_000, 1_000), 15 * 60_000);
     const until = retryAfterMs ? new Date(Date.now() + retryAfterMs).toISOString() : undefined;
     // Time spent waiting: the clock's, or the waits themselves when they took no time (a test's clock).
-    if (Math.max(Date.now() - started, waited) + waitMs > waitUpTo) {
+    if (Math.max(msSince(started), waited) + waitMs > waitUpTo) {
       sink?.write({ type: 'finance.unavailable', status, code: error.code, reason, attempts: attempt });
-      throw new InferenceUnavailable(`The local model could not take this for ${Math.round((Date.now() - started) / 60_000)} minutes: ${reason}.`);
+      throw new InferenceUnavailable(`The local model could not take this for ${Math.round(msSince(started) / 60_000)} minutes: ${reason}.`);
     }
     sink?.write({ type: 'finance.waiting', status, code: error.code, reason, retryInSeconds: Math.round(waitMs / 1000), ...(until ? { until } : {}) });
     req.onWait?.({ reason, ...(until ? { until } : {}) });
@@ -368,7 +369,7 @@ function finish(json: Record<string, unknown>, req: ChatRequest, started: number
   const model = typeof json.model === 'string' ? json.model : provenance.modelId;
   sink?.write({ type: 'assistant', model, finish_reason: choice.finish_reason, ...(reasoning ? { reasoning } : {}), content: text });
   const result = (subtype: string, output?: unknown) =>
-    sink?.write({ type: 'result', subtype, model, finish_reason: choice.finish_reason, usage: { input_tokens: usage.promptTokens, output_tokens: usage.completionTokens }, duration_ms: Date.now() - started, ...(output !== undefined ? { structured_output: output } : {}), provenance: full });
+    sink?.write({ type: 'result', subtype, model, finish_reason: choice.finish_reason, usage: { input_tokens: usage.promptTokens, output_tokens: usage.completionTokens }, duration_ms: msSince(started), ...(output !== undefined ? { structured_output: output } : {}), provenance: full });
   if (choice.finish_reason === 'length') {
     result('max_tokens');
     throw new InferenceFailed('The local model ran out of room before it finished (its output was cut off).');
@@ -388,7 +389,7 @@ function finish(json: Record<string, unknown>, req: ChatRequest, started: number
     }
   }
   result('success', output);
-  return { text, ...(output !== undefined ? { output } : {}), ...(reasoning ? { reasoning } : {}), provenance, provenanceFull: full, usage, durationMs: Date.now() - started };
+  return { text, ...(output !== undefined ? { output } : {}), ...(reasoning ? { reasoning } : {}), provenance, provenanceFull: full, usage, durationMs: msSince(started) };
 }
 
 export interface InferenceHealth {
