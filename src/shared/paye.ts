@@ -81,6 +81,12 @@ export interface PayeInput {
   previousTax?: number;
 }
 
+/** The most tax this payment can have taken from it, in pence: half the pay, never less than nothing. Null where no limit holds. */
+function overridingLimit({ code, gross, payDate }: PayeInput): number | null {
+  if (code.kind !== 'k' && payDate < OVERRIDING_LIMIT_ALL_CODES_FROM) return null;
+  return Math.max(0, Math.floor(toMinor(gross) / 2));
+}
+
 /**
  * PAYE income tax on one month's pay, in pounds (negative: a refund). Taxable pay is rounded down to
  * whole pounds; the bands are the year's, pro rata to the months counted (rounded up to whole
@@ -88,6 +94,24 @@ export interface PayeInput {
  * K code's before 6 April 2015 (SI 2003/2682 reg 23(5); SI 2014/2689). Null for a Scottish code.
  */
 export function payeTax(input: PayeInput): number | null {
+  const due = payeDue(input);
+  if (due === null) return null;
+  const limit = overridingLimit(input);
+  return fromMinor(limit === null ? due : Math.min(due, limit));
+}
+
+/**
+ * The code has more tax to take from this payment than the overriding limit lets it. What is taken is
+ * then the limit, whichever code it is: it says nothing of the code.
+ */
+export function payeTaxLimited(input: PayeInput): boolean {
+  const due = payeDue(input);
+  const limit = overridingLimit(input);
+  return due !== null && limit !== null && due > limit;
+}
+
+/** The tax due on a payment before any limit on what can be taken, in pence. Null for a Scottish code. */
+function payeDue(input: PayeInput): number | null {
   const { code } = input;
   if (code.region === 'scotland') return null;
   const ty = taxYearOf(input.payDate);
@@ -111,9 +135,7 @@ export function payeTax(input: PayeInput): number | null {
       rate(p.incomeTaxRates.higher, Math.max(0, Math.min(taxable, higherTop) - basicTop)) +
       rate(p.incomeTaxRates.additional, Math.max(0, taxable - higherTop));
   }
-  const due = dueMinor - paidMinor;
-  if (code.kind !== 'k' && input.payDate < OVERRIDING_LIMIT_ALL_CODES_FROM) return fromMinor(due);
-  return fromMinor(Math.min(due, Math.max(0, Math.floor(toMinor(input.gross) / 2))));
+  return dueMinor - paidMinor;
 }
 
 /**

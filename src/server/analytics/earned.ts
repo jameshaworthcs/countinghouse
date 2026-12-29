@@ -5,7 +5,7 @@
 import type { EarnedPayroll, EarnedPeriod, ExpectedPay, OwedPay } from '../../shared/api';
 import { addDays, addMonths, endOfMonth, formatMonth, makeDate, today, weekday, type ISODate } from '../../shared/dates';
 import { formatMoney, fromMinor, mulDivRound, toMinor } from '../../shared/money';
-import { employeeNi, parseTaxCode, payeTax, standardTaxCode, type TaxCode } from '../../shared/paye';
+import { employeeNi, parseTaxCode, payeTax, payeTaxLimited, standardTaxCode, type PayeInput, type TaxCode } from '../../shared/paye';
 import type { DraftFigure, Figure, Transaction } from '../../shared/schema';
 import { taxYear, taxYearOf } from '../../shared/uk';
 import type { Store } from '../store';
@@ -126,11 +126,11 @@ function yearToDate(slips: PayPeriod[], payDate: ISODate, pensionBeforeTax: bool
   return { pay: fromMinor(pay), tax: fromMinor(tax) };
 }
 
-/** The tax `code` takes from a payslip, with or without its pension taken off first. */
-function slipTax(slips: PayPeriod[], slip: PayPeriod, code: TaxCode, pensionBeforeTax: boolean): number | null {
+/** A payslip as `code` taxes it, with or without its pension taken off first. */
+function slipPaye(slips: PayPeriod[], slip: PayPeriod, code: TaxCode, pensionBeforeTax: boolean): PayeInput {
   const payDate = slip.payDate ?? slip.periodEnd!;
   const ytd = yearToDate(slips, payDate, pensionBeforeTax, slip);
-  return payeTax({ gross: fromMinor(taxablePay(slip, pensionBeforeTax)), payDate, code, previousPay: ytd.pay, previousTax: ytd.tax });
+  return { gross: fromMinor(taxablePay(slip, pensionBeforeTax)), payDate, code, previousPay: ytd.pay, previousTax: ytd.tax };
 }
 
 const asMonth1 = (c: TaxCode): TaxCode => (c.cumulative ? { ...c, code: `${c.code} M1`, cumulative: false } : c);
@@ -146,8 +146,10 @@ const tolerance = BASIS_TOLERANCE_POUNDS * 100;
  * payslip prints (cumulative, then month 1, unless it is printed as month 1), else the standard code
  * (month 1, then cumulative); each with the pension left in the taxed pay, then taken off before tax.
  * Of those that give the last payslip's tax within £1, the one that gives the most of those
- * payslips' tax within £1, then the least error over them all, then the first. A printed code that
- * gives the tax on no basis is still used, as printed, and said to. Null when nothing gives it.
+ * payslips' tax within £1, then the least error over them all, then the first. With no code printed,
+ * tax held to half the pay does not show the standard code: any code behind by enough takes it. A
+ * printed code that gives the tax on no basis is still used, as printed, and said to. Null when
+ * nothing gives it.
  */
 export function taxBasis(slips: PayPeriod[]): Basis | null {
   const withTax = [...slips].filter((s) => s.gross !== null && toMinor(s.gross) > 0 && s.tax !== null).sort((a, b) => slipEnd(a).localeCompare(slipEnd(b)));
@@ -167,11 +169,12 @@ export function taxBasis(slips: PayPeriod[]): Basis | null {
   const cumulativeFits: boolean[][] = [];
   for (const code of codes) {
     for (const pensionBeforeTax of pensionWays) {
-      const errors = judged.map((s) => {
-        const tax = slipTax(slips, s, code, pensionBeforeTax);
+      const paye = judged.map((s) => slipPaye(slips, s, code, pensionBeforeTax));
+      const errors = judged.map((s, i) => {
+        const tax = payeTax(paye[i]!);
         return tax === null ? null : Math.abs(toMinor(tax) - toMinor(s.tax!));
       });
-      const each = errors.map((e) => e !== null && e <= tolerance);
+      const each = errors.map((e, i) => e !== null && e <= tolerance && (parsed !== null || !payeTaxLimited(paye[i]!)));
       if (code.cumulative) cumulativeFits.push(each);
       if (!each.at(-1)) continue;
       const pension = pensionBeforeTax ? ', pension taken before tax' : '';
