@@ -7,11 +7,12 @@ import type { AllowancesResponse, InvestmentAccountSummary, InvestmentsResponse 
 import { AssumptionSet } from '../../shared/assumptions';
 import { CategoryIndex } from '../../shared/categories';
 import { addYears, type ISODate } from '../../shared/dates';
+import { findInstitution } from '../../shared/institutions';
 import { fromMinor, roundMoney, toMinor } from '../../shared/money';
 import { applyShareMinor } from '../../shared/ownership';
 import { emptyTaxInputs, PLANNING_TAX_YEARS, type Debt, type DebtInputs, type DebtKind, type DrawdownInputs, type LisaInputs, type PlanningDefaults, type TaxInputs } from '../../shared/planning';
-import type { Account } from '../../shared/schema';
-import { ageOn, LISA_OVER_CAP_CHARGES, taxYear, taxYearOf, taxYearParams } from '../../shared/uk';
+import type { Account, Figure, Transaction } from '../../shared/schema';
+import { ageOn, LISA_OVER_CAP_CHARGES, taxYear, taxYearOf, taxYearParams, type TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
 import { dividendsOf, giftAid, otherIncomeOf, pensionTotals } from './allowances';
 import type { BalanceEngine } from './balances';
@@ -19,9 +20,11 @@ import { computeBaseline, DAYS_PER_MONTH, standardPeriods, type Baseline } from 
 import { Coverage } from './coverage';
 import { debtPayment, debtRate, debtRateEnds } from './debts';
 import { foreignDividends } from './foreign-dividends';
+import { figureAccount, mySumGbp } from './fx';
 import { muSdFromRange } from './model';
 import { accountParams, bucketOf, makeResolver, poolStats, type AccountParams } from './params';
 import { assumptionsInUse } from './projections';
+import { payerKey } from './sources';
 
 /** What the defaults read that the app has worked out already (analytics/index.ts caches both). */
 export interface PlanningSources {
@@ -193,7 +196,7 @@ export function planningDefaults(store: Store, engine: BalanceEngine, sources: P
   // ── Drawdown ──
   const gias = inv.accounts.filter((a) => wrapperOf(store.account(a.id)!) === 'gia');
   const cost = giaCost(gias, now.value.gia);
-  const dividends = sources.allowances(taxYear(taxYearOf(on).startYear - 1).label).dividends.amount;
+  const giaIncome = giaYield(store, now, taxYear(taxYearOf(on).startYear - 1));
   const retireAge = Math.min(100, Math.max(age, store.profile.retirementAge));
   const drawdown: DrawdownInputs = {
     age,
@@ -211,7 +214,7 @@ export function planningDefaults(store: Store, engine: BalanceEngine, sources: P
     payLisa: roundMoney(Math.max(0, now.monthly.lisa)),
     payGia: roundMoney(Math.max(0, now.monthly.gia)),
     payPension: roundMoney(Math.max(0, now.monthly.pension)),
-    giaYield: now.value.gia > 0 ? four(Math.min(0.2, dividends / now.value.gia)) : 0,
+    giaYield: four(giaIncome.rate),
     statePension: roundMoney(inv.retirement.statePension?.annual ?? taxYearParams(taxYearOf(on)).statePensionFullWeekly * 52),
     otherPension: roundMoney(inv.retirement.dbIncome),
     otherPensionAge: Math.min(100, Math.max(50, store.profile.retirementAge)),
@@ -232,6 +235,11 @@ export function planningDefaults(store: Store, engine: BalanceEngine, sources: P
     baseline ? `Spending and what you pay in are your last ${covered} of data, carried on for a year.` : 'Spending and what you pay in are not known yet: they need a month of data for every account. Enter your own.',
     inv.retirement.statePension?.source === 'forecast' ? 'The State Pension is your own forecast.' : 'The State Pension is the full new one; your forecast on GOV.UK may be less.',
     ...(cost.guessed ? ['What your general investment account cost is not known, so it is taken as its value today, with no gain to tax. Enter it if you know it.'] : []),
+    ...(now.value.gia > 0 ? ['Dividends paid into your other accounts are not in the yield of your general investments: they may be your company’s, or on shares held elsewhere.'] : []),
+    ...(giaIncome.unvalued.length ? [`${and(giaIncome.unvalued)} ${giaIncome.unvalued.length === 1 ? 'has' : 'have'} no value recorded today, so the dividends paid there are left out of the yield of your general investments.`] : []),
+    ...(giaIncome.unclear ? ['A document’s dividends are left out of the yield of your general investments: it does not say they are from your general investment account, and they may be from an ISA or a pension.'] : []),
+    ...(giaIncome.shared.length ? [`A document’s dividends are left out of the yield of your general investments: it does not say which of your general investment accounts they are from, and ${and(giaIncome.shared)} ${giaIncome.shared.length === 1 ? 'has' : 'have'} no value recorded today.`] : []),
+    ...(giaIncome.rowless.length ? [`A document’s dividends are left out of the yield of your general investments: it does not say which of your general investment accounts they are from. The dividends on those accounts’ own rows count instead, and ${and(giaIncome.rowless)} ${giaIncome.rowless.length === 1 ? 'has' : 'have'} none in the document’s period.`] : []),
     now.value.isa + now.value.pension + now.value.gia + now.value.lisa > 0 ? 'The return, volatility and charges are your own holdings’, weighted by value: Projections lists each.' : 'You have no investments recorded, so the return, volatility and charges are the general assumptions.',
     'Homes, student loans and other debts are not in this plan.',
   ];
@@ -306,6 +314,108 @@ export function planningDefaults(store: Store, engine: BalanceEngine, sources: P
       lisa: assumptionsInUse(set, ['inflation', 'property.growth', ...unheld(invested)]),
       debt: assumptionsInUse(set, ['mortgage.rate', ...unheld(invested)]),
     },
+  };
+}
+
+/** Words in a document's figure for dividends that are not taxed, and for those of a general investment account. */
+const SHELTERED_WORDING = /\b(?:[JL]?ISAs?|individual[-\s]+savings[-\s]+accounts?|SIPPs?|pensions?|tax[- ](?:free|exempt))\b/i;
+const NOT_ISA_WORDING = /\b(?:non[- ]?|outside\s+(?:an?\s+|your\s+)?)(?:ISAs?|individual[-\s]+savings[-\s]+accounts?)\b/gi;
+const GENERAL_WORDING = /\bGIA\b|\bgeneral (?:investment|dealing|trading|account)/i;
+
+/**
+ * Your general investment accounts a document's dividends can be from: the one it names, else those at its
+ * provider. `sure`: they are certainly from those. It names the account, or you have no ISA or pension at the
+ * provider, or its words say a general account. Never when it names no account and its words say an ISA or
+ * a pension.
+ */
+function generalAccountsOf(store: Store, f: Figure): { accounts: Account[]; sure: boolean } {
+  if (f.accountId) {
+    const account = figureAccount(store, f);
+    return { accounts: account ? [account] : [], sure: true };
+  }
+  const key = payerKey(f.payer);
+  // One of yours by its whole name, else one in the catalogue, whose name need only be in it.
+  const at = (id: string | undefined) => (id ? store.accounts.filter((a) => a.institutionId === id) : []);
+  const named = at(key ? store.institutions.find((i) => payerKey(i.name) === key)?.id : undefined);
+  const there = named.length ? named : at(findInstitution(f.payer)?.id);
+  const accounts = there.filter((a) => a.type === 'gia');
+  const said = `${f.label} ${f.notes ?? ''}`;
+  const words = said.replace(NOT_ISA_WORDING, ' ');
+  if (SHELTERED_WORDING.test(words)) return { accounts, sure: false };
+  if (words !== said || GENERAL_WORDING.test(words)) return { accounts, sure: true };
+  return { accounts, sure: !there.some((a) => ACCOUNT_TYPE_META[a.type].isa || ACCOUNT_TYPE_META[a.type].pension) };
+}
+
+/**
+ * What your general investment accounts paid in dividends in a tax year, as a share of their value today
+ * (0 to 20%): on their own rows, or on a document certainly about them, wherever the money went. Others (your
+ * own company's, say) are not a yield on what these accounts hold. An account with no value is in neither
+ * part of the sum. A document about several of them counts towards them all, when each has a value. When their
+ * own rows in its period show dividends, those count instead of it, for one account or several. `unvalued`:
+ * the names of those that paid some; `unclear`: a document's were left out, since they may be an ISA's or a
+ * pension's; `shared`: the names of those with no value that a document left out may be about; `rowless`: the
+ * names of those with no such rows, when another's rows count instead of a document about them all.
+ */
+function giaYield(store: Store, now: Position, ty: TaxYear): { rate: number; unvalued: string[]; unclear: boolean; shared: string[]; rowless: string[] } {
+  const gias = new Map(now.params.flatMap((p) => (wrapperOf(store.account(p.accountId)!) === 'gia' ? [[p.accountId, p.value] as const] : [])));
+  const paid = new Map<string, number>();
+  const add = (id: string | undefined, minor: number) => {
+    if (id !== undefined && gias.has(id)) paid.set(id, (paid.get(id) ?? 0) + minor);
+  };
+  let unclear = false;
+  let together = 0;
+  const shared = new Set<string>();
+  const rowless = new Set<string>();
+  const { lines, counted, held } = dividendsOf(store, ty);
+  /**
+   * Those of the accounts whose own rows show dividends a document covers: in its period, else the year. None for
+   * a voucher, of one payment, for one that stands for its rows already, or for an adjustment that takes some back.
+   */
+  const withRows = (f: Figure, accounts: readonly Account[], standsFor: readonly Transaction[]): Account[] => {
+    const spans = Boolean(f.periodStart && f.periodEnd && f.periodStart < f.periodEnd);
+    if (standsFor.length || f.amount < 0 || (!spans && (f.periodEnd ?? f.date))) return [];
+    const [start, end] = spans ? [f.periodStart!, f.periodEnd!] : [ty.start, ty.end];
+    const rows = [...counted.flatMap((c) => (c.document ? [] : c.rows)), ...[...held.values()].flat()].filter((t) => t.date >= start && t.date <= end);
+    return accounts.filter((a) => rows.some((t) => t.accountId === a.id));
+  };
+  // Each line has what it rests on beside it, in the same order.
+  lines.forEach((l, i) => {
+    const document = counted[i]?.document;
+    if (!document) return add(l.accountId, toMinor(l.amount));
+    const { accounts, sure } = generalAccountsOf(store, document);
+    // Rows of another general account it was matched to (at a provider whose name is in this one's) are that account's own.
+    const rows = held.get(document) ?? [];
+    const elsewhere = rows.filter((t) => gias.has(t.accountId) && !accounts.some((a) => a.id === t.accountId));
+    const addRows = (list: readonly Transaction[]) => {
+      for (const id of new Set(list.map((t) => t.accountId))) add(id, mySumGbp(store, list.filter((t) => t.accountId === id)));
+    };
+    addRows(elsewhere);
+    const standsFor = rows.filter((t) => !elsewhere.includes(t));
+    const [account, ...others] = accounts;
+    if (sure && account && !others.length && gias.has(account.id)) return withRows(document, accounts, standsFor).length ? undefined : add(account.id, toMinor(l.amount));
+    const without = accounts.filter((a) => !((gias.get(a.id) ?? 0) > 0));
+    if (sure && others.length && !without.length) {
+      const having = withRows(document, accounts, standsFor);
+      if (!having.length) together += toMinor(l.amount);
+      else for (const a of accounts) if (!having.includes(a)) rowless.add(a.name);
+      return;
+    }
+    // Else only what the accounts' own rows show of it.
+    const own = standsFor.filter((t) => gias.has(t.accountId));
+    addRows(own);
+    if (own.length || !accounts.some((a) => gias.has(a.id))) return;
+    if (sure) for (const a of without) shared.add(a.name);
+    else unclear = true;
+  });
+  const valued = [...gias].filter(([, value]) => value > 0);
+  const value = valued.reduce((s, [, v]) => s + v, 0);
+  const dividends = fromMinor(valued.reduce((s, [id]) => s + (paid.get(id) ?? 0), together));
+  return {
+    rate: value > 0 ? Math.max(0, Math.min(0.2, dividends / value)) : 0,
+    unvalued: [...paid].filter(([id, minor]) => minor !== 0 && !(gias.get(id)! > 0)).map(([id]) => store.account(id)!.name),
+    unclear,
+    shared: [...shared],
+    rowless: [...rowless],
   };
 }
 

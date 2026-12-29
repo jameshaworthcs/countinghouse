@@ -4101,7 +4101,31 @@ Your own accounts only; a company's never reach it (`tests/company-scope.test.ts
 - **Drawdown:** balances by wrapper today; what is paid in and spent, the last 12 covered months (else the
   last 3) (§3); the return, its range, volatility and charges, those of your market and pension accounts
   as one portfolio (§4), with a cash ISA in it at its interest and no volatility. With nothing invested,
-  the general assumptions. The State Pension and final-salary income are §7's.
+  the general assumptions. The State Pension and final-salary income are §7's. The yield of general
+  investments is the dividends those accounts paid in the last tax year (§11, on their own rows or on a
+  document about them) ÷ their value today, never under 0 or over 20%. Dividends paid into other accounts, such
+  as your own company's, are not in it: £2,000 from £100,000 of investments beside £30,000 from a company is 2%.
+  - A document that names no account is about your general accounts at its provider only when you have no ISA
+    or pension there, or its words say a general account ("GIA", "non-ISA"); never when they say an ISA (a
+    Lifetime or Junior one too, or "individual savings account"), a pension or tax-free. Else only what the accounts'
+    own rows show counts, and with none a note says the document is left out. £2,000 for the account and £5,000
+    of "ISA dividends" in one document is 2%.
+  - The provider is one you added when the document gives its whole name (any case, with or without "Ltd") and you
+    have an account there; else the one in the built-in list whose name is in it. "Vanguard Friends Broker" is
+    the one you added by that name, not Vanguard.
+  - A document for a period, or with no dates (then the year), may give the dividends on the account's own rows
+    again. When it is not matched to those rows, and there are some in its period, they count and the document
+    does not: £2,000 on the rows of one account beside a document of £2,000 for the year is 2%, not 4%. Its
+    amount is not compared with theirs. One with a single date is taken as a voucher for one payment, and
+    counts beside the rows unless it is matched to the credit that paid it (§11): a payment that is not matched is
+    counted twice. An adjustment under nothing always counts.
+  - With several general accounts at the provider, it counts towards them all when each has a value: £2,000
+    from a provider with two accounts of £100,000 is 1%. When one of them has none, it is left out in the same
+    way, and the note names that account. It is also left out when any of them has dividend rows of its own in
+    its period, which count instead: £1,200 and £800 on the rows beside it is still 1%. When another of them has
+    none in that period, its dividends may be missing, so a note names it: £500 on the rows of one is 0.25%.
+  - An account with no value today is in neither part: its dividends are left out, and a note names it.
+    £2,000 from £100,000 beside £5,000 from an account with no value is 2%.
 - **Lifetime ISA:** its value, your payments and bonuses. Recorded bonuses under 80% of the bonus rate on
   the payments mean some came inside a transfer: then all that went in is split by the rate.
 - **Debt:** mortgages, loans and cards you owe on, with §4's rate and payment (else a card's minimum).
