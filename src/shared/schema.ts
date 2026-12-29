@@ -1752,7 +1752,7 @@ export const GoalSchema = z.object({
   /** Home deposit: the price of the home, for the LISA's price cap. */
   propertyPrice: MoneySchema.optional(),
   targetDate: ISODateSchema.optional(),
-  accountIds: z.array(SlugSchema).default([]),
+  accountIds: z.array(SlugSchema).overwrite((ids) => [...new Set(ids)]).default([]),
   notes: z.string().optional(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
