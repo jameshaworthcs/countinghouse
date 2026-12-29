@@ -4114,6 +4114,11 @@ Month by month in whole pence, for at most 50 years:
 - Each debt gets its own payment. Then the extra, with the payments of debts already cleared, goes on one
   debt at a time: the dearest first (avalanche) or the least owed first (snowball). "As you pay now" does
   neither.
+- A plan stops short of the 50 years, as one that never clears, once a year has brought what is owed no lower:
+  - as you pay now, what is owed altogether;
+  - where payments move on, every debt, as the next to clear can turn it round; and only over a year after the
+    last early repayment charge with an end date has ended, as more of the extra then comes off. Rates and
+    payments stay as they are, so nothing else changes later.
 - **Early repayment charge** e, while it lasts: extra within the free share of the balance at the start of
   each 12 months is free; past it, x of the extra takes x/(1+e) off the debt, the rest being the charge.
 - **Saved** = interest as now − interest − charges. Not given when a payment never clears its debt.
