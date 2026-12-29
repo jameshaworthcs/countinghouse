@@ -106,8 +106,9 @@ export function goalsProgress(store: Store, engine: BalanceEngine, now: ISODate 
   const goals: GoalProgress[] = store.goals.map((goal) => {
     const kind = goal.kind ?? 'savings';
     const notes: string[] = [];
-    const accounts = goal.accountIds.map((id) => store.account(id)).filter((a): a is Account => a !== undefined);
-    if (accounts.length < goal.accountIds.length) notes.push('Some of its accounts no longer exist.');
+    const accountIds = [...new Set(goal.accountIds)];
+    const accounts = accountIds.map((id) => store.account(id)).filter((a): a is Account => a !== undefined);
+    if (accounts.length < accountIds.length) notes.push('Some of its accounts no longer exist.');
     const parts = accounts.map((a) => {
       const params = accountParams(store, engine, resolver, a, now);
       const inflow = a.status === 'closed' ? { monthly: 0, basis: 'Closed' } : monthlyInflow(store, a, b);
