@@ -54,7 +54,7 @@ import {
 import { SYSTEM_CATEGORY_IDS } from '../../shared/categories';
 import { csvCell, queryDate, readJson, type AppContext } from '../context';
 import { categoriserFor, ruleCatches } from '../categoriser';
-import { applyRule, enrich, reapply, salaryByPayroll, separateSides } from '../enrich';
+import { applyRule, enrich, reapply, salaryByPayroll, separateSides, stopsNaming } from '../enrich';
 import { nowISO, randomHex } from '../fsutil';
 import { balanceId, figureId, ruleId, transactionId } from '../ids';
 import { payerKey } from '../analytics/pay';
@@ -641,10 +641,7 @@ export function dataRoutes(ctx: AppContext): Hono {
     if ('category' in body) {
       patch.categorisedBy = body.category ? 'user' : undefined;
       patch.ruleId = undefined;
-      // Moving an unlinked row out of transfers stops naming one of your accounts as its other side.
-      if (!current.transferGroup && current.counterpartyAccountId && cats!.kindOf(current.category) === 'transfer' && cats!.kindOf(body.category ?? undefined) !== 'transfer') {
-        patch.counterpartyAccountId = undefined;
-      }
+      if (stopsNaming(current, body.category, cats!)) patch.counterpartyAccountId = undefined;
     }
     if ('payee' in body) patch.payeeSetBy = body.payee ? 'user' : undefined;
     const at = nowISO();
@@ -673,6 +670,7 @@ export function dataRoutes(ctx: AppContext): Hono {
       }),
     );
     if (body.notes !== undefined && body.appendNotes !== undefined) throw new StoreError('Replace the notes or add to them, not both.');
+    const cats = body.category !== undefined ? new CategoryIndex(store.categories) : undefined;
     const updates = body.ids.map((id) => {
       const t = store.transaction(id);
       if (!t) throw new StoreError(`Unknown transaction ${id}`, 404);
@@ -682,6 +680,7 @@ export function dataRoutes(ctx: AppContext): Hono {
         patch.category = body.category ?? undefined;
         patch.categorisedBy = body.category ? 'user' : undefined;
         patch.ruleId = undefined;
+        if (stopsNaming(t, body.category, cats!)) patch.counterpartyAccountId = undefined;
       }
       if (body.addTags || body.removeTags) {
         const tags = removeTags(addTags(t.tags, body.addTags ?? []), body.removeTags ?? []);
@@ -916,7 +915,10 @@ export function dataRoutes(ctx: AppContext): Hono {
     const person = body.person ? await savePerson(body.person) : undefined;
     const updated = body.decisions.length
       ? await store.updateTransactions(
-          body.decisions.map((d) => ({ id: d.id, patch: { category: d.category, categorisedBy: 'user' as const, ruleId: undefined } })),
+          body.decisions.map((d) => ({
+            id: d.id,
+            patch: { category: d.category, categorisedBy: 'user' as const, ruleId: undefined, ...(stopsNaming(store.transaction(d.id)!, d.category, cats) ? { counterpartyAccountId: undefined } : {}) },
+          })),
           `categorise: ${body.decisions.length} decided${person ? ` (${person.name})` : ''}`,
         )
       : [];
