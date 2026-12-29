@@ -1029,7 +1029,9 @@ inserted by FA 2021 Sch 1)
 **Capital allowances** ([CAA 2001](https://www.legislation.gov.uk/ukpga/2001/2/contents) Part 2)
 
 - Expenditure by a person about to carry on a qualifying activity is treated as incurred on its first
-  day ([s12](https://www.legislation.gov.uk/ukpga/2001/2/section/12)).
+  day ([s12](https://www.legislation.gov.uk/ukpga/2001/2/section/12)). That is not so when deciding whether
+  it qualifies for a first-year allowance: "any effect of section 12 on the time at which it is to be
+  treated as incurred is to be disregarded" ([s50](https://www.legislation.gov.uk/ukpga/2001/2/section/50)).
 - **Annual investment allowance**: £1,000,000 ([s51A(5)](https://www.legislation.gov.uk/ukpga/2001/2/section/51A)),
   "proportionately increased or reduced" for a period longer or shorter than a year (s51A(6)); history:
   £500,000 from 1 April 2014 ([FA 2014 s10](https://www.legislation.gov.uk/ukpga/2014/26/section/10), Sch 2),
@@ -1044,7 +1046,8 @@ inserted by FA 2021 Sch 1)
   general exclusion 2).
 - **Full expensing and the 50% allowance** ([s45S](https://www.legislation.gov.uk/ukpga/2001/2/section/45S),
   inserted by F(No.2)A 2023 s7, made permanent by [FA 2024 s1](https://www.legislation.gov.uk/ukpga/2024/3/section/1)):
-  a company's expenditure from 1 April 2023 on plant "unused and not second-hand", 100% for main rate and
+  a company's expenditure from 1 April 2023, by the day it was in fact incurred even when that was before the
+  trade started ([s50](https://www.legislation.gov.uk/ukpga/2001/2/section/50)), on plant "unused and not second-hand", 100% for main rate and
   50% for special rate ([s52](https://www.legislation.gov.uk/ukpga/2001/2/section/52)'s table), subject
   to [s46](https://www.legislation.gov.uk/ukpga/2001/2/section/46)'s exclusions (cars, plant for leasing).
   On a disposal, "the relevant proportion of the disposal value" is a balancing charge, not deducted from
