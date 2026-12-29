@@ -616,9 +616,10 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
     }
     const fyaRow = FIRST_YEAR_ALLOWANCES.filter((f) => f.from <= c.end).at(-1);
     const byId = new Map(items.map((i) => [i.id, i]));
+    // By the day it was bought: s12's later day for plant bought before the trade started is left out of this (CAA 2001 s50).
     const fyaEligible = (r: CtAssetRow) => {
       const i = byId.get(r.id)!;
-      return fyaRow !== undefined && r.incurred >= fyaRow.from && !i.connected && !i.used && !i.smallEquipment;
+      return fyaRow !== undefined && r.acquired >= fyaRow.from && !i.connected && !i.used && !i.smallEquipment;
     };
     let room = limit;
     const takeAia = (r: CtAssetRow) => {
@@ -640,7 +641,7 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
     for (const r of assets.filter((x) => choice(x) === 'none')) r.notes.push('You chose writing-down allowances only for it.');
     for (const r of assets.filter((x) => choice(x) === 'first-year')) {
       if (fyaEligible(r)) takeFya(r);
-      else r.notes.push(`A first-year allowance is not available for it${fyaRow && r.incurred >= fyaRow.from ? '' : ` (only for expenditure from ${formatDate(FIRST_YEAR_ALLOWANCES[0]!.from)})`}: it goes to its pool.`);
+      else r.notes.push(`A first-year allowance is not available for it${fyaRow && r.acquired >= fyaRow.from ? '' : ` (only for expenditure from ${formatDate(FIRST_YEAR_ALLOWANCES[0]!.from)}${r.acquired < r.incurred ? ', by the day it was bought: CAA 2001 s50' : ''})`}: it goes to its pool.`);
     }
     for (const r of assets.filter((x) => choice(x) === 'aia')) {
       if (byId.get(r.id)!.connected) r.notes.push('You chose the annual investment allowance, but there is none on plant bought from a connected person (CAA 2001 s217): it goes to its pool. (New plant the seller sells in the ordinary course of its business is excepted, s230: not worked out here.)');

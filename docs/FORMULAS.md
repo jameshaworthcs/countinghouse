@@ -3783,7 +3783,10 @@ the rate turns on it, and HMRC says a company existing to trade without trading 
 3. *First-year allowances* (s45S, from 1 April 2023): on what the AIA did not cover, plant not from a
    connected person (s217), unused and not second-hand (`asset.used`; taken as unused, and said), not
    small equipment (whose condition the books cannot know): 100% (full expensing) on main rate, 50% on
-   special rate.
+   special rate. Both go by the day the plant was bought, which must be 1 April 2023 or later: for this
+   test alone the later day s12 gives plant bought before *T* is disregarded (s50). When due, they are
+   still given in the CT period that has *T*; the AIA is not affected. Plant bought on 31 March 2023 for
+   a trade starting on 1 July takes the AIA, and what is left of it goes to its pool.
 4. *The rest* of each item's *q* goes to its pool (`asset.pool`: main, or special rate, s104A).
 5. *Disposals* in *P* (`asset.disposedOn`): the disposal value *v* = min(what it fetched, *q*) (s61,
    s62), what it fetched being `asset.proceeds`, else what was coded to `disposals` in *P* when it alone

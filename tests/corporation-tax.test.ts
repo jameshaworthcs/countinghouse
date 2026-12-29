@@ -394,6 +394,33 @@ describe('capital allowances', () => {
     expect(y2.adjustments.find((a) => a.ledger === 'disposals')?.kind).toBe('capital');
   });
 
+  it('goes by the day plant was bought, not the trade’s first day, for a first-year allowance (CAA 2001 s50)', () => {
+    // Trading from 1 July 2023, with presses bought before it on either side of 1 April 2023.
+    const books: Partial<Books> = { incorporatedOn: '2023-01-01', withinChargeFrom: '2023-07-01', tradeStartedOn: '2023-07-01', closeInvestmentHolding: false };
+    const plant = (on: string, asset: Partial<NonNullable<BooksCoding['asset']>> = {}, extra: Partial<Books> = {}) =>
+      ct(
+        [bank(on, -20_000, 'EXAMPLE PRESS LTD', coded('fixed-assets:office:cost', { asset: { class: 'office', months: 60, ...asset } })), bank('2023-08-01', 60_000, 'EXAMPLE CLIENT LTD', coded('turnover'))],
+        { ...books, ...extra },
+        { period: '2023-12-31', statements: ['2023-12-31'] },
+      ).computation!;
+    const got = (v: CtComputationView) => v.capitalAllowances.assets.map((a) => [a.incurred, a.treatment, a.aia, a.firstYear, a.toPool]);
+
+    // Chosen: none for 31 March, full expensing for 1 April. Both count from the trade's first day (s12).
+    const before = plant('2023-03-31', { allowance: 'first-year' });
+    expect.soft(got(before)).toEqual([['2023-07-01', 'pool', 0, 0, 2_000_000]]);
+    expect.soft(before.capitalAllowances.assets[0]!.notes.join(' ')).toMatch(/not available for it \(only for expenditure from 1 Apr 2023/);
+    // The main pool's 18% for 184 days of 365: £1,814.79.
+    expect.soft(before.capitalAllowances.net).toBe(181_479);
+    expect.soft(got(plant('2023-04-01', { allowance: 'first-year' }))).toEqual([['2023-07-01', 'full-expensing', 0, 2_000_000, 0]]);
+
+    // Not chosen: what the annual investment allowance leaves goes to the pool, main or special, and the allowance itself is as it was.
+    const little = { aiaAllocated: [{ periodEnd: '2023-12-31', amount: 5_000 }] };
+    expect.soft(got(plant('2023-03-31', {}, little))).toEqual([['2023-07-01', 'aia', 500_000, 0, 1_500_000]]);
+    expect.soft(got(plant('2023-03-31', { pool: 'special' }, little))).toEqual([['2023-07-01', 'aia', 500_000, 0, 1_500_000]]);
+    expect.soft(got(plant('2023-04-01', { pool: 'special' }, little))).toEqual([['2023-07-01', 'fya-50', 500_000, 750_000, 750_000]]);
+    expect(got(plant('2023-03-31'))).toEqual([['2023-07-01', 'aia', 2_000_000, 0, 0]]);
+  });
+
   it('gives special rate plant over the AIA the 50% allowance, half its disposal value a balancing charge (CAA 2001 s45S, s59B)', () => {
     const rows = [
       bank('2024-02-01', 30_000, 'EXAMPLE CLIENT LTD', coded('turnover')),
