@@ -71,7 +71,7 @@ data/
 | `currency` | ISO 4217 | default `GBP` |
 | `status` | `open` \| `closed` | plus optional `openedOn`, `closedOn` |
 | `last4` | digits? | last 2–6 digits of the account/card number, never more |
-| `aliases` | string[] | other names it appears under in payment descriptions (links transfers) |
+| `aliases` | string[] | other names it appears under in payment descriptions, as whole words, with or without their accents (links transfers) |
 | `spaces` | string[]? | Spaces (or pots) inside it whose money its statements count in the balance: moves to and from them are left out of imports ([INGESTION.md](INGESTION.md), "Moves inside an account") |
 | `balanceMode` | `ledger` \| `market`? | overrides the type default (see ARCHITECTURE.md) |
 | `includeInNetWorth` | boolean | the estate value includes it |

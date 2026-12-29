@@ -59,6 +59,37 @@ describe('reading a description for your own accounts', () => {
     expect(new Categoriser([], new CategoryIndex(defaultCategories()), accounts, []).categorise({ accountId: 'bank', description: 'TO SAM TAYLOR', amount: -1 }).category).not.toBe('transfer');
   });
 
+  it('by your name with or without its accents, and never by part of it', () => {
+    const names = (ownerName: string, description: string) => new Categoriser([], new CategoryIndex(defaultCategories()), accounts, [], { ownerName }).namesOwner(description);
+    for (const d of ['TO ZOE TAYLOR', 'To Zoë Taylor', 'FROM Z TAYLOR', 'FROM TAYLOR ZA', 'TO ZOE ANNE TAYLOR']) expect(names('Zoë Anne Taylor', d), d).toBe(true);
+    // A middle name on its own is someone else.
+    for (const d of ['TO ANNE TAYLOR', 'FROM A TAYLOR', 'FROM TAYLOR A', 'TO ZOE TAYLORSON']) expect(names('Zoë Anne Taylor', d), d).toBe(false);
+    expect(names('Zoe Taylor', 'TO ZOË TAYLOR')).toBe(true);
+    expect(names('José Núñez', 'TO JOSE NUNEZ REFERENCE POT')).toBe(true);
+    expect(names('Sam O’Example', "TO SAM O'EXAMPLE")).toBe(true);
+    // A letter that is not an accented A to Z still counts as part of the name.
+    expect(names('Łucja Anne Taylor', 'TO ANNE TAYLOR')).toBe(false);
+    expect(names('Łucja Anne Taylor', 'TO ŁUCJA TAYLOR')).toBe(true);
+  });
+
+  it('by your name only after “to” or “from” as a whole word in any script', () => {
+    const c = new Categoriser([], new CategoryIndex(defaultCategories()), accounts, [], { ownerName: 'Zoë Taylor' });
+    for (const d of ['ΩTO ZOE TAYLOR', 'ЖFROM ZOE TAYLOR', 'िTO ZOE TAYLOR', 'INTO ZOE TAYLOR', 'TO ZOE TAYLORΩ']) expect(c.namesOwner(d), d).toBe(false);
+    for (const d of ['TO ZOE TAYLOR', 'Ω TO ZOE TAYLOR', '(FROM Z TAYLOR)', '⭐️TO ZOE TAYLOR']) expect(c.namesOwner(d), d).toBe(true);
+  });
+
+  it('by an alias of three characters or more, however its accents are encoded', () => {
+    const named = (alias: string, description: string) => new Categoriser([], new CategoryIndex(defaultCategories()), [acct('from', 'current'), acct('pot', 'savings', { aliases: [alias] })], []).ownAccountsMentioned('from', description).length;
+    for (const alias of ['ÉB', ' ÉB ', '가나']) for (const form of ['NFC', 'NFD'] as const) expect(named(alias.normalize(form), `TO ${alias} POT`), `${alias} ${form}`).toBe(0);
+    for (const form of ['NFC', 'NFD'] as const) for (const d of ['TO EBC', 'TO ÉBC']) expect(named('ÉBC'.normalize(form), d), `${d} ${form}`).toBe(1);
+  });
+
+  it('by an alias with accents, punctuation or letters of another script, as a whole word', () => {
+    const named = (alias: string, description: string) => new Categoriser([], new CategoryIndex(defaultCategories()), [acct('from', 'current'), acct('pot', 'savings', { aliases: [alias] })], []).ownAccountsMentioned('from', description).map((a) => a.id);
+    for (const [alias, d] of [['Épargne', 'TRANSFER TO EPARGNE'], ['Épargne', 'Transfer to Épargne'], ['Epargne', 'Transfer to Épargne'], ['Rainy day (joint)', 'Transfer to Rainy day (joint)'], ['Holiday!', 'To Holiday! pot'], ['貯金箱', 'TO 貯金箱']] as const) expect(named(alias, d), `${alias} in ${d}`).toEqual(['pot']);
+    for (const [alias, d] of [['Épargne', 'TO EPARGNES'], ['Pot', 'TO DEPOT'], ['貯金箱', 'TO 貯金箱屋'], ['---', 'SHOP --- LONDON']] as const) expect(named(alias, d), `${alias} in ${d}`).toEqual([]);
+  });
+
   it('a bank’s name in a third-party reference does not match another of your accounts there', () => {
     const withSameBank = [...accounts, acct('santander-saver', 'savings', { name: 'Santander Example Saver', institutionId: 'santander', last4: '9911' })];
     const cc = new Categoriser([], new CategoryIndex(defaultCategories()), withSameBank, [], { ownerName: 'Sam Robin Taylor' });
