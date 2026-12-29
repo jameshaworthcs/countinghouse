@@ -95,12 +95,16 @@ export interface PayoffPlan {
  * is over, with the payments of debts already cleared, goes on one debt at a time in the strategy's order.
  */
 export function payoff(debts: readonly Debt[], extra: number, strategy: DebtStrategy, on: ISODate): PayoffPlan {
-  const state = debts.map((d) => ({ d, r: monthlyRate(d.kind, Math.max(0, d.rate)), owed: Math.max(0, toMinor(d.balance)), pay: Math.max(0, toMinor(d.payment ?? 0)), interest: 0, charges: 0, over: 0, free: 0, cleared: null as number | null }));
+  const state = debts.map((d) => ({ d, r: monthlyRate(d.kind, Math.max(0, d.rate)), owed: Math.max(0, toMinor(d.balance)), pay: Math.max(0, toMinor(d.payment ?? 0)), interest: 0, charges: 0, over: 0, free: 0, cleared: null as number | null, yearAgo: [] as number[] }));
   for (const s of state) if (s.owed === 0) s.cleared = 0;
   const total = () => state.reduce((sum, s) => sum + s.owed, 0);
   const owed = [total()];
   const spare = strategy === 'as-now' ? 0 : Math.max(0, toMinor(extra));
   const order = [...state].sort(strategy === 'snowball' ? (a, b) => a.owed - b.owed || b.d.rate - a.d.rate : (a, b) => b.d.rate - a.d.rate || a.owed - b.owed);
+  // The months until the last charge that ends has: rates and payments stay as they are, so nothing else changes later.
+  const ends = debts.flatMap((d) => (d.ercRate > 0 && d.ercUntil ? [d.ercUntil] : []));
+  let lastCharge = 0;
+  while (lastCharge < MAX_MONTHS && ends.some((end) => addMonths(on, lastCharge) <= end)) lastCharge++;
   let paid = 0;
   let month = 0;
   while (total() > 0 && month < MAX_MONTHS) {
@@ -144,8 +148,12 @@ export function payoff(debts: readonly Debt[], extra: number, strategy: DebtStra
     month++;
     for (const s of state) if (s.owed === 0 && s.cleared === null) s.cleared = month;
     owed.push(total());
-    // Nothing is coming off, and nothing will: the payments do not cover the interest.
-    if (month > 12 && owed[month]! >= owed[month - 12]!) break;
+    // Nothing is coming off, and nothing will: the payments do not cover the interest. While one debt still
+    // comes down, its payment will move on to the next, so more owed in all is not the end of it; nor is it
+    // until a whole year without a charge that ends, as more of the extra then comes off.
+    const stuck = strategy === 'as-now' ? owed[month]! >= owed[month - 12]! : month >= lastCharge + 12 && state.every((s) => s.owed >= s.yearAgo[month % 12]!);
+    if (month > 12 && stuck) break;
+    for (const s of state) s.yearAgo[month % 12] = s.owed;
   }
   const done = total() === 0;
   const when = (m: number | null) => (m === null ? null : addMonths(on, m));

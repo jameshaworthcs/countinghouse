@@ -35,6 +35,7 @@ import {
   escapeThreshold,
   levelPayment,
   MAX_AMOUNT,
+  MAX_MONTHS,
   lisaOutcomes,
   overpayOrInvest,
   payoff,
@@ -657,6 +658,58 @@ describe('debts', () => {
     }
     expect(comparePlans(debts(), ON).every((p) => p.months === 0 && p.interest === 0)).toBe(true);
     expect(overpayOrInvest(debts(), ON)).toBeNull();
+  });
+
+  it('follows a plan to its end when what is owed goes up at first and comes down later', () => {
+    // £150 a month short of the mortgage's interest until the card is cleared and its payment moves over.
+    const list = [mortgage({ balance: 180_000, rate: 0.06, payment: 750 }), debt({ kind: 'credit-card', balance: 8_000, rate: 0.3, payment: 250 })];
+    const [now, avalanche, snowball] = comparePlans(debts({ debts: list, extra: 40 }), ON);
+    expect(avalanche!.owed[13]).toBeGreaterThan(avalanche!.owed[1]!);
+    for (const p of [avalanche!, snowball!]) {
+      const card = p.debts[1]!.months!;
+      // From then on, the mortgage alone at £1,040 a month.
+      const rest = payoff([mortgage({ balance: p.owed[card]!, rate: 0.06, payment: 1_040 })], 0, 'as-now', ON);
+      expect(p.months).toBe(card + rest.months!);
+      expect(p.owed.at(-1)).toBe(0);
+      expect(180_000 + 8_000 + p.interest).toBeCloseTo(p.paid, 2);
+    }
+    expect(now!.months).toBeNull();
+    // With nothing to move over, it never clears, and is not followed for 50 years to say so.
+    const never = payoff([mortgage({ balance: 180_000, rate: 0.06, payment: 750 })], 40, 'avalanche', ON);
+    expect(never.months).toBeNull();
+    expect(never.owed).toHaveLength(14);
+  });
+
+  it('follows a plan past the end of an early repayment charge', () => {
+    // £1,000 a month of interest. £500 and £524 more is enough to clear it, but not while 5% of the £524 is a charge.
+    const m = mortgage({ balance: 100_000, rate: 0.12, payment: 500, ercRate: 0.05, ercUntil: addDays(addYears(ON, 2), -1) });
+    for (const strategy of ['avalanche', 'snowball'] as const) {
+      const p = payoff([m], 524, strategy, ON);
+      expect(p.owed[24], strategy).toBeGreaterThan(100_000);
+      expect([p.months, p.clearOn], strategy).toEqual([403, addMonths(ON, 403)]);
+      expect(p.debts[0]!.months, strategy).toBe(403);
+      // The last charge to end counts, not the first: here the extra goes on the debt charged for seven years.
+      const two = payoff([{ ...m, balance: 120_000, rate: 0.11, payment: 1_100 }, { ...m, ercUntil: addYears(ON, 7) }], 524, strategy, ON);
+      expect(two.owed[84], strategy).toBeGreaterThan(two.owed[72]!);
+      expect(two.months, strategy).not.toBeNull();
+    }
+  });
+
+  it('stops for a debt that never clears, a year after the last charge ends, and at 50 years at most', () => {
+    const m = mortgage({ balance: 100_000, rate: 0.12, payment: 500, ercRate: 0.05 });
+    const followed = (d: Debt, extra = 100) => {
+      const p = payoff([d], extra, 'avalanche', ON);
+      expect([p.months, p.clearOn, p.debts[0]!.months]).toEqual([null, null, null]);
+      expect(p.owed.every(Number.isFinite)).toBe(true);
+      return p.owed.length - 1;
+    };
+    // A charge with no end, one already over, or a rate of nothing: there is no change to wait for.
+    for (const d of [m, { ...m, ercUntil: addDays(ON, -1) }, { ...m, ercRate: 0, ercUntil: addYears(ON, 2) }]) expect(followed(d)).toBe(13);
+    // Charged for the first 25 payments, so the first year without a charge is the 26th to the 37th.
+    expect(followed({ ...m, ercUntil: addYears(ON, 2) })).toBe(37);
+    expect(followed({ ...m, rate: 1, ercUntil: addYears(ON, 60) })).toBe(MAX_MONTHS);
+    // As now pays nothing extra, so no charge matters to it.
+    expect(payoff([{ ...m, ercUntil: addYears(ON, 2) }], 0, 'as-now', ON).owed).toHaveLength(14);
   });
 
   it('sets overpaying beside an ISA for the same money: they match at the mortgage’s own yearly rate', () => {
