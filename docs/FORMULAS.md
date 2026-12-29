@@ -346,6 +346,10 @@ combines the classes' ranges the same way.
 
 **Charges** a year = V × (f_a + platform rate) + flat fee.
 
+**A researched fee schedule** is for the whole account too. With *W* = V ÷ *s* (*s* your share of a joint
+account, §2; 1 on any other), its tiers are applied to *W* and its cap to what they come to, and the
+platform rate is that fee ÷ *W*. So half of a joint £200,000 whose fee is capped at £100 a year pays £50.
+
 **A flat fee** is what the provider charges the whole account. On a joint account it counts in your share
 (flat fee × *s*, §2), as V does, in every figure below. In every forecast (§§5–8, 16) a twelfth of it is taken
 at the end of each month, after that month's money in and growth, and never more than the account then has:

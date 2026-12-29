@@ -233,8 +233,10 @@ function platformFee(store: Store, r: Resolver, account: Account, value: number)
   if (rate.source === 'owner') return { rate: fromResolved(rate, 'platform fees'), fixed: mine(fromResolved(fixed, 'flat fees')) };
   const research = account.institutionId ? latestResearch(store, 'provider.fees', { institutionId: account.institutionId }) : undefined;
   if (research && (!research.data.accountTypes || research.data.accountTypes.includes(account.type))) {
-    // Tiered charge on the account value, capped, plus any flat fee.
-    let remaining = Math.max(0, value);
+    // Tiered charge on the account value, capped, plus any flat fee. The tiers and the cap are for the whole
+    // account, so a joint one is charged on all of it; the rate that makes is the same on your share.
+    const whole = Math.max(0, value) / shareOf(account);
+    let remaining = whole;
     let prevCap = 0;
     let fee = 0;
     for (const t of research.data.tiers) {
@@ -245,10 +247,10 @@ function platformFee(store: Store, r: Resolver, account: Account, value: number)
       if (remaining <= 0) break;
     }
     if (research.data.capGbpPerYear !== undefined) fee = Math.min(fee, research.data.capGbpPerYear);
-    const effective = value > 0 ? fee / value : (research.data.tiers[0]?.rate ?? 0);
+    const effective = whole > 0 ? fee / whole : (research.data.tiers[0]?.rate ?? 0);
     const src = `${research.sources[0]?.publisher ?? research.sources[0]?.title ?? 'source'}, ${research.asOf}`;
     return {
-      rate: { value: effective, source: 'research', basis: `Researched charges (${src})${research.data.capGbpPerYear !== undefined ? `, capped at £${research.data.capGbpPerYear}` : ''}`, recordId: research.id, asOf: research.asOf, stale: isStale(research, r.staleAfterDays) },
+      rate: { value: effective, source: 'research', basis: withShareText(`Researched charges (${src})${research.data.capGbpPerYear !== undefined ? `, capped at £${research.data.capGbpPerYear}` : ''}`, account), recordId: research.id, asOf: research.asOf, stale: isStale(research, r.staleAfterDays) },
       fixed: mine(research.data.fixedGbpPerYear !== undefined ? { value: research.data.fixedGbpPerYear, source: 'research', basis: `Researched flat fee (${src})`, recordId: research.id } : fromResolved(fixed, 'flat fees')),
     };
   }
