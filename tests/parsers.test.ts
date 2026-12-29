@@ -562,3 +562,55 @@ describe('holdings exports', () => {
     expect(parseHoldingsCsv(readCsvRows(decodeText(fixture('monzo.csv'))).rows, 'monzo.csv')).toBeNull();
   });
 });
+
+describe('OFX statement values', () => {
+  const statement = (amount: string, name = 'Shop', memo = '') =>
+    parseOfx(`<OFX><STMTRS><STMTTRN><DTPOSTED>20260115<TRNAMT>${amount}<NAME>${name}<MEMO>${memo}</STMTTRN>
+      <LEDGERBAL><BALAMT>${amount}</LEDGERBAL><AVAILBAL><BALAMT>${amount}</AVAILBAL></STMTRS></OFX>`).accounts[0]!;
+
+  it.each([
+    ['-1.234,56', -1234.56],
+    ['-1000,5', -1000.5],
+    ['1,234.56', 1234.56],
+    ['-1234.56', -1234.56],
+    ['1,234', 1234],
+    ['0,125', 0.13],
+    [',50', 0.5],
+    ['-,50', -0.5],
+    ['1.234,567', 1234.57],
+    ['12,3456', 12.35],
+    ['−1.234,56', -1234.56],
+    ['&nbsp;-1.234,56&nbsp;', -1234.56],
+  ] as const)('reads %s in transactions and balances', (input, amount) => {
+    expect(statement(input)).toMatchObject({ closingBalance: amount, availableBalance: amount, transactions: [{ amount }] });
+  });
+
+  it.each([
+    ['0,85', 0.85, -1020],
+    ['1,25', 1.25, -1500],
+    ['1.234,5678', 1234.5678, -1481481.36],
+    ['1,234.5678', 1234.5678, -1481481.36],
+    ['1,234,567', 1234567, -1481480400],
+    ['1.234.567', 1234567, -1481480400],
+    ['1,234', 1.234, -1480.8],
+    ['1.234', 1.234, -1480.8],
+    ['1,185', 1.185, -1422],
+    ['1.185', 1.185, -1422],
+    ['0,125', 0.125, -150],
+    ['0.125', 0.125, -150],
+    ['0,85371', 0.85371, -1024.45],
+  ] as const)('converts foreign amounts at %s before rounding', (input, exchangeRate, amount) => {
+    const text = fixture('foreign.ofx').toString('utf8').replace('0,85', input);
+    expect(parseOfx(text).accounts[0]?.transactions[0]).toMatchObject({
+      amount, exchangeRate, originalAmount: -1200, originalCurrency: 'EUR',
+    });
+  });
+
+  it('decodes each reference once and leaves invalid characters as written', () => {
+    const name = 'A &#38; B &#X26; C &amp; &apos;&quot;&lt;&gt;';
+    const memo = '&amp;amp; &amp;lt; &#x1F33F; &#0; &#xD800; &#1114112; &#xZZ;';
+    expect(statement('1', name, memo).transactions[0]?.description).toBe(
+      'A & B & C & \'"<> · &amp; &lt; 🌿 &#0; &#xD800; &#1114112; &#xZZ;',
+    );
+  });
+});
