@@ -17,7 +17,7 @@ import { chat, InferenceFailed, InferenceUnavailable, postLong, provenanceOf } f
 import { normaliseExtraction } from '../src/server/ingest/normalise';
 import { providerOf } from '../src/server/ingest/draft';
 import { migrateModelSettings } from '../src/server/migrations';
-import { readReceipt } from '../src/server/receipts';
+import { attachReceipt, detachReceipt, readReceipt } from '../src/server/receipts';
 import { runModel } from '../src/server/agents/run-model';
 import { sanitiseEvent } from '../src/server/sessions';
 import type { ImportRecord, Receipt, Transaction } from '../src/shared/schema';
@@ -562,6 +562,95 @@ describe('through the app', () => {
     // Asked to wait (the CLI, a test), it answers when the reading is done.
     const again = await readReceipt(store, config, first.id, { wait: true, sessions: app.ctx.sessions });
     expect(again.status).toBe('read');
+  });
+
+  /** A payment with a receipt on it, not read yet; reading is then turned on. */
+  const withReceipt = async () => {
+    const { store } = app.ctx;
+    const stamp = '2026-09-12T10:00:00.000Z';
+    await store.setAccounts([{ id: 'current', name: 'Current', type: 'current', currency: 'GBP', status: 'open', aliases: [], includeInNetWorth: true, createdAt: stamp, updatedAt: stamp }]);
+    const tx: Transaction = { id: 'tx_0123456789abcdef', accountId: 'current', date: '2026-09-12', amount: -12.3, currency: 'GBP', description: 'EXAMPLE SHOP', source: {} };
+    await store.addTransactions([tx], 'test: a payment');
+    const bytes = await sharp({ create: { width: 300, height: 500, channels: 3, background: '#ffffff' } }).png().toBuffer();
+    const attach = () => attachReceipt(store, tx.id, { name: 'receipt.png', type: 'image/png', bytes });
+    const receipt = await attach();
+    await store.setSettings({ ...store.settings, extraction: { ...store.settings.extraction, readReceipts: true } });
+    return { receipt, attach };
+  };
+  const readOnce = (id: string) =>
+    until(
+      () => Promise.resolve(app.ctx.store.receipts.find((r) => r.id === id)!),
+      (r) => r.status === 'read' || r.status === 'failed',
+    );
+
+  it('reads a receipt when asked again after its reading could not be started', async () => {
+    const { store, config } = app.ctx;
+    const { receipt } = await withReceipt();
+    const save = store.upsertRecords.bind(store);
+    store.upsertRecords = () => {
+      store.upsertRecords = save;
+      return Promise.reject(new Error('No space left on the disk'));
+    };
+    await expect(readReceipt(store, config, receipt.id, { sessions: app.ctx.sessions })).rejects.toThrow('No space left on the disk');
+    expect((await readReceipt(store, config, receipt.id, { sessions: app.ctx.sessions })).status).toBe('reading');
+    expect((await readOnce(receipt.id)).status).toBe('read');
+  });
+
+  it('reads a receipt attached again while the first one is still being read', async () => {
+    const { store, config } = app.ctx;
+    const { receipt, attach } = await withReceipt();
+    let answer = () => {};
+    const held = new Promise<void>((go) => (answer = go));
+    let asked = false;
+    await readReceipt(store, config, receipt.id, {
+      sessions: app.ctx.sessions,
+      fetch: async (url, init) => {
+        asked = true;
+        await held;
+        return fetch(url, init);
+      },
+    });
+    await until(
+      () => Promise.resolve(asked),
+      (yes) => yes,
+    );
+    await detachReceipt(store, receipt.id);
+    await attach();
+    expect((await readReceipt(store, config, receipt.id, { sessions: app.ctx.sessions })).status).toBe('reading');
+    // The model takes one at a time: the first answers, for nothing, then the one there now is read.
+    answer();
+    expect((await readOnce(receipt.id)).status).toBe('read');
+  });
+
+  it('leaves a receipt off when it is taken off during its reading in the background', async () => {
+    const { store, config } = app.ctx;
+    const { receipt: first } = await withReceipt();
+    // The model's answer waits until the receipt has been taken off.
+    let asked = false;
+    let answer = () => {};
+    const held = new Promise<void>((go) => (answer = go));
+    const started = await readReceipt(store, config, first.id, {
+      sessions: app.ctx.sessions,
+      fetch: async (url, init) => {
+        asked = true;
+        await held;
+        return fetch(url, init);
+      },
+    });
+    expect(started.status).toBe('reading');
+    await until(
+      () => Promise.resolve(asked),
+      (yes) => yes,
+    );
+    expect((await req(`/api/receipts/${first.id}`, { method: 'DELETE', headers: CSRF })).status).toBe(200);
+    answer();
+    await until(
+      () => Promise.resolve(app.ctx.sessions.list()),
+      (list) => list.every((s) => s.status !== 'running'),
+    );
+    // The reading's answer comes after its session ends: time for it to be saved, were it going to be.
+    await new Promise((ok) => setTimeout(ok, 100));
+    expect(store.receipts).toEqual([]);
   });
 
   it('suggests categories for what the rules leave, one description at a time, as a proposal', async () => {

@@ -726,8 +726,7 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
   const sha = record.document.sha256;
   const { check } = input;
   const [docName, storedOn] = [safeFileName(record.document.fileName), new Date()];
-  const archive = () => store.storeDocument(input.workFile, sha, docName, storedOn);
-  const docPath = check ? store.documentRel(sha, docName, storedOn) : await archive();
+  const docPath = store.documentRel(sha, docName, storedOn);
   const committed: ImportRecord = {
     ...record,
     status: 'committed',
@@ -777,9 +776,10 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
   const checkThenArchive = async () => {
     const problem = check?.();
     if (problem) throw new StoreError(problem, 409);
-    await archive();
+    // Put there as the import that keeps it is saved: a receipt of the same file taken off just before cannot take it away.
+    await store.storeDocument(input.workFile, sha, docName, storedOn);
   };
-  await store.saveImport(committed, message, [docPath], check && checkThenArchive);
+  await store.saveImport(committed, message, [docPath], checkThenArchive);
   return committed;
 }
 
