@@ -469,3 +469,32 @@ describe('joining the Flat Rate Scheme', () => {
     expect(vatOn(memory(rows, vatOf('flat-rate', [flat()]), [journal('2024-06-01', 'A sale owed', [{ ledger: 'debtors:trade', amount: 100 }, { ledger: 'turnover', amount: -100 }])]), '2024-12-01', '2024-06-30').ret!.leftOut).toHaveLength(1);
   });
 });
+
+describe('the 12 months to 28 February, the year after a leap year', () => {
+  /** Returns to February, May, August and November, from 1 March 2023. */
+  const february = (scheme: Vat['scheme'], schemeHistory?: VatSchemeChange[]): Vat => ({ registeredFrom: '2023-03-01', scheme, ...(schemeHistory ? { schemeHistory } : {}), schedule: [{ from: '2023-03-01', stagger: 'quarterly-3' }] });
+  const sale = (date: string, net: number) => bank(date, net * 1.2, 'EXAMPLE CLIENT LTD', { ledger: 'turnover', vat: std(net * 0.2) });
+  // One on the last day of the February before, and one in the year itself.
+  const books = (vat: Vat, net: number) => memory([sale('2024-02-29', net), sale('2025-01-15', net)], vat, [], { incorporatedOn: '2023-03-01', accountingReferenceDate: '02-28' });
+
+  it('begin on 1 March: 29 February is in the year before', () => {
+    const { threshold } = vatOn(books(february('cash'), 60_000), '2025-02-28');
+    expect(threshold).toMatchObject({ from: '2024-03-01', to: '2025-02-28', taxable: 6_000_000 });
+    // The same months, counted by whole months.
+    expect(vatOn(books(february('cash'), 60_000), '2025-03-10').threshold.months.at(-1)).toMatchObject({ end: '2025-02-28', taxable: 6_000_000 });
+  });
+
+  it('do not end cash accounting for sales of two years, nor hold back the returns after it', () => {
+    const src = books(february('cash'), 1_000_000);
+    for (const period of ['2025-02-28', '2025-05-31']) expect(retOf(src, period).checks, period).toEqual([]);
+  });
+
+  it('do not ask a company to leave the Flat Rate Scheme for them', () => {
+    const exit = retOf(books(february('flat-rate', [flat({}, '2023-03-01')]), 100_000), '2025-02-28').flatRate!.exit;
+    expect(exit).toMatchObject({ income: 12_000_000, over: false });
+  });
+
+  it('still take in 29 February when they end on it', () => {
+    expect(vatOn(books(february('cash'), 60_000), '2024-02-29').threshold).toMatchObject({ from: '2023-03-01', taxable: 6_000_000 });
+  });
+});

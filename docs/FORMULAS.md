@@ -3650,7 +3650,8 @@ and from day 31 a second penalty of 10% a year, daily, on what is unpaid; intere
 out. A due day before the rates covered (1 April 2025) is shown without figures.
 
 **Taxable turnover and the thresholds**, as information (`taxableTurnover`,
-`VAT_REGISTRATION_THRESHOLDS`). In the 12 months to today, and to each of the last 12 months' ends: −Σ
+`VAT_REGISTRATION_THRESHOLDS`). In the 12 months to today, and to each of the last 12 months' ends (12 months to
+28 February begin on 1 March, after a leap year too, here and for each scheme's limits: `yearTo`): −Σ
 *n* on income codes at the standard, reduced or zero rate, −Σ income postings with no VAT treatment
 (counted as taxable: nothing says they are exempt or outside the scope), and Σ *n* of reverse charges
 (services received from abroad count, Notice 700 para 5.4); not exempt sales, interest
