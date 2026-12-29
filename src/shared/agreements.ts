@@ -29,7 +29,9 @@ export function agreementPattern(a: Pick<Agreement, 'counterparty' | 'names'>): 
   // An empty alternative would match punctuation alone between two words.
   if (!names.length) return /(?!)/;
   const words = names.map((n) => n.split(' ').map(escapeRegex).join('\\s+'));
-  return new RegExp(`(?:^|[^A-Z0-9])(?:${words.join('|')})(?:[^A-Z0-9]|$)`);
+  // Letters, numbers and marks of every script (a Hindi vowel sign, say) are part of a word; the
+  // variation selector after a symbol is a mark too, and is not.
+  return new RegExp(`(?<![\\p{L}\\p{N}]\\p{M}*|[^\\P{M}\\uFE00-\\uFE0F])(?:${words.join('|')})(?![\\p{L}\\p{N}\\p{M}])`, 'u');
 }
 
 /** Does a row's text name the agreement's counterparty? `text`: its description, with the merchant or payer the source gives. */
