@@ -108,7 +108,7 @@ shows as "�" too, and is said.
 ### Investment platforms' lists
 
 A platform's own list of trades, dividends and money in and out, in a layout whose exact columns are
-known (`src/server/ingest/investment-csv.ts`, `investment-csv-1`). A profile you saved for the file goes
+known (`src/server/ingest/investment-csv.ts`, `investment-csv-2`). A profile you saved for the file goes
 first; one no layout here fits is mapped like any other CSV.
 
 - **Each row is the cash it moved**, with the sign the file prints, dated by the UK's day. Where a file
@@ -117,6 +117,8 @@ first; one no layout here fits is mapped like any other CSV.
   `deposit`, `withdrawal`, `transfer`, `fee`, `tax-relief`, `reversal`, `other`), `symbol`, `isin` or
   `sedol`, `units` and `unitPrice` (in the account's currency, pence made pounds), `fee` (stamp duty and
   conversion, counted in the amount already) and `taxWithheld`, each only when the file gives it.
+  Freetrade gives the tax in the share's currency: it is put in the account's by what the net
+  distribution beside it came to when it was paid in.
 - **A file is read whole or not at all.** A kind of row the layout does not know, a printed sign that is not
   its kind's (a dividend of -£1.20, a charge of +£3.00), or a balance that does not follow leaves the file to
   be mapped. A printed minus is never dropped.

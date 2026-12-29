@@ -1,11 +1,14 @@
 // Investment platforms' own exports: lists of transactions (Freetrade, Vanguard, AJ Bell) and
 // Hargreaves Lansdown's holdings (docs/INGESTION.md). All data here is invented.
 
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { findProfile, readCsvRows } from '../src/server/ingest/csv';
 import { decodeText } from '../src/server/ingest/detect';
 import { parseHoldingsCsv } from '../src/server/ingest/holdings-csv';
 import { parseInvestmentCsv } from '../src/server/ingest/investment-csv';
+import { readTrade } from '../src/shared/trades';
 import { acct, importing, type Importing } from './importing';
 
 const read = (text: string) => {
@@ -50,6 +53,42 @@ describe('Freetrade’s activity feed', () => {
     expect(dividend!.attributes).toMatchObject({ tradeType: 'dividend', units: 10, taxWithheld: 0.3 });
     expect(sold!.attributes).toMatchObject({ tradeType: 'sell', units: 5, unitPrice: 12 });
     expect(l.extraction.notes).toEqual([expect.stringMatching(/^An entry of the feed is a document/), l.problems[0]]);
+  });
+
+  it('gives the tax withheld in the account’s currency, whatever the share is priced in', () => {
+    const withheld = (r: Record<string, string>) => read(feed(gbp({ Title: 'Example Widgets', Type: 'DIVIDEND', Timestamp: '2026-07-10T09:00:00.000Z', Ticker: 'EXW', ISIN: 'US0000000002', 'Dividend Eligible Quantity': '100', ...r })))!.extraction.accounts[0]!.transactions[0]!.attributes!.taxWithheld;
+    // $10.00 less $1.50 is $8.50, paid in as £6.80.
+    const dollars = { 'Total Amount': '6.80', 'Instrument Currency': 'USD', 'Dividend Withheld Tax Amount': '1.50' };
+    expect(withheld({ ...dollars, 'Dividend Gross Distribution Amount': '10.00', 'Dividend Net Distribution Amount': '8.50' })).toBe(1.2);
+    expect(withheld({ ...dollars, 'Dividend Withheld Tax Amount': '$1.50', 'Dividend Net Distribution Amount': '$8.50' })).toBe(1.2);
+    // With nothing to say what a dollar came to, it is not known in pounds.
+    expect(withheld(dollars)).toBeUndefined();
+    for (const pence of ['GBX', 'GBp', 'GBx']) expect(withheld({ 'Total Amount': '1.70', 'Instrument Currency': pence, 'Dividend Withheld Tax Amount': '30' }), pence).toBe(0.3);
+    expect(withheld({ 'Total Amount': '1.70', 'Instrument Currency': 'GBp', 'Dividend Withheld Tax Amount': '30', 'Dividend Net Distribution Amount': '170' })).toBe(0.3);
+    expect(withheld({ 'Total Amount': '170.00', 'Instrument Currency': 'GBP', 'Dividend Withheld Tax Amount': '30' })).toBe(30);
+    expect(withheld({ 'Total Amount': '1.70', 'Instrument Currency': 'GBP', 'Dividend Withheld Tax Amount': '0.30', 'Dividend Net Distribution Amount': '1.70' })).toBe(0.3);
+  });
+
+  it('reads tax with a currency’s mark or in brackets, under headers with a space too many', async () => {
+    const rows = read(await readFile(path.join(import.meta.dirname, 'fixtures', 'freetrade-withheld-tax.csv'), 'utf8'))!.extraction.accounts[0]!.transactions;
+    expect(rows.map((t) => [t.date, t.amount, t.attributes!.taxWithheld])).toEqual([
+      // "1 2" is no amount: never 12.
+      ['2025-07-01', 680, undefined],
+      ['2025-07-02', 85, 15],
+      ['2025-07-03', 85, 15],
+      ['2025-07-04', 85, 15],
+      ['2025-07-05', 42.5, 7.5],
+      ['2025-07-06', 680, 120],
+      ['2025-07-07', 680, 120],
+      ['2025-07-08', 680, 120],
+    ]);
+    const before = rows.map((t) => readTrade({ amount: t.amount, currency: 'GBP', description: t.description, attributes: t.attributes! })?.grossAmount);
+    expect(before).toEqual([680, 100, 100, 100, 50, 800, 800, 800]);
+  });
+
+  it.each([['$150', 120], ['US$150', 120], ['(150)', 120], ['($150)', 120], ['(US$150)', 120], ['-US$150', 120], ['USD 150', 120], ['150 USD', 120], ['1 2', undefined], ['US$1 2', undefined], ['(1 2)', undefined], ['Not available', undefined]])('reads tax printed as "%s"', (printed, tax) => {
+    const l = read(feed(gbp({ Title: 'Example Widgets', Type: 'DIVIDEND', Timestamp: '2026-07-10T09:00:00.000Z', 'Total Amount': '680.00', Ticker: 'EXW', ISIN: 'US0000000002', 'Instrument Currency': 'USD', 'Dividend Net Distribution Amount': '$850', 'Dividend Withheld Tax Amount': printed })))!;
+    expect(l.extraction.accounts[0]!.transactions[0]!.attributes!.taxWithheld).toBe(tax);
   });
 
   it('reads its newer names for two columns', () => {
@@ -242,7 +281,7 @@ describe('uploaded', () => {
   it('go to the platform’s account, with the trade on each row for working out gains', async () => {
     app = await importing([acct('ft', 'gia', { name: 'Freetrade', institutionId: 'freetrade' }), acct('van', 'stocks_isa', { name: 'Vanguard ISA', institutionId: 'vanguard' })]);
     const r = await app.upload('activity-feed-export.csv', Buffer.from(feed(...FEED)));
-    expect(r.extraction).toMatchObject({ engine: 'csv', engineVersion: 'investment-csv-1', detail: 'Freetrade activity', warnings: [UNSIGNED(/Buy/)] });
+    expect(r.extraction).toMatchObject({ engine: 'csv', engineVersion: 'investment-csv-2', detail: 'Freetrade activity', warnings: [UNSIGNED(/Buy/)] });
     // With no signs in it, never by itself.
     expect(app.svc.readiness(r)).toEqual({ ready: false, reasons: ['warnings from reading the document'] });
     expect(r.draft!.sections[0]!.target).toEqual({ mode: 'existing', accountId: 'ft' });
