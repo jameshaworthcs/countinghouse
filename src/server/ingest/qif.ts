@@ -5,7 +5,7 @@ import { parseFlexibleDate, type DateOrder } from '../../shared/dates';
 import { parseAmount } from '../../shared/money';
 import { ExtractionSchema, type AccountType, type ExtractedTransaction, type Extraction } from '../../shared/schema';
 
-export const QIF_ENGINE_VERSION = 'qif-2';
+export const QIF_ENGINE_VERSION = 'qif-3';
 
 interface QifRecord {
   fields: Record<string, string>;
@@ -48,7 +48,14 @@ const qifKind = (type: string | undefined) => QIF_KINDS.find(([, re]) => re.test
 /** Fields only a transaction has: payee, memo, cleared, split, address and second amount. */
 const TRANSACTION_ONLY = /^[PMCSEAU]/;
 
-const qifAccountType = (type: string): AccountType => (/ccard/i.test(type) ? 'credit_card' : /invst/i.test(type) ? 'gia' : 'current');
+const qifAccountType = (type: string): AccountType => (/ccard/i.test(type) ? 'credit_card' : qifKind(type) === 'investment' ? 'gia' : 'current');
+
+// Investment exports may give unsigned totals. The action says which way the cash moved.
+function investmentCash(action: string, amount: number): number {
+  if (/^(buy|cvrshrt|margint|miscexp|withdrw)x?$|^xout$/i.test(action)) return -Math.abs(amount);
+  if (/^(sell|shtsell|div|int|intinc|cgshort|cgmid|cglong|miscinc|rtrncap|contrib|deposit)x?$|^xin$/i.test(action)) return Math.abs(amount);
+  return amount;
+}
 
 export function parseQif(text: string): Extraction {
   const lines = text.split(/\r\n?|\n/);
@@ -133,7 +140,10 @@ export function parseQif(text: string): Extraction {
 
   const read = listed.map((section) => {
     const txs: ExtractedTransaction[] = [];
+    const investment = qifKind(section.type) === 'investment';
     for (const r of section.records) {
+      const action = r.fields.N ?? '';
+      if (investment && /^(reinv.*|shrsin|shrsout|stksplit|grant|vest|expire|reminder)$/i.test(action)) continue;
       const date = parseFlexibleDate(normaliseQifDate(r.fields.D ?? ''), order);
       const amount = parseAmount(r.fields.T ?? r.fields.U);
       if (!date || amount === null) {
@@ -146,7 +156,7 @@ export function parseQif(text: string): Extraction {
       txs.push({
         date,
         description,
-        amount,
+        amount: investment ? investmentCash(action, amount) : amount,
         balanceAfter: null,
         category: null,
         payee: payee ?? null,
