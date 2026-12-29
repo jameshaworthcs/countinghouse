@@ -26,6 +26,8 @@ export const paidExactly = (a: Pick<Agreement, 'direction' | 'accountId'>) => a.
 /** Its names as one pattern, each a whole word or words: the counterparty's, and the others its payments carry. */
 export function agreementPattern(a: Pick<Agreement, 'counterparty' | 'names'>): RegExp {
   const names = [...new Set([a.counterparty, ...a.names].map(normaliseDescription).filter((n) => n.length >= 3))];
+  // An empty alternative would match punctuation alone between two words.
+  if (!names.length) return /(?!)/;
   const words = names.map((n) => n.split(' ').map(escapeRegex).join('\\s+'));
   return new RegExp(`(?:^|[^A-Z0-9])(?:${words.join('|')})(?:[^A-Z0-9]|$)`);
 }

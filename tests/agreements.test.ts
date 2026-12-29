@@ -65,6 +65,16 @@ describe('the categoriser and an agreement', () => {
     expect(early.categorise({ accountId: 'current', description: DD, amount: -2240, date: '2025-10-02' }).categorisedBy).toBe('agreement');
   });
 
+  it('requires a usable name before filing an outgoing payment against an agreement', () => {
+    const short = { ...agreement, counterparty: 'AB', names: [] };
+    const payment = { accountId: 'current', description: 'CARD PAYMENT - SHOP', amount: -2240, date: '2025-11-03' };
+    const unnamed = new Categoriser([], new CategoryIndex(defaultCategories()), [account], [], { agreements: [short] });
+    expect(unnamed.categorise(payment).categorisedBy).not.toBe('agreement');
+
+    const named = new Categoriser([], new CategoryIndex(defaultCategories()), [account], [], { agreements: [{ ...short, names: ['Example Hall'] }] });
+    expect(named.categorise({ ...payment, description: 'Example Hall' }).categorisedBy).toBe('agreement');
+  });
+
   it('gives way to your rules', () => {
     const rule: Rule = { id: 'rule_1', name: 'University', enabled: true, priority: 1, match: { field: 'description', op: 'contains', value: 'EXAMPLE UNIVERSITY', caseSensitive: false }, set: { category: 'courses' }, createdAt: stamp, updatedAt: stamp };
     const withRule = new Categoriser([rule], new CategoryIndex(defaultCategories()), [account], [], { agreements: [agreement] });
