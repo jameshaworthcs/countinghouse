@@ -1961,7 +1961,9 @@ pay day is *D*.
   1. the tax code it prints (`taxCode`) cumulatively, then on a month-1 basis (only month 1 when
      it is printed with W1, M1 or X);
   2. else, with no code printed or one that does not read as a code, the standard code (personal
-     allowance ÷ 10, `1257L`) on a month-1 basis, then cumulatively;
+     allowance ÷ 10, `1257L`) on a month-1 basis, then cumulatively. It does not give the tax of a
+     payslip where more was due than half the pay (the limit under PAYE below): any code with enough
+     tax behind takes that half, so it does not say which code it was;
 
   each with the pension in the taxed pay, then with the payslip's pension taken off before tax (a
   net pay arrangement), when it had one. Of those that give the latest payslip's tax within £1, the

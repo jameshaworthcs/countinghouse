@@ -246,6 +246,21 @@ describe('the tax basis from the payslips', () => {
     to: payDate,
   });
 
+  it('tax held to half the pay does not say which code took it', () => {
+    const uncoded = (payDate: string, gross: number, tax: number): PayPeriod => ({ ...slip(payDate, gross, tax, ''), figures: [] });
+    // £5,000 in June with no tax taken, then £250 from £500 in July. Any code with £250 or more behind takes that:
+    // 1257L is owed £261.40 by then, BR £1,100. In August BR would take £1,450 of £3,000, 1257L £401.60.
+    const slips = [uncoded('2026-06-24', 5000, 0), uncoded('2026-07-24', 500, 250)];
+    const x = estimateDeductions(slips, 3000, '2026-08-24');
+    expect(x).toMatchObject({ tax: null, net: null, basis: null });
+    expect(x.notes).toContain('Tax is not estimated: no payslip from this payroll shows a tax code, or tax that a standard code gives.');
+    // Printed, the code is known: the limit is what it gives.
+    const printed = [slip('2026-06-24', 5000, 0, '1257L'), slip('2026-07-24', 500, 250, '1257L')];
+    expect(estimateDeductions(printed, 3000, '2026-08-24')).toMatchObject({ tax: 401.6, basis: '1257L, as your last payslip shows' });
+    // Under the limit, the tax still says it is the standard code: £5,650 in all less £4,193 is £1,457 at 20%.
+    expect(estimateDeductions([uncoded('2026-06-24', 5000, 0), uncoded('2026-07-24', 650, 291.4)], 3000, '2026-08-24').basis).toBe('1257L, which gives your last payslip’s tax');
+  });
+
   it('the basis that gives the tax exactly beats one only within £1', () => {
     // £1,320 with £4 pension before tax: £1,316 − £1,048.25 → £267 → £53.40 (£54.20 with it left in).
     const x = estimateDeductions([slip('2026-07-24', 1320, 53.4, '1257L M1', 4)], 1320, '2026-08-24');
