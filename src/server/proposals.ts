@@ -529,8 +529,13 @@ function simulate(store: Store, changes: ProposedChange[], leaveOut: ReadonlySet
         for (const t of store.terms(from)) {
           if (t.asOf !== b.date || !t.source.importId || t.source.importId !== b.source.importId) continue;
           out.termsRemoved.set(t.id, t);
-          const moved = TermsSchema.parse({ ...t, accountId: c.to, id: termsId(c.to, t.asOf, t.source) });
-          out.terms.set(moved.id, moved);
+          // Beside what the account has of that day, and what goes there with it: the same terms once, and
+          // different ones each under an id of its own, though one document and day gave them all.
+          const there = [...store.terms(c.to).filter((x) => !out.termsRemoved.has(x.id) && !out.terms.has(x.id)), ...[...out.terms.values()].filter((x) => x.accountId === c.to)];
+          if (there.some((x) => x.asOf === t.asOf && sameTerms(x, t))) continue;
+          let id = termsId(c.to, t.asOf, t.source);
+          for (let n = 2; there.some((x) => x.id === id); n++) id = termsId(c.to, t.asOf, { documentId: `${t.source.documentId ?? t.source.importId}|${n}` });
+          out.terms.set(id, TermsSchema.parse({ ...t, accountId: c.to, id }));
         }
         // Whether it is wrong where it is, and fits where it goes, is checked once every change has run.
         return {};
@@ -1518,7 +1523,7 @@ export class ProposalService extends EventEmitter {
         kind: b.kind,
         ...(() => {
           // The rate its reading gave, kept with the account's terms for that day.
-          const rate = this.store.terms(b.accountId).find((t) => t.asOf === b.date && t.source.importId !== undefined && t.source.importId === b.source.importId)?.rates[0]?.rate;
+          const rate = this.store.terms(b.accountId).find((t) => t.asOf === b.date && t.source.importId !== undefined && t.source.importId === b.source.importId && t.rates.length > 0)?.rates[0]?.rate;
           return rate !== undefined ? { interestRate: rate } : {};
         })(),
         ...(b.source.importId ? { source: { importId: b.source.importId, ...(importName.has(b.source.importId) ? { fileName: importName.get(b.source.importId)! } : {}) } } : {}),

@@ -338,12 +338,14 @@ are in `terms.jsonl` (since format 7).
 
 ## terms.jsonl
 
-An account's terms as one document gives them on its date, one record per account, document and
-day:
+An account's terms as one document gives them on its date. Most often that is one record per
+account, document and day. When one document gives an account different terms for one day (a limit
+on one balance and a rate on another, say), each is a record with an id of its own; the same terms
+are kept once:
 
 | Field | Notes |
 |---|---|
-| `id` | `trm_…`, from the account, the day and the document (your own share one a day) |
+| `id` | `trm_…`, from the account, the day and the document (your own share one a day). Further, different terms from the same three have their number in the id too (2, 3, …), so each id stays the same when they are worked out again |
 | `accountId`, `asOf` | the account, and the day they are given for: a statement's balance date |
 | `rates` | every rate it gives, `[{applies, rate, per?, basis?, variable?, until?, balance?, label?}]` |
 | `limit` | a card's credit limit, or a current account's arranged overdraft (optional) |
