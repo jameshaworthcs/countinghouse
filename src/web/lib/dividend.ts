@@ -22,8 +22,26 @@ export interface DividendSplit {
 /** Shares as whole numbers to weigh by: a holding may be a fraction, to six places. */
 const weight = (shares: number) => Math.round(shares * 1_000_000);
 
-/** Shares at a rate, to the nearest penny. */
-const penceAt = (shares: number, rate: number) => Math.round(Number((shares * rate * 100).toFixed(6)));
+/** A positive, finite number as the decimal it is written as, whole digits over a power of ten: 0.015 is 15 and 3 places. */
+function decimalOf(n: number): { digits: bigint; places: number } {
+  const [figures, exponent] = String(n).split('e');
+  const [whole, fraction = ''] = figures!.split('.');
+  const places = fraction.length - Number(exponent ?? 0);
+  const digits = BigInt(whole! + fraction);
+  return places < 0 ? { digits: digits * 10n ** BigInt(-places), places: 0 } : { digits, places };
+}
+
+/**
+ * Shares at a rate, to the nearest penny, half a penny up. Worked in the decimals as typed and rounded once:
+ * £0.015 is a penny and a half exactly, and £0.0149999999 is less than one.
+ * An endless rate or holding has no decimal, and comes to an endless sum.
+ */
+function penceAt(shares: number, rate: number): number {
+  if (!Number.isFinite(shares) || !Number.isFinite(rate)) return shares * rate;
+  const [s, r] = [decimalOf(shares), decimalOf(rate)];
+  const one = 10n ** BigInt(s.places + r.places);
+  return Number((2n * s.digits * r.digits * 100n + one) / (2n * one));
+}
 
 /** Decimal places of a rate worked back from a total: these, or up to the most tried before the closest number there is. */
 const RATE_PLACES = 7;
