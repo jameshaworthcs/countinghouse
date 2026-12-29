@@ -79,19 +79,27 @@ export function taxFigureAccounts(store: Pick<Store, 'accounts'>): Account[] {
   return store.accounts.filter((a) => ids.has(a.id));
 }
 
+/** The day an account's figure for the year is known to without its records; none when it rests on them alone. */
+type KnownTo = (account: Account) => ISODate | undefined;
+
 /**
  * The days of a tax year a figure needs that the accounts' data does not cover, by the one rule
  * (`missingDays`, docs/FORMULAS.md §3): to the year's end or, for a year still settling, to the end
  * of the month before last (`settledThrough`), by when every statement for those days is out. Each
  * says what its balances show, so days that add up can be confirmed rather than imported.
+ * `knownTo`: the day an account's figure is known to without them (a provider's own), so only the days after it are needed.
  */
-export function yearMissing(store: Store, accounts: readonly Account[], ty: TaxYear, now: ISODate, engine: () => BalanceEngine = () => new BalanceEngine(store)): MissingDaysView[] {
+export function yearMissing(store: Store, accounts: readonly Account[], ty: TaxYear, now: ISODate, engine: () => BalanceEngine = () => new BalanceEngine(store), knownTo: KnownTo = () => undefined): MissingDaysView[] {
   const to = minDate(ty.end, settledThrough(now))!;
   if (to < ty.start) return [];
   const out: MissingDaysView[] = [];
   let balances: BalanceEngine | undefined;
   for (const a of accounts) {
-    for (const g of missingDays(store, a, ty.start, to)) {
+    const known = knownTo(a);
+    const from = known && known >= ty.start ? addDays(known, 1) : ty.start;
+    if (from > to) continue;
+    // Open by the day its figure was seen, so the days from then to its first record are missing, however few.
+    for (const g of missingDays(store, known && !a.openedOn ? { ...a, openedOn: known } : a, from, to)) {
       balances ??= engine();
       out.push({
         accountId: a.id,
@@ -114,13 +122,15 @@ export function yearMissing(store: Store, accounts: readonly Account[], ty: TaxY
  * counts them as nil, on your word alone. The tax pages list them with your note
  * (docs/FORMULAS.md §3, "Missing days"). A confirmation whose balances add up is not listed.
  */
-export function yearConfirmedNil(store: Store, accounts: readonly Account[], ty: TaxYear, engine: () => BalanceEngine = () => new BalanceEngine(store)): ConfirmedNilView[] {
-  const ids = new Set(accounts.map((a) => a.id));
+export function yearConfirmedNil(store: Store, accounts: readonly Account[], ty: TaxYear, engine: () => BalanceEngine = () => new BalanceEngine(store), knownTo: KnownTo = () => undefined): ConfirmedNilView[] {
+  const byId = new Map(accounts.map((a) => [a.id, a]));
   const out: ConfirmedNilView[] = [];
   let balances: BalanceEngine | undefined;
   for (const c of store.coverageConfirmations) {
-    if (!ids.has(c.accountId)) continue;
-    const from = maxDate(c.from, ty.start)!;
+    const account = byId.get(c.accountId);
+    if (!account) continue;
+    const known = knownTo(account);
+    const from = maxDate(maxDate(c.from, ty.start), known ? addDays(known, 1) : undefined)!;
     const to = minDate(c.to, ty.end)!;
     if (from > to) continue;
     balances ??= engine();
@@ -163,8 +173,8 @@ interface RowFilter {
 }
 const passes = (t: Transaction, f: RowFilter) => !f.skip?.has(t.id) && (!f.after || t.date > f.after);
 
-/** Money into a wrapper account in the tax year that counts as a new subscription/contribution. */
-export function wrapperContributions(store: Store, account: Account, ty: TaxYear, filter: RowFilter = {}): { minor: number; lines: AllowanceLine[]; rows: ContributionRow[] } {
+/** Money into a wrapper account in the tax year that counts as a new subscription/contribution. `net`: under nothing when more was taken out of a flexible ISA than paid in. */
+export function wrapperContributions(store: Store, account: Account, ty: TaxYear, filter: RowFilter = {}): { minor: number; net: number; lines: AllowanceLine[]; rows: ContributionRow[] } {
   let minor = 0;
   const ids: string[] = [];
   const rows: ContributionRow[] = [];
@@ -198,11 +208,12 @@ export function wrapperContributions(store: Store, account: Account, ty: TaxYear
     ids.push(t.id);
     rows.push({ id: t.id, date: t.date, minor: -rowGbp(store, t) });
   }
+  const net = minor;
   if (account.flexibleIsa) minor = Math.max(0, minor);
   const lines: AllowanceLine[] = minor
     ? [{ accountId: account.id, label: account.name, amount: fromMinor(minor), source: 'transactions', transactionIds: ids }]
     : [];
-  return { minor, lines, rows };
+  return { minor, net, lines, rows };
 }
 
 /** One payment counted as a subscription: its row (in the wrapper, or the paying account's) and amount in pence (pounds, whatever the account's currency). */
@@ -251,9 +262,9 @@ export function lisaBonusByYear(store: Store, account: Account, upTo: ISODate): 
       earned += owed;
       if (owed > 0) items.push({ date: r.date, year: ty.label, owed });
     }
-    // A provider's "paid in this tax year" is the year's figure when it has one; the rows earn the
-    // bonus only when they add up to what was counted.
-    const counted = providerFigure(store, account.id, ty);
+    // A provider's "paid in this tax year", with what came after it, is the year's figure when it has
+    // one; the rows earn the bonus only when they add up to what was counted.
+    const counted = providerSubscriptions(store, account, ty)?.minor ?? null;
     const rowsMinor = paid.reduce((s, r) => s + r.minor, 0);
     if (paid.length || counted !== null) year(ty.label).earned = counted === null || counted === rowsMinor ? earned : null;
   }
@@ -282,10 +293,22 @@ export function lisaBonusByYear(store: Store, account: Account, upTo: ISODate): 
   return out;
 }
 
-function providerFigure(store: Store, accountId: string, ty: TaxYear): number | null {
-  const snaps = store.balances(accountId).filter((b) => b.taxYear === ty.label && b.taxYearContributions !== undefined);
-  const latest = snaps[snaps.length - 1];
-  return latest ? (gbpMinor({ amount: latest.taxYearContributions!, date: latest.date }, store.account(accountId), store) ?? 0) : null;
+/**
+ * An ISA's subscriptions by its provider's latest "paid in this tax year" (docs/FORMULAS.md §11, "ISA"): the
+ * figure is the year's to the day it was seen (`asOf`), so what the records show after that day is added (a
+ * flexible ISA's withdrawals taken off, never below nothing). Null when the provider gives none for the year.
+ */
+function providerSubscriptions(store: Store, account: Account, ty: TaxYear): { minor: number; asOf: ISODate; lines: AllowanceLine[] } | null {
+  const latest = store.balances(account.id).filter((b) => b.taxYear === ty.label && b.taxYearContributions !== undefined).at(-1);
+  if (!latest) return null;
+  const figure = gbpMinor({ amount: latest.taxYearContributions!, date: latest.date }, account, store) ?? 0;
+  const later = wrapperContributions(store, account, ty, { after: latest.date });
+  const minor = account.flexibleIsa ? Math.max(0, figure + later.net) : figure + later.net;
+  const lines: AllowanceLine[] = [
+    ...(figure ? [{ accountId: account.id, label: `${account.name} (as reported by the provider)`, amount: fromMinor(figure), source: 'provider' as const }] : []),
+    ...(minor !== figure ? [{ accountId: account.id, label: `${account.name} (since ${formatDate(latest.date, { year: true })})`, amount: fromMinor(minor - figure), source: 'transactions' as const, transactionIds: later.rows.map((r) => r.id) }] : []),
+  ];
+  return { minor, asOf: latest.date, lines };
 }
 
 function sumCategory(store: Store, accounts: Account[], ty: TaxYear, category: string, sign: 1 | -1 = 1, match?: RegExp, filter: RowFilter = {}) {
@@ -1445,8 +1468,8 @@ export function allowances(store: Store, label?: string, now: ISODate = today(),
   const current = now >= ty.start && now <= ty.end;
   // Built only when some day is missing, to say what the balances show about it.
   let balances = engine;
-  const missingIn = (accounts: readonly Account[]) => yearMissing(store, accounts, ty, now, () => (balances ??= new BalanceEngine(store)));
-  const confirmedIn = (accounts: readonly Account[]) => yearConfirmedNil(store, accounts, ty, () => (balances ??= new BalanceEngine(store)));
+  const missingIn = (accounts: readonly Account[], knownTo?: KnownTo) => yearMissing(store, accounts, ty, now, () => (balances ??= new BalanceEngine(store)), knownTo);
+  const confirmedIn = (accounts: readonly Account[], knownTo?: KnownTo) => yearConfirmedNil(store, accounts, ty, () => (balances ??= new BalanceEngine(store)), knownTo);
 
   // ISA.
   const isaAccounts = isaAccountsOf(store);
@@ -1456,30 +1479,29 @@ export function allowances(store: Store, label?: string, now: ISODate = today(),
   const isaLines: AllowanceLine[] = [];
   const lisaLines: AllowanceLine[] = [];
   const isaNotes: string[] = [];
+  /** The day each provider's figure was seen: complete to then, whatever the records cover. */
+  const seenOn = new Map<string, ISODate>();
   for (const a of isaAccounts) {
-    const provider = providerFigure(store, a.id, ty);
-    const computed = wrapperContributions(store, a, ty);
-    const minor = provider ?? computed.minor;
-    const line: AllowanceLine | undefined = provider !== null
-      ? { accountId: a.id, label: `${a.name} (as reported by the provider)`, amount: fromMinor(provider), source: 'provider' }
-      : computed.lines[0];
-    if (!minor || !line) continue;
+    const provider = providerSubscriptions(store, a, ty);
+    if (provider) seenOn.set(a.id, provider.asOf);
+    const { minor, lines } = provider ?? wrapperContributions(store, a, ty);
+    if (!minor) continue;
     isaUsed += minor;
-    isaLines.push(line);
+    isaLines.push(...lines);
     const kind = ACCOUNT_TYPE_META[a.type].isa;
     if (kind === 'cash') cashUsed += minor;
     if (kind === 'lisa') {
       lisaUsed += minor;
-      lisaLines.push(line);
+      lisaLines.push(...lines);
     }
   }
   if (isaAccounts.length && !isaLines.length) isaNotes.push('No ISA subscriptions found for this tax year. Import ISA statements or the transfers from your current account.');
-  // A provider's "paid in this tax year" figure is complete; otherwise the account's data must cover
-  // the year (docs/FORMULAS.md §3, "Missing days").
-  const isaNeedDays = isaAccounts.filter((a) => providerFigure(store, a.id, ty) === null);
-  const isaMissing = missingIn(isaNeedDays);
+  // A provider's "paid in this tax year" figure is complete to the day it was seen; the account's data
+  // must cover the rest of the year (docs/FORMULAS.md §3, "Missing days").
+  const isaKnownTo: KnownTo = (a) => seenOn.get(a.id);
+  const isaMissing = missingIn(isaAccounts, isaKnownTo);
   const lisaMissing = isaMissing.filter((m) => store.account(m.accountId)?.type === 'lisa');
-  const isaConfirmed = confirmedIn(isaNeedDays);
+  const isaConfirmed = confirmedIn(isaAccounts, isaKnownTo);
   const lisaConfirmed = isaConfirmed.filter((c) => store.account(c.accountId)?.type === 'lisa');
   isaNotes.push('Transfers between ISAs do not use allowance; they are excluded when recorded as transfers.', ...rateNotes(store, isaAccounts, ty));
 

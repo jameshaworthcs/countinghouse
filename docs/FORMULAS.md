@@ -211,9 +211,10 @@ does not include:
   the month before last (`settledThrough`, below): by then every statement for those days is out.
   A figure is a minimum while any day is missing. The page names each account's missing days, says
   whether their balances add up (so you can confirm them), and how each is settled: a statement for
-  those days, a confirmation, or an opening date. An interest certificate (or a provider's "paid in
-  this tax year") stands for its account's year, and a pension statement's totals for the year's
-  contributions, so their accounts need no days.
+  those days, a confirmation, or an opening date. An interest certificate stands for its account's
+  year, and a pension statement's totals for the year's contributions, so their accounts need no
+  days. A provider's "paid in this tax year" stands for the days to the one it was seen on: only
+  those after it are needed.
 - **Settings → Data health** lists the missing days back to the start of the oldest tax year whose
   return can still be sent or corrected (`oldestOpenTaxYear`, docs/UK_RULES.md; 6 April 2024 on
   any day to 31 January 2027), or the coverage grid's first month if that is earlier. It lists
@@ -1155,7 +1156,8 @@ schedules and the names the merchant list knows are not guesses.
 **ISA:**
 
 - Subscriptions in the tax year are, per ISA:
-  - the provider-reported `taxYearContributions` for that tax year, if any;
+  - the latest provider-reported `taxYearContributions` for that tax year, if any, plus what the
+    records below show after the day it was seen (it is the year so far, not the year);
   - else positive `contribution` rows (net of withdrawals for flexible ISAs);
   - plus bank payments to it on dates its own statements do not cover (allowing 10 days to
     arrive). For a flexible ISA, subtract same-year withdrawals from the combined total
@@ -1176,8 +1178,8 @@ schedules and the names the merchant list knows are not guesses.
     and may split across payments (and years). What no payment before it earned counts for the year
     it is dated in.
   - **Bonus earned** (`bonusEarned`) = the year's payments' earned amounts added up, at most £1,000.
-    When a provider's "paid in this tax year" is the year's figure and the rows do not add up to it,
-    25% × min(that figure, £4,000) instead.
+    When a provider's "paid in this tax year" (with what came after it) is the year's figure and the
+    rows do not add up to it, 25% × min(that figure, £4,000) instead.
   - **Bonus received** (`bonusReceived`) = the bonus rows' parts matched to the year's payments,
     plus those dated in the year that no earlier payment earned.
   - **Bonus still to come** (`bonusStillDue`) = what the year's payments earned that no bonus paid
@@ -1350,7 +1352,7 @@ employer's form set up to pay into a pension account of yours, checked against t
 - The allowance is for your tax band, which is worked out, not set (below).
 - A minimum while a ledger account outside ISAs (not a debt) without an interest certificate for
   the year has days of it missing (§3, **Missing days**). The ISA and LISA figures follow the same
-  rule for their accounts without a provider's "paid in this tax year".
+  rule for the days a provider's "paid in this tax year" does not stand for.
 
 **Tax band** (`taxBandEstimate`, with the pure `taxBandFor` in `shared/uk.ts`):
 
