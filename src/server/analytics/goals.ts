@@ -12,13 +12,16 @@ import type { BalanceEngine } from './balances';
 import { computeBaseline, DAYS_PER_MONTH, standardPeriods, type Baseline } from './baseline';
 import { Coverage } from './coverage';
 import { myRowGbp } from './fx';
-import { lognormalBand, medianGrowth, momentPath, muSdFromRange } from './model';
+import { lognormalBand, momentPath, muSdFromRange } from './model';
 import { accountParams, makeResolver, type AccountParams } from './params';
 
 export const GOAL_RULES = {
   /** How far ahead a goal is followed, in months. */
   horizonMonths: 480,
 } as const;
+
+/** Where looking for what more a month would do stops, in pounds: past any goal. */
+const MOST_MONTHLY = 2 ** 40;
 
 /**
  * An account's money coming in each month at the recent pace. A wrapper's comes from the baseline
@@ -73,23 +76,19 @@ interface Path {
   sd: number[];
 }
 
-/** One account's path: its own growth after charges, with its inflow added each month. */
-export function accountPath(p: Pick<AccountParams, 'bucket' | 'value' | 'expectedReturn' | 'volatility' | 'fundFee' | 'platformFee' | 'interest'>, monthly: number, months: number): Path {
+/** One account's path: its own growth after charges, a flat yearly one among them, with its inflow added each month. */
+export function accountPath(p: Pick<AccountParams, 'bucket' | 'value' | 'expectedReturn' | 'volatility' | 'fundFee' | 'platformFee' | 'interest'> & Partial<Pick<AccountParams, 'platformFixed'>>, monthly: number, months: number): Path {
   const market = p.bucket === 'market' || p.bucket === 'pension';
   const mu = market ? p.expectedReturn.value : (p.interest?.value ?? 0);
   const sigma = market ? p.volatility.value : 0;
   const fee = market ? p.fundFee.value + p.platformFee.value : 0;
   const muSd = market ? muSdFromRange(p.expectedReturn.range) : 0;
-  const { m1, m2 } = momentPath({ start: p.value, contributions: new Array<number>(months).fill(monthly), mu, sigma, fee, muSd });
+  const yearly = market ? (p.platformFixed?.value ?? 0) : 0;
+  const contributions = new Array<number>(months).fill(monthly);
+  const { m1, m2 } = momentPath({ start: p.value, contributions, mu, sigma, fee, muSd, flat: [{ start: p.value, contributions, mu, fee, yearly }] });
   // With nothing uncertain the spread is nil (m2 − m1² would only be rounding).
-  return { mean: m1, sd: sigma === 0 && muSd === 0 ? m1.map(() => 0) : m1.map((m, i) => Math.sqrt(Math.max(0, m2[i]! - m * m))) };
-}
-
-/** Median monthly growth of an account after charges: what a typical month compounds at. */
-export function medianMonthly(p: Pick<AccountParams, 'bucket' | 'expectedReturn' | 'volatility' | 'fundFee' | 'platformFee' | 'interest'>): number {
-  const market = p.bucket === 'market' || p.bucket === 'pension';
-  const annual = market ? (1 + medianGrowth(p.expectedReturn.value, p.volatility.value)) * (1 - p.fundFee.value - p.platformFee.value) - 1 : (p.interest?.value ?? 0);
-  return Math.pow(1 + annual, 1 / 12) - 1;
+  const sd = sigma === 0 && muSd === 0 ? m1.map(() => 0) : m1.map((m, i) => Math.sqrt(Math.max(0, m2[i]! - m * m)));
+  return { mean: m1, sd };
 }
 
 export function goalsProgress(store: Store, engine: BalanceEngine, now: ISODate = today(), coverage: Coverage = new Coverage(store)): GoalsResponse {
@@ -139,10 +138,15 @@ export function goalsProgress(store: Store, engine: BalanceEngine, now: ISODate 
     const begun = goal.targetDate ? Math.max(eachMonth(now, goal.targetDate).length - 1, 0) : 0;
     const untilDate = begun > 0 && addMonths(now, begun) > goal.targetDate! ? begun - 1 : begun;
     const months = Math.min(GOAL_RULES.horizonMonths, Math.max(untilDate + 60, 120));
-    const paths = parts.map((p) => ({ path: accountPath(p.params, p.inflow.monthly, months), share: p.lisa.share }));
-    const at = (t: number) => {
-      const mean = paths.reduce((s, x) => s + x.path.mean[t]! * x.share, 0);
-      const sd = paths.reduce((s, x) => s + x.path.sd[t]! * x.share, 0);
+    // What more is paid in is split between the open accounts by value (by what goes into them, when empty).
+    const open = parts.some((p) => p.account.status !== 'closed');
+    const weights = parts.map((p) => (open && p.account.status === 'closed' ? 0 : Math.max(p.params.value, 0) || Math.max(p.inflow.monthly, 0) || 1));
+    const weight = weights.reduce((s, w) => s + w, 0);
+    const follow = (more: number, length: number) => parts.map((p, i) => ({ path: accountPath(p.params, p.inflow.monthly + (more * weights[i]!) / weight, length), share: p.lisa.share }));
+    const paths = follow(0, months);
+    const at = (t: number, along = paths) => {
+      const mean = along.reduce((s, x) => s + x.path.mean[t]! * x.share, 0);
+      const sd = along.reduce((s, x) => s + x.path.sd[t]! * x.share, 0);
       return lognormalBand(mean, sd * sd + mean * mean);
     };
     let reach: GoalProgress['reach'] = null;
@@ -155,16 +159,21 @@ export function goalsProgress(store: Store, engine: BalanceEngine, now: ISODate 
     }
     const atTarget = goal.targetDate && parts.length && untilDate <= months ? at(untilDate) : null;
 
-    // What more a month would reach it by the date, at the median: the gap spread over the months,
-    // each month's money growing at the accounts' blended median rate.
+    // What more a month would reach it by the date, at the median: the fewest whole pounds with which the
+    // accounts' own paths get there, their growth and every charge included. No formula gives it, as a flat
+    // fee takes only what an account has.
     let neededMonthly: number | null = null;
     if (target !== null && atTarget && untilDate > 0 && atTarget.p50 < target) {
-      const weights = parts.map((p) => Math.max(p.params.value, 0) || Math.max(p.inflow.monthly, 0) || 1);
-      const total = weights.reduce((s, w) => s + w, 0);
-      const g = parts.reduce((s, p, i) => s + (weights[i]! / total) * medianMonthly(p.params), 0);
-      let annuity = 0;
-      for (let t = 0; t < untilDate; t++) annuity += Math.pow(1 + g, untilDate - t);
-      neededMonthly = Math.ceil((target - atTarget.p50) / annuity);
+      const reaches = (more: number) => at(untilDate, follow(more, untilDate)).p50 >= target - 0.005;
+      let enough = 1;
+      while (!reaches(enough) && enough < MOST_MONTHLY) enough *= 2;
+      let short = enough === 1 ? 0 : enough / 2;
+      while (enough - short > 1) {
+        const middle = Math.floor((short + enough) / 2);
+        if (reaches(middle)) enough = middle;
+        else short = middle;
+      }
+      if (reaches(enough)) neededMonthly = enough;
     } else if (target !== null && atTarget && atTarget.p50 >= target) {
       neededMonthly = 0;
     }

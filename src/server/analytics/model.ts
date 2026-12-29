@@ -13,6 +13,22 @@ export { logParams, medianGrowth, monthly };
 /** z-score of the 90th percentile of a standard normal. */
 export const Z90 = 1.2815515655446004;
 
+/** An account with a flat yearly charge, followed by itself so that it never pays more than it has. */
+export interface FlatCharged {
+  /** Value today. */
+  start: number;
+  /** Money added at the start of each month, as in `MomentInput.contributions` (which has it too). */
+  contributions: number[];
+  /** Its own annual mean return and charges as a share of value. */
+  mu: number;
+  fee: number;
+  /** The flat charge a year, in pounds. */
+  yearly: number;
+}
+
+/** A month's flat charge on what an account is worth after that month's growth: a twelfth, or all that is there when it is less. */
+const flatCharge = (value: number, yearly = 0): number => Math.min(Math.max(0, value), yearly / 12);
+
 export interface MomentInput {
   /** Value today. */
   start: number;
@@ -26,6 +42,8 @@ export interface MomentInput {
   fee: number;
   /** Standard deviation of the estimate of μ itself (parameter uncertainty), 0 when certain. */
   muSd?: number;
+  /** The accounts in it with a flat charge, taken each month after growth. */
+  flat?: FlatCharged[];
 }
 
 /**
@@ -34,19 +52,23 @@ export interface MomentInput {
  *   W₍ₜ₊₁₎ = (Wₜ + Cₜ)·G,  E[G] = a₁ = (1+μ)^(1/12)(1−f)^(1/12),  E[G²] = a₂ = a₁²·e^(s²/12)
  *   E[W₍ₜ₊₁₎] = (E[Wₜ] + Cₜ)·a₁
  *   E[W²₍ₜ₊₁₎] = (E[Wₜ²] + 2Cₜ·E[Wₜ] + Cₜ²)·a₂
+ * Flat charges F come off after growth, and are no more than each account's own expected value:
+ *   E[W − F] = E[W] − F,  E[(W − F)²] = E[W²] − 2F·E[W] + F²
  * Uncertainty in μ is integrated with 3-point Gauss–Hermite quadrature: μ ± √3·δ (weight 1/6
  * each) and μ (weight 2/3), mixing the moments.
  */
 export function momentPath(input: MomentInput): { m1: number[]; m2: number[] } {
   const T = input.contributions.length;
   const sd = input.muSd ?? 0;
-  const nodes = sd > 0 ? [-1, 0, 1].map((k) => ({ mu: input.mu + k * Math.sqrt(3) * sd, w: k === 0 ? 2 / 3 : 1 / 6 })) : [{ mu: input.mu, w: 1 }];
+  const nodes = sd > 0 ? [-1, 0, 1].map((k) => ({ shift: k * Math.sqrt(3) * sd, w: k === 0 ? 2 / 3 : 1 / 6 })) : [{ shift: 0, w: 1 }];
+  const growth = (mu: number, fee: number) => monthly(Math.max(mu, -0.99)) * monthly(-fee);
   const m1 = new Array<number>(T + 1).fill(0);
   const m2 = new Array<number>(T + 1).fill(0);
   for (const node of nodes) {
-    const { s2 } = logParams(Math.max(node.mu, -0.99), input.sigma);
-    const a1 = monthly(Math.max(node.mu, -0.99)) * monthly(-input.fee);
+    const { s2 } = logParams(Math.max(input.mu + node.shift, -0.99), input.sigma);
+    const a1 = growth(input.mu + node.shift, input.fee);
     const a2 = a1 * a1 * Math.exp(s2 / 12);
+    const charged = (input.flat ?? []).filter((a) => a.yearly > 0).map((a) => ({ ...a, value: a.start, a1: growth(a.mu + node.shift, a.fee) }));
     let e1 = input.start;
     let e2 = input.start * input.start;
     m1[0]! += node.w * e1;
@@ -57,6 +79,18 @@ export function momentPath(input: MomentInput): { m1: number[]; m2: number[] } {
       const next2 = (e2 + 2 * c * e1 + c * c) * a2;
       e1 = next1;
       e2 = next2;
+      let taken = 0;
+      for (const a of charged) {
+        const grown = (a.value + a.contributions[t]!) * a.a1;
+        const f = flatCharge(grown, a.yearly);
+        a.value = grown - f;
+        taken += f;
+      }
+      if (taken > 0) {
+        // Emptied, there is nothing left to be uncertain about.
+        e2 = next1 > taken ? next2 - 2 * taken * next1 + taken * taken : 0;
+        e1 = Math.max(0, next1 - taken);
+      }
       m1[t + 1]! += node.w * e1;
       m2[t + 1]! += node.w * e2;
     }
@@ -195,6 +229,8 @@ export function simulate(input: SimInput): SimPoint[] {
 
   // The combined portfolio's contributions each month, for its moments.
   const poolContrib: number[] = [];
+  const flat: FlatCharged[] = invest.flatMap((a) => (a.fixedFee ? [{ start: a.value, contributions: [], mu: a.mu ?? 0, fee: a.fee ?? 0, yearly: a.fixedFee }] : []));
+  const flatOf = new Map(invest.filter((a) => a.fixedFee).map((a, i) => [a.id, flat[i]!]));
   const points: SimPoint[] = [];
   const sum = (bucket: 'market' | 'pension') => invest.filter((a) => a.bucket === bucket).reduce((s, a) => s + state.get(a.id)!, 0);
   const push = (t: number, band: Band) => {
@@ -218,8 +254,10 @@ export function simulate(input: SimInput): SimPoint[] {
       const c = (a.contribution ?? 0) * cg;
       const e = (a.external ?? 0) * cg;
       invested += c;
-      into += c + e - (a.fixedFee ?? 0) / 12;
-      state.set(a.id, (state.get(a.id)! + c + e) * growthOf.get(a.id)! - (a.fixedFee ?? 0) / 12);
+      into += c + e;
+      flatOf.get(a.id)?.contributions.push(c + e);
+      const grown = (state.get(a.id)! + c + e) * growthOf.get(a.id)!;
+      state.set(a.id, grown - flatCharge(grown, a.fixedFee));
     }
     const u = input.unassignedInvesting * cg;
     invested += u;
@@ -248,11 +286,12 @@ export function simulate(input: SimInput): SimPoint[] {
 
   // Bands: the portfolio's spread around its median, combined root-sum-square with the saving
   // estimate's error (independent), and centred on the account-by-account median path.
-  const { m1, m2 } = momentPath({ start: poolStart, contributions: poolContrib, mu: input.pool.mu, sigma: input.pool.sigma, fee: input.pool.fee, muSd: muSdFromRange(input.pool.muRange) });
+  const { m1, m2 } = momentPath({ start: poolStart, contributions: poolContrib, mu: input.pool.mu, sigma: input.pool.sigma, fee: input.pool.fee, muSd: muSdFromRange(input.pool.muRange), flat });
   for (const p of points) {
     const pool = lognormalBand(m1[p.month]!, m2[p.month]!);
     const sdCash = input.netUncertainty * p.month;
-    const down = Math.hypot(pool.p50 - pool.p10, Z90 * sdCash);
+    // What is invested can lose no more than all of it, so its own low end is never below nothing.
+    const down = Math.hypot(Math.min(pool.p50 - pool.p10, Math.max(0, p.market + p.pension)), Z90 * sdCash);
     const up = Math.hypot(pool.p90 - pool.p50, Z90 * sdCash);
     p.band = { p10: p.total - down, p50: p.total, p90: p.total + up };
   }
@@ -262,11 +301,13 @@ export function simulate(input: SimInput): SimPoint[] {
 export interface RetirementInput {
   /** Months until retirement. */
   months: number;
-  /** Pension pots today. */
-  start: number;
-  /** Monthly contributions to pensions today (all sources), growing at `contributionGrowth`. */
-  monthlyContribution: number;
+  /**
+   * Every pension: its pot today, the monthly money into it (all sources), its own annual mean return, volatility
+   * and charges, and any flat yearly charge (in pounds, not raised), which it alone pays.
+   */
+  accounts: { start: number; monthlyContribution: number; mu: number; sigma: number; fee: number; fixedFee: number }[];
   contributionGrowth: number;
+  /** The pensions as one portfolio, for the range. */
   pool: { mu: number; muRange?: Range | undefined; sigma: number; fee: number };
   inflation: number;
   withdrawalRate: number;
@@ -279,14 +320,27 @@ export interface RetirementResult {
   income: Band;
 }
 
-/** Pension pots at retirement and the income they sustain (FORMULAS.md §7). */
+/**
+ * Pension pots at retirement and the income they sustain (FORMULAS.md §7). As in `simulate`, the middle is the
+ * sum of each pension's own median path, so what one pays never costs another its growth; the portfolio
+ * gives only the spread around it.
+ */
 export function retirement(input: RetirementInput): RetirementResult {
   const T = Math.max(0, Math.round(input.months));
-  const contributions = Array.from({ length: T }, (_, t) => input.monthlyContribution * Math.pow(1 + input.contributionGrowth, t / 12));
-  const { m1, m2 } = momentPath({ start: input.start, contributions, mu: input.pool.mu, sigma: input.pool.sigma, fee: input.pool.fee, muSd: muSdFromRange(input.pool.muRange) });
+  const rising = (monthlyContribution: number) => Array.from({ length: T }, (_, t) => monthlyContribution * Math.pow(1 + input.contributionGrowth, t / 12));
+  const paths = input.accounts.map((a) => ({ ...a, contributions: rising(a.monthlyContribution) }));
+  const middle = paths.reduce((sum, a) => {
+    const growth = monthly(medianGrowth(a.mu, a.sigma)) * monthly(-a.fee);
+    return sum + a.contributions.reduce((value, c) => {
+      const grown = (value + c) * growth;
+      return grown - flatCharge(grown, a.fixedFee);
+    }, a.start);
+  }, 0);
+  const total = (of: (a: (typeof paths)[number]) => number) => paths.reduce((s, a) => s + of(a), 0);
+  const { m1, m2 } = momentPath({ start: total((a) => a.start), contributions: rising(total((a) => a.monthlyContribution)), mu: input.pool.mu, sigma: input.pool.sigma, fee: input.pool.fee, muSd: muSdFromRange(input.pool.muRange), flat: paths.map((a) => ({ start: a.start, contributions: a.contributions, mu: a.mu, fee: a.fee, yearly: a.fixedFee })) });
   const deflator = Math.pow(1 + input.inflation, T / 12);
-  const nominal = lognormalBand(m1[T]!, m2[T]!);
-  const pot = { p10: nominal.p10 / deflator, p50: nominal.p50 / deflator, p90: nominal.p90 / deflator };
+  const spread = lognormalBand(m1[T]!, m2[T]!);
+  const pot = { p10: Math.max(0, middle - (spread.p50 - spread.p10)) / deflator, p50: middle / deflator, p90: (middle + spread.p90 - spread.p50) / deflator };
   return { pot, income: { p10: pot.p10 * input.withdrawalRate, p50: pot.p50 * input.withdrawalRate, p90: pot.p90 * input.withdrawalRate } };
 }
 
@@ -299,7 +353,8 @@ export function feeDrag(input: { start: number; monthlyContribution: number; mon
   let withFees = input.start;
   let withoutFees = input.start;
   for (let t = 0; t < input.months; t++) {
-    withFees = (withFees + input.monthlyContribution) * gross * monthly(-input.fee) - input.fixedFee / 12;
+    const grown = (withFees + input.monthlyContribution) * gross * monthly(-input.fee);
+    withFees = grown - flatCharge(grown, input.fixedFee);
     withoutFees = (withoutFees + input.monthlyContribution) * gross;
   }
   return { withFees, withoutFees, drag: withoutFees - withFees };

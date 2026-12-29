@@ -174,7 +174,7 @@ describe('simulate', () => {
 
 describe('retirement and charges', () => {
   it('income is the pot times the withdrawal rate, in today’s money', () => {
-    const r = retirement({ months: 300, start: 50_000, monthlyContribution: 800, contributionGrowth: 0.02, pool: { mu: 0.06, sigma: 0.14, fee: 0.004 }, inflation: 0.02, withdrawalRate: 0.035 });
+    const r = retirement({ months: 300, accounts: [{ start: 50_000, monthlyContribution: 800, mu: 0.06, sigma: 0.14, fee: 0.004, fixedFee: 0 }], contributionGrowth: 0.02, pool: { mu: 0.06, sigma: 0.14, fee: 0.004 }, inflation: 0.02, withdrawalRate: 0.035 });
     expect(r.income.p50).toBeCloseTo(r.pot.p50 * 0.035, 6);
     expect(r.pot.p10).toBeLessThan(r.pot.p50);
     expect(r.pot.p50).toBeLessThan(r.pot.p90);
