@@ -4,7 +4,7 @@ import { parseFlexibleDate } from '../../shared/dates';
 import { parseAmount } from '../../shared/money';
 import { ExtractionSchema, type ExtractedAccount, type ExtractedTransaction, type Extraction } from '../../shared/schema';
 
-export const OFX_ENGINE_VERSION = 'ofx-2';
+export const OFX_ENGINE_VERSION = 'ofx-3';
 
 interface Node {
   name: string;
@@ -23,7 +23,7 @@ export function parseOfxTree(text: string): Node {
   while ((m = re.exec(body))) {
     const closing = m[1] === '/';
     const name = m[2]!.toUpperCase();
-    const text = decodeEntities(m[3]!.trim());
+    const text = decodeEntities(m[3]!).trim();
     const top = stack[stack.length - 1]!;
     if (closing) {
       if (lastLeaf && lastLeaf.name === name) {
@@ -49,8 +49,38 @@ export function parseOfxTree(text: string): Node {
   return root;
 }
 
+function ofxAmount(value: string | undefined): number | null {
+  const text = value?.replace(/[−‒–—]/g, '-');
+  // Keep ambiguous groups such as 1,234, but 0,125 is a fraction.
+  if (!text || /^[+-]?[1-9]\d{0,2},\d{3}$/.test(text)) return parseAmount(text);
+  if (/^[+-]?(?:\d*|\d{1,3}(?:\.\d{3})+),\d+$/.test(text)) {
+    return parseAmount(Number(text.replaceAll('.', '').replace(',', '.')));
+  }
+  return parseAmount(text);
+}
+
+function ofxRate(value: string | undefined): number {
+  if (!value) return NaN;
+  // A single separator is decimal even in three-place rates such as 1.234.
+  if (/^\+?[1-9]\d{0,2}(?:\.\d{3})+,\d+$/.test(value) || /^\+?[1-9]\d{0,2}(?:\.\d{3}){2,}$/.test(value)) {
+    return Number(value.replaceAll('.', '').replace(',', '.'));
+  }
+  if (/^\+?[1-9]\d{0,2}(?:,\d{3})+\.\d+$/.test(value) || /^\+?[1-9]\d{0,2}(?:,\d{3}){2,}$/.test(value)) {
+    return Number(value.replaceAll(',', ''));
+  }
+  return /^\+?(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(value) ? Number(value.replace(',', '.')) : NaN;
+}
+
+const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
 function decodeEntities(s: string): string {
-  return s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&nbsp;/g, ' ');
+  return s.replace(/&(amp|lt|gt|quot|apos|nbsp|#\d+|#[xX][\da-fA-F]+);/g, (original, key: string) => {
+    if (!key.startsWith('#')) return entities[key]!;
+    const n = /^#[xX]/.test(key) ? parseInt(key.slice(2), 16) : Number(key.slice(1));
+    // XML permits tab, line feed and carriage return below the space character.
+    if ([9, 10, 13].includes(n) || (n >= 32 && n <= 0xd7ff) || (n >= 0xe000 && n <= 0xfffd) || (n >= 0x10000 && n <= 0x10ffff)) return String.fromCodePoint(n);
+    return original;
+  });
 }
 
 function find(node: Node, name: string): Node | undefined {
@@ -109,7 +139,7 @@ export function parseOfx(text: string): Extraction {
     const txs: ExtractedTransaction[] = [];
     findAll(list ?? st, 'STMTTRN').forEach((t, i) => {
       const date = parseFlexibleDate(val(t, 'DTPOSTED') ?? val(t, 'DTUSER'), 'YMD');
-      const amount = parseAmount(val(t, 'TRNAMT'));
+      const amount = ofxAmount(val(t, 'TRNAMT'));
       if (!date || amount === null) {
         notes.push(`Transaction ${i + 1} has no readable date or amount; skipped`);
         return;
@@ -121,7 +151,7 @@ export function parseOfx(text: string): Extraction {
       const origAgg = find(t, 'ORIGCURRENCY');
       const curAgg = origAgg ? undefined : find(t, 'CURRENCY');
       const orig = origAgg ?? curAgg;
-      const rate = parseFloat(val(orig ?? t, 'CURRATE') ?? '');
+      const rate = ofxRate(val(orig ?? t, 'CURRATE'));
       const origCur = val(orig ?? t, 'CURSYM');
       const foreign = Boolean(orig && origCur && origCur.toUpperCase() !== currency && Number.isFinite(rate) && rate > 0);
       const accountAmount = foreign && curAgg ? Math.round(amount * rate * 100) / 100 : amount;
@@ -167,9 +197,9 @@ export function parseOfx(text: string): Extraction {
       periodStart: parseFlexibleDate(val(list ?? st, 'DTSTART'), 'YMD'),
       periodEnd: parseFlexibleDate(val(list ?? st, 'DTEND'), 'YMD'),
       openingBalance: null,
-      closingBalance: parseAmount(val(ledger, 'BALAMT')),
+      closingBalance: ofxAmount(val(ledger, 'BALAMT')),
       balanceDate: parseFlexibleDate(val(ledger, 'DTASOF'), 'YMD'),
-      availableBalance: parseAmount(val(avail, 'BALAMT')),
+      availableBalance: ofxAmount(val(avail, 'BALAMT')),
       creditLimit: null,
       contributionsToDate: null,
       gainLoss: null,
