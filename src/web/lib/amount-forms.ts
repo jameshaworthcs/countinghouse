@@ -1,0 +1,75 @@
+// What the goal, budget and balance editors send, from the text typed in their amount fields: with
+// commas or a pound sign, as an amount is copied from a statement ("1,250.00", "£1,250"). All three
+// read an amount by the one rule here (`amountOf`).
+
+import type { Budget, Goal } from '../../shared/schema';
+
+/** Whole pounds with no separators, or in threes by commas (or spaces, as some statements print them); then up to two digits of pence. */
+const AMOUNT = /^(?=\.?\d)(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:\s\d{3})+)?(?:\.\d{0,2})?$/;
+
+/**
+ * The amount typed in a field: undefined when it is empty, null when the text is not one. A comma in
+ * the wrong place ("12,34") or a part of a penny ("1.234") is a slip to put right, never guessed at.
+ * A minus is read only in a field that can be owed.
+ */
+export function amountOf(text: string, { signed = false }: { signed?: boolean } = {}): number | undefined | null {
+  const t = text.trim();
+  if (!t) return undefined;
+  const digits = t.replace(signed ? /^(?:-\s?£?|£\s?-?)\s?/ : /^£\s?/, '');
+  if (!AMOUNT.test(digits)) return null;
+  const n = Number(digits.replace(/[,\s]/g, ''));
+  if (!Number.isFinite(n)) return null;
+  return t.slice(0, t.length - digits.length).includes('-') && n ? -n : n;
+}
+
+export const NOT_AN_AMOUNT = 'Not an amount: use pounds and pence, such as 1,250.50';
+export const NOT_NEGATIVE = 'This cannot be negative';
+
+/** What is wrong with the text in an amount field; undefined when nothing is. An empty one is not wrong, only empty. */
+export function amountError(text: string, { signed }: { signed?: boolean } = {}): string | undefined {
+  if (amountOf(text, { signed }) !== null) return undefined;
+  return amountOf(text, { signed: true }) === null ? NOT_AN_AMOUNT : NOT_NEGATIVE;
+}
+
+/** An amount over nothing; undefined when the text is not one. */
+export const positiveAmount = (text: string): number | undefined => amountOf(text) || undefined;
+
+export type BudgetDraft = { category: string; monthly: string; notes?: string };
+/** The category of the budget for all spending, which has none. */
+export const ALL_SPENDING = '*';
+
+/** The budgets to save; null while one has no amount. */
+export function budgetsOf(rows: BudgetDraft[]): Pick<Budget, 'category' | 'monthly' | 'notes'>[] | null {
+  const out = rows.map((r) => ({ ...(r.category !== ALL_SPENDING ? { category: r.category } : {}), monthly: positiveAmount(r.monthly) ?? 0, ...(r.notes ? { notes: r.notes } : {}) }));
+  return out.every((b) => b.monthly > 0) ? out : null;
+}
+
+export type GoalDraft = { id: string; name: string; kind: NonNullable<Goal['kind']>; amount: string; months: string; price: string; date: string; accountIds: string[]; notes: string; createdAt?: string };
+
+/** What a goal's amounts are when saved; null while one it needs is missing, or its home's price is no amount. */
+export function goalAmountsOf(r: Pick<GoalDraft, 'kind' | 'amount' | 'months' | 'price'>): Pick<Goal, 'targetAmount' | 'months' | 'propertyPrice'> | null {
+  if (r.kind === 'emergency-fund') return Number(r.months) >= 1 ? { months: Number(r.months) } : null;
+  const targetAmount = positiveAmount(r.amount);
+  if (!targetAmount) return null;
+  if (r.kind !== 'home-deposit' || !r.price.trim()) return { targetAmount };
+  const propertyPrice = positiveAmount(r.price);
+  return propertyPrice ? { targetAmount, propertyPrice } : null;
+}
+
+/** What is wrong with a goal's amounts, to say at each field: anything typed that `goalAmountsOf` refuses. */
+export function goalErrorsOf(r: Pick<GoalDraft, 'kind' | 'amount' | 'price'>): { amount?: string; price?: string } {
+  if (r.kind === 'emergency-fund') return {};
+  const wrong = (text: string, what: string) => {
+    const n = amountOf(text, { signed: true });
+    return n === null ? NOT_AN_AMOUNT : n !== undefined && n <= 0 ? `${what} must be more than £0` : undefined;
+  };
+  const [amount, price] = [wrong(r.amount, 'The amount'), r.kind === 'home-deposit' ? wrong(r.price, 'The home’s price') : undefined];
+  return { ...(amount ? { amount } : {}), ...(price ? { price } : {}) };
+}
+
+/** The amounts of a balance recorded by hand; null while none is given, or one is no amount. */
+export function balanceAmountsOf(r: { balance: string; contributions: string; annualIncome: string }): { balance: number; contributions?: number; annualIncome?: number } | null {
+  const [balance, contributions, annualIncome] = [amountOf(r.balance, { signed: true }), amountOf(r.contributions), amountOf(r.annualIncome)];
+  if (balance === null || contributions === null || annualIncome === null || (balance === undefined && annualIncome === undefined)) return null;
+  return { balance: balance ?? 0, ...(contributions !== undefined ? { contributions } : {}), ...(annualIncome !== undefined ? { annualIncome } : {}) };
+}

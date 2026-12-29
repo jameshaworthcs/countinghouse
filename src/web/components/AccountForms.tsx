@@ -5,6 +5,7 @@ import { INSTITUTION_CATALOG } from '../../shared/institutions';
 import type { CompanyAccountsGroup, CompanyView } from '../../shared/api';
 import type { Account, AccountType } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
+import { amountError, amountOf, balanceAmountsOf } from '../lib/amount-forms';
 import { useAppData } from '../lib/data';
 import { percentOf } from '../lib/percent';
 import { AmountInput, Button, Callout, Checkbox, Dialog, Field, Input, Select, Textarea, useToast } from './ui';
@@ -132,7 +133,7 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
         ...(account ? { continues: continuesFrom && continuesOn ? { accountId: continuesFrom, from: continuesOn } : null } : {}),
       };
       if (!account && balance.trim()) {
-        body.balance = Number(balance);
+        body.balance = amountOf(balance, { signed: true });
         body.balanceDate = balanceDate;
       }
       return account ? api(`/accounts/${account.id}`, { method: 'PATCH', body }) : api('/accounts', { body });
@@ -153,7 +154,7 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
       footer={
         <>
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="primary" loading={save.isPending} disabled={!name.trim() || share === undefined} onClick={() => save.mutate(undefined)}>
+          <Button variant="primary" loading={save.isPending} disabled={!name.trim() || share === undefined || (!account && !!amountError(balance, { signed: true }))} onClick={() => save.mutate(undefined)}>
             {account ? 'Save' : 'Add account'}
           </Button>
         </>
@@ -230,7 +231,7 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
         )}
         {!account && (
           <>
-            <Field label={meta.balanceMode === 'market' ? 'Current value' : 'Current balance'} hint={meta.liability ? 'Amounts owed are negative, e.g. -1200' : undefined}>
+            <Field label={meta.balanceMode === 'market' ? 'Current value' : 'Current balance'} hint={meta.liability ? 'Amounts owed are negative, e.g. -1200' : undefined} error={amountError(balance, { signed: true })}>
               <AmountInput signed value={balance} onText={setBalance} placeholder="optional" />
             </Field>
             <Field label="As of">
@@ -284,14 +285,13 @@ export function BalanceDialog({ open, onOpenChange, account }: { open: boolean; 
   const [annualIncome, setAnnualIncome] = useState('');
   const [note, setNote] = useState('');
   const [approximate, setApproximate] = useState(false);
+  const amounts = balanceAmountsOf({ balance, contributions, annualIncome });
   const save = useApiMutation(
     () =>
       api(`/accounts/${account.id}/balances`, {
         body: {
           date,
-          balance: Number(balance || 0),
-          ...(contributions ? { contributions: Number(contributions) } : {}),
-          ...(annualIncome ? { annualIncome: Number(annualIncome) } : {}),
+          ...amounts,
           ...(note ? { note } : {}),
           ...(approximate ? { approximate: true } : {}),
         },
@@ -313,7 +313,7 @@ export function BalanceDialog({ open, onOpenChange, account }: { open: boolean; 
       footer={
         <>
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="primary" loading={save.isPending} disabled={!balance && !annualIncome} onClick={() => save.mutate(undefined)}>
+          <Button variant="primary" loading={save.isPending} disabled={!amounts} onClick={() => save.mutate(undefined)}>
             Save
           </Button>
         </>
@@ -323,16 +323,16 @@ export function BalanceDialog({ open, onOpenChange, account }: { open: boolean; 
         <Field label="Date">
           <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
-        <Field label={forecast ? 'Transfer value (optional)' : meta.balanceMode === 'market' ? 'Value' : 'Balance'} hint={meta.liability ? 'Owed amounts are negative' : undefined}>
+        <Field label={forecast ? 'Transfer value (optional)' : meta.balanceMode === 'market' ? 'Value' : 'Balance'} hint={meta.liability ? 'Owed amounts are negative' : undefined} error={amountError(balance, { signed: true })}>
           <AmountInput signed value={balance} onText={setBalance} autoFocus />
         </Field>
         {meta.balanceMode === 'market' && !forecast && (
-          <Field label="Total paid in (optional)">
+          <Field label="Total paid in (optional)" error={amountError(contributions)}>
             <AmountInput value={contributions} onText={setContributions} />
           </Field>
         )}
         {forecast && (
-          <Field label="Forecast income per year">
+          <Field label="Forecast income per year" error={amountError(annualIncome)}>
             <AmountInput value={annualIncome} onText={setAnnualIncome} />
           </Field>
         )}
