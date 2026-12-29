@@ -295,7 +295,7 @@ describe('VAT returns (VAT Regulations 1995 regs 25, 25A(20), 50)', () => {
   });
 
   it('the first period runs from registration; a schedule change starts a period on its day; deregistration ends the last', () => {
-    const vat = CompanyVatSchema.parse({ registeredFrom: '2025-02-14', scheme: 'cash', schedule: [{ from: '2025-02-14', stagger: 'monthly' }, { from: '2025-06-01', stagger: 'quarterly-1' }], deregisteredOn: '2026-02-10' });
+    const vat = CompanyVatSchema.parse({ registeredFrom: '2025-02-14', scheme: 'cash', schedule: [{ from: '2025-02-14', stagger: 'monthly' }, { from: '2025-06-01', stagger: 'quarterly-1' }], deregisteredOn: '2026-02-11' });
     expect(vatPeriodsOf({ vat }, '2026-11-26').map((p) => [p.start, p.end, p.stagger])).toEqual([
       ['2025-02-14', '2025-02-28', 'monthly'],
       ['2025-03-01', '2025-03-31', 'monthly'],
@@ -306,6 +306,9 @@ describe('VAT returns (VAT Regulations 1995 regs 25, 25A(20), 50)', () => {
       ['2025-10-01', '2025-12-31', 'quarterly-1'],
       ['2026-01-01', '2026-02-10', 'quarterly-1'],
     ]);
+    // A final return recorded to the day of the cancellation itself, with no first day given, is that period's.
+    const filed = CompanyFilingSchema.parse({ id: 'fil_000000000001', addedBy: 'owner', kind: 'vat', periodEnd: '2026-02-11', filedOn: '2026-03-01' });
+    expect(vatPeriodsOf({ vat, filings: [filed] }, '2026-11-26').at(-1)).toMatchObject({ start: '2026-01-01', end: '2026-02-11', filing: { id: filed.id } });
   });
 
   it('a first period HMRC set, and a filed return’s own dates, win', () => {

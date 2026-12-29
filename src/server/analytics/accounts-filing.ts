@@ -304,7 +304,7 @@ export function companyFiling({ src, company, engine, today, period }: CompanyFi
       months: books.depreciationMonths ?? 'acquisition',
       tangible: acc.register.some((a) => a.class !== 'intangible'),
       intangible: acc.register.some((a) => a.class === 'intangible'),
-      vat: Boolean(books.vat && books.vat.registeredFrom <= p.end && !(books.vat.deregisteredOn && books.vat.deregisteredOn < p.start)),
+      vat: Boolean(books.vat && books.vat.registeredFrom <= p.end && !(books.vat.deregisteredOn && books.vat.deregisteredOn <= p.start)),
       accruals: (['prepayments', 'accruals', 'deferred-income', 'accrued-income'] as const).some((c) => acc.trialBalance.rows.some((r) => r.ledger === c)),
     }),
     eligibility,

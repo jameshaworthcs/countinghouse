@@ -989,6 +989,7 @@ export const CompanyVatSchema = z.object({
   schedule: z.array(z.object({ from: ISODateSchema, stagger: z.enum(VAT_STAGGERS) })).min(1).max(20),
   /** The end of its first VAT period, when HMRC set one other than its stagger's. */
   firstPeriodEnd: ISODateSchema.optional(),
+  /** The effective date of cancellation: the first day it is no longer registered (HMRC VATDREG14000). */
   deregisteredOn: ISODateSchema.optional(),
 });
 
