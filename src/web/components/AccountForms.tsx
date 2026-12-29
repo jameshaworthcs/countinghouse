@@ -18,6 +18,23 @@ export function shareFrom(ownership: Ownership, percent: string): number | undef
   return typeof n === 'number' && n >= 1 && n <= 100 ? Math.round(n * 100) / 10_000 : undefined;
 }
 
+/**
+ * What saving an account sends for its provider, pension tax relief and notes. One you clear is sent as
+ * null, which takes it away; `shown` is the provider's name the form opened with, so one it could not name
+ * is left alone. A pension keeps the employer it is matched to.
+ */
+export function detailsBody(account: Account | undefined, form: { institutionId?: string | undefined; institution: string; shown: string; pension: boolean; method: string; notes: string }): Record<string, unknown> {
+  const { method: _was, ...rest } = account?.pension ?? {};
+  const pension = { ...rest, ...(form.method ? { method: form.method } : {}) };
+  const provider = form.institution.trim();
+  const notes = form.notes.trim();
+  return {
+    ...(form.institutionId ? { institutionId: form.institutionId } : provider ? { institutionName: provider } : account?.institutionId && form.shown ? { institutionId: null } : {}),
+    ...(!form.pension ? {} : Object.keys(pension).length ? { pension } : account?.pension ? { pension: null } : {}),
+    ...(notes ? { notes } : account?.notes ? { notes: null } : {}),
+  };
+}
+
 /** How much of an account is yours: all of it, half, or another share. Only ever for an account of yours, never a company's. */
 export function OwnershipField({ ownership, percent, onOwnership, onPercent }: { ownership: Ownership; percent: string; onOwnership: (o: Ownership) => void; onPercent: (p: string) => void }) {
   const bad = ownership === 'custom' && percent.trim() !== '' && shareFrom(ownership, percent) === undefined;
@@ -62,7 +79,8 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
   const companyAccounts = useApi<CompanyAccountsGroup[]>(['company-accounts'], '/company-accounts');
   const [name, setName] = useState(account?.name ?? '');
   const [type, setType] = useState<AccountType>(account?.type ?? 'current');
-  const [institution, setInstitution] = useState(account?.institutionId ? (allInstitutions.find((i) => i.id === account.institutionId)?.name ?? institutionName ?? INSTITUTION_CATALOG.find((i) => i.id === account.institutionId)?.name ?? '') : '');
+  const [shownInstitution] = useState(account?.institutionId ? (allInstitutions.find((i) => i.id === account.institutionId)?.name ?? institutionName ?? INSTITUTION_CATALOG.find((i) => i.id === account.institutionId)?.name ?? '') : '');
+  const [institution, setInstitution] = useState(shownInstitution);
   // Whose it is: yours (""), or a company's (docs/DATA_FORMAT.md, accounts.json).
   const [companyId, setCompanyId] = useState(account?.companyId ?? '');
   const [ownership, setOwnership] = useState<Ownership>(() => ownershipOf(account?.ownershipShare));
@@ -105,11 +123,9 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
           .map((a) => a.trim())
           .filter(Boolean),
         ...(meta.balanceMode === 'ledger' ? { spaces: [...new Set(spaces.split(',').map((x) => x.trim()).filter(Boolean))] } : {}),
-        ...(inst ? { institutionId: inst.id } : institution.trim() ? { institutionName: institution.trim() } : {}),
+        ...detailsBody(account, { institutionId: inst?.id, institution, shown: shownInstitution, pension: Boolean(meta.pension), method: pensionMethod, notes }),
         ...(last4.trim() ? { last4: last4.trim() } : account ? { last4: null } : {}),
         ...(meta.isa && type !== 'lisa' ? { flexibleIsa: flexible } : {}),
-        ...(meta.pension && pensionMethod ? { pension: { method: pensionMethod } } : {}),
-        ...(notes.trim() ? { notes: notes.trim() } : {}),
         // Dates you clear are cleared; a closing date closes the account, and clearing it reopens it.
         ...(account ? { openedOn: openedOn || null, closedOn: closedOn || null } : openedOn ? { openedOn } : {}),
         // The account it carries on from (a product change under one number), or none.
