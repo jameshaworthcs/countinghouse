@@ -801,6 +801,8 @@ export function addVatCorrection(corrections: readonly VatCorrection[] | undefin
 export function addVatDisclosure(disclosed: VatDisclosure | undefined, on: ISODate, amount: number, reference?: string): VatDisclosure | undefined {
   const next = addMoney(disclosed?.amount ?? 0, amount);
   if (!next) return undefined;
-  const ref = reference?.trim() || disclosed?.reference;
-  return { on: disclosed && disclosed.on > on ? disclosed.on : on, amount: next, ...(ref ? { reference: ref } : {}) };
+  const keepLater = disclosed && disclosed.on > on;
+  const supplied = reference?.trim();
+  const ref = keepLater ? disclosed.reference || supplied : supplied || disclosed?.reference;
+  return { on: keepLater ? disclosed.on : on, amount: next, ...(ref ? { reference: ref } : {}) };
 }

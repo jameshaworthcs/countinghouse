@@ -480,6 +480,14 @@ describe('the registration thresholds', () => {
 });
 
 describe('after review', () => {
+  it('keeps the latest VAT disclosure date and reference whichever report is entered first', () => {
+    const earlier = addVatDisclosure(undefined, '2024-12-01', 30, 'EXAMPLE-A');
+    const later = addVatDisclosure(undefined, '2025-01-10', 15, 'EXAMPLE-B');
+    const expected = { on: '2025-01-10', amount: 45, reference: 'EXAMPLE-B' };
+    expect(addVatDisclosure(earlier, '2025-01-10', 15, 'EXAMPLE-B')).toEqual(expected);
+    expect(addVatDisclosure(later, '2024-12-01', 30, 'EXAMPLE-A')).toEqual(expected);
+  });
+
   it('records a second correction or disclosure for a period by adding to the first, never replacing it', () => {
     const once = addVatCorrection(undefined, '2024-09-30', 30);
     expect(once).toEqual([{ periodEnd: '2024-09-30', amount: 30 }]);
