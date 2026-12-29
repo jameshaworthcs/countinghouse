@@ -20,7 +20,7 @@ import { figureId, hmrcId, payslipId, termsId } from './ids';
 import { Employers, PAY_KINDS, payerKey } from './analytics/sources';
 import { pdfText, readGovUkPage } from './ingest/govuk';
 import { readPayslipPage } from './ingest/payslips';
-import { EmploymentSchema, HmrcRecordSchema, PayslipRecordSchema, TermsSchema, TRADE_SIDES, type Account, type AccountType, type Employment, type PayslipRecord, type Terms, type Trade, type TradeSide, type Transaction } from '../shared/schema';
+import { AssumptionSchema, EmploymentSchema, HmrcRecordSchema, PayslipRecordSchema, TermsSchema, TRADE_SIDES, type Account, type AccountType, type Employment, type PayslipRecord, type Terms, type Trade, type TradeSide, type Transaction } from '../shared/schema';
 import { learnFromPayslip } from './employments';
 import { sameTerms, termsOfReading } from '../shared/terms';
 import { holdsInvestments, readTrade } from '../shared/trades';
@@ -50,12 +50,13 @@ export interface Migration {
   run(ctx: MigrationContext): Promise<void>;
 }
 
-/** Whether a JSONL line holds this record, whatever day it was written. A line that cannot be read holds none. */
-function sameButForDates(line: string, record: Record<string, unknown>): boolean {
+/** Whether a JSONL line holds this assumption, whatever day it was written. A line the store would refuse (not JSON, or a date missing or not real) holds none. */
+function holdsAssumption(line: string, record: Record<string, unknown>): boolean {
   if (!line.trim()) return false;
   try {
     const { asOf, createdAt } = record;
-    return isDeepStrictEqual({ ...(JSON.parse(line) as Record<string, unknown>), asOf, createdAt }, record);
+    const kept = JSON.parse(line) as Record<string, unknown>;
+    return AssumptionSchema.safeParse(kept).success && isDeepStrictEqual({ ...kept, asOf, createdAt }, record);
   } catch {
     return false;
   }
@@ -99,8 +100,8 @@ export const MIGRATIONS: Migration[] = [
             createdAt: nowISO(),
           };
           const existing = (await ctx.exists('assumptions.jsonl')) ? await readFile(path.join(ctx.dataDir, 'assumptions.jsonl'), 'utf8') : '';
-          // Already there when an earlier run stopped before the profile was saved: the record itself, not one that names it.
-          if (!existing.split('\n').some((line) => sameButForDates(line, record))) await ctx.writeText('assumptions.jsonl', withLine(existing, record));
+          // Already there when an earlier run stopped before the profile was saved: the record itself, as the store reads it, not one that names it.
+          if (!existing.split('\n').some((line) => holdsAssumption(line, record))) await ctx.writeText('assumptions.jsonl', withLine(existing, record));
           ctx.log(`[migrate] kept your ${(real * 100).toFixed(1)}% real return as a global expected-return override`);
         }
         // Taken out of the profile only once it is kept, so a run that stops between the two loses nothing.

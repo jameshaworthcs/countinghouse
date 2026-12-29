@@ -369,6 +369,46 @@ describe('format v2 migration', () => {
     }
   });
 
+  it('keeps a changed return beside a copy of it that the store refuses for its dates', async () => {
+    const record = await migrated();
+    const { asOf, createdAt, ...undated } = record;
+    const refused = [
+      { ...record, asOf: 'bad' },
+      { ...record, asOf: '2026-02-30' },
+      { ...record, createdAt: 'bad' },
+      { ...undated, createdAt },
+      { ...undated, asOf },
+      undated,
+    ];
+    for (const copy of refused) {
+      const what = JSON.stringify(copy);
+      await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+      await v1({ taxRegion: 'england', retirementAge: 67, assumedRealReturn: 0.05 });
+      await writeFile(path.join(dir, 'assumptions.jsonl'), `${what}\n`);
+      await runMigrations(dir, () => undefined);
+      // The refused line stays as it is, with one that can be read after it.
+      const after = await kept();
+      expect.soft(after, what).toHaveLength(2);
+      expect.soft(after[0], what).toEqual(copy);
+      expect.soft(JSON.parse(await readFile(path.join(dir, 'profile.json'), 'utf8')), what).not.toHaveProperty('assumedRealReturn');
+      const store = await Store.open(dir);
+      expect.soft(store.assumptions, what).toHaveLength(1);
+      expect.soft(new AssumptionSet(store.assumptions, '2026-09-28').resolve('return.expected', { assetClass: 'equity' }), what).toMatchObject({ source: 'owner', value: 0.071 });
+      // Run again from before the profile was saved, it is there already.
+      await v1({ taxRegion: 'england', retirementAge: 67, assumedRealReturn: 0.05 });
+      await runMigrations(dir, () => undefined);
+      expect.soft(await kept(), what).toEqual(after);
+    }
+  });
+
+  it('keeps a changed return once when it was written on another day', async () => {
+    const earlier = { ...(await migrated()), asOf: '2026-01-05', createdAt: '2026-01-05T09:00:00+00:00' };
+    await v1({ assumedRealReturn: 0.05 });
+    await writeFile(path.join(dir, 'assumptions.jsonl'), `${JSON.stringify(earlier)}\n`);
+    await runMigrations(dir, () => undefined);
+    expect(await kept()).toEqual([earlier]);
+  });
+
   it('starts a line of its own in a file whose last line was not ended, and keeps a line it cannot read', async () => {
     const record = await migrated();
     const other = JSON.stringify({ ...record, id: 'asm_00000000000000a1', key: 'inflation.cpi', value: 0.02 });
