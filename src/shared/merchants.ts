@@ -420,7 +420,7 @@ const PAYMENT_SHAPES: { re: RegExp; name: number; reference?: number; via: Payme
   { re: /^(.+?) (?:Purchase|Refund)(?: ?\|.*)?$/i, name: 1, via: 'card' },
   { re: /^(.+?) ?\| ?[A-Z]{3} [\d.,]+ ?\| ?FX rate\b.*$/i, name: 1, via: 'card' },
   // Chase: "From Sam's Account - RENT-APRIL", "To Sam Taylor - Savings".
-  { re: /^(?:From|To) ([A-Za-z][^|]*?)(?: - (.+))?$/, name: 1, reference: 2, via: 'transfer' },
+  { re: /^(?:From|To) (\p{L}[^|]*?)(?: - (.+))?$/u, name: 1, reference: 2, via: 'transfer' },
 ];
 
 /**

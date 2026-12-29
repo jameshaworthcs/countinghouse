@@ -85,6 +85,139 @@ describe('a person’s name', () => {
   });
 });
 
+describe('a person’s name with accents', () => {
+  it('is the same person as without them', () => {
+    for (const n of ['Zoë Núñez', 'ZOE NUNEZ', 'Z NÚÑEZ', 'NUNEZ Z', 'Zoe\u0308 Nunez']) expect(key(n), n).toBe('nunez|z');
+    for (const n of ['Zoë & Sam Núñez', 'ZOE & SAM NUNEZ']) expect(key(n), n).toBe('nunez|s&z');
+    // A business is still one.
+    expect(parsePersonName('Zoë Café')).toBeUndefined();
+  });
+
+  it('is found among those you saved, and is you when it is yours', () => {
+    const index = new PeopleIndex({ ownerName: 'Zoë Núñez', ownNames: ['Épargne Example'], people: [person('elodie', 'Élodie Quill')] });
+    for (const n of ['ELODIE QUILL', 'Élodie Quill', 'É QUILL', 'QUILL E']) expect(index.personFor(n)?.id, n).toBe('elodie');
+    expect(index.isOwner('ZOE NUNEZ')).toBe(true);
+    expect(index.party({ description: 'FASTER PAYMENTS RECEIPT REF.xmas FROM ZOE NUNEZ' })).toBeUndefined();
+    expect(index.party({ description: 'From Élodie Quill - Lunch' })).toMatchObject({ key: 'quill|e', personId: 'elodie' });
+    expect(index.keyOf('EPARGNE EXAMPLE')).toBeUndefined();
+  });
+
+  it('is never someone else’s in another script', () => {
+    const index = new PeopleIndex({ ownNames: ['貯金の口座'], people: [person('yamada', '山田太郎'), person('ram', 'राम'), person('digits', '123')] });
+    expect(index.party({ description: 'From 山田太郎 - Rent' })).toMatchObject({ name: '山田太郎', personId: 'yamada', reference: 'Rent' });
+    expect(index.party({ description: 'From राम - Rent' })).toMatchObject({ personId: 'ram' });
+    // A vowel sign is no accent: another name altogether.
+    for (const n of ['李明', '山田', 'रीमा', '456', '---', '']) {
+      expect(index.personFor(n), n).toBeUndefined();
+      expect(index.keyOf(n), n).toBeUndefined();
+      expect(index.party({ description: `From ${n} - Rent` }), n).toBeUndefined();
+    }
+    // A source's names with no letter in common say nothing of each other.
+    expect(index.party({ description: '456', counterpartyName: '789' })).toBeUndefined();
+  });
+
+  it('is found without its accents in Greek, or a symbol beside it', () => {
+    const index = new PeopleIndex({ people: [person('maria', 'Μαρία Παράδειγμα'), person('sam', '⭐️ Sam Quill')] });
+    expect(index.personFor('ΜΑΡΙΑ ΠΑΡΑΔΕΙΓΜΑ')?.id).toBe('maria');
+    expect(index.personFor('SAM QUILL')?.id).toBe('sam');
+    expect(new PeopleIndex({ people: [person('sam', '1️⃣ Sam Quill')] }).personFor('SAM QUILL')?.id).toBe('sam');
+  });
+
+  it('is the one of two saved whose accents it has, whichever was saved first', () => {
+    const two = [person('accented', 'José Reed'), person('plain', 'Jose Reed')];
+    for (const people of [two, [...two].reverse()]) {
+      const index = new PeopleIndex({ people });
+      for (const n of ['José Reed', 'JOSÉ REED', 'José Reed'.normalize('NFD')]) expect(index.personFor(n)?.id, n).toBe('accented');
+      for (const n of ['Jose Reed', 'JOSE REED']) expect(index.personFor(n)?.id, n).toBe('plain');
+      // Neither's own spelling: it could be either, so it is not said to be one.
+      expect(index.personFor('Josè Reed')).toBeUndefined();
+      expect(index.party({ description: 'From José Reed - Rent' })).toMatchObject({ personId: 'accented' });
+      expect(index.party({ description: 'From Jose Reed - Rent' })).toMatchObject({ personId: 'plain' });
+      // Nor is it grouped with another name that shares their surname and initial; its key still starts
+      // with the surname, which says whether it is yours.
+      expect(index.keyOf('J Reed')).toBe('reed|j');
+      expect(index.keyOf('Josè Reed')).toBe('reed|josereed');
+      expect(index.party({ description: 'From Josè Reed - Rent' })).toEqual({ name: 'Josè Reed', key: 'reed|josereed', reference: 'Rent' });
+    }
+    // Yours is still yours.
+    expect(new PeopleIndex({ ownerName: 'Jose Reed', people: two }).keyOf('Josè Reed')).toBeUndefined();
+  });
+
+  it('is your account’s when an account of yours has it, however short in another script', () => {
+    const index = new PeopleIndex({ ownNames: ['李明', 'Jo'], people: [person('li', '李明'), person('jo', 'Jo')] });
+    expect(index.keyOf('李明')).toBeUndefined();
+    expect(index.party({ description: 'From 李明 - Rent' })).toBeUndefined();
+    // Two letters from A to Z are too few to say so.
+    expect(index.party({ description: 'From Jo - Rent' })).toMatchObject({ personId: 'jo' });
+  });
+
+  it('has letters of its own: a symbol made of letters is still a symbol', () => {
+    for (const alias of ['™', 'ⓉⓂ']) {
+      const index = new PeopleIndex({ people: [person('sam', 'Sam Quill', { names: [alias] })] });
+      for (const n of ['TM', '™', 'ⓉⓂ', 'ⓈⒶⓂ ⓆⓊⒾⓁⓁ']) {
+        expect(index.personFor(n)?.id, `${n}, with ${alias} saved`).toBeUndefined();
+        expect(index.party({ description: `From ${n} - Rent` }), n).toBeUndefined();
+        expect(parsePersonName(n, true), n).toBeUndefined();
+      }
+    }
+    // Beside a name, it is no part of it.
+    const jo = new PeopleIndex({ people: [person('jo', 'Jo Vance™')] });
+    for (const n of ['Jo Vance', 'JO VANCE', 'Jo Vancé', 'Jo Vance™']) expect(jo.personFor(n)?.id, n).toBe('jo');
+  });
+
+  it('is found by its variants when saved with a symbol beside it', () => {
+    for (const saved of ['Sam & Jane Quill™', '⭐️ Sam & Jane Quill', 'Sam & Jane Quill 👋🏽']) {
+      const index = new PeopleIndex({ people: [person('quills', saved)] });
+      for (const n of [saved, 'Sam & Jane Quill', 'QUILL S&J']) expect([index.keyOf(n), index.personFor(n)?.id], `${n}, with ${saved} saved`).toEqual(['quill|j&s', 'quills']);
+      for (const n of ['™', 'TM', 'ⓉⓂ', 'ⓈⒶⓂ ⓆⓊⒾⓁⓁ']) expect(index.personFor(n), n).toBeUndefined();
+    }
+    const family = new PeopleIndex({ people: [person('sam', 'Sam Quill 👨‍👩‍👧‍👦')] });
+    for (const n of ['Sam Quill', 'QUILL S']) expect(family.personFor(n)?.id, n).toBe('sam');
+  });
+
+  it.each(['ⓈⒶⓂ Quill', '🅢🅐🅜 Quill', '🅂🄰🄼 Quill'])('is not what is left of one with symbols made of letters: %s', (saved) => {
+    const index = new PeopleIndex({ people: [person('sam', saved)] });
+    for (const n of ['Quill', 'Quíll', 'MRS QUILL']) {
+      expect.soft(index.personFor(n), n).toBeUndefined();
+      expect.soft(index.party({ description: `From ${n} - Rent` })?.personId, n).toBeUndefined();
+    }
+    // Nor is a payment from one with someone saved by what is left.
+    expect.soft(new PeopleIndex({ people: [person('quill', 'Quill')] }).personFor(saved)).toBeUndefined();
+  });
+
+  it('is neither of two saved when it could be either, whichever was saved first', () => {
+    const two = [person('acute', 'Αλέξης'), person('grave', 'Αλὲξης')];
+    const keys = [two, [...two].reverse()].map((people) => {
+      const index = new PeopleIndex({ people });
+      const party = index.party({ description: 'From Αλεξης - Rent' });
+      expect(party).toMatchObject({ name: 'Αλεξης', reference: 'Rent' });
+      expect(party?.personId).toBeUndefined();
+      for (const p of two) {
+        expect(index.party({ description: `From ${p.name} - Rent` })?.personId).toBe(p.id);
+        expect(party!.key).not.toBe(index.keyOf(p.name));
+      }
+      expect(index.keyOf('ΑΛΕΞΗΣ')).toBe(party!.key);
+      return party!.key;
+    });
+    expect(keys[0]).toBe(keys[1]);
+  });
+
+  it('has a letter in it: a symbol alone names no one', () => {
+    const index = new PeopleIndex({ people: [person('sam', 'Sam Quill', { names: ['#️⃣', '⭐️', '\u093f'] })] });
+    for (const n of ['#️⃣', '*️⃣', '1️⃣', '⭐️', '\u093f']) {
+      expect(index.personFor(n), n).toBeUndefined();
+      expect(index.keyOf(n), n).toBeUndefined();
+    }
+    expect(index.party({ description: '*️⃣', counterpartyName: '#️⃣' })).toBeUndefined();
+    expect(index.personFor('SAM QUILL')?.id).toBe('sam');
+  });
+
+  it('is written as a name when printed in capitals', () => {
+    expect(tidyName('ÉLODIE NÚÑEZ-ÁVILA')).toBe('Élodie Núñez-Ávila');
+    for (const n of ['É&J QUILL', 'É&J QUILL'.normalize('NFD')]) expect(tidyName(n), n).toBe(n.replace('QUILL', 'Quill'));
+  });
+});
+
 describe('who a payment is with', () => {
   const index = new PeopleIndex({
     ownerName: 'Jordan W Blake',
