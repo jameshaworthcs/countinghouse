@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { agreementPattern, namesCounterparty } from '../src/shared/agreements';
 import type { AgreementView, ProposalView } from '../src/shared/api';
 import { defaultCategories, CategoryIndex } from '../src/shared/categories';
 import { Categoriser } from '../src/shared/categorise';
@@ -63,6 +64,14 @@ describe('the categoriser and an agreement', () => {
     const early = new Categoriser([], new CategoryIndex(defaultCategories()), [account], [], { agreements: [{ ...agreement, agreedOn: '2025-10-01' }] });
     expect(early.categorise({ accountId: 'current', description: DD, amount: -2240, date: '2025-09-20' }).categorisedBy).toBeUndefined();
     expect(early.categorise({ accountId: 'current', description: DD, amount: -2240, date: '2025-10-02' }).categorisedBy).toBe('agreement');
+  });
+
+  it('ignores punctuation alone in either name and keeps non-Latin names and numbers', () => {
+    const pattern = agreementPattern({ counterparty: ' --- ', names: ['...', '大学院', '123'] });
+    expect(namesCounterparty(pattern, 'FOO --- BAR')).toBe(false);
+    expect(namesCounterparty(pattern, 'FOO ... BAR')).toBe(false);
+    expect(namesCounterparty(pattern, 'PAYMENT 大学院')).toBe(true);
+    expect(namesCounterparty(pattern, 'PAYMENT 123')).toBe(true);
   });
 
   it('requires a usable name before filing an outgoing payment against an agreement', () => {
