@@ -1211,6 +1211,9 @@ export class Store extends EventEmitter {
       checkMarksStillFit(after as Account[], before as Account[], (id) => this.state.transactions.get(id) ?? [], (id) => this.state.companies.some((c) => c.id === id));
     }
     if (name === 'companies') {
+      for (const c of after as Company[]) {
+        if (c.accountId) this.refuseUnknownAccounts([c.accountId], [(before as Company[]).find((x) => x.id === c.id)?.accountId ?? ''], `Your shares in ${c.name}`);
+      }
       checkCompanyEstateAccounts(after as Company[], before as Company[], this.state.accounts);
       checkDirectorLoanLinks(after as Company[], before as Company[], this.state.accounts);
       checkCompanyBooks(after as Company[], before as Company[]);
@@ -1551,6 +1554,20 @@ export class Store extends EventEmitter {
     return this.upsertOne('accounts', account, (existing) => message ?? `${existing ? 'account: update' : 'account: add'} ${account.name}`, { ...account, updatedAt: nowISO() });
   }
 
+  /**
+   * Change one account from what it is at the moment of writing, under the lock: one deleted since it was
+   * read is not put back (a 404), and two changes at once each build on the other. `change` gets the
+   * account as it is now and may throw to refuse.
+   */
+  updateAccount(id: string, change: (current: Account) => Account, message?: string): Promise<void> {
+    return this.exclusive(async () => {
+      const current = this.state.accounts.find((a) => a.id === id);
+      if (!current) throw new StoreError('Unknown account', 404);
+      const next = { ...change(current), updatedAt: nowISO() };
+      await this.writeArray('accounts', this.state.accounts.map((a) => (a.id === id ? next : a)), message ?? `account: update ${next.name}`);
+    });
+  }
+
   hasAccountData(accountId: string): boolean {
     return (
       (this.state.transactions.get(accountId)?.length ?? 0) > 0 ||
@@ -1574,6 +1591,7 @@ export class Store extends EventEmitter {
       const naming = [
         ...recordsNaming(this.state, new Set([accountId]), { all: true }).map((n) => n.what),
         ...this.state.accounts.filter((a) => a.id !== accountId && a.continues?.accountId === accountId).map((a) => `${a.name} (continuation account)`),
+        ...this.state.companies.filter((c) => c.accountId === accountId).map((c) => `${c.name} (your shares in it)`),
       ];
       if (naming.length) throw new StoreError(`${this.account(accountId)?.name ?? accountId} cannot be deleted while ${listNaming(naming)}`, 409);
       await this.writeArray(

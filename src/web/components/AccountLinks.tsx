@@ -1,19 +1,22 @@
 // What must let go of an account before it can be deleted, and is changed nowhere else: an agreement
-// whose payments move through it (over or not), and a job whose pension goes into it.
+// whose payments move through it (over or not), a job whose pension goes into it, and a company whose
+// shares or director's loan it holds.
 
-import type { AgreementView } from '../../shared/api';
-import type { Agreement, Employment } from '../../shared/schema';
+import type { AgreementView, CompanyView } from '../../shared/api';
+import type { Agreement, Company, Employment } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { formatDate } from '../lib/format';
 import { Button, Card, useToast } from './ui';
 
 type Unlink = { path: string; body: Record<string, null> };
 
-/** Each agreement and job that names the account, with a button that takes the link away. Nothing when none does. */
-export function AccountLinksList({ accountId, agreements, employments, busy, onUnlink }: { accountId: string; agreements: Agreement[]; employments: Employment[]; busy: boolean; onUnlink: (u: Unlink) => void }) {
+/** Each agreement, job and company that names the account, with a button that takes the link away. Nothing when none does. */
+export function AccountLinksList({ accountId, agreements, employments, companies = [], busy, onUnlink }: { accountId: string; agreements: Agreement[]; employments: Employment[]; companies?: Company[]; busy: boolean; onUnlink: (u: Unlink) => void }) {
   const links = [
     ...agreements.filter((a) => a.accountId === accountId).map((a) => ({ name: a.name, what: `an agreement whose payments move through it, from ${formatDate(a.from)}${a.until ? ` to ${formatDate(a.until)}` : ''}`, path: `/agreements/${a.id}`, body: { accountId: null } })),
     ...employments.filter((e) => e.pensionAccountId === accountId).map((e) => ({ name: e.employer, what: 'a job whose pension contributions go into it', path: `/employments/${e.id}`, body: { pensionAccountId: null } })),
+    ...companies.filter((c) => c.accountId === accountId).map((c) => ({ name: c.name, what: 'a company whose shares it holds for you', path: `/companies/${c.id}`, body: { accountId: null } })),
+    ...companies.filter((c) => c.directorLoanAccountId === accountId).map((c) => ({ name: c.name, what: 'a company whose director’s loan with you it is', path: `/companies/${c.id}`, body: { directorLoanAccountId: null } })),
   ];
   if (!links.length) return null;
   return (
@@ -38,9 +41,10 @@ export function AccountLinks({ accountId }: { accountId: string }) {
   const toast = useToast();
   const agreements = useApi<AgreementView[]>(['agreements'], '/agreements');
   const employments = useApi<Employment[]>(['employments'], '/employments');
+  const companies = useApi<CompanyView[]>(['companies'], '/companies');
   const unlink = useApiMutation((u: Unlink) => api(u.path, { method: 'PUT', body: u.body }), {
     onSuccess: () => toast({ tone: 'good', text: 'Link taken away' }),
     onError: (e) => toast({ tone: 'bad', text: e.message }),
   });
-  return <AccountLinksList accountId={accountId} agreements={(agreements.data ?? []).map((v) => v.agreement)} employments={employments.data ?? []} busy={unlink.isPending} onUnlink={(u) => unlink.mutate(u)} />;
+  return <AccountLinksList accountId={accountId} agreements={(agreements.data ?? []).map((v) => v.agreement)} employments={employments.data ?? []} companies={(companies.data ?? []).map((v) => v.company)} busy={unlink.isPending} onUnlink={(u) => unlink.mutate(u)} />;
 }

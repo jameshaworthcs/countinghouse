@@ -112,8 +112,8 @@ const withoutAsked = (said: string, args: Record<string, unknown>): string => Ob
 async function fill(store: Store, what: { yours: boolean; b: boolean }): Promise<void> {
   // What A's books hold of yours is A's either way.
   const always = YOUR_ROWS.filter((t) => t.company?.id === A && t.company.as !== 'pay');
-  // The company before its accounts, and your account of its loan before the company names it.
-  const { directorLoanAccountId: _l, ...bare } = COMPANY_A;
+  // The company before its accounts, and your accounts of its shares and its loan before the company names them.
+  const { accountId: _s, directorLoanAccountId: _l, ...bare } = COMPANY_A;
   await store.setCompanies([bare, ...(what.b ? [COMPANY_B] : [])]);
   await store.setAccounts([...YOUR_ACCOUNTS, acct('studio-bank', 'Studio Account', 'current', { companyId: A, includeInNetWorth: false }), ...(what.b ? [acct('kiln-bank', 'Kiln Account', 'current', { companyId: B, includeInNetWorth: false })] : [])]);
   await store.setCompanies([COMPANY_A, ...(what.b ? [COMPANY_B] : [])]);
