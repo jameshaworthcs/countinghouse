@@ -375,6 +375,15 @@ function chargeFlatRate(w: Worked, flat: FlatWorked): void {
   }
 }
 
+/**
+ * The first day of the 12 months ending on a day. The day after the same date a year before, but to
+ * 28 February after a leap year, 1 March: 29 February is in the year before it.
+ */
+function yearTo(end: ISODate): ISODate {
+  const [after, back] = [addDays(addMonths(end, -12), 1), addMonths(addDays(end, 1), -12)];
+  return after > back ? after : back;
+}
+
 /** The period's share of the limited cost test's £1,000 a year (Notice 733 paras 4.4–4.5): by whole months (£250 a quarter, £83 a month), else by days; pence. */
 function limitedCostShare(yearly: number, p: { start: ISODate; end: ISODate }): number {
   for (let m = 1; m <= 12; m++) if (lastDayOfMonths(p.start, m) === p.end) return Math.floor((yearly * m) / 12) * 100;
@@ -558,7 +567,7 @@ function returnsOf({ src, company, today, ledger: given }: Omit<VatInput, 'perio
       if (vat && vatSchemeOn(vat, p.end).scheme === 'cash') {
         if (!cashLimit) {
           const leave = ruleOn(VAT_CASH_ACCOUNTING_RULES, p.end).leave;
-          const turnover = cashTurnover(ledger.postings, opening, addDays(addMonths(p.end, -12), 1), p.end);
+          const turnover = cashTurnover(ledger.postings, opening, yearTo(p.end), p.end);
           if (turnover >= toMinor(leave)) cashLimit = { kind: 'cash-limit', periodEnd: p.end, turnover, limit: leave };
         }
         if (cashLimit) checks.push(cashLimit);
@@ -566,7 +575,7 @@ function returnsOf({ src, company, today, ledger: given }: Omit<VatInput, 'perio
     }
     const scheme = vat ? vatSchemeOn(vat, p.end) : undefined;
     const flat = inBooks && vat && (w.flat ?? (scheme?.scheme === 'flat-rate' ? emptyFlat() : undefined));
-    const flatRate = flat && vat ? flatRateView(w, flat, p, vat, flatRateIncome(ledger.postings, opening, vatBasis(scheme!), addDays(addMonths(p.end, -12), 1), p.end), joins) : undefined;
+    const flatRate = flat && vat ? flatRateView(w, flat, p, vat, flatRateIncome(ledger.postings, opening, vatBasis(scheme!), yearTo(p.end), p.end), joins) : undefined;
     if (flatRate?.journal && sameJournal(src, company.id, flatRate.journal)) flatRate.journalPosted = true;
     const boxes = inBooks ? boxesOf(w) : boxesOf(emptyWorked());
     const box3 = boxValue(boxes, 'totalVatDue');
@@ -828,7 +837,7 @@ function latePaymentOf(due: ISODate, minor: number): NonNullable<VatReturnView['
 
 function threshold(postings: readonly LedgerPosting[], opening: ReadonlySet<string>, books: NonNullable<Company['books']>, today: ISODate): VatThresholdView {
   const to = today;
-  const from = addDays(addMonths(to, -12), 1);
+  const from = yearTo(to);
   const { capital: _capital, ...parts } = taxableTurnover(postings, opening, from, to);
   const t = vatThresholdsOn(to);
   const c = ruleOn(VAT_CASH_ACCOUNTING_RULES, to);
