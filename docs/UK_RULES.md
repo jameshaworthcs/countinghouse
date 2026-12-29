@@ -140,8 +140,10 @@ Used only to estimate the deductions on pay that is owed and not yet paid ([FORM
   so two months' pay in one payslip uses one threshold, not two. Years before 2024/25 are not
   modelled (2022/23 and 2023/24 changed rates part-way through).
 - **PAYE tax codes** (`shared/paye.ts`): `L`, `M`, `N` and `T` codes and `0T` give an allowance of
-  (number × 10 + 9) a year; `K` codes add that to pay instead, and the tax they take is at most
-  half the pay; `BR`, `D0` and `D1` tax all pay at 20%, 40% and 45%; `NT` takes none. `M1`, `W1`
+  (number × 10 + 9) a year; `K` codes add that to pay instead; `BR`, `D0` and `D1` tax all pay at
+  20%, 40% and 45%; `NT` takes none. No code takes more than half the pay (the overriding limit,
+  only for `K` codes before 6 April 2015:
+  [SI 2014/2689](https://www.legislation.gov.uk/uksi/2014/2689/made)). `M1`, `W1`
   or `X` after a code means each month is taxed on its own (the emergency basis, `1257L M1`);
   otherwise it is cumulative over the tax year. Bands are pro rata to the months counted. A `C`
   (Welsh) code uses these rates; an `S` (Scottish) code is not worked out.

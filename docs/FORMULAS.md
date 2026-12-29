@@ -1984,7 +1984,8 @@ pay day is *D*.
     12⌉ (in taxable pay, as the bands in §11 are), 45% above; BR, D0 and D1 tax everything at one rate; NT
     nothing;
   - this payment's tax = that − the tax already paid in the year (cumulative codes; negative is a
-    refund). A K code's is at most half of the pay taxed.
+    refund). Tax taken is at most half of the pay taxed, rounded down to the penny, and nothing
+    when that pay is zero or less (before 6 April 2015, K codes only); a refund is not limited.
 - **Pension**: the latest payslip's pension ÷ its gross × *G*, to the penny, when it had one.
 - **Student loan**: not estimated; said when the latest payslip had one.
 - **Take-home** = *G* − tax − NI − pension, when tax and NI are both estimated.

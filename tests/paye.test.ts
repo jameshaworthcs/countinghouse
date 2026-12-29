@@ -64,6 +64,26 @@ describe('PAYE on a month’s pay', () => {
     expect(payeTax({ gross: 100, payDate: '2026-07-24', code: parseTaxCode('K475 M1')! })).toBe(50);
   });
 
+  it('no code takes more than half the pay, however much tax is behind', () => {
+    // Month 7 on 100L (£588.58 to date): £12,400 in all is £11,811 taxable, £2,362.20 due and £600 paid. Only £200 of £400 can go.
+    expect(payeTax({ gross: 400, payDate: '2026-10-23', code: parseTaxCode('100L')!, previousPay: 12000, previousTax: 600 })).toBe(200);
+    expect(payeTax({ gross: 400, payDate: '2026-10-23', code: parseTaxCode('BR')!, previousPay: 12000, previousTax: 600 })).toBe(200);
+    // Nothing paid, nothing taken; a refund is never limited, nor made larger when pay is taken back.
+    expect(payeTax({ gross: 0, payDate: '2026-10-23', code: parseTaxCode('BR')!, previousPay: 12000, previousTax: 600 })).toBe(0);
+    expect(payeTax({ gross: 400, payDate: '2026-10-23', code: parseTaxCode('BR')!, previousPay: 1000, previousTax: 600 })).toBe(-320);
+    expect(payeTax({ gross: -100, payDate: '2026-10-23', code: parseTaxCode('BR')!, previousPay: 1000, previousTax: 200 })).toBe(-20);
+  });
+
+  it('before 6 April 2015 only K codes were limited to half the pay, which is rounded down to the penny', () => {
+    const tax = (code: string, payDate: string, gross = 400) => payeTax({ gross, payDate, code: parseTaxCode(code)!, previousPay: 12000, previousTax: 600 });
+    // BR on £12,400 in all: £2,480 due and £600 paid.
+    expect(tax('BR', '2015-04-05')).toBe(1880);
+    expect(tax('BR', '2015-04-06')).toBe(200);
+    expect(tax('K475', '2015-04-05')).toBe(200);
+    expect(tax('K475', '2015-04-06')).toBe(200);
+    expect(tax('BR', '2015-04-06', 400.01)).toBe(200);
+  });
+
   it('0T has no allowance, and the 45% band starts at the additional-rate threshold in taxable pay', () => {
     expect(payeTax({ gross: 1000, payDate: '2026-07-24', code: parseTaxCode('0T M1')! })).toBe(200);
     expect(payeTax({ gross: 1000, payDate: '2026-07-24', code: parseTaxCode('C0T')! })).toBe(200);
