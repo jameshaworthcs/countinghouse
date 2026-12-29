@@ -461,6 +461,20 @@ the penalty points rules and the thresholds.
   bought before registration that qualifies is treated as input tax of the first return (reg 111(3);
   Notice 731 para 3.2: "reclaim the VAT as though it was input tax on your first VAT Return"), so its
   amount is in box 7 of that return beside its VAT in box 4, keeping the two consistent.
+- **Invoiced on one side of registration and paid on the other.** VAT is on what was supplied while
+  registered (VATA 1994 s4), so the tax point decides, not the payment. Invoiced before registration and
+  paid after: in no return, but for a purchase's VAT claimed under reg 111, whose 4 years and 6 months
+  run back from registration to the supply. Invoiced before deregistration and paid after, by the
+  scheme:
+  - under cash accounting, on the **final return**, which "must account for all outstanding VAT on supplies
+    made and received before deregistration", paid or not (Notice 731 para 6.12; reg 63(1)). Relief for a
+    debt gone bad (para 6.6) is not worked out;
+  - under standard accounting, on the return for the period of its tax point, the day it was invoiced. That
+    may be an earlier return than the final one, and the payment changes nothing.
+- **The day of deregistration** (`deregisteredOn`) is the effective date of cancellation, and is not a
+  registered day: "Registration ceases at midnight on the day preceding the EDC" (HMRC VATDREG14000). The day
+  of registration is the first registered day; the day before `deregisteredOn` is the last, and the final
+  return ends on it. What is supplied on `deregisteredOn` or later is in no return.
 - **The scheme's limits** (Notice 731 paras 2.1, 2.5 and 6.4; reg 58(1), the joining limit of
   £1,350,000 substituted from 1 April 2007 by SI 2007/768): a business may join when it expects its
   taxable supplies in the next year to be £1.35 million or less, and must leave at the end of the period

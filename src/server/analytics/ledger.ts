@@ -12,7 +12,7 @@
 
 import type { BooksRowView, CompanyCodingResponse, CompanyLedgerResponse, DirectorLoanMovement, FixedAsset, LedgerCheck, LedgerPosting, LinkSuggestion, LinkView } from '../../shared/api';
 import { directorLoanKind, markCounts, movesDirectorLoan, type MarkContext } from '../../shared/company';
-import { accountingPeriodsOf, priorPeriodProblem, type BooksPeriod } from '../../shared/company-books';
+import { accountingPeriodsOf, priorPeriodProblem, suppliedOn, vatRegisteredOn, type BooksPeriod } from '../../shared/company-books';
 import { addDays, addMonths, diffDays, formatDate, startOfMonth, type ISODate } from '../../shared/dates';
 import { CategoryIndex } from '../../shared/categories';
 import { Categoriser } from '../../shared/categorise';
@@ -117,7 +117,7 @@ export function companyLedger(src: LedgerSource, companyId: string, opts: { unti
       const side = ledgerCode(l.ledger)?.kind === 'income' ? 'output' : 'input';
       const claim = l.vat?.claim ? { claim: l.vat.claim } : {};
       const meta = lineMeta(l);
-      if (l.vat?.claim === 'reg111') reg111(at, date, l.ledger);
+      if (l.vat?.claim === 'reg111') reg111(at, suppliedOn(date, l.invoicedOn), l.ledger);
       if (l.vat?.treatment === 'reverse-charge') {
         post(at, date, l.ledger, -gross, memo, { ...meta, vat: { treatment: 'reverse-charge', side: 'input', part: 'net' } });
         post(at, date, 'vat', vat, memo, { vat: { treatment: 'reverse-charge', side: 'output', part: 'tax' } });
@@ -246,7 +246,7 @@ export function companyLedger(src: LedgerSource, companyId: string, opts: { unti
     const what = j.lines.find((l) => l.ledger !== 'vat')?.ledger ?? 'vat';
     j.lines.forEach((l, line) => {
       const source = { kind: 'journal' as const, id: j.id, line };
-      if (l.vat?.claim === 'reg111') reg111(source, j.date, what);
+      if (l.vat?.claim === 'reg111') reg111(source, suppliedOn(j.date, l.invoicedOn), what);
       post(source, j.date, l.ledger, toMinor(l.amount), j.memo, { ...(l.vat ? { vat: { treatment: l.vat.treatment, side: l.vat.side, part: l.ledger === 'vat' ? ('tax' as const) : ('net' as const), ...(l.vat.claim ? { claim: l.vat.claim } : {}) } } : {}), ...lineMeta(l), ...(j.priorPeriodAdjustment ? { adjusts: j.priorPeriodAdjustment.forPeriodId } : {}) });
       if (l.ledger === 'directors-loan') journalLoan.push({ j, minor: toMinor(l.amount) });
     });
@@ -272,15 +272,17 @@ export function companyLedger(src: LedgerSource, companyId: string, opts: { unti
     }
   }
 
-  // VAT before the company was registered for it (or after it deregistered), unless claimed under reg 111.
+  // VAT on what was supplied before the company was registered for it (or after it deregistered), whenever
+  // it was paid, unless claimed under reg 111.
   const vat = books?.vat;
+  const supplied = (p: LedgerPosting) => day(suppliedOn(p.date, p.invoicedOn));
   const vatSources = new Map<string, LedgerPosting>();
-  for (const p of postings) if (p.vat?.part === 'tax' && !p.vat.claim && (!vat || p.date < vat.registeredFrom || (vat.deregisteredOn && p.date > vat.deregisteredOn))) vatSources.set(`${p.source.kind}:${p.source.id}`, p);
+  for (const p of postings) if (p.vat?.part === 'tax' && !p.vat.claim && (!vat || !vatRegisteredOn(vat, supplied(p)))) vatSources.set(`${p.source.kind}:${p.source.id}`, p);
   for (const p of vatSources.values()) {
     // The VAT it carries: a reverse charge posts it both ways, so the larger side, not the two added.
     const tax = postings.filter((x) => x.source.kind === p.source.kind && x.source.id === p.source.id && x.vat?.part === 'tax');
     const [debits, credits] = [tax.reduce((s, x) => s + Math.max(0, x.amount), 0), tax.reduce((s, x) => s - Math.min(0, x.amount), 0)];
-    checks.push({ kind: 'vat-unregistered', source: { kind: p.source.kind, id: p.source.id }, date: p.date, amount: fromMinor(Math.max(debits, credits)) });
+    checks.push({ kind: 'vat-unregistered', source: { kind: p.source.kind, id: p.source.id }, date: supplied(p), amount: fromMinor(Math.max(debits, credits)) });
   }
 
   // The balances recorded on your director's loan against the books: a recorded balance anchors the

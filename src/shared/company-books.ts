@@ -182,7 +182,7 @@ function staggerOn(schedule: NonNullable<CompanyBooksSetup['vat']>['schedule'], 
 
 /**
  * VAT periods (VAT Regulations 1995 reg 25(1)) from registration up to the one containing `until` (or
- * the deregistration day): the first from the registration day to `firstPeriodEnd` or its stagger's
+ * its last registered day): the first from the registration day to `firstPeriodEnd` or its stagger's
  * period end; then by the stagger in force, the annual year running 12 months from its schedule entry;
  * a schedule change starts a period on its day. A filed return's own period wins: one that starts on a
  * period's first day, or (with no start) ends within the period, sets where it ends.
@@ -193,7 +193,8 @@ export function vatPeriodsOf(books: Pick<CompanyBooksSetup, 'vat'> & { filings?:
   const schedule = [...vat.schedule].sort((a, b) => a.from.localeCompare(b.from));
   const filed = sortFilings((books.filings ?? []).filter((f) => f.kind === 'vat'));
   const used = new Set<string>();
-  const last = vat.deregisteredOn && vat.deregisteredOn < until ? vat.deregisteredOn : until;
+  const lastDay = vatLastDay(vat);
+  const last = lastDay && lastDay < until ? lastDay : until;
   const out: VatPeriod[] = [];
   let cursor = vat.registeredFrom;
   while (cursor <= last && out.length < MAX_PERIODS) {
@@ -211,8 +212,10 @@ export function vatPeriodsOf(books: Pick<CompanyBooksSetup, 'vat'> & { filings?:
     } else end = vatPeriodEnd(stagger, cursor);
     const change = schedule.find((e) => e.from > cursor);
     if (change && change.from <= end) end = addDays(change.from, -1);
-    if (vat.deregisteredOn && vat.deregisteredOn < end) end = vat.deregisteredOn;
-    const filing = filed.find((f) => !used.has(f.id) && (f.periodStart ? f.periodStart === cursor && f.periodEnd >= cursor : f.periodEnd >= cursor && f.periodEnd <= end));
+    if (lastDay && lastDay < end) end = lastDay;
+    // A final return may be recorded to the day the cancellation took effect.
+    const latest = lastDay && end === lastDay ? vat.deregisteredOn! : end;
+    const filing = filed.find((f) => !used.has(f.id) && (f.periodStart ? f.periodStart === cursor && f.periodEnd >= cursor : f.periodEnd >= cursor && f.periodEnd <= latest));
     if (filing) {
       used.add(filing.id);
       end = filing.periodEnd;
@@ -325,6 +328,13 @@ export function vatSchemeOn(vat: Pick<VatSetup, 'registeredFrom' | 'scheme' | 's
 /** Whether a scheme counts VAT when paid (cash accounting, the Flat Rate Scheme's cash based turnover) or at the tax point. */
 export const vatBasis = (s: Pick<VatSchemeChange, 'scheme' | 'turnoverMethod'>): 'payment' | 'tax-point' => (s.scheme === 'cash' || (s.scheme === 'flat-rate' && s.turnoverMethod !== 'basic') ? 'payment' : 'tax-point');
 
+/** The day a supply counts as made, its tax point: the day it was invoiced, or paid if that came first (VATA 1994 s6(4)). */
+export const suppliedOn = (paid: ISODate, invoiced: ISODate | undefined): ISODate => (invoiced && invoiced < paid ? invoiced : paid);
+/** The last day a deregistered company is registered for VAT: the day before `deregisteredOn`, from which its registration is cancelled (HMRC VATDREG14000). */
+export const vatLastDay = (vat: Pick<VatSetup, 'deregisteredOn'>): ISODate | undefined => (vat.deregisteredOn ? addDays(vat.deregisteredOn, -1) : undefined);
+/** Whether a company is registered for VAT on a day: from the day it registers, and before the day its registration is cancelled from. */
+export const vatRegisteredOn = (vat: Pick<VatSetup, 'registeredFrom' | 'deregisteredOn'>, date: ISODate): boolean => date >= vat.registeredFrom && !(vat.deregisteredOn && date >= vat.deregisteredOn);
+
 /**
  * Where a supply's VAT belongs, by the schemes in force (FORMULAS.md §22, "VAT returns"): the day it is
  * counted on, and the scheme it is worked out by. `invoiced` is the day it was invoiced (else its
@@ -334,22 +344,30 @@ export const vatBasis = (s: Pick<VatSchemeChange, 'scheme' | 'turnoverMethod'>):
  * - at its tax point when the scheme then counts by tax points (standard accounting, or flat rate
  *   turnover by the basic method), so its later payment is not counted again (Notice 731 para 3.1);
  * - else on payment; but not paid when the company moved to counting by tax points, on the last day
- *   before the move, when everything outstanding is accounted for (Notice 731 para 6.4; 733 para 9.6).
+ *   before the move, when everything outstanding is accounted for (Notice 731 para 6.4; 733 para 9.6);
+ * - and not paid when the company deregistered, on its last registered day: the final return takes
+ *   everything supplied by then (VAT Regulations 1995 reg 63(1); Notice 731 para 6.12).
+ *
+ * One supplied before registration is on its tax point, in no return, whenever it is paid: VAT on a
+ * purchase then is claimed under reg 111 or not at all.
  *
  * Made under the Flat Rate Scheme and paid under cash accounting, it keeps the flat rate (733 para 9.6);
  * made under cash accounting and paid under the Flat Rate Scheme, it takes the flat rate (para 9.3).
  */
-export function vatCountedOn(vat: Pick<VatSetup, 'registeredFrom' | 'scheme' | 'schemeHistory'>, invoiced: ISODate, paid: ISODate): { day: ISODate; scheme: VatSchemeChange; outstanding?: true } {
-  const taxPoint = invoiced < paid ? invoiced : paid;
+export function vatCountedOn(vat: Pick<VatSetup, 'registeredFrom' | 'deregisteredOn' | 'scheme' | 'schemeHistory'>, invoiced: ISODate, paid: ISODate): { day: ISODate; scheme: VatSchemeChange; outstanding?: true } {
+  const taxPoint = suppliedOn(paid, invoiced);
   const made = vatSchemeOn(vat, taxPoint);
-  if (vatBasis(made) === 'tax-point') return { day: taxPoint, scheme: made };
+  if (vatBasis(made) === 'tax-point' || taxPoint < vat.registeredFrom) return { day: taxPoint, scheme: made };
   const left = schemeRows(vat).find((r) => r.effectiveFrom > taxPoint && r.effectiveFrom <= paid && vatBasis(r) === 'tax-point');
   if (left) {
     const day = addDays(left.effectiveFrom, -1);
     return { day, scheme: vatSchemeOn(vat, day), outstanding: true };
   }
-  const then = vatSchemeOn(vat, paid);
-  return { day: paid, scheme: made.scheme === 'flat-rate' && then.scheme === 'cash' ? made : then };
+  // The last day it can be counted on: its payment's, or the company's last registered day.
+  const lastDay = vatLastDay(vat);
+  const final = lastDay && taxPoint <= lastDay && paid > lastDay ? lastDay : undefined;
+  const then = vatSchemeOn(vat, final ?? paid);
+  return { day: final ?? paid, scheme: made.scheme === 'flat-rate' && then.scheme === 'cash' ? made : then, ...(final ? { outstanding: true as const } : {}) };
 }
 
 /** The days a company joined the Flat Rate Scheme, with the scheme it left (none: from registration). */
@@ -394,7 +412,7 @@ function vatSchemeProblems(books: Pick<CompanyBooksSetup, 'vat'> & { filings?: r
   for (const [i, r] of history.entries()) {
     const what = `The VAT scheme from ${day(r.effectiveFrom)}`;
     if (r.effectiveFrom < vat.registeredFrom) out.push(`${what} starts before registration (${day(vat.registeredFrom)}).`);
-    if (vat.deregisteredOn && r.effectiveFrom > vat.deregisteredOn) out.push(`${what} starts after deregistration.`);
+    if (vat.deregisteredOn && r.effectiveFrom >= vat.deregisteredOn) out.push(`${what} starts after the last day of registration.`);
     if (r.scheme === 'flat-rate') {
       if (r.flatRateSector && !flatRateSector(r.flatRateSector)) out.push(`${what}: there is no flat rate sector "${r.flatRateSector}" (VAT Notice 733 para 4.3).`);
       else if (!flatRateOn(r, vat.registeredFrom, r.effectiveFrom)) out.push(`${what}: give its flat rate sector, its percentage, or that it is a limited cost business (VAT Notice 733 section 4).`);
@@ -686,7 +704,7 @@ export function booksProblems(books: BooksToCheck): string[] {
     if (froms[0]! > vat.registeredFrom) out.push('The first VAT schedule applies from registration (its date is on or before the registration date).');
     if (vat.firstPeriodEnd && vat.firstPeriodEnd < vat.registeredFrom) out.push('The first VAT period ends before registration.');
     if (vat.deregisteredOn && vat.deregisteredOn <= vat.registeredFrom) out.push('Deregistration is not after registration.');
-    if (vat.deregisteredOn && froms.some((f) => f > vat.deregisteredOn!)) out.push('A VAT schedule change is after deregistration.');
+    if (vat.deregisteredOn && froms.some((f) => f >= vat.deregisteredOn!)) out.push('A VAT schedule change is after the last day of registration.');
     out.push(...vatSchemeProblems(books));
   }
   for (const n of books.accountsNotes ?? []) if (n.approvalDate && n.approvalDate < n.periodEnd) out.push(`The accounts to ${day(n.periodEnd)} are to be approved on ${day(n.approvalDate)}, before the balance sheet date.`);

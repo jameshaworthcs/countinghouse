@@ -386,7 +386,7 @@ export function BooksForm({ view, justSaved = false, onSaved }: { view: CompanyB
                 <Field label="First period ends" hint="Only when HMRC set one other than its stagger’s.">
                   <Input type="date" value={vat.firstPeriodEnd ?? ''} onChange={(e) => setVat({ firstPeriodEnd: e.target.value || undefined })} />
                 </Field>
-                <Field label="Deregistered on">
+                <Field label="Deregistered on" hint="The effective date of cancellation HMRC gives: from this day it is not registered.">
                   <Input type="date" value={vat.deregisteredOn ?? ''} onChange={(e) => setVat({ deregisteredOn: e.target.value || undefined })} />
                 </Field>
               </div>

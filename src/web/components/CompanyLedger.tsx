@@ -9,7 +9,7 @@ import type { BooksRowView, CompanyCodingResponse, CompanyLedgerResponse, Ledger
 import { addDays, formatDate, formatSpan, today } from '../../shared/dates';
 import { FIXED_ASSET_CLASS_META, LEDGER_CODES, ledgerCode, ledgerName, reverseChargeVat, takesVat, vatInGross, VAT_TREATMENT_LABELS, type AssetRegisterClass, type LedgerKind } from '../../shared/ledger';
 import { fromMinor, toMinor } from '../../shared/money';
-import type { BooksPeriod } from '../../shared/company-books';
+import { suppliedOn, vatRegisteredOn, type BooksPeriod } from '../../shared/company-books';
 import { VAT_TREATMENTS } from '../../shared/enums';
 import type { BooksCoding, BooksLine, Journal, JournalInput, JournalLine, Rule, VatTreatment } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
@@ -133,10 +133,13 @@ const lineOf = (d: LineDraft): BooksLine => {
 };
 
 /** One line of a coding: its ledger, VAT (with the helper that takes it out of a VAT-inclusive amount), the period it covers and an asset's life. */
-function LineFields({ d, set, row, vatRegistered, vatFrom, showAmount, assets }: { d: LineDraft; set: (p: Partial<LineDraft>) => void; row: BooksRowView; vatRegistered: boolean; vatFrom: string | undefined; showAmount: boolean; assets: CompanyCodingResponse['assets'] }) {
+function LineFields({ d, set, row, vat, showAmount, assets }: { d: LineDraft; set: (p: Partial<LineDraft>) => void; row: BooksRowView; vat: CompanyCodingResponse['vat']; showAmount: boolean; assets: CompanyCodingResponse['assets'] }) {
   const entry = ledgerCode(d.ledger);
   const gross = d.amount ?? row.amount;
   const debit = gross < 0;
+  // Registered when it was supplied: the day it was invoiced, or paid if that came first.
+  const supplied = suppliedOn(row.date, d.invoicedOn || undefined);
+  const vatRegistered = Boolean(vat && vatRegisteredOn(vat, supplied));
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <Field label="Ledger" className="sm:col-span-2" hint={entry?.hint}>
@@ -147,7 +150,7 @@ function LineFields({ d, set, row, vatRegistered, vatFrom, showAmount, assets }:
           <NumberInput value={d.amount} onValue={(amount) => set({ amount })} className="sensitive tabular" signed />
         </Field>
       )}
-      <Field label="VAT" hint={vatRegistered ? undefined : 'The company is not registered for VAT on this day.'}>
+      <Field label="VAT" hint={vatRegistered ? undefined : `The company is not registered for VAT on ${supplied === row.date ? 'this day' : 'the day it was invoiced'}.`}>
         <Select value={d.treatment} onChange={(e) => set({ treatment: e.target.value as VatTreatment | '', ...(['zero', 'exempt', 'outside', 'abroad'].includes(e.target.value) ? { vat: 0 } : {}) })} aria-label="VAT treatment">
           <option value="">No VAT</option>
           {VAT_TREATMENTS.map((t) => (
@@ -178,7 +181,7 @@ function LineFields({ d, set, row, vatRegistered, vatFrom, showAmount, assets }:
           </div>
         </Field>
       )}
-      {!vatRegistered && vatFrom && row.date < vatFrom && (d.treatment === 'standard' || d.treatment === 'reduced') && (
+      {((vat && supplied < vat.registeredFrom) || d.reg111) && (d.treatment === 'standard' || d.treatment === 'reduced') && (
         <Checkbox className="sm:col-span-2" checked={d.reg111} onChange={(reg111) => set({ reg111 })} label="Claim it in the first VAT return (bought before registration: goods within 4 years, still held then; services within 6 months; VAT Regulations 1995 reg 111)" />
       )}
       <Field label="Covers (from)" hint="A cost or income for a period: a year’s subscription.">
@@ -310,7 +313,6 @@ function CodingDialog({ companyId, row, vat, assets, onClose }: { companyId: str
   );
   const [invoiced, setInvoiced] = useState(b?.invoiceToCompany === true);
   const split = lines.length > 1;
-  const vatRegistered = Boolean(vat && row.date >= vat.registeredFrom && (!vat.deregisteredOn || row.date <= vat.deregisteredOn));
   const books = (): Omit<BooksCoding, 'setBy' | 'ruleId' | 'uncoded'> => {
     const invoice = row.side === 'paid-for' ? { invoiceToCompany: invoiced } : {};
     if (split) return { lines: lines.map(lineOf), ...invoice };
@@ -363,7 +365,7 @@ function CodingDialog({ companyId, row, vat, assets, onClose }: { companyId: str
                 </Button>
               </div>
             )}
-            <LineFields d={{ ...l, ...(split ? {} : { amount: row.amount }) }} set={set(i)} row={row} vatRegistered={vatRegistered} vatFrom={vat?.registeredFrom} showAmount={split} assets={assets} />
+            <LineFields d={{ ...l, ...(split ? {} : { amount: row.amount }) }} set={set(i)} row={row} vat={vat} showAmount={split} assets={assets} />
           </div>
         ))}
         <div className="flex flex-wrap items-center gap-3 text-[12.5px] text-ink-3">

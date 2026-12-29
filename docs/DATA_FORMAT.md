@@ -539,6 +539,8 @@ confirmationStatement?, tradeStartedOn?, ctPeriods, associatedCompanies?, aiaAll
   the next ones run 12 months on from its end.
 - `vat`: `{registeredFrom, scheme, schemeHistory?, schedule, firstPeriodEnd?, deregisteredOn?}`. `scheme`
   is how it accounted for VAT from registration: `cash`, `standard` (accrual) or `flat-rate`.
+  `registeredFrom` is its first registered day; `deregisteredOn` is the effective date of cancellation, the
+  first day it is not registered, so its last VAT period ends the day before.
   `schemeHistory` is each change since, in order, one a day: `[{effectiveFrom, scheme, flatRateSector?,
   flatRatePercent?, limitedCostTrader?, firstYearDiscount?, turnoverMethod?}]`. Only a `flat-rate` row has
   the fields after `scheme`, and it needs a rate: `flatRateSector` (an id of `VAT_FLAT_RATE_SECTORS`,

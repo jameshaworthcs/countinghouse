@@ -173,6 +173,98 @@ describe('which return a posting is in', () => {
     expect(kinds(stopped)).toEqual(['reg111']);
   });
 
+  describe('invoiced on one side of registration, and paid on the other', () => {
+    const vatFrom = (extra: Partial<NonNullable<Books['vat']>> = {}) => companyOf({ vat: { registeredFrom: '2024-04-01', scheme: 'cash', schedule: [{ from: '2024-04-01', stagger: 'quarterly-1' }], ...extra } });
+    const sale = (paid: string, invoicedOn?: string) => bank(paid, 1200, 'EXAMPLE CLIENT LTD', coded('turnover', { vat: std(200), ...(invoicedOn ? { invoicedOn } : {}) }));
+    const cost = (paid: string, invoicedOn?: string) => bank(paid, -240, 'EXAMPLE SOFTWARE LTD', coded('software-hosting', { vat: std(-40), ...(invoicedOn ? { invoicedOn } : {}) }));
+    // From 1 September it is not registered: 31 August is its last day.
+    const deregistered = { deregisteredOn: '2024-09-01' };
+
+    it.each<[string, Partial<NonNullable<Books['vat']>>]>([
+      ['cash accounting', {}],
+      ['standard accounting', { scheme: 'standard' }],
+      ['cash accounting joined later', { scheme: 'standard', schemeHistory: [{ effectiveFrom: '2024-07-01', scheme: 'cash' }] }],
+    ])('before the company deregistered, and paid after: on the final return, under %s', (_, scheme) => {
+      const src = memory([sale('2024-10-15', '2024-08-20'), cost('2024-09-05', '2024-08-31')], { company: vatFrom({ ...scheme, ...deregistered }) });
+      const last = vatOn(src, '2024-12-15', '2024-08-31').ret!;
+      expect(last.period).toMatchObject({ end: '2024-08-31', final: true });
+      expect(values(last)).toMatchObject({ 1: 20_000, 4: 4_000, 5: 16_000, 6: 1_000, 7: 200 });
+      expect(last.boxes.find((b) => b.box === 1)!.lines).toMatchObject([{ date: '2024-10-15', counted: 'tax-point' }]);
+      expect(kinds(last)).toEqual([]);
+      expect(last.ready).toBe(true);
+      expect(/made before the company deregistered and paid after/.test(last.notes.join(' '))).toBe(scheme.scheme !== 'standard' || Boolean(scheme.schemeHistory));
+    });
+
+    it('under the Flat Rate Scheme, bears the flat rate on the final return', () => {
+      const flat = { effectiveFrom: '2024-04-01', scheme: 'flat-rate' as const, flatRatePercent: 10 };
+      const last = vatOn(memory([sale('2024-10-15', '2024-08-20')], { company: vatFrom({ scheme: 'flat-rate', schemeHistory: [flat], ...deregistered }) }), '2024-12-15', '2024-08-31').ret!;
+      expect(values(last)).toMatchObject({ 1: 12_000, 6: 1_200 });
+      expect(last.ready).toBe(true);
+    });
+
+    it('after the company deregistered: in no return, and asked about', () => {
+      const last = vatOn(memory([sale('2024-10-15', '2024-09-01')], { company: vatFrom(deregistered) }), '2024-12-15', '2024-08-31').ret!;
+      expect(box(last, 'vatDueSales').value).toBe(0);
+      expect(last.checks).toMatchObject([{ kind: 'ledger', check: { kind: 'vat-unregistered', date: '2024-09-01', amount: 200 } }]);
+    });
+
+    it.each(['cash', 'standard'] as const)('on the day the registration is cancelled from: in no return, and asked about, under %s accounting', (scheme) => {
+      const src = memory([sale('2024-10-15', '2024-08-31'), cost('2024-10-15', '2024-08-31')], { company: vatFrom({ scheme, deregisteredOn: '2024-08-31' }) });
+      const last = vatOn(src, '2024-12-15', '2024-08-30').ret!;
+      expect(last.period).toMatchObject({ start: '2024-07-01', end: '2024-08-30', final: true });
+      expect(values(last)).toMatchObject({ 1: 0, 4: 0, 6: 0, 7: 0 });
+      expect(last.checks).toMatchObject([
+        { kind: 'ledger', check: { kind: 'vat-unregistered', date: '2024-08-31', amount: 200 } },
+        { kind: 'ledger', check: { kind: 'vat-unregistered', date: '2024-08-31', amount: 40 } },
+      ]);
+      expect(last.ready).toBe(false);
+    });
+
+    it.each(['cash', 'standard'] as const)('on the first registered day and the last: in the returns, under %s accounting', (scheme) => {
+      const src = memory([sale('2024-04-01'), sale('2024-10-15', '2024-08-30')], { company: vatFrom({ scheme, deregisteredOn: '2024-08-31' }) });
+      expect(values(vatOn(src, '2024-12-15', '2024-06-30').ret!)).toMatchObject({ 1: 20_000 });
+      const last = vatOn(src, '2024-12-15', '2024-08-30').ret!;
+      expect(values(last)).toMatchObject({ 1: 20_000 });
+      expect(last.ready).toBe(true);
+    });
+
+    it('under standard accounting, stays on an earlier return than the final one, by its invoice', () => {
+      const src = memory([sale('2024-10-15', '2024-06-20')], { company: vatFrom({ scheme: 'standard', ...deregistered }) });
+      expect(values(vatOn(src, '2024-12-15', '2024-06-30').ret!)).toMatchObject({ 1: 20_000 });
+      expect(values(vatOn(src, '2024-12-15', '2024-08-31').ret!)).toMatchObject({ 1: 0 });
+      const cash = memory([sale('2024-10-15', '2024-06-20')], { company: vatFrom(deregistered) });
+      expect(values(vatOn(cash, '2024-12-15', '2024-06-30').ret!)).toMatchObject({ 1: 0 });
+      expect(values(vatOn(cash, '2024-12-15', '2024-08-31').ret!)).toMatchObject({ 1: 20_000 });
+    });
+
+    it.each(['cash', 'standard'] as const)('before registration, and paid after: in no return, and asked about, under %s accounting', (scheme) => {
+      const src = memory([sale('2024-04-20', '2024-03-15'), cost('2024-07-02', '2024-03-31')], { company: vatFrom({ scheme }) });
+      const first = vatOn(src, '2024-12-15', '2024-06-30').ret!;
+      expect(values(first)).toMatchObject({ 1: 0, 4: 0, 6: 0, 7: 0 });
+      expect(first.checks).toMatchObject([
+        { kind: 'ledger', check: { kind: 'vat-unregistered', date: '2024-03-15', amount: 200 } },
+        { kind: 'ledger', check: { kind: 'vat-unregistered', date: '2024-03-31', amount: 40 } },
+      ]);
+      expect(values(vatOn(src, '2024-12-15', '2024-09-30').ret!)).toMatchObject({ 4: 0, 7: 0 });
+    });
+
+    it('a purchase before registration paid after it can be claimed under reg 111, in the first return, by the day it was invoiced', () => {
+      const claimed = (invoicedOn: string) => vatOn(memory([bank('2024-07-02', -240, 'EXAMPLE ADVICE', coded('professional-fees', { vat: { amount: -40, treatment: 'standard', claim: 'reg111' }, invoicedOn }))], { company: companyOf({ incorporatedOn: '2023-01-01' }) }), '2024-12-15', '2024-06-30').ret!;
+      expect(values(claimed('2024-03-15'))).toMatchObject({ 4: 4_000, 7: 200 });
+      expect(claimed('2024-03-15').ready).toBe(true);
+      expect(kinds(claimed('2023-09-15'))).toEqual(['reg111']);
+    });
+
+    it('invoiced before a company registered from its first day was formed, is taken in on that day', () => {
+      const first = vatOn(memory([cost('2024-04-10', '2024-03-20')], { company: vatFrom() }), '2024-12-15', '2024-06-30').ret!;
+      expect(box(first, 'vatReclaimedCurrPeriod').value).toBe(0);
+      const formed = companyOf({ incorporatedOn: '2024-04-01' });
+      const taken = vatOn(memory([cost('2024-04-10', '2024-03-20')], { company: formed }), '2024-12-15', '2024-06-30').ret!;
+      expect(box(taken, 'vatReclaimedCurrPeriod').value).toBe(4_000);
+      expect(taken.ready).toBe(true);
+    });
+  });
+
   it('VAT on a day before registration that is not a reg 111 claim stops the first return', () => {
     const early = bank('2024-03-10', -60, 'EXAMPLE TOOLS', coded('small-equipment', { vat: std(-10) }));
     const first = vatOn(memory([early]), '2024-12-15', '2024-06-30').ret!;
@@ -406,7 +498,7 @@ describe('after review', () => {
 
   it('shows the last return of a company deregistered with everything filed', () => {
     const company = companyOf({
-      vat: { registeredFrom: '2024-04-01', scheme: 'cash', schedule: [{ from: '2024-04-01', stagger: 'quarterly-1' }], deregisteredOn: '2024-09-30' },
+      vat: { registeredFrom: '2024-04-01', scheme: 'cash', schedule: [{ from: '2024-04-01', stagger: 'quarterly-1' }], deregisteredOn: '2024-10-01' },
       filings: [filing('2024-04-01', '2024-06-30', '2024-07-20'), filing('2024-07-01', '2024-09-30', '2024-10-20', FILED)],
     });
     const v = vatOn(memory(QUARTER, { company }), '2025-03-01');
