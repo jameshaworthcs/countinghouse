@@ -103,8 +103,8 @@ const found = (text: string, marks: readonly string[]): string[] => {
   return marks.filter((m) => hay.includes(m.toLowerCase()));
 };
 
-/** Without the app's ids of a conversation, a turn and a session: the time in base 36, now and then with "zq" in it, and random hex. */
-const withoutIds = (text: string): string => text.replace(/\b(?:ses_[0-9a-z]{8}[0-9a-f]{8}|cconv_[0-9a-z]{8}[0-9a-f]{6}|turn_[0-9a-z]{8}[0-9a-f]{4})\b/g, '<id>');
+/** Without the app's ids of a conversation, a turn, a session and a request: the time in base 36 (but a request's), now and then with "zq" in it, and random hex, now and then with an account's last digits. */
+const withoutIds = (text: string): string => text.replace(/\b(?:ses_[0-9a-z]{8}[0-9a-f]{8}|cconv_[0-9a-z]{8}[0-9a-f]{6}|turn_[0-9a-z]{8}[0-9a-f]{4}|req_[0-9a-f]{12})\b/g, '<id>');
 
 /** An error with what was asked for taken out: the account or ids said back in one are the question's, not the store's. */
 const withoutAsked = (said: string, args: Record<string, unknown>): string => Object.values(args).flat().reduce<string>((s, v) => (typeof v === 'string' && v ? s.split(v).join('<asked>') : s), said);
@@ -359,11 +359,12 @@ describe('a question about a company', () => {
     });
 
     it('looks for your words everywhere but in ids made from the time', () => {
-      const ids = ['cconv_my7s00zq7a8181', 'ses_my7s00zq7a208181', 'turn_my7s00zqbe8c'];
+      const ids = ['cconv_my7s00zq7a8181', 'ses_my7s00zq7a208181', 'turn_my7s00zqbe8c', 'req_d8181124d3af'];
       expect(found(withoutIds(ids.join(' ')), YOURS)).toEqual([]);
-      for (const kept of ['zq-current', 'ses_zq-current', `${ids[0]!}zq`, 'cconv_zqpersonal', 'turn_zq']) expect(found(withoutIds(kept), YOURS), kept).toEqual(expect.arrayContaining(['zq']));
+      for (const kept of ['zq-current', 'ses_zq-current', `${ids[0]!}zq`, 'cconv_zqpersonal', 'turn_zq', 'req_zq-current']) expect(found(withoutIds(kept), YOURS), kept).toEqual(expect.arrayContaining(['zq']));
       // Every id kept is of that shape, so none is searched.
-      expect(withoutIds([asked.id, asked.turns[0]!.id, ...asked.turns[0]!.sessions].join())).toBe('<id>,<id>,<id>');
+      expect(asked.turns[0]!.requestId).toBeDefined();
+      expect(withoutIds([asked.id, asked.turns[0]!.id, ...asked.turns[0]!.sessions, asked.turns[0]!.requestId].join())).toBe('<id>,<id>,<id>,<id>');
     });
 
     it('sends the model nothing of yours or another company’s, and keeps nothing', async () => {
