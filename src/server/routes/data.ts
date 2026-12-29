@@ -110,6 +110,12 @@ const NewAccountBody = z.object({
 const AccountPatch = NewAccountBody.omit({ id: true, balance: true, balanceDate: true })
   .partial()
   .extend({
+    // Without the default a new account takes: left out, it stays as it is.
+    currency: CurrencySchema.optional(),
+    // null clears each.
+    institutionId: SlugSchema.optional().nullable(),
+    notes: z.string().max(2000).optional().nullable(),
+    pension: PensionDetailsSchema.optional().nullable(),
     status: z.enum(['open', 'closed']).optional(),
     openedOn: ISODateSchema.optional().nullable(),
     /** The last day it counts. Setting it closes the account; clearing it opens it again. */
@@ -752,6 +758,9 @@ export function dataRoutes(ctx: AppContext): Hono {
 
   const RuleBody = RuleSchema.omit({ id: true, createdAt: true, updatedAt: true }).extend({ apply: z.boolean().optional() });
 
+  // Without the defaults a new rule takes: left out, each stays as it is.
+  const RulePatch = RuleBody.partial().extend({ enabled: z.boolean().optional(), priority: z.number().int().optional() });
+
   app.post('/rules', async (c) => {
     const body = await readJson(c, RuleBody);
     const { apply, ...rest } = body;
@@ -765,7 +774,7 @@ export function dataRoutes(ctx: AppContext): Hono {
   app.patch('/rules/:id', async (c) => {
     const existing = store.rules.find((r) => r.id === c.req.param('id'));
     if (!existing) throw new StoreError('Unknown rule', 404);
-    const body = await readJson(c, RuleBody.partial());
+    const body = await readJson(c, RulePatch);
     const { apply, ...rest } = body;
     const next: Rule = RuleSchema.parse({ ...existing, ...rest, updatedAt: nowISO() });
     await store.setRules(
