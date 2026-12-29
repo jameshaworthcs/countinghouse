@@ -320,6 +320,49 @@ describe('tax: marginal rates', () => {
     expect(rateSweep(tax({ children: 2, studentLoan: 'plan2', ukDividends: 4_000 }), 'pay', 200_000).steps).toEqual([]);
   });
 
+  it('keeps a savings allowance’s cost out of the rates wherever the axis ends, to each side of both its thresholds', () => {
+    for (const taxYear of PLANNING_TAX_YEARS) {
+      const t = taxYearParams(taxYear);
+      // Taxable income over each limit: £500 more of the interest is taxed, at the rate it is in below the limit.
+      const falls = [
+        { income: t.personalAllowance + t.basicRateLimit, cost: 500 * t.savingsTaxRates.basic },
+        { income: t.additionalRateThreshold, cost: 500 * t.savingsTaxRates.higher },
+      ];
+      for (const scottish of [false, true]) {
+        for (const ukDividends of [0, 5_000]) {
+          const i = tax({ taxYear, scottish, interest: 1_500, ukDividends });
+          const none = taxOutcome({ ...i, pay: 0 }).deductions;
+          for (const [n, { income }] of falls.entries()) {
+            const limit = income - i.interest - ukDividends;
+            for (const by of [-12, -1, 0, 1, 2, 7, 12, 13]) {
+              const upTo = limit + by;
+              const { zones, steps } = rateSweep(i, 'pay', upTo);
+              const where = `£${upTo} of pay in ${taxYear}${scottish ? ', Scottish' : ''}`;
+              const passed = falls.slice(0, by > 0 ? n + 1 : n);
+              expect(steps.map((s) => [s.at, s.amount]), where).toEqual(passed.map((f) => [f.income - i.interest - ukDividends + 1, Math.round(f.cost)]));
+              expect(Math.max(...zones.map((z) => z.rate)), where).toBeLessThan(1);
+              const lost = zones.reduce((s, z) => s + z.rate * (z.to - z.from), 0) + steps.reduce((s, x) => s + x.amount, 0);
+              expect(Math.abs(lost - (taxOutcome({ ...i, pay: upTo }).deductions - none)), where).toBeLessThan(1);
+            }
+          }
+        }
+      }
+    }
+    // £118,640 of pay, £1,500 of interest and £5,000 of dividends are £125,140: the last pound with an allowance.
+    const last = rateSweep(tax({ interest: 1_500, ukDividends: 5_000 }), 'pay', 118_640);
+    expect(last.steps).toEqual([{ at: 43_771, amount: 100, part: 'incomeTax' }]);
+    expect(last.zones.at(-1)).toMatchObject({ to: 118_640, taper: true });
+    expect(last.zones.at(-1)!.rate).toBeCloseTo(0.62, 3);
+  });
+
+  it('keeps it out of the rates with another threshold beside it', () => {
+    // Scotland’s higher rate starts within £12 of the fall, so no line runs between the two.
+    const i = tax({ scottish: true, interest: 6_588.2, property: 1_226.92, pension: 7_151.31 });
+    const { zones, steps } = rateSweep(i, 'pay', 100_000);
+    expect(steps.map((s) => [s.part, s.amount])).toEqual([['incomeTax', 100]]);
+    expect(Math.max(...zones.map((z) => z.rate))).toBeLessThan(1);
+  });
+
   it('gives each stretch the rate that is really taken in it, whatever other income there is', () => {
     const other = fc.record({ interest: pounds(9_000), ukDividends: pounds(9_000), property: pounds(9_000), scottish: fc.boolean(), taxYear: fc.constantFrom(...PLANNING_TAX_YEARS), pension: pounds(9_000), pensionMethod: fc.constantFrom('salary-sacrifice' as const, 'net-pay' as const, 'relief-at-source' as const) });
     fc.assert(

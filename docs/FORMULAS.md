@@ -4081,7 +4081,10 @@ points, part by part) are one.
 
 - **Taken once:** where the lines either side of a threshold do not cross, the gap between them is an amount,
   not a rate, and is given apart (`steps`): the savings allowance falling to £500 or to nothing with interest
-  over it, or the pension allowance starting to taper.
+  over it, or the pension allowance starting to taper. It counts from the first whole pound past the threshold,
+  the last pound of the axis included. The axis is looked at a little past its end, so a threshold there has a
+  line after it too; where another threshold is too close for one, the amount is found pound by pound, if it is
+  £2 or more.
 - **For a contribution,** the same with the sign changed, plus, for relief at source, the basic-rate relief
   added on what of it counts: 1 − the fall in take-home for each pound that reaches the pension.
 
