@@ -134,6 +134,18 @@ describe('an import that knows more about recorded payments', () => {
     await rm(dir, { recursive: true, force: true, maxRetries: 5 });
   });
 
+  it('two equal refunds under their payment’s id each get their own reference, by the day they were made', async () => {
+    const refund = { accountId: 'current', amount: 5, currency: 'GBP', description: 'EXAMPLE SHOP', sourceId: 'CARD-1', source: {} };
+    const a = { ...refund, id: 'tx_00000000000000e1', date: '2026-09-12', transactionDate: '2026-09-08' };
+    const b = { ...refund, id: 'tx_00000000000000e2', date: '2026-09-11', transactionDate: '2026-09-10' };
+    await store.addTransactions([a, b], 'test: a card’s statement');
+    const listed = (date: string, reference: string) => ({ date, amount: 5, description: 'EXAMPLE SHOP', sourceId: 'CARD-1', reference });
+    const draft = draftOf(ExtractionSchema.parse({ documentType: 'csv_export', accounts: [{ accountName: 'Current', transactions: [listed('2026-09-08', 'REF-A'), listed('2026-09-10', 'REF-B')] }] }));
+    const found = draft.sections[0]!.transactions.map((t) => [t.duplicateOf, t.adds?.fields.reference]);
+    expect(found).toHaveLength(2);
+    expect(found).toEqual(expect.arrayContaining([[a.id, 'REF-A'], [b.id, 'REF-B']]));
+  });
+
   it('offers what each row adds: ticked by itself when the match is certain, or close with nothing in conflict', () => {
     const [cashRow, cardRow] = draftOf().sections[0]!.transactions;
     // A possible duplicate on like words, adding only when the cash was taken out: ticked.

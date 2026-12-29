@@ -170,6 +170,43 @@ describe('duplicate detection', () => {
     expect(res[0]!.status).toBe('new');
   });
 
+  describe('a payment and its refund under one bank id', () => {
+    const paid = tx('a', '2026-09-02', -20, 'EXAMPLE SHOP', { sourceId: 'CARD-1' });
+    const refunded = tx('a', '2026-09-09', 20, 'EXAMPLE SHOP', { sourceId: 'CARD-1' });
+    const rowOf = (t: typeof paid) => ({ date: t.date, amount: t.amount, description: t.description, sourceId: t.sourceId });
+
+    it('a refund in a later file is new, not a copy of the payment', () => {
+      expect(classifyDuplicates([rowOf(refunded)], [paid])).toEqual([{ status: 'new' }]);
+      expect(classifyDuplicates([rowOf(paid)], [refunded])).toEqual([{ status: 'new' }]);
+      expect(classifyDuplicates([rowOf(paid), rowOf(refunded)], [paid])).toMatchObject([{ status: 'duplicate', duplicateOf: paid.id }, { status: 'new' }]);
+    });
+
+    it.each([['oldest first', [paid, refunded]], ['newest first', [refunded, paid]]])('read again, each is matched to its own, %s', (_, rows) => {
+      for (const stored of [[paid, refunded], [refunded, paid]]) expect(classifyDuplicates(rows.map(rowOf), stored)).toMatchObject(rows.map((t) => ({ status: 'duplicate', duplicateOf: t.id })));
+    });
+
+    it('two refunds of one payment are each matched by their amount', () => {
+      const parts = [tx('a', '2026-09-09', 5, 'EXAMPLE SHOP', { sourceId: 'CARD-1' }), tx('a', '2026-09-12', 15, 'EXAMPLE SHOP', { sourceId: 'CARD-1' })];
+      expect(classifyDuplicates([parts[1]!, paid, parts[0]!].map(rowOf), [paid, ...parts])).toMatchObject([parts[1]!, paid, parts[0]!].map((t) => ({ status: 'duplicate', duplicateOf: t.id })));
+    });
+
+    // Posted in the other order from the days they were made, as an app lists them.
+    const early = tx('a', '2026-09-12', 5, 'EXAMPLE SHOP', { sourceId: 'CARD-1', transactionDate: '2026-09-08' });
+    const late = tx('a', '2026-09-11', 5, 'EXAMPLE SHOP', { sourceId: 'CARD-1', transactionDate: '2026-09-10' });
+    it.each([['oldest first', [early, late]], ['newest first', [late, early]]])('two equal refunds are each matched by the day they were made, %s', (_, rows) => {
+      const made = rows.map((t) => ({ ...rowOf(t), date: t.transactionDate! }));
+      for (const stored of [[early, late], [late, early]]) expect(classifyDuplicates(made, [paid, ...stored])).toMatchObject(rows.map((t) => ({ status: 'duplicate', duplicateOf: t.id })));
+      // The other way about: a file gives both days, and what is recorded has the day it was made.
+      const recorded = rows.map((t) => ({ ...t, date: t.transactionDate!, transactionDate: undefined }));
+      const posted = [early, late].map((t) => ({ ...rowOf(t), transactionDate: t.transactionDate }));
+      expect(classifyDuplicates(posted, [paid, ...recorded])).toMatchObject([early, late].map((t) => ({ status: 'duplicate', duplicateOf: t.id })));
+    });
+
+    it('one whose amount settled differently is still the same payment', () => {
+      expect(classifyDuplicates([{ ...rowOf(paid), date: '2026-09-03', amount: -20.4 }], [refunded, paid])).toMatchObject([{ status: 'duplicate', duplicateOf: paid.id }]);
+    });
+  });
+
   it('a letter confirming a deposit made in two payments is the same money', () => {
     const saved = [tx('s', '2024-02-02', 400, 'Faster Payment Posted: 01/02/2024'), tx('s', '2024-02-02', 10100.5, 'Faster Payment'), tx('s', '2024-02-08', 250, 'Faster Payment')];
     const letter = [{ date: '2024-02-01', amount: 10500.5, description: 'Confirmation of deposit to your savings account' }];

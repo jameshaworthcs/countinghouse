@@ -276,6 +276,23 @@ describe('several currencies in one file', () => {
     expect(problems).toEqual([]);
   });
 
+  it('Wise’s statement: a refund under its payment’s id is recorded, and once', async () => {
+    const head = '"TransferWise ID",Date,Amount,Currency,Description,"Payment Reference","Running Balance"';
+    const paid = '"CARD-3",04-09-2026,-12.50,GBP,"Card transaction of 12.50 GBP issued by Example Shop","",87.50';
+    const refund = '"CARD-3",09-09-2026,12.50,GBP,"Card transaction of 12.50 GBP issued by Example Shop","",100.00';
+    const amounts = () => app!.store.transactions('wise').map((t) => t.amount);
+    app = await importing([acct('wise', 'current')]);
+    const first = await app.upload('september-1.csv', Buffer.from([head, paid].join('\n')), 'wise');
+    await app.svc.commit(first.id, first.draft);
+    const second = await app.upload('september-2.csv', Buffer.from([head, refund, paid].join('\n')), 'wise');
+    expect(second.draft!.sections[0]!.transactions.map((t) => [t.amount, t.status])).toEqual([[-12.5, 'duplicate'], [12.5, 'new']]);
+    await app.svc.commit(second.id, second.draft);
+    expect(amounts()).toEqual([-12.5, 12.5]);
+    // The same rows in another file add nothing.
+    const third = await app.upload('september-3.csv', Buffer.from([head, refund, paid, ''].join('\n')), 'wise');
+    expect(third.draft!.sections[0]!.transactions.map((t) => t.status)).toEqual(['duplicate', 'duplicate']);
+  });
+
   it('one currency, on some rows only, is the file’s', () => {
     expect(parse('Date,Details,Amount,Currency\n01/09/2026,SHOP A,1.00,EUR\n02/09/2026,SHOP B,2.00,\n').extraction.accounts.map((a) => [a.currency, a.transactions.map((t) => t.currency)])).toEqual([['EUR', ['EUR', 'EUR']]]);
     expect(parse('Date,Details,Amount,Currency\n01/09/2026,SHOP A,1.00,EUR\n02/09/2026,SHOP B,2.00,USD\n03/09/2026,SHOP C,3.00,\n').problems).toEqual([expect.stringMatching(/several currencies \(EUR, USD\), and a row names none/)]);
