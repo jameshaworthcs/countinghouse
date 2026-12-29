@@ -11,7 +11,7 @@ import { diffDays } from '../../shared/dates';
 import { taxYearOf } from '../../shared/uk';
 import { detailToAdd, fillIn, seenInEntry, stillAdds } from '../../shared/detail';
 import { sameTerms, termsOfReading } from '../../shared/terms';
-import type { Account, Agreement, BalanceSnapshot, DetailField, Draft, DraftSection, Employment, Extraction, Figure, HmrcRecord, Holding, HoldingsSnapshot, ImportRecord, PayslipRecord, Terms, Transaction } from '../../shared/schema';
+import type { Account, Agreement, BalanceSnapshot, DetailField, Draft, DraftSection, Employment, Extraction, Figure, HmrcRecord, Holding, HoldingsSnapshot, ImportRecord, Institution, PayslipRecord, Terms, Transaction } from '../../shared/schema';
 import { AccountSchema, AgreementSchema, BalanceSnapshotSchema, DraftSchema, EmploymentSchema, FigureSchema, HmrcRecordSchema, HoldingsSnapshotSchema, PayslipRecordSchema, TermsSchema, TransactionSchema } from '../../shared/schema';
 import { learn, learnFromPayslip, matchEmployment } from '../employments';
 import { scheduledPatches } from '../analytics/agreements';
@@ -20,7 +20,7 @@ import { nowISO, safeFileName } from '../fsutil';
 import { balanceId, figureId, hmrcId, holdingsId, payslipId, termsId, transactionId, transferGroupId } from '../ids';
 import { categoriserFor } from '../categoriser';
 import { linkTransfers, rederive, salaryByPayroll } from '../enrich';
-import { StoreError, type Store } from '../store';
+import { sameKindOfAccount, StoreError, type Store } from '../store';
 import { hasYourChanges, NEARBY_COPY_DAYS } from './dedup';
 import { notATransfer, restoreLegs, type Leg } from './links';
 import { sameHolding } from './match';
@@ -134,6 +134,16 @@ export function reuseNewAccounts(store: Store, draft: Draft, record: Pick<Import
 }
 
 export async function commitDraft(store: Store, input: CommitInput): Promise<ImportRecord> {
+  const hold = new Set<string>();
+  try {
+    return await recordDraft(store, input, hold);
+  } finally {
+    store.releaseAccounts(hold);
+  }
+}
+
+/** `commitDraft`'s work. `hold` is given the accounts it records to, which are kept until it is done. */
+async function recordDraft(store: Store, input: CommitInput, hold: Set<string>): Promise<ImportRecord> {
   const { nothingNew } = input;
   // Kept only while it waited (`ImportRecord.revision` and after): not part of what was imported.
   const { revision: _revision, runId: _runId, draftRunId: _draftRunId, pastRunIds: _pastRunIds, readOptions: _readOptions, legsToRestore: _legsToRestore, previousDraft: _previousDraft, ...record } = input.record;
@@ -149,8 +159,9 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
   const resolved = new Map<string, Account>();
   const toCreate: { account: Account; institution?: { id: string; name: string; kind: string; fscsGroup?: string } }[] = [];
   // An existing account set up without its number learns the last digits its statement shows, so
-  // the next statement matches it by itself.
-  const toLearn: Account[] = [];
+  // the next statement matches it by itself. Only what it learns is kept, to add to the account as it
+  // is when it is written.
+  const toLearn = new Map<string, { last4?: string; spaces: string[] }>();
   for (const section of draft.sections) {
     if (section.target.mode === 'skip') continue;
     if (section.target.mode === 'existing') {
@@ -158,16 +169,12 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
       if (!acc) throw new StoreError(`Account "${section.target.accountId}" no longer exists`, 409);
       resolved.set(section.key, acc);
       const last4 = section.detected.last4;
-      const learnt = toLearn.find((a) => a.id === acc.id) ?? acc;
-      const learn: Partial<Account> = {};
-      if (!nothingNew && !learnt.last4 && last4 && /^\d{2,6}$/.test(last4)) learn.last4 = last4;
+      const learn = toLearn.get(acc.id) ?? { spaces: [] };
+      if (!nothingNew && !acc.last4 && !learn.last4 && last4 && /^\d{2,6}$/.test(last4)) learn.last4 = last4;
       // A Space whose move you left out is remembered, so a row that shows only its name is known.
-      const spaces = [...new Set(section.transactions.filter((t) => t.insideAccount && !t.include).map((t) => t.insideAccount!))].filter((name) => !learnt.spaces?.some((x) => x.toLowerCase() === name.toLowerCase()));
-      if (spaces.length) learn.spaces = [...(learnt.spaces ?? []), ...spaces];
-      if (Object.keys(learn).length) {
-        const next = AccountSchema.parse({ ...learnt, ...learn, updatedAt: stamp });
-        toLearn.splice(0, toLearn.length, ...toLearn.filter((a) => a.id !== acc.id), next);
-      }
+      const spaces = [...new Set(section.transactions.filter((t) => t.insideAccount && !t.include).map((t) => t.insideAccount!))].filter((name) => ![...(acc.spaces ?? []), ...learn.spaces].some((x) => x.toLowerCase() === name.toLowerCase()));
+      learn.spaces.push(...spaces);
+      if (learn.last4 || learn.spaces.length) toLearn.set(acc.id, learn);
       continue;
     }
     const input = section.target.account;
@@ -623,12 +630,34 @@ export async function commitDraft(store: Store, input: CommitInput): Promise<Imp
   if (refused) throw new StoreError(`Nothing was recorded: a row of this import is linked to a payment already in the books. ${refused} Or take the link away, and commit it without.`, 409);
 
   // 4. Write.
-  for (const account of toLearn) await store.upsertAccount(account);
-  for (const { account, institution } of toCreate) {
-    if (institution && !store.institution(institution.id)) await store.upsertInstitution(institution as Parameters<Store['upsertInstitution']>[0]);
-    if (!store.account(account.id)) await store.upsertAccount(account);
-  }
   const label = record.document.fileName;
+  // Its accounts first, all in one write: when one has gone, or is not the account its rows were read for
+  // any more, nothing at all is recorded. None can be deleted until the rest of it is.
+  const into = new Map([...resolved.values()].filter((a) => !accountsCreated.includes(a.id)).map((a) => [a.id, a]));
+  for (const id of [...draft.figures.map((f) => f.accountId), ...(draft.agreements ?? []).map((a) => a.record.accountId)]) {
+    const account = id ? store.account(id) : undefined;
+    if (account && !into.has(account.id)) into.set(account.id, account);
+  }
+  for (const id of [...into.keys(), ...accountsCreated]) hold.add(id);
+  await store.updateAccounts(
+    (current) => {
+      const now = new Map(current.map((a) => [a.id, a]));
+      for (const seen of into.values()) {
+        const there = now.get(seen.id);
+        if (!there) throw new StoreError(`Account "${seen.name}" no longer exists`, 409);
+        if (!sameKindOfAccount(there, seen)) throw new StoreError(`${there.name} changed while this was being recorded. Nothing was recorded: look at the import again, then commit it.`, 409);
+      }
+      for (const { account } of toCreate) if (now.has(account.id)) throw new StoreError(`An account ${account.id} was set up while this was being recorded. Nothing was recorded: commit it again.`, 409);
+      const learnt = [...toLearn].map(([id, learn]) => {
+        const there = now.get(id)!;
+        const spaces = learn.spaces.filter((name) => !there.spaces?.some((x) => x.toLowerCase() === name.toLowerCase()));
+        return AccountSchema.parse({ ...there, ...(learn.last4 && !there.last4 ? { last4: learn.last4 } : {}), ...(spaces.length ? { spaces: [...(there.spaces ?? []), ...spaces] } : {}) });
+      });
+      return [...learnt, ...toCreate.map((x) => x.account)];
+    },
+    `import: ${label} (accounts)`,
+    { hold, institutions: toCreate.flatMap((x) => (x.institution ? [x.institution as Institution] : [])) },
+  );
   // Before any row is paired by what it says: a payment still marked as going to the other account
   // would be paired with the row you took it from.
   const alone = [...(input.legsToRestore ?? []), ...left].filter((id) => !transferLinks.some((l) => l.otherId === id));

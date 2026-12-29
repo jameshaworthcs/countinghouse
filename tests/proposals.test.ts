@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProposalCheckResponse, ProposalDecision, ProposalListResponse, ProposalView } from '../src/shared/api';
-import type { Account, ProposalInput, Transaction } from '../src/shared/schema';
+import type { Account, Company, ProposalInput, Transaction } from '../src/shared/schema';
 import { createApp, type App } from '../src/server/app';
 import { loadConfig } from '../src/server/config';
 import { GitCommitter } from '../src/server/git';
@@ -377,6 +377,122 @@ describe('a proposal must fit the data', () => {
     expect(await problem({ kind: 'remove_duplicate', transaction: letter.id, sameAs: [part1.id, part2.id] })).toMatch(/something of yours on it/);
     // What the data says already is not a change.
     expect(await problem({ kind: 'set_account_dates', account: 'fixed', closedOn: '2026-02-03' })).toMatch(/already says this/);
+  });
+
+  describe('an account changed while a proposal on it is applied', () => {
+    const closes = (account: string): ProposalInput => ({ title: 'Close it', summary: 'A test.', changes: [{ kind: 'link_transfer', from: easyOut.id, to: bankIn.id, why: 'The same £1,000.' }, { kind: 'set_account_dates', account, closedOn: '2026-02-01', why: 'It matured then.' }] });
+    const made = async (account: string) => ((await (await propose(closes(account))).json()) as ProposalView).proposal.id;
+
+    it('keeps the change, and leaves the proposal to be looked at again', async () => {
+      const id = await made('fixed');
+      const { store } = app.ctx;
+      const [, res] = await Promise.all([store.updateAccount('fixed', (a) => ({ ...a, name: 'Renamed meanwhile' })), owner(`/api/proposals/${id}/apply`)]);
+      expect(store.account('fixed')).toMatchObject({ name: 'Renamed meanwhile', closedOn: '2026-02-03' });
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { error: string }).error).toMatch(/Renamed meanwhile changed while this was being applied/);
+      // Nothing else of it was done, and it can be applied to the account as it is now.
+      expect(store.transaction(easyOut.id)!.transferGroup).toBeUndefined();
+      expect((await owner(`/api/proposals/${id}/apply`)).status).toBe(200);
+      expect(store.account('fixed')).toMatchObject({ name: 'Renamed meanwhile', closedOn: '2026-02-01' });
+      expect(store.transaction(easyOut.id)!.transferGroup).toBeDefined();
+    });
+
+    it('keeps one made after its own', async () => {
+      const id = await made('fixed');
+      const { store } = app.ctx;
+      const update = store.updateTransactions.bind(store);
+      vi.spyOn(store, 'updateTransactions').mockImplementationOnce(async (...args) => {
+        await store.updateAccount('fixed', (a) => ({ ...a, notes: 'Added meanwhile' }));
+        return update(...args);
+      });
+      expect((await owner(`/api/proposals/${id}/apply`)).status).toBe(200);
+      expect(store.account('fixed')).toMatchObject({ notes: 'Added meanwhile', closedOn: '2026-02-01' });
+    });
+
+    it('does not bring back one deleted', async () => {
+      const { store } = app.ctx;
+      await store.setAccounts([...store.accounts, acct('spare', 'savings', { openedOn: '2024-02-01' })]);
+      const id = await made('spare');
+      const [, res] = await Promise.all([store.deleteAccount('spare'), owner(`/api/proposals/${id}/apply`)]);
+      expect(res.status).toBe(409);
+      expect(store.account('spare')).toBeUndefined();
+      expect(store.transaction(easyOut.id)!.transferGroup).toBeUndefined();
+    });
+  });
+
+  describe('an account a proposal records to, made another kind of account meanwhile', () => {
+    const letterOf = { importId: 'imp_00000000000000e1' };
+    const PATCHES: [string, Record<string, unknown>][] = [
+      ['currency', { currency: 'USD' }],
+      ['type', { type: 'current' }],
+      ['company', { companyId: 'example-studio', includeInNetWorth: false }],
+    ];
+    const patch = (id: string, body: object) => req(`/api/accounts/${id}`, { method: 'PATCH', headers: CSRF, body: JSON.stringify(body) });
+    /** A balance read into the wrong account, moved to one the proposal does not itself change. */
+    const start = async () => {
+      const { store } = app.ctx;
+      await store.setAccounts([...store.accounts, acct('access', 'savings', { openedOn: '2026-02-04' })]);
+      await store.setCompanies([{ id: 'example-studio', name: 'EXAMPLE STUDIO LTD', createdAt: stamp, updatedAt: stamp } as Company]);
+      await store.addTransactions([tx('access', '2026-02-04', 120, 'Interest Added', { balanceAfter: 10620.5 }), tx('access', '2026-03-05', -10000, 'To 12-34-56 00012345678', { balanceAfter: 620.5 })], 'test: rows');
+      await store.addBalances([{ id: 'bal_00000000000000d1', accountId: 'fixed', date: '2026-02-04', balance: 10620.5, currency: 'GBP', kind: 'statement', source: letterOf, createdAt: stamp }], 'test: balance');
+      const res = await propose({ title: 'Move it', summary: 'A test.', changes: [{ kind: 'move_balance', balance: 'bal_00000000000000d1', to: 'access', why: 'The letter names it.' }] });
+      expect(res.status, await res.clone().text()).toBe(201);
+      return { store, id: ((await res.json()) as ProposalView).proposal.id };
+    };
+
+    it.each(PATCHES)('stops when its %s changed before anything was written', async (_, body) => {
+      const { store, id } = await start();
+      const [, res] = await Promise.all([store.updateAccount('access', (a) => ({ ...a, ...body })), owner(`/api/proposals/${id}/apply`)]);
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { error: string }).error).toMatch(/access changed while this was being applied/);
+      expect(store.balances('access')).toEqual([]);
+      expect(store.balances('fixed')).toHaveLength(1);
+    });
+
+    it.each(PATCHES)('refuses another %s until it is applied, and takes a new name', async (_, body) => {
+      const { store, id } = await start();
+      const move = store.moveBalances.bind(store);
+      const answers: number[] = [];
+      vi.spyOn(store, 'moveBalances').mockImplementationOnce(async (...args) => {
+        for (const sent of [body, { name: 'Renamed meanwhile' }]) answers.push((await patch('access', sent)).status);
+        return move(...args);
+      });
+      expect((await owner(`/api/proposals/${id}/apply`)).status).toBe(200);
+      expect(answers).toEqual([409, 200]);
+      expect(store.account('access')).toMatchObject({ name: 'Renamed meanwhile', type: 'savings', currency: 'GBP' });
+      expect(store.balances('access')).toMatchObject([{ balance: 10620.5, currency: 'GBP' }]);
+      // Applied: it can be changed again.
+      expect((await patch('access', { type: 'current' })).status).toBe(200);
+    });
+  });
+
+  describe('one of two accounts changed while a proposal on both is applied', () => {
+    const FIRST = { closedOn: '2026-02-03' };
+    const start = async () => {
+      const { store } = app.ctx;
+      await store.setAccounts([...store.accounts, acct('spare', 'savings', { openedOn: '2024-02-01' })]);
+      const res = await propose({ title: 'Close both', summary: 'A test.', changes: ['fixed', 'spare'].map((account) => ({ kind: 'set_account_dates', account, closedOn: '2026-02-01', why: 'It matured then.' })) });
+      return { store, id: ((await res.json()) as ProposalView).proposal.id };
+    };
+
+    it('writes neither when the second is edited, and both when applied again', async () => {
+      const { store, id } = await start();
+      const [, res] = await Promise.all([store.updateAccount('spare', (a) => ({ ...a, name: 'Renamed meanwhile' })), owner(`/api/proposals/${id}/apply`)]);
+      expect(res.status).toBe(409);
+      expect(store.account('fixed')).toMatchObject(FIRST);
+      expect(store.account('spare')).toMatchObject({ name: 'Renamed meanwhile' });
+      expect(store.account('spare')!.closedOn).toBeUndefined();
+      expect((await owner(`/api/proposals/${id}/apply`)).status).toBe(200);
+      expect(['fixed', 'spare'].map((a) => store.account(a)!.closedOn)).toEqual(['2026-02-01', '2026-02-01']);
+    });
+
+    it('writes neither when the second is deleted', async () => {
+      const { store, id } = await start();
+      const [, res] = await Promise.all([store.deleteAccount('spare'), owner(`/api/proposals/${id}/apply`)]);
+      expect(res.status).toBe(409);
+      expect(store.account('fixed')).toMatchObject(FIRST);
+      expect(store.account('spare')).toBeUndefined();
+    });
   });
 
   it('links an account to the one it carries on from', async () => {

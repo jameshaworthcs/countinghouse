@@ -5,7 +5,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commitDraft } from '../src/server/ingest/commit';
 import { buildDraft } from '../src/server/ingest/draft';
 import { Store } from '../src/server/store';
@@ -82,6 +82,91 @@ describe('an app screen listing Space moves', () => {
     await commitDraft(store, { record, draft, workFile });
     expect(store.transactions('bank').map((t) => t.description)).toEqual(['Example Payer']);
     expect(store.account('bank')!.spaces).toEqual(['Holiday']);
+  });
+
+  it('adds what it learns to the account as it is then, and does not bring back one deleted', async () => {
+    const draft = () => buildDraft(screen, { store, document: record.document, hintAccountId: 'bank', uploadedOn: '2026-09-30' });
+    const first = draft();
+    await Promise.all([store.updateAccount('bank', (a) => ({ ...a, name: 'Renamed meanwhile', spaces: ['Rainy day'] })), commitDraft(store, { record, draft: first, workFile })]);
+    expect(store.account('bank')).toMatchObject({ name: 'Renamed meanwhile', spaces: ['Rainy day', 'Holiday'] });
+
+    await store.setAccounts([bank, { ...bank, id: 'other', name: 'Other' }]);
+    const second = { ...record, id: 'imp_20260930_120000_ab13' };
+    const into = draft();
+    into.sections[0]!.target = { mode: 'existing', accountId: 'other' };
+    const [, done] = await Promise.allSettled([store.deleteAccount('other'), commitDraft(store, { record: second, draft: into, workFile })]);
+    expect(done).toMatchObject({ status: 'rejected', reason: { status: 409, message: 'Account "Other" no longer exists' } });
+    expect(store.account('other')).toBeUndefined();
+    expect(store.transactions('other')).toEqual([]);
+  });
+
+  describe('of two accounts, the second changed while it is recorded', () => {
+    const NEW = { mode: 'new' as const, account: { id: 'fresh', name: 'Fresh', type: 'savings' as const, currency: 'GBP', institutionName: 'Example Fresh Bank' } };
+    /** A Space learnt for the first account, a payment for the second. */
+    const two = async (third = false) => {
+      await store.setAccounts([bank, { ...bank, id: 'other', name: 'Other' }]);
+      const draft = buildDraft(screen, { store, document: record.document, hintAccountId: 'bank', uploadedOn: '2026-09-30' });
+      const [section] = draft.sections;
+      draft.sections.push({ ...structuredClone(section!), key: 'second', target: { mode: 'existing', accountId: 'other' } });
+      if (third) draft.sections.push({ ...structuredClone(section!), key: 'third', target: NEW });
+      return draft;
+    };
+    const nothingRecorded = () => {
+      expect(store.account('bank')!.spaces).toBeUndefined();
+      expect(store.transactions()).toEqual([]);
+      expect(store.imports).toEqual([]);
+      expect(store.account('fresh')).toBeUndefined();
+      expect(store.institutions.map((i) => i.name)).not.toContain('Example Fresh Bank');
+    };
+
+    it('records nothing when it is deleted', async () => {
+      const draft = await two(true);
+      const [, done] = await Promise.allSettled([store.deleteAccount('other'), commitDraft(store, { record, draft, workFile })]);
+      expect(done).toMatchObject({ status: 'rejected', reason: { status: 409, message: 'Account "Other" no longer exists' } });
+      expect(store.account('other')).toBeUndefined();
+      nothingRecorded();
+    });
+
+    it('records nothing when it is deleted and learns nothing itself', async () => {
+      const draft = await two();
+      for (const t of draft.sections[1]!.transactions) t.include = true;
+      const [, done] = await Promise.allSettled([store.deleteAccount('other'), commitDraft(store, { record, draft, workFile })]);
+      expect(done).toMatchObject({ status: 'rejected', reason: { status: 409 } });
+      nothingRecorded();
+    });
+
+    it('records nothing when it is not the account its rows were read for any more', async () => {
+      const draft = await two(true);
+      const [, done] = await Promise.allSettled([store.updateAccount('other', (a) => ({ ...a, currency: 'EUR' })), commitDraft(store, { record, draft, workFile })]);
+      expect(done).toMatchObject({ status: 'rejected', reason: { status: 409 } });
+      expect(store.account('other')).toMatchObject({ currency: 'EUR' });
+      expect(store.account('other')!.spaces).toBeUndefined();
+      nothingRecorded();
+    });
+
+    it('keeps any other edit of it, and records both', async () => {
+      const draft = await two(true);
+      await Promise.all([store.updateAccount('other', (a) => ({ ...a, name: 'Renamed meanwhile' })), commitDraft(store, { record, draft, workFile })]);
+      expect(store.account('bank')!.spaces).toEqual(['Holiday']);
+      expect(store.account('other')).toMatchObject({ name: 'Renamed meanwhile', spaces: ['Holiday'] });
+      expect(store.account('fresh')).toMatchObject({ name: 'Fresh' });
+      expect(store.institutions.map((i) => i.name)).toContain('Example Fresh Bank');
+    });
+
+    it('does not let it be deleted between its accounts and its rows, only after', async () => {
+      const draft = await two();
+      const add = store.addTransactions.bind(store);
+      let refused: unknown;
+      vi.spyOn(store, 'addTransactions').mockImplementationOnce(async (...args) => {
+        refused = await store.deleteAccount('other').catch((e: unknown) => e);
+        return add(...args);
+      });
+      await commitDraft(store, { record, draft, workFile });
+      expect(refused).toMatchObject({ status: 409, message: 'Other is being recorded to: try again in a moment.' });
+      expect(store.transactions('other')).toHaveLength(1);
+      await store.deleteTransactions(store.transactions('other').map((t) => t.id), 'test');
+      await store.deleteAccount('other').catch((e: unknown) => expect((e as Error).message).not.toContain('being recorded to'));
+    });
   });
 
   it('records one you tick all the same', async () => {

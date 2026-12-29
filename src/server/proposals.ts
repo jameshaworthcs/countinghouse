@@ -42,7 +42,7 @@ import { categoriseInputOf, categoriserFor, ruleCatches } from './categoriser';
 import { nextPayee } from './enrich';
 import { atomicWrite, Mutex, nowAfter, nowISO } from './fsutil';
 import { balanceId, filingId, proposalId, termsId, transferGroupId } from './ids';
-import { bookRuleAccountProblems, StoreError, type DecidedProposalSummary, type Store } from './store';
+import { bookRuleAccountProblems, sameKindOfAccount, StoreError, type DecidedProposalSummary, type Store } from './store';
 
 /** Days apart the two rows of a proposed transfer may be: a card payment can take a few days. */
 const LINK_DAYS = 10;
@@ -1287,6 +1287,7 @@ export class ProposalService extends EventEmitter {
    * data already says all of closes as already done instead.
    */
   apply(id: string, leaveOut: string[] = []): Promise<ProposalDecision> {
+    const hold = new Set<string>();
     return this.lock.run(async () => {
       const p = this.requirePending(id);
       const skip = new Set(leaveOut.filter((key) => p.changes.some((c) => c.key === key)));
@@ -1310,15 +1311,43 @@ export class ProposalService extends EventEmitter {
 
       // One message for every write, so the data's history shows the proposal as one commit.
       const message = `proposal: ${p.title} (${doing.length} change${doing.length === 1 ? '' : 's'} applied)`;
-      // Set aside first, before any other write can come between the check and it.
+      // Accounts and set aside first, in one write: one changed or deleted since the check stops the apply
+      // here, before any of it is written, rather than being overwritten or brought back.
       const earmarksBefore = outcome.earmarks !== undefined ? this.store.earmarks : undefined;
-      if (outcome.earmarks !== undefined) {
-        const next = outcome.earmarks;
-        await this.store.updateEarmarks((current) => {
-          if (current !== earmarksSeen) throw new StoreError('Set aside changed while this was being applied: open the proposal again and apply it.', 409);
-          return next ? { ...next, updatedAt: nowISO() } : null;
-        }, message);
-      }
+      const setAside = outcome.earmarks;
+      // Those the rest of it is recorded to must be there too, as they were checked, and stay so until it is.
+      const named = [...outcome.balances, ...outcome.terms.values(), ...outcome.agreements.values(), ...outcome.touchedRows.values()].map((x) => x.accountId);
+      for (const accountId of [...named, ...[...outcome.moves.values()].map((m) => m.to), ...[...outcome.jobs.values()].map((x) => x.pensionAccountId), ...outcome.accounts.keys()]) if (accountId && (outcome.accounts.has(accountId) || this.store.account(accountId))) hold.add(accountId);
+      const checked = new Map([...hold].map((accountId) => [accountId, (this.store.account(accountId) ?? outcome.accounts.get(accountId))!]));
+      await this.store.updateAccounts(
+        (current) => {
+          const now = new Map(current.map((a) => [a.id, a]));
+          for (const [accountId, seen] of checked) {
+            const isNew = outcome.accounts.has(accountId) && !outcome.touchedAccounts.has(accountId);
+            if (isNew && now.has(accountId)) throw new StoreError(`An account ${accountId} was added while this was being applied: open the proposal again.`, 409);
+            if (isNew) continue;
+            const there = now.get(accountId);
+            if (!there) throw new StoreError(`${seen.name} is no longer in your data: open the proposal again.`, 409);
+            if (!sameKindOfAccount(there, seen)) throw new StoreError(`${there.name} changed while this was being applied: open the proposal again and apply it.`, 409);
+          }
+          for (const [accountId, seen] of outcome.touchedAccounts) {
+            const there = now.get(accountId);
+            if (JSON.stringify(there) !== JSON.stringify(seen)) throw new StoreError(`${there?.name ?? seen.name} changed while this was being applied: open the proposal again and apply it.`, 409);
+          }
+          return [...outcome.accounts.values()];
+        },
+        message,
+        {
+          hold,
+          earmarks:
+            setAside === undefined
+              ? undefined
+              : (current) => {
+                  if (current !== earmarksSeen) throw new StoreError('Set aside changed while this was being applied: open the proposal again and apply it.', 409);
+                  return setAside ? { ...setAside, updatedAt: nowISO() } : null;
+                },
+        },
+      );
       // Categories first, then rules: the rows after them use both.
       if (outcome.categories) await this.store.setCategories(outcome.categories, message);
       const personalRules = outcome.rules.filter((r) => !r.match.company);
@@ -1329,7 +1358,6 @@ export class ProposalService extends EventEmitter {
       }
       if (outcome.patches.size) await this.store.updateTransactions([...outcome.patches].map(([tid, patch]) => ({ id: tid, patch })), message);
       if (outcome.removed.size) await this.store.deleteTransactions([...outcome.removed.keys()], message);
-      for (const account of outcome.accounts.values()) await this.store.upsertAccount(account, message);
       for (const company of outcome.companies.values()) await this.store.upsertCompany(company, message);
       // Books, on each company as it is now: a filing recorded since the check is kept, and books
       // changed since (by you, or another proposal) stop the apply rather than being overwritten.
@@ -1384,7 +1412,7 @@ export class ProposalService extends EventEmitter {
       // Another proposal it has left with nothing to do closes now, in a commit of its own.
       const alsoDone = await this.sweep();
       return { ...this.view(decided), ...(alsoDone.length ? { alsoDone: alsoDone.map(({ id: doneId, title }) => ({ id: doneId, title })) } : {}) };
-    });
+    }).finally(() => this.store.releaseAccounts(hold));
   }
 
   dismiss(id: string, reason?: string): Promise<ProposalDecision> {
