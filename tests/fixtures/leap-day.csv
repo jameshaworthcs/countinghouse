@@ -1,0 +1,3 @@
+Action,Time (UTC),ISIN,Ticker,Name,Notes,ID,No. of shares,Price / share,Currency (Price / share),Exchange rate,Result,Currency (Result),Total,Currency (Total),Withholding tax,Currency (Withholding tax),Stamp duty reserve tax,Currency (Stamp duty reserve tax),Currency conversion fee,Currency (Currency conversion fee)
+Deposit,2024-02-29 23:30:00+00:00,,,,Transaction ID: aaaa-1111,dep-1,,,,,,,250.00,GBP,,,,,,
+Deposit,2025-02-29 23:30:00+00:00,,,,Transaction ID: aaaa-1111,dep-2,,,,,,,250.00,GBP,,,,,,

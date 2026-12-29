@@ -220,6 +220,12 @@ describe('CSV bank formats', () => {
     expect(acc!.transactions[1]!.description).toBe('Market buy · Vanguard FTSE All-World');
   });
 
+  it('reports an impossible leap day before converting UTC timestamps to UK dates', () => {
+    const { result } = parseCsvFixture('leap-day.csv');
+    expect(result.extraction.accounts[0]!.transactions.map((t) => t.date)).toEqual(['2024-02-29']);
+    expect(result.extraction.notes).toContain('Row 3: no readable date ("2025-02-29 23:30:00+00:00"), skipped');
+  });
+
   it('Trading 212 (UTC layout): UK dates, cash moved, a stock split at nothing, no account type', () => {
     const { match, result } = parseCsvFixture('trading212-utc.csv');
     expect(match.profile.id).toBe('trading-212-utc');
