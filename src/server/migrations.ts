@@ -12,6 +12,7 @@
 
 import { access, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { today } from '../shared/dates';
 import { isNiNumber, withoutNiNumbers } from '../shared/privacy';
 import { atomicWrite, nowISO, shortHash } from './fsutil';
@@ -49,6 +50,20 @@ export interface Migration {
   run(ctx: MigrationContext): Promise<void>;
 }
 
+/** Whether a JSONL line holds this record, whatever day it was written. A line that cannot be read holds none. */
+function sameButForDates(line: string, record: Record<string, unknown>): boolean {
+  if (!line.trim()) return false;
+  try {
+    const { asOf, createdAt } = record;
+    return isDeepStrictEqual({ ...(JSON.parse(line) as Record<string, unknown>), asOf, createdAt }, record);
+  } catch {
+    return false;
+  }
+}
+
+/** JSONL text with a record added on a line of its own, though its last line may not have been ended. */
+const withLine = (text: string, record: unknown): string => `${text}${text && !text.endsWith('\n') ? '\n' : ''}${JSON.stringify(record)}\n`;
+
 /**
  * Registered migrations, oldest first. A backfill from raw rows would look like:
  *
@@ -65,8 +80,6 @@ export const MIGRATIONS: Migration[] = [
       const profile = (await ctx.readJson('profile.json')) as Record<string, unknown> | undefined;
       if (profile && 'assumedRealReturn' in profile) {
         const real = profile.assumedRealReturn;
-        delete profile.assumedRealReturn;
-        await ctx.writeJson('profile.json', profile);
         // 4% was the default. A different value was the owner's choice, so it stays theirs, as a
         // global expected-return override (nominal, at the 2% inflation the old model implied).
         if (typeof real === 'number' && Math.abs(real - 0.04) > 1e-9) {
@@ -86,9 +99,13 @@ export const MIGRATIONS: Migration[] = [
             createdAt: nowISO(),
           };
           const existing = (await ctx.exists('assumptions.jsonl')) ? await readFile(path.join(ctx.dataDir, 'assumptions.jsonl'), 'utf8') : '';
-          await ctx.writeText('assumptions.jsonl', `${existing}${JSON.stringify(record)}\n`);
+          // Already there when an earlier run stopped before the profile was saved: the record itself, not one that names it.
+          if (!existing.split('\n').some((line) => sameButForDates(line, record))) await ctx.writeText('assumptions.jsonl', withLine(existing, record));
           ctx.log(`[migrate] kept your ${(real * 100).toFixed(1)}% real return as a global expected-return override`);
         }
+        // Taken out of the profile only once it is kept, so a run that stops between the two loses nothing.
+        delete profile.assumedRealReturn;
+        await ctx.writeJson('profile.json', profile);
       }
       for (const f of ['assumptions.jsonl', 'research.jsonl', 'insights.jsonl', 'context.jsonl', 'notes.jsonl']) {
         if (!(await ctx.exists(f))) await ctx.writeText(f, '');
@@ -485,28 +502,32 @@ export const MIGRATIONS: Migration[] = [
       const typeOf = new Map(accounts.map((a) => [a.id, a.type]));
       const lines = (await ctx.exists('terms.jsonl')) ? (await readFile(path.join(ctx.dataDir, 'terms.jsonl'), 'utf8')).split('\n').filter((l) => l.trim()) : [];
       const terms = lines.map((l) => JSON.parse(l) as Terms);
-      let moved = 0;
-      const kept: string[] = [];
-      await ctx.mapJsonl('balances', (b) => {
-        if (!('creditLimit' in b) && !('interestRate' in b)) return null;
-        const { creditLimit, interestRate, ...rest } = b;
+      const has = (b: Record<string, unknown>) => 'creditLimit' in b || 'interestRate' in b;
+      const recordOf = ({ creditLimit, interestRate, ...b }: Record<string, unknown>): Terms | undefined => {
         const accountId = String(b.accountId);
         const asOf = String(b.date);
         const source = (b.source ?? {}) as Terms['source'];
         const content = termsOfReading({ creditLimit: typeof creditLimit === 'number' ? creditLimit : undefined, interestRate: typeof interestRate === 'number' ? interestRate : undefined }, typeOf.get(accountId) ?? 'current');
         const id = termsId(accountId, asOf, source);
-        const record = content ? TermsSchema.safeParse({ id, accountId, asOf, ...content, source, createdAt: typeof b.createdAt === 'string' ? b.createdAt : nowISO() }) : undefined;
+        return content ? TermsSchema.safeParse({ id, accountId, asOf, ...content, source, createdAt: typeof b.createdAt === 'string' ? b.createdAt : nowISO() }).data : undefined;
+      };
+      const kept: string[] = [];
+      await ctx.mapJsonl('balances', (b) => {
+        if (!has(b)) return null;
+        const record = recordOf(b);
         // What cannot be made a terms record stays where it is, for you to see.
-        if (!record?.success) {
-          kept.push(`${accountId} ${asOf}`);
-          return null;
-        }
+        if (!record) kept.push(`${String(b.accountId)} ${String(b.date)}`);
         // The same terms from two balances of one day (a statement and a screenshot) are kept once.
-        if (!terms.some((t) => t.id === id || (t.accountId === accountId && t.asOf === asOf && sameTerms(t, record.data)))) terms.push(record.data);
-        moved++;
-        return rest;
+        else if (!terms.some((t) => t.id === record.id || (t.accountId === record.accountId && t.asOf === record.asOf && sameTerms(t, record)))) terms.push(record);
+        return null;
       });
       await ctx.writeText('terms.jsonl', terms.length ? `${terms.map((t) => JSON.stringify(t)).join('\n')}\n` : '');
+      // Taken off the balances only once the terms are saved, so a run that stops between the two loses nothing.
+      const moved = await ctx.mapJsonl('balances', (b) => {
+        if (!has(b) || !recordOf(b)) return null;
+        const { creditLimit: _limit, interestRate: _rate, ...rest } = b;
+        return rest;
+      });
       ctx.log(`[migrate] the credit limit or rate on ${moved} balance${moved === 1 ? '' : 's'} kept as ${terms.length} terms record${terms.length === 1 ? '' : 's'}`);
       if (kept.length) ctx.log(`[migrate] a limit or rate that could not be kept as terms, left on its balance: ${kept.join(', ')}`);
     },
