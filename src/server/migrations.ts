@@ -325,7 +325,7 @@ export const MIGRATIONS: Migration[] = [
       const idOf = new Map<string, string>();
       const taken = new Set<string>();
       const slug = (name: string) => {
-        const base = name.toLowerCase().replace(/\b(ltd|limited|plc|llp)\b\.?/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'job';
+        const base = name.toLowerCase().replace(/\b(ltd|limited|plc|llp)\b\.?/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48).replace(/-$/, '') || 'job';
         let id = base;
         for (let i = 2; taken.has(id); i++) id = `${base}-${i}`;
         taken.add(id);

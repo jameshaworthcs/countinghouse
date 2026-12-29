@@ -430,6 +430,27 @@ describe('format v5 migration', () => {
     }
   });
 
+  it('gives an employer with a long name an id that can be read back', async () => {
+    const data = await mkdtemp(path.join(os.tmpdir(), 'finance-v5-long-'));
+    // Reduced to an id, the 48th character of each is the hyphen before "Services".
+    const long = 'Example Regional Community Transport Partnership';
+    try {
+      await writeFile(path.join(data, 'meta.json'), JSON.stringify({ format: 'finance-data', version: 4, baseCurrency: 'GBP', createdAt: stamp }));
+      const names = ['Example Regional Community Transport and Repair Services Ltd', 'Example Regional Community Transport and Repair Schools Ltd', long];
+      const figures = names.map((payer, i) => ({ id: `fig_${String(i).padStart(16, '0')}`, kind: 'gross_pay', label: 'Pay', payer, amount: 100, currency: 'GBP', taxYear: '2025/26', source: {}, createdAt: stamp }));
+      await writeFile(path.join(data, 'figures.jsonl'), figures.map((f) => JSON.stringify(f)).join('\n'));
+      await runMigrations(data, () => undefined);
+      const store = await Store.open(data);
+      store.stopWatching();
+      expect(store.issues.filter((i) => i.severity === 'error')).toEqual([]);
+      expect(store.employments.map((e) => e.employer)).toEqual(names);
+      expect(store.employments.map((e) => e.id)).toEqual(['example-regional-community-transport-and-repair', 'example-regional-community-transport-and-repair-2', 'example-regional-community-transport-partnership']);
+      expect(store.figures.map((f) => f.employmentId)).toEqual(store.employments.map((e) => e.id));
+    } finally {
+      await rm(data, { recursive: true, force: true });
+    }
+  });
+
   it('keeps jobs and pay lags if the v4 upgrade restarts before the version was saved', async () => {
     const data = await mkdtemp(path.join(os.tmpdir(), 'finance-v5-retry-'));
     try {
