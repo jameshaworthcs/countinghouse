@@ -402,6 +402,7 @@ export function dataRoutes(ctx: AppContext): Hono {
       ...(institutionId ? { institutionId } : {}),
       ...(body.last4 ? { last4: body.last4 } : {}),
       ...(body.openedOn ? { openedOn: body.openedOn } : {}),
+      ...(body.spaces?.length ? { spaces: body.spaces } : {}),
       ...(body.notes ? { notes: body.notes } : {}),
       ...(body.pension ? { pension: body.pension } : {}),
       ...(body.flexibleIsa !== undefined ? { flexibleIsa: body.flexibleIsa } : {}),

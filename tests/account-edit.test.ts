@@ -59,6 +59,13 @@ describe('a change sent for part of a record', () => {
     expect(app.ctx.store.account('euro')).toMatchObject({ currency: 'EUR' });
   });
 
+  it('keeps the Spaces given for a new account, as it does when one is edited', async () => {
+    expect(await send('POST', '/accounts', { id: 'bank', name: 'Example bank', type: 'current', spaces: ['Holiday', 'Rainy day'] })).toMatchObject({ spaces: ['Holiday', 'Rainy day'] });
+    expect(app.ctx.store.account('bank')).toMatchObject({ spaces: ['Holiday', 'Rainy day'] });
+    // None given is none kept.
+    expect(await send('POST', '/accounts', { id: 'plain', name: 'Example plain', type: 'current', spaces: [] })).not.toHaveProperty('spaces');
+  });
+
   it('clears an account’s notes, provider and pension details sent as null, and keeps the rest', async () => {
     await send('POST', '/accounts', { id: 'work', name: 'Example pension', type: 'workplace_pension', institutionName: 'Example Pensions', last4: '1234', notes: 'old', pension: { employer: 'Example Ltd', method: 'net_pay' } });
     const cleared = (await send('PATCH', '/accounts/work', { notes: null, institutionId: null, pension: null })) as Account;
