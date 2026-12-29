@@ -258,6 +258,33 @@ describe('an agent proposes, the owner decides', () => {
     expect(decided.balances.bal_00000000000000d1!.accountId).toBe('fixed');
   });
 
+  it('every terms record its document gave a moved balance’s account goes with it, beside what the other account has', async () => {
+    const { store } = app.ctx;
+    await store.setAccounts([...store.accounts, acct('access', 'savings', { openedOn: '2026-02-04' })]);
+    await store.addTransactions([tx('access', '2026-02-04', 120, 'Interest Added', { balanceAfter: 10620.5 }), tx('access', '2026-03-05', -10000, 'Withdrawal', { balanceAfter: 620.5 })], 'test: the easy-access account');
+    const letter = { importId: 'imp_20260301_090000_0001' };
+    const day = '2026-02-04';
+    // Two readings of its balance, moved together, and a limit and a rate from the one letter and day.
+    const ids = ['bal_00000000000000f1', 'bal_00000000000000f2'];
+    await store.addBalances(ids.map((id) => ({ id, accountId: 'fixed', date: day, balance: 10620.5, currency: 'GBP', kind: 'statement' as const, source: letter, createdAt: stamp })), 'test: balances');
+    const record = (accountId: string, id: string, says: { limit?: number; rate?: number }) => ({ id, accountId, asOf: day, rates: says.rate === undefined ? [] : [{ applies: 'interest' as const, rate: says.rate, basis: 'AER' as const }], ...(says.limit !== undefined ? { limit: says.limit } : {}), source: letter, createdAt: stamp });
+    const there = record('access', termsId('access', day, letter), { limit: 900 });
+    await store.upsertRecords('terms', [record('fixed', termsId('fixed', day, letter), { limit: 500 }), record('fixed', 'trm_00000000000000f1', { rate: 2.1 }), record('fixed', 'trm_00000000000000f2', { limit: 900 }), there], 'test: terms');
+
+    const res = await propose({ title: 'The maturity balance', summary: 'A test.', changes: ids.map((balance, i) => ({ key: `move-${i}`, kind: 'move_balance', balance, to: 'access', why: 'The maturity letter names the easy-access account.' })) });
+    expect(res.status).toBe(201);
+    const view = (await res.json()) as ProposalView;
+    // The rate shown with the balance is the reading's, whichever record has it.
+    expect.soft(view.balances[ids[0]!]).toMatchObject({ interestRate: 2.1 });
+    expect((await owner(`/api/proposals/${view.proposal.id}/apply`)).status).toBe(200);
+    expect(store.terms('fixed')).toEqual([]);
+    const moved = store.terms('access');
+    // Each once: the £900 that both accounts had is one record, as it was.
+    expect(moved.map((t) => [t.limit ?? null, t.rates.map((r) => r.rate)])).toEqual([[900, []], [500, []], [null, [2.1]]]);
+    expect(moved[0]).toEqual(there);
+    expect(new Set(moved.map((t) => t.id)).size).toBe(3);
+  });
+
   it('a balance that fits where it is is not moved', async () => {
     const { store } = app.ctx;
     await store.setAccounts([...store.accounts, acct('access', 'savings')]);

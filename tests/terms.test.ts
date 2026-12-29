@@ -91,6 +91,62 @@ describe('format v7 migration', () => {
     expect(clean[0]).toMatchObject([{ accountId: 'card', limit: 500 }, { accountId: 'card', limit: 1600 }, { accountId: 'saver', rates: [{ rate: 4.25 }] }]);
     for (const file of files) expect.soft(await upgrade(file), file).toEqual(clean);
   });
+
+  it('keeps what every balance of one document and day says, each under an id of its own, whatever is already there', async () => {
+    const importId = 'imp_20251002_090000_0001';
+    const source = { importId, documentId: 'doc_00000000000000c1' };
+    const upgrade = async (balances: Record<string, unknown>[], already: Terms[] = [], stop = false) => {
+      const data = await mkdtemp(path.join(os.tmpdir(), 'finance-v7-same-day-'));
+      try {
+        await mkdir(path.join(data, 'balances'));
+        await writeFile(path.join(data, 'meta.json'), JSON.stringify({ format: 'finance-data', version: 6, baseCurrency: 'GBP', createdAt: stamp }));
+        await writeFile(path.join(data, 'accounts.json'), JSON.stringify({ accounts: [acct('card', 'credit_card')] }));
+        await writeFile(path.join(data, 'balances', 'card.jsonl'), balances.map((extra, i) => JSON.stringify({ id: `bal_00000000000000c${i}`, accountId: 'card', date: '2025-10-02', balance: -100 - i, currency: 'GBP', kind: 'statement', source, createdAt: stamp, ...extra })).join('\n'));
+        if (already.length) await writeFile(path.join(data, 'terms.jsonl'), already.map((t) => JSON.stringify(t)).join('\n'));
+        if (stop) {
+          const write = fsutil.atomicWrite;
+          const spy = vi.spyOn(fsutil, 'atomicWrite').mockImplementation(async (file, content, mode) => {
+            await write(file, content, mode);
+            if (path.basename(file) === 'terms.jsonl') throw new Error('interrupted');
+          });
+          try {
+            await expect(runMigrations(data, () => undefined)).rejects.toThrow('interrupted');
+          } finally {
+            spy.mockRestore();
+          }
+        }
+        await runMigrations(data, () => undefined);
+        expect(await readFile(path.join(data, 'balances', 'card.jsonl'), 'utf8')).not.toMatch(/creditLimit|interestRate/);
+        const store = await Store.open(data);
+        try {
+          expect(store.issues).toEqual([]);
+          return { terms: store.terms('card'), view: termsView(store, 'card', '2025-10-03') };
+        } finally {
+          store.stopWatching();
+        }
+      } finally {
+        await rm(data, { recursive: true, force: true, maxRetries: 5 });
+      }
+    };
+    const said = (list: Terms[]) => list.map((t) => [t.limit ?? null, t.rates.map((r) => r.rate)]);
+
+    // One balance gives the limit, the next the rate, another a different limit: a fourth says the first again.
+    const balances = [{ creditLimit: 500 }, { interestRate: 41.208 }, { creditLimit: 750 }, { creditLimit: 500 }];
+    const { terms: kept, view } = await upgrade(balances);
+    expect.soft(said(kept)).toEqual([[500, []], [null, [41.208]], [750, []]]);
+    expect.soft(view).toMatchObject({ limit: { value: 750 }, rates: { rates: [{ rate: 41.208 }] } });
+    expect(new Set(kept.map((t) => t.id)).size).toBe(kept.length);
+    // The first has the id the document's terms have everywhere else.
+    expect(kept[0]!.id).toBe(termsId('card', '2025-10-02', source));
+    // Stopped once the terms are saved and run again, each is still kept once.
+    expect.soft((await upgrade(balances, [], true)).terms).toEqual(kept);
+
+    // Terms already there under that id that say something else are left as they are, beside the balance's.
+    const there: Terms = { id: termsId('card', '2025-10-02', source), accountId: 'card', asOf: '2025-10-02', rates: [], limit: 900, source, createdAt: stamp };
+    const beside = await upgrade([{ creditLimit: 500 }], [there]);
+    expect.soft(said(beside.terms)).toEqual([[900, []], [500, []]]);
+    expect(beside.terms[0]).toEqual(there);
+  });
 });
 
 describe('terms from a statement', () => {

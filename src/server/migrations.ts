@@ -518,7 +518,11 @@ export const MIGRATIONS: Migration[] = [
         // What cannot be made a terms record stays where it is, for you to see.
         if (!record) kept.push(`${String(b.accountId)} ${String(b.date)}`);
         // The same terms from two balances of one day (a statement and a screenshot) are kept once.
-        else if (!terms.some((t) => t.id === record.id || (t.accountId === record.accountId && t.asOf === record.asOf && sameTerms(t, record)))) terms.push(record);
+        else if (!terms.some((t) => t.accountId === record.accountId && t.asOf === record.asOf && sameTerms(t, record))) {
+          // Two balances of one document and day have one id between them: what the second says of its own takes another.
+          for (let n = 2; terms.some((t) => t.id === record.id); n++) record.id = termsId(record.accountId, record.asOf, { documentId: `${record.source.documentId ?? record.source.importId ?? 'yours'}|${n}` });
+          terms.push(record);
+        }
         return null;
       });
       await ctx.writeText('terms.jsonl', terms.length ? `${terms.map((t) => JSON.stringify(t)).join('\n')}\n` : '');
