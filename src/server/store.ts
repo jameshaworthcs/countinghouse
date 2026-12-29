@@ -4,6 +4,8 @@
 //  - Every write goes through the schemas (validation + canonical key order) and is atomic.
 //  - A record that fails validation on load is never lost: it is quarantined and written back
 //    verbatim alongside the valid records, and reported as a data issue until fixed.
+//  - A file that cannot be read as a whole is never written over: a change to it is refused until
+//    it is put right.
 //  - Edits made to the files outside the app (by hand, git checkout, Claude Code) are picked up
 //    automatically by a file watcher.
 
@@ -317,6 +319,8 @@ export class Store extends EventEmitter {
   private linkedBy = new Map<string, string[]>();
   /** Raw lines / items that failed validation, keyed by relative file path. */
   private quarantine = new Map<string, unknown[]>();
+  /** Files whose contents could not be read as a whole, by relative path: nothing of them is in the state. */
+  private unreadable = new Set<string>();
   /** Hash of the last content this process wrote, per relative path. */
   private selfWrites = new Map<string, string>();
   private watcher?: FSWatcher | undefined;
@@ -398,6 +402,7 @@ export class Store extends EventEmitter {
     const next = emptyState();
     const issues: DataIssue[] = [];
     const quarantine = new Map<string, unknown[]>();
+    const unreadable = new Set<string>();
 
     const readJson = async (rel: string): Promise<unknown> => {
       const text = await readTextIfExists(this.abs(rel));
@@ -406,6 +411,8 @@ export class Store extends EventEmitter {
         return JSON.parse(text) as unknown;
       } catch (err) {
         issues.push({ file: rel, severity: 'error', message: `Not valid JSON: ${(err as Error).message}` });
+        // An empty file has nothing in it to lose.
+        if (text.trim()) unreadable.add(rel);
         return undefined;
       }
     };
@@ -416,6 +423,7 @@ export class Store extends EventEmitter {
       const parsed = schema.safeParse(raw);
       if (parsed.success) return parsed.data;
       issues.push({ file: rel, severity: 'error', message: formatZodError(parsed.error) });
+      unreadable.add(rel);
       return fallback;
     };
 
@@ -426,9 +434,10 @@ export class Store extends EventEmitter {
     const loadArray = async <T>(rel: string, key: string, schema: z.ZodType<T>): Promise<T[]> => {
       const raw = await readJson(rel);
       if (raw === undefined) return [];
-      const items = Array.isArray(raw) ? raw : (raw as Record<string, unknown>)[key];
+      const items = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? (raw as Record<string, unknown>)[key] : undefined;
       if (!Array.isArray(items)) {
         issues.push({ file: rel, severity: 'error', message: `Expected an object with a "${key}" array` });
+        unreadable.add(rel);
         return [];
       }
       const out: T[] = [];
@@ -625,6 +634,9 @@ export class Store extends EventEmitter {
     this.indexLinks();
     this.issues = issues;
     this.quarantine = quarantine;
+    this.unreadable = unreadable;
+    // Put right by going back to exactly what the app last wrote, such a file must still be read again.
+    for (const rel of unreadable) this.selfWrites.delete(rel);
     this.version++;
     this.emit('reload');
   }
@@ -662,7 +674,8 @@ export class Store extends EventEmitter {
       const hash = text === null ? 'deleted' : sha256(text);
       if (this.selfWrites.get(rel) !== hash) {
         external = true;
-        break;
+        // What is there now is not the app's: if the edit is undone, back to what the app wrote, that is a change too.
+        this.selfWrites.delete(rel);
       }
     }
     if (!external) return;
@@ -675,7 +688,13 @@ export class Store extends EventEmitter {
 
   // ─── Low-level writes ───────────────────────────────────────────────────────────────────────
 
+  /** The state has nothing of a file that could not be read, so writing it would lose all that is in it. */
+  private refuseUnreadable(rel: string): void {
+    if (this.unreadable.has(rel)) throw new StoreError(`${rel} cannot be read, so nothing is saved over it. Put it right first: Settings → Data health says what is wrong.`, 409);
+  }
+
   private async writeText(rel: string, text: string): Promise<void> {
+    this.refuseUnreadable(rel);
     this.selfWrites.set(rel, sha256(text));
     await atomicWrite(this.abs(rel), text);
   }
@@ -1122,6 +1141,7 @@ export class Store extends EventEmitter {
       if (e) this.refuseCompanyAccounts(named(e).filter((id) => !was.has(id)), 'Money set aside');
       if (e) await this.writeJson('earmarks.json', e);
       else {
+        this.refuseUnreadable('earmarks.json');
         this.selfWrites.set('earmarks.json', 'deleted');
         await rm(this.abs('earmarks.json'), { force: true });
       }
