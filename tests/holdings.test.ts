@@ -78,6 +78,32 @@ describe('an export with no asset classes', () => {
   });
 });
 
+describe('an export with a column headed “Holding”', () => {
+  const held = (text: string) => parseHoldingsCsv(readCsvRows(text).rows, 'export.csv')?.accounts[0]!.holdings.map((h) => [h.name, h.units, h.value]);
+
+  it.each(['Quantity', 'Units', 'Shares'])('is what is held, when %s gives the units', (units) => {
+    expect(held(`Holding,${units},Price,Value\nExample Fund,10,2.50,25.00\n`)).toEqual([['Example Fund', 10, 25]]);
+    expect(held(`${units},Holding,Price,Value\n10,Example Fund,2.50,25.00\n`)).toEqual([['Example Fund', 10, 25]]);
+  });
+
+  it('is the units, when another column gives the name, whichever comes first', () => {
+    expect(held('Investment,Holding,Price,Value\nExample Fund,10,2.50,25.00\n')).toEqual([['Example Fund', 10, 25]]);
+    expect(held('Holding,Investment,Price,Value\n10,Example Fund,2.50,25.00\n')).toEqual([['Example Fund', 10, 25]]);
+  });
+
+  it.each(['Description', 'Security', 'Fund', 'Stock', 'Investment'])('is the name, when it holds names beside a %s column and nothing gives the units', (other) => {
+    expect(held(`Holding,${other},Price,Value\nExample Fund,Global Equity Acc,2.50,25.00\n3 Example Trust,Income,1.00,5.00\n`)).toEqual([['Example Fund', null, 25], ['3 Example Trust', null, 5]]);
+  });
+
+  it('is the units, though a row has none or is a total', () => {
+    expect(held('Holding,Investment,Price,Value\n"1,200.5",Example Fund,2.50,3001.25\n,Cash,,5.00\nTotal,,,3006.25\n')).toEqual([['Example Fund', 1200.5, 3001.25], ['Cash', null, 5]]);
+  });
+
+  it('is what is held, with no units, when it is the only one there', () => {
+    expect(held('Holding,Price,Value\nExample Fund,2.50,25.00\n')).toEqual([['Example Fund', null, 25]]);
+  });
+});
+
 describe('an export with no date in it', () => {
   const rows = () => readCsvRows(decodeText(readFileSync(path.join(import.meta.dirname, 'fixtures', 'ii-holdings.csv')))).rows;
   const draftFor = (fileName: string, lastModified?: string) => buildDraft(parseHoldingsCsv(rows(), fileName)!, { store, document: doc(fileName, lastModified), hintAccountId: 'isa', uploadedOn: '2026-09-30' });
