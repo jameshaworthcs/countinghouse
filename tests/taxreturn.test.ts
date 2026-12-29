@@ -13,9 +13,11 @@ import { figureId, transactionId } from '../src/server/ids';
 import { ProposalService } from '../src/server/proposals';
 import { Store } from '../src/server/store';
 import { requiredScope } from '../src/server/tokens';
+import type { SelfAssessmentResponse } from '../src/shared/api';
 import type { Account, Employment, Figure, ReturnEntry, Transaction } from '../src/shared/schema';
 import { computeTax } from '../src/shared/taxcalc';
 import { addDays, weekday } from '../src/shared/dates';
+import { sumMoney } from '../src/shared/money';
 import { childBenefitWeeks, taxYear, taxYearParams } from '../src/shared/uk';
 
 const stamp = '2026-01-01T00:00:00+00:00';
@@ -317,6 +319,23 @@ describe('setting a box or question', () => {
     expect((await put({ taxYear: '2025/26', key: 'q:property', value: false })).status).toBe(200);
     expect((await put({ taxYear: '2025/26', key: 'q:student-loan', value: 'plan9' })).status).toBe(400);
     expect((await put({ taxYear: '2025/26', key: 'q:student-loan', value: 'not-started' })).status).toBe(200);
+  });
+
+  it('exports a working that adds up: every step to the tax for the year, then to what is left to pay', async () => {
+    await app.ctx.store.addFigures([fig('gross_pay', 70000, 'Maple Studio Ltd', { label: 'P60', periodStart: '2025-04-06', periodEnd: '2026-04-05' })], 'test: a second job');
+    const entries = { 'q:child-benefit': true, 'TR5:CB1': 2200, 'q:student-loan': 'plan2', 'TR5:SL2': 900, 'q:refunded': true, 'TR6:1': 412.3, 'q:underpaid-in-code': true, 'SA110:7': 150, 'SA110:8': 80, 'owed:poa-made': 1000, 'SA102:job-oak:2': 1500 };
+    await app.ctx.store.setReturns([{ id: '2025-26', taxYear: '2025/26', entries: Object.fromEntries(Object.entries(entries).map(([k, value]) => [k, { value, updatedAt: stamp }])), updatedAt: stamp }], 'test: return');
+    const get = async (query: string) => app.app.request(`http://localhost/api/self-assessment?taxYear=2025/26${query}`, { headers: { host: 'localhost' } });
+    const c = ((await (await get('')).json()) as SelfAssessmentResponse).taxReturn!.calculation;
+    expect(c.hicbc).toBe(2200);
+    const steps = (await (await get('&format=csv')).text()).split('step,amount,rate,tax\n')[1]!.split('\n\n')[0]!.trim().split('\n');
+    const taxOf = (line: string) => Number(line.slice(line.lastIndexOf(',') + 1));
+    const total = steps.findIndex((l) => l.startsWith('Total tax for the year'));
+    const left = steps.findIndex((l) => l.startsWith('Left to pay for the year'));
+    expect(sumMoney(steps.slice(0, total).map(taxOf))).toBe(c.totalLiability);
+    expect(taxOf(steps[total]!)).toBe(c.totalLiability);
+    expect(sumMoney(steps.slice(total, left).map(taxOf))).toBe(c.balancing);
+    expect(taxOf(steps[left]!)).toBe(c.balancing);
   });
 
   it('is your session’s alone: no agent token may set one', () => {

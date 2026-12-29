@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { addDays, addMonths, startOfMonth, today } from '../../shared/dates';
+import { subMoney } from '../../shared/money';
 import { csvCell, type AppContext } from '../context';
 import { StoreError } from '../store';
 import { reportMonth, reportRange, reportYear } from './report-period';
@@ -73,9 +74,14 @@ export function analyticsRoutes(ctx: AppContext): Hono {
       lines.push('', 'step,amount,rate,tax');
       lines.push(['Total income', c.totalIncome, '', ''].map(String).map(esc).join(','));
       lines.push(['Personal allowance', -c.personalAllowance, '', ''].map(String).map(esc).join(','));
-      for (const l of [...c.lines, ...c.reducers, ...c.class4Lines, ...(c.capitalGains?.lines ?? []), ...(c.studentLoan?.lines ?? [])]) lines.push([l.label, l.amount, l.rate ?? '', l.tax ?? ''].map(String).map(esc).join(','));
+      const step = (l: { label: string; amount?: number; rate?: number; tax?: number }) => lines.push([l.label, l.amount ?? '', l.rate ?? '', l.tax ?? ''].map(String).map(esc).join(','));
+      // Every step the total and the balance are made of, so the tax column adds up to each.
+      for (const l of [...c.lines, ...c.reducers]) step(l);
+      if (c.hicbc) step({ label: 'High Income Child Benefit Charge', tax: c.hicbc });
+      for (const l of [...c.class4Lines, ...(c.capitalGains?.lines ?? []), ...(c.studentLoan?.lines ?? [])]) step(l);
+      if (c.studentLoan?.deducted) step({ label: 'Less student loan taken off your pay', tax: subMoney(c.studentLoan.payable, c.studentLoan.due) });
       lines.push(['Total tax for the year', '', '', c.totalLiability].map(String).map(esc).join(','));
-      lines.push(['Tax taken off at source', '', '', -c.deductedAtSource].map(String).map(esc).join(','));
+      for (const l of c.settling) step(l);
       lines.push(['Left to pay for the year', '', '', c.balancing].map(String).map(esc).join(','));
       if (!r.readiness.ready) lines.push('', esc(`Not ready: ${r.readiness.blockers.map((b) => b.text).join('; ')}`));
     } else {

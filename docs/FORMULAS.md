@@ -2433,6 +2433,11 @@ tax code after next when there is pay or a pension through PAYE, the return goes
 December and TR 6 box 2 is blank: then it leaves the January payment and the instalments' base (HMRC
 still decides whether the code can take it). The page shows both ways.
 
+The page's working and the CSV (`GET /api/self-assessment?format=csv`) give every step, so the tax
+column adds up to the tax for the year and, from there, to what is left to pay (`settling`, those that
+are not nil). What employers took off for a student loan is set against that loan's repayments only as
+far as they go, and shows as that much.
+
 **Checks**: the return's pay against Tax → Pay, its interest and dividends against Tax →
 Allowances, its tax band against Allowances' estimate, its tax on pay against HMRC's record of your
 payments, and its balance against HMRC's working out of the year, each where there is one.

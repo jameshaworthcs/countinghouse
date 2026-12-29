@@ -7,6 +7,7 @@ import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { ReturnBoxView, ReturnPageView, ReturnQuestion, ReturnTrace, TaxReturnView } from '../../shared/api';
 import { formatDate } from '../../shared/dates';
+import { subMoney } from '../../shared/money';
 import type { CalcLine } from '../../shared/taxcalc';
 import { api, useApiMutation } from '../lib/api';
 import { cn, plural } from '../lib/format';
@@ -519,11 +520,11 @@ function Working({ r }: { r: TaxReturnView }) {
             {c.studentLoan && (
               <>
                 {lines(c.studentLoan.lines)}
-                {c.studentLoan.deducted > 0 && <Row label="Less student loan taken off your pay" tax={-c.studentLoan.deducted} sub />}
+                {c.studentLoan.deducted > 0 && <Row label="Less student loan taken off your pay" tax={subMoney(c.studentLoan.payable, c.studentLoan.due)} sub />}
               </>
             )}
             <Row label="Total tax for the year" tax={c.totalLiability} strong />
-            <Row label="Less tax taken off at source" tax={-c.deductedAtSource} sub />
+            {c.settling.map((l) => <Row key={l.id} label={l.label} tax={l.tax} sub />)}
             <Row label={c.balancing < 0 ? 'Overpaid: to be repaid' : 'Left to pay for the year'} tax={c.balancing} strong />
           </tbody>
         </table>

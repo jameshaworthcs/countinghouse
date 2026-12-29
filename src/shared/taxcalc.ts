@@ -79,6 +79,13 @@ export interface CalcLine {
   tax?: number;
 }
 
+/** A step between the tax for the year and what is left to pay: what it adds (or, negative, takes off), in pounds. */
+export interface SettlingLine {
+  id: string;
+  label: string;
+  tax: number;
+}
+
 export interface TaxCalcResult {
   totalIncome: number;
   adjustedNetIncome: number;
@@ -118,6 +125,8 @@ export interface TaxCalcResult {
   deductedAtSource: number;
   /** SA110 box 7, added to what is due. */
   earlierYearsInCode: number;
+  /** The steps from `totalLiability` to `balancing`, adding up to it: tax taken off at source always, the rest when there is any. */
+  settling: SettlingLine[];
   /** What is left for the year once tax taken off, next year's code and payments on account made are counted (negative: overpaid). */
   balancing: number;
   /** A positive balance under the coding-out limit, which next year's tax code could collect. */
@@ -580,6 +589,13 @@ export function computeTax(input: TaxCalcInput): TaxCalcResult {
   const refunded = clamp0(minor(input.refundedInYear ?? 0));
   // The year's balance (c12.21 less c13.3): the liability and earlier years' tax, less tax taken off
   // and next year's code, plus tax HMRC refunded in the year, less payments on account made.
+  const settling: SettlingLine[] = [
+    { id: 'at-source', label: 'Less tax taken off at source', tax: major(-atSource) },
+    { id: 'earlier-years', label: 'Tax of earlier years your tax code collected', tax: major(earlier) },
+    { id: 'next-code', label: 'Less tax being collected through next year’s code', tax: major(-nextCode) },
+    { id: 'refunded', label: 'Tax HMRC refunded in the year', tax: major(refunded) },
+    { id: 'on-account', label: 'Less payments on account made', tax: major(-poaMade) },
+  ].filter((l) => l.id === 'at-source' || l.tax !== 0);
   const balancing = liability + earlier - atSource - nextCode + refunded - poaMade;
 
   // Paying through next year's tax code (c13.5–c13.8): the whole balance, when over nil and under the limit.
@@ -620,6 +636,7 @@ export function computeTax(input: TaxCalcInput): TaxCalcResult {
     totalLiability: major(liability),
     deductedAtSource: major(atSource),
     earlierYearsInCode: major(earlier),
+    settling,
     balancing: major(balancing),
     codable: major(codable),
     codedOut: major(codedOut),
