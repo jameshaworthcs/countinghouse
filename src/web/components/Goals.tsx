@@ -8,7 +8,7 @@ import { ACCOUNT_TYPE_META, slugify } from '../../shared/accounts';
 import type { GoalProgress, GoalsResponse } from '../../shared/api';
 import { formatMonth } from '../../shared/dates';
 import { GOAL_KINDS } from '../../shared/enums';
-import type { Goal } from '../../shared/schema';
+import type { Account, Goal } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money, pct } from '../lib/format';
@@ -124,6 +124,25 @@ function toDraft(g: Goal): Draft {
   return { id: g.id, name: g.name, kind: g.kind ?? 'savings', amount: g.targetAmount !== undefined ? String(g.targetAmount) : '', months: g.months !== undefined ? String(g.months) : '', price: g.propertyPrice !== undefined ? String(g.propertyPrice) : '', date: g.targetDate ?? '', accountIds: g.accountIds, notes: g.notes ?? '', createdAt: g.createdAt };
 }
 
+/**
+ * The accounts that can fund a goal, to tick, and any other it names already (one closed or deleted since),
+ * so that it can be unticked.
+ */
+export function GoalAccounts({ accounts, named, onChange }: { accounts: Account[]; named: string[]; onChange: (accountIds: string[]) => void }) {
+  const canFund = (a: Account) => a.status === 'open' && !ACCOUNT_TYPE_META[a.type].liability && a.type !== 'state_pension' && a.type !== 'db_pension';
+  const choices = [
+    ...accounts.filter((a) => canFund(a) || named.includes(a.id)).map((a) => ({ id: a.id, label: a.status === 'closed' ? `${a.name} (closed)` : a.name })),
+    ...named.filter((id) => !accounts.some((a) => a.id === id)).map((id) => ({ id, label: 'An account that is no longer here' })),
+  ];
+  return (
+    <div className="grid gap-1.5 sm:grid-cols-2">
+      {choices.map((c) => (
+        <Checkbox key={c.id} checked={named.includes(c.id)} onChange={(v) => onChange(v ? [...named, c.id] : named.filter((x) => x !== c.id))} label={<span className="text-[13px]">{c.label}</span>} />
+      ))}
+    </div>
+  );
+}
+
 function GoalEditor({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const { data } = useAppData();
   const toast = useToast();
@@ -131,7 +150,6 @@ function GoalEditor({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
   useEffect(() => {
     if (open) setRows(data.goals.map(toDraft));
   }, [open, data.goals]);
-  const assets = data.accounts.filter((a) => a.status === 'open' && !ACCOUNT_TYPE_META[a.type].liability && a.type !== 'state_pension' && a.type !== 'db_pension');
   const set = (i: number, patch: Partial<Draft>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const save = useApiMutation(
     () =>
@@ -222,11 +240,7 @@ function GoalEditor({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
             </div>
             <div className="mt-3">
               <div className="mb-1.5 text-[12.5px] font-medium text-ink-2">Accounts that fund it</div>
-              <div className="grid gap-1.5 sm:grid-cols-2">
-                {assets.map((a) => (
-                  <Checkbox key={a.id} checked={r.accountIds.includes(a.id)} onChange={(v) => set(i, { accountIds: v ? [...r.accountIds, a.id] : r.accountIds.filter((x) => x !== a.id) })} label={<span className="text-[13px]">{a.name}</span>} />
-                ))}
-              </div>
+              <GoalAccounts accounts={data.accounts} named={r.accountIds} onChange={(accountIds) => set(i, { accountIds })} />
             </div>
             <Field label="Notes" className="mt-3">
               <Textarea value={r.notes} onChange={(e) => set(i, { notes: e.target.value })} rows={2} />

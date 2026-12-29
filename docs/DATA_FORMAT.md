@@ -80,6 +80,12 @@ data/
 | `companyId` | slug? | → companies.json. A company's own account (its bank account, its card), not yours: its money is the company's. Absent: yours |
 | `ownershipShare` | number? | how much of a joint account is yours: more than 0, at most 1 (`0.5` for half). Absent: all of it |
 
+**Deleting one** is refused while it has rows, balances or holdings, and while a goal, a rule, an
+agreement, money set aside, a job's pension (`pensionAccountId`), a company's journal (`bank:<id>` and the
+like) or an account that carries on from it (`continues`) names it: the answer says which to change first.
+Both sides are checked as they are written, one at a time: a record cannot come to name an account that
+has just been deleted. An agreement's or a job's link is taken away on the account's page.
+
 **A joint account** (`ownershipShare` under 1) keeps its rows, balances and holdings as its documents
 give them, for the whole account. Figures about you count your share ([FORMULAS.md §2](FORMULAS.md),
 "Joint accounts"). It is set with `POST` or `PATCH /api/accounts` (`null` or `1`: all yours again). The store
@@ -428,7 +434,8 @@ and HMRC's records about it are one employer's.
   payroll numbers there, as its documents and bank references print them).
 - `startedOn`, `endedOn`: yours, when you set them. Unset, HMRC's records give them (an employment
   page's dates, the account's "started" and "ended" events).
-- `pensionAccountId`: the pension account its payroll's pension deductions go into.
+- `pensionAccountId`: the pension account its payroll's pension deductions go into (`null` in the `PUT`
+  below takes it away).
 - `payLagMonths`: how many months after the work its payroll pays a timesheet (yours; unset, it is
   learned: [FORMULAS.md §17](FORMULAS.md)).
 - `owed`: `[{periodEnd, note?, markedAt}]`, pay periods whose pay has not arrived and that you say
@@ -722,7 +729,7 @@ A payment it schedules takes its category as it comes, ahead of the merchant lis
 against what was paid ([FORMULAS.md §10](FORMULAS.md), "Agreements"). An import records one from a
 schedule its document gives (`draft.agreements`, below), or fills in one recorded already; an agent
 proposes one from its document (`add_agreement`); you change its name, names, category, end or
-notes with `PUT /api/agreements/:id`.
+notes with `PUT /api/agreements/:id`, and take its `accountId` away (`null`), even once it is over.
 
 ## coverage.json
 

@@ -9,6 +9,7 @@ import { KeepBooks } from '../components/KeepBooks';
 import { DIRECTOR_LOAN_KIND_LABELS } from '../../shared/company';
 import { estimatedWords, ShareCaption } from '../components/AccountCaptions';
 import { AccountDialog, BalanceDialog } from '../components/AccountForms';
+import { AccountLinks } from '../components/AccountLinks';
 import { ChartFrame } from '../components/charts/common';
 import { TimeChart } from '../components/charts/TimeChart';
 import { CoverageGrid } from '../components/Coverage';
@@ -674,6 +675,8 @@ export default function AccountDetail() {
           )}
         </Card>
       )}
+
+      {empty && <AccountLinks accountId={account.id} />}
 
       <div className="no-print mt-8 flex flex-wrap gap-2 border-t border-line pt-5">
         {account.status === 'open' && (

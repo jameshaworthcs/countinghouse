@@ -1025,12 +1025,11 @@ export function dataRoutes(ctx: AppContext): Hono {
     for (const g of list) {
       if (ids.has(g.id)) throw new StoreError(`Two goals are called "${g.id}".`);
       ids.add(g.id);
-      const missing = g.accountIds.find((id) => !store.account(id));
-      if (missing) throw new StoreError(`${g.name}: there is no account "${missing}".`);
       if ((g.kind ?? 'savings') === 'emergency-fund' ? !g.months : g.targetAmount === undefined) throw new StoreError(g.kind === 'emergency-fund' ? `${g.name}: how many months of spending?` : `${g.name}: how much is the goal?`);
     }
     const stamp = nowISO();
     const before = new Map(store.goals.map((g) => [g.id, g]));
+    // The store checks the accounts they name, as it writes them.
     await store.setGoals(list.map((g) => ({ ...g, createdAt: before.get(g.id)?.createdAt ?? g.createdAt ?? stamp, updatedAt: stamp })));
     return c.json(store.goals);
   });
@@ -1139,7 +1138,6 @@ export function dataRoutes(ctx: AppContext): Hono {
     );
     const ref = body.payeReference === undefined ? undefined : body.payeReference === null ? null : payeReference(body.payeReference);
     if (body.payeReference && !ref) throw new StoreError('A PAYE reference is a three-digit office number and a reference, like 123/AB45678', 400);
-    if (body.pensionAccountId && !store.account(body.pensionAccountId)) throw new StoreError('No such account', 400);
     const next: Record<string, unknown> = { ...job, updatedAt: nowISO() };
     for (const [k, v] of Object.entries({ ...body, ...(ref !== undefined ? { payeReference: ref } : {}) })) {
       if (v === undefined) continue;
@@ -1147,6 +1145,7 @@ export function dataRoutes(ctx: AppContext): Hono {
       else next[k] = v;
     }
     const parsed = EmploymentSchema.parse(next);
+    // The store checks that its pension account, when it is another, is there.
     await store.upsertEmployment(parsed, `job: ${parsed.employer}`);
     // A payroll number you added: the pay already recorded with it, uncategorised, is salary.
     const added = parsed.payrollNumbers.filter((n) => !job.payrollNumbers.includes(n));
@@ -1260,7 +1259,8 @@ export function dataRoutes(ctx: AppContext): Hono {
   app.get('/agreements', (c) => c.json(agreementsView(store)));
 
   /**
-   * Change an agreement: what you set wins. A new category or names apply to its payments as they
+   * Change an agreement: what you set wins. `accountId: null` lets go of the account its payments
+   * move through, however long ago it ended. A new category or names apply to its payments as they
    * come, and to those recorded when you next re-run categorisation.
    */
   app.put('/agreements/:id', async (c) => {
@@ -1271,13 +1271,13 @@ export function dataRoutes(ctx: AppContext): Hono {
       AgreementSchema.pick({ name: true, counterparty: true, names: true, category: true, until: true, notes: true })
         .partial()
         // Without the default a new agreement takes: left out, they stay as they are.
-        .extend({ names: AgreementSchema.shape.names.removeDefault().optional() }),
+        .extend({ names: AgreementSchema.shape.names.removeDefault().optional(), accountId: z.null().optional() }),
     );
     if (body.category) {
       const cat = new CategoryIndex(store.categories).get(body.category);
       if (!cat || cat.kind !== 'expense') throw new StoreError('Choose a spending category', 400);
     }
-    const next = AgreementSchema.parse({ ...agreement, ...body, updatedAt: nowISO() });
+    const next = AgreementSchema.parse({ ...agreement, ...applyNulls(body), updatedAt: nowISO() });
     if (next.until && next.until < next.from) throw new StoreError('It would end before it starts', 400);
     await store.upsertAgreement(next, `agreement: ${next.name}`);
     return c.json(agreementView(store, next));
