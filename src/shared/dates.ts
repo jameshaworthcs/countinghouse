@@ -33,6 +33,8 @@ export function fromUTC(d: Date): ISODate {
 export function ukDateTimeOfUtc(input: string | null | undefined): { date: ISODate; time: string } | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?$/i.exec((input ?? '').trim());
   if (!m) return null;
+  // Date.UTC would otherwise roll an impossible day into the following month.
+  if (!makeDate(+m[1]!, +m[2]!, +m[3]!)) return null;
   const offset = m[7] && m[7].toUpperCase() !== 'Z' ? m[7] : '';
   const offMinutes = offset ? (offset[0] === '-' ? -1 : 1) * (Number(offset.slice(1, 3)) * 60 + Number(offset.slice(-2))) : 0;
   const ms = Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, m[6] ? +m[6] : 0) - offMinutes * 60_000;
