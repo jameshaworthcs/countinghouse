@@ -2,10 +2,10 @@
 // inspected first and the order that makes every readable date valid wins, preferring UK day-first.
 
 import { parseFlexibleDate, type DateOrder } from '../../shared/dates';
-import { parseAmount } from '../../shared/money';
+import { fromMinor, parseAmount, toMinor } from '../../shared/money';
 import { ExtractionSchema, type AccountType, type ExtractedTransaction, type Extraction } from '../../shared/schema';
 
-export const QIF_ENGINE_VERSION = 'qif-3';
+export const QIF_ENGINE_VERSION = 'qif-4';
 
 interface QifRecord {
   fields: Record<string, string>;
@@ -56,6 +56,12 @@ function investmentCash(action: string, amount: number): number {
   if (/^(sell|shtsell|div|int|intinc|cgshort|cgmid|cglong|miscinc|rtrncap|contrib|deposit)x?$|^xin$/i.test(action)) return Math.abs(amount);
   return amount;
 }
+
+/**
+ * What an account opened with, as programs write it: its first record, with "Opening Balance" as the payee
+ * and the account itself, in brackets, where a transfer names the other one. No money moved.
+ */
+const isOpening = (r: QifRecord) => /^opening balance$/i.test(r.fields.P?.trim() ?? '') && /^(\[.*\])?$/.test(r.fields.L ?? '');
 
 export function parseQif(text: string): Extraction {
   const lines = text.split(/\r\n?|\n/);
@@ -141,13 +147,20 @@ export function parseQif(text: string): Extraction {
   const read = listed.map((section) => {
     const txs: ExtractedTransaction[] = [];
     const investment = qifKind(section.type) === 'investment';
-    for (const r of section.records) {
+    let opening: { date: string; amount: number } | undefined;
+    let whole = true;
+    for (const [i, r] of section.records.entries()) {
       const action = r.fields.N ?? '';
       if (investment && /^(reinv.*|shrsin|shrsout|stksplit|grant|vest|expire|reminder)$/i.test(action)) continue;
       const date = parseFlexibleDate(normaliseQifDate(r.fields.D ?? ''), order);
       const amount = parseAmount(r.fields.T ?? r.fields.U);
       if (!date || amount === null) {
         notes.push(`Record ${r.index + 1}: no readable date or amount; skipped`);
+        whole = false;
+        continue;
+      }
+      if (i === 0 && !investment && isOpening(r)) {
+        opening = { date, amount };
         continue;
       }
       const payee = r.fields.P;
@@ -187,13 +200,16 @@ export function parseQif(text: string): Extraction {
       accountName: section.name,
       accountType: qifAccountType(section.type),
       currency: 'GBP',
-      periodStart: txs[0]?.date ?? null,
-      periodEnd: txs[txs.length - 1]?.date ?? null,
+      periodStart: opening && !(txs[0] && txs[0].date < opening.date) ? opening.date : (txs[0]?.date ?? null),
+      periodEnd: txs.at(-1)?.date ?? opening?.date ?? null,
+      ...(opening ? { openingBalance: opening.amount } : {}),
+      // The file prints no closing balance: it is what the account opened with and every row since, when all were read.
+      ...(opening && whole ? { closingBalance: fromMinor(txs.reduce((sum, t) => sum + toMinor(t.amount), toMinor(opening.amount))), balanceDate: txs.at(-1)?.date ?? opening.date } : {}),
       transactions: txs,
     };
   });
   // One whose rows could all not be read is left out too, once they are in the notes.
-  const withRows = read.filter((a) => a.transactions.length);
+  const withRows = read.filter((a) => a.transactions.length || a.openingBalance !== undefined);
   const accounts = withRows.length ? withRows : read.slice(0, 1);
   if (accounts.some((a) => a.accountType === 'gia')) notes.push('Investment QIF files are imported as cash movements only.');
   return ExtractionSchema.parse({

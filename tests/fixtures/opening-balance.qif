@@ -1,0 +1,20 @@
+!Account
+NEveryday
+TBank
+^
+!Type:Bank
+D13/09/2026
+T500.00
+CX
+POpening Balance
+L[Everyday]
+^
+D14/09/2026
+T-12.34
+PEXAMPLE SHOP
+LGroceries
+^
+D15/09/2026
+T20.00
+PEXAMPLE LTD
+^

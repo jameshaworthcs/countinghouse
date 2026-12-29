@@ -10,6 +10,7 @@ import { parseStatementText } from '../src/server/ingest/ocr';
 import { parseOfx } from '../src/server/ingest/ofx';
 import { parseQif } from '../src/server/ingest/qif';
 import { parseSantanderTxt, SANTANDER_MAX_ROWS } from '../src/server/ingest/santander';
+import { acct, importing } from './importing';
 
 const fixture = (name: string) => readFileSync(path.join(import.meta.dirname, 'fixtures', name));
 
@@ -405,6 +406,43 @@ describe('OFX, QIF, Santander TXT', () => {
     const row = (day: string, amount: string) => `D${day}/09/2026\nT${amount}\nPEXAMPLE\n^\n`;
     const ex = parseQif(`!Type:Bank\n${row('01', '-1.00')}!Type:CCard\n${row('02', '-2.00')}!Type:Bank\n${row('15', '-3.00')}`);
     expect(ex.accounts.map((a) => [a.accountType, a.transactions.map((t) => t.amount)])).toEqual([['current', [-1, -3]], ['credit_card', [-2]]]);
+  });
+
+  it('takes a QIF account’s "Opening Balance" as what it opened with, not money paid in', () => {
+    const [a, ...rest] = parseQif(decodeText(fixture('opening-balance.qif'))).accounts;
+    expect(rest).toEqual([]);
+    expect(simple(a!.transactions)).toEqual([['2026-09-14', -12.34, 'EXAMPLE SHOP'], ['2026-09-15', 20, 'EXAMPLE LTD']]);
+    expect(a).toMatchObject({ openingBalance: 500, closingBalance: 507.66, balanceDate: '2026-09-15', periodStart: '2026-09-13', periodEnd: '2026-09-15' });
+  });
+
+  it('reads the opening balance of each QIF account, owed or held, and one with nothing after it', () => {
+    const opening = (amount: string) => `D13/09/2026\nT${amount}\nPOpening Balance\nL[Example]\n^\n`;
+    const ex = parseQif(`!Type:CCard\n${opening('-80.00')}D14/09/2026\nT-5.00\nPEXAMPLE\n^\n!Type:Bank\n${opening('1,250.10')}`);
+    expect(ex.accounts.map((a) => [a.accountType, a.openingBalance, a.closingBalance, a.balanceDate, a.transactions.length])).toEqual([['credit_card', -80, -85, '2026-09-14', 1], ['current', 1250.1, 1250.1, '2026-09-13', 0]]);
+  });
+
+  it('works out no closing balance for a QIF account with a row it could not read', () => {
+    const text = decodeText(fixture('opening-balance.qif')).replace('T-12.34', 'T12.3x');
+    expect(parseQif(text).accounts[0]).toMatchObject({ openingBalance: 500, closingBalance: null, balanceDate: null });
+  });
+
+  it('records a QIF account’s opening balance in its balance, and not as a payment', async () => {
+    const app = await importing([acct('everyday', 'current')]);
+    try {
+      const r = await app.upload('everyday.qif', fixture('opening-balance.qif'), 'everyday');
+      expect(r.draft!.sections).toMatchObject([{ openingBalance: 500, balance: 507.66, recordBalance: true, balanceDate: '2026-09-15' }]);
+      await app.svc.commit(r.id, r.draft);
+      expect(app.store.transactions('everyday').map((t) => t.amount)).toEqual([-12.34, 20]);
+      expect(app.store.balances('everyday')).toMatchObject([{ date: '2026-09-15', balance: 507.66 }]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('keeps a QIF payment that only sounds like an opening balance', () => {
+    const row = (payee: string, category: string) => `D13/09/2026\nT10.00\nP${payee}\n${category}^\n`;
+    const ex = parseQif(`!Type:Bank\n${row('Opening Balance Books', '')}${row('Opening Balance', 'L[Example]\n')}!Type:Cash\n${row('Opening Balance', 'LGifts\n')}`);
+    expect(ex.accounts.map((a) => [a.transactions.length, a.openingBalance, a.closingBalance])).toEqual([[2, null, null], [1, null, null]]);
   });
 
   it('reads a QIF file with no header, no last mark or no transactions as one account', () => {
