@@ -313,6 +313,29 @@ describe('before the trade starts', () => {
     expect(v.payable).toBe(17_350 * 19);
   });
 
+  it('gives plant sold before the trade started no allowances, and plant sold on its first day all of them (CAA 2001 ss51A, 52, 58)', () => {
+    const sold = (disposedOn: string, allowance?: 'none' | 'first-year') => [
+      ...rows,
+      bank('2024-03-01', -4_000, 'EXAMPLE PRESS LTD', coded('fixed-assets:office:cost', { asset: { class: 'office', disposedOn, proceeds: 3_000, ...(allowance ? { allowance } : {}) } })),
+      bank(disposedOn, 3_000, 'EXAMPLE PRESS SOLD', coded('disposals')),
+    ];
+    const at = (r: Transaction[], period: string) => ct(r, { ...books, closeInvestmentHolding: false }, { period }).computation!;
+    const without = at(rows, '2024-12-31');
+    for (const allowance of [undefined, 'none', 'first-year'] as const) {
+      // Not owned at any time in the trade's first period: only the laptop (£900) counts, and the profits are as if it was never bought.
+      const v = at(sold('2024-05-31', allowance), '2024-12-31');
+      expect(v.capitalAllowances).toMatchObject({ aia: 90_000, firstYear: 0, wda: 0, net: 90_000 });
+      expect(v.capitalAllowances.assets.map((a) => a.qualifying)).toEqual([90_000]);
+      expect(v.chargeable.whole).toBe(without.chargeable.whole);
+      // Nor does it wait for the trade in the period it left in, which lists it as leaving with nothing brought in.
+      const before = at(sold('2024-05-31', allowance), '2024-06-30').capitalAllowances;
+      expect(before.deferred.map((a) => a.qualifying)).toEqual([90_000]);
+      expect(before.disposals.map((d) => [d.proceeds, d.disposalValue])).toEqual([[300_000, 0]]);
+    }
+    // Owned on the first day: it counts, and so does what it fetched (£4,900 less a £3,000 balancing charge).
+    expect(at(sold('2024-07-01'), '2024-12-31').capitalAllowances).toMatchObject({ aia: 490_000, balancingCharges: 300_000, net: 190_000 });
+  });
+
   it('shares a period of account’s pre-trading expenses between its CT periods by days, so a prepayment carried at its end leaves no negative line', () => {
     // A 13-month first period of account (1 January 2024 to 31 January 2025), no trade yet: two CT periods.
     // The registered office paid on 1 March 2024 for a year: £9.21 (28 of 365 days) is prepaid at 31 January 2025.

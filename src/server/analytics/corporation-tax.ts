@@ -244,8 +244,10 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
   const plant: PlantItem[] = [];
   /** Brought in, not bought in these books: on an opening journal of books taken over mid-life, whatever its day (in the pools brought forward). */
   const broughtIn = (a: FixedAsset) => Boolean(a.broughtIn || (books.ledgerFrom && a.opening));
+  /** Left before the trade started (or with no trade yet): not owned at any time in a period of the trade, so it never takes an allowance or joins a pool (CAA 2001 ss51A(1)(b), 52(1)(b), 58(4)). */
+  const leftBeforeTrade = (a: FixedAsset) => a.disposedOn !== undefined && (trade === undefined || a.disposedOn < trade);
   for (const a of ledger.assets) {
-    if (broughtIn(a) || a.class === 'intangible' || a.class === 'motor') continue;
+    if (broughtIn(a) || a.class === 'intangible' || a.class === 'motor' || leftBeforeTrade(a)) continue;
     plant.push({ id: a.id, memo: a.memo, class: a.class, pool: a.tax?.pool ?? 'main', acquired: a.acquired, cost: a.cost, connected: Boolean(a.tax?.connected), ...(a.tax?.marketValue !== undefined ? { marketValue: a.tax.marketValue } : {}), used: Boolean(a.tax?.used), ...(a.tax?.allowance ? { allowance: a.tax.allowance } : {}), smallEquipment: false });
   }
   const smallCredits: LedgerPosting[] = [];
@@ -703,7 +705,7 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
    * qualifying expenditure (s62). Out of its pool, but for plant that had a first-year allowance: the
    * part of its disposal value relieved by full expensing is a balancing charge (s59A), half the part
    * relieved by the 50% allowance (s59B), the rest out of the pool. Before the trade started: listed,
-   * with nothing brought in (it never counted, s12).
+   * with nothing brought in (it never counts: not owned in a period of the trade, ss51A, 52, 58).
    */
   function disposalsOf(c: CtPeriod, s: Carried, checks: CtCheck[], notes: CtNote[], preTrading: boolean): CtDisposalRow[] {
     const leaving = ledger.assets.filter((a) => a.disposedOn && a.disposedOn >= c.start && a.disposedOn <= c.end && a.class !== 'intangible' && a.class !== 'motor');
@@ -718,8 +720,8 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
       const rowNotes: string[] = [];
       const proceeds = a.tax?.proceeds ?? (unsaid.length === 1 ? Math.max(0, coded - said) : 0);
       if (a.tax?.proceeds === undefined && unsaid.length === 1) rowNotes.push('What it fetched is what was coded to profit or loss on disposal in the period, less what the other assets leaving say they fetched.');
-      if (preTrading || (trade !== undefined && a.disposedOn! < trade) || trade === undefined) {
-        out.push({ id: a.id, memo: a.memo, date: a.disposedOn!, proceeds, disposalValue: 0, treatment: 'pool', pool: a.tax?.pool ?? 'main', fromPool: 0, balancingCharge: 0, notes: [...rowNotes, 'It left before the trade started, so it never counted for capital allowances (CAA 2001 s12).'] });
+      if (preTrading || leftBeforeTrade(a)) {
+        out.push({ id: a.id, memo: a.memo, date: a.disposedOn!, proceeds, disposalValue: 0, treatment: 'pool', pool: a.tax?.pool ?? 'main', fromPool: 0, balancingCharge: 0, notes: [...rowNotes, 'It left before the trade started, so it never counts for capital allowances: they need it owned at some time in a period of the trade (CAA 2001 ss51A, 52, 58).'] });
         continue;
       }
       const relieved = s.relieved.get(a.id);
