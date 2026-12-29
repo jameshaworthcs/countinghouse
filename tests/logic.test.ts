@@ -544,6 +544,30 @@ describe('store, balances and analytics', () => {
     expect(sub!.priceChange).toMatchObject({ from: 10.99, to: 12.99 });
   });
 
+  it.each([
+    ['on the 1st, over a short month', ['2025-11-01', '2025-12-01', '2026-01-01', '2026-02-01'], '2026-03-01'],
+    ['on the 31st, before a short month', ['2025-10-31', '2025-12-01', '2025-12-31', '2026-01-31'], '2026-02-28'],
+    ['on the 31st, before February in a leap year', ['2027-10-31', '2027-12-01', '2027-12-31', '2028-01-31'], '2028-02-29'],
+    ['at each month’s end, after a short month', ['2025-12-31', '2026-01-31', '2026-02-28'], '2026-03-31'],
+    ['on the 28th, after February', ['2025-12-28', '2026-01-28', '2026-02-28'], '2026-03-28'],
+    ['each quarter', ['2025-08-31', '2025-11-30', '2026-02-28'], '2026-05-31'],
+    ['each quarter, through a leap year', ['2024-01-01', '2024-04-01', '2024-07-01', '2024-10-01'], '2025-01-01'],
+    ['each quarter, through a later leap year', ['2028-01-01', '2028-04-01', '2028-07-01', '2028-10-01'], '2029-01-01'],
+    ['each quarter, 91 days apart both times', ['2024-01-01', '2024-04-01', '2024-07-01'], '2024-10-01'],
+    ['each quarter, at the month’s end up to a leap day', ['2023-08-31', '2023-11-30', '2024-02-29'], '2024-05-31'],
+    ['each quarter, at the month’s end up to a later leap day', ['2027-08-31', '2027-11-30', '2028-02-29'], '2028-05-31'],
+    ['each quarter, in the middle of the month', ['2023-09-15', '2023-12-15', '2024-03-15', '2024-06-15'], '2024-09-15'],
+    ['each year', ['2024-03-01', '2025-03-01', '2026-03-01'], '2027-03-01'],
+    ['every four weeks', ['2025-12-05', '2026-01-02', '2026-01-30', '2026-02-27'], '2026-03-27'],
+    ['every four weeks, once a day early for a bank holiday', ['2026-03-06', '2026-04-02', '2026-05-01', '2026-05-29'], '2026-06-26'],
+    ['every week', ['2026-02-06', '2026-02-13', '2026-02-20', '2026-02-27'], '2026-03-06'],
+  ])('expects the next payment of a bill paid %s on its day', async (_when, dates, next) => {
+    await store.setCategories(defaultCategories());
+    await store.addTransactions(dates.map((d) => tx('current', d, -40, 'EXAMPLE BROADBAND', { payee: 'Example Broadband', category: 'broadband' })), 'test');
+    const [bill] = detectRecurring(store, dates.at(-1));
+    expect(bill).toMatchObject({ lastDate: dates.at(-1), nextDate: next, active: true });
+  });
+
   describe('a bill that comes as several payments on one day', () => {
     const MONTHS = ['2026-02-10', '2026-03-10', '2026-04-10', '2026-05-10', '2026-06-10', '2026-07-10', '2026-08-10', '2026-09-10'];
     /** What is found for one payee, from what was paid on the 10th of each month to September. */

@@ -3,18 +3,18 @@
 
 import type { RecurringItem } from '../../shared/api';
 import { CategoryIndex } from '../../shared/categories';
-import { addDays, diffDays, today } from '../../shared/dates';
+import { addDays, addMonths, diffDays, endOfMonth, today } from '../../shared/dates';
 import { cleanPayee } from '../../shared/merchants';
 import { fromMinor, toMinor } from '../../shared/money';
 import type { Store } from '../store';
 import { flows, type FlowTx } from './cashflow';
 
-const CADENCES: { id: RecurringItem['cadence']; min: number; max: number; perMonth: number }[] = [
+const CADENCES: { id: RecurringItem['cadence']; min: number; max: number; perMonth: number; months?: number }[] = [
   { id: 'weekly', min: 5, max: 9, perMonth: 52 / 12 },
   { id: 'fortnightly', min: 12, max: 16, perMonth: 26 / 12 },
-  { id: 'monthly', min: 26, max: 35, perMonth: 1 },
-  { id: 'quarterly', min: 84, max: 100, perMonth: 1 / 3 },
-  { id: 'annual', min: 350, max: 380, perMonth: 1 / 12 },
+  { id: 'monthly', min: 26, max: 35, perMonth: 1, months: 1 },
+  { id: 'quarterly', min: 84, max: 100, perMonth: 1 / 3, months: 3 },
+  { id: 'annual', min: 350, max: 380, perMonth: 1 / 12, months: 12 },
 ];
 
 /** Named thresholds (docs/FORMULAS.md §10). */
@@ -80,6 +80,24 @@ function billTotals(payments: readonly Priced[]): readonly Priced[] {
   return whole.map((day) => day.reduce((sum, p) => ({ date: p.date, minor: sum.minor + p.minor, charged: sum.charged + p.charged })));
 }
 
+/**
+ * When the next payment is due. Monthly, quarterly and annual payments keep their day of the month, so they
+ * step by calendar months. A last payment on a month's last day may have been cut short by the month: the
+ * latest day of the last three is the one they keep. Weekly payments step by days, and so do those as often
+ * as monthly that mostly come whole weeks apart (every four weeks), give or take a day for a bank holiday.
+ * Only those: a calendar quarter is often 91 days, which is 13 weeks.
+ */
+function nextPayment(dates: readonly string[], intervals: readonly number[], usual: number, months: number | undefined): string {
+  const last = dates.at(-1)!;
+  const wholeWeeks = months === 1 && usual % 7 === 0 && intervals.filter((iv) => Math.abs(iv - usual) <= 1).length > intervals.length / 2;
+  if (!months || wholeWeeks) return addDays(last, Math.round(usual));
+  const next = addMonths(last, months);
+  if (last !== endOfMonth(last)) return next;
+  const day = Math.max(...dates.slice(-3).map((d) => Number(d.slice(8))));
+  const end = endOfMonth(next);
+  return day < Number(end.slice(8)) ? `${next.slice(0, 8)}${String(day).padStart(2, '0')}` : end;
+}
+
 const byDate = (a: FlowTx, b: FlowTx) => (a.t.date < b.t.date ? -1 : a.t.date > b.t.date ? 1 : 0);
 
 /**
@@ -134,7 +152,7 @@ export function detectRecurring(store: Store, on: string = today()): RecurringIt
     if (spread > R.maxSpread && new Set(recent).size > 1) continue;
     const first = list[0]!;
     const last = list[list.length - 1]!;
-    const nextDate = addDays(last.t.date, Math.round(m));
+    const nextDate = nextPayment(dates, intervals, m, cadence.months);
     const active = diffDays(last.t.date, on) <= m * R.activeWithin;
     const firstAmount = amounts[0]!;
     const lastAmount = amounts[amounts.length - 1]!;
