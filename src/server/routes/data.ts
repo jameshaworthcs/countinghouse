@@ -47,6 +47,7 @@ import {
   type BalanceSnapshot,
   type CoverageConfirmation,
   type Figure,
+  type Institution,
   type Person,
   type Rule,
   type Transaction,
@@ -375,20 +376,18 @@ export function dataRoutes(ctx: AppContext): Hono {
       const cat = findInstitution(body.institutionName);
       institutionId = cat?.id ?? store.institutionNamed(body.institutionName)?.id ?? slugify(body.institutionName, store.institutionIds());
     }
+    const institutions: Institution[] = [];
     if (institutionId && !store.institution(institutionId)) {
       const cat = catalogInstitution(institutionId);
-      await store.upsertInstitution({
+      institutions.push({
         id: institutionId,
         name: cat?.name ?? body.institutionName ?? institutionId,
         kind: cat?.kind ?? 'bank',
         ...(cat?.fscsGroup ? { fscsGroup: cat.fscsGroup } : {}),
       });
     }
-    // Unique among every account's ids, a company's too.
-    const id = body.id && !store.account(body.id) ? body.id : slugify(body.id ?? `${institutionId ?? ''} ${body.name}`, store.accountIds());
     const stamp = nowISO();
-    const account: Account = {
-      id,
+    const details: Omit<Account, 'id'> = {
       name: body.name,
       type: body.type,
       currency: body.currency,
@@ -410,15 +409,23 @@ export function dataRoutes(ctx: AppContext): Hono {
       ...(body.interestRate !== undefined ? { interestRate: body.interestRate } : {}),
       ...(body.maturesOn ? { maturesOn: body.maturesOn } : {}),
     };
-    await store.upsertAccount(account);
-    if (body.balance !== undefined) {
-      const date = body.balanceDate ?? today();
-      await store.addBalances(
-        [{ id: balanceId(id, date, body.balance, 'manual', stamp), accountId: id, date, balance: body.balance, currency: body.currency, kind: 'manual', dateSource: 'manual', source: {}, createdAt: stamp, ...(date === stamp.slice(0, 10) ? { at: stamp } : {}) }],
-        `balance: ${account.name} ${date}`,
-      );
+    // Kept as it is until its balance is recorded.
+    const hold = new Set<string>();
+    try {
+      // Unique among every account's ids, a company's too, as they are when it is written: one an import
+      // adds meanwhile keeps its own.
+      const account = await store.addAccount((taken) => ({ id: body.id && !taken.includes(body.id) ? body.id : slugify(body.id ?? `${institutionId ?? ''} ${body.name}`, taken), ...details }), `account: add ${body.name}`, { institutions, hold });
+      if (body.balance !== undefined) {
+        const date = body.balanceDate ?? today();
+        await store.addBalances(
+          [{ id: balanceId(account.id, date, body.balance, 'manual', stamp), accountId: account.id, date, balance: body.balance, currency: body.currency, kind: 'manual', dateSource: 'manual', source: {}, createdAt: stamp, ...(date === stamp.slice(0, 10) ? { at: stamp } : {}) }],
+          `balance: ${account.name} ${date}`,
+        );
+      }
+      return c.json(account, 201);
+    } finally {
+      store.releaseAccounts(hold);
     }
-    return c.json(account, 201);
   });
 
   app.get('/accounts/:id', (c) => {
@@ -1250,22 +1257,37 @@ export function dataRoutes(ctx: AppContext): Hono {
     if (body.balanceDate && body.balanceDate > today()) throw new StoreError('The balance’s date is in the future.');
     const name = body.name ?? `Director’s loan: ${company.name}`;
     const stamp = nowISO();
-    const account: Account = { id: slugify(`${company.id} directors loan`, store.accountIds()), name, type: 'director_loan', currency: 'GBP', status: 'open', aliases: [], includeInNetWorth: ACCOUNT_TYPE_META.director_loan.defaultInNetWorth, createdAt: stamp, updatedAt: stamp };
-    await store.upsertAccount(account, `account: add ${name}`);
+    const details: Omit<Account, 'id'> = { name, type: 'director_loan', currency: 'GBP', status: 'open', aliases: [], includeInNetWorth: ACCOUNT_TYPE_META.director_loan.defaultInNetWorth, createdAt: stamp, updatedAt: stamp };
+    // Kept as it is until its balance is recorded.
+    const hold = new Set<string>();
     try {
-      await store.upsertCompany(CompanySchema.parse({ ...company, directorLoanAccountId: account.id, updatedAt: stamp }), `company: ${company.name} director’s loan account`);
-    } catch (err) {
-      await store.deleteAccount(account.id);
-      throw err;
+      const account = await store.addAccount((taken) => ({ id: slugify(`${company.id} directors loan`, taken), ...details }), `account: add ${name}`, { hold });
+      try {
+        await store.updateCompany(
+          company.id,
+          (current) => {
+            if (!current) throw new StoreError('No such company', 404);
+            if (current.directorLoanAccountId && store.account(current.directorLoanAccountId)) throw new StoreError(`${current.name} has a director’s loan account already.`, 409);
+            return CompanySchema.parse({ ...current, directorLoanAccountId: account.id, updatedAt: stamp });
+          },
+          `company: ${company.name} director’s loan account`,
+        );
+      } catch (err) {
+        store.releaseAccounts(hold);
+        await store.deleteAccount(account.id);
+        throw err;
+      }
+      if (body.balance !== undefined) {
+        const date = body.balanceDate ?? today();
+        await store.addBalances(
+          [{ id: balanceId(account.id, date, body.balance, 'manual', stamp), accountId: account.id, date, balance: body.balance, currency: 'GBP', kind: 'manual', dateSource: 'manual', source: {}, createdAt: stamp, ...(body.note ? { note: body.note } : {}), ...(date === stamp.slice(0, 10) ? { at: stamp } : {}) }],
+          `balance: ${name} ${date}`,
+        );
+      }
+      return c.json({ account, company: companyView(store, store.company(company.id)!, ctx.analytics.engine) }, 201);
+    } finally {
+      store.releaseAccounts(hold);
     }
-    if (body.balance !== undefined) {
-      const date = body.balanceDate ?? today();
-      await store.addBalances(
-        [{ id: balanceId(account.id, date, body.balance, 'manual', stamp), accountId: account.id, date, balance: body.balance, currency: 'GBP', kind: 'manual', dateSource: 'manual', source: {}, createdAt: stamp, ...(body.note ? { note: body.note } : {}), ...(date === stamp.slice(0, 10) ? { at: stamp } : {}) }],
-        `balance: ${name} ${date}`,
-      );
-    }
-    return c.json({ account, company: companyView(store, store.company(company.id)!, ctx.analytics.engine) }, 201);
   });
 
   /**

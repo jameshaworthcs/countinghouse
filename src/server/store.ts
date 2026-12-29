@@ -311,6 +311,9 @@ function sortByDate<T extends { date: string }>(list: T[]): T[] {
     .map(({ v }) => v);
 }
 
+/** Are they one kind of account, so what was read for one can be recorded in the other: type, currency and whose it is? */
+export const sameKindOfAccount = (a: Account, b: Account): boolean => a.type === b.type && a.currency === b.currency && a.companyId === b.companyId;
+
 export class Store extends EventEmitter {
   private state: State = emptyState();
   private readonly mutex = new Mutex();
@@ -715,6 +718,12 @@ export class Store extends EventEmitter {
     const all = [...canonical, ...(this.quarantine.get(def.file) ?? [])];
     await this.writeJson(def.file, { $schema: `../schemas/${def.file.replace('.json', '.schema.json')}`, [def.key]: all });
     return def.file;
+  }
+
+  /** The accounts something is being recorded to (`updateAccounts`). */
+  private readonly holds = new Set<ReadonlySet<string>>();
+  private isHeld(accountId: string): boolean {
+    return [...this.holds].some((h) => h.has(accountId));
   }
 
   private changed(message: string, paths: string[], diff?: ChangeDiff): void {
@@ -1148,23 +1157,30 @@ export class Store extends EventEmitter {
    * each build on the other rather than one being lost. `change` may throw to refuse.
    */
   updateEarmarks(change: (current: Earmarks | null) => Earmarks | null, message = 'set aside: update'): Promise<void> {
-    return this.exclusive(async () => {
-      const next = change(this.state.earmarks);
-      const e = next ? EarmarksSchema.parse(next) : null;
-      const named = (x: Earmarks | null) => (x ? earmarkAccountIds(x) : []);
-      const was = new Set(named(this.state.earmarks));
-      if (e) this.refuseUnknownAccounts(named(e), [...was], 'Money set aside');
-      if (e) this.refuseCompanyAccounts(named(e).filter((id) => !was.has(id)), 'Money set aside');
-      if (e) await this.writeJson('earmarks.json', e);
-      else {
-        this.refuseUnreadable('earmarks.json');
-        this.selfWrites.set('earmarks.json', 'deleted');
-        await rm(this.abs('earmarks.json'), { force: true });
-      }
-      const before = this.state.earmarks;
-      this.state.earmarks = e;
-      this.changed(message, ['earmarks.json'], { fields: diffFields(before ?? {}, e ?? {}) });
-    });
+    return this.exclusive(() => this.writeEarmarks(this.checkedEarmarks(change(this.state.earmarks)), message));
+  }
+
+  /** What set aside would be written as, or why it cannot be: nothing is written yet. */
+  private checkedEarmarks(next: Earmarks | null): Earmarks | null {
+    const e = next ? EarmarksSchema.parse(next) : null;
+    const named = (x: Earmarks | null) => (x ? earmarkAccountIds(x) : []);
+    const was = new Set(named(this.state.earmarks));
+    if (e) this.refuseUnknownAccounts(named(e), [...was], 'Money set aside');
+    if (e) this.refuseCompanyAccounts(named(e).filter((id) => !was.has(id)), 'Money set aside');
+    if (!e) this.refuseUnreadable('earmarks.json');
+    return e;
+  }
+
+  /** Write set aside, checked already, for a caller that holds the lock. */
+  private async writeEarmarks(e: Earmarks | null, message: string): Promise<void> {
+    if (e) await this.writeJson('earmarks.json', e);
+    else {
+      this.selfWrites.set('earmarks.json', 'deleted');
+      await rm(this.abs('earmarks.json'), { force: true });
+    }
+    const before = this.state.earmarks;
+    this.state.earmarks = e;
+    this.changed(message, ['earmarks.json'], { fields: diffFields(before ?? {}, e ?? {}) });
   }
 
   setMeta(meta: Meta): Promise<void> {
@@ -1188,6 +1204,17 @@ export class Store extends EventEmitter {
     return this.exclusive(() => this.writeArray(name, items, message));
   }
 
+  /** An account something is being recorded to stays the account it was read for: only the rest of it can change. */
+  private refuseHeldChanges(after: Account[], before: Account[]): void {
+    if (!this.holds.size) return;
+    const next = new Map(after.map((a) => [a.id, a]));
+    for (const a of before) {
+      if (!this.isHeld(a.id)) continue;
+      const now = next.get(a.id);
+      if (!now || !sameKindOfAccount(now, a)) throw new StoreError(`${a.name} is being recorded to, so its type, currency and company stay as they are for now: try again in a moment.`, 409);
+    }
+  }
+
   /** `setArray`'s work, for a caller that holds the lock already (`updateCompany`). */
   private async writeArray<K extends keyof typeof ARRAY_FILES>(name: K, items: State[K], message: string): Promise<void> {
     const def = ARRAY_FILES[name];
@@ -1195,6 +1222,7 @@ export class Store extends EventEmitter {
     const after = (items as unknown[]).map((i) => (def.schema as z.ZodType<unknown>).parse(i));
     // Company accounts stay apart from yours: refused before anything is written.
     if (name === 'accounts') {
+      this.refuseHeldChanges(after as Account[], before as Account[]);
       checkCompanyAccounts(after as Account[], before as Account[], this.state.companies);
       // An account that changes side may not leave your records naming it (a goal reading a
       // company's rows by id): refused, with the records to change first.
@@ -1568,6 +1596,52 @@ export class Store extends EventEmitter {
     });
   }
 
+  /**
+   * Change several accounts at once, under the lock: all of them are written, or none. `change` gets the
+   * accounts as they are now and gives those to put, changed or new; it may throw to refuse, and then
+   * nothing is written. What goes with them is checked before anything is written too: `earmarks`
+   * (as `updateEarmarks`) and new `institutions`. The accounts in `hold` cannot be deleted from then until
+   * `releaseAccounts`, nor given another type, currency or company, so what is still to be recorded in
+   * them has somewhere to go, and is what they hold. Any other edit of them is taken.
+   */
+  updateAccounts(change: (current: readonly Account[]) => Account[], message: string, opts: { earmarks?: ((current: Earmarks | null) => Earmarks | null) | undefined; institutions?: Institution[]; hold?: ReadonlySet<string> } = {}): Promise<void> {
+    return this.exclusive(async () => {
+      const stamp = nowISO();
+      const put = new Map(change(this.state.accounts).map((a) => [a.id, { ...a, updatedAt: stamp }]));
+      const earmarks = opts.earmarks ? this.checkedEarmarks(opts.earmarks(this.state.earmarks)) : undefined;
+      const institutions = (opts.institutions ?? []).map((i) => InstitutionSchema.parse(i)).filter((i, n, all) => !this.institution(i.id) && all.findIndex((x) => x.id === i.id) === n);
+      const there = new Set(this.state.accounts.map((a) => a.id));
+      if (put.size) await this.writeArray('accounts', [...this.state.accounts.map((a) => put.get(a.id) ?? a), ...[...put.values()].filter((a) => !there.has(a.id))], message);
+      if (opts.hold) this.holds.add(opts.hold);
+      if (institutions.length) await this.writeArray('institutions', [...this.state.institutions, ...institutions].sort((a, b) => a.name.localeCompare(b.name)), message);
+      if (earmarks !== undefined) await this.writeEarmarks(earmarks, message);
+    });
+  }
+
+  /**
+   * Add an account, never in place of one there. `build` gets the ids taken at the moment of writing,
+   * under the lock, to give it one of its own. With `hold`, it is held as `updateAccounts` says.
+   */
+  async addAccount(build: (taken: string[]) => Account, message: string, opts: { institutions?: Institution[]; hold?: Set<string> } = {}): Promise<Account> {
+    let added!: Account;
+    await this.updateAccounts(
+      (current) => {
+        added = build(current.map((a) => a.id));
+        if (current.some((a) => a.id === added.id)) throw new StoreError(`There is an account "${added.id}" already.`, 409);
+        opts.hold?.add(added.id);
+        return [added];
+      },
+      message,
+      opts,
+    );
+    return added;
+  }
+
+  /** What `updateAccounts` held is recorded (or was refused): the accounts can be deleted, or changed in any way, again. */
+  releaseAccounts(hold: ReadonlySet<string>): void {
+    this.holds.delete(hold);
+  }
+
   hasAccountData(accountId: string): boolean {
     return (
       (this.state.transactions.get(accountId)?.length ?? 0) > 0 ||
@@ -1582,6 +1656,7 @@ export class Store extends EventEmitter {
    */
   deleteAccount(accountId: string): Promise<void> {
     return this.exclusive(async () => {
+      if (this.isHeld(accountId)) throw new StoreError(`${this.account(accountId)?.name ?? accountId} is being recorded to: try again in a moment.`, 409);
       const linked = this.state.companies.find((c) => c.directorLoanAccountId === accountId);
       if (linked) throw new StoreError(`${linked.name} names it as your director’s loan account: take that link away first.`, 409);
       if (this.hasAccountData(accountId)) {
