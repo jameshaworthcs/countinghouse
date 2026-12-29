@@ -537,6 +537,8 @@ export interface SaEmployment {
   pay: number | null;
   tax: number | null;
   studentLoan: number | null;
+  /** Its Postgraduate Loan repayments, where a document gives them: they have a box of their own. */
+  postgraduateLoan?: number;
   /** When it started or ended within the year: the return asks for those dates. */
   startedOn?: string;
   endedOn?: string;

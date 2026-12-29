@@ -16,6 +16,7 @@ import type { Store } from '../store';
 import { allowances, dividendsOf, giftAid, incomeRecords, interestOf, pensionTotals, reliefAtSource, unplacedText, type Unplaced } from './allowances';
 import type { BalanceEngine } from './balances';
 import { cgtLossBoxes, cgtYear, disposalTraces } from './cgt';
+import { childBenefitOf } from './child-benefit';
 import { mySumFiguresGbp, mySumGbp, myRowPounds, rowPounds, sumFiguresGbp, sumGbp } from './fx';
 import { employerYears, jobSlug, type PaySource } from './sources';
 import { jobStartedOn } from './pay';
@@ -64,11 +65,14 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   const tax = jobs.flatMap((e) => (e.chosen.tax_deducted ? [e.chosen.tax_deducted] : []));
   const total = (list: PaySource[]) => fromMinor(list.reduce((x, s) => x + toMinor(s.amount), 0));
   // Where each amount came from: a document's figures, or HMRC's record of the job's payments.
-  const sourcesOf = (list: PaySource[], what: 'pay' | 'tax'): SaSource[] =>
+  const wordOf = { pay: 'taxable pay', tax: 'tax', loan: 'student loan' };
+  const sourcesOf = (list: PaySource[], what: 'pay' | 'tax' | 'loan'): SaSource[] =>
     list.flatMap((s) => [
       ...figureSources(s.figures),
       ...(s.records ?? []).map((r) => ({ type: 'hmrc' as const, id: r.id, label: `HMRC's record: ${r.employer ?? 'a payment'}${what === 'tax' ? ', tax' : ', taxable pay'}`, amount: what === 'tax' ? r.tax : r.taxablePay, date: r.payDate })),
-      ...(s.payslipId ? [{ type: 'payslip' as const, id: s.payslipId, label: `Payslip: ${what === 'tax' ? 'tax' : 'taxable pay'} for the year to date`, amount: s.amount, date: s.asOf }] : []),
+      // A payslip's own year to date, on its own day, then each payslip counted on top of it.
+      ...(s.payslipId ? [{ type: 'payslip' as const, id: s.payslipId, label: `Payslip: ${wordOf[what]} for the year to date`, amount: s.payslip?.amount ?? s.amount, date: s.payslip?.date ?? s.asOf }] : []),
+      ...(s.later ?? []).map((f) => ({ type: 'figure' as const, id: f.id, label: `Payslip after it: ${wordOf[what]}`, amount: f.amount, date: f.date ?? f.periodEnd ?? s.asOf })),
     ]);
   const soFar = withPay.filter((e) => !e.chosen.gross_pay!.final);
   const taxUnknown = withPay.filter((e) => !e.chosen.tax_deducted);
@@ -97,8 +101,17 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   const kinds = new Set(withPay.map((e) => (e.chosen.gross_pay!.label === 'P60' ? 'P60s' : e.chosen.gross_pay!.kind === 'yours' ? 'your own' : 'other documents')));
   const wholeYear = kinds.size === 1 && kinds.has('P60s') ? 'P60 figures' : `Figures for the whole year: ${[...kinds].sort().join(' and ')}`;
   const bik = figuresOf(store, ty, 'benefit_in_kind');
-  // Student loan deducted, like pay: one source per job.
-  const slDeducted = jobs.flatMap((e) => e.chosen.student_loan_deducted?.figures ?? []);
+  // Student loan deducted, like pay: one source per job, which can be a payslip's year to date. A payslip
+  // that prints nil says nothing of a loan when you have none.
+  const hasLoan = store.accounts.some((a) => a.type === 'student_loan');
+  const loans = jobs.flatMap((e) => (e.chosen.student_loan_deducted ? [e.chosen.student_loan_deducted] : [])).filter((s) => s.amount || s.figures.length || hasLoan);
+  const loanSoFar = loans.some((s) => !s.final);
+  const loanLeft = isLeft((id) => id === 'student-loan');
+  const together = jobs.filter((e) => e.loansTogether);
+  // A Postgraduate Loan's repayments, which a P60 and the return give apart from a student loan's.
+  const postgraduate = jobs.flatMap((e) => (e.postgraduateLoan ? [e.postgraduateLoan[0]!] : []));
+  const postgraduateLeft = isLeft((id) => id === 'postgraduate-loan');
+  const loanBasis = (list: PaySource[]) => (list.some((s) => !s.final) ? 'So far this year' : list.every((s) => s.label === 'P60') ? 'P60 figures' : 'Figures for the whole year');
   const salaryTx = store.transactions().filter((t) => inYear(t.date, ty) && (t.category === 'salary' || t.category === 'bonus') && t.amount > 0 && !movesDirectorLoan(t, store));
   const salaryWhat = salaryTx.some((t) => t.category === 'bonus') ? 'salary and bonus payments' : 'salary payments';
   const isPay = (id: string) => id.startsWith('pay:');
@@ -144,13 +157,27 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
     {
       id: 'student-loan',
       label: 'Student loan repayments deducted by employer',
-      where: 'SA100 page TR 2: Student loan repayments deducted by your employer',
-      amount: slDeducted.length ? sumFigures(store, slDeducted) || (isLeft((id) => id === 'student-loan') ? null : 0) : null,
-      status: slDeducted.length ? (isLeft((id) => id === 'student-loan') ? 'check' : 'ready') : store.accounts.some((a) => a.type === 'student_loan') ? 'check' : 'not-applicable',
-      basis: slDeducted.length ? 'P60 figures' : 'Not found',
-      notes: slDeducted.length ? currencyNotes((id) => id === 'student-loan') : store.accounts.some((a) => a.type === 'student_loan') ? ['You have a student loan account; the deductions are on your P60.'] : [],
-      sources: figureSources(slDeducted),
+      where: 'SA100 page TR 5: Student Loan repayments deducted by your employer',
+      amount: loans.length ? total(loans) || (loanLeft ? null : 0) : null,
+      status: loans.length ? (loanSoFar || loanLeft || together.length ? 'check' : 'ready') : hasLoan ? 'check' : 'not-applicable',
+      basis: loans.length ? loanBasis(loans) : 'Not found',
+      notes: loans.length ? [...together.map((e) => `${e.payer || 'An employer'}’s payslips take a Postgraduate Loan too, which may be in this figure: its P60 gives each, and each has its own box.`), ...currencyNotes((id) => id === 'student-loan')] : hasLoan ? ['You have a student loan account; the deductions are on your P60.'] : [],
+      sources: sourcesOf(loans, 'loan'),
     },
+    ...(postgraduate.length
+      ? [
+          {
+            id: 'postgraduate-loan',
+            label: 'Postgraduate Loan repayments deducted by employer',
+            where: 'SA100 page TR 5: Postgraduate Loan repayments deducted by your employer',
+            amount: total(postgraduate) || (postgraduateLeft ? null : 0),
+            status: postgraduateLeft || postgraduate.some((s) => !s.final) ? ('check' as const) : ('ready' as const),
+            basis: loanBasis(postgraduate),
+            notes: currencyNotes((id) => id === 'postgraduate-loan'),
+            sources: sourcesOf(postgraduate, 'loan'),
+          },
+        ]
+      : []),
   ];
   sections.push({ id: 'employment', title: 'Employment', description: 'From your P60 (and P11D if you have benefits).', items: employment });
   checklist.push({ id: 'p60', done: withPay.length > 0 && !soFar.length && !taxUnknown.length, label: `P60 for ${ty.label} imported for every job`, detail: 'Drop the PDF on the Import page; the pay and tax figures are extracted.' });
@@ -269,19 +296,22 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
 
   // ── Other income and charges ──
   const other: SaItem[] = [];
-  const childBenefit = store.transactions().filter((t) => inYear(t.date, ty) && t.amount > 0 && /CHILD BENEFIT/i.test(t.description));
-  const cbFigures = figuresOf(store, ty, 'child_benefit');
-  if (childBenefit.length || cbFigures.length) {
-    const cb = fromMinor(sumGbp(store, childBenefit) + sumFiguresGbp(store, cbFigures));
+  const benefit = childBenefitOf(store, ty);
+  const hasBenefit = benefit.rows.length > 0 || benefit.figures.length > 0;
+  if (hasBenefit) {
     other.push({
       id: 'hicbc',
       label: 'Child Benefit received (High Income Child Benefit Charge)',
       where: 'SA100 page TR 5: High Income Child Benefit Charge',
-      amount: cb,
+      amount: benefit.amount,
       status: 'check',
-      basis: 'Child Benefit payments found in your bank data',
-      notes: [`The charge applies if you or your partner have adjusted net income over £${params.hicbc.threshold.toLocaleString('en-GB')}, rising to the full amount of the benefit at £${params.hicbc.fullAt.toLocaleString('en-GB')}.`],
-      sources: childBenefit.map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: t.description, amount: rowPounds(store, t) })),
+      basis: !benefit.figures.length ? 'Child Benefit payments found in your bank data' : benefit.rows.length ? 'Child Benefit figures from your documents, and payments in your bank data on days they do not cover' : 'Child Benefit figures from your documents',
+      notes: [
+        `The charge applies if you or your partner have adjusted net income over £${params.hicbc.threshold.toLocaleString('en-GB')}, rising to the full amount of the benefit at £${params.hicbc.fullAt.toLocaleString('en-GB')}.`,
+        ...(benefit.replaced.length ? [`Not counted, as another figure covers the same days: ${benefit.replaced.map((f) => formatMoney(f.amount, { currency: f.currency })).join(', ')}.`] : []),
+        ...(benefit.overlap ? ['Two of the figures cover some of the same days: check that nothing is counted twice.'] : []),
+      ],
+      sources: [...figureSources(benefit.figures), ...benefit.rows.map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: t.description, amount: rowPounds(store, t) }))],
     });
   }
   const side = store.transactions().filter((t) => inYear(t.date, ty) && t.category === 'side-income' && t.amount > 0 && !movesDirectorLoan(t, store));
@@ -406,7 +436,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   const rates = ratesOf(currencies);
   const onReturn = rates.length ? ratesOf(taxCurrencies(store, ty, entries)) : [];
   for (const r of rates) checklist.push({ id: `exchange-rate-${r.currency.toLowerCase()}${r.from === 'settings' ? '' : `-${r.from}`}`, done: entries[rateKey(r)]?.value === true || !onReturn.some((x) => rateKey(x) === rateKey(r)), label: `Exchange rate${r.from === 'dated' ? 's' : ''} for ${r.currency} checked`, detail: rateText(r) });
-  if (childBenefit.length) mayNeedToFile.push({ reason: 'Child Benefit received', detail: `You may owe the High Income Child Benefit Charge if your or your partner's income is over £${params.hicbc.threshold.toLocaleString('en-GB')}.`, requiresNotice: false });
+  if (hasBenefit) mayNeedToFile.push({ reason: 'Child Benefit received', detail: `You may owe the High Income Child Benefit Charge if your or your partner's income is over £${params.hicbc.threshold.toLocaleString('en-GB')}.`, requiresNotice: false });
   checklist.push({
     id: 'band',
     done: allow.taxBand.basis === 'documents',
@@ -429,6 +459,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
       pay: p.amount,
       tax: t ? t.amount : null,
       studentLoan: sl ? sl.amount : null,
+      ...(e.postgraduateLoan ? { postgraduateLoan: e.postgraduateLoan[0]!.amount } : {}),
       ...(started && started >= ty.start && started <= ty.end ? { startedOn: started } : {}),
       ...(e.endedOn && e.endedOn >= ty.start && e.endedOn <= ty.end ? { endedOn: e.endedOn } : {}),
       final: p.final,

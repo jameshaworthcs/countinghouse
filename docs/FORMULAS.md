@@ -1405,6 +1405,8 @@ it.
 - **One employer:** the figures and HMRC records of one job (`employmentId`, `employments.json`)
   are one employer's. Figures with no job are one employer's when their names match once reduced
   (`payerKey`), or they carry the same PAYE reference ("123 AB456" = "123/AB456"), transitively.
+  A payslip read in full with no job goes with its own figures, else with the job it names (as an
+  import would match it), else it is its employer's by name.
 - **Candidate sources**, for each kind:
   - the payslips added up (as at the last one's date);
   - each other document's figures added up (as at the last date they cover: a year's end, a
@@ -1414,7 +1416,9 @@ it.
     taxable pay for pay, its tax and NI for those. It states no student loan;
   - the payroll's own count: the year-to-date column on the job's latest payslip read in full (its
     taxable pay for pay, else its gross; its tax, NI and student loan), plus the figures of any
-    payslips paid after it that were not read in full, as at the last of their dates.
+    payslips paid after it that do not print one (or were not read in full), as at the last of their
+    dates: a student loan of £45 to January and £9 on February's payslip is £54. To a year to date of taxable
+    pay, a later payslip adds its taxable pay when it prints it, else its gross.
 - **A job that has ended** (on your date, else HMRC's: an employment page's end date, or the
   account's "ended" event) has nothing more to come that year. A source as at or after the day it
   ended is final: the year's figure for it, and Self Assessment says so.
@@ -1433,6 +1437,67 @@ it.
 page: its pay, tax and student loan from the one source that counts for each (above), its PAYE
 reference, and the days it started or ended when they fall in the year (yours, else HMRC's). It is
 the year's figure when that source is final. The totals above are the sum of these pages.
+
+A Postgraduate Loan's repayments, which a P60 gives in a box of their own, are kept apart from a student
+loan's all the way to the return (SL2 and SL3). A payslip's year to date is one figure for both: when the
+payslips take a Postgraduate Loan too, the student loan is to check until the P60. A job that only a
+payslip in full shows is a job like the others. A P60 that prints nil for a Postgraduate Loan does not
+make one due, and the return has you check either box while a job's figure is not the whole year's. Where payslips paid later are counted on top of a year to
+date, the payslip shows its own amount and day, and each later one its own.
+
+**Child Benefit received** (`analytics/child-benefit.ts`; Self Assessment prep, and box CB1 of the
+return) is what documents say of the days they cover, plus the payments in your accounts on every
+other day of the year, so no day counts twice and none is left out.
+
+- A figure covers its period within the year; the year up to its last day when it gives only that; and
+  the whole year when it gives no days.
+- Of figures for the same days, one counts: yours, else the latest by its date, then one that says it is
+  revised, amended or corrected, then the last recorded. A document's own figures for the same days add up
+  (one for each child), but a total beside them does not add to them.
+- A total is a figure that names no child and says it is a total (or overall, both or all), or that comes
+  to what the children's figures on its document do, or that revises either; or a revised one for no child
+  with no such figure before it. It counts in place of its own document's other figures for the same days.
+  When the document gives a child's figure after it, the children's figures count in place of the total:
+  one with a later date, else one that says it is revised when the total does not, and of two revised, the
+  later in turn. One child's figure alone does so only when the total was for that child alone, since
+  otherwise another child's is in the total and nowhere else.
+- Two documents' figures are compared one with one, by what each says of itself. A revised figure comes
+  before another of the same day; the figures beside it on its document do not, for being beside it.
+- Each figure goes by its own date, not its document's first, so an older figure on another document never
+  replaces it. With no date, it goes by the earliest its document gives for any days, else the day it was
+  recorded; and a revised one, dated or not, by no earlier than the figure it revises. A document replaces all of another's only when all
+  of its figures are later.
+- A figure that names no child may be for all of them, so it is not added to another document's.
+  The latest such figure counts, with only the others on its own document that nothing replaces (and none
+  of them when it is a total), unless it
+  is itself replaced: all of another document's figures are later, or each child's latest on the other
+  documents is. A total that is replaced counts for nothing: it replaces no child's figure, older or newer,
+  and nor does any total before it. The children's figures then go by the rules above. A document that
+  gives a total goes by the last of them here, whatever else it gives for no child, before or after it.
+- A figure that says it is revised, amended or corrected replaces only the one it revises: on its own
+  document, the figure for the same days whose label names the same child, or no child as it does. Another
+  child's figure still counts. Where several match, it replaces the one, or all of them together, nearest
+  its amount; and a revised total replaces every figure that names no child. A document's revisions are taken in turn (by date
+  when each has one, else as it lists them), and each replaces an earlier revision as it would the first
+  figure, so the last one counts. A date in a label, with a year or without, does not name a
+  child; a month alone may. A later document that only
+  revises a named child's figure leaves the other children's as the document before it gave them.
+- A figure for days that another covers and more is not counted: June's is in the year's.
+- Two that cover only some of the same days both count, and it says to check them.
+- *Example:* £100 paid in June and £100 in July, with a document giving £100 for June, is £200. The same
+  document for the whole year would make it £100. £1,300 for the year, revised to £1,320, is £1,320.
+  £900 for a first child, revised to £920, and £400 for a second, not revised, is £1,320 too. Were the
+  first child's then corrected to £950, it would be £1,350. January's £900 and £400, corrected in July
+  to £970 for the first child, are £1,370 whatever another document of June says of the first child.
+  One document's £900 for a first child in January and £410 for a second, revised in July, with another's
+  £950 for the first, revised that same day in January, are £1,360, whichever was recorded last.
+  One document's £900 for a first child in January and £410 for a second, revised in July, with another's
+  total of £1,300 in June, are £1,300. With a third's £950 for the first child, revised in July, the total
+  is replaced, and they are £1,360.
+  One document's total of £1,300 in January, with £100 paid in August, and another's total of £1,350 in
+  June are £1,350.
+  One document's £900 and £400 for two children, with their total of £1,300, are £1,300. Were the total
+  revised to £1,320, it would be £1,320; and were the first child's then corrected to £950, £1,350.
 
 **Self Assessment alerts** (`selfAssessmentAlerts`, the Overview's alerts). For each of the two
 tax years before this one, from the year's position and what you told the app on Tax → Self

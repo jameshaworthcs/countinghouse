@@ -14,11 +14,12 @@
 
 import { diffDays, formatDate, type ISODate } from '../../shared/dates';
 import { fromMinor, toMinor } from '../../shared/money';
-import type { Figure, FigureKind, HmrcRecord } from '../../shared/schema';
+import type { Figure, FigureKind, HmrcRecord, PayslipRecord } from '../../shared/schema';
 import type { TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
+import { matchEmployment } from '../employments';
 import { sumFiguresGbp } from './fx';
-import { yearSoFar } from './payslips';
+import { countedSoFar, payslipOf } from './payslips';
 
 /** An employer's name reduced for comparing: "Larchwood Data Ltd" and "LARCHWOODDATA" are one. */
 export const payerKey = (name: string | undefined) =>
@@ -52,6 +53,11 @@ export const jobSlug = (key: string): string => key.replace(/[^a-z0-9-]+/gi, '-'
 /** The figures that make up a job's tax year. */
 export const PAY_KINDS = ['gross_pay', 'tax_deducted', 'national_insurance', 'student_loan_deducted'] as const satisfies readonly FigureKind[];
 export type PayKind = (typeof PAY_KINDS)[number];
+
+/** Words that name a Postgraduate Loan: its repayments have a box of their own on a P60 and on the return. */
+const POSTGRADUATE = /postgrad|\bPGL\b/i;
+/** A loan figure that is a Postgraduate Loan's, not a student loan's (its label is the document's own words). */
+export const isPostgraduateLoan = (f: Pick<Figure, 'kind' | 'label'>): boolean => f.kind === 'student_loan_deducted' && POSTGRADUATE.test(f.label);
 
 /** A figure belongs to a tax year by its label, else by the day it ends. */
 export const figureInYear = (f: Figure, ty: TaxYear) => f.taxYear === ty.label || (!f.taxYear && Boolean((f.periodEnd ?? f.date) && (f.periodEnd ?? f.date)! >= ty.start && (f.periodEnd ?? f.date)! <= ty.end));
@@ -145,6 +151,10 @@ export interface PaySource {
   records?: Extract<HmrcRecord, { type: 'payment' }>[];
   /** The payslip whose year-to-date column it is (its figures are then none). */
   payslipId?: string;
+  /** That column's own amount and the day of its payslip: the rest of the source's is `later`. */
+  payslip?: { amount: number; date: ISODate };
+  /** Figures of payslips paid after it that do not print one, counted on top. */
+  later?: Figure[];
   /** The import it came from (none for payslips, which are several, or for your own). */
   importId?: string;
 }
@@ -164,6 +174,10 @@ export interface EmployerYear {
   chosen: Partial<Record<PayKind, PaySource>>;
   /** Every source for each kind, the one that counts first. */
   sources: Partial<Record<PayKind, PaySource[]>>;
+  /** Its Postgraduate Loan repayments, where a document gives them apart: never in `student_loan_deducted`. The one that counts first. */
+  postgraduateLoan?: PaySource[];
+  /** Its student loan comes from payslips that take a Postgraduate Loan too, so the one amount may hold both. */
+  loansTogether?: boolean;
 }
 
 /** Figures added up in pounds, each from its own currency (fx.ts). */
@@ -188,7 +202,7 @@ export function jobEndedOn(store: Store, employmentId: string | undefined): stri
  * document, your own figures, and HMRC's record of its payments. A document (or HMRC's record) to a
  * day on or after the job ended is final for the year: nothing more comes from a job you left.
  */
-export function candidateSources(store: Store, figures: Figure[], ty: TaxYear, extra: { payments?: Extract<HmrcRecord, { type: 'payment' }>[]; kind?: PayKind; endedOn?: string | undefined; employmentId?: string | undefined } = {}): PaySource[] {
+export function candidateSources(store: Store, figures: Figure[], ty: TaxYear, extra: { payments?: Extract<HmrcRecord, { type: 'payment' }>[]; kind?: PayKind; endedOn?: string | undefined; slips?: PayslipRecord[] } = {}): PaySource[] {
   const out: PaySource[] = [];
   const ended = extra.endedOn && extra.endedOn >= ty.start && extra.endedOn <= ty.end ? extra.endedOn : undefined;
   const payslips = figures.filter((f) => isPayslipFigure(store, f));
@@ -222,10 +236,10 @@ export function candidateSources(store: Store, figures: Figure[], ty: TaxYear, e
     out.push({ kind: 'to-date', label: `HMRC to ${formatDate(asOf)}`, asOf, final: Boolean(ended && asOf >= ended), amount: fromMinor(minor), figures: [], records: payments });
   }
   // The payroll's own count: the year to date on the job's latest payslip that prints it, with any
-  // payslips after it that were not read in full (analytics/payslips.ts). Its pay is taxable pay.
-  if (extra.employmentId && extra.kind) {
-    const ytd = yearSoFar(store, extra.employmentId, ty, extra.kind, payslips);
-    if (ytd) out.push({ kind: 'to-date', label: `year to date on the payslip of ${formatDate(ytd.payslip.payDate)}`, asOf: ytd.asOf, final: Boolean(ended && ytd.asOf >= ended), amount: ytd.amount, figures: [], payslipId: ytd.payslip.id, ...(ytd.payslip.source.importId ? { importId: ytd.payslip.source.importId } : {}) });
+  // payslips after it that do not (analytics/payslips.ts). Its pay is taxable pay.
+  if (extra.slips?.length && extra.kind) {
+    const ytd = countedSoFar(store, extra.slips, extra.kind, payslips);
+    if (ytd) out.push({ kind: 'to-date', label: `year to date on the payslip of ${formatDate(ytd.payslip.payDate)}${ytd.later.length ? `, and ${ytd.later.length} payslip${ytd.later.length === 1 ? '' : 's'} after it` : ''}`, asOf: ytd.asOf, final: Boolean(ended && ytd.asOf >= ended), amount: ytd.amount, figures: [], payslipId: ytd.payslip.id, payslip: { amount: ytd.printed, date: ytd.payslip.payDate }, ...(ytd.later.length ? { later: ytd.later } : {}), ...(ytd.payslip.source.importId ? { importId: ytd.payslip.source.importId } : {}) });
   }
   return out;
 }
@@ -249,18 +263,28 @@ export function chooseSource(store: Store, candidates: PaySource[]): PaySource |
 
 /**
  * Every job's tax year in `ty`, with the source of each figure that counts. A job is its figures'
- * `employmentId`; figures under none are grouped by name and PAYE reference (`Employers`).
+ * `employmentId`; figures under none are grouped by name and PAYE reference (`Employers`). A payslip in
+ * full under none goes with its own figures, else with the job of yours it names, else by its name.
  */
 export function employerYears(store: Store, ty: TaxYear, kinds: readonly PayKind[] = PAY_KINDS): EmployerYear[] {
   const figures = store.figures.filter((f) => (kinds as readonly string[]).includes(f.kind) && figureInYear(f, ty));
   const payments = store.hmrc.filter((r): r is Extract<HmrcRecord, { type: 'payment' }> => r.type === 'payment' && r.taxYear === ty.label);
-  const employers = new Employers([...figures.filter((f) => !f.employmentId), ...payments.filter((r) => !r.employmentId).map((r) => ({ payer: r.employer, payerReference: r.payeReference }))]);
+  const slips = store.payslips.filter((p) => p.taxYear === ty.label).sort((a, b) => a.payDate.localeCompare(b.payDate) || a.id.localeCompare(b.id));
+  const ofRecord = (r: { employer?: string | undefined; payeReference?: string | undefined }) => ({ payer: r.employer, payerReference: r.payeReference });
+  const employers = new Employers([...figures.filter((f) => !f.employmentId), ...[...payments, ...slips].filter((r) => !r.employmentId).map(ofRecord)]);
   const keyOf = (f: Figure) => (f.employmentId ? `job:${f.employmentId}` : `name:${employers.keyOf(f)}`);
-  const keyOfPayment = (r: (typeof payments)[number]) => (r.employmentId ? `job:${r.employmentId}` : `name:${employers.keyOf({ payer: r.employer, payerReference: r.payeReference })}`);
-  const groups = new Map<string, { figures: Figure[]; payments: typeof payments }>();
-  const group = (key: string) => groups.get(key) ?? groups.set(key, { figures: [], payments: [] }).get(key)!;
+  const keyOfRecord = (r: Parameters<typeof ofRecord>[0] & { employmentId?: string | undefined }) => (r.employmentId ? `job:${r.employmentId}` : `name:${employers.keyOf(ofRecord(r))}`);
+  const keyOfSlip = (p: PayslipRecord) => {
+    const own = p.employmentId ? undefined : figures.find((f) => payslipOf(store, [f]) === p);
+    const job = p.employmentId ?? (own ? own.employmentId : matchEmployment(store.employments, p)?.employment.id);
+    return job ? `job:${job}` : own ? keyOf(own) : keyOfRecord(p);
+  };
+  const groups = new Map<string, { figures: Figure[]; payments: typeof payments; slips: PayslipRecord[] }>();
+  const group = (key: string) => groups.get(key) ?? groups.set(key, { figures: [], payments: [], slips: [] }).get(key)!;
   for (const f of figures) group(keyOf(f)).figures.push(f);
-  for (const r of payments) group(keyOfPayment(r)).payments.push(r);
+  for (const r of payments) group(keyOfRecord(r)).payments.push(r);
+  // A job that only a payslip in full shows: its year to date is a source too.
+  for (const p of slips) group(keyOfSlip(p)).slips.push(p);
   const out: EmployerYear[] = [];
   for (const [key, g] of groups) {
     const employmentId = key.startsWith('job:') ? key.slice(4) : undefined;
@@ -268,19 +292,28 @@ export function employerYears(store: Store, ty: TaxYear, kinds: readonly PayKind
     const endedOn = jobEndedOn(store, employmentId);
     const chosen: EmployerYear['chosen'] = {};
     const sources: EmployerYear['sources'] = {};
-    for (const kind of kinds) {
-      const of = g.figures.filter((f) => f.kind === kind);
-      const candidates = candidateSources(store, of, ty, { payments: g.payments, kind, endedOn, employmentId });
-      if (!candidates.length) continue;
+    const countedFirst = (candidates: PaySource[]) => {
       const pick = chooseSource(store, candidates)!;
-      chosen[kind] = pick;
-      sources[kind] = [pick, ...candidates.filter((c) => c !== pick)];
+      return [pick, ...candidates.filter((c) => c !== pick)];
+    };
+    const wholeYear = (s: PaySource) => s.kind === 'year' || s.kind === 'yours';
+    const pgFigures = g.figures.filter(isPostgraduateLoan);
+    const postgraduateLoan = pgFigures.length ? countedFirst(candidateSources(store, pgFigures, ty, { endedOn })) : undefined;
+    for (const kind of kinds) {
+      const of = g.figures.filter((f) => f.kind === kind && !isPostgraduateLoan(f));
+      const candidates = candidateSources(store, of, ty, { payments: g.payments, kind, endedOn, slips: g.slips });
+      // A document for the year with a Postgraduate Loan and no student loan: what its payslips call a student loan is that.
+      if (!candidates.length || (kind === 'student_loan_deducted' && postgraduateLoan && wholeYear(postgraduateLoan[0]!) && !candidates.some(wholeYear))) continue;
+      sources[kind] = countedFirst(candidates);
+      chosen[kind] = sources[kind][0]!;
     }
-    if (!Object.keys(chosen).length) continue;
+    if (!Object.keys(chosen).length && !postgraduateLoan) continue;
+    const loan = chosen.student_loan_deducted;
+    const loansTogether = Boolean(loan && (loan.payslipId || loan.kind === 'payslips') && g.slips.some((p) => p.deductions.some((d) => POSTGRADUATE.test(d.label))));
     const named = [...new Set([...(job ? [job.employer, ...job.aliases] : []), ...g.figures.flatMap((f) => (f.payer ? [f.payer] : [])), ...g.payments.flatMap((r) => (r.employer ? [r.employer] : []))])];
     const yearName = job?.employer ?? (chosen.gross_pay?.kind === 'year' || chosen.gross_pay?.kind === 'yours' ? chosen.gross_pay.figures.find((f) => f.payer)?.payer : undefined) ?? (key.startsWith('name:') ? employers.namesOf(key.slice(5))[0] : undefined) ?? named[0] ?? '';
     const ref = job?.payeReference ?? (key.startsWith('name:') ? employers.referenceOf(key.slice(5)) : undefined);
-    out.push({ key, ...(employmentId ? { employmentId } : {}), ...(endedOn ? { endedOn } : {}), payer: yearName, names: named, ...(ref ? { payeReference: ref } : {}), chosen, sources });
+    out.push({ key, ...(employmentId ? { employmentId } : {}), ...(endedOn ? { endedOn } : {}), payer: yearName, names: named, ...(ref ? { payeReference: ref } : {}), chosen, sources, ...(postgraduateLoan ? { postgraduateLoan } : {}), ...(loansTogether ? { loansTogether } : {}) });
   }
   return out.sort((a, b) => a.payer.localeCompare(b.payer));
 }

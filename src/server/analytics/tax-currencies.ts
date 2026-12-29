@@ -14,6 +14,7 @@ import type { Store } from '../store';
 import { dividendsOf, incomeRecords, interestBox, interestOf, type Records } from './allowances';
 import { dividendBoxes, foreignDividends } from './foreign-dividends';
 import { FX_RULES, fxBookOf, mergeRates, ratesUsed, unconverted, type RateUsed } from './fx';
+import { childBenefitOf } from './child-benefit';
 import { employerYears, isPayslipFigure, jobSlug } from './sources';
 
 /** What a thing is to a return: income, sales of investments, or a figure that is neither (tax taken off, a relief, a loss). */
@@ -80,6 +81,7 @@ export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = stor
     add({ id: `tax:${jobSlug(job.key)}`, what: `Tax taken off pay from ${who}`, group: 'other', settle: 'enter it in pounds in box 2 of its Employment page', settled: has(`${page}:2`) }, { figures: job.chosen.tax_deducted?.figures ?? [] });
   }
   add({ id: 'student-loan', what: 'Student loan repayments', many: true, group: 'other', settle: 'enter them in pounds in TR 5', settled: has('TR5:SL2') }, { figures: jobs.flatMap((job) => job.chosen.student_loan_deducted?.figures ?? []) });
+  add({ id: 'postgraduate-loan', what: 'Postgraduate Loan repayments', many: true, group: 'other', settle: 'enter them in pounds in TR 5', settled: has('TR5:SL3') }, { figures: jobs.flatMap((job) => job.postgraduateLoan?.[0]!.figures ?? []) });
   const byJobs = { settle: 'add its P60, or say that the jobs listed are all of yours', settled: has('q:all-jobs') || no('q:employment') };
   add({ id: 'take-home', what: 'Take-home pay', ...byJobs }, { rows: income.takeHome });
   add({ id: 'bonuses', what: 'Bonuses', many: true, ...byJobs }, { rows: income.bonuses });
@@ -121,9 +123,8 @@ export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = stor
   // ── Reliefs and Child Benefit: figures a return takes that are not income.
   add({ id: 'pension', what: 'Pension contributions', many: true, group: 'other', settle: 'enter what you paid, gross, in pounds in TR 4 box 1', settled: has('TR4:1') }, { figures: figuresOf('pension_contribution_employee', 'pension_tax_relief').filter((f) => !f.employmentId && !isPayslipFigure(store, f)) });
   add({ id: 'gift-aid', what: 'Gift Aid donations', many: true, group: 'other', settle: 'enter them in pounds in TR 4 box 5', settled: no('q:gift-aid') || has('TR4:5') }, { figures: figuresOf('gift_aid_donation') });
-  const childBenefit = figuresOf('child_benefit');
-  const childBenefitRows = store.accounts.filter((a) => a.currency !== 'GBP' && !ACCOUNT_TYPE_META[a.type].pension).flatMap((a) => store.transactions(a.id).filter((t) => inYear(t.date) && t.amount > 0 && /CHILD BENEFIT/i.test(t.description)));
-  add({ id: 'child-benefit', what: 'Child Benefit', group: 'other', settle: 'enter it in pounds in TR 5', settled: no('q:child-benefit') || has('TR5:CB1') }, childBenefit.length ? { figures: childBenefit } : { rows: childBenefitRows });
+  const benefit = childBenefitOf(store, ty);
+  add({ id: 'child-benefit', what: 'Child Benefit', group: 'other', settle: 'enter it in pounds in TR 5', settled: no('q:child-benefit') || has('TR5:CB1') }, { figures: benefit.figures, rows: benefit.rows.filter((t) => t.currency !== 'GBP' && !ACCOUNT_TYPE_META[store.account(t.accountId)?.type ?? 'current'].pension) });
   const all = mergeRates(inUse);
   const setOf = (r: RateUsed) => (r.from === 'settings' && !fxBookOf(store).span(r.currency) ? '' : shortHash('fx', ...all.filter((x) => x.currency === r.currency && x.from === r.from).flatMap((x) => x.used)).slice(0, 8));
   return out.map((i) => ({ ...i, rates: i.rates.map((r) => ({ ...r, set: setOf(r) })) }));
