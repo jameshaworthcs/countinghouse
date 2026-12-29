@@ -56,6 +56,13 @@ reading failed. Of an export split by currency, the part in that account's curre
 | QIF | `qif` | Day/month order detected from all readable dates in the file. Unreadable dates are reported and skipped. A file of several accounts (an `!Account` record before each one's transactions, or a `!Type` of its own) gives an account for each, under its name when an `!Account` record of its own, of the same kind, comes before it; lists of accounts, categories, securities and the like are not transactions. |
 | Santander text export | `santander-txt` | Newest-first, running balances. Santander exports at most 600 transactions: a file with 600 covers from its oldest row, not from the "From" date in its header, and a note says which days to download separately (otherwise the days it lacks would count as covered) |
 
+### Investment QIF files
+
+Only cash movements are imported. Purchases, expenses and transfers out are negative.
+Sales, distributions and transfers in are positive. This includes the corresponding actions
+ending in `X`. Reinvestments, share transfers and splits do not move cash and are omitted.
+Other actions keep the printed sign. In ordinary bank accounts the cheque number never sets the sign.
+
 ### What a CSV says as a whole
 
 `src/server/ingest/csv.ts` (`csv-3`) settles four things from the whole file, never row by row:

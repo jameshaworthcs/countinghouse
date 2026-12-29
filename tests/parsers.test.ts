@@ -355,6 +355,22 @@ describe('OFX, QIF, Santander TXT', () => {
     ]);
   });
 
+  it('signs investment cash by action and leaves ordinary cheque numbers alone', () => {
+    const out = ['Buy', 'BuyX', 'XOut', 'MiscExp', 'MiscExpX', 'MargInt', 'CvrShrt', 'WithDrwX'];
+    const income = ['Sell', 'SellX', 'Div', 'DivX', 'IntInc', 'IntIncX', 'CGLong', 'CGShort', 'CGMidX', 'XIn', 'MiscInc', 'RtrnCap', 'ShtSell'];
+    const row = (action: string, amount: number) => `D24/05/2025\nN${action}\nT${amount}\n^\n`;
+    const rows = [...out.map((a) => row(a, 10)), ...income.map((a) => row(a, -10)), row('bUy', -5), row('Other', -3)];
+    const [fund, bank] = parseQif(`!Type:Invst\n${rows.join('')}!Type:Bank\n${row('Buy', 7)}`).accounts;
+    expect(fund!.transactions.map((t) => t.amount)).toEqual([...out.map(() => -10), ...income.map(() => 10), -5, -3]);
+    expect(bank!.transactions[0]?.amount).toBe(7);
+  });
+
+  it('leaves reinvestments and changes in shares out of investment cash', () => {
+    const actions = ['ReinvDiv', 'ReinvInt', 'ReinvLG', 'ReinvSh', 'ShrsIn', 'ShrsOut', 'StkSplit'];
+    const rows = actions.map((a) => `D24/05/2025\nN${a}\nT100\n^\n`);
+    expect(parseQif(`!Type:Port\n${rows.join('')}`).accounts[0]).toMatchObject({ accountType: 'gia', transactions: [] });
+  });
+
   it('parses QIF with day-first dates', () => {
     const bytes = fixture('statement.qif');
     expect(detectKind('statement.qif', bytes)).toBe('qif');
