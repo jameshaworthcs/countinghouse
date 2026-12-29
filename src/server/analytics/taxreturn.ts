@@ -24,7 +24,7 @@ import type { BalanceEngine } from './balances';
 import { cgtLossBoxes, cgtYear, disposalTraces, MISSING_SALE_PROBLEMS, PLATFORM_GAINS, platformGains, PROCEEDS_PROBLEMS } from './cgt';
 import { dividendBoxes, foreignDividends } from './foreign-dividends';
 import { figureAccount, myFigureGbp, myRowPounds, mySumFiguresGbp, mySumGbp, rowPounds, sumFiguresGbp, sumGbp, unconverted } from './fx';
-import { employerYears, jobSlug, payerKey, type EmployerYear, type PaySource } from './sources';
+import { employerYears, figureInYear, jobSlug, payerKey, type EmployerYear, type PaySource } from './sources';
 import { ownerStatusOf } from './selfassessment';
 import { leftOutText, notInBox, rateKey, ratesOf, rateText, taxCurrencies } from './tax-currencies';
 
@@ -183,7 +183,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const benefitsQ = ask(Q.benefitsExpenses, 'Did you have taxable benefits from a job that were not payrolled (a P11D), tips not on a P60, or work expenses your employer did not repay?', {
     coverage: 'figures',
     help: 'For example a company car or private medical insurance on a P11D, professional subscriptions, or business mileage in your own car. The boxes for each job open for you to fill in.',
-    ...(store.figures.some((f) => f.kind === 'benefit_in_kind' && inYear(f.periodEnd ?? f.date, ty)) || store.figures.some((f) => f.kind === 'benefit_in_kind' && f.taxYear === ty.label) ? { inferred: { answer: true, why: 'Your records have benefits in kind for the year' } } : {}),
+    ...(store.figures.some((f) => f.kind === 'benefit_in_kind' && figureInYear(f, ty)) ? { inferred: { answer: true, why: 'Your records have benefits in kind for the year' } } : {}),
   });
 
   const companies = store.companies;
@@ -254,7 +254,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     let slBenefits = 0;
     let payrolled = 0;
     if (isYes(benefitsQ)) {
-      const bik = store.figures.filter((f) => f.kind === 'benefit_in_kind' && (f.taxYear === ty.label || inYear(f.periodEnd ?? f.date, ty)) && ((job.employmentId && f.employmentId === job.employmentId) || payerKey(f.payer) === payerKey(job.payer)));
+      const bik = store.figures.filter((f) => f.kind === 'benefit_in_kind' && figureInYear(f, ty) && ((job.employmentId && f.employmentId === job.employmentId) || payerKey(f.payer) === payerKey(job.payer)));
       payrolled = toMinor(num(box(page, '1.1', { editable: true, basis: 'Only payrolled cars, vans, fuel, medical insurance and goods (already in box 1): they do not count towards student loan repayments' })));
       for (const b of ['9', '10', '11', '12', '13', '14', '15', '16']) {
         const v = box(page, b, b === '15' && bik.length ? { records: fromMinor(sumFiguresGbp(store, bik)), trace: figureTrace(store, bik), basis: 'Benefits in kind in your records: put each in the box its P11D section gives', editable: true, check: 'Split it across the boxes as the P11D does' } : { editable: true });
@@ -431,7 +431,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const pgBox = isYes(pgQ) ? num(box(tr5, 'SL3', { editable: true, required: true, basis: 'Postgraduate Loan repayments taken off your pay (P60)' })) : 0;
 
   const cbTx = store.transactions().filter((t) => inYear(t.date, ty) && t.amount > 0 && /CHILD BENEFIT/i.test(t.description));
-  const cbFigures = store.figures.filter((f) => f.kind === 'child_benefit' && (f.taxYear === ty.label || inYear(f.periodEnd ?? f.date, ty)));
+  const cbFigures = store.figures.filter((f) => f.kind === 'child_benefit' && figureInYear(f, ty));
   const cbQ = ask(Q.childBenefit, 'Did you or a partner get Child Benefit in the year, with your income the higher of the two?', {
     coverage: 'covered',
     ...(cbTx.length || cbFigures.length ? { inferred: { answer: true, why: 'Child Benefit payments are in your records: say No if your partner’s income was higher' } } : {}),
@@ -604,7 +604,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
 
   // ─── Areas Counting House does not prepare ───────────────────────────────────────────────────
   const side = store.transactions().filter((t) => inYear(t.date, ty) && t.category === 'side-income' && t.amount > 0 && !movesDirectorLoan(t, store));
-  const sideFigures = store.figures.filter((f) => f.kind === 'self_employment_income' && (f.taxYear === ty.label || inYear(f.periodEnd ?? f.date, ty)));
+  const sideFigures = store.figures.filter((f) => f.kind === 'self_employment_income' && figureInYear(f, ty));
   const sideTotal = fromMinor(sumGbp(store, side) + sumFiguresGbp(store, sideFigures));
   const sideLeft = unconverted(store, side, sideFigures);
   ask(Q.selfEmployment, 'Did you do any work for yourself in the year (freelancing, a side business, selling things you made or bought to sell), however small?', {
@@ -612,7 +612,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     notCovered: 'Self-employment is not prepared here. Up to £1,000 of income may be covered by the trading allowance, but not income from your employer or a company you are connected with: check, and if it must be reported, fill in the Self-employment pages (SA103) yourself; the tax here leaves out the profit and its Class 4 NI.',
     ...(sideTotal > 0 || sideLeft.length ? { inferred: { answer: true, why: `${[...(sideTotal > 0 ? [formatMoney(sideTotal)] : []), ...sideLeft.map(notCountedAmounts)].join(', and ')} of side income in your records` } } : {}),
   });
-  ask(Q.property, 'Did you have income from UK property (rent, or renting a room) over £1,000?', { coverage: 'not-covered', notCovered: 'UK property pages (SA105) are not prepared here.', ...(store.figures.some((f) => f.kind === 'rental_income' && (f.taxYear === ty.label || inYear(f.periodEnd ?? f.date, ty))) ? { inferred: { answer: true, why: 'Rental income in your records' } } : {}) });
+  ask(Q.property, 'Did you have income from UK property (rent, or renting a room) over £1,000?', { coverage: 'not-covered', notCovered: 'UK property pages (SA105) are not prepared here.', ...(store.figures.some((f) => f.kind === 'rental_income' && figureInYear(f, ty)) ? { inferred: { answer: true, why: 'Rental income in your records' } } : {}) });
   ask(Q.partnership, 'Were you in a partnership?', { coverage: 'not-covered', notCovered: 'Partnership pages (SA104) are not prepared here.' });
   ask(Q.trusts, 'Did you receive income from a trust, settlement or a deceased person’s estate?', { coverage: 'not-covered', notCovered: 'Trust pages (SA107) are not prepared here.' });
   ask(Q.foreignOther, 'Did you have any income from abroad not shown on these pages: interest from a foreign account, a foreign pension, rent from property abroad, or dividends from foreign shares held outside the platforms in your records?', {

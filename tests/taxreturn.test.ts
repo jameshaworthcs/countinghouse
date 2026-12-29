@@ -132,6 +132,30 @@ describe('a 2025/26 return from the records', () => {
     expect(boxOf('SA102:job-maple:7.4')).toMatchObject({ value: 60, entered: '60%' });
   });
 
+  it('leaves out a figure of another tax year, though its document is dated in this one', async () => {
+    // Last year's P11D, issued by 6 July, and last year's Child Benefit, on a letter sent in May.
+    const earlier = [
+      fig('benefit_in_kind', 2000, 'Oak Fabrication Ltd', { id: figureId('benefit_in_kind', 2000, '2024/25', '', 'benefit_in_kind', ''), employmentId: 'oak', label: 'P11D', taxYear: '2024/25', date: '2025-07-01' }),
+      fig('child_benefit', 1300, 'Example Office', { id: figureId('child_benefit', 1300, '2024/25', '', 'child_benefit', ''), taxYear: '2024/25', date: '2025-05-10' }),
+      fig('rental_income', 4000, 'Example Lettings', { id: figureId('rental_income', 4000, '2024/25', '', 'rental_income', ''), taxYear: '2024/25', date: '2025-05-12' }),
+      fig('self_employment_income', 700, 'Example Client', { id: figureId('self_employment_income', 700, '2024/25', '', 'self_employment_income', ''), taxYear: '2024/25', date: '2025-05-14' }),
+    ];
+    const answer = (key: string) => view().questions.find((q) => q.key === key)?.answer;
+    const asked = ['q:benefits-expenses', 'q:child-benefit', 'q:property', 'q:self-employment'];
+    const before = asked.map(answer);
+    const liability = view().calculation.totalLiability;
+    await store.addFigures(earlier, 'test: last year');
+    // Nothing of this year says so, so none of them is answered for you, and no tax is due on them.
+    expect(asked.map(answer)).toEqual(before);
+    expect(view().calculation.totalLiability).toBe(liability);
+
+    // This year's own, dated after it ended, are all that count.
+    await store.addFigures([fig('benefit_in_kind', 1500, 'Oak Fabrication Ltd', { employmentId: 'oak', label: 'P11D', date: '2026-07-01' }), fig('child_benefit', 1350, 'Example Office', { date: '2026-05-10' })], 'test: this year');
+    await set({ 'q:benefits-expenses': true, 'q:child-benefit': true });
+    expect(boxOf('SA102:job-oak:15')).toMatchObject({ value: 1500 });
+    expect(boxOf('TR5:CB1')).toMatchObject({ value: 1350 });
+  });
+
   it('a close company’s dividends go in box 7.3 as well as TR 3 box 4', async () => {
     await store.addFigures([fig('dividends_paid', 900, 'Maple Studio Ltd', { periodEnd: '2026-03-01', date: '2026-03-01' })], 'test: maple dividend');
     await set({ 'SA102:job-maple:6': true, 'SA102:job-maple:7': true });
