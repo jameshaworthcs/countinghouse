@@ -10,7 +10,8 @@ import { normHeader } from './csv';
 export const HOLDINGS_CSV_VERSION = 'holdings-csv-4';
 
 const NAME = /^(name|investment|holding|security|stock|description|fund)( name)?$/;
-const UNITS = /^(qty|quantity|units|units held|shares|holding)$/;
+/** "Holding" is the units only where no other column gives them and it has numbers in it: it can be what is held. */
+const UNITS = [/^(qty|quantity|units|units held|shares)$/, /^holding$/];
 const PRICE = /^(price|last price|current price|unit price|price \((?:pence|p|£)\)|price £)$/;
 const VALUE = [/^market value £$/, /^(market value|value|value £|value \(£\)|market value \(£\)|current value)$/];
 
@@ -69,7 +70,7 @@ function typeFromName(fileName: string): AccountType | null {
 export function parseHoldingsCsv(rows: string[][], fileName: string, left: string[] = []): Extraction | null {
   const columnsAt = (r: string[] | undefined) => {
     const h = (r ?? []).map(normHeader);
-    return pick(h, NAME) >= 0 && pick(h, UNITS) >= 0 && pick(h, ...VALUE) >= 0;
+    return pick(h, NAME) >= 0 && pick(h, ...UNITS) >= 0 && pick(h, ...VALUE) >= 0;
   };
   // The columns' own line, below whatever the export says of itself.
   const named = rows.slice(0, 30).findIndex(columnsAt);
@@ -77,10 +78,15 @@ export function parseHoldingsCsv(rows: string[][], fileName: string, left: strin
   if (headerIndex < 0) return null;
   const headers = rows[headerIndex]!.map(normHeader);
   if (headers.some((h) => /^(date|trade date|settlement date|transaction date)$/.test(h))) return null;
+  const unitsAt = pick(headers, ...UNITS);
+  const cells = rows.slice(headerIndex + 1).map((r) => (r[unitsAt] ?? '').replace(/[,\s]/g, '')).filter((c) => c && !/^(total|totals|gbp)$/i.test(c));
+  const counts = cells.filter((c) => Number.isFinite(Number(c))).length;
+  // Where "Holding" is the units, the name is another column's, if there is one.
+  const otherName = unitsAt >= 0 && NAME.test(headers[unitsAt]!) && counts > cells.length / 2 ? headers.findIndex((h, i) => i !== unitsAt && NAME.test(h)) : -1;
   const col = {
-    name: pick(headers, NAME),
+    name: otherName >= 0 ? otherName : pick(headers, NAME),
     symbol: pick(headers, /^(symbol|ticker|epic|code|sedol|isin)$/),
-    units: pick(headers, UNITS),
+    units: unitsAt,
     price: pick(headers, PRICE),
     // The day the prices are from, when the file prints one (a pension provider's "Price Date").
     priced: pick(headers, /^(price date|priced at|valuation date|value date|as at|as of)$/),
