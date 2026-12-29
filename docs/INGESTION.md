@@ -400,6 +400,10 @@ either way. Six rules are added to the prompt (`prompt.ts`), each with its part 
   limit and the AER stay in `creditLimit` and `interestRate`, which every reading gives. A rate is
   taken as the reader gives it, not as an amount (34.940% is not £34.94), and a monthly rate stays
   a month's (`per: "month"`); one that cannot be kept is left out with a warning.
+  - A page that gives an account of yours only these, with no balance, is recorded too, after a second
+    reading. An offer of another product from the same provider reads the same, so it is held back from
+    "Commit all ready" unless it gives the account's own number or you uploaded it to that account.
+  - Different terms one page gives an account are each kept; the same page again adds none.
 - **24. Schedules** (`extract-15`; `extraction.raw.schedules`): each schedule of payments between
   you and an organisation, or made for you, that is not an account's own movements. These are
   student finance payments pages and entitlement letters, accommodation offers, council tax bills,

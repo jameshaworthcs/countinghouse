@@ -8,6 +8,7 @@ import { AGREEMENT_RECEIPT_DAYS } from '../../shared/agreements';
 import { addDays, dateOf, diffDays, formatDate, today } from '../../shared/dates';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import { spaceMove } from '../../shared/spaces';
+import { termsOfReading } from '../../shared/terms';
 import { categoriserFor } from '../categoriser';
 import { addsAnything, detailToAdd, fillIn, seenInEntry } from '../../shared/detail';
 import { companyTransferReader, rederive, transferEvidence, transferReader, type TransferSide } from '../enrich';
@@ -43,7 +44,7 @@ import { EMPTY_LIST_PROVIDER, readsNothing, type EmptyList } from './empty-list'
 import { saysNothing } from '../../shared/merchants';
 import { isCancelled, isReinvested } from '../../shared/review';
 import { dateFromFileName, dateRangeFromFileName, readInParts } from './images';
-import { isEmptySection } from './verify';
+import { isEmptySection, mayBeAnOffer } from './verify';
 import { fitsAccount, identifies, matchAccount, onlyKind, proposeAccount, providerBeside, providerShown, rowsRecorded, sameHolding, type AccountMatch, type Detected, type RecordedEvidence } from './match';
 import { Grounder, missingNote, type TextIndex } from './pdf-grounding';
 import { asAgreement, draftAgreements, isStudentFinance, paymentLabel, STUDENT_FINANCE, studentLoanAccount } from './schedules';
@@ -1090,7 +1091,8 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
   }
 
   // An account the document only mentions (the account on an interest certificate, say) has
-  // nothing to import: leave it out rather than offer to create it.
+  // nothing to import: leave it out rather than offer to create it. One of yours whose rates or limit
+  // it gives has those to record, with a balance or without (a letter about a new rate).
   // A statement period in which nothing moved is kept: it covers those days.
   const importable = empty ? [empty] : sections.filter(
     (s) =>
@@ -1098,8 +1100,14 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       s.holdings.length ||
       s.balance !== undefined ||
       [s.contributions, s.bonusToDate, s.taxYearContributions, s.taxYearInterest, s.cash, s.annualIncome].some((v) => v !== undefined) ||
+      (s.target.mode === 'existing' && termsOfReading(s, store.account(s.target.accountId)?.type ?? 'current') !== undefined) ||
       (STATEMENTS.has(extraction.documentType) && !s.transactions.length && s.periodStart !== undefined && s.periodEnd !== undefined && s.statedTotals?.moneyIn === 0 && s.statedTotals?.moneyOut === 0),
   );
+  for (const s of importable) {
+    const account = s.target.mode === 'existing' ? store.account(s.target.accountId) : undefined;
+    const uploadedTo = extraction.accounts.length === 1 ? ctx.hintAccountId : undefined;
+    if (account && ctx.chosen?.key !== s.key && mayBeAnOffer(s, account, uploadedTo)) notes.push(`${s.detected.accountName ?? 'The page'}: only rates or a limit, with no account number, so it may be an offer of another account and not your ${account.name}’s terms. Check before you record them.`);
+  }
   // HMRC's records, each ticked unless the same record is stored already.
   const hmrc = extraction.hmrc.map((record, hi) => {
     const id = hmrcId(record);

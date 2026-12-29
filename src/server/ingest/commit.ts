@@ -696,15 +696,29 @@ async function recordDraft(store: Store, input: CommitInput, hold: Set<string>):
   const termsFresh: Terms[] = [];
   const termsEarlier = new Set<string>();
   if (!nothingNew) {
+    // What the document says that is here already keeps its id, before any other of its terms takes one.
+    const taken = new Set<string>();
+    const fresh: Omit<Terms, 'id'>[] = [];
     for (const section of draft.sections) {
       const account = resolved.get(section.key);
       const asOf = section.balanceDate ?? section.periodEnd ?? draft.documentDate;
       const content = account && asOf ? termsOfReading(section, account.type) : undefined;
       if (!account || !asOf || !content) continue;
-      const given = [...store.terms(account.id), ...termsFresh].find((t) => t.accountId === account.id && t.asOf === asOf && sameTerms(t, content));
+      const same = (t: Omit<Terms, 'id'>) => t.accountId === account.id && t.asOf === asOf && sameTerms(t, content);
+      const given = store.terms(account.id).find(same);
+      if (given) taken.add(given.id);
       if (given && resuming && given.source.importId === record.id) termsEarlier.add(given.id);
-      if (given) continue;
-      termsFresh.push(TermsSchema.parse({ id: termsId(account.id, asOf, source), accountId: account.id, asOf, ...content, source, createdAt: stamp }));
+      if (given || fresh.some(same)) continue;
+      fresh.push({ accountId: account.id, asOf, ...content, source, createdAt: stamp });
+    }
+    // One document can give an account several terms on one day (two parts of it put on one account): each after
+    // the first has its number in its id, so none stands for another. Read again, what has changed takes the place
+    // of what the document no longer says.
+    for (const t of fresh) {
+      let id = termsId(t.accountId, t.asOf, source);
+      for (let n = 2; taken.has(id); n++) id = termsId(t.accountId, t.asOf, { documentId: `${source.documentId}|${n}` });
+      taken.add(id);
+      termsFresh.push(TermsSchema.parse({ id, ...t }));
     }
   }
   const balancesAdded = earlier.balances + (balances.length ? await store.addBalances(balances, `import: ${label} balance`) : 0);
