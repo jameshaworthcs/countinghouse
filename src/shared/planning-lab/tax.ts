@@ -197,7 +197,10 @@ function allowanceCharge(excess: number, calc: TaxCalcResult, p: TaxYearParams, 
 }
 
 /** One year's tax and what is left of it, for a set of inputs. */
-export function taxOutcome(i: TaxInputs): TaxOutcome {
+export const taxOutcome = (i: TaxInputs): TaxOutcome => outcomeOf(i, false);
+
+/** `hicbcBeforeRounding`: for the marginal rates only (taxcalc.ts), never a figure shown as due. */
+function outcomeOf(i: TaxInputs, hicbcBeforeRounding: boolean): TaxOutcome {
   const ty = taxYear(i.taxYear);
   const p = taxYearParams(ty);
   const scottish = i.scottish && p.scottishBands !== null;
@@ -230,7 +233,7 @@ export function taxOutcome(i: TaxInputs): TaxOutcome {
     dividends: fromMinor(ukDiv + foreignDiv),
     ...(foreignTax > 0 ? { foreignDividends: [{ label: 'Foreign dividends', amount: fromMinor(foreignDiv), taxTaken: fromMinor(foreignTax) }] } : {}),
     bandExtension: { reliefAtSource: fromMinor(atSource), giftAid: gift > 0 ? grossUpReliefAtSource(fromMinor(gift), ty) : 0 },
-    ...(childBenefit > 0 ? { childBenefit } : {}),
+    ...(childBenefit > 0 ? { childBenefit, hicbcBeforeRounding } : {}),
     ...(plans.length ? { studentLoan: { plans, deductedByEmployers: 0, earned: fromMinor(loanIncome), unearned: 0, deductions: 0 } } : {}),
   });
 
@@ -339,10 +342,14 @@ export interface RateSweep {
 
 export type SweepAxis = 'pay' | 'pension';
 
-/** What each £1 a year more of an axis changes, without the whole-pound roundings that would jitter a rate. */
+/**
+ * What each £1 a year more of an axis changes, without the whole-pound roundings that would jitter a rate. The
+ * Child Benefit charge is in the UK tax a foreign tax credit is held to, so its roundings would be in income tax too.
+ */
 type Smooth = Record<keyof RateParts | 'allowance', number>;
 
-function smoothed(o: TaxOutcome): Smooth {
+function smoothed(i: TaxInputs): Smooth {
+  const o = outcomeOf(i, true);
   const p = taxYearParams(o.year);
   const span = p.hicbc.fullAt - p.hicbc.threshold;
   const share = Math.min(1, Math.max(0, (o.calc.adjustedNetIncome - p.hicbc.threshold) / span));
@@ -469,7 +476,7 @@ export function rateSweep(i: TaxInputs, axis: SweepAxis, upTo: number): RateSwee
   const seen = new Map<number, SweepPoint>();
   const evaluate = (x: number): SweepPoint => {
     let p = seen.get(x);
-    if (!p) seen.set(x, (p = { x, v: smoothed(taxOutcome(axis === 'pay' ? { ...i, pay: x } : { ...i, pension: x })) }));
+    if (!p) seen.set(x, (p = { x, v: smoothed(axis === 'pay' ? { ...i, pay: x } : { ...i, pension: x }) }));
     return p;
   };
   const end = Math.max(1_000, Math.round(upTo));
