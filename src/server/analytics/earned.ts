@@ -199,8 +199,11 @@ export function taxBasis(slips: PayPeriod[]): Basis | null {
 /** A basis in a few words: "693L month 1, pension before tax". */
 const basisWords = (b: Basis) => `${b.code.code.replace(/ (?:W1\/M1|M1|W1|X)$/, '')} ${b.code.cumulative ? 'cumulatively' : 'month 1'}${b.pensionBeforeTax ? ', pension before tax' : ''}`;
 
-/** What the payroll should take from `gross` paid on `payDate`, by the basis its payslips show. */
-export function estimateDeductions(slips: PayPeriod[], gross: number, payDate: ISODate, months: number[] = []): ExpectedPay['estimate'] & { apart: ExpectedPay['apart'] } {
+/**
+ * What the payroll should take from `gross` paid on `payDate`, by the basis its payslips show. `before`:
+ * payments expected before it, soonest first, with no payslip yet: a cumulative code counts their pay and tax too.
+ */
+export function estimateDeductions(slips: PayPeriod[], gross: number, payDate: ISODate, months: number[] = [], before: readonly { gross: number; payDate: ISODate }[] = []): ExpectedPay['estimate'] & { apart: ExpectedPay['apart'] } {
   const notes: string[] = [];
   const ni = employeeNi(gross, payDate);
   if (ni === null) notes.push(`NI is not worked out for ${taxYearOf(payDate).label}.`);
@@ -214,8 +217,17 @@ export function estimateDeductions(slips: PayPeriod[], gross: number, payDate: I
   const taxed = (b: Basis | null, pay: number) => (b?.pensionBeforeTax ? fromMinor(toMinor(pay) - toMinor(pensionOn(pay))) : pay);
   /** The tax on this payment by a basis. */
   const taxBy = (b: Basis) => {
-    const ytd = yearToDate(slips, payDate, b.pensionBeforeTax);
-    return payeTax({ gross: taxed(b, gross), payDate, code: b.code, previousPay: ytd.pay, previousTax: ytd.tax });
+    const earlier = before.filter((e) => e.payDate <= payDate && taxYearOf(e.payDate).startYear === taxYearOf(payDate).startYear);
+    let [pay, taken] = [0, 0];
+    const taxOf = (amount: number, on: ISODate) => {
+      const ytd = yearToDate(slips, on, b.pensionBeforeTax);
+      return payeTax({ gross: taxed(b, amount), payDate: on, code: b.code, previousPay: fromMinor(toMinor(ytd.pay) + pay), previousTax: fromMinor(toMinor(ytd.tax) + taken) });
+    };
+    for (const e of earlier) {
+      taken += toMinor(taxOf(e.gross, e.payDate) ?? 0);
+      pay += toMinor(taxed(b, e.gross));
+    }
+    return taxOf(gross, payDate);
   };
   const tax = basis ? taxBy(basis) : null;
   if (!basis) notes.push('Tax is not estimated: no payslip from this payroll shows a tax code, or tax that a standard code gives.');
@@ -310,7 +322,7 @@ export function earnedPay(store: Store, now: ISODate = today()): EarnedPayroll[]
         .filter((t) => !used.has(t.id) && t.date > latestWork && (!payDate || t.date >= addDays(payDate, -15)) && (bankNames.has(payerKey(t.payee ?? t.counterpartyName ?? t.description)) || fromJob(t, who)))
         .sort((a, b) => a.date.localeCompare(b.date))[0];
       if (arrived) used.add(arrived.id);
-      const { apart, ...estimate } = estimateDeductions(ownSlips, gross, payDate ?? endOfMonth(now), run.map((f) => f.amount));
+      const { apart, ...estimate } = estimateDeductions(ownSlips, gross, payDate ?? endOfMonth(now), run.map((f) => f.amount), expected.flatMap((e) => (e.payDate ? [{ gross: e.gross, payDate: e.payDate }] : [])));
       expected.push({
         month: month || null,
         payDate,

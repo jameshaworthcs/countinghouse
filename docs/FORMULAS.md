@@ -1980,6 +1980,9 @@ pay day is *D*.
   - taxable = ⌊pay − allowance⌋ in whole pounds, pay being *G* (less its pension when the basis
     takes it before tax), or on a cumulative code that plus this payroll's earlier pay in the tax
     year, taken the same way (a K code adds the allowance instead);
+  - on a cumulative code, the payments expected before this one in the same tax year count too:
+    their taxable pay (before the allowance, less the pension when the basis takes it before tax)
+    as earlier pay, and their estimated tax as tax already paid;
   - tax = 20% up to ⌈basic-rate band × *m* ÷ 12⌉, 40% up to ⌈additional-rate threshold × *m* ÷
     12⌉ (in taxable pay, as the bands in §11 are), 45% above; BR, D0 and D1 tax everything at one rate; NT
     nothing;

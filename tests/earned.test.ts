@@ -113,6 +113,37 @@ describe('earned pay', () => {
     expect(x.estimate.notes.some((n) => n.includes('may be off'))).toBe(false);
   });
 
+  it('on a cumulative code, a payment counts the pay and tax expected before it in the tax year', async () => {
+    // September's payslip gives back July's £54.20: 1257L cumulatively, on £3,440 so far.
+    await store.addFigures(payslip('2026-09', '2026-09-24', { gross_pay: 2120, tax_deducted: -54.2 }, { taxCode: '1257L' }), 'test: sept');
+    await store.addFigures([earned('2026-09', 5000), earned('2026-10', 5000)], 'test: work');
+    const [october, november] = earnedPay(store, '2026-11-10')[0]!.expected;
+    // Month 7: £8,440 less £7,337.75 is £1,102 at 20%.
+    expect(october).toMatchObject({ month: '2026-10', gross: 5000, estimate: { tax: 220.4, basis: '1257L, as your last payslip shows' } });
+    // Month 8: £13,440 less £8,386 is £5,054 at 20%, less October's £220.40.
+    expect(november).toMatchObject({ month: '2026-11', gross: 5000, estimate: { tax: 790.4 } });
+  });
+
+  it('with the pension before tax, pay expected earlier counts as its taxable pay, not its gross', async () => {
+    // September, 5% pension, 500L cumulatively: £3,334 so far less £2,504.50 is £829 at 20%, less July's £54.20.
+    await store.addFigures(payslip('2026-09', '2026-09-24', { gross_pay: 2120, tax_deducted: 111.6, pension_contribution_employee: 106 }, { taxCode: '500L' }), 'test: sept');
+    await store.addFigures([earned('2026-09', 5000), earned('2026-10', 5000)], 'test: work');
+    const [october, november] = earnedPay(store, '2026-11-10')[0]!.expected;
+    // Month 7: £3,334 and £4,750 less £2,921.92 is £5,162 at 20%, less £165.80.
+    expect(october).toMatchObject({ month: '2026-10', estimate: { tax: 866.6, pension: 250 } });
+    // Month 8: £12,834 less £3,339.33 is £9,494 at 20%, less £1,032.40 (£916.40 if October counted as £5,000).
+    expect(november).toMatchObject({ month: '2026-11', estimate: { tax: 866.4, pension: 250 } });
+  });
+
+  it('pay expected before 6 April is not counted with pay after it', async () => {
+    await store.addFigures(payslip('2026-09', '2026-09-24', { gross_pay: 2120, tax_deducted: -54.2 }, { taxCode: '1257L' }), 'test: sept');
+    await store.addFigures([earned('2027-02', 5000), earned('2027-03', 5000)], 'test: work');
+    const [march, april] = earnedPay(store, '2027-04-01')[0]!.expected;
+    expect(march).toMatchObject({ payDate: '2027-03-24', estimate: { tax: 0 } });
+    // Month 1 of the new year: £5,000 less £1,048.25 is £3,951, £3,142 of it at 20% and £809 at 40%.
+    expect(april).toMatchObject({ payDate: '2027-04-23', estimate: { tax: 952 } });
+  });
+
   it('a printed code that gives the payslip’s tax on no basis is used as printed, and said to be unchecked', async () => {
     await store.addFigures(payslip('2026-09', '2026-09-24', { gross_pay: 2120, tax_deducted: 999 }, { taxCode: '1257L' }), 'test: sept');
     await store.addFigures([earned('2026-09', 900)], 'test: sept work');
