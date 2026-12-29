@@ -605,15 +605,19 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
     case 'remove_terms': {
       const acc = view.accounts[change.account];
       const gone = view.removedTerms?.[change.key];
+      const { status, applied, removedTerms } = view.proposal;
+      const notApplied = status === 'applied' && !applied?.includes(change.key);
+      // One dismissed before its terms were kept with it says nothing of them.
+      const none = notApplied ? 'This change was not applied, so it took nothing away.' : status === 'dismissed' && !removedTerms ? 'Which terms they were was not kept.' : status === 'dismissed' || status === 'superseded' ? 'They were no longer in your data.' : 'They are no longer in your data.';
       return (
         <div className="grid gap-2 rounded-lg border border-line bg-panel px-3 py-2 text-[13px]">
           <div className="text-ink-2">
             <Link to={`/accounts/${change.account}#terms`} className="font-medium text-ink hover:underline">
               {acc?.name ?? accountName(change.account)}
             </Link>
-            : what {gone?.fileName ? <Link to={`/import/${change.importId}`} className="hover:underline">{gone.fileName}</Link> : 'its document'} was read as giving it for {formatDate(change.asOf)}, taken away:
+            : what {gone?.fileName ? <Link to={`/import/${change.importId}`} className="hover:underline">{gone.fileName}</Link> : 'its document'} was read as giving it for {formatDate(change.asOf)}{notApplied ? '.' : ', taken away:'}
           </div>
-          {gone ? <RatesList terms={gone} type={acc?.type} now={change.asOf} /> : <div className="text-[12.5px] text-ink-3">They are no longer in your data.</div>}
+          {gone ? [gone, ...(gone.also ?? [])].map((t, i) => <RatesList key={i} terms={t} type={acc?.type} now={change.asOf} />) : <div className="text-[12.5px] text-ink-3">{none}</div>}
         </div>
       );
     }
@@ -632,7 +636,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
           {done?.before && (
             <div className="text-[12.5px] text-ink-3">
               In place of what its reading kept:{' '}
-              <PrivateText>{[...done.before.rates.map((r) => `${r.label ?? RATE_NAMES[r.applies]} ${rateText(r)}`), done.before.limit !== undefined ? `${limitName(acc?.type)} ${money(done.before.limit)}` : '', done.before.minimumPayment !== undefined ? `minimum payment ${money(done.before.minimumPayment)}` : ''].filter(Boolean).join(', ') || 'nothing'}</PrivateText>
+              <PrivateText>{[done.before, ...(done.before.also ?? [])].flatMap((t) => [...t.rates.map((r) => `${r.label ?? RATE_NAMES[r.applies]} ${rateText(r)}`), t.limit !== undefined ? `${limitName(acc?.type)} ${money(t.limit)}` : '', t.minimumPayment !== undefined ? `minimum payment ${money(t.minimumPayment)}` : '']).filter(Boolean).join(', ') || 'nothing'}</PrivateText>
               .
             </div>
           )}

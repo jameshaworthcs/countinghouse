@@ -1010,10 +1010,11 @@ lives in the work area (`<work>/proposals/`), never here.
     transfer link categorised.
   - `set_terms {account, asOf, importId, terms}`: an account's terms as one of its documents gives
     them on its date (`{rates, limit?, minimumPayment?, paymentDue?}`), in place of what its reading
-    kept for that account and day.
+    kept for that account and day: every record of it, when there are several.
   - `remove_terms {account, asOf, importId}`: the terms one of its documents was read as giving an
     account on a day, taken away because they are another account's (a statement split at a link
-    gave the older account the rate it prints for the newer). `before.terms` keeps them.
+    gave the older account the rate it prints for the newer): every record of them, when there are
+    several. `before.terms` keeps them, and `removedTerms` what each change took away.
   - `set_earmarks {setup, was}`: set up money set aside, or change its accounts, pots and rules
     (`earmarks.json`; your decisions and checks stay, and a pot taken away takes its decisions).
     `was` is the setup's `updatedAt` when proposed (null: none), so a change made since stops it
@@ -1047,6 +1048,12 @@ lives in the work area (`<work>/proposals/`), never here.
   balances, terms, categories, rules, companies and journals the applied changes touched (a rule removed, a
   category changed, a company's books set or a filing added, a journal taken away), as they were before: the audit trail, and a way back. (A rule or category a proposal
   added has no before: the change itself says it.)
+- `removedTerms`: `{<change key>: {rates, limit?, minimumPayment?, paymentDue?, also?}}`, when a change is
+  `remove_terms`: the terms each one took away when you applied it, or would have when you dismissed it
+  or it closed, as they were at that moment (`also`: the document's other records of that day). A change
+  left out, or with nothing to take away, has none. The proposal shows these, never your terms as they
+  are now. Optional and additive (no format version): without it, one applied shows what `before.terms`
+  says, and one dismissed says its terms were not kept.
 
 ## journals.jsonl
 

@@ -1501,12 +1501,17 @@ export class Store extends EventEmitter {
     });
   }
 
-  /** Insert or replace records by id in a rewritable collection (insights, context, notes, …). */
-  upsertRecords<K extends 'insights' | 'context' | 'notes' | 'receipts' | 'hmrc' | 'payslips' | 'terms'>(name: K, records: State[K], message: string): Promise<void> {
+  /**
+   * Insert or replace records by id in a rewritable collection (insights, context, notes, …), taking
+   * away those with an id in `gone` in the same write: all of it is kept, or none.
+   */
+  upsertRecords<K extends 'insights' | 'context' | 'notes' | 'receipts' | 'hmrc' | 'payslips' | 'terms'>(name: K, records: State[K], message: string, gone: readonly string[] = []): Promise<void> {
     return this.exclusive(async () => {
       const def = JSONL_FILES[name];
-      const list = [...(this.state[name] as unknown as { id: string }[])];
+      const before = this.state[name] as unknown as { id: string }[];
+      const list = before.filter((r) => !gone.includes(r.id));
       const diff = new DiffCollector();
+      for (const r of before) if (gone.includes(r.id)) diff.op('removed', r);
       for (const raw of records as unknown as unknown[]) {
         const r = (def.schema as z.ZodType<{ id: string }>).parse(raw);
         const i = list.findIndex((x) => x.id === r.id);

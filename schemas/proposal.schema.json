@@ -7012,6 +7012,172 @@
         "transactions",
         "accounts"
       ]
+    },
+    "removedTerms": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "rates": {
+            "default": [],
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "applies": {
+                  "type": "string",
+                  "enum": [
+                    "interest",
+                    "purchases",
+                    "cash",
+                    "balance-transfers",
+                    "overdraft",
+                    "loan",
+                    "other"
+                  ]
+                },
+                "rate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "per": {
+                  "type": "string",
+                  "const": "month"
+                },
+                "basis": {
+                  "type": "string",
+                  "enum": [
+                    "AER",
+                    "APR",
+                    "EAR",
+                    "simple",
+                    "gross"
+                  ]
+                },
+                "variable": {
+                  "type": "boolean"
+                },
+                "until": {
+                  "type": "string",
+                  "description": "Calendar date, YYYY-MM-DD"
+                },
+                "balance": {
+                  "type": "number",
+                  "description": "Amount in major units (e.g. pounds), at most 2 dp. Positive increases net worth."
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                }
+              },
+              "required": [
+                "applies",
+                "rate"
+              ]
+            }
+          },
+          "limit": {
+            "type": "number",
+            "description": "Amount in major units (e.g. pounds), at most 2 dp. Positive increases net worth."
+          },
+          "minimumPayment": {
+            "type": "number",
+            "description": "Amount in major units (e.g. pounds), at most 2 dp. Positive increases net worth."
+          },
+          "paymentDue": {
+            "type": "string",
+            "description": "Calendar date, YYYY-MM-DD"
+          },
+          "also": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "rates": {
+                  "default": [],
+                  "maxItems": 20,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "applies": {
+                        "type": "string",
+                        "enum": [
+                          "interest",
+                          "purchases",
+                          "cash",
+                          "balance-transfers",
+                          "overdraft",
+                          "loan",
+                          "other"
+                        ]
+                      },
+                      "rate": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 100
+                      },
+                      "per": {
+                        "type": "string",
+                        "const": "month"
+                      },
+                      "basis": {
+                        "type": "string",
+                        "enum": [
+                          "AER",
+                          "APR",
+                          "EAR",
+                          "simple",
+                          "gross"
+                        ]
+                      },
+                      "variable": {
+                        "type": "boolean"
+                      },
+                      "until": {
+                        "type": "string",
+                        "description": "Calendar date, YYYY-MM-DD"
+                      },
+                      "balance": {
+                        "type": "number",
+                        "description": "Amount in major units (e.g. pounds), at most 2 dp. Positive increases net worth."
+                      },
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      }
+                    },
+                    "required": [
+                      "applies",
+                      "rate"
+                    ]
+                  }
+                },
+                "limit": {
+                  "type": "number",
+                  "description": "Amount in major units (e.g. pounds), at most 2 dp. Positive increases net worth."
+                },
+                "minimumPayment": {
+                  "type": "number",
+                  "description": "Amount in major units (e.g. pounds), at most 2 dp. Positive increases net worth."
+                },
+                "paymentDue": {
+                  "type": "string",
+                  "description": "Calendar date, YYYY-MM-DD"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "required": [

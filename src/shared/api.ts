@@ -11,7 +11,6 @@ import type {
   Agreement,
   BalanceEvidence,
   CoverageConfirmation,
-  Terms,
   TermsRate,
   TermsRateApplies,
   BalanceSnapshot,
@@ -52,6 +51,7 @@ import type {
 } from './schema';
 import type { AskModel, AskModelOptionView, AskTurn, AskTurnStatus } from './ask';
 import type { TradingStatus } from './ixbrl';
+import type { TermsShown } from './terms';
 import type { BalanceSheetStatement, DirectorAdvances, QualificationRule, SizeTest } from './accounts-filing';
 import type { AssetRegisterClass, ProfitLine, SheetLine } from './ledger';
 import type { ProviderStatusView } from './providers';
@@ -1138,7 +1138,7 @@ export interface ProposalChangeView {
   /** An agreement added: the payments in your data it files under its category, with the category each has now. */
   files?: { transactionId: string; accountId: string; date: string; amount: number; category?: string }[];
   /** Terms set: the document they are from, and the terms its reading kept, which they replace. */
-  terms?: { fileName?: string; before?: Pick<Terms, 'rates' | 'limit' | 'minimumPayment' | 'paymentDue'> };
+  terms?: { fileName?: string; before?: TermsShown };
   /**
    * A rule made: the payments it categorises now (newest first, a few shown); those a guess put in
    * its category already, which it settles (they become the rule's); and how many it matches that
@@ -1203,8 +1203,8 @@ export interface ProposalView {
   accounts: Record<string, { id: string; name: string; type: Account['type']; status: Account['status']; openedOn?: string; closedOn?: string; institutionName?: string }>;
   /** Every rule a change removes, as it is now (as it was, once decided), by id. */
   rules?: Record<string, { name?: string; match: Rule['match']; category?: string }>;
-  /** The terms each `remove_terms` change takes away, as they are now (as they were, once decided), by change key. */
-  removedTerms?: Record<string, Pick<Terms, 'rates' | 'limit' | 'minimumPayment' | 'paymentDue'> & { fileName?: string }>;
+  /** The terms each `remove_terms` change takes away, as the changes before it leave them (a balance moved takes its terms along), by change key; once decided, as they were then. None for one not applied with the rest. */
+  removedTerms?: Record<string, TermsShown & { fileName?: string }>;
   /** Changes that can be applied now, and those that cannot. */
   ready: number;
   problems: number;

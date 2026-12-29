@@ -3,7 +3,7 @@
 
 import { ACCOUNT_TYPE_META } from './accounts';
 import { toMinor } from './money';
-import type { AccountType, ExtractedTerms, Terms, TermsRate, TermsRateApplies } from './schema';
+import type { AccountType, ExtractedTerms, TermsContent, TermsRate, TermsRateApplies } from './schema';
 
 /** How a rate is named, by what it applies to. */
 export const RATE_NAMES: Record<TermsRateApplies, string> = {
@@ -22,8 +22,7 @@ export function headlineApplies(type: AccountType): TermsRateApplies {
   return ACCOUNT_TYPE_META[type].liability ? 'loan' : 'interest';
 }
 
-/** What a terms record holds, without where it is from. */
-export type TermsContent = Pick<Terms, 'rates' | 'limit' | 'minimumPayment' | 'paymentDue'>;
+export type { TermsContent, TermsShown } from './schema';
 
 /**
  * The terms a reading gives an account of `type`: every rate in detail, and the headline rate when
