@@ -249,6 +249,50 @@ describe('tax: marginal rates', () => {
     );
   });
 
+  it('keeps the whole percents of the Child Benefit charge out of a foreign tax credit held to the UK tax', () => {
+    // Withheld at over 40%, the credit is the UK tax on the dividends, and the charge they add is part of that tax.
+    const held = tax({ taxYear: 2025, ukDividends: 6_318.28, foreignDividends: 250.5, foreignTax: 108.05, children: 1 });
+    const added = (i: TaxInputs, upTo: number) => {
+      const { zones, steps } = rateSweep(i, 'pay', upTo);
+      expect(zones[0]!.from).toBe(0);
+      expect(zones.at(-1)!.to).toBe(upTo);
+      zones.slice(1).forEach((z, n) => expect(z.from).toBe(zones[n]!.to));
+      return { steps, lost: zones.reduce((s, z) => s + z.rate * (z.to - z.from), 0) + steps.reduce((s, x) => s + x.amount, 0) };
+    };
+    for (const taxYear of PLANNING_TAX_YEARS) {
+      for (const scottish of [false, true]) {
+        for (const children of [1, 4]) {
+          const i = { ...held, taxYear, scottish, children };
+          const { hicbc, personalAllowanceTaperThreshold } = taxYearParams(taxYear);
+          const other = i.ukDividends + i.foreignDividends;
+          const within = taxOutcome(i).childBenefit * 0.01 + 5;
+          // To each side of where the charge starts and ends, and of where the allowance starts to go.
+          for (const income of [hicbc.threshold, hicbc.fullAt, personalAllowanceTaperThreshold]) {
+            for (const by of [-300, 0, 300]) {
+              const upTo = Math.round(income - other) + by;
+              const { steps, lost } = added(i, upTo);
+              expect(steps, `£${upTo} of pay in ${taxYear}`).toEqual([]);
+              expect(Math.abs(lost - (taxOutcome({ ...i, pay: upTo }).deductions - taxOutcome({ ...i, pay: 0 }).deductions))).toBeLessThan(within);
+            }
+          }
+        }
+      }
+    }
+    // The same income, over the whole axis: one rate where the charge applies, whichever way the money goes.
+    const span = taxYearParams(2025).hicbc;
+    const charge = childBenefitFor(taxYear(2025), 1) / (span.fullAt - span.threshold);
+    const whole = rateSweep(held, 'pay', 150_000);
+    expect(whole.steps).toEqual([]);
+    expect(zoneAt(whole.zones, 65_000)!.parts.hicbc).toBeCloseTo(charge, 4);
+    const paidIn = rateSweep({ ...held, pay: 90_000 }, 'pension', 40_000);
+    expect(paidIn.steps).toEqual([]);
+    expect(zoneAt(paidIn.zones, 25_000)!.parts.hicbc).toBeCloseTo(charge, 4);
+    // What is due still has the charge in whole pounds.
+    const due = taxOutcome({ ...held, pay: 60_123 });
+    expect(due.hicbc).toBeGreaterThan(0);
+    expect(due.hicbc % 1).toBe(0);
+  });
+
   it('counts the basic-rate relief added at source in what a contribution saves', () => {
     for (const [pay, saved] of [[40_000, 0.2], [70_000, 0.4], [110_000, 0.6], [150_000, 0.45]] as const) {
       const i = tax({ pay, pension: 2_000, pensionMethod: 'relief-at-source' });

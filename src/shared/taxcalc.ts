@@ -44,6 +44,11 @@ export interface TaxCalcInput {
   marriageAllowance?: 'received' | 'transferred';
   /** Child Benefit received in the year, by you or a partner whose income is lower (the HICBC). */
   childBenefit?: number;
+  /**
+   * The HICBC as the straight line its whole percentage points and pounds round down, here and in the UK tax
+   * Foreign Tax Credit Relief compares: for measuring a marginal rate, never for what is due.
+   */
+  hicbcBeforeRounding?: boolean;
   /** Capital gains: the year's gains and losses on disposals, and losses brought forward. */
   gains?: { gains: number; losses: number; broughtForward?: number };
   /**
@@ -424,7 +429,10 @@ function core(input: TaxCalcInput): Core {
   // whole pounds down.
   let hicbc = 0;
   const cbPounds = Math.floor(clamp0(input.childBenefit ?? 0) + 1e-9);
-  if (cbPounds > 0 && ani > minor(p.hicbc.threshold)) {
+  if (input.hicbcBeforeRounding) {
+    const share = clamp0(ani - minor(p.hicbc.threshold)) / minor(p.hicbc.fullAt - p.hicbc.threshold);
+    hicbc = Math.round(clamp0(minor(input.childBenefit ?? 0)) * Math.min(1, share));
+  } else if (cbPounds > 0 && ani > minor(p.hicbc.threshold)) {
     const points = Math.floor(((ani - minor(p.hicbc.threshold)) / 100) * (100 / (p.hicbc.fullAt - p.hicbc.threshold)) + 1e-9);
     hicbc = Math.floor(Math.min(cbPounds * 100, points * cbPounds) / 100) * 100;
   }
