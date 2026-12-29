@@ -499,5 +499,31 @@ describe('set aside: in the app, by proposals', () => {
     const afterPatch = await get<EarmarksResponse>('/api/earmarks');
     expect(afterPatch.result!.toCheck.some((q) => q.transactionIds.includes(bogus.id))).toBe(false);
   });
-});
 
+  it.each([
+    ['several at once', (id: string, category: string) => owner('/api/transactions/bulk', { ids: [id], category })],
+    ['on To categorise', (id: string, category: string) => owner('/api/categorise/decisions', { decisions: [{ id, category }] })],
+    ['while re-applying', (id: string, category: string) => owner('/api/enrich', { decided: [{ id, category }] })],
+  ])('recategorising %s takes away the account a row named, only when it stops being an unlinked transfer', async (_where, recategorise) => {
+    const bogus = tx('current', '2026-09-18', -150, 'EXAMPLE STUDIO', { category: 'savings-transfer', categorisedBy: 'transfer', counterpartyAccountId: 'saver' });
+    await app.ctx.store.addTransactions([bogus], 'test');
+    await app.ctx.store.setEarmarks(base());
+    const asked = async () => (await get<EarmarksResponse>('/api/earmarks')).result!.toCheck.some((q) => q.transactionIds.includes(bogus.id));
+    // Still a transfer: it keeps the account, and the question about its other side.
+    expect((await recategorise(bogus.id, 'transfer')).status).toBe(200);
+    expect(app.ctx.store.transaction(bogus.id)).toMatchObject({ category: 'transfer', counterpartyAccountId: 'saver' });
+    expect(await asked()).toBe(true);
+    expect((await recategorise(bogus.id, 'groceries')).status).toBe(200);
+    expect(app.ctx.store.transaction(bogus.id)).toMatchObject({ category: 'groceries', categorisedBy: 'user' });
+    expect(app.ctx.store.transaction(bogus.id)!.counterpartyAccountId).toBeUndefined();
+    expect(await asked()).toBe(false);
+  });
+
+  it('a linked transfer keeps the account of its other leg, whatever its category', async () => {
+    expect(app.ctx.store.transaction(toSaver.id)).toMatchObject({ counterpartyAccountId: 'saver', transferGroup: expect.any(String) as unknown });
+    expect((await owner('/api/transactions/bulk', { ids: [toSaver.id], category: 'groceries' })).status).toBe(200);
+    expect(app.ctx.store.transaction(toSaver.id)!.counterpartyAccountId).toBe('saver');
+    expect((await owner('/api/categorise/decisions', { decisions: [{ id: toSaver.id, category: 'other-expense' }] })).status).toBe(200);
+    expect(app.ctx.store.transaction(toSaver.id)!.counterpartyAccountId).toBe('saver');
+  });
+});

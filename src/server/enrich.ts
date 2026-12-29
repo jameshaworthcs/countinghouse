@@ -394,6 +394,10 @@ export async function separateSides(store: Store, accountId?: string): Promise<n
   return result.changes?.length ?? 0;
 }
 
+/** You move an unlinked row out of transfers: it stops naming one of your accounts as its other side. */
+export const stopsNaming = (t: Transaction, category: string | null | undefined, cats: CategoryIndex): boolean =>
+  !t.transferGroup && !!t.counterpartyAccountId && cats.kindOf(t.category) === 'transfer' && cats.kindOf(category ?? undefined) !== 'transfer';
+
 /** Your choices on the preview of re-applying (docs/FORMULAS.md §10, "Re-applying categorisation"). */
 export interface ReapplyChoices {
   /** Payments you gave a category: yours from now on, so nothing re-categorises them. */
@@ -430,7 +434,10 @@ export async function reapply(store: Store, choices: ReapplyChoices = {}): Promi
 
   if (decided.length) {
     await store.updateTransactions(
-      decided.map((d) => ({ id: d.id, patch: { category: d.category, categorisedBy: 'user' as const, ruleId: undefined } })),
+      decided.map((d) => ({
+        id: d.id,
+        patch: { category: d.category, categorisedBy: 'user' as const, ruleId: undefined, ...(stopsNaming(store.transaction(d.id)!, d.category, cats) ? { counterpartyAccountId: undefined } : {}) },
+      })),
       `categorise: ${decided.length} decided while re-applying`,
     );
   }
