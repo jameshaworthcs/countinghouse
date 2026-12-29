@@ -376,6 +376,8 @@ const CELLS_TO = 80 * CELL;
 const PENNIES = 0.03;
 /** Two rates this close are one. */
 const SAME_RATE = 0.0015;
+/** More than any rate takes of one pound: a change this big over a pound has an amount taken at once in it. */
+const AT_ONCE = 2;
 
 interface SweepPoint {
   x: number;
@@ -392,7 +394,8 @@ const slopeOf = (r: Run) => (r.end - r.start) / (r.to - r.from);
 
 /** Points along the axis with every deduction straight between each and the next, but across single steps of the lattice. */
 function sweepPoints(evaluate: (x: number) => SweepPoint, end: number): SweepPoint[] {
-  const last = Math.ceil(end / LATTICE) * LATTICE;
+  // Past the end by a stretch, so a threshold in the last step has a line after it as well as before.
+  const last = (Math.ceil(end / LATTICE) + 2) * LATTICE;
   const out = [evaluate(0)];
   const straight = (a: SweepPoint, m: SweepPoint, b: SweepPoint) => {
     const share = (m.x - a.x) / (b.x - a.x);
@@ -428,6 +431,19 @@ function sweepPoints(evaluate: (x: number) => SweepPoint, end: number): SweepPoi
   return out;
 }
 
+/** What is taken at once inside a step of the lattice, from its whole pounds: for a step with no line to one side of it. */
+function onceWithin(cell: Run, exact: (x: number) => number): { at: number; amount: number; slope: number } | null {
+  let [at, jump] = [cell.to, 0];
+  for (let x = cell.from + 1; x <= cell.to; x++) {
+    const change = exact(x) - exact(x - 1);
+    if (Math.abs(change) > Math.abs(jump)) [at, jump] = [x, change];
+  }
+  if (Math.abs(jump) < AT_ONCE) return null;
+  // The other pounds of the step have its rate.
+  const slope = (cell.end - cell.start - jump) / (cell.to - cell.from - 1);
+  return { at, amount: jump - slope, slope };
+}
+
 /**
  * One deduction as straight runs that meet at whole pounds. A threshold inside a step of the lattice is where
  * the lines either side of it cross; lines that do not cross there are an amount taken at once.
@@ -448,7 +464,14 @@ function runsOf(points: readonly SweepPoint[], key: keyof Smooth, exact: (x: num
     const cell = straight[n]!;
     const [left, right] = [runs.at(-1), straight[n + 1]];
     if (wide(cell) || !left || !right || !wide(left) || !wide(right)) {
-      runs.push({ ...cell });
+      const once = wide(cell) ? null : onceWithin(cell, exact);
+      if (!once) {
+        runs.push({ ...cell });
+        continue;
+      }
+      const { at, amount, slope } = once;
+      steps.push({ at, amount });
+      runs.push({ ...cell, to: at, end: cell.start + slope * (at - cell.from) }, { ...cell, from: at, start: cell.end - slope * (cell.to - at) });
       continue;
     }
     const [before, after] = [(x: number) => left.end + slopeOf(left) * (x - cell.from), (x: number) => right.start - slopeOf(right) * (cell.to - x)];
@@ -485,7 +508,7 @@ export function rateSweep(i: TaxInputs, axis: SweepAxis, upTo: number): RateSwee
   const lines = RATE_PARTS.filter((part) => axis === 'pension' || part !== 'relief').map((part) => ({ part, ...runsOf(points, part, (x) => evaluate(x).v[part]) }));
   const steps = lines
     .flatMap(({ part, steps: list }) => list.map((s) => ({ at: s.at, amount: Math.round(sign * s.amount), part })))
-    .filter((s) => s.at < end && s.amount !== 0)
+    .filter((s) => s.at <= end && s.amount !== 0)
     .sort((a, b) => a.at - b.at);
   const allowance = runsOf(points, 'allowance', (x) => evaluate(x).v.allowance).runs;
   const slopeAt = (runs: readonly Run[], x: number) => {
