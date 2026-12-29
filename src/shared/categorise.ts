@@ -238,24 +238,41 @@ export function longNumbers(description: string): string[] {
   return (joined.match(/\d{7,}/g) ?? []).filter((n) => !/^(\d)\1+$/.test(n));
 }
 
+/** Where a word begins and ends, in any script: a mark (a vowel sign, say) is part of one, but not the variation selector after a symbol. */
+const WORD_START = '(?<![\\p{L}\\p{N}_]\\p{M}*|[^\\P{M}\\uFE00-\\uFE0F])';
+const WORD_END = '(?![\\p{L}\\p{N}\\p{M}_])';
+
+/**
+ * A name as whole words, for text that `normaliseDescription` has read; null for one with no letter or
+ * number, or of fewer than `least` characters once read the same way, however its accents were encoded.
+ */
+function namePattern(name: string, least: number): RegExp | null {
+  const text = normaliseDescription(name);
+  return text.normalize('NFC').length >= least && /[\p{L}\p{N}]/u.test(text) ? new RegExp(`${WORD_START}${escapeRegex(text)}${WORD_END}`, 'iu') : null;
+}
+
+/** A person's name, or a description that may hold one, as names are compared: no accents, and one kind of apostrophe. */
+const plainName = (text: string) => normaliseDescription(text).replace(/[‘’]/g, "'");
+
 /**
  * Money to or from you by name ("TO SAM TAYLOR", "FROM S R TAYLOR", "FROM TAYLOR S", "FROM TAYLOR
  * SR"): from the name in your profile. Only after "to" or "from", so a payer naming you as the payee
- * ("BANK GIRO CREDIT REF ACME, S TAYLOR") is not taken for your own money.
+ * ("BANK GIRO CREDIT REF ACME, S TAYLOR") is not taken for your own money. Banks print a name without
+ * its accents, so it is for a description read by `plainName`.
  */
 export function ownNamePattern(name: string | undefined): RegExp | null {
-  const parts = (name ?? '').trim().split(/\s+/).filter((p) => /^[A-Za-z][A-Za-z'-]+$/.test(p));
+  const parts = plainName(name ?? '').split(' ').filter((p) => /^\p{L}[\p{L}\p{M}'-]+$/u.test(p));
   if (parts.length < 2) return null;
   const [first, ...rest] = parts.map(escapeRegex) as [string, ...string[]];
   const last = rest[rest.length - 1]!;
   const middles = rest.slice(0, -1);
-  const initials = parts.slice(0, -1).map((p) => p[0]!);
+  const initials = parts.slice(0, -1).map((p) => [...p][0]!);
   const variants = [
     `${first}\\s+${middles.map((m) => `(?:${m}\\s+)?`).join('')}${last}`,
     `${initials[0]}\\.?\\s*${initials.slice(1).map((i) => `(?:${i}\\.?\\s*)?`).join('')}${last}`,
-    `${last},?\\s+(?:${first}|${initials.join('')}\\b|${initials[0]}\\b)`,
+    `${last},?\\s+(?:${first}|${initials.join('')}${WORD_END}|${initials[0]}${WORD_END})`,
   ];
-  return new RegExp(`\\b(?:to|from)\\s+(?:(?:mr|mrs|ms|miss|mx|dr)\\.?\\s+)?(?:${variants.join('|')})\\b`, 'i');
+  return new RegExp(`${WORD_START}(?:to|from)\\s+(?:(?:mr|mrs|ms|miss|mx|dr)\\.?\\s+)?(?:${variants.join('|')})${WORD_END}`, 'iu');
 }
 
 /** How long after closing an account can still be the other side of a row: its last money posting late. */
@@ -338,8 +355,8 @@ export class Categoriser {
       .map((account) => {
         const aliases: RegExp[] = [];
         for (const alias of account.aliases) {
-          const trimmed = alias.trim();
-          if (trimmed.length >= 3) aliases.push(new RegExp(`\\b${escapeRegex(trimmed)}\\b`, 'i'));
+          const re = namePattern(alias, 3);
+          if (re) aliases.push(re);
         }
         const institution: RegExp[] = [];
         const inst = account.institutionId ? instById.get(account.institutionId) : undefined;
@@ -349,7 +366,10 @@ export class Categoriser {
         const kind = inst?.kind ?? catalog?.kind;
         if (kind && kind !== 'pension_provider' && kind !== 'government') {
           if (catalog) institution.push(new RegExp(catalog.match, 'i'));
-          else if (inst && inst.name.length >= 4) institution.push(new RegExp(`\\b${escapeRegex(inst.name)}\\b`, 'i'));
+          else {
+            const re = inst ? namePattern(inst.name, 4) : null;
+            if (re) institution.push(re);
+          }
         }
         // Its number, as another bank prints it: the last digits you gave for it.
         const number = account.last4 && /^\d{4,6}$/.test(account.last4) ? account.last4 : undefined;
@@ -409,7 +429,7 @@ export class Categoriser {
 
   /** Does the description pay you, or come from you, by name? */
   namesOwner(description: string): boolean {
-    return this.ownName?.test(description) ?? false;
+    return this.ownName?.test(plainName(description)) ?? false;
   }
 
   categorise(input: CategoriseInput): CategoriseResult {
