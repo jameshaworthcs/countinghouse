@@ -361,6 +361,58 @@ describe('other banks’ columns', () => {
     // In a layout of its own, such a column is an amount, not money out.
     expect(suggestMapping(readCsvRows('Date,Details,Debit/Credit\n01/09/2026,SHOP,-12.00\n').rows)!.profile.columns).toMatchObject({ amount: 'Debit/Credit' });
   });
+
+  describe('money out and money in, each in a column of its own', () => {
+    const read = (header: string, rows: string[]) => {
+      const { rows: cells } = readCsvRows(`${header}\n${rows.join('\n')}\n`);
+      const s = suggestMapping(cells)!;
+      const { extraction, problems } = parseWithProfile(cells, { profile: s.profile, headerIndex: s.headerIndex, headerless: false });
+      return { columns: s.profile.columns, confident: s.confident, amounts: extraction.accounts.flatMap((a) => a.transactions.map((t) => t.amount)), problems };
+    };
+
+    // Most rows are money out, so that column alone is full enough to pass for the file's one amount.
+    it.each([
+      ['Debit Amount', 'Credit Amount'],
+      ['Amount Out', 'Amount In'],
+      ['Withdrawal Amount', 'Deposit Amount'],
+      ['Debit Amount (GBP)', 'Credit Amount (GBP)'],
+      ['Amount (Out)', 'Amount (In)'],
+      ['Amount Out - GBP', 'Amount In - GBP'],
+    ])('%s and %s are read as two columns, blank or 0.00 where they do not apply', (out, into) => {
+      for (const none of ['', '0.00']) {
+        const rows = [`01/09/2026,EXAMPLE SHOP,12.00,${none},88.00`, `02/09/2026,EXAMPLE CAFE,3.00,${none},85.00`, `03/09/2026,EXAMPLE PAY,${none},100.00,185.00`];
+        expect(read(`Date,Description,${out},${into},Balance`, rows)).toEqual({ columns: expect.objectContaining({ debit: out, credit: into }) as unknown, confident: true, amounts: [-12, -3, 100], problems: [] });
+      }
+    });
+
+    it('whichever comes first, and when nothing came in', () => {
+      expect(read('Date,Description,Payments In,Payments Out', ['01/09/2026,EXAMPLE SHOP,,12.00', '02/09/2026,EXAMPLE PAY,100.00,'])).toMatchObject({ columns: { debit: 'Payments Out', credit: 'Payments In' }, confident: true, amounts: [-12, 100] });
+      expect(read('Date,Description,Credit Amount,Debit Amount', ['01/09/2026,EXAMPLE SHOP,,12.00', '02/09/2026,EXAMPLE CAFE,,3.00'])).toMatchObject({ confident: true, amounts: [-12, -3] });
+    });
+
+    it.each(['-', '—', '–', '--', '£-', 'N/A'])('when the unused column says %s', (none) => {
+      const spent = (n: number) => Array.from({ length: n }, (_, i) => `${String(i + 1).padStart(2, '0')}/09/2026,EXAMPLE SHOP ${i},12.00,${none}`);
+      // Nothing came in at all, then one payment in among many out: too few to fill the column.
+      expect(read('Date,Description,Debit Amount,Credit Amount', spent(2))).toMatchObject({ columns: { debit: 'Debit Amount', credit: 'Credit Amount' }, confident: true, amounts: [-12, -12] });
+      expect(read('Date,Description,Debit Amount,Credit Amount', [...spent(27), `28/09/2026,EXAMPLE PAY,${none},100.00`])).toMatchObject({ confident: true, amounts: [...Array<number>(27).fill(-12), 100], problems: [] });
+    });
+
+    // Named for money in or out, and numeric, but not money. "Branch" is no word the app knows: it is on the same rows as the amounts.
+    it.each(['Reference', 'Indicator', 'Code', 'ID', 'Status', 'Score', 'Rating', 'Memo', 'Note', 'Currency Code', 'Branch'])('a numeric %s column is not the other side of a signed amount', (word) => {
+      for (const [amount, other] of [['Debit Amount', `Credit ${word}`], ['Credit Amount', `Debit ${word}`]] as const) {
+        expect(read(`Date,Description,${amount},${other}`, ['01/09/2026,EXAMPLE SHOP,-12.00,123456', '02/09/2026,EXAMPLE PAY,100.00,123457'])).toMatchObject({ columns: { amount }, amounts: [-12, 100] });
+        expect(read(`Date,Description,${other},${amount}`, ['01/09/2026,EXAMPLE SHOP,1,-12.00'])).toMatchObject({ columns: { amount }, amounts: [-12] });
+      }
+    });
+
+    it('nor does one come between the two columns that are', () => {
+      expect(read('Date,Description,Debit Reference,Debit Amount,Credit Indicator,Credit Amount', ['01/09/2026,EXAMPLE SHOP,123456,12.00,0,', '02/09/2026,EXAMPLE PAY,123457,,1,100.00'])).toMatchObject({ columns: { debit: 'Debit Amount', credit: 'Credit Amount' }, confident: true, amounts: [-12, 100] });
+    });
+
+    it('an amount beside the accounts it went between is still the amount', () => {
+      expect(read('Date,Description,Debit Account,Credit Account,Amount', ['01/09/2026,EXAMPLE SHOP,10000001,10000002,-12.00', '02/09/2026,EXAMPLE PAY,10000002,10000001,100.00'])).toMatchObject({ columns: { amount: 'Amount' }, amounts: [-12, 100] });
+    });
+  });
 });
 
 it('keeps debits negative when two markers agree on the sign', () => {

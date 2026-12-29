@@ -536,6 +536,14 @@ const HINTS: Record<string, RegExp> = {
   type: /^type$|transaction type/,
 };
 
+/** A column of money out, or of money in, by its header: "Debit Amount", "Payments In", "Amount Out (GBP)". One that says both is neither. */
+const MONEY_OUT = /\b(debits?|withdrawals?|withdrawn|spent)\b|\bout\)?( \([a-z£$€]+\)| - [a-z£$€]{1,3})?$/;
+const MONEY_IN = /\b(credits?|deposits?|receipts?|received)\b|\bin\)?( \([a-z£$€]+\)| - [a-z£$€]{1,3})?$/;
+/** Words that make such a column something else: "Credit Reference", "Debit Indicator". */
+const NOT_MONEY = /balance|limit|account|card|number|reference|indicator|currency|status|\b(no|ref|date|type|flag|codes?|ids?|scores?|ratings?|rates?|memos?|notes?)\b/;
+/** What a file puts in an amount column where there is none: a dash, "£-" or "N/A". */
+const NOTHING = /^([£$€]?\s*[-−‒–—]+|n\/a)$/i;
+
 /** Header words for the description, strongest first. */
 const DESCRIPTION_HINTS = [/description|details|narrative|particulars|memo/, /payee|merchant|name|counter ?party/, /reference|transaction/];
 
@@ -569,15 +577,24 @@ export function suggestMapping(rows: string[][], opts: { accountType?: AccountTy
       const v = r[i] ?? '';
       if (parseFlexibleDate(v)) dates++;
       else if (parseAmount(v) !== null) amounts++;
-      else textLen += v.length;
+      else if (!NOTHING.test(v.trim())) textLen += v.length;
     }
     return { header: h, norm: normHeader(h), dateRatio: dates / n, amountRatio: amounts / n, avgText: textLen / n };
   });
   const pick = (hint: RegExp, pred: (s: (typeof stats)[number]) => boolean) => stats.find((s) => hint.test(s.norm) && pred(s));
   const date = pick(HINTS.date!, (s) => s.dateRatio > 0.7) ?? stats.find((s) => s.dateRatio > 0.9);
-  const amount = pick(HINTS.amount!, (s) => s.amountRatio > 0.5 && !/balance/.test(s.norm));
-  const debit = amount ? undefined : pick(HINTS.debit!, (s) => s.amountRatio > 0.05);
-  const credit = amount ? undefined : pick(HINTS.credit!, (s) => s.amountRatio > 0.05 && s !== debit);
+  // Money out and money in each in a column of its own: neither is the file's one amount, though one is
+  // often full enough to pass for it. A column with nothing in it still counts beside one that has amounts.
+  const holds = (s: (typeof stats)[number]) => s.amountRatio > 0.05;
+  const side = (hint: RegExp, other: RegExp) => stats.filter((s) => hint.test(s.norm) && !other.test(s.norm) && !NOT_MONEY.test(s.norm) && s.dateRatio === 0 && (holds(s) || s.avgText === 0)).sort((a, b) => Number(holds(b)) - Number(holds(a)))[0];
+  const [out, into] = [side(MONEY_OUT, MONEY_IN), side(MONEY_IN, MONEY_OUT)];
+  // A payment goes one way: two columns with amounts on the same rows are not the two sides of it.
+  const both = out && into ? data.slice(0, 200).filter((r) => [out, into].every((s) => parseAmount(r[stats.indexOf(s)]))).length / n : 0;
+  const pair = out && into && (holds(out) || holds(into)) && both <= 0.05 ? { out, into } : undefined;
+  const named = pick(HINTS.amount!, (s) => s.amountRatio > 0.5 && !/balance/.test(s.norm));
+  const amount = pair && (named === pair.out || named === pair.into) ? undefined : named;
+  const debit = amount ? undefined : (pair?.out ?? pick(HINTS.debit!, holds));
+  const credit = amount ? undefined : (pair?.into ?? pick(HINTS.credit!, (s) => holds(s) && s !== debit));
   const balance = pick(HINTS.balance!, (s) => s.amountRatio > 0.5);
   // The description: a column named for it first, then one naming the other party, then any other
   // text column the hints allow. A column that is the transaction's type ("Transaction Type": Transfer,
