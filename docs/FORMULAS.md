@@ -912,7 +912,12 @@ Deterministic rules with named thresholds (`SIGNAL_RULES` in `analytics/spending
   - amounts steady (median spread ≤ 25%, or the last three equal), in the currency they were charged in: the
     one the merchant charged a card abroad, when every payment has it, else the account's. In pounds a flat $10 a
     month would change price whenever the dollar moved;
-  - active while the last payment is at most 1.6 median intervals old.
+  - active while the last payment is at most 1.6 median intervals old;
+  - next due 1, 3 or 12 calendar months after the last payment when monthly, quarterly or annual, on the same day
+    of the month. When the last was on a month's last day, it is the latest day of the month among the last three
+    payments, or the month's last day when that is sooner (31 January, 28 February, 31 March). Weekly and
+    fortnightly payments are next due the median interval after the last, and so are those as often as monthly
+    whose median is whole weeks, with most intervals within a day of it (every four weeks).
 - **Price change:** first and last amounts differ by > 3%, and the last three are equal.
 - **Habit:** ≥ 6 purchases in a category in the last 30 days (≥ 25 of them covered).
 - **Weekends:** the weekend daily average is ≥ 1.5× the weekday one.
