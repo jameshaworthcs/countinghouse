@@ -97,7 +97,25 @@ export interface PersonName {
   members?: PersonName[];
 }
 
-const letters = (s: string) => s.toLowerCase().replace(/[^a-z]/g, '');
+/** A name without its accents, as most banks print it: "Zoë" and "ZOE" are one. */
+const plain = (s: string) => s.normalize('NFKD').replace(/([\p{Script=Latin}\p{Script=Greek}])\p{M}+/gu, '$1').normalize('NFC');
+/** A Latin name's letters, A to Z: for the parts of a name `parsePersonName` reads. */
+const letters = (s: string) => plain(s).toLowerCase().replace(/[^a-z]/g, '');
+/**
+ * A name without the symbols beside it ("Sam Quill™", "⭐ Sam Quill"). One made of letters ("Ⓢ") stays,
+ * and the name is not read: what is left would be another name.
+ */
+const withoutSymbols = (s: string) => s.replace(/\p{So}[\p{M}\p{Emoji_Modifier}\u200D]*/gu, (symbol) => (/^[™℠]/.test(symbol) || !/\p{Alphabetic}/u.test(symbol.normalize('NFKD')) ? ' ' : symbol));
+/** A whole name to look someone up by, its letters in any script (what makes a symbol an emoji is none); "" for one with none, or with a symbol made of letters, which finds no one. */
+const spelling = (s: string) => {
+  const name = withoutSymbols(s);
+  return /\p{L}/u.test(name) && !/\p{So}/u.test(name) ? name.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}]|[\p{Me}\uFE00-\uFE0F]/gu, '') : '';
+};
+/**
+ * The same without its accents. A mark in another script (a Hindi vowel sign) is no accent, and stays.
+ * Its letters are taken first: `plain` would make letters of a symbol ("™" is "TM").
+ */
+const plainSpelling = (s: string) => spelling(plain(spelling(s)));
 const isInitials = (token: string) => /^[A-Za-z]\.?$/.test(token) || (/^[A-Z]{2,3}$/.test(token) && !FIRST_NAMES.has(token.toLowerCase()));
 
 /**
@@ -105,7 +123,9 @@ const isInitials = (token: string) => /^[A-Za-z]\.?$/.test(token) || (/^[A-Z]{2,
  * shape needn't show it ("Tamsin Kerridge" without a title).
  */
 export function parsePersonName(raw: string, known = false): PersonName | undefined {
-  const s = decodeEntities(raw)
+  // No name has a symbol in it, though `plain` can make letters of one ("™" is "TM").
+  if (/\p{So}/u.test(raw)) return undefined;
+  const s = plain(decodeEntities(raw))
     .replace(/[\u00a0\s]+/g, ' ')
     .replace(/[\s,.;:-]+$/, '')
     .trim();
@@ -207,10 +227,10 @@ function finish(surname: string, given: string[]): PersonName | undefined {
  * Shah"), its initials kept ("TAYLOR R&J" is "Taylor R&J"). Anything else as printed.
  */
 export function tidyName(name: string): string {
-  if (name !== name.toUpperCase() || !/[A-Z]/.test(name)) return name;
+  if (name !== name.toUpperCase() || !/\p{Lu}/u.test(name)) return name;
   return name
     .split(' ')
-    .map((word) => (word.split('&').every((part) => !part || isInitials(part)) ? word : word.toLowerCase().replace(/(^|[-'’])([a-z])/g, (_m, sep: string, c: string) => sep + c.toUpperCase())))
+    .map((word) => (word.split('&').every((part) => !part || isInitials(part) || /^\p{Lu}\p{M}*\.?$/u.test(part)) ? word : word.toLowerCase().replace(/(^|[-'’])(\p{Ll})/gu, (_m, sep: string, c: string) => sep + c.toUpperCase())))
     .join(' ');
 }
 
@@ -257,7 +277,9 @@ export function referenceWords(reference: string): string {
 export class PeopleIndex {
   private readonly owner: PersonName | undefined;
   private readonly ownNames: Set<string>;
-  private readonly byName = new Map<string, Person>();
+  /** The people you saved by their names as spelt, and by the same without accents. */
+  private readonly bySpelling = new Map<string, Person[]>();
+  private readonly byPlainSpelling = new Map<string, Person[]>();
   private readonly byKey = new Map<string, Person[]>();
   /** Each saved person's key: their first name that reads as a person's. */
   private readonly savedKey = new Map<string, string>();
@@ -268,25 +290,32 @@ export class PeopleIndex {
    */
   constructor(opts: { ownerName?: string | undefined; ownNames?: readonly string[]; people?: readonly Person[] } = {}) {
     this.owner = opts.ownerName ? parsePersonName(opts.ownerName, true) : undefined;
-    this.ownNames = new Set((opts.ownNames ?? []).map(letters).filter((n) => n.length >= 3));
+    // One or two Latin letters are too few to be a name; in another script they can be a whole one ("李明").
+    this.ownNames = new Set((opts.ownNames ?? []).map(plainSpelling).filter((n) => n.length >= 3 || /[^\p{Script=Latin}\p{M}]/u.test(n)));
+    const add = (map: Map<string, Person[]>, k: string | undefined, p: Person) => {
+      const list = k ? (map.get(k) ?? []) : undefined;
+      if (k && list && !list.includes(p)) map.set(k, [...list, p]);
+    };
     for (const p of opts.people ?? []) {
       for (const n of [p.name, ...p.names]) {
-        this.byName.set(letters(n), p);
-        const parsed = parsePersonName(n, true);
+        add(this.bySpelling, spelling(n), p);
+        add(this.byPlainSpelling, plainSpelling(n), p);
+        const parsed = parsePersonName(withoutSymbols(n), true);
         if (parsed && !this.savedKey.has(p.id)) this.savedKey.set(p.id, parsed.key);
-        for (const k of parsed ? [parsed.key, parsed.altKey] : []) {
-          if (!k) continue;
-          const list = this.byKey.get(k) ?? [];
-          if (!list.includes(p)) this.byKey.set(k, [...list, p]);
-        }
+        for (const k of [parsed?.key, parsed?.altKey]) add(this.byKey, k, p);
       }
     }
   }
 
-  /** The person someone you saved goes by this name, or whose variants it shares (when only one does). */
+  /** Those you saved who go by this name: as it is spelt, else without its accents. */
+  private named(name: string): readonly Person[] {
+    return this.bySpelling.get(spelling(name)) ?? this.byPlainSpelling.get(plainSpelling(name)) ?? [];
+  }
+
+  /** The person you saved who goes by this name, or whose variants it shares (when only one does). */
   personFor(name: string): Person | undefined {
-    const exact = this.byName.get(letters(name));
-    if (exact) return exact;
+    const named = this.named(name);
+    if (named.length) return named.length === 1 ? named[0] : undefined;
     const parsed = parsePersonName(name, true);
     for (const k of parsed ? [parsed.key, parsed.altKey] : []) {
       const list = k ? this.byKey.get(k) : undefined;
@@ -297,13 +326,16 @@ export class PeopleIndex {
 
   /** The key a name's variants share, when it is a person's and not yours. */
   keyOf(name: string): string | undefined {
-    if (this.ownNames.has(letters(name))) return undefined;
-    const saved = this.byName.get(letters(name));
+    if (this.ownNames.has(plainSpelling(name))) return undefined;
+    const named = this.named(name);
+    const saved = named[0];
     const parsed = parsePersonName(name, Boolean(saved));
+    if (parsed && isOwnerName(parsed, this.owner)) return undefined;
+    // A name that could be any of several you saved has a key of its own, its surname still first.
+    if (named.length > 1) return `${parsed?.surname ?? 'spelt'}|${plainSpelling(name)}`;
     // Someone you saved is a person however a payment writes them ("Vance Mi&T" for "VANCE MI&T").
     if (!parsed) return saved ? (this.savedKey.get(saved.id) ?? `saved|${saved.id}`) : undefined;
-    if (isOwnerName(parsed, this.owner)) return undefined;
-    if (!saved && !parsed.joint && !/^[A-Za-z]\.?\s/.test(name) && !/\s[A-Za-z]{1,3}$/.test(name.trim())) {
+    if (!saved && !parsed.joint && !/^[A-Za-z]\.?\s/.test(plain(name)) && !/\s[A-Za-z]{1,3}$/.test(name.trim())) {
       // A whole name a brand also goes by ("Capital One") is the brand; an initial says it's someone ("J Morrison").
       const brand = matchMerchant(name, -1) ?? matchMerchant(name, 1);
       if (brand && letters(brand.payee).length >= 4 && letters(name).includes(letters(brand.payee))) return undefined;
@@ -342,7 +374,7 @@ export class PeopleIndex {
     // with (an app's list, "Alex Reed"), or names someone you saved, with no type to say otherwise.
     const type = (t.type ?? '').trim();
     const named = t.counterpartyName;
-    if (!candidate && named && (TRANSFER_TYPES.test(type) || (!type && (letters(t.description) === letters(named) || this.personFor(named))))) candidate = { name: named };
+    if (!candidate && named && (TRANSFER_TYPES.test(type) || (!type && ((plainSpelling(named) && plainSpelling(t.description) === plainSpelling(named)) || this.personFor(named))))) candidate = { name: named };
     if (!candidate) return undefined;
     const key = this.keyOf(candidate.name);
     if (!key) return undefined;

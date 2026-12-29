@@ -1038,7 +1038,10 @@ person when:
   Someone you saved (`people.json`) is a person whatever their name looks like.
 
 One person's names share a **key**, their surname and first initial: "Hannah Reed", "H REED" and "REED
-HANNAH" are one. A joint name keys on the surname and every first initial ("REED R&C" is "R & C REED").
+HANNAH" are one, and so are "Zoë Reed" and "ZOE REED". Of two people you saved whose names differ only by
+accents, a payment is with the one it spells; if it spells neither, it is not said which, and it is
+grouped under its own spelling. A joint name keys on the surname and every first initial ("REED R&C" is
+"R & C REED").
 Two first names could be either way round ("TAYLOR SAM"); someone you saved is found either way.
 
 What each payment was is **yours to decide**: payments with people stay as they are until you
