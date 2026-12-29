@@ -841,6 +841,15 @@ tool on this machine and gives back the result as the next message.
 - something new to add. An import that adds nothing new (INGESTION.md, "Nothing new") is dismissed
   instead: its document is filed and nothing is recorded.
 
+## Reporting periods
+
+Cash flow, spending, estate history and projection history accept calendar dates in `YYYY-MM-DD`
+format from 1900 to 2199 inclusive. The start date must be on or before the end date.
+Projection history uses `pastFrom` and `pastTo`, with `from` and `to` as alternatives.
+Budgets and monthly reports take a month in `YYYY-MM` format. Pay, allowances, tax documents and Self Assessment accept a tax year
+such as `2025/26`, `2025-26`, `2025-2026` or `2025`. Both years must fall within 1900 to 2199.
+Omit a parameter for the default period. Invalid periods return HTTP 400.
+
 ## Balance engine
 
 Per account:
