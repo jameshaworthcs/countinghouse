@@ -2,7 +2,7 @@
 // what to change first, so nothing is left naming an account that is not there. One left so by an older
 // version or a hand edit does not stop the rest being saved. All data here is invented.
 
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createElement as h, type ComponentType } from 'react';
@@ -43,6 +43,15 @@ const send = async (method: string, url: string, body?: unknown) => {
 };
 /** The accounts without one, as an older version left them: what names it still does. */
 const lose = (id: string) => store.setAccounts(store.accounts.filter((a) => a.id !== id), 'test: gone');
+
+it('saves each funding account once per goal in the order supplied', async () => {
+  const car = goal('car', ['spare', 'saver', 'spare']);
+  const expected = [{ ...car, accountIds: ['spare', 'saver'] }, goal('trip', ['saver'])];
+  const saved = await send('PUT', '/goals', [car, goal('trip', ['saver', 'saver'])]);
+  expect(saved.status).toBe(200);
+  expect(saved.body).toMatchObject(expected);
+  expect(JSON.parse(await readFile(path.join(dir, 'data', 'goals.json'), 'utf8'))).toMatchObject({ goals: expected });
+});
 
 describe('deleting an account', () => {
   it('is refused while a goal names it, so goals can still be saved', async () => {

@@ -1093,7 +1093,7 @@ Something you are saving towards (Projections → Goals). How progress is measur
 | `months` | number? | emergency fund: months of spending |
 | `propertyPrice` | money? | home deposit: the home's price, for the LISA price cap |
 | `targetDate` | date? | |
-| `accountIds` | slug[] | the accounts that fund it |
+| `accountIds` | slug[] | the accounts that fund it, saved once each in order of first appearance |
 | `notes`, `createdAt`, `updatedAt` | | |
 
 ## budgets.json

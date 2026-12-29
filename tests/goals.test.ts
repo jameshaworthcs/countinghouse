@@ -53,6 +53,9 @@ describe('a goal’s path', () => {
 describe('progress and when it is reached', () => {
   it('counts a repeated funding account once in both progress and projections', async () => {
     await store.setGoals([goal({ id: 'car', accountIds: ['savings', 'savings'], targetAmount: 7000, targetDate: '2027-01-15' })]);
+    expect(store.goals[0]!.accountIds).toEqual(['savings']);
+    // Exercise the progress calculation with a repeated reference as well.
+    store.goals[0]!.accountIds.push('savings');
     const [g] = progress().goals;
     expect(g).toMatchObject({ current: 5000, monthly: 500, status: 'on-track', atTargetDate: { p50: 7000 }, reach: { median: '2027-01-15' } });
     expect(g!.accounts).toHaveLength(1);
