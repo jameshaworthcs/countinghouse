@@ -1,0 +1,8 @@
+Action,Time (UTC),ISIN,Ticker,Name,Notes,ID,No. of shares,Price  / share,Currency (Price / share),Exchange  rate,Total,Currency (Total),Withholding  tax,Currency (Withholding tax)
+Dividend (Dividend),2025-07-01 09:00:00+00:00,US0000000002,EXW,Example Widgets,,,1000,$1.00,USD,1.25,680.00,GBP,US$150.00,USD
+Dividend (Dividend),2025-07-02 09:00:00+00:00,US0000000002,EXW,Example Widgets,,,1000,US$1.00,USD,0.80,680.00,GBP,($150.00),USD
+Dividend (Dividend),2025-07-03 09:00:00+00:00,CA0000000004,EXM,Example Maple,,,100,CA$1.00,CAD,0.50,42.50,GBP,(CA$15.00),CAD
+Dividend (Dividend),2025-07-04 09:00:00+00:00,DE0000000009,EXR,Example Rhine,,,100,€1.00,EUR,0.80,72.00,GBP,€10.00,EUR
+Dividend (Dividend),2025-07-05 09:00:00+00:00,GB0000000009,EXH,Example Holdings,,,1000,10,GBp,Not available,85.00,GBP,"(1,500.00)",GBp
+Dividend (Dividend),2025-07-06 09:00:00+00:00,US0000000002,EXW,Example Widgets,,,1000,,USD,1.25,680.00,GBP,US$150,USD
+Dividend (Dividend),2025-07-07 09:00:00+00:00,US0000000002,EXW,Example Widgets,,,1000,,USD,1.25,680.00,GBP,1 2,USD

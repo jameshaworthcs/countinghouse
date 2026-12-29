@@ -272,7 +272,7 @@ export function mySumGbp(store: RowSource, rows: readonly Row[]): number {
   return [...byAccount].reduce((s, [id, whole]) => s + applyShareMinor(whole, store.account(id)), 0);
 }
 
-type FigureAmount = Pick<Figure, 'amount' | 'currency'> & Partial<Pick<Figure, 'date' | 'periodEnd' | 'taxYear'>>;
+export type FigureAmount = Pick<Figure, 'amount' | 'currency'> & Partial<Pick<Figure, 'date' | 'periodEnd' | 'taxYear'>>;
 
 /**
  * The day a document's figure is turned into pounds on: the last it is for, else the document's own, and
