@@ -1,0 +1,9 @@
+Title,Type,Timestamp,Account  Currency,Total Amount,Buy / Sell,Ticker,ISIN,Price per Share in Account Currency,Stamp Duty,Quantity,Venue,Order ID,Order Type,Instrument  Currency,Total Shares Amount,Price per Share,FX Rate,Base FX Rate,FX Fee (BPS),FX Fee Amount,Dividend Ex Date,Dividend Pay Date,Dividend Eligible Quantity,Dividend Amount Per Share,Dividend Gross Distribution Amount,Dividend  Net Distribution Amount,Dividend Withheld Tax Percentage,Dividend  Withheld Tax Amount
+Example Widgets,DIVIDEND,2025-07-08T09:00:00.000Z,GBP,680.00,,EXW,US0000000002,,,,,,,USD,,,,,,,2025-06-20,2025-07-08,1000,1.00,"$1,000.00",$850.00,15,$150
+Example Widgets,DIVIDEND,2025-07-07T09:00:00.000Z,GBP,680.00,,EXW,US0000000002,,,,,,,USD,,,,,,,2025-06-20,2025-07-07,1000,1.00,"US$1,000.00",US$850.00,15,US$150
+Example Widgets,DIVIDEND,2025-07-06T09:00:00.000Z,GBP,680.00,,EXW,US0000000002,,,,,,,USD,,,,,,,2025-06-20,2025-07-06,1000,1.00,1000.00,850.00,15,(150)
+Example Maple,DIVIDEND,2025-07-05T09:00:00.000Z,GBP,42.50,,EXM,CA0000000004,,,,,,,CAD,,,,,,,2025-06-20,2025-07-05,100,1.00,CA$100.00,CA$85.00,15,(CA$15.00)
+Example Holdings,DIVIDEND,2025-07-04T09:00:00.000Z,GBP,85.00,,EXH,GB0000000009,,,,,,,GBp,,,,,,,2025-06-20,2025-07-04,1000,10,"10,000","8,500",15,"1,500"
+Example Holdings,DIVIDEND,2025-07-03T09:00:00.000Z,GBP,85.00,,EXH,GB0000000009,,,,,,, GBp ,,,,,,,2025-06-20,2025-07-03,1000,10,,,15,"(1,500)"
+Example Holdings,DIVIDEND,2025-07-02T09:00:00.000Z,GBP,85.00,,EXH,GB0000000009,,,,,,,GBP,,,,,,,2025-06-20,2025-07-02,1000,0.10,,,15,£15.00
+Example Widgets,DIVIDEND,2025-07-01T09:00:00.000Z,GBP,680.00,,EXW,US0000000002,,,,,,,USD,,,,,,,2025-06-20,2025-07-01,1000,1.00,1000.00,850.00,15,1 2

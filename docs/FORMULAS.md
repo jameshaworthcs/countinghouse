@@ -2356,6 +2356,10 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   - While any dividend has no rate, or a foreign one is to check, the £500 is not known to be met: foreign
     dividends go on the Foreign page, and stay there once you have given yours. TR 2's Q5 is Yes with that page,
     and open while dividends with no rate do not say which country they are from.
+- **A dividend on Freetrade's list before the tax taken off it** (its trade's `grossAmount`) = the cash paid in + the tax
+  in the account's currency. The list gives the tax in the share's: tax × paid in ÷ net distribution, to the penny
+  ($150 beside $850 paid in as £680 is £120, so £800). With no net distribution, tax in the account's currency is as
+  printed and pence are ÷ 100; in any other currency it is not known, and is left out.
 - TR 4 box 1 (relief at source, gross), box 5 (Gift Aid, when you say you gave under it).
 - TR 5: the student loan box when repayments were due before 6 April; Plan 5 has none for 2025/26.
 - TR 6 box 1 (tax refunded in the year): asked, never assumed from a payment from HMRC, since a

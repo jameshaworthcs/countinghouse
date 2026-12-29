@@ -9,12 +9,13 @@
 // not follow, and it gives null, and the columns are mapped as for any other file.
 
 import { parseFlexibleDate, ukDateTimeOfUtc, type ISODate } from '../../shared/dates';
-import { formatMoney, fromMinor, parseAmount, toMinor } from '../../shared/money';
+import { formatMoney, fromMinor, parseAmount, printedNumber, roundMoney, toMinor } from '../../shared/money';
 import { ExtractionSchema, type Extraction } from '../../shared/schema';
 import { normHeader } from './csv';
 import { oldestFirst } from './order';
 
-export const INVESTMENT_CSV_VERSION = 'investment-csv-1';
+/** investment-csv-2 (2026-12-29): the tax withheld on Freetrade's list is put in the account's currency. */
+export const INVESTMENT_CSV_VERSION = 'investment-csv-2';
 
 /** What a row was, for working out gains and income from (`attributes.tradeType`). */
 export type TradeType = 'buy' | 'sell' | 'free-share' | 'dividend' | 'interest' | 'deposit' | 'withdrawal' | 'transfer' | 'fee' | 'tax-relief' | 'reversal' | 'other';
@@ -97,10 +98,10 @@ const units = (cell: string) => {
   const n = Number(cell.replace(/[,\s]/g, ''));
   return cell.trim() && Number.isFinite(n) && n !== 0 ? Math.abs(n) : undefined;
 };
-/** A price or cost to whatever precision it is printed; undefined when blank. */
+/** A price or cost to whatever precision it is printed, with its currency's mark or in brackets; undefined when blank, or not one number. */
 const decimal = (cell: string) => {
-  const n = Number(cell.replace(/[£$€,\s]/g, ''));
-  return cell.trim() && Number.isFinite(n) ? Math.abs(n) : undefined;
+  const n = printedNumber(cell);
+  return n === undefined ? undefined : Math.abs(n);
 };
 const isinOf = (cell: string) => (/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(cell.trim().toUpperCase()) ? cell.trim().toUpperCase() : undefined);
 
@@ -119,6 +120,22 @@ const FREETRADE = ['title', 'type', 'timestamp', 'account currency', 'total amou
 const FREETRADE_ALIASES = { 'total amount in account currency': 'total amount', 'total amount in instrument currency': 'total shares amount' };
 /** Entries of the feed that are documents, not money. */
 const FREETRADE_DOCUMENTS = new Set(['MONTHLY_STATEMENT', 'TAX_CERTIFICATE']);
+
+/**
+ * The tax withheld from a dividend, in the account's currency. The feed gives it, and the dividend left after
+ * it, in the share's own: what that came to when it was paid in says what the tax did. With nothing left to go
+ * by, only tax already in the account's currency (or in pence) is known.
+ */
+function freetradeTax(cells: Cells, paidIn: number, currency: string): number | undefined {
+  const tax = decimal(cells('dividend withheld tax amount'));
+  if (!tax) return undefined;
+  const left = decimal(cells('dividend net distribution amount'));
+  if (left && paidIn) return roundMoney((tax * paidIn) / left);
+  // "GBp" is pence, told from pounds by its case alone.
+  const printed = cells('instrument currency').trim();
+  const own = printed === 'GBp' ? 'GBX' : printed.toUpperCase() || currency;
+  return own === currency ? tax : own === 'GBX' && currency === 'GBP' ? roundMoney(tax / 100) : undefined;
+}
 
 function freetrade(rows: string[][]): Ledger | null {
   const headerIndex = rows.slice(0, 5).findIndex((r) => {
@@ -174,7 +191,7 @@ function freetrade(rows: string[][]): Ledger | null {
         ...(fee && !free ? { fee } : {}),
       });
     } else if (type === 'DIVIDEND') {
-      const withheld = decimal(cells('dividend withheld tax amount'));
+      const withheld = freetradeTax(cells, value, currency);
       out.push({ ...base, ...security, amount: value, description: `Dividend · ${title}`, tradeType: 'dividend', units: units(cells('dividend eligible quantity')), ...(withheld ? { taxWithheld: withheld } : {}) });
     } else if (type === 'TOP_UP') out.push({ ...base, amount: value, description: title || 'Top up', tradeType: 'deposit' });
     else if (type === 'WITHDRAWAL') out.push({ ...base, amount: -value, description: title || 'Withdrawal', tradeType: 'withdrawal' });
