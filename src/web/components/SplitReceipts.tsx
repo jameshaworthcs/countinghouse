@@ -19,7 +19,7 @@ type Line = { category: string | undefined; amount: string; note: string };
 const toLines = (lines: { category: string; amount: number; note?: string }[]): Line[] => lines.map((l) => ({ category: l.category, amount: Math.abs(l.amount).toFixed(2), note: l.note ?? '' }));
 
 /** Split a payment across categories: the lines, as positive amounts, must add up to it. */
-export function SplitSection({ tx, proposal, onProposalUsed }: { tx: Transaction; proposal: Line[] | null; onProposalUsed: () => void }) {
+export function SplitSection({ tx, proposal, onProposalUsed, onSaved }: { tx: Transaction; proposal: Line[] | null; onProposalUsed: () => void; onSaved: (tx: Transaction) => void }) {
   const { cats } = useAppData();
   const toast = useToast();
   const [editing, setEditing] = useState<Line[] | null>(null);
@@ -31,7 +31,8 @@ export function SplitSection({ tx, proposal, onProposalUsed }: { tx: Transaction
   const save = useApiMutation(
     (splits: { category: string; amount: number; note?: string }[] | null) => api<Transaction>(`/transactions/${tx.id}`, { method: 'PATCH', body: { splits } }),
     {
-      onSuccess: (_r, splits) => {
+      onSuccess: (updated, splits) => {
+        onSaved(updated);
         toast({ tone: 'good', text: splits ? 'Split saved' : 'Split removed' });
         setEditing(null);
         onProposalUsed();

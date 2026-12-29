@@ -65,7 +65,7 @@ describe('a transaction’s split, receipts and corrections', () => {
   const tx = (currency: string, over: Partial<Transaction> = {}) => ({ id: 'tx_00000000000000aa', accountId: currency === 'EUR' ? 'euro' : 'main', currency, date: '2026-10-05', amount: -25.5, description: 'EXAMPLE SHOP', source: {}, ...over }) satisfies Partial<Transaction>;
   const splits = [{ category: 'groceries', amount: -20 }, { category: 'household', amount: -5.5 }];
   const line = (amount: string) => ({ category: 'groceries', amount, note: '' });
-  const split = (t: unknown, proposal: unknown) => app(h(SplitSection, { tx: t, proposal, onProposalUsed: () => undefined }));
+  const split = (t: unknown, proposal: unknown) => app(h(SplitSection, { tx: t, proposal, onProposalUsed: () => undefined, onSaved: () => undefined }));
 
   it.each([
     ['EUR', '€'],

@@ -325,7 +325,15 @@ const CATEGORISED_BY: Record<NonNullable<Transaction['categorisedBy']>, string> 
   agreement: 'an agreement it is part of',
 };
 
+/** A payment, to look at and to edit. Given another payment it starts afresh: nothing typed or saved for one is ever sent to another. */
 export function TransactionDrawer({ tx, onClose }: { tx: Transaction; onClose: () => void }) {
+  return <TransactionDrawerBody key={tx.id} tx={tx} onClose={onClose} />;
+}
+
+function TransactionDrawerBody({ tx: opened, onClose }: { tx: Transaction; onClose: () => void }) {
+  // As it was last saved here: what a save changes is worked out from this, never from the row that was opened.
+  const [saved, setSaved] = useState<Transaction | null>(null);
+  const tx = saved ?? opened;
   const { cats, accountName, accountsById } = useAppData();
   const toast = useToast();
   const companies = useCompanies();
@@ -360,8 +368,9 @@ export function TransactionDrawer({ tx, onClose }: { tx: Transaction; onClose: (
         },
       }),
     {
-      onSuccess: () => {
+      onSuccess: (updated) => {
         toast({ tone: 'good', text: 'Saved' });
+        setSaved(updated);
         if (category && category !== tx.category) setShowRule(true);
         else onClose();
       },
@@ -443,7 +452,7 @@ export function TransactionDrawer({ tx, onClose }: { tx: Transaction; onClose: (
           </div>
         </form>
         {showRule && <RuleFromTransaction tx={tx} category={category} onDone={onClose} />}
-        <SplitSection tx={tx} proposal={proposal} onProposalUsed={() => setProposal(null)} />
+        <SplitSection tx={tx} proposal={proposal} onProposalUsed={() => setProposal(null)} onSaved={setSaved} />
         <ReceiptsSection tx={tx} onPropose={setProposal} />
         <EarmarkSection tx={tx} />
         <section>
