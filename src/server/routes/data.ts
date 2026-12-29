@@ -1196,8 +1196,12 @@ export function dataRoutes(ctx: AppContext): Hono {
       c,
       CompanySchema.pick({ name: true, number: true, holdings: true, employmentId: true, notes: true })
         .partial()
-        // Your director's loan account with it (a `director_loan` account of yours); null takes the link away.
-        .extend({ directorLoanAccountId: SlugSchema.nullable().optional() }),
+        .extend({
+          // Without the default a new company takes: left out, they stay as they are.
+          holdings: CompanySchema.shape.holdings.removeDefault().optional(),
+          // Your director's loan account with it (a `director_loan` account of yours); null takes the link away.
+          directorLoanAccountId: SlugSchema.nullable().optional(),
+        }),
     );
     if (body.employmentId && !store.employment(body.employmentId)) throw new StoreError('No such job', 400);
     const merged = { ...company, ...applyNulls(body), updatedAt: nowISO() } as Record<string, unknown>;
@@ -1261,7 +1265,13 @@ export function dataRoutes(ctx: AppContext): Hono {
   app.put('/agreements/:id', async (c) => {
     const agreement = store.agreement(c.req.param('id'));
     if (!agreement) throw new StoreError('No such agreement', 404);
-    const body = await readJson(c, AgreementSchema.pick({ name: true, counterparty: true, names: true, category: true, until: true, notes: true }).partial());
+    const body = await readJson(
+      c,
+      AgreementSchema.pick({ name: true, counterparty: true, names: true, category: true, until: true, notes: true })
+        .partial()
+        // Without the default a new agreement takes: left out, they stay as they are.
+        .extend({ names: AgreementSchema.shape.names.removeDefault().optional() }),
+    );
     if (body.category) {
       const cat = new CategoryIndex(store.categories).get(body.category);
       if (!cat || cat.kind !== 'expense') throw new StoreError('Choose a spending category', 400);
