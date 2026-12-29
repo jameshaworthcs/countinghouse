@@ -1362,7 +1362,7 @@ export interface GoalProgress {
   reach: { early: string | null; median: string | null; late: string | null } | null;
   /** The range on the target date. */
   atTargetDate: { p10: number; p50: number; p90: number } | null;
-  /** More a month needed to reach it by the target date, at the median (0 when on track). */
+  /** More a month needed to reach it by the target date, at the median (0 when on track; null when no whole-pound amount paid every month does, as a Lifetime ISA takes only so much a year). */
   neededMonthly: number | null;
   status: 'reached' | 'on-track' | 'behind' | 'no-date' | 'unknown';
   notes: string[];

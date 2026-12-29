@@ -5,12 +5,15 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BalanceEngine } from '../src/server/analytics/balances';
 import { accountPath, goalsProgress, lisaShare } from '../src/server/analytics/goals';
+import { createApp } from '../src/server/app';
+import { loadConfig } from '../src/server/config';
 import { balanceId, transactionId } from '../src/server/ids';
 import { Store } from '../src/server/store';
-import type { Account, Goal, Transaction } from '../src/shared/schema';
+import type { GoalsResponse } from '../src/shared/api';
+import type { Account, Assumption, Goal, Transaction } from '../src/shared/schema';
 
 const stamp = '2026-01-01T00:00:00+00:00';
 const acct = (id: string, type: Account['type'], extra: Partial<Account> = {}): Account => ({ id, name: id, type, currency: 'GBP', status: 'open', aliases: [], includeInNetWorth: true, createdAt: stamp, updatedAt: stamp, ...extra });
@@ -132,6 +135,103 @@ describe('a Lifetime ISA in a goal', () => {
   it('counts a first home over the cap at 80% from 29 October 2026', () => {
     expect(share({ kind: 'home-deposit', propertyPrice: 500_000, targetDate: '2028-06-01' })).toMatchObject({ share: 0.8 });
     expect(share({ kind: 'home-deposit', propertyPrice: 500_000, targetDate: '2028-06-01' }).note).toMatch(/first home over £450,000 pays the 20% over-cap charge/);
+  });
+
+  describe('paid into', () => {
+    const LIMIT = /takes up to £4,000 a tax year/;
+    const paid = (rows: [date: string, amount: number][]) => store.addTransactions(rows.map(([date, amount]) => tx('lisa', date, amount, 'contribution')), 'test: contributions');
+    const worth = (balance: number) => store.addBalances([{ id: balanceId('lisa', '2026-08-31', balance, 'manual', stamp), accountId: 'lisa', date: '2026-08-31', balance, currency: 'GBP', kind: 'statement', source: {}, createdAt: stamp }], 'test: balance');
+    /** A first home ten months away: six of them in this tax year, four in the next. */
+    const home = async (targetAmount: number, accountIds = ['lisa']) => {
+      await store.setGoals([goal({ id: 'home', kind: 'home-deposit', accountIds, targetAmount, targetDate: '2027-07-15' })]);
+      return progress().goals[0]!;
+    };
+    beforeEach(async () => {
+      // No growth, spread or charge: what is left is what is paid in and its bonus.
+      const nil = (key: string, k: number): Assumption => ({ id: `asm_${k.toString(16).padStart(16, '0')}`, key, scope: { kind: 'global' }, value: 0, asOf: '2026-01-01', source: 'Test', rationale: 'Test', evidence: [], basedOn: [], status: 'active', provenance: { setBy: 'owner' }, createdAt: stamp });
+      await store.appendRecords('assumptions', ['return.expected', 'return.volatility', 'fee.fund', 'fee.platform', 'fee.platformFixed'].map(nil), 'test: assumptions');
+    });
+
+    it('has the 25% bonus in what more a month would reach the goal', async () => {
+      // £200 a month and £50 on it, for ten months.
+      expect(await home(2_500)).toMatchObject({ status: 'behind', neededMonthly: 200 });
+    });
+
+    it('asks for no more than a tax year takes', async () => {
+      // £666 a month is £3,996 by April; £900 a month would be £5,400.
+      expect((await home(8_325)).neededMonthly).toBe(666);
+      const g = await home(11_250);
+      expect(g).toMatchObject({ status: 'behind', neededMonthly: null });
+      expect(g.notes.join(' ')).toMatch(LIMIT);
+    });
+
+    it('counts what this tax year has had already', async () => {
+      await paid([['2026-05-10', 3_000]]);
+      // £1,000 left for six months.
+      await worth(3_750);
+      expect((await home(3_750 + 166 * 12.5)).neededMonthly).toBe(166);
+      expect((await home(3_750 + 167 * 12.5)).neededMonthly).toBeNull();
+    });
+
+    it('puts what it has no room for in the goal’s other accounts', async () => {
+      await store.setAccounts([...store.accounts, acct('pot', 'savings', { interestRate: 0 })]);
+      // Half each. The Lifetime ISA takes £4,000 by April and £905 a month after it, with the bonus on both.
+      const g = await home(20_000, ['lisa', 'pot']);
+      expect(g.neededMonthly).toBe(1_810);
+      expect(g.notes.join(' ')).not.toMatch(LIMIT);
+    });
+
+    it('carries the recent pace on only up to the year’s limit', async () => {
+      await paid([['2026-06-10', 1_000], ['2026-07-10', 1_000], ['2026-08-10', 1_000]]);
+      await worth(3_750);
+      const g = await home(12_000);
+      // £1,000 more by April and £4,000 after it, with £1,250 of bonus.
+      expect(g.atTargetDate).toEqual({ p10: 10_000, p50: 10_000, p90: 10_000 });
+      expect(g).toMatchObject({ status: 'behind', neededMonthly: null });
+      expect(g.notes.filter((x) => LIMIT.test(x))).toHaveLength(2);
+    });
+
+    it('takes nothing from your 50th birthday', async () => {
+      await store.setProfile({ ...store.profile, dateOfBirth: '1977-01-01' });
+      expect((await home(2_500)).neededMonthly).toBeNull();
+    });
+
+    it('says it is whole pounds that do not fit', async () => {
+      // Two years: £333 a month falls £10 short, and £334 is £4,008 in the tax year between.
+      await store.setGoals([goal({ id: 'home', kind: 'home-deposit', accountIds: ['lisa'], targetAmount: 10_000, targetDate: '2028-09-15' })]);
+      const [g] = progress().goals;
+      expect(g).toMatchObject({ atTargetDate: { p50: 0 }, neededMonthly: null });
+      expect(g!.notes.join(' ')).toMatch(/No whole-pound amount paid every month reaches it by its date: a Lifetime ISA takes up to £4,000/);
+    });
+
+    it.each([
+      [480, '2066-09-15'],
+      [481, '2066-10-15'],
+      [504, '2068-09-15'],
+    ])('answers for a date %i months ahead, where 480 are followed', async (months, targetDate) => {
+      // Eighteen now, with £100 a month going in: £125 with the bonus, for the 383 months before you are 50.
+      await store.setProfile({ ...store.profile, dateOfBirth: '2008-09-15' });
+      await paid([['2026-06-10', 100], ['2026-07-10', 100], ['2026-08-10', 100]]);
+      await worth(375);
+      await store.setGoals([goal({ id: 'later', kind: 'home-deposit', accountIds: ['lisa'], targetAmount: 30_000, targetDate })]);
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 8, 15, 12) });
+      const config = loadConfig({ FINANCE_DATA_DIR: path.join(dir, 'data'), FINANCE_WORK_DIR: path.join(dir, 'work'), FINANCE_WATCH: '0' });
+      config.webDist = path.join(dir, 'no-web');
+      const app = await createApp(config, { version: 'test', env: {}, inbox: false });
+      try {
+        const res = await app.app.request('http://localhost/api/goals/progress', { headers: { host: 'localhost' } });
+        expect(res.status).toBe(200);
+        const [g] = ((await res.json()) as GoalsResponse).goals;
+        // £29,625 to go at £125 a month is 237 months.
+        expect(g).toMatchObject({ current: 375, monthly: 125, targetDate, status: 'on-track', reach: { median: '2046-06-15' } });
+        // The range on the date is given only as far as the path goes.
+        expect(g!.atTargetDate).toEqual(months > 480 ? null : { p10: 48_250, p50: 48_250, p90: 48_250 });
+        expect(g!.notes.join(' ')).toMatch(/Not all of the recent pace is carried on: .* nothing from your 50th birthday/);
+      } finally {
+        await app.close();
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('is free at 60', async () => {
