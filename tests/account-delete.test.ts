@@ -147,6 +147,69 @@ describe('a job whose pension goes into an account', () => {
   });
 });
 
+describe('changing an account as it is deleted', () => {
+  it.each(['changed first', 'deleted first'])('never brings it back: %s', async (order) => {
+    for (let i = 0; i < 5; i++) {
+      const change = () => send('PATCH', '/accounts/spare', { name: `Renamed ${i}` });
+      const remove = () => send('DELETE', '/accounts/spare');
+      const [a, b] = await Promise.all(order === 'changed first' ? [change(), remove()] : [remove(), change()]);
+      const [changed, gone] = order === 'changed first' ? [a, b] : [b, a];
+      expect(gone.status).toBe(200);
+      expect([200, 404]).toContain(changed.status);
+      expect(store.account('spare')).toBeUndefined();
+      await store.setAccounts([...store.accounts, acct('spare', 'Spare saver')]);
+    }
+  });
+
+  it('keeps both of two changes made at once', async () => {
+    const both = await Promise.all([send('PATCH', '/accounts/spare', { name: 'Holiday saver' }), send('PATCH', '/accounts/spare', { notes: 'For the summer' })]);
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+    expect(store.account('spare')).toMatchObject({ name: 'Holiday saver', notes: 'For the summer' });
+  });
+});
+
+describe('a company whose shares or director’s loan an account holds', () => {
+  beforeEach(async () => {
+    await store.setCompanies([{ ...studio, accountId: 'spare' }]);
+  });
+
+  it('keeps the account until the company lets go of it, and nothing else about it changes', async () => {
+    expect(await send('DELETE', '/accounts/spare')).toEqual({ status: 409, body: { error: 'Spare saver cannot be deleted while Example Studio Ltd (your shares in it) names it: change that first.' } });
+    expect((await send('PUT', '/companies/studio', { notes: 'Kept' })).status).toBe(200);
+    expect(store.company('studio')?.accountId).toBe('spare');
+    expect((await send('PUT', '/companies/studio', { accountId: null })).status).toBe(200);
+    expect(store.company('studio')).toEqual({ ...studio, notes: 'Kept', updatedAt: expect.any(String) as string });
+    // Linked again by mistake undone, then gone for good: it cannot be named after that.
+    expect((await send('PUT', '/companies/studio', { accountId: 'spare' })).status).toBe(200);
+    expect((await send('PUT', '/companies/studio', { accountId: null })).status).toBe(200);
+    expect((await send('DELETE', '/accounts/spare')).status).toBe(200);
+    expect(await send('PUT', '/companies/studio', { accountId: 'spare' })).toEqual({ status: 400, body: { error: 'Your shares in Example Studio Ltd: there is no account "spare".' } });
+  });
+
+  it('is never left naming one deleted as it is written', async () => {
+    await store.setCompanies([studio]);
+    const naming = () => store.upsertCompany({ ...studio, accountId: 'spare' });
+    expect((await Promise.allSettled([store.deleteAccount('spare'), naming()])).map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+    await store.setAccounts([...store.accounts, acct('spare', 'Spare saver')]);
+    expect((await Promise.allSettled([naming(), store.deleteAccount('spare')])).map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+    expect([store.company('studio')?.accountId, Boolean(store.account('spare'))]).toEqual(['spare', true]);
+  });
+
+  it('can still be saved when the account went before this was checked', async () => {
+    await lose('spare');
+    expect((await send('PUT', '/companies/studio', { notes: 'Changed' })).status).toBe(200);
+    expect((await send('PUT', '/companies/studio', { accountId: null })).status).toBe(200);
+  });
+
+  it('lets go of its director’s loan account too', async () => {
+    const added = (await send('POST', '/companies/studio/director-loan', {})).body as { account?: Account };
+    const id = added.account!.id;
+    expect((await send('DELETE', `/accounts/${id}`)).status).toBe(409);
+    expect((await send('PUT', '/companies/studio', { directorLoanAccountId: null })).status).toBe(200);
+    expect((await send('DELETE', `/accounts/${id}`)).status).toBe(200);
+  });
+});
+
 describe('a company’s journal that names its account', () => {
   beforeEach(async () => {
     await store.setCompanies([studio]);
@@ -178,14 +241,18 @@ describe('a company’s journal that names its account', () => {
 });
 
 describe('what names an account, on its page', () => {
-  it('lists the agreements, over or not, and jobs that name it, each with a way to let go', async () => {
+  it('lists the agreements, over or not, jobs and companies that name it, each with a way to let go', async () => {
     const file = '../src/web/components/AccountLinks';
-    const { AccountLinksList } = (await import(/* @vite-ignore */ file)) as { AccountLinksList: ComponentType<{ accountId: string; agreements: Agreement[]; employments: Employment[]; busy: boolean; onUnlink: () => void }> };
-    const html = (accountId: string) => renderToStaticMarkup(h(AccountLinksList, { accountId, agreements: [agreement], employments: [{ ...job, pensionAccountId: 'spare' }, { ...job, id: 'other', employer: 'Other Ltd' }], busy: false, onUnlink: () => undefined }));
+    const { AccountLinksList } = (await import(/* @vite-ignore */ file)) as { AccountLinksList: ComponentType<{ accountId: string; agreements: Agreement[]; employments: Employment[]; companies: Company[]; busy: boolean; onUnlink: () => void }> };
+    const html = (accountId: string) => renderToStaticMarkup(h(AccountLinksList, { accountId, agreements: [agreement], employments: [{ ...job, pensionAccountId: 'spare' }, { ...job, id: 'other', employer: 'Other Ltd' }], companies: [{ ...studio, accountId: 'spare' }, { ...studio, id: 'works', name: 'Example Works Ltd', directorLoanAccountId: 'loan' }], busy: false, onUnlink: () => undefined }));
     expect(html('spare')).toContain('Example College room');
     expect(html('spare')).toContain('Halden Systems Ltd');
     expect(html('spare')).not.toContain('Other Ltd');
-    expect(html('spare').match(/<button/g)).toHaveLength(2);
+    expect(html('spare')).toContain('Example Studio Ltd');
+    expect(html('spare')).not.toContain('Example Works Ltd');
+    expect(html('spare').match(/<button/g)).toHaveLength(3);
+    expect(html('loan')).toContain('Example Works Ltd');
+    expect(html('loan').match(/<button/g)).toHaveLength(1);
     expect(html('main')).toBe('');
   });
 });

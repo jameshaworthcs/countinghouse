@@ -81,10 +81,11 @@ data/
 | `ownershipShare` | number? | how much of a joint account is yours: more than 0, at most 1 (`0.5` for half). Absent: all of it |
 
 **Deleting one** is refused while it has rows, balances or holdings, and while a goal, a rule, an
-agreement, money set aside, a job's pension (`pensionAccountId`), a company's journal (`bank:<id>` and the
-like) or an account that carries on from it (`continues`) names it: the answer says which to change first.
+agreement, money set aside, a job's pension (`pensionAccountId`), a company (your shares in it, `accountId`,
+or your director's loan, `directorLoanAccountId`), a company's journal (`bank:<id>` and the like) or an account that carries on from it (`continues`) names it: the answer says which to change first.
 Both sides are checked as they are written, one at a time: a record cannot come to name an account that
-has just been deleted. An agreement's or a job's link is taken away on the account's page.
+has just been deleted, and a change to an account deleted meanwhile is refused (404), never put back. An
+agreement's, a job's or a company's link is taken away on the account's page.
 
 **A joint account** (`ownershipShare` under 1) keeps its rows, balances and holdings as its documents
 give them, for the whole account. Figures about you count your share ([FORMULAS.md §2](FORMULAS.md),
@@ -500,7 +501,8 @@ directorLoanAccountId?, books?, notes?, createdBy, createdAt, updatedAt}`:
   on your click (`POST /api/companies/:id/accounts/book-value`, `{periodEnd, oneClass: true}`: you confirm
   it has issued your class only), one per day.
 - `accountId`: the "other asset" account that carries its value in your estate (yours: never one
-  of the company's own accounts). `employmentId`: your job there, when you work for it.
+  of the company's own accounts). Set or taken away (`null`) with `PUT /api/companies/:id`; its valuations
+  stay. `employmentId`: your job there, when you work for it.
 - `directorLoanAccountId`: your director's loan account with it (accounts.json, `director_loan`):
   one of yours, of that type, not its `accountId`, and no other company's. Set or taken away (`null`)
   with `PUT /api/companies/:id`; `POST /api/companies/:id/director-loan` adds the account and links it

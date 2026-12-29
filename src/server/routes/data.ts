@@ -43,6 +43,7 @@ import {
   PERSON_IN,
   PERSON_OUT,
   type Account,
+  type Company,
   type BalanceSnapshot,
   type CoverageConfirmation,
   type Figure,
@@ -454,32 +455,46 @@ export function dataRoutes(ctx: AppContext): Hono {
   });
 
   app.patch('/accounts/:id', async (c) => {
-    const account = store.account(c.req.param('id'));
-    if (!account) throw new StoreError('Unknown account', 404);
+    const id = c.req.param('id');
+    if (!store.account(id)) throw new StoreError('Unknown account', 404);
     const body = await readJson(c, AccountPatch);
     const { institutionName, ...rest } = body;
-    const merged = { ...account, ...applyNulls(rest) } as Record<string, unknown>;
-    if (merged.ownershipShare === 1) merged.ownershipShare = undefined;
-    for (const [k, v] of Object.entries(merged)) if (v === undefined) delete merged[k];
-    // A closing date closes the account, and clearing it opens it again, unless the status is given.
-    if (body.closedOn !== undefined && body.status === undefined) merged.status = body.closedOn ? 'closed' : 'open';
-    const opened = merged.openedOn as string | undefined;
-    const closed = merged.closedOn as string | undefined;
-    if (opened && closed && closed < opened) throw new StoreError('It cannot close before it opened.', 400);
-    if (closed && closed > today()) throw new StoreError('The closing date is in the future.', 400);
-    if (body.continues) {
-      const older = store.account(body.continues.accountId);
-      if (!older || older.id === account.id) throw new StoreError('It can only carry on from another of your accounts.', 400);
-      if (older.continues?.accountId === account.id) throw new StoreError(`${older.name} carries on from this account already.`, 400);
-      if (older.closedOn && older.closedOn >= body.continues.from) throw new StoreError(`${older.name} was still open on that day.`, 400);
-    }
+    // Worked out from the account as it is when it is written: deleted or changed meanwhile, it is not put back as it was read.
+    const patched = (account: Account, institutionId?: string): Account => {
+      const merged = { ...account, ...applyNulls(rest), ...(institutionId ? { institutionId } : {}) } as Record<string, unknown>;
+      if (merged.ownershipShare === 1) merged.ownershipShare = undefined;
+      for (const [k, v] of Object.entries(merged)) if (v === undefined) delete merged[k];
+      // A closing date closes the account, and clearing it opens it again, unless the status is given.
+      if (body.closedOn !== undefined && body.status === undefined) merged.status = body.closedOn ? 'closed' : 'open';
+      const opened = merged.openedOn as string | undefined;
+      const closed = merged.closedOn as string | undefined;
+      if (opened && closed && closed < opened) throw new StoreError('It cannot close before it opened.', 400);
+      if (closed && closed > today()) throw new StoreError('The closing date is in the future.', 400);
+      if (body.continues) {
+        const older = store.account(body.continues.accountId);
+        if (!older || older.id === account.id) throw new StoreError('It can only carry on from another of your accounts.', 400);
+        if (older.continues?.accountId === account.id) throw new StoreError(`${older.name} carries on from this account already.`, 400);
+        if (older.closedOn && older.closedOn >= body.continues.from) throw new StoreError(`${older.name} was still open on that day.`, 400);
+      }
+      return merged as Account;
+    };
+    let institutionId: string | undefined;
     if (institutionName && !body.institutionId) {
+      // Refused before its provider is added, when it would be.
+      const now = store.account(id);
+      if (!now) throw new StoreError('Unknown account', 404);
+      patched(now);
       const cat = findInstitution(institutionName);
-      const instId = cat?.id ?? store.institutionNamed(institutionName)?.id ?? slugify(institutionName, store.institutionIds());
-      if (!store.institution(instId)) await store.upsertInstitution({ id: instId, name: cat?.name ?? institutionName, kind: cat?.kind ?? 'bank', ...(cat?.fscsGroup ? { fscsGroup: cat.fscsGroup } : {}) });
-      merged.institutionId = instId;
+      institutionId = cat?.id ?? store.institutionNamed(institutionName)?.id ?? slugify(institutionName, store.institutionIds());
+      if (!store.institution(institutionId)) await store.upsertInstitution({ id: institutionId, name: cat?.name ?? institutionName, kind: cat?.kind ?? 'bank', ...(cat?.fscsGroup ? { fscsGroup: cat.fscsGroup } : {}) });
     }
-    await store.upsertAccount(merged as Account);
+    let account!: Account;
+    let merged!: Account;
+    await store.updateAccount(id, (current) => {
+      account = current;
+      merged = patched(current, institutionId);
+      return merged;
+    });
     // Given to a company, or back to you: its rows are worked out again as their new side's, and
     // any transfer linking them across the line is unlinked (enrich.ts, separateSides). Part of the
     // same request: if that fails, the account goes back to its side and its rows with it, and the
@@ -491,7 +506,7 @@ export function dataRoutes(ctx: AppContext): Hono {
         const why = (err as Error).message;
         let back = true;
         try {
-          await store.upsertAccount({ ...account }, `account: ${account.name} kept as it was (its rows could not be worked out again)`);
+          await store.updateAccount(id, () => account, `account: ${account.name} kept as it was (its rows could not be worked out again)`);
           await separateSides(store, account.id);
         } catch {
           back = false;
@@ -504,7 +519,7 @@ export function dataRoutes(ctx: AppContext): Hono {
         );
       }
     }
-    return c.json(store.account(account.id));
+    return c.json(store.account(id) ?? merged);
   });
 
   // A company's own accounts, each company on its own: never in a personal figure.
@@ -1199,16 +1214,25 @@ export function dataRoutes(ctx: AppContext): Hono {
         .extend({
           // Without the default a new company takes: left out, they stay as they are.
           holdings: CompanySchema.shape.holdings.removeDefault().optional(),
+          // The account of yours that carries your shares in it; null takes the link away.
+          accountId: SlugSchema.nullable().optional(),
           // Your director's loan account with it (a `director_loan` account of yours); null takes the link away.
           directorLoanAccountId: SlugSchema.nullable().optional(),
         }),
     );
     if (body.employmentId && !store.employment(body.employmentId)) throw new StoreError('No such job', 400);
-    const merged = { ...company, ...applyNulls(body), updatedAt: nowISO() } as Record<string, unknown>;
-    for (const [k, v] of Object.entries(merged)) if (v === undefined) delete merged[k];
-    // The store checks the link: an account of yours, a director's loan, the only company naming it.
-    const next = CompanySchema.parse(merged);
-    await store.upsertCompany(next, `company: ${next.name}`);
+    let next!: Company;
+    // The store checks the links: accounts of yours, a director's loan, the only company naming it.
+    await store.updateCompany(
+      company.id,
+      (current) => {
+        const merged = { ...(current ?? company), ...applyNulls(body), updatedAt: nowISO() } as Record<string, unknown>;
+        for (const [k, v] of Object.entries(merged)) if (v === undefined) delete merged[k];
+        next = CompanySchema.parse(merged);
+        return next;
+      },
+      `company: ${body.name ?? company.name}`,
+    );
     return c.json(companyView(store, next, ctx.analytics.engine));
   });
 
