@@ -1,6 +1,7 @@
 // The dividend form's sums: each shareholder's part of a dividend, from a rate a share or a total. In
 // pence throughout (shared/money.ts), so the parts always add up to the total the paper says.
 
+import { atRate } from '../../shared/company-books';
 import { apportion, fromMinor, toMinor } from '../../shared/money';
 import type { CompanyDividendInput } from '../../shared/schema';
 
@@ -10,7 +11,7 @@ export interface HolderShares {
 }
 
 export interface DividendSplit {
-  /** Pounds a share, to a hundred-thousandth of a penny, as the record keeps it. */
+  /** Pounds a share: as given, or worked back from a total to as many places as it needs (`rateOf`). */
   ratePerShare: number;
   sharesHeld: number;
   totalAmount: number;
@@ -20,6 +21,32 @@ export interface DividendSplit {
 
 /** Shares as whole numbers to weigh by: a holding may be a fraction, to six places. */
 const weight = (shares: number) => Math.round(shares * 1_000_000);
+
+/** Shares at a rate, to the nearest penny. */
+const penceAt = (shares: number, rate: number) => Math.round(Number((shares * rate * 100).toFixed(6)));
+
+/** Decimal places of a rate worked back from a total: these, or up to the most tried before the closest number there is. */
+const RATE_PLACES = 7;
+const MOST_RATE_PLACES = 24;
+
+/**
+ * The rate a total comes to, in pounds a share. Seven places, unless the shares are so many that the books
+ * would refuse it (shared/company-books.ts, `atRate`): then the fewest places, to the nearest or the one
+ * beside it, that the books take for every holder and that all the shares come to the same total at.
+ */
+function rateOf(total: number, sharesHeld: number, holders: readonly HolderShares[], parts: readonly number[]): number {
+  const exact = fromMinor(total) / sharesHeld;
+  const taken = (rate: number) => rate > 0 && holders.every((h, i) => atRate(h.shares!, rate, parts[i]!));
+  const short = Math.round(exact * 1e7) / 1e7;
+  if (taken(short)) return short;
+  for (let places = RATE_PLACES + 1; places <= MOST_RATE_PLACES; places++) {
+    const near = Number(exact.toFixed(places));
+    const step = 10 ** -places;
+    const rate = [near, near + step, near - step].map((r) => Number(r.toFixed(places))).find((r) => taken(r) && penceAt(sharesHeld, r) === total);
+    if (rate !== undefined) return rate;
+  }
+  return exact;
+}
 
 /**
  * A dividend shared by the shares held. By `rate`, each holder has the rate on their own shares, to the
@@ -34,12 +61,13 @@ export function splitDividend(given: { by: 'rate' | 'total'; figure: number | un
   if (all <= 0) return undefined;
   const sharesHeld = all / 1_000_000;
   if (by === 'rate') {
-    const ratePerShare = Math.round(figure * 1e7) / 1e7;
-    const amounts = holders.map((h) => Math.round(Number((h.shares! * ratePerShare * 100).toFixed(6))));
-    return { ratePerShare, sharesHeld, totalAmount: fromMinor(amounts.reduce((s, a) => s + a, 0)), amounts: amounts.map(fromMinor) };
+    // Every place of it: one cut short comes to another total over many shares.
+    const amounts = holders.map((h) => penceAt(h.shares!, figure));
+    return { ratePerShare: figure, sharesHeld, totalAmount: fromMinor(amounts.reduce((s, a) => s + a, 0)), amounts: amounts.map(fromMinor) };
   }
   const total = toMinor(figure);
-  return { ratePerShare: Math.round((fromMinor(total) / sharesHeld) * 1e7) / 1e7, sharesHeld, totalAmount: fromMinor(total), amounts: apportion(total, weights).map(fromMinor) };
+  const parts = apportion(total, weights);
+  return { ratePerShare: rateOf(total, sharesHeld, holders, parts), sharesHeld, totalAmount: fromMinor(total), amounts: parts.map(fromMinor) };
 }
 
 /** The sums of a dividend as it is recorded. */
@@ -55,16 +83,19 @@ export function givenBy(d: RecordedSums): 'rate' | 'total' {
 }
 
 /**
- * The sums of a dividend being changed. While its figure and every holding are still the ones recorded,
- * they are the recorded sums to the last place, never worked out again: its papers have been made from
- * them, and a rate worked back from a rounded total is another rate. Anything else is `splitDividend`.
+ * The sums of a dividend being changed. While its figure and every holding are still ones in `kept` (as
+ * recorded, or as they were when the form was turned from a total to a rate or back), they are those sums
+ * to the last place, never worked out again: its papers have been made from them, and a rate worked back
+ * from a rounded total is another rate. Anything else is `splitDividend`.
  */
-export function dividendSums(given: { by: 'rate' | 'total'; figure: number | undefined }, holders: readonly HolderShares[], recorded: RecordedSums | undefined): DividendSplit | undefined {
-  const same =
-    recorded &&
-    given.figure === (given.by === 'total' ? recorded.totalAmount : recorded.ratePerShare) &&
-    holders.length === recorded.shareholders.length &&
-    holders.every((h, i) => h.shares === recorded.shareholders[i]!.shares);
+export function dividendSums(given: { by: 'rate' | 'total'; figure: number | undefined }, holders: readonly HolderShares[], ...kept: readonly (RecordedSums | undefined)[]): DividendSplit | undefined {
+  const same = kept.find(
+    (k) =>
+      k &&
+      given.figure === (given.by === 'total' ? k.totalAmount : k.ratePerShare) &&
+      holders.length === k.shareholders.length &&
+      holders.every((h, i) => h.shares === k.shareholders[i]!.shares),
+  );
   if (!same) return splitDividend(given, holders);
-  return { ratePerShare: recorded.ratePerShare, sharesHeld: recorded.sharesHeld, totalAmount: recorded.totalAmount, amounts: recorded.shareholders.map((h) => h.amount) };
+  return { ratePerShare: same.ratePerShare, sharesHeld: same.sharesHeld, totalAmount: same.totalAmount, amounts: same.shareholders.map((h) => h.amount) };
 }

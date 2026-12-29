@@ -1207,7 +1207,7 @@ const dividendShape = {
   shareClass: z.string().trim().min(1).max(60),
   /** Shares of the class the dividend is paid on. */
   sharesHeld: z.number().positive(),
-  /** Pounds a share: to a hundred-thousandth of a penny, so a round total can be shared exactly enough. */
+  /** Pounds a share, not rounded: to as many places as a round total over its shares needs. */
   ratePerShare: z.number().positive().max(10_000_000),
   totalAmount: MoneySchema.refine((v) => v > 0, { message: 'A dividend is more than nothing' }),
   shareholders: z.array(DividendShareholderSchema).min(1).max(100),

@@ -11,7 +11,7 @@ import { formatDate, today } from '../../shared/dates';
 import { fromMinor, toMinor } from '../../shared/money';
 import type { CompanyDividendInput } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
-import { dividendSums, givenBy, type DividendSplit, type HolderShares } from '../lib/dividend';
+import { dividendSums, givenBy, type DividendSplit, type HolderShares, type RecordedSums } from '../lib/dividend';
 import { download, saveText } from '../lib/download';
 import { plainRefusal } from '../lib/errors';
 import { useFocusAfter } from '../lib/focus';
@@ -124,6 +124,8 @@ interface DividendDraft {
   by: 'total' | 'rate';
   figure: number | undefined;
   holders: HolderShares[];
+  /** The sums as they were when the figure was last turned from a total to a rate or back. */
+  kept?: RecordedSums;
   director: string;
   location: string;
   note: string;
@@ -147,6 +149,16 @@ export function draftOf(d: DividendView | undefined, last: DividendView | undefi
     payments: [...(d?.transactionIds ?? []), ...(d?.journalIds ?? [])],
   };
 }
+
+/** The draft with its figure given the other way: the same dividend, until the figure or a holding is changed. */
+export function switchTo(f: DividendDraft, by: DividendDraft['by'], sums: DividendSplit | undefined): DividendDraft {
+  if (!sums) return { ...f, by };
+  const { amounts, ...rest } = sums;
+  return { ...f, by, figure: by === 'total' ? sums.totalAmount : sums.ratePerShare, kept: { ...rest, shareholders: f.holders.map((h, i) => ({ name: h.name, shares: h.shares!, amount: amounts[i]! })) } };
+}
+
+/** The draft's sums: those of the record until its figure or a holding is changed, so a new note never moves the rate declared. */
+export const draftSums = (f: DividendDraft, d?: DividendView): DividendSplit | undefined => dividendSums(f, f.holders, f.kept, d);
 
 /** The dividend as the API takes it, with its sums. */
 export function dividendInput(f: DividendDraft, sums: DividendSplit): CompanyDividendInput {
@@ -179,8 +191,7 @@ function DividendDialog({ companyId, d, last, available, onClose }: { companyId:
   const [f, setF] = useState<DividendDraft>(() => draftOf(d, last));
   const coding = useApi<CompanyCodingResponse>(['company-coding', companyId, 'all'], `/companies/${companyId}/coding`);
   const payments = dividendPayments(coding.data);
-  // Those of the record until its figure or a holding is changed: a new note never moves the rate declared.
-  const split = dividendSums({ by: f.by, figure: f.figure }, f.holders, d);
+  const split = draftSums(f, d);
   const save = useApiMutation((body: CompanyDividendInput) => api(`/company-books/${companyId}/dividends${d ? `/${d.id}` : ''}`, { method: d ? 'PUT' : 'POST', body: body as unknown as Record<string, unknown> }), {
     onSuccess: () => {
       toast({ tone: 'good', text: d ? 'Dividend changed' : 'Dividend recorded' });
@@ -243,7 +254,7 @@ function DividendDialog({ companyId, d, last, available, onClose }: { companyId:
                 <Segmented
                   label="How it is given"
                   value={f.by}
-                  onChange={(by) => set({ by, figure: split ? (by === 'total' ? split.totalAmount : split.ratePerShare) : f.figure })}
+                  onChange={(by) => set(switchTo(f, by, split))}
                   options={[
                     { value: 'total', label: 'In all' },
                     { value: 'rate', label: 'A share' },

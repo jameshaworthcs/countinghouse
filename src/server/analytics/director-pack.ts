@@ -14,7 +14,7 @@ import { taxOnProfits } from '../../shared/corporation-tax';
 import { addDays, formatSpan, type ISODate } from '../../shared/dates';
 import { DIVIDEND_DISCLAIMER, SALARY_DIVIDEND_LABEL } from '../../shared/disclaimers';
 import { ledgerCode } from '../../shared/ledger';
-import { formatMoney, fromMinor, toMinor } from '../../shared/money';
+import { formatMoney, fromMinor, plainDecimal, toMinor } from '../../shared/money';
 import type { Company, CompanyDividend, SalaryDividendInput } from '../../shared/schema';
 import { computeTax } from '../../shared/taxcalc';
 import { directorNiLimitsFor, EMPLOYER_NI_RULES, EMPLOYER_NI_THROUGH, employerNiFor, parseTaxYear, SCOTTISH_BANDS_THROUGH, taxYear, taxYearParams } from '../../shared/uk';
@@ -227,8 +227,7 @@ export function availableForDividends(company: Pick<Company, 'books'>, postings:
 type Papers = Pick<Company, 'name' | 'number'>;
 /** A rate a share as pounds, with every digit it has: £12.50, £0.00125. */
 const rate = (n: number): string => {
-  const digits = n.toFixed(7).replace(/0+$/, '');
-  const [whole, part = ''] = digits.split('.');
+  const [whole, part = ''] = plainDecimal(n).split('.');
   return `£${Number(whole).toLocaleString('en-GB')}.${part.padEnd(2, '0')}`;
 };
 const shares = (n: number): string => n.toLocaleString('en-GB', { maximumFractionDigits: 6 });

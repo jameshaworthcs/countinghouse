@@ -18,6 +18,7 @@ import {
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react';
+import { plainDecimal } from '../../shared/money';
 import { cn, compact as compactMoney, flipSign, money, parseNumberText, pct } from '../lib/format';
 import type { SortProps } from '../lib/sort';
 
@@ -339,7 +340,7 @@ export function NumberInput({ value, onValue, onBlur, ...rest }: AmountProps & {
   return (
     <AmountInput
       {...rest}
-      value={text ?? (value === undefined ? '' : String(value))}
+      value={text ?? (value === undefined ? '' : plainDecimal(value))}
       onText={(t) => {
         setText(t);
         const n = parseNumberText(t);

@@ -162,6 +162,12 @@ describe('its papers', () => {
     expect(v.pages[1]!.rows).toContainEqual(['Shareholder', 'Sam Example']);
     expect(v.warning).toBeUndefined();
     expect(Object.fromEntries(dividendVouchers(company, dividend({ ratePerShare: 0.00125 }), covered).pages[0]!.rows)['Dividend per share']).toBe('£0.00125');
+    // £10,000 on 3,000,000 shares, at a rate longer than seven places.
+    expect(Object.fromEntries(dividendVouchers(company, dividend({ ratePerShare: 0.003333333 }), covered).pages[0]!.rows)['Dividend per share']).toBe('£0.003333333');
+    // £10,000 on 300,000,000 shares and a few more: every place of it, and never as 3.3e-5.
+    expect(Object.fromEntries(dividendVouchers(company, dividend({ ratePerShare: 333_333_333_222 / 1e16 }), covered).pages[0]!.rows)['Dividend per share']).toBe(`£0.0000${'3'.repeat(9)}222`);
+    expect(Object.fromEntries(dividendVouchers(company, dividend({ ratePerShare: 1.25e-17 }), covered).pages[0]!.rows)['Dividend per share']).toBe(`£0.${'0'.repeat(16)}125`);
+    expect(Object.fromEntries(dividendVouchers(company, dividend({ ratePerShare: 33.3333333 }), covered).pages[0]!.rows)['Dividend per share']).toBe('£33.3333333');
   });
   it('minutes that say the board was satisfied of the reserves only when the books show them (s830)', () => {
     const m = boardMinutes(company, d, covered);
