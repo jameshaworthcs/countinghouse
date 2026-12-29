@@ -37,6 +37,16 @@ describe('money', () => {
     expect(parseAmount(input)).toBe(expected);
   });
 
+  it.each([0.004999999, 0.005])('rounds both signs of %s to a penny', (amount) => {
+    expect(toMinor(amount)).toBe(1);
+    expect(toMinor(-amount)).toBe(-1);
+  });
+
+  it('returns positive zero for amounts that round to zero', () => {
+    expect(toMinor(-0)).toBe(0);
+    expect(toMinor(-0.001)).toBe(0);
+  });
+
   it('sums exactly in pence', () => {
     expect(sumMoney([0.1, 0.2])).toBe(0.3);
     expect(sumMoney(Array.from({ length: 1000 }, () => 0.01))).toBe(10);

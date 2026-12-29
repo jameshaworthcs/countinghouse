@@ -11,7 +11,8 @@
 /** Convert major units (e.g. 12.34) to integer minor units (1234). */
 export function toMinor(amount: number): number {
   // Scale then round; the tiny epsilon nudges values like 1.005 that are stored as 1.00499999.
-  return Math.round(amount * 100 + (amount >= 0 ? 1e-7 : -1e-7));
+  const rounded = Math.round(Math.abs(amount) * 100 + 1e-7);
+  return rounded === 0 ? 0 : amount < 0 ? -rounded : rounded;
 }
 
 /** Convert integer minor units back to major units. Always yields at most 2 decimal places. */

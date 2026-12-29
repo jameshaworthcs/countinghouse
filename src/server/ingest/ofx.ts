@@ -1,10 +1,10 @@
 // OFX / QFX (1.x SGML and 2.x XML) bank and credit-card statements.
 
 import { parseFlexibleDate } from '../../shared/dates';
-import { parseAmount } from '../../shared/money';
+import { parseAmount, roundMoney } from '../../shared/money';
 import { ExtractionSchema, type ExtractedAccount, type ExtractedTransaction, type Extraction } from '../../shared/schema';
 
-export const OFX_ENGINE_VERSION = 'ofx-3';
+export const OFX_ENGINE_VERSION = 'ofx-4';
 
 interface Node {
   name: string;
@@ -154,8 +154,8 @@ export function parseOfx(text: string): Extraction {
       const rate = ofxRate(val(orig ?? t, 'CURRATE'));
       const origCur = val(orig ?? t, 'CURSYM');
       const foreign = Boolean(orig && origCur && origCur.toUpperCase() !== currency && Number.isFinite(rate) && rate > 0);
-      const accountAmount = foreign && curAgg ? Math.round(amount * rate * 100) / 100 : amount;
-      const originalAmount = foreign ? (curAgg ? amount : Math.round((amount / rate) * 100) / 100) : null;
+      const accountAmount = foreign && curAgg ? roundMoney(amount * rate) : amount;
+      const originalAmount = foreign ? (curAgg ? amount : roundMoney(amount / rate)) : null;
       txs.push({
         date,
         description: joinDesc(name, memo) || val(t, 'TRNTYPE') || '(no description)',
