@@ -21,6 +21,11 @@ const CADENCES: { id: RecurringItem['cadence']; min: number; max: number; perMon
 export const RECURRING_RULES = {
   /** How far back payments are looked for. */
   lookbackDays: 730,
+  /**
+   * How far back for yearly payments, the last of them within `lookbackDays`: three are two years apart at
+   * least, so 730 days hold them on the day of the third alone. The two intervals, at their longest, before it.
+   */
+  annualLookbackDays: 730 + 2 * 380,
   /** Fewest payments on distinct days. */
   minPayments: 3,
   /** An interval counts as on time within ±max(minSlackDays, slack × median interval). */
@@ -127,9 +132,14 @@ export function detectRecurring(store: Store, on: string = today()): RecurringIt
   const R = RECURRING_RULES;
   const cats = new CategoryIndex(store.categories);
   const from = addDays(on, -R.lookbackDays);
-  const payments = flows(store, from, on).filter((f) => f.cls === 'spending' && f.minor > 0 && f.t.category !== 'cash-withdrawal');
+  const payments = flows(store, addDays(on, -R.annualLookbackDays), on).filter((f) => f.cls === 'spending' && f.minor > 0 && f.t.category !== 'cash-withdrawal');
+  const recent = payments.filter((f) => f.t.date >= from);
   const out: RecurringItem[] = [];
-  for (const [key, list] of groupPayments(payments)) {
+  /** The payments found regular so far: one is never in two items. */
+  const found = new Set<string>();
+  // The payments of the usual days at any interval, then those further back too, for the yearly ones alone.
+  const groups = [...groupPayments(recent).map((g) => [...g, false] as const), ...groupPayments(payments).map((g) => [...g, true] as const)];
+  for (const [key, list, yearlyOnly] of groups) {
     if (list.length < R.minPayments) continue;
     list.sort(byDate);
     // Several payments on one day (e.g. split bills) count once for cadence purposes.
@@ -139,6 +149,7 @@ export function detectRecurring(store: Store, on: string = today()): RecurringIt
     const m = median(intervals);
     const cadence = CADENCES.find((c) => m >= c.min && m <= c.max);
     if (!cadence) continue;
+    if (yearlyOnly && (cadence.id !== 'annual' || dates.at(-1)! < from || list.some((f) => found.has(f.t.id)))) continue;
     const onTime = intervals.filter((iv) => Math.abs(iv - m) <= Math.max(R.minSlackDays, m * R.slack)).length / intervals.length;
     if (onTime < R.minOnTime) continue;
     const inOwnCurrency = charged(store, list);
@@ -164,6 +175,7 @@ export function detectRecurring(store: Store, on: string = today()): RecurringIt
       priceChange = { from: fromMinor(Math.round((now * firstAmount) / lastAmount)), to: fromMinor(now), date: changedAt ? addDays(changedAt.date, 1) : last.t.date };
     }
     const payee = last.t.payee ?? cleanPayee(last.t.description);
+    for (const f of list) found.add(f.t.id);
     out.push({
       key,
       payee,

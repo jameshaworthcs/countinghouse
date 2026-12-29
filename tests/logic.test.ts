@@ -650,6 +650,30 @@ describe('store, balances and analytics', () => {
     expect(bill).toMatchObject({ lastDate: dates.at(-1), nextDate: next, active: true });
   });
 
+  it('keeps a yearly payment among the regular ones all year, not only on the day of its third', async () => {
+    await store.setCategories(defaultCategories());
+    const paid = (payee: string, amount: number, dates: string[]) => dates.map((d) => tx('current', d, -amount, payee.toUpperCase(), { payee, category: 'broadband' }));
+    await store.addTransactions(
+      [
+        ...paid('Example Breakdown Cover', 120, ['2024-03-01', '2025-03-01', '2026-03-01']),
+        // Paid each month, and stopped before the last two years: not brought back by looking further for yearly ones.
+        ...paid('Example Gym', 30, ['2023-10-05', '2023-11-05', '2023-12-05', '2024-01-05']),
+        // Yearly, and last paid more than two years ago.
+        ...paid('Example Magazine', 45, ['2022-03-10', '2023-03-10', '2024-03-10']),
+        ...paid('Example Mobile', 15, ['2026-01-10', '2026-02-10', '2026-03-10']),
+      ],
+      'test',
+    );
+    const yearly = (on: string) => detectRecurring(store, on).filter((r) => r.cadence === 'annual');
+    for (const on of ['2026-03-01', '2026-03-02', '2026-09-20', '2027-02-28']) {
+      expect(yearly(on).find((r) => r.payee === 'Example Breakdown Cover'), on).toMatchObject({ typicalAmount: 120, monthlyCost: 10, annualCost: 120, count: 3, nextDate: '2027-03-01', active: true });
+    }
+    expect(detectRecurring(store, '2026-04-01').map((r) => [r.payee, r.cadence])).toEqual([
+      ['Example Mobile', 'monthly'],
+      ['Example Breakdown Cover', 'annual'],
+    ]);
+  });
+
   describe('a bill that comes as several payments on one day', () => {
     const MONTHS = ['2026-02-10', '2026-03-10', '2026-04-10', '2026-05-10', '2026-06-10', '2026-07-10', '2026-08-10', '2026-09-10'];
     /** What is found for one payee, from what was paid on the 10th of each month to September. */
