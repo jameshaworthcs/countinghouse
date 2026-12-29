@@ -5,7 +5,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProposalView } from '../src/shared/api';
 import { ExtractionSchema, type Account, type ImportRecord, type Terms } from '../src/shared/schema';
 import { accountParams, makeResolver } from '../src/server/analytics/params';
@@ -13,6 +13,7 @@ import { BalanceEngine } from '../src/server/analytics/balances';
 import { termsAlerts, termsView } from '../src/server/analytics/terms';
 import { createApp, type App } from '../src/server/app';
 import { loadConfig } from '../src/server/config';
+import * as fsutil from '../src/server/fsutil';
 import { termsId } from '../src/server/ids';
 import { commitDraft } from '../src/server/ingest/commit';
 import { buildDraft } from '../src/server/ingest/draft';
@@ -55,6 +56,40 @@ describe('format v7 migration', () => {
     } finally {
       await rm(dir, { recursive: true, force: true, maxRetries: 5 });
     }
+  });
+
+  it('keeps every limit and rate when it is stopped after any write and run again', async () => {
+    const files = ['terms.jsonl', 'balances/card.jsonl', 'balances/saver.jsonl'];
+    const write = fsutil.atomicWrite;
+    const upgrade = async (stopAfter?: string) => {
+      const data = await mkdtemp(path.join(os.tmpdir(), 'finance-v7-retry-'));
+      try {
+        await mkdir(path.join(data, 'balances'));
+        await writeFile(path.join(data, 'meta.json'), JSON.stringify({ format: 'finance-data', version: 6, baseCurrency: 'GBP', createdAt: stamp }));
+        await writeFile(path.join(data, 'accounts.json'), JSON.stringify({ accounts: [acct('card', 'credit_card'), acct('saver', 'savings')] }));
+        const bal = (id: string, accountId: string, date: string, extra: Record<string, unknown>) => JSON.stringify({ id, accountId, date, balance: 100, currency: 'GBP', kind: 'statement', source: { documentId: `doc_${id.slice(4)}` }, createdAt: stamp, ...extra });
+        await writeFile(path.join(data, 'balances', 'card.jsonl'), [bal('bal_00000000000000a1', 'card', '2025-10-02', { creditLimit: 500, interestRate: 41.208 }), bal('bal_00000000000000a2', 'card', '2025-11-03', { creditLimit: 1600 })].join('\n'));
+        await writeFile(path.join(data, 'balances', 'saver.jsonl'), bal('bal_00000000000000b1', 'saver', '2026-03-31', { interestRate: 4.25 }));
+        if (stopAfter) {
+          const spy = vi.spyOn(fsutil, 'atomicWrite').mockImplementation(async (file, content, mode) => {
+            await write(file, content, mode);
+            if (path.relative(data, file) === path.normalize(stopAfter)) throw new Error('interrupted');
+          });
+          try {
+            await expect(runMigrations(data, () => undefined)).rejects.toThrow('interrupted');
+          } finally {
+            spy.mockRestore();
+          }
+        }
+        await runMigrations(data, () => undefined);
+        return await Promise.all(files.map(async (f) => (await readFile(path.join(data, f), 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>)));
+      } finally {
+        await rm(data, { recursive: true, force: true, maxRetries: 5 });
+      }
+    };
+    const clean = await upgrade();
+    expect(clean[0]).toMatchObject([{ accountId: 'card', limit: 500 }, { accountId: 'card', limit: 1600 }, { accountId: 'saver', rates: [{ rate: 4.25 }] }]);
+    for (const file of files) expect.soft(await upgrade(file), file).toEqual(clean);
   });
 });
 

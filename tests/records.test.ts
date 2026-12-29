@@ -4,7 +4,8 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as fsutil from '../src/server/fsutil';
 import { runMigrations } from '../src/server/migrations';
 import { applyRecords, RecordsError, setOwnerAssumption, type RecordBatch } from '../src/server/records';
 import { Store } from '../src/server/store';
@@ -316,5 +317,76 @@ describe('format v2 migration', () => {
     expect(store.assumptions).toHaveLength(1);
     const r = new AssumptionSet(store.assumptions, '2026-09-28').resolve('return.expected', { assetClass: 'equity' });
     expect(r).toMatchObject({ source: 'owner', value: 0.071 });
+  });
+
+  it('keeps a changed return, once, when it is stopped after any write and run again', async () => {
+    const write = fsutil.atomicWrite;
+    for (const stopAfter of ['profile.json', 'assumptions.jsonl', 'instruments.json']) {
+      await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+      await v1({ taxRegion: 'england', retirementAge: 67, assumedRealReturn: 0.05 });
+      const spy = vi.spyOn(fsutil, 'atomicWrite').mockImplementation(async (file, content, mode) => {
+        await write(file, content, mode);
+        if (path.basename(file) === stopAfter) throw new Error('interrupted');
+      });
+      try {
+        await expect(runMigrations(dir, () => undefined)).rejects.toThrow('interrupted');
+      } finally {
+        spy.mockRestore();
+      }
+      await runMigrations(dir, () => undefined);
+      const kept = (await readFile(path.join(dir, 'assumptions.jsonl'), 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l) as unknown);
+      expect.soft(kept, stopAfter).toMatchObject([{ key: 'return.expected', value: 0.071 }]);
+      expect(kept.length, stopAfter).toBeLessThanOrEqual(1);
+      expect(JSON.parse(await readFile(path.join(dir, 'profile.json'), 'utf8'))).not.toHaveProperty('assumedRealReturn');
+    }
+  });
+
+  const kept = async () => (await readFile(path.join(dir, 'assumptions.jsonl'), 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+  /** The record a changed return of 5% becomes, as the upgrade writes it. */
+  const migrated = async () => {
+    await v1({ assumedRealReturn: 0.05 });
+    await runMigrations(dir, () => undefined);
+    const [record] = await kept();
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+    return record!;
+  };
+
+  it('keeps a changed return beside a record that only mentions it, or has its id and says something else', async () => {
+    const record = await migrated();
+    const others = [
+      { ...record, id: 'asm_00000000000000a1', value: 0.08, rationale: `Replaces ${String(record.id)}.` },
+      { ...record, value: 0.08 },
+      { ...record, scope: { kind: 'assetClass', assetClass: 'equity' } },
+      { ...record, status: 'retired' },
+    ];
+    for (const other of others) {
+      await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+      await v1({ assumedRealReturn: 0.05 });
+      await writeFile(path.join(dir, 'assumptions.jsonl'), `${JSON.stringify(other)}\n`);
+      await runMigrations(dir, () => undefined);
+      expect.soft(await kept(), JSON.stringify(other)).toMatchObject([other, { id: record.id, scope: { kind: 'global' }, value: 0.071, status: 'active' }]);
+      expect(JSON.parse(await readFile(path.join(dir, 'profile.json'), 'utf8'))).not.toHaveProperty('assumedRealReturn');
+    }
+  });
+
+  it('starts a line of its own in a file whose last line was not ended, and keeps a line it cannot read', async () => {
+    const record = await migrated();
+    const other = JSON.stringify({ ...record, id: 'asm_00000000000000a1', key: 'inflation.cpi', value: 0.02 });
+    for (const before of [other, `${other}\n`, `not a record\n${other}`]) {
+      await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+      await v1({ assumedRealReturn: 0.05 });
+      await writeFile(path.join(dir, 'assumptions.jsonl'), before);
+      await runMigrations(dir, () => undefined);
+      const text = await readFile(path.join(dir, 'assumptions.jsonl'), 'utf8');
+      expect.soft(text.startsWith(`${before.trimEnd()}\n`), before).toBe(true);
+      expect.soft(text.endsWith('}\n'), before).toBe(true);
+      expect.soft(text.trimEnd().split('\n'), before).toHaveLength(before.trimEnd().split('\n').length + 1);
+    }
+    // Written by a run that stopped, its line not ended: kept once.
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+    await v1({ assumedRealReturn: 0.05 });
+    await writeFile(path.join(dir, 'assumptions.jsonl'), JSON.stringify(record));
+    await runMigrations(dir, () => undefined);
+    expect(await kept()).toEqual([record]);
   });
 });
