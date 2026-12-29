@@ -405,6 +405,44 @@ describe('dividends', () => {
     expect(splitDividend({ by: 'total', figure: undefined }, [holder(1)])).toBeUndefined();
   });
 
+  it('rounds a rate on the shares once, from the figure as typed', () => {
+    const byRate = (figure: number, ...shares: number[]) => splitDividend({ by: 'rate', figure }, shares.map(holder))!;
+    // Just under half a penny is not half a penny, however near.
+    expect.soft(byRate(0.0149999999, 1)).toMatchObject({ totalAmount: 0.01, amounts: [0.01] });
+    expect.soft(byRate(0.0049999999, 1)).toMatchObject({ totalAmount: 0, amounts: [0] });
+    expect.soft(byRate(0.0149999999, 1, 1, 1)).toMatchObject({ totalAmount: 0.03, amounts: [0.01, 0.01, 0.01] });
+    expect.soft(byRate(0.00000149999999, 10_000)).toMatchObject({ totalAmount: 0.01 });
+    // Exactly half goes up, though its double may be a little under.
+    for (const [figure, shares, total] of [[0.005, 1, 0.01], [0.015, 1, 0.02], [1.005, 1, 1.01], [0.015, 333, 5], [1.005, 3, 3.02], [0.01, 0.5, 0.01], [1e-8, 500_000, 0.01], [0.0150000001, 1, 0.02]] as const) {
+      expect.soft(byRate(figure, shares).totalAmount, `${figure} on ${shares}`).toBe(total);
+    }
+  });
+
+  it('takes any number for a rate or a holding, however large or small', () => {
+    const byRate = (figure: number, ...shares: number[]) => splitDividend({ by: 'rate', figure }, shares.map(holder));
+    expect.soft(byRate(Infinity, 1)).toEqual({ ratePerShare: Infinity, sharesHeld: 1, totalAmount: Infinity, amounts: [Infinity] });
+    expect.soft(byRate(0.015, Infinity)).toEqual({ ratePerShare: 0.015, sharesHeld: Infinity, totalAmount: Infinity, amounts: [Infinity] });
+    expect.soft(byRate(1, 1, Infinity)).toMatchObject({ totalAmount: Infinity, amounts: [1, Infinity] });
+    for (const none of [-Infinity, NaN]) {
+      expect.soft(byRate(none, 1), `a rate of ${none}`).toBeUndefined();
+      expect.soft(byRate(1, none), `${none} shares`).toBeUndefined();
+    }
+    // Numbers written with an exponent: 5e-324 is the smallest there is, and 1e308 near the largest.
+    for (const [figure, shares, total] of [[5e-324, 1, 0], [1e-12, 1, 0], [1e-7, 50_000, 0.01], [1.5e-7, 1_000_000, 0.15], [1e22, 1, 1e22], [1e22, 1e-6, 1e16], [1e-7, 1e22, 1e15], [1e308, 1, Infinity]] as const) {
+      expect.soft(byRate(figure, shares)?.totalAmount, `${figure} on ${shares}`).toBe(total);
+    }
+  });
+
+  it('gives the nearest penny for any rate and shares, half a penny up', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 10 ** 11 }), fc.integer({ min: 1, max: 100_000 }), (tenBillionths, shares) => {
+        // The rate in units of 10⁻¹⁰ of a pound: a penny is 10⁸ of them.
+        const pence = (BigInt(tenBillionths) * BigInt(shares) + 50_000_000n) / 100_000_000n;
+        expect(toMinor(splitDividend({ by: 'rate', figure: Number(`${tenBillionths}e-10`) }, [holder(shares)])!.totalAmount)).toBe(Number(pence));
+      }),
+    );
+  });
+
   it('shares a total over any number of shares at a rate the books accept', () => {
     // £10,000 on 3,000,000 shares: a rate cut at seven places, £0.0033333, comes to £9,999.90.
     for (const [figure, shares] of [[10_000, [3_000_000]], [10_000, [600_000, 300_000]], [250_000, [70_000_000, 20_000_000, 1]]] as const) {
