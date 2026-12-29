@@ -47,6 +47,38 @@ describe('the same payment from another source', () => {
     expect(classifyDuplicates([{ date: '2026-08-12', amount: -45.67, description: 'To Revolving Line Account', balanceAfter: 900 }], stored)[0]!.status).not.toBe('duplicate');
   });
 
+  it('a second identical payment that day, on the next statement, is a payment of its own when its balance follows from the first', () => {
+    // One statement ends part-way through the day, after the first of two £3.50 coffees; the next begins with the second.
+    const first = tx('tx_first', '2026-09-15', -3.5, 'EXAMPLE CAFE', { balanceAfter: 96.5 });
+    const second = { date: '2026-09-15', amount: -3.5, description: 'EXAMPLE CAFE', balanceAfter: 93 };
+    expect(classifyDuplicates([second], [first])).toEqual([{ status: 'new' }]);
+    // The other way about: the later statement was imported first.
+    expect(classifyDuplicates([{ ...second, balanceAfter: 96.5 }], [{ ...first, balanceAfter: 93 }])).toEqual([{ status: 'new' }]);
+    // A card's balance is what is owed, and goes up.
+    expect(classifyDuplicates([{ ...second, balanceAfter: 103.5 }], [{ ...first, balanceAfter: 100 }])).toEqual([{ status: 'new' }]);
+    // A list with both, newest first: the one recorded is the one with its balance.
+    expect(classifyDuplicates([second, { ...second, balanceAfter: 96.5 }], [first]).map((r) => r.status)).toEqual(['new', 'duplicate']);
+    // Imported again, neither is new.
+    const both = [first, { ...first, id: 'tx_second', balanceAfter: 93 }];
+    expect(classifyDuplicates([second], both)[0]!.status).toBe('duplicate');
+    expect(classifyDuplicates([{ ...second, balanceAfter: 96.5 }, second], both).map((r) => r.status)).toEqual(['duplicate', 'duplicate']);
+    // The same date printed in both makes them no more one payment.
+    const trade = '1 EXAMPLE ETF S Date 17/09/26';
+    expect(classifyDuplicates([{ ...second, description: trade }], [{ ...first, description: trade }])[0]!.status).toBe('new');
+  });
+
+  it('balances that differ because two sources order a day differently are still one payment', () => {
+    const shop = tx('tx_shop1', '2026-09-15', -3.5, 'EXAMPLE CAFE', { balanceAfter: 96.5 });
+    const row = { date: '2026-09-15', amount: -3.5, description: 'EXAMPLE CAFE', balanceAfter: 90 };
+    // Another payment between them in one list: the balances do not follow one from the other.
+    expect(classifyDuplicates([row], [shop])[0]!.status).toBe('duplicate');
+    // They would, but for another payment of the same amount that takes its place in the other list.
+    const kiosk = tx('tx_kiosk', '2026-09-15', -3.5, 'EXAMPLE KIOSK', { balanceAfter: 93 });
+    const other = [{ ...row, description: 'EXAMPLE KIOSK', balanceAfter: 96.5 }, { ...row, balanceAfter: 93 }];
+    expect(classifyDuplicates(other, [shop, kiosk]).map((r) => r.status)).toEqual(['duplicate', 'duplicate']);
+    expect(classifyDuplicates(other, [shop])[1]!.status).toBe('duplicate');
+  });
+
   it('described differently, from £20 it is yours to check on the same day, or a few days apart for an amount with pence', () => {
     const res = classifyDuplicates(
       [

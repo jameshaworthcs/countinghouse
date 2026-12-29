@@ -11,7 +11,9 @@
 //      agrees too → duplicate; when it does not → possible duplicate. Two that are not matched here are
 //      two trades, and no step below makes them one.
 //   2. Same date, amount and simplified description → duplicate, as a multiset: two identical £3
-//      coffees on one day stay two transactions if the new file also has two.
+//      coffees on one day stay two transactions if the new file also has two. Not when the balances after
+//      them put one straight after the other (`straightAfter`): two statements that share a day can each
+//      have one of the two coffees.
 //   2b. Same amount and simplified description, with the same date printed in both ("S Date
 //      16/06/26"), up to 10 days apart → duplicate, as a multiset: one source posts a trade on the
 //      day it was made, another on the day it settled.
@@ -143,6 +145,13 @@ function rowsAddingUpTo<T extends { amount: number }>(rows: T[], minor: number):
 const otherBalance = (a: { balanceAfter?: number | undefined }, b: { balanceAfter?: number | undefined }) =>
   a.balanceAfter !== undefined && b.balanceAfter !== undefined && Math.abs(toMinor(a.balanceAfter)) !== Math.abs(toMinor(b.balanceAfter));
 
+/**
+ * Balances on one day that differ by just the amount of the payment: one of the two follows straight from
+ * the other, so they are two payments, however alike. Whether it is money held or owed.
+ */
+const straightAfter = (a: DedupCandidate, b: Transaction) =>
+  a.date === b.date && toMinor(a.amount) !== 0 && a.balanceAfter !== undefined && b.balanceAfter !== undefined && Math.abs(toMinor(a.balanceAfter) - toMinor(b.balanceAfter)) === Math.abs(toMinor(a.amount));
+
 export interface DedupResult {
   status: 'new' | 'duplicate' | 'possible_duplicate';
   duplicateOf?: string;
@@ -235,6 +244,13 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
   const partIn = (t: Transaction) => (parts.has(t.id) ? parts : parts.set(t.id, tradePartOf(t))).get(t.id);
   const conflictingIds = (c: DedupCandidate, t: Transaction) => (Boolean(c.apiOrder) === isApiOrder(t.attributes, t.sourceId ?? null) ? Boolean(c.sourceId && t.sourceId && c.sourceId !== t.sourceId) : toldApart(c.trade, partIn(t)));
 
+  // Two sources can order one day's payments differently, and then one payment has two balances. So the
+  // balances say two payments only when no other payment of that day and amount takes the place of either:
+  // one recorded with the incoming row's balance, or one coming in under another name with the recorded row's.
+  const inPlaceOf = (x: DedupCandidate | Transaction, y: DedupCandidate | Transaction) => x.date === y.date && toMinor(x.amount) === toMinor(y.amount) && x.balanceAfter !== undefined && toMinor(x.balanceAfter) === toMinor(y.balanceAfter!);
+  const twoPayments = (c: DedupCandidate, t: Transaction) =>
+    straightAfter(c, t) && !existing.some((x) => inPlaceOf(x, c)) && !incoming.some((x) => inPlaceOf(x, t) && descriptionKey(x.description) !== descriptionKey(t.description));
+
   // 1. Bank transaction ids.
   const bySource = new Map<string, Transaction>();
   for (const t of existing) if (t.sourceId) bySource.set(t.sourceId, t);
@@ -262,7 +278,7 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
   incoming.forEach((c, i) => {
     if (results[i]!.status !== 'new') return;
     const bucket = buckets.get(key(c.date, c.amount, c.description));
-    const idx = bucket?.findIndex((t) => !used.has(t.id) && !conflictingIds(c, t) && !clockDiffers(c, t)) ?? -1;
+    const idx = bucket?.findIndex((t) => !used.has(t.id) && !conflictingIds(c, t) && !clockDiffers(c, t) && !twoPayments(c, t)) ?? -1;
     if (bucket && idx >= 0) {
       const t = bucket.splice(idx, 1)[0]!;
       used.add(t.id);
@@ -286,7 +302,7 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
   incoming.forEach((c, i) => {
     const on = printed(c.description);
     if (results[i]!.status !== 'new' || !on) return;
-    const t = existing.find((x) => !used.has(x.id) && !conflictingIds(c, x) && toMinor(x.amount) === toMinor(c.amount) && printed(x.description) === on && descriptionKey(x.description) === descriptionKey(c.description) && Math.abs(diffDays(x.date, c.date)) <= PRINTED_DATE_DAYS);
+    const t = existing.find((x) => !used.has(x.id) && !conflictingIds(c, x) && !twoPayments(c, x) && toMinor(x.amount) === toMinor(c.amount) && printed(x.description) === on && descriptionKey(x.description) === descriptionKey(c.description) && Math.abs(diffDays(x.date, c.date)) <= PRINTED_DATE_DAYS);
     if (t) {
       used.add(t.id);
       results[i] = { status: 'duplicate', duplicateOf: t.id, reason: `Same amount and description, with the same date printed in it (${on})` };

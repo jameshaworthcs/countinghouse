@@ -995,7 +995,10 @@ the page shows it, and committing that is your answer. Nothing committed changes
   app lists it on the day the card was used.
   1. same bank id;
   2. same date + amount + simplified description, matched as a multiset (two identical coffees
-     stay two): on the posted day first, then on either day of each side;
+     stay two): on the posted day first, then on either day of each side. Two statements that share a
+     day can each have one of the two coffees: when the balances after them differ by just the amount,
+     one follows straight from the other, and they are two payments. Not when another payment of that
+     day and amount has the balance instead, as when two sources order a day differently;
   2b. same amount + simplified description with the same date printed in both ("S Date
      16/06/26"), up to 10 days apart, matched as a multiset: ii's export posts a trade on the day it
      was made and its statement on the day it settled;
