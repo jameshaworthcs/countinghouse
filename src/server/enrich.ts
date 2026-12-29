@@ -12,7 +12,7 @@ import { tidyPlace } from '../shared/places';
 import type { Account, Rule, Transaction } from '../shared/schema';
 import { codingPlace } from '../shared/ledger';
 import { autoLinkPatches, bookRulePatches, type LedgerSource } from './analytics/ledger';
-import { categoriseInputOf, categoriserFor } from './categoriser';
+import { categoriseInputOf, categoriserFor, ruleCatches } from './categoriser';
 import { nowISO } from './fsutil';
 import { ruleId, transferGroupId } from './ids';
 import { StoreError, type Store } from './store';
@@ -466,9 +466,7 @@ export async function applyRule(store: Store, ruleId: string, opts: { label?: st
   for (const t of store.transactions()) {
     if (t.categorisedBy === 'user' || (t.transferGroup && t.categorisedBy === 'transfer')) continue;
     const input = categoriseInputOf(t);
-    const payee = input.payee ?? input.aiPayee ?? cleanPayee(input.description);
-    const texts = [input.description, ...(input.alsoSaid ?? [])];
-    const matches = rule?.enabled === true && texts.some((description) => categoriser.matchRule(rule, { ...input, description }, payee));
+    const matches = rule?.enabled === true && ruleCatches(rule, t, categoriser);
     if (!matches && t.ruleId !== ruleId) continue;
     const res = categoriser.categorise(input);
     const patch: Partial<Transaction> = {};

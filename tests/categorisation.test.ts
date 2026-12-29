@@ -13,7 +13,7 @@ import { classifyFlow } from '../src/server/analytics/cashflow';
 import { paidAs } from '../src/server/analytics/pay';
 import { payeeRuleMatch } from '../src/server/analytics/queue';
 import { categoriseInputOf, categoriserFor, ruleCatches } from '../src/server/categoriser';
-import { enrich, nextPayee, reapply } from '../src/server/enrich';
+import { applyRule, enrich, nextPayee, reapply } from '../src/server/enrich';
 import { transactionId } from '../src/server/ids';
 import { Store } from '../src/server/store';
 import { CategoryIndex, defaultCategories, mapBankCategory } from '../src/shared/categories';
@@ -303,6 +303,17 @@ describe('the store as it is', () => {
     expect(byDescription('BANK GIRO CREDIT REF OWN VENTURE, 77')?.category).toBeUndefined();
     expect(byDescription('EXAMPLE OUTFITTERS LONDON')?.category).toBe('clothing');
     expect(categoriserFor(store)).toBeInstanceOf(Categoriser);
+  });
+
+  it('a rule on a payee only another document gave is applied to what it catches, as its preview counts', async () => {
+    // The app's row names no one; the statement that showed it too does.
+    const t = tx('card', '2026-07-18', -1.8, 'Outgoing transaction', { seenIn: [{ at: stamp, added: ['transactionDate'], said: { description: 'Example Beach Cafe - Zettle / Paypal POS' } }] });
+    await store.addTransactions([t], 't');
+    const rule: Rule = { id: 'rule_00000000000000c1', enabled: true, priority: 100, match: { field: 'payee', op: 'equals', value: 'Example Beach Cafe', caseSensitive: false }, set: { category: 'eating-out' }, createdAt: stamp, updatedAt: stamp };
+    await store.setRules([rule]);
+    expect(store.transactions().filter((x) => ruleCatches(rule, x)).map((x) => x.id)).toEqual([t.id]);
+    expect(await applyRule(store, rule.id)).toEqual({ recategorised: 1 });
+    expect(store.transaction(t.id)).toMatchObject({ payee: 'Example Beach Cafe', category: 'eating-out', categorisedBy: 'rule', ruleId: rule.id });
   });
 
   it('re-applies with your choices: your categories first and kept, one left as it is this time, and your rule', async () => {
