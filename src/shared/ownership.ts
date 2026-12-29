@@ -13,10 +13,10 @@ export const shareOf = (account: Partial<Shared> | undefined): number => (accoun
 /** Whether an account is held jointly: some of it is not yours. */
 export const isJoint = (account: Partial<Shared> | undefined): boolean => shareOf(account) !== 1;
 
-/** Your share of integer pence on an account, to the nearest penny, half away from zero (so money out is the mirror of money in). */
+/** Your share of integer pence on an account, to the nearest penny, half away from zero (so money out is the mirror of money in). A share of nothing is 0, never −0. */
 export function applyShareMinor(minor: number, account: Partial<Shared> | undefined): number {
   const share = shareOf(account);
-  if (share === 1) return minor;
+  if (share === 1) return minor === 0 ? 0 : minor;
   const v = Math.round(Math.abs(minor) * share + 1e-7);
   return minor < 0 && v !== 0 ? -v : v;
 }
