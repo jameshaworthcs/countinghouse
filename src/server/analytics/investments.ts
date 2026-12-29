@@ -16,7 +16,7 @@ import { providerPaidIn, type BalanceEngine } from './balances';
 import { computeBaseline, standardPeriods } from './baseline';
 import { Coverage } from './coverage';
 import { fxBookOf } from './fx';
-import { feeDrag, retirement as retirementModel } from './model';
+import { feeDrag, retirement as retirementModel, type RetirementInput } from './model';
 import { accountParams, makeResolver, poolStats } from './params';
 import { assumptionsInUse, summariseParams } from './projections';
 
@@ -123,6 +123,8 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
   let isas = 0;
   let annualCharges = 0;
   const pensionParams = [];
+  /** Each pension as the outlook follows it: by itself, so that a fee one pays takes nothing from the others. */
+  const pensionPaths: RetirementInput['accounts'] = [];
 
   for (const a of store.accounts.filter((x) => x.status === 'open' && isInvestmentAccount(x))) {
     const meta = ACCOUNT_TYPE_META[a.type];
@@ -227,7 +229,10 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
     const annual = roundMoney(params.value * rate + params.platformFixed.value);
     const drag = feeDrag({ start: params.value, monthlyContribution: (flows?.personal ?? 0) + (flows?.external ?? 0), months: horizonMonths, mu: params.expectedReturn.value, sigma: params.volatility.value, fee: rate, fixedFee: params.platformFixed.value });
     const deflator = Math.pow(1 + inflation, horizonMonths / 12);
-    if (meta.pension) pensionParams.push(params);
+    if (meta.pension) {
+      pensionParams.push(params);
+      pensionPaths.push({ start: value !== null && a.includeInNetWorth ? value : 0, monthlyContribution: (flows?.personal ?? 0) + (flows?.external ?? 0), mu: params.expectedReturn.value, sigma: params.volatility.value, fee: rate, fixedFee: params.platformFixed.value });
+    }
 
     const summary: InvestmentAccountSummary = {
       id: a.id,
@@ -289,8 +294,7 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
     const monthsToRetirement = Math.max(0, Math.round(diffDays(now, retirementDate) / 30.4375));
     const result = retirementModel({
       months: monthsToRetirement,
-      start: fromMinor(pensions),
-      monthlyContribution: monthlyPersonal + monthlyExternal,
+      accounts: pensionPaths,
       contributionGrowth: set.resolve('contribution.growth').value,
       pool,
       inflation,

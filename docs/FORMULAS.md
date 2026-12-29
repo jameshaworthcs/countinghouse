@@ -346,6 +346,12 @@ combines the classes' ranges the same way.
 
 **Charges** a year = V × (f_a + platform rate) + flat fee.
 
+**A flat fee** is what the provider charges the whole account. On a joint account it counts in your share
+(flat fee × *s*, §2), as V does, in every figure below. In every forecast (§§5–8, 16) a twelfth of it is taken
+at the end of each month, after that month's money in and growth, and never more than the account then has:
+flat_t = min(flat/12, max(0, V)). So an account it empties stays at nothing, owes nothing to later months,
+and takes nothing from another account. The fee is the same pounds each year: it is not raised.
+
 **Combined portfolio** (market and pension accounts, `poolStats`): the same sums over every holding
 in every account, weighted by value.
 
@@ -394,7 +400,7 @@ The projection runs month by month, t = 0…T−1, in nominal pounds.
 - median annual growth: μ̃ = e^m − 1 with m = ln(1+μ) − s²/2 and s² = ln(1 + σ²/(1+μ)²).
 
 **Each market or pension account a:**
-V_a ← (V_a + c_a·g(γ_c, t) + x_a·g(γ_c, t)) · m(μ̃_a) · m(−f_a) − flat_a/12
+V_a ← (V_a + c_a·g(γ_c, t) + x_a·g(γ_c, t)) · m(μ̃_a) · m(−f_a) − flat_{a,t} (§4)
 
 - c = personal contribution; x = external money; γ_c = contribution growth.
 
@@ -425,7 +431,7 @@ C ← C · m(i) [if C > 0] + income·g(γ_s, t)·… − other spending·(1+adj)
 
 ## 6. Ranges (the moment recursion)
 
-For the combined portfolio with monthly contributions C_t (all money in, less flat fees), the two
+For the combined portfolio with monthly contributions C_t (all money in), the two
 moments evolve exactly for independent lognormal monthly returns:
 
 - W_{t+1} = (W_t + C_t)·G;
@@ -434,10 +440,18 @@ moments evolve exactly for independent lognormal monthly returns:
 - E[W_{t+1}] = (E[W_t] + C_t)·a₁;
 - E[W²_{t+1}] = (E[W_t²] + 2C_t E[W_t] + C_t²)·a₂.
 
+**Flat fees** come off after that, F_t = Σ_a flat_{a,t} (§4) over the accounts that have one:
+
+- E[W − F] = E[W] − F; E[(W − F)²] = E[W²] − 2F·E[W] + F²;
+- each such account's own expected value is followed beside the portfolio (its money in, its own m(μ_a)·m(−f_a),
+  less its fee), to know when it has too little left to pay: its fee is then what it has;
+- a portfolio whose expected value they empty is at nothing, with no spread, until more is paid in.
+
 **Uncertainty in μ itself** is integrated by 3-point Gauss–Hermite quadrature:
 
 - δ = (μ_high − μ_low) / (2 × 1.2816), reading the range as its 10th–90th percentiles;
-- nodes μ ± √3δ with weight 1/6 each, and μ with weight 2/3;
+- nodes μ ± √3δ with weight 1/6 each, and μ with weight 2/3 (an account followed for its flat fee moves by
+  the same ±√3δ);
 - the moments are mixed with those weights.
 
 **Percentiles** come from a lognormal with those moments (Fenton–Wilkinson):
@@ -449,7 +463,8 @@ moments evolve exactly for independent lognormal monthly returns:
 **The saving estimate's error** grows linearly: sd_cash(t) = se × t. It is combined with the
 portfolio's spread assumed independent:
 
-- down = √((p50 − p10)² + (1.2816·sd_cash)²);
+- down = √(min(p50 − p10, I)² + (1.2816·sd_cash)²), with I the central value of what is invested: it can lose
+  no more than all of it, so its own low end is never below nothing;
 - up = √((p90 − p50)² + (1.2816·sd_cash)²);
 - band = central − down … central + up.
 
@@ -460,9 +475,15 @@ within 5%, percentiles within 3–6%.
 
 - Retirement date = date of birth + retirement age (Settings).
 - T = months to it.
-- Pension pots (pension accounts only) are projected with §6:
-  - start = today's pots;
-  - C_t = (personal + external monthly) × g(γ_c, t).
+- Pension pots (pension accounts only) are projected as §5 projects them, each on its own median path:
+  - start = its pot today;
+  - C_t = (personal + external monthly) × g(γ_c, t);
+  - each pension's flat fee (§4) comes off at the end of each month, from that pension alone: one it empties
+    takes nothing from the others, and one with nothing in it and nothing going in pays none.
+- The middle is the sum of those paths. So £10,000 with no growth at £1,200 a year, beside £10,000 growing 10% a
+  year with no fee, is after 20 years the £67,275 the second reaches alone.
+- The range is the spread of the pensions as one portfolio (§6) around that middle:
+  p10 = max(0, middle − (p50 − p10 of §6)); p90 = middle + (p90 − p50 of §6).
 - Pots in today's money: p ÷ (1+π)^(T/12).
 - Income a year = pots × `withdrawal.rate`, rising with inflation (so constant in today's money).
 - **State Pension:**
@@ -488,7 +509,7 @@ within 5%, percentiles within 3–6%.
 For an account with value V₀ and contribution c a month, over M months (to retirement, or 10
 years), both paths grow at the median:
 
-- with charges: V ← (V + c)·m(μ̃)·m(−f) − flat/12;
+- with charges: V ← (V + c)·m(μ̃)·m(−f) − flat_t (§4);
 - without charges: V′ ← (V′ + c)·m(μ̃).
 - Drag = V′ − V, shown in today's money: ÷ (1+π)^(M/12).
 
@@ -1788,7 +1809,8 @@ A goal is a target funded by accounts you choose (`data/goals.json`). There are 
 **The path:** each account runs through the moment recursion (§6) with its own parameters (§4)
 and its *C*, for up to 40 years.
 
-- Market and pension accounts: expected return, volatility and charges.
+- Market and pension accounts: expected return, volatility and charges. A flat yearly fee, in your share
+  of a joint account, comes off at the end of each month and never takes the account below nothing (§4).
 - Cash: its interest rate, with no spread.
 - The means add up. The standard deviations add up too, as if the accounts moved together; this
   errs wide.
@@ -1806,8 +1828,13 @@ earliest likely month, and the p10 path the latest.
 4. with no target date, just the dates.
 
 **More a month:** to reach the target by its date, *T* whole months away (none given when there is not one left), at the median:
-*X* = (target − p50<sub>T</sub>) ÷ Σ<sub>t=0..T−1</sub> (1 + *g*)<sup>T−t</sup>, rounded up.
-*g* is the accounts' median monthly growth after charges, weighted by value.
+*X* is the fewest whole pounds a month which, added to *C*, make p50<sub>T</sub> ≥ target on the path above.
+
+- It is found by trying amounts (doubling, then halving the gap), as a flat fee takes only what an account
+  has. So growth, every charge and the share *s* are in it: an empty account at £240 a year needs £30 a
+  month to reach £2,400 in 240 months with no growth, £20 of it for the fee.
+- *X* is split between the goal's open accounts by value. An empty one counts as what goes into it a month,
+  or £1.
 
 ## 17. Pay (`analytics/pay.ts`)
 

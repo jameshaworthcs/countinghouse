@@ -7,6 +7,7 @@ import { ACCOUNT_TYPE_META, balanceModeOf, YEARLY_STALE_AFTER_DAYS } from '../..
 import { AssumptionSet, formatAssumptionValue, type AssetClass, type Range, type Resolved, type ResolveTarget } from '../../shared/assumptions';
 import { ASSET_CLASSES, type Account, type Allocation, type Holding } from '../../shared/schema';
 import { diffDays, formatDate, today } from '../../shared/dates';
+import { isJoint, shareOf, withShareText } from '../../shared/ownership';
 import { sameHolding } from '../ingest/match';
 import type { Store } from '../store';
 import type { BalanceEngine } from './balances';
@@ -227,7 +228,9 @@ function platformFee(store: Store, r: Resolver, account: Account, value: number)
   const target: ResolveTarget = { accountId: account.id, institutionId: account.institutionId, accountType: account.type };
   const rate = r.set.resolve('fee.platform', target);
   const fixed = r.set.resolve('fee.platformFixed', target);
-  if (rate.source === 'owner') return { rate: fromResolved(rate, 'platform fees'), fixed: fromResolved(fixed, 'flat fees') };
+  // The provider charges the whole account; your value of a joint one is your share, so your fee is too.
+  const mine = (fee: Sourced): Sourced => (isJoint(account) && fee.value ? { ...fee, value: fee.value * shareOf(account), ...(fee.range ? { range: { low: fee.range.low * shareOf(account), high: fee.range.high * shareOf(account) } } : {}), basis: withShareText(fee.basis, account) } : fee);
+  if (rate.source === 'owner') return { rate: fromResolved(rate, 'platform fees'), fixed: mine(fromResolved(fixed, 'flat fees')) };
   const research = account.institutionId ? latestResearch(store, 'provider.fees', { institutionId: account.institutionId }) : undefined;
   if (research && (!research.data.accountTypes || research.data.accountTypes.includes(account.type))) {
     // Tiered charge on the account value, capped, plus any flat fee.
@@ -246,10 +249,10 @@ function platformFee(store: Store, r: Resolver, account: Account, value: number)
     const src = `${research.sources[0]?.publisher ?? research.sources[0]?.title ?? 'source'}, ${research.asOf}`;
     return {
       rate: { value: effective, source: 'research', basis: `Researched charges (${src})${research.data.capGbpPerYear !== undefined ? `, capped at £${research.data.capGbpPerYear}` : ''}`, recordId: research.id, asOf: research.asOf, stale: isStale(research, r.staleAfterDays) },
-      fixed: research.data.fixedGbpPerYear !== undefined ? { value: research.data.fixedGbpPerYear, source: 'research', basis: `Researched flat fee (${src})`, recordId: research.id } : fromResolved(fixed, 'flat fees'),
+      fixed: mine(research.data.fixedGbpPerYear !== undefined ? { value: research.data.fixedGbpPerYear, source: 'research', basis: `Researched flat fee (${src})`, recordId: research.id } : fromResolved(fixed, 'flat fees')),
     };
   }
-  return { rate: fromResolved(rate, 'platform fees'), fixed: fromResolved(fixed, 'flat fees') };
+  return { rate: fromResolved(rate, 'platform fees'), fixed: mine(fromResolved(fixed, 'flat fees')) };
 }
 
 /**
