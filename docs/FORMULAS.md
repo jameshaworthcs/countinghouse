@@ -901,7 +901,9 @@ Deterministic rules with named thresholds (`SIGNAL_RULES` in `analytics/spending
     days, ≥ 60 base days);
   - a signal needs ≥ 25% and ≥ £20 a month of change, on a base of ≥ £30 a month.
 - **Regular payments** (`RECURRING_RULES` in `analytics/recurring.ts`):
-  - same payee on the same account, over the last 730 days, on ≥ 3 distinct days;
+  - same payee on the same account, over the last 730 days, on ≥ 3 distinct days. Yearly ones are looked for over
+    the last 1,490 days (730 and two intervals of 380), the last of them within 730: three are two years apart, so
+    730 days would hold them on the day of the third alone;
   - a bill that comes as *k* payments on one day (two lines on a phone bill) is priced by the day's total, where *k* is
     the median number of payments on the last three days it was paid. Days with another number (a payment taken
     twice, or something bought besides) are left out of its price. With *k* = 1, or fewer than 3 days of *k*, each payment
