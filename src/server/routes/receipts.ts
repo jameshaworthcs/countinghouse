@@ -19,7 +19,7 @@ export function receiptRoutes(ctx: AppContext): Hono {
     const form = await c.req.parseBody();
     const file = form.file;
     if (!(file instanceof File)) throw new StoreError('No file uploaded (field name "file").');
-    const receipt = await attachReceipt(store, ctx.config.workDir, c.req.param('id'), { name: file.name, type: file.type, bytes: Buffer.from(await file.arrayBuffer()) });
+    const receipt = await attachReceipt(store, c.req.param('id'), { name: file.name, type: file.type, bytes: Buffer.from(await file.arrayBuffer()) });
     if (store.settings.extraction.readReceipts && !receipt.reading) return c.json(await readReceipt(store, ctx.config, receipt.id, { sessions: ctx.sessions, models: ctx.models }), 201);
     return c.json(receipt, 201);
   });

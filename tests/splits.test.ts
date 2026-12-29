@@ -2,17 +2,17 @@
 // kept by id and read only when that is turned on (never really read here: the reader is a fake).
 // All data here is invented.
 
-import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { existsSync, rmSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, type App } from '../src/server/app';
 import { CLAUDE_TASKS } from './claude-tasks';
 import { categoryLines, flows } from '../src/server/analytics/cashflow';
 import { loadConfig } from '../src/server/config';
 import { transactionId } from '../src/server/ids';
-import { readReceipt } from '../src/server/receipts';
+import { attachReceipt, detachReceipt, readReceipt } from '../src/server/receipts';
 import { proposedSplit } from '../src/shared/splits';
 import type { Receipt, Transaction } from '../src/shared/schema';
 
@@ -153,5 +153,163 @@ describe('receipts', () => {
     expect((await req(`/api/receipts/${r.id}`, { method: 'DELETE', headers: CSRF })).status).toBe(200);
     expect(store.receipts).toEqual([]);
     expect(existsSync(file)).toBe(false);
+  });
+
+  const reading = { model: 'example', durationMs: 1, output: { merchant: 'Example Shop', date: null, total: 60, lines: [{ description: 'EXAMPLE ITEM', amount: 60, category: 'groceries' }], notes: [] } };
+  const attached = async () => {
+    const r = (await (await attach()).json()) as Receipt;
+    const { store } = app.ctx;
+    await store.setSettings({ ...store.settings, extraction: { ...store.settings.extraction, readReceipts: true } });
+    return r;
+  };
+
+  it.each([
+    ['is read', () => Promise.resolve(reading)],
+    ['cannot be read', () => Promise.reject(new Error('Timed out after 600s'))],
+  ])('one taken off while it is read stays off when it %s', async (_, outcome) => {
+    const r = await attached();
+    const { store, config } = app.ctx;
+    const read = readReceipt(store, config, r.id, {
+      bin: '/bin/false',
+      reader: async () => {
+        expect((await req(`/api/receipts/${r.id}`, { method: 'DELETE', headers: CSRF })).status).toBe(200);
+        return outcome();
+      },
+    });
+    await expect(read).rejects.toMatchObject({ status: 404, message: 'The receipt was taken off while it was being read.' });
+    expect(store.receipts).toEqual([]);
+    expect((await req(`/api/documents/${r.document.id}`)).status).toBe(404);
+  });
+
+  it('one being taken off as its reading ends stays off', async () => {
+    const r = await attached();
+    const { store, config } = app.ctx;
+    let removed: Promise<void> | undefined;
+    const read = readReceipt(store, config, r.id, {
+      bin: '/bin/false',
+      reader: () => {
+        removed = detachReceipt(store, r.id);
+        return Promise.resolve(reading);
+      },
+    });
+    await expect(read).rejects.toMatchObject({ status: 404 });
+    await removed;
+    expect(store.receipts).toEqual([]);
+  });
+
+  it('one whose file is gone from the disk says so, opened or read', async () => {
+    const r = await attached();
+    const { store, config } = app.ctx;
+    rmSync(store.documentAbsPath(r.document.path!));
+    const opened = await req(`/api/documents/${r.document.id}`);
+    expect([opened.status, await opened.json()]).toEqual([404, { error: 'That document’s file is no longer there.' }]);
+    const read = await readReceipt(store, config, r.id, { bin: '/bin/false', reader: () => Promise.resolve(reading) });
+    expect(read).toMatchObject({ status: 'failed', error: 'Its file is no longer there.' });
+    expect(store.receipts).toMatchObject([{ id: r.id, status: 'failed' }]);
+  });
+
+  it('one taken out of the data file stays out when its reading ends before the file is read again', async () => {
+    const r = await attached();
+    const { store, config } = app.ctx;
+    let reloaded: Promise<void> | undefined;
+    const read = readReceipt(store, config, r.id, {
+      bin: '/bin/false',
+      reader: async () => {
+        await writeFile(store.abs('receipts.jsonl'), '');
+        // As the watcher does: the change is seen, and the data is to be read again once nothing is being written.
+        const seen = new Promise<void>((ok) => store.once('external', () => ok()));
+        store['pendingPaths'].add('receipts.jsonl');
+        reloaded = store['checkExternalChanges']();
+        await seen;
+        return reading;
+      },
+    });
+    await expect(read).rejects.toMatchObject({ status: 404 });
+    await reloaded;
+    expect(store.receipts).toEqual([]);
+  });
+
+  it.each([
+    ['is read', () => Promise.resolve(reading)],
+    ['cannot be read', () => Promise.reject(new Error('Timed out after 600s'))],
+  ])('one attached again keeps its own reading when the first one %s', async (_, outcome) => {
+    const r = await attached();
+    const { store, config } = app.ctx;
+    const newer = { ...reading, output: { ...reading.output, merchant: 'Read again' } };
+    const old = readReceipt(store, config, r.id, {
+      bin: '/bin/false',
+      reader: async () => {
+        await detachReceipt(store, r.id);
+        const again = await attachReceipt(store, shopId, { name: 'receipt.png', type: 'image/png', bytes: Buffer.from('a receipt image') });
+        expect(again.id).toBe(r.id);
+        await readReceipt(store, config, r.id, { bin: '/bin/false', reader: () => Promise.resolve(newer) });
+        return outcome();
+      },
+    });
+    await expect(old).rejects.toMatchObject({ status: 404 });
+    expect(store.receipts).toMatchObject([{ id: r.id, status: 'read', reading: { merchant: 'Read again' } }]);
+  });
+
+  const other = (name = 'receipt.png') => attachReceipt(app.ctx.store, transferId, { name, type: 'image/png', bytes: Buffer.from('a receipt image') });
+  const kept = (r: Receipt) => existsSync(app.ctx.store.documentAbsPath(r.document.path!));
+
+  it('the same file on another payment is kept when the first is taken off as it is attached', async () => {
+    const first = (await (await attach()).json()) as Receipt;
+    const { store } = app.ctx;
+    // The first goes, file and all, once the second is ready to be saved.
+    const save = store.upsertRecords.bind(store);
+    store.upsertRecords = (async (...args: Parameters<typeof save>) => {
+      store.upsertRecords = save;
+      await detachReceipt(store, first.id);
+      return save(...args);
+    });
+    const second = await other();
+    expect(store.receipts.map((r) => r.id)).toEqual([second.id]);
+    const opened = await req(`/api/documents/${second.document.id}`);
+    expect([opened.status, await opened.text()]).toEqual([200, 'a receipt image']);
+  });
+
+  it('attached and taken off all at once, each receipt left has its file, and no file is left without one', async () => {
+    for (let i = 0; i < 5; i++) {
+      const first = (await (await attach()).json()) as Receipt;
+      const [second] = await Promise.all([other(), detachReceipt(app.ctx.store, first.id), attach('copy.png')]);
+      expect(app.ctx.store.receipts.map((r) => [r.transactionId, kept(r)]).sort()).toEqual(app.ctx.store.receipts.map((r) => [r.transactionId, true]).sort());
+      expect(kept(second)).toBe(true);
+      const paths = app.ctx.store.receipts.map((r) => r.document.path!);
+      for (const r of [...app.ctx.store.receipts]) await detachReceipt(app.ctx.store, r.id);
+      expect([...paths, first.document.path!].map((p) => existsSync(app.ctx.store.documentAbsPath(p)))).toEqual([...paths, first.document.path!].map(() => false));
+    }
+  });
+
+  it('the same file under two names: each goes with the last receipt that keeps it', async () => {
+    const first = (await (await attach()).json()) as Receipt;
+    const second = await other('till.png');
+    expect(second.document.path).not.toBe(first.document.path);
+    await detachReceipt(app.ctx.store, first.id);
+    expect([kept(first), kept(second)]).toEqual([false, true]);
+    await detachReceipt(app.ctx.store, second.id);
+    expect([kept(first), kept(second)]).toEqual([false, false]);
+  });
+
+  it('the same file imported as a statement is kept when the receipt is taken off as it is committed', async () => {
+    const csv = await readFile(path.join(import.meta.dirname, 'fixtures/starling.csv'));
+    const { store } = app.ctx;
+    const receipt = await attachReceipt(store, shopId, { name: 'starling.csv', type: 'image/png', bytes: csv });
+    const save = store.saveImport.bind(store);
+    store.saveImport = async (...args) => {
+      store.saveImport = save;
+      if (store.receipts.length) await detachReceipt(store, receipt.id);
+      return save(...args);
+    };
+    const form = new FormData();
+    form.append('file', new Blob([csv]), 'starling.csv');
+    const up = (await (await req('/api/imports', { method: 'POST', headers: CSRF, body: form })).json()) as { results: { id: string }[] };
+    const { id } = up.results[0]!;
+    await vi.waitFor(async () => expect(((await (await req(`/api/imports/${id}`)).json()) as { status: string }).status).toBe('review'));
+    expect((await req(`/api/imports/${id}/commit`, { method: 'POST', headers: CSRF })).status).toBe(200);
+    const imported = store.imports.find((i) => i.id === id)!;
+    expect(imported.documentPath).toBe(receipt.document.path);
+    expect(store.receipts).toEqual([]);
+    expect(existsSync(store.documentAbsPath(imported.documentPath!))).toBe(true);
   });
 });

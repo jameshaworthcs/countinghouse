@@ -7,7 +7,8 @@
 // names go to Claude, and nothing else leaves). What it reads is a proposal: the split lines change
 // only when you accept them.
 
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFile, mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { CategoryIndex } from '../shared/categories';
@@ -82,8 +83,38 @@ export function receiptPrompt(t: Transaction, categories: { id: string; name: st
 
 const receiptId = (transactionId: string, sha: string) => `rct_${sha256(Buffer.from(`${transactionId}|${sha}`)).slice(0, 16)}`;
 
+/**
+ * Receipts to save, each worked out as it is written: the store goes through the list once nothing
+ * else can write (`Store.upsertRecords`), so what `make` finds there is still so when it is saved. If
+ * `make` throws, nothing is saved.
+ */
+function asWritten(make: () => Receipt): Receipt[] {
+  const list: Receipt[] = [];
+  list[Symbol.iterator] = function* () {
+    yield make();
+    return undefined;
+  };
+  return list;
+}
+
+/**
+ * Take a document's file away once no receipt and no import keeps it, looked at by the file itself
+ * (the same bytes under two names are one document in two files). Asked while nothing else can be
+ * written (`Store.updateTransactions` with nothing to change), so none can come to keep it meanwhile.
+ */
+async function dropUnusedFile(store: Store, file: string): Promise<void> {
+  await store.updateTransactions(() => {
+    if (!store.receipts.some((r) => r.document.path === file) && !store.imports.some((i) => i.documentPath === file)) rmSync(store.documentAbsPath(file), { force: true });
+    return [];
+  }, 'receipt: file removed');
+}
+
+/** Which attaching of a receipt is the one there now: the same file attached again has the same id. */
+const attachments = new Map<string, number>();
+let attachedSoFar = 0;
+
 /** Keep a receipt with your documents and attach it to a transaction. The same file twice is one receipt. */
-export async function attachReceipt(store: Store, workDir: string, transactionId: string, file: { name: string; type: string; bytes: Buffer }): Promise<Receipt> {
+export async function attachReceipt(store: Store, transactionId: string, file: { name: string; type: string; bytes: Buffer }): Promise<Receipt> {
   const t = store.transaction(transactionId);
   if (!t) throw new StoreError('Unknown transaction', 404);
   const ext = TYPES[file.type];
@@ -91,35 +122,73 @@ export async function attachReceipt(store: Store, workDir: string, transactionId
   if (file.bytes.length > MAX_RECEIPT_BYTES) throw new StoreError('That file is over 15 MB.', 413);
   const sha = sha256(file.bytes);
   const id = receiptId(transactionId, sha);
-  const existing = store.receipts.find((r) => r.id === id);
+  const there = () => store.receipts.find((r) => r.id === id);
+  const existing = there();
   if (existing) return existing;
-  const tmpDir = path.join(workDir, 'receipts');
-  await mkdir(tmpDir, { recursive: true, mode: 0o700 });
-  const tmp = path.join(tmpDir, `${sha}${ext}`);
-  await writeFile(tmp, file.bytes, { mode: 0o600 });
+  const docPath = store.documentRel(sha, safeFileName(file.name || `receipt${ext}`), new Date());
+  const stamp = nowISO();
+  let receipt: Receipt | undefined;
   try {
-    const fileName = safeFileName(file.name || `receipt${ext}`);
-    const docPath = await store.storeDocument(tmp, sha, fileName);
-    const stamp = nowISO();
-    const receipt = ReceiptSchema.parse({
-      id,
-      transactionId,
-      document: { id: documentId(sha), sha256: sha, fileName: file.name || `receipt${ext}`, mediaType: file.type, size: file.bytes.length, path: docPath },
-      status: 'attached',
-      createdAt: stamp,
-      updatedAt: stamp,
-    });
-    await store.upsertRecords('receipts', [receipt], `receipt: attached to ${t.payee ?? t.description} ${t.date}`);
-    return receipt;
-  } finally {
-    await rm(tmp, { force: true });
+    await store.upsertRecords(
+      'receipts',
+      // The file is put there in the same breath as the receipt that keeps it, so taking another receipt of the
+      // same file off cannot take it from under this one.
+      asWritten(() => {
+        const same = there();
+        if (same) return (receipt = same);
+        const abs = store.documentAbsPath(docPath);
+        if (!existsSync(abs)) {
+          mkdirSync(path.dirname(abs), { recursive: true });
+          writeFileSync(abs, file.bytes, { mode: 0o600 });
+        }
+        attachments.set(id, ++attachedSoFar);
+        return (receipt = ReceiptSchema.parse({
+          id,
+          transactionId,
+          document: { id: documentId(sha), sha256: sha, fileName: file.name || `receipt${ext}`, mediaType: file.type, size: file.bytes.length, path: docPath },
+          status: 'attached',
+          createdAt: stamp,
+          updatedAt: stamp,
+        }));
+      }),
+      `receipt: attached to ${t.payee ?? t.description} ${t.date}`,
+    );
+  } catch (err) {
+    await dropUnusedFile(store, docPath).catch(() => undefined);
+    throw err;
   }
+  return receipt!;
 }
 
 export type ReceiptReader = (opts: AgentRunOptions) => Promise<AgentRunResult>;
 
-/** Receipts being read now (a "reading" one not here was cut off by a restart, and can be read again). */
-const readingNow = new Set<string>();
+/** Receipts being read now, each with its attaching (a "reading" one not here was cut off by a restart, and can be read again). */
+const readingNow = new Map<string, number | undefined>();
+const isBeingRead = (id: string) => readingNow.has(id) && readingNow.get(id) === attachments.get(id);
+
+class ReceiptGone extends StoreError {
+  constructor() {
+    super('The receipt was taken off while it was being read.', 404);
+  }
+}
+
+/**
+ * Save what a reading makes of its receipt, as the receipt is when it is written. One taken off since
+ * stays off, and the same file attached again meanwhile is another attaching, with a reading of its own.
+ */
+async function saveReading(store: Store, id: string, attaching: number | undefined, change: (receipt: Receipt) => Receipt, message: string): Promise<Receipt> {
+  let saved: Receipt | undefined;
+  await store.upsertRecords(
+    'receipts',
+    asWritten(() => {
+      const receipt = attachments.get(id) === attaching ? store.receipts.find((r) => r.id === id) : undefined;
+      if (!receipt) throw new ReceiptGone();
+      return (saved = change(receipt));
+    }),
+    message,
+  );
+  return saved!;
+}
 
 /**
  * Read a receipt, when that is turned on, with the model Settings → Models gives receipts: its
@@ -134,7 +203,8 @@ export async function readReceipt(store: Store, config: Config, id: string, opts
   if (!receipt) throw new StoreError('Unknown receipt', 404);
   const t = store.transaction(receipt.transactionId);
   if (!t) throw new StoreError('The receipt’s transaction no longer exists', 404);
-  if (readingNow.has(id)) return receipt;
+  if (isBeingRead(id)) return receipt;
+  const attaching = attachments.get(id);
   const models = opts.models ?? ModelRuntime.fromConfig(config);
   const summaries = await models.registry.summaries();
   const choice = resolveTask('read-receipt', store.settings.models.tasks, summaries);
@@ -148,29 +218,55 @@ export async function readReceipt(store: Store, config: Config, id: string, opts
     }
   }
   const isLocal = provider?.meta.locality === 'local' || choice.engine === 'inference';
-  if (!isLocal || opts.wait) return read(store, config, receipt, t, choice, models, opts);
-  const marked = ReceiptSchema.parse({ ...receipt, status: 'reading', updatedAt: nowISO() });
-  delete marked.error;
-  readingNow.add(id);
-  await store.upsertRecords('receipts', [marked], 'receipt: reading');
-  void read(store, config, marked, t, choice, models, opts).finally(() => readingNow.delete(id));
+  if (!isLocal || opts.wait) return read(store, config, receipt, attaching, t, choice, models, opts);
+  // Asked again while the models were looked at.
+  if (isBeingRead(id)) return store.receipts.find((r) => r.id === id) ?? receipt;
+  readingNow.set(id, attaching);
+  const done = () => {
+    if (readingNow.get(id) === attaching) readingNow.delete(id);
+  };
+  let marked: Receipt | undefined;
+  try {
+    marked = await saveReading(
+      store,
+      id,
+      attaching,
+      (now) => {
+        const next = ReceiptSchema.parse({ ...now, status: 'reading', updatedAt: nowISO() });
+        delete next.error;
+        return next;
+      },
+      'receipt: reading',
+    );
+  } finally {
+    // Not marked, so not read: it can be asked for again.
+    if (!marked) done();
+  }
+  void read(store, config, marked, attaching, t, choice, models, opts)
+    .catch((err: unknown) => {
+      if (!(err instanceof ReceiptGone)) console.error('[receipts] A reading could not be saved:', err);
+    })
+    .finally(done);
   return marked;
 }
 
-async function read(store: Store, config: Config, receipt: Receipt, t: Transaction, choice: TaskChoice, models: ModelRuntime, opts: { reader?: ReceiptReader; bin?: string; sessions?: SessionLog | undefined; fetch?: typeof fetch }): Promise<Receipt> {
+async function read(store: Store, config: Config, receipt: Receipt, attaching: number | undefined, t: Transaction, choice: TaskChoice, models: ModelRuntime, opts: { reader?: ReceiptReader; bin?: string; sessions?: SessionLog | undefined; fetch?: typeof fetch }): Promise<Receipt> {
   const id = receipt.id;
   const settings = store.settings.extraction;
   const cats = new CategoryIndex(store.categories);
   const categories = store.categories.filter((c) => (c.kind === 'expense' || c.kind === 'income') && !c.hidden && c.parent).map((c) => ({ id: c.id, name: c.name, group: cats.get(c.parent)?.name }));
-  const scratch = path.join(config.workDir, 'extract', id);
+  // Its own directory: the reading of one attached before may still be using another.
+  const scratch = path.join(config.workDir, 'extract', attaching === undefined ? id : `${id}-${attaching}`);
   await rm(scratch, { recursive: true, force: true });
   await mkdir(scratch, { recursive: true, mode: 0o700 });
   const ext = TYPES[receipt.document.mediaType] ?? path.extname(receipt.document.fileName);
   const file = path.join(scratch, `receipt${ext}`);
-  await copyFile(store.documentAbsPath(receipt.document.path!), file);
   const stamp = nowISO();
   const schema = receiptJsonSchema(categories.map((c) => c.id));
   try {
+    await copyFile(store.documentAbsPath(receipt.document.path!), file).catch((err: NodeJS.ErrnoException) => {
+      throw err.code === 'ENOENT' ? new StoreError('Its file is no longer there.', 404) : err;
+    });
     // Each reading is a session, with its transcript (sessions.ts).
     let lastSession: string | undefined;
     const once = async (c: TaskChoice, fallback?: { fallbackOf?: string; fallbackReason: string }): Promise<AgentRunResult & { engine: string; inference?: InferenceProvenance }> => {
@@ -256,43 +352,42 @@ async function read(store: Store, config: Config, receipt: Receipt, t: Transacti
     const sign = t.amount < 0 ? -1 : 1;
     const known = new Set(categories.map((c) => c.id));
     const money = (v: number) => fromMinor(Math.round(v * 100));
-    const next = ReceiptSchema.parse({
-      ...receipt,
-      status: 'read',
-      reading: {
-        engine: result.engine,
-        model: result.model,
-        promptVersion: RECEIPT_PROMPT_VERSION,
-        at: stamp,
-        ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}),
-        ...(result.inference ? { inference: result.inference } : {}),
-        merchant: out.merchant,
-        date: out.date && /^\d{4}-\d{2}-\d{2}$/.test(out.date) ? out.date : null,
-        total: out.total === null ? null : money(Math.abs(out.total)),
-        lines: out.lines.map((l) => ({ description: l.description.slice(0, 200), amount: money(sign * l.amount), category: l.category && known.has(l.category) ? l.category : null })),
-        notes: out.notes.map((n) => n.slice(0, 300)),
+    const reading = {
+      engine: result.engine,
+      model: result.model,
+      promptVersion: RECEIPT_PROMPT_VERSION,
+      at: stamp,
+      ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}),
+      ...(result.inference ? { inference: result.inference } : {}),
+      merchant: out.merchant,
+      date: out.date && /^\d{4}-\d{2}-\d{2}$/.test(out.date) ? out.date : null,
+      total: out.total === null ? null : money(Math.abs(out.total)),
+      lines: out.lines.map((l) => ({ description: l.description.slice(0, 200), amount: money(sign * l.amount), category: l.category && known.has(l.category) ? l.category : null })),
+      notes: out.notes.map((n) => n.slice(0, 300)),
+    };
+    return await saveReading(
+      store,
+      id,
+      attaching,
+      (now) => {
+        const next = ReceiptSchema.parse({ ...now, status: 'read', reading, updatedAt: stamp });
+        delete next.error;
+        return next;
       },
-      error: undefined,
-      updatedAt: stamp,
-    });
-    delete next.error;
-    await store.upsertRecords('receipts', [next], `receipt: read (${next.reading!.lines.length} lines)`);
-    return next;
+      `receipt: read (${reading.lines.length} lines)`,
+    );
   } catch (err) {
-    const failed = ReceiptSchema.parse({ ...receipt, status: 'failed', error: (err as Error).message.slice(0, 500), updatedAt: stamp });
-    await store.upsertRecords('receipts', [failed], 'receipt: could not be read');
-    return failed;
+    if (err instanceof ReceiptGone) throw err;
+    return await saveReading(store, id, attaching, (now) => ReceiptSchema.parse({ ...now, status: 'failed', error: (err as Error).message.slice(0, 500), updatedAt: stamp }), 'receipt: could not be read');
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
 }
-
 
 /** Take a receipt off its transaction. Its file goes too, unless something else keeps it. */
 export async function detachReceipt(store: Store, id: string): Promise<void> {
   const receipt = store.receipts.find((r) => r.id === id);
   if (!receipt) throw new StoreError('Unknown receipt', 404);
   await store.removeRecords('receipts', [id], 'receipt: removed');
-  const stillUsed = store.receipts.some((r) => r.document.id === receipt.document.id) || store.imports.some((i) => i.documentId === receipt.document.id);
-  if (!stillUsed && receipt.document.path) await rm(store.documentAbsPath(receipt.document.path), { force: true });
+  if (receipt.document.path) await dropUnusedFile(store, receipt.document.path);
 }

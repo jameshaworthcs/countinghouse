@@ -15,6 +15,12 @@ import { ImportConflict, type Seen } from '../ingest/service';
 import { sheetRowsSafe } from '../ingest/xlsx';
 import { StoreError, type ImportSummary } from '../store';
 
+/** A document's bytes; a 404 when its file is no longer on the disk. */
+const readDocument = (file: string) =>
+  readFile(file).catch((err: NodeJS.ErrnoException) => {
+    throw err.code === 'ENOENT' ? new StoreError('That document’s file is no longer there.', 404) : err;
+  });
+
 /** Committed imports on a page of the Import page's History. */
 const HISTORY_PAGE_SIZE = 25;
 
@@ -317,7 +323,7 @@ export function importRoutes(ctx: AppContext): Hono {
     const pending = svc.getPending(rec.id);
     const file = pending ? svc.workFile(pending) : rec.document.path ? ctx.store.documentAbsPath(rec.document.path) : null;
     if (!file) throw new StoreError('Document not available', 404);
-    const bytes = await readFile(file);
+    const bytes = await readDocument(file);
     if (detectKind(rec.document.fileName, bytes) !== 'xlsx') throw new StoreError('Not a spreadsheet', 404);
     const { rows, sheet, sheets } = await sheetRowsSafe(bytes, c.req.query('sheet') || undefined);
     return c.json({ sheet, sheets, rows: rows.slice(0, 500), total: rows.length });
@@ -360,7 +366,7 @@ export function importRoutes(ctx: AppContext): Hono {
     const pending = svc.getPending(rec.id);
     const file = pending ? svc.workFile(pending) : rec.document.path ? ctx.store.documentAbsPath(rec.document.path) : null;
     if (!file) throw new StoreError('Document not available', 404);
-    const bytes = await readFile(file);
+    const bytes = await readDocument(file);
     const mediaType = rec.document.mediaType.startsWith('text/') || rec.document.mediaType.includes('ofx') || rec.document.mediaType.includes('qif') ? 'text/plain; charset=utf-8' : rec.document.mediaType;
     return new Response(bytes, {
       headers: { 'Content-Type': mediaType, 'Content-Disposition': contentDisposition(rec.document.fileName), 'Cache-Control': 'private, max-age=300' },
@@ -379,7 +385,7 @@ export function documentRoutes(ctx: AppContext): Hono {
     const receipt = summary ? undefined : ctx.store.receipts.find((r) => r.document.id === id);
     const doc = summary?.documentPath ? { path: summary.documentPath, mediaType: summary.mediaType, fileName: summary.fileName } : receipt?.document.path ? { path: receipt.document.path, mediaType: receipt.document.mediaType, fileName: receipt.document.fileName } : undefined;
     if (!doc) throw new StoreError('Unknown document', 404);
-    const bytes = await readFile(ctx.store.documentAbsPath(doc.path));
+    const bytes = await readDocument(ctx.store.documentAbsPath(doc.path));
     const mediaType = doc.mediaType.startsWith('image/') || doc.mediaType === 'application/pdf' || /spreadsheet|ms-excel/.test(doc.mediaType) ? doc.mediaType : 'text/plain; charset=utf-8';
     return new Response(bytes, { headers: { 'Content-Type': mediaType, 'Content-Disposition': contentDisposition(doc.fileName), 'Cache-Control': 'private, max-age=3600' } });
   });
