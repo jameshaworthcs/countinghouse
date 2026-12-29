@@ -57,7 +57,7 @@ import { onlyKind } from './match';
 import { asTransferLeg, checkPlaces, findRow, hasYourLinks, keepLinks, keepLinksAcross, keepYourLinks, linkCandidates, linkedDraft, linkViews, notATransfer, notTwoSides, oppositeAmounts, placesOf, replaceRow, restoreLegs, sameAccount, sectionAccount, withoutLink, yourMatches, type FoundRow, type RowRef, type SectionAccount } from './links';
 import { KeyedLock } from './locks';
 import { assessNovelty, mentionedPayments, type NothingNew } from './novelty';
-import { assessReading, chooseReading, compareReadings, sameText, shortModel } from './verify';
+import { assessReading, chooseReading, compareReadings, mayBeAnOffer, sameText, shortModel } from './verify';
 import type { EngineResult } from './engines';
 import { normaliseExtraction } from './normalise';
 import { fallbackChoiceOf } from '../agents/run-model';
@@ -2704,6 +2704,9 @@ export class ImportService extends EventEmitter {
     for (const s of record.draft.sections) {
       if (s.target.mode === 'skip') continue;
       const account = s.target.mode === 'existing' ? this.store.account(s.target.accountId) : s.target.account;
+      // The account a page was uploaded to says whose its terms are only when it is of one account.
+      const uploadedTo = record.draft.sections.length === 1 && (record.extraction.raw?.accounts.length ?? 1) === 1 ? record.hintAccountId : undefined;
+      if (s.target.mode === 'existing' && mayBeAnOffer(s, this.store.account(s.target.accountId), uploadedTo)) reasons.push('rates or a limit alone, with no account number: check they are your account’s');
       for (const c of sectionChecks(s, { accountType: account?.type, latest: record.createdAt.slice(0, 10), periodFromRows: record.draft.documentType === 'csv_export', openedOn: account?.openedOn, closedOn: account?.closedOn })) if (c.status === 'warn') reasons.push(c.title.toLowerCase());
     }
     const empty = this.emptyListDraft(record, record.draft);

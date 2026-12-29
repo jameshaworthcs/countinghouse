@@ -5,7 +5,8 @@
 
 import { formatMoney } from '../../shared/money';
 import { sectionChecks } from '../../shared/review';
-import type { AccountType, Draft, DraftSection, ExtractedPayslip, Extraction } from '../../shared/schema';
+import type { Account, AccountType, Draft, DraftSection, ExtractedPayslip, Extraction } from '../../shared/schema';
+import { sameTerms, termsOfReading } from '../../shared/terms';
 import { payslipAddsUp, payslipFigures, payslipProblems } from './payslips';
 import type { TimesheetCheck } from './timesheet';
 
@@ -77,6 +78,20 @@ export interface ReadingAssessment {
 /** A section there only for you to fill in, with nothing on it yet (./draft.ts, "Nothing read"). */
 export const isEmptySection = (s: DraftSection) => Boolean(s.nothingRead) && !s.transactions.length && !s.holdings.length && s.balance === undefined;
 
+/** A section with an account's rates or limit and nothing else to record (a gain is kept only with a balance): no arithmetic can confirm them. */
+export const isTermsAlone = (s: DraftSection) =>
+  !s.nothingRead && !s.transactions.length && !s.holdings.length && [s.balance, s.contributions, s.bonusToDate, s.taxYearContributions, s.taxYearInterest, s.cash, s.annualIncome].every((v) => v === undefined) && termsIn(s) !== undefined;
+/** The rates and limit read, whatever kind of account it is: for one reading beside another. */
+const termsIn = (s: DraftSection) => termsOfReading(s, s.detected.accountType ?? 'current');
+
+/**
+ * Rates or a limit alone, put on an account of yours by its provider, kind or name: an offer of another
+ * product there reads the same, so it is for you to say. Not when the page gives the account's own number, nor
+ * when you uploaded it to that account (`uploadedTo`) and it is all that the page gives.
+ */
+export const mayBeAnOffer = (s: DraftSection, account: Pick<Account, 'id' | 'last4'> | undefined, uploadedTo: string | undefined): boolean =>
+  s.target.mode === 'existing' && isTermsAlone(s) && uploadedTo !== s.target.accountId && !(account?.last4 && s.detected.last4 === account.last4 && !s.numberNotPrinted);
+
 const labelOf = (s: DraftSection, i: number) => s.detected.accountName ?? s.detected.institutionName ?? `Account ${i + 1}`;
 
 /**
@@ -114,6 +129,7 @@ export function assessReading(
     if (s.holdings.length && !passed.has('holdings')) unconfirmed.push(`${label}: holdings with no total to check them against`);
     if ([s.contributions, s.bonusToDate, s.taxYearContributions, s.gain, s.annualIncome].some((v) => v !== undefined)) unconfirmed.push(`${label}: contribution and allowance figures`);
     if (s.taxYearInterest !== undefined) unconfirmed.push(`${label}: the interest added this tax year`);
+    if (isTermsAlone(s)) unconfirmed.push(`${label}: rates or limit with nothing to check them against`);
   });
   // A payslip read in full confirms its own figures when it adds up (its lines to its totals, its
   // totals to its net pay) and the figures read are what its lines say (ingest/payslips.ts).
@@ -165,6 +181,8 @@ export function compareReadings(first: Draft, second: Draft, names: { first: str
     const a = first.sections[i];
     const label = labelOf(b, i);
     if (!a || isEmptySection(a) || isEmptySection(b)) return;
+    // All that such a page gives, so the two have to say the same.
+    if (isTermsAlone(a) && isTermsAlone(b) && !sameTerms(termsIn(a)!, termsIn(b)!)) disagreements.push(`${label}: ${names.first} and ${names.second} read different rates or limit`);
     // Only when both give one: a scrolled screen can show it in one part only.
     const [numberA, numberB] = [a.detected.last4 ?? a.numberNotPrinted, b.detected.last4 ?? b.numberNotPrinted];
     const scalars: [string, number | string | undefined, number | string | undefined][] = [
