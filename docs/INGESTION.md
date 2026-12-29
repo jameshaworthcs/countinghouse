@@ -14,7 +14,7 @@ this page covers the formats, the engines, and how to extend them.
   growing, moved into the work area, and waits for your review on the Import page (on commit it
   goes into `data/documents/`). The inbox is gitignored. Point a Syncthing folder at it and phone
   screenshots arrive automatically.
-- **The terminal**: `npm run import -- files…` copies them to the inbox.
+- **The terminal**: `npm run import -- files…` copies them to the inbox. If a name is already taken, the copy gets a number before the extension, e.g. `statement (2).csv`.
 
 The same file twice (by SHA-256) is recognised as already imported, or as already waiting, even when
 both arrive at once. One already waiting that you upload again onto an account goes to that
