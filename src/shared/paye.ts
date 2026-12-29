@@ -68,6 +68,9 @@ function allowanceMinor(code: TaxCode, months: number): number {
   return Math.round(((number * 10 + 9) * 100 * months) / 12);
 }
 
+/** From this day no code takes more than half the pay; before it, only K codes were limited (SI 2014/2689). */
+const OVERRIDING_LIMIT_ALL_CODES_FROM: ISODate = '2015-04-06';
+
 export interface PayeInput {
   /** This month's pay, before tax. */
   gross: number;
@@ -81,7 +84,8 @@ export interface PayeInput {
 /**
  * PAYE income tax on one month's pay, in pounds (negative: a refund). Taxable pay is rounded down to
  * whole pounds; the bands are the year's, pro rata to the months counted (rounded up to whole
- * pounds). A K code's tax is capped at half the pay it is given. Null for a Scottish code.
+ * pounds). Tax taken is never more than half the pay, whatever the code: the overriding limit, only a
+ * K code's before 6 April 2015 (SI 2003/2682 reg 23(5); SI 2014/2689). Null for a Scottish code.
  */
 export function payeTax(input: PayeInput): number | null {
   const { code } = input;
@@ -107,9 +111,9 @@ export function payeTax(input: PayeInput): number | null {
       rate(p.incomeTaxRates.higher, Math.max(0, Math.min(taxable, higherTop) - basicTop)) +
       rate(p.incomeTaxRates.additional, Math.max(0, taxable - higherTop));
   }
-  let thisMonth = dueMinor - paidMinor;
-  if (code.kind === 'k') thisMonth = Math.min(thisMonth, Math.floor(toMinor(input.gross) / 2));
-  return fromMinor(thisMonth);
+  const due = dueMinor - paidMinor;
+  if (code.kind !== 'k' && input.payDate < OVERRIDING_LIMIT_ALL_CODES_FROM) return fromMinor(due);
+  return fromMinor(Math.min(due, Math.max(0, Math.floor(toMinor(input.gross) / 2))));
 }
 
 /**
