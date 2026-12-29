@@ -3774,7 +3774,9 @@ the rate turns on it, and HMRC says a company existing to trade without trading 
 
 1. *Plant*: each tangible asset on the register bought in these books (not cars, not intangibles; one
    brought in on an opening journal is in the pools brought forward), and each debit to
-   `small-equipment` (main pool plant), counting on its day or on *T* if bought before. Its qualifying
+   `small-equipment` (main pool plant), counting on its day or on *T* if bought before. An asset that
+   left before *T* never counts: an allowance, or a place in a pool, needs it owned at some time in the
+   period (s51A(1)(b), s52(1)(b), s58(4)). Its qualifying
    expenditure *q* is its cost net of reclaimed VAT, less refunds by *P*'s end, and for a connected
    seller (`asset.connected`) at most `asset.marketValue` (s218; with none, its cost, and a note asks
    to confirm it). Money back on small equipment counts on its day, or on *T* if before it (as the
@@ -3798,7 +3800,7 @@ the rate turns on it, and HMRC says a company existing to trade without trading 
    left then (more than one with nothing said: a check). Out of its pool, but the *relevant proportion*
    of *v* for plant that had a first-year allowance is a balancing charge, outside the pool: for full
    expensing, *v* × *f* ÷ *q* (s59A), and for 50%, *v* × *f* ÷ 2*q* (s59B), *f* the expenditure that took
-   it. One that left before *T* never counted, and brings in nothing.
+   it. One that left before *T* never counts (1), and brings in nothing.
 6. *Each pool*: *B* = brought forward + additions − disposal values. *B* < 0 is a balancing charge of
    −*B*, the pool then nothing. What is left of expenditure that had the 50% allowance, *A*, joins the
    pool after this period's writing-down allowance (CAA 2001 s58), so the allowance is on *W* = max(0,

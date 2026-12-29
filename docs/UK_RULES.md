@@ -1032,6 +1032,11 @@ inserted by FA 2021 Sch 1)
   day ([s12](https://www.legislation.gov.uk/ukpga/2001/2/section/12)). That is not so when deciding whether
   it qualifies for a first-year allowance: "any effect of section 12 on the time at which it is to be
   treated as incurred is to be disregarded" ([s50](https://www.legislation.gov.uk/ukpga/2001/2/section/50)).
+- **Owned in the period**: the annual investment allowance and first-year allowances need the plant owned
+  "at some time during that chargeable period" ([s51A(1)(b)](https://www.legislation.gov.uk/ukpga/2001/2/section/51A),
+  [s52(1)(b)](https://www.legislation.gov.uk/ukpga/2001/2/section/52)), and expenditure joins a pool only
+  for a period in which it is owned ([s58(4)](https://www.legislation.gov.uk/ukpga/2001/2/section/58)). So
+  plant sold before the trade starts gets no allowances.
 - **Annual investment allowance**: £1,000,000 ([s51A(5)](https://www.legislation.gov.uk/ukpga/2001/2/section/51A)),
   "proportionately increased or reduced" for a period longer or shorter than a year (s51A(6)); history:
   £500,000 from 1 April 2014 ([FA 2014 s10](https://www.legislation.gov.uk/ukpga/2014/26/section/10), Sch 2),
