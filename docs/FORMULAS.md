@@ -4164,16 +4164,17 @@ One year's outcome is `computeTax` (§20) on the figures given, with:
 **Marginal rate.** Between two levels of pay, the change in what is taken ÷ the change in pay, with the
 student loan and Child Benefit charge before their rounding to whole pounds. The axis is looked at in
 multiples of £12 (twelve equal months, and whole pairs of pounds for the tapers), between which each
-deduction is a straight line. A stretch is halved until each is straight, so the work does not grow with the
-pay. A threshold is where the lines either side of it cross. Stretches with the same rate (within 0.15
-points, part by part) are one.
+deduction is a straight line. A stretch is halved until each is straight, within it and beside both its ends,
+so the work does not grow with the pay. A threshold is where the lines either side of it cross. Stretches
+with the same rate (within 0.15 points, part by part) are one.
 
 - **Taken once:** where the lines either side of a threshold do not cross, the gap between them is an amount,
   not a rate, and is given apart (`steps`): the savings allowance falling to £500 or to nothing with interest
   over it, or the pension allowance starting to taper. It counts from the first whole pound past the threshold,
   the last pound of the axis included. The axis is looked at a little past its end, so a threshold there has a
-  line after it too; where another threshold is too close for one, the amount is found pound by pound, if it is
-  £2 or more.
+  line after it too; where another threshold is too close for one (a line is more than two of the multiples of
+  £12), or the lines cross in the same £12, the amount is found pound by pound, if it is £2 or more. So £7 at
+  £43,634 of pay is given apart, though Scotland's higher rate starts £28 on and the lines meet there.
 - **For a contribution,** the same with the sign changed, plus, for relief at source, the basic-rate relief
   added on what of it counts: 1 − the fall in take-home for each pound that reaches the pension.
 

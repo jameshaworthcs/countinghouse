@@ -395,7 +395,7 @@ const slopeOf = (r: Run) => (r.end - r.start) / (r.to - r.from);
 /** Points along the axis with every deduction straight between each and the next, but across single steps of the lattice. */
 function sweepPoints(evaluate: (x: number) => SweepPoint, end: number): SweepPoint[] {
   // Past the end by a stretch, so a threshold in the last step has a line after it as well as before.
-  const last = (Math.ceil(end / LATTICE) + 2) * LATTICE;
+  const last = (Math.ceil(end / LATTICE) + 3) * LATTICE;
   const out = [evaluate(0)];
   const straight = (a: SweepPoint, m: SweepPoint, b: SweepPoint) => {
     const share = (m.x - a.x) / (b.x - a.x);
@@ -405,10 +405,11 @@ function sweepPoints(evaluate: (x: number) => SweepPoint, end: number): SweepPoi
     const steps = (b.x - a.x) / LATTICE;
     if (steps > 1) {
       // Probe off-centre first (0.45), then 0.2 and 0.8 so two thresholds inside a stretch cannot cancel out at one point.
-      const fracs = steps >= 4 ? [0.45, 0.2, 0.8] : [0.45];
+      // Then beside each end: an amount taken at once there can be made up by the threshold after it a few steps
+      // on, so that the stretch is a straight line but for those steps.
+      const probes = [0.45, ...(steps >= 4 ? [0.2, 0.8] : [])].map((f) => Math.min(steps - 1, Math.max(1, Math.round(steps * f))));
       let split: SweepPoint | undefined;
-      for (const f of fracs) {
-        const idx = Math.min(steps - 1, Math.max(1, Math.round(steps * f)));
+      for (const idx of new Set([...probes, 1, steps - 1])) {
         const m = evaluate(a.x + LATTICE * idx);
         if (!straight(a, m, b)) {
           split = m;
@@ -457,7 +458,8 @@ function runsOf(points: readonly SweepPoint[], key: keyof Smooth, exact: (x: num
     if (last && Math.abs(slopeOf(last) - slopeOf(cell)) <= PENNIES / (last.to - last.from) + PENNIES / (cell.to - cell.from)) Object.assign(last, { to: cell.to, end: cell.end });
     else straight.push(cell);
   }
-  const wide = (r: Run) => r.to - r.from > LATTICE;
+  // Two steps can be in line by chance, one with an amount taken at once in it and one with a threshold.
+  const wide = (r: Run) => r.to - r.from > 2 * LATTICE;
   const runs: Run[] = [];
   const steps: { at: number; amount: number }[] = [];
   for (let n = 0; n < straight.length; n++) {
@@ -478,7 +480,12 @@ function runsOf(points: readonly SweepPoint[], key: keyof Smooth, exact: (x: num
     const turn = slopeOf(right) - slopeOf(left);
     const crossing = Math.abs(turn) < 1e-6 ? NaN : cell.from + (before(cell.from) - after(cell.from)) / turn;
     let at = Math.round(crossing);
-    if (!(at >= cell.from && at <= cell.to)) {
+    const once = at >= cell.from && at <= cell.to ? onceWithin(cell, exact) : null;
+    if (once) {
+      // Lines that cross may still have an amount between them, when the rate changes beside it.
+      at = once.at;
+      steps.push({ at, amount: after(at) - before(at) });
+    } else if (!(at >= cell.from && at <= cell.to)) {
       at = cell.from + 1;
       while (at < cell.to && Math.abs(exact(at) - after(at)) > Math.abs(exact(at) - before(at))) at++;
       steps.push({ at, amount: after(at) - before(at) });

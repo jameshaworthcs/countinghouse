@@ -363,6 +363,26 @@ describe('tax: marginal rates', () => {
     expect(Math.max(...zones.map((z) => z.rate))).toBeLessThan(1);
   });
 
+  it.each([
+    // The higher rate starts 28 pounds on, and by then has made up for the £7: the lines to each side meet at the fall.
+    { where: 'made up for by the threshold after it', other: { taxYear: 2027 as const, interest: 527.25, ukDividends: 6_109.75 }, fall: 43_634, once: 7 },
+    // The £12 with the fall and the £12 with the higher rate’s start take the same.
+    { where: 'in line with the threshold after it', other: { taxYear: 2026 as const, interest: 520.22, ukDividends: 6_094.65 }, fall: 43_656, once: 4.47 },
+    // Both are in one £12, and the lines to each side cross in it.
+    { where: 'in one step with the threshold after it', other: { taxYear: 2027 as const, interest: 512.42, ukDividends: 6_094.38 }, fall: 43_664, once: 3.59 },
+  ])('keeps a small one out of the rates when it is $where', ({ other, fall, once }) => {
+    const i = tax({ scottish: true, ...other });
+    const taken = (pay: number) => taxOutcome({ ...i, pay }).deductions;
+    const { zones, steps } = rateSweep(i, 'pay', 63_633);
+    expect(taxOutcome({ ...i, pay: fall }).incomeTax - taxOutcome({ ...i, pay: fall - 1 }).incomeTax).toBeCloseTo(once, 2);
+    expect(steps.map((s) => [s.at, s.part])).toEqual([[fall, 'incomeTax']]);
+    // The rates and the amount add up to what is taken, at every pound around it.
+    for (let pay = fall - 45; pay <= fall + 45; pay++) {
+      const lost = zones.reduce((s, z) => s + z.rate * Math.max(0, Math.min(pay, z.to) - z.from), 0) + steps.reduce((s, x) => s + (x.at <= pay ? x.amount : 0), 0);
+      expect(Math.abs(lost - (taken(pay) - taken(0))), `£${pay} of pay`).toBeLessThan(1.5);
+    }
+  });
+
   it('gives each stretch the rate that is really taken in it, whatever other income there is', () => {
     const other = fc.record({ interest: pounds(9_000), ukDividends: pounds(9_000), property: pounds(9_000), scottish: fc.boolean(), taxYear: fc.constantFrom(...PLANNING_TAX_YEARS), pension: pounds(9_000), pensionMethod: fc.constantFrom('salary-sacrifice' as const, 'net-pay' as const, 'relief-at-source' as const) });
     fc.assert(
