@@ -1,0 +1,5 @@
+Name,Units,Price,Value,Currency
+Sample fund,2,$10.00,$20.00,USD
+USD,,,$20.00,
+Sample trust,3,€5.00,€15.00,EUR
+EUR,,,€15.00,
