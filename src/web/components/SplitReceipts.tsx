@@ -83,9 +83,9 @@ export function SplitSection({ tx, proposal, onProposalUsed }: { tx: Transaction
           {proposal && <p className="text-[12.5px] text-ink-3">From the receipt: check the lines, then save.</p>}
           {lines.map((l, i) => (
             <div key={i} className="grid grid-cols-[1fr_6.5rem_auto] items-center gap-2">
-              <CategorySelect value={l.category} onChange={(v) => set(i, { category: v })} placeholder="Category…" />
-              <AmountInput value={l.amount} onText={(amount) => set(i, { amount })} placeholder={currencySign(tx.currency)} aria-label="Amount" />
-              <button className="rounded p-1.5 text-ink-3 hover:bg-panel-2 disabled:opacity-40" disabled={lines.length <= 2} onClick={() => setEditing(lines.filter((_, j) => j !== i))} aria-label="Remove line">
+              <CategorySelect value={l.category} onChange={(v) => set(i, { category: v })} placeholder="Category…" ariaLabel={`Category of line ${i + 1}`} />
+              <AmountInput value={l.amount} onText={(amount) => set(i, { amount })} placeholder={currencySign(tx.currency)} aria-label={`Amount of line ${i + 1}`} />
+              <button className="rounded p-1.5 text-ink-3 hover:bg-panel-2 disabled:opacity-40" disabled={lines.length <= 2} onClick={() => setEditing(lines.filter((_, j) => j !== i))} aria-label={`Remove line ${i + 1}`}>
                 <Trash2 className="size-4" />
               </button>
             </div>

@@ -15,7 +15,7 @@ const web = (path: string) => {
   const file = `../src/web/${path}`;
   return import(/* @vite-ignore */ file) as Promise<Record<string, Component>>;
 };
-const [{ Meter }, { SignalList }, { PrivateText }, { CorrectionTrail, OriginalRow, TransactionList }, { AmountInput, Checkbox, EmptyState, Money }, { DataProvider }, { PrintedList }, { JobLine }, { EmploymentPages }, { TextCheck }, { descriptionSelects }, { ReducesField }, { PrefsProvider }, { ReceiptsSection, SplitSection }] = await Promise.all([
+const [{ Meter }, { SignalList }, { PrivateText }, { CorrectionTrail, OriginalRow, TransactionList }, { AmountInput, Checkbox, EmptyState, Money }, { DataProvider }, { PrintedList }, { JobLine }, { EmploymentPages }, { TextCheck }, { descriptionSelects }, { ReducesField }, { PrefsProvider }, { ReceiptsSection, SplitSection }, { EarmarkSetupForm }] = await Promise.all([
   web('components/charts/bars'),
   web('components/Intel'),
   web('components/Private'),
@@ -30,6 +30,7 @@ const [{ Meter }, { SignalList }, { PrivateText }, { CorrectionTrail, OriginalRo
   web('components/CompanyLedger'),
   web('lib/prefs'),
   web('components/SplitReceipts'),
+  web('components/EarmarkSetup'),
 ]);
 
 const h = (component: Component | undefined, props: Record<string, unknown>, children?: ReactNode) => createElement(component!, props, ...(children === undefined ? [] : [children]));
@@ -90,6 +91,25 @@ describe('a transaction’s split, receipts and corrections', () => {
       for (const other of others) expect(html).not.toContain(other);
     }
     expect(pages[1][0]).toContain(`placeholder="${sign}"`);
+  });
+
+  it('name each field of a split by its line, for a screen reader', () => {
+    const html = split(tx('GBP'), [line('20.00'), line('5.50')]);
+    expect([...html.matchAll(/<(select|input|button)\b[^>]*aria-label="([^"]*)"/g)].map((m) => [m[1], m[2]])).toEqual(
+      [1, 2].flatMap((n) => [['select', `Category of line ${n}`], ['input', `Amount of line ${n}`], ['button', `Remove line ${n}`]]),
+    );
+    expect(html.match(/<select\b/g)).toHaveLength(2);
+  });
+});
+
+describe('the rules for money set aside', () => {
+  it('name the share or the amount a rule counts, beside its menu', () => {
+    const rule = { name: 'Example rule', effect: 'add' };
+    const current = { everyday: ['main'], setAside: [], pots: [{ id: 'example', name: 'Example pot', start: '2026-01-01', opening: 0, rules: [{ ...rule, id: 'share', portion: { percent: 30 } }, { ...rule, id: 'part', portion: { upTo: 100 } }] }] };
+    const html = app(h(EarmarkSetupForm, { current, onDone: () => undefined }));
+    const field = (value: string) => html.match(new RegExp(`<input[^>]*value="${value}"[^>]*>`))?.[0];
+    expect(field('30')).toContain('aria-label="Share that counts (%)"');
+    expect(field('100')).toContain('aria-label="Most that counts (£)"');
   });
 });
 

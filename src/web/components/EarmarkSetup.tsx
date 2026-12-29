@@ -401,8 +401,8 @@ function RuleEditor({
               <option value="percent">A share (%)</option>
               <option value="upTo">Up to an amount</option>
             </Select>
-            {rule.portion && 'percent' in rule.portion && <NumberInput className="w-20" value={rule.portion.percent} onValue={(v) => set({ portion: { percent: Math.min(100, Math.max(0.01, v ?? 1)) } })} />}
-            {rule.portion && 'upTo' in rule.portion && <NumberInput className="w-24" value={rule.portion.upTo} onValue={(v) => set({ portion: { upTo: Math.max(0.01, v ?? 1) } })} />}
+            {rule.portion && 'percent' in rule.portion && <NumberInput className="w-20" aria-label="Share that counts (%)" value={rule.portion.percent} onValue={(v) => set({ portion: { percent: Math.min(100, Math.max(0.01, v ?? 1)) } })} />}
+            {rule.portion && 'upTo' in rule.portion && <NumberInput className="w-24" aria-label="Most that counts (£)" value={rule.portion.upTo} onValue={(v) => set({ portion: { upTo: Math.max(0.01, v ?? 1) } })} />}
           </div>
         </Field>
       </div>
