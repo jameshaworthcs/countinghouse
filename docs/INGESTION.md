@@ -65,7 +65,7 @@ Other actions keep the printed sign. In ordinary bank accounts the cheque number
 
 ### What a CSV says as a whole
 
-`src/server/ingest/csv.ts` (`csv-3`) settles four things from the whole file, never row by row:
+`src/server/ingest/csv.ts` (`csv-4`) settles four things from the whole file, never row by row:
 
 - **Which way round it is** (`src/server/ingest/order.ts`). Newest first or oldest first is told from
   its first and last days. Rows of one day, and a file of only one, go by which order makes each

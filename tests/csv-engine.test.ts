@@ -482,3 +482,40 @@ it('keeps debits negative when two markers agree on the sign', () => {
   const csv = readFileSync(new URL('./fixtures/debit-markers.csv', import.meta.url), 'utf8');
   expect(simple(csv)[0]?.map((row) => row[2])).toEqual([-12.34, -5, -7.5]);
 });
+
+it('reports a damaged amount even when the other column contains a number', () => {
+  const result = parse([
+    'Transaction Date,Transaction Type,Sort Code,Account Number,Transaction Description,Debit Amount,Credit Amount,Balance',
+    '13/09/2026,DEB,,,SHOP,12.3x,0.00,',
+    '14/09/2026,CR,,,REFUND,0.00,8x.40,',
+    '15/09/2026,DEB,,,FARE,3.10,—,',
+    '16/09/2026,CR,,,PAY,,20.00,',
+    '17/09/2026,DEB,,,BOOK,5.00,0.00,',
+  ].join('\n'));
+  expect(result.extraction.accounts[0]!.transactions.map((t) => t.amount)).toEqual([-3.1, 20, -5]);
+  expect(result.problems).toEqual([expect.stringContaining('rows 2: “12.3x”, 3: “8x.40”')]);
+});
+
+it.each(['nil', 'NIL', 'none', 'NA'])('accepts %s in either unused amount column and on an opening balance', (marker) => {
+  const result = parse([
+    'Transaction Date,Transaction Type,Sort Code,Account Number,Transaction Description,Debit Amount,Credit Amount,Balance',
+    `12/09/2026,,,,Opening balance,${marker},0.00,100.00`,
+    `13/09/2026,DEB,,,SHOP,5.00,${marker},`,
+    `14/09/2026,CR,,,REFUND,${marker},5.00,`,
+    '15/09/2026,DEB,,,FARE,3.10,,',
+  ].join('\n'));
+  const account = result.extraction.accounts[0]!;
+  expect.soft(account.openingBalance).toBe(100);
+  expect.soft(account.transactions.map((t) => t.amount)).toEqual([-5, 5, -3.1]);
+  expect(result.problems).toEqual([]);
+});
+
+it.each(['abc', '1,2', '12.34 CAD'])('reports an unreadable debit of %s beside a zero credit', (value) => {
+  const result = parse([
+    'Transaction Date,Transaction Type,Sort Code,Account Number,Transaction Description,Debit Amount,Credit Amount,Balance',
+    `13/09/2026,DEB,,,SHOP,"${value}",0.00,`,
+    '14/09/2026,CR,,,REFUND,,5.00,',
+  ].join('\n'));
+  expect(result.extraction.accounts[0]!.transactions.map((t) => t.amount)).toEqual([5]);
+  expect(result.problems).toEqual([expect.stringContaining(value)]);
+});

@@ -15,12 +15,13 @@ import { BUILTIN_CSV_PROFILES } from './csv-profiles';
 import { balanceSense, oldestFirst } from './order';
 
 /**
+ * csv-4 (2026-12-29): report a damaged debit or credit even when the other column is filled in.
  * csv-3 (2026-12-23): a stock split's rows are kept, at nothing, for what they did to the units held.
  * csv-2 (2026-12-23): malformed quotes are recovered line by line and said; a single day's rows are
  * put in order by their running balances, held or owed; numeric dates are read one way for the whole file;
  * a file of several currencies gives an account for each; a row left out as it could not be read is said.
  */
-export const CSV_ENGINE_VERSION = 'csv-3';
+export const CSV_ENGINE_VERSION = 'csv-4';
 
 /** A line of the file whose quotes are malformed: `kept` when its cells could still be told apart. */
 export interface CsvProblem {
@@ -332,17 +333,23 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
       return;
     }
     let amount: number | null = null;
+    let unreadAmount: string | undefined;
     if (profile.columns.amount) {
       amount = parseAmount(col(profile.columns.amount, row));
       if (amount !== null && profile.amountSign === 'inverted') amount = -amount;
     } else {
-      const debit = parseAmount(col(profile.columns.debit, row));
-      const credit = parseAmount(col(profile.columns.credit, row));
-      if (debit !== null || credit !== null) amount = roundMoney(Math.abs(credit ?? 0) - Math.abs(debit ?? 0));
+      const debitCell = col(profile.columns.debit, row)?.trim();
+      const creditCell = col(profile.columns.credit, row)?.trim();
+      const debit = parseAmount(debitCell);
+      const credit = parseAmount(creditCell);
+      // A zero in the other column must not hide an unreadable amount.
+      if (debit === null && debitCell && !NOTHING.test(debitCell)) unreadAmount = debitCell;
+      else if (credit === null && creditCell && !NOTHING.test(creditCell)) unreadAmount = creditCell;
+      else if (debit !== null || credit !== null) amount = roundMoney(Math.abs(credit ?? 0) - Math.abs(debit ?? 0));
     }
     const descText = joinDescription(profile.columns.description.map((d) => col(d, row)));
     // "Opening balance" carries a balance: its amount is nothing, or left out.
-    if (BALANCE_ROW.test(descText.trim()) && !amount) {
+    if (BALANCE_ROW.test(descText.trim()) && !amount && !unreadAmount) {
       const bal = parseAmount(col(profile.columns.balance, row));
       if (bal !== null) balanceRows.push({ date, balance: bal, opening: !/closing|end|carried|c\/f/i.test(descText), groupValues, currency: currencyShown });
       skipped++;
@@ -360,7 +367,7 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
     if (amount === null) {
       skipped++;
       warnings.push(`Row ${lineNo + 1}: no readable amount, skipped`);
-      unread.push({ row: lineNo + 1, cell: col(profile.columns.amount ?? profile.columns.debit, row) || col(profile.columns.credit, row) || '' });
+      unread.push({ row: lineNo + 1, cell: unreadAmount || col(profile.columns.amount ?? profile.columns.debit, row) || col(profile.columns.credit, row) || '' });
       return;
     }
     for (const [when, sign] of [[profile.negativeWhen, -1], [profile.positiveWhen, 1]] as const) {
@@ -551,7 +558,7 @@ const BILLED = /\b(billing|billed|settlement|settled)\b/;
 /** Which of several columns is the account's own amount: the lowest. */
 const amountRank = (header: string) => (BILLED.test(header) ? 0 : NOT_THE_PAYMENT.test(header) ? 2 : 1);
 /** What a file puts in an amount column where there is none: a dash, "£-" or "N/A". */
-const NOTHING = /^([£$€]?\s*[-−‒–—]+|n\/a)$/i;
+const NOTHING = /^(?:[£$€]?\s*[-−‒–—]+|n\/?a|nil|none)$/i;
 
 /** Header words for the description, strongest first. */
 const DESCRIPTION_HINTS = [/description|details|narrative|particulars|memo/, /payee|merchant|name|counter ?party/, /reference|transaction/];

@@ -11,6 +11,7 @@ import { selfAssessment, selfAssessmentAlerts } from '../src/server/analytics/se
 import { taxReturn } from '../src/server/analytics/taxreturn';
 import { createApp, type App } from '../src/server/app';
 import { loadConfig } from '../src/server/config';
+import { CSV_ENGINE_VERSION } from '../src/server/ingest/csv';
 import { FORMAT_VERSION, Store } from '../src/server/store';
 import type { CgtAdjustmentsResponse, CgtResponse, ReturnBoxView } from '../src/shared/api';
 import { addDays, formatDate, today } from '../src/shared/dates';
@@ -1296,7 +1297,7 @@ describe('an export imported before splits were kept', () => {
     await imp.store.deleteTransactions(imp.store.transactions('t212').filter((t) => t.type?.startsWith('Stock split')).map((t) => t.id), 'test');
     await confirm(imp.store, 't212');
     const file = path.join(imp.store.dataDir, imp.store.imports[0]!.path);
-    await writeFile(file, (await readFile(file, 'utf8')).replaceAll('"csv-3"', '"csv-2"'));
+    await writeFile(file, (await readFile(file, 'utf8')).replaceAll(JSON.stringify(CSV_ENGINE_VERSION), '"csv-2"'));
     await imp.store.load();
     return { imp, id: r.id, document: path.join(imp.store.dataDir, imp.store.imports[0]!.documentPath!) };
   };
