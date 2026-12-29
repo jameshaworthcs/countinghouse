@@ -359,6 +359,16 @@ describe('OFX, QIF, Santander TXT', () => {
     ]);
   });
 
+  it.each(['\n', '\r\n', '\r'])('keeps month-first QIF dates when a record is unreadable (line ending %j)', (ending) => {
+    const text = decodeText(fixture('month-first.qif')).replace(/\r?\n/g, ending);
+    const ex = parseQif(text);
+    expect(ex.accounts[0]!.transactions.map((t) => [t.date, t.amount])).toEqual([
+      ['2026-09-04', -5],
+      ['2026-09-13', -12.34],
+    ]);
+    expect(ex.notes).toContain('Record 2: no readable date or amount; skipped');
+  });
+
   it('parses the Santander text export', () => {
     const bytes = fixture('santander.txt');
     expect(detectKind('santander.txt', bytes)).toBe('santander-txt');

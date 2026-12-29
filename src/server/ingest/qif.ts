@@ -1,11 +1,11 @@
 // QIF (Quicken Interchange Format). Dates are ambiguous (US vs UK order), so the whole file is
-// inspected first and the order that makes every date valid wins, preferring UK day-first.
+// inspected first and the order that makes every readable date valid wins, preferring UK day-first.
 
 import { parseFlexibleDate, type DateOrder } from '../../shared/dates';
 import { parseAmount } from '../../shared/money';
 import { ExtractionSchema, type AccountType, type ExtractedTransaction, type Extraction } from '../../shared/schema';
 
-export const QIF_ENGINE_VERSION = 'qif-1';
+export const QIF_ENGINE_VERSION = 'qif-2';
 
 interface QifRecord {
   fields: Record<string, string>;
@@ -21,8 +21,11 @@ function detectOrder(dates: string[]): { order: DateOrder; ambiguous: boolean } 
   let dmyOk = true;
   let mdyOk = true;
   for (const d of dates) {
-    if (!parseFlexibleDate(d, 'DMY')) dmyOk = false;
-    if (!parseFlexibleDate(d, 'MDY')) mdyOk = false;
+    const dmy = parseFlexibleDate(d, 'DMY');
+    const mdy = parseFlexibleDate(d, 'MDY');
+    if (!dmy && !mdy) continue; // A skipped record tells us nothing about the date order.
+    if (!dmy) dmyOk = false;
+    if (!mdy) mdyOk = false;
   }
   if (dmyOk) return { order: 'DMY', ambiguous: mdyOk };
   if (mdyOk) return { order: 'MDY', ambiguous: false };
@@ -30,7 +33,7 @@ function detectOrder(dates: string[]): { order: DateOrder; ambiguous: boolean } 
 }
 
 export function parseQif(text: string): Extraction {
-  const lines = text.split(/\r?\n/);
+  const lines = text.split(/\r\n?|\n/);
   let type = 'Bank';
   const records: QifRecord[] = [];
   let current: Record<string, string> = {};
