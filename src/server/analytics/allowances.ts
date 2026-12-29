@@ -792,6 +792,139 @@ export interface SchemeYear {
   payslips?: boolean;
 }
 
+/** Pence a provider's rounding can put its relief out by: never a reason to move money to another payment. */
+const RELIEF_ROUNDING = 2;
+
+/** What a payment earns in relief at source at the basic rate, in pence. */
+const reliefEarned = (minor: number, rate: number): number => Math.round((minor * rate) / (1 - rate));
+
+/** A payment to a relief-at-source pension. `stated`: only a statement shows it, so nothing is estimated on it. */
+interface ReliefPayment {
+  date: ISODate;
+  year: string;
+  minor: number;
+  stated?: boolean;
+}
+
+/** Relief a provider added on a day: a `tax-relief` row. */
+interface ReliefReceived {
+  date: ISODate;
+  minor: number;
+  row: Transaction;
+}
+
+/** The relief a tax year's statement shows by its last day, beyond the rows dated in the year up to it. */
+interface ReliefShown {
+  date: ISODate;
+  year: string;
+  minor: number;
+}
+
+/** Part of some relief received, and the payment it is on: its day and tax year (the relief's own, when no payment before it earned it). */
+interface ReliefPart {
+  row?: Transaction;
+  date: ISODate;
+  paidOn: ISODate;
+  year: string;
+  minor: number;
+}
+
+/** A payment whose relief has not all arrived: what was paid, what of its relief is still to come, and whether some has arrived. */
+interface ReliefAwaited {
+  date: ISODate;
+  year: string;
+  paid: number;
+  relief: number;
+  partly: boolean;
+}
+
+/**
+ * The relief at source added to a pension account, matched to the payments it is on (docs/FORMULAS.md §11,
+ * "Relief at source"). A provider claims it from HMRC and adds it weeks later, so what a payment in March
+ * earned can be dated in the next tax year. Each payment earns the basic rate of its gross amount; relief,
+ * oldest first, pays the oldest earned amounts dated on or before it. `awaited`: the payments still owed
+ * more than a rounding, with what they are owed. `shown`: relief only statements show. On its day it pays its
+ * own year's payments, then what earlier ones are owed, before any later row can. A later row that no payment
+ * is owed is that same money, seen on the day it arrived, and counts once.
+ */
+function reliefByPayment(payments: readonly ReliefPayment[], received: readonly ReliefReceived[], shown: readonly ReliefShown[]): { parts: ReliefPart[]; awaited: ReliefAwaited[] } {
+  const items = [...payments]
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((p) => {
+      const relief = reliefEarned(p.minor, taxYearParams(taxYearOf(p.date)).reliefAtSourceRate);
+      return { ...p, relief, owed: relief };
+    });
+  type Item = (typeof items)[number];
+  const parts: ReliefPart[] = [];
+  /** Relief on rows that no payment before them earned, by the tax year it is dated in. */
+  const loose = new Map<string, number>();
+  /** Relief statements showed on payments, which a later row can be. */
+  const settled: { it: Item; minor: number; own: boolean }[] = [];
+  let next = 0;
+  const arrive = ({ date, minor: amount, row }: ReliefReceived) => {
+    let left = amount;
+    let last: ReliefPart | undefined;
+    const put = (paidOn: ISODate, year: string, minor: number) => parts.push((last = { row, date, paidOn, year, minor }));
+    while (left > 0 && next < items.length && items[next]!.date <= date) {
+      const it = items[next]!;
+      const minor = it.owed && Math.abs(left - it.owed) <= RELIEF_ROUNDING ? left : Math.min(left, it.owed);
+      it.owed -= minor;
+      left -= minor;
+      if (minor > 0) put(it.date, it.year, minor);
+      if (it.owed <= RELIEF_ROUNDING) next++;
+    }
+    if (left > 0 && last && left <= RELIEF_ROUNDING) {
+      last.minor += left;
+      return;
+    }
+    for (const s of settled) {
+      const minor = Math.min(left, s.minor);
+      if (!minor) continue;
+      s.minor -= minor;
+      left -= minor;
+      // On an earlier year's payment it is counted already, from the statement.
+      put(s.it.date, s.it.year, s.own ? minor : 0);
+    }
+    if (left > 0) {
+      const { label } = taxYearOf(date);
+      put(date, label, left);
+      loose.set(label, (loose.get(label) ?? 0) + left);
+    }
+  };
+  const show = ({ date, year, minor }: ReliefShown) => {
+    // The year's rows with no payment of their own are on payments only the statement shows.
+    let fromRows = loose.get(year) ?? 0;
+    let left = minor;
+    const own = items.filter((x) => x.year === year && x.date <= date);
+    for (const it of own) {
+      const byRows = Math.min(fromRows, it.owed);
+      const byStatement = Math.min(left, it.owed - byRows);
+      it.owed -= byRows + byStatement;
+      fromRows -= byRows;
+      left -= byStatement;
+      if (byStatement) settled.push({ it, minor: byStatement, own: true });
+    }
+    // Rounding on each payment: the statement has all their relief.
+    if (own.reduce((x, it) => x + it.owed, 0) <= RELIEF_ROUNDING * own.length) for (const it of own) it.owed = 0;
+    for (const it of items) {
+      const part = it.year < year ? Math.min(left, it.owed) : 0;
+      if (!part) continue;
+      it.owed -= part;
+      left -= part;
+      settled.push({ it, minor: part, own: false });
+      parts.push({ date, paidOn: it.date, year: it.year, minor: part });
+    }
+  };
+  const rows = [...received].sort((a, b) => a.date.localeCompare(b.date) || a.row.id.localeCompare(b.row.id));
+  for (const s of [...shown].sort((a, b) => a.date.localeCompare(b.date))) {
+    while (rows.length && rows[0]!.date <= s.date) arrive(rows.shift()!);
+    show(s);
+  }
+  rows.forEach(arrive);
+  const waiting = items.filter((x) => !x.stated && (x.owed > RELIEF_ROUNDING || (x.owed > 0 && x.owed === x.relief)));
+  return { parts, awaited: waiting.map(({ date, year, minor, relief, owed }) => ({ date, year, paid: minor, relief: owed, partly: owed < relief })) };
+}
+
 const PENSION_FIGURES = ['pension_contribution_employee', 'pension_contribution_employer', 'pension_tax_relief'] as const;
 
 /**
@@ -813,28 +946,125 @@ export function pensionTotals(store: Store, ty: TaxYear) {
   // them (payroll-pensions.ts); the rest by their own dates.
   const payroll = payrollPensions(store);
   const skip = new Set(payroll.paired.keys());
-  /** An account's own money in the year (after a day, when given): its rows, and its jobs' payslips. */
+  // Pension statements' figures of a tax year: by the scheme they are about.
+  const statementsOf = (label: string) => {
+    const by = new Map<string, Figure[]>();
+    for (const f of store.figures) {
+      if (f.taxYear !== label || !(PENSION_FIGURES as readonly string[]).includes(f.kind) || isPayslipFigure(store, f)) continue;
+      const key = f.accountId ?? pensionAccountOfImport(store, f.source.importId) ?? (f.source.importId ? `document:${f.source.importId}` : `payer:${payerKey(f.payer)}`);
+      (by.get(key) ?? by.set(key, []).get(key)!).push(f);
+    }
+    return by;
+  };
+  const of = (list: Figure[], kind: (typeof PENSION_FIGURES)[number]) => list.filter((f) => f.kind === kind);
+  const minorOf = (list: Figure[]) => sumFiguresGbp(store, list);
+  /** The last day a statement's figures run to, when they all say. */
+  const endOf = (list: Figure[]): ISODate | undefined => {
+    const ends = list.map((f) => f.periodEnd);
+    return ends.every(Boolean) ? ends.sort().at(-1) : undefined;
+  };
+  const matched = new Map<string, ReturnType<typeof reliefByPayment>>();
+  /**
+   * A relief-at-source account's relief, by the payment it is on: every payment to it, whatever the year. A
+   * statement that gives the relief it had adds what the rows do not have: payments, and relief received.
+   */
+  const reliefOf = (a: Account) => {
+    const known = matched.get(a.id);
+    if (known) return known;
+    const always = { ...ty, start: '0000-01-01', end: '9999-12-31' };
+    const payments: ReliefPayment[] = [
+      ...wrapperContributions(store, a, always, { skip }).rows.map((r) => ({ date: r.date, year: taxYearOf(r.date).label, minor: r.minor })),
+      ...payroll.slips.filter((s) => payroll.accountOf.get(s.employmentId) === a.id && s.employee > 0).map((s) => ({ date: s.payslip.payDate, year: s.payslip.taxYear, minor: s.employee })),
+    ];
+    const received: ReliefReceived[] = store
+      .transactions(a.id)
+      .filter((t) => t.category === 'tax-relief' && t.amount > 0)
+      .map((row) => ({ date: row.date, minor: rowGbp(store, row), row }));
+    const recorded = [...payments];
+    const shown: ReliefShown[] = [];
+    const sum = (list: readonly { minor: number }[]) => list.reduce((x, p) => x + p.minor, 0);
+    for (const label of new Set(store.figures.flatMap((f) => (f.kind === 'pension_tax_relief' && f.taxYear ? [f.taxYear] : [])))) {
+      const list = statementsOf(label).get(a.id) ?? [];
+      const relief = of(list, 'pension_tax_relief');
+      if (!relief.length) continue;
+      const year = makeTaxYear(Number(label.slice(0, 4)));
+      const upTo = endOf(list) ?? year.end;
+      const paid = minorOf(of(list, 'pension_contribution_employee')) - sum(recorded.filter((p) => p.year === label && p.date <= upTo));
+      const had = minorOf(relief) - sum(received.filter((r) => r.date >= year.start && r.date <= upTo));
+      if (paid > 0) payments.push({ date: upTo < year.end ? upTo : year.end, year: label, minor: paid, stated: true });
+      shown.push({ date: upTo, year: label, minor: Math.max(0, had) });
+    }
+    const found = reliefByPayment(payments, received, shown);
+    matched.set(a.id, found);
+    return found;
+  };
+  /**
+   * An account's own money in the year (after a day, when given): its rows, and its jobs' payslips. Relief at
+   * source goes with the payment it is on, whenever it arrived.
+   */
   const ownYear = (a: Account, after?: ISODate) => {
     const filter = { skip, after };
     const contrib = wrapperContributions(store, a, ty, filter);
     const emp = sumCategory(store, [a], ty, 'employer-contribution', 1, undefined, filter);
-    const rel = sumCategory(store, [a], ty, 'tax-relief', 1, undefined, filter);
+    const atSource = reliefAtSourceAccount(a) ? reliefOf(a) : undefined;
+    const parts = atSource?.parts.filter((p) => p.year === ty.label && (!after || p.paidOn > after));
+    const awaited = atSource?.awaited.filter((p) => p.year === ty.label && (!after || p.date > after)) ?? [];
+    const byDate = parts ? undefined : sumCategory(store, [a], ty, 'tax-relief', 1, undefined, filter);
+    const reliefIds = parts ? [...new Set(parts.flatMap((p) => (p.row ? [p.row.id] : [])))] : (byDate?.lines[0]?.transactionIds ?? []);
     const slips = payroll.slips.filter((s) => payroll.accountOf.get(s.employmentId) === a.id && s.payslip.taxYear === ty.label && (!after || s.payslip.payDate > after));
     const arrived = [...payroll.paired].filter(([, s]) => slips.includes(s)).map(([id]) => id);
     return {
       personal: contrib.minor + slips.reduce((x, s) => x + s.employee, 0),
       employer: emp.minor + slips.reduce((x, s) => x + s.employer, 0),
-      relief: rel.minor,
+      relief: parts ? parts.reduce((x, p) => x + p.minor, 0) : byDate!.minor,
+      awaited: { paid: awaited.reduce((x, p) => x + p.paid, 0), relief: awaited.reduce((x, p) => x + p.relief, 0), partly: awaited.some((p) => p.partly) },
       payslips: slips.length,
-      transactionIds: [...(contrib.lines[0]?.transactionIds ?? []), ...(emp.lines[0]?.transactionIds ?? []), ...(rel.lines[0]?.transactionIds ?? []), ...arrived],
+      transactionIds: [...(contrib.lines[0]?.transactionIds ?? []), ...(emp.lines[0]?.transactionIds ?? []), ...reliefIds, ...arrived],
     };
   };
-  /** Your contributions gross: with relief at source added (estimated when none is recorded). */
-  const grossOf = (a: Account, own: { personal: number; relief: number }) => {
+  /** Your contributions gross: with relief at source added (what has not arrived yet is estimated). */
+  const grossOf = (a: Account, own: Pick<ReturnType<typeof ownYear>, 'personal' | 'relief' | 'awaited'>) => {
     if (!reliefAtSourceAccount(a)) return { gross: own.personal };
-    if (own.relief) return { gross: own.personal + own.relief };
+    if (own.relief) {
+      const { paid, relief, partly } = own.awaited;
+      const gross = own.personal + own.relief + relief;
+      if (!relief) return { gross };
+      const missing = partly ? `the tax relief recorded on ${formatMoney(fromMinor(paid))} of what you paid in is not all of it yet, so the rest of its` : `no tax relief is recorded yet on ${formatMoney(fromMinor(paid))} of what you paid in, so`;
+      return { gross, note: `${a.name}: ${missing} basic-rate relief at source${partly ? '' : ' on it'} (${Math.round(rate * 100)}% of the gross) is estimated.` };
+    }
     if (!own.personal) return { gross: 0 };
     return { gross: Math.round(own.personal / (1 - rate)), note: `${a.name}: no tax-relief payments recorded yet, so basic-rate relief at source (${Math.round(rate * 100)}% of the gross) is estimated.` };
+  };
+  /**
+   * The relief at source on what a statement to a day says was paid, from the relief it shows (`stated`). Not
+   * what is on an earlier year's payments, which counts there: that is only taken off where the statement shows
+   * more than its own payments earn. And with what arrived after the day on its payments, up to what they earn.
+   */
+  const statedRelief = (a: Account, stated: number, paid: number, upTo: ISODate): number => {
+    const { parts } = reliefOf(a);
+    const sum = (pick: (p: ReliefPart) => boolean) => parts.filter(pick).reduce((x, p) => x + p.minor, 0);
+    const earned = reliefEarned(paid, rate);
+    const earlier = sum((p) => p.year < ty.label && p.date >= ty.start && p.date <= upTo);
+    const its = stated - Math.min(earlier, Math.max(0, stated - earned));
+    const late = sum((p) => p.year === ty.label && p.paidOn <= upTo && p.date > upTo);
+    const room = Math.max(0, earned - its);
+    return its + (late <= room + RELIEF_ROUNDING ? late : room);
+  };
+  /**
+   * What a statement to a day that gives one total and no relief has in it: your payments (`net`), and the
+   * relief at source on them, given what its account's rows have of each up to that day. The rows say which
+   * total it is: of the payments, or with the relief received by then, or with all of theirs. With no payments,
+   * it can be that relief alone, on an earlier year's, which counts there. Failing that, it is of the payments
+   * when the relief is what they earn, else it is gross, with the relief in it.
+   */
+  const loneTotal = (a: Account, paid: number, rows: { net: number; relief: number }, upTo: ISODate): { net: number; relief: number } => {
+    const received = reliefOf(a).parts.filter((p) => p.row && p.date >= ty.start && p.date <= upTo).reduce((x, p) => x + p.minor, 0);
+    const near = (x: number, y: number) => Math.abs(x - y) <= RELIEF_ROUNDING;
+    const inIt = (rows.net ? [0, received, rows.relief] : received ? [received] : []).find((r) => near(paid, rows.net + r));
+    if (inIt !== undefined) return { net: paid - inIt, relief: rows.relief };
+    if (near(reliefEarned(paid, rate), rows.relief)) return { net: paid, relief: rows.relief };
+    const relief = Math.min(paid, rows.relief);
+    return { net: paid - relief, relief };
   };
   for (const a of pensionAccounts) {
     const own = ownYear(a);
@@ -858,44 +1088,42 @@ export function pensionTotals(store: Store, ty: TaxYear) {
   }
 
   const figs = store.figures.filter((f) => f.taxYear === ty.label && (PENSION_FIGURES as readonly string[]).includes(f.kind));
-  const of = (list: Figure[], kind: (typeof PENSION_FIGURES)[number]) => list.filter((f) => f.kind === kind);
-  const minorOf = (list: Figure[]) => sumFiguresGbp(store, list);
-  // Pension statements: by the scheme they are about.
-  const statements = new Map<string, Figure[]>();
-  for (const f of figs.filter((x) => !isPayslipFigure(store, x))) {
-    const key = f.accountId ?? pensionAccountOfImport(store, f.source.importId) ?? (f.source.importId ? `document:${f.source.importId}` : `payer:${payerKey(f.payer)}`);
-    (statements.get(key) ?? statements.set(key, []).get(key)!).push(f);
-  }
+  // Pension statements.
+  const statements = statementsOf(ty.label);
   for (const [key, list] of statements) {
     const account = store.account(key);
     const before = schemes.get(key);
     const [employee, employer, relief] = [of(list, 'pension_contribution_employee'), of(list, 'pension_contribution_employer'), of(list, 'pension_tax_relief')];
     // Relief the statement shows is relief at source, whatever the account.
     const ras = account ? reliefAtSourceAccount(account) || relief.length > 0 : relief.length > 0;
-    const personal = employee.length ? minorOf(employee) : (before?.personal ?? 0);
-    const reliefMinor = relief.length ? minorOf(relief) : (before?.relief ?? 0);
-    // A statement's own relief figure makes its payments gross; without one, what it says you paid is
-    // taken as the gross (docs/INGESTION.md: a lone total is the gross).
-    const personalGross = employee.length || relief.length ? personal + (ras ? reliefMinor : 0) : (before?.personalGross ?? 0);
-    // Figures to a day before the year ends (a summary of the year so far): what came after them counts too.
-    const ends = list.map((f) => f.periodEnd);
-    const upTo = ends.every(Boolean) ? ends.sort().at(-1) : undefined;
+    // Each kind the statement gives replaces the account's rows up to its last day (a summary of the year so
+    // far), and what came after counts too. A kind it does not give is the rows' for the whole year.
+    const upTo = endOf(list);
     const later = account && upTo && upTo < ty.end ? ownYear(account, upTo) : undefined;
-    const laterGross = account && later ? grossOf(account, later).gross : 0;
+    const rowsByThen = { net: (before?.personal ?? 0) - (later?.personal ?? 0), relief: (before?.relief ?? 0) - (later?.relief ?? 0) };
+    const lone = employee.length && !relief.length && account && reliefAtSourceAccount(account) ? loneTotal(account, minorOf(employee), rowsByThen, upTo ?? ty.end) : undefined;
+    const paidByThen = lone?.net ?? (employee.length ? minorOf(employee) : rowsByThen.net);
+    const personal = paidByThen + (later?.personal ?? 0);
+    const shown = minorOf(relief);
+    const reliefMinor = relief.length ? (account && reliefAtSourceAccount(account) ? statedRelief(account, shown, paidByThen, upTo ?? ty.end) : shown) + (later?.relief ?? 0) : lone ? lone.relief + (later?.relief ?? 0) : (before?.relief ?? 0);
+    // A statement's own relief figure makes its payments gross; without one, the rows say whether what it
+    // gives is net or gross already (`loneTotal`).
+    const personalGross = employee.length || relief.length ? personal + (ras ? reliefMinor + (later?.awaited.relief ?? 0) : 0) : (before?.personalGross ?? 0);
+    const note = !employee.length && !relief.length ? before?.note : account && later && grossOf(account, later).note;
     schemes.set(key, {
       key,
       ...(account ? { accountId: account.id } : {}),
       label: account?.name ?? list.find((f) => f.payer)?.payer ?? 'A pension statement',
-      personal: personal + (later?.personal ?? 0),
-      personalGross: personalGross + laterGross,
-      employer: (employer.length ? minorOf(employer) : (before?.employer ?? 0)) + (later?.employer ?? 0),
-      relief: reliefMinor + (later?.relief ?? 0),
+      personal,
+      personalGross,
+      employer: employer.length ? minorOf(employer) + (later?.employer ?? 0) : (before?.employer ?? 0),
+      relief: reliefMinor,
       reliefAtSource: ras,
       source: 'figure',
       transactionIds: before?.transactionIds ?? [],
       figureIds: list.map((f) => f.id),
-      // The statement's own payments replace the estimate made from the rows.
-      ...(before?.note && !employee.length && !relief.length ? { note: before.note } : {}),
+      // The statement's own payments replace the estimate made from the rows, up to its last day.
+      ...(note ? { note } : {}),
     });
   }
   // Payslip deductions: by job (else employer). A job whose payslips were read in full counts the year

@@ -1215,8 +1215,19 @@ schedules and the names the merchant list knows are not guesses.
 
 **Pension annual allowance** (`pensionTotals`), scheme by scheme, then added up:
 
-- **A pension account from its own rows:** personal contributions, grossed up for relief at source
-  by 1/(1−r) when no relief rows are recorded; plus employer contributions and recorded relief.
+- **A pension account from its own rows:** personal contributions, with their relief at source
+  (below); plus employer contributions.
+- **Relief at source** (`reliefByPayment`) counts in the tax year of the payment it is on. The provider adds
+  it weeks later, so a payment in March can have its relief in May.
+  - Each payment of yours earns r/(1−r) of it, to the penny. Each `tax-relief` row, oldest first, pays the
+    oldest earned amounts dated on or before it, and may split across payments (and years). Up to 2p of
+    rounding stays with the payment. What no payment before it earned counts for the year it is dated in.
+  - What a payment earned and has not received yet, beyond 2p, is estimated, and a note says so: all of it
+    when no relief has reached the payment, else the rest. With none recorded for the year, the gross is
+    what you paid ÷ (1−r). £800 on 20 March and £800 on 6 April, with £200.03 in May: 3p of it is on the April
+    payment, £199.97 is estimated, and each year is £1,000 gross.
+  - £8,000 in June with £2,000 in August, and £16,000 in March with £4,000 in May: £30,000 gross in the
+    first year and nothing in the next.
 - **A pension statement's figures for the year replace its account's rows**, kind by kind (what
   you paid, the relief, the employer's), as an interest certificate replaces its account's interest.
   The statement's scheme is the account its figures name, else the one pension account the same
@@ -1249,7 +1260,30 @@ schedules and the names the merchant list knows are not guesses.
     each of the payslip's own amount, in an account with no row for the payroll's. They then count as payroll money.
 - **A statement's figures to a day before the year ends** (a summary of the year so far) stand for
   the year up to that day; the account's own money after it (rows by date, payslips by pay date)
-  is added.
+  is added. A kind the statement does not give is the account's own for the whole year, once: £800 of yours on
+  20 March, a statement to 31 March of £100 from the employer, and £200 of relief in May are £1,000 gross.
+- **A statement and the payment's year.** A statement's payments, and the relief it shows, take precedence
+  over the rows up to its last day (5 April when it gives none). It has only the relief received by then,
+  and relief counts in the year of its payment, so for relief at source:
+  - Relief received after that day on the statement's payments is added to the statement's year, up to what
+    they earn: £800 and no relief to 5 April, then £200 in May, is £1,000 in that year and nothing in the next.
+    None is estimated on them before it arrives.
+  - Relief the statement shows beyond what its own payments earn, received in its year on an earlier year's
+    payments, counts in the earlier year only.
+  - Where a statement gives its relief, payments only it shows are matched as if made on its last day. Relief
+    only it shows then pays its own year's payments, and after them what earlier ones are owed, before any later
+    row does. £800 and £200 of relief to 5 April, then £800 on 1 June and £200 on 1 August, is £1,000 in each year.
+  - A later row that no payment is owed is the relief a statement showed already, and counts once: £800 in March,
+    £200 of relief to 5 April and a £200 row in May is £1,000 in the first year and nothing in the next.
+  - A statement that gives what you paid and no relief adds no payment to match. Its account's rows up to its
+    last day say what its total is, to within 2p. It is net when it is their payments, and their relief is
+    added: £800 is £1,000 gross. It has relief in it when it is their payments with the relief received by that
+    day, or with all the relief on them: £1,000, with £800 on 20 March and £200 in May, is £1,000 gross, not £1,200.
+    Relief on those payments that it does not have is added.
+    With no payment on the rows by that day, a total of just the relief received is that relief, not a payment:
+    £800 on 20 March, £200 of relief in May and a statement of £200 for the next year are £1,000 and nothing.
+  - When the rows' payments do not explain that total, it is net if the relief on the rows is what it would earn, else
+    a gross total with that relief in it. With no relief on the rows it is taken as it is, and none is estimated.
 - **Payslip deductions** are their job's scheme (else their employer's). For a job whose payslips
   were read in full, the year so far is the year to date they print (your contributions and the
   employer's, "Payslips in full" in §17), so contributions the employer makes, which payslips show

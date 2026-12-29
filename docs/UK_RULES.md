@@ -237,7 +237,10 @@ Used only to estimate the deductions on pay that is owed and not yet paid ([FORM
   what went in earlier that tax year has the year's own allowance. Unused allowance from earlier years
   cannot add to it.
 - Relief at source: a net £80 personal contribution is grossed up to £100. Higher and additional
-  rate relief is claimed through Self Assessment.
+  rate relief is claimed through Self Assessment. The £100 is the tax year's in which the £80 was paid (FA 2004
+  s192), for the return and the annual allowance, though the provider has the £20 from HMRC weeks later.
+  So a statement to 5 April may not show the £20 on a payment in March; it still belongs to that year. One total
+  with no relief beside it can be the £80 or the £100: the account's rows say which ([FORMULAS.md](FORMULAS.md) §11).
 - **Normal minimum pension age** rises from **55 to 57 on 6 April 2028**. The app uses 55 if you
   reach 55 before that date, otherwise 57; protected pension ages are not modelled.
 - Salary sacrifice: from 6 April 2029, pension contributions above £2,000 a year made by salary
