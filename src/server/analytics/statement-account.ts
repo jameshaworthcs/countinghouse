@@ -2,16 +2,33 @@
 // a joint account's figures is yours (fx.ts).
 
 import { findInstitution } from '../../shared/institutions';
-import type { Account, Figure } from '../../shared/schema';
+import type { Account, Figure, Institution } from '../../shared/schema';
+import { payerKey } from './sources';
+
+/** Your accounts, and the providers you added beside the built-in list. */
+export interface ProviderSource {
+  accounts: readonly Pick<Account, 'institutionId'>[];
+  institutions: readonly Pick<Institution, 'id' | 'name'>[];
+}
+
+/**
+ * The provider a document's payer is: one of yours by its whole name (in any case, with or without "Ltd")
+ * where you have an account, else the one in the built-in list whose name is in it.
+ */
+export function providerOf(store: ProviderSource, payer: string | undefined): string | undefined {
+  const key = payerKey(payer);
+  const yours = key ? store.institutions.find((i) => payerKey(i.name) === key && store.accounts.some((a) => a.institutionId === i.id)) : undefined;
+  return yours?.id ?? findInstitution(payer)?.id;
+}
 
 /**
  * The account a provider's statement figure speaks for: its own, else the one general investment
  * account at the provider that issued it (an annual tax pack names the provider, not always the
  * account). None when that is not one account.
  */
-export function statementAccountOf(store: { accounts: readonly Pick<Account, 'id' | 'type' | 'institutionId'>[] }, f: Pick<Figure, 'accountId' | 'payer'>): string | undefined {
+export function statementAccountOf(store: Pick<ProviderSource, 'institutions'> & { accounts: readonly Pick<Account, 'id' | 'type' | 'institutionId'>[] }, f: Pick<Figure, 'accountId' | 'payer'>): string | undefined {
   if (f.accountId) return f.accountId;
-  const inst = findInstitution(f.payer);
-  const gias = inst ? store.accounts.filter((a) => a.type === 'gia' && a.institutionId === inst.id) : [];
+  const provider = providerOf(store, f.payer);
+  const gias = provider ? store.accounts.filter((a) => a.type === 'gia' && a.institutionId === provider) : [];
   return gias.length === 1 ? gias[0]!.id : undefined;
 }

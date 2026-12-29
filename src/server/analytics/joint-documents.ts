@@ -5,11 +5,10 @@
 
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import { applyShareMinor, isJoint, shareOf } from '../../shared/ownership';
-import { findInstitution } from '../../shared/institutions';
 import type { Account, Figure } from '../../shared/schema';
 import type { Store } from '../store';
 import { statesYourShare } from './fx';
-import { payerKey } from './sources';
+import { providerOf } from './statement-account';
 
 /** How far a document may be from what it is held against, in pence: its own rounding. */
 export const DOCUMENT_TOLERANCE = 5;
@@ -61,10 +60,9 @@ export interface JointOwner {
  * is it; of several, the one whose payments come to it, whole or your share. Failing that it may be for
  * payments that are counted, so it is not added to them.
  */
-export function jointOwnerOf(store: Pick<Store, 'institutions'>, f: Figure, accounts: readonly Account[], paidOn: (a: Account) => readonly number[]): JointOwner | undefined {
+export function jointOwnerOf(store: Pick<Store, 'accounts' | 'institutions'>, f: Figure, accounts: readonly Account[], paidOn: (a: Account) => readonly number[]): JointOwner | undefined {
   if (f.accountId || !f.payer) return undefined;
-  const key = payerKey(f.payer);
-  const at = findInstitution(f.payer)?.id ?? (key ? store.institutions.find((i) => payerKey(i.name) === key)?.id : undefined);
+  const at = providerOf(store, f.payer);
   const there = at ? accounts.filter((a) => a.institutionId === at) : [];
   const joint = there.filter(isJoint);
   if (!joint.length) return undefined;

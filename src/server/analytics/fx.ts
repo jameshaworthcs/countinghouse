@@ -15,7 +15,7 @@ import type { NotCounted, WithNotCounted } from '../../shared/not-counted';
 import { applyShareMinor, isJoint } from '../../shared/ownership';
 import type { Account, Figure, Research, Settings } from '../../shared/schema';
 import { parseTaxYear } from '../../shared/uk';
-import { statementAccountOf } from './statement-account';
+import { statementAccountOf, type ProviderSource } from './statement-account';
 
 /** Pounds for one unit of a currency by Settings alone: 1 for GBP, its rate there for another, null with none. */
 export function fxRate(currency: string, settings: Pick<Settings, 'fx'>): number | null {
@@ -297,7 +297,7 @@ export const sumFiguresGbp = (store: RateStore, figures: readonly FigureAmount[]
 const ACCOUNT_FIGURES: ReadonlySet<Figure['kind']> = new Set(['interest_paid', 'interest_tax_deducted', 'dividends_paid', 'capital_gain', 'capital_loss']);
 
 /** The joint account a figure is about, when it is one an account earns. */
-export function figureAccount<A extends Pick<Account, 'id' | 'type' | 'institutionId' | 'ownershipShare' | 'companyId'>>(store: { accounts: readonly A[] }, f: Pick<Figure, 'kind' | 'accountId' | 'payer'>): A | undefined {
+export function figureAccount<A extends Pick<Account, 'id' | 'type' | 'institutionId' | 'ownershipShare' | 'companyId'>>(store: Pick<ProviderSource, 'institutions'> & { accounts: readonly A[] }, f: Pick<Figure, 'kind' | 'accountId' | 'payer'>): A | undefined {
   const id = ACCOUNT_FIGURES.has(f.kind) ? statementAccountOf(store, f) : undefined;
   return id ? store.accounts.find((a) => a.id === id) : undefined;
 }
@@ -309,7 +309,7 @@ export function figureAccount<A extends Pick<Account, 'id' | 'type' | 'instituti
 export const statesYourShare = (f: Pick<Figure, 'label'> & Partial<Pick<Figure, 'notes'>>): boolean =>
   [f.label, f.notes ?? ''].some((x) => /\b\d{1,2}(?:\.\d+)?\s?%\s+(?:share|of the (?:joint|total))\b|\b(?:your|my)\s+(?:own\s+)?(?:share|half|part|portion)\s+of\b|\bhalf share\b/i.test(x));
 
-type FigureStore = RateStore & { accounts: readonly Account[] };
+type FigureStore = RateStore & Pick<ProviderSource, 'institutions'> & { accounts: readonly Account[] };
 /** Your share of what a document's figure comes to in pence: a joint account's statement gives all its interest, and part of it is yours, unless it says it gives your part. 0 with no rate. */
 export const myFigureGbp = (store: FigureStore, f: Figure): number => (statesYourShare(f) ? figureGbp(store, f) : applyShareMinor(figureGbp(store, f), figureAccount(store, f)));
 export const mySumFiguresGbp = (store: FigureStore, figures: readonly Figure[]): number => figures.reduce((s, f) => s + myFigureGbp(store, f), 0);

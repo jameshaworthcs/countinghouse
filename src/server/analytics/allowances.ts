@@ -7,7 +7,6 @@ import { DIVIDEND_WORDING } from '../../shared/categorise';
 import type { AllowanceLine, AllowancesResponse, ConfirmedNilView, MissingDaysView, TaxBandEstimate } from '../../shared/api';
 import { settledThrough } from '../../shared/coverage';
 import { addDays, diffDays, formatDate, formatSpan, maxDate, minDate, today, type ISODate } from '../../shared/dates';
-import { findInstitution } from '../../shared/institutions';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import { notCountedText } from '../../shared/not-counted';
 import { applyShareMinor, isJoint, withShareText } from '../../shared/ownership';
@@ -42,7 +41,7 @@ import { DOCUMENT_TOLERANCE, jointOwnerOf, readJoint, type JointOwner, type Join
 import { fromEmployer, isPayslipFigure, pairPay, payerKey } from './pay';
 import { jobSlug, payByEmployer } from './sources';
 import { contributoryPension, payrollPensions } from './payroll-pensions';
-import { statementAccountOf } from './statement-account';
+import { providerOf, statementAccountOf } from './statement-account';
 import { yearSoFar } from './payslips';
 import { namesOf } from '../employments';
 
@@ -370,7 +369,7 @@ interface Whose {
 function whoseIs(store: Store, f: Figure, kind: YearKind): Whose {
   const account = statementAccountOf(store, f);
   // A dividend's payer is the company, which says nothing of the account; interest's is the bank.
-  return { account, institution: account ? store.account(account)?.institutionId : findInstitution(f.payer)?.id, payer: (account && kind === 'dividends_paid') || !f.payer ? undefined : payerKey(f.payer) };
+  return { account, institution: account ? store.account(account)?.institutionId : providerOf(store, f.payer), payer: (account && kind === 'dividends_paid') || !f.payer ? undefined : payerKey(f.payer) };
 }
 /** Whether two of them can be about one account: told apart only by what both of them say. */
 function mayBeOne(a: Whose, b: Whose): boolean {
