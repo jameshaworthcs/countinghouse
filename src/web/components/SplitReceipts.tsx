@@ -189,7 +189,7 @@ export function ReceiptsSection({ tx, onPropose }: { tx: Transaction; onPropose:
                   ))}
                 </ul>
                 {r.reading.notes.length > 0 && <div className="text-[12px] text-ink-3">{r.reading.notes.join(' ')}</div>}
-                {!tx.transferGroup && r.reading.lines.length > 0 && (
+                {!tx.transferGroup && proposedSplit(tx, r.reading).length > 0 && (
                   <div>
                     <Button size="sm" onClick={() => onPropose(toLines(proposedSplit(tx, r.reading!)))}>
                       Use as a split

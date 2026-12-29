@@ -501,6 +501,10 @@ needed a `fetch` loop pasted into the signed-in browser console.
   of lines grouped by category, and nothing changes until the owner saves the split. A receipt
   whose total differs from the payment (a tip, cashback) leaves the difference in the payment's own
   category.
+  - A discount or voucher that would be a line of its own is taken off the others by their share of
+    the payment: a split's lines are all signed like it, so one the other way could not be saved.
+  - A receipt is offered as a split only when that leaves 2 to 30 lines, as a split has. A
+    payment that comes to one category can still be split by hand.
 
 ## 2026-09-29: Reading stored documents again
 

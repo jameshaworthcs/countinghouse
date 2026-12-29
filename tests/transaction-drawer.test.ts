@@ -250,18 +250,26 @@ it('takes a line off a split proposed from a receipt, and puts what is left on t
   expect(sent).toEqual([{ splits: [{ category: 'groceries', amount: -15 }, { category: 'household', amount: -10.5 }] }]);
 });
 
-it('adds a line to a split proposed from a receipt that is all in one category', async () => {
-  receipts = [receipt([['groceries', -25.5]])];
+it('adds a line to a split proposed from a receipt', async () => {
+  receipts = [receipt([['groceries', -20], ['household', -5.5]])];
   const drawer = await open();
   await drawer.press('Use as a split');
-  expect(drawer.amounts()).toEqual(['25.50']);
+  expect(drawer.amounts()).toEqual(['20.00', '5.50']);
   await drawer.press('Line');
-  expect(drawer.amounts()).toEqual(['25.50', '']);
-  await drawer.fill('Amount of line 1', '20');
-  await drawer.fill('Category of line 2', 'gifts');
+  expect(drawer.amounts()).toEqual(['20.00', '5.50', '']);
+  await drawer.fill('Amount of line 1', '15');
+  await drawer.fill('Category of line 3', 'gifts');
   await drawer.press('Put the rest on the last line');
   await drawer.press('Save the split');
-  expect(sent).toEqual([{ splits: [{ category: 'groceries', amount: -20 }, { category: 'gifts', amount: -5.5 }] }]);
+  expect(sent).toEqual([{ splits: [{ category: 'groceries', amount: -15 }, { category: 'household', amount: -5.5 }, { category: 'gifts', amount: -5 }] }]);
+});
+
+it('does not offer a receipt that is all in one category as a split, but still a split by hand', async () => {
+  receipts = [receipt([['groceries', -25.5]])];
+  const drawer = await open();
+  expect(drawer.text()).toContain('A reading, not a record');
+  expect(drawer.offers('Use as a split')).toBe(false);
+  expect(drawer.offers('Split this payment')).toBe(true);
 });
 
 it('goes back to the receipt’s own lines when they are used again after a change', async () => {

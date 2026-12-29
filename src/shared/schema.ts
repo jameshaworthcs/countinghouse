@@ -15,6 +15,7 @@ import { ASSET_CLASSES, COMPANY_MARKS, COMPANY_TYPES, CONTEXT_KINDS, DETAIL_FIEL
 import { ASSET_REGISTER_CLASSES } from './ledger';
 import { isMoney } from './money';
 import { ProviderIdSchema } from './providers';
+import { SPLIT_CATEGORY, SPLIT_LINES } from './splits';
 import { TaskChoiceSchema } from './tasks';
 import { parseTaxYear, VAT_STAGGERS } from './uk';
 
@@ -235,7 +236,7 @@ export const MerchantDetailSchema = z.object({
 
 export const SplitLineSchema = z.object({
   amount: MoneySchema,
-  category: z.string().min(1).max(64),
+  category: z.string().min(SPLIT_CATEGORY.min).max(SPLIT_CATEGORY.max),
   note: z.string().max(200).optional(),
 });
 export type SplitLine = z.infer<typeof SplitLineSchema>;
@@ -511,7 +512,7 @@ export const TransactionSchema = z.object({
    * that was groceries and household). Spending, income and budgets count the lines. A line
    * shortfall (after a correction to the amount, say) stays in the transaction's own category.
    */
-  splits: z.array(SplitLineSchema).min(2).max(30).optional(),
+  splits: z.array(SplitLineSchema).min(SPLIT_LINES.min).max(SPLIT_LINES.max).optional(),
   /** Shared by both legs of a transfer between your own accounts. */
   transferGroup: z.string().optional(),
   /** Your own account on the other side of this transfer, when known. */
