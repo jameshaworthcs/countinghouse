@@ -174,7 +174,11 @@ export function CsvMapping({ rec, onApplied }: { rec: ImportView; onApplied?: (r
               </Select>
             </Field>
             <Field label="Amount signs">
-              <Select value={profile.amountSign} onChange={(e) => setProfile({ ...profile, amountSign: e.target.value as CsvProfile['amountSign'] })}>
+              <Select value={profile.amountSign} onChange={(e) => {
+                  // Signs you choose stand, in place of a column that says debit or credit.
+                  const { negativeWhen: _out, positiveWhen: _in, ...rest } = profile;
+                  setProfile({ ...rest, amountSign: e.target.value as CsvProfile['amountSign'] });
+                }}>
                 <option value="normal">Money out is negative</option>
                 <option value="inverted">Money out is positive (card style)</option>
               </Select>
