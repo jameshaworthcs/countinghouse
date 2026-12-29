@@ -35,7 +35,7 @@ vi.mock('../src/web/lib/filed-vat', async (original) => {
 beforeAll(async () => {
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }), location: { origin: 'http://localhost' } });
   vi.stubGlobal('localStorage', { getItem: (k: string) => (k === 'finance.privacy' ? privacy : null), setItem: () => undefined });
-  const names = ['CompanyIxbrl', 'CompanyVatScheme', 'CompanyDividends', 'CompanySalaryModel', 'CompanyAskTab', 'CompanyRestated', 'CompanyLedger', 'CompanyChecks', 'CompanySettings'];
+  const names = ['CompanyIxbrl', 'CompanyVatScheme', 'CompanyDividends', 'CompanySalaryModel', 'CompanyAskTab', 'CompanyRestated', 'CompanyLedger', 'CompanyChecks', 'CompanySettings', 'ui'];
   await Promise.all([...names.map(async (n) => (mod[n] = await web(`components/${n}.tsx`))), ...['prefs.tsx', 'filed-vat.ts', 'api.ts', 'errors.ts', 'percent.ts'].map(async (f) => (mod[f.split('.')[0]!] = await web(`lib/${f}`)))]);
 });
 beforeEach(() => {
@@ -405,9 +405,72 @@ describe('dividends', () => {
     expect(splitDividend({ by: 'total', figure: undefined }, [holder(1)])).toBeUndefined();
   });
 
+  it('shares a total over any number of shares at a rate the books accept', () => {
+    // £10,000 on 3,000,000 shares: a rate cut at seven places, £0.0033333, comes to £9,999.90.
+    for (const [figure, shares] of [[10_000, [3_000_000]], [10_000, [600_000, 300_000]], [250_000, [70_000_000, 20_000_000, 1]]] as const) {
+      const { amounts, ...sums } = splitDividend({ by: 'total', figure }, shares.map(holder))!;
+      const d = dividend({ ...sums, shareholders: shares.map((n, i) => ({ name: 'x', shares: n, amount: amounts[i]! })) });
+      expect(d.totalAmount).toBe(figure);
+      if (amounts.every((a) => a > 0)) expect(dividendProblems(d, { incorporatedOn: '2025-01-01' })).toEqual([]);
+      // It opens again on its total, and saves as it was.
+      expect(draftOf(d)).toMatchObject({ by: 'total', figure });
+      expect(saved(d, { note: 'n' })).toMatchObject(sums);
+    }
+    // A rate that is near enough at seven places is no longer than that.
+    expect(splitDividend({ by: 'total', figure: 100 }, [holder(30_000)])!.ratePerShare).toBe(0.0033333);
+  });
+
+  /** Totals whose rate needs more than seven places, or a last place no plain rounding gives. */
+  const LONG_RATES = [[0.01, [1_000_000]], [10_000, [3_000_000]], [10_000, [300_000_000]], [10_000, [450, 299_999_101, 450]], [0.03, [1_000_000, 1_000_000, 1_000_000]], [99_999_999.99, [1, 999_999_999]], [0.01, [9_000_000_000]]] as const;
+  const recorded = (figure: number, shares: readonly number[]) => {
+    const { amounts, ...sums } = splitDividend({ by: 'total', figure }, shares.map(holder))!;
+    return dividend({ ...sums, shareholders: shares.map((n, i) => ({ name: 'x', shares: n, amount: amounts[i]! })) });
+  };
+
+  it('never gives a rate the books refuse, however the shares are split', () => {
+    for (const [figure, shares] of LONG_RATES) {
+      const d = recorded(figure, shares);
+      expect.soft(dividendProblems(d, { incorporatedOn: '2025-01-01' }), `${figure} on ${shares.join()}`).toEqual([]);
+      expect.soft(draftOf(d), `${figure} on ${shares.join()}`).toMatchObject({ by: 'total', figure });
+    }
+  });
+
+  it('works a total out again from its own rate, when one holder has all the shares', () => {
+    for (const [figure, shares] of LONG_RATES) {
+      if (shares.length > 1) continue;
+      const { ratePerShare } = recorded(figure, shares);
+      expect.soft(splitDividend({ by: 'rate', figure: ratePerShare }, shares.map(holder)), `${figure} on ${shares.join()}`).toMatchObject({ ratePerShare, totalAmount: figure });
+    }
+  });
+
+  it('changes nothing of a dividend when it is only looked at the other way', () => {
+    const { switchTo, draftSums } = mod.CompanyDividends as { switchTo: (f: Draft, by: 'rate' | 'total', s: unknown) => Draft; draftSums: (f: Draft, d?: DividendView) => ReturnType<typeof splitDividend> };
+    for (const [figure, shares] of [...LONG_RATES, [100, [10_000, 10_000, 10_000]]] as const) {
+      const f = { ...draftOf(dividend()), by: 'total' as const, figure, holders: shares.map(holder) };
+      const sums = draftSums(f)!;
+      const byRate = switchTo(f, 'rate', sums);
+      expect(byRate).toMatchObject({ by: 'rate', figure: sums.ratePerShare });
+      expect(draftSums(byRate)).toEqual(sums);
+      const back = switchTo(byRate, 'total', draftSums(byRate));
+      expect(back).toMatchObject({ by: 'total', figure });
+      expect(draftSums(back)).toEqual(sums);
+      // A holding changed after that is worked out at the whole rate, not one cut short.
+      expect(draftSums({ ...byRate, holders: [holder(shares[0] * 2)] })!.ratePerShare).toBe(sums.ratePerShare);
+    }
+    // A dividend being changed goes back to what was recorded, whatever was looked at in between.
+    const d = dividend({ ratePerShare: 0.015, sharesHeld: 333, totalAmount: 5, shareholders: [{ name: 'x', shares: 333, amount: 5 }] });
+    const edited = { ...draftOf(d), figure: 0.02 };
+    const there = switchTo(edited, 'total', draftSums(edited, d));
+    expect(draftSums({ ...there, figure: 5 }, d)).toMatchObject({ ratePerShare: 0.015, totalAmount: 5 });
+  });
+
+  it('shows a very small rate in its field in full, never as 1e-8', () => {
+    expect(renderToStaticMarkup(createElement(mod.ui!.NumberInput as Any, { value: 1e-8, onValue: () => undefined }))).toContain('value="0.00000001"');
+  });
+
   it('always makes a dividend the books accept: parts that add up, each at the rate', () => {
     fc.assert(
-      fc.property(fc.constantFrom('rate' as const, 'total' as const), fc.integer({ min: 1, max: 50_000_00 }), fc.array(fc.integer({ min: 1, max: 5_000 }), { minLength: 1, maxLength: 6 }), (by, pence, shares) => {
+      fc.property(fc.constantFrom('rate' as const, 'total' as const), fc.integer({ min: 1, max: 50_000_00 }), fc.array(fc.oneof(fc.integer({ min: 1, max: 5_000 }), fc.integer({ min: 1, max: 100_000_000 })), { minLength: 1, maxLength: 6 }), (by, pence, shares) => {
         const s = splitDividend({ by, figure: pence / 100 }, shares.map(holder))!;
         expect(s.amounts.reduce((n, a) => n + toMinor(a), 0)).toBe(toMinor(s.totalAmount));
         // A holder of too little for a penny has none, which the record refuses in its own words.

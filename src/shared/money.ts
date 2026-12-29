@@ -84,6 +84,13 @@ export function apportion(total: number, weights: readonly number[]): number[] {
   return out;
 }
 
+/** A number in plain digits, every one it has: 0.00000001, where String() gives 1e-8. */
+export function plainDecimal(n: number): string {
+  const s = String(n);
+  const small = /^(-?)(\d)(?:\.(\d+))?e-(\d+)$/.exec(s);
+  return small ? `${small[1]}0.${'0'.repeat(Number(small[4]) - 1)}${small[2]}${small[3] ?? ''}` : s;
+}
+
 /** Integer pence to the nearest whole pound, half away from zero (a filing's figures): 150 is 2, −250 is −3. */
 export const roundToPounds = (minor: number): number => mulDivRound(minor, 1, 100);
 

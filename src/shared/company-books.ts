@@ -9,7 +9,7 @@ import type { Alert } from './api';
 import { addDays, addYears, diffDays, formatDate, formatSpan, type ISODate } from './dates';
 import { DEADLINE_LEAD_DAYS, DEADLINE_WARN_DAYS } from './deadlines';
 import { FIXED_ASSET_CLASS_META } from './ledger';
-import { addMoney, formatMoney, fromMinor, toMinor } from './money';
+import { addMoney, formatMoney, fromMinor, plainDecimal, toMinor } from './money';
 import type { Company, CompanyBooks, CompanyBooksSetup, CompanyDividend, CompanyDividendInput, CompanyFiling, CompanyFilingKind, Journal, VatCorrection, VatDisclosure, VatScheme, VatSchemeChange } from './schema';
 import {
   ACCOUNTING_PERIOD_RULES,
@@ -450,6 +450,9 @@ export function priorPeriodProblem(books: Pick<CompanyBooksSetup, 'incorporatedO
 
 // ─── Dividends declared (FORMULAS.md §22, "Dividends") ───────────────────────────────────────────────
 
+/** Whether a holder's amount is their shares at the rate, each to the penny: a rate that does not divide evenly may be a penny out for each holder. */
+export const atRate = (shares: number, ratePerShare: number, amountMinor: number): boolean => Math.abs(shares * ratePerShare * 100 - amountMinor) <= 1 + 1e-6;
+
 /** Why a dividend does not add up, in words (empty: it does). Whether the company may pay it is another matter (analytics/director-pack.ts). */
 export function dividendProblems(d: CompanyDividendInput, books: Pick<CompanyBooksSetup, 'incorporatedOn'>): string[] {
   const out: string[] = [];
@@ -459,8 +462,7 @@ export function dividendProblems(d: CompanyDividendInput, books: Pick<CompanyBoo
   if (paid !== toMinor(d.totalAmount)) out.push(`The shareholders’ dividends add up to ${formatMoney(fromMinor(paid))}, not ${formatMoney(d.totalAmount)}.`);
   const shares = d.shareholders.reduce((s, h) => s + h.shares, 0);
   if (Math.abs(shares - d.sharesHeld) > 1e-6) out.push(`The shareholders hold ${shares.toLocaleString('en-GB')} shares between them, not ${d.sharesHeld.toLocaleString('en-GB')}.`);
-  // Each to the penny: a rate that does not divide evenly may be a penny out for each holder.
-  for (const h of d.shareholders) if (Math.abs(h.shares * d.ratePerShare * 100 - toMinor(h.amount)) > 1 + 1e-6) out.push(`${h.shares.toLocaleString('en-GB')} shares at £${d.ratePerShare} each are ${formatMoney(fromMinor(Math.round(h.shares * d.ratePerShare * 100)))}, not ${formatMoney(h.amount)}: every share of a class carries the same dividend.`);
+  for (const h of d.shareholders) if (!atRate(h.shares, d.ratePerShare, toMinor(h.amount))) out.push(`${h.shares.toLocaleString('en-GB')} shares at £${plainDecimal(d.ratePerShare)} each are ${formatMoney(fromMinor(Math.round(h.shares * d.ratePerShare * 100)))}, not ${formatMoney(h.amount)}: every share of a class carries the same dividend.`);
   return out;
 }
 
