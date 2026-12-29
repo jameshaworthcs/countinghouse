@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import { addDays, addMonths, startOfMonth, today } from '../../shared/dates';
-import { csvCell, queryDate, type AppContext } from '../context';
+import { csvCell, type AppContext } from '../context';
 import { StoreError } from '../store';
+import { reportMonth, reportRange, reportYear } from './report-period';
 
 export function analyticsRoutes(ctx: AppContext): Hono {
   const app = new Hono();
@@ -12,31 +13,37 @@ export function analyticsRoutes(ctx: AppContext): Hono {
 
   app.get('/estate', (c) => {
     const grouping = c.req.query('grouping') === 'access' ? 'access' : 'wrapper';
-    return c.json(a.estateSeries(queryDate(c.req.query('from')), queryDate(c.req.query('to')), grouping));
+    const { from, to } = reportRange(c.req.query('from'), c.req.query('to') ?? today());
+    return c.json(a.estateSeries(from, to, grouping));
   });
 
   app.get('/cashflow', (c) => {
-    const to = queryDate(c.req.query('to')) ?? today();
-    const from = queryDate(c.req.query('from')) ?? addDays(to, -364);
-    return c.json(a.cashflow(from, to));
+    const to = c.req.query('to') ?? today();
+    const { from } = reportRange(c.req.query('from'), to);
+    return c.json(a.cashflow(from ?? addDays(to, -364), to));
   });
 
   app.get('/spending', (c) => {
-    const to = queryDate(c.req.query('to')) ?? today();
-    const from = queryDate(c.req.query('from')) ?? startOfMonth(addMonths(to, -2));
-    return c.json(a.spending(from, to));
+    const to = c.req.query('to') ?? today();
+    const { from } = reportRange(c.req.query('from'), to);
+    return c.json(a.spending(from ?? startOfMonth(addMonths(to, -2)), to));
   });
 
   app.get('/recurring', (c) => c.json(a.recurring()));
-  app.get('/budgets', (c) => c.json(a.budgets(c.req.query('month'))));
+  app.get('/budgets', (c) => {
+    const month = c.req.query('month');
+    return c.json(a.budgets(month === undefined ? undefined : reportMonth(month)));
+  });
   app.get('/goals/progress', (c) => c.json(a.goals()));
-  app.get('/pay', (c) => c.json(a.pay(c.req.query('taxYear'))));
+  app.get('/pay', (c) => c.json(a.pay(reportYear(c.req.query('taxYear')))));
 
   app.get('/projections', (c) => {
     const months = Number(c.req.query('months') ?? 60);
     const adjust = Number(c.req.query('adjust') ?? 0);
-    const pastFrom = queryDate(c.req.query('pastFrom'));
-    const pastTo = queryDate(c.req.query('pastTo'));
+    const { from: pastFrom, to: pastTo } = reportRange(
+      c.req.query('pastFrom') ?? c.req.query('from'),
+      c.req.query('pastTo') ?? c.req.query('to'),
+    );
     return c.json(
       a.projections({
         months: Number.isFinite(months) ? months : 60,
@@ -50,10 +57,10 @@ export function analyticsRoutes(ctx: AppContext): Hono {
 
   app.get('/coverage', (c) => c.json(a.coverage()));
 
-  app.get('/allowances', (c) => c.json(a.allowances(c.req.query('taxYear'))));
+  app.get('/allowances', (c) => c.json(a.allowances(reportYear(c.req.query('taxYear')))));
 
   app.get('/self-assessment', (c) => {
-    const sa = a.selfAssessment(c.req.query('taxYear'));
+    const sa = a.selfAssessment(reportYear(c.req.query('taxYear')));
     if (c.req.query('format') !== 'csv') return c.json(sa);
     const esc = csvCell;
     const r = sa.taxReturn;
@@ -85,8 +92,8 @@ export function analyticsRoutes(ctx: AppContext): Hono {
   app.get('/monthly', (c) => c.json(a.monthly()));
   /** A month's figures (docs/FORMULAS.md §18): YYYY-MM, not after this month. */
   app.get('/month/:month', (c) => {
-    const month = c.req.param('month');
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month > today().slice(0, 7)) throw new StoreError('A month is YYYY-MM, and not after this one.', 400);
+    const month = reportMonth(c.req.param('month'));
+    if (month > today().slice(0, 7)) throw new StoreError('Choose this month or an earlier one.', 400);
     return c.json(a.month(month));
   });
   app.get('/capture', (c) => c.json(a.capture()));

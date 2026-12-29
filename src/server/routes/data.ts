@@ -52,6 +52,7 @@ import {
   type SplitLine,
 } from '../../shared/schema';
 import { SYSTEM_CATEGORY_IDS } from '../../shared/categories';
+import { reportYear } from './report-period';
 import { csvCell, queryDate, readJson, type AppContext } from '../context';
 import { categoriserFor, ruleCatches } from '../categoriser';
 import { applyRule, enrich, reapply, salaryByPayroll, separateSides, stopsNaming } from '../enrich';
@@ -1058,7 +1059,7 @@ export function dataRoutes(ctx: AppContext): Hono {
   });
 
   /** Settings → Tax documents: a tax year's figures by job, each value with its sources. */
-  app.get('/tax-documents', (c) => c.json(taxDocuments(store, c.req.query('taxYear'))));
+  app.get('/tax-documents', (c) => c.json(taxDocuments(store, reportYear(c.req.query('taxYear')))));
 
   app.post('/figures', async (c) => {
     const body = await readJson(c, FigureBody);

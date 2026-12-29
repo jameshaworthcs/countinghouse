@@ -68,6 +68,63 @@ describe('API without login configured', () => {
   const req = (p: string, init: RequestInit = {}, host = 'localhost') =>
     ctx.app.app.request(`http://${host}${p}`, { ...init, headers: { host, ...(init.headers ?? {}) } });
 
+  it('validates the pay year before matching salary payments', async () => {
+    const headers = { ...CSRF, 'content-type': 'application/json' };
+    await req('/api/accounts', { method: 'POST', headers, body: JSON.stringify({ id: 'bank', name: 'Bank', type: 'current' }) });
+    await ctx.app.ctx.store.addTransactions(
+      [{ id: 'tx_00000000000000f2', accountId: 'bank', date: '2025-07-18', amount: 100, currency: 'GBP', description: 'Pay', category: 'salary', source: {} }],
+      'Record salary',
+    );
+    expect((await req('/api/pay?taxYear=abc')).status).toBe(400);
+    for (const year of ['2025', '2025/26', '2025-26', '2025-2026']) {
+      expect(await (await req(`/api/pay?taxYear=${year}`)).json()).toMatchObject({ taxYear: { label: '2025/26' } });
+    }
+  });
+
+  it.each([
+    'spending?from=2025-01-01&to=9999-11-30',
+    'spending?from=1900-01-01&to=4000-01-01',
+    'month/0000-01',
+    'month/1899-12',
+    'cashflow?to=2200-01-01',
+    'pay?taxYear=2199/00',
+    'budgets?month=0099-01',
+    'spending?to=0100-01-01',
+    'cashflow?to=0100-01-01',
+    'cashflow?from=2025-01-01&to=9999-11-30',
+    'spending?from=2025-02-01&to=2025-01-31',
+    'cashflow?from=2025-02-01&to=2025-01-31',
+    'estate?from=2025-02-01&to=2025-01-31',
+    'projections?pastFrom=2025-02-01&pastTo=2025-01-31',
+    'projections?from=2025-02-01&to=2025-01-31',
+    'tax-documents?taxYear=abc',
+    'tax-documents?taxYear=9999/00',
+    'self-assessment?taxYear=9998/99',
+    'pay?taxYear=2025/29',
+    'pay?taxYear=9999',
+    'allowances?taxYear=abc',
+    'self-assessment?taxYear=abc',
+    'budgets?month=abc',
+    'budgets?month=2025-13',
+    'cashflow?to=9999-12-31',
+    'spending?to=9999-12-01',
+    'spending?to=9999-12-31',
+    'cashflow?from=2025-02-29',
+    'estate?to=2025-13-01',
+    'estate?from=9999-12-30&to=9999-12-31',
+    'projections?pastTo=9999-12-31',
+  ])('rejects an invalid reporting period for %s', async (query) => {
+    expect((await req(`/api/${query}`)).status).toBe(400);
+  });
+
+  it('accepts both calendar limits and a single day, and normalises tax years', async () => {
+    for (const date of ['1900-01-01', '2199-12-31']) {
+      expect((await req(`/api/spending?from=${date}&to=${date}`)).status).toBe(200);
+    }
+    const docs = await req('/api/tax-documents?taxYear=2198-2199');
+    expect(await docs.json()).toMatchObject({ taxYear: { label: '2198/99' } });
+  });
+
   it('guards Host headers and CSRF', async () => {
     expect((await req('/api/health', {}, 'evil.example.com')).status).toBe(421);
     expect((await req('/api/health')).status).toBe(200);
