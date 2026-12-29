@@ -72,6 +72,8 @@ describe('your share', () => {
   it('rounds to the nearest penny, half away from zero, so money out is the mirror of money in', () => {
     const half = { ownershipShare: 0.5 };
     expect([1, 3, -1, -3, 0].map((v) => applyShareMinor(v, half))).toEqual([1, 2, -1, -2, 0]);
+    // A share of nothing is £0, never −£0, whoever's account it is.
+    for (const account of [undefined, { ownershipShare: 1 }, { ownershipShare: 1, companyId: 'example-ltd' }, half]) expect(applyShareMinor(-0, account)).toBe(0);
     fc.assert(
       fc.property(fc.integer({ min: -1e10, max: 1e10 }), fc.integer({ min: 1, max: 1000 }).map((x) => x / 1000), (minor, ownershipShare) => {
         const mine = applyShareMinor(minor, { ownershipShare });
@@ -80,6 +82,8 @@ describe('your share', () => {
         expect(applyShareMinor(-minor, { ownershipShare })).toBe(mine === 0 ? 0 : -mine);
         if (ownershipShare === 1) expect(mine).toBe(minor);
       }),
+      // All of nothing, which the run may not try by itself.
+      { examples: [[0, 1]] },
     );
   });
 
