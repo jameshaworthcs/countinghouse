@@ -505,6 +505,88 @@ describe('store, balances and analytics', () => {
     expect(store.transactions('current')).toHaveLength(2);
   });
 
+  it('never writes over a file it cannot read, and saves to it again once it is put right', async () => {
+    const rule = (id: string, value: string): Rule => ({ id, enabled: true, priority: 100, match: { field: 'description', op: 'contains', value, caseSensitive: false }, set: { category: 'groceries' }, createdAt: '2026-01-01T00:00:00+00:00', updatedAt: '2026-01-01T00:00:00+00:00' });
+    const [first, second] = [rule('rule_00000001', 'EXAMPLE SHOP'), rule('rule_00000002', 'EXAMPLE CAFE')];
+    await store.setRules([first], 'test');
+    await store.setProfile({ ...store.profile, name: 'Alex Example', grossSalary: 41_000 });
+    const damage = async (name: string, change: (text: string) => string) => {
+      const file = path.join(dir, name);
+      const whole = await readFile(file, 'utf8');
+      const damaged = change(whole);
+      expect(damaged).not.toBe(whole);
+      await writeFile(file, damaged);
+      await store.load();
+      return { file, whole, damaged };
+    };
+
+    // A stray comma: not JSON, so no rule in it is loaded.
+    const rules = await damage('rules.json', (t) => t.replace(/\]\s*\}\s*$/, ',]}'));
+    await expect(store.setRules([...store.rules, second], 'test')).rejects.toThrow('rules.json cannot be read');
+    expect(await readFile(rules.file, 'utf8')).toBe(rules.damaged);
+    // The other files save as usual.
+    await store.setBudgets([], 'test');
+    await writeFile(rules.file, rules.whole);
+    await store.load();
+    await store.setRules([...store.rules, second], 'test');
+    expect(store.rules.map((r) => r.id)).toEqual([first.id, second.id]);
+
+    // One field that is not valid: the whole profile is left out.
+    const profile = await damage('profile.json', (t) => t.replace('41000', '"41000"'));
+    await expect(store.setProfile({ ...store.profile, retirementAge: 60 })).rejects.toThrow('profile.json cannot be read');
+    expect(await readFile(profile.file, 'utf8')).toBe(profile.damaged);
+
+    // Money set aside is taken away by removing its file, which would lose it too.
+    await writeFile(path.join(dir, 'earmarks.json'), '{"everyday": [');
+    await store.load();
+    await expect(store.setEarmarks(null)).rejects.toThrow('earmarks.json cannot be read');
+    expect(await readFile(path.join(dir, 'earmarks.json'), 'utf8')).toBe('{"everyday": [');
+  });
+
+  it('saves to a damaged file again once the edit is undone, back to exactly what the app wrote', async () => {
+    const watched = store as unknown as { pendingPaths: Set<string>; checkExternalChanges(): Promise<void> };
+    const edit = async (name: string, text: string) => {
+      await writeFile(path.join(dir, name), text);
+      watched.pendingPaths.add(name);
+      await watched.checkExternalChanges();
+    };
+    const rule: Rule = { id: 'rule_00000001', enabled: true, priority: 100, match: { field: 'description', op: 'contains', value: 'EXAMPLE SHOP', caseSensitive: false }, set: { category: 'groceries' }, createdAt: '2026-01-01T00:00:00+00:00', updatedAt: '2026-01-01T00:00:00+00:00' };
+    await store.setRules([rule], 'test');
+    const [rules, goals] = await Promise.all(['rules.json', 'goals.json'].map((f) => readFile(path.join(dir, f), 'utf8')));
+    const damaged = rules!.replace(/\]\s*\}\s*$/, ',]}');
+
+    await edit('rules.json', damaged);
+    await expect(store.setRules([], 'test')).rejects.toThrow('rules.json cannot be read');
+    await edit('rules.json', rules!);
+    expect(store.rules).toEqual([rule]);
+    await store.setRules([{ ...rule, priority: 50 }], 'test');
+    expect(store.rules[0]!.priority).toBe(50);
+
+    // Two files changed at once, neither of them damaged: undoing either one is seen too.
+    const saved = await readFile(path.join(dir, 'rules.json'), 'utf8');
+    watched.pendingPaths.add('goals.json');
+    await writeFile(path.join(dir, 'goals.json'), `${goals}\n`);
+    await edit('rules.json', saved.replace('EXAMPLE SHOP', 'EXAMPLE CAFE'));
+    expect(store.rules[0]!.match).toMatchObject({ value: 'EXAMPLE CAFE' });
+    await edit('rules.json', saved);
+    expect(store.rules[0]!.match).toMatchObject({ value: 'EXAMPLE SHOP' });
+
+    // Read again for another reason before its own change is looked at: undoing it is still seen.
+    await writeFile(path.join(dir, 'rules.json'), damaged);
+    await store.load();
+    await edit('rules.json', saved);
+    await store.setRules([rule], 'test');
+    expect(store.rules).toEqual([rule]);
+  });
+
+  it.each(['null', '5', '"text"', '{}'])('reports a list file that holds only %s, and never writes over it', async (text) => {
+    await writeFile(path.join(dir, 'rules.json'), text);
+    await store.load();
+    expect(store.issues).toContainEqual({ file: 'rules.json', severity: 'error', message: 'Expected an object with a "rules" array' });
+    await expect(store.setRules([], 'test')).rejects.toThrow('rules.json cannot be read');
+    expect(await readFile(path.join(dir, 'rules.json'), 'utf8')).toBe(text);
+  });
+
   it('computes cash flow excluding transfers, with refunds reducing spending', async () => {
     await store.setCategories(defaultCategories());
     await store.addTransactions(

@@ -151,6 +151,9 @@ The equations are in [FORMULAS.md](FORMULAS.md); the rules for writing these rec
 - **Invalid records are quarantined, not dropped.** A line or item that fails validation is kept
   verbatim and written back unchanged alongside valid records, and is reported under Settings →
   Data health.
+- **A file that cannot be read is not written over.** When a slip makes a whole file unreadable
+  (`rules.json` with a stray comma, a `profile.json` field that is not valid), a change to that file
+  is refused until it is put right, so what is in it is not lost. The other files save as usual.
 - **External edits** (by hand, `git checkout`, Claude Code) are detected by a recursive `fs.watch`
   plus content hashes of the app's own writes, and trigger a reload.
 - Each mutation emits a `change` event, which feeds the audit log (with what it changed, record by
