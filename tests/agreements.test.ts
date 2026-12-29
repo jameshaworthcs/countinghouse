@@ -74,6 +74,31 @@ describe('the categoriser and an agreement', () => {
     expect(namesCounterparty(pattern, 'PAYMENT 123')).toBe(true);
   });
 
+  it('matches a name in any script only as whole words', () => {
+    const names = (name: string, text: string) => namesCounterparty(agreementPattern({ counterparty: name, names: [] }), text);
+    const cases: [name: string, whole: string[], within: string[]][] = [
+      ['大学院', ['大学院', 'PAYMENT 大学院 REF 1', '（大学院）', '「大学院」、10月'], ['東京大学院生', '大学院生', '東京大学院']],
+      ['ΜΠΛΑ', ['ΜΠΛΑ', 'προς μπλα, ref'], ['ΑΜΠΛΑΣ', 'ΑΜΠΛΑ', 'ΜΠΛΑΣ']],
+      ['Пример', ['ОПЛАТА ПРИМЕР', 'пример/2026'], ['ПРИМЕРЫ', 'НАПРИМЕР']],
+      // A vowel sign is a mark, not a letter, and is still part of its word.
+      ['नमून', ['TO नमून', 'नमून-1'], ['नमूना', 'अनमून']],
+      ['ABC', ['ABC', 'TO ABC.', '*ABC*', 'ABC/123', '£ABC', '⭐️ABC'], ['ΩABCΩ', 'ØABC', 'ABCЖ', 'XABC', 'ABC1', 'ABC٣']],
+      ['123', ['REF 123', '#123,'], ['1234', '٣123', 'A123']],
+      ['Café Example', ['CAFE  EXAMPLE', 'Café Example Ltd'], ['CAFE EXAMPLES']],
+    ];
+    for (const [name, whole, within] of cases) {
+      for (const text of whole) expect(names(name, text), `${name} in ${text}`).toBe(true);
+      for (const text of within) expect(names(name, text), `${name} in ${text}`).toBe(false);
+    }
+  });
+
+  it('does not match a name after a vowel sign with no letter of its own', () => {
+    const pattern = agreementPattern({ counterparty: 'भारत', names: ['A--'] });
+    for (const text of ['िभारत', 'PAYMENT िभारत']) expect(namesCounterparty(pattern, text), text).toBe(false);
+    // A symbol's variation selector is a mark too, and part of no word.
+    for (const text of ['भारत', 'PAYMENT भारत', '⭐️भारत', 'PAYMENT A--', 'A--']) expect(namesCounterparty(pattern, text), text).toBe(true);
+  });
+
   it('requires a usable name before filing an outgoing payment against an agreement', () => {
     const short = { ...agreement, counterparty: 'AB', names: [] };
     const payment = { accountId: 'current', description: 'CARD PAYMENT - SHOP', amount: -2240, date: '2025-11-03' };
