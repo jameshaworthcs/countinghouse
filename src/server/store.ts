@@ -18,7 +18,7 @@ import type { ChangeDiff } from '../shared/audit';
 import { ACCOUNT_TYPE_META, balanceModeOf, sideOf } from '../shared/accounts';
 import { companyMarkProblem, markMisfit } from '../shared/company';
 import { addedBooksProblems } from '../shared/company-books';
-import { codingPlace, codingProblems, companyLinkProblem, isBookRule, journalProblems, linkGroups, ruleBooksProblems } from '../shared/ledger';
+import { codingPlace, codingProblems, companyLinkProblem, isBookRule, journalProblems, ledgerAccountId, linkGroups, ruleBooksProblems } from '../shared/ledger';
 import { lockedMessage, lockedPostingsKey, sourceWith, type LedgerSource } from './analytics/ledger';
 import { defaultCategories } from '../shared/categories';
 import { earmarkAccountIds } from '../shared/earmarks';
@@ -810,6 +810,21 @@ export class Store extends EventEmitter {
     if (theirs) throw new StoreError(`${what} names ${theirs.name}, a company's own account: it can only name accounts of yours.`);
   }
 
+  /** What is recorded for an account needs it to be there, checked as it is written: one just deleted takes no more. */
+  private requireAccount(id: string): void {
+    if (!this.state.accounts.some((a) => a.id === id)) throw new StoreError(`There is no account "${id}".`, 404);
+  }
+
+  /**
+   * A record that comes to name an account needs it to be there, checked as it is written (under the
+   * lock, as `deleteAccount` checks what names one). One it named already, gone since (a hand edit,
+   * or an older version), does not stop the rest of it being saved.
+   */
+  private refuseUnknownAccounts(ids: readonly string[], named: readonly string[], what: string): void {
+    const missing = ids.find((id) => !named.includes(id) && !this.state.accounts.some((a) => a.id === id));
+    if (missing) throw new StoreError(`${what}: there is no account "${missing}".`);
+  }
+
   /**
    * The canary of the test that company data changes no personal figure: from now on the store's
    * accessors no longer keep company data out, so that test must fail. Refused outside Vitest, and
@@ -1138,6 +1153,7 @@ export class Store extends EventEmitter {
       const e = next ? EarmarksSchema.parse(next) : null;
       const named = (x: Earmarks | null) => (x ? earmarkAccountIds(x) : []);
       const was = new Set(named(this.state.earmarks));
+      if (e) this.refuseUnknownAccounts(named(e), [...was], 'Money set aside');
       if (e) this.refuseCompanyAccounts(named(e).filter((id) => !was.has(id)), 'Money set aside');
       if (e) await this.writeJson('earmarks.json', e);
       else {
@@ -1186,8 +1202,8 @@ export class Store extends EventEmitter {
       for (const a of after as Account[]) {
         const prior = was.get(a.id);
         if (!prior || sideOf(prior) === sideOf(a)) continue;
-        const naming = recordsNaming(this.state, new Set([a.id]), { bookRules: true });
-        if (naming.length) throw new StoreError(`${a.name} cannot ${a.companyId ? 'become a company’s account' : 'become yours again'} while ${naming.map((n) => n.what).join(', ')} ${naming.length === 1 ? 'names' : 'name'} it: change ${naming.length === 1 ? 'that' : 'those'} first.`);
+        const naming = recordsNaming(this.state, new Set([a.id]), { all: true });
+        if (naming.length) throw new StoreError(`${a.name} cannot ${a.companyId ? 'become a company’s account' : 'become yours again'} while ${listNaming(naming.map((n) => n.what))}`);
       }
     }
     if (name === 'accounts') {
@@ -1204,12 +1220,39 @@ export class Store extends EventEmitter {
       const was = new Map((before as T[]).map((x) => [x.id, JSON.stringify(x)]));
       return list.filter((x) => was.get(x.id) !== JSON.stringify(x));
     };
-    if (name === 'goals') for (const g of fresh(after as Goal[])) this.refuseCompanyAccounts(g.accountIds, `The goal "${g.name}"`);
-    if (name === 'agreements') for (const a of fresh(after as Agreement[])) this.refuseCompanyAccounts(a.accountId ? [a.accountId] : [], `The agreement "${a.name}"`);
+    // What a record named before this write, by its id.
+    const priorOf = <T extends { id: string }>(x: T) => (before as T[]).find((b) => b.id === x.id);
+    if (name === 'accounts') {
+      const there = new Set((after as Account[]).map((a) => a.id));
+      for (const a of fresh(after as Account[])) {
+        const older = a.continues?.accountId;
+        if (older && !there.has(older) && priorOf(a)?.continues?.accountId !== older) throw new StoreError(`${a.name}: there is no account "${older}".`);
+      }
+    }
+    if (name === 'goals') {
+      for (const g of fresh(after as Goal[])) {
+        this.refuseUnknownAccounts(g.accountIds, priorOf(g)?.accountIds ?? [], g.name);
+        this.refuseCompanyAccounts(g.accountIds, `The goal "${g.name}"`);
+      }
+    }
+    if (name === 'agreements') {
+      const named = (a: Agreement | undefined) => (a?.accountId ? [a.accountId] : []);
+      for (const a of fresh(after as Agreement[])) {
+        this.refuseUnknownAccounts(named(a), named(priorOf(a)), `The agreement "${a.name}"`);
+        this.refuseCompanyAccounts(named(a), `The agreement "${a.name}"`);
+      }
+    }
+    if (name === 'employments') {
+      const named = (e: Employment | undefined) => (e?.pensionAccountId ? [e.pensionAccountId] : []);
+      for (const e of fresh(after as Employment[])) this.refuseUnknownAccounts(named(e), named(priorOf(e)), `The job at ${e.employer}`);
+    }
     if (name === 'rules') {
       for (const r of fresh(after as Rule[])) {
-        if (!isBookRule(r)) this.refuseCompanyAccounts(ruleAccountIds(r), `The rule "${r.name ?? r.match.value}"`);
-        else {
+        if (!isBookRule(r)) {
+          const prior = priorOf(r);
+          this.refuseUnknownAccounts(ruleAccountIds(r), prior ? ruleAccountIds(prior) : [], `The rule "${r.name ?? r.match.value}"`);
+          this.refuseCompanyAccounts(ruleAccountIds(r), `The rule "${r.name ?? r.match.value}"`);
+        } else {
           const problem = [...ruleBooksProblems(r), ...bookRuleAccountProblems(r, (id) => this.state.accounts.find((a) => a.id === id), (id) => this.state.companies.some((x) => x.id === id))][0];
           if (problem) throw new StoreError(`The rule "${r.name ?? r.match.value}": ${problem}`);
         }
@@ -1268,12 +1311,20 @@ export class Store extends EventEmitter {
   setCompanies(list: Company[], message = 'companies: update'): Promise<void> {
     return this.setArray('companies', list, message);
   }
-  async upsertCompany(company: Company, message?: string): Promise<void> {
-    const existing = this.state.companies.findIndex((c) => c.id === company.id);
-    const list = [...this.state.companies];
-    if (existing >= 0) list[existing] = company;
-    else list.push(company);
-    await this.setCompanies(list, message ?? `${existing >= 0 ? 'company: update' : 'company: add'} ${company.name}`);
+  /**
+   * Add or replace one record of a list as it is at the moment of writing, under the lock: worked out
+   * before it, the list could put back what another write has just taken away. `replacing`: what
+   * takes the place of one already there, when not the record as given.
+   */
+  private upsertOne<K extends 'accounts' | 'agreements' | 'companies' | 'employments'>(name: K, record: State[K][number], message: (existing: boolean) => string, replacing = record): Promise<void> {
+    return this.exclusive(() => {
+      const list = this.state[name] as { id: string }[];
+      const existing = list.some((x) => x.id === record.id);
+      return this.writeArray(name, (existing ? list.map((x) => (x.id === record.id ? replacing : x)) : [...list, record]) as State[K], message(existing));
+    });
+  }
+  upsertCompany(company: Company, message?: string): Promise<void> {
+    return this.upsertOne('companies', company, (existing) => message ?? `${existing ? 'company: update' : 'company: add'} ${company.name}`);
   }
   /**
    * Change one company from what it is at the moment of writing, under the lock: two changes at once
@@ -1371,19 +1422,11 @@ export class Store extends EventEmitter {
   coverageConfirmation(id: string): CoverageConfirmation | undefined {
     return this.state.coverage.find((c) => c.id === id);
   }
-  async upsertAgreement(agreement: Agreement, message?: string): Promise<void> {
-    const existing = this.state.agreements.findIndex((a) => a.id === agreement.id);
-    const list = [...this.state.agreements];
-    if (existing >= 0) list[existing] = agreement;
-    else list.push(agreement);
-    await this.setAgreements(list, message ?? `${existing >= 0 ? 'agreement: update' : 'agreement: add'} ${agreement.name}`);
+  upsertAgreement(agreement: Agreement, message?: string): Promise<void> {
+    return this.upsertOne('agreements', agreement, (existing) => message ?? `${existing ? 'agreement: update' : 'agreement: add'} ${agreement.name}`);
   }
-  async upsertEmployment(employment: Employment, message?: string): Promise<void> {
-    const existing = this.state.employments.findIndex((e) => e.id === employment.id);
-    const list = [...this.state.employments];
-    if (existing >= 0) list[existing] = employment;
-    else list.push(employment);
-    await this.setEmployments(list, message ?? `${existing >= 0 ? 'job: update' : 'job: add'} ${employment.employer}`);
+  upsertEmployment(employment: Employment, message?: string): Promise<void> {
+    return this.upsertOne('employments', employment, (existing) => message ?? `${existing ? 'job: update' : 'job: add'} ${employment.employer}`);
   }
 
   // ─── Writes: agent-maintained collections (assumptions, research, insights, context, notes) ──
@@ -1504,12 +1547,8 @@ export class Store extends EventEmitter {
     await this.setInstitutions(list, `institutions: ${inst.name}`);
   }
 
-  async upsertAccount(account: Account, message?: string): Promise<void> {
-    const existing = this.state.accounts.findIndex((a) => a.id === account.id);
-    const list = [...this.state.accounts];
-    if (existing >= 0) list[existing] = { ...account, updatedAt: nowISO() };
-    else list.push(account);
-    await this.setAccounts(list, message ?? `${existing >= 0 ? 'account: update' : 'account: add'} ${account.name}`);
+  upsertAccount(account: Account, message?: string): Promise<void> {
+    return this.upsertOne('accounts', account, (existing) => message ?? `${existing ? 'account: update' : 'account: add'} ${account.name}`, { ...account, updatedAt: nowISO() });
   }
 
   hasAccountData(accountId: string): boolean {
@@ -1520,16 +1559,29 @@ export class Store extends EventEmitter {
     );
   }
 
-  async deleteAccount(accountId: string): Promise<void> {
-    const linked = this.state.companies.find((c) => c.directorLoanAccountId === accountId);
-    if (linked) throw new StoreError(`${linked.name} names it as your director’s loan account: take that link away first.`, 409);
-    if (this.hasAccountData(accountId)) {
-      throw new StoreError('Account still has transactions, balances or holdings. Close it instead, or delete its data first.', 409);
-    }
-    await this.setAccounts(
-      this.state.accounts.filter((a) => a.id !== accountId),
-      `account: delete ${accountId}`,
-    );
+  /**
+   * Delete an empty account. Asked under the lock what still needs it, as every record that names one
+   * is checked when it is written: neither can come between the other's check and its write.
+   */
+  deleteAccount(accountId: string): Promise<void> {
+    return this.exclusive(async () => {
+      const linked = this.state.companies.find((c) => c.directorLoanAccountId === accountId);
+      if (linked) throw new StoreError(`${linked.name} names it as your director’s loan account: take that link away first.`, 409);
+      if (this.hasAccountData(accountId)) {
+        throw new StoreError('Account still has transactions, balances or holdings. Close it instead, or delete its data first.', 409);
+      }
+      // Nothing may be left naming an account that is not there: refused, with what to change first.
+      const naming = [
+        ...recordsNaming(this.state, new Set([accountId]), { all: true }).map((n) => n.what),
+        ...this.state.accounts.filter((a) => a.id !== accountId && a.continues?.accountId === accountId).map((a) => `${a.name} (continuation account)`),
+      ];
+      if (naming.length) throw new StoreError(`${this.account(accountId)?.name ?? accountId} cannot be deleted while ${listNaming(naming)}`, 409);
+      await this.writeArray(
+        'accounts',
+        this.state.accounts.filter((a) => a.id !== accountId),
+        `account: delete ${accountId}`,
+      );
+    });
   }
 
   // ─── Writes: transactions ───────────────────────────────────────────────────────────────────
@@ -1562,6 +1614,7 @@ export class Store extends EventEmitter {
       for (const raw of txs) {
         const t = TransactionSchema.parse(raw);
         if (this.txById.has(t.id) || fresh.some((x) => x.id === t.id)) continue;
+        this.requireAccount(t.accountId);
         this.checkRow(t, undefined);
         fresh.push(t);
       }
@@ -1906,6 +1959,7 @@ export class Store extends EventEmitter {
         const s = BalanceSnapshotSchema.parse(raw);
         const list = this.state.balances.get(s.accountId) ?? [];
         if (list.some((b) => b.id === s.id)) continue;
+        this.requireAccount(s.accountId);
         diff.op('added', s);
         list.push(s);
         this.state.balances.set(s.accountId, sortByDate(list));
@@ -1955,6 +2009,7 @@ export class Store extends EventEmitter {
         const [fromId, list] = from;
         const was = list.find((b) => b.id === id)!;
         if (fromId === accountId) continue;
+        this.requireAccount(accountId);
         list.splice(list.indexOf(was), 1);
         const next = BalanceSnapshotSchema.parse({ ...was, accountId });
         diff.changed(was, next);
@@ -2005,6 +2060,7 @@ export class Store extends EventEmitter {
         const s = HoldingsSnapshotSchema.parse(raw);
         const list = this.state.holdings.get(s.accountId) ?? [];
         if (list.some((h) => h.id === s.id)) continue;
+        this.requireAccount(s.accountId);
         diff.op('added', s);
         list.push(s);
         this.state.holdings.set(s.accountId, sortByDate(list));
@@ -2182,9 +2238,11 @@ export function bookRuleAccountProblems(r: Rule, account: (id: string) => Accoun
 /**
  * Your records that name one of `ids`: goals, agreements, rules and money set aside. A company's
  * account must never be among them (a goal would read its rows by id), so an account named here
- * cannot change side, and one found on load is reported.
+ * cannot change side, and one found on load is reported. With `all`, for an account that changes
+ * side or is deleted, also what may name any account: a company's book rules and journals, by
+ * design, and the pension account a job's pay goes into.
  */
-export function recordsNaming(state: Pick<State, 'goals' | 'agreements' | 'rules' | 'earmarks'>, ids: ReadonlySet<string>, opts: { bookRules?: boolean } = {}): { file: string; what: string; accountId: string }[] {
+export function recordsNaming(state: Pick<State, 'goals' | 'agreements' | 'rules' | 'earmarks' | 'employments' | 'journals'>, ids: ReadonlySet<string>, opts: { all?: boolean } = {}): { file: string; what: string; accountId: string }[] {
   const out: { file: string; what: string; accountId: string }[] = [];
   const hit = (file: string, what: string, named: readonly string[]) => {
     const accountId = named.find((id) => ids.has(id));
@@ -2192,10 +2250,18 @@ export function recordsNaming(state: Pick<State, 'goals' | 'agreements' | 'rules
   };
   for (const g of state.goals) hit('goals.json', `the goal "${g.name}"`, g.accountIds);
   for (const a of state.agreements) hit('agreements.json', `the agreement "${a.name}"`, a.accountId ? [a.accountId] : []);
-  // A company's book rule names its accounts by design: only an account changing side asks about it (`bookRules`).
-  for (const r of state.rules) if (opts.bookRules || !isBookRule(r)) hit('rules.json', `the rule "${r.name ?? r.match.value}"`, ruleAccountIds(r));
+  for (const r of state.rules) if (opts.all || !isBookRule(r)) hit('rules.json', `the rule "${r.name ?? r.match.value}"`, ruleAccountIds(r));
   if (state.earmarks) hit('earmarks.json', 'money set aside', earmarkAccountIds(state.earmarks));
+  if (!opts.all) return out;
+  for (const e of state.employments) hit('employments.json', `the job at ${e.employer} (its pension)`, e.pensionAccountId ? [e.pensionAccountId] : []);
+  for (const j of state.journals) hit('journals.jsonl', `the journal "${j.memo}" of ${j.date}`, j.lines.flatMap((l) => ledgerAccountId(l.ledger) ?? []));
   return out;
+}
+
+/** The end of a refusal: what names the account, a few when there are many, and what to do about it. */
+function listNaming(what: readonly string[]): string {
+  const shown = what.slice(0, 5).join(', ');
+  return `${shown}${what.length > 5 ? ` and ${what.length - 5} more` : ''} ${what.length === 1 ? 'names it: change that' : 'name it: change those'} first.`;
 }
 
 /**
