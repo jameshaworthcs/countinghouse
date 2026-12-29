@@ -15,6 +15,7 @@ import { cleanPayee, descriptionKey } from '../../shared/merchants';
 import { fromMinor, isMoney, toMinor } from '../../shared/money';
 import type { WithNotCounted } from '../../shared/not-counted';
 import { compareValues, parseSortParam, type SortValue } from '../../shared/sort';
+import { SPLIT_LINES } from '../../shared/splits';
 import { needsExternalOptIn, providerFitsTask, TASKS, type TaskKind } from '../../shared/tasks';
 import {
   AccountSchema,
@@ -166,7 +167,7 @@ const TxPatch = z.object({
   description: z.string().max(500).optional(),
   correctionNote: z.string().max(500).optional(),
   /** Split across categories (null removes the split). */
-  splits: z.array(SplitLineSchema).min(2).max(30).optional().nullable(),
+  splits: z.array(SplitLineSchema).min(SPLIT_LINES.min).max(SPLIT_LINES.max).optional().nullable(),
   /** Money with a company of yours (null takes the mark away): yours, so nothing else changes it. */
   company: z.object({ id: SlugSchema, as: z.enum(COMPANY_MARKS) }).optional().nullable(),
 });

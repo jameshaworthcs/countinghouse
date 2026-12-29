@@ -93,6 +93,17 @@ describe('a transaction’s split, receipts and corrections', () => {
     expect(pages[1][0]).toContain(`placeholder="${sign}"`);
   });
 
+  it('offer a receipt as a split only when its lines could be saved as one', () => {
+    const page = (lines: { amount: number; category: string | null }[], over: Partial<Transaction> = {}) =>
+      app(h(ReceiptsSection, { tx: tx('GBP', over), onPropose: () => undefined }), [
+        [['receipts', 'tx_00000000000000aa'], [{ id: 'rct_00000000000000aa', status: 'read', document: { id: 'd1', fileName: 'receipt.png' }, reading: { model: 'example', merchant: 'Example shop', date: null, total: -25.5, lines: lines.map((l) => ({ description: 'EXAMPLE', ...l })), notes: [] } }]],
+      ]);
+    const groceries = { amount: -30.5, category: 'groceries' };
+    expect(page([{ amount: -20, category: 'groceries' }, { amount: -5.5, category: 'household' }])).toContain('Use as a split');
+    expect(page([groceries, { amount: 5, category: null }])).not.toContain('Use as a split');
+    expect(page([groceries, { amount: 30.5, category: null }], { amount: 0 })).not.toContain('Use as a split');
+  });
+
   it('name each field of a split by its line, for a screen reader', () => {
     const html = split(tx('GBP'), [line('20.00'), line('5.50')]);
     expect([...html.matchAll(/<(select|input|button)\b[^>]*aria-label="([^"]*)"/g)].map((m) => [m[1], m[2]])).toEqual(

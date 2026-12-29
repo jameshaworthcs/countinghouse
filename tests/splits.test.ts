@@ -6,6 +6,7 @@ import { existsSync, rmSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, type App } from '../src/server/app';
 import { CLAUDE_TASKS } from './claude-tasks';
@@ -13,8 +14,9 @@ import { categoryLines, flows } from '../src/server/analytics/cashflow';
 import { loadConfig } from '../src/server/config';
 import { transactionId } from '../src/server/ids';
 import { attachReceipt, detachReceipt, readReceipt } from '../src/server/receipts';
+import { toMinor } from '../src/shared/money';
 import { proposedSplit } from '../src/shared/splits';
-import type { Receipt, Transaction } from '../src/shared/schema';
+import { ReceiptSchema, TransactionSchema, type Receipt, type Transaction } from '../src/shared/schema';
 
 const CSRF = { 'x-finance-csrf': '1' };
 const stamp = '2026-01-01T00:00:00+00:00';
@@ -76,6 +78,77 @@ describe('splitting a payment', () => {
       ['home-garden', -12],
       ['groceries', -10],
     ]);
+  });
+});
+
+describe('a split proposed from a receipt', () => {
+  const reading = (lines: [number, string | null][]) => ({ lines: lines.map(([amount, category]) => ({ description: 'EXAMPLE', amount, category })) }) as NonNullable<Receipt['reading']>;
+
+  it('takes a discount in a category of its own off the others, so that it can be saved', async () => {
+    await patch(shopId, { category: 'shopping' });
+    const t = app.ctx.store.transaction(shopId)!;
+    const lines = proposedSplit(t, reading([[-50, 'groceries'], [-20, 'home-garden'], [10, null]]));
+    expect((await patch(shopId, { splits: lines })).status).toBe(200);
+    // £10 off £70: £7.14 of it off the £50, and £2.86 off the £20.
+    expect(lines).toEqual([{ category: 'groceries', amount: -42.86 }, { category: 'home-garden', amount: -17.14 }]);
+  });
+
+  it('takes what a voucher paid off the lines too, when the payment came to less than they do', () => {
+    expect(proposedSplit({ amount: -45, category: 'shopping' }, reading([[-40, 'groceries'], [-20, 'home-garden']]))).toEqual([{ category: 'groceries', amount: -30 }, { category: 'home-garden', amount: -15 }]);
+  });
+
+  it.each<[string, [number, string | null][], number]>([
+    ['one category left once a discount is off', [[-50, 'groceries'], [5, null]], -45],
+    ['three equal lines discounted to a penny', [[-1, 'groceries'], [-1, 'home-garden'], [-1, 'gifts'], [2.99, null]], -0.01],
+    ['nothing left to pay', [[-50, 'groceries'], [-20, 'home-garden'], [70, null]], 0],
+    ['more categories than a split has lines', Array.from({ length: 31 }, (_, i) => [-1, `example-${i}`] as [number, string]), -31],
+  ])('proposes nothing that could not be saved: %s', (_, lines, amount) => {
+    expect(proposedSplit({ amount, category: 'shopping' }, reading(lines))).toEqual([]);
+  });
+
+  it.each<[string, [number, string | null][], number]>([
+    ['two lines that add up to more than can be counted', [[-100_000_000_000_000, 'groceries'], [-100_000_000_000_000, 'home-garden']], -2],
+    ['a line that is more than can be counted', [[-1e300, 'groceries'], [-1, 'home-garden']], -2],
+  ])('proposes nothing, and does not fail, for amounts too big to add up: %s', (_, lines, amount) => {
+    const read = reading(lines);
+    expect(ReceiptSchema.shape.reading.unwrap().shape.lines.safeParse(read.lines).success).toBe(true);
+    expect(proposedSplit({ amount, category: 'shopping' }, read)).toEqual([]);
+  });
+
+  it('proposes nothing when a line could not hold its share to the penny', () => {
+    const lines = reading([[-0.01, 'groceries']]);
+    expect(proposedSplit({ amount: -80_000_000_000_000, category: 'shopping' }, lines)).toEqual([]);
+    // One that holds it to the penny, but is not what an amount may be.
+    expect(proposedSplit({ amount: -40_000_000_000_000.06, category: 'shopping' }, lines)).toEqual([]);
+    expect(proposedSplit({ amount: -8_000_000_000_000, category: 'shopping' }, lines)).toEqual([{ category: 'groceries', amount: -0.01 }, { category: 'shopping', amount: -7_999_999_999_999.99 }]);
+  });
+
+  it('proposes nothing when a category could not be saved on a line', () => {
+    const propose = (category: string, own = 'shopping') => proposedSplit({ amount: -60, category: own }, reading([[-40, category], [-20, null]]));
+    for (const lines of [propose('x'.repeat(65)), propose(''), propose('groceries', 'x'.repeat(65))]) expect(lines).toEqual([]);
+    const longest = propose('x'.repeat(64));
+    expect(longest).toHaveLength(2);
+    expect(TransactionSchema.shape.splits.safeParse(longest).success).toBe(true);
+  });
+
+  it('proposes as many lines as a split may have', () => {
+    const lines = Array.from({ length: 30 }, (_, i) => [-1, `example-${i}`] as [number, string]);
+    const out = proposedSplit({ amount: -30, category: 'shopping' }, reading(lines));
+    expect(out).toHaveLength(30);
+    expect(TransactionSchema.shape.splits.safeParse(out).success).toBe(true);
+  });
+
+  it('always fits a split, adds up to the payment and is signed like it, or is nothing', () => {
+    const line = fc.tuple(fc.integer({ min: -5_000, max: 5_000 }).map((p) => p / 100), fc.constantFrom('groceries', 'home-garden', 'gifts', null));
+    fc.assert(
+      fc.property(fc.array(line, { maxLength: 8 }), fc.integer({ min: 1, max: 20_000 }), fc.constantFrom(-1, 1), (lines, pence, sign) => {
+        const out = proposedSplit({ amount: (sign * pence) / 100, category: 'shopping' }, reading(lines));
+        if (!out.length) return;
+        expect(TransactionSchema.shape.splits.safeParse(out).success).toBe(true);
+        expect(out.reduce((s, l) => s + toMinor(l.amount), 0)).toBe(sign * pence);
+        for (const l of out) expect(Math.sign(l.amount)).toBe(sign);
+      }),
+    );
   });
 });
 
