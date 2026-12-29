@@ -12,6 +12,16 @@ interface QifRecord {
   index: number;
 }
 
+/** The records under one account's `!Type` headers. */
+interface QifSection {
+  name: string | null;
+  type: string;
+  records: QifRecord[];
+}
+
+/** Headers of lists a program keeps beside its accounts: no transactions are under them. */
+const QIF_LISTS = /^!Type:(Cat|Class|Memorized|Security|Prices|Budget|InvItem|Template|Tag|Payee)/i;
+
 function normaliseQifDate(s: string): string {
   // Quicken writes 26/9'06 or 9/26'06 for years 2000+.
   return s.replace(/'\s*(\d{1,2})$/, (_m, y: string) => `/20${y.padStart(2, '0')}`).replace(/\s+/g, '');
@@ -32,21 +42,78 @@ function detectOrder(dates: string[]): { order: DateOrder; ambiguous: boolean } 
   return { order: 'auto', ambiguous: true };
 }
 
+/** The kinds of account a QIF file has: an investment account has several names, and all its rows are "Invst". */
+const QIF_KINDS: [kind: string, type: RegExp][] = [['bank', /^bank$/i], ['cash', /^cash$/i], ['card', /^ccard$/i], ['asset', /^oth ?a$/i], ['liability', /^oth ?l$/i], ['investment', /^(invst|port|mutual|401\(k\).*)$/i]];
+const qifKind = (type: string | undefined) => QIF_KINDS.find(([, re]) => re.test(type ?? ''))?.[0];
+/** Fields only a transaction has: payee, memo, cleared, split, address and second amount. */
+const TRANSACTION_ONLY = /^[PMCSEAU]/;
+
+const qifAccountType = (type: string): AccountType => (/ccard/i.test(type) ? 'credit_card' : /invst/i.test(type) ? 'gia' : 'current');
+
 export function parseQif(text: string): Extraction {
   const lines = text.split(/\r\n?|\n/);
-  let type = 'Bank';
-  const records: QifRecord[] = [];
+  const sections: QifSection[] = [];
+  // The account an `!Account` record names, until a `!Type` header or a transaction starts its rows.
+  let account: { name: string | null; type: string | undefined } | undefined;
+  const named: NonNullable<typeof account>[] = [];
+  /** Account records under the `!Account` header being read: several are a list, and none is the next rows'. */
+  let inBlock = 0;
+  let reading: 'transactions' | 'account' | 'list' = 'transactions';
+  let section: QifSection | undefined;
+  let index = 0;
   let current: Record<string, string> = {};
+  const open = (type: string) => {
+    // An account that says it is of another kind is not the one these rows are in.
+    const [own, rows] = [qifKind(account?.type), qifKind(type)];
+    const name = own && rows && own !== rows ? null : (account?.name ?? null);
+    const same = sections.find((x) => x.name === name && x.type.toLowerCase() === type.toLowerCase());
+    section = same ?? { name, type, records: [] };
+    if (!same) sections.push(section);
+    account = undefined;
+  };
+  // With no `!Type` header, an account's transactions follow its record under the same `!Account` header.
+  const isAccount = (r: Record<string, string>) => {
+    if (reading !== 'account' || Object.keys(r).some((k) => TRANSACTION_ONLY.test(k)) || parseAmount(r.T) !== null) return false;
+    // The first is the account's own, whatever its description says; any other has to look like one.
+    return inBlock === 0 || (r.T ? qifKind(r.T) !== undefined : Boolean(r.N) && !parseFlexibleDate(normaliseQifDate(r.D ?? '')));
+  };
+  const finish = () => {
+    if (Object.keys(current).length) {
+      if (isAccount(current)) {
+        const found = { name: current.N || null, type: current.T || undefined };
+        named.push(found);
+        account = ++inBlock === 1 ? found : undefined;
+        section = undefined;
+      } else if (reading !== 'list') {
+        reading = 'transactions';
+        if (!section) open(account?.type ?? 'Bank');
+        section!.records.push({ fields: current, index });
+      }
+      index++;
+    }
+    current = {};
+  };
   for (const line of lines) {
     if (!line.trim()) continue;
     if (line.startsWith('!')) {
-      const m = /^!Type:(\S+)/i.exec(line);
-      if (m) type = m[1]!;
+      finish();
+      const type = /^!Type:(.+)$/i.exec(line)?.[1]!.trim();
+      if (/^!Account/i.test(line)) {
+        reading = 'account';
+        inBlock = 0;
+      } else if (/^!Clear:AutoSwitch/i.test(line)) {
+        reading = 'transactions';
+        account = section = undefined;
+      } else if (QIF_LISTS.test(line)) reading = 'list';
+      else if (type) {
+        reading = 'transactions';
+        // The same type again goes on with the account; another is an account of its own.
+        if (account || section?.type.toLowerCase() !== type.toLowerCase()) open(type);
+      }
       continue;
     }
     if (line.startsWith('^')) {
-      if (Object.keys(current).length) records.push({ fields: current, index: records.length });
-      current = {};
+      finish();
       continue;
     }
     const code = line[0]!;
@@ -54,67 +121,74 @@ export function parseQif(text: string): Extraction {
     const key = code in current ? `${code}${Object.keys(current).filter((k) => k.startsWith(code)).length + 1}` : code;
     current[key] = value;
   }
-  if (Object.keys(current).length) records.push({ fields: current, index: records.length });
+  finish();
+  // An account with nothing in it is left out, unless that is all the file has.
+  const filled = sections.filter((x) => x.records.length);
+  const listed = filled.length ? filled : [sections[0] ?? { name: named.length === 1 ? named[0]!.name : null, type: (named.length === 1 && named[0]!.type) || 'Bank', records: [] }];
 
-  const dates = records.map((r) => normaliseQifDate(r.fields.D ?? '')).filter(Boolean);
+  const dates = listed.flatMap((x) => x.records.map((r) => normaliseQifDate(r.fields.D ?? ''))).filter(Boolean);
   const { order, ambiguous } = detectOrder(dates);
   const notes: string[] = [];
   if (ambiguous && order === 'DMY') notes.push('QIF dates were ambiguous; read as day/month/year (UK). Check a few dates in the review.');
 
-  const txs: ExtractedTransaction[] = [];
-  for (const r of records) {
-    const date = parseFlexibleDate(normaliseQifDate(r.fields.D ?? ''), order);
-    const amount = parseAmount(r.fields.T ?? r.fields.U);
-    if (!date || amount === null) {
-      notes.push(`Record ${r.index + 1}: no readable date or amount; skipped`);
-      continue;
-    }
-    const payee = r.fields.P;
-    const memo = r.fields.M;
-    const description = payee && memo && !payee.toLowerCase().includes(memo.toLowerCase()) ? `${payee} · ${memo}` : (payee ?? memo ?? '(no description)');
-    txs.push({
-      date,
-      description,
-      amount,
-      balanceAfter: null,
-      category: null,
-      payee: payee ?? null,
-      pending: false,
-      currency: 'GBP',
-      originalAmount: null,
-      originalCurrency: null,
-      transactionDate: null,
-      time: null,
-      sourceId: null,
-      type: null,
-      reference: r.fields.N ?? null,
-      counterpartyName: null,
-      merchantLocation: null,
-      cardLast4: null,
-      bankCategory: r.fields.L ?? null,
-      fee: null,
-      exchangeRate: null,
-      raw: r.fields,
-      attributes: null,
-      merchant: null,
-      row: r.index,
-      uncertain: null,
-    });
-  }
-  txs.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  const accountType: AccountType = /ccard/i.test(type) ? 'credit_card' : /invst/i.test(type) ? 'gia' : 'current';
-  if (/invst/i.test(type)) notes.push('Investment QIF files are imported as cash movements only.');
-  return ExtractionSchema.parse({
-    documentType: accountType === 'credit_card' ? 'credit_card_statement' : 'bank_statement',
-    accounts: [
-      {
-        accountType,
+  const read = listed.map((section) => {
+    const txs: ExtractedTransaction[] = [];
+    for (const r of section.records) {
+      const date = parseFlexibleDate(normaliseQifDate(r.fields.D ?? ''), order);
+      const amount = parseAmount(r.fields.T ?? r.fields.U);
+      if (!date || amount === null) {
+        notes.push(`Record ${r.index + 1}: no readable date or amount; skipped`);
+        continue;
+      }
+      const payee = r.fields.P;
+      const memo = r.fields.M;
+      const description = payee && memo && !payee.toLowerCase().includes(memo.toLowerCase()) ? `${payee} · ${memo}` : (payee ?? memo ?? '(no description)');
+      txs.push({
+        date,
+        description,
+        amount,
+        balanceAfter: null,
+        category: null,
+        payee: payee ?? null,
+        pending: false,
         currency: 'GBP',
-        periodStart: txs[0]?.date ?? null,
-        periodEnd: txs[txs.length - 1]?.date ?? null,
-        transactions: txs,
-      },
-    ],
+        originalAmount: null,
+        originalCurrency: null,
+        transactionDate: null,
+        time: null,
+        sourceId: null,
+        type: null,
+        reference: r.fields.N ?? null,
+        counterpartyName: null,
+        merchantLocation: null,
+        cardLast4: null,
+        bankCategory: r.fields.L ?? null,
+        fee: null,
+        exchangeRate: null,
+        raw: r.fields,
+        attributes: null,
+        merchant: null,
+        row: r.index,
+        uncertain: null,
+      });
+    }
+    txs.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    return {
+      accountName: section.name,
+      accountType: qifAccountType(section.type),
+      currency: 'GBP',
+      periodStart: txs[0]?.date ?? null,
+      periodEnd: txs[txs.length - 1]?.date ?? null,
+      transactions: txs,
+    };
+  });
+  // One whose rows could all not be read is left out too, once they are in the notes.
+  const withRows = read.filter((a) => a.transactions.length);
+  const accounts = withRows.length ? withRows : read.slice(0, 1);
+  if (accounts.some((a) => a.accountType === 'gia')) notes.push('Investment QIF files are imported as cash movements only.');
+  return ExtractionSchema.parse({
+    documentType: accounts.every((a) => a.accountType === 'credit_card') ? 'credit_card_statement' : 'bank_statement',
+    accounts,
     notes,
     confidence: ambiguous ? 'medium' : 'high',
   });

@@ -375,6 +375,99 @@ describe('OFX, QIF, Santander TXT', () => {
     expect(ex.notes).toContain('Record 2: no readable date or amount; skipped');
   });
 
+  it('keeps each account of a QIF file apart, and takes no list for transactions', () => {
+    const ex = parseQif(decodeText(fixture('several-accounts.qif')));
+    expect(ex.accounts.map((a) => [a.accountName, a.accountType, a.periodStart, a.periodEnd, simple(a.transactions)])).toEqual([
+      ['Everyday', 'current', '2026-09-01', '2026-09-14', [['2026-09-01', -12.34, 'EXAMPLE SHOP'], ['2026-09-14', 2000, 'EXAMPLE LTD']]],
+      ['Example Card', 'credit_card', '2026-09-03', '2026-09-03', [['2026-09-03', -7, 'EXAMPLE CAFE']]],
+    ]);
+    expect(ex.documentType).toBe('bank_statement');
+    expect(ex.notes).toEqual([]);
+  });
+
+  it('keeps accounts apart that a QIF file tells only by their type, and joins one written in two parts', () => {
+    const row = (day: string, amount: string) => `D${day}/09/2026\nT${amount}\nPEXAMPLE\n^\n`;
+    const ex = parseQif(`!Type:Bank\n${row('01', '-1.00')}!Type:CCard\n${row('02', '-2.00')}!Type:Bank\n${row('15', '-3.00')}`);
+    expect(ex.accounts.map((a) => [a.accountType, a.transactions.map((t) => t.amount)])).toEqual([['current', [-1, -3]], ['credit_card', [-2]]]);
+  });
+
+  it('reads a QIF file with no header, no last mark or no transactions as one account', () => {
+    expect(parseQif('D13/09/2026\nT-1.00\nPEXAMPLE\n').accounts.map((a) => [a.accountType, a.transactions.length])).toEqual([['current', 1]]);
+    expect(parseQif('!Account\nNExample Card\nTCCard\n^\nD13/09/2026\nT-1.00\nPEXAMPLE\n^\n').accounts.map((a) => [a.accountName, a.accountType, a.transactions.length])).toEqual([['Example Card', 'credit_card', 1]]);
+    expect(parseQif('!Type:CCard\n').accounts.map((a) => [a.accountType, a.transactions.length])).toEqual([['credit_card', 0]]);
+  });
+
+  describe('which account of a QIF file a row is in', () => {
+    const list = '!Option:AutoSwitch\n!Account\nNEveryday\nTBank\n^\nNExample Card\nTCCard\n^\n';
+    const row = (amount: string, more = '') => `D13/09/2026\nT${amount}\nPEXAMPLE\n${more}^\n`;
+    const read = (text: string) => parseQif(text).accounts.map((a) => [a.accountName, a.accountType, a.transactions.map((t) => t.amount)]);
+
+    it('tells other assets from other liabilities', () => {
+      expect(read(`!Type:Oth A\n${row('500.00')}!Type:Oth L\n${row('-200.00')}`)).toEqual([[null, 'current', [500]], [null, 'current', [-200]]]);
+    });
+
+    it.each(['N1042\nTBAD_AMOUNT\n^\n', 'D14/09/2026\nN1042\nTBAD_AMOUNT\n^\n'])('takes no unreadable row for an account, where there is no !Type (%j)', (bad) => {
+      const ex = parseQif(`!Account\nNExample Card\nTCCard\n^\n${row('-1.00')}${bad}${row('-2.00')}`);
+      expect(ex.accounts.map((a) => [a.accountName, a.accountType, a.transactions.map((t) => t.amount)])).toEqual([['Example Card', 'credit_card', [-1, -2]]]);
+      expect(ex.notes).toContain('Record 3: no readable date or amount; skipped');
+    });
+
+    it('takes an unreadable first row with a date for a row too', () => {
+      const ex = parseQif(`!Account\nNExample Card\nTCCard\n^\nD13/09/2026\nTBAD_AMOUNT\n^\n${row('-2.00')}`);
+      expect(ex.accounts.map((a) => [a.accountName, a.transactions.map((t) => t.amount)])).toEqual([['Example Card', [-2]]]);
+      expect(ex.notes).toContain('Record 2: no readable date or amount; skipped');
+    });
+
+    it.each(['!Clear:AutoSwitch\n', ''])('gives rows no name from the list of accounts before them (%j)', (clear) => {
+      expect(read(`${list}${clear}!Type:Bank\n${row('-1.00')}`)).toEqual([[null, 'current', [-1]]]);
+    });
+
+    it('gives an account’s name to its own type only', () => {
+      const account = '!Account\nNEveryday\nTBank\n^\n';
+      expect(read(`${account}!Type:Bank\n${row('-1.00')}!Type:CCard\n${row('-2.00')}`)).toEqual([['Everyday', 'current', [-1]], [null, 'credit_card', [-2]]]);
+      expect(read(`${account}${row('-1.00')}!Type:CCard\n${row('-2.00')}`)).toEqual([['Everyday', 'current', [-1]], [null, 'credit_card', [-2]]]);
+      // The same type again, or a list between the two, is still that account.
+      expect(read(`${account}!Type:Cat\nNGroceries\n^\n!Type:Bank\n${row('-1.00')}!Type:Bank\n${row('-3.00')}`)).toEqual([['Everyday', 'current', [-1, -3]]]);
+    });
+
+    it.each(['D2026-01-01', 'D01/09/2026'])('takes an account described by a date for an account (%s)', (description) => {
+      const ex = parseQif(`!Account\nNMain Bank\n${description}\nTBank\n^\nNExample Card\n${description}\nTCCard\n^\n!Account\nNMain Bank\n${description}\nTBank\n^\n!Type:Bank\n${row('-10.00')}`);
+      expect(ex.accounts.map((a) => [a.accountName, a.accountType, a.transactions.map((t) => t.amount)])).toEqual([['Main Bank', 'current', [-10]]]);
+      expect(ex.notes.filter((n) => n.startsWith('Record'))).toEqual([]);
+    });
+
+    it.each(['Dnot-a-date\nTBAD_AMOUNT\nN1042\nPEXAMPLE\n', 'N1042\nTBAD_AMOUNT\n', 'D14/09/2026\nN1042\n', 'N1042\nMEXAMPLE\n'])('takes no unreadable first row for an account (%j)', (bad) => {
+      const ex = parseQif(`!Account\nNExample Card\nTCCard\n^\n${bad}^\n${row('-2.00')}`);
+      expect(ex.accounts.map((a) => [a.accountName, a.accountType, a.transactions.map((t) => t.amount)])).toEqual([['Example Card', 'credit_card', [-2]]]);
+      expect(ex.notes).toContain('Record 2: no readable date or amount; skipped');
+    });
+
+    it('gives an account’s name to no rows of another type, even the next ones', () => {
+      const after = (type: string, header: string) => read(`!Account\nNExample\n${type}^\n!Type:${header}\n${row('-2.00')}`)[0]!.slice(0, 2);
+      expect(after('TBank\n', 'CCard')).toEqual([null, 'credit_card']);
+      expect(after('TOth A\n', 'Oth L')).toEqual([null, 'current']);
+      // No type of its own, one no program is known to use, and the kinds of account whose rows are all “Invst”.
+      expect(after('', 'CCard')).toEqual(['Example', 'credit_card']);
+      expect(after('TSavings\n', 'Bank')).toEqual(['Example', 'current']);
+      for (const kind of ['Invst', 'Port', '401(k)/403(b)']) expect(after(`T${kind}\n`, 'Invst')).toEqual(['Example', 'gia']);
+    });
+
+    it('leaves out an account with no readable row, and still says the row was skipped', () => {
+      const ex = parseQif(`!Account\nNEmpty Card\nTCCard\n^\n!Type:CCard\nDnot-a-date\nTBAD\n^\n!Account\nNEveryday\nTBank\n^\n!Type:Bank\n${row('-1.00')}`);
+      expect(ex.accounts.map((a) => a.accountName)).toEqual(['Everyday']);
+      expect(ex.documentType).toBe('bank_statement');
+      expect(ex.notes).toContain('Record 2: no readable date or amount; skipped');
+      const invst = parseQif(`!Type:Invst\nDnot-a-date\nTBAD\n^\n!Type:CCard\n${row('-1.00')}`);
+      expect(invst.documentType).toBe('credit_card_statement');
+      expect(invst.notes).not.toContain('Investment QIF files are imported as cash movements only.');
+      expect(read('!Type:CCard\nDnot-a-date\nTBAD\n^\n!Type:Bank\nDnot-a-date\nTBAD\n^\n')).toEqual([[null, 'credit_card', []]]);
+    });
+
+    it('keeps the name and type of an account with nothing in it', () => {
+      expect(read('!Account\nNEmpty Card\nTCCard\n^\n')).toEqual([['Empty Card', 'credit_card', []]]);
+    });
+  });
+
   it('parses the Santander text export', () => {
     const bytes = fixture('santander.txt');
     expect(detectKind('santander.txt', bytes)).toBe('santander-txt');

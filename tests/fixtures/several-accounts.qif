@@ -1,0 +1,37 @@
+!Option:AutoSwitch
+!Account
+NEveryday
+DUsed for bills
+TBank
+^
+NExample Card
+TCCard
+^
+!Clear:AutoSwitch
+!Type:Cat
+NGroceries
+DFood and drink
+E
+^
+!Account
+NEveryday
+TBank
+^
+!Type:Bank
+D01/09/2026
+T-12.34
+PEXAMPLE SHOP
+^
+D14/09/2026
+T2,000.00
+PEXAMPLE LTD
+^
+!Account
+NExample Card
+TCCard
+^
+!Type:CCard
+D03/09/2026
+T-7.00
+PEXAMPLE CAFE
+^
