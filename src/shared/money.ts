@@ -109,6 +109,28 @@ export function isMoney(amount: number): boolean {
 
 const AMOUNT_NOISE = /[£$€¥\s\u00a0\u202f']|GBP|USD|EUR/gi;
 
+/** The mark of a currency, before an amount or after it: "$", "US$", "€", "USD". */
+const MARK = '(?:[A-Z]{0,3}[£$€¥]|[A-Z]{3})';
+const [MARK_BEFORE, MARK_AFTER] = [new RegExp(`^${MARK}\\s*(?=[-(.\\d])`), new RegExp(`(?<=[\\d.)])\\s*${MARK}$`)];
+
+/**
+ * A number to whatever precision an export prints it, with the mark of its currency or without (US$150, -€10,
+ * 150 USD), and below nothing when it is in brackets: ($150). Undefined for a blank or anything else that is
+ * not one number: a space is only ever beside the mark, so "1 2" is never 12.
+ */
+export function printedNumber(input: string | number | null | undefined): number | undefined {
+  const s = String(input ?? '').trim().replace(/[−‒–—]/g, '-').replace(MARK_BEFORE, '').replace(MARK_AFTER, '');
+  const minus = s.startsWith('-');
+  const bare = (minus ? s.slice(1).trimStart() : s).replace(MARK_BEFORE, '');
+  const inner = /^\(([^()]*)\)$/.exec(bare)?.[1];
+  if (inner !== undefined) {
+    const n = printedNumber(inner);
+    return n === undefined ? undefined : -Math.abs(n);
+  }
+  const digits = (minus ? `-${bare}` : bare).replace(/,(?=\d{3}(?:\D|$))/g, '');
+  return /^-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?$/i.test(digits) ? Number(digits) : undefined;
+}
+
 /**
  * Parse an amount as it appears in bank exports and statements. Handles currency symbols and codes,
  * thousands separators, unicode minus, trailing minus, parentheses for negatives and CR/DR markers.

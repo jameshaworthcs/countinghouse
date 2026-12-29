@@ -12,7 +12,7 @@ import type { TaxYear } from '../../shared/uk';
 import { shortHash } from '../fsutil';
 import type { Store } from '../store';
 import { dividendsOf, incomeRecords, interestBox, interestOf, type Records } from './allowances';
-import { dividendBoxes, foreignDividends } from './foreign-dividends';
+import { dividendBoxes, foreignDividends, type TaxTaken } from './foreign-dividends';
 import { FX_RULES, fxBookOf, mergeRates, ratesUsed, unconverted, type RateUsed } from './fx';
 import { childBenefitOf } from './child-benefit';
 import { employerYears, isPayslipFigure, jobSlug } from './sources';
@@ -40,6 +40,8 @@ export interface TaxCurrencyItem {
 }
 
 type Entries = Record<string, ReturnEntry>;
+/** Rows and documents, and tax that is in a currency of its own. */
+type Amounts = Partial<Pick<Records, 'rows'>> & { figures?: readonly (Figure | TaxTaken)[] };
 
 /**
  * The rates a year's figures rest on. `set` names every rate of that currency and kind the year's records
@@ -62,7 +64,7 @@ export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = stor
   /** Every rate the year's records use, whether or not a figure of yours settles what it is of. */
   const inUse: RateUsed[] = [];
   /** `counted` and `left` are told apart by the working when it says so; else by whether each has a rate. */
-  const add = (item: Pick<TaxCurrencyItem, 'id' | 'what' | 'settle'> & { many?: boolean; group?: CurrencyGroup; notice?: boolean; statedBy?: string[]; settled: boolean }, of: Partial<Records>, left: Partial<Records> = of) => {
+  const add = (item: Pick<TaxCurrencyItem, 'id' | 'what' | 'settle'> & { many?: boolean; group?: CurrencyGroup; notice?: boolean; statedBy?: string[]; settled: boolean }, of: Amounts, left: Amounts = of) => {
     const rates = ratesUsed(store, of.rows ?? [], of.figures ?? []);
     inUse.push(...rates);
     if (item.settled) return;
@@ -98,14 +100,15 @@ export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = stor
   const inBox4 = dividends.counted.filter((_, i) => !foreign.split.has(dividends.lines[i]!));
   add(
     { id: 'dividends', what: 'Dividends', many: true, settle: 'enter the year’s UK dividends in pounds in TR 3 box 4 (or None, once they are in box 5)', settled: boxes.uk.settled },
-    { rows: [...inBox4.flatMap((c) => c.rows), ...[...foreign.split.values()].flatMap((x) => x.uk)], figures: inBox4.flatMap((c) => c.figures) },
+    { rows: [...inBox4.flatMap((c) => c.rows), ...[...foreign.split.values()].flatMap((x) => x.uk)], figures: [...inBox4.flatMap((c) => c.figures), ...foreign.box4.taxed] },
     foreign.box4.left,
   );
+  // Column B has the tax in it, so rests on its rate too; box 6 is after it.
   for (const { row, settled, taxSettled } of boxes.countries) {
     const at = boxes.onIncomePage ? ['TR 3 box 6', 'TR 3 box 7'] : [`column B for ${row.country} on the Foreign page`, `column C for ${row.country} on the Foreign page`];
-    add({ id: `dividends:${row.country}`, what: `Dividends from ${row.country}`, many: true, settle: `enter them${boxes.onIncomePage ? '' : ', before the tax taken off,'} in pounds in ${at[0]}`, settled }, row.counted, row.left);
+    add({ id: `dividends:${row.country}`, what: `Dividends from ${row.country}`, many: true, settle: `enter them${boxes.onIncomePage ? '' : ', before the tax taken off,'} in pounds in ${at[0]}`, settled }, { ...row.counted, figures: [...row.counted.figures, ...(boxes.onIncomePage ? [] : row.taxed)] }, row.left);
     add({ id: `dividends-stated:${row.country}`, what: `Dividends from ${row.country}`, many: true, statedBy: row.stated.by, settle: `enter them, before the tax taken off, in pounds in ${at[0]}, and take them out of TR 3 box 4`, settled }, {}, { rows: row.stated.rows });
-    add({ id: `dividend-tax:${row.country}`, what: `Tax taken off dividends from ${row.country}`, group: 'other', settle: `enter it in pounds in ${at[1]}`, settled: taxSettled }, { rows: row.taxed }, { rows: row.leftTax });
+    add({ id: `dividend-tax:${row.country}`, what: `Tax taken off dividends from ${row.country}`, group: 'other', settle: `enter it in pounds in ${at[1]}`, settled: taxSettled }, { figures: row.taxed }, { figures: row.leftTax });
   }
 
   // ── Other income: your answer about each says what there was, or that there was none.

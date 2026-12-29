@@ -9,7 +9,7 @@
 
 import { ACCOUNT_TYPE_META, balanceModeOf } from './accounts';
 import { isISODate } from './dates';
-import { fromMinor, roundMoney, toMinor } from './money';
+import { fromMinor, printedNumber, roundMoney, toMinor } from './money';
 import { TradeSchema, type Account, type Trade, type TradeSide, type Transaction } from './schema';
 
 /** What of a row says it was a trade. */
@@ -26,8 +26,10 @@ function numberIn(v: unknown): number | undefined {
   return /^-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?$/i.test(s) ? Number(s) : undefined;
 }
 const textIn = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'number' && Number.isFinite(v) ? String(v) : undefined);
+/** A currency's code. Pence are GBX, "GBp" too: told by its case, before that is lost. */
 const currencyIn = (v: unknown): string | undefined => {
-  const s = textIn(v)?.toUpperCase();
+  const own = textIn(v);
+  const s = own === 'GBp' ? 'GBX' : own?.toUpperCase();
   return s && /^[A-Z]{3}$/.test(s) ? s : undefined;
 };
 /** A day as YYYY-MM-DD, or day first as UK documents print it (4/9/2026, 04-09-26). */
@@ -53,18 +55,20 @@ function finish(parts: Parts & { side: TradeSide }): Trade | undefined {
 
 // ─── Trading 212's exports ───────────────────────────────────────────────────────────────────────
 
-/** Its columns by name, whatever their case, and with the currency in the name as older exports have it ("Total (GBP)"). */
+/** Its columns by name, whatever their case or spacing, and with the currency in the name as older exports have it ("Total (GBP)"). */
 function columnsOf(raw: Record<string, string>) {
   const by = new Map<string, { value: string; currency?: string }>();
-  for (const [k, value] of Object.entries(raw)) {
-    const own = /^(.*\S)\s*\(([A-Z]{3})\)$/.exec(k.trim());
-    by.set(k.trim().toLowerCase(), { value });
-    if (own) by.set(own[1]!.toLowerCase(), { value, currency: own[2]! });
+  for (const [printed, value] of Object.entries(raw)) {
+    const k = printed.trim().replace(/\s+/g, ' ');
+    const own = /^(.*\S)\s*\(([A-Z]{3}|GB[px])\)$/.exec(k);
+    by.set(k.toLowerCase(), { value });
+    if (own) by.set(own[1]!.toLowerCase(), { value, currency: currencyIn(own[2])! });
   }
   const at = (name: string) => by.get(name.toLowerCase());
   return {
     text: (name: string) => textIn(at(name)?.value),
-    number: (name: string) => numberIn(at(name)?.value),
+    /** A number, with any mark of its currency left out: what it is in has a column of its own. */
+    number: (name: string) => printedNumber(at(name)?.value),
     /** What a column of money is in: its "Currency (…)" column, else the currency in its name. */
     currency: (name: string) => currencyIn(at(`Currency (${name})`)?.value) ?? at(name)?.currency,
   };
@@ -109,12 +113,13 @@ const FAR = 0.1;
  * tax off already: a rate read the wrong way round can come near the money by the one when the right rate comes to
  * it by the other, so the nearest of them all is taken, never the first that is near. When tax was withheld in a
  * currency the row gives no rate for (`taxUnknown`), the money falls short by an amount not known, which can make
- * the wrong way look right: it tells pence from pounds and nothing more, and the usual way stands.
+ * the wrong way look right: it tells pence from pounds and nothing more, and the usual way stands. A dividend
+ * with no units or price has nothing to tell the ways apart by, so it has none: its tax would be turned the wrong way.
  */
 function ownRate(side: TradeSide, printed: number | undefined, pence: 'pounds' | 'abroad' | undefined, off: ((rate: number) => number) | undefined, taxUnknown: boolean): number | undefined {
   // Pence are always a hundredth of a pound, whatever is printed beside them.
   if (pence === 'pounds') return !off || taxUnknown || off(0.01) <= FAR ? 0.01 : undefined;
-  if (!printed || printed <= 0) return undefined;
+  if (!printed || printed <= 0 || (side === 'dividend' && !off)) return undefined;
   const usual = side === 'dividend' ? [printed, 1 / printed] : [1 / printed, printed];
   const read = taxUnknown ? usual.slice(0, 1) : usual;
   const ways = pence ? [...read, ...read.map((r) => r / 100)] : read;
@@ -174,6 +179,34 @@ function fromTrading212(t: TradeRow, raw: Record<string, string>): Trade | undef
     tax: tax ? fromMinor(tax) : undefined,
     fxRate,
   });
+}
+
+/**
+ * The tax a platform's export says was taken off a dividend, in the currency it is given in, and that
+ * currency's worth in the row's own where the row says (`rate`): Trading 212 by the trade's rate, whichever
+ * way round it printed it, once its units at their price have borne that out, and only when the share is priced
+ * in the tax's currency, as the rate is the price's; Freetrade, which gives the tax and what was left of the
+ * dividend in the share's own currency, by what that came to when it was paid in. Pence are given as pounds.
+ * Undefined when the row gives none.
+ */
+export function taxWithheld(t: TradeRow): { amount: number; currency: string; rate?: number } | undefined {
+  if (!t.raw || typeof t.raw !== 'object') return undefined;
+  const col = columnsOf(t.raw);
+  const inPounds = (amount: number, currency: string) => (currency === 'GBX' ? { amount: amount / 100, currency: 'GBP' } : { amount, currency });
+  const freetrade = Math.abs(col.number('Dividend Withheld Tax Amount') ?? 0);
+  if (freetrade) {
+    const left = Math.abs(col.number('Dividend Net Distribution Amount') ?? 0);
+    const currency = currencyIn(col.text('Instrument Currency')) ?? t.currency;
+    return left && t.amount ? { amount: freetrade, currency, rate: Math.abs(t.amount) / left } : inPounds(freetrade, currency);
+  }
+  const amount = Math.abs(col.number('Withholding tax') ?? 0);
+  if (!amount) return undefined;
+  const currency = col.currency('Withholding tax') ?? t.currency;
+  if (currency === t.currency || currency === 'GBP' || currency === 'GBX') return inPounds(amount, currency);
+  const trade = tradeOf(t);
+  // One kept with no units or price beside it was never held against the money.
+  const rate = trade?.priceCurrency === currency && trade.units && trade.unitPrice ? trade.fxRate : undefined;
+  return { amount, currency, ...(rate ? { rate } : {}) };
 }
 
 // ─── What a reader kept of a statement's columns ─────────────────────────────────────────────────

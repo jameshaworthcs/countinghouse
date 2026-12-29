@@ -45,7 +45,7 @@ const dividendTx = (i: number, date: string, amount: number, isin: string, whtUs
   description: `Dividend (Dividend) · Example Co ${i}`,
   category: 'investment-income',
   categorisedBy: 'user',
-  raw: { Action: 'Dividend (Dividend)', ISIN: isin, 'Withholding tax': String(whtUsd), 'Currency (Withholding tax)': 'USD', 'Exchange rate': '0.80', Total: String(amount) },
+  raw: { Action: 'Dividend (Dividend)', ISIN: isin, 'No. of shares': '1', 'Price / share': String(amount / 0.8 + whtUsd), 'Currency (Price / share)': 'USD', 'Withholding tax': String(whtUsd), 'Currency (Withholding tax)': 'USD', 'Exchange rate': '0.80', Total: String(amount) },
   source: {},
 });
 

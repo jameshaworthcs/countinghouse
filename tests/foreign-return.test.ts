@@ -8,6 +8,7 @@ import path from 'node:path';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { allowances, dividendsOf, interestOf, otherIncomeOf } from '../src/server/analytics/allowances';
+import { grossOf } from '../src/server/analytics/foreign-dividends';
 import { selfAssessment, selfAssessmentAlerts } from '../src/server/analytics/selfassessment';
 import { taxReturn } from '../src/server/analytics/taxreturn';
 import { createApp, type App } from '../src/server/app';
@@ -15,7 +16,8 @@ import { markFigures } from '../src/server/ask-figures';
 import { loadConfig } from '../src/server/config';
 import type { Store } from '../src/server/store';
 import { isIsin } from '../src/shared/isin';
-import type { Account, Figure, ReturnEntry, Transaction } from '../src/shared/schema';
+import { ResearchSchema, type Account, type Figure, type ReturnEntry, type Transaction } from '../src/shared/schema';
+import { readTrade } from '../src/shared/trades';
 import { parseTaxYear } from '../src/shared/uk';
 
 const stamp = '2026-01-01T00:00:00+00:00';
@@ -1037,5 +1039,185 @@ describe('a period statement that prints an ISIN still defers to its payment’s
     expect(box('TR3:4')).toMatchObject({ state: 'nil', value: null });
     await put('SA106:USA:B', 600);
     expect(ret().readiness.ready).toBe(true);
+  });
+});
+
+describe('the tax taken off a platform’s dividends', () => {
+  const paidIn = (amount: number, raw: Record<string, string>, description = 'Dividend (Dividend) · Example Widgets') => tx('platform', '2025-07-01', amount, { category: 'investment-income', description, raw: { ISIN: 'US0000000002', ...raw } });
+  const trading212 = (amount: number, raw: Record<string, string>) => paidIn(amount, { Action: 'Dividend (Dividend)', ...raw });
+  const freetrade = (amount: number, raw: Record<string, string>) => paidIn(amount, { Type: 'DIVIDEND', 'Account Currency': 'GBP', 'Total Amount': String(amount), ...raw }, 'Dividend · Example Widgets');
+  /** Columns B and C of the Foreign page. */
+  const columns = () => [box('SA106:USA:B')?.value, box('SA106:USA:C')?.value];
+
+  // $1,000 less $150 is $850: £680 at $1.25 to the pound, printed as 0.80 or as 1.25.
+  it.each(['0.80', '1.25'])('takes a rate printed as %s the way round that comes to the money', async (printed) => {
+    await store.addTransactions([trading212(680, { 'No. of shares': '1000', 'Price / share': '1', 'Currency (Price / share)': 'USD', 'Withholding tax': '150', 'Currency (Withholding tax)': 'USD', 'Exchange rate': printed })], 'test');
+    expect(columns()).toEqual([800, 120]);
+  });
+
+  it('reads tax in pence, and an amount with a comma in it', async () => {
+    await store.addTransactions([trading212(8500, { 'Withholding tax': '150,000.00', 'Currency (Withholding tax)': 'GBX', 'Exchange rate': 'Not available' })], 'test');
+    expect(columns()).toEqual([10_000, 1500]);
+  });
+
+  it('takes the rate for the day when the payment has none, and says so when there is none', async () => {
+    await store.addTransactions([trading212(680, { 'Withholding tax': '150', 'Currency (Withholding tax)': 'USD', 'Exchange rate': 'Not available' })], 'test');
+    expect(box('SA106:USA:B')).toMatchObject({ state: 'check', value: 680, check: expect.stringContaining('US$150.00') as string });
+    await rate(0.8);
+    expect(columns()).toEqual([800, 120]);
+    expect(box('SA106:USA:B')?.check).toBeUndefined();
+  });
+
+  it('counts what Freetrade says was withheld, in the currency the money came in', async () => {
+    // $1,000 less $150 is $850, paid in as £680.
+    await store.addTransactions([freetrade(680, { 'Instrument Currency': 'USD', 'Dividend Gross Distribution Amount': '1000.00', 'Dividend Net Distribution Amount': '850.00', 'Dividend Withheld Tax Amount': '150.00' })], 'test');
+    expect(columns()).toEqual([800, 120]);
+  });
+
+  /** One payment in pounds: the dividend before tax, and the tax. */
+  const gross = (t: Transaction) => {
+    const { pounds, taxPounds, taxLeft } = grossOf(store, t, store.account('platform')!);
+    return { gross: pounds / 100, tax: taxPounds / 100, ...(taxLeft ? { taxLeft } : {}) };
+  };
+
+  // A share in euros, with tax withheld in dollars: the rate printed is the euro's, whichever way round.
+  it.each(['0.9', '1.1111'])('never turns tax into pounds at the rate of a share in another currency (%s)', async (printed) => {
+    const euros = (amount: number, units: string, tax: string) => trading212(amount, { 'No. of shares': units, 'Price / share': '1', 'Currency (Price / share)': 'EUR', 'Withholding tax': tax, 'Currency (Withholding tax)': 'USD', 'Exchange rate': printed });
+    const one = euros(6.8, '10', '1.50');
+    expect(gross(one)).toEqual({ gross: 6.8, tax: 0, taxLeft: { amount: 1.5, currency: 'USD' } });
+    await store.addTransactions([euros(680, '1000', '150')], 'test');
+    expect(box('SA106:USA:B')).toMatchObject({ state: 'check', value: 680, check: expect.stringContaining('US$150.00') as string });
+    await rate(0.8);
+    expect(gross(one)).toEqual({ gross: 8, tax: 1.2 });
+    expect(columns()).toEqual([800, 120]);
+    expect(box('SA106:USA:B')?.check).toBeUndefined();
+  });
+
+  // 30p withheld from £2.00.
+  it.each([['GBp', '30'], ['GBX', '30'], ['GBx', '30'], ['GBP', '0.30']])('reads tax in %s as what it is, on either platform’s list', (currency, tax) => {
+    expect(gross(freetrade(1.7, { 'Instrument Currency': currency, 'Dividend Withheld Tax Amount': tax }))).toEqual({ gross: 2, tax: 0.3 });
+    expect(gross(trading212(1.7, { 'Withholding tax': tax, 'Currency (Withholding tax)': currency }))).toEqual({ gross: 2, tax: 0.3 });
+    expect(gross(trading212(1.7, { [`Withholding tax (${currency})`]: tax }))).toEqual({ gross: 2, tax: 0.3 });
+  });
+
+  it.each([['$1.50', '8.50'], ['$1.50', '$8.50'], ['-$1.50', '$ 8.50'], ['€1.50', '€8.50'], ['£1.50', '8.50'], ['1.50', '8.50']])('reads Freetrade’s tax printed as %s, with %s left', (tax, left) => {
+    expect(gross(freetrade(6.8, { 'Instrument Currency': 'USD', 'Dividend Net Distribution Amount': left, 'Dividend Withheld Tax Amount': tax }))).toEqual({ gross: 8, tax: 1.2 });
+  });
+
+  it('reads Trading 212’s amounts with a currency sign, and the rate the right way round by them', () => {
+    expect(gross(trading212(6.8, { 'No. of shares': '10', 'Price / share': '$1.00', 'Currency (Price / share)': 'USD', 'Withholding tax': '$1.50', 'Currency (Withholding tax)': 'USD', 'Exchange rate': '1.25' }))).toEqual({ gross: 8, tax: 1.2 });
+  });
+
+  // As it was once kept, in dollars, and as it is kept in pounds.
+  it.each([1.5, 1.2])('takes the tax from Freetrade’s own columns, once, with %s kept beside them', (kept) => {
+    const row = freetrade(6.8, { 'Instrument Currency': 'USD', 'Dividend Net Distribution Amount': '8.50', 'Dividend Withheld Tax Amount': '1.50' });
+    expect(gross({ ...row, attributes: { tradeType: 'dividend', taxWithheld: kept } })).toEqual({ gross: 8, tax: 1.2 });
+  });
+
+  /** The currencies a return asks you to check the exchange rate of. */
+  const asked = () => ret().questions.flatMap((q) => (q.key.startsWith('q:exchange-rate') ? [q.key.split(':')[2]] : []));
+  const noRate = (amount: number, tax: string, currency = 'USD') => trading212(amount, { 'Withholding tax': tax, 'Currency (Withholding tax)': currency, 'Exchange rate': 'Not available' });
+
+  it.each([[490, '50', 530, 40], [400, '150', 520, 120]])('£%d with US$%s of tax and no rate for it is not known to be within £500', async (paid, tax, gross, inPounds) => {
+    await store.addTransactions([noRate(paid, tax)], 'test');
+    expect(box('TR3:6')).toBeUndefined();
+    expect(box('SA106:USA:B')).toMatchObject({ state: 'check', value: paid, check: expect.stringContaining(`US$${tax}.00`) as string });
+    expect(box('SA106:USA:C')).toMatchObject({ state: 'check', value: null, check: expect.stringContaining(`US$${tax}.00`) as string });
+    expect(leftOut()).toEqual(['dividend-tax:USA']);
+    // A nil is no answer to tax that was taken.
+    expect(await send('SA106:USA:C', null)).toBe(400);
+    await rate(0.8);
+    expect(columns()).toEqual([gross, inPounds]);
+    expect(leftOut()).toEqual([]);
+  });
+
+  it('is settled by your own figures in columns B and C', async () => {
+    await store.addTransactions([noRate(490, '50')], 'test');
+    await put('SA106:USA:C', 40);
+    expect(leftOut()).toEqual([]);
+    expect(ret().readiness.blockers.map((b) => b.key)).toContain('SA106:USA:B');
+    await put('SA106:USA:B', 530);
+    expect(ret().readiness.blockers.map((b) => b.key)).not.toContain('SA106:USA:B');
+    expect(columns()).toEqual([530, 40]);
+  });
+
+  it('says tax with no rate beside box 4 when the company is a UK one', async () => {
+    await store.addTransactions([noRate(400, '10'), { ...noRate(300, '150'), raw: { ...noRate(300, '150').raw, ISIN: 'GB0000000009' } }], 'test');
+    expect(box('TR3:6')).toBeUndefined();
+    expect(box('TR3:4')).toMatchObject({ state: 'check', value: 300, check: expect.stringContaining('US$150.00') as string });
+    await rate(0.8);
+    expect(box('TR3:4')).toMatchObject({ state: 'records', value: 420 });
+    await put('SA106:USA:B', 408);
+    await put('SA106:USA:C', 8);
+    expect(asked()).toEqual(['USD']);
+  });
+
+  // 1.25 dollars to the pound: £120, never £187.50.
+  it.each<Record<string, string>>([{}, { 'Currency (Price / share)': 'USD' }, { 'No. of shares': '1000', 'Currency (Price / share)': 'USD' }, { 'Price / share': '1', 'Currency (Price / share)': 'USD' }])('never takes a printed rate with nothing to say which way round it is (%j)', async (raw) => {
+    const row = trading212(680, { 'Withholding tax': '150', 'Currency (Withholding tax)': 'USD', 'Exchange rate': '1.25', ...raw });
+    expect(readTrade({ ...row, currency: 'GBP' })?.fxRate).toBeUndefined();
+    expect(grossOf(store, row, store.account('platform')!).taxLeft).toEqual({ amount: 150, currency: 'USD' });
+    await rate(0.8);
+    // Nor one kept on the row before that was so.
+    const kept = { side: 'dividend' as const, isin: 'US0000000002', priceCurrency: 'USD', fxRate: 1.25 };
+    for (const t of [row, { ...row, trade: kept }]) expect(gross(t)).toEqual({ gross: 800, tax: 120 });
+    await store.addTransactions([row], 'test');
+    expect(columns()).toEqual([800, 120]);
+  });
+
+  describe('in a third currency, on an account with no rate', () => {
+    const euros = () => usd('broker', '2025-07-01', 850, { category: 'investment-income', description: 'Dividend · Example Widgets', raw: { Action: 'Dividend (Dividend)', ISIN: 'US0000000002', 'Withholding tax': '150', 'Currency (Withholding tax)': 'EUR', 'Exchange rate': 'Not available' } });
+
+    it('is in pounds when it has a rate itself, which is then to check', async () => {
+      await store.addTransactions([euros()], 'test');
+      await store.setSettings({ ...store.settings, fx: { EUR: 0.9 } });
+      expect(leftOut()).toEqual(['dividends:USA']);
+      expect(columns()).toEqual([null, 135]);
+      expect(asked()).toEqual(['EUR']);
+      await put('SA106:USA:C', 130);
+      await put('SA106:USA:B', 800);
+      expect(asked()).toEqual([]);
+    });
+
+    it('is left in its own currency when it has none', async () => {
+      await store.addTransactions([euros()], 'test');
+      expect(leftOut()).toEqual(['dividends:USA', 'dividend-tax:USA']);
+      expect(box('SA106:USA:B')).toMatchObject({ state: 'check', value: null, check: expect.stringMatching(/US\$850\.00.*€150\.00/) as string });
+      expect(box('SA106:USA:C')).toMatchObject({ state: 'check', value: null, check: '€150.00 in, broker: not in this box, as EUR has no exchange rate in Settings.' });
+      expect(await send('SA106:USA:C', null)).toBe(400);
+    });
+
+    it('is your share of it on a joint account', async () => {
+      await store.setAccounts([acct('broker', 'gia', 'USD', { ownershipShare: 0.5 })]);
+      await store.addTransactions([euros()], 'test');
+      await store.setSettings({ ...store.settings, fx: { EUR: 0.9 } });
+      expect(columns()).toEqual([null, 67.5]);
+    });
+  });
+
+  it('asks about the rate foreign tax was turned into pounds at, on an account in pounds', async () => {
+    await rate(0.8);
+    await store.addTransactions([noRate(680, '150')], 'test');
+    expect(asked()).toEqual(['USD']);
+    // Column B has the tax in it too, so each is settled by its own figure.
+    await put('SA106:USA:C', 120);
+    expect(asked()).toEqual(['USD']);
+    await put('SA106:USA:B', 800);
+    expect(asked()).toEqual([]);
+  });
+
+  it('asks about the published rate for the day the tax was taken', async () => {
+    const points = [{ date: '2025-07-01', rate: 0.8 }, { date: '2025-08-01', rate: 0.5 }];
+    await store.appendRecords('research', [ResearchSchema.parse({ id: `res_${hex()}`, kind: 'fx.rates', subject: { topic: 'fx:USD' }, asOf: '2026-01-01', sources: [{ title: 'Example published series' }], confidence: 'high', data: { base: 'USD', quote: 'GBP', points }, provenance: { setBy: 'agent' }, createdAt: stamp })], 'test');
+    await store.addTransactions([noRate(680, '150')], 'test');
+    expect(columns()).toEqual([800, 120]);
+    expect(ret().questions.find((q) => q.key.startsWith('q:exchange-rate'))).toMatchObject({ help: expect.stringContaining('(0.8)') as string });
+  });
+
+  it('asks about no rate for tax in pounds, or at the payment’s own rate', async () => {
+    await rate(0.8);
+    await store.addTransactions([noRate(680, '150', 'GBP'), trading212(680, { 'No. of shares': '1000', 'Price / share': '1', 'Currency (Price / share)': 'USD', 'Withholding tax': '150', 'Currency (Withholding tax)': 'USD', 'Exchange rate': '0.8' })], 'test');
+    expect(columns()).toEqual([1630, 270]);
+    expect(asked()).toEqual([]);
   });
 });

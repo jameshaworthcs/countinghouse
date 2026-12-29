@@ -2324,7 +2324,13 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
 - TR 3: box 2, interest outside ISAs and pensions; box 4, UK dividends.
 - **Foreign dividends on a platform**: each payment carrying an ISIN is split: GB ISINs are UK
   dividends (box 4); the rest go by country, the dividend being the credit plus the withholding tax
-  it records (converted at the payment's own exchange rate). Used only when the payments add up to
+  it records (`taxWithheld`). That is turned into the account's currency at the payment's own exchange rate,
+  whichever way round it was printed; on Freetrade's list, by what the rest of the dividend came to
+  (tax × paid in ÷ net distribution). The rate printed is for the currency the share is priced in, so tax in
+  another never takes it, and with no units or price to say which way round it was printed it is not used.
+  With no rate for the tax on the payment it takes the one for its day (§2), which the return then has you check
+  as it does any other, whatever currency the account is in. With none at all it is said beside columns B and C
+  (beside box 4 for a UK company's), never passed over, and the £500 below is not known to be met. Used only when the payments add up to
   the platform's statement for the year within 5p: whole, and in the account's own currency when the statement
   is in it, before anything is turned into pounds or shared, since rows rounded or at their own days' rates
   would no longer come to it. A statement they add up to in a currency with published rates counts by them, each
@@ -2343,7 +2349,8 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
     ISIN is its country's, whatever statement it is in, and its row is there for you to give columns B (with
     the tax: US$17,000 paid in after US$3,000 is US$20,000) and C in pounds. A statement its payments add up to
     is those payments; one they do not explain, and what has no ISIN, is left to box 4. Payments a statement
-    in pounds stands for are counted with it in box 4, and are said to be: B takes them out of there.
+    in pounds stands for are counted with it in box 4, and are said to be: B takes them out of there. Tax in a
+    third currency is in column C in pounds when that one has a rate, and is left out in its own when it has none.
   - A document to check is beside its own country's column B, and holds the return back there; a statement passed
     over for its payments, beside each box they are in.
   - While any dividend has no rate, or a foreign one is to check, the £500 is not known to be met: foreign

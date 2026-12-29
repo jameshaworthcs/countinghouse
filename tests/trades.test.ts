@@ -7,11 +7,12 @@ import os from 'node:os';
 import path from 'node:path';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { findProfile, parseWithProfile, readCsvRows } from '../src/server/ingest/csv';
 import { runMigrations } from '../src/server/migrations';
 import { FORMAT_VERSION, Store } from '../src/server/store';
 import { fromMinor, toMinor } from '../src/shared/money';
 import { TradeSchema, TransactionSchema, type Transaction } from '../src/shared/schema';
-import { holdsInvestments, readTrade, tradeOf, type TradeRow } from '../src/shared/trades';
+import { holdsInvestments, readTrade, taxWithheld, tradeOf, type TradeRow } from '../src/shared/trades';
 
 const row = (amount: number, extra: Partial<TradeRow> = {}): TradeRow => ({ amount, currency: 'GBP', description: 'A row', ...extra });
 const t212 = (amount: number, raw: Record<string, string>, extra: Partial<TradeRow> = {}): TradeRow => row(amount, { raw: { Total: String(Math.abs(amount)), 'Currency (Total)': 'GBP', ...raw }, ...extra });
@@ -21,6 +22,47 @@ const PENCE_BUY = { Action: 'Market buy', ISIN: 'GB00EXAMPLE1', Ticker: 'EXA', N
 const DOLLAR_BUY = { Action: 'Market buy', ISIN: 'US00EXAMPLE2', Ticker: 'EXUS', Name: 'Example Widgets Inc', 'No. of shares': '1.0000000000', 'Price / share': '40.0000000000', 'Currency (Price / share)': 'USD', 'Exchange rate': '1.25000000', 'Currency conversion fee': '0.05', 'Currency (Currency conversion fee)': 'GBP' };
 
 describe('a Trading 212 export row', () => {
+  it('reads GBp as pence, in a column of its own or in a column’s name', () => {
+    const pounds = readTrade(t212(-50.25, PENCE_BUY));
+    expect(readTrade(t212(-50.25, { ...PENCE_BUY, 'Currency (Price / share)': 'GBp' }))).toEqual(pounds);
+    const { 'Currency (Price / share)': _, 'Price / share': price, ...rest } = PENCE_BUY;
+    expect(readTrade(t212(-50.25, { ...rest, 'Price / share (GBp)': price }))).toEqual(pounds);
+    expect(readTrade(t212(-50.25, { ...PENCE_BUY, 'Price / share': '5', 'Currency (Price / share)': 'GBP' }))).toMatchObject({ priceCurrency: 'GBP', unitPrice: 5 });
+  });
+
+  it('reads an export whose amounts have a currency’s mark or brackets, and whose headers have a space too many', async () => {
+    const { rows } = readCsvRows(await readFile(path.join(import.meta.dirname, 'fixtures', 'trading212-withheld-tax.csv'), 'utf8'));
+    const paid = parseWithProfile(rows, findProfile(rows)!).extraction.accounts[0]!.transactions.map((t) => ({ ...t, currency: 'GBP' }) as TradeRow);
+    expect(paid.map((t) => [readTrade(t)?.unitPrice, readTrade(t)?.grossAmount, readTrade(t)?.tax, readTrade(t)?.fxRate])).toEqual([
+      [1, 800, 120, 0.8],
+      [1, 800, 120, 0.8],
+      [1, 50, 7.5, 0.5],
+      [1, 80, 8, 0.8],
+      [10, 100, 15, 0.01],
+      // With no price, nothing says which way round its rate is.
+      [undefined, undefined, undefined, undefined],
+      [undefined, 680, undefined, undefined],
+    ]);
+    expect(paid.map((t) => taxWithheld(t))).toEqual([
+      { amount: 150, currency: 'USD', rate: 0.8 },
+      { amount: 150, currency: 'USD', rate: 0.8 },
+      { amount: 15, currency: 'CAD', rate: 0.5 },
+      { amount: 10, currency: 'EUR', rate: 0.8 },
+      { amount: 15, currency: 'GBP' },
+      { amount: 150, currency: 'USD' },
+      // Two numbers in one cell are never made into one.
+      undefined,
+    ]);
+  });
+
+  it.each(['150', '$150', 'US$150', 'US$ 150.00', '-US$150', 'US$-150', '−$150', '(150)', '($150)', '(US$150)', '-(150)', '$(150)', '(-150)', '150 $', 'USD 150', '150 USD', ' 150 '])('reads tax printed as "%s"', (printed) => {
+    expect(taxWithheld(t212(680, { Action: 'Dividend (Dividend)', ISIN: 'US00EXAMPLE2', 'Withholding tax': printed, 'Currency (Withholding tax)': 'USD' }))).toEqual({ amount: 150, currency: 'USD' });
+  });
+
+  it.each(['1 2', '$1 2', '(1 2)', '1$2', '(150', '150)', 'US$', '()', 'Not available', '1,2', '--150', '((150))'])('reads no tax in "%s"', (printed) => {
+    expect(taxWithheld(t212(680, { Action: 'Dividend (Dividend)', ISIN: 'US00EXAMPLE2', 'Withholding tax': printed, 'Currency (Withholding tax)': 'USD' }))).toBeUndefined();
+  });
+
   it('a purchase priced in pence, with stamp duty', () => {
     expect(readTrade(t212(-50.25, PENCE_BUY))).toEqual({ side: 'buy', isin: 'GB00EXAMPLE1', symbol: 'EXA', name: 'Example Holdings plc', units: 10, unitPrice: 500, priceCurrency: 'GBX', grossAmount: 50, tax: 0.25, fxRate: 0.01 });
   });
@@ -35,9 +77,9 @@ describe('a Trading 212 export row', () => {
     expect(paid).toEqual({ side: 'dividend', isin: 'US00EXAMPLE2', symbol: 'EXUS', name: 'Example Widgets Inc', units: 20, unitPrice: 0.5, priceCurrency: 'USD', fxRate: 0.8, grossAmount: 8, tax: 1.2 });
   });
 
-  it('with no units to tell by, a dividend’s rate is taken as it is printed and a trade’s turned over', () => {
+  it('with no units to tell by, a dividend has no rate, whichever way round it is printed, and a trade’s is turned over', () => {
     const base = { ISIN: 'US00EXAMPLE2', 'Currency (Price / share)': 'USD', 'Exchange rate': '0.8' };
-    expect(readTrade(t212(10, { ...base, Action: 'Dividend (Ordinary)' }))?.fxRate).toBe(0.8);
+    for (const printed of ['0.8', '1.25']) expect(readTrade(t212(10, { ...base, 'Exchange rate': printed, Action: 'Dividend (Ordinary)' }))?.fxRate, printed).toBeUndefined();
     expect(readTrade(t212(-10, { ...base, Action: 'Market buy' }))?.fxRate).toBe(1.25);
   });
 

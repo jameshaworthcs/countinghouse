@@ -5,14 +5,16 @@
 // return for its boxes, by what it says of other currencies, and by the band.
 
 import type { AllowanceLine, ReturnTrace } from '../../shared/api';
+import { formatDate } from '../../shared/dates';
 import { isinsIn } from '../../shared/isin';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import { applyShareMinor, withShareText } from '../../shared/ownership';
 import type { Account, Figure, ReturnEntry, Transaction } from '../../shared/schema';
+import { taxWithheld } from '../../shared/trades';
 import type { TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
 import type { Dividends, Records, Unplaced } from './allowances';
-import { figureGbp, fxBookOf, gbpMinor, hasRate, mySumGbp, rowGbp } from './fx';
+import { figureGbp, fxBookOf, gbpMinor, hasRate, mySumGbp, rowGbp, type FigureAmount } from './fx';
 import { DOCUMENT_TOLERANCE } from './joint-documents';
 
 const inYear = (d: string | undefined, ty: TaxYear) => Boolean(d && d >= ty.start && d <= ty.end);
@@ -34,26 +36,31 @@ function foreignCountry(isin: string | undefined): string | undefined {
   return !cc || cc === 'GB' ? undefined : (COUNTRY[cc] ?? cc);
 }
 
-/** The tax taken off a payment: in pounds when it is printed so, else in its account's currency (as printed, or at the payment's own rate). */
+/** Tax taken off a payment, in the currency it was turned into pounds from (or would be), on the day it was paid. */
+export type TaxTaken = FigureAmount & { label: string };
+const taxOf = (t: Transaction, account: Account, tax: { amount: number; currency: string }): TaxTaken => ({ ...tax, date: t.date, label: account.name });
+/** Tax in none of the figures, for want of an exchange rate. */
+const taxLeftText = (t: TaxTaken) => `${formatMoney(t.amount, { currency: t.currency })} of tax was taken off the dividend paid on ${formatDate(t.date!, { year: true })}, and is in none of these figures: ${t.currency} has no exchange rate in Settings. Add one, or enter the dividends with the tax, and the tax, in pounds.`;
+
+/** The tax taken off a payment: in its account's currency at the payment's own rate; else, when it gives none, as it is printed. */
 function taxTaken(t: Transaction, account: Account): { amount: number; currency: string } {
-  const wht = Number(t.raw?.['Withholding tax'] ?? 0) || 0;
-  const rate = Number(t.raw?.['Exchange rate'] ?? 0) || 0;
-  const currency = String(t.raw?.['Currency (Withholding tax)'] ?? account.currency);
-  if (currency === 'GBP' || currency === account.currency) return { amount: wht, currency };
-  return { amount: rate > 0 ? wht * rate : 0, currency: account.currency };
+  const tax = taxWithheld({ ...t, currency: account.currency });
+  if (!tax) return { amount: 0, currency: account.currency };
+  return tax.rate ? { amount: tax.amount * tax.rate, currency: account.currency } : tax;
 }
 
 /**
  * A payment with the tax taken off it, all of it whoever's account it is: in its account's own currency, and
- * in pounds at the rate for the day it was paid.
+ * in pounds at the rate for the day it was paid. `taxFrom`: the tax those pounds came from, when it was not in
+ * pounds already. `taxLeft`: tax in neither, as its currency has no exchange rate.
  */
-export function grossOf(store: Store, t: Transaction, account: Account): { own: number; pounds: number; taxPounds: number; taxInPounds: boolean } {
+export function grossOf(store: Store, t: Transaction, account: Account): { own: number; pounds: number; taxPounds: number; taxFrom?: TaxTaken; taxLeft?: { amount: number; currency: string } } {
   const tax = taxTaken(t, account);
-  const taxMinor = toMinor(tax.amount);
-  const taxPounds = gbpMinor({ amount: tax.amount, date: t.date }, tax, store) ?? 0;
+  const inPounds = gbpMinor({ amount: tax.amount, date: t.date }, tax, store);
+  const taxPounds = inPounds ?? 0;
   const rate = fxBookOf(store).rateOn(account.currency, t.date)?.rate;
-  const ownTax = tax.currency === account.currency ? taxMinor : rate ? Math.round(taxMinor / rate) : 0;
-  return { own: toMinor(t.amount) + ownTax, pounds: rowGbp(store, t) + taxPounds, taxPounds, taxInPounds: tax.currency === 'GBP' };
+  const ownTax = tax.currency === account.currency ? toMinor(tax.amount) : rate ? Math.round(taxPounds / rate) : 0;
+  return { own: toMinor(t.amount) + ownTax, pounds: rowGbp(store, t) + taxPounds, taxPounds, ...(taxPounds && tax.currency !== 'GBP' ? { taxFrom: taxOf(t, account, tax) } : {}), ...(inPounds === null && tax.currency !== account.currency ? { taxLeft: tax } : {}) };
 }
 
 export interface ForeignRow {
@@ -63,12 +70,12 @@ export interface ForeignRow {
   grossMinor: number;
   taxMinor: number;
   trace: ReturnTrace[];
-  /** What the pounds rest on, and those of the payments whose tax is in the account's currency, not already in pounds. */
+  /** What the pounds rest on, and the tax in them that was turned into pounds, in the currency it was turned from. */
   counted: Records;
-  taxed: Transaction[];
-  /** In a currency with no exchange rate, so in none of it: the dividends with their tax, and the tax, each in that currency. */
+  taxed: TaxTaken[];
+  /** In a currency with no exchange rate, so in none of it: the dividends with their tax, and the tax, each in its own currency. */
   left: Records;
-  leftTax: Transaction[];
+  leftTax: TaxTaken[];
   /** Payments in such a currency that a statement in pounds stands for: they are counted, in TR 3 box 4 with the rest of it, but not by country. */
   stated: { rows: Transaction[]; by: string[] };
   /** Documents for you to check, in none of it. */
@@ -77,7 +84,7 @@ export interface ForeignRow {
   doubts: string[];
 }
 
-/** Whether some of a country's dividends are not in pounds here: how much they come to is not known. */
+/** Whether some of a country's dividends, or of the tax taken off them, are not in pounds here: how much they come to is not known. */
 const partKnown = (r: ForeignRow) => Boolean(r.left.rows.length || r.left.figures.length || r.leftTax.length || r.stated.rows.length || r.unsure.length);
 
 /**
@@ -104,6 +111,8 @@ export function foreignDividends(store: Store, ty: TaxYear, dividends: Dividends
   /** Platform dividends that could not be split by country, so stay in TR 3 box 4: each said, never hidden. */
   const unsplit: string[] = [];
   const seen = new Set<string>();
+  /** Tax taken off UK companies' dividends, in box 4 with them: turned into pounds, and with no rate to be. */
+  const ukTax: { taxed: TaxTaken[]; left: TaxTaken[] } = { taxed: [], left: [] };
   /** Documents whose whole line is a country's, by the ISIN they print. */
   const placed = new Set<Figure>();
   for (const [i, l] of lines.entries()) {
@@ -171,8 +180,11 @@ export function foreignDividends(store: Store, ty: TaxYear, dividends: Dividends
     let ukMinor = 0;
     for (const p of order.flatMap((country) => payments.filter((x) => x.country === country))) {
       const [gross, taxMinor] = [next('gross', p.pounds), next('tax', p.taxPounds)];
+      const taxLeft = p.taxLeft && taxOf(p.t, account, p.taxLeft);
       if (!p.country) {
         ukMinor += gross;
+        if (p.taxFrom) ukTax.taxed.push(p.taxFrom);
+        if (taxLeft) ukTax.left.push(taxLeft);
         continue;
       }
       const { t } = p;
@@ -181,24 +193,35 @@ export function foreignDividends(store: Store, ty: TaxYear, dividends: Dividends
       row.grossMinor += gross;
       row.taxMinor += taxMinor;
       row.counted.rows.push(t);
-      if (taxMinor && !p.taxInPounds) row.taxed.push(t);
+      if (p.taxFrom) row.taxed.push(p.taxFrom);
       if (c.doubt && !row.doubts.includes(c.doubt)) row.doubts.push(c.doubt);
+      if (taxLeft) {
+        row.leftTax.push(taxLeft);
+        row.doubts.push(taxLeftText(taxLeft));
+      }
       row.trace.push({ label: withShareText(`${t.description.replace(/^Dividend[^·]*·\s*/, '')}: ${formatMoney(fromMinor(gross - taxMinor))} paid in${taxMinor ? ` + ${formatMoney(fromMinor(taxMinor))} tax` : ''}`, account), amount: fromMinor(gross), date: t.date, ref: { type: 'transaction', id: t.id, accountId: t.accountId } });
     }
     split.set(l, { ukMinor, uk: payments.flatMap((p) => (p.country ? [] : [p.t])) });
   }
 
   // ── In a currency with no exchange rate.
-  const box4: { left: Records; unsure: Unplaced[]; doubts: string[] } = { left: { rows: [], figures: [] }, unsure: [], doubts: lines.flatMap((l, i) => (dividends.counted[i]!.doubt && (split.get(l)?.ukMinor ?? 1) ? [dividends.counted[i]!.doubt] : [])) };
+  const box4: { left: Records; taxed: TaxTaken[]; leftTax: TaxTaken[]; unsure: Unplaced[]; doubts: string[] } = { left: { rows: [], figures: [] }, taxed: ukTax.taxed, leftTax: ukTax.left, unsure: [], doubts: [...lines.flatMap((l, i) => (dividends.counted[i]!.doubt && (split.get(l)?.ukMinor ?? 1) ? [dividends.counted[i]!.doubt] : [])), ...ukTax.left.map(taxLeftText)] };
   const alone = new Set(dividends.left.rows);
   /** The documents payments are in, but for those that are their country's already. */
   const inDocuments = [...dividends.held].flatMap(([f, held]) => (placed.has(f) ? [] : held.map((t) => [t, f] as const)));
-  /** A payment with the tax taken off it, in its account's currency. */
+  /** A payment with the tax taken off it, in its account's currency; tax in another is not in that, but in pounds by itself when it has a rate. */
   const withTax = (t: Transaction) => {
     const account = store.account(t.accountId)!;
     const tax = taxTaken(t, account);
-    const taxMinor = tax.currency === account.currency ? toMinor(tax.amount) : 0;
-    return { gross: { ...t, amount: fromMinor(toMinor(t.amount) + taxMinor) }, tax: taxMinor ? { ...t, amount: fromMinor(taxMinor) } : undefined, taxInPounds: tax.currency === 'GBP' ? toMinor(tax.amount) : 0 };
+    const own = tax.currency === account.currency;
+    const taxPounds = own ? null : gbpMinor({ amount: tax.amount, date: t.date }, tax, store);
+    return {
+      gross: own ? { ...t, amount: fromMinor(toMinor(t.amount) + toMinor(tax.amount)) } : t,
+      taxMinor: applyShareMinor(taxPounds ?? 0, account),
+      taxed: taxPounds && tax.currency !== 'GBP' ? taxOf(t, account, tax) : undefined,
+      left: tax.amount && taxPounds === null ? taxOf(t, account, tax) : undefined,
+      ownTax: own,
+    };
   };
   for (const [t, document] of [...[...alone].map((x) => [x, undefined] as const), ...inDocuments]) {
     const account = store.account(t.accountId);
@@ -210,14 +233,17 @@ export function foreignDividends(store: Store, ty: TaxYear, dividends: Dividends
     }
     const row = rowOf(country);
     named(row, isinOfRow(t)!);
-    const { gross, tax, taxInPounds } = withTax(t);
+    const { gross, taxMinor, taxed, left, ownTax } = withTax(t);
     if (document && !dividends.left.figures.includes(document)) {
       row.stated.rows.push(gross);
       const by = `${document.label}, ${formatMoney(document.amount, { currency: document.currency })}`;
       if (!row.stated.by.includes(by)) row.stated.by.push(by);
     } else row.left.rows.push(gross);
-    if (tax) row.leftTax.push(tax);
-    row.taxMinor += taxInPounds;
+    if (taxed) row.taxed.push(taxed);
+    if (left) row.leftTax.push(left);
+    // Column B gives the dividends with tax in their own currency; any other is not in that amount.
+    if (left && !ownTax) row.doubts.push(taxLeftText(left));
+    row.taxMinor += taxMinor;
   }
   for (const f of dividends.left.figures) {
     const isin = isinOf(f);
@@ -276,7 +302,7 @@ export function dividendBoxes(foreign: ForeignDividends, entries: Entries) {
   const box4Open = foreign.box4.left.rows.length > 0 || foreign.box4.left.figures.length > 0 || foreign.box4.unsure.some((u) => u.noRate);
   // The limit is on all of them in pounds, so it is not known to be met with any that have no rate. The Foreign
   // page takes them whatever they come to, and stays when you have given yours, so none of yours is left behind.
-  const limitUnknown = box4Open || foreign.rows.some(partKnown);
+  const limitUnknown = box4Open || foreign.box4.leftTax.length > 0 || foreign.rows.some(partKnown);
   const onIncomePage = foreign.grossMinor > 0 && !limitUnknown && [uk, valueOf(entries, 'TR3:5', 0)].reduce((x, v) => x + toMinor(v), foreign.grossMinor) <= toMinor(SMALL_LIMIT);
   return {
     onIncomePage,

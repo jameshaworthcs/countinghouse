@@ -290,9 +290,9 @@ never guessed.
   `taxWithheld` (Freetrade, Vanguard, AJ Bell), with the fund's name from the row where it prints no code.
 - Trading 212 prints a trade's rate as the price's currency for one of the account's and a dividend's the other
   way round. The way that makes the units, less the row's own charges and withheld tax, come to the money is
-  taken; a rate that fits neither way is left out. Pence are always 0.01 of a pound, whatever is printed. With
-  tax withheld in a currency the row gives no rate for, the money cannot tell, so the way it prints a dividend's
-  is kept, and `tax` and `grossAmount` are left out.
+  taken; a rate that fits neither way is left out, and so is a dividend's with no units or price to try it by.
+  Pence are always 0.01 of a pound, whatever is printed. With tax withheld in a currency the row gives no rate
+  for, the money cannot tell, so the way it prints a dividend's is kept, and `tax` and `grossAmount` are left out.
 - A share given to you (`free-share`) is a `buy` with no money: `amount` 0 and no `grossAmount`, and its units at
   `unitPrice` are what it cost for tax.
 - Only an account that holds investments has trades (`holdsInvestments`): the migration fills them in on no
