@@ -412,6 +412,69 @@ describe('other banks’ columns', () => {
     it('an amount beside the accounts it went between is still the amount', () => {
       expect(read('Date,Description,Debit Account,Credit Account,Amount', ['01/09/2026,EXAMPLE SHOP,10000001,10000002,-12.00', '02/09/2026,EXAMPLE PAY,10000002,10000001,100.00'])).toMatchObject({ columns: { amount: 'Amount' }, amounts: [-12, 100] });
     });
+
+    // Nothing else says which way the money went, so you are asked for the columns.
+    it.each(['Reference', 'Limit', 'Code', 'ID', 'Card Number', 'Account', 'Branch'])('a numeric %s column does not stand in for a missing one', (word) => {
+      for (const [out, into] of [['Debit', `Credit ${word}`], [`Debit ${word}`, 'Credit'], ['Paid Out', `Credit ${word}`], [`Payment ${word}`, 'Paid In']] as const) {
+        expect(read(`Date,Description,${out},${into}`, ['01/09/2026,EXAMPLE SHOP,12.00,123456', '02/09/2026,EXAMPLE CAFE,3.00,123457'])).toMatchObject({ confident: false });
+      }
+      // "Branch" is no word the app knows, so it can only be told by its rows.
+      if (word === 'Branch') return;
+      expect(read(`Date,Description,Payment ${word},Paid Out,Credit ${word},Paid In`, ['01/09/2026,EXAMPLE SHOP,123,12.00,456,', '02/09/2026,EXAMPLE PAY,124,,457,100.00'])).toMatchObject({ columns: { debit: 'Paid Out', credit: 'Paid In' }, confident: true, amounts: [-12, 100] });
+    });
+
+    it.each([['Paid out of account', 'Paid into account'], ['Card payments', 'Receipts'], ['Payments', 'Receipts']])('%s and %s are still money', (out, into) => {
+      expect(read(`Date,Description,${out},${into}`, ['01/09/2026,EXAMPLE SHOP,12.00,', '02/09/2026,EXAMPLE PAY,,100.00'])).toMatchObject({ columns: { debit: out, credit: into }, confident: true, amounts: [-12, 100] });
+    });
+  });
+
+  describe('more than one amount on a row', () => {
+    const suggest = (text: string) => {
+      const { rows } = readCsvRows(text);
+      const s = suggestMapping(rows)!;
+      const { extraction } = parseWithProfile(rows, { profile: s.profile, headerIndex: s.headerIndex, headerless: false });
+      return { columns: s.profile.columns, confident: s.confident, amounts: extraction.accounts.flatMap((a) => a.transactions.map((t) => [t.amount, t.currency])) };
+    };
+
+    it.each([
+      ['Original Amount', 'Amount'],
+      ['Foreign Amount', 'Amount'],
+      ['Local Amount', 'Amount'],
+      ['Amount in Foreign Currency', 'Amount (GBP)'],
+      ['Original Amount', 'Value'],
+      ['Original Amount', 'Billing Amount'],
+      ['Transaction Amount', 'Billing Amount'],
+      ['Transaction Amount', 'Settlement Amount'],
+      ['Amount', 'Billing Amount'],
+      ['Fee Amount', 'Amount'],
+    ])('beside %s, %s is what the account paid, whichever comes first', (other, own) => {
+      const want = { columns: { amount: own }, confident: true, amounts: [[-17, 'GBP'], [-8.5, 'GBP']] };
+      expect(suggest(`Date,Details,${other},${own}\n01/09/2026,EXAMPLE SHOP,-20.00,-17.00\n02/09/2026,EXAMPLE CAFE,-10.00,-8.50\n`)).toMatchObject(want);
+      expect(suggest(`Date,Details,${own},${other}\n01/09/2026,EXAMPLE SHOP,-17.00,-20.00\n02/09/2026,EXAMPLE CAFE,-8.50,-10.00\n`)).toMatchObject(want);
+    });
+
+    it('money out and money in come before an amount in another currency', () => {
+      expect(suggest('Date,Details,Original Amount,Debit,Credit\n01/09/2026,EXAMPLE SHOP,20.00,17.00,\n02/09/2026,EXAMPLE REFUND,10.00,,8.50\n')).toMatchObject({ columns: { debit: 'Debit', credit: 'Credit' }, confident: true, amounts: [[-17, 'GBP'], [8.5, 'GBP']] });
+    });
+
+    it('the currency is the one of the amount that is read', () => {
+      expect(suggest('Date,Details,Original Amount,Original CCY,Amount,CCY\n01/09/2026,EXAMPLE SHOP,-20.00,EUR,-17.00,GBP\n')).toMatchObject({ confident: true, amounts: [[-17, 'GBP']] });
+      expect(suggest('Date,Details,Amount,Currency,Billing Amount,Billing Currency\n01/09/2026,EXAMPLE SHOP,-20.00,EUR,-17.00,GBP\n')).toMatchObject({ confident: true, amounts: [[-17, 'GBP']] });
+      // It may be either amount's.
+      const unsure = suggest('Date,Details,Amount,Currency,Billing Amount\n01/09/2026,EXAMPLE SHOP,-20.00,EUR,-17.00\n');
+      expect(unsure).toMatchObject({ columns: { amount: 'Billing Amount' }, confident: false });
+      expect(unsure.columns.currency).toBeUndefined();
+    });
+
+    it('an amount in another currency with nothing beside it is offered, not taken', () => {
+      expect(suggest('Date,Details,Original Amount\n01/09/2026,EXAMPLE SHOP,-20.00\n')).toMatchObject({ columns: { amount: 'Original Amount' }, confident: false });
+    });
+
+    it('an import waits for its columns when a reference is all there is beside the money out', async () => {
+      app = await importing([acct('everyday', 'current')]);
+      const record = await app.upload('statement.csv', Buffer.from('Date,Details,Debit,Credit Reference\n01/09/2026,EXAMPLE SHOP,12.00,123456\n'), 'everyday');
+      expect(record.status).toBe('needs_mapping');
+    });
   });
 });
 

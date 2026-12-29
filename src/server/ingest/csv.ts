@@ -541,6 +541,15 @@ const MONEY_OUT = /\b(debits?|withdrawals?|withdrawn|spent)\b|\bout\)?( \([a-z£
 const MONEY_IN = /\b(credits?|deposits?|receipts?|received)\b|\bin\)?( \([a-z£$€]+\)| - [a-z£$€]{1,3})?$/;
 /** Words that make such a column something else: "Credit Reference", "Debit Indicator". */
 const NOT_MONEY = /balance|limit|account|card|number|reference|indicator|currency|status|\b(no|ref|date|type|flag|codes?|ids?|scores?|ratings?|rates?|memos?|notes?)\b/;
+/** An account or card that is where the money went, not a number of one: "Paid into account", "Card payments". */
+const WHERE_MONEY_WENT = /\b(paid|money) (in ?to|out of|from) ((my|your|the|this) )?(account|card)\b|\b(account|card) (payments|receipts)\b/;
+const notMoney = (header: string) => NOT_MONEY.test(header.replace(WHERE_MONEY_WENT, ''));
+/** An amount as it was before it reached the account ("Original Amount"), or a part of one ("Fee Amount"): not what the account paid. */
+const NOT_THE_PAYMENT = /\b(original|foreign|local|fees?|vat|tax|commission|cashback)\b/;
+/** The amount in the account's own currency, beside the one the shop asked for. */
+const BILLED = /\b(billing|billed|settlement|settled)\b/;
+/** Which of several columns is the account's own amount: the lowest. */
+const amountRank = (header: string) => (BILLED.test(header) ? 0 : NOT_THE_PAYMENT.test(header) ? 2 : 1);
 /** What a file puts in an amount column where there is none: a dash, "£-" or "N/A". */
 const NOTHING = /^([£$€]?\s*[-−‒–—]+|n\/a)$/i;
 
@@ -586,15 +595,20 @@ export function suggestMapping(rows: string[][], opts: { accountType?: AccountTy
   // Money out and money in each in a column of its own: neither is the file's one amount, though one is
   // often full enough to pass for it. A column with nothing in it still counts beside one that has amounts.
   const holds = (s: (typeof stats)[number]) => s.amountRatio > 0.05;
-  const side = (hint: RegExp, other: RegExp) => stats.filter((s) => hint.test(s.norm) && !other.test(s.norm) && !NOT_MONEY.test(s.norm) && s.dateRatio === 0 && (holds(s) || s.avgText === 0)).sort((a, b) => Number(holds(b)) - Number(holds(a)))[0];
+  type Stat = (typeof stats)[number];
+  const side = (hint: RegExp, other: RegExp) =>
+    stats
+      .filter((s) => hint.test(s.norm) && !other.test(s.norm) && !notMoney(s.norm) && s.dateRatio === 0 && (holds(s) || s.avgText === 0))
+      .sort((a, b) => Number(holds(b)) - Number(holds(a)) || amountRank(a.norm) - amountRank(b.norm))[0];
   const [out, into] = [side(MONEY_OUT, MONEY_IN), side(MONEY_IN, MONEY_OUT)];
   // A payment goes one way: two columns with amounts on the same rows are not the two sides of it.
-  const both = out && into ? data.slice(0, 200).filter((r) => [out, into].every((s) => parseAmount(r[stats.indexOf(s)]))).length / n : 0;
-  const pair = out && into && (holds(out) || holds(into)) && both <= 0.05 ? { out, into } : undefined;
-  const named = pick(HINTS.amount!, (s) => s.amountRatio > 0.5 && !/balance/.test(s.norm));
-  const amount = pair && (named === pair.out || named === pair.into) ? undefined : named;
-  const debit = amount ? undefined : (pair?.out ?? pick(HINTS.debit!, holds));
-  const credit = amount ? undefined : (pair?.into ?? pick(HINTS.credit!, (s) => holds(s) && s !== debit));
+  const onSameRows = (a: Stat, b: Stat) => data.slice(0, 200).filter((r) => [a, b].every((s) => parseAmount(r[stats.indexOf(s)]))).length / n > 0.05;
+  const pair = out && into && (holds(out) || holds(into)) && !onSameRows(out, into) ? { out, into } : undefined;
+  const named = stats.filter((s) => HINTS.amount!.test(s.norm) && s.amountRatio > 0.5 && !/balance/.test(s.norm)).sort((a, b) => amountRank(a.norm) - amountRank(b.norm))[0];
+  // Money out and in say more than an amount that is not the account's own.
+  const amount = pair && named && (named === pair.out || named === pair.into || amountRank(named.norm) === 2) ? undefined : named;
+  const debit = amount ? undefined : (pair?.out ?? pick(HINTS.debit!, (s) => holds(s) && !notMoney(s.norm)));
+  const credit = amount ? undefined : (pair?.into ?? pick(HINTS.credit!, (s) => holds(s) && s !== debit && !notMoney(s.norm)));
   const balance = pick(HINTS.balance!, (s) => s.amountRatio > 0.5);
   // The description: a column named for it first, then one naming the other party, then any other
   // text column the hints allow. A column that is the transaction's type ("Transaction Type": Transfer,
@@ -604,7 +618,13 @@ export function suggestMapping(rows: string[][], opts: { accountType?: AccountTy
     DESCRIPTION_HINTS.map((hint) => pick(hint, (s) => s.avgText > 3 && !typeLike(s))).find(Boolean) ??
     pick(HINTS.description!, (s) => s.avgText > 3) ??
     [...stats].sort((a, b) => b.avgText - a.avgText).find((s) => s.avgText > 3);
-  const currency = pick(HINTS.currency!, () => true);
+  // The currency of the amount that is read, never the one a payment was in before it was exchanged.
+  const plainCurrency = pick(HINTS.currency!, (s) => amountRank(s.norm) < 2);
+  const billed = amount && BILLED.test(amount.norm);
+  const billedCurrency = billed ? stats.find((s) => BILLED.test(s.norm) && /currency|ccy/.test(s.norm)) : undefined;
+  // "Amount, Currency, Billing Amount": the currency may be the other amount's, so you are asked.
+  const unsureCurrency = billed && !billedCurrency && plainCurrency && stats.some((s) => s !== amount && HINTS.amount!.test(s.norm) && s.amountRatio > 0.5);
+  const currency = unsureCurrency ? undefined : (billedCurrency ?? plainCurrency);
   const category = pick(HINTS.category!, () => true);
   const time = pick(HINTS.time!, () => true);
   const type = pick(HINTS.type!, (s) => s !== description);
@@ -632,7 +652,8 @@ export function suggestMapping(rows: string[][], opts: { accountType?: AccountTy
   // file going to a credit card, one amount column is read that way round when its rows fail the
   // card-signs check as they stand and pass it flipped (docs/INGESTION.md).
   if (opts.accountType === 'credit_card' && amount && readsCardStyle(rows, headerIndex, profile)) profile.amountSign = 'inverted';
-  const confident = Boolean(amount || (debit && credit)) && /date/.test(date.norm);
+  const sure = amount ? amountRank(amount.norm) < 2 && !unsureCurrency : debit && credit && !onSameRows(debit, credit);
+  const confident = Boolean(sure) && /date/.test(date.norm);
   return { profile, headerIndex, headers, sample, confident };
 }
 
