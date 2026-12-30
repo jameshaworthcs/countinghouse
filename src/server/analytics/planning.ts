@@ -6,7 +6,7 @@ import { ACCOUNT_TYPE_META } from '../../shared/accounts';
 import type { AllowancesResponse, InvestmentAccountSummary, InvestmentsResponse } from '../../shared/api';
 import { AssumptionSet } from '../../shared/assumptions';
 import { CategoryIndex } from '../../shared/categories';
-import { addYears, type ISODate } from '../../shared/dates';
+import { addYears, maxDate, minDate, type ISODate } from '../../shared/dates';
 import { findInstitution } from '../../shared/institutions';
 import { fromMinor, roundMoney, toMinor } from '../../shared/money';
 import { applyShareMinor } from '../../shared/ownership';
@@ -17,7 +17,7 @@ import type { Store } from '../store';
 import { dividendsOf, giftAid, otherIncomeOf, pensionTotals } from './allowances';
 import type { BalanceEngine } from './balances';
 import { computeBaseline, DAYS_PER_MONTH, standardPeriods, type Baseline } from './baseline';
-import { Coverage } from './coverage';
+import { Coverage, coveredIntervals, mergeIntervals, missingDays, type Interval } from './coverage';
 import { debtPayment, debtRate, debtRateEnds } from './debts';
 import { foreignDividends } from './foreign-dividends';
 import { figureAccount, mySumGbp } from './fx';
@@ -238,6 +238,7 @@ export function planningDefaults(store: Store, engine: BalanceEngine, sources: P
     ...(giaIncome.unclear ? ['A document’s dividends are left out of the yield of your general investments: it does not say they are from your general investment account, and they may be from an ISA or a pension.'] : []),
     ...(giaIncome.shared.length ? [`A document’s dividends are left out of the yield of your general investments: it does not say which of your general investment accounts they are from, and ${and(giaIncome.shared)} ${giaIncome.shared.length === 1 ? 'has' : 'have'} no value recorded today.`] : []),
     ...(giaIncome.rowless.length ? [`A document’s dividends are left out of the yield of your general investments: it does not say which of your general investment accounts they are from. The dividends on those accounts’ own rows count instead, and ${and(giaIncome.rowless)} ${giaIncome.rowless.length === 1 ? 'has' : 'have'} none in the document’s period.`] : []),
+    ...new Set(giaIncome.partial.map(({ counted, missing }) => `A document’s dividends are left out of the yield of your general investments. The dividends on the rows of ${and(counted)} count instead, and ${counted.length === 1 ? 'its records' : `the records of ${and(missing)}`} cover only part of the document’s period, so the yield may be too low. Add what is missing, or change the yield.`)),
     now.value.isa + now.value.pension + now.value.gia + now.value.lisa > 0 ? 'The return, volatility and charges are your own holdings’, weighted by value: Projections lists each.' : 'You have no investments recorded, so the return, volatility and charges are the general assumptions.',
     'Homes, student loans and other debts are not in this plan.',
   ];
@@ -352,9 +353,11 @@ function generalAccountsOf(store: Store, f: Figure): { accounts: Account[]; sure
  * own rows in its period show dividends, those count instead of it, for one account or several. `unvalued`:
  * the names of those that paid some; `unclear`: a document's were left out, since they may be an ISA's or a
  * pension's; `shared`: the names of those with no value that a document left out may be about; `rowless`: the
- * names of those with no such rows, when another's rows count instead of a document about them all.
+ * names of those with no such rows, when another's rows count instead of a document about them all; `partial`:
+ * the accounts whose rows count instead of a document for more than they come to, and those of them whose
+ * records cover only part of its period.
  */
-function giaYield(store: Store, now: Position, ty: TaxYear): { rate: number; unvalued: string[]; unclear: boolean; shared: string[]; rowless: string[] } {
+function giaYield(store: Store, now: Position, ty: TaxYear): { rate: number; unvalued: string[]; unclear: boolean; shared: string[]; rowless: string[]; partial: { counted: string[]; missing: string[] }[] } {
   const gias = new Map(now.params.flatMap((p) => (wrapperOf(store.account(p.accountId)!) === 'gia' ? [[p.accountId, p.value] as const] : [])));
   const paid = new Map<string, number>();
   const add = (id: string | undefined, minor: number) => {
@@ -365,15 +368,23 @@ function giaYield(store: Store, now: Position, ty: TaxYear): { rate: number; unv
   const shared = new Set<string>();
   const rowless = new Set<string>();
   const { lines, counted, held } = dividendsOf(store, ty);
+  /** The days a document is for, when it is for a period; else the whole year. */
+  const spans = (f: Figure) => Boolean(f.periodStart && f.periodEnd && f.periodStart < f.periodEnd);
+  const daysOf = (f: Figure): Interval => (spans(f) ? { from: f.periodStart!, to: f.periodEnd! } : { from: ty.start, to: ty.end });
+  const rowsIn = ({ from, to }: Interval) => [...counted.flatMap((c) => (c.document ? [] : c.rows)), ...[...held.values()].flat()].filter((t) => t.date >= from && t.date <= to);
+  /** Documents left out for the rows of these accounts, and the days of each account that a document counted for it gives. */
+  const skipped: { accounts: Account[]; days: Interval; minor: number }[] = [];
+  const stated = new Map<string, Interval[]>();
+  const countedFor = (accounts: readonly Account[], f: Figure) => {
+    if (f.amount > 0 && (spans(f) || !(f.periodEnd ?? f.date))) for (const a of accounts) stated.set(a.id, [...(stated.get(a.id) ?? []), daysOf(f)]);
+  };
   /**
    * Those of the accounts whose own rows show dividends a document covers: in its period, else the year. None for
    * a voucher, of one payment, for one that stands for its rows already, or for an adjustment that takes some back.
    */
   const withRows = (f: Figure, accounts: readonly Account[], standsFor: readonly Transaction[]): Account[] => {
-    const spans = Boolean(f.periodStart && f.periodEnd && f.periodStart < f.periodEnd);
-    if (standsFor.length || f.amount < 0 || (!spans && (f.periodEnd ?? f.date))) return [];
-    const [start, end] = spans ? [f.periodStart!, f.periodEnd!] : [ty.start, ty.end];
-    const rows = [...counted.flatMap((c) => (c.document ? [] : c.rows)), ...[...held.values()].flat()].filter((t) => t.date >= start && t.date <= end);
+    if (standsFor.length || f.amount < 0 || (!spans(f) && (f.periodEnd ?? f.date))) return [];
+    const rows = rowsIn(daysOf(f));
     return accounts.filter((a) => rows.some((t) => t.accountId === a.id));
   };
   // Each line has what it rests on beside it, in the same order.
@@ -390,11 +401,23 @@ function giaYield(store: Store, now: Position, ty: TaxYear): { rate: number; unv
     addRows(elsewhere);
     const standsFor = rows.filter((t) => !elsewhere.includes(t));
     const [account, ...others] = accounts;
-    if (sure && account && !others.length && gias.has(account.id)) return withRows(document, accounts, standsFor).length ? undefined : add(account.id, toMinor(l.amount));
+    if (sure && account && !others.length && gias.has(account.id)) {
+      if (withRows(document, accounts, standsFor).length) {
+        // One with no value is not in the yield, which its own note says.
+        if (gias.get(account.id)! > 0) skipped.push({ accounts, days: daysOf(document), minor: toMinor(l.amount) });
+      } else {
+        add(account.id, toMinor(l.amount));
+        countedFor(accounts, document);
+      }
+      return;
+    }
     const without = accounts.filter((a) => !((gias.get(a.id) ?? 0) > 0));
     if (sure && others.length && !without.length) {
       const having = withRows(document, accounts, standsFor);
-      if (!having.length) together += toMinor(l.amount);
+      if (!having.length) {
+        together += toMinor(l.amount);
+        countedFor(accounts, document);
+      } else if (having.length === accounts.length) skipped.push({ accounts, days: daysOf(document), minor: toMinor(l.amount) });
       else for (const a of accounts) if (!having.includes(a)) rowless.add(a.name);
       return;
     }
@@ -405,6 +428,14 @@ function giaYield(store: Store, now: Position, ty: TaxYear): { rate: number; unv
     if (sure) for (const a of without) shared.add(a.name);
     else unclear = true;
   });
+  // Rows that come to the document's amount leave none of it out, whatever days the records cover. Only its days
+  // in the year matter: none outside it is in these dividends.
+  const partial = skipped.flatMap(({ accounts, days, minor }) => {
+    if (mySumGbp(store, rowsIn(days).filter((t) => accounts.some((a) => a.id === t.accountId))) >= minor) return [];
+    const [from, to] = [maxDate(days.from, ty.start)!, minDate(days.to, ty.end)!];
+    const missing = accounts.filter((a) => missingDays(store, a, from, to, mergeIntervals([...coveredIntervals(store, a), ...(stated.get(a.id) ?? [])])).length);
+    return missing.length ? [{ counted: accounts.map((a) => a.name), missing: missing.map((a) => a.name) }] : [];
+  });
   const valued = [...gias].filter(([, value]) => value > 0);
   const value = valued.reduce((s, [, v]) => s + v, 0);
   const dividends = fromMinor(valued.reduce((s, [id]) => s + (paid.get(id) ?? 0), together));
@@ -414,6 +445,7 @@ function giaYield(store: Store, now: Position, ty: TaxYear): { rate: number; unv
     unclear,
     shared: [...shared],
     rowless: [...rowless],
+    partial,
   };
 }
 

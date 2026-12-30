@@ -158,6 +158,100 @@ describe('the yield a drawdown plan starts from', () => {
     });
   });
 
+  describe('when a document is left out for an account’s own rows', () => {
+    const PARTIAL = 'cover only part of the document’s period';
+    const half = addDays(lastYear.start, 180);
+    const covers = (accountId: string, from: string, to: string) => store.addCoverageConfirmations([{ id: `cov_${from.replaceAll('-', '').padStart(12, '0')}`, accountId, from, to, confirmedAt: stamp }]);
+    const row = (accountId: string, amount: number) => store.addTransactions([paid(accountId, 'investment-income', 'DIVIDEND EXAMPLE FUND', amount)], 'test');
+    const dealing = (id: string, extra: Partial<Account> = {}) => acct(id, 'gia', { name: 'Example Dealing', institutionId: 'vanguard', ...extra });
+    /** About the account, from a payer that is not its provider: it is not matched to the account's rows. */
+    const leftOut = (amount: number, id = 1) => document(id, amount, 'Dividends', { accountId: 'gia', payer: 'Example Custodian' });
+    beforeEach(async () => {
+      await store.setAccounts([acct('current', 'current'), dealing('gia')]);
+      await row('gia', 500);
+    });
+
+    it('says the yield may be too low when they cover part of its period', async () => {
+      await covers('gia', lastYear.start, half);
+      await store.addFigures([leftOut(2000)], 'test');
+      expect(start().inputs.drawdown.giaYield).toBe(0.005);
+      expect(notes()).toContain('The dividends on the rows of Example Dealing count instead, and its records cover only part of the document’s period, so the yield may be too low');
+    });
+
+    it('never gives less than the provider’s document without saying so', async () => {
+      await covers('gia', lastYear.start, half);
+      await store.addFigures([document(1, 2000, 'Dividends')], 'test');
+      expect(start().inputs.drawdown.giaYield === 0.02 || notes().includes(PARTIAL)).toBe(true);
+    });
+
+    it('says so for a gap in the middle of its period', async () => {
+      await covers('gia', lastYear.start, half);
+      await covers('gia', addDays(half, 30), lastYear.end);
+      await store.addFigures([leftOut(2000)], 'test');
+      expect(notes()).toContain(PARTIAL);
+    });
+
+    it('says nothing when they cover all of its period', async () => {
+      await covers('gia', lastYear.start, lastYear.end);
+      await store.addFigures([leftOut(2000)], 'test');
+      expect(start().inputs.drawdown.giaYield).toBe(0.005);
+      expect(notes()).not.toContain(PARTIAL);
+    });
+
+    it('says nothing when they cover every day since the account opened', async () => {
+      await store.setAccounts([acct('current', 'current'), dealing('gia', { openedOn: addDays(lastYear.start, 55) })]);
+      await covers('gia', addDays(lastYear.start, 55), lastYear.end);
+      await store.addFigures([leftOut(2000)], 'test');
+      expect(notes()).not.toContain(PARTIAL);
+    });
+
+    it('says nothing when they already come to the document’s amount', async () => {
+      await covers('gia', lastYear.start, half);
+      await store.addFigures([leftOut(500)], 'test');
+      expect(notes()).not.toContain(PARTIAL);
+    });
+
+    it.each([
+      ['there is no document', []],
+      ['the document counts, standing for them', [document(1, 2000, 'Dividends', wholeYear)]],
+      ['a voucher counts beside them', [document(1, 1000, 'Dividend', { date: addDays(lastYear.start, 200) })]],
+      ['another document counts for the year', [document(1, 2000, 'Dividends', wholeYear), leftOut(2000, 2)]],
+      ['another document counts for the days they do not cover', [document(1, 1500, 'Dividends', { periodStart: addDays(half, 1), periodEnd: lastYear.end }), leftOut(2000, 2)]],
+    ])('says nothing when %s', async (_, figures) => {
+      await covers('gia', lastYear.start, half);
+      if (figures.length) await store.addFigures(figures, 'test');
+      expect(notes()).not.toContain(PARTIAL);
+    });
+
+    it.each(['stocks_isa', 'sipp'] as const)('says nothing about the rows of another wrapper (%s)', async (type) => {
+      await store.setAccounts([acct('current', 'current'), acct('gia', 'gia'), acct('sheltered', type, { institutionId: 'vanguard' })]);
+      await row('sheltered', 500);
+      await covers('sheltered', lastYear.start, half);
+      await store.addFigures([document(1, 2000, 'Dividends'), document(2, 2000, 'Dividends', { accountId: 'sheltered' })], 'test');
+      expect(notes()).not.toContain(PARTIAL);
+    });
+
+    it('says nothing of an account with no value, which is not in the yield', async () => {
+      await store.setAccounts([acct('current', 'current'), acct('gia', 'gia'), dealing('unvalued')]);
+      await row('unvalued', 300);
+      await covers('unvalued', lastYear.start, half);
+      await store.addFigures([document(1, 2000, 'Dividends')], 'test');
+      expect(notes()).toContain('Example Dealing has no value recorded today');
+      expect(notes()).not.toContain(PARTIAL);
+    });
+
+    it('names the one of several whose rows cover part of its period', async () => {
+      await store.setAccounts([acct('current', 'current'), dealing('gia'), dealing('second', { name: 'Example Shares' })]);
+      await store.addBalances([{ id: balanceId('second', NOW, 100_000, 'statement'), accountId: 'second', date: NOW, balance: 100_000, currency: 'GBP', kind: 'statement', source: {}, createdAt: stamp }], 'test');
+      await row('second', 300);
+      await covers('gia', lastYear.start, lastYear.end);
+      await covers('second', lastYear.start, half);
+      await store.addFigures([document(1, 2000, 'Dividends')], 'test');
+      expect(start().inputs.drawdown.giaYield).toBe(0.004);
+      expect(notes()).toContain('The dividends on the rows of Example Dealing and Example Shares count instead, and the records of Example Shares cover only part');
+    });
+  });
+
   describe('from a provider you added whose name has a catalogue one in it', () => {
     const friends = { id: 'vanguard-friends', name: 'Vanguard Friends Broker', kind: 'investment_platform' as const };
     const statement = () => store.addFigures([document(1, 2000, 'Dividends', { payer: friends.name, ...wholeYear })], 'test');
