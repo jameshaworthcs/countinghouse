@@ -8,7 +8,7 @@ import { catalogInstitution, findInstitution } from '../../shared/institutions';
 import { tidyPlace } from '../../shared/places';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import { diffDays } from '../../shared/dates';
-import { taxYearOf } from '../../shared/uk';
+import { parseTaxYear, taxYearOf } from '../../shared/uk';
 import { detailToAdd, fillIn, seenInEntry, stillAdds } from '../../shared/detail';
 import { sameTerms, termsOfReading } from '../../shared/terms';
 import type { Account, Agreement, BalanceSnapshot, DetailField, Draft, DraftSection, Employment, Extraction, Figure, HmrcRecord, Holding, HoldingsSnapshot, ImportRecord, Institution, PayslipRecord, Terms, Transaction } from '../../shared/schema';
@@ -538,7 +538,8 @@ async function recordDraft(store: Store, input: CommitInput, hold: Set<string>):
       createdAt: stamp,
       ...(f.periodStart ? { periodStart: f.periodStart } : {}),
       ...(f.periodEnd ? { periodEnd: f.periodEnd } : {}),
-      ...(f.taxYear ? { taxYear: f.taxYear } : {}),
+      // A draft from before impossible years were left out can still have one.
+      ...(f.taxYear && parseTaxYear(f.taxYear)?.label === f.taxYear ? { taxYear: f.taxYear } : {}),
       ...(draft.documentDate ? { date: draft.documentDate } : {}),
       ...(f.accountId ? { accountId: newAccountId(f.accountId) } : {}),
       ...(f.payer ? { payer: f.payer } : {}),
