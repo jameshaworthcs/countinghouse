@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
-import { addDays, addMonths, startOfMonth, today } from '../../shared/dates';
+import { addDays, addMonths, formatDate, startOfMonth, today } from '../../shared/dates';
 import { subMoney } from '../../shared/money';
+import { taxYear } from '../../shared/uk';
 import { csvCell, type AppContext } from '../context';
 import { StoreError } from '../store';
 import { reportMonth, reportRange, reportYear } from './report-period';
@@ -83,6 +84,26 @@ export function analyticsRoutes(ctx: AppContext): Hono {
       lines.push(['Total tax for the year', '', '', c.totalLiability].map(String).map(esc).join(','));
       for (const l of c.settling) step(l);
       lines.push(['Left to pay for the year', '', '', c.balancing].map(String).map(esc).join(','));
+      // What to pay HMRC and when, each way the page gives: the year's balance alone leaves out the payments on account.
+      const o = r.owed;
+      const { dueJanuary, dueJuly, poa } = o.withoutCoding;
+      if (o.withCoding || dueJanuary > 0 || dueJuly > 0) {
+        const next = taxYear(Number(r.taxYear.label.slice(0, 4)) + 1).label;
+        const pay = (how: string, payment: string, due: string, amount: number) => lines.push([how, payment, due, amount].map(esc).join(','));
+        const [total, second] = [`Total to pay by ${formatDate(o.januaryDue)}`, `Second payment on account for ${next}`];
+        lines.push('', 'how,payment,due,amount');
+        if (o.withCoding) {
+          const coded = `Through your tax code (return sent online by ${formatDate(o.withCoding.by)})`;
+          pay(coded, `Collected through your pay from April ${o.januaryDue.slice(0, 4)}`, '', o.withCoding.coded);
+          pay(coded, total, o.januaryDue, o.withCoding.dueJanuary);
+          pay(coded, second, o.julyDue, o.withCoding.dueJuly);
+        }
+        const direct = 'Paid to HMRC directly';
+        pay(direct, `${o.balance < 0 ? 'Overpaid' : 'Left to pay'} for ${r.taxYear.label}`, o.januaryDue, o.balance);
+        pay(direct, `First payment on account for ${next}`, o.januaryDue, poa.first);
+        pay(direct, total, o.januaryDue, dueJanuary);
+        pay(direct, second, o.julyDue, dueJuly);
+      }
       if (!r.readiness.ready) lines.push('', esc(`Not ready: ${r.readiness.blockers.map((b) => b.text).join('; ')}`));
     } else {
       lines.push('section,item,where,amount,status,basis,notes');
