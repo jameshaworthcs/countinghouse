@@ -622,7 +622,7 @@ function ThresholdCard({ t, cash = false }: { t: VatThresholdView; /** It uses c
           <Pence value={t.taxable} />
         </div>
         <p>
-          Taxable sales <Pence value={t.parts.sales} />, sales with no VAT treatment counted as taxable <Pence value={t.parts.untreated} />, services received from abroad under the reverse charge <Pence value={t.parts.reverseCharge} />. Exempt sales, interest, sales outside the scope or supplied outside the UK, and the sale of the company’s own fixed assets are left out. The law counts supplies when they are made (their tax point); the books count them when paid, or invoiced where a row says so, so sales on credit not yet paid are missing, and for a company not registered the figure can be too low.
+          Taxable sales <Pence value={t.parts.sales} />, sales with no VAT treatment counted as taxable <Pence value={t.parts.untreated} />, services received from abroad under the reverse charge <Pence value={t.parts.reverseCharge} />. Exempt sales, interest, sales outside the scope or supplied outside the UK, and the sale of the company’s own fixed assets are left out. Reverse charges count at their tax point. Sales count on the date in the ledger. A credit sale can be missing until payment, so the figure can be too low.
           {t.partial && ' The books start within these 12 months: what came before is not in them.'}
         </p>
         <p data-public="true">

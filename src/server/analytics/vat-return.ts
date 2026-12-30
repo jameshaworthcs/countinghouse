@@ -797,20 +797,22 @@ function penalties(views: readonly VatReturnView[], schedule: NonNullable<NonNul
  * register"): sales at the standard, reduced or zero rate, and sales coded with no VAT treatment (counted
  * as taxable, since nothing says they are exempt or outside the scope), but not those exempt or outside
  * the scope, nor supplies of the company's capital assets (`disposals`, Sch 1 para 1(7)); and the value
- * of services received from abroad under the reverse charge (VAT Notice 700 para 5.4). By the day paid,
- * as the books are kept (cash accounting): a supply not yet paid for is not in it.
+ * of services received from abroad under the reverse charge (VAT Notice 741A para 5.7). Sales use the
+ * posting date. Reverse charges use the same tax point as the return (VAT Regulations 1995 reg 82).
  */
 export function taxableTurnover(postings: readonly LedgerPosting[], opening: ReadonlySet<string>, from: ISODate, to: ISODate): VatThresholdView['parts'] & { capital: number } {
   const parts = { sales: 0, untreated: 0, reverseCharge: 0, capital: 0 };
   const gains = gainJournals(postings);
   for (const p of postings) {
-    if (p.date < from || p.date > to || (p.source.kind === 'journal' && gains.has(p.source.id))) continue;
-    if (!(p.source.kind === 'row' || p.source.kind === 'personal' || (p.source.kind === 'journal' && !opening.has(p.source.id)))) continue;
-    const entry = ledgerCode(p.ledger);
-    if (p.vat?.treatment === 'reverse-charge' && p.vat.part === 'net') {
-      parts.reverseCharge += p.amount;
+    if (!(p.source.kind === 'row' || p.source.kind === 'personal' || (p.source.kind === 'journal' && !opening.has(p.source.id) && !gains.has(p.source.id)))) continue;
+    if (p.vat?.treatment === 'reverse-charge') {
+      if (p.vat.part !== 'net') continue;
+      const point = reverseChargeTaxPoint(p.date, p.source.kind !== 'journal', p.covers, p.invoicedOn);
+      if (point >= from && point <= to) parts.reverseCharge += p.amount;
       continue;
     }
+    if (p.date < from || p.date > to) continue;
+    const entry = ledgerCode(p.ledger);
     // Interest is exempt whatever a coding says, so never taxable turnover.
     if (entry?.kind !== 'income' || p.ledger === 'interest-receivable') continue;
     const taxable = !p.vat || (p.vat.part === 'net' && (p.vat.treatment === 'standard' || p.vat.treatment === 'reduced' || p.vat.treatment === 'zero'));
