@@ -207,6 +207,9 @@ does not include:
   `openingUnknown`: setting the opening date settles them if it opened later.
 - **To** its closing date (`closedOn`), or *t*.
 - An account with no rows, balances or statement periods has every such day missing (`noData`).
+- **A director's loan has none.** Its movements are the payments you mark (§9), so no document is ever of it:
+  the days that can be missing are those of the accounts the payments are on. Days from its opening to its
+  first data are listed in Data health all the same (`beforeData`, below), as the estate leaves it out of them.
 - **A tax year's figures** need its days to its end or, for a year still settling, to the end of
   the month before last (`settledThrough`, below): by then every statement for those days is out.
   A figure is a minimum while any day is missing. The page names each account's missing days, says
