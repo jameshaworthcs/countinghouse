@@ -258,10 +258,12 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
     };
     if (a.type === 'lisa') {
       const bonusTx = store.transactions(a.id).filter((t) => t.category === 'government-bonus');
+      const penaltyFreeFrom = dob ? birthdayAt(dob, 60) : null;
+      const free = penaltyFreeFrom !== null && penaltyFreeFrom <= now;
       summary.lisa = {
         bonusToDate: pounds(lastSnap?.bonusToDate ?? (bonusTx.length ? fromMinor(bonusTx.reduce((s, t) => s + toMinor(t.amount), 0)) : null)),
-        penaltyAdjustedValue: value !== null ? lisaPenaltyAdjustedValue(value, taxYearOf(now)) : null,
-        penaltyFreeFrom: dob ? birthdayAt(dob, 60) : null,
+        penaltyAdjustedValue: value === null || free ? value : lisaPenaltyAdjustedValue(value, taxYearOf(now)),
+        penaltyFreeFrom,
       };
     }
     if (meta.pension) summary.pension = { accessDate: dob ? pensionAccessDate(dob) : null };

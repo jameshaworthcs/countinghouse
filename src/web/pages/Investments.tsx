@@ -2,7 +2,7 @@ import { LiveAt } from '../components/LiveFeed';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import type { InvestmentsResponse } from '../../shared/api';
-import { formatDate } from '../../shared/dates';
+import { formatDate, today } from '../../shared/dates';
 import { AllocationBar } from '../components/charts/bars';
 import { ChartFrame, SERIES } from '../components/charts/common';
 import { TimeChart } from '../components/charts/TimeChart';
@@ -374,7 +374,9 @@ export default function Investments() {
                   ['Account', a.name],
                   ['Value', <Money value={a.value} />],
                   ['Bonus received', <Money value={a.lisa!.bonusToDate} />],
-                  ['If withdrawn early', <span><Money value={a.lisa!.penaltyAdjustedValue} /> <span className="text-ink-3">after the 25% charge</span></span>],
+                  a.lisa!.penaltyFreeFrom && a.lisa!.penaltyFreeFrom <= today()
+                    ? ['If withdrawn now', <span><Money value={a.lisa!.penaltyAdjustedValue} /> <span className="text-ink-3">no charge from age 60</span></span>]
+                    : ['If withdrawn early', <span><Money value={a.lisa!.penaltyAdjustedValue} /> <span className="text-ink-3">after the 25% charge</span></span>],
                   ['Penalty-free from', <PublicFigure>{a.lisa!.penaltyFreeFrom ? `${formatDate(a.lisa!.penaltyFreeFrom)} (age 60), or for a first home up to £450,000` : 'Age 60, or for a first home up to £450,000'}</PublicFigure>],
                 ]}
               />

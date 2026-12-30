@@ -208,6 +208,7 @@ Used only to estimate the deductions on pay that is owed and not yet paid ([FORM
   25%.
 - The charge applies to the whole withdrawal, so you get back 75% of the value. That loses the
   bonus plus 6.25% of your own money; the app shows this "penalty-adjusted value" (the 25% case).
+  From your 60th birthday that is the whole value, with no charge.
 - **First Time Buyer ISA** (Budget 2026): it replaces the LISA for new savers, launching **April
   2029** once primary and secondary legislation are in place.
   - A 25% government bonus on the final balance, up to £20,000, paid on withdrawal for a first home
