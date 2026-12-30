@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { allowances } from '../src/server/analytics/allowances';
 import { BalanceEngine } from '../src/server/analytics/balances';
@@ -200,6 +201,44 @@ describe('duplicate detection', () => {
       const recorded = rows.map((t) => ({ ...t, date: t.transactionDate!, transactionDate: undefined }));
       const posted = [early, late].map((t) => ({ ...rowOf(t), transactionDate: t.transactionDate }));
       expect(classifyDuplicates(posted, [paid, ...recorded])).toMatchObject([early, late].map((t) => ({ status: 'duplicate', duplicateOf: t.id })));
+    });
+
+    // Posted in the order they were made, one on the day the next was made: a list by the day each was made
+    // has a row dated as the other was posted.
+    const first = tx('a', '2026-09-10', 5, 'EXAMPLE SHOP', { sourceId: 'CARD-1', transactionDate: '2026-09-08' });
+    const second = tx('a', '2026-09-12', 5, 'EXAMPLE SHOP', { sourceId: 'CARD-1', transactionDate: '2026-09-10' });
+    const third = tx('a', '2026-09-14', 5, 'EXAMPLE SHOP', { sourceId: 'CARD-1', transactionDate: '2026-09-12' });
+    it.each([['oldest first', [first, second]], ['newest first', [second, first]], ['three in a row', [second, third, first]]])('one made on the day an equal one was posted keeps to its own, %s', (_, rows) => {
+      const made = rows.map((t) => ({ ...rowOf(t), date: t.transactionDate! }));
+      for (const stored of [rows, rows.toReversed()]) expect(classifyDuplicates(made, [paid, ...stored])).toMatchObject(rows.map((t) => ({ status: 'duplicate', duplicateOf: t.id })));
+    });
+
+    it.each([
+      ['the day each was made', { transactionDate: '2026-09-08' }, { transactionDate: '2026-09-10' }],
+      ['its time', { time: '09:15' }, { time: '17:40:12' }],
+      ['the balance after it', { balanceAfter: 105 }, { balanceAfter: 110 }],
+      ['its reference', { reference: 'REF-A' }, { reference: 'REF-B' }],
+    ])('two posted on one day are told apart by %s', (_, a, b) => {
+      const rows = [tx('a', '2026-09-12', 5, 'EXAMPLE SHOP', { sourceId: 'CARD-1', ...a }), tx('a', '2026-09-12', 5, 'EXAMPLE SHOP', { sourceId: 'CARD-1', ...b })];
+      const listed = rows.map((t, i) => ({ ...rowOf(t), ...[a, b][i] }));
+      for (const order of [[0, 1], [1, 0]]) for (const stored of [rows, rows.toReversed()]) expect(classifyDuplicates(order.map((i) => listed[i]!), stored)).toMatchObject(order.map((i) => ({ status: 'duplicate', duplicateOf: rows[i]!.id })));
+      // One of them alone finds its own too.
+      for (const i of [0, 1]) expect(classifyDuplicates([listed[i]!], rows)).toMatchObject([{ status: 'duplicate', duplicateOf: rows[i]!.id }]);
+    });
+
+    it('any number made on different days each keep to their own, in any order', () => {
+      const day = (d: number) => addDays('2026-09-01', d);
+      const refunds = fc.uniqueArray(fc.record({ made: fc.nat(20), wait: fc.nat(8) }), { selector: (r) => r.made, minLength: 1, maxLength: 7 });
+      fc.assert(
+        fc.property(
+          refunds.chain((list) => fc.tuple(fc.shuffledSubarray(list, { minLength: list.length }), fc.shuffledSubarray(list, { minLength: list.length }))),
+          ([listed, recorded]) => {
+            const stored = new Map(recorded.map((r) => [r.made, tx('a', day(r.made + r.wait), 5, 'EXAMPLE SHOP', { sourceId: 'CARD-1', ...(r.wait ? { transactionDate: day(r.made) } : {}) })]));
+            const res = classifyDuplicates(listed.map((r) => ({ date: day(r.made), amount: 5, description: 'EXAMPLE SHOP', sourceId: 'CARD-1' })), [...stored.values()]);
+            expect(res.map((r) => r.duplicateOf)).toEqual(listed.map((r) => stored.get(r.made)!.id));
+          },
+        ),
+      );
     });
 
     it('one whose amount settled differently is still the same payment', () => {

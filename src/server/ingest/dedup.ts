@@ -5,7 +5,8 @@
 // day the card was used. Where a step below says "same date", either day of each side will do.
 //
 //   1. Same bank transaction id (sourceId) → duplicate. A bank can give a refund its payment's id, so
-//      one with the same amount is taken first, and never one whose money went the other way.
+//      one with the same amount is taken first, and never one whose money went the other way. Equal
+//      refunds under one id are matched all together, so that each keeps to its own (`unlikeness`).
 //   1b. A trade read from a provider's API as an order, and the same trade in its export: matched by side,
 //      fund, units and the moment it was filled, whatever the ids and the money say, and an order's fills
 //      together with the row or rows that come to the same units (./split-trades.ts). When the money
@@ -45,6 +46,7 @@ import { descriptionKey, saysNothing } from '../../shared/merchants';
 import { formatMoney, toMinor } from '../../shared/money';
 import type { Draft, DraftTransaction, ExtraCopy, Transaction } from '../../shared/schema';
 import { tradeOf } from '../../shared/trades';
+import { cheapestPairs } from './pairing';
 import { matchTrades, sameTrade, toldApart, type TradePart } from './split-trades';
 
 export interface DedupCandidate {
@@ -61,6 +63,8 @@ export interface DedupCandidate {
   apiOrder?: boolean | undefined;
   /** The trade it is, when its source gives one with its units. */
   trade?: TradePart | undefined;
+  /** What the bank or the payer calls the payment, to tell equal ones under one bank id apart. */
+  reference?: string | undefined;
 }
 
 /** What a row's source says of the trade it is, to match it by; none for any other row. */
@@ -93,6 +97,7 @@ export const candidateOf = (t: Pick<DraftTransaction, 'date' | 'amount' | 'descr
   balanceAfter: t.balanceAfter,
   time: t.detail?.time,
   transactionDate: t.detail?.transactionDate,
+  reference: t.detail?.reference,
   apiOrder: isApiOrder(t.detail?.attributes),
   trade: tradePartOf({ date: t.date, amount: t.amount, description: t.description, time: t.detail?.time, sourceId: t.detail?.sourceId, raw: t.detail?.raw, attributes: t.detail?.attributes }),
 });
@@ -161,6 +166,28 @@ const minuteOf = (time: string | undefined) => {
   const hm = time?.slice(0, 5);
   return hm && /^\d{2}:\d{2}$/.test(hm) && hm !== '00:00' ? hm : undefined;
 };
+
+/** 0 when both say the same, 1 when either says nothing, 2 when they differ. */
+const apart = <T>(a: T | undefined, b: T | undefined): number => (a === undefined || b === undefined ? 1 : a === b ? 0 : 2);
+
+/**
+ * How unlike two rows of one bank id and amount are, to match equal refunds to their own. First, whether they
+ * share a day, of either kind: a refund can be made on the day an equal one was posted, so the posted day alone
+ * would take the other's. Then what each says besides (the day it was made, its time, the balance after it, its
+ * reference), and last whether they were posted on one day. A day outweighs all the rest over 1,000 rows.
+ */
+function unlikeness(c: DedupCandidate, t: Transaction): number {
+  const posted = c.date === t.date;
+  const time = posted ? t.time : c.date === t.transactionDate ? t.transactionTime : undefined;
+  const pence = (balance: number | undefined) => (balance === undefined ? undefined : Math.abs(toMinor(balance)));
+  const words = (reference: string | undefined) => reference?.trim().toLowerCase() || undefined;
+  const says =
+    apart(c.transactionDate, t.transactionDate) +
+    apart(minuteOf(c.time), minuteOf(time)) +
+    (posted ? apart(pence(c.balanceAfter), pence(t.balanceAfter)) : 1) +
+    apart(words(c.reference), words(t.reference));
+  return (shareDay(c, t) ? 0 : 1e8) + says * 1e4 + (posted ? 0 : 1);
+}
 
 /**
  * Which stored import ids share the incoming document's timestamp clock (both app screenshots, or
@@ -239,22 +266,31 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
   // 1. Bank transaction ids.
   const bySource = new Map<string, Transaction[]>();
   for (const t of existing) if (t.sourceId) (bySource.get(t.sourceId) ?? bySource.set(t.sourceId, []).get(t.sourceId)!).push(t);
-  const matchIds = (fits: (c: DedupCandidate, t: Transaction) => boolean) =>
-    incoming.forEach((c, i) => {
-      if (!c.sourceId || results[i]!.status !== 'new') return;
-      const t = bySource.get(c.sourceId)?.find((x) => !used.has(x.id) && fits(c, x));
-      if (!t) return;
-      used.add(t.id);
-      results[i] = { status: 'duplicate', duplicateOf: t.id, reason: 'Same bank transaction id' };
+  const sameId = (i: number, t: Transaction) => {
+    used.add(t.id);
+    results[i] = { status: 'duplicate', duplicateOf: t.id, reason: 'Same bank transaction id' };
+  };
+  // A refund can carry its payment's id, so each row is matched within its own amount first: all of an
+  // amount together, as one refund's day can be another's too.
+  const byIdAndAmount = new Map<string, number[]>();
+  incoming.forEach((c, i) => {
+    if (!c.sourceId || !bySource.has(c.sourceId)) return;
+    const k = `${toMinor(c.amount)}|${c.sourceId}`;
+    (byIdAndAmount.get(k) ?? byIdAndAmount.set(k, []).get(k)!).push(i);
+  });
+  for (const rows of byIdAndAmount.values()) {
+    const { sourceId, amount } = incoming[rows[0]!]!;
+    const stored = bySource.get(sourceId!)!.filter((t) => toMinor(t.amount) === toMinor(amount));
+    cheapestPairs(rows.length, stored.length, (r, s) => unlikeness(incoming[rows[r]!]!, stored[s]!)).forEach((s, r) => {
+      if (s !== undefined) sameId(rows[r]!, stored[s]!);
     });
-  // A refund can carry its payment's id: each row is matched to its own day and amount first (the posted
-  // day, then either day of each side), then its own amount. One whose amount has changed since (it settled
-  // for another) still matches, the same way only.
-  const sameAmount = (c: DedupCandidate, t: Transaction) => toMinor(c.amount) === toMinor(t.amount);
-  matchIds((c, t) => sameAmount(c, t) && c.date === t.date);
-  matchIds((c, t) => sameAmount(c, t) && shareDay(c, t));
-  matchIds(sameAmount);
-  matchIds((c, t) => c.amount * t.amount >= 0);
+  }
+  // One whose amount has changed since (it settled for another) still matches, the same way only.
+  incoming.forEach((c, i) => {
+    if (!c.sourceId || results[i]!.status !== 'new') return;
+    const t = bySource.get(c.sourceId)?.find((x) => !used.has(x.id) && c.amount * x.amount >= 0);
+    if (t) sameId(i, t);
+  });
 
   // 1b. An order from a provider's API, and the same trade in its export, in as many parts as each gives it.
   matchOrders(incoming, existing, results, used);

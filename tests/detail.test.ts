@@ -146,6 +146,18 @@ describe('an import that knows more about recorded payments', () => {
     expect(found).toEqual(expect.arrayContaining([[a.id, 'REF-A'], [b.id, 'REF-B']]));
   });
 
+  it.each([['oldest first', ['2026-09-08', '2026-09-10']], ['newest first', ['2026-09-10', '2026-09-08']]])('a refund made on the day an equal one was posted does not swap references with it, %s', async (_, days) => {
+    const refund = { accountId: 'current', amount: 5, currency: 'GBP', description: 'EXAMPLE SHOP', sourceId: 'CARD-1', source: {} };
+    const a = { ...refund, id: 'tx_00000000000000e1', date: '2026-09-10', transactionDate: '2026-09-08' };
+    const b = { ...refund, id: 'tx_00000000000000e2', date: '2026-09-12', transactionDate: '2026-09-10' };
+    await store.addTransactions([a, b], 'test: a card’s statement');
+    const listed = (date: string) => ({ date, amount: 5, description: 'EXAMPLE SHOP', sourceId: 'CARD-1', reference: date === a.transactionDate ? 'REF-A' : 'REF-B' });
+    const draft = draftOf(ExtractionSchema.parse({ documentType: 'csv_export', accounts: [{ accountName: 'Current', transactions: days.map(listed) }] }));
+    const rows = draft.sections[0]!.transactions;
+    expect(rows.map((t) => t.status)).toEqual(['duplicate', 'duplicate']);
+    expect(Object.fromEntries(rows.map((t) => [t.duplicateOf, t.adds?.fields.reference]))).toEqual({ [a.id]: 'REF-A', [b.id]: 'REF-B' });
+  });
+
   it('offers what each row adds: ticked by itself when the match is certain, or close with nothing in conflict', () => {
     const [cashRow, cardRow] = draftOf().sections[0]!.transactions;
     // A possible duplicate on like words, adding only when the cash was taken out: ticked.

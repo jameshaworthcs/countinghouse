@@ -64,13 +64,6 @@ None.
 
 ## Deferred / held
 
-- [ ] **Check mixed interest categories on a general investment account.** In `interestOf`, a row
-  marked Interest can hide other payments described as interest but marked Investment income.
-  Check both together and with an annual certificate when next changing the savings total.
-
-- [ ] **CH-T8: equal refunds can swap details** (after #112). When one refund is made on the day an equal one is
-  posted, their references swap; no row is lost or added. Resume when: refund matching is next changed.
-
 - [ ] **CH-T12: no input for a pension already in drawdown today** (after #143). Planning counts it as untouched, so a
   year at 55 or 56 from 6 April 2028 can show as short when it is not. Resume when: HMRC's draft Order (article 43A,
   [UK_RULES.md](UK_RULES.md), "Pensions") is made; check the rule against it then too.
@@ -83,8 +76,17 @@ None.
   income rise with inflation before and after it starts; a scheme may cap that or not raise it at all. Resume when:
   the owner wants each scheme's rule kept on its account.
 
+- [ ] **CH-T17: an equal refund with no bank id can be offered as new** (after CH-T8). Step 2 of `classifyDuplicates`
+  in `src/server/ingest/dedup.ts` takes rows in turn, by the posted day first. With one refund made on the day an equal
+  one was posted, a list by the day made matches one to the other's record and offers the first again, as new or to
+  check. Resume when: matching by day, amount and description is next changed.
+
 ## Recently completed
 
+- [x] 2026-12-30: interest on a general investment account counted whether marked Interest or Investment income, together
+  and beside an annual certificate (`interestOf`).
+- [x] 2026-12-30: CH-T8, equal refunds under one bank id keep their own details when one is made on the day another is
+  posted.
 - [x] 2026-12-30: this file, and `AGENTS.md` as a link to `CLAUDE.md`, so every coding agent reads the same rules.
 - [x] 2026-12-30: a payment's direction read from a debit or credit column (#113).
 - [x] 2026-12-30: a final-salary pension's own forecast counted (#120).
