@@ -4632,7 +4632,9 @@ nothing of which account it is of is counted only when there are no trades to ha
 for box 23, a sale you gave with its own cost among them. Add the results of those sales before
 putting the day's gain in box 26 or its loss in box 27. The working shows each sale's signed
 contribution to that box. A platform's figure has no days of its own: in 2024/25 it is taxed as if made
-from 30 October. An ISA's or a pension's figures are left out.
+from 30 October. An ISA's or a pension's figures are left out. Of the remaining figures, a dated copy
+of the same statement counts once, as in Tax documents (`figuresOnce`, §11). Gains and losses are checked
+separately, so a gain and a loss of the same amount both count.
 
 **A year** (`cgtYearTax`), with `G` its gains, `L` its losses, `A` the exempt amount and `B` earlier years' losses:
 
