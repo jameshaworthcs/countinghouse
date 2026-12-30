@@ -1522,6 +1522,9 @@ employer's form set up to pay into a pension account of yours, checked against t
     (`investmentIncome`): interest, box 1 ÷ 80% + box 2 + box 3; dividends, boxes 4 and 5 and each country's.
     Until then the band may be higher, and what is missing makes a pension allowance uncertain as other
     income not settled does: at most what the document comes to, or with no rate any amount.
+  - a benefit, rent, self-employment or Gift Aid figure that repeats another and names no tax year is left out here
+    and on Planning, as on the return (`figuresOnce`): £4,000 of rent for 2025/26 and a copy with only its days is
+    £4,000.
 - Band extension E = gross relief-at-source pension contributions (your part, relief included) +
   Gift Aid paid ÷ (1 − basic rate).
 - Adjusted net income = total − E. Personal allowance = max(0, PA − ⌊max(0, ANI − £100,000) ÷ 2⌋).

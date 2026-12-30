@@ -43,7 +43,7 @@ import { figureAccount, figureGbp, figureMinor, fxBookOf, gbpMinor, gbpParts, ha
 import { dividendBoxes, foreignDividends, given, grossOf, isinOfFigure } from './foreign-dividends';
 import { DOCUMENT_TOLERANCE, jointOwnerOf, readJoint, type JointOwner, type JointReading } from './joint-documents';
 import { fromEmployer, isPayslipFigure, pairPay, payerKey } from './pay';
-import { jobEntries, jobSlug, payByEmployer } from './sources';
+import { figuresOnce, jobEntries, jobSlug, payByEmployer } from './sources';
 import { contributoryPension, payrollPensions, type PayrollPensions } from './payroll-pensions';
 import { providerOf, statementAccountOf } from './statement-account';
 import { yearSoFar } from './payslips';
@@ -1524,7 +1524,7 @@ export function giftAid(store: Store, ty: TaxYear) {
     return [{ ...t, amount: fromMinor(amount), giftPence }];
   });
   const aided = charity.filter((t) => t.tags?.some((tag) => tag.toLowerCase() === 'gift-aid'));
-  const figures = store.figures.filter((f) => f.kind === 'gift_aid_donation' && (f.taxYear === ty.label || (!f.taxYear && inYear({ date: f.periodEnd ?? f.date ?? '' }, ty))));
+  const figures = figuresOnce(store, ty, 'gift_aid_donation');
   const paid = fromMinor(aided.reduce((sum, t) => sum + t.giftPence, 0) + sumFiguresGbp(store, figures));
   return { charity, aided, figures, paid };
 }
@@ -1572,9 +1572,9 @@ export function incomeRecords(store: Store, ty: TaxYear) {
     jobs,
     takeHome: unexplainedSalary(store, ty, jobs),
     bonuses: unexplainedSalary(store, ty, jobs, 'bonus'),
-    benefitsInKind: figuresFor(store, ty, 'benefit_in_kind'),
-    side: { rows: of('side-income'), figures: figuresFor(store, ty, 'self_employment_income') },
-    rent: figuresFor(store, ty, 'rental_income'),
+    benefitsInKind: figuresOnce(store, ty, 'benefit_in_kind'),
+    side: { rows: of('side-income'), figures: figuresOnce(store, ty, 'self_employment_income') },
+    rent: figuresOnce(store, ty, 'rental_income'),
     other: { rows: of('other-income'), figures: figuresFor(store, ty, 'other_income') },
     // Some are taxed (a State Pension) and some are not, and a row does not say which; Child Benefit has its own charge.
     benefits: of('benefits').filter((t) => !/CHILD BENEFIT/i.test(t.description)),
@@ -1802,10 +1802,10 @@ function bandOf(store: Store, ty: TaxYear, now: ISODate, found: InvestmentIncome
       );
     }
   }
-  const benefits = figuresFor(store, ty, 'benefit_in_kind');
+  const benefits = figuresOnce(store, ty, 'benefit_in_kind');
   if (benefits.length) lines.push({ label: 'Benefits in kind (P11D)', amount: sum(benefits), kind: 'pay' });
   const side = store.transactions().filter((t) => inYear(t, ty) && t.category === 'side-income' && t.amount > 0 && !movesDirectorLoan(t, store));
-  const turnover = fromMinor(sumGbp(store, side) + sumFiguresGbp(store, figuresFor(store, ty, 'self_employment_income')));
+  const turnover = fromMinor(sumGbp(store, side) + sumFiguresGbp(store, figuresOnce(store, ty, 'self_employment_income')));
   if (turnover > params.tradingAllowance) {
     lines.push({ label: 'Side income over the trading allowance', amount: fromMinor(toMinor(turnover) - toMinor(params.tradingAllowance)), kind: 'self-employment' });
     notes.push('Side income counts as turnover less the trading allowance; your expenses may make the profit lower.');
