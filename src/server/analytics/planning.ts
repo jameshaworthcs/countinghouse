@@ -57,11 +57,6 @@ function payYear(sources: PlanningSources, on: ISODate): { label: string; startY
 
 const and = (list: string[]) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : (list[0] ?? ''));
 
-const planOf = (store: Store, label: string): TaxInputs['studentLoan'] => {
-  const v = store.taxReturn(label)?.entries['q:student-loan']?.value;
-  return v === 'plan1' || v === 'plan2' || v === 'plan4' || v === 'plan5' ? v : 'none';
-};
-
 function taxInputs(store: Store, sources: PlanningSources, on: ISODate): { inputs: TaxInputs; notes: string[] } {
   const now = taxYearOf(on).startYear;
   const latest = PLANNING_TAX_YEARS.at(-1)!;
@@ -99,7 +94,10 @@ function taxInputs(store: Store, sources: PlanningSources, on: ISODate): { input
     inputs.pensionMethod = method;
     inputs.employerPension = fromMinor(pen.employer);
     inputs.giftAid = giftAid(store, ty).paid;
-    inputs.studentLoan = planOf(store, from.label);
+    const entries = store.taxReturn(from.label)?.entries;
+    const plan = entries?.['q:student-loan']?.value;
+    if (plan === 'plan1' || plan === 'plan2' || plan === 'plan4' || plan === 'plan5') inputs.studentLoan = plan;
+    inputs.postgraduateLoan = entries?.['q:postgraduate-loan']?.value === true;
     const pay = salary !== undefined ? 'Your pay is the salary in Settings. ' : '';
     notes.push(
       from.full

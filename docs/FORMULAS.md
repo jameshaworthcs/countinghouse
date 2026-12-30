@@ -4113,7 +4113,8 @@ Your own accounts only; a company's never reach it (`tests/company-scope.test.ts
 
 - **Tax:** pay is the salary in Settings, else a document's taxable pay with the contributions taken
   before tax added back. Other income and contributions are the last tax year's when its documents cover
-  its pay in full, else this year's so far. Allowance carried forward is §11's; a year not known gives
+  its pay in full, else this year's so far. The student loan plan and the separate Postgraduate Loan
+  answer both come from that pay year's return. Allowance carried forward is §11's; a year not known gives
   nothing.
 - **Drawdown:** balances by wrapper today; what is paid in and spent, the last 12 covered months (else the
   last 3) (§3); the return, its range, volatility and charges, those of your market and pension accounts
