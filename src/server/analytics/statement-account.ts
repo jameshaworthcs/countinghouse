@@ -1,24 +1,33 @@
 // The account a provider's statement speaks for: read by the tax working (allowances.ts) and by what of
 // a joint account's figures is yours (fx.ts).
 
+import { ACCOUNT_TYPE_META } from '../../shared/accounts';
 import { findInstitution } from '../../shared/institutions';
 import type { Account, Figure, Institution } from '../../shared/schema';
 import { payerKey } from './sources';
 
 /** Your accounts, and the providers you added beside the built-in list. */
 export interface ProviderSource {
-  accounts: readonly Pick<Account, 'institutionId'>[];
+  accounts: readonly Pick<Account, 'type' | 'institutionId'>[];
   institutions: readonly Pick<Institution, 'id' | 'name'>[];
 }
 
 /**
  * The provider a document's payer is: one of yours by its whole name (in any case, with or without "Ltd")
- * where you have an account, else the one in the built-in list whose name is in it.
+ * where you have an account, else the one in the built-in list whose name is in it. Yours gives way to the
+ * one in the list when it has only ISAs and pensions, which no statement for tax is about, and your general
+ * investment account is at the other.
  */
 export function providerOf(store: ProviderSource, payer: string | undefined): string | undefined {
   const key = payerKey(payer);
   const yours = key ? store.institutions.find((i) => payerKey(i.name) === key && store.accounts.some((a) => a.institutionId === i.id)) : undefined;
-  return yours?.id ?? findInstitution(payer)?.id;
+  const listed = findInstitution(payer);
+  if (yours && listed) {
+    const holds = (id: string, is: (type: Account['type']) => boolean) => store.accounts.some((a) => a.institutionId === id && is(a.type));
+    const taxed = holds(yours.id, (type) => !ACCOUNT_TYPE_META[type].isa && !ACCOUNT_TYPE_META[type].pension);
+    if (!taxed && holds(listed.id, (type) => type === 'gia')) return listed.id;
+  }
+  return yours?.id ?? listed?.id;
 }
 
 /**

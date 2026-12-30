@@ -381,6 +381,22 @@ describe('what a share changes, and what it does not', () => {
     expect((await at(mine, 'Other Broker'))[0]).toBe(400_000);
   });
 
+  it('a statement is your general account’s at the provider in the list when one you added with that name in its own has only an ISA', async () => {
+    const at = async (type: Account['type'], name: string, payer: string) => {
+      const s = await open();
+      await s.setInstitutions([{ id: 'vanguard', name: 'Vanguard', kind: 'investment_platform' }, { id: 'vanguard-2', name, kind: 'investment_platform' }]);
+      await s.setAccounts([acct('broker', 'gia', { institutionId: 'vanguard' }), acct('mine', type, { institutionId: 'vanguard-2' })]);
+      await s.addTransactions([tx('broker', '2025-09-01', 2000, { category: 'investment-income', description: 'DIVIDEND EXAMPLE PLC' })], 'test');
+      await s.addFigures([fig('dividends_paid', 2000, { label: 'Dividends', payer, periodStart: '2025-04-06', periodEnd: '2026-04-05' })], 'test');
+      const box = taxReturn(s, '2025/26', undefined, '2026-11-25')!.pages.flatMap((p) => p.boxes).find((b) => b.key === 'TR3:4')!;
+      return [dividendsOf(s, parseTaxYear('2025/26')!).minor, allowances(s, '2025/26', NOW).dividends.amount, box.value];
+    };
+    for (const type of ['stocks_isa', 'sipp'] as const) expect(await at(type, 'Vanguard Investor', 'Vanguard Investor'), type).toEqual([200_000, 2000, 2000]);
+    // One with an account taxed there keeps its own, and a payer in neither name is neither’s.
+    expect((await at('savings', 'Vanguard Investor', 'Vanguard Investor'))[0]).toBe(400_000);
+    expect((await at('stocks_isa', 'Vanguard Investor', 'Other Broker'))[0]).toBe(400_000);
+  });
+
   it('nor is one surer in a currency with no rate, counted at what it paid into an account in pounds', async () => {
     await store.setInstitutions([{ id: 'example-broker', name: 'Example Broker', kind: 'investment_platform' }]);
     await store.setAccounts([acct('joint-broker', 'gia', { ownershipShare: 0.5, institutionId: 'example-broker' }), acct('mine', 'gia', { institutionId: 'example-broker' }), acct('everyday', 'current')]);

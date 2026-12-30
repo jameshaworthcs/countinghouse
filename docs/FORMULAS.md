@@ -1400,6 +1400,8 @@ employer's form set up to pay into a pension account of yours, checked against t
   whole name (any case, with or without "Ltd") and you have an account there, else the one in the
   built-in list whose name is in it. So £2,000 of dividends on the rows of your one account at "My
   Broker", beside its statement of £2,000 for the year, is £2,000 whether you added My Broker or not.
+  One you added with only ISAs or pensions in it gives way to the one in the list whose name is in the payer,
+  when your general investment account is there: no statement for tax is about an ISA or a pension.
   - A statement in a currency with no exchange rate does not replace the account's own rows: they count, and
     the statement is said not to, for you to check (a rate would have it replace them). Beside another
     statement of the account it is an amount of its own: £50 and $3,000 is £50, and $3,000 not counted.
