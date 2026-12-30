@@ -12,6 +12,7 @@ import { taxYearOf, type TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
 import { dividendsOf, interestOf, sheltered } from './allowances';
 import { childBenefitOf } from './child-benefit';
+import { OVERLAP_LABELS, overlapWarning } from './figure-overlap';
 import { sumFiguresGbp, unconverted, withNotCounted } from './fx';
 import { jobStartedOn } from './pay';
 import { payslipOf, yearSoFar } from './payslips';
@@ -28,14 +29,11 @@ const KIND_LABELS: Partial<Record<FigureKind, string>> = {
   pension_contribution_employee: 'Pension: your contributions',
   pension_contribution_employer: 'Pension: employer contributions',
   pension_tax_relief: 'Pension: tax relief',
-  benefit_in_kind: 'Benefits in kind',
-  gift_aid_donation: 'Gift Aid donations',
+  ...OVERLAP_LABELS,
   child_benefit: 'Child Benefit',
-  self_employment_income: 'Self-employment income',
   self_employment_expenses: 'Self-employment expenses',
   capital_gain: 'Capital gains',
   capital_loss: 'Capital losses',
-  rental_income: 'Rental income',
   other_income: 'Other income',
   other: 'Other',
 };
@@ -144,12 +142,16 @@ export function taxDocuments(store: Store, label?: string, now: ISODate = today(
 
   // The year's other figures, by kind: everything but a job's pay figures and its payslips' pension.
   const job = new Set<string>(PAY_KINDS);
-  const others = store.figures.filter((f) => inYear(f) && f.kind !== 'earned_pay' && !job.has(f.kind) && !(f.employmentId && isPayslipFigure(store, f)));
+  // A short period alone does not make a job's benefit a payslip deduction.
+  const payslipPension = (f: Figure) => f.employmentId && f.kind in PENSION_LABELS && isPayslipFigure(store, f);
+  const others = store.figures.filter((f) => inYear(f) && f.kind !== 'earned_pay' && !job.has(f.kind) && !payslipPension(f));
   const kinds = [...new Set(others.map((f) => f.kind))];
   const out = notInTotal(store, ty, others);
+  const counted: Figure[][] = [];
   const other: (TaxDocumentsResponse['other'][number] & WithNotCounted)[] = kinds.map((kind) => {
     const list = others.filter((f) => f.kind === kind).sort((a, b) => (a.payer ?? '').localeCompare(b.payer ?? '') || a.amount - b.amount);
     const inTotal = list.filter((f) => !out.has(f));
+    counted.push(inTotal);
     return {
       kind,
       label: KIND_LABELS[kind] ?? kind.replace(/_/g, ' '),
@@ -173,5 +175,5 @@ export function taxDocuments(store: Store, label?: string, now: ISODate = today(
       }),
     };
   });
-  return { taxYear: { label: ty.label, start: ty.start, end: ty.end }, years, jobs, other };
+  return { taxYear: { label: ty.label, start: ty.start, end: ty.end }, years, jobs, other, overlapWarning: overlapWarning(store, ty, counted) };
 }

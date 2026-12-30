@@ -18,6 +18,7 @@ import type { BalanceEngine } from './balances';
 import { cgtLossBoxes, cgtYear, disposalTraces } from './cgt';
 import { childBenefitOf } from './child-benefit';
 import { mySumFiguresGbp, mySumGbp, myRowPounds, rowPounds, sumFiguresGbp, sumGbp } from './fx';
+import { overlapWarning } from './figure-overlap';
 import { giftAidOnce } from './gift-aid';
 import { employerYears, figuresOnce, jobSlug, type PaySource } from './sources';
 import { jobStartedOn } from './pay';
@@ -556,6 +557,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
 
   const now = today();
   const owner = ownerStatusOf(store, ty.label);
+  const result = taxReturn(store, ty.label, engine, now);
   return {
     taxYear: {
       label: ty.label,
@@ -573,7 +575,8 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
     ...(niYear ? { ni: { status: niYear.status, ...(niYear.voluntaryCost !== undefined ? { voluntaryCost: niYear.voluntaryCost } : {}), ...(niYear.payBy ? { payBy: niYear.payBy } : {}), ...(niYear.text ? { text: niYear.text } : {}), asOf: niYear.asOf } } : {}),
     checklist,
     mayNeedToFile,
-    taxReturn: taxReturn(store, ty.label, engine, now),
+    taxReturn: result,
+    overlapWarning: result ? undefined : overlapWarning(store, ty, [rents, sideFigures, bik, giftFigures]),
   };
 }
 

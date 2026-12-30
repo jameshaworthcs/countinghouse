@@ -8,6 +8,7 @@ import { parseTaxYear, TAX_YEAR_PARAMS, taxYearOf } from '../../shared/uk';
 import { Meter } from '../components/charts/bars';
 import { CgtText, Day } from '../components/cgt/text';
 import { CheckEverything } from '../components/CheckEverything';
+import { FigureOverlap } from '../components/FigureOverlap';
 import { InsightsPanel } from '../components/Intel';
 import { PayView } from '../components/Pay';
 import { TaxReturn } from '../components/TaxReturn';
@@ -545,7 +546,7 @@ function SelfAssessment({ sa, taxYear }: { sa: SelfAssessmentResponse; taxYear: 
       </div>
 
       {/* By year: the same boxes are on every year's return, and one left open must not be saved to another's. */}
-      {sa.taxReturn && <TaxReturn key={`return ${sa.taxYear.label}`} r={sa.taxReturn} />}
+      {sa.taxReturn ? <TaxReturn key={`return ${sa.taxYear.label}`} r={sa.taxReturn} /> : <FigureOverlap warning={sa.overlapWarning} />}
       <SaStatusCard key={sa.taxYear.label} sa={sa} />
       <SaDeadlines sa={sa} />
       <Settlement sa={sa} />

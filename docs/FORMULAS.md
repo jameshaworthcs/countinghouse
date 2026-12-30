@@ -1506,6 +1506,25 @@ employer's form set up to pay into a pension account of yours, checked against t
   job, a reference that is not a PAYE one ("Scheme 7") does not make another, nor hide which job it is: job A's benefit
   under "Scheme 7" and one under job B's PAYE reference are two. A benefit that nothing places at one of two jobs under a
   name, or under a name and a PAYE reference both have, is on neither page, and is asked about.
+- **Overlapping figures** (`overlapWarning`). Self Assessment and Tax documents compare rental income,
+  self-employment income, benefits in kind and Gift Aid donations separately within the year each total
+  uses. A short benefit linked to a job still belongs with benefits in Tax documents. Only non-zero
+  figures left in the total after the copy and exchange rate checks take part.
+  - Both ends of a stated period count. A start alone runs to the end of the named tax year, or to
+    `date` if the figure names no year. An end alone means one day unless `periodEnd` is the last
+    day of the named tax year, when it means the whole year. Giving both dates as 5 April always
+    means that day alone.
+  - With neither end given, an imported figure naming a tax year covers 6 April to 5 April. Its
+    `date` is the document's issue date, which can fall after the year. Gift Aid receipts and annual
+    summaries share one kind, so an imported Gift Aid figure dated within the named year **before**
+    5 April is treated as one donation. On 5 April or outside the year the named year takes precedence.
+    A date entered by hand or a date with no named year means a single day. A year alone covers the year.
+  - Two single payments on the same day do not trigger a warning. Neither do lines for exactly the same
+    days on one import, such as a car and medical cover on one P11D. A payment within a longer period,
+    different periods sharing a day on one document, or overlapping statements from different imports
+    do. Both views show the file names, labels and dates to check.
+  - £12,000 for the year and £3,000 for a quarter still total £15,000. The quarter could be part of
+    the year or rent from another property. The warning changes no box or calculation.
 - The allowance is for your tax band, which is worked out, not set (below).
 - A minimum while a ledger account outside ISAs (not a debt) without an interest certificate for
   the year has days of it missing (§3, **Missing days**). The ISA and LISA figures follow the same

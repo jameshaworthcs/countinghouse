@@ -25,6 +25,7 @@ import { cgtLossBoxes, cgtYear, disposalTraces, MISSING_SALE_PROBLEMS, PLATFORM_
 import { countryCode, countryShown, dividendBoxes, foreignDividends, given, TREATY_RATE_CHOICES, treatyLimit, treatyRate, treatyRateKey, treatyShare } from './foreign-dividends';
 import { figureAccount, myFigureGbp, myRowPounds, mySumFiguresGbp, mySumGbp, rowPounds, sumFiguresGbp, sumGbp, unconverted } from './fx';
 import { childBenefitOf } from './child-benefit';
+import { overlapWarning } from './figure-overlap';
 import { giftAidOnce } from './gift-aid';
 import { benefitsIn, employerYears, figuresOnce, jobEntries, jobSlug, payerKey, type EmployerYear, type PaySource } from './sources';
 import { ownerStatusOf } from './selfassessment';
@@ -184,10 +185,11 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     coverage: 'not-covered',
     notCovered: 'A directorship with no pay needs its own Employment page (SA102): add it on the return yourself, with the director and close company boxes.',
   });
+  const benefitsInKind = benefitsIn(store, ty);
   const benefitsQ = ask(Q.benefitsExpenses, 'Did you have taxable benefits from a job that were not payrolled (a P11D), tips not on a P60, or work expenses your employer did not repay?', {
     coverage: 'figures',
     help: 'For example a company car or private medical insurance on a P11D, professional subscriptions, or business mileage in your own car. The boxes for each job open for you to fill in.',
-    ...(benefitsIn(store, ty).length ? { inferred: { answer: true, why: 'Your records have benefits in kind for the year' } } : {}),
+    ...(benefitsInKind.length ? { inferred: { answer: true, why: 'Your records have benefits in kind for the year' } } : {}),
   });
 
   const companies = store.companies;
@@ -293,7 +295,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   }
   // Benefits that go on no page, as no one job here gave them. What is on a page may be another benefit, so each is asked about by itself.
   if (isYes(benefitsQ))
-    for (const f of benefitsIn(store, ty).filter((x) => !jobs.some((j) => j.benefits?.includes(x)))) {
+    for (const f of benefitsInKind.filter((x) => !jobs.some((j) => j.benefits?.includes(x)))) {
       const key = `q:benefit-placed:${f.id}`;
       const what = `${f.payer ? `from ${f.payer} ` : ''}(${f.label})`;
       const help = `${formatMoney(f.amount, { currency: f.currency })} in your records is on no Employment page, as it is not known which job here gave it. Enter it in boxes 9 to 16 of that job’s page, or add the job’s pay in Settings → Tax documents and it goes there by itself. Say Yes once it is there, or if it does not belong on your return.`;
@@ -840,6 +842,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const owner = ownerStatusOf(store, ty.label);
   return {
     taxYear: { label: ty.label, start: ty.start, end: ty.end, finished },
+    overlapWarning: overlapWarning(store, ty, [rents, sideFigures, benefitsInKind, gift.figures]),
     forms: { taxYear: forms.taxYear, edition: forms.edition, own: found.own },
     questions,
     pages,
