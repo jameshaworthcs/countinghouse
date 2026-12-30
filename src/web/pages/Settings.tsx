@@ -10,6 +10,7 @@ import { figureTaxYear } from '../../shared/tax-figures';
 import { taxYearOf, taxYearParams } from '../../shared/uk';
 import { AuditLog } from '../components/Audit';
 import { CoverageGaps, CoverageGrid } from '../components/Coverage';
+import { FigureOverlap } from '../components/FigureOverlap';
 import { HandoverText } from '../components/Handover';
 import { CategorySelect } from '../components/TransactionList';
 import { AmountInput, Badge, Button, Callout, Card, Checkbox, Dialog, Field, Input, KeyValue, Loading, Money, NumberFields, NumberInput, PageHeader, Segmented, Select, SortHeader, StatusBadge, Switch, Tabs, TableScroll, tableClasses, useToast } from '../components/ui';
@@ -981,6 +982,7 @@ function TaxDocuments() {
               )}
             </Card>
           ))}
+          <FigureOverlap warning={d.overlapWarning} />
           {d.other.length > 0 && (
             <Card title="Other tax figures" description="Interest, dividends, pension statements and the rest, as their documents give them." padded={false}>
               <TableScroll label="Other tax figures" className="border-t border-line">

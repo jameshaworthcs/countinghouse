@@ -4364,3 +4364,15 @@ again. Money in is now matched all together there as well ([INGESTION.md](INGEST
   reference: American Express's export the name on the statement, Aqua's the note, an OFX file its own number. Turning
   those down would offer the same refunds again from every other format. So a new refund that shares a day with a
   recorded one, and differs from it only in its reference, is still taken as that one when nothing else matches it.
+
+## 2026-12-30: Show overlapping tax figures for review (CH-T15)
+
+A quarter's rent may come from a second property. Dropping it just because another statement covers
+the year could understate income. After the usual copy checks, Self Assessment and Tax documents keep
+both figures and show the dates to check ([FORMULAS.md](FORMULAS.md) §11). Only pay and pension
+deductions belong in the job table, so a short benefit linked to a job stays in the benefits total.
+
+An imported figure's date comes from the document, so the named tax year can end before that date.
+For Gift Aid, a date within the year before 5 April can be the only sign of a single receipt. When
+no period is printed, the check treats that as one day and 5 April as the year end. Lines covering
+exactly the same days on one form are additive, such as separate benefits on one P11D.

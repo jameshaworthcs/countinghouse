@@ -559,7 +559,14 @@ export interface SaPaymentLink {
   amount: number;
 }
 
+export interface FigureOverlapWarning {
+  message: string;
+  groups: { label: string; documents: string[] }[];
+}
+
 export interface SelfAssessmentResponse {
+  /** Before the box-by-box forms. Later years show this on the return itself. */
+  overlapWarning?: FigureOverlapWarning;
   taxYear: { label: string; start: string; end: string; filingDeadline: string; paymentDeadline: string };
   disclaimer: string;
   sections: SaSection[];
@@ -691,6 +698,7 @@ export interface ReturnCheck {
 
 /** A tax year's return, box by box, with the liability worked out from it (docs/FORMULAS.md §20). */
 export interface TaxReturnView {
+  overlapWarning?: FigureOverlapWarning;
   taxYear: { label: string; start: string; end: string; finished: boolean };
   /** The forms the boxes are from: the year's own, or the latest before it. */
   forms: { taxYear: string; edition: string; own: boolean };
@@ -1634,6 +1642,7 @@ export interface TaxDocSource {
 
 /** Settings → Tax documents: a tax year's tax figures, by job, each value with its sources. */
 export interface TaxDocumentsResponse {
+  overlapWarning?: FigureOverlapWarning;
   taxYear: { label: string; start: string; end: string };
   /** Tax years with anything in them, newest first. */
   years: string[];

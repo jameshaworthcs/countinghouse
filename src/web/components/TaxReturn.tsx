@@ -14,6 +14,7 @@ import { api, useApiMutation } from '../lib/api';
 import { cn, plural } from '../lib/format';
 import { Badge, Button, Callout, Card, Field, Input, Money, NumberFields, NumberInput, Segmented, Select, StatusBadge, useToast, TableScroll } from './ui';
 import { CgtText, Day } from './cgt/text';
+import { FigureOverlap } from './FigureOverlap';
 import { PrivateText } from './Private';
 
 type Value = number | string | boolean | null;
@@ -75,6 +76,7 @@ function Summary({ r }: { r: TaxReturnView }) {
         <Figure label="Payments on account" value={poa.reason === 'due' ? poa.first + poa.second : 0} sub={poa.reason === 'due' ? `For ${nextYear(r.taxYear.label)}: two of about ${formatMoneyPlain(poa.first)}` : poa.reason === 'mostly-at-source' ? 'None: most of the tax was taken off at source' : 'None: what is left is under £1,000'} />
       </div>
       {!r.readiness.ready && <p className="mt-3 text-xs text-ink-3">Provisional: these figures change as you settle the list below.</p>}
+      <FigureOverlap warning={r.overlapWarning} className="mt-3" />
       {o.leftOut && (
         <Callout tone="warn" className="mt-3">
           <PrivateText rules>{o.leftOut}</PrivateText>
