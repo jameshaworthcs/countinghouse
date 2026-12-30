@@ -798,6 +798,10 @@ Assessment prep; FORMULAS.md §20). Optional: a missing file is no answers.
 §20, "Other currencies"); another rate has a question of its own. With published rates the name goes on to say
 which rates or days it was of (`…:USD:dated-1a2b3c4d`).
 
+`q:treaty-rate:USA` is the most of a dividend that country's tax treaty lets it keep, in per cent (`"15"`,
+`"12.5"`), or `"all"` for no limit (FORMULAS.md §20, "The treaty rate"). `USA` is the row, as in `SA106:USA:B`: it stays
+when you put another country in that row's column A, and the rate is then that country's.
+
 An entry wins over the records' figure for its box, as a category you set does. Keys are checked
 against the year's return when set: only a box or question it has, with a value of its kind.
 

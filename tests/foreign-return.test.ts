@@ -1127,6 +1127,8 @@ describe('the tax taken off a platform’s dividends', () => {
     // A nil is no answer to tax that was taken.
     expect(await send('SA106:USA:C', null)).toBe(400);
     await rate(0.8);
+    // All of the tax, as this is of its rate: tests/foreign-tax-treaty.test.ts has what a treaty lets column C take.
+    await put('q:treaty-rate:USA', 'all');
     expect(columns()).toEqual([gross, inPounds]);
     expect(leftOut()).toEqual([]);
   });
@@ -1217,6 +1219,7 @@ describe('the tax taken off a platform’s dividends', () => {
   it('asks about no rate for tax in pounds, or at the payment’s own rate', async () => {
     await rate(0.8);
     await store.addTransactions([noRate(680, '150', 'GBP'), trading212(680, { 'No. of shares': '1000', 'Price / share': '1', 'Currency (Price / share)': 'USD', 'Withholding tax': '150', 'Currency (Withholding tax)': 'USD', 'Exchange rate': '0.8' })], 'test');
+    await put('q:treaty-rate:USA', 'all');
     expect(columns()).toEqual([1630, 270]);
     expect(asked()).toEqual([]);
   });

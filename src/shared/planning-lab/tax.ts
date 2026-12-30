@@ -31,8 +31,10 @@ export interface TaxInputs {
   interest: number;
   ukDividends: number;
   foreignDividends: number;
-  /** Foreign tax taken from them that UK tax gives credit for (at most the treaty rate). */
+  /** All the foreign tax taken off them, so never received. */
   foreignTax: number;
+  /** What of it UK tax gives credit for (at most the treaty rate): the rest waits to be reclaimed abroad. Null: all of it. */
+  foreignTaxCredit: number | null;
   /** Rent less its costs. */
   property: number;
   /** Trading profit. */
@@ -65,6 +67,7 @@ export const emptyTaxInputs = (year: PlanningTaxYear): TaxInputs => ({
   ukDividends: 0,
   foreignDividends: 0,
   foreignTax: 0,
+  foreignTaxCredit: null,
   property: 0,
   selfEmployment: 0,
   other: 0,
@@ -259,6 +262,7 @@ function outcomeOf(i: TaxInputs, hicbcBeforeRounding: boolean): TaxOutcome {
   const taxablePay = cashPay - netPay;
   const [interest, ukDiv, foreignDiv, property, profit, other] = [pence(i.interest), pence(i.ukDividends), pence(i.foreignDividends), pence(i.property), pence(i.selfEmployment), pence(i.other)];
   const foreignTax = Math.min(pence(i.foreignTax), foreignDiv);
+  const foreignCredit = i.foreignTaxCredit === null ? foreignTax : Math.min(pence(i.foreignTaxCredit), foreignTax);
   const gift = pence(i.giftAid);
   const childBenefit = childBenefitFor(ty, i.children);
   // Payroll takes a student loan on the pay National Insurance is on, which only a sacrifice lowers. A return
@@ -275,7 +279,7 @@ function outcomeOf(i: TaxInputs, hicbcBeforeRounding: boolean): TaxOutcome {
     nonSavings: { employment: fromMinor(taxablePay), selfEmployment: fromMinor(profit), property: fromMinor(property), other: fromMinor(other) },
     savings: fromMinor(interest),
     dividends: fromMinor(ukDiv + foreignDiv),
-    ...(foreignTax > 0 ? { foreignDividends: [{ label: 'Foreign dividends', amount: fromMinor(foreignDiv), taxTaken: fromMinor(foreignTax) }] } : {}),
+    ...(foreignCredit > 0 ? { foreignDividends: [{ label: 'Foreign dividends', amount: fromMinor(foreignDiv), taxTaken: fromMinor(foreignCredit) }] } : {}),
     bandExtension: { reliefAtSource: fromMinor(atSource), giftAid: gift > 0 ? grossUpReliefAtSource(fromMinor(gift), ty) : 0 },
     ...(childBenefit > 0 ? { childBenefit, hicbcBeforeRounding } : {}),
     ...(plans.length ? { studentLoan: { plans, deductedByEmployers: 0, earned: fromMinor(loanIncome), unearned: 0, deductions: 0 } } : {}),

@@ -1481,3 +1481,11 @@ export const CHILD_BENEFIT_RATES: readonly { from: number; eldest: number; other
   { from: 2025, eldest: 26.05, other: 17.25 },
   { from: 2026, eldest: 27.05, other: 17.9 },
 ];
+
+/**
+ * The share of a dividend, in per cent, that a tax treaty with the UK lets the other country keep, so the most a
+ * return credits: 15% for most (docs/UK_RULES.md, "Foreign tax on dividends"). Used until you give a country's own.
+ */
+export const TREATY_DIVIDEND_RATE = 15;
+/** The rates treaties give for dividends held as an investment, to choose a country's from. */
+export const TREATY_DIVIDEND_RATES = [0, 5, 10, 12.5, 15, 20, 25] as const;

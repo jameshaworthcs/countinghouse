@@ -64,6 +64,8 @@ const whole = (param: string, min: number, max: number): Field<number> => ({
     return n !== undefined && Number.isInteger(n) ? n : undefined;
   },
 });
+/** An amount that may be all of another: null, written "all". */
+const moneyOrAll = (param: string): Field<number | null> => ({ param, write: (v) => (v === null ? 'all' : money(param).write(v)), read: (t) => (t === 'all' ? null : money(param).read(t)) });
 const flag = (param: string): Field<boolean> => ({ param, write: (v) => (v ? '1' : '0'), read: (t) => (t === '1' ? true : t === '0' ? false : undefined) });
 const oneOf = <V extends string | number>(param: string, values: readonly V[]): Field<V> => ({ param, write: String, read: (t) => values.find((v) => String(v) === t) });
 const day = (param: string): Field<ISODate> => ({ param, write: String, read: (t) => (isISODate(t) ? t : undefined) });
@@ -147,6 +149,7 @@ const TAX: Spec<TaxInputs> = {
   ukDividends: money('div'),
   foreignDividends: money('fdiv'),
   foreignTax: money('ftax'),
+  foreignTaxCredit: moneyOrAll('fcred'),
   property: money('rent'),
   selfEmployment: money('self'),
   other: money('other'),

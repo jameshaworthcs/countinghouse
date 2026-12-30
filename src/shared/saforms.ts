@@ -323,3 +323,6 @@ export function saBox(forms: SaFormSet, pageId: string, box: string): SaBoxDef {
   if (!def) throw new Error(`No box ${pageId} ${box} on the ${forms.taxYear} forms`);
   return def;
 }
+
+/** A country's treaty rate in words, saying when it is not your answer. */
+export const treatyRateText = (t: { rate: number | null; assumed: boolean }): string => (t.rate === null ? 'No limit' : `${t.rate}%${t.assumed ? ' (assumed)' : ''}`);

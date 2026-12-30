@@ -1195,6 +1195,21 @@ Self-employment pages gain start and end date questions. TR 3 box 6 takes foreig
 to £500 and only when total dividends are within it; above that they go on the Foreign page, where
 Foreign Tax Credit Relief is claimed.
 
+**Foreign tax on dividends** (`TREATY_DIVIDEND_RATE`, `TREATY_DIVIDEND_RATES` in `src/shared/uk.ts`):
+
+- SA106 column C is "the lower of the foreign tax actually withheld and the amount of tax credit allowed under
+  the terms of a DTA" (its notes). Tax over the treaty's rate gets no relief here: HS263's Example 1 credits £15 of
+  £20 taken off a £100 Spanish dividend, and leaves the £5 to be recovered from Spain. A credit is also limited to
+  what it would be had all reasonable steps been taken to pay less tax there (TIOPA 2010 s.33), and to the UK tax on
+  the income (s.36).
+- **15% is the usual rate for dividends held as an investment, not every treaty's**, so it is what the return assumes
+  until you give the country's own. HMRC's Digest of Double Taxation Treaties and its Double Taxation Relief Manual
+  list them.
+- With no treaty, relief is for foreign tax that matches UK Income Tax, with no rate to hold it to.
+- The SA106 notes allow no relief for taxed dividends from Antigua, Australia (franked ones), Belize, the Cayman
+  Islands, Cyprus, Gambia, Guernsey, the Isle of Man, Jersey, Kiribati, Malaysia, Malta, Montserrat and Singapore.
+  The app does not apply this list by itself: choose 0% for them.
+
 **The calculation** (`src/shared/taxcalc.ts`, the year's rows in `uk.ts`): HMRC's online
 calculation specification for 2025–26 ("Calculate Tax and NIC", v1.5.1a, and its payments on
 account stage) sets the rounding: income boxes down to whole pounds, each band's tax down to the
@@ -1344,6 +1359,11 @@ Checked 26 November 2026 (companies: a director's loan):
 
 - legislation.gov.uk, [CTA 2010 s455](https://www.legislation.gov.uk/ukpga/2010/4/section/455) (the charge at the dividend upper rate of the tax year the loan is made; due under TMA 1970 s59D the day after 9 months from the end of the accounting period), [CTA 2010 s458](https://www.legislation.gov.uk/ukpga/2010/4/section/458) (relief on repayment or release: a claim within 4 years of the end of the financial year of repayment, given no sooner than 9 months after the end of its accounting period), [ITTOIA 2005 s415](https://www.legislation.gov.uk/ukpga/2005/5/section/415) (a loan released taxed as the participator's income), [Finance Act 2016 s50](https://www.legislation.gov.uk/ukpga/2016/24/section/50) (25% replaced by the dividend upper rate, for loans made on or after 6 April 2016), [CTA 2010 s464ZA](https://www.legislation.gov.uk/ukpga/2010/4/section/464ZA) (repayments matched to new borrowing: £5,000 or more each way within 30 days; £15,000 owed with arrangements; not where the repayment is taxed as income, s464ZA(6)), [Finance Act 2025 s81](https://www.legislation.gov.uk/ukpga/2025/8/section/81) (ss464C–D re-enacted as ss464ZA–ZB, treated as in force from 30 October 2024; s464B repealed), [ITEPA 2003 s180](https://www.legislation.gov.uk/ukpga/2003/1/section/180) and [Finance Act 2014 s22](https://www.legislation.gov.uk/ukpga/2014/26/section/22) (the £10,000 threshold from 2014/15, £5,000 before)
 - GOV.UK, [Tax on dividends](https://www.gov.uk/tax-on-dividends) and the [Budget 2025 overview, Annex A: rates and allowances](https://www.gov.uk/government/publications/budget-2025-overview-of-tax-legislation-and-rates-ootlar/annex-a-rates-and-allowances) (2026/27 dividend rates: 10.75%, 35.75%, 39.35%), the dividend upper rate s455 follows
+
+Checked 30 December 2026 (foreign tax on dividends):
+
+- HMRC, [SA106 Foreign 2026 notes](https://assets.publishing.service.gov.uk/media/69bbd6144c478213a823ce14/SA106_Notes_2026.pdf) (column C; "Dividends from foreign companies"), [HS263 Relief for foreign tax paid 2026](https://www.gov.uk/government/publications/calculating-foreign-tax-credit-relief-on-income-hs263-self-assessment-helpsheet/relief-for-foreign-tax-paid-2026-hs263) (Examples 1 and 3) and the [Digest of Double Taxation Treaties](https://www.gov.uk/government/publications/double-taxation-treaties-territory-residents-with-uk-income)
+- legislation.gov.uk, [TIOPA 2010 s.33](https://www.legislation.gov.uk/ukpga/2010/8/section/33) and [s.36](https://www.legislation.gov.uk/ukpga/2010/8/section/36)
 
 Checked 25 November 2026 (the 2025–26 return):
 

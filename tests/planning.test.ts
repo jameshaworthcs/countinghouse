@@ -77,6 +77,7 @@ const anyTax: fc.Arbitrary<TaxInputs> = fc.record({
   ukDividends: pounds(30_000),
   foreignDividends: pounds(5_000),
   foreignTax: pounds(500),
+  foreignTaxCredit: fc.option(pounds(500)),
   property: pounds(30_000),
   selfEmployment: pounds(40_000),
   other: pounds(20_000),
@@ -98,13 +99,14 @@ describe('tax: one year’s outcome', () => {
         const o = taxOutcome(i);
         const own = i.pensionMethod === 'relief-at-source' ? i.pension : Math.min(i.pension, i.pay);
         const beforeTax = i.pensionMethod === 'relief-at-source' ? 0 : own;
+        const credited = Math.min(i.foreignTaxCredit ?? i.foreignTax, i.foreignTax, i.foreignDividends);
         const direct = computeTax({
           ty: taxYear(i.taxYear),
           scottish: i.scottish,
           nonSavings: { employment: (toMinor(i.pay) - toMinor(beforeTax)) / 100, selfEmployment: i.selfEmployment, property: i.property, other: i.other },
           savings: i.interest,
           dividends: (toMinor(i.ukDividends) + toMinor(i.foreignDividends)) / 100,
-          ...(Math.min(i.foreignTax, i.foreignDividends) > 0 ? { foreignDividends: [{ label: 'x', amount: i.foreignDividends, taxTaken: Math.min(i.foreignTax, i.foreignDividends) }] } : {}),
+          ...(credited > 0 ? { foreignDividends: [{ label: 'x', amount: i.foreignDividends, taxTaken: credited }] } : {}),
           bandExtension: { reliefAtSource: i.pensionMethod === 'relief-at-source' ? i.pension : 0, giftAid: i.giftAid ? grossUpReliefAtSource(i.giftAid, taxYear(i.taxYear)) : 0 },
           childBenefit: o.childBenefit,
         });
