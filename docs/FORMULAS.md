@@ -1495,7 +1495,14 @@ employer's form set up to pay into a pension account of yours, checked against t
   The return and its preparation leave the same copies out of benefits in kind, rent, self-employment income and
   Gift Aid (`figuresOnce`): £1,200 of benefits for 2025/26 and a copy with only its days is £1,200 in box 15.
   Figures that name different jobs, or give different PAYE references, are never copies, though the employer's
-  name is the same: £1,200 from each of two such jobs is £2,400, £1,200 on each one's page.
+  name is the same: £1,200 from each of two such jobs is £2,400, £1,200 on each one's page. One that names only its
+  job has that job's PAYE reference. A figure for the year that does not say whose it is stands for one job's copies,
+  or one account's, and no other's: £1,200 for 2025/26, and £1,200 with only its days from each of two jobs, is £2,400.
+  It then goes on that job's page: £1,200 on each. Those that say most of whose they are (a job, a PAYE reference, an
+  account, any other reference) are matched first, so the order they were added in changes nothing; beside a known
+  job, a reference that is not a PAYE one ("Scheme 7") does not make another, nor hide which job it is: job A's benefit
+  under "Scheme 7" and one under job B's PAYE reference are two. A benefit that nothing places at one of two jobs under a
+  name, or under a name and a PAYE reference both have, is on neither page, and is asked about.
 - The allowance is for your tax band, which is worked out, not set (below).
 - A minimum while a ledger account outside ISAs (not a debt) without an interest certificate for
   the year has days of it missing (§3, **Missing days**). The ISA and LISA figures follow the same
@@ -1554,7 +1561,7 @@ it.
 
 - **One employer:** the figures and HMRC records of one job (`employmentId`, `employments.json`)
   are one employer's. Figures with no job are one employer's when their names match once reduced
-  (`payerKey`), or they carry the same PAYE reference ("123 AB456" = "123/AB456"), transitively.
+  (`payerKey`), or they carry the same PAYE reference ("123 AB456" = "123AB456" = "123/AB456"), transitively.
   A payslip read in full with no job goes with its own figures, else with the job it names (as an
   import would match it), else it is its employer's by name.
   Figures and HMRC records under no job (a P60 typed in Settings, say) are a job's when they name it (its

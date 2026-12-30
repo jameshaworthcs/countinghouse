@@ -14,10 +14,10 @@
 
 import { diffDays, formatDate, type ISODate } from '../../shared/dates';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
-import type { Figure, FigureKind, HmrcRecord, PayslipRecord, ReturnEntry } from '../../shared/schema';
+import type { Employment, Figure, FigureKind, HmrcRecord, PayslipRecord, ReturnEntry } from '../../shared/schema';
 import type { TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
-import { matchEmployment } from '../employments';
+import { matchEmployment, namesOf } from '../employments';
 import { sumFiguresGbp } from './fx';
 import { countedSoFar, payslipOf } from './payslips';
 
@@ -29,11 +29,13 @@ export const payerKey = (name: string | undefined) =>
     .replace(/[^a-z0-9]/g, '');
 
 /**
- * An employer PAYE reference tidied for comparing: "123 AB456", "123/AB456" and "123 / ab456"
- * are "123/AB456". Anything else in the field (a company number, say) is not one: undefined.
+ * An employer PAYE reference tidied for comparing: "123 AB456", "123/AB456", "123 / ab456" and "123AB456"
+ * are "123/AB456". Anything else in the field (a company number, say) is not one: undefined. With nothing
+ * between its parts it must be one or two letters, then at most six digits: all digits can be another number,
+ * and "123PA00012345" is HMRC's Accounts Office reference.
  */
 export function payeReference(text: string | undefined): string | undefined {
-  const m = /^\s*(\d{3})\s*[/ ]\s*([A-Za-z0-9]{1,10})\s*$/.exec(text ?? '');
+  const m = /^\s*(\d{3})\s*[/ ]\s*([A-Za-z0-9]{1,10})\s*$/.exec(text ?? '') ?? /^\s*(\d{3})([A-Za-z]{1,2}\d{1,6}[A-Za-z]?)\s*$/.exec(text ?? '');
   return m ? `${m[1]}/${m[2]!.toUpperCase()}` : undefined;
 }
 
@@ -336,22 +338,28 @@ export function employerYears(store: Store, ty: TaxYear, kinds: readonly PayKind
     out.push({ key, ...(employmentId ? { employmentId } : {}), ...(before.length ? { before } : {}), ...(endedOn ? { endedOn } : {}), payer: yearName, names: named, ...(ref ? { payeReference: ref } : {}), chosen, sources, ...(postgraduateLoan ? { postgraduateLoan } : {}), ...(loansTogether ? { loansTogether } : {}) });
   }
   // Benefits in kind go where pay under the same name or PAYE reference does; else to the one job they name.
-  const benefits = benefitsIn(store, ty);
+  // Whose each is by its copies too: one for the year that names no job is the job's whose dated copy it stands for.
+  const benefits = [...eachOnce(store.figures.filter((f) => f.kind === 'benefit_in_kind' && figureInYear(f, ty)), ty, store.employments).whose];
   const unlinked = [...figures.map((f) => ({ f, who: f, key: keyOf(f) })), ...payments.map((r) => ({ f: r, who: ofRecord(r), key: keyOfRecord(r) })), ...slips.map((p) => ({ f: p, who: ofRecord(p), key: keyOfSlip(p) }))].filter((x) => !x.f.employmentId);
-  const together = benefits.length ? new Employers([...unlinked.map((x) => x.who), ...benefits.filter((f) => !f.employmentId)]) : undefined;
-  for (const f of benefits) {
-    const root = together!.keyOf(f);
-    // Its own reference first: two jobs under one name are one employer here, which has the first one's.
-    const ref = payeReference(f.payerReference) ?? together!.referenceOf(root);
+  const together = benefits.length ? new Employers([...unlinked.map((x) => x.who), ...benefits.flatMap(([, who]) => (who.employmentId ? [] : [who]))]) : undefined;
+  for (const [f, who] of benefits) {
+    const root = together!.keyOf(who);
+    const isNamed = (y: EmployerYear) => Boolean(y.before?.includes(`name:n:${payerKey(who.payer)}`));
+    // Its own reference first: two jobs under one name are one employer here, which has the first one's. So of
+    // a name two jobs share, a reference another figure gives says nothing of this one.
+    const ref = payeReference(who.payerReference) ?? (out.filter((y) => y.employmentId && isNamed(y)).length > 1 ? undefined : together!.referenceOf(root));
     const only = (list: EmployerYear[]) => (list.length === 1 ? list[0] : undefined);
     const jobs = out.filter((y) => y.employmentId && !(ref && y.payeReference && y.payeReference !== ref));
     const paid = new Set(root ? unlinked.filter((x) => together!.keyOf(x.who) === root).map((x) => x.key) : []);
-    const named = matchEmployment(store.employments, { employer: f.payer ?? '', payeReference: f.payerReference })?.employment.id;
-    const page = f.employmentId
-      ? out.find((y) => y.employmentId === f.employmentId)
+    // Two jobs under this name with this reference: neither says which gave it, so it is asked about.
+    const given = payeReference(who.payerReference);
+    const same = store.employments.filter((e) => given && e.payeReference === given && namesOf(e).some((name) => payerKey(name) && payerKey(name) === payerKey(who.payer)));
+    const named = same.length > 1 ? undefined : matchEmployment(store.employments, { employer: who.payer ?? '', payeReference: who.payerReference })?.employment.id;
+    const page = who.employmentId
+      ? out.find((y) => y.employmentId === who.employmentId)
       : paid.size
         ? only(out.filter((y) => paid.has(y.key)))
-        : (jobs.find((y) => y.employmentId === named) ?? only(jobs.filter((y) => y.before?.some((k) => k === `name:n:${payerKey(f.payer)}` || k === `name:r:${ref}`))));
+        : (jobs.find((y) => y.employmentId === named) ?? only(jobs.filter((y) => isNamed(y) || y.before?.some((k) => k === `name:r:${ref}`))));
     if (page) (page.benefits ??= []).push(f);
   }
   return out.sort((a, b) => a.payer.localeCompare(b.payer));
@@ -362,13 +370,20 @@ export const SAYS_AGAIN = 'Looks like a copy of another figure here, so it is no
 /** Kinds a statement gives as one amount for its days, so one for days inside another's is part of it. */
 const RUNNING: ReadonlySet<FigureKind> = new Set(['interest_paid', 'interest_tax_deducted', 'dividends_paid', 'pension_contribution_employee', 'pension_contribution_employer', 'pension_tax_relief']);
 
+/** Whose a figure is: the job or account it is under, and what it prints of who gave it. */
+export type Whose = Pick<Figure, 'employmentId' | 'payerReference' | 'accountId' | 'payer'>;
+
 /**
  * Of a year's figures of one kind, those that name no tax year and say again what another does, and why: the
  * same amount from the same payer or account for the same days, or a statement for days that are in another's.
  * One that is not a statement is a copy only with the same label: two benefits can be of one amount. Two jobs
- * or PAYE references are two payers, whatever their names.
+ * or PAYE references are two payers, whatever their names; a figure that names only its job has the reference
+ * that job has (`jobs`). One that does not say whose it is stands for one job's copies, or one account's: the
+ * first found is whose it is, and another's is an amount of its own. Those that say most of whose they are go
+ * first, so the order they were added in changes nothing. `whose`: for each figure kept, whose it is by itself
+ * and by its copies.
  */
-export function repeats(figures: readonly Figure[], ty: TaxYear): Map<Figure, string> {
+function eachOnce(figures: readonly Figure[], ty: TaxYear, jobs: readonly Employment[]): { copies: Map<Figure, string>; whose: Map<Figure, Whose> } {
   const out = new Map<Figure, string>();
   const last = (f: Figure) => f.periodEnd ?? f.date;
   const whole = (f: Figure) => !last(f);
@@ -376,33 +391,62 @@ export function repeats(figures: readonly Figure[], ty: TaxYear): Map<Figure, st
   const from = (f: Figure) => (whole(f) ? ty.start : (f.periodStart ?? last(f)!));
   const to = (f: Figure) => last(f) ?? ty.end;
   // Two jobs can be under one name: figures that name different ones, or give different references, are never one.
-  const refOf = (f: Figure) => payeReference(f.payerReference) ?? f.payerReference?.trim().toUpperCase();
+  const refOf = (f: Whose) => payeReference(f.payerReference) ?? f.payerReference?.trim().toUpperCase();
+  // Its own PAYE reference, else its job's: what tells a figure that names a job from one that gives a reference. Any other
+  // reference it gives ("Scheme 7") says nothing of which job, so its job's still does.
+  const payeOf = (f: Whose) => payeReference(f.payerReference) ?? jobs.find((j) => j.id === f.employmentId)?.payeReference;
+  // A job with no PAYE reference known is still not the one a reference is another job's by.
+  const anothers = (a: Whose, b: Whose) => Boolean(a.employmentId && !b.employmentId && !payeOf(a) && jobs.some((j) => j.payeReference && j.payeReference === payeOf(b)));
   const differ = (a: string | undefined, b: string | undefined) => Boolean(a && b && a !== b);
-  const sameWho = (a: Figure, b: Figure) =>
-    !differ(a.employmentId, b.employmentId) &&
-    !differ(refOf(a), refOf(b)) &&
-    (a.accountId && b.accountId ? a.accountId === b.accountId : Boolean(payerKey(a.payer)) && payerKey(a.payer) === payerKey(b.payer));
+  // Beside a known job, a PAYE reference and any other ("Scheme 7") are not two jobs': the other says nothing of which.
+  const otherKind = (a: Whose, b: Whose) => Boolean(a.employmentId || b.employmentId) && Boolean(payeReference(a.payerReference)) !== Boolean(payeReference(b.payerReference));
+  const sameJob = (a: Whose, b: Whose) => !differ(a.employmentId, b.employmentId) && (otherKind(a, b) || !differ(refOf(a), refOf(b))) && (Boolean(a.employmentId && b.employmentId) || (!differ(payeOf(a), payeOf(b)) && !anothers(a, b) && !anothers(b, a)));
+  const sameWho = (a: Whose, b: Whose) => sameJob(a, b) && (a.accountId && b.accountId ? a.accountId === b.accountId : Boolean(payerKey(a.payer)) && payerKey(a.payer) === payerKey(b.payer));
+  /** How much says two figures are one job's or account's, beyond the payer's name. */
+  const shared = (a: Whose, b: Whose) => [a.employmentId && a.employmentId === b.employmentId, payeOf(a) && payeOf(a) === payeOf(b), a.accountId && a.accountId === b.accountId, refOf(a) && refOf(a) === refOf(b)].filter(Boolean).length;
+  /** Whose a figure is, with what a copy of it says that it does not. */
+  const learnt = (a: Whose, b: Whose): Whose => ({
+    payer: a.payer,
+    accountId: a.accountId ?? b.accountId,
+    employmentId: a.employmentId ?? b.employmentId,
+    // A PAYE reference first. Anything else there does not tell jobs apart, so it is not learnt of a known one.
+    payerReference: [a, b].find((x) => payeReference(x.payerReference))?.payerReference ?? (a.employmentId || !b.employmentId ? (a.payerReference ?? (a.employmentId ? undefined : b.payerReference)) : undefined),
+  });
   const isCopy = (a: Figure, b: Figure) => a.currency === b.currency && a.amount === b.amount && (whole(b) || to(a) === to(b)) && (from(a) === from(b) || !spans(a) || !spans(b)) && (RUNNING.has(a.kind) || payerKey(a.label) === payerKey(b.label));
-  const kept = figures.filter((f) => f.taxYear);
+  // A job, then a PAYE reference, an account, any other reference, and last those that say none of them.
+  const says = (f: Figure) => (f.employmentId ? 8 : 0) + (payeReference(f.payerReference) ? 4 : 0) + (f.accountId ? 2 : 0) + (refOf(f) ? 1 : 0);
+  const words = (f: Figure) => [f.employmentId, refOf(f), f.accountId, payerKey(f.payer), payerKey(f.label), f.currency, String(f.amount), f.createdAt, f.id].map((x) => x ?? '').join('\n');
+  const byWhose = (a: Figure, b: Figure) => says(b) - says(a) || (words(a) < words(b) ? -1 : 1);
   // The one that reaches furthest first: of a year so far given twice, it has the other in it.
-  for (const f of figures.filter((x) => !x.taxYear).sort((a, b) => to(b).localeCompare(to(a)) || from(a).localeCompare(from(b)))) {
-    const its = kept.filter((o) => sameWho(f, o));
-    if (its.some((o) => isCopy(f, o))) out.set(f, SAYS_AGAIN);
-    else if (RUNNING.has(f.kind) && spans(f) && its.some((o) => spans(o) && from(f) <= to(o) && from(o) <= to(f))) out.set(f, 'Not in the total: its days are also in another figure’s here.');
-    else kept.push(f);
+  const byReach = (a: Figure, b: Figure) => to(b).localeCompare(to(a)) || from(a).localeCompare(from(b));
+  // That is of statements. Any other is a copy or not whatever its days, so whose it is comes before them.
+  const order = (a: Figure, b: Figure) => (RUNNING.has(a.kind) ? byReach(a, b) || byWhose(a, b) : says(b) - says(a) || byReach(a, b) || byWhose(a, b));
+  const kept = figures.filter((f) => f.taxYear).sort(byWhose).map((f): { f: Figure; whose: Whose } => ({ f, whose: f }));
+  for (const f of figures.filter((x) => !x.taxYear).sort(order)) {
+    const its = kept.filter((o) => sameWho(f, o.whose));
+    // One known to be its job's before one that names none, which may be another job's.
+    const copied = its.filter((o) => isCopy(f, o.f)).sort((a, b) => shared(f, b.whose) - shared(f, a.whose))[0];
+    if (copied) {
+      out.set(f, SAYS_AGAIN);
+      copied.whose = learnt(copied.whose, f);
+    } else if (RUNNING.has(f.kind) && spans(f) && its.some(({ f: o }) => spans(o) && from(f) <= to(o) && from(o) <= to(f))) out.set(f, 'Not in the total: its days are also in another figure’s here.');
+    else kept.push({ f, whose: f });
   }
-  return out;
+  return { copies: out, whose: new Map(kept.map((k) => [k.f, k.whose])) };
 }
 
+/** The figures of one kind that say again what another does, and why (`eachOnce`). */
+export const repeats = (figures: readonly Figure[], ty: TaxYear, jobs: readonly Employment[]): Map<Figure, string> => eachOnce(figures, ty, jobs).copies;
+
 /** The year's figures of a kind, each once: without the dated copies that Settings → Tax documents leaves out of its total. */
-export function figuresOnce(store: Pick<Store, 'figures'>, ty: TaxYear, kind: FigureKind): Figure[] {
+export function figuresOnce(store: Pick<Store, 'figures' | 'employments'>, ty: TaxYear, kind: FigureKind): Figure[] {
   const figures = store.figures.filter((f) => f.kind === kind && figureInYear(f, ty));
-  const copies = repeats(figures, ty);
+  const copies = repeats(figures, ty, store.employments);
   return figures.filter((f) => !copies.has(f));
 }
 
 /** The year's benefits in kind, whoever gave them. */
-export const benefitsIn = (store: Pick<Store, 'figures'>, ty: TaxYear): Figure[] => figuresOnce(store, ty, 'benefit_in_kind');
+export const benefitsIn = (store: Pick<Store, 'figures' | 'employments'>, ty: TaxYear): Figure[] => figuresOnce(store, ty, 'benefit_in_kind');
 
 /**
  * Each employer's pay (or tax, or another payroll figure) for a tax year, from the one source that

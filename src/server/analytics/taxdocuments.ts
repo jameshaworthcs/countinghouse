@@ -57,7 +57,7 @@ function notInTotal(store: Store, ty: TaxYear, figures: readonly Figure[]): Map<
     for (const f of found?.copies ?? []) out.set(f, SAYS_AGAIN);
     // One that names the year and has no exchange rate is said to be in no total already, as every amount in its currency is.
     for (const u of found?.unsure ?? []) if (!u.noRate || !u.figure.taxYear) out.set(u.figure, `Not in the total: ${u.why}.`);
-    for (const [f, why] of repeats(its.filter((x) => !taxed(x)), ty)) out.set(f, why);
+    for (const [f, why] of repeats(its.filter((x) => !taxed(x)), ty, store.employments)) out.set(f, why);
   }
   return out;
 }
