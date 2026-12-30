@@ -2,6 +2,7 @@
 // commas or a pound sign, as an amount is copied from a statement ("1,250.00", "£1,250"). All three
 // read an amount by the one rule here (`amountOf`).
 
+import { PAYABLE_AGE } from '../../shared/enums';
 import type { Budget, Goal } from '../../shared/schema';
 import { parseTaxYear } from '../../shared/uk';
 import { plainMinus } from './format';
@@ -35,6 +36,15 @@ export function amountError(text: string, { signed }: { signed?: boolean } = {})
 
 /** An amount over nothing; undefined when the text is not one. */
 export const positiveAmount = (text: string): number | undefined => amountOf(text) || undefined;
+
+/** The age a final-salary pension is paid from, as typed: undefined when empty, null when it is not one it can be. */
+export function payableAgeOf(text: string): number | undefined | null {
+  const t = text.trim();
+  if (!t) return undefined;
+  const n = /^[1-9]\d{1,2}$/.test(t) ? Number(t) : 0;
+  return n >= PAYABLE_AGE.min && n <= PAYABLE_AGE.max ? n : null;
+}
+export const NOT_A_PAYABLE_AGE = `A whole number from ${PAYABLE_AGE.min} to ${PAYABLE_AGE.max}, such as 65`;
 
 export type BudgetDraft = { category: string; monthly: string; notes?: string };
 /** The category of the budget for all spending, which has none. */

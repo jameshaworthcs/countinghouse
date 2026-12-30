@@ -4296,3 +4296,19 @@ that job's Employment page. Another job's figure is an amount of its own
   none. Any other reference ("Scheme 7") says nothing of which job.
 - **When two jobs share a name and a PAYE reference**, the return asks which one gave a benefit that names neither.
   Taking the first job could put it on the wrong page and ask nothing.
+
+## 2026-12-30: Each final-salary pension starts at its scheme's age
+
+Planning's drawdown added up every final-salary pension and started them all at your retirement age. A scheme
+that pays from 65 was counted from 58 for someone stopping then. Each now starts at its own age
+([FORMULAS.md](FORMULAS.md) §23).
+
+- **The age is on the account** (`pension.payableAge`), as it is a fact about the scheme and not a what-if. It is
+  optional, so accounts kept before it are unchanged and the format version stays as it is.
+- **An age, not a date.** Schemes state a normal pension age, and a plan goes by age when it has no date of birth.
+- **With none given, it starts at your retirement age, as before**, and a note in the plan names the pension.
+  Guessing 65, or the State Pension age, would look like something a document said.
+- **An address made before this** with a total (`db`) gives one for them all, so it is read as the total and the
+  schemes are not added to it. One with only an age (`dbage=65`) moves just the pensions with no age of their own;
+  the others keep theirs. A total that is not an amount is ignored. Like debts, schemes are never named in an address.
+- **Not read from documents**: you add it. The reader's prompt and its checks are unchanged.

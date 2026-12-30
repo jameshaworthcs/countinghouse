@@ -29,6 +29,13 @@ export const DRAW_ORDER_LABELS: Record<DrawOrder, { label: string; detail: strin
 export const TAX_FREE_STYLES = ['each-withdrawal', 'phased'] as const;
 export type TaxFreeStyle = (typeof TAX_FREE_STYLES)[number];
 
+/** A final-salary pension with an age of its own: what it pays a year, in today's money, and from when. */
+export interface SchemePension {
+  name: string;
+  annual: number;
+  age: number;
+}
+
 export interface DrawdownInputs {
   age: number;
   retireAge: number;
@@ -53,6 +60,9 @@ export interface DrawdownInputs {
   giaYield: number;
   /** A year, in today's money. */
   statePension: number;
+  /** Final-salary pensions paid from their own schemes' ages. */
+  schemePensions: SchemePension[];
+  /** Any other pension, together, from one age. */
   otherPension: number;
   otherPensionAge: number;
   /** Tax-free lump sums already taken from pensions, in pounds. */
@@ -259,7 +269,8 @@ function walk(i: DrawdownInputs, ages: DrawdownAges, calendar: readonly PlanYear
 
     if (retired) {
       sources.statePension = i.statePension * Math.pow(1 + i.statePensionGrowth, t) * statePensionShare;
-      sources.otherPension = age >= i.otherPensionAge ? i.otherPension * deflator : 0;
+      const due = i.schemePensions.reduce((sum, x) => sum + (age >= x.age ? x.annual : 0), age >= i.otherPensionAge ? i.otherPension : 0);
+      sources.otherPension = due * deflator;
       const fixed = sources.statePension + sources.otherPension;
       // Interest and dividends outside ISAs, on what the year starts with, are taxed whether spent or not.
       const interest = s.cash * Math.max(0, i.cashRate);

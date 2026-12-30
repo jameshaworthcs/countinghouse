@@ -1,7 +1,7 @@
 // Planning, "Drawdown" (docs/FORMULAS.md §23): whether what you hold pays for a retirement, year by year:
 // what each year is drawn from, the tax on it, what is left, and how far other returns would move it.
 
-import { useDeferredValue, useMemo, useState } from 'react';
+import { Fragment, useDeferredValue, useMemo, useState } from 'react';
 import {
   compareOrders,
   DRAW_ORDER_LABELS,
@@ -16,9 +16,11 @@ import {
   type DrawdownInputs,
   type DrawdownYear,
   type PlanningSeed,
+  type SchemePension,
   type YearSources,
 } from '../../../shared/planning';
 import type { AssumptionInUse } from '../../../shared/api';
+import { PAYABLE_AGE } from '../../../shared/enums';
 import { ageOn, PENSION_AGE_57_FROM, pensionAccessDate, taxYearOf, taxYearParams } from '../../../shared/uk';
 import { cn, compact, formatDate, money } from '../../lib/format';
 import { usePrefs } from '../../lib/prefs';
@@ -41,6 +43,7 @@ const PHASES: Record<DrawdownYear['phase'], string> = { working: 'Working', brid
 
 export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inputs: DrawdownInputs; ctx: DrawdownContext; seed: PlanningSeed; assumptions: AssumptionInUse[]; onChange: (next: DrawdownInputs) => void }) {
   const set = <K extends keyof DrawdownInputs>(key: K) => (v: DrawdownInputs[K]) => onChange({ ...inputs, [key]: v });
+  const setScheme = (n: number, x: Partial<SchemePension>) => onChange({ ...inputs, schemePensions: inputs.schemePensions.map((p, k) => (k === n ? { ...p, ...x } : p)) });
   const { privacy } = usePrefs();
   const [units, setUnits] = useState<'real' | 'nominal'>('real');
   const settled = useDeferredValue(inputs);
@@ -147,8 +150,14 @@ export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inpu
             </FieldGroup>
             <FieldGroup title="Pensions paid to you" folded>
               <AmountField label="State Pension a year" value={inputs.statePension} onValue={set('statePension')} max={MAX_AMOUNT} hint={<>In today’s money, from age <span className="sensitive">{ages.statePensionAge}</span></>} />
-              <AmountField label="Final-salary or other pension a year" value={inputs.otherPension} onValue={set('otherPension')} max={MAX_AMOUNT} hint="In today’s money" />
-              <AmountField label="From age" value={inputs.otherPensionAge} onValue={set('otherPensionAge')} min={50} max={100} step={1} unit="age" whole />
+              {inputs.schemePensions.map((p, n) => (
+                <Fragment key={n}>
+                  <AmountField label={`${p.name}, a year`} value={p.annual} onValue={(annual) => setScheme(n, { annual })} max={MAX_AMOUNT} hint="In today’s money" />
+                  <AmountField label={`${p.name}, from age`} value={p.age} onValue={(age) => setScheme(n, { age })} min={PAYABLE_AGE.min} max={PAYABLE_AGE.max} step={1} unit="age" whole />
+                </Fragment>
+              ))}
+              <AmountField label={inputs.schemePensions.length ? 'Any other pension a year' : 'Final-salary or other pension a year'} value={inputs.otherPension} onValue={set('otherPension')} max={MAX_AMOUNT} hint="In today’s money" />
+              <AmountField label="From age" value={inputs.otherPensionAge} onValue={set('otherPensionAge')} min={PAYABLE_AGE.min} max={PAYABLE_AGE.max} step={1} unit="age" whole />
               <AmountField label="Tax-free cash already taken" value={inputs.lumpSumTaken} onValue={set('lumpSumTaken')} max={MAX_AMOUNT} />
             </FieldGroup>
             <FieldGroup title="Assumptions a year" folded>
@@ -315,7 +324,8 @@ export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inpu
             <li>A quarter of a pension is tax-free, up to <PublicFigure className="whitespace-nowrap tabular-nums">£{lumpSumAllowance.toLocaleString('en-GB')}</PublicFigure> over your life. The rest is taxed as income, with the State Pension.</li>
             <li>General investments are sold up to the year’s capital gains exemption first, then cash is used, then the rest of them, then ISAs.</li>
             <li>A year counts a pension or a Lifetime ISA as open only when it is open as the year begins.</li>
-            <li>While you work, only what you pay in is counted: pay, tax on it, and a State Pension you draw early are not.</li>
+            <li>A final-salary pension is paid from the age given for it, from the first year that begins with you at that age, and rises with inflation.</li>
+            <li>While you work, only what you pay in is counted: pay, tax on it, and a State Pension or final-salary pension paid before you stop are not.</li>
           </ul>
         </Card>
         <StartedFrom seed={seed} assumptions={assumptions} />

@@ -5,7 +5,7 @@ import { INSTITUTION_CATALOG } from '../../shared/institutions';
 import type { CompanyAccountsGroup, CompanyView } from '../../shared/api';
 import type { Account, AccountType } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
-import { amountError, amountOf, balanceAmountsOf } from '../lib/amount-forms';
+import { amountError, amountOf, balanceAmountsOf, NOT_A_PAYABLE_AGE, payableAgeOf } from '../lib/amount-forms';
 import { useAppData } from '../lib/data';
 import { percentOf } from '../lib/percent';
 import { AmountInput, Button, Callout, Checkbox, Dialog, Field, Input, Select, Textarea, useToast } from './ui';
@@ -20,13 +20,13 @@ export function shareFrom(ownership: Ownership, percent: string): number | undef
 }
 
 /**
- * What saving an account sends for its provider, pension tax relief and notes. One you clear is sent as
+ * What saving an account sends for its provider, pension (tax relief, the age it is paid from) and notes. One you clear is sent as
  * null, which takes it away; `shown` is the provider's name the form opened with, so one it could not name
  * is left alone. A pension keeps the employer it is matched to.
  */
-export function detailsBody(account: Account | undefined, form: { institutionId?: string | undefined; institution: string; shown: string; pension: boolean; method: string; notes: string }): Record<string, unknown> {
-  const { method: _was, ...rest } = account?.pension ?? {};
-  const pension = { ...rest, ...(form.method ? { method: form.method } : {}) };
+export function detailsBody(account: Account | undefined, form: { institutionId?: string | undefined; institution: string; shown: string; pension: boolean; method: string; payableAge?: number | undefined; notes: string }): Record<string, unknown> {
+  const { method: _method, payableAge: _age, ...rest } = account?.pension ?? {};
+  const pension = { ...rest, ...(form.method ? { method: form.method } : {}), ...(form.payableAge !== undefined ? { payableAge: form.payableAge } : {}) };
   const provider = form.institution.trim();
   const notes = form.notes.trim();
   return {
@@ -93,6 +93,7 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
   const [include, setInclude] = useState(account?.includeInNetWorth ?? true);
   const [flexible, setFlexible] = useState(account?.flexibleIsa ?? false);
   const [pensionMethod, setPensionMethod] = useState(account?.pension?.method ?? '');
+  const [payableFrom, setPayableFrom] = useState(String(account?.pension?.payableAge ?? ''));
   const [notes, setNotes] = useState(account?.notes ?? '');
   const [openedOn, setOpenedOn] = useState(account?.openedOn ?? '');
   const [closedOn, setClosedOn] = useState(account?.closedOn ?? '');
@@ -101,6 +102,8 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
   const [balance, setBalance] = useState('');
   const [balanceDate, setBalanceDate] = useState(today());
   const meta = ACCOUNT_TYPE_META[type];
+  // Only a final-salary pension has one: another kind of account takes away what was there.
+  const payableAge = type === 'db_pension' ? payableAgeOf(payableFrom) : undefined;
   // A company's money is never in your estate: the box is unticked and cannot be ticked.
   const counts = include && !companyId;
   // A company's account is none of yours, so it takes no share; nor does a director's loan, which is owed to you alone.
@@ -124,7 +127,7 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
           .map((a) => a.trim())
           .filter(Boolean),
         ...(meta.balanceMode === 'ledger' ? { spaces: [...new Set(spaces.split(',').map((x) => x.trim()).filter(Boolean))] } : {}),
-        ...detailsBody(account, { institutionId: inst?.id, institution, shown: shownInstitution, pension: Boolean(meta.pension), method: pensionMethod, notes }),
+        ...detailsBody(account, { institutionId: inst?.id, institution, shown: shownInstitution, pension: Boolean(meta.pension), method: pensionMethod, payableAge: payableAge ?? undefined, notes }),
         ...(last4.trim() ? { last4: last4.trim() } : account ? { last4: null } : {}),
         ...(meta.isa && type !== 'lisa' ? { flexibleIsa: flexible } : {}),
         // Dates you clear are cleared; a closing date closes the account, and clearing it reopens it.
@@ -154,7 +157,7 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
       footer={
         <>
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="primary" loading={save.isPending} disabled={!name.trim() || share === undefined || (!account && !!amountError(balance, { signed: true }))} onClick={() => save.mutate(undefined)}>
+          <Button variant="primary" loading={save.isPending} disabled={!name.trim() || share === undefined || payableAge === null || (!account && !!amountError(balance, { signed: true }))} onClick={() => save.mutate(undefined)}>
             {account ? 'Save' : 'Add account'}
           </Button>
         </>
@@ -227,6 +230,11 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
               <option value="net_pay">Net pay (taken from pay before tax)</option>
               <option value="salary_sacrifice">Salary sacrifice</option>
             </Select>
+          </Field>
+        )}
+        {type === 'db_pension' && (
+          <Field label="Paid from age" hint="Your scheme’s normal pension age, on its statement. Planning starts it then; empty, at your retirement age" error={payableAge === null ? NOT_A_PAYABLE_AGE : undefined} className="sm:col-span-2">
+            <Input inputMode="numeric" className="sensitive tabular-nums" value={payableFrom} aria-invalid={payableAge === null ? true : undefined} onChange={(e) => setPayableFrom(e.target.value)} placeholder="e.g. 65" />
           </Field>
         )}
         {!account && (

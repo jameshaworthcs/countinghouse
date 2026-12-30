@@ -8,6 +8,7 @@ import { AssumptionSet } from '../../shared/assumptions';
 import { CategoryIndex } from '../../shared/categories';
 import { addYears, maxDate, minDate, type ISODate } from '../../shared/dates';
 import { findInstitution } from '../../shared/institutions';
+import { PAYABLE_AGE } from '../../shared/enums';
 import { fromMinor, roundMoney, toMinor } from '../../shared/money';
 import { applyShareMinor } from '../../shared/ownership';
 import { emptyTaxInputs, PLANNING_TAX_YEARS, type Debt, type DebtInputs, type DebtKind, type DrawdownInputs, type LisaInputs, type PlanningDefaults, type TaxInputs } from '../../shared/planning';
@@ -196,6 +197,9 @@ export function planningDefaults(store: Store, engine: BalanceEngine, sources: P
   const cost = giaCost(gias, now.value.gia);
   const giaIncome = giaYield(store, now, taxYear(taxYearOf(on).startYear - 1));
   const retireAge = Math.min(100, Math.max(age, store.profile.retirementAge));
+  // A final-salary pension starts at its own scheme's age; those whose accounts do not say, together at your retirement age.
+  const schemePensions = inv.retirement.dbPensions.flatMap((p) => (p.payableAge === null ? [] : [{ name: p.name, annual: roundMoney(p.annual), age: p.payableAge }]));
+  const ageless = inv.retirement.dbPensions.filter((p) => p.payableAge === null);
   const drawdown: DrawdownInputs = {
     age,
     retireAge,
@@ -214,8 +218,9 @@ export function planningDefaults(store: Store, engine: BalanceEngine, sources: P
     payPension: roundMoney(Math.max(0, now.monthly.pension)),
     giaYield: four(giaIncome.rate),
     statePension: roundMoney(inv.retirement.statePension?.annual ?? taxYearParams(taxYearOf(on)).statePensionFullWeekly * 52),
-    otherPension: roundMoney(inv.retirement.dbIncome),
-    otherPensionAge: Math.min(100, Math.max(50, store.profile.retirementAge)),
+    schemePensions,
+    otherPension: fromMinor(ageless.reduce((s, p) => s + toMinor(p.annual), 0)),
+    otherPensionAge: Math.min(PAYABLE_AGE.max, Math.max(PAYABLE_AGE.min, store.profile.retirementAge)),
     lumpSumTaken: 0,
     order: 'basic-band',
     taxFree: 'each-withdrawal',
@@ -232,6 +237,7 @@ export function planningDefaults(store: Store, engine: BalanceEngine, sources: P
     ...(dob ? [] : [`Your date of birth is not in Settings, so the plan starts at ${age}. Change your age, or add it there.`]),
     baseline ? `Spending and what you pay in are your last ${covered} of data, carried on for a year.` : 'Spending and what you pay in are not known yet: they need a month of data for every account. Enter your own.',
     inv.retirement.statePension?.source === 'forecast' ? 'The State Pension is your own forecast.' : 'The State Pension is the full new one; your forecast on GOV.UK may be less.',
+    ...(ageless.length ? [`${and(ageless.map((p) => p.name))} ${ageless.length === 1 ? 'is' : 'are'} counted from your retirement age. If ${ageless.length === 1 ? 'its scheme pays' : 'their schemes pay'} from another, add it to the account (Edit, “Paid from age”).`] : []),
     ...(cost.guessed ? ['What your general investment account cost is not known, so it is taken as its value today, with no gain to tax. Enter it if you know it.'] : []),
     ...(now.value.gia > 0 ? ['Dividends paid into your other accounts are not in the yield of your general investments: they may be your company’s, or on shares held elsewhere.'] : []),
     ...(giaIncome.unvalued.length ? [`${and(giaIncome.unvalued)} ${giaIncome.unvalued.length === 1 ? 'has' : 'have'} no value recorded today, so the dividends paid there are left out of the yield of your general investments.`] : []),
