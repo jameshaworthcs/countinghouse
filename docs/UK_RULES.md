@@ -69,6 +69,9 @@ Other parameters:
   publishes them, so 2026/27's stand and the page says so.
 - **Trading and property allowances:** £1,000 each (from 2017/18). Gross trading income above
   £1,000 must be reported; above £2,500 you must register for Self Assessment.
+  Rent above £1,000 must be too: HMRC is told by 5 October after the tax year, by contacting it or by
+  registering for a return (GOV.UK, [Renting out your property: paying tax](https://www.gov.uk/renting-out-a-property/paying-tax)).
+  The allowance is on rent before costs, and each joint owner has one for their own share.
 - **Capital gains** (shares and funds: "Capital Gains Tax on shares", below):
   - The annual exempt amount is £6,000 for 2023/24 and £3,000 from 2024/25 (to 2027/28 in Budget 2026's Annex A).
   - **Business Asset Disposal Relief** (`badrRate`): 10% on disposals to 5 April 2025, 14% in 2025/26,

@@ -340,6 +340,40 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
     });
     if (sideTotal > params.tradingAllowance) mayNeedToFile.push({ reason: `Self-employment income over £${params.tradingAllowance.toLocaleString('en-GB')}`, detail: `${formatMoney(sideTotal)} of side income this tax year. Sole traders earning more than this must send a return.`, requiresNotice: true });
   }
+  // Rent: the property allowance is on all of it, so on what the year's documents come to together.
+  const rents = figuresOf(store, ty, 'rental_income');
+  if (rents.length) {
+    const rent = sumFigures(store, rents);
+    const allowance = formatMoney(params.propertyAllowance, { decimals: 0 });
+    const over = rent > params.propertyAllowance;
+    const left = isLeft((id) => id === 'rent');
+    other.push({
+      id: 'property',
+      label: 'Rent from property',
+      where: 'SA105 UK property',
+      amount: rent || null,
+      status: 'check',
+      basis: 'Rental income figures from your documents',
+      notes: [
+        ...currencyNotes((id) => id === 'rent'),
+        ...(!params.propertyAllowance
+          ? []
+          : over
+            ? [`Over the ${allowance} property allowance: record your costs as well (or deduct the allowance instead of them).`]
+            : left
+              ? [`The ${allowance} property allowance is for all of it together.`]
+              : [`Within the ${allowance} property allowance, which is for all your rent of the year before any costs: you may not need to declare it.`]),
+        'Check that each figure is the rent before costs, and your own share of it if you let the property with someone else.',
+      ],
+      sources: figureSources(rents),
+    });
+    if (over)
+      mayNeedToFile.push({
+        reason: params.propertyAllowance ? `Rent over the ${allowance} property allowance` : 'Rent from property',
+        detail: `${formatMoney(rent)} of rent this tax year. If you send a return, it goes on the UK property pages. If not, HMRC must hear of it by ${formatDate(untaxedIncomeNoticeBy(ty))}: GOV.UK (“Renting out your property”) says whether to contact it or to register for a return.`,
+        requiresNotice: true,
+      });
+  }
   // Sales outside ISAs and pensions: their gains from your trades where they can be worked out (./cgt.ts), else a platform's own.
   const cg = cgtYear(store, ty);
   const giaSales = store.accounts
