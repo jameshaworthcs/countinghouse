@@ -11,7 +11,7 @@ import { subMoney } from '../../shared/money';
 import type { CalcLine } from '../../shared/taxcalc';
 import { api, useApiMutation } from '../lib/api';
 import { cn, plural } from '../lib/format';
-import { Badge, Button, Callout, Card, Input, Money, NumberInput, Segmented, Select, StatusBadge, useToast, TableScroll } from './ui';
+import { Badge, Button, Callout, Card, Field, Input, Money, NumberInput, Segmented, Select, StatusBadge, useToast, TableScroll } from './ui';
 import { CgtText, Day } from './cgt/text';
 import { PrivateText } from './Private';
 
@@ -49,6 +49,9 @@ const GAINS_NEEDED = 'TR2:Q7';
 function Said({ of, children }: { of: string; children: string }) {
   return isGains(of) || of === 'q:capital-gains' || of === FUND_INCOME ? <CgtText>{children}</CgtText> : <PrivateText rules>{children}</PrivateText>;
 }
+
+/** Payments on account you made for the year: no box of the forms, but part of what is left to pay. */
+const PAID_ON_ACCOUNT = 'owed:poa-made';
 
 const anchor = (key: string) => `ret-${key.replace(/[^a-zA-Z0-9]+/g, '-')}`;
 
@@ -118,10 +121,11 @@ function Summary({ r }: { r: TaxReturnView }) {
   );
 }
 
-function nextYear(label: string) {
-  const y = Number(label.slice(0, 4)) + 1;
+function yearAfter(label: string, years: number) {
+  const y = Number(label.slice(0, 4)) + years;
   return `${y}/${String((y + 1) % 100).padStart(2, '0')}`;
 }
+const nextYear = (label: string) => yearAfter(label, 1);
 
 function formatMoneyPlain(v: number) {
   return `£${v.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -146,6 +150,7 @@ function Figure({ label, value, sub }: { label: string; value: number; sub?: str
 /** Everything that stops the return being ready, each linking to its place below. */
 function ToDo({ r }: { r: TaxReturnView }) {
   if (r.readiness.ready) return <Callout tone="good" title="Nothing left to settle">Every box has a figure from your records or from you, and nothing outside what Counting House prepares applies. Check each figure against your documents as you enter it.</Callout>;
+  const places = new Set([PAID_ON_ACCOUNT, ...r.questions.map((q) => q.key), ...r.pages.flatMap((p) => [p.keyPrefix, ...p.boxes.map((b) => b.key)])]);
   const groups: { kind: TaxReturnView['readiness']['blockers'][number]['kind']; title: string }[] = [
     { kind: 'not-covered', title: 'Outside what Counting House prepares' },
     { kind: 'question', title: 'Questions to answer' },
@@ -172,9 +177,16 @@ function ToDo({ r }: { r: TaxReturnView }) {
                 {list.map((b) => (
                   <li key={b.key + b.text} className="flex gap-2">
                     {g.kind === 'not-covered' ? <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn-ink" /> : <CircleDashed className="mt-0.5 size-4 shrink-0 text-ink-3" />}
-                    <a href={`#${anchor(b.key)}`} className="text-ink-2 hover:text-ink hover:underline">
-                      <Said of={b.key}>{b.text.replace(/^Answer: /, '')}</Said>
-                    </a>
+                    {places.has(b.key) ? (
+                      <a href={`#${anchor(b.key)}`} className="text-ink-2 hover:text-ink hover:underline">
+                        <Said of={b.key}>{b.text.replace(/^Answer: /, '')}</Said>
+                      </a>
+                    ) : (
+                      // Nothing on the page settles it: a rate to add, or a part of the return to do elsewhere.
+                      <span className="text-ink-2">
+                        <Said of={b.key}>{b.text.replace(/^Answer: /, '')}</Said>
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -419,8 +431,63 @@ function BoxRow({ b, taxYear }: { b: ReturnBoxView; taxYear: string }) {
   );
 }
 
-function Page({ p, taxYear }: { p: ReturnPageView; taxYear: string }) {
-  const [all, setAll] = useState(false);
+/** What you already paid on account for the year, which comes off what is left to pay: asked for when the year before may have set some. */
+function PaidOnAccount({ r }: { r: TaxReturnView }) {
+  const missing = r.readiness.blockers.some((b) => b.key === PAID_ON_ACCOUNT);
+  const yours = r.owed.paymentsOnAccountWhy === 'Your figure';
+  const save = useSaveEntry(r.taxYear.label);
+  const [editing, setEditing] = useState(false);
+  const [amount, setAmount] = useState<number | undefined>(yours ? r.owed.paymentsOnAccountMade : undefined);
+  const submit = (value: number) => save.mutate({ key: PAID_ON_ACCOUNT, value }, { onSuccess: () => setEditing(false) });
+  return (
+    <Card
+      id={anchor(PAID_ON_ACCOUNT)}
+      className="scroll-mt-20"
+      title={`Payments on account made for ${r.taxYear.label}`}
+      description={`The two payments your ${yearAfter(r.taxYear.label, -1)} return may have asked for, due on 31 January and 31 July ${Number(r.taxYear.label.slice(0, 4)) + 1}. They come off what is left to pay.`}
+      actions={missing ? <StateBadge state="missing" /> : yours ? <StateBadge state="yours" /> : <StateBadge state="nil" />}
+    >
+      <div className="text-[13px] text-ink-2">
+        {!missing && (
+          <span className="font-semibold text-ink tabular-nums">
+            <Money value={r.owed.paymentsOnAccountMade} />.{' '}
+          </span>
+        )}
+        {yours ? 'The figure you gave.' : `${r.owed.paymentsOnAccountWhy}.`}
+      </div>
+      {editing || missing ? (
+        <div className="mt-2 flex flex-wrap items-end gap-2 rounded-lg bg-panel-2 p-3">
+          <Field label="Both payments together" className="w-44">
+            <NumberInput value={amount} onValue={setAmount} />
+          </Field>
+          <Button size="sm" variant="primary" loading={save.isPending} disabled={amount === undefined || amount < 0} onClick={() => submit(amount!)}>
+            Save
+          </Button>
+          <Button size="sm" loading={save.isPending} onClick={() => submit(0)}>
+            None
+          </Button>
+        </div>
+      ) : (
+        <div className="no-print mt-1 -ml-2 flex flex-wrap">
+          <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
+            Change
+          </Button>
+          {yours && (
+            <Button size="sm" variant="ghost" loading={save.isPending} onClick={() => save.mutate({ key: PAID_ON_ACCOUNT, clear: true })}>
+              Clear
+            </Button>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function Page({ p, taxYear, wanted }: { p: ReturnPageView; taxYear: string; wanted: ReadonlySet<string> }) {
+  // Blank boxes are hidden until you ask, or something left to settle is in one: then they stay while you fill them in.
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  if (chosen === null && p.boxes.some((b) => b.state === 'blank' && !b.always && wanted.has(b.key))) setChosen(true);
+  const all = chosen ?? false;
   const shown = p.boxes.filter((b) => b.always || b.state !== 'blank');
   const hidden = p.boxes.length - shown.length;
   // SA108's are worked out in another order than its form has them in.
@@ -455,7 +522,7 @@ function Page({ p, taxYear }: { p: ReturnPageView; taxYear: string }) {
       </ul>
       {hidden > 0 && (
         <div className="no-print border-t border-line px-5 py-2">
-          <Button size="sm" variant="ghost" onClick={() => setAll((v) => !v)}>
+          <Button size="sm" variant="ghost" onClick={() => setChosen(!all)}>
             {all ? 'Hide the blank boxes' : `Show the other ${plural(hidden, 'box', 'boxes')} on this page`}
           </Button>
         </div>
@@ -564,6 +631,7 @@ function Checks({ r }: { r: TaxReturnView }) {
 }
 
 export function TaxReturn({ r }: { r: TaxReturnView }) {
+  const wanted = new Set(r.readiness.blockers.map((b) => b.key));
   return (
     <div className="flex flex-col gap-5">
       <Summary r={r} />
@@ -574,8 +642,9 @@ export function TaxReturn({ r }: { r: TaxReturnView }) {
         <span>Each box shows what to type online (pounds and pence); open a box for where its figure came from, the paper figure, and to set your own.</span>
       </div>
       {r.pages.map((p) => (
-        <Page key={p.keyPrefix} p={p} taxYear={r.taxYear.label} />
+        <Page key={p.keyPrefix} p={p} taxYear={r.taxYear.label} wanted={wanted} />
       ))}
+      <PaidOnAccount key={`${r.taxYear.label}:${r.owed.paymentsOnAccountMade}`} r={r} />
       <Working r={r} />
       <Checks r={r} />
     </div>
