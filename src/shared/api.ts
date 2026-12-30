@@ -3005,8 +3005,12 @@ export interface EnrichExample {
   id: string;
   accountId: string;
   date: string;
+  /** In `currency`, the payment's own. */
   amount: number;
+  currency: string;
   description: string;
+  /** The tags your rules would add to it. */
+  tags?: string[];
 }
 
 /** One payee's payments in a group of a preview of re-applying categorisation. */
@@ -3043,7 +3047,9 @@ export interface EnrichPreview {
    * Transfers whose payee names another account of yours than the one they are linked with, and
    * would take that one's name (`linkedPayee`): each listed, as any of them can be left as it is.
    */
-  accountPayees: { id: string; accountId: string; date: string; amount: number; description: string; from: string | null; to: string }[];
+  accountPayees: { id: string; accountId: string; date: string; amount: number; currency: string; description: string; from: string | null; to: string }[];
+  /** Payments that keep their category and would gain a tag, newest first: any of them can be left as it is. */
+  tagged: (EnrichExample & { tags: string[] })[];
   groups: EnrichGroup[];
 }
 

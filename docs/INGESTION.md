@@ -1020,8 +1020,8 @@ the page shows it, and committing that is your answer. Nothing committed changes
     a row you left uncategorised.
   - **Preview re-applying to history** (Settings → Rules) works everything out again for rows you
     did not categorise. It shows first what would change, grouped by from and to category and what
-    gives it, then by payee with every payment (`POST /enrich/preview`), and changes nothing until
-    you apply it. A payee from elsewhere (the reader's) is kept when all it would get instead is a
+    gives it, then by payee with every payment, and the payments that would only gain a tag
+    (`POST /enrich/preview`), and changes nothing until you apply it. A payee from elsewhere (the reader's) is kept when all it would get instead is a
     name cut from the description; one cut by an earlier version of the tidying, or left in the
     bank's words, is replaced (`nextPayee`).
     - Before applying, any payment, or all of a payee's, can be left as it is this time, or given a

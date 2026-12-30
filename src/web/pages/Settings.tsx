@@ -388,9 +388,9 @@ function RulesEditor() {
   const del = useApiMutation((id: string) => api(`/rules/${id}`, { method: 'DELETE' }));
   const [preview, setPreview] = useState<EnrichPreview | null>(null);
   const check = useApiMutation(() => api<EnrichPreview>('/enrich/preview', { method: 'POST' }), { onSuccess: setPreview });
-  const rerun = useApiMutation((body: ReapplyBody) => api<{ recategorised: number; transfersLinked: number; decided: number; rules: number }>('/enrich', { body: body as unknown as Record<string, unknown> }), {
+  const rerun = useApiMutation((body: ReapplyBody) => api<{ recategorised: number; transfersLinked: number; tagged?: number; decided: number; rules: number }>('/enrich', { body: body as unknown as Record<string, unknown> }), {
     onSuccess: (r) => {
-      toast({ tone: 'good', text: [`${r.recategorised} recategorised`, r.decided && `${r.decided} with your category`, r.rules && `${r.rules} rule${r.rules === 1 ? '' : 's'} made`, r.transfersLinked && `${r.transfersLinked} transfers linked`].filter(Boolean).join(', ') });
+      toast({ tone: 'good', text: [`${r.recategorised} recategorised`, r.decided && `${r.decided} with your category`, r.rules && `${r.rules} rule${r.rules === 1 ? '' : 's'} made`, r.transfersLinked && `${r.transfersLinked} transfers linked`, r.tagged && `${r.tagged} payment${r.tagged === 1 ? '' : 's'} tagged`].filter(Boolean).join(', ') });
       setPreview(null);
     },
   });
@@ -439,7 +439,7 @@ function RulesEditor() {
         }
       >
         {check.error && <Callout tone="bad" className="mx-5 my-3">{check.error.message}</Callout>}
-        {preview && <ReapplyPreview key={JSON.stringify([preview.recategorised, preview.groups.length])} preview={preview} applying={rerun.isPending} error={rerun.error?.message} onApply={(body) => rerun.mutate(body)} onCancel={() => setPreview(null)} />}
+        {preview && <ReapplyPreview key={JSON.stringify([preview.recategorised, preview.groups.length, preview.tagged.length])} preview={preview} applying={rerun.isPending} error={rerun.error?.message} onApply={(body) => rerun.mutate(body)} onCancel={() => setPreview(null)} />}
         {data.rules.length ? (
           <Sorted rows={[...data.rules].sort((a, b) => a.priority - b.priority)} columns={{ when: { value: (r) => r.match.value }, then: { value: (r) => (r.set.category ? cats.path(r.set.category) : r.set.payee) }, on: { value: (r) => (r.enabled ? 0 : 1), first: 'asc' } }}>
             {({ rows, sortProps }) => (
@@ -520,13 +520,16 @@ function ruleWords(m: Rule['match']): string {
  * payments by payee; any of them can be left as it is this time, or given a category of yours, which
  * re-applying never changes again. Your own categories are never in it.
  */
-function ReapplyPreview({ preview, applying, error, onApply, onCancel }: { preview: EnrichPreview; applying: boolean; error: string | undefined; onApply: (body: ReapplyBody) => void; onCancel: () => void }) {
+export function ReapplyPreview({ preview, applying, error, onApply, onCancel }: { preview: EnrichPreview; applying: boolean; error: string | undefined; onApply: (body: ReapplyBody) => void; onCancel: () => void }) {
   const { cats, accountName } = useAppData();
   const [choices, setChoices] = useState<Record<string, ReapplyChoice>>({});
   const [always, setAlways] = useState<Record<string, boolean>>({});
-  // Linked transfers whose payee is to take the name of the account they are linked with: any can be left.
-  const [keepPayee, setKeepPayee] = useState<Record<string, boolean>>({});
-  const nothing = !preview.groups.length && !preview.transfersLinked && !preview.payeesTidied && !preview.accountPayees.length;
+  // Linked transfers whose payee is to take the name of the account they are linked with, and payments to gain a tag: any can be left.
+  const [leave, setLeave] = useState<Record<string, boolean>>({});
+  const leaveAs = (ids: string[], v: boolean) => setLeave((cur) => ({ ...cur, ...Object.fromEntries(ids.map((id) => [id, v])) }));
+  const nothing = !preview.groups.length && !preview.transfersLinked && !preview.payeesTidied && !preview.accountPayees.length && !preview.tagged.length;
+  // Every payment that would gain a tag, as applying counts them: those whose category changes too, and those that keep it.
+  const taggedCount = preview.tagged.length + preview.groups.flatMap((g) => g.payees.flatMap((p) => p.rows)).filter((r) => r.tags).length;
   const label = (g: EnrichGroup) => `${g.from ? cats.path(g.from) : 'Uncategorised'} → ${g.to ? cats.path(g.to) : 'Uncategorised'}`;
   const choose = (ids: string[], value: string | undefined) =>
     setChoices((cur) => {
@@ -553,7 +556,8 @@ function ReapplyPreview({ preview, applying, error, onApply, onCancel }: { previ
       const c = choices[r.id];
       return c && 'skip' in c;
     }).map((r) => r.id),
-    ...preview.accountPayees.filter((r) => keepPayee[r.id]).map((r) => r.id),
+    // One can be in both lists.
+    ...new Set([...preview.accountPayees, ...preview.tagged].filter((r) => leave[r.id]).map((r) => r.id)),
   ];
   const rules = preview.groups.flatMap((g) =>
     g.payees.flatMap((p) => {
@@ -563,7 +567,7 @@ function ReapplyPreview({ preview, applying, error, onApply, onCancel }: { previ
       return [{ name: `${p.payee} → ${cats.name(category)}`, match: p.match, category }];
     }),
   );
-  const asProposed = rows.length - decided.length - skip.length;
+  const asProposed = new Set([...rows, ...preview.accountPayees, ...preview.tagged].map((r) => r.id)).size - decided.length - skip.length;
 
   return (
     <div className="border-t border-line bg-panel-2 px-5 py-4">
@@ -573,7 +577,8 @@ function ReapplyPreview({ preview, applying, error, onApply, onCancel }: { previ
           {preview.recategorised} row{preview.recategorised === 1 ? '' : 's'} recategorised
           {preview.transfersLinked ? `, ${preview.transfersLinked} transfer${preview.transfersLinked === 1 ? '' : 's'} linked` : ''}
           {preview.payeesTidied ? `, ${preview.payeesTidied} payee${preview.payeesTidied === 1 ? '' : 's'} tidied` : ''}
-          {preview.accountPayees.length ? `, ${preview.accountPayees.length} transfer${preview.accountPayees.length === 1 ? '' : 's'} named for the account ${preview.accountPayees.length === 1 ? 'it is' : 'they are'} linked with` : ''}. Nothing has changed yet. Open a group to see its payments and change any you disagree with: a category you choose is yours, and
+          {preview.accountPayees.length ? `, ${preview.accountPayees.length} transfer${preview.accountPayees.length === 1 ? '' : 's'} named for the account ${preview.accountPayees.length === 1 ? 'it is' : 'they are'} linked with` : ''}
+          {taggedCount ? `, ${taggedCount} payment${taggedCount === 1 ? '' : 's'} tagged${keptWords(preview.tagged.length, taggedCount)}` : ''}. Nothing has changed yet. Open a group to see its payments and change any you disagree with: a category you choose is yours, and
           re-applying never changes it again; “Leave as it is” skips a payment this time. Categories you set yourself are never in this list.
         </p>
       )}
@@ -595,18 +600,19 @@ function ReapplyPreview({ preview, applying, error, onApply, onCancel }: { previ
               <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2">
                 <div className="min-w-0">
                   <div className="text-ink-2">
-                    {formatDate(r.date)} · {accountName(r.accountId)} · <Money value={r.amount} className="tabular" />
+                    {formatDate(r.date)} · {accountName(r.accountId)} · <Money value={r.amount} currency={r.currency} className="tabular" />
                   </div>
                   <div className="text-[12px] text-ink-3">
-                    {r.from ?? 'no payee'} → <span className="text-ink">{r.to}</span>
+                    <PrivateText>{r.from ?? 'no payee'}</PrivateText> → <span className="text-ink"><PrivateText>{r.to}</PrivateText></span>
                   </div>
                 </div>
-                <Checkbox label="Leave as it is" checked={keepPayee[r.id] ?? false} onChange={(v) => setKeepPayee((cur) => ({ ...cur, [r.id]: v }))} />
+                <Checkbox label="Leave as it is" checked={leave[r.id] ?? false} onChange={(v) => leaveAs([r.id], v)} />
               </li>
             ))}
           </ul>
         </div>
       )}
+      {preview.tagged.length > 0 && <ReapplyTags rows={preview.tagged} leave={leave} setLeave={leaveAs} />}
       {error && <Callout tone="bad" className="mb-3">{error}</Callout>}
       <div className="flex flex-wrap items-center gap-2">
         {!nothing && (
@@ -623,6 +629,57 @@ function ReapplyPreview({ preview, applying, error, onApply, onCancel }: { previ
           </span>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Tags in words: "tag gift-aid", "tags work, travel". */
+const tagWords = (tags: string[]) => `tag${tags.length === 1 ? '' : 's'} ${tags.join(', ')}`;
+/** How many of the payments tagged keep their category, for after their count: nothing when none does. */
+const keptWords = (kept: number, all: number) => (!kept ? '' : ` (${kept < all ? `${kept} ` : all === 1 ? '' : all === 2 ? 'both ' : 'all '}with no change of category)`);
+/** With more payments than this, their list starts closed. */
+const TAGGED_OPEN = 10;
+
+/** Payments that keep their category and would gain a tag from your rules: each, or all of them, can be left as they are. */
+function ReapplyTags({ rows, leave, setLeave }: { rows: EnrichPreview['tagged']; leave: Record<string, boolean>; setLeave: (ids: string[], v: boolean) => void }) {
+  const { accountName } = useAppData();
+  const hide = usePrivateTitle();
+  const [open, setOpen] = useState(rows.length <= TAGGED_OPEN);
+  const counts = new Map<string, number>();
+  for (const tag of rows.flatMap((r) => r.tags)) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  return (
+    <div className="mb-3 rounded-lg border border-line bg-panel text-[13px]">
+      <div className="px-3 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <div className="font-medium text-ink">Payments that would gain a tag and keep their category</div>
+          {rows.length > 1 && <Checkbox label="Leave all as they are" checked={rows.every((r) => leave[r.id])} onChange={(v) => setLeave(rows.map((r) => r.id), v)} />}
+        </div>
+        <div className="text-[12px] text-ink-3">
+          By your rules: <PrivateText>{[...counts].map(([tag, count]) => `${tag} (${count})`).join(', ')}</PrivateText>.
+          {[...counts.keys()].some((tag) => tag.toLowerCase() === 'gift-aid') && ' Charity payments tagged gift-aid count as Gift Aid in Self Assessment.'}
+        </div>
+        <button type="button" className="mt-1 inline-flex items-center gap-1 text-[12.5px] text-accent hover:underline" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+          {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+          {open ? 'Hide the payments' : `Show the ${rows.length === 1 ? 'payment' : `${rows.length} payments`}`}
+        </button>
+      </div>
+      {open && (
+        <ul className="divide-y divide-line border-t border-line">
+          {rows.map((r) => (
+            <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2">
+              <div className="min-w-0">
+                <div className="truncate text-ink-2" title={hide(r.description)}>
+                  <PrivateText>{r.description}</PrivateText>
+                </div>
+                <div className="text-[12px] text-ink-3">
+                  {formatDate(r.date)} · {accountName(r.accountId)} · <Money value={r.amount} currency={r.currency} className="tabular" /> · adds the <span className="text-ink"><PrivateText>{tagWords(r.tags)}</PrivateText></span>
+                </div>
+              </div>
+              <Checkbox label="Leave as it is" checked={leave[r.id] ?? false} onChange={(v) => setLeave([r.id], v)} />
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -657,7 +714,7 @@ function ReapplyGroup({
           </span>
         </div>
         <div className="text-[12px] text-ink-3">
-          {g.to ? `by ${BY_WORDS[g.by ?? ''] ?? 'the app'}` : 'nothing gives it one now'}: {named}
+          {g.to ? `by ${BY_WORDS[g.by ?? ''] ?? 'the app'}` : 'nothing gives it one now'}: <PrivateText>{named}</PrivateText>
         </div>
         <button type="button" className="mt-1 inline-flex items-center gap-1 text-[12.5px] text-accent hover:underline" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
           {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
@@ -676,7 +733,7 @@ function ReapplyGroup({
   );
 }
 
-function ReapplyPayee({
+export function ReapplyPayee({
   group: g,
   payee: p,
   valueOf,
@@ -721,7 +778,7 @@ function ReapplyPayee({
     <div className="border-b border-line px-3 py-2 last:border-b-0">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
         <div className="min-w-0">
-          <div className="truncate font-medium text-ink">{p.payee}</div>
+          <div className="truncate font-medium text-ink"><PrivateText>{p.payee}</PrivateText></div>
           <div className="text-[12px] text-ink-3">
             {p.count} payment{p.count === 1 ? '' : 's'} · <Money value={p.amount} />
           </div>
@@ -729,29 +786,30 @@ function ReapplyPayee({
         {p.rows.length > 1 && (
           <label className="flex w-full items-center gap-2 sm:w-auto">
             <span className="shrink-0 text-[12px] text-ink-3">All {p.count}</span>
-            <CategorySelect value={all} onChange={(v) => choose(ids, v)} allowEmpty={false} leading={leading(true)} direction={direction} className="h-8 w-full text-[12.5px] sm:w-72" ariaLabel={`All ${p.count} from ${p.payee}`} />
+            <CategorySelect value={all} onChange={(v) => choose(ids, v)} allowEmpty={false} leading={leading(true)} direction={direction} className="h-8 w-full text-[12.5px] sm:w-72" ariaLabel={hide(`All ${p.count} from ${p.payee}`)} />
           </label>
         )}
       </div>
       {mine && p.match && (
         <div className="mt-1.5">
-          <Checkbox checked={always} onChange={setAlways} label={`Always: a rule (${ruleWords(p.match)})${always && reach !== null ? `, which matches ${reach} payment${reach === 1 ? '' : 's'} in all` : ''}`} />
+          <Checkbox checked={always} onChange={setAlways} label={<PrivateText>{`Always: a rule (${ruleWords(p.match)})${always && reach !== null ? `, which matches ${reach} payment${reach === 1 ? '' : 's'} in all` : ''}`}</PrivateText>} />
         </div>
       )}
       <ul className="mt-1.5 flex flex-col gap-1.5">
         {p.rows.map((r) => (
           <li key={r.id} className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[1fr_auto_18rem]">
             <div className="min-w-0 text-[12.5px]">
-              <div className="truncate text-ink-2" title={r.description}>
-                {r.description}
+              <div className="truncate text-ink-2" title={hide(r.description)}>
+                <PrivateText>{r.description}</PrivateText>
               </div>
               <div className="text-[12px] text-ink-3">
                 {formatDate(r.date)} · {accountName(r.accountId)}
+                {r.tags && <PrivateText>{` · adds the ${tagWords(r.tags)}`}</PrivateText>}
               </div>
             </div>
-            <Money value={r.amount} className={cn('tabular text-[12.5px]', r.amount > 0 ? 'text-good-ink' : 'text-ink')} />
+            <Money value={r.amount} currency={r.currency} className={cn('tabular text-[12.5px]', r.amount > 0 ? 'text-good-ink' : 'text-ink')} />
             <div className="col-span-2 sm:col-span-1">
-              <CategorySelect value={valueOf(r.id)} onChange={(v) => choose([r.id], v)} allowEmpty={false} leading={leading(false)} direction={r.amount >= 0 ? 'in' : 'out'} className="h-8 w-full text-[12.5px]" ariaLabel={hide(`${formatDate(r.date)} ${money(r.amount)}`)} />
+              <CategorySelect value={valueOf(r.id)} onChange={(v) => choose([r.id], v)} allowEmpty={false} leading={leading(false)} direction={r.amount >= 0 ? 'in' : 'out'} className="h-8 w-full text-[12.5px]" ariaLabel={hide(`${formatDate(r.date)} ${money(r.amount, { currency: r.currency })}`)} />
             </div>
           </li>
         ))}

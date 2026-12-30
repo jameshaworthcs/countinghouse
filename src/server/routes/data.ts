@@ -895,7 +895,8 @@ export function dataRoutes(ctx: AppContext): Hono {
 
   /**
    * What re-applying categorisation would change, grouped by from and to category and what gives it,
-   * then by payee, with every payment: nothing is written (`enrich`, dry run).
+   * then by payee, with every payment, and each that would only gain a tag: nothing is written
+   * (`enrich`, dry run).
    */
   app.post('/enrich/preview', async (c) => {
     const result = await enrich(store, { dryRun: true, detail: true });
@@ -907,9 +908,15 @@ export function dataRoutes(ctx: AppContext): Hono {
     let payeesTidied = 0;
     const named = new Set(result.accountPayees ?? []);
     const accountPayees: EnrichPreview['accountPayees'] = [];
+    const tagged: EnrichPreview['tagged'] = [];
+    const tagsOf = new Map<string, string[]>();
     for (const ch of result.changes ?? []) {
+      if (ch.tags) tagsOf.set(ch.id, ch.tags);
+      const t = store.transaction(ch.id);
+      if (!t) continue;
       if (!ch.category) {
-        if (ch.payee && named.has(ch.id) && ch.payee.to) accountPayees.push({ id: ch.id, accountId: ch.accountId, date: ch.date, amount: ch.amount, description: ch.description, from: ch.payee.from, to: ch.payee.to });
+        if (ch.tags) tagged.push({ id: ch.id, accountId: ch.accountId, date: ch.date, amount: ch.amount, currency: t.currency, description: ch.description, tags: ch.tags });
+        if (ch.payee && named.has(ch.id) && ch.payee.to) accountPayees.push({ id: ch.id, accountId: ch.accountId, date: ch.date, amount: ch.amount, currency: t.currency, description: ch.description, from: ch.payee.from, to: ch.payee.to });
         else if (ch.payee) payeesTidied++;
         continue;
       }
@@ -917,8 +924,6 @@ export function dataRoutes(ctx: AppContext): Hono {
       const e = groups.get(key) ?? groups.set(key, { group: { from: ch.category.from, to: ch.category.to, by: ch.category.by, count: 0, amount: 0, payees: [] }, byPayee: new Map() }).get(key)!;
       e.group.count++;
       e.group.amount = fromMinor(toMinor(e.group.amount) + Math.abs(rowGbp(store, ch)));
-      const t = store.transaction(ch.id);
-      if (!t) continue;
       const payee = ch.payee?.to ?? t.payee ?? ch.description;
       (e.byPayee.get(payee) ?? e.byPayee.set(payee, []).get(payee)!).push(t);
     }
@@ -928,6 +933,7 @@ export function dataRoutes(ctx: AppContext): Hono {
       transfersLinked: result.transfersLinked,
       payeesTidied,
       accountPayees: accountPayees.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id)),
+      tagged: tagged.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id)),
       groups: [...groups.values()]
         .map(({ group, byPayee }) => ({
           ...group,
@@ -940,7 +946,7 @@ export function dataRoutes(ctx: AppContext): Hono {
                 payee,
                 count: rows.length,
                 amount: fromMinor(rows.reduce((s, t) => s + Math.abs(rowGbp(store, t)), 0)),
-                rows: rows.map((t) => ({ id: t.id, accountId: t.accountId, date: t.date, amount: t.amount, description: t.description })),
+                rows: rows.map((t) => ({ id: t.id, accountId: t.accountId, date: t.date, amount: t.amount, currency: t.currency, description: t.description, ...(tagsOf.has(t.id) ? { tags: tagsOf.get(t.id)! } : {}) })),
                 ...(match ? { match } : {}),
               };
             })
