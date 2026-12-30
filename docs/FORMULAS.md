@@ -1279,6 +1279,17 @@ schedules and the names the merchant list knows are not guesses.
   - £800 with £200 of relief on a SIPP's rows and on such a statement is £1,000. A second copy of a statement
     adds nothing. One that may be money already counted, and is not known to be, stays a scheme of its own in
     the allowance (too much is safer there) and is left out of the relief claimed (§20).
+- **Pension documents that name no tax year** (`pensionDocuments`) count in the year their last day is in, as
+  Settings → Tax documents lists them, and as a statement that names it does. Left out are:
+  - one that repeats another's money, as that page tells it (`pensionCopies`): £4,000 for 2025/26 and a copy with
+    only its days are £4,000;
+  - one that may be money counted already, or another year's, which is said with its reason, and is to check in the
+    relief claimed (§20): it has no span of days; its days are in two tax years; it is for only some of the days
+    its account has payments on up to its last day, which it would otherwise replace; or it names no account, or a
+    workplace one no job is known to pay into, and may be your payslips' pension or a payment on an account at its
+    provider. Tax documents still has these in its total: it adds up what documents say.
+  - Only a statement that names the year, or whose own days are all of it, makes the year's contributions known.
+    One for a quarter counts, and the days it is not for are still missing.
 - **Payroll pensions** (`analytics/payroll-pensions.ts`). Each payslip's pension money is your
   deduction (its pension lines, else the rise in its year to date) and the employer's (printed,
   else the rise in its year to date: §17). A row of a pension account is a payslip's money when it

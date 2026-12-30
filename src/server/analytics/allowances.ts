@@ -13,6 +13,7 @@ import { catalogInstitution } from '../../shared/institutions';
 import { applyShareMinor, isJoint, withShareText } from '../../shared/ownership';
 import { saFormsFor } from '../../shared/saforms';
 import type { Account, Figure, ReturnEntry, Transaction } from '../../shared/schema';
+import { figureTaxYear } from '../../shared/tax-figures';
 import { isCgtAccount } from '../../shared/trades';
 import {
   ageOn,
@@ -43,7 +44,7 @@ import { dividendBoxes, foreignDividends, given, grossOf, isinOfFigure } from '.
 import { DOCUMENT_TOLERANCE, jointOwnerOf, readJoint, type JointOwner, type JointReading } from './joint-documents';
 import { fromEmployer, isPayslipFigure, pairPay, payerKey } from './pay';
 import { jobEntries, jobSlug, payByEmployer } from './sources';
-import { contributoryPension, payrollPensions } from './payroll-pensions';
+import { contributoryPension, payrollPensions, type PayrollPensions } from './payroll-pensions';
 import { providerOf, statementAccountOf } from './statement-account';
 import { yearSoFar } from './payslips';
 import { namesOf } from '../employments';
@@ -1045,6 +1046,108 @@ function reliefByPayment(payments: readonly ReliefPayment[], received: readonly 
 
 const PENSION_FIGURES = ['pension_contribution_employee', 'pension_contribution_employer', 'pension_tax_relief'] as const;
 
+/** A pension figure from a payslip: the job's payroll money, not a statement's. One typed with its days and no tax year, for no job, is a statement's. */
+const pensionOnPayslip = (store: Store, f: Figure): boolean => isPayslipFigure(store, f) && Boolean(f.taxYear || f.employmentId || f.source.importId);
+
+/** The pension accounts a job's pension goes into: the one it names, the one its money arrives in, or one that names it. */
+function pensionAccountsOfJob(store: Store, payroll: PayrollPensions, employmentId: string | undefined): Account[] {
+  const job = store.employment(employmentId);
+  if (!job) return [];
+  return store.accounts.filter((a) => contributoryPension(a) && (a.id === job.pensionAccountId || payroll.accountOf.get(job.id) === a.id || (a.pension?.employer && namesOf(job).some((n) => payerKey(n) === payerKey(a.pension!.employer)))));
+}
+
+/**
+ * Of a year's pension figures of one kind, those with only their days that say again what another does, as Settings →
+ * Tax documents tells them: the same account's or payer's, for the same amount to the same day or for days in another's.
+ */
+function pensionCopies(figures: readonly Figure[], ty: TaxYear, accountOf: (f: Figure) => string | undefined): Set<Figure> {
+  const last = (f: Figure) => f.periodEnd ?? f.date;
+  const daysOf = (f: Figure) => ({ from: last(f) ? (f.periodStart ?? last(f)!) : ty.start, to: last(f) ?? ty.end });
+  const spans = (f: Figure) => !last(f) || forPeriod(f);
+  const sameWho = (a: Figure, b: Figure) => (accountOf(a) && accountOf(b) ? accountOf(a) === accountOf(b) : Boolean(payerKey(a.payer)) && payerKey(a.payer) === payerKey(b.payer));
+  const again = (f: Figure, o: Figure) => {
+    const [x, y] = [daysOf(f), daysOf(o)];
+    const copy = f.currency === o.currency && f.amount === o.amount && (!last(o) || x.to === y.to) && (x.from === y.from || !spans(f) || !spans(o));
+    return copy || (spans(f) && spans(o) && x.from <= y.to && y.from <= x.to);
+  };
+  const out = new Set<Figure>();
+  const kept = figures.filter((f) => f.taxYear);
+  // The one that reaches furthest first: of a year so far given twice, it has the other in it.
+  for (const f of figures.filter((x) => !x.taxYear).sort((a, b) => daysOf(b).to.localeCompare(daysOf(a).to) || daysOf(a).from.localeCompare(daysOf(b).from))) {
+    if (kept.some((o) => sameWho(f, o) && again(f, o))) out.add(f);
+    else kept.push(f);
+  }
+  return out;
+}
+
+/**
+ * The year's pension figures from documents (FORMULAS.md §11, "Pension documents that name no tax year"): those that
+ * name it, and those with only their days, by the year the last one is in, as Settings → Tax documents lists them.
+ * A dated one that says again what another does is left out. `unsure`: those that may be money counted already,
+ * or another year's, or that would take the place of payments they do not have: not `counted`, and said.
+ */
+function pensionDocuments(store: Store, ty: TaxYear, known?: PayrollPensions): { counted: Figure[]; unsure: Unplaced[] } {
+  const all = store.figures.filter((f) => (PENSION_FIGURES as readonly string[]).includes(f.kind) && figureTaxYear(f) === ty.label);
+  const unsure: Unplaced[] = [];
+  if (all.every((f) => f.taxYear)) return { counted: all, unsure };
+  const accountOf = (f: Figure) => f.accountId ?? pensionAccountOfImport(store, f.source.importId);
+  // A job's own payslips are each their own, as its line on Tax documents has them.
+  const ofJob = (f: Figure) => Boolean(f.employmentId) && isPayslipFigure(store, f);
+  /** Whether one can count at all, by its own days and currency: one that cannot never keeps another out. */
+  const placed = (f: Figure) => Boolean(f.taxYear || (forPeriod(f) && f.periodStart! >= ty.start && currencyHasRate(store, f.currency)));
+  const repeated = new Set<Figure>();
+  for (const kind of PENSION_FIGURES) {
+    const its = all.filter((f) => f.kind === kind && !ofJob(f));
+    for (const f of pensionCopies(its.filter(placed), ty, accountOf)) repeated.add(f);
+    for (const f of pensionCopies(its.filter((x) => !repeated.has(x)), ty, accountOf)) if (!placed(f)) repeated.add(f);
+  }
+  // One in a currency with no exchange rate is in no total, and is said as every amount in it is (`rateNotes`).
+  const kept = all.filter((f) => !repeated.has(f) && (f.taxYear || currencyHasRate(store, f.currency)));
+  const statements = kept.filter((f) => !pensionOnPayslip(store, f));
+  const payroll = known ?? payrollPensions(store);
+  const skip = new Set(payroll.paired.keys());
+  const sideOf = (f: Figure) => (f.kind === 'pension_contribution_employer' ? 'employer' : 'yours');
+  /** Payslips' pension money known only from figures or a year to date, by its job's accounts. */
+  const slips = [
+    ...kept.filter((f) => pensionOnPayslip(store, f)).map((f) => ({ accounts: pensionAccountsOfJob(store, payroll, f.employmentId), side: sideOf(f), date: f.date ?? f.periodEnd ?? ty.start })),
+    ...store.payslips.filter((p) => p.taxYear === ty.label && p.employmentId && (p.yearToDate.pension || p.yearToDate.pensionEmployer)).map((p) => ({ accounts: pensionAccountsOfJob(store, payroll, p.employmentId), side: undefined, date: p.payDate })),
+  ];
+  /** The days an account's own records have money in the year, yours (with its relief) or the employer's. */
+  const daysPaid = (a: Account, side: 'yours' | 'employer'): ISODate[] => [
+    ...(side === 'yours' ? wrapperContributions(store, a, ty, { skip }).rows.map((r) => r.date) : []),
+    ...store.transactions(a.id).filter((t) => inYear(t, ty) && !skip.has(t.id) && t.amount > 0 && t.category === (side === 'yours' ? 'tax-relief' : 'employer-contribution')).map((t) => t.date),
+    ...payroll.slips.filter((s) => payroll.accountOf.get(s.employmentId) === a.id && s.payslip.taxYear === ty.label && (side === 'yours' ? s.employee : s.employer) > 0).map((s) => s.payslip.payDate),
+    ...slips.filter((s) => s.side === side && s.accounts.some((x) => x.id === a.id)).map((s) => s.date),
+  ];
+  const documentOf = (f: Figure) => accountOf(f) ?? (f.source.importId ? `document:${f.source.importId}` : `payer:${payerKey(f.payer)}`);
+  const whyNot = (f: Figure): string | undefined => {
+    if (!forPeriod(f)) return 'it names no tax year, only a date, so it may be a total since the pension was opened';
+    if (f.periodStart! < ty.start) return 'it names no tax year, and its days are in more than one';
+    const its = statements.filter((o) => documentOf(o) === documentOf(f));
+    // The statements of one account stand for its records up to their last day, so those must be on their days.
+    const end = its.every((o) => o.periodEnd) ? maxDate(...its.map((o) => o.periodEnd))! : ty.end;
+    const given = its.filter((o) => sideOf(o) === sideOf(f));
+    const has = (d: ISODate) => d > end || given.some((o) => d >= (o.periodStart && !o.taxYear ? o.periodStart : ty.start) && d <= (o.periodEnd ?? ty.end));
+    const id = accountOf(f);
+    const account = id ? store.account(id) : undefined;
+    if (account) {
+      if (daysPaid(account, sideOf(f)).some((d) => !has(d))) return `it names no tax year, and is for only some of the days with payments on ${account.name} in your data, which count instead`;
+      return !reliefAtSourceAccount(account) && slips.some((s) => !s.accounts.length) ? 'it names no tax year, and may be for the pension on your payslips' : undefined;
+    }
+    const relief = its.some((o) => o.kind === 'pension_tax_relief');
+    if (!relief && slips.length) return 'it names no tax year and no account, and may be for the pension on your payslips';
+    const provider = providerOf(store, f.payer);
+    const paid = store.accounts.find((a) => contributoryPension(a) && provider && a.institutionId === provider && daysPaid(a, sideOf(f)).some((d) => (relief ? !has(d) : d >= f.periodStart! && d <= f.periodEnd!)));
+    return paid && `it names no tax year and no account, and may be for payments on ${paid.name} that are in your data`;
+  };
+  for (const f of statements) {
+    const why = f.taxYear ? undefined : whyNot(f);
+    if (why) unsure.push({ figure: f, why });
+  }
+  const out = new Set(unsure.map((u) => u.figure));
+  return { counted: kept.filter((f) => !out.has(f)), unsure };
+}
+
 /**
  * The year's pension contributions, scheme by scheme (FORMULAS.md §14):
  * - each pension account from its own rows;
@@ -1121,6 +1224,8 @@ export function pensionTotals(store: Store, ty: TaxYear) {
     }
     return doubts;
   };
+  const documents = new Map<string, ReturnType<typeof pensionDocuments>>();
+  const documentsIn = (label: string) => documents.get(label) ?? documents.set(label, pensionDocuments(store, makeTaxYear(Number(label.slice(0, 4))), payroll)).get(label)!;
   const years = new Map<string, { by: Map<string, Figure[]>; doubts: Map<string, string> }>();
   /** Pension statements' figures of a tax year: by the scheme they are about, and which may be another's. */
   const statementsIn = (label: string) => {
@@ -1128,8 +1233,8 @@ export function pensionTotals(store: Store, ty: TaxYear) {
     if (known) return known;
     const by = new Map<string, Figure[]>();
     const unlinked = new Map<string, Figure[]>();
-    for (const f of store.figures) {
-      if (f.taxYear !== label || !(PENSION_FIGURES as readonly string[]).includes(f.kind) || isPayslipFigure(store, f)) continue;
+    for (const f of documentsIn(label).counted) {
+      if (pensionOnPayslip(store, f)) continue;
       const account = f.accountId ?? pensionAccountOfImport(store, f.source.importId);
       const key = account ?? (f.source.importId ? `document:${f.source.importId}` : `payer:${payerKey(f.payer)}`);
       const into = account ? by : unlinked;
@@ -1160,7 +1265,7 @@ export function pensionTotals(store: Store, ty: TaxYear) {
     const recorded = [...payments];
     const shown: ReliefShown[] = [];
     const sum = (list: readonly { minor: number }[]) => list.reduce((x, p) => x + p.minor, 0);
-    for (const label of new Set(store.figures.flatMap((f) => (f.kind === 'pension_tax_relief' && f.taxYear ? [f.taxYear] : [])))) {
+    for (const label of new Set(store.figures.flatMap((f) => (f.kind === 'pension_tax_relief' ? (figureTaxYear(f) ?? []) : [])))) {
       const list = statementsOf(label).get(a.id) ?? [];
       const relief = of(list, 'pension_tax_relief');
       if (!relief.length) continue;
@@ -1264,7 +1369,7 @@ export function pensionTotals(store: Store, ty: TaxYear) {
     });
   }
 
-  const figs = store.figures.filter((f) => f.taxYear === ty.label && (PENSION_FIGURES as readonly string[]).includes(f.kind));
+  const { counted: figs, unsure } = documentsIn(ty.label);
   // Pension statements.
   const { by: statements, doubts: mayBe } = statementsIn(ty.label);
   for (const [key, list] of statements) {
@@ -1308,7 +1413,7 @@ export function pensionTotals(store: Store, ty: TaxYear) {
   // to date they print (analytics/payslips.ts), which has the employer's contributions too. The same
   // money as a statement's when they add up to it to the penny.
   const payslips = new Map<string, Figure[]>();
-  for (const f of figs.filter((x) => isPayslipFigure(store, x))) {
+  for (const f of figs.filter((x) => pensionOnPayslip(store, x))) {
     const key = f.employmentId ? `job:${f.employmentId}` : payerKey(f.payer);
     (payslips.get(key) ?? payslips.set(key, []).get(key)!).push(f);
   }
@@ -1317,8 +1422,7 @@ export function pensionTotals(store: Store, ty: TaxYear) {
     const job = key.startsWith('job:') ? key.slice(4) : undefined;
     // A job whose pension goes into an account that has its own records this year (its rows or its
     // statement) is counted there: the job says which (`pensionAccountId`), or the account names it.
-    const employment = store.employment(job);
-    const linked = employment ? pensionAccounts.filter((a) => a.id === employment.pensionAccountId || payroll.accountOf.get(employment.id) === a.id || (a.pension?.employer && namesOf(employment).some((n) => payerKey(n) === payerKey(a.pension!.employer)))) : [];
+    const linked = pensionAccountsOfJob(store, payroll, job);
     if (linked.some((a) => schemes.has(a.id))) continue;
     const soFar = (kind: 'pension_contribution_employee' | 'pension_contribution_employer') => (job ? yearSoFar(store, job, ty, kind, list) : undefined);
     const employee = soFar('pension_contribution_employee') ? toMinor(soFar('pension_contribution_employee')!.amount) : minorOf(of(list, 'pension_contribution_employee'));
@@ -1353,7 +1457,7 @@ export function pensionTotals(store: Store, ty: TaxYear) {
     source: s.source,
     ...(s.transactionIds.length ? { transactionIds: s.transactionIds } : {}),
   }));
-  const notes = all.flatMap((s) => (s.note ? [s.note] : []));
+  const notes = [...all.flatMap((s) => (s.note ? [s.note] : [])), ...unsure.map(unplacedText)];
   /**
    * What of it was paid in after a day, gross. An account's own rows and payslips say when; a year's
    * total from a statement does not, so all of that counts (`exact` false).
@@ -1373,7 +1477,7 @@ export function pensionTotals(store: Store, ty: TaxYear) {
     }
     return { minor, exact };
   };
-  return { personal, personalGross, employer, relief, total: personalGross + employer, lines, notes, hasAccounts: pensionAccounts.length > 0, schemes: all, paidAfter };
+  return { personal, personalGross, employer, relief, total: personalGross + employer, lines, notes, hasAccounts: pensionAccounts.length > 0, schemes: all, unsure, paidAfter };
 }
 
 /**
@@ -1396,6 +1500,9 @@ export function reliefAtSource(store: Store, ty: TaxYear, pen: ReturnType<typeof
     if (method) return [`${amount} on ${s.label} is not in this figure: you marked it as ${method}, which has its tax relief already${s.relief > 0 ? ', but its records show relief a provider added' : ''}. Check how its relief is given in the account’s settings.`];
     return [`${amount} on a statement from ${s.label} is not in this figure: it names no account, and may be the same money as ${s.mayBe}, which counts already. If it is not, enter the year’s total yourself.`];
   });
+  // One that may have relief at source in it: it shows some, or its account is one of these.
+  const shows = (f: Figure) => f.kind === 'pension_tax_relief' || (f.kind === 'pension_contribution_employee' && own.has(f.accountId ?? pensionAccountOfImport(store, f.source.importId) ?? ''));
+  doubts.push(...pen.unsure.filter((u) => shows(u.figure)).map(unplacedText));
   return { accounts, documents: schemes.filter((s) => !s.accountId), personalGross: fromMinor(schemes.reduce((x, s) => x + s.personalGross, 0)), doubts };
 }
 
@@ -1807,6 +1914,10 @@ interface EarlierPensionYear {
   partIncome?: boolean;
 }
 
+/** Whether documents give a year's contributions: a statement that names the year, or whose own days are all of it. */
+const statedForYear = (store: Store, ty: TaxYear): boolean =>
+  pensionDocuments(store, ty).counted.some((f) => f.kind !== 'pension_tax_relief' && (f.taxYear || (f.periodStart === ty.start && f.periodEnd === ty.end)));
+
 /**
  * The tax years before `ty` the carry-forward rests on, oldest first: the three it can use, and the
  * three before those, which an earlier year's own excess draws on first.
@@ -1817,13 +1928,15 @@ function earlierPensionYears(store: Store, ty: TaxYear, now: ISODate, pensionAcc
     const prev = makeTaxYear(ty.startYear - back);
     const unknown = (basis: string) => out.push({ ty: prev, allowance: taxYearParams(prev).pensionAnnualAllowance, tapered: false, used: null, basis });
     const existed = pensionAccounts.filter((a) => store.transactions(a.id).some((t) => t.date <= prev.end) || store.balances(a.id).some((b) => b.date <= prev.end) || (a.openedOn !== undefined && a.openedOn <= prev.end));
-    const figures = store.figures.some((f) => f.taxYear === prev.label && (f.kind === 'pension_contribution_employee' || f.kind === 'pension_contribution_employer'));
-    if (!existed.length && !figures) {
+    const figures = statedForYear(store, prev);
+    // A statement for only part of the year is of a pension, and leaves the rest of the year unknown.
+    const some = store.figures.some((f) => f.kind !== 'pension_tax_relief' && (PENSION_FIGURES as readonly string[]).includes(f.kind) && figureTaxYear(f) === prev.label);
+    if (!existed.length && !some) {
       unknown('No pension data for this year. If you were in a pension scheme, import its statement to count what you left unused.');
       continue;
     }
     // Known when no day of the year is missing for any of them (docs/FORMULAS.md §3, "Missing days").
-    if (!figures && !existed.every((a) => !missingDays(store, a, prev.start, minDate(prev.end, settledThrough(now))!).length)) {
+    if (!figures && !(existed.length && existed.every((a) => !missingDays(store, a, prev.start, minDate(prev.end, settledThrough(now))!).length))) {
       unknown('Contributions for this year are not fully known: import statements covering the whole year.');
       continue;
     }
@@ -2046,7 +2159,7 @@ export function allowances(store: Store, label?: string, now: ISODate = today(),
     const drawn = left.drawnBy.map((d) => (maybe(d.startYear) ? `up to ${formatMoney(fromMinor(d.amount))} of it may have been used by ${labelOf(d.startYear)}` : `${formatMoney(fromMinor(d.amount))} of it used by ${labelOf(d.startYear)}`));
     return { taxYear: y.ty.label, unused: fromMinor(left.unused), basis: [y.basis, ...(y.tapered ? [`its allowance tapered to ${formatMoney(y.allowance, { decimals: 0 })}`] : []), ...(y.partIncome ? ['its income is not all known, and a high income would make it less'] : []), ...drawn].join('; ') };
   });
-  const pensionFigures = store.figures.some((f) => f.taxYear === ty.label && (f.kind === 'pension_contribution_employee' || f.kind === 'pension_contribution_employer'));
+  const pensionFigures = statedForYear(store, ty);
   const pensionMissing = pensionFigures ? [] : missingIn(pensionAccounts);
   const pensionConfirmed = pensionFigures ? [] : confirmedIn(pensionAccounts);
   const pensionNotes = [...pen.notes, ...pensionAllowanceNotes(ty, own, { pen, ledger, earlier, aa, flexible, planned: access !== undefined && access > now ? access : undefined, paidAfter, noCarry }), ...rateNotes(store, pensionAccounts, ty, PENSION_FIGURES)];
