@@ -259,10 +259,10 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
       label: 'Pension contributions with relief at source',
       where: 'SA100 page TR 4: Payments to registered pension schemes where basic rate tax relief will be claimed by your pension provider',
       amount: rasPersonalGross > 0 ? rasPersonalGross : null,
-      status: rasPersonalGross > 0 ? 'check' : 'not-applicable',
+      status: rasPersonalGross > 0 || ras.doubts.length ? 'check' : 'not-applicable',
       basis: 'Your payments into SIPPs / personal pensions plus the basic-rate relief added (gross)',
-      notes:
-        rasPersonalGross > 0
+      notes: [
+        ...(rasPersonalGross > 0
           ? [
               'Enter the gross amount (what you paid plus the 20% the provider claimed).',
               band === 'higher' || band === 'additional'
@@ -270,8 +270,10 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
                 : 'At basic rate there is no extra relief, but entering it is harmless.',
               'Do not include workplace contributions taken from pay before tax (net pay / salary sacrifice).',
             ]
-          : [],
-      sources: rasAccounts.map((a) => ({ type: 'account' as const, id: a.id, label: a.name })),
+          : []),
+        ...ras.doubts,
+      ],
+      sources: [...rasAccounts.map((a) => ({ type: 'account' as const, id: a.id, label: a.name })), ...figureSources(store.figures.filter((f) => ras.documents.some((s) => s.figureIds.includes(f.id))))],
     },
     {
       id: 'gift-aid',
@@ -291,7 +293,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
     },
   ];
   sections.push({ id: 'reliefs', title: 'Pension contributions and charity', description: 'Reliefs you claim on the return.', items: reliefs });
-  if (rasAccounts.length) checklist.push({ id: 'pension', done: pen.lines.length > 0, label: 'Pension contributions recorded for the year', detail: 'Import SIPP / pension statements showing contributions and tax relief.' });
+  if (rasAccounts.length || ras.documents.length) checklist.push({ id: 'pension', done: pen.lines.length > 0, label: 'Pension contributions recorded for the year', detail: 'Import SIPP / pension statements showing contributions and tax relief.' });
   if (charityTx.length) checklist.push({ id: 'gift-aid', done: charityTx.length === giftAided.length, label: 'Gift Aided donations tagged', detail: 'Tag Gift Aided donations with "gift-aid" on the Transactions page.' });
 
   // ── Other income and charges ──

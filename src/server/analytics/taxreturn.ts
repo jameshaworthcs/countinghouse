@@ -392,11 +392,12 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const tr4 = newPage(forms, 'TR4');
   const pen = pensionTotals(store, ty);
   const ras = reliefAtSource(store, ty, pen);
+  const hasRas = ras.accounts.length > 0 || ras.documents.length > 0;
   const rasBox = box(tr4, '1', {
-    ...whole(ras.personalGross > 0 ? ras.personalGross : ras.accounts.length ? 0 : null, 'pension'),
-    trace: ras.accounts.map((a) => ({ label: a.name, ref: { type: 'account' as const, id: a.id } })),
-    basis: ras.accounts.length ? 'What you paid into personal pensions yourself, plus the 20% the provider claimed: not what an employer paid' : 'No personal pension you pay into yourself in your records',
-    notes: ras.accounts.length ? ['Contributions from your employer, or taken from pay before tax, do not go here.'] : [],
+    ...whole(ras.personalGross > 0 ? ras.personalGross : hasRas ? 0 : null, 'pension', ras.doubts.join(' ') || undefined),
+    trace: [...ras.accounts.map((a) => ({ label: a.name, ref: { type: 'account' as const, id: a.id } })), ...ras.documents.map((s) => ({ label: s.label, amount: fromMinor(s.personalGross) }))],
+    basis: hasRas ? 'What you paid into personal pensions yourself, plus the 20% the provider claimed: not what an employer paid' : 'No personal pension you pay into yourself in your records',
+    notes: hasRas ? ['Contributions from your employer, or taken from pay before tax, do not go here.'] : [],
     editable: true,
   });
   const gift = giftAid(store, ty);
