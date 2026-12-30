@@ -2418,7 +2418,10 @@ down, expenses and tax paid up, whole pounds.
 **Questions** decide which boxes apply: answered by you, suggested from the records (shown as a
 suggestion, with why), or open. A Yes that opens boxes needs their figures (pensions or benefits,
 other income, Gift Aid, Child Benefit, the coding notice amounts) before the return is ready, and
-the jobs listed must be confirmed as all of them. A Yes to something Counting House does not prepare (self-employment,
+the jobs listed must be confirmed as all of them. Property is suggested as a Yes only when the year's
+`rental_income` figures come to more than the property allowance, £1,000. Otherwise the question is left
+open and says what was found: £300 is no Yes, and no No either, since a document can give rent after
+costs, or one let of several. A Yes to something Counting House does not prepare (self-employment,
 property, partnerships, trusts, residence, the Additional information pages, crypto, a directorship
 with no pay, foreign income other than platform dividends, the less common boxes, capital gains your trades do
 not give (§24) and their special rates) is shown as outside its coverage.

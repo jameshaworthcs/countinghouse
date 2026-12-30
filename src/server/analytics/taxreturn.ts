@@ -633,7 +633,22 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     notCovered: 'Self-employment is not prepared here. Up to £1,000 of income may be covered by the trading allowance, but not income from your employer or a company you are connected with: check, and if it must be reported, fill in the Self-employment pages (SA103) yourself; the tax here leaves out the profit and its Class 4 NI.',
     ...(sideTotal > 0 || sideLeft.length ? { inferred: { answer: true, why: `${[...(sideTotal > 0 ? [formatMoney(sideTotal)] : []), ...sideLeft.map(notCountedAmounts)].join(', and ')} of side income in your records` } } : {}),
   });
-  ask(Q.property, 'Did you have income from UK property (rent, or renting a room) over £1,000?', { coverage: 'not-covered', notCovered: 'UK property pages (SA105) are not prepared here.', ...(store.figures.some((f) => f.kind === 'rental_income' && figureInYear(f, ty)) ? { inferred: { answer: true, why: 'Rental income in your records' } } : {}) });
+  // Rent up to the property allowance is no Yes to a question about more than it. Nor is it a No: a document can
+  // give what was left after costs, or one of several lets.
+  const rents = store.figures.filter((f) => f.kind === 'rental_income' && figureInYear(f, ty));
+  const rent = fromMinor(sumFiguresGbp(store, rents));
+  const rentLeft = unconverted(store, [], rents);
+  const allowance = formatMoney(params.propertyAllowance, { decimals: 0 });
+  const rentFound = [...(rent > 0 ? [formatMoney(rent)] : []), ...rentLeft.map(notCountedAmounts)].join(', and ');
+  ask(Q.property, `Did you have income from UK property (rent, or renting a room) over ${allowance}?`, {
+    coverage: 'not-covered',
+    notCovered: 'UK property pages (SA105) are not prepared here.',
+    ...(rent > params.propertyAllowance
+      ? { inferred: { answer: true, why: `${rentFound} of rental income in your records` } }
+      : rentFound
+        ? { help: `Your records have ${rentFound} of rental income${rentLeft.length ? '' : `, within the ${allowance} property allowance`}. The allowance is for all your rent of the year, before any costs.` }
+        : {}),
+  });
   ask(Q.partnership, 'Were you in a partnership?', { coverage: 'not-covered', notCovered: 'Partnership pages (SA104) are not prepared here.' });
   ask(Q.trusts, 'Did you receive income from a trust, settlement or a deceased person’s estate?', { coverage: 'not-covered', notCovered: 'Trust pages (SA107) are not prepared here.' });
   ask(Q.foreignOther, 'Did you have any income from abroad not shown on these pages: interest from a foreign account, a foreign pension, rent from property abroad, or dividends from foreign shares held outside the platforms in your records?', {
