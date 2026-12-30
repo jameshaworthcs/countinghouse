@@ -592,6 +592,31 @@ describe('Self Assessment: what you told the app, and the alerts it drives', () 
     expect(alertsOn('2026-09-25')).toEqual([]);
   });
 
+  it.each([500, 500.01])('checks interest that is counted and £%s still to check together against the filing limit', async (unsure) => {
+    await store.addTransactions([{ id: transactionId('bank', '2025-12-31', 9500, 'INTEREST', 0), accountId: 'bank', date: '2025-12-31', amount: 9500, currency: 'GBP', description: 'INTEREST', category: 'interest', categorisedBy: 'user', source: {} }], 't');
+    // It names no tax year, only a date, so it may be for the year before.
+    await store.addFigures([{ id: 'fig_00000000000000f1', kind: 'interest_paid', label: 'Gross interest', amount: unsure, currency: 'GBP', payer: 'Example Savings', date: '2025-06-30', source: {}, createdAt: stamp }], 't');
+    const sa = selfAssessment(store, '2025/26');
+    const over = unsure > 500;
+    expect(sa.mayNeedToFile.filter((m) => m.reason === 'Interest to check')).toMatchObject([{ requiresNotice: over }]);
+    const alerts = alertsOn('2026-09-25');
+    if (!over) {
+      expect(alerts).toEqual([]);
+      return;
+    }
+    expect(alerts).toMatchObject([{ id: 'sa-register-2025-26' }]);
+    expect(alerts[0]!.detail).toContain('£500.01 (Gross interest, Example Savings, 30 Jun 2025) is not counted');
+    expect(alerts[0]!.detail).toContain('With it, your savings interest could be over £10,000');
+    await tell({ sendsReturns: true });
+    expect(alertsOn('2026-09-25')).toEqual([]);
+  });
+
+  it('interest already over the filing limit says so once, whatever is still to check', async () => {
+    await store.addTransactions([{ id: transactionId('bank', '2025-12-31', 10_500, 'INTEREST', 0), accountId: 'bank', date: '2025-12-31', amount: 10_500, currency: 'GBP', description: 'INTEREST', category: 'interest', categorisedBy: 'user', source: {} }], 't');
+    await store.addFigures([{ id: 'fig_00000000000000f2', kind: 'interest_paid', label: 'Gross interest', amount: 3000, currency: 'GBP', payer: 'Example Savings', date: '2025-06-30', source: {}, createdAt: stamp }], 't');
+    expect(selfAssessment(store, '2025/26').mayNeedToFile.map((m) => [m.reason, m.requiresNotice])).toEqual([['Savings interest over £10,000', true], ['Interest to check', false]]);
+  });
+
   it('a hint HMRC usually sorts out itself (interest over the savings allowance) raises no alert', async () => {
     await store.addTransactions([{ id: transactionId('bank', '2025-12-31', 3000, 'INTEREST', 0), accountId: 'bank', date: '2025-12-31', amount: 3000, currency: 'GBP', description: 'INTEREST', category: 'interest', categorisedBy: 'user', source: {} }], 't');
     const sa = selfAssessment(store, '2025/26');
