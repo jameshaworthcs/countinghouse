@@ -34,8 +34,9 @@ import {
 } from '../../shared/uk';
 import type { Store } from '../store';
 import { BalanceEngine } from './balances';
+import { categoryLines } from './cashflow';
 import { covers, coveredIntervals, missingDays } from './coverage';
-import { figureAccount, figureGbp, figureMinor, fxBookOf, gbpMinor, hasRate as currencyHasRate, mySumFiguresGbp, mySumGbp, rowGbp, statesYourShare, sumFiguresGbp, sumGbp, unconverted } from './fx';
+import { figureAccount, figureGbp, figureMinor, fxBookOf, gbpMinor, gbpParts, hasRate as currencyHasRate, mySumFiguresGbp, mySumGbp, rowGbp, statesYourShare, sumFiguresGbp, sumGbp, unconverted } from './fx';
 import { dividendBoxes, foreignDividends, given, grossOf } from './foreign-dividends';
 import { DOCUMENT_TOLERANCE, jointOwnerOf, readJoint, type JointOwner, type JointReading } from './joint-documents';
 import { fromEmployer, isPayslipFigure, pairPay, payerKey } from './pay';
@@ -1206,10 +1207,24 @@ export function reliefAtSource(store: Store, ty: TaxYear, pen: ReturnType<typeof
 
 /** Charity payments in the year, the ones tagged "gift-aid", Gift Aid figures from documents, and what was paid under Gift Aid. */
 export function giftAid(store: Store, ty: TaxYear) {
-  const charity = store.transactions().filter((t) => inYear(t, ty) && t.category === 'charity' && t.amount < 0 && !movesDirectorLoan(t, store));
+  const charity = store.transactions().flatMap((t) => {
+    if (!inYear(t, ty) || t.amount >= 0 || movesDirectorLoan(t, store)) return [];
+    const lines = categoryLines(t, store);
+    if (!lines.some((l) => l.category === 'charity')) return [];
+    // Keep one source per payment. Only its charity lines count, at the same penny rounding as spending.
+    const parts = gbpParts(lines, store.account(t.accountId), store);
+    let amount = 0;
+    let giftPence = 0;
+    for (const [i, line] of lines.entries()) {
+      if (line.category !== 'charity') continue;
+      amount += toMinor(line.amount);
+      giftPence -= parts?.[i] ?? 0;
+    }
+    return [{ ...t, amount: fromMinor(amount), giftPence }];
+  });
   const aided = charity.filter((t) => t.tags?.some((tag) => tag.toLowerCase() === 'gift-aid'));
   const figures = store.figures.filter((f) => f.kind === 'gift_aid_donation' && (f.taxYear === ty.label || (!f.taxYear && inYear({ date: f.periodEnd ?? f.date ?? '' }, ty))));
-  const paid = fromMinor(-sumGbp(store, aided) + sumFiguresGbp(store, figures));
+  const paid = fromMinor(aided.reduce((sum, t) => sum + t.giftPence, 0) + sumFiguresGbp(store, figures));
   return { charity, aided, figures, paid };
 }
 

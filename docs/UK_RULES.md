@@ -1179,6 +1179,9 @@ payments on account on the second. 2025/26 figures:
   - **2027/28** is proposed only (Scottish Budget, 3 December 2026: starter to £16,676 and basic to
     £30,117, gross). It waits for the Scottish Parliament's rate resolution, so it is not in the
     tables: the 2026/27 bands stand until then.
+- [Gift Aid](https://www.gov.uk/donating-to-charity/gift-aid) uses the donation paid. For a payment
+  tagged `gift-aid` and split across categories, only the charity lines go in TR 4 box 5. For example,
+  £400 donated alongside £600 of tickets gives £400 in the box and £500 gross for the band extension.
 - Marriage Allowance £1,260 (a 20% reducer for the one receiving it).
 - Student loans through Self Assessment: Plan 1 £26,065, Plan 2 £28,470, Plan 4 £32,745 at 9%;
   Postgraduate Loan £21,000 at 6%; unearned income counts in full once over £2,000. No Plan 5
