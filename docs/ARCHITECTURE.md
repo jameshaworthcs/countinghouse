@@ -67,7 +67,7 @@ Source layout:
 | `src/server/proposals.ts` | Fixes agents propose to your data, checked against it and applied only by you ([AGENTS.md §5](AGENTS.md)) |
 | `src/server/routes/company-books.ts` | A company's own records and deadlines (`shared/company-books.ts`), its general ledger, its accounts for a period, its VAT and Corporation Tax, and its accounts as it files them, served apart from every personal route ("A company's books", below) |
 | `src/web/` | The React app: `pages/`, `components/` (UI kit, charts), `lib/` (API client, prefs, data context) |
-| `scripts/` | Demo data, import CLI, records CLI, validate, schema export, screenshots (demo data only), set-password, deploy, `init-data` (a new data repository); the leak guard (`leak-guard.ts`, `leak-guard/`) and its git hooks (`hooks-install.ts`) keep personal data out of the repository ([LEAK_GUARD.md](LEAK_GUARD.md)), and `fixture-anonymise.ts` turns a real import's document into a synthetic fixture |
+| `scripts/` | Demo data, import CLI, records CLI, validate, schema export, screenshots (demo data only), set-password, deploy, `init-data` (a new data repository); the leak guard (`leak-guard.ts`, `leak-guard/`) and its git hooks (`hooks-install.ts`) keep personal data out of the repository ([LEAK_GUARD.md](LEAK_GUARD.md)), and `fixture-anonymise.ts` turns a real import's document into a synthetic fixture; `workspace-setup.sh` readies a new worktree or clone (`t3.json` runs it) |
 | `tests/` | Vitest suites + synthetic fixtures for every supported bank format |
 | `deploy/` | systemd unit template and an example Caddy site block ([SELF_HOSTING.md](SELF_HOSTING.md)) |
 

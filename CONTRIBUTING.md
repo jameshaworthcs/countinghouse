@@ -31,6 +31,17 @@ If you keep your own data with the app, point the guard at it (`dataDir` in
 Its output is always masked. Never commit with `--no-verify`. If it flags a generic term (a product
 name, say), add it to `.leakguard-allow`; never add a real value there.
 
+## Coding agents
+
+`t3.json` has T3 Code start each thread in a git worktree of its own, and run
+`scripts/workspace-setup.sh` there before the agent begins. The script works by hand too, in any new
+worktree or clone. It installs that checkout's own dependencies (never a link to another's
+`node_modules`) and the git hooks, and copies no data and no settings: work there on the demo data.
+
+The hooks check commits against your own data wherever they run on your machine. For agents that must
+not read it, give them a separate clone set to patterns only
+([docs/LEAK_GUARD.md](docs/LEAK_GUARD.md), "A clone with no data").
+
 ## Real imports, synthetic fixtures
 
 When a real document fails to import, do not copy its rows into a test. Make a fixture from it:
