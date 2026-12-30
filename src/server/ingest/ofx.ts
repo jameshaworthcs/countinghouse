@@ -4,7 +4,7 @@ import { parseFlexibleDate } from '../../shared/dates';
 import { parseAmount, roundMoney } from '../../shared/money';
 import { ExtractionSchema, type ExtractedAccount, type ExtractedTransaction, type Extraction } from '../../shared/schema';
 
-export const OFX_ENGINE_VERSION = 'ofx-4';
+export const OFX_ENGINE_VERSION = 'ofx-5';
 
 interface Node {
   name: string;
@@ -14,7 +14,12 @@ interface Node {
 
 /** Tolerant OFX tree parser: handles unclosed SGML leaf tags and XML alike. */
 export function parseOfxTree(text: string): Node {
-  const body = text.slice(Math.max(0, text.search(/<OFX>/i)));
+  // Handle comments and CDATA together so delimiters inside literal text stay literal.
+  // Escape only what the tag reader and its single entity decoding pass would interpret.
+  const xml = text.replace(/<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, literal: string | undefined) =>
+    literal === undefined ? '' : literal.replaceAll('&', '&amp;').replaceAll('<', '&lt;'),
+  );
+  const body = xml.slice(Math.max(0, xml.search(/<OFX>/i)));
   const root: Node = { name: 'ROOT', children: [] };
   const stack: Node[] = [root];
   const re = /<(\/?)([A-Za-z0-9._]+)[^>]*>([^<]*)/g;
