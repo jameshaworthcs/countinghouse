@@ -63,8 +63,8 @@ function foreignCountry(isin: string | undefined): string | undefined {
 }
 
 /** Tax taken off a payment, in the currency it was turned into pounds from (or would be), on the day it was paid. */
-export type TaxTaken = FigureAmount & { label: string };
-const taxOf = (t: Transaction, account: Account, tax: { amount: number; currency: string }): TaxTaken => ({ ...tax, date: t.date, label: account.name });
+export type TaxTaken = FigureAmount & { label: string; accountId: string };
+const taxOf = (t: Transaction, account: Account, tax: { amount: number; currency: string }): TaxTaken => ({ ...tax, date: t.date, label: account.name, accountId: account.id });
 /** Tax in none of the figures, for want of an exchange rate. */
 const taxLeftText = (t: TaxTaken) => `${formatMoney(t.amount, { currency: t.currency })} of tax was taken off the dividend paid on ${formatDate(t.date!, { year: true })}, and is in none of these figures: ${t.currency} has no exchange rate in Settings. Add one, or enter the dividends with the tax, and the tax, in pounds.`;
 

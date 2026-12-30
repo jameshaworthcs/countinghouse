@@ -20,6 +20,21 @@ export interface WithNotCounted {
   notCounted?: NotCounted[];
 }
 
+/** A currency with no exchange rate that something of yours is in, so no figure in pounds has it. */
+export interface MissingRate {
+  currency: string;
+  accounts: { id: string; name: string }[];
+  /** Who the tax documents it leaves out are from. */
+  documents: string[];
+  /** Accounts in another currency, with dividends that had tax taken off in this one. */
+  taxTakenOff?: { id: string; name: string }[];
+}
+
+/** On Data health, when a currency you use has no exchange rate. */
+export interface WithMissingRates {
+  missingRates?: MissingRate[];
+}
+
 /** "$9,000.00 in, on Example Dollars": the amounts left out in one currency, and where. */
 export function notCountedAmounts(n: NotCounted): string {
   const money = (v: number) => formatMoney(Math.abs(v), { currency: n.currency });

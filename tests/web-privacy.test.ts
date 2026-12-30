@@ -20,6 +20,16 @@ describe('figures in a sentence', () => {
     expect(figures('you 2000.00, relief 1,000.00')).toEqual(['2000.00', '1,000.00']);
   });
 
+  it('finds a sign after the currency, and thousands set apart by a space', () => {
+    for (const amount of ['SEK −40', 'SEK -40', 'SEK +40', 'SEK−40.50', '£−40', '-£40', 'SEK 1 240', 'SEK −1 240.50', 'SEK 1\u00a0240', 'SEK 1\u202f240\u202f500', '1 240 SEK', '−1 240.50 SEK', '1 240.50', '£12 345']) {
+      expect(figures(`Interest ${amount} on it`), amount).toEqual([amount]);
+      expect(withoutFigures(`Interest ${amount} on it`), amount).toBe('Interest ••• on it');
+    }
+    // Digits that are not in threes are another number.
+    expect(figures('Paid £40 2026 and £5 12 times')).toEqual(['£40', '£5']);
+    expect(figures('row 1 240 of 3 500, SEK rate')).toEqual([]);
+  });
+
   it('leaves dates, counts, percentages, years and paragraph numbers', () => {
     for (const text of ['12 Dec 2026', '1,813 transactions', 'up 36%, or 4.25%', 'tax year 2026/27', 'FRS 105 para 12.18', '2026-12-23', 'version 2.1.356']) expect(figures(text), text).toEqual([]);
   });
