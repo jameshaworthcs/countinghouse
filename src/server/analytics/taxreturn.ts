@@ -408,7 +408,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   });
   let giftNet = 0;
   if (isYes(giftQ)) {
-    giftNet = num(box(tr4, '5', { records: gift.paid > 0 ? gift.paid : undefined, trace: [...gift.aided.map((t) => txTrace(t, -rowPounds(store, t))), ...figureTrace(store, gift.figures)], basis: gift.paid > 0 ? 'Donations tagged “gift-aid”, and Gift Aid figures from documents' : 'Enter what you gave under Gift Aid (what you paid, not the charity’s extra)', editable: true, required: true, nil: 'refused', check: gift.aided.length && gift.figures.length ? 'Both tagged donations and a document’s figures: check none is counted twice' : undefined }));
+    giftNet = num(box(tr4, '5', { records: gift.paid > 0 ? gift.paid : undefined, trace: [...gift.aided.map((t) => txTrace(t, fromMinor(t.giftPence))), ...figureTrace(store, gift.figures)], basis: gift.paid > 0 ? 'Donations tagged “gift-aid”, and Gift Aid figures from documents' : 'Enter what you gave under Gift Aid (what you paid, not the charity’s extra)', editable: true, required: true, nil: 'refused', check: gift.aided.length && gift.figures.length ? 'Both tagged donations and a document’s figures: check none is counted twice' : undefined }));
     box(tr4, '6', { editable: true, basis: 'One-off donations you do not expect to repeat' });
     const back = num(box(tr4, '7', { editable: true, basis: 'Part of box 5 you want treated as given in the year before (only by the time you send that year’s return)' }));
     giftNet = giftNet - Math.min(back, giftNet) + num(box(tr4, '8', { editable: true }));

@@ -285,7 +285,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
           ? [`${charityTx.length - giftAided.length === 1 ? '1 charity payment is' : `${charityTx.length - giftAided.length} charity payments are`} not tagged "gift-aid". Tag the ones you Gift Aided on the Transactions page.`]
           : [],
       sources: [
-        ...giftAided.map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: t.payee ?? t.description, amount: -rowPounds(store, t) })),
+        ...giftAided.map((t) => ({ type: 'transaction' as const, id: t.id, date: t.date, label: t.payee ?? t.description, amount: fromMinor(t.giftPence) })),
         ...figureSources(giftFigures),
       ],
     },

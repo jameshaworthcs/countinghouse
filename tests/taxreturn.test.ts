@@ -193,6 +193,16 @@ describe('a 2025/26 return from the records', () => {
     expect(c.balancing).toBe(expected.balancing);
   });
 
+  it.each(['charity', 'gifts'])('counts only the donation in a tagged payment originally categorised as %s', async (category) => {
+    const date = '2025-11-02';
+    const description = 'Example charity fundraising dinner';
+    const id = transactionId('saver', date, -1000, description, 0);
+    await store.addTransactions([{ id, date, accountId: 'saver', amount: -1000, currency: 'GBP', description, category, tags: ['gift-aid'], source: {}, splits: [{ category: 'gifts', amount: -600 }, { category: 'charity', amount: -400 }] }], 'test');
+    await set({ 'q:gift-aid': true });
+    expect(boxOf('TR4:5')).toMatchObject({ value: 400, trace: [{ amount: 400, ref: { id } }] });
+    expect(view().calculation.basicRateLimit).toBe(37700 + 500);
+  });
+
   it('questions decide which boxes apply, and a yes to something not prepared here keeps the return from being ready', async () => {
     expect(boxOf('TR4:5')).toBeUndefined();
     await set({ 'q:gift-aid': true });
