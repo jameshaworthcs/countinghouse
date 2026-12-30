@@ -161,6 +161,26 @@ describe('the Capital gains tab', () => {
     expect(text).toContain('Leaves out sales not worked out');
   });
 
+  it('says a platform’s figure left out as a copy, with its amount hidden in privacy mode', () => {
+    const v = views['2025/26'];
+    expect(words(panel(v))).not.toContain('left out as a copy');
+    const html = panel({ ...v, skippedCopies: ['A gain of £8,123.00 (Annual result, Example Broker, 5 Apr 2026) looks like a copy of another figure here, so it is not counted.'] });
+    expect(words(html)).toContain('1 figure left out as a copy');
+    expect(words(html)).toContain('A gain of £8,123.00 (Annual result, Example Broker, 5 Apr 2026) looks like a copy');
+    expect(html).toContain('href="/settings#tax-documents"');
+    expect(pieces(html).filter((p) => !p.hidden).map((p) => p.text).join(' ')).not.toMatch(/8,123|5 Apr 2026\)/);
+  });
+
+  it('hides an amount in the label of a figure left out, also one the same as a limit in law', () => {
+    const v = views['2025/26'];
+    for (const [label, left] of [['Gain £3,000', 'Gain'], ['Gain £4,000.00', 'Gain'], ['Broker SEK −40', 'Broker'], ['Gain SEK 1 240', 'Gain'], ['Gain USD 4,000', 'Gain']] as const) {
+      const html = panel({ ...v, skippedCopies: [`A gain of €2,500.00 (${label}, Example Broker, 5 Apr 2026) looks like a copy of another figure here, so it is not counted.`] });
+      expect(words(html)).toContain(`(${label}, Example Broker, 5 Apr 2026)`);
+      const read = pieces(html).filter((p) => !p.hidden).map((p) => p.text).join('').replace(/\s+/g, ' ');
+      expect(read).toContain(`A gain of (${left} , Example Broker, ) looks like a copy`);
+    }
+  });
+
   it('2024/25: a part for each set of rates, and box 51 for the difference', () => {
     const v = views['2024/25'];
     expect(v.tax!.periods).toHaveLength(2);

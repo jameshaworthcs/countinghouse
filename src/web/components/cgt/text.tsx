@@ -6,6 +6,7 @@ import { Fragment } from 'react';
 import type { CgtRateView } from '../../../shared/api';
 import { formatDate } from '../../../shared/dates';
 import { cn, money } from '../../lib/format';
+import { figureParts } from '../../lib/privacy';
 import { PrivateText, PublicFigure } from '../Private';
 import { plainKey } from './kinds';
 
@@ -44,10 +45,25 @@ export function cgtParts(text: string): { text: string; own: boolean }[] {
 /**
  * A sentence the app wrote, of the working or an error about a record: privacy mode hides its amounts, its days, how
  * many shares and the names of your files. The law's own limits stay readable, so never for words of yours, whose
- * £5,000 is not the law's: hide all of a note.
+ * £5,000 is not the law's: hide all of a note. `yours`: it is about your own figures and quotes their labels, so
+ * every amount in it is hidden, with its sign and its currency.
  */
-export function CgtText({ children }: { children: string | null | undefined }) {
+export function CgtText({ children, yours = false }: { children: string | null | undefined; yours?: boolean }) {
   if (!children) return null;
+  if (yours)
+    return (
+      <>
+        {figureParts(children).map((p, i) =>
+          p.figure ? (
+            <span key={i} className="sensitive whitespace-nowrap tabular-nums">
+              {p.text}
+            </span>
+          ) : (
+            <CgtText key={i}>{p.text}</CgtText>
+          ),
+        )}
+      </>
+    );
   return (
     <>
       {cgtParts(children).map((p, i) =>

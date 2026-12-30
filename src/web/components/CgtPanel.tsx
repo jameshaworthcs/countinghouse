@@ -3,10 +3,12 @@
 // year's exempt amount, and your own records of what no trade says. Loaded only when the tab is opened.
 
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import type { CgtAdjustmentsResponse, CgtResponse } from '../../shared/api';
 import type { CgtExemptSale } from '../../shared/cgt';
 import { useApi } from '../lib/api';
 import { useAppData } from '../lib/data';
+import { plural } from '../lib/format';
 import { Checks, CHECKS_ID } from './cgt/Checks';
 import { taxable, type Draft } from './cgt/kinds';
 import { RateDialog } from './cgt/Rate';
@@ -15,7 +17,7 @@ import { CgtText, Day, Share, TaxRate, Units } from './cgt/text';
 import { DisposalsTable, PoolsTable } from './cgt/Trace';
 import { Headlines, Headroom, Limit, ReturnBoxes, TaxWorking } from './cgt/Working';
 import { CheckEverything } from './CheckEverything';
-import { Button, Card, EmptyState, ErrorNote, Loading, Money } from './ui';
+import { Button, Callout, Card, EmptyState, ErrorNote, Loading, Money } from './ui';
 
 /** A year's working, with the sales that are in none of it. */
 type CgtYearView = CgtResponse & { exempt?: readonly CgtExemptSale[] };
@@ -64,6 +66,24 @@ function ExemptSales({ sales }: { sales: readonly CgtExemptSale[] }) {
   );
 }
 
+/** A platform's figures left out as copies: said, so that one that is not a copy is never lost without a word. */
+function SkippedCopies({ copies }: { copies: readonly string[] }) {
+  return (
+    <Callout tone="neutral" title={`${plural(copies.length, 'figure')} left out as ${copies.length === 1 ? 'a copy' : 'copies'}`}>
+      <ul className="flex max-w-[75ch] flex-col gap-1 [overflow-wrap:anywhere]">
+        {copies.map((text, i) => (
+          <li key={i}>
+            <CgtText yours>{text}</CgtText>
+          </li>
+        ))}
+      </ul>
+      <Link to="/settings#tax-documents" className="no-print mt-2 inline-block font-medium text-accent hover:underline">
+        Check in Tax documents
+      </Link>
+    </Callout>
+  );
+}
+
 /** Whether a year has nothing in it at all: no sale, no holding, no platform's figure, no loss and no question. */
 export const nothingIn = (v: CgtYearView): boolean => !v.exempt?.length && !v.summary.disposals && !v.summary.gains && !v.summary.losses && !v.summary.lossesBroughtForward && !v.pools.length && !v.problems.length && !v.headroom.holdings.length && !v.headroom.left.length;
 
@@ -85,6 +105,7 @@ export function CgtView({ v, records, onAdd, onRemoved }: { v: CgtYearView; reco
       <CheckEverything text={`${FRAMING} ${v.disclaimer}`} />
       <Headlines v={v} />
       <Checks key={v.taxYear.label} v={v} accounts={accounts} onAdd={onAdd} onRecords={toRecords} />
+      {v.skippedCopies.length > 0 && <SkippedCopies copies={v.skippedCopies} />}
       <Card title={`Disposals in ${v.taxYear.label}`} description="All of one share sold on one day is one disposal. Open one to see which shares it was matched with, by HMRC’s rules (HS284)." padded={false}>
         {v.disposals.length ? (
           <DisposalsTable key={v.taxYear.label} disposals={v.disposals} label={`Disposals in ${v.taxYear.label}`} />
