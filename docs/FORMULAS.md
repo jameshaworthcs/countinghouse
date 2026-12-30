@@ -930,7 +930,20 @@ Deterministic rules with named thresholds (`SIGNAL_RULES` in `analytics/spending
 - **Category trend:**
   - the last 3 months against the 9 before, as monthly averages over covered days (≥ 28 recent
     days, ≥ 60 base days);
-  - a signal needs ≥ 25% and ≥ £20 a month of change, on a base of ≥ £30 a month.
+  - a signal needs ≥ 25% and ≥ £20 a month of change, on a base of ≥ £30 a month. Refunds count
+    against spending, so a category refunded more than was spent is down by more than 100%;
+  - a category with nothing spent in it on covered recent days has stopped, and is down 100% (more, with a
+    refund), only when all of these hold. Otherwise it has no trend:
+    - nothing was spent in it on the recent days not covered either;
+    - no account behind paid for it in the 9 months before. An account is behind when it is not closed and its
+      own data covers < 90% of the recent days: what it paid since may be missing;
+    - at least one payee in it is overdue: paid in ≥ 3 different months of the 9, with the days since the last
+      payment > 1.6 × the longest gap between two days it was paid in the 9. Each payee is checked by itself, by its
+      name in any case, or the name cleaned from the description when it has none. A row that names no one
+      ("Outgoing transaction") is left out. So yearly bills to different payees never show as stopped, a quarterly one
+      only once it is about 8 weeks overdue, and a monthly one as soon as the 3 months hold no payment;
+  - the four that moved by the most pounds a month are given, the most first. Categories that moved
+    by the same amount are in alphabetical order of their ids.
 - **Regular payments** (`RECURRING_RULES` in `analytics/recurring.ts`):
   - same payee on the same account, over the last 730 days, on ≥ 3 distinct days. Yearly ones are looked for over
     the last 1,490 days (730 and two intervals of 380), the last of them within 730: three are two years apart, so
