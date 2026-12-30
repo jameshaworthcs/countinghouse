@@ -214,6 +214,41 @@ describe('a 2025/26 return from the records', () => {
     expect(view().readiness.blockers.find((b) => b.key === 'q:property')).toMatchObject({ kind: 'not-covered' });
   });
 
+  describe('rent in the records, against the property allowance', () => {
+    const rent = (amount: number, payer: string, extra: Partial<Figure> = {}) => fig('rental_income', amount, payer, { id: figureId('rental_income', amount, '2025/26', payer, 'rental_income', ''), ...extra });
+    const property = () => view().questions.find((q) => q.key === 'q:property')!;
+    const onReturn = () => view().pages.find((p) => p.id === 'TR2')!.boxes.find((b) => b.box === 'Q4')!;
+    const blocker = () => view().readiness.blockers.find((b) => b.key === 'q:property');
+
+    it.each([[300], [999.99], [1000]])('%d is not over £1,000, so it is no Yes to the question', async (amount) => {
+      await store.addFigures([rent(amount, 'Example Lettings')], 'test: rent');
+      expect(property()).toMatchObject({ state: 'unanswered', answer: null });
+      expect(property().help).toContain('within the £1,000 property allowance');
+      expect(onReturn()).toMatchObject({ state: 'missing', value: null });
+      expect(blocker()).toMatchObject({ kind: 'question' });
+      await set({ 'q:property': false });
+      expect(onReturn()).toMatchObject({ value: false });
+      expect(blocker()).toBeUndefined();
+    });
+
+    it('is a Yes from a penny over it, and by all the documents together', async () => {
+      await store.addFigures([rent(600, 'Example Lettings')], 'test: rent');
+      expect(property().state).toBe('unanswered');
+      await store.addFigures([rent(400.01, 'Example Rooms')], 'test: more rent');
+      expect(property()).toMatchObject({ state: 'inferred', answer: true, inferred: { why: '£1,000.01 of rental income in your records' } });
+      expect(property().help).toBeUndefined();
+      expect(onReturn()).toMatchObject({ value: true });
+      expect(blocker()).toMatchObject({ kind: 'not-covered' });
+    });
+
+    it('is not taken as within it while some has no exchange rate', async () => {
+      await store.addFigures([rent(300, 'Example Lettings'), rent(9000, 'Example Rooms', { currency: 'USD' })], 'test: rent');
+      expect(property()).toMatchObject({ state: 'unanswered' });
+      expect(property().help).toContain('US$9,000.00');
+      expect(property().help).not.toContain('within the');
+    });
+  });
+
   it('a student loan whose repayments were not due puts nothing on the return', async () => {
     await store.setAccounts([...store.accounts, account('loan', 'student_loan', { includeInNetWorth: false })]);
     expect(view().questions.find((q) => q.key === 'q:student-loan')!.state).toBe('unanswered');
