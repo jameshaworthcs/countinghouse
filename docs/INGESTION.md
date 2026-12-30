@@ -73,7 +73,8 @@ Other actions keep the printed sign. In ordinary bank accounts the cheque number
   are tried as money held (spending lowers them) and as money owed (a card's export, where spending raises
   them), one way for the whole file; when they fit both ways, they are owed only on a debt. The
   closing balance is the last row's, so the order decides it. Santander's text export is put in order
-  the same way.
+  the same way. When either order fits a single day's balances, the last row in Santander's
+  newest-first export came first.
 - **Whether its dates are day first or month first** (`detectDateOrder`, `src/shared/dates.ts`), for
   the plain Date/Description/Amount layout, and columns worked out or mapped with the order left to the app. One date that can only be read one way
   (13/01/2026, 01/13/2026) says how to read them all; with none, day first. When some can only be read
