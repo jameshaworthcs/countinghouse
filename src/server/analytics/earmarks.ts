@@ -188,7 +188,7 @@ export function computeEarmarks(input: EarmarksInput): EarmarksResponse {
       const asOf = input.lastDataOf(id);
       // A closed account holds nothing after it closed, and is never stale.
       const closed = a.closedOn !== undefined && a.closedOn <= now;
-      const balance = asOf ? input.balanceOn(id, asOf) : closed ? 0 : null;
+      const balance = closed ? 0 : asOf ? input.balanceOn(id, asOf) : null;
       if (role === 'everyday' && balance === null) problems.push(`There is no balance for ${a.name}: add a statement or a balance for it.`);
       accounts.push({ accountId: id, name: a.name, role, balance: balance ?? 0, asOf, closed, stale: !closed && (asOf === null || diffDays(asOf, now) > (input.staleAfterDays ?? 35)) });
       if (role === 'everyday') everydayTotal += toMinor(balance ?? 0);
@@ -445,7 +445,8 @@ export function computeEarmarks(input: EarmarksInput): EarmarksResponse {
     for (const id of setup.everyday) {
       const last = input.lastDataOf(id);
       const first = input.firstDataOf(id);
-      if (!last || !first || d < first) continue;
+      const closedOn = accountsById.get(id)?.closedOn;
+      if (!last || !first || d < first || (closedOn && d >= closedOn)) continue;
       sum += toMinor(input.balanceOn(id, d < last ? d : last) ?? 0);
     }
     return sum;
