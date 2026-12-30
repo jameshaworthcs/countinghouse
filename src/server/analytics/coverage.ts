@@ -203,8 +203,16 @@ export interface MissingStretch extends Interval {
  * It should have data from its opening date; without one, from its first covered day when that is
  * within COVERAGE_SLACK_DAYS of `from`, else from `from` (it may have been open before). It needs
  * none after it closed. `covered` defaults to its records (`coveredIntervals`).
+ *
+ * A director's loan has none: no document is ever of it, and the payments its movements are worked out
+ * from are on accounts whose own days are missing or not (`isTransactionAccount`).
  */
 export function missingDays(store: Store, account: Account, from: ISODate, to: ISODate, covered: Interval[] = coveredIntervals(store, account)): MissingStretch[] {
+  return ACCOUNT_TYPE_META[account.type].derived ? [] : uncoveredDays(store, account, from, to, covered);
+}
+
+/** `missingDays` for an account of any type: what the estate leaves a director's loan out of before its data, too. */
+function uncoveredDays(store: Store, account: Account, from: ISODate, to: ISODate, covered: Interval[] = coveredIntervals(store, account)): MissingStretch[] {
   const first = covered[0]?.from;
   let start: ISODate;
   let unknownFrom: ISODate | undefined;
@@ -320,7 +328,7 @@ export class Coverage {
    */
   gaps(engine: BalanceEngine, from: ISODate, to: ISODate = today(), also: readonly Account[] = []): CoverageGap[] {
     const out: CoverageGap[] = [];
-    const full = (a: Account) => also.some((x) => x.id === a.id) || (isTransactionAccount(a) && a.includeInNetWorth && (this.byAccount.get(a.id)!.source !== 'none' || a.openedOn !== undefined));
+    const full = (a: Account) => (also.some((x) => x.id === a.id) && !ACCOUNT_TYPE_META[a.type].derived) || (isTransactionAccount(a) && a.includeInNetWorth && (this.byAccount.get(a.id)!.source !== 'none' || a.openedOn !== undefined));
     const opening = (a: Account) => {
       const first = engine.firstDataDate(a.id);
       return a.includeInNetWorth && a.openedOn !== undefined && first !== null && a.openedOn < first ? addDays(first, -1) : null;
@@ -328,7 +336,7 @@ export class Coverage {
     const listed = this.store.accounts.filter((a) => full(a) || opening(a));
     for (const a of listed) {
       const beforeData = opening(a);
-      const stretches = full(a) ? missingDays(this.store, a, from, to) : missingDays(this.store, a, from, minDate(to, beforeData)!);
+      const stretches = full(a) ? missingDays(this.store, a, from, to) : uncoveredDays(this.store, a, from, minDate(to, beforeData)!);
       for (const g of stretches) {
         const rows = this.store.transactions(a.id).filter((t) => t.date >= g.from && t.date <= g.to).length;
         out.push({
