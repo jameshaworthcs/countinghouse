@@ -1229,6 +1229,10 @@ export class Store extends EventEmitter {
       const was = new Map((before as Account[]).map((a) => [a.id, a]));
       for (const a of after as Account[]) {
         const prior = was.get(a.id);
+        // Balances and cash flow use the account's currency for its entire history.
+        if (prior && prior.currency !== a.currency && this.hasAccountData(a.id)) {
+          throw new StoreError(`${prior.name} already has payments, balances or holdings in ${prior.currency}. Create a separate account for ${a.currency}.`, 409);
+        }
         if (!prior || sideOf(prior) === sideOf(a)) continue;
         const naming = recordsNaming(this.state, new Set([a.id]), { all: true });
         if (naming.length) throw new StoreError(`${a.name} cannot ${a.companyId ? 'become a company’s account' : 'become yours again'} while ${listNaming(naming.map((n) => n.what))}`);
