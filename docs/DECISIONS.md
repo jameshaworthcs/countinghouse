@@ -4284,3 +4284,15 @@ interest on compensation (“PPI INTEREST REFUND”, “REFUND OF PPI INTEREST�
 “COMPENSATION INTEREST REFUND”), interest added to a refund (“PPI REFUND INTEREST”, “INTEREST ON TAX
 REFUND”) and savings interest, even when reversed (“SAVINGS INTEREST REVERSAL”): a credit on savings is
 not a charge given back. HMRC's own rows (“HMRC REPAYMENT INTEREST”) stay tax refunds.
+
+## 2026-12-30: A figure for the year is one job's
+
+A figure for the tax year that names no job used to stand for the dated copies of every job at that employer, so
+£1,200 from each of two jobs could come to £1,200. It now stands for one job's (or one account's) copies, and goes on
+that job's Employment page. Another job's figure is an amount of its own
+([FORMULAS.md](FORMULAS.md) §11).
+
+- **What tells two jobs apart** is the job a figure names and its PAYE reference, the job's own when the figure gives
+  none. Any other reference ("Scheme 7") says nothing of which job.
+- **When two jobs share a name and a PAYE reference**, the return asks which one gave a benefit that names neither.
+  Taking the first job could put it on the wrong page and ask nothing.
