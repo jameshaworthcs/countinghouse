@@ -3534,6 +3534,8 @@ export interface CgtResponse {
   pools: CgtPoolView[];
   /** What stops the year being complete. */
   problems: CgtProblemView[];
+  /** A platform's figures left out as copies of another, each in words: for you to know of, and nothing to settle. */
+  skippedCopies: string[];
   /** Holdings now, against this tax year. */
   headroom: {
     taxYear: string;

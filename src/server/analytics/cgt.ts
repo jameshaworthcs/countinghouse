@@ -41,7 +41,7 @@ import {
   type CgtSale,
   type Units,
 } from '../../shared/cgt';
-import { addDays, diffDays, formatDate, today, type ISODate } from '../../shared/dates';
+import { addDays, diffDays, formatDate, formatSpan, today, type ISODate } from '../../shared/dates';
 import { CGT_DISCLAIMER, CGT_NOT_ADVICE } from '../../shared/disclaimers';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import { applyShareMinor, isJoint, shareOf } from '../../shared/ownership';
@@ -54,7 +54,7 @@ import { AccountRecords, type Days, type HoldingGap, type Settled } from './cgt-
 import { atRate, figureAccount, fxBookOf, myFigureGbp, mySumGbp, type FxBook } from './fx';
 import { brokenFrom, PRICE_RULES, PriceBook } from './prices';
 import { matchInstrument } from './research';
-import { figuresOnce } from './sources';
+import { figureInYear, figuresOnce, repeats } from './sources';
 
 const day = (d: ISODate) => formatDate(d, { year: true });
 const inYear = (d: ISODate, ty: TaxYear) => d >= ty.start && d <= ty.end;
@@ -752,6 +752,18 @@ export const platformGains = (store: Store, ty: TaxYear): Figure[] => {
   return [...figuresOnce(taxable, ty, 'capital_gain'), ...figuresOnce(taxable, ty, 'capital_loss')];
 };
 
+/** Those left out of them as copies of another, each said: Tax documents lists them, and nothing else here would. */
+function skippedCopies(store: Store, ty: TaxYear): string[] {
+  return (['capital_gain', 'capital_loss'] as const).flatMap((kind) => {
+    const copies = repeats(store.figures.filter((f) => f.kind === kind && figureInYear(f, ty) && taxablePlatformFigure(store, f)), ty);
+    return [...copies.keys()].map((f) => {
+      const end = f.periodEnd ?? f.date;
+      const days = end && formatSpan(f.periodStart ?? end, end);
+      return `A ${kind === 'capital_gain' ? 'gain' : 'loss'} of ${formatMoney(f.amount, { currency: f.currency })} (${[f.label, f.payer, days].filter(Boolean).join(', ')}) looks like a copy of another figure here, so it is not counted.`;
+    });
+  });
+}
+
 const soldOf = (store: Store, figures: readonly Figure[], kind: 'capital_gain' | 'capital_loss') => figures.reduce((s, f) => (f.kind === kind ? s + Math.abs(myFigureGbp(store, f)) : s), 0);
 
 /**
@@ -1054,6 +1066,7 @@ export function cgtView(store: Store, ty: TaxYear, income: CgtIncome, now: ISODa
     exempt: year.disposals.flatMap((x) => (x.exempt ? [{ key: x.key, name: x.exempt.name, date: x.d.date, units: x.exempt.units === null ? null : fromUnits(x.exempt.units), proceeds: pounds(x.exempt.grossMinor) }] : [])),
     pools: poolViews(book),
     problems,
+    skippedCopies: skippedCopies(store, ty),
     headroom: headroom(store, now),
   };
 }

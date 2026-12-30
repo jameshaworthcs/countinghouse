@@ -271,6 +271,22 @@ describe('what your records do not have', () => {
     expect(view().summary).toMatchObject({ gains: 8_000, losses: 1_000 });
   });
 
+  it('says which copies of a platform’s figures it leaves out, and changes nothing else', async () => {
+    const annual = { accountId: 'broker', periodStart: ty.start, periodEnd: ty.end, label: 'Annual result', payer: 'Example Broker' };
+    const dated = { ...annual, taxYear: undefined };
+    await store.addFigures([fig('capital_gain', 8_000, annual), fig('capital_loss', 1_000, annual)], 'test');
+    const once = view();
+    expect(once.skippedCopies).toEqual([]);
+    await store.addFigures([fig('capital_gain', 8_000, dated), fig('capital_loss', 1_000, dated)], 'test');
+    const said = (what: string) => `A ${what} (Annual result, Example Broker, 6 Apr 2025 – 5 Apr 2026) looks like a copy of another figure here, so it is not counted.`;
+    expect(view()).toEqual({ ...once, skippedCopies: [said('gain of £8,000.00'), said('loss of £1,000.00')] });
+    // A copy in an ISA was never going to be counted, and one of another year is said in that year.
+    await store.setAccounts([acct('broker', 'gia'), acct('isa', 'stocks_isa')]);
+    await store.addFigures([fig('capital_gain', 700, { ...annual, accountId: 'isa' }), fig('capital_gain', 700, { ...dated, accountId: 'isa' })], 'test');
+    expect(view().skippedCopies).toHaveLength(2);
+    expect(view('2024/25').skippedCopies).toEqual([]);
+  });
+
   it('keeps equal amounts on different accounts and keeps a loss separate from a gain', async () => {
     await store.setAccounts([acct('broker', 'gia'), acct('second', 'gia')]);
     const dated = { date: ty.end, taxYear: undefined, label: 'Annual result' };
