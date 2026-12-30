@@ -12,8 +12,8 @@ import { AuditLog } from '../components/Audit';
 import { CoverageGaps, CoverageGrid } from '../components/Coverage';
 import { HandoverText } from '../components/Handover';
 import { CategorySelect } from '../components/TransactionList';
-import { AmountInput, Badge, Button, Callout, Card, Checkbox, Dialog, Field, Input, KeyValue, Loading, Money, NumberInput, PageHeader, Segmented, Select, SortHeader, StatusBadge, Switch, Tabs, TableScroll, tableClasses, useToast } from '../components/ui';
-import { taxFigureErrorsOf, taxFigureOf } from '../lib/amount-forms';
+import { AmountInput, Badge, Button, Callout, Card, Checkbox, Dialog, Field, Input, KeyValue, Loading, Money, NumberFields, NumberInput, PageHeader, Segmented, Select, SortHeader, StatusBadge, Switch, Tabs, TableScroll, tableClasses, useToast } from '../components/ui';
+import { exchangeRatesOf, taxFigureErrorsOf, taxFigureOf } from '../lib/amount-forms';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { bandLabel, cn, money, timeAgo } from '../lib/format';
@@ -58,7 +58,7 @@ const sameSettings = (a: unknown, b: unknown): boolean => {
  * Save, with what is not saved yet said plainly: while anything is changed, the bar stays in view
  * at the foot of the screen with Undo beside Save, so a switch turned on is not left unsaved.
  */
-function SaveBar({ dirty, saving, label = 'Save', onSave, onUndo }: { dirty: boolean; saving: boolean; label?: string; onSave: () => void; onUndo: () => void }) {
+function SaveBar({ dirty, saving, blocked, label = 'Save', onSave, onUndo }: { dirty: boolean; saving: boolean; blocked?: boolean; label?: string; onSave: () => void; onUndo: () => void }) {
   return (
     <div className={cn('flex flex-wrap items-center justify-end gap-2', dirty && 'sticky bottom-3 z-20 rounded-xl border border-line bg-panel px-4 py-3 shadow-card')}>
       {dirty && <span className="mr-auto text-[13px] font-medium text-warn-ink">Not saved yet: your changes apply once you save.</span>}
@@ -67,7 +67,7 @@ function SaveBar({ dirty, saving, label = 'Save', onSave, onUndo }: { dirty: boo
           Undo
         </Button>
       )}
-      <Button variant="primary" loading={saving} onClick={onSave}>
+      <Button variant="primary" saves loading={saving} disabled={blocked} onClick={onSave}>
         {label}
       </Button>
     </div>
@@ -143,6 +143,7 @@ function ExtractionForm() {
   const sys = useSystem();
   const [s, setS] = useState<SettingsT>(data.settings);
   const [fxText, setFxText] = useState<string | null>(null);
+  const fxWrong = fxText !== null && exchangeRatesOf(fxText) === null;
   const save = useApiMutation(() => api('/settings', { method: 'PUT', body: s as unknown as Record<string, unknown> }), { onSuccess: () => { setFxText(null); toast({ tone: 'good', text: 'Settings saved' }); } });
   const ex = s.extraction;
   const setEx = (patch: Partial<SettingsT['extraction']>) => setS({ ...s, extraction: { ...ex, ...patch } });
@@ -188,7 +189,7 @@ function ExtractionForm() {
         <Field label="Flag accounts as stale after (days)">
           <Input type="number" min={7} max={365} value={s.staleAfterDays} onChange={(e) => setS({ ...s, staleAfterDays: Number(e.target.value) || 35 })} className="w-32" />
         </Field>
-        <Field label="Exchange rates for foreign-currency accounts" hint={<span data-public="true">GBP per unit, e.g. USD=0.74, EUR=0.85</span>} className="mt-3">
+        <Field label="Exchange rates for foreign-currency accounts" hint={<span data-public="true">GBP per unit, e.g. USD=0.74, EUR=0.85</span>} error={fxWrong && <span data-public="true">Not all of it is a rate: write each as USD=0.74, with a comma between two.</span>} className="mt-3">
           <Input
             data-public="true"
             value={
@@ -200,23 +201,15 @@ function ExtractionForm() {
             onChange={(e) => {
               const raw = e.target.value;
               setFxText(raw);
-              setS({
-                ...s,
-                fx: Object.fromEntries(
-                  raw
-                    .split(',')
-                    .map((p) => p.split('=').map((x) => x.trim()))
-                    .filter(([k, v]) => k && /^[A-Z]{3}$/i.test(k) && Number(v) > 0)
-                    .map(([k, v]) => [k!.toUpperCase(), Number(v)]),
-                ),
-              });
+              const fx = exchangeRatesOf(raw);
+              if (fx) setS({ ...s, fx });
             }}
-            onBlur={() => setFxText(null)}
+            onBlur={() => !fxWrong && setFxText(null)}
           />
         </Field>
       </Card>
       {save.error && <Callout tone="bad">{save.error.message}</Callout>}
-      <SaveBar dirty={!sameSettings(s, data.settings)} saving={save.isPending} onSave={() => save.mutate(undefined)} onUndo={() => { setS(data.settings); setFxText(null); }} />
+      <SaveBar dirty={!sameSettings(s, data.settings) || fxWrong} blocked={fxWrong} saving={save.isPending} onSave={() => save.mutate(undefined)} onUndo={() => { setS(data.settings); setFxText(null); }} />
     </div>
   );
 }
@@ -1644,7 +1637,7 @@ export default function Settings() {
     <div>
       <PageHeader title="Settings" />
       <Tabs value={tabs.some((t) => t.value === section) ? section : 'profile'} onChange={(v) => navigate({ hash: v }, { replace: true })} tabs={tabs} />
-      {section === 'profile' && <ProfileForm />}
+      {section === 'profile' && <NumberFields><ProfileForm /></NumberFields>}
       {section === 'extraction' && <ExtractionForm />}
       {section === 'categories' && <CategoriesEditor />}
       {section === 'rules' && <RulesEditor />}

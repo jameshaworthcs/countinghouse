@@ -119,7 +119,7 @@ function OverrideDialog({ def, scope, current, onClose }: { def: AssumptionDefVi
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={save.isPending} disabled={parse(value) === undefined || Number.isNaN(parse(value))} onClick={() => save.mutate(undefined)}>
+          <Button variant="primary" loading={save.isPending} disabled={parse(value) === undefined || [value, low, high].some((x) => Number.isNaN(parse(x)))} onClick={() => save.mutate(undefined)}>
             Save override
           </Button>
         </>

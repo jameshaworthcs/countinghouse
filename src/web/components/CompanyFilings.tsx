@@ -102,7 +102,7 @@ export function FilingDialog({ companyId, deadline, onClose }: { companyId: stri
         <>
           {add.error && <span className="mr-auto self-center text-[12px] text-bad-ink">{add.error.message}</span>}
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={add.isPending} disabled={!f.periodEnd || !f.filedOn} onClick={() => add.mutate(undefined)}>
+          <Button variant="primary" saves loading={add.isPending} disabled={!f.periodEnd || !f.filedOn} onClick={() => add.mutate(undefined)}>
             Record
           </Button>
         </>

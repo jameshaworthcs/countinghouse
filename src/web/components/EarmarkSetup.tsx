@@ -262,7 +262,7 @@ export function EarmarkSetupForm({ current, onDone }: { current: Earmarks | null
         {dropping > 0 && <p className="text-[13px] text-warn-ink">Saving takes away {dropping === 1 ? 'the decision' : `the ${dropping} decisions`} of the pot{dropping === 1 ? '' : 's'} you removed (your data’s history keeps them).</p>}
         {save.error && <ErrorNote error={save.error} />}
         <div className="flex flex-wrap gap-2">
-          <Button variant="primary" loading={save.isPending} disabled={Boolean(problem) || !draft.pots.length} onClick={() => save.mutate()}>
+          <Button variant="primary" saves loading={save.isPending} disabled={Boolean(problem) || !draft.pots.length} onClick={() => save.mutate()}>
             {current ? 'Save changes' : 'Set it up'}
           </Button>
           <Button onClick={onDone}>Cancel</Button>

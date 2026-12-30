@@ -24,7 +24,7 @@ import type { Linking } from '../components/ReviewRows';
 import { ReviewSection } from '../components/ReviewSection';
 import { SessionsLink } from '../components/SessionsLink';
 import { SheetReadAs } from '../components/SheetReadAs';
-import { Badge, Button, Callout, Drawer, ErrorNote, IconButton, Input, Kbd, KeyValue, Loading, Money, StatusBadge, useMediaQuery, useToast, Verbatim } from '../components/ui';
+import { Badge, Button, Callout, Drawer, ErrorNote, IconButton, Input, Kbd, KeyValue, Loading, Money, NumberFields, StatusBadge, useMediaQuery, useNumberSlips, useToast, Verbatim } from '../components/ui';
 import { api, useApi, useApiMutation, type DraftHints, type SourceHints } from '../lib/api';
 import { useArmed } from '../lib/arrival';
 import { useAppData } from '../lib/data';
@@ -248,7 +248,7 @@ function useUnsavedWarning(unsaved: boolean): () => void {
 /** One page for each import: its draft, your changes and answers still on their way are never another's. */
 export default function ReviewById() {
   const { id = '' } = useParams();
-  return <Review key={id} id={id} />;
+  return <NumberFields key={id}><Review id={id} /></NumberFields>;
 }
 
 /** How many of its figures are in the PDF's own text, of those looked for: one that is not may be misread. */
@@ -382,8 +382,10 @@ function Review({ id }: { id: string }) {
   }, []);
   const pages = useDocumentPages(rec ?? NO_DOCUMENT);
   const nothingNew = rec?.status === 'review' ? rec.nothingNew : undefined;
+  // An amount typed that is no number commits nothing, by a button or the key: the field says what is wrong.
+  const slips = useNumberSlips();
   const committable = Boolean(draft) && rec?.status === 'review' && (!nothingNew || dirty);
-  const ready = committable && armed && unseen === 0 && !checking && review.newer === null && !commit.isPending && !commit.isSuccess;
+  const ready = committable && armed && !slips && unseen === 0 && !checking && review.newer === null && !commit.isPending && !commit.isSuccess;
   const send = (onward: boolean, byKey = false) => {
     if (ready) commit.mutate({ edits: review.edits, onward, byKey, order: waiting.data?.pending ?? [] });
   };
@@ -681,7 +683,7 @@ function Review({ id }: { id: string }) {
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         {dirty && (
-                          <Button size="sm" variant="ghost" loading={saveDraft.isPending} disabled={checking || review.newer !== null} onClick={() => saveDraft.mutate(review.edits)}>
+                          <Button size="sm" variant="ghost" saves loading={saveDraft.isPending} disabled={checking || review.newer !== null} onClick={() => saveDraft.mutate(review.edits)}>
                             Save for later
                           </Button>
                         )}

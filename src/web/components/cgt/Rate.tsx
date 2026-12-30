@@ -62,7 +62,7 @@ export function RateDialog({ draft, onSaved, onClose }: { draft: RateDraft; onSa
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" type="submit" form={id} loading={save.isPending}>
+          <Button variant="primary" saves type="submit" form={id} loading={save.isPending}>
             Save
           </Button>
         </>

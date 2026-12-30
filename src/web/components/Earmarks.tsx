@@ -92,7 +92,7 @@ function DecisionForm({ payment, onClose }: { payment: DecidePayment; onClose: (
               Take my decision away
             </Button>
           )}
-          <Button variant="primary" disabled={invalid} loading={save.isPending} onClick={() => save.mutate(body)}>
+          <Button variant="primary" saves disabled={invalid} loading={save.isPending} onClick={() => save.mutate(body)}>
             Decide
           </Button>
         </>

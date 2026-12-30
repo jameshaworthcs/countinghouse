@@ -4,6 +4,7 @@
 
 import type { Budget, Goal } from '../../shared/schema';
 import { parseTaxYear } from '../../shared/uk';
+import { plainMinus } from './format';
 
 /** Whole pounds with no separators, or in threes by commas (or spaces, as some statements print them); then up to two digits of pence. */
 const AMOUNT = /^(?=\.?\d)(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:\s\d{3})+)?(?:\.\d{0,2})?$/;
@@ -11,10 +12,10 @@ const AMOUNT = /^(?=\.?\d)(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:\s\d{3})+)?(?:\.\d
 /**
  * The amount typed in a field: undefined when it is empty, null when the text is not one. A comma in
  * the wrong place ("12,34") or a part of a penny ("1.234") is a slip to put right, never guessed at.
- * A minus is read only in a field that can be owed.
+ * A minus, typed or as a document prints it ("−120.50"), is read only in a field that can be owed.
  */
 export function amountOf(text: string, { signed = false }: { signed?: boolean } = {}): number | undefined | null {
-  const t = text.trim();
+  const t = plainMinus(text.trim());
   if (!t) return undefined;
   const digits = t.replace(signed ? /^(?:-\s?£?|£\s?-?)\s?/ : /^£\s?/, '');
   if (!AMOUNT.test(digits)) return null;
@@ -90,4 +91,16 @@ export function balanceAmountsOf(r: { balance: string; contributions: string; an
   const [balance, contributions, annualIncome] = [amountOf(r.balance, { signed: true }), amountOf(r.contributions), amountOf(r.annualIncome)];
   if (balance === null || contributions === null || annualIncome === null || (balance === undefined && annualIncome === undefined)) return null;
   return { balance: balance ?? 0, ...(contributions !== undefined ? { contributions } : {}), ...(annualIncome !== undefined ? { annualIncome } : {}) };
+}
+
+/** Exchange rates as typed, "USD=0.74, EUR=0.85"; null while any of it is not a rate, so none is left out unsaid ("USD=0,74"). */
+export function exchangeRatesOf(text: string): Record<string, number> | null {
+  const rates: Record<string, number> = {};
+  for (const part of text.split(',').map((p) => p.trim())) {
+    if (!part) continue;
+    const m = /^([A-Z]{3})\s*=\s*(\d+\.?\d*|\.\d+)$/i.exec(part);
+    if (!m || !(Number(m[2]) > 0)) return null;
+    rates[m[1]!.toUpperCase()] = Number(m[2]);
+  }
+  return rates;
 }
