@@ -497,9 +497,11 @@ within 5%, percentiles within 3–6%.
     - HMRC's: a `state-pension-forecast` record, read from your gov.uk forecast;
     - one you recorded: a `pension_income_forecast` figure on the State Pension account (a forecast
       has no balance to carry it), or a balance with `annualIncome`;
+    - of the same day, the income you typed comes first, then HMRC's, then a document's: £11,800
+      typed beside HMRC's £12,006.75 is £11,800;
   - else the full new State Pension for the current tax year (52 × weekly rate, UK tables);
-  - from the State Pension age that forecast gives, else yours by the legislated timetable
-    (`statePensionDate`).
+  - from the State Pension age that forecast gives, or HMRC's of the same day when you typed the
+    income, else yours by the legislated timetable (`statePensionDate`).
   - HMRC's forecast is shown in full beside it: per week, from when, the qualifying years so far
     and those it assumes, the years needed for any State Pension, and whether it is the most you
     can get, as the page says.

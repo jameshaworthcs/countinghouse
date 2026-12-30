@@ -469,13 +469,11 @@ export function ledgerDates<T extends { date: ISODate; amount: number; balanceAf
  * that carries it, or a `pension_income_forecast` figure when there was none to (docs/FORMULAS.md §7).
  * Of one day, what you typed comes last, as it corrects the documents.
  */
-export function yearlyIncomes(store: Pick<Store, 'balances' | 'figures'>, accountId: string): { date: ISODate; annualIncome: number }[] {
+export function yearlyIncomes(store: Pick<Store, 'balances' | 'figures'>, accountId: string): { date: ISODate; annualIncome: number; typed: boolean }[] {
   return [
     ...store.balances(accountId).flatMap((b) => (b.annualIncome !== undefined ? [{ date: b.date, annualIncome: b.annualIncome, typed: b.kind === 'manual' || b.enteredBy === 'user' }] : [])),
     ...store.figures.flatMap((f) => (f.kind === 'pension_income_forecast' && f.accountId === accountId && f.date ? [{ date: f.date, annualIncome: f.amount, typed: false }] : [])),
-  ]
-    .sort((a, b) => a.date.localeCompare(b.date) || Number(a.typed) - Number(b.typed))
-    .map(({ date, annualIncome }) => ({ date, annualIncome }));
+  ].sort((a, b) => a.date.localeCompare(b.date) || Number(a.typed) - Number(b.typed));
 }
 
 /**
