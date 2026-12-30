@@ -4163,6 +4163,11 @@ Your own accounts only; a company's never reach it (`tests/company-scope.test.ts
     way, and the note names that account. It is also left out when any of them has dividend rows of its own in
     its period, which count instead: £1,200 and £800 on the rows beside it is still 1%. When another of them has
     none in that period, its dividends may be missing, so a note names it: £500 on the rows of one is 0.25%.
+  - **Rows that may be incomplete.** When the accounts' own rows count instead of a document, a note says the yield
+    may be too low if both hold: the rows come to less than the document, and an account's records miss days (§3,
+    **Missing days**) of the document's period in that tax year. Days another counted document is for are not
+    missing. £500 on the rows of an account with records for half the year, counted instead of a document of £2,000
+    for all of it, is 0.5% with the note; with records for the whole year there is no note. The yield is the same.
   - An account with no value today is in neither part: its dividends are left out, and a note names it.
     £2,000 from £100,000 beside £5,000 from an account with no value is 2%.
 - **Lifetime ISA:** its value, your payments and bonuses. Recorded bonuses under 80% of the bonus rate on

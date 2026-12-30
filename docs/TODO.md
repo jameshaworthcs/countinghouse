@@ -49,7 +49,7 @@ None.
 
 **Dividends**
 
-- [ ] **CH-T6: say when an account's own rows may be incomplete** (after #104). With one general account, a provider's
+- [x] **CH-T6 (done 2026-12-30): say when an account's own rows may be incomplete** (after #104). With one general account, a provider's
   document is left out when the account has any dividend rows in its period. If those rows cover only part of it, the
   yield is too low and no note says so.
 - [x] **CH-T7 (done 2026-12-30): a provider you added is matched even if you hold only an ISA there** (after #119). `providerOf` in
