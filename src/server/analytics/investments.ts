@@ -266,7 +266,7 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
         penaltyFreeFrom,
       };
     }
-    if (meta.pension) summary.pension = { accessDate: dob ? pensionAccessDate(dob) : null };
+    if (meta.pension) summary.pension = { accessDate: dob ? pensionAccessDate(dob, now) : null };
     accounts.push(summary);
     if (value !== null && a.includeInNetWorth) {
       totalValue += toMinor(value);

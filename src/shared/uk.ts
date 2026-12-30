@@ -499,18 +499,24 @@ export function taxFreeSavings(ty: TaxYear, income: BandIncome): TaxFreeSavings 
   return { personalAllowance: fromMinor(personalAllowance), startingRate: fromMinor(startingRate), savingsAllowance: fromMinor(savingsAllowance), total: fromMinor(personalAllowance + startingRate + savingsAllowance) };
 }
 
+/** The day the normal minimum pension age rises from 55 to 57 (FA 2004 s279(1), as FA 2022 s10 amends it). */
+export const PENSION_AGE_57_FROM: ISODate = '2028-04-06';
+
 /** Normal minimum pension age on a date: 55, rising to 57 on 6 April 2028. */
 export function normalMinimumPensionAge(onDate: ISODate): number {
-  return onDate >= '2028-04-06' ? 57 : 55;
+  return onDate >= PENSION_AGE_57_FROM ? 57 : 55;
 }
 
 /**
- * Earliest date private pensions can normally be accessed. Anyone who reaches 55 before 6 April 2028
- * can access at 55; everyone else at 57. Protected pension ages are not modelled.
+ * The date private pensions can normally be accessed from, by the rule on `onDate` (unset: before the
+ * age rises). Anyone who reaches 55 before 6 April 2028 can access at 55 until then; from that day the age
+ * is 57 for everyone, so someone who is 55 or 56 on it cannot until their 57th birthday. A pension is open
+ * on a day when `pensionAccessDate(dateOfBirth, day) <= day`. Protected pension ages are not modelled.
  */
-export function pensionAccessDate(dateOfBirth: ISODate): ISODate {
-  const at55 = birthdayAt(dateOfBirth, 55);
-  return at55 < '2028-04-06' ? at55 : birthdayAt(dateOfBirth, 57);
+export function pensionAccessDate(dateOfBirth: ISODate, onDate?: ISODate): ISODate {
+  const [at55, at57] = [birthdayAt(dateOfBirth, 55), birthdayAt(dateOfBirth, 57)];
+  if (at55 >= PENSION_AGE_57_FROM) return at57;
+  return onDate !== undefined && onDate >= PENSION_AGE_57_FROM && at57 > PENSION_AGE_57_FROM ? at57 : at55;
 }
 
 /** LISA: can be opened aged 18-39; contributions (and bonus) stop at the 50th birthday. */

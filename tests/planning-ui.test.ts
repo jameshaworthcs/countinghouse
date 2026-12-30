@@ -99,6 +99,33 @@ describe('what each tab makes of a scenario', () => {
     expect(text).toContain('You keep all of your own money and its growth');
   });
 
+  describe('a pension that shuts at 55 and 56 from 6 April 2028', () => {
+    const only = (dateOfBirth: string, x: object): PlanningDefaults => ({
+      ...FULL,
+      dateOfBirth,
+      inputs: { ...FULL.inputs, drawdown: { ...FULL.inputs.drawdown, spending: 40_000, cash: 0, isa: 0, lisa: 0, gia: 0, giaCost: 0, payIsa: 0, payLisa: 0, payPension: 0, otherPension: 0, expectedReturn: 0, volatility: 0, fee: 0, inflation: 0, ...x } },
+    });
+
+    it('opens at 57 when no year of the plan begins while it is open at 55', () => {
+      // 55 on 1 March 2028; the plan's years begin each 23 December, so it is locked at 54, 55 and 56.
+      const text = has('drawdown', only('1973-03-01', { age: 53, retireAge: 54, pension: 600_000 }));
+      expect(text).toContain('Savings and ISAs run out at 54, before your pension opens at 57.');
+      expect(text).toContain('A private pension opens at 57 for you');
+      // Someone it does open at 55 for, and then again at 57.
+      expect(has('drawdown', only('1972-06-01', { age: 54, retireAge: 54, pension: 600_000 }))).toContain('run out at 54, before your pension opens at 55.');
+      expect(has('drawdown', only('1972-06-01', { age: 54, retireAge: 55, pension: 600_000 }))).toContain('run out at 56, before your pension opens at 57.');
+    });
+
+    it('says only what is not in drawdown shuts', () => {
+      const phased = { age: 54, retireAge: 55, pension: 160_000, taxFree: 'phased' };
+      const paid = has('drawdown', only('1972-06-01', phased));
+      expect(paid).toContain('what you have not moved into drawdown by then shuts until you are 57');
+      expect(paid).not.toContain('Your pension cannot fill this gap');
+      const short = has('drawdown', only('1972-06-01', { ...phased, pension: 400_000, cash: 20_000, order: 'isa-first' }));
+      expect(short).toContain('Savings, ISAs and what is in drawdown run out at 56, before the rest of your pension opens at 57.');
+    });
+  });
+
   it('asks for what is not known instead of showing nothing', () => {
     expect(has('drawdown', NOTHING)).toContain('How much would you spend a year?');
     expect(has('lisa', NOTHING)).toContain('No Lifetime ISA in your data');
