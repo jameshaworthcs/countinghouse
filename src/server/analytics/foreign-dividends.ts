@@ -19,8 +19,34 @@ import { DOCUMENT_TOLERANCE } from './joint-documents';
 
 const inYear = (d: string | undefined, ty: TaxYear) => Boolean(d && d >= ty.start && d <= ty.end);
 
-/** ISIN country prefixes and the three-letter codes the Foreign pages use. */
+/** ISIN country prefixes and the three-letter codes the Foreign pages use, which are also their rows' keys. */
 const COUNTRY: Record<string, string> = { US: 'USA', CA: 'CAN', IE: 'IRL', CH: 'CHE', NL: 'NLD', DE: 'DEU', FR: 'FRA', JP: 'JPN', AU: 'AUS', LU: 'LUX', KY: 'CYM', BM: 'BMU', JE: 'JEY', GG: 'GGY', IM: 'IMN', AN: 'CUW', DK: 'DNK', SE: 'SWE', NO: 'NOR', ES: 'ESP', IT: 'ITA', BE: 'BEL', FI: 'FIN', HK: 'HKG', SG: 'SGP', TW: 'TWN', KR: 'KOR', CN: 'CHN', IN: 'IND', BR: 'BRA', IL: 'ISR', MX: 'MEX', ZA: 'ZAF' };
+
+/** The rest of the countries HMRC lists (SA106 notes, "Country or territory list"). */
+const OTHER_COUNTRY: Record<string, string> = {
+  AD: 'AND', AE: 'ARE', AF: 'AFG', AG: 'ATG', AI: 'AIA', AL: 'ALB', AM: 'ARM', AO: 'AGO', AR: 'ARG', AS: 'ASM', AT: 'AUT', AW: 'ABW', AZ: 'AZE',
+  BA: 'BIH', BB: 'BRB', BD: 'BGD', BF: 'BFA', BG: 'BGR', BH: 'BHR', BI: 'BDI', BJ: 'BEN', BN: 'BRN', BO: 'BOL', BQ: 'BES', BS: 'BHS', BT: 'BTN',
+  BW: 'BWA', BY: 'BLR', BZ: 'BLZ', CC: 'CCK', CD: 'COD', CF: 'CAF', CG: 'COG', CI: 'CIV', CK: 'COK', CL: 'CHL', CM: 'CMR', CO: 'COL', CR: 'CRI',
+  CU: 'CUB', CV: 'CPV', CW: 'CUW', CX: 'CXR', CY: 'CYP', CZ: 'CZE', DJ: 'DJI', DM: 'DMA', DO: 'DOM', DZ: 'DZA', EC: 'ECU', EE: 'EST', EG: 'EGY',
+  ER: 'ERI', ET: 'ETH', FJ: 'FJI', FK: 'FLK', FM: 'FSM', FO: 'FRO', GA: 'GAB', GD: 'GRD', GE: 'GEO', GF: 'GUF', GH: 'GHA', GI: 'GIB', GL: 'GRL',
+  GM: 'GMB', GN: 'GIN', GP: 'GLP', GQ: 'GNQ', GR: 'GRC', GT: 'GTM', GU: 'GUM', GW: 'GNB', GY: 'GUY', HN: 'HND', HR: 'HRV', HT: 'HTI', HU: 'HUN',
+  ID: 'IDN', IQ: 'IRQ', IR: 'IRN', IS: 'ISL', JM: 'JAM', JO: 'JOR', KE: 'KEN', KG: 'KGZ', KH: 'KHM', KI: 'KIR', KM: 'COM', KN: 'KNA', KP: 'PRK',
+  KW: 'KWT', KZ: 'KAZ', LA: 'LAO', LB: 'LBN', LC: 'LCA', LI: 'LIE', LK: 'LKA', LR: 'LBR', LS: 'LSO', LT: 'LTU', LV: 'LVA', LY: 'LBY', MA: 'MAR',
+  MC: 'MCO', MD: 'MDA', ME: 'MNE', MG: 'MDG', MH: 'MHL', MK: 'MKD', ML: 'MLI', MM: 'MMR', MN: 'MNG', MO: 'MAC', MP: 'MNP', MQ: 'MTQ', MR: 'MRT',
+  MS: 'MSR', MT: 'MLT', MU: 'MUS', MV: 'MDV', MW: 'MWI', MY: 'MYS', MZ: 'MOZ', NA: 'NAM', NC: 'NCL', NE: 'NER', NF: 'NFK', NG: 'NGA', NI: 'NIC',
+  NP: 'NPL', NR: 'NRU', NU: 'NIU', NZ: 'NZL', OM: 'OMN', PA: 'PAN', PE: 'PER', PF: 'PYF', PG: 'PNG', PH: 'PHL', PK: 'PAK', PL: 'POL', PM: 'SPM',
+  PN: 'PCN', PR: 'PRI', PT: 'PRT', PW: 'PLW', PY: 'PRY', QA: 'QAT', RE: 'REU', RO: 'ROU', RS: 'SRB', RU: 'RUS', RW: 'RWA', SA: 'SAU', SB: 'SLB',
+  SC: 'SYC', SD: 'SDN', SH: 'SHN', SI: 'SVN', SJ: 'SJM', SK: 'SVK', SL: 'SLE', SM: 'SMR', SN: 'SEN', SO: 'SOM', SR: 'SUR', SS: 'SSD', ST: 'STP',
+  SV: 'SLV', SX: 'SXM', SY: 'SYR', SZ: 'SWZ', TC: 'TCA', TD: 'TCD', TG: 'TGO', TH: 'THA', TJ: 'TJK', TK: 'TKL', TL: 'TLS', TM: 'TKM', TN: 'TUN',
+  TO: 'TON', TR: 'TUR', TT: 'TTO', TV: 'TUV', TZ: 'TZA', UA: 'UKR', UG: 'UGA', UY: 'URY', UZ: 'UZB', VA: 'VAT', VC: 'VCT', VE: 'VEN', VG: 'VGB',
+  VI: 'VIR', VN: 'VNM', VU: 'VUT', WF: 'WLF', WS: 'WSM', XK: 'XKX', YE: 'YEM', YT: 'MYT', ZM: 'ZMB', ZW: 'ZWE',
+};
+/**
+ * The three-letter code of a row's country, for the Foreign page; undefined when HMRC lists none (an ISIN that begins
+ * XS is no country's). A row outside `COUNTRY` keeps the ISIN's two letters as its key, which your figures for it are
+ * saved under.
+ */
+export const countryCode = (country: string): string | undefined => (country.length === 3 ? country : OTHER_COUNTRY[country]);
 
 const isinOfRow = (t: Transaction): string | undefined => (typeof t.raw?.['ISIN'] === 'string' ? t.raw['ISIN'] : undefined);
 /** The ISIN of a document: the one it gives as that, else the only one printed on it. */

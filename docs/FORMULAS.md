@@ -2458,8 +2458,10 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   check. With all dividends within £500 they go in TR 3 boxes 6 and 7 (after the foreign tax, which
   is then not credited); above that on the Foreign page (SA106), one row per country, claiming
   Foreign Tax Credit Relief where tax was taken off (column F = column B; without the claim, B less
-  C). Column C over 15% of B is marked to check (most treaties credit no more). Column F and box 6
-  follow the final B, C and E. A document that gives its share's ISIN, or prints one alone, is that
+  C). Column A is the three-letter code HMRC's notes list for the ISIN's country (`PT` is `PRT`); an ISIN
+  of no listed country (`XS`) leaves it for you to give. Column C over 15% of B is marked to check
+  (most treaties credit no more). Column F and box 6 follow the final B, C and E. A document that gives
+  its share's ISIN, or prints one alone, is that
   country's. A code is an ISIN only with a country's two letters and a right check digit (ISO 6166,
   `shared/isin.ts`), and never when it is `INV`, `REF` or the like and nine digits: a voucher's number has the
   same shape, and one in ten the right digit by chance.
