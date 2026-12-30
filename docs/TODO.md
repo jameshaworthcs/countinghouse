@@ -1,0 +1,64 @@
+# TODO: what is approved, waiting or held
+
+Read this before starting work, and update it before finishing. It is an index: one short entry each, detail
+behind the link, 8 KB at most.
+
+- **Never act on an item under *Awaiting owner approval*.** *Approved next* is ready to pick up.
+- **Log what you leave behind** (deferred, held, found but not fixed) here, in the change that found it or through
+  whoever coordinates the work. Chat, scratch files and pull request comments do not count.
+- **Check the live state first.** An entry was true on its date; the code, the pull request and git win.
+- When the owner decides, add the date and the decision, then move the item. Open pull requests need no entry
+  unless something about them is waiting. Drop the oldest completed items past ten.
+- **This repository is public.** Only neutral notes about the code and the rules it follows, with invented figures.
+  Personal details, private links, machine names and security problems never go here
+  ([SECURITY.md](../SECURITY.md) says how to report one).
+
+Larger ideas are in [ROADMAP.md](ROADMAP.md).
+
+Updated: 2026-12-30
+
+## Awaiting owner approval
+
+None.
+
+## Approved next
+
+**Import**
+
+- [ ] **CH-T1: account headings shortened to `Acct Type` or `A/C Type`** (after #113). `KIND_HELD` in
+  `src/server/ingest/csv.ts` knows only "card" and "account", so such a column can be read as the payment's
+  direction and flip signed amounts.
+- [ ] **CH-T2: a saved column mapping keeps its direction rule without checking it again** (after #113). A later file
+  that signs its own amounts can have them flipped. Check the file's signs each time, and say so in
+  [INGESTION.md](INGESTION.md).
+
+**Pensions**
+
+- [ ] **CH-T3: a balance you typed loses a same-day tie to a forecast** (after #120). `yearlyIncomes` in
+  `src/server/analytics/balances.ts` puts forecasts last. A correction you typed should win; state the rule in
+  [FORMULAS.md](FORMULAS.md).
+- [ ] **CH-T4: a forecast on a defined contribution pension makes an old balance look up to date** (after #120).
+  `lastUpdated` should count forecasts only for final-salary and State Pensions.
+- [ ] **CH-T5: final-salary income starts at your retirement age, not the scheme's** (`otherPensionAge` in
+  `src/server/analytics/planning.ts`). A scheme that pays later is counted too early unless you edit the age.
+  Revaluation before it starts is not modelled either.
+
+**Dividends**
+
+- [ ] **CH-T6: say when an account's own rows may be incomplete** (after #104). With one general account, a provider's
+  document is left out when the account has any dividend rows in its period. If those rows cover only part of it, the
+  yield is too low and no note says so.
+- [ ] **CH-T7: a provider you added is matched even if you hold only an ISA there** (after #119). `providerOf` in
+  `src/server/analytics/statement-account.ts` asks for any account, so a similarly named provider's document can miss
+  the general account it belongs to and be counted twice.
+
+## Deferred / held
+
+- [ ] **CH-T8: equal refunds can swap details** (after #112). When one refund is made on the day an equal one is
+  posted, their references swap; no row is lost or added. Resume when: refund matching is next changed.
+
+## Recently completed
+
+- [x] 2026-12-30: this file, and `AGENTS.md` as a link to `CLAUDE.md`, so every coding agent reads the same rules.
+- [x] 2026-12-30: a payment's direction read from a debit or credit column (#113).
+- [x] 2026-12-30: a final-salary pension's own forecast counted (#120).
