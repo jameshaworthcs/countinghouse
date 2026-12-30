@@ -4282,7 +4282,8 @@ One year's outcome is `computeTax` (§20) on the figures given, with:
 - **Child Benefit:** the weekly rates (`CHILD_BENEFIT_RATES`) for the weeks whose Monday is in the year.
 - **By kind of income:** the lines of the liability. Before 2027/28, and in Scotland, property income is the
   top slice of the income it is taxed with, the personal allowance going against the rest first.
-- **The pension allowance:** threshold income = income − relief-at-source contributions + pay sacrificed;
+- **The pension allowance:** threshold income = income − relief-at-source contributions that have relief (at
+  most the higher of £3,600 and pay with profits: FA 2004 s190, s228ZA(5)) + pay sacrificed;
   adjusted income = income + net-pay contributions + pay sacrificed + the employer's. The taper, the carry
   forward (earliest first) and the money purchase allowance are §11's. What nothing covers is charged as
   the top slice of taxable income at the rates pay has (FA 2004 s227).

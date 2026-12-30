@@ -46,6 +46,9 @@ None.
 - [ ] **CH-T5: final-salary income starts at your retirement age, not the scheme's** (`otherPensionAge` in
   `src/server/analytics/planning.ts`). A scheme that pays later is counted too early unless you edit the age.
   Revaluation before it starts is not modelled either.
+- [ ] **CH-T13: Tax → Allowances takes contributions with no relief off threshold income.** `pensionTaperIncome` in
+  `src/server/analytics/allowances.ts` takes off all that is paid by relief at source. Only what has relief counts (at
+  most the higher of £3,600 and earnings), as Planning does, so a taper can be missed on low pay with high dividends.
 
 **Dividends**
 

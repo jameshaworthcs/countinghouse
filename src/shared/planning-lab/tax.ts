@@ -260,7 +260,10 @@ function outcomeOf(i: TaxInputs, hicbcBeforeRounding: boolean): TaxOutcome {
   const employer = pence(i.employerPension);
   const paidIn = own + employer;
   const total = toMinor(calc.totalIncome);
-  const threshold = clamp0(total - atSource + sacrificed);
+  // Only what has relief at source comes off threshold income (FA 2004 s228ZA(5)), and relief stops at the
+  // higher of £3,600 and earnings (s190). All that is paid in still uses the allowance (HMRC, PTM053200).
+  const relieved = atSource - toMinor(calc.reliefAtSourceOverCap);
+  const threshold = clamp0(total - relieved + sacrificed);
   const adjusted = total + netPay + sacrificed + employer;
   const tapered = toMinor(pensionAnnualAllowance(ty, { threshold: fromMinor(threshold), adjusted: fromMinor(adjusted) }));
   const allowance = i.flexiblyAccessed ? Math.min(tapered, toMinor(p.moneyPurchaseAnnualAllowance)) : tapered;
@@ -271,7 +274,7 @@ function outcomeOf(i: TaxInputs, hicbcBeforeRounding: boolean): TaxOutcome {
   const carriedUsed = mine.drew.reduce((s, d) => s + d.amount, 0);
   const charge = allowanceCharge(mine.uncovered, calc, p, scottish);
 
-  const relief = at(atSource - toMinor(calc.reliefAtSourceOverCap), p.reliefAtSourceRate);
+  const relief = at(relieved, p.reliefAtSourceRate);
   const byKind = taxByKind(calc, property, taxablePay + profit + other);
   const incomeTax = toMinor(calc.incomeTaxDue);
   const adjustments = incomeTax - toMinor(byKind.pay) - toMinor(byKind.property) - toMinor(byKind.savings) - toMinor(byKind.dividends);
