@@ -11,7 +11,7 @@ import type { Figure, ReturnEntry, Transaction } from '../../shared/schema';
 import type { TaxYear } from '../../shared/uk';
 import { shortHash } from '../fsutil';
 import type { Store } from '../store';
-import { dividendsOf, incomeRecords, interestBox, interestOf, type Records } from './allowances';
+import { dividendsOf, giftAid, incomeRecords, interestBox, interestOf, type Records } from './allowances';
 import { dividendBoxes, foreignDividends, type TaxTaken } from './foreign-dividends';
 import { FX_RULES, fxBookOf, mergeRates, ratesUsed, unconverted, type RateUsed } from './fx';
 import { childBenefitOf } from './child-benefit';
@@ -125,7 +125,8 @@ export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = stor
 
   // ── Reliefs and Child Benefit: figures a return takes that are not income.
   add({ id: 'pension', what: 'Pension contributions', many: true, group: 'other', settle: 'enter what you paid, gross, in pounds in TR 4 box 1', settled: has('TR4:1') }, { figures: figuresOf('pension_contribution_employee', 'pension_tax_relief').filter((f) => !f.employmentId && !isPayslipFigure(store, f)) });
-  add({ id: 'gift-aid', what: 'Gift Aid donations', many: true, group: 'other', settle: 'enter them in pounds in TR 4 box 5', settled: no('q:gift-aid') || has('TR4:5') }, { figures: figuresOf('gift_aid_donation') });
+  const gifts = giftAid(store, ty);
+  add({ id: 'gift-aid', what: 'Gift Aid donations', many: true, group: 'other', settle: 'enter them in pounds in TR 4 box 5', settled: no('q:gift-aid') || has('TR4:5') }, { rows: gifts.aided, figures: gifts.figures });
   const benefit = childBenefitOf(store, ty);
   add({ id: 'child-benefit', what: 'Child Benefit', group: 'other', settle: 'enter it in pounds in TR 5', settled: no('q:child-benefit') || has('TR5:CB1') }, { figures: benefit.figures, rows: benefit.rows.filter((t) => t.currency !== 'GBP' && !ACCOUNT_TYPE_META[store.account(t.accountId)?.type ?? 'current'].pension) });
   const all = mergeRates(inUse);
