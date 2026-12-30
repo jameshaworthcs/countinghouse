@@ -1842,7 +1842,11 @@ A goal is a target funded by accounts you choose (`data/goals.json`). There are 
 - a wrapper's personal and outside money from the baseline (§3; the LISA bonus included);
 - a cash account's net movement in and out over the baseline's period, leaving out income rows
   (interest, prizes), which its rate stands for;
-- counted at the same share *s*.
+- counted at the same share *s*;
+- **into a Lifetime ISA**, what is paid in earns the 25% bonus and is carried on only while the month's tax
+  year has room: its £4,000 (`uk.ts`), less what this tax year has had (§11), and nothing from your 50th
+  birthday. What is paid in is your payments, or *C* ÷ 1.25 when that is more. A goal's Lifetime ISAs share the
+  room. The goal says when the pace does not fit by its date, or in the 40 years followed when that is sooner.
 
 **The path:** each account runs through the moment recursion (§6) with its own parameters (§4)
 and its *C*, for up to 40 years.
@@ -1873,6 +1877,11 @@ earliest likely month, and the p10 path the latest.
   month to reach £2,400 in 240 months with no growth, £20 of it for the fee.
 - *X* is split between the goal's open accounts by value. An empty one counts as what goes into it a month,
   or £1.
+- A Lifetime ISA's part of *X* has the same limit, after the recent pace, and the same bonus. What it has no
+  room for goes to the goal's other accounts, by value. With none, an *X* that does not fit every month cannot
+  be paid, so no amount is given and the goal says why. £200 a month for ten months puts £2,500 in an empty
+  one; £900 a month is too much for a tax year with more than four of the months in it. *X* is whole pounds here
+  too: £333 a month is the most a full tax year takes, as £334 makes £4,008.
 
 ## 17. Pay (`analytics/pay.ts`)
 
