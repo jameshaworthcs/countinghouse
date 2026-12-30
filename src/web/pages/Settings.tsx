@@ -813,7 +813,9 @@ function TaxDocuments() {
   const [kind, setKind] = useState<Figure['kind']>('gross_pay');
   const [label, setLabel] = useState('');
   const [amount, setAmount] = useState('');
-  const [ty, setTy] = useState(taxYearOf(today()).label);
+  /** The year typed for a figure; until then, the year on screen. */
+  const [typedYear, setTypedYear] = useState<string | null>(null);
+  const ty = typedYear ?? docs.data?.taxYear.label ?? '';
   const [payer, setPayer] = useState('');
   const [accountId, setAccountId] = useState('');
   const add = useApiMutation(
@@ -1029,7 +1031,7 @@ function TaxDocuments() {
             <AmountInput value={amount} onText={setAmount} />
           </Field>
           <Field label="Tax year">
-            <Input value={ty} onChange={(e) => setTy(e.target.value)} placeholder="2025/26" />
+            <Input value={ty} onChange={(e) => setTypedYear(e.target.value)} placeholder="2025/26" />
           </Field>
           <Field label="Payer (employer, bank…)">
             <Input value={payer} onChange={(e) => setPayer(e.target.value)} />

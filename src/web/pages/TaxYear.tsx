@@ -632,6 +632,14 @@ export function askedYear(text: string | null, now = today()): string | null {
   return ty && ty.startYear >= TAX_YEAR_PARAMS[0]!.from && ty.startYear <= taxYearOf(now).startYear ? ty.label : null;
 }
 
+/**
+ * Where a tab leads from another: the year you chose stays. Self Assessment opens on the last finished year, and
+ * the others on this one, so from there the year shown goes too: its figures are to be held against that return.
+ */
+export function tabAddress(to: string, from: string, year: { chosen: string; shown: string }): string {
+  return `${to === 'allowances' ? '/tax' : `/tax/${to}`}${qs({ year: year.chosen || (from === 'self-assessment' ? year.shown : '') })}`;
+}
+
 export default function TaxYear() {
   const { tab = 'allowances' } = useParams();
   const navigate = useNavigate();
@@ -664,7 +672,7 @@ export default function TaxYear() {
       />
       <Tabs
         value={tab}
-        onChange={(v) => navigate(`${v === 'allowances' ? '/tax' : `/tax/${v}`}${qs({ year })}`)}
+        onChange={(v) => navigate(tabAddress(v, tab, { chosen: year, shown: ty }))}
         tabs={[
           { value: 'allowances', label: 'Allowances' },
           { value: 'pay', label: 'Pay' },
