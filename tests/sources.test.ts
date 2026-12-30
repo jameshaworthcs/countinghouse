@@ -310,6 +310,28 @@ describe('a pension forecast with no balance', () => {
     await store.upsertRecords('hmrc', [{ ...forecast, id: hmrcId(forecast), accountId: 'state', source: {}, createdAt: stamp }], 'test: HMRC forecast');
     expect(investments(store, new BalanceEngine(store)).retirement.statePension).toEqual({ annual: 12006.75, source: 'forecast', basis: 'HMRC’s forecast of 1 Oct 2026 (in today\'s money)', startsOn: '2058-03-01', hmrc: { asOf: '2026-10-01', weekly: 230.25, annual: 12006.75, payableFrom: '2058-03-01' } });
   });
+
+  it('HMRC’s forecast gives way to the yearly income you typed for the same day, but not its start or a later one', async () => {
+    await store.setProfile({ ...store.profile, dateOfBirth: '1990-03-01' });
+    await store.setAccounts([account('state', 'state_pension', 'State Pension', { includeInNetWorth: false })]);
+    const hmrc = async (annual: number, asOf: string) => {
+      const forecast = { type: 'state-pension-forecast' as const, asOf, weekly: 230.25, annual, payableFrom: '2058-06-01' };
+      await store.upsertRecords('hmrc', [{ ...forecast, id: hmrcId(forecast), accountId: 'state', source: {}, createdAt: stamp }], 'test: HMRC forecast');
+    };
+    const typed = (annualIncome: number, date: string) =>
+      store.addBalances([{ id: `bal_${String(n++).padStart(16, '0')}`, accountId: 'state', date, balance: 0, annualIncome, currency: 'GBP', kind: 'manual', dateSource: 'manual', source: {}, createdAt: stamp }], 'test: typed');
+    const seen = () => investments(store, new BalanceEngine(store)).retirement.statePension;
+    // A document's of the same day still comes after HMRC's.
+    await importDocument('pension_statement', [], { accounts: [{ accountName: 'State Pension', accountType: 'state_pension', annualIncome: 11500, balanceDate: '2026-09-30' }], hintAccountId: 'state' });
+    await hmrc(12006.75, '2026-09-30');
+    expect(seen()).toMatchObject({ annual: 12006.75, hmrc: { annual: 12006.75 } });
+    await typed(11800, '2026-09-30');
+    expect(seen()).toEqual({ annual: 11800, source: 'forecast', basis: 'Your forecast recorded on 2026-09-30 (in today\'s money)', startsOn: '2058-06-01' });
+    await hmrc(12100, '2026-10-01');
+    expect(seen()).toMatchObject({ annual: 12100, startsOn: '2058-06-01', hmrc: { asOf: '2026-10-01' } });
+    await typed(11900, '2026-10-02');
+    expect(seen()).toMatchObject({ annual: 11900, startsOn: '2058-03-01' });
+  });
 });
 
 describe('National Insurance numbers', () => {

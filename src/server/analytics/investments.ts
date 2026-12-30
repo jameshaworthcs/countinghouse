@@ -316,16 +316,16 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
 
   // State Pension: the latest forecast, HMRC's (your gov.uk forecast, as imported) or one you recorded
   // (a forecast figure on the account, or a balance that carries the income), else the full new State
-  // Pension (fallback). It starts at the State Pension age the forecast gives, else the timetable's.
-  const forecast = [
+  // Pension (fallback). Of one day, what you typed comes first, then HMRC's. It starts at the State
+  // Pension age the forecast gives, or HMRC's of the same day, else the timetable's.
+  const forecasts = [
     ...store.accounts
       .filter((a) => a.type === 'state_pension')
       .flatMap((a) => yearlyIncomes(store, a.id).map((y) => ({ ...y, payableFrom: undefined, hmrc: undefined }))),
-    ...store.hmrc.flatMap((r) => (r.type === 'state-pension-forecast' ? [{ date: r.asOf, annualIncome: r.annual, payableFrom: r.payableFrom, hmrc: r }] : [])),
-  ]
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .at(-1);
-  const spDate = forecast?.payableFrom ?? (dob ? statePensionDate(dob) : null);
+    ...store.hmrc.flatMap((r) => (r.type === 'state-pension-forecast' ? [{ date: r.asOf, annualIncome: r.annual, typed: false, payableFrom: r.payableFrom, hmrc: r }] : [])),
+  ].sort((a, b) => a.date.localeCompare(b.date) || Number(a.typed) - Number(b.typed));
+  const forecast = forecasts.at(-1);
+  const spDate = forecasts.filter((f) => f.date === forecast?.date && f.payableFrom).at(-1)?.payableFrom ?? (dob ? statePensionDate(dob) : null);
   const h = forecast?.hmrc;
   const statePension = forecast
     ? {
