@@ -454,6 +454,7 @@ export function runTool(store: Store, analytics: Analytics, tool: AskTool, raw: 
     case 'month': {
       const month = args.month ?? args.from?.slice(0, 7) ?? today().slice(0, 7);
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new ToolError(`month must be YYYY-MM (it was "${month}").`);
+      if (month > today().slice(0, 7)) throw new ToolError(`month must be YYYY-MM and not after this one (it was "${month}"): it has no figures yet.`);
       const m = analytics.month(month);
       return {
         result: {
@@ -479,6 +480,8 @@ export function runTool(store: Store, analytics: Analytics, tool: AskTool, raw: 
     }
     case 'balances': {
       const on = date(args.on, 'on') ?? today();
+      // Today's balance carried on is not a balance of a day to come: given as one, an answer would call it computed.
+      if (on > today()) throw new ToolError(`on must be today or before, YYYY-MM-DD: ${on} has no balance yet. Give today’s, as today’s.`);
       const accounts = accountsOf(store, args, defaults);
       const engine = analytics.engine;
       const rows = store.accounts
@@ -495,7 +498,10 @@ export function runTool(store: Store, analytics: Analytics, tool: AskTool, raw: 
       };
     }
     case 'coverage': {
-      const { from, to } = period(args, defaults, 365);
+      const asked = period(args, defaults, 365);
+      // No day after today can have data, so none is missing (`missingIn`).
+      if (asked.from > today()) throw new ToolError(`from must be today or before: no day from ${asked.from} can have data yet.`);
+      const { from, to } = { from: asked.from, to: minDate(asked.to, today())! };
       const accounts = accountsOf(store, args, defaults);
       const list = store.accounts
         .filter((a) => (!accounts || accounts.includes(a.id)) && a.status !== 'closed')

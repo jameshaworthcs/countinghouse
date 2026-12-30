@@ -2358,6 +2358,8 @@ and money in are §14's, through `flows`; every sum is in integer pence.
 - **A search's years** (`find_transactions`, when it spans more than one): money in, out and net for
   each year of the rows matched. A row marked as money with your company says so (`company`: its name
   and what it was), so a paid-for or loan row in the totals is never read as spending.
+- **Nothing for a day to come:** `balances` takes a day to today and `month` a month to this one, and
+  refuses a later one (today's balance is not January's); `coverage` counts missing days to today alone.
 - **Set aside** (`set_aside`, only when something is set aside): §21's figures as the page gives
   them; `everydayTotal` includes money on its way, and `setAside` is the pots' sum.
 - **A page's own figures** (`server/ask-views.ts`: `investments`, `tax_year`, `self_assessment`, `pay`,
