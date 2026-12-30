@@ -253,6 +253,7 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
       growth,
       growthPct: growth !== null && ownValue !== null && ownInvested ? (inPounds ? (invested ? growth / invested : null) : subMoney(ownValue, ownInvested) / ownInvested) : null,
       xirr: irr,
+      xirrTo: irr === null ? null : end!.date,
       history,
       holdings,
       params: summariseParams(params),

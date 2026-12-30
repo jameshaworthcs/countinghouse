@@ -4,12 +4,18 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createElement, type ComponentType } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { pieces } from './planning-fixtures';
+import { Analytics } from '../src/server/analytics';
 import { BalanceEngine } from '../src/server/analytics/balances';
 import { investments } from '../src/server/analytics/investments';
 import { Store } from '../src/server/store';
-import { addDays, today } from '../src/shared/dates';
-import type { Account, BalanceSnapshot, HoldingsSnapshot, Transaction } from '../src/shared/schema';
+import { addDays, formatDate, today } from '../src/shared/dates';
+import { SettingsSchema, type Account, type BalanceSnapshot, type HoldingsSnapshot, type Transaction } from '../src/shared/schema';
 
 const stamp = '2026-01-01T00:00:00+00:00';
 let n = 0;
@@ -27,6 +33,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   store.stopWatching();
+  vi.unstubAllGlobals();
   await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 });
 const account = (extra: Partial<Account>) => store.setAccounts([{ id: 'isa', name: 'Example ISA', type: 'stocks_isa', currency: 'GBP', status: 'open', aliases: [], includeInNetWorth: true, createdAt: stamp, updatedAt: stamp, ...extra }]);
@@ -76,4 +83,38 @@ it('an account that moves with its rows ends on its last one', async () => {
   await store.addTransactions([row(ago(200), 50, 'interest')], 'test');
   expect(result()).toMatchObject({ value: 1_050 });
   expect(result().xirr!).toBeCloseTo(0.05, 3);
+});
+
+it('gives the day the return ends on, and none with no return', async () => {
+  await store.addBalances([bal(ago(200), 10_000)], 'test');
+  expect(result()).toMatchObject({ xirr: null, xirrTo: null });
+  await store.addBalances([bal(ago(565), 9_000)], 'test');
+  // Money paid in since moves the value, and not the day the return ends.
+  await store.addTransactions([row(ago(100), 500, 'contribution')], 'test');
+  expect(result()).toMatchObject({ asOf: ago(100), xirrTo: ago(200) });
+  const live = [{ accountId: 'isa', value: 11_000, at: `${today()}T09:00:00+00:00`, feed: 'example' }];
+  expect(investments(store, new BalanceEngine(store), live).accounts[0]!.xirrTo).toBe(today());
+});
+
+/** The words of the Investments page. */
+async function page(): Promise<string> {
+  vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }), location: { origin: 'http://localhost' } });
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined });
+  // By a path the checker does not follow: the web app is type-checked by its own project.
+  const web = async (file: string) => (await import(/* @vite-ignore */ `../src/web/${file}`)) as Record<string, ComponentType<Record<string, unknown>>>;
+  const [{ default: Investments }, { DataProvider }, { PrefsProvider }] = [await web('pages/Investments.tsx'), await web('lib/data.tsx'), await web('lib/prefs.tsx')];
+  const client = new QueryClient();
+  client.setQueryData(['bootstrap'], { accounts: store.accounts, categories: [], institutions: [], earmarks: [], settings: SettingsSchema.parse({}), profile: store.profile });
+  client.setQueryData(['company-accounts'], []);
+  client.setQueryData(['investments'], JSON.parse(JSON.stringify(new Analytics(store).investments())));
+  const app = createElement(DataProvider!, { fallback: 'loading' }, createElement(Investments!));
+  const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(QueryClientProvider, { client }, createElement(PrefsProvider!, null, app))));
+  return pieces(html).map((x) => x.text).join(' ').replace(/\s+/g, ' ');
+}
+
+it('the page says the day a return ends on when that is before today, and only then', async () => {
+  await store.addBalances([bal(ago(565), 10_000), bal(ago(200), 11_000)], 'test');
+  expect(await page()).toContain(`+10.0% to ${formatDate(ago(200))}`);
+  await store.addBalances([bal(today(), 11_000)], 'test');
+  expect(await page()).not.toMatch(/% to \d/);
 });
