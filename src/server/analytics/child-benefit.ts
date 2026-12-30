@@ -73,7 +73,7 @@ const childIn = (f: Figure): string[] =>
       .replace(/['’]s\b/g, '')
       .match(/[\p{L}\p{N}]+/gu) ?? []
   )
-    .filter((w) => !PLAIN.has(w))
+    .filter((w) => !PLAIN.has(w) && w !== f.currency.toLowerCase())
     .map((w) => SAME_WORD[w] ?? w);
 /** Are two labels for one child: the same words, or all of one's among the other's ("Sam", "Sam Example")? */
 const sameChild = (a: Figure, b: Figure) => {
