@@ -307,6 +307,16 @@ export function saFormsFor(taxYear: string): { forms: SaFormSet; own: boolean } 
   return earlier ? { forms: earlier, own: false } : null;
 }
 
+/**
+ * Whether a box can be negative, by its key on a year's return ("TR3:12", "SA102:job-oak:2"). Only one the
+ * form gives a minus sign can: tax refunded through pay or a pension, not income, expenses or other tax.
+ */
+export function takesMinus(taxYear: string, key: string): boolean {
+  const [page, box] = [key.slice(0, key.indexOf(':')), key.slice(key.lastIndexOf(':') + 1)];
+  const def = saFormsFor(taxYear)?.forms.pages.find((p) => p.id === page)?.sections.flatMap((s) => s.boxes).find((b) => b.box === box);
+  return def?.signed === true;
+}
+
 export function saBox(forms: SaFormSet, pageId: string, box: string): SaBoxDef {
   const page = forms.pages.find((p) => p.id === pageId);
   const def = page?.sections.flatMap((s) => s.boxes).find((b) => b.box === box);

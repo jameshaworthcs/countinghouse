@@ -8,6 +8,7 @@ import { Link } from 'react-router';
 import type { ReturnBoxView, ReturnPageView, ReturnQuestion, ReturnTrace, TaxReturnView } from '../../shared/api';
 import { formatDate } from '../../shared/dates';
 import { subMoney } from '../../shared/money';
+import { takesMinus } from '../../shared/saforms';
 import type { CalcLine } from '../../shared/taxcalc';
 import { api, useApiMutation } from '../lib/api';
 import { cn, plural } from '../lib/format';
@@ -333,7 +334,7 @@ function BoxEditor({ b, taxYear, onDone }: { b: ReturnBoxView; taxYear: string; 
   return (
     <div className="mt-2 flex flex-wrap items-end gap-2 rounded-lg bg-panel-2 p-3">
       {b.kind === 'money' || b.kind === 'number' || b.kind === 'percent' ? (
-        <NumberInput aria-label={`Box ${b.box}`} value={num} onValue={setNum} className="w-36" signed={b.label.includes('tax taken off')} />
+        <NumberInput aria-label={`Box ${b.box}`} value={num} onValue={setNum} className="w-36" signed={takesMinus(taxYear, b.key)} />
       ) : b.kind === 'yesno' || b.kind === 'x' ? null : (
         <Input aria-label={`Box ${b.box}`} type={b.kind === 'date' ? 'date' : 'text'} value={text} onChange={(e) => setText(e.target.value)} className="sensitive w-56" maxLength={300} />
       )}

@@ -28,6 +28,7 @@ import { codingPlace, codingProblems, companyLinkProblem, journalProblems, ledge
 import { addDays, diffDays, formatDate, formatSpan, today } from '../shared/dates';
 import { filedVatChanges, filedVatChangeText } from './analytics/vat-return';
 import { formatMoney, fromMinor, isMoney, toMinor } from '../shared/money';
+import { takesMinus } from '../shared/saforms';
 import { sameTerms, type TermsContent, type TermsShown } from '../shared/terms';
 import { AccountSchema, AgreementSchema, BalanceSnapshotSchema, CompanyBooksSchema, CompanyBooksSetupSchema, CompanyFilingSchema, CompanySchema, EarmarkSetupSchema, EmploymentSchema, JournalSchema, POT_EFFECTS, ProposalSchema, TermsSchema, type BooksCoding, type Journal, type Earmarks, type Account, type Agreement, type BalanceSnapshot, type Category, type Company, type CompanyBooks, type CompanyFiling, type Terms, type Employment, type PensionArrangement, type Proposal, type ProposalInput, type ProposalStatus, type ProposedChange, type Provenance, type ReturnEntry, type Rule, type Transaction } from '../shared/schema';
 import { paidToText } from './analytics/agreements';
@@ -757,7 +758,7 @@ function simulate(store: Store, changes: ProposedChange[], leaveOut: ReadonlySet
           const v = c.value;
           const ok =
             (v === null && !b.nilRefused) ||
-            (b.kind === 'money' && typeof v === 'number' && isMoney(v)) ||
+            (b.kind === 'money' && typeof v === 'number' && isMoney(v) && (v >= 0 || takesMinus(c.taxYear, b.key))) ||
             ((b.kind === 'yesno' || b.kind === 'x') && typeof v === 'boolean') ||
             ((b.kind === 'number' || b.kind === 'percent') && typeof v === 'number' && v >= 0) ||
             ((b.kind === 'text' || b.kind === 'date') && typeof v === 'string' && v.trim().length > 0);
