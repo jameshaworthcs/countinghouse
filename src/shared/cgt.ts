@@ -126,7 +126,13 @@ export function cgtRules(ty: TaxYear): CgtRules {
 /** Kinds of holding that are not a gilt, whatever their name says of what they hold. A bond may be one. */
 const NOT_GILTS: ReadonlySet<Instrument['type']> = new Set(['fund', 'etf', 'investment_trust', 'share', 'money_market', 'crypto']);
 /** What only a fund, a note or a bill is called: none is a gilt, whatever else the name says. */
-const OTHER_KIND = /\b(?:funds?|etfs?|ucits|oeic|trusts?|tracker|notes?|bills?|(?:treasury|treas|tsy)\s+(?:bonds?|bds))\b/i;
+const OTHER_KIND = /\b(?:funds?|etfs?|ucits|oeic|trusts?|tracker|notes?|bills?)\b/i;
+/** What other countries call theirs, whatever parts the words: "Treasury Bond", "Treasury-Bond", "Treas. Bond". */
+const TREASURY_BOND = /\b(?:treasury|treas|tsy)[\W_]+(?:bonds?|bds)\b/i;
+const TREASURY_WORD = /\b(?:treasury|treas|tsy)\b/i;
+const BOND_WORD = /\b(?:bonds?|bds)\b/i;
+/** A sign of money that is not the pound's: "$", "€". */
+const OTHER_MONEY = /[^\P{Sc}£]/u;
 /** The UK by its long names, whose words mean nothing apart ("Ireland"). */
 const UK_NAMES = /\b(?:united kingdom|great britain)(?:\s+(?:of great britain\s+)?(?:and|&)\s+northern ireland)?\b/gi;
 const INDEX_LINKED = /\b(?:index(?:ed)?|idx)[\s-]*(?:linked|link|lkd|lnkd|lnk)\b|\bi\/l\b/gi;
@@ -139,6 +145,10 @@ const GILT_WORD = /\b(?:treasury|treas|tsy|exchequer|exch|gilts?|ukti?)\b/i;
 const UK_GOVERNMENT = /\b(?:uk|united kingdom|great britain|british)\W+(?:government|govt?)\b/i;
 /** Words that say a gilt is the UK's, with no code or currency to say it. */
 const UK_WORD = /\b(?:uk|hm|united kingdom|great britain|british|exchequer|exch|gilts?|ukti?)\b/i;
+/** Whether a name is of a Treasury Bond, with nothing in it that says it is the UK's ("Treasury 4.5% Bond 2036"). */
+const isTreasuryBond = (name: string) => TREASURY_BOND.test(name) || (TREASURY_WORD.test(name) && BOND_WORD.test(name) && !UK_WORD.test(name));
+/** The whole of what some brokers call a gilt, beside its interest and year: "UK 0.125% 31/01/28". */
+const ONLY_UK = /^(?:uk|gbp)$/i;
 /** Every word a gilt's name is made of. Any other is another country's, a company's or a fund's. */
 const GILT_WORDS: ReadonlySet<string> = new Set(
   'uk hm gb british government govt gov of the treasury treas tsy exchequer exch gilt gilts ukt ukti green conventional conversion conv stock stk loan ln bond bonds bds snr sr red redeemable reg registered regd strip strips coupon cpn principal due gbp xd cd'.split(' '),
@@ -160,23 +170,28 @@ export interface CgtHoldingSays {
 
 /**
  * Whether a holding is a gilt, a UK government bond: no gain on one is chargeable (TCGA 1992 s115(1)(a)), nor a loss
- * allowable (s16(2)). The kind it was given decides. Else it must be in sterling, with a UK ISIN if it has one, and
- * have a gilt's name in some row: its interest, the year it is repaid and no word a gilt's has not. One that
- * cannot be told is taxed: tax that is not due is seen and put right, and tax left out is not.
+ * allowable (s16(2)). None has another country's ISIN or a fund's name, whatever kind it was given, as research may
+ * have given it. Past those the kind decides. Else it must be in sterling, and have a gilt's name in some row: its
+ * interest, the year it is repaid and no word a gilt's has not. One that cannot be told is taxed: tax that is not
+ * due is seen and put right, and tax left out is not.
  */
 export function isGilt(h: CgtHoldingSays): boolean {
+  if (h.isins.some((i) => !i.startsWith('GB')) || h.names.some((n) => OTHER_KIND.test(n))) return false;
   if (h.types.includes('gilt')) return true;
-  if (h.types.some((t) => NOT_GILTS.has(t)) || h.isins.some((i) => !i.startsWith('GB')) || h.currencies.some((c) => c !== 'GBP' && c !== 'GBX')) return false;
+  if (h.types.some((t) => NOT_GILTS.has(t)) || h.currencies.some((c) => c !== 'GBP' && c !== 'GBX')) return false;
   const uk = h.isins.length > 0;
   const read = h.names.map((name) => {
     const says = name.replace(REPAID, ' ');
     const words = says.replace(UK_NAMES, ' ').replace(INDEX_LINKED, ' ').replace(/\bGB[A-Z0-9]{9}\d\b/g, ' ').match(/[a-z]+/gi) ?? [];
     const only = words.every((w) => GILT_WORDS.has(w.toLowerCase()));
     const gilt = GILT_WORD.test(name) || UK_GOVERNMENT.test(name);
-    return { name, only, gilt, whole: only && gilt && says !== name && COUPON.test(says) };
+    const dated = says !== name && COUPON.test(says);
+    return { name, only, gilt, whole: only && gilt && dated, bare: dated && /\b(?:uk|united kingdom)\b/i.test(name) && words.every((w) => ONLY_UK.test(w)) };
   });
   // With no ISIN to hold rows together by, one that says more, such as whose Treasury it is, is believed.
-  if (h.names.some((n) => OTHER_KIND.test(n)) || (!uk && read.some((r) => r.gilt && !r.only))) return false;
+  if (h.names.some((n) => OTHER_MONEY.test(n)) || (!uk && read.some((r) => (r.gilt && !r.only) || isTreasuryBond(r.name)))) return false;
+  // "UK" alone is anyone's word: it takes a UK ISIN, and no row that says more.
+  if (uk && read.some((r) => r.bare) && read.every((r) => r.only)) return true;
   if (read.some((r) => r.whole && (uk || h.currencies.length > 0 || UK_WORD.test(r.name)))) return true;
   const plain = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
   return h.currencies.length > 0 && h.tickers.some((t) => GILT_TICKER.test(t) && read.every((r) => r.only || plain(r.name) === t));
