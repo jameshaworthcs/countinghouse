@@ -12,7 +12,7 @@ import { parseAmount, roundMoney } from '../../shared/money';
 import { ExtractionSchema, type ExtractedTransaction, type Extraction } from '../../shared/schema';
 import { oldestFirst } from './order';
 
-export const SANTANDER_ENGINE_VERSION = 'santander-txt-3';
+export const SANTANDER_ENGINE_VERSION = 'santander-txt-4';
 
 /**
  * Santander's text export holds at most this many transactions. A full file of them stops at its
@@ -77,7 +77,8 @@ export function parseSantanderTxt(text: string): Extraction {
     });
   });
   // Santander lists newest first; store chronologically, one day's rows by their running balances.
-  const txs = oldestFirst(listed, (t) => t);
+  // Start oldest first even on a single day. A payment and its refund can fit both ways.
+  const txs = oldestFirst(listed.reverse(), (t) => t);
   const last = txs[txs.length - 1];
   const first = txs[0];
   // A full export covers from its oldest row, not from its header's date: saying otherwise would
