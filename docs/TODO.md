@@ -71,10 +71,6 @@ None.
   year at 55 or 56 from 6 April 2028 can show as short when it is not. Resume when: HMRC's draft Order (article 43A,
   [UK_RULES.md](UK_RULES.md), "Pensions") is made; check the rule against it then too.
 
-- [ ] **CH-T14: the tax band and Planning still count a dated copy of a figure twice** (after #171). `taxBandEstimate`, `otherIncomeOf`
-  and `giftAid` in `src/server/analytics/allowances.ts` take every benefit, rent, self-employment and Gift Aid figure of the
-  year; the return leaves copies out (`figuresOnce`, `sources.ts`). Left out as #188 was
-  changing that file. Resume when: now, as #188 is merged.
 - [ ] **CH-T15: rent, self-employment, benefit and Gift Aid figures for overlapping days are added up** (after #171). £12,000
   for the year and £3,000 for a quarter of it count as £15,000, on the return and in Tax documents: the quarter may be
   part of the year or other money. Resume when: a rule can tell the two apart, or say so for you to check.
