@@ -77,6 +77,7 @@ import { liveFor } from '../feeds/live';
 import { paidIn } from '../analytics/investments';
 import { handoverOf } from '../analytics/handover';
 import { categoriseQueue, payeeRuleMatch } from '../analytics/queue';
+import { takesMinus } from '../../shared/saforms';
 import { parseTaxYear } from '../../shared/uk';
 import { entryKeysBefore } from '../analytics/sources';
 import { taxReturn } from '../analytics/taxreturn';
@@ -1459,9 +1460,10 @@ export function dataRoutes(ctx: AppContext): Hono {
         if (v === null && target.nilRefused) throw new StoreError(`Box ${target.box} needs ${target.kind === 'yesno' ? 'a Yes or No' : 'a value'}: the form does not take none.`, 400);
         const year = parseTaxYear(body.taxYear)!;
         if (target.kind === 'date' && typeof v === 'string' && (v < year.start || v > year.end)) throw new StoreError(`A date in the ${body.taxYear} tax year (${year.start} to ${year.end}).`, 400);
+        if (target.kind === 'money' && typeof v === 'number' && v < 0 && !takesMinus(body.taxYear, body.key)) throw new StoreError(`Box ${target.box} cannot be negative: the form has no minus sign for it.`, 400);
         const ok =
           v === null ||
-          (target.kind === 'money' && typeof v === 'number' && isMoney(v) && (v >= 0 || target.label.includes('tax taken off'))) ||
+          (target.kind === 'money' && typeof v === 'number' && isMoney(v)) ||
           ((target.kind === 'yesno' || target.kind === 'x') && typeof v === 'boolean') ||
           (target.kind === 'number' && typeof v === 'number' && Number.isInteger(v) && v >= 0) ||
           (target.kind === 'percent' && typeof v === 'number' && v >= 0 && v <= 100) ||
