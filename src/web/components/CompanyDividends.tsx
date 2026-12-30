@@ -217,7 +217,7 @@ function DividendDialog({ companyId, d, last, available, onClose }: { companyId:
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={save.isPending} disabled={!ready} onClick={submit}>
+          <Button variant="primary" saves loading={save.isPending} disabled={!ready} onClick={submit}>
             {d ? 'Save' : 'Record dividend'}
           </Button>
         </>

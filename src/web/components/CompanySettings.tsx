@@ -19,7 +19,7 @@ import { refocus, useFocusAfter } from '../lib/focus';
 import { FilingsCard } from './CompanyFilings';
 import { FiledVatQuestion } from './CompanyVatScheme';
 import { PrivateText } from './Private';
-import { Button, Callout, Card, Checkbox, Field, Input, NumberInput, Select, useToast } from './ui';
+import { Button, Callout, Card, Checkbox, Field, Input, NumberFields, NumberInput, Select, useToast } from './ui';
 
 // ─── Settings: the books ─────────────────────────────────────────────────────────────────────────
 
@@ -486,7 +486,7 @@ export function BooksForm({ view, justSaved = false, onSaved }: { view: CompanyB
           )
         )}
         <div className="flex flex-wrap items-center gap-3">
-          <Button ref={button} variant="primary" loading={saving} disabled={filed.length > 0 || !d.incorporatedOn || (d.policies ?? []).some((p) => !p.months)} onClick={save}>
+          <Button ref={button} variant="primary" saves loading={saving} disabled={filed.length > 0 || !d.incorporatedOn || (d.policies ?? []).some((p) => !p.months)} onClick={save}>
             Save
           </Button>
           {view.books && (
@@ -506,7 +506,7 @@ export function SettingsTab({ view, onRecord }: { view: CompanyBooksResponse; on
   return (
     <>
       {/* Keyed by the company too: switching company never leaves one's draft under another's id. */}
-      <BooksForm key={`${view.company.id}:${view.books?.updatedAt ?? ''}`} view={view} justSaved={saved !== undefined && view.books?.updatedAt === saved} onSaved={setSaved} />
+      <NumberFields><BooksForm key={`${view.company.id}:${view.books?.updatedAt ?? ''}`} view={view} justSaved={saved !== undefined && view.books?.updatedAt === saved} onSaved={setSaved} /></NumberFields>
       <FilingsCard view={view} onRecord={onRecord} />
     </>
   );

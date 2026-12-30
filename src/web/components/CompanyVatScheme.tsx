@@ -172,7 +172,7 @@ export function FiledVatQuestion({ periods, onConfirm, at, children }: { periods
         {children}
         <FiledPeriodsMoved periods={periods} />
         <div className="mt-3">
-          <Button size="sm" variant="danger" className="h-auto min-h-8 py-1.5 text-left whitespace-normal" onClick={onConfirm}>
+          <Button size="sm" variant="danger" saves className="h-auto min-h-8 py-1.5 text-left whitespace-normal" onClick={onConfirm}>
             Save it, and change what {one ? 'that return is' : 'those returns are'} compared with
           </Button>
         </div>

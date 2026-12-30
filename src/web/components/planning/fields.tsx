@@ -2,16 +2,16 @@
 // disclaimer every tab has, and an amount that is a statutory limit or yours.
 
 import { Info } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { PLANNING_DISCLAIMER, type PlanningSeed } from '../../../shared/planning';
 import type { AssumptionInUse } from '../../../shared/api';
 import { formatAssumptionValue } from '../../../shared/assumptions';
-import { cn, money, parseNumberText } from '../../lib/format';
+import { cn, money } from '../../lib/format';
 import { usePrefs } from '../../lib/prefs';
 import { isStatutory } from '../../lib/statutory';
 import { AssumptionsLink, SourceTag } from '../Intel';
 import { PrivateText, PublicFigure } from '../Private';
-import { Card, Input, Money, NumberInput, Select } from '../ui';
+import { Card, Input, Money, NumberInput, Select, useNumberText } from '../ui';
 
 const SLIDER = 'h-6 w-full min-w-0 cursor-pointer accent-[var(--accent)]';
 
@@ -37,7 +37,7 @@ export function AmountField({ label, hint, value, onValue, onClear, min = 0, max
   return (
     <Shell id={id} label={label} hint={hint} className={className}>
       <div className="relative">
-        {unit === '£' && <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-ink-3" aria-hidden>£</span>}
+        {unit === '£' && <span className="pointer-events-none absolute top-0 left-3 flex h-9 items-center text-sm text-ink-3" aria-hidden>£</span>}
         <NumberInput id={id} value={value ?? undefined} onValue={(v) => (v === undefined && onClear ? onClear() : set(v ?? min))} placeholder={onClear ? 'Not recorded' : undefined} className={cn('tabular-nums', unit === '£' && 'pl-7')} />
       </div>
       {slider && !privacy && <input type="range" min={min} max={reach} step={step} value={Math.min(reach, value ?? 0)} onChange={(e) => set(Number(e.target.value))} className={cn(SLIDER, 'sensitive')} aria-label={`${label}, slider`} />}
@@ -47,19 +47,12 @@ export function AmountField({ label, hint, value, onValue, onClear, min = 0, max
 
 /** NumberInput for a figure that is nobody's: an assumption's rate, readable in privacy mode. */
 function PublicNumber({ value, onValue, ...rest }: { id: string; value: number; onValue: (v: number | undefined) => void; className?: string }) {
-  const [text, setText] = useState<string | null>(null);
+  const { text, onText, onLeave, invalid, problem } = useNumberText(value, onValue);
   return (
-    <Input
-      {...rest}
-      inputMode="decimal"
-      value={text ?? String(value)}
-      onChange={(e) => {
-        setText(e.target.value);
-        const n = parseNumberText(e.target.value);
-        if (n !== null) onValue(n);
-      }}
-      onBlur={() => setText(null)}
-    />
+    <>
+      <Input {...rest} {...invalid} inputMode="decimal" value={text} onChange={(e) => onText(e.target.value)} onBlur={onLeave} />
+      {problem}
+    </>
   );
 }
 
@@ -74,7 +67,7 @@ export function RateField({ label, hint, value, onValue, min = 0, max, step = 0.
     <Shell id={id} label={label} hint={hint} className={className}>
       <div className="relative" {...(mine ? {} : { 'data-public': 'true' })}>
         <Typed id={id} value={shown} onValue={(v) => set((v ?? 0) / 100)} className="pr-8 tabular-nums" />
-        <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-ink-3" aria-hidden>%</span>
+        <span className="pointer-events-none absolute top-0 right-3 flex h-9 items-center text-sm text-ink-3" aria-hidden>%</span>
       </div>
       {slider && !(mine && privacy) && (
         <input

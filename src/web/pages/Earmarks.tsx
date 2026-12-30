@@ -13,7 +13,7 @@ import { DecisionDialog, useEarmarks, type DecidePayment } from '../components/E
 import { EarmarkSetupForm } from '../components/EarmarkSetup';
 import { ChartFrame, SERIES } from '../components/charts/common';
 import { TimeChart } from '../components/charts/TimeChart';
-import { Badge, Button, Callout, Card, Dialog, EmptyState, ErrorNote, IconButton, Loading, Money, PageHeader, Stat, useToast } from '../components/ui';
+import { Badge, Button, Callout, Card, Dialog, EmptyState, ErrorNote, IconButton, Loading, Money, NumberFields, PageHeader, Stat, useToast } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { BY_WORDS, EFFECT_WORDS, earmarkRuleWords } from '../lib/earmarks';
@@ -32,7 +32,7 @@ export default function EarmarksPage() {
     return (
       <div>
         <PageHeader title={data.earmarks.length ? 'Change Set aside' : 'Set up Set aside'} subtitle="Which accounts are everyday and which hold set-aside money, and the rules that say what each payment does. An agent can propose the same for you to apply." />
-        <EarmarkSetupForm current={q.data?.setup ?? null} onDone={() => setEditing(false)} />
+        <NumberFields><EarmarkSetupForm current={q.data?.setup ?? null} onDone={() => setEditing(false)} /></NumberFields>
       </div>
     );
   }

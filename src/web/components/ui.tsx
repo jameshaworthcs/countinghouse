@@ -20,7 +20,7 @@ import {
   type TextareaHTMLAttributes,
 } from 'react';
 import { plainDecimal } from '../../shared/money';
-import { cn, compact as compactMoney, flipSign, money, parseNumberText, pct } from '../lib/format';
+import { cn, compact as compactMoney, flipSign, money, numberTyped, pct } from '../lib/format';
 import type { SortProps } from '../lib/sort';
 
 // ─── Buttons ─────────────────────────────────────────────────────────────────────────────────────
@@ -40,14 +40,17 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: 'sm' | 'md' | 'lg';
   loading?: boolean;
   icon?: ReactNode;
+  /** Saves what its form's number fields hold: off while one of them holds text that is no number (`NumberFields`). */
+  saves?: boolean;
 }
 
-export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button({ variant = 'secondary', size = 'md', loading, icon, className, children, disabled, ...rest }, ref) {
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button({ variant = 'secondary', size = 'md', loading, icon, saves, className, children, disabled, ...rest }, ref) {
+  const { slips } = useContext(NumberSlipsContext);
   return (
     <button
       ref={ref}
       type="button"
-      disabled={disabled || loading}
+      disabled={disabled || loading || (saves && slips > 0)}
       className={cn(
         'inline-flex items-center justify-center gap-1.5 rounded-lg font-medium whitespace-nowrap transition-colors disabled:opacity-50',
         size === 'sm' ? 'h-8 px-2.5 text-[13px]' : size === 'lg' ? 'h-11 px-5 text-[15px]' : 'h-9 px-3.5 text-sm',
@@ -332,26 +335,80 @@ export function AmountInput({ value, onText, signed, className, ...rest }: Amoun
   );
 }
 
+/** The number fields of a form whose text is no number: while there are any, its `saves` buttons are off. */
+interface NumberSlips {
+  slips: number;
+  /** Counts a field as one until the function it gives back is called. */
+  add: () => () => void;
+}
+export const NumberSlipsContext = createContext<NumberSlips>({ slips: 0, add: () => () => undefined });
+
+/** How many number fields of this form hold text that is no number: for one that is saved by a key too. */
+export const useNumberSlips = (): number => useContext(NumberSlipsContext).slips;
+
+/** One form: its number fields, and the buttons that save them (`saves`). Every dialog is one already. */
+export function NumberFields({ children }: { children: ReactNode }) {
+  const [slips, setSlips] = useState(0);
+  const add = useCallback(() => {
+    setSlips((n) => n + 1);
+    return () => setSlips((n) => n - 1);
+  }, []);
+  const form = useMemo(() => ({ slips, add }), [slips, add]);
+  return <NumberSlipsContext.Provider value={form}>{children}</NumberSlipsContext.Provider>;
+}
+
+export const NOT_A_NUMBER = 'Not a number: commas go in threes, as in 1,234.';
+
 /**
- * A number field that keeps what is typed ("-", "12.", "0.0") while it is focused, and reports
- * the number whenever the text is one (undefined when emptied). On blur it shows the value again.
+ * A number field's text while it is typed in. Text that is no number changes nothing: the field holds what it did, its
+ * form cannot be saved, and the text stays, with what is wrong, until it is put right or the field is given another value.
+ */
+export function useNumberText(value: number | undefined, onValue: (value: number | undefined) => void) {
+  const id = useId();
+  const { add } = useContext(NumberSlipsContext);
+  const [typed, setTyped] = useState<{ text: string; was: number | undefined; left: boolean } | null>(null);
+  if (typed?.left && value !== typed.was) setTyped(null);
+  const slip = typed !== null && numberTyped(typed.text, typed.was).slip;
+  useEffect(() => (slip ? add() : undefined), [slip, add]);
+  const wrong = slip && typed.left;
+  return {
+    text: typed?.text ?? (value === undefined ? '' : plainDecimal(value)),
+    onText: (text: string) => {
+      const was = typed ? typed.was : value;
+      setTyped({ text, was, left: false });
+      const next = numberTyped(text, was);
+      if (!next.slip || next.value !== value) onValue(next.value);
+    },
+    onLeave: () => setTyped((t) => (t && numberTyped(t.text, t.was).slip ? { ...t, left: true } : null)),
+    invalid: wrong ? ({ 'aria-invalid': true, 'aria-describedby': id } as const) : {},
+    problem: wrong ? (
+      <span id={id} role="alert" className="text-left text-xs whitespace-normal text-bad-ink">
+        {NOT_A_NUMBER}
+      </span>
+    ) : null,
+  };
+}
+
+/**
+ * A number field that keeps what is typed ("-", "12.", "0.0") while it is focused, and reports the number whenever the
+ * text is one (undefined when emptied). On blur it shows the value again, or what is wrong with the text (`useNumberText`).
  */
 export function NumberInput({ value, onValue, onBlur, ...rest }: AmountProps & { value: number | undefined; onValue: (value: number | undefined) => void }) {
-  const [text, setText] = useState<string | null>(null);
+  const { text, onText, onLeave, invalid, problem } = useNumberText(value, onValue);
   return (
-    <AmountInput
-      {...rest}
-      value={text ?? (value === undefined ? '' : plainDecimal(value))}
-      onText={(t) => {
-        setText(t);
-        const n = parseNumberText(t);
-        if (n !== null) onValue(n);
-      }}
-      onBlur={(e) => {
-        setText(null);
-        onBlur?.(e);
-      }}
-    />
+    <>
+      <AmountInput
+        {...rest}
+        {...invalid}
+        value={text}
+        onText={onText}
+        onBlur={(e) => {
+          onLeave();
+          onBlur?.(e);
+        }}
+      />
+      {problem}
+    </>
   );
 }
 
@@ -575,8 +632,10 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
               </IconButton>
             </RDialog.Close>
           </div>
-          <div className="overflow-y-auto px-5 py-4">{children}</div>
-          {footer && <div className="flex justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
+          <NumberFields>
+            <div className="overflow-y-auto px-5 py-4">{children}</div>
+            {footer && <div className="flex justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
+          </NumberFields>
         </RDialog.Content>
       </RDialog.Portal>
     </RDialog.Root>

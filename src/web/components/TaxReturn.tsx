@@ -12,7 +12,7 @@ import { takesMinus } from '../../shared/saforms';
 import type { CalcLine } from '../../shared/taxcalc';
 import { api, useApiMutation } from '../lib/api';
 import { cn, plural } from '../lib/format';
-import { Badge, Button, Callout, Card, Field, Input, Money, NumberInput, Segmented, Select, StatusBadge, useToast, TableScroll } from './ui';
+import { Badge, Button, Callout, Card, Field, Input, Money, NumberFields, NumberInput, Segmented, Select, StatusBadge, useToast, TableScroll } from './ui';
 import { CgtText, Day } from './cgt/text';
 import { PrivateText } from './Private';
 
@@ -358,7 +358,7 @@ function BoxEditor({ b, taxYear, onDone }: { b: ReturnBoxView; taxYear: string; 
           Put an X
         </Button>
       ) : (
-        <Button size="sm" variant="primary" loading={save.isPending} disabled={b.kind === 'money' || b.kind === 'number' || b.kind === 'percent' ? num === undefined : !text.trim()} onClick={() => submit(b.kind === 'money' || b.kind === 'number' || b.kind === 'percent' ? num! : text)}>
+        <Button size="sm" variant="primary" saves loading={save.isPending} disabled={b.kind === 'money' || b.kind === 'number' || b.kind === 'percent' ? num === undefined : !text.trim()} onClick={() => submit(b.kind === 'money' || b.kind === 'number' || b.kind === 'percent' ? num! : text)}>
           Save
         </Button>
       )}
@@ -429,7 +429,7 @@ function BoxRow({ b, taxYear }: { b: ReturnBoxView; taxYear: string }) {
               {b.state === 'missing' || b.state === 'blank' ? 'Fill in' : 'Change'}
             </Button>
           )}
-          {editing && <BoxEditor b={b} taxYear={taxYear} onDone={() => setEditing(false)} />}
+          {editing && <NumberFields><BoxEditor b={b} taxYear={taxYear} onDone={() => setEditing(false)} /></NumberFields>}
         </div>
       )}
     </li>
@@ -465,7 +465,7 @@ function PaidOnAccount({ r }: { r: TaxReturnView }) {
           <Field label="Both payments together" className="w-44">
             <NumberInput value={amount} onValue={setAmount} />
           </Field>
-          <Button size="sm" variant="primary" loading={save.isPending} disabled={amount === undefined || amount < 0} onClick={() => submit(amount!)}>
+          <Button size="sm" variant="primary" saves loading={save.isPending} disabled={amount === undefined || amount < 0} onClick={() => submit(amount!)}>
             Save
           </Button>
           <Button size="sm" loading={save.isPending} onClick={() => submit(0)}>
@@ -649,7 +649,7 @@ export function TaxReturn({ r }: { r: TaxReturnView }) {
       {r.pages.map((p) => (
         <Page key={p.keyPrefix} p={p} taxYear={r.taxYear.label} wanted={wanted} />
       ))}
-      <PaidOnAccount key={`${r.taxYear.label}:${r.owed.paymentsOnAccountMade}`} r={r} />
+      <NumberFields><PaidOnAccount key={`${r.taxYear.label}:${r.owed.paymentsOnAccountMade}`} r={r} /></NumberFields>
       <Working r={r} />
       <Checks r={r} />
     </div>

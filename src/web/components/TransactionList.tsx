@@ -5,12 +5,11 @@ import type { CompanyView } from '../../shared/api';
 import { ACCOUNT_TYPE_META, balanceModeOf } from '../../shared/accounts';
 import { COMPANY_MARK_LABELS, markCounts, movesDirectorLoan, type MarkContext } from '../../shared/company';
 import { describeDifference, fieldsInWords } from '../../shared/detail';
-import { parseAmount } from '../../shared/money';
 import { COMPANY_MARKS } from '../../shared/enums';
 import type { CompanyMarkKind, Rule, Transaction } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
-import { cn, formatDate, money } from '../lib/format';
+import { cn, formatDate, money, typedAmount } from '../lib/format';
 import { PrivateText } from './Private';
 import { AmountInput, Badge, Button, Callout, Dialog, Drawer, Field, Input, KeyValue, Money, Select, Textarea, useToast } from './ui';
 import { ReceiptsSection, SplitSection, type SplitLineDraft } from './SplitReceipts';
@@ -575,7 +574,7 @@ function CorrectSource({ tx, onDone }: { tx: Transaction; onDone: () => void }) 
   const [amount, setAmount] = useState(tx.amount.toFixed(2));
   const [description, setDescription] = useState(tx.description);
   const [note, setNote] = useState('');
-  const parsed = parseAmount(amount);
+  const parsed = typedAmount(amount);
   const changes = {
     ...(date !== tx.date ? { date } : {}),
     ...(parsed !== null && parsed !== tx.amount ? { amount: parsed } : {}),

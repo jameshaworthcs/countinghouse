@@ -417,7 +417,7 @@ function CorrectionDialog({ companyId, error, filings, onClose }: { companyId: s
         <>
           {save.error && <span className="mr-auto self-center text-[12px] text-bad-ink">{save.error.message}</span>}
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={save.isPending} disabled={!amount || (how === 'return' ? !target : !own)} onClick={() => save.mutate(undefined)}>
+          <Button variant="primary" saves loading={save.isPending} disabled={!amount || (how === 'return' ? !target : !own)} onClick={() => save.mutate(undefined)}>
             Record
           </Button>
         </>

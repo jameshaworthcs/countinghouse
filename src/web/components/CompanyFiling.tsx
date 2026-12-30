@@ -19,7 +19,7 @@ import { api, useApi, useApiMutation } from '../lib/api';
 import { cn } from '../lib/format';
 import { CheckEverything } from './CheckEverything';
 import { IxbrlCard } from './CompanyIxbrl';
-import { Badge, Button, Callout, Card, Checkbox, Dialog, ErrorNote, Field, Input, Loading, Money, NumberInput, Select, StatusBadge, Textarea, TableScroll, tableClasses, useToast } from './ui';
+import { Badge, Button, Callout, Card, Checkbox, Dialog, ErrorNote, Field, Input, Loading, Money, NumberFields, NumberInput, Select, StatusBadge, Textarea, TableScroll, tableClasses, useToast } from './ui';
 import { PrivateText, PublicFigure } from './Private';
 
 /** Whole pounds as money, no pence. */
@@ -395,7 +395,7 @@ function EarlierEmployees({ v }: { v: CompanyFilingResponse }) {
             <NumberInput value={values[y.end]} onValue={(n) => setValues((x) => ({ ...x, [y.end]: n === undefined ? undefined : Math.max(0, Math.round(n * 100) / 100) }))} className="w-28 tabular" aria-label={`Average employees in the year to ${formatDate(y.end)}`} />
           </Field>
         ))}
-        <Button size="sm" disabled={!changed.length} loading={save.isPending} onClick={() => save.mutate(undefined)}>
+        <Button size="sm" saves disabled={!changed.length} loading={save.isPending} onClick={() => save.mutate(undefined)}>
           Save these
         </Button>
       </div>
@@ -411,7 +411,7 @@ function EligibilityCard({ v, draft, set, dirty, save }: { v: CompanyFilingRespo
     <Card
       title="Does it qualify as a micro-entity?"
       actions={
-        <Button size="sm" variant="primary" disabled={!dirty} loading={save.pending} onClick={save.run}>
+        <Button size="sm" variant="primary" saves disabled={!dirty} loading={save.pending} onClick={save.run}>
           Save
         </Button>
       }
@@ -424,7 +424,7 @@ function EligibilityCard({ v, draft, set, dirty, save }: { v: CompanyFilingRespo
           <span className="font-medium text-ink">Micro-entity:</span> {verdict(e.micro)} <span className="text-ink-3">{RULE_WORDS[e.micro.rule]}</span>
         </div>
         <SizeTable e={e.micro} />
-        {e.earlier.length > 0 && <EarlierEmployees v={v} />}
+        {e.earlier.length > 0 && <NumberFields><EarlierEmployees v={v} /></NumberFields>}
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium text-ink">Small company</span> (the small companies regime and audit exemption, s382 and s477; limits <PublicFigure>{pounds(e.small.limits.turnover)}</PublicFigure>, <PublicFigure>{pounds(e.small.limits.balanceSheet)}</PublicFigure>, {e.small.limits.employees}): {verdict(e.small)}
         </div>
@@ -495,7 +495,7 @@ function ConfirmCard({ v, draft, set, dirty, save }: { v: CompanyFilingResponse;
       title="What you confirm"
       description="The notes a micro-entity gives that the books cannot work out, and its average number of employees. Kept with the company’s books, for this period."
       actions={
-        <Button size="sm" variant="primary" disabled={!dirty} loading={save.pending} onClick={save.run}>
+        <Button size="sm" variant="primary" saves disabled={!dirty} loading={save.pending} onClick={save.run}>
           Save
         </Button>
       }
@@ -737,7 +737,7 @@ export function FilingTab({ companyId }: { companyId: string }) {
   const key = view ? `${view.company.id}:${view.period.end}:${JSON.stringify([view.notes, view.eligibility.notExcluded, view.eligibility.previousQualified, view.eligibility.earlier, view.particulars])}` : '';
   if (q.error) return <ErrorNote error={q.error} />;
   if (!view || view.company.id !== companyId) return <Loading />;
-  return <FilingView key={key} v={view} companyId={companyId} onPeriod={setPeriod} />;
+  return <NumberFields><FilingView key={key} v={view} companyId={companyId} onPeriod={setPeriod} /></NumberFields>;
 }
 
 function FilingView({ v, companyId, onPeriod }: { v: CompanyFilingResponse; companyId: string; onPeriod: (p: string) => void }) {

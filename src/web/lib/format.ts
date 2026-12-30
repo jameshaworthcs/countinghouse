@@ -2,7 +2,7 @@ import { twMerge } from 'tailwind-merge';
 import { formatDate, formatMonth, relativeDays, today } from '../../shared/dates';
 import type { TaxBandEstimate } from '../../shared/api';
 import type { Rule } from '../../shared/schema';
-import { formatMoney, formatPercent } from '../../shared/money';
+import { formatMoney, formatPercent, parseAmount } from '../../shared/money';
 
 export { formatDate, formatMonth, formatMoney, formatPercent, relativeDays, today };
 
@@ -32,18 +32,45 @@ export const compact = (v: number | null | undefined, currency?: string) => (v =
 
 export const pct = (v: number | null | undefined, decimals = 1, sign = false) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : formatPercent(v, decimals, sign));
 
-/** What a number field's text means: undefined when empty, null while it is not yet a number ("-", "."). */
+/** Text with a minus as documents and web pages print it ("−120.50", or a dash) made the one on the keyboard. */
+export const plainMinus = (text: string): string => text.replace(/[−‒–—]/g, '-');
+
+/** Digits with no separators, or in threes by commas (or spaces, as some statements print them); then any decimals. */
+const NUMBER = /^(?=\.?\d)(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:\s\d{3})+)?(?:\.\d*)?$/;
+
+/**
+ * What a number field's text means: undefined when empty, null while it is not a number ("-", "."). A comma in
+ * the wrong place ("12,34") makes it none, as in `amountOf`: read without it, £12.34 would be £1,234.
+ */
 export function parseNumberText(text: string): number | undefined | null {
-  const s = text.replace(/[,£\s]/g, '');
-  if (s === '') return undefined;
-  const n = Number(s);
-  return Number.isFinite(n) ? n : null;
+  const t = plainMinus(text.trim());
+  if (t === '' || t === '£') return undefined;
+  const digits = t.replace(/^(?:-\s?£?|£\s?-?)\s?/, '');
+  if (!NUMBER.test(digits)) return null;
+  const n = Number(digits.replace(/[,\s]/g, ''));
+  return t.slice(0, t.length - digits.length).includes('-') ? -n : n;
 }
 
-/** A number field's text with its sign changed: "12" and "-12" swap; empty text becomes "-" to type after. */
+/**
+ * What a number field holds once this is typed in it. Text that is no number ("12,34", "-") leaves it what it held
+ * before the typing (`was`): never nothing, and never a number the text was on its way through ("12").
+ */
+export function numberTyped(text: string, was: number | undefined): { value: number | undefined; slip: boolean } {
+  const n = parseNumberText(text);
+  return n === null ? { value: was, slip: true } : { value: n, slip: false };
+}
+
+/** An amount typed in its account's own currency; null when it is none. Imports read "12,34" as 12.34; here it is a slip. */
+export function typedAmount(text: string): number | null {
+  const digits = text.replace(/[^\d.,\s]/g, '').trim();
+  return NUMBER.test(digits) ? parseAmount(text) : null;
+}
+
+/** A number field's text with its sign changed: "12" and "-12" swap, as do "£12" and "-£12"; empty text becomes "-" to type after. */
 export function flipSign(text: string): string {
-  const t = text.trim();
-  return t.startsWith('-') ? t.slice(1) : `-${t}`;
+  const t = plainMinus(text.trim());
+  const before = /^[-£\s]*/.exec(t)![0];
+  return before.includes('-') ? before.replace(/[-\s]/g, '') + t.slice(before.length) : `-${t}`;
 }
 
 export function plural(n: number, word: string, pluralWord = `${word}s`): string {

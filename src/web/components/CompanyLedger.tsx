@@ -15,7 +15,7 @@ import type { BooksCoding, BooksLine, Journal, JournalInput, JournalLine, Rule, 
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn, matchWords } from '../lib/format';
 import { usePrefs } from '../lib/prefs';
-import { Badge, Button, Callout, Card, Checkbox, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberInput, Select, StatusBadge, TableScroll, tableClasses, Textarea, useToast } from './ui';
+import { Badge, Button, Callout, Card, Checkbox, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberFields, NumberInput, Select, StatusBadge, TableScroll, tableClasses, Textarea, useToast } from './ui';
 import { CHECK_TITLES, checkLine } from './CompanyChecks';
 import { PrivateText, PublicFigure } from './Private';
 
@@ -348,7 +348,7 @@ function CodingDialog({ companyId, row, vat, assets, onClose }: { companyId: str
               Leave it uncoded
             </Button>
           )}
-          <Button variant="primary" loading={save.isPending} disabled={lines.some((l) => !l.ledger) || (split && (left !== 0 || lines.some((l) => !toMinor(l.amount ?? 0))))} onClick={() => save.mutate({ body: books() })}>
+          <Button variant="primary" saves loading={save.isPending} disabled={lines.some((l) => !l.ledger) || (split && (left !== 0 || lines.some((l) => !toMinor(l.amount ?? 0))))} onClick={() => save.mutate({ body: books() })}>
             Save
           </Button>
         </div>
@@ -729,7 +729,7 @@ function JournalDialog({ companyId, accounts, assets, periods, lockedThrough, in
           : 'An entry in the company’s books that is not a payment: shares issued at incorporation, a month’s pay and its PAYE, a dividend declared, a fixed asset brought in at its carrying amount. Debits are positive and credits negative; the lines add up to nothing.'
       }
       footer={
-        <Button variant="primary" disabled={!ready} loading={save.isPending} onClick={() => save.mutate(journal())}>
+        <Button variant="primary" saves disabled={!ready} loading={save.isPending} onClick={() => save.mutate(journal())}>
           Save
         </Button>
       }
@@ -948,7 +948,7 @@ function BookRulesCard({ view, companyId }: { view: CompanyCodingResponse; compa
             <NumberInput value={months} onValue={setMonths} className="tabular" />
           </Field>
           <div className="sm:col-span-2">
-            <Button icon={<Plus className="size-3.5" />} disabled={!words.trim() || !ledger} loading={add.isPending} onClick={() => add.mutate(undefined)}>
+            <Button saves icon={<Plus className="size-3.5" />} disabled={!words.trim() || !ledger} loading={add.isPending} onClick={() => add.mutate(undefined)}>
               Make the rule
             </Button>
           </div>
@@ -1122,7 +1122,7 @@ export function BooksTab({ companyId, periods }: { companyId: string; periods: r
       <LinksCard view={coding.data} companyId={companyId} />
       <section className="grid gap-5 xl:grid-cols-2">
         <JournalsCard view={coding.data} companyId={companyId} periods={periods} />
-        <BookRulesCard view={coding.data} companyId={companyId} />
+        <NumberFields><BookRulesCard view={coding.data} companyId={companyId} /></NumberFields>
       </section>
       <PostingsCard ledger={ledger.data} />
     </div>

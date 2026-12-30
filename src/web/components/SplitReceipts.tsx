@@ -3,12 +3,12 @@
 import { Paperclip, Plus, ScanText, Split, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { fromMinor, parseAmount, toMinor } from '../../shared/money';
+import { fromMinor, toMinor } from '../../shared/money';
 import type { Receipt, Transaction } from '../../shared/schema';
 import { proposedSplit } from '../../shared/splits';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
-import { cn, currencySign, formatDate, money } from '../lib/format';
+import { cn, currencySign, formatDate, money, typedAmount } from '../lib/format';
 import { CategorySelect } from './TransactionList';
 import { PrivateText } from './Private';
 import { AmountInput, Badge, Button, Callout, Money, useToast } from './ui';
@@ -26,7 +26,7 @@ export function SplitSection({ tx, proposal, onProposalUsed, onSaved }: { tx: Tr
   const lines = proposal ?? editing;
   const sign = tx.amount < 0 ? -1 : 1;
   const totalMinor = Math.abs(toMinor(tx.amount));
-  const usedMinor = (lines ?? []).reduce((s, l) => s + Math.abs(toMinor(parseAmount(l.amount) ?? 0)), 0);
+  const usedMinor = (lines ?? []).reduce((s, l) => s + Math.abs(toMinor(typedAmount(l.amount) ?? 0)), 0);
   const left = totalMinor - usedMinor;
   const save = useApiMutation(
     (splits: { category: string; amount: number; note?: string }[] | null) => api<Transaction>(`/transactions/${tx.id}`, { method: 'PATCH', body: { splits } }),
@@ -46,7 +46,7 @@ export function SplitSection({ tx, proposal, onProposalUsed, onSaved }: { tx: Tr
     setEditing(next);
   };
   const set = (i: number, patch: Partial<Line>) => change((lines ?? []).map((l, j) => (j === i ? { ...l, ...patch } : l)));
-  const valid = lines && lines.length >= 2 && left === 0 && lines.every((l) => l.category && (parseAmount(l.amount) ?? 0) > 0);
+  const valid = lines && lines.length >= 2 && left === 0 && lines.every((l) => l.category && (typedAmount(l.amount) ?? 0) > 0);
   return (
     <section>
       <h3 className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-ink">
@@ -98,7 +98,7 @@ export function SplitSection({ tx, proposal, onProposalUsed, onSaved }: { tx: Tr
             </span>
             <span className="flex gap-2">
               {left > 0 && (
-                <Button size="sm" onClick={() => change(lines.map((x, j) => (j === lines.length - 1 ? { ...x, amount: fromMinor(Math.abs(toMinor(parseAmount(x.amount) ?? 0)) + left).toFixed(2) } : x)))}>
+                <Button size="sm" onClick={() => change(lines.map((x, j) => (j === lines.length - 1 ? { ...x, amount: fromMinor(Math.abs(toMinor(typedAmount(x.amount) ?? 0)) + left).toFixed(2) } : x)))}>
                   Put the rest on the last line
                 </Button>
               )}
@@ -118,7 +118,7 @@ export function SplitSection({ tx, proposal, onProposalUsed, onSaved }: { tx: Tr
             >
               Cancel
             </Button>
-            <Button size="sm" variant="primary" loading={save.isPending} disabled={!valid} onClick={() => save.mutate(lines.map((x) => ({ category: x.category!, amount: sign * (parseAmount(x.amount) ?? 0), ...(x.note.trim() ? { note: x.note.trim() } : {}) })))}>
+            <Button size="sm" variant="primary" loading={save.isPending} disabled={!valid} onClick={() => save.mutate(lines.map((x) => ({ category: x.category!, amount: sign * (typedAmount(x.amount) ?? 0), ...(x.note.trim() ? { note: x.note.trim() } : {}) })))}>
               Save the split
             </Button>
           </div>
