@@ -759,12 +759,15 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const follows108 = (page: ReturnPageView, b: ReturnBoxView) => page.id === 'SA108' && cgOpenProblems.length > 0 && ['23', '24', '25', '26', '27'].includes(b.box);
   // Column F and its total follow each country's B, which is listed itself.
   const follows = (page: ReturnPageView, b: ReturnBoxView) => page.id === 'SA106' && (b.box === 'F' || b.box === '6');
+  const where = (page: ReturnPageView, b: ReturnBoxView) => `${page.form} ${page.page}${page.instance ? ` (${page.instance})` : ''} box ${b.box}`;
   for (const page of pages)
     for (const b of page.boxes) {
       // TR 2's boxes follow the questions, which are listed already.
       if (page.id === 'TR2') continue;
-      if (b.state === 'missing') blockers.push({ key: b.key, kind: 'missing', text: `${page.form} ${page.page}${page.instance ? ` (${page.instance})` : ''} box ${b.box}: ${b.label.replace(/ [–-] .*$/, '')}` });
-      else if (b.state === 'check' && !listed.has(b.check) && !follows(page, b) && !follows108(page, b)) blockers.push({ key: b.key, kind: 'check', text: `${page.form} ${page.page}${page.instance ? ` (${page.instance})` : ''} box ${b.box}: ${b.check ?? 'check this figure'}` });
+      if (b.state === 'missing') blockers.push({ key: b.key, kind: 'missing', text: `${where(page, b)}: ${b.label.replace(/ [–-] .*$/, '')}` });
+      else if (b.state === 'check' && !listed.has(b.check) && !follows(page, b) && !follows108(page, b)) blockers.push({ key: b.key, kind: 'check', text: `${where(page, b)}: ${b.check ?? 'check this figure'}` });
+      // A minus HMRC takes none of is the box's own to settle, whatever another box lacks: that alone, as the rest is listed there.
+      else if (b.state === 'check' && follows108(page, b) && wrongSign(b)) blockers.push({ key: b.key, kind: 'check', text: `${where(page, b)}: ${wrongSign(b)}` });
     }
   if (!finished) blockers.unshift({ key: 'year', kind: 'not-covered', text: `The tax year ends on ${formatDate(ty.end)}: these are the figures so far.` });
   if (!found.own) blockers.unshift({ key: 'forms', kind: 'not-covered', text: `HMRC has not published the ${ty.label} forms yet: the boxes are those of the ${forms.taxYear} forms.` });
@@ -831,6 +834,18 @@ function newPage(forms: SaFormSet, id: string, instance?: string, keyPrefix?: st
   return { id, form: def.form, page: def.page, title: def.title, ...(instance ? { instance } : {}), keyPrefix: keyPrefix ?? id, boxes: [] };
 }
 
+const NO_MINUS = 'HMRC does not accept a minus in this box';
+const CHANGE_MINUS = 'Enter it again without the minus, or clear it.';
+const MINUS_OF_RECORDS = 'Check the records it comes from.';
+/** What a box to check says of a minus it takes none of, without anything else it says; undefined when it has none. */
+const wrongSign = (b: ReturnBoxView): string | undefined => {
+  const from = b.check?.indexOf(NO_MINUS) ?? -1;
+  if (from < 0) return undefined;
+  const said = b.check!.slice(from);
+  const last = [CHANGE_MINUS, MINUS_OF_RECORDS].find((x) => said.includes(x))!;
+  return said.slice(0, said.indexOf(last) + last.length);
+};
+
 function makeBox(forms: SaFormSet, pageId: string, boxNo: string, key: string, entries: Record<string, ReturnEntry>, opts: BoxOpts): ReturnBoxView {
   const def = forms.pages.find((p) => p.id === pageId)!.sections.flatMap((s) => s.boxes).find((b) => b.box === boxNo)!;
   const e = entries[key];
@@ -854,6 +869,10 @@ function makeBox(forms: SaFormSet, pageId: string, boxNo: string, key: string, e
     value = null;
     state = opts.required ? 'missing' : 'blank';
   }
+  // A minus HMRC takes none of is still counted, so it is said: an entry from before they were refused, or a sum of your records.
+  const minus = def.kind === 'money' && typeof value === 'number' && value < 0 && !def.signed;
+  if (minus) state = 'check';
+  const check = [minus ? `${NO_MINUS}, and ${formatMoney(num(value))} is counted as it is. ${e ? CHANGE_MINUS : MINUS_OF_RECORDS}` : undefined, e ? undefined : opts.check].filter(Boolean).join(' ');
   const nilText = state === 'nil' ? (opts.nil === 'none' ? 'None' : opts.nil === 'zero' ? (def.kind === 'money' ? '0.00' : '0') : '') : '';
   const entered = nilText || enteredAs(def, value, 'online');
   const paper = nilText ? (opts.nil === 'zero' ? '0' : nilText) : enteredAs(def, value, 'paper');
@@ -870,7 +889,8 @@ function makeBox(forms: SaFormSet, pageId: string, boxNo: string, key: string, e
     ...(e && hasRecords ? { fromRecords: records ?? null } : {}),
     state,
     basis,
-    ...(opts.check && !e ? { check: opts.check } : {}),
+    ...(check ? { check } : {}),
+    ...(minus && e ? { clearable: true } : {}),
     trace: opts.trace ?? [],
     notes: [...(opts.notes ?? []), ...(e?.note ? [`Your note: ${e.note}`] : [])],
     editable: opts.editable ?? false,

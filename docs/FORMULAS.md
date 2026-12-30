@@ -2449,6 +2449,11 @@ Earlier years keep the section-by-section prep (§11).
 3. else **missing** when the box is needed (pay, tax for a job, a director's Yes or No, the close
    company boxes), or blank when it does not apply.
 
+HMRC takes a minus only in SA102 box 2 and TR 3 box 12, for tax refunded, and no other is saved. One saved before
+that was refused, or that the records come to, is counted as it is and **to check**, saying so: −£500 in TR 3 box 19
+lowers the year's tax until you change it. It is listed on its own box even where another box lists what the
+page lacks: −£500 in SA108 box 24, beside a sale with no purchase, which is on box 26.
+
 A nil the records show for certain (no student loan due) is a nil; a gap is never one. Where the
 form needs a figure or an answer (pay, a director's Yes or No, the close company's name, number and
 shareholding), a nil is refused and the box stays missing; a nil for the close company's dividends
