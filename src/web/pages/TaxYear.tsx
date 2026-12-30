@@ -544,7 +544,8 @@ function SelfAssessment({ sa, taxYear }: { sa: SelfAssessmentResponse; taxYear: 
         </div>
       </div>
 
-      {sa.taxReturn && <TaxReturn r={sa.taxReturn} />}
+      {/* By year: the same boxes are on every year's return, and one left open must not be saved to another's. */}
+      {sa.taxReturn && <TaxReturn key={`return ${sa.taxYear.label}`} r={sa.taxReturn} />}
       <SaStatusCard key={sa.taxYear.label} sa={sa} />
       <SaDeadlines sa={sa} />
       <Settlement sa={sa} />
