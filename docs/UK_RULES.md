@@ -118,7 +118,8 @@ are the year's in `src/shared/uk.ts`, and a test holds the two files to the same
   - **Treasury bills** are not gilt-edged securities (Sch 9 paras 1 and 1A), and other countries' bonds are not either.
   - **If your broker uses an unusual name** and a gilt is counted as taxable, say that it is one: Assumptions & research →
     Funds & providers → Add a fund, with its ISIN (or its name just as your broker prints it) and the type "gilt". That
-    is taken before anything its name says. In `instruments.json` it is `"type": "gilt"`, and `aliases` holds its other names.
+    is taken before anything else its name says, but not against another country's ISIN or a fund's, a note's or a bill's
+    name. In `instruments.json` it is `"type": "gilt"`, and `aliases` holds its other names.
 - **What counts as cost:** what was paid, with fees and stamp duty (s38). A platform's currency conversion fee is
   recorded with its dealing fees and counted with them; s38 does not name it, so check a large one.
 - **Other currencies:** each purchase in pounds at the rate on its own day and each sale at the rate on its own

@@ -4469,10 +4469,17 @@ no crypto account and not a company's. A trade's day is the day it was made (`tr
 - **Gilts are left out** (`isGilt`): no gain on one is taxed and no loss on one counts (TCGA 1992 s115(1)(a), s16(2)). A sale of one
   is in no box, no total and no limit, whether or not its row says how many units, needs nothing settled, and is listed apart.
   A profit on a gilt strip is income instead (ITTOIA 2005 s443), and is not worked out.
-  - An instrument given the type `gilt`, by you or by research, is one before anything else is looked at. It is matched by its
-    codes, its name or any of its `aliases`. One given as a fund, ETF, trust, share, money market fund or crypto is not one.
-  - Else every row and holding of it is read, in no order. One with an ISIN that is not the UK's, or priced in anything but
-    pounds or pence, is not a gilt.
+  - One with an ISIN that is not the UK's is not a gilt, nor is one with a fund's, a note's or a bill's name, whatever type it was
+    given: research fills types in too, and nothing records who gave one.
+  - Past those, an instrument given the type `gilt` is one before anything else is looked at. It is matched by its codes, its
+    name or any of its `aliases`. One given as a fund, ETF, trust, share, money market fund or crypto is not one.
+  - Else every row and holding of it is read, in no order. One priced in anything but pounds or pence is not a
+    gilt. Nor is one with "$", "€" or another currency's sign in a name.
+  - With no ISIN, a "Treasury Bond" is another country's, whatever parts the words ("Treasury-Bond", "Treas. Bond"). So is
+    one with other words between them ("Treasury 4.5% Bond 2036"), unless it says "UK", "Gilt" or the like.
+    With a UK ISIN, "UK Treasury Bond 4.25% 2027" is a gilt.
+  - With a UK ISIN, "UK" or "United Kingdom" with an interest rate and a year is enough ("UK 0.125% 31/01/28"), when no
+    name it has says more.
   - It is one when a name it has gives its interest and the year it is repaid, says "Treasury", "Exchequer", "Gilt", "UKT" or
     "UK Government", and has no word that a gilt's name does not (`GILT_WORDS`): a country, a company, a fund, a note or a bill. A shorter name
     on another row changes nothing. With no UK ISIN, no word such as "UK" or "Gilt" and nothing that says it is priced in

@@ -96,9 +96,23 @@ it.each([
   ['UK Government Bond 4.25% 2034'],
   ['United Kingdom (Government of) 4.25% 07/06/2032'],
   ['UNITED KINGDOM(GOVERNMENT OF) 4.25% SNR BDS 07/06/32 GBP1000'],
+  ['TREASURY 4.25% GILT SNR BDS 2032'],
+  ['UK Treasury 4.25% Bond 2027'],
+  ['Treasury 4.25% 2027 £100'],
 ])('%s is told by its name', async (name) => {
   await bothWays({ sedol: 'B0XMPL1', name });
   expect(view().summary).toMatchObject({ disposals: 0, gains: 0 });
+});
+
+it.each(['UK Treasury Bond 4.25% 2027', 'UK Treasury-Bond 4.25% 2027', 'UK 0.125% 31/01/28', 'United Kingdom 4.25% 07/06/2032'])('%s is told by its name and its UK ISIN', async (name) => {
+  await bothWays({ isin: 'GB00EXAMPLE4', name });
+  expect(view().summary).toMatchObject({ disposals: 0, gains: 0 });
+});
+
+it('a short “UK 5% 2028” is taxed when another row says it is a company’s', async () => {
+  const isin = 'GB00EXAMPLE5';
+  await deals(deal('2024-05-01', 'buy', 1_000, 90_000, { isin, name: 'UK Example Homes plc 5% 2028' }), deal('2025-06-02', 'sell', 1_000, 99_000, { isin, name: 'UK 5% 2028' }));
+  expect(view().summary).toMatchObject({ disposals: 1, gains: 9_000 });
 });
 
 it.each(['TN25', 'TN28', 'T26', 'TR30', 'TG34', 'TN28.L', 'LSE:TG34'])('the ticker %s is a gilt’s, in sterling', async (symbol) => {
@@ -120,6 +134,20 @@ it.each<[string, Partial<Trade>]>([
   ['a US Treasury with no ISIN', { symbol: 'UST9', name: 'US Treasury 4.25% 2029' }],
   ['a Treasury Note', { name: 'Treasury Note 4.25% 15/11/2034' }],
   ['a Treasury Bond', { name: 'Treasury Bond 1.1% 15/05/2029' }],
+  ['a Treasury-Bond', { name: 'Treasury-Bond 4.5% 15/02/2036' }],
+  ['a Treas. Bond', { name: 'Treas. Bond 4.25% 2034' }],
+  ['a Treasury (Bond)', { name: 'Treasury (Bond) 4.25% 2034' }],
+  ['a Treasury 4.5% Bond', { name: 'Treasury 4.5% Bond 15/02/2036' }],
+  ['a bond of the Treasury', { name: 'BDS TREASURY 4.5% 15/02/2036' }],
+  ['a Treasury with a dollar sign', { name: 'TREASURY $ 4.25% 2034' }],
+  ['a Treasury with a euro sign', { name: 'Treasury 4.25% 2029 €' }],
+  ['a dollar sign beside a UK ISIN', { isin: 'GB00EXAMPLE5', name: 'Treasury $ 4.25% 2034' }],
+  ['a UK bond with no ISIN', { name: 'UK 0.125% 31/01/28' }],
+  ['a UK bond with another country’s ISIN', { isin: 'IE00EXAMPLE5', name: 'UK 0.125% 31/01/28' }],
+  ['a UK company’s bond', { isin: 'GB00EXAMPLE5', name: 'UK Example Homes 5% 2028' }],
+  ['a UK loan stock', { isin: 'GB00EXAMPLE5', name: 'UK 8% Loan Stock 2028' }],
+  ['a UK bond with no year', { isin: 'GB00EXAMPLE5', name: 'UK 0.125%' }],
+  ['a UK Treasury Bond with another country’s ISIN', { isin: 'US00EXAMPLE5', name: 'UK Treasury Bond 4.25% 2027' }],
   ['a Treasury Bill', { name: 'UK Treasury Bill 4.25% 15/05/2026' }],
   ['a Treasury priced in dollars', { name: 'Treasury 4.25% 2029', priceCurrency: 'USD' }],
   ['a ticker like a gilt’s priced in dollars', { symbol: 'TN28', priceCurrency: 'USD' }],
@@ -163,13 +191,21 @@ it('a fuller name that says it is American does make one taxed, when no ISIN say
 
 it.each<[string, Partial<Trade>]>([
   ['an index-linked one', { isin: 'GB00EXAMPLE4', name: 'TREASURY 1.125% INDEX-LKD 2037' }],
-  ['one named like a fund', { isin: 'GB00EXAMPLE4', name: 'Example Gilt Index Fund' }],
-  ['one with another country’s code', { isin: 'US00EXAMPLE5', name: 'Example Stock' }],
   ['one priced in dollars', { isin: 'GB00EXAMPLE4', name: 'Example Stock', priceCurrency: 'USD' }],
-])('a kind of gilt you gave stands whatever else is said: %s', async (_, share) => {
+])('a kind of gilt you gave stands whatever else its name or price says: %s', async (_, share) => {
   await bothWays(share);
   await store.setInstruments([instrument({ id: 'mine', name: 'My gilt', isin: share.isin, type: 'gilt' }), instrument({ id: 'again', name: 'My gilt', isin: share.isin, type: 'bond' })], 'test');
   expect(view().summary).toMatchObject({ disposals: 0, gains: 0 });
+});
+
+it.each<[string, Partial<Trade>]>([
+  ['another country’s code', { isin: 'IE00EXAMPLE5', name: 'Example Stock' }],
+  ['a fund’s name', { isin: 'GB00EXAMPLE5', name: 'Example UK Gilt UCITS ETF' }],
+  ['both', { isin: 'IE00EXAMPLE5', name: 'Example UK Gilt UCITS ETF' }],
+])('the kind “gilt” is not believed against %s', async (_, share) => {
+  await bothWays(share);
+  await store.setInstruments([instrument({ id: 'found', name: share.name!, isin: share.isin, type: 'gilt' })], 'test');
+  expect(view()).toMatchObject({ summary: { disposals: 1, gains: 9_000 }, exempt: [] });
 });
 
 it.each<[string, Partial<Trade>]>([
