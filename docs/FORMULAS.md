@@ -2541,7 +2541,9 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   tax to the penny, rounded down;
 - reducers: Marriage Allowance received (20% of it), and a transfer, apply only while no income is
   taxed above the basic rate (a Scottish taxpayer: above the intermediate rate), interest within the
-  savings allowance apart, and no dividend allowance sits above the basic rate limit; then Foreign
+  savings allowance apart, and no dividend allowance sits above the basic rate limit. Just over that
+  limit the personal allowance covers dividends of up to £1,260 where that is enough: £50,000 of pay,
+  £500 of interest and £200 of dividends is £7,526, less £252, not £7,486 with no claim; then Foreign
   Tax Credit Relief source by source (HS263): each the lower of its foreign tax and the UK tax on it,
   taken off the top of what is still counted (income tax after reducers, with the HICBC), in the
   order that gives most;

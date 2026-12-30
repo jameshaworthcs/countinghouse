@@ -269,6 +269,8 @@ interface Allocated {
   paNs: number;
   paSv: number;
   paDv: number;
+  /** The least tax of the ways that leave no income above the basic rate: what a Marriage Allowance claim needs. Null when none does. */
+  withinBasic?: Allocated | null;
 }
 
 /**
@@ -294,7 +296,10 @@ function allocateOtherFirst(ty: TaxYear, scottish: boolean, ns: number, sv: numb
     const paDv = rest - paPr - paSv;
     return { parts: incomeTaxOn(ty, scottish, ns - paOther - paPr, sv - paSv, dv - paDv, extension, psa, property - paPr), paNs: paOther + paPr, paSv, paDv };
   };
-  if (rest <= 0) return at0(0, 0);
+  if (rest <= 0) {
+    const only = at0(0, 0);
+    return { ...only, withinBasic: only.parts.aboveBasic ? null : only };
+  }
   // Some allowance is left over, so the other income is all covered: only these three kinds are taxed.
   const taxed = property + sv + dv - rest;
   const da = minor(p.dividendAllowance);
@@ -305,20 +310,23 @@ function allocateOtherFirst(ty: TaxYear, scottish: boolean, ns: number, sv: numb
   const svLines = [0, sv, clamp0(sv - rest), psa];
   const bothLines = [taxed, taxed - dv, taxed - da, srb, srb + psa, ...limits, ...limits.map((l) => l - da)];
   let best: Allocated | null = null;
+  let withinBasic: Allocated | null = null;
   const attempt = (pr: number, sav: number) => {
     const paPr = property - pr;
     const paSv = sv - sav;
     const paDv = rest - paPr - paSv;
     if (pr < 0 || sav < 0 || paPr < 0 || paSv < 0 || paDv < 0 || paDv > dv) return;
     const a = at0(paPr, paSv);
-    if (!best || a.parts.tax < best.parts.tax || (a.parts.tax === best.parts.tax && (a.paNs > best.paNs || (a.paNs === best.paNs && a.paSv > best.paSv)))) best = a;
+    const first = (b: Allocated | null) => !b || a.parts.tax < b.parts.tax || (a.parts.tax === b.parts.tax && (a.paNs > b.paNs || (a.paNs === b.paNs && a.paSv > b.paSv)));
+    if (first(best)) best = a;
+    if (!a.parts.aboveBasic && first(withinBasic)) withinBasic = a;
   };
   for (const pr of prLines) {
     for (const sav of svLines) attempt(pr, sav);
     for (const both of bothLines) attempt(pr, both - pr);
   }
   for (const sav of svLines) for (const both of bothLines) attempt(both - sav, sav);
-  return best!;
+  return { ...best!, withinBasic };
 }
 
 /**
@@ -341,12 +349,13 @@ function allocateFreely(ty: TaxYear, scottish: boolean, ns: number, sv: number, 
     const a = ns - k;
     if (a > nsMin && a < nsMax) nsPoints.add(a);
   }
-  // Points where the allowance left for savings and dividends lands exactly on their 0% bands (e.g. paSv = sv - psa).
-  for (const r of [sv, sv - psa, dv, dv - da, sv + dv - da, sv - psa + dv - da]) {
+  // Points where the allowance left for savings and dividends lands exactly on their 0% bands (e.g. paSv = sv - psa), or covers the dividends.
+  for (const r of [sv, sv - psa, dv, dv - da, sv + dv - da, sv - psa + dv - da, sv - psa + dv]) {
     const a = used - r;
     if (a > nsMin && a < nsMax) nsPoints.add(a);
   }
   let best: Allocated | null = null;
+  let withinBasic: Allocated | null = null;
   for (const paNs of nsPoints) {
     const rest = used - paNs;
     const nsTaxable = ns - paNs;
@@ -362,10 +371,13 @@ function allocateFreely(ty: TaxYear, scottish: boolean, ns: number, sv: number, 
     for (const paSv of svPoints) {
       const paDv = rest - paSv;
       const parts = incomeTaxOn(ty, scottish, nsTaxable, sv - paSv, dv - paDv, extension, psa);
-      if (!best || parts.tax < best.parts.tax || (parts.tax === best.parts.tax && paNs > best.paNs)) best = { parts, paNs, paSv, paDv };
+      const a = { parts, paNs, paSv, paDv };
+      const first = (b: Allocated | null) => !b || parts.tax < b.parts.tax || (parts.tax === b.parts.tax && paNs > b.paNs);
+      if (first(best)) best = a;
+      if (!parts.aboveBasic && first(withinBasic)) withinBasic = a;
     }
   }
-  return best!;
+  return { ...best!, withinBasic };
 }
 
 interface Core {
@@ -409,16 +421,21 @@ function core(input: TaxCalcInput): Core {
   };
   let r = run(input.marriageAllowance === 'transferred' ? clamp0(fullPa - minor(p.marriageAllowance)) : fullPa);
   let maRefused = false;
-  // Transferring it: only while you would pay no tax above the basic rate after it (c4.76c).
-  if (input.marriageAllowance === 'transferred' && r.alloc.parts.aboveBasic) {
+  // Only while no tax is above the basic rate (c4.76c). Just over the limit, the allowance can cover the dividends so
+  // that only interest within the savings allowance is above it (c5.52d), when they are no more than what is transferred.
+  const within = (a: Allocated): Allocated | null => (!a.parts.aboveBasic ? a : a.withinBasic && a.withinBasic.paDv <= minor(p.marriageAllowance) ? a.withinBasic : null);
+  if (input.marriageAllowance === 'transferred' && !within(r.alloc)) {
     maRefused = true;
     r = run(fullPa);
   }
   let afterMa = r.alloc.parts.tax;
   let maLine: CalcLine | null = null;
   if (input.marriageAllowance === 'received') {
-    if (r.alloc.parts.aboveBasic) maRefused = true;
+    const alloc = within(r.alloc);
+    if (!alloc) maRefused = true;
     else {
+      r = { ...r, alloc };
+      afterMa = alloc.parts.tax;
       const reducer = Math.min(afterMa, at(minor(p.marriageAllowance), p.incomeTaxRates.basic));
       if (reducer > 0) maLine = { id: 'marriage-allowance', label: 'Marriage Allowance received', amount: p.marriageAllowance, rate: p.incomeTaxRates.basic, tax: -major(reducer) };
       afterMa -= reducer;
