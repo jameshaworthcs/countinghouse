@@ -1681,7 +1681,8 @@ sent and paid):
   (`requiresNotice`). This includes dividends over the dividend allowance, side income over the
   trading allowance, the year's rent
   (`rental_income` figures together) over the property allowance, or savings interest over £10,000
-  before allowances. Interest up to £10,000, even above the savings allowance, usually goes through
+  before allowances. Interest still to check counts towards that £10,000 here, at what it comes to in
+  pounds, and the alert says so. Interest up to £10,000, even above the savings allowance, usually goes through
   your tax code or a tax calculation and gives no registration alert. Nor does
   higher-rate relief, which you can claim for four years, or Child Benefit, whose charge depends on
   a partner's income the app does not know. For a reason that needs notice, the alert starts 60 days

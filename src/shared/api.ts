@@ -588,7 +588,7 @@ export interface SelfAssessmentResponse {
   checklist: { id: string; done: boolean; label: string; detail?: string }[];
   /** The year's return box by box, for a year with forms in the catalogue (2025/26 on). */
   taxReturn: TaxReturnView | null;
-  /** Hints that you may need to file. `requiresNotice`: HMRC must be told by the year's notice date (dividends over the allowance, side income over the trading allowance), not a hint it usually sorts out itself. */
+  /** Hints that you may need to file. `requiresNotice`: HMRC must be told by the year's notice date (dividends over the allowance, side income over the trading allowance, savings interest that is or could be over the return threshold), not a hint it usually sorts out itself. */
   mayNeedToFile: { reason: string; detail: string; requiresNotice: boolean }[];
 }
 

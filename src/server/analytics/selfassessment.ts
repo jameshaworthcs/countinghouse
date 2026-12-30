@@ -450,7 +450,12 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   }
   // Documents in none of that: with them it could be over.
   const couldPass = (list: Unplaced[], counted: number, allowance: number) => list.length > 0 && (list.some((u) => u.noRate) || toMinor(counted) + mySumFiguresGbp(store, list.map((u) => u.figure)) > toMinor(allowance));
-  if (couldPass(interestUnsure, allow.savings.interest, allow.savings.allowance)) mayNeedToFile.push({ reason: 'Interest to check', detail: interestUnsure.map(unplacedText).join(' '), requiresNotice: false });
+  // Over the limit only with them: said here, as the reason above is for what is counted. No allowance matters to it.
+  const interestCouldNeedReturn = allow.savings.interest <= params.savingsReturnThreshold && toMinor(allow.savings.interest) + mySumFiguresGbp(store, interestUnsure.map((u) => u.figure)) > toMinor(params.savingsReturnThreshold);
+  if (interestCouldNeedReturn || couldPass(interestUnsure, allow.savings.interest, allow.savings.allowance)) {
+    const filing = `With ${interestUnsure.length === 1 ? 'it' : 'them'}, your savings interest could be over ${formatMoney(params.savingsReturnThreshold, { decimals: 0 })} before allowances, which you must report on a Self Assessment return. If it is and you do not usually send one, register by ${formatDate(untaxedIncomeNoticeBy(ty))}.`;
+    mayNeedToFile.push({ reason: 'Interest to check', detail: [...interestUnsure.map(unplacedText), ...(interestCouldNeedReturn ? [filing] : [])].join(' '), requiresNotice: interestCouldNeedReturn });
+  }
   if (couldPass(dividendsUnsure, allow.dividends.amount, allow.dividends.allowance)) mayNeedToFile.push({ reason: 'Dividends to check', detail: dividendsUnsure.map(unplacedText).join(' '), requiresNotice: true });
   // Pay from abroad with no document: no less to tell HMRC of once it has an exchange rate (below, without one).
   const income = incomeRecords(store, ty);
