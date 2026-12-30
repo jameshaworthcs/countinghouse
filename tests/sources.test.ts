@@ -329,8 +329,32 @@ describe('a pension forecast with no balance', () => {
     expect(seen()).toEqual({ annual: 11800, source: 'forecast', basis: 'Your forecast recorded on 2026-09-30 (in today\'s money)', startsOn: '2058-06-01' });
     await hmrc(12100, '2026-10-01');
     expect(seen()).toMatchObject({ annual: 12100, startsOn: '2058-06-01', hmrc: { asOf: '2026-10-01' } });
-    await typed(11900, '2026-10-02');
-    expect(seen()).toMatchObject({ annual: 11900, startsOn: '2058-03-01' });
+    // Typed days later, the income is still paid from when HMRC says, not the timetable's 1 March 2058.
+    await typed(11900, '2026-10-06');
+    expect(seen()).toEqual({ annual: 11900, source: 'forecast', basis: 'Your forecast recorded on 2026-10-06 (in today\'s money)', startsOn: '2058-06-01' });
+  });
+
+  it('an income you typed starts when HMRC last said, or by the timetable when it has not', async () => {
+    await store.setProfile({ ...store.profile, dateOfBirth: '1990-03-01' });
+    await store.setAccounts([account('state', 'state_pension', 'State Pension', { includeInNetWorth: false })]);
+    const hmrc = async (asOf: string, payableFrom?: string) => {
+      const forecast = { type: 'state-pension-forecast' as const, asOf, weekly: 230.25, annual: 12006.75, ...(payableFrom ? { payableFrom } : {}) };
+      await store.upsertRecords('hmrc', [{ ...forecast, id: hmrcId(forecast), accountId: 'state', source: {}, createdAt: stamp }], 'test: HMRC forecast');
+    };
+    const typed = (annualIncome: number, date: string) =>
+      store.addBalances([{ id: `bal_${String(n++).padStart(16, '0')}`, accountId: 'state', date, balance: 0, annualIncome, currency: 'GBP', kind: 'manual', dateSource: 'manual', source: {}, createdAt: stamp }], 'test: typed');
+    const seen = () => investments(store, new BalanceEngine(store)).retirement.statePension;
+    await typed(11700, '2026-09-01');
+    expect(seen()).toMatchObject({ annual: 11700, startsOn: '2058-03-01' });
+    // A forecast with no start in it says nothing of when.
+    await hmrc('2026-09-10');
+    await typed(11800, '2026-09-20');
+    expect(seen()).toMatchObject({ annual: 11800, startsOn: '2058-03-01' });
+    await hmrc('2026-09-30', '2058-06-01');
+    await hmrc('2026-10-01', '2063-03-01');
+    await typed(15400, '2026-10-20');
+    expect(seen()).toMatchObject({ annual: 15400, startsOn: '2063-03-01' });
+    expect(seen()).not.toHaveProperty('hmrc');
   });
 });
 
