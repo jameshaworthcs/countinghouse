@@ -358,6 +358,29 @@ describe('what a share changes, and what it does not', () => {
     expect(seen()).toMatchObject({ box: { value: 1000 }, blocks: false });
   });
 
+  it('a statement from a provider you added is its one general account’s, as from one in the list: its dividends count once', async () => {
+    const statement = (payer: string) => fig('dividends_paid', 2000, { label: 'Dividends', payer, periodStart: '2025-04-06', periodEnd: '2026-04-05' });
+    const at = async (institution: { id: string; name: string }, payer: string, extra: Partial<Account> = {}, others: Account[] = []) => {
+      const s = await open();
+      await s.setInstitutions([{ ...institution, kind: 'investment_platform' }]);
+      await s.setAccounts([acct('broker', 'gia', { institutionId: institution.id, ...extra }), ...others]);
+      await s.addTransactions([tx('broker', '2025-09-01', 2000, { category: 'investment-income', description: 'DIVIDEND EXAMPLE PLC' })], 'test');
+      await s.addFigures([statement(payer)], 'test');
+      const box = taxReturn(s, '2025/26', undefined, '2026-11-25')!.pages.flatMap((p) => p.boxes).find((b) => b.key === 'TR3:4')!;
+      return [dividendsOf(s, parseTaxYear('2025/26')!).minor, allowances(s, '2025/26', NOW).dividends.amount, box.value];
+    };
+    const mine = { id: 'my-broker', name: 'My Broker' };
+    expect(await at({ id: 'vanguard', name: 'Vanguard' }, 'Vanguard')).toEqual([200_000, 2000, 2000]);
+    for (const payer of ['My Broker', 'MY BROKER LTD']) expect(await at(mine, payer), payer).toEqual([200_000, 2000, 2000]);
+    // The whole name of one you added comes before a name in the list that is part of it.
+    expect(await at({ id: 'vanguard-friends-broker', name: 'Vanguard Friends Broker' }, 'Vanguard Friends Broker')).toEqual([200_000, 2000, 2000]);
+    // Your share of a joint one, once.
+    expect(await at(mine, 'My Broker', { ownershipShare: 0.5 })).toEqual([100_000, 1000, 1000]);
+    // Nothing says which of two it is for, nor that another provider's is this one's.
+    expect((await at(mine, 'My Broker', {}, [acct('second', 'gia', { institutionId: 'my-broker' })]))[0]).toBe(400_000);
+    expect((await at(mine, 'Other Broker'))[0]).toBe(400_000);
+  });
+
   it('nor is one surer in a currency with no rate, counted at what it paid into an account in pounds', async () => {
     await store.setInstitutions([{ id: 'example-broker', name: 'Example Broker', kind: 'investment_platform' }]);
     await store.setAccounts([acct('joint-broker', 'gia', { ownershipShare: 0.5, institutionId: 'example-broker' }), acct('mine', 'gia', { institutionId: 'example-broker' }), acct('everyday', 'current')]);
