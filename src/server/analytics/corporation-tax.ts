@@ -22,7 +22,7 @@ import { costOn, coverParts } from '../../shared/period-end';
 import type { Company } from '../../shared/schema';
 import { AIA_LIMITS, ct600Due, s455Rate, ctPaymentDue, ctRatesFor, financialYearOf, FIRST_YEAR_ALLOWANCES, FLEXIBLE_LOSSES_FROM, LOSS_DEDUCTIONS_ALLOWANCE, PRE_TRADING_YEARS, ruleOn, SMALL_POOLS_LIMIT, WDA_RATES } from '../../shared/uk';
 import type { BalanceEngine } from './balances';
-import { companyLedger, type Ledger, type LedgerSource } from './ledger';
+import { companyLedger, openingJournalIds, type Ledger, type LedgerSource } from './ledger';
 import { accountsPeriods, periodAccounts } from './period-accounts';
 
 export interface CtInput {
@@ -118,6 +118,7 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
   const offered = accountsPeriods(company, today);
   const latestEnd = [offered[0]?.end, ...periods.map((p) => p.periodOfAccount.end), today].filter((d): d is ISODate => Boolean(d)).sort().at(-1)!;
   const ledger = given ?? companyLedger(src, company.id, { until: latestEnd });
+  const opening = openingJournalIds(src, company.id);
   const first = books.ledgerFrom ?? books.incorporatedOn;
   const trade = books.tradeStartedOn ?? undefined;
   const trading = (d: ISODate) => trade !== undefined && d >= trade;
@@ -751,7 +752,11 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
    * the period was owed at its end.
    */
   function s455Of(c: CtPeriod): NonNullable<CtComputationView['s455']> | undefined {
-    const postings = ledger.postings.filter((p) => p.ledger === 'directors-loan').sort((a, b) => a.date.localeCompare(b.date) || b.amount - a.amount);
+    // Opening balances belong before the first advance, even on a journal dated on the first day.
+    const postings = ledger.postings
+      .filter((p) => p.ledger === 'directors-loan')
+      .map((p) => (p.source.kind === 'journal' && opening.has(p.source.id) && p.date >= first ? { ...p, date: addDays(first, -1) } : p))
+      .sort((a, b) => a.date.localeCompare(b.date) || b.amount - a.amount);
     const lots: { date: ISODate; amount: number; repaid: number }[] = [];
     let balance = 0;
     const cutoff = monthsAfter(c.end, 9);

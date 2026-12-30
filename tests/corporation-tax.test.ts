@@ -630,6 +630,14 @@ describe('after review', () => {
     expect(v.tax.parts.map((p) => [p.band, p.upper])).toEqual([['marginal', mulDivRound(25_000_000, 91, 366)], ['marginal', mulDivRound(25_000_000, 275, 365 * 2)]]);
   });
 
+  it('repays the opening loan first without charging it again on the first day of the books', () => {
+    const opening: Journal = { id: 'jnl_00000000ab03', companyId: CO, date: '2024-01-01', memo: 'Opening balances', lines: [{ ledger: 'directors-loan', amount: 2_000 }, { ledger: 'retained-earnings', amount: -2_000 }], opening: true, createdBy: 'owner', createdAt: stamp, updatedAt: stamp };
+    const rows = [...YEAR, bank('2024-06-01', -1_000, 'LOAN', coded('directors-loan')), bank('2025-02-01', 500, 'REPAYMENT', coded('directors-loan'))];
+    const v = ct(rows, { closeInvestmentHolding: false, ledgerFrom: '2024-01-01', taxBroughtForward: {} }, { period: '2024-12-31', journals: [opening] }).computation!;
+    expect(v.s455).toMatchObject({ owedAtEnd: 300_000, outstanding: 100_000, relief: 0, tax: 33_750 });
+    expect(boxes(v)[480]).toBe(33_750);
+  });
+
   it('works out s455 tax on what was lent in the period and owed at its end, less relief for repayments (box 480)', () => {
     const rows = [...YEAR, bank('2024-06-01', -2_000, 'TO J BLOGGS', coded('directors-loan')), bank('2025-02-01', 500, 'FROM J BLOGGS', coded('directors-loan'))];
     const v = ct(rows, { closeInvestmentHolding: false }, { period: '2024-12-31', statements: ['2024-12-31', '2025-12-31', '2026-06-29'] }).computation!;

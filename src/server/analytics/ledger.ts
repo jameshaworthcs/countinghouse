@@ -53,6 +53,9 @@ export interface Ledger {
   periods: BooksPeriod[];
 }
 
+/** Journals bringing balances into these books, whatever day they were entered on. */
+export const openingJournalIds = (src: LedgerSource, companyId: string) => new Set(src.companyJournals(companyId).filter((j) => j.opening).map((j) => j.id));
+
 const brief = (t: Transaction) => t.payee ?? t.description;
 
 /**
@@ -391,7 +394,7 @@ type Post = (source: LedgerPosting['source'], date: ISODate, ledger: string, min
 function periodEnd(src: LedgerSource, companyId: string, books: CompanyBooks, postings: readonly LedgerPosting[], post: Post, checks: LedgerCheck[], later?: ISODate): { assets: FixedAsset[]; periods: BooksPeriod[] } {
   const snapshot = [...postings];
   const first = books.ledgerFrom ?? books.incorporatedOn;
-  const opening = new Set(src.companyJournals(companyId).filter((j) => j.opening).map((j) => j.id));
+  const opening = openingJournalIds(src, companyId);
   const convention = books.depreciationMonths ?? 'acquisition';
   const policies = [...(books.policies ?? [])].sort((a, b) => (a.effectiveFrom ?? '').localeCompare(b.effectiveFrom ?? ''));
   /** An asset's life over time: its own, or each policy for its class in force from the day it counts from, then each taking effect later. */
