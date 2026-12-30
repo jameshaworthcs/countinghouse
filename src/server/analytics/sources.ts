@@ -13,8 +13,8 @@
 //      total, wins over a sum of payslips.
 
 import { diffDays, formatDate, type ISODate } from '../../shared/dates';
-import { fromMinor, toMinor } from '../../shared/money';
-import type { Figure, FigureKind, HmrcRecord, PayslipRecord } from '../../shared/schema';
+import { formatMoney, fromMinor, toMinor } from '../../shared/money';
+import type { Figure, FigureKind, HmrcRecord, PayslipRecord, ReturnEntry } from '../../shared/schema';
 import type { TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
 import { matchEmployment } from '../employments';
@@ -164,6 +164,10 @@ export interface EmployerYear {
   key: string;
   /** The job (employments.json), when the figures are under one. */
   employmentId?: string;
+  /** The keys its figures have, or had, while under no job: its names' and PAYE references' (`jobEntries`). */
+  before?: string[];
+  /** Benefits in kind it gave, each on one job's page at most. */
+  benefits?: Figure[];
   /** The day the job ended, when HMRC or you say it has. */
   endedOn?: string;
   /** The employer's name: its P60's, else the name its figures use most. */
@@ -263,7 +267,8 @@ export function chooseSource(store: Store, candidates: PaySource[]): PaySource |
 
 /**
  * Every job's tax year in `ty`, with the source of each figure that counts. A job is its figures'
- * `employmentId`; figures under none are grouped by name and PAYE reference (`Employers`). A payslip in
+ * `employmentId`; figures under none are grouped by name and PAYE reference (`Employers`), and go with the
+ * one job of yours they name when it has figures of its own in the year. A payslip in
  * full under none goes with its own figures, else with the job of yours it names, else by its name.
  */
 export function employerYears(store: Store, ty: TaxYear, kinds: readonly PayKind[] = PAY_KINDS): EmployerYear[] {
@@ -272,8 +277,21 @@ export function employerYears(store: Store, ty: TaxYear, kinds: readonly PayKind
   const slips = store.payslips.filter((p) => p.taxYear === ty.label).sort((a, b) => a.payDate.localeCompare(b.payDate) || a.id.localeCompare(b.id));
   const ofRecord = (r: { employer?: string | undefined; payeReference?: string | undefined }) => ({ payer: r.employer, payerReference: r.payeReference });
   const employers = new Employers([...figures.filter((f) => !f.employmentId), ...[...payments, ...slips].filter((r) => !r.employmentId).map(ofRecord)]);
-  const keyOf = (f: Figure) => (f.employmentId ? `job:${f.employmentId}` : `name:${employers.keyOf(f)}`);
-  const keyOfRecord = (r: Parameters<typeof ofRecord>[0] & { employmentId?: string | undefined }) => (r.employmentId ? `job:${r.employmentId}` : `name:${employers.keyOf(ofRecord(r))}`);
+  // Figures under no job (typed in Settings, say) are a job's when they name it and it has its own in the year:
+  // as a second employer they would count its pay twice. A name two jobs share, or one that goes with another
+  // PAYE reference than the job's, is nobody's.
+  const inJobs = new Set([...figures, ...payments, ...slips].flatMap((r) => r.employmentId ?? []));
+  const jobsNamed = new Map<string, Set<string>>();
+  for (const who of [...figures, ...payments.map((r) => ({ ...r, ...ofRecord(r) }))]) {
+    if (who.employmentId) continue;
+    const job = matchEmployment(store.employments, { employer: who.payer ?? '', payeReference: who.payerReference })?.employment;
+    const key = employers.keyOf(who);
+    const ref = employers.referenceOf(key);
+    if (job && inJobs.has(job.id) && !(ref && job.payeReference && ref !== job.payeReference)) (jobsNamed.get(key) ?? jobsNamed.set(key, new Set()).get(key)!).add(job.id);
+  }
+  const placed = (key: string) => (jobsNamed.get(key)?.size === 1 ? `job:${[...jobsNamed.get(key)!][0]!}` : `name:${key}`);
+  const keyOf = (f: Figure) => (f.employmentId ? `job:${f.employmentId}` : placed(employers.keyOf(f)));
+  const keyOfRecord = (r: Parameters<typeof ofRecord>[0] & { employmentId?: string | undefined }) => (r.employmentId ? `job:${r.employmentId}` : placed(employers.keyOf(ofRecord(r))));
   const keyOfSlip = (p: PayslipRecord) => {
     const own = p.employmentId ? undefined : figures.find((f) => payslipOf(store, [f]) === p);
     const job = p.employmentId ?? (own ? own.employmentId : matchEmployment(store.employments, p)?.employment.id);
@@ -313,10 +331,33 @@ export function employerYears(store: Store, ty: TaxYear, kinds: readonly PayKind
     const named = [...new Set([...(job ? [job.employer, ...job.aliases] : []), ...g.figures.flatMap((f) => (f.payer ? [f.payer] : [])), ...g.payments.flatMap((r) => (r.employer ? [r.employer] : []))])];
     const yearName = job?.employer ?? (chosen.gross_pay?.kind === 'year' || chosen.gross_pay?.kind === 'yours' ? chosen.gross_pay.figures.find((f) => f.payer)?.payer : undefined) ?? (key.startsWith('name:') ? employers.namesOf(key.slice(5))[0] : undefined) ?? named[0] ?? '';
     const ref = job?.payeReference ?? (key.startsWith('name:') ? employers.referenceOf(key.slice(5)) : undefined);
-    out.push({ key, ...(employmentId ? { employmentId } : {}), ...(endedOn ? { endedOn } : {}), payer: yearName, names: named, ...(ref ? { payeReference: ref } : {}), chosen, sources, ...(postgraduateLoan ? { postgraduateLoan } : {}), ...(loansTogether ? { loansTogether } : {}) });
+    const refs = [job?.payeReference, ...g.figures.map((f) => f.payerReference), ...g.payments.map((r) => r.payeReference)].flatMap((r) => payeReference(r) ?? []);
+    const before = employmentId ? [...new Set([...named.flatMap((name) => (payerKey(name) ? [`name:n:${payerKey(name)}`] : [])), ...refs.map((r) => `name:r:${r}`)])] : [];
+    out.push({ key, ...(employmentId ? { employmentId } : {}), ...(before.length ? { before } : {}), ...(endedOn ? { endedOn } : {}), payer: yearName, names: named, ...(ref ? { payeReference: ref } : {}), chosen, sources, ...(postgraduateLoan ? { postgraduateLoan } : {}), ...(loansTogether ? { loansTogether } : {}) });
+  }
+  // Benefits in kind go where pay under the same name or PAYE reference does; else to the one job they name.
+  const benefits = benefitsIn(store, ty);
+  const unlinked = [...figures.map((f) => ({ f, who: f, key: keyOf(f) })), ...payments.map((r) => ({ f: r, who: ofRecord(r), key: keyOfRecord(r) })), ...slips.map((p) => ({ f: p, who: ofRecord(p), key: keyOfSlip(p) }))].filter((x) => !x.f.employmentId);
+  const together = benefits.length ? new Employers([...unlinked.map((x) => x.who), ...benefits.filter((f) => !f.employmentId)]) : undefined;
+  for (const f of benefits) {
+    const root = together!.keyOf(f);
+    const ref = together!.referenceOf(root);
+    const only = (list: EmployerYear[]) => (list.length === 1 ? list[0] : undefined);
+    const jobs = out.filter((y) => y.employmentId && !(ref && y.payeReference && y.payeReference !== ref));
+    const paid = new Set(root ? unlinked.filter((x) => together!.keyOf(x.who) === root).map((x) => x.key) : []);
+    const named = matchEmployment(store.employments, { employer: f.payer ?? '', payeReference: f.payerReference })?.employment.id;
+    const page = f.employmentId
+      ? out.find((y) => y.employmentId === f.employmentId)
+      : paid.size
+        ? only(out.filter((y) => paid.has(y.key)))
+        : (jobs.find((y) => y.employmentId === named) ?? only(jobs.filter((y) => y.before?.some((k) => k === `name:n:${payerKey(f.payer)}` || k === `name:r:${ref}`))));
+    if (page) (page.benefits ??= []).push(f);
   }
   return out.sort((a, b) => a.payer.localeCompare(b.payer));
 }
+
+/** The year's benefits in kind, whoever gave them. */
+export const benefitsIn = (store: Pick<Store, 'figures'>, ty: TaxYear): Figure[] => store.figures.filter((f) => f.kind === 'benefit_in_kind' && figureInYear(f, ty));
 
 /**
  * Each employer's pay (or tax, or another payroll figure) for a tax year, from the one source that
@@ -329,4 +370,60 @@ export function payByEmployer(store: Store, ty: TaxYear, kind: PayKind = 'gross_
       const source = e.chosen[kind]!;
       return { key: e.key, ...(e.employmentId ? { employmentId: e.employmentId } : {}), payer: e.payer, names: e.names, ...(e.payeReference ? { payeReference: e.payeReference } : {}), source, final: source.final, figures: source.figures, amount: source.amount, others: (e.sources[kind] ?? []).slice(1) };
     });
+}
+
+type Entries = Record<string, ReturnEntry>;
+const pageOf = (key: string) => `SA102:${jobSlug(key)}`;
+
+/** The Employment pages whose answers are a job's now: those its figures had under its names, that no other job has or could have had. */
+const pagesBefore = (years: readonly EmployerYear[], job: EmployerYear): string[] =>
+  [...new Set((job.before ?? []).map(pageOf))].filter((page) => !years.some((y) => pageOf(y.key) === page || (y !== job && y.before?.some((k) => pageOf(k) === page))));
+
+/** The other keys in returns.json a box's answer is under, on the pages its job had before: yours there replaces them. */
+export function entryKeysBefore(store: Store, ty: TaxYear, key: string): string[] {
+  const years = employerYears(store, ty);
+  const job = years.find((y) => key.startsWith(`${pageOf(y.key)}:`));
+  return job ? pagesBefore(years, job).map((page) => `${page}${key.slice(pageOf(job.key).length)}`) : [];
+}
+
+/**
+ * Your answers on a year's return, those on an Employment page a job had before moved to the page it has now
+ * (FORMULAS.md §11). Two that differ are one, the later, but never a nil over an answer that is something; and a
+ * nil for pay or tax does not hide the year's figure that came under no job, since it was for a second page of it.
+ * `doubts`: by box, what to check where that chose for you. Nothing stored changes.
+ */
+export function jobEntries(store: Store, ty: TaxYear, given: Entries, years: readonly EmployerYear[] = employerYears(store, ty)): { entries: Entries; doubts: Map<string, string> } {
+  const entries = { ...given };
+  const doubts = new Map<string, string>();
+  const isNil = (e: ReturnEntry) => e.value === null || e.value === 0;
+  const said = ({ value: v }: ReturnEntry) => (v === null ? 'None' : v === true ? 'Yes' : v === false ? 'No' : typeof v === 'number' ? formatMoney(v) : v);
+  for (const job of years) {
+    const page = pageOf(job.key);
+    for (const old of pagesBefore(years, job)) {
+      for (const [key, theirs] of Object.entries(entries)) {
+        if (!key.startsWith(`${old}:`)) continue;
+        const to = `${page}${key.slice(old.length)}`;
+        const ours = entries[to];
+        delete entries[key];
+        if (!ours) entries[to] = theirs;
+        else if (ours.value !== theirs.value) {
+          const keep = isNil(ours) !== isNil(theirs) ? (isNil(ours) ? theirs : ours) : theirs.updatedAt > ours.updatedAt ? theirs : ours;
+          entries[to] = keep;
+          // Words you typed, and a share of a company, are not repeated: only amounts are hidden in privacy mode.
+          const quoted = [ours, theirs].every((e) => typeof e.value !== 'string') && !to.endsWith(':7.4');
+          doubts.set(to, `This job had two pages, ${quoted ? `where you gave ${said(theirs)} and ${said(ours)}: ${said(keep)} is used` : 'with different answers here: one is used'}. Give the right one to settle it.`);
+        }
+      }
+    }
+    for (const [box, kind] of [['1', 'gross_pay'], ['2', 'tax_deducted']] as const) {
+      const key = `${page}:${box}`;
+      const e = entries[key];
+      const whole = job.chosen[kind];
+      // Only a figure for the year that came under no job, so had a page of its own.
+      if (!job.employmentId || !e || !isNil(e) || (whole?.kind !== 'yours' && whole?.kind !== 'year') || !whole.amount || whole.figures.some((f) => f.employmentId)) continue;
+      delete entries[key];
+      doubts.set(key, `You gave ${said(e)} here, but ${whole.kind === 'yours' ? 'your figure' : 'the document'} for the year in Settings → Tax documents is ${formatMoney(whole.amount)}, which counts: this job had two pages. Clear your answer to settle it, or correct the figure in Settings.`);
+    }
+  }
+  return { entries, doubts };
 }

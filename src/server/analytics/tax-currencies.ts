@@ -15,7 +15,7 @@ import { dividendsOf, giftAid, incomeRecords, interestBox, interestOf, type Reco
 import { dividendBoxes, foreignDividends, type TaxTaken } from './foreign-dividends';
 import { FX_RULES, fxBookOf, mergeRates, ratesUsed, unconverted, type RateUsed } from './fx';
 import { childBenefitOf } from './child-benefit';
-import { employerYears, isPayslipFigure, jobSlug } from './sources';
+import { employerYears, isPayslipFigure, jobEntries, jobSlug } from './sources';
 
 /** What a thing is to a return: income, sales of investments, or a figure that is neither (tax taken off, a relief, a loss). */
 export type CurrencyGroup = 'income' | 'sales' | 'other';
@@ -54,8 +54,10 @@ export type TaxRate = RateUsed & { set: string };
 /** The question that has you check a rate, and the rate (or the year's set of published ones) it was asked of: another is asked about again. */
 export const rateKey = (r: TaxRate): string => `q:exchange-rate:${r.currency}:${r.from === 'settings' ? r.low : r.from}${r.set && `-${r.set}`}`;
 
-/** Everything in another currency the year's return rests on that you have not settled with a figure of your own (`entries`: none for what the records alone give). */
-export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = store.taxReturn(ty.label)?.entries ?? {}): TaxCurrencyItem[] {
+/** Everything in another currency the year's return rests on that you have not settled with a figure of your own (`given`: none for what the records alone give). */
+export function taxCurrencies(store: Store, ty: TaxYear, given: Entries = store.taxReturn(ty.label)?.entries ?? {}): TaxCurrencyItem[] {
+  const jobs = employerYears(store, ty);
+  const { entries } = jobEntries(store, ty, given, jobs);
   const inYear = (d: string | undefined) => Boolean(d && d >= ty.start && d <= ty.end);
   const figuresOf = (...kinds: Figure['kind'][]) => store.figures.filter((f) => kinds.includes(f.kind) && (f.taxYear === ty.label || (!f.taxYear && inYear(f.periodEnd ?? f.date))));
   const has = (...keys: string[]) => keys.some((k) => entries[k] !== undefined);
@@ -75,7 +77,6 @@ export function taxCurrencies(store: Store, ty: TaxYear, entries: Entries = stor
 
   // ── Pay, job by job: from the one source that counts, so a payslip and a P60 are never both here.
   const income = incomeRecords(store, ty);
-  const jobs = employerYears(store, ty);
   for (const job of jobs) {
     const page = `SA102:${jobSlug(job.key)}`;
     const who = job.payer || 'a job';

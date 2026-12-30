@@ -36,6 +36,8 @@ import { BalanceEngine, type BalanceSource } from './analytics/balances';
 import { bookRulePatches, codingKey, companyBookRules, ledgerAsLeft, linkNeighbours, lockedMessage, lockedPostingsKey, sameJournal, sourceWith, type LedgerSource } from './analytics/ledger';
 import { decisionProblem, earmarkFigures, setupProblem, withSetup } from './analytics/earmarks';
 import { earmarkAccountIds, EFFECT_WORDS } from '../shared/earmarks';
+import { parseTaxYear } from '../shared/uk';
+import { jobEntries } from './analytics/sources';
 import { taxReturn } from './analytics/taxreturn';
 import { runAs } from './audit';
 import { categoriseInputOf, categoriserFor, ruleCatches } from './categoriser';
@@ -733,7 +735,9 @@ function simulate(store: Store, changes: ProposedChange[], leaveOut: ReadonlySet
       }
       case 'set_return_entry': {
         const entries = out.returns.get(c.taxYear) ?? { ...(store.taxReturn(c.taxYear)?.entries ?? {}) };
-        const now = entries[c.entry];
+        // One on a page its job had before is an answer to it too.
+        const year = parseTaxYear(c.taxYear);
+        const now = entries[c.entry] ?? (year ? jobEntries(store, year, entries).entries[c.entry] : undefined);
         if (now) return JSON.stringify(now.value) === JSON.stringify(c.value) ? { alreadySo: true } : { problem: `You answered it already (${String(now.value)}): change it on the Self Assessment page.` };
         // Checked against the return as the changes before it leave it: a box can open on an earlier answer.
         const view = taxReturn(store, c.taxYear, undefined, today(), entries);

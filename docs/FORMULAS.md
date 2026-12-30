@@ -1514,6 +1514,20 @@ it.
   (`payerKey`), or they carry the same PAYE reference ("123 AB456" = "123/AB456"), transitively.
   A payslip read in full with no job goes with its own figures, else with the job it names (as an
   import would match it), else it is its employer's by name.
+  Figures and HMRC records under no job (a P60 typed in Settings, say) are a job's when they name it (its
+  name, another it goes by, or its PAYE reference) and it has figures of its own in the year: £30,000 typed
+  beside a £2,500 payslip is one page of £30,000. They stay apart when two jobs share the name, or the PAYE
+  references differ.
+  Benefits in kind (`benefit_in_kind`, box 15) go by the same names and PAYE references: on the page of the pay
+  they share one with, else of the one job they name, with pay in the year, and never on two. £1,000 typed under
+  another name the job goes by is on the job's page with its £30,000. Those that fit no page, or could be on two,
+  are to enter yourself: the return asks about each (`q:benefit-placed:<figure>`), and is not ready until you say
+  it is dealt with. What you enter for another job or another benefit does not settle it.
+- **Your answers go with the job** (`jobEntries`). Those on the Employment page its figures had under a name
+  or reference count on the job's page, unless another job could have had that page. Where both pages have an
+  answer and they differ, the later counts, but never a nil over an answer that is something, and the box is
+  to check until you give one. A nil for pay or tax on either does not hide the year's figure that came under no
+  job (your typed P60's): the figure counts, and the box is to check until you clear the nil.
 - **Candidate sources**, for each kind:
   - the payslips added up (as at the last one's date);
   - each other document's figures added up (as at the last date they cover: a year's end, a
@@ -2455,7 +2469,9 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   dividends need the Foreign page; Q7 when proceeds are over £50,000, gains over the annual exempt
   amount, or a loss is to be claimed).
 - SA102, one per job: pay, tax, PAYE reference, name; box 6 (director) must be answered for every
-  job; for a director of a close company, boxes 7.1–7.4 from the company in the records: its name
+  job; for a director of a close company, boxes 7.1–7.4 from the company in the records (the one linked to
+  the job, else of the job's own name, else of another name it goes by that is no other job's; the first of
+  several, to check): its name
   and number, its dividends to you in the year (0 when none: the form says to enter it; they are
   in TR 3 box 4 too), and your shares as a share of all its shares (check: the form wants it by
   nominal value, at its highest in the year).
