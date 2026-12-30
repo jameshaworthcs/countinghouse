@@ -3964,7 +3964,9 @@ tax or income tax deducted worked out, it is box 475; box 510 adds s455 tax (box
 
 **Tax on loans to participators** (CTA 2010 s455; CT600A; `s455Rate`, uk.ts): the director's loan's
 postings in date order, a debit balance (you owe the company) made of the loans that took it there,
-each with its day, a credit repaying them oldest first. What was lent in the period and still owed at
+each with its day, a credit repaying them oldest first. An opening journal brings in the balance before
+the books start, even if dated later. Repayments clear that debt first, without a fresh charge on it.
+What was lent in the period and still owed at
 its end is charged at the rate for the tax year each part was lent; repayments after the end, by today
 and within 9 months after it, relieve it (s458). The tax is box 480, in box 510 and the payable even
 when the Corporation Tax is nil, and the period says the CT600A is needed; provisional until the 9
