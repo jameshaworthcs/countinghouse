@@ -104,6 +104,7 @@ export function analyticsRoutes(ctx: AppContext): Hono {
         pay(direct, total, o.januaryDue, dueJanuary);
         pay(direct, second, o.julyDue, dueJuly);
       }
+      if (r.owed.leftOut) lines.push('', esc(r.owed.leftOut));
       if (!r.readiness.ready) lines.push('', esc(`Not ready: ${r.readiness.blockers.map((b) => b.text).join('; ')}`));
     } else {
       lines.push('section,item,where,amount,status,basis,notes');

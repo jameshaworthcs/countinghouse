@@ -44,6 +44,9 @@ const percent = (rate: number) => `${Math.round(rate * 1000) / 10}%`;
 /** The highest share of a dividend most tax treaties let you credit (HMRC DT manuals: the US and Canada, 15%). */
 const TREATY_DIVIDEND_RATE = 0.15;
 
+/** The most untaxed foreign interest TR 3 box 3 takes, in pounds: more goes on the Foreign pages (SA100 notes, TRG 3 and 5). */
+const FOREIGN_INTEREST_ON_TR3 = 2000;
+
 /** The keys of the questions, and what each needs. */
 const Q = {
   employment: 'q:employment',
@@ -180,7 +183,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     });
   if (questions.find((q) => q.key === Q.allJobs)?.answer === false) blockers.push({ key: Q.allJobs, kind: 'missing', text: 'A job missing from the return: add its P60 or P45 figures (Settings → Tax documents)' });
   ask(Q.otherDirectorships, 'Were you a director of any company that is not one of the jobs below (one that paid you nothing, or a dormant one)?', {
-    help: 'Each directorship needs its own Employment page, even with no pay.',
+    help: 'Each directorship needs its own Employment page, even with no pay. The one exception is a registered charity or community interest company that you had no pay, benefits or dividends from, nor from a company connected with it.',
     coverage: 'not-covered',
     notCovered: 'A directorship with no pay needs its own Employment page (SA102): add it on the return yourself, with the director and close company boxes.',
   });
@@ -641,14 +644,14 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const rentLeft = unconverted(store, [], rents);
   const allowance = formatMoney(params.propertyAllowance, { decimals: 0 });
   const rentFound = [...(rent > 0 ? [formatMoney(rent)] : []), ...rentLeft.map(notCountedAmounts)].join(', and ');
+  // Records do not say which rent is a lodger's, so its exemption is said wherever the rent is.
+  const lodgerRent = `rent for furnished rooms in your own home and comes to ${formatMoney(params.rentARoomLimit, { decimals: 0 })} or less for the year (${formatMoney(params.rentARoomLimit / 2, { decimals: 0 })} if you share the income), it is tax-free under the Rent a Room Scheme`;
+  const lodgerHelp = `If all of it is ${lodgerRent}: answer No, as there is no tax on it and nothing to add. Any other rent over ${allowance} is a Yes: it is not in what you owe here, nor in the check against the ${formatMoney(codingOutLimit, { decimals: 0 })} a tax code can collect.`;
   ask(Q.property, `Did you have income from UK property (rent, or renting a room) over ${allowance}?`, {
     coverage: 'not-covered',
-    notCovered: 'UK property pages (SA105) are not prepared here.',
-    ...(rent > params.propertyAllowance
-      ? { inferred: { answer: true, why: `${rentFound} of rental income in your records` } }
-      : rentFound
-        ? { help: `Your records have ${rentFound} of rental income${rentLeft.length ? '' : `, within the ${allowance} property allowance`}. The allowance is for all your rent of the year, before any costs.` }
-        : {}),
+    notCovered: 'UK property pages (SA105) are not prepared here, and the tax worked out here leaves the rent out.',
+    help: `${rentFound && rent <= params.propertyAllowance ? `Your records have ${rentFound} of rental income${rentLeft.length ? '' : `, within the ${allowance} property allowance`}. The allowance is for all your rent of the year, before any costs. ` : ''}${lodgerHelp}`,
+    ...(rent > params.propertyAllowance ? { inferred: { answer: true, why: `${rentFound} of rental income in your records` } } : {}),
   });
   ask(Q.partnership, 'Were you in a partnership?', { coverage: 'not-covered', notCovered: 'Partnership pages (SA104) are not prepared here.' });
   ask(Q.trusts, 'Did you receive income from a trust, settlement or a deceased person’s estate?', { coverage: 'not-covered', notCovered: 'Trust pages (SA107) are not prepared here.' });
@@ -718,6 +721,10 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const calc = computeTax(input);
   if (poa.amount === null) blockers.push({ key: 'owed:poa-made', kind: 'missing', text: `Payments on account you made for ${ty.label}: ${poa.why}` });
   const calcNoCoding = computeTax({ ...input, codeOut: false });
+  // Rent is in no box, so in none of what is owed: said with those figures, since it can take a bill past what a tax code collects.
+  const rentLeftOut = questions.find((q) => q.key === Q.property)?.answer === true;
+  const underLimit = canCode && toMinor(calcNoCoding.balancing) < toMinor(codingOutLimit);
+  const leftOut = `The tax and what is left to pay here leave out your rent from UK property. If all of it is ${lodgerRent}: add nothing, and answer No to the question on UK property. For any other rent over ${allowance}, work out the tax on it yourself and add it.${underLimit ? ` With that tax you may owe ${formatMoney(codingOutLimit, { decimals: 0 })} or more, which is too much to collect through your tax code.` : ''}`;
   // The foreign page's relief box: the relief worked out.
   if (foreignPage && calc.reducers.some((r) => r.id === 'foreign-tax-credit')) {
     const relief = -(calc.reducers.find((r) => r.id === 'foreign-tax-credit')!.tax ?? 0);
@@ -732,14 +739,25 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const open = (...keys: string[]) => keys.some((k) => questions.find((q) => q.key === k)?.state === 'unanswered');
   const yesNo = (key: string, records: boolean | null, basis: string, dependsOn: string[] = []) =>
     tr2.boxes.push(makeBox(forms, 'TR2', key, `TR2:${key}`, {}, open(...dependsOn) && records !== true ? { required: true, basis: 'Answer the question above first', always: true } : { records, basis, always: true }));
-  yesNo('Q1', jobs.length > 0 || isYes(qa(Q.otherDirectorships)), jobs.length ? `${jobs.length} Employment ${jobs.length === 1 ? 'page' : 'pages'}` : 'No employment', [Q.employment]);
-  if (jobs.length) tr2.boxes.push(makeBox(forms, 'TR2', 'Q1 number', 'TR2:Q1 number', {}, { records: jobs.length, basis: 'One per job or directorship' }));
+  // A directorship not among the jobs needs a page too, though none is made here. You say that there are some, not how many.
+  const directorships = isYes(qa(Q.otherDirectorships));
+  const jobPages = `${jobs.length} Employment ${jobs.length === 1 ? 'page' : 'pages'}`;
+  yesNo('Q1', jobs.length > 0 || directorships, directorships ? `${jobs.length ? `${jobPages} here, and one` : 'One'} to add yourself for each other directorship` : jobs.length ? jobPages : 'No employment', [Q.employment]);
+  if (directorships) tr2.boxes.push(makeBox(forms, 'TR2', 'Q1 number', 'TR2:Q1 number', {}, { records: jobs.length + 1, basis: `One per job or directorship: at least this many, with ${jobs.length ? `${jobs.length} here and ` : ''}one other directorship`, check: 'If you had more than one other directorship, add one for each of the rest' }));
+  else if (jobs.length) tr2.boxes.push(makeBox(forms, 'TR2', 'Q1 number', 'TR2:Q1 number', {}, { records: jobs.length, basis: 'One per job or directorship' }));
   yesNo('Q2', isYes(qa(Q.selfEmployment)), 'Your answer below', [Q.selfEmployment]);
   yesNo('Q3', isYes(qa(Q.partnership)), 'Your answer below', [Q.partnership]);
   yesNo('Q4', isYes(qa(Q.property)), 'Your answer below', [Q.property]);
   const dividendsLeft = currencies.find((c) => c.id === 'dividends' && c.left.length);
-  if (dividendsLeft && foreign.countryUnknown && !foreignPage && !isYes(qa(Q.residence))) tr2.boxes.push(makeBox(forms, 'TR2', 'Q5', 'TR2:Q5', {}, { required: true, basis: `Not known: nothing says which country these dividends are from (${dividendsLeft.left.map(notCountedAmounts).join('; ')})`, always: true }));
-  else yesNo('Q5', Boolean(foreignPage) || isYes(qa(Q.residence)), foreignPage ? (dividendBox.limitUnknown ? 'Foreign dividends, and some of the year’s dividends have no exchange rate in Settings or are to check, so they are not known to be within the £500 the Income page takes' : 'Foreign dividends over the £500 the Income page takes, with relief for the foreign tax') : 'No foreign income needing the Foreign pages');
+  // Other income from abroad needs the Foreign pages, unless it is all untaxed interest that TR 3 box 3 takes.
+  const abroad = isYes(qa(Q.foreignOther));
+  const interestAbroad = num(answer('TR3:3'));
+  const mayBeInBox3 = abroad && interestAbroad > 0 && interestAbroad <= FOREIGN_INTEREST_ON_TR3;
+  const abroadPages = abroad && !mayBeInBox3;
+  const q5Settled = Boolean(foreignPage) || isYes(qa(Q.residence)) || abroadPages;
+  if (mayBeInBox3 && !q5Settled) tr2.boxes.push(makeBox(forms, 'TR2', 'Q5', 'TR2:Q5', {}, { required: true, basis: 'Not known: TR 3 box 3 has your foreign interest, which needs no Foreign pages if it is all you had. If so, answer No to the question on other income from abroad; if you had any more, this is Yes', always: true }));
+  else if (dividendsLeft && foreign.countryUnknown && !q5Settled) tr2.boxes.push(makeBox(forms, 'TR2', 'Q5', 'TR2:Q5', {}, { required: true, basis: `Not known: nothing says which country these dividends are from (${dividendsLeft.left.map(notCountedAmounts).join('; ')})`, always: true }));
+  else yesNo('Q5', q5Settled, foreignPage ? (dividendBox.limitUnknown ? 'Foreign dividends, and some of the year’s dividends have no exchange rate in Settings or are to check, so they are not known to be within the £500 the Income page takes' : 'Foreign dividends over the £500 the Income page takes, with relief for the foreign tax') : abroadPages ? 'Your answer below: other income from abroad goes on the Foreign pages (SA106), which you add yourself' : 'No foreign income needing the Foreign pages');
   yesNo('Q6', isYes(qa(Q.trusts)), 'Your answer below', [Q.trusts]);
   if (cgOpen.length && !cgNeeded) tr2.boxes.push(makeBox(forms, 'TR2', 'Q7', 'TR2:Q7', {}, { required: true, basis: `Not known: no exchange rate in Settings for ${cgOpen.map((c) => `${c.what.toLowerCase()} (${c.left.map(notCountedAmounts).join('; ')})`).join(' or ')}`, always: true }));
   else if (!cgNeeded && !entry('SA108:26') && lacking.some((p) => MISSING_SALE_PROBLEMS.has(p.code))) tr2.boxes.push(makeBox(forms, 'TR2', 'Q7', 'TR2:Q7', {}, { required: true, basis: `Not known: a sale ${lacking.some((p) => p.code === 'missing-disposal') ? 'is' : 'may be'} missing from your records`, always: true }));
@@ -807,7 +825,8 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       paymentsOnAccountMade: input.paymentsOnAccountMade ?? 0,
       paymentsOnAccountWhy: poa.why,
       withoutCoding: { dueJanuary: calcNoCoding.dueJanuary, dueJuly: calcNoCoding.dueJuly, poa: calcNoCoding.paymentsOnAccount },
-      withCoding: calc.codable > 0 && (jobs.length > 0 || (tr3Values['11'] ?? 0) > 0) && now <= codingBy ? { coded: calc.codable, dueJanuary: computeTax({ ...input, codeOut: true }).dueJanuary, dueJuly: computeTax({ ...input, codeOut: true }).dueJuly, by: codingBy } : null,
+      withCoding: calc.codable > 0 && canCode ? { coded: calc.codable, dueJanuary: calc.dueJanuary, dueJuly: calc.dueJuly, by: codingBy } : null,
+      ...(rentLeftOut ? { leftOut } : {}),
       codingOutLimit,
       januaryDue: `${ty.startYear + 2}-01-31`,
       julyDue: `${ty.startYear + 2}-07-31`,

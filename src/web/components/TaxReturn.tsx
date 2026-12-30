@@ -75,6 +75,11 @@ function Summary({ r }: { r: TaxReturnView }) {
         <Figure label="Payments on account" value={poa.reason === 'due' ? poa.first + poa.second : 0} sub={poa.reason === 'due' ? `For ${nextYear(r.taxYear.label)}: two of about ${formatMoneyPlain(poa.first)}` : poa.reason === 'mostly-at-source' ? 'None: most of the tax was taken off at source' : 'None: what is left is under £1,000'} />
       </div>
       {!r.readiness.ready && <p className="mt-3 text-xs text-ink-3">Provisional: these figures change as you settle the list below.</p>}
+      {o.leftOut && (
+        <Callout tone="warn" className="mt-3">
+          <PrivateText rules>{o.leftOut}</PrivateText>
+        </Callout>
+      )}
       {(o.withCoding || o.withoutCoding.dueJanuary > 0 || o.withoutCoding.dueJuly > 0) && (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           {o.withCoding && (
