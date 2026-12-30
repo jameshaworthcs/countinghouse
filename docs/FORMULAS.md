@@ -3708,7 +3708,9 @@ input tax claimed too much), error = output + input, as HMRC sees it (positive: 
 What was corrected since: each later filing's `corrections` naming the period, and the filing's own
 `disclosed`; uncorrected = error − corrected. **Each part has its own 4 years** (para 4.7,
 `vatCorrectionDeadline`): output tax, and input tax claimed too much (input > 0), from the end of the
-period; input tax under-claimed (input < 0) from the return's due day. What counts is the parts still in
+period; input tax under-claimed (input < 0) from the return's due day. A fully corrected net error
+stays settled. Once output tax expires, a payment towards it cannot increase an input tax claim.
+For an outstanding error, what counts is the parts still in
 time less what was corrected (nothing, if that would change its sign), and nothing when every part is
 out of time or the period is unsettled (it has a check to clear, so the difference may be the books');
 deliberate errors, which have no such limit, the app cannot know. The running total adds up what counts,

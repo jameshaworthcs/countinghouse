@@ -741,7 +741,9 @@ function corrections(views: readonly VatReturnView[], filings: readonly Extract<
     const unsettled = v.checks.length > 0;
     // What counts: the parts in time, less what was corrected (never past nothing, either way).
     const inTime = (output && outputInTime ? output : 0) + (input && inputInTime ? input : 0);
-    const left = inTime - corrected;
+    // A net correction settles both parts together. Once output expires, a payment
+    // towards it cannot increase the amount of input tax still to claim.
+    const left = !uncorrected ? 0 : inTime - (outputInTime ? corrected : Math.min(0, corrected));
     const counted = unsettled || outOfTime || Math.sign(left) !== Math.sign(inTime) ? 0 : left;
     total += counted;
     errors.push({ start: v.period.start, end: v.period.end, due: v.period.due, error, output, input, correctedBy, uncorrected, counted, runningTotal: total, outputUntil, inputUntil, outOfTime, unsettled });
