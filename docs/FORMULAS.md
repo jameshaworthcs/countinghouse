@@ -1522,7 +1522,8 @@ other day of the year, so no day counts twice and none is left out.
   the whole year when it gives no days.
 - Of figures for the same days, one counts: yours, else the latest by its date, then one that says it is
   revised, amended or corrected, then the last recorded. A document's own figures for the same days add up
-  (one for each child), but a total beside them does not add to them.
+  (one for each child), but a total beside them does not add to them. The figure's currency code
+  in its label, as in “Total Child Benefit (GBP)”, does not name a child.
 - A total is a figure that names no child and says it is a total (or overall, both or all), or that comes
   to what the children's figures on its document do, or that revises either; or a revised one for no child
   with no such figure before it. It counts in place of its own document's other figures for the same days.

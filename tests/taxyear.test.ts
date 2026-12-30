@@ -425,6 +425,8 @@ describe('the tax year in full', () => {
     ['the children and their total', [['aa', 'First child', 900], ['aa', 'Second child', 400], ['aa', 'Child Benefit total', 1300]], 1300],
     ['the same, the total printed first', [['aa', 'Total Child Benefit', 1300], ['aa', 'First child', 900], ['aa', 'Second child', 400]], 1300],
     ['a total that says how many children', [['aa', 'First child', 900], ['aa', 'Second child', 400], ['aa', 'Total for 2 children', 1300]], 1300],
+    ['a total with its currency', [['aa', 'First child', 900], ['aa', 'Second child', 400], ['aa', 'Total Child Benefit (GBP)', 1300]], 1300],
+    ['a total for one named child with its currency', [['aa', 'Total for Sam (GBP)', 900], ['aa', 'Total for Alex (GBP)', 400]], 1300],
     ['a grand total', [['aa', 'First child', 900], ['aa', 'Second child', 400], ['aa', 'Grand total', 1300]], 1300],
     ['a total not called one, by its amount', [['aa', 'First child', 900], ['aa', 'Second child', 400], ['aa', 'Child Benefit 2025/26', 1300]], 1300],
     ['the same, revised', [['aa', 'First child', 900], ['aa', 'Second child', 400], ['aa', 'Child Benefit 2025/26', 1300], ['aa', 'Child Benefit 2025/26 revised', 1320]], 1320],
