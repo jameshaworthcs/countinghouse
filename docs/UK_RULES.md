@@ -72,6 +72,9 @@ Other parameters:
   Rent above £1,000 must be too: HMRC is told by 5 October after the tax year, by contacting it or by
   registering for a return (GOV.UK, [Renting out your property: paying tax](https://www.gov.uk/renting-out-a-property/paying-tax)).
   The allowance is on rent before costs, and each joint owner has one for their own share.
+- **Rent a Room Scheme** (`rentARoomLimit`): £7,500 a year from 2016/17 for letting furnished
+  accommodation in your own home, £3,750 if you share the income. Below it the exemption is automatic
+  and there is nothing to do; above it a return is needed (GOV.UK, [The Rent a Room Scheme](https://www.gov.uk/rent-room-in-your-home/the-rent-a-room-scheme)).
 - **Capital gains** (shares and funds: "Capital Gains Tax on shares", below):
   - The annual exempt amount is £6,000 for 2023/24 and £3,000 from 2024/25 (to 2027/28 in Budget 2026's Annex A).
   - **Business Asset Disposal Relief** (`badrRate`): 10% on disposals to 5 April 2025, 14% in 2025/26,

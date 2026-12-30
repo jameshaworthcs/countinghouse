@@ -102,6 +102,8 @@ export interface TaxYearParams {
   /** Trading and property allowances (0 before they existed). */
   tradingAllowance: number;
   propertyAllowance: number;
+  /** Rent a Room Scheme: rent for furnished rooms in your own home is tax-free up to this, or half of it each when the income is shared. */
+  rentARoomLimit: number;
   /** Disposals must be reported when proceeds exceed this, even with no tax due (null: 4 × the exempt amount). */
   cgtReportingProceeds: number | null;
   /**
@@ -194,6 +196,7 @@ export const TAX_YEAR_PARAMS: ParamsRow[] = [
     hicbc: { threshold: 50_000, fullAt: 60_000 },
     tradingAllowance: 0,
     propertyAllowance: 0,
+    rentARoomLimit: 7_500,
     cgtReportingProceeds: null,
     dividendsReturnThreshold: 10_000,
     statePensionFullWeekly: 155.65,
