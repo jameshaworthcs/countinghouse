@@ -236,7 +236,7 @@ describe('a 2025/26 return from the records', () => {
       expect(property().state).toBe('unanswered');
       await store.addFigures([rent(400.01, 'Example Rooms')], 'test: more rent');
       expect(property()).toMatchObject({ state: 'inferred', answer: true, inferred: { why: '£1,000.01 of rental income in your records' } });
-      expect(property().help).toBeUndefined();
+      expect(property().help).not.toContain('property allowance');
       expect(onReturn()).toMatchObject({ value: true });
       expect(blocker()).toMatchObject({ kind: 'not-covered' });
     });

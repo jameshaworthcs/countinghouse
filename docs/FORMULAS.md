@@ -2540,8 +2540,10 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
 **Pages**:
 
 - TR 2's page questions follow from the answers and the pages (Q5 Foreign when the foreign
-  dividends need the Foreign page; Q7 when proceeds are over £50,000, gains over the annual exempt
-  amount, or a loss is to be claimed).
+  dividends need the Foreign page, or you had other income from abroad. That is open while TR 3 box 3 holds up
+  to £2,000 of untaxed foreign interest, which needs no page if it is all you had; Q7 when proceeds are
+  over £50,000, gains over the annual exempt amount, or a loss is to be claimed). Q1's number of Employment pages is the jobs here, and one more, to
+  check, when you were a director of another company: the question does not ask how many.
 - SA102, one per job: pay, tax, PAYE reference, name; box 6 (director) must be answered for every
   job; for a director of a close company, boxes 7.1–7.4 from the company in the records (the one linked to
   the job, else of the job's own name, else of another name it goes by that is no other job's; the first of
@@ -2683,7 +2685,12 @@ tax and Class 4 (compared exactly). January's cash is the balance plus the first
 overpaid balance set against it. A balance over nil and under £3,000 can be collected through the
 tax code after next when there is pay or a pension through PAYE, the return goes online by 30
 December and TR 6 box 2 is blank: then it leaves the January payment and the instalments' base (HMRC
-still decides whether the code can take it). The page shows both ways.
+still decides whether the code can take it). The page shows both ways, and only the direct one with X in that
+box. A Yes to UK property is said beside these figures, on the page and in the CSV: no rent is in them, and
+with the tax on it the balance can reach £3,000. The records do not say which rent is a lodger's, so that warning and
+the question's help both give the Rent a Room exception: when all of it is rent for furnished rooms in your own
+home, up to £7,500 (`rentARoomLimit`; half, £3,750, if you share the income), it is tax-free, nothing is added, and
+the answer is No, which clears the warning. Other rent over the £1,000 property allowance is a Yes.
 
 The page's working and the CSV (`GET /api/self-assessment?format=csv`) give every step, so the tax
 column adds up to the tax for the year and, from there, to what is left to pay (`settling`, those that

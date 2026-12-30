@@ -689,6 +689,8 @@ export interface TaxReturnView {
     withoutCoding: { dueJanuary: number; dueJuly: number; poa: import('./taxcalc').TaxCalcResult['paymentsOnAccount'] };
     /** Paying the balance through next year's tax code, when it is under the limit: nothing in January for it, and no payments on account. */
     withCoding: { coded: number; dueJanuary: number; dueJuly: number; by: string } | null;
+    /** What none of these figures counts, in words: taxable rent, whose pages are not prepared here. */
+    leftOut?: string;
     codingOutLimit: number;
     januaryDue: string;
     julyDue: string;
