@@ -22,7 +22,7 @@ import type { Store } from '../store';
 import { allowances, dividendsOf, giftAid, interestBox, interestOf, pensionTotals, reliefAtSource, unplacedText } from './allowances';
 import type { BalanceEngine } from './balances';
 import { cgtLossBoxes, cgtYear, disposalTraces, MISSING_SALE_PROBLEMS, PLATFORM_GAINS, platformGains, PROCEEDS_PROBLEMS } from './cgt';
-import { dividendBoxes, foreignDividends } from './foreign-dividends';
+import { countryCode, dividendBoxes, foreignDividends } from './foreign-dividends';
 import { figureAccount, myFigureGbp, myRowPounds, mySumFiguresGbp, mySumGbp, rowPounds, sumFiguresGbp, sumGbp, unconverted } from './fx';
 import { childBenefitOf } from './child-benefit';
 import { employerYears, figureInYear, jobSlug, payerKey, type EmployerYear, type PaySource } from './sources';
@@ -372,7 +372,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       for (const { row, taxNoneRefused } of dividendBox.countries) {
         const rb = `SA106:${row.country}`;
         const open = openOf.get(row.country) || undefined;
-        add(makeBox(forms, 'SA106', 'A', `${rb}:A`, entries, { records: row.country, basis: `From the ISINs of the shares that paid them (${row.isins.slice(0, 3).join(', ')}${row.isins.length > 3 ? '…' : ''}): the country of the company, which an ISIN usually but not always gives`, editable: true, nil: 'refused' }));
+        add(makeBox(forms, 'SA106', 'A', `${rb}:A`, entries, { records: countryCode(row.country), required: true, basis: `From the ISINs of the shares that paid them (${row.isins.slice(0, 3).join(', ')}${row.isins.length > 3 ? '…' : ''}): the country of the company, which an ISIN usually but not always gives`, editable: true, nil: 'refused' }));
         const b = num(add(makeBox(forms, 'SA106', 'B', `${rb}:B`, entries, { records: row.grossMinor || !open ? fromMinor(row.grossMinor) : null, trace: row.trace, basis: 'Dividends before foreign tax: what was paid in plus the tax taken off', editable: true, nil: 'refused', check: open })));
         const cGross = fromMinor(row.taxMinor);
         // A treaty usually allows a credit of at most 15% of a dividend; any more is reclaimed from that country.
