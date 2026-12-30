@@ -11,7 +11,7 @@ import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import { applyShareMinor, withShareText } from '../../shared/ownership';
 import type { Account, Figure, ReturnEntry, Transaction } from '../../shared/schema';
 import { taxWithheld } from '../../shared/trades';
-import type { TaxYear } from '../../shared/uk';
+import { TREATY_DIVIDEND_RATE, TREATY_DIVIDEND_RATES, type TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
 import type { Dividends, Records, Unplaced } from './allowances';
 import { figureGbp, fxBookOf, gbpMinor, hasRate, mySumGbp, rowGbp, type FigureAmount } from './fx';
@@ -47,6 +47,12 @@ const OTHER_COUNTRY: Record<string, string> = {
  * saved under.
  */
 export const countryCode = (country: string): string | undefined => (country.length === 3 ? country : OTHER_COUNTRY[country]);
+
+/** The country a row on the Foreign page is of, as its column A has it: your own code, else the row's. Its boxes and its rate stay under the row's key. */
+export const countryShown = (entries: Entries, country: string): string => {
+  const yours = entries[`SA106:${country}:A`]?.value;
+  return typeof yours === 'string' ? yours : (countryCode(country) ?? country);
+};
 
 const isinOfRow = (t: Transaction): string | undefined => (typeof t.raw?.['ISIN'] === 'string' ? t.raw['ISIN'] : undefined);
 /** The ISIN of a document: the one it gives as that, else the only one printed on it. */
@@ -95,6 +101,8 @@ export interface ForeignRow {
   /** In pounds: the dividends with the tax taken off them, and that tax. */
   grossMinor: number;
   taxMinor: number;
+  /** That tax payment by payment, with the dividend it was taken off; null when that is in no pounds. */
+  payments: { grossMinor: number | null; taxMinor: number }[];
   trace: ReturnTrace[];
   /** What the pounds rest on, and the tax in them that was turned into pounds, in the currency it was turned from. */
   counted: Records;
@@ -129,7 +137,7 @@ export function foreignDividends(store: Store, ty: TaxYear, dividends: Dividends
   /** The lines split by country: the UK part of each. */
   const split = new Map<AllowanceLine, { ukMinor: number; uk: Transaction[] }>();
   const rows = new Map<string, ForeignRow>();
-  const rowOf = (country: string) => rows.get(country) ?? rows.set(country, { country, isins: [], grossMinor: 0, taxMinor: 0, trace: [], counted: { rows: [], figures: [] }, taxed: [], left: { rows: [], figures: [] }, leftTax: [], stated: { rows: [], by: [] }, unsure: [], doubts: [] }).get(country)!;
+  const rowOf = (country: string) => rows.get(country) ?? rows.set(country, { country, isins: [], grossMinor: 0, taxMinor: 0, payments: [], trace: [], counted: { rows: [], figures: [] }, taxed: [], left: { rows: [], figures: [] }, leftTax: [], stated: { rows: [], by: [] }, unsure: [], doubts: [] }).get(country)!;
   const named = (row: ForeignRow, isin: string) => {
     if (!row.isins.includes(isin)) row.isins.push(isin);
   };
@@ -218,6 +226,7 @@ export function foreignDividends(store: Store, ty: TaxYear, dividends: Dividends
       named(row, isinOfRow(t)!);
       row.grossMinor += gross;
       row.taxMinor += taxMinor;
+      if (taxMinor) row.payments.push({ grossMinor: gross, taxMinor });
       row.counted.rows.push(t);
       if (p.taxFrom) row.taxed.push(p.taxFrom);
       if (c.doubt && !row.doubts.includes(c.doubt)) row.doubts.push(c.doubt);
@@ -270,6 +279,7 @@ export function foreignDividends(store: Store, ty: TaxYear, dividends: Dividends
     // Column B gives the dividends with tax in their own currency; any other is not in that amount.
     if (left && !ownTax) row.doubts.push(taxLeftText(left));
     row.taxMinor += taxMinor;
+    if (taxMinor) row.payments.push({ grossMinor: null, taxMinor });
   }
   for (const f of dividends.left.figures) {
     const isin = isinOf(f);
@@ -316,6 +326,50 @@ type Entries = Record<string, ReturnEntry>;
 export const given = (entries: Entries, key: string): number | undefined => (typeof entries[key]?.value === 'number' ? entries[key].value : undefined);
 /** A box's value: yours, a nil you confirmed (0), else the records'. */
 const valueOf = (entries: Entries, key: string, records: number): number => (entries[key] === undefined ? records : (given(entries, key) ?? 0));
+
+/** The question a country's treaty rate is your answer to: the row's, as its boxes are, whatever country you put in its column A. */
+export const treatyRateKey = (country: string) => `q:treaty-rate:${country}`;
+/** The answer that all of the tax counts: no treaty limits it. */
+const NO_LIMIT = 'all';
+export const TREATY_RATE_CHOICES = [...TREATY_DIVIDEND_RATES.map((r) => ({ value: String(r), label: `${r}%` })), { value: NO_LIMIT, label: 'No limit: all the tax taken off' }];
+
+/** The most of a dividend from a country that a return credits, in per cent (null: no limit): your answer, else the rate most treaties give. */
+export function treatyRate(entries: Entries, country: string): { rate: number | null; assumed: boolean } {
+  const yours = entries[treatyRateKey(country)]?.value;
+  if (!TREATY_RATE_CHOICES.some((c) => c.value === yours)) return { rate: TREATY_DIVIDEND_RATE, assumed: true };
+  return { rate: yours === NO_LIMIT ? null : Number(yours), assumed: false };
+}
+
+/** A rate's share of an amount, in pence. */
+export const treatyShare = (minor: number, rate: number) => Math.round((minor * rate) / 100);
+
+/**
+ * The tax taken off a country's dividends that a return may credit: of each payment's, no more than the rate
+ * (HS263 works the relief out dividend by dividend, so one with no tax makes no room for another's). Each
+ * payment's tax was rounded before it got here, so a penny over is not over. `yours`: column B when it is your
+ * figure, in pence. `known`: false while some of the dividends, or of their tax, are in none of it.
+ */
+export function treatyLimit(row: ForeignRow, rate: number | null, yours?: number): { allowedMinor: number; known: boolean } {
+  // At no limit all of the tax counts, and at 0% none: what the dividends come to makes no difference.
+  const anyDividend = rate === null || rate === 0;
+  const known = !row.leftTax.length && (yours !== undefined || (anyDividend ? !row.left.figures.length && !row.unsure.length : !partKnown(row)));
+  if (rate === null) return { allowedMinor: row.taxMinor, known };
+  if (rate === 0) return { allowedMinor: 0, known };
+  /** Tax held to the rate on what it was taken off, give or take the pennies its payments were rounded by. */
+  const held = (taxMinor: number, grossMinor: number, payments: number) => {
+    const most = treatyShare(grossMinor, rate);
+    return grossMinor > 0 && taxMinor <= most + payments ? taxMinor : Math.min(taxMinor, most);
+  };
+  const inPounds = row.payments.reduce((x, p) => x + (p.grossMinor === null ? 0 : held(p.taxMinor, p.grossMinor, 1)), 0);
+  const others = row.payments.filter((p) => p.grossMinor === null);
+  const othersTax = others.reduce((x, p) => x + p.taxMinor, 0);
+  // Dividends in no pounds are what your column B has over the rest; without one they are not known, so nor is their limit.
+  const all = inPounds + (yours === undefined ? othersTax : held(othersTax, Math.max(0, yours - row.grossMinor), others.length));
+  // Nor more than the rate on column B, where it is your smaller figure or lacks some of them.
+  const b = yours ?? row.grossMinor;
+  const short = yours === undefined ? others.length > 0 && b > 0 : yours < row.grossMinor;
+  return { allowedMinor: short ? held(all, b, row.payments.length) : all, known };
+}
 
 /**
  * The boxes a year's dividends go in, and whether yours settle what is in them. A box with something in a

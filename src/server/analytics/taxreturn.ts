@@ -9,7 +9,7 @@
 
 import { movesDirectorLoan } from '../../shared/company';
 import type { CgtProblemCode } from '../../shared/cgt';
-import type { ReturnBoxView, ReturnCheck, ReturnPageView, ReturnQuestion, ReturnTrace, TaxReturnView } from '../../shared/api';
+import type { ReturnBoxView, ReturnCheck, ReturnForeignTax, ReturnPageView, ReturnQuestion, ReturnTrace, TaxReturnView } from '../../shared/api';
 import { formatDate, today, type ISODate } from '../../shared/dates';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import { withShareText } from '../../shared/ownership';
@@ -17,12 +17,12 @@ import { saFormsFor, type SaBoxDef, type SaFormSet } from '../../shared/saforms'
 import { notCountedAmounts } from '../../shared/not-counted';
 import type { Figure, ReturnEntry, Transaction } from '../../shared/schema';
 import { computeTax, planLabel, type ForeignSource, type StudentLoanPlan, type TaxCalcInput } from '../../shared/taxcalc';
-import { childBenefitWeeks, codingOutLimit, formTaxYear, parseTaxYear, saDeadlines, taxYear as makeTaxYear, taxYearParams, type TaxYear } from '../../shared/uk';
+import { childBenefitWeeks, codingOutLimit, formTaxYear, parseTaxYear, saDeadlines, taxYear as makeTaxYear, taxYearParams, TREATY_DIVIDEND_RATE, type TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
 import { allowances, dividendsOf, interestBox, interestOf, pensionTotals, reliefAtSource, unplacedText } from './allowances';
 import type { BalanceEngine } from './balances';
 import { cgtLossBoxes, cgtYear, disposalTraces, MISSING_SALE_PROBLEMS, PLATFORM_GAINS, platformGains, PROCEEDS_PROBLEMS } from './cgt';
-import { countryCode, dividendBoxes, foreignDividends } from './foreign-dividends';
+import { countryCode, countryShown, dividendBoxes, foreignDividends, given, TREATY_RATE_CHOICES, treatyLimit, treatyRate, treatyRateKey, treatyShare } from './foreign-dividends';
 import { figureAccount, myFigureGbp, myRowPounds, mySumFiguresGbp, mySumGbp, rowPounds, sumFiguresGbp, sumGbp, unconverted } from './fx';
 import { childBenefitOf } from './child-benefit';
 import { giftAidOnce } from './gift-aid';
@@ -40,9 +40,6 @@ const pounds = (n: number, round: SaBoxDef['round']) => (round === 'pence' ? fro
 
 /** A rate as words: 0.18 is "18%". */
 const percent = (rate: number) => `${Math.round(rate * 1000) / 10}%`;
-
-/** The highest share of a dividend most tax treaties let you credit (HMRC DT manuals: the US and Canada, 15%). */
-const TREATY_DIVIDEND_RATE = 0.15;
 
 /** The most untaxed foreign interest TR 3 box 3 takes, in pounds: more goes on the Foreign pages (SA100 notes, TRG 3 and 5). */
 const FOREIGN_INTEREST_ON_TR3 = 2000;
@@ -145,9 +142,9 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const checks: ReturnCheck[] = [];
 
   // ─── Questions ──────────────────────────────────────────────────────────────────────────────
-  const ask = (key: string, text: string, opts: { help?: string; inferred?: { answer: Value; why: string }; coverage: ReturnQuestion['coverage']; notCovered?: string }) => {
+  const ask = (key: string, text: string, opts: { help?: string; choices?: ReturnQuestion['choices']; inferred?: ReturnQuestion['inferred']; coverage: ReturnQuestion['coverage']; notCovered?: string }) => {
     const e = entry(key);
-    const choices = CHOICES[key];
+    const choices = opts.choices ?? CHOICES[key];
     const q: ReturnQuestion = {
       key,
       text,
@@ -375,6 +372,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   let tr3Foreign = 0;
   const foreignSources: ForeignSource[] = [];
   let foreignTaxable = 0;
+  const foreignTax: ReturnForeignTax[] = [];
   // What is still to give of a country's dividends, or of any, in words.
   const openOf = new Map(foreign.rows.map((row) => [row.country, [notCounted(`dividends:${row.country}`), notCounted(`dividends-stated:${row.country}`), ...row.unsure.map(unplacedText), ...row.doubts].filter(Boolean).join(' ')] as const));
   const foreignOpen = [...openOf].filter(([country, text]) => text && entry(`SA106:${country}:B`) === undefined).map(([, text]) => text).join(' ');
@@ -394,14 +392,42 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
         const open = openOf.get(row.country) || undefined;
         add(makeBox(forms, 'SA106', 'A', `${rb}:A`, entries, { records: countryCode(row.country), required: true, basis: `From the ISINs of the shares that paid them (${row.isins.slice(0, 3).join(', ')}${row.isins.length > 3 ? '…' : ''}): the country of the company, which an ISIN usually but not always gives`, editable: true, nil: 'refused' }));
         const b = num(add(makeBox(forms, 'SA106', 'B', `${rb}:B`, entries, { records: row.grossMinor || !open ? fromMinor(row.grossMinor) : null, trace: row.trace, basis: 'Dividends before foreign tax: what was paid in plus the tax taken off', editable: true, nil: 'refused', check: open })));
-        const cGross = fromMinor(row.taxMinor);
-        // A treaty usually allows a credit of at most 15% of a dividend; any more is reclaimed from that country.
-        const c = num(add(makeBox(forms, 'SA106', 'C', `${rb}:C`, entries, { records: cGross || null, basis: 'The tax taken off, in pounds at each payment’s exchange rate: at most what the tax treaty allows', editable: true, ...(taxNoneRefused ? { nil: 'refused' as const } : {}), check: [b > 0 && cGross > b * TREATY_DIVIDEND_RATE + 0.01 ? `More than ${TREATY_DIVIDEND_RATE * 100}% of the dividends: usually only ${TREATY_DIVIDEND_RATE * 100}% can be credited under the treaty` : undefined, notCounted(`dividend-tax:${row.country}`)].filter(Boolean).join(' ') || undefined })));
-        const claim = add(makeBox(forms, 'SA106', 'E', `${rb}:E`, entries, { records: c > 0 ? true : null, basis: c > 0 ? 'Claim the relief: it takes the foreign tax off the UK tax on these dividends' : 'No foreign tax, so no relief to claim', editable: true }));
+        // Column C is the lower of the tax taken off and what the country's treaty with the UK allows; any more is reclaimed there.
+        const code = countryShown(entries, row.country);
+        const { rate, assumed } = treatyRate(entries, row.country);
+        const yourB = given(entries, `${rb}:B`);
+        const { allowedMinor, known } = treatyLimit(row, rate, yourB === undefined ? undefined : toMinor(yourB));
+        const [takenOff, allowed, over] = [row.taxMinor, allowedMinor, row.taxMinor - allowedMinor].map(fromMinor) as [number, number, number];
+        const yourC = given(entries, `${rb}:C`);
+        if (row.taxMinor || (yourC ?? 0) > 0)
+          ask(treatyRateKey(row.country), `How much tax does ${code}’s tax treaty with the UK let it take from your dividends?`, {
+            coverage: 'covered',
+            choices: TREATY_RATE_CHOICES,
+            help: `Column C, and the relief, take no more than that share of each dividend, whatever was taken off: the rest is reclaimed from ${code}, not claimed here. HMRC’s Digest of Double Taxation Treaties lists each country’s rate. Choose 0% for a country HMRC’s SA106 notes give no relief for, and no limit for one with no treaty. For a rate not listed, give your own figure in column C.`,
+            inferred: { answer: String(TREATY_DIVIDEND_RATE), why: 'It is what most treaties allow; look up this one', assumed: true },
+          });
+        const rest = `${formatMoney(takenOff)} was taken off, and ${known ? `${formatMoney(over)} of it` : 'some of it'} is over the`;
+        const most = rate === null ? undefined : treatyShare(toMinor(b), rate);
+        const c = num(
+          add(
+            makeBox(forms, 'SA106', 'C', `${rb}:C`, entries, {
+              records: allowed || null,
+              basis: over > 0 ? `${rest} ${rate}% of a dividend ${assumed ? 'most tax treaties allow' : 'you say its tax treaty allows'}: that part is not credited here, but reclaimed from ${code}` : 'The tax taken off, in pounds at each payment’s exchange rate: at most what the tax treaty allows',
+              notes: yourC !== undefined && most !== undefined && toMinor(yourC) > most + Math.max(1, row.payments.length) ? [`Your figure is more than ${rate}% of column B (${formatMoney(fromMinor(most))}), the most ${assumed ? 'tax treaties allow' : 'you say its tax treaty allows'}: column C takes the lower of the two.`] : [],
+              editable: true,
+              ...(taxNoneRefused ? { nil: 'refused' as const } : {}),
+              check: [over > 0 && assumed ? `${rest} ${rate}% most tax treaties allow, so ${formatMoney(allowed)} is here. Confirm ${code}’s rate, or choose its own, in the questions above.` : undefined, notCounted(`dividend-tax:${row.country}`)].filter(Boolean).join(' ') || undefined,
+            }),
+          ),
+        );
+        // Your own column C says how much of the tax is claimed, whatever the rate.
+        const left = !row.leftTax.length && entry(`${rb}:C`) ? Math.max(0, fromMinor(row.taxMinor - toMinor(c))) : known ? over : null;
+        if (row.taxMinor) foreignTax.push({ row: row.country, country: code, rate, assumed, takenOff, allowed, claimed: c, over: left });
+        const claim = add(makeBox(forms, 'SA106', 'E', `${rb}:E`, entries, { records: c > 0 ? true : null, basis: c > 0 ? 'Claim the relief: it takes the foreign tax off the UK tax on these dividends' : 'Nothing in column C, so no relief to claim', editable: true }));
         const f = claim === true ? b : Math.max(0, b - c);
         add(makeBox(forms, 'SA106', 'F', `${rb}:F`, {}, { records: f, basis: claim === true ? 'Claiming the relief: the same as column B' : 'Column B less column C', check: entry(`${rb}:B`) ? undefined : open }));
         totalF += toMinor(f);
-        if (claim === true && c > 0) foreignSources.push({ label: row.country, amount: b, taxTaken: c });
+        if (claim === true && c > 0) foreignSources.push({ label: code, amount: b, taxTaken: c });
       }
       add(makeBox(forms, 'SA106', '6', 'SA106:6', {}, { records: fromMinor(totalF), basis: 'The total of column F', check: foreignOpen || undefined }));
       foreignTaxable = fromMinor(totalF);
@@ -817,6 +843,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     forms: { taxYear: forms.taxYear, edition: forms.edition, own: found.own },
     questions,
     pages,
+    ...(foreignTax.length ? { foreignTax } : {}),
     calculation: calc,
     owed: {
       liability: calc.totalLiability,

@@ -2591,8 +2591,8 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   is then not credited); above that on the Foreign page (SA106), one row per country, claiming
   Foreign Tax Credit Relief where tax was taken off (column F = column B; without the claim, B less
   C). Column A is the three-letter code HMRC's notes list for the ISIN's country (`PT` is `PRT`); an ISIN
-  of no listed country (`XS`) leaves it for you to give. Column C over 15% of B is marked to check
-  (most treaties credit no more). Column F and box 6 follow the final B, C and E. A document that gives
+  of no listed country (`XS`) leaves it for you to give. Column C is held to the treaty rate (below).
+  Column F and box 6 follow the final B, C and E. A document that gives
   its share's ISIN, or prints one alone, is that
   country's. A code is an ISIN only with a country's two letters and a right check digit (ISO 6166,
   `shared/isin.ts`), and never when it is `INV`, `REF` or the like and nine digits: a voucher's number has the
@@ -2603,6 +2603,32 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
     is those payments; one they do not explain, and what has no ISIN, is left to box 4. Payments a statement
     in pounds stands for are counted with it in box 4, and are said to be: B takes them out of there. Tax in a
     third currency is in column C in pounds when that one has a rate, and is left out in its own when it has none.
+  - **The treaty rate** (`treatyLimit`; UK_RULES.md, "Foreign tax on dividends"). Column C, and so the relief, is
+    the lower of the tax taken off and what the country's treaty with the UK allows: for each payment,
+    min(tax, rate × the dividend before tax), added up. £300 off £1,000 at 15% is £150 in column C; the other £150
+    is over the rate, for you to reclaim from that country. Column B stays £1,000.
+    - The rate is 15% until you answer the country's question (`q:treaty-rate:USA`): 0%, 5%, 10%, 12.5%, 15%, 20%,
+      25%, or no limit, which takes all the tax. While an assumed 15% holds tax back, column C is to check.
+      Confirming 15%, or choosing another, settles it. Tax within the rate needs no answer.
+    - It is payment by payment, as HS263 works the relief out: £300 off one £1,000 dividend and nothing off another
+      is £150, not the £300 that 15% of £2,000 would let through.
+    - A payment's tax was rounded to the penny before it got here, so a penny over the rate is not over it (at 0%,
+      any is).
+    - Where column B is your own smaller figure, C is also at most the rate on B (a penny a payment over is
+      rounding), so nothing at £0. A payment in no pounds of its own, but with its tax in pounds, has what your
+      column B leaves over the others: £100 off £1,000 and £300 off a dividend with no rate, with £2,000 in B, is
+      £100 + £150 = £250. Without a B of yours its tax counts until there is one. At 0% none does, whatever it comes to.
+    - Column C of your own is never changed: a note says when it is over the rate on B. The question is asked for
+      tax that is only there too.
+    - The page and the CSV give, by country, the rate, the tax taken off, what is in column C and what is not (£0
+      when your own column C takes it all). The last is not known while some of a country's dividends or tax are in
+      no box.
+    - The country is named as column A has it, yours or your records'. The answer stays under the row's key, as its
+      boxes do: with `TWN` in the column A of the row `USA`, `q:treaty-rate:USA` is the rate for Taiwan. Changing
+      column A does not change the answer, so check it then.
+    - Without the claim, column F is B less this column C. TR 3 boxes 6 and 7 are not held to a rate: that tax is
+      not credited.
+    - A planned year (Planning → Tax) credits the tax held to the same rates (§23).
   - A document to check is beside its own country's column B, and holds the return back there; a statement passed
     over for its payments, beside each box they are in.
   - While any dividend has no rate, or a foreign one is to check, the £500 is not known to be met: foreign
@@ -4315,7 +4341,7 @@ Your own accounts only; a company's never reach it (`tests/company-scope.test.ts
 - **Tax:** pay is the salary in Settings, else a document's taxable pay with the contributions taken
   before tax added back. Other income and contributions are the last tax year's when its documents cover
   its pay in full, else this year's so far. The student loan plan and the separate Postgraduate Loan
-  answer both come from that pay year's return. Allowance carried forward is §11's; a year not known gives
+  answer both come from that pay year's return, as do the treaty rates foreign tax is credited at. Allowance carried forward is §11's; a year not known gives
   nothing.
   - **In another tax year** (`inTaxYear`), each earlier year keeps its own unused allowance, and one the start
     does not have gives nothing until you enter it. From 2026/27 with £60,000, £50,000 and £40,000 left of
@@ -4390,6 +4416,10 @@ One year's outcome is `computeTax` (§20) on the figures given, with:
   adjusted income = income + net-pay contributions + pay sacrificed + the employer's. The taper, the carry
   forward (earliest first) and the money purchase allowance are §11's. What nothing covers is charged as
   the top slice of taxable income at the rates pay has (FA 2004 s227).
+- **Foreign dividends:** two amounts. All the tax taken off them (`foreignTax`) was never received; what of it the UK
+  credits (`foreignTaxCredit`, at most the treaty rate, §20) comes off UK tax. The rest waits to be reclaimed
+  abroad, so it is not in take-home: £1,000 with £300 taken off and £150 credited adds £700 to £30,000 of pay in
+  2026/27, and £671.25 to £70,000 (£178.75 of UK tax less £150). Until you say how much is credited, all of it is.
 - **Take-home** = income received + Child Benefit − your contribution's cost − gifts − everything taken.
   **Kept altogether** = take-home + what went into the pension, yours and the employer's.
 
@@ -4513,7 +4543,7 @@ essential spending. "Covered" when income meets it all.
 
 A tab's inputs as query parameters. The address holds only what differs from where it started (and only the
 tab in privacy mode); "Copy scenario link" holds them all, with the unused allowance of years the plan does not
-use (`cfo`). A value outside its field's bounds is ignored. Neither holds a name or a date of birth, and debts
+use (`cfo`). `fcred` is `all` when all the foreign tax is credited. A value outside its field's bounds is ignored. Neither holds a name or a date of birth, and debts
 are named from your own data or by their kind.
 
 ### Privacy mode

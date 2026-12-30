@@ -4312,3 +4312,20 @@ that pays from 65 was counted from 58 for someone stopping then. Each now starts
   schemes are not added to it. One with only an age (`dbage=65`) moves just the pensions with no age of their own;
   the others keep theirs. A total that is not an amount is ignored. Like debts, schemes are never named in an address.
 - **Not read from documents**: you add it. The reader's prompt and its checks are unchanged.
+
+## 2026-12-30: Foreign tax credited up to the treaty rate
+
+The return credited all the tax taken off a foreign dividend and only warned when it was over 15%, so £300 off
+£1,000 of US dividends claimed £300. The owner approved holding column C, and the relief, to the treaty rate, 15% by
+default: £150, with the other £150 shown as tax to reclaim from that country ([FORMULAS.md](FORMULAS.md) §20,
+[UK_RULES.md](UK_RULES.md)).
+
+- **The rate is a question on the return, by country**, kept in `returns.json` like any other answer. No format
+  change, and an agent can propose it. A table of every treaty's rates was turned down: it would be ours to keep
+  right, and a rate can turn on what paid the dividend.
+- **An assumed 15% that holds tax back is to check**, as the warning was. One that changes nothing asks nothing.
+- **Payment by payment, not on the country's total**, or a dividend with no tax would make room for another's excess.
+- **A figure of yours in column C still wins**, as in every box, with a note when it is over the rate.
+- **No limit** is for a country with no treaty, where all of the tax may count.
+- **A plan has the tax taken off and the tax credited as two amounts.** With one, either the tax over the rate was
+  credited or it was counted as money received, though it is still to be reclaimed abroad.

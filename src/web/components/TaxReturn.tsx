@@ -5,10 +5,10 @@
 import { ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleHelp, FileText, TriangleAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import type { ReturnBoxView, ReturnPageView, ReturnQuestion, ReturnTrace, TaxReturnView } from '../../shared/api';
+import type { ReturnBoxView, ReturnForeignTax, ReturnPageView, ReturnQuestion, ReturnTrace, TaxReturnView } from '../../shared/api';
 import { formatDate } from '../../shared/dates';
 import { subMoney } from '../../shared/money';
-import { takesMinus } from '../../shared/saforms';
+import { takesMinus, treatyRateText } from '../../shared/saforms';
 import type { CalcLine } from '../../shared/taxcalc';
 import { api, useApiMutation } from '../lib/api';
 import { cn, plural } from '../lib/format';
@@ -247,7 +247,7 @@ function Questions({ r }: { r: TaxReturnView }) {
                 )}
                 {q.state === 'inferred' && q.inferred && (
                   <div className="mt-1 text-[13px] text-ink-2">
-                    From your records: <span className="font-medium">{answerLabel(q, q.inferred.answer)}</span>. <PrivateText>{q.inferred.why}</PrivateText>.
+                    {q.inferred.assumed ? 'Assumed' : 'From your records'}: <span className="font-medium">{answerLabel(q, q.inferred.answer)}</span>. <PrivateText>{q.inferred.why}</PrivateText>.
                   </div>
                 )}
                 {q.coverage === 'not-covered' && q.answer === true && <div className="mt-1 text-[13px] text-warn-ink">{q.notCovered}</div>}
@@ -493,7 +493,46 @@ function PaidOnAccount({ r }: { r: TaxReturnView }) {
   );
 }
 
-function Page({ p, taxYear, wanted }: { p: ReturnPageView; taxYear: string; wanted: ReadonlySet<string> }) {
+/** The tax taken off each country's dividends beside what of it column C takes: the rest is no relief here, so is never just left out. */
+function ForeignTax({ list }: { list: ReturnForeignTax[] }) {
+  const title = 'Foreign tax taken off, and what you can claim';
+  return (
+    <div className="border-t border-line px-5 py-3 text-[13px]">
+      <div className="font-semibold text-ink">{title}</div>
+      <TableScroll label={title} className="mt-1">
+        <table className="w-full text-ink-2">
+          <thead className="text-xs text-ink-3">
+            <tr>
+              <th className="pr-3 pb-1 text-left font-medium">Country</th>
+              <th className="pr-3 pb-1 text-left font-medium">Treaty rate</th>
+              <th className="pr-3 pb-1 text-right font-medium">Taken off</th>
+              <th className="pr-3 pb-1 text-right font-medium">In column C</th>
+              <th className="pb-1 text-right font-medium">Not in column C</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((t) => (
+              <tr key={t.row}>
+                <td className="py-1 pr-3">{t.country}</td>
+                <td className="py-1 pr-3 tabular">{treatyRateText(t)}</td>
+                <td className="py-1 pr-3 text-right tabular">
+                  <Money value={t.takenOff} />
+                </td>
+                <td className="py-1 pr-3 text-right tabular">
+                  <Money value={t.claimed} />
+                </td>
+                <td className="py-1 text-right tabular">{t.over === null ? 'Not known yet' : <Money value={t.over} />}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableScroll>
+      <p className="mt-1 text-xs text-ink-3">Tax not in column C is not credited on a UK return: reclaim what is over the treaty rate from that country’s tax authority. Change a rate in the questions above.</p>
+    </div>
+  );
+}
+
+function Page({ p, taxYear, wanted, foreignTax }: { p: ReturnPageView; taxYear: string; wanted: ReadonlySet<string>; foreignTax?: ReturnForeignTax[] | undefined }) {
   // Blank boxes are hidden until you ask, or something left to settle is in one: then they stay while you fill them in.
   const [chosen, setChosen] = useState<boolean | null>(null);
   if (chosen === null && p.boxes.some((b) => b.state === 'blank' && !b.always && wanted.has(b.key))) setChosen(true);
@@ -530,6 +569,7 @@ function Page({ p, taxYear, wanted }: { p: ReturnPageView; taxYear: string; want
         ))}
         {!boxes.length && <li className="px-5 py-3 text-[13px] text-ink-3">Nothing to enter on this page.</li>}
       </ul>
+      {foreignTax && <ForeignTax list={foreignTax} />}
       {hidden > 0 && (
         <div className="no-print border-t border-line px-5 py-2">
           <Button size="sm" variant="ghost" onClick={() => setChosen(!all)}>
@@ -652,7 +692,7 @@ export function TaxReturn({ r }: { r: TaxReturnView }) {
         <span>Each box shows what to type online (pounds and pence); open a box for where its figure came from, the paper figure, and to set your own.</span>
       </div>
       {r.pages.map((p) => (
-        <Page key={p.keyPrefix} p={p} taxYear={r.taxYear.label} wanted={wanted} />
+        <Page key={p.keyPrefix} p={p} taxYear={r.taxYear.label} wanted={wanted} foreignTax={p.id === 'SA106' ? r.foreignTax : undefined} />
       ))}
       <NumberFields><PaidOnAccount key={`${r.taxYear.label}:${r.owed.paymentsOnAccountMade}`} r={r} /></NumberFields>
       <Working r={r} />

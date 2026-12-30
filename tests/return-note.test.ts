@@ -1,6 +1,6 @@
 // The note beside a figure on the Self Assessment page (src/web/components/TaxReturn.tsx): changing the figure keeps
 // it, and deleting its text takes it away. The page is really mounted, over a document just big enough for it and the
-// app's own route, so what is checked is what is stored. Every figure and note is invented.
+// app's own route, so what is checked is what is stored. So is its table of foreign tax. Every figure and note is invented.
 
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -11,6 +11,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { createApp, type App } from '../src/server/app';
 import { loadConfig } from '../src/server/config';
+import type { Account, Transaction } from '../src/shared/schema';
 
 type Any = ComponentType<Record<string, unknown>>;
 type Props = Record<string, unknown>;
@@ -110,7 +111,7 @@ let createRoot: (at: unknown) => { render: (el: ReactNode) => void; unmount: () 
 let close: (() => Promise<void>) | undefined;
 
 const ask = (url: string, init: RequestInit = {}) => Promise.resolve(app.app.request(`http://127.0.0.1${url}`, { method: init.method ?? 'GET', headers: { ...(init.headers as Record<string, string>), host: '127.0.0.1' }, ...(init.body ? { body: init.body } : {}) }));
-const put = (taxYear: string, value: number, note?: string) => ask('/api/self-assessment/entry', { method: 'PUT', headers: { 'x-finance-csrf': '1', 'content-type': 'application/json' }, body: JSON.stringify({ taxYear, key: BOX, value, ...(note ? { note } : {}) }) });
+const put = (taxYear: string, value: number | string, note?: string, key = BOX) => ask('/api/self-assessment/entry', { method: 'PUT', headers: { 'x-finance-csrf': '1', 'content-type': 'application/json' }, body: JSON.stringify({ taxYear, key, value, ...(note ? { note } : {}) }) });
 /** What is stored for the box: its figure and note. */
 const saved = (taxYear = YEAR) => {
   const e = app.ctx.store.taxReturn(taxYear)?.entries[BOX];
@@ -169,6 +170,7 @@ async function open() {
     },
     press,
     editing: () => field('Note') !== undefined,
+    rows: () => root.all().filter((n) => n.nodeName === 'TR').map((n) => n.childNodes.map((c) => c.textContent)),
     note: () => field('Note')!.props.value,
     fill: (label: string, value: string) => change(field(label)!, value),
     year: (label: string) => change(root.all().find((n) => n.nodeName === 'SELECT' && n.props['aria-label'] === 'Tax year')!, label),
@@ -219,4 +221,20 @@ it('leaves the note, and what was typed and not saved, with its own tax year', a
   await box.edit();
   expect(box.note()).toBe(NOTE);
   expect(saved()).toEqual({ value: 120, note: NOTE });
+});
+
+it('draws a row of foreign tax for each country, though your column A gives two the same one', async () => {
+  const stamp = '2026-01-01T00:00:00+00:00';
+  await app.ctx.store.setAccounts([{ id: 'broker', name: 'broker', type: 'gia', currency: 'GBP', status: 'open', aliases: [], includeInNetWorth: true, openedOn: '2025-04-06', createdAt: stamp, updatedAt: stamp } satisfies Account]);
+  const dividend = (n: number, isin: string, tax: number): Transaction => ({ id: `tx_${String(n).padStart(16, '0')}`, accountId: 'broker', date: '2025-07-01', amount: 1000 - tax, currency: 'GBP', category: 'investment-income', description: `Dividend · ${isin}`, raw: { Action: 'Dividend (Dividend)', ISIN: isin, 'Withholding tax': String(tax), 'Currency (Withholding tax)': 'GBP' }, source: {} });
+  await app.ctx.store.addTransactions([dividend(1, 'US0000000002', 300), dividend(2, 'DE0000000009', 200)], 'test');
+  expect((await put(YEAR, 'DEU', undefined, 'SA106:USA:A')).status).toBe(200);
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  try {
+    const box = await open();
+    expect(box.rows().filter((r) => r[0] === 'DEU').map((r) => r[2])).toEqual(expect.arrayContaining(['£300.00', '£200.00']));
+    expect(errors.mock.calls.filter((c) => String(c[0]).includes('same key'))).toEqual([]);
+  } finally {
+    errors.mockRestore();
+  }
 });

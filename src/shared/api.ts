@@ -658,11 +658,29 @@ export interface ReturnQuestion {
   choices?: { value: string; label: string }[];
   answer: number | string | boolean | null;
   state: 'answered' | 'inferred' | 'unanswered';
-  inferred?: { answer: number | string | boolean | null; why: string };
+  /** `assumed`: a rule's usual answer, not one your records give. */
+  inferred?: { answer: number | string | boolean | null; why: string; assumed?: true };
   note?: string;
   /** What Counting House does when the answer is yes: works it out, takes your figures, or does not cover it. */
   coverage: 'covered' | 'figures' | 'not-covered';
   notCovered?: string;
+}
+
+/** The tax taken off a country's dividends, and how much of it the return may credit (docs/FORMULAS.md §20, "The treaty rate"), in pounds. */
+export interface ReturnForeignTax {
+  /** The country its row is of by the shares' ISINs, as in its boxes' keys: one to a row, whatever column A says. */
+  row: string;
+  /** Its code, as column A has it, yours or your records'. */
+  country: string;
+  /** The most of a dividend its treaty with the UK lets it keep, in per cent; null with no limit. `assumed`: not your answer. */
+  rate: number | null;
+  assumed: boolean;
+  takenOff: number;
+  /** What of it the treaty allows, and what is in column C: the same, unless you gave your own. */
+  allowed: number;
+  claimed: number;
+  /** What column C does not take: over the treaty rate, so to be reclaimed from that country, or left out of your own figure. Null while some of its dividends or tax are in no box. */
+  over: number | null;
 }
 
 export interface ReturnCheck {
@@ -678,6 +696,8 @@ export interface TaxReturnView {
   forms: { taxYear: string; edition: string; own: boolean };
   questions: ReturnQuestion[];
   pages: ReturnPageView[];
+  /** Foreign tax taken off the dividends on the Foreign page, country by country. */
+  foreignTax?: ReturnForeignTax[];
   calculation: import('./taxcalc').TaxCalcResult;
   owed: {
     liability: number;

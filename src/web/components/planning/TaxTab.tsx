@@ -286,7 +286,8 @@ export function TaxTab({ inputs, base, seed, onChange }: { inputs: TaxInputs; ba
             <FieldGroup title="More income and gifts" folded>
               <AmountField label="Self-employment profit" value={inputs.selfEmployment} onValue={set('selfEmployment')} max={MAX_AMOUNT} />
               <AmountField label="Foreign dividends" value={inputs.foreignDividends} onValue={set('foreignDividends')} max={MAX_AMOUNT} hint="Before foreign tax" />
-              <AmountField label="Foreign tax on them" value={inputs.foreignTax} onValue={set('foreignTax')} max={MAX_AMOUNT} hint="At most the treaty rate, 15% for most" />
+              <AmountField label="Foreign tax taken off them" value={inputs.foreignTax} onValue={set('foreignTax')} max={MAX_AMOUNT} hint="All of it, as it was not paid to you" />
+              <AmountField label="What of it the UK credits" value={inputs.foreignTaxCredit ?? inputs.foreignTax} onValue={set('foreignTaxCredit')} max={MAX_AMOUNT} hint={!privacy && (inputs.foreignTaxCredit ?? 0) > inputs.foreignTax ? 'More than was taken off: only that much is counted' : 'At most the treaty rate, 15% for most: the rest is reclaimed abroad'} />
               <AmountField label="Pensions and other income" value={inputs.other} onValue={set('other')} max={MAX_AMOUNT} />
               <AmountField label="Gift Aid donations" value={inputs.giftAid} onValue={set('giftAid')} max={MAX_AMOUNT} hint="What you give" />
             </FieldGroup>

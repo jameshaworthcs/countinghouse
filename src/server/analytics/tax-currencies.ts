@@ -12,7 +12,7 @@ import type { TaxYear } from '../../shared/uk';
 import { shortHash } from '../fsutil';
 import type { Store } from '../store';
 import { dividendsOf, incomeRecords, interestBox, interestOf, type Records } from './allowances';
-import { dividendBoxes, foreignDividends, type TaxTaken } from './foreign-dividends';
+import { countryShown, dividendBoxes, foreignDividends, type TaxTaken } from './foreign-dividends';
 import { FX_RULES, fxBookOf, mergeRates, ratesUsed, unconverted, type RateUsed } from './fx';
 import { childBenefitOf } from './child-benefit';
 import { giftAidOnce } from './gift-aid';
@@ -107,10 +107,11 @@ export function taxCurrencies(store: Store, ty: TaxYear, given: Entries = store.
   );
   // Column B has the tax in it, so rests on its rate too; box 6 is after it.
   for (const { row, settled, taxSettled } of boxes.countries) {
-    const at = boxes.onIncomePage ? ['TR 3 box 6', 'TR 3 box 7'] : [`column B for ${row.country} on the Foreign page`, `column C for ${row.country} on the Foreign page`];
-    add({ id: `dividends:${row.country}`, what: `Dividends from ${row.country}`, many: true, settle: `enter them${boxes.onIncomePage ? '' : ', before the tax taken off,'} in pounds in ${at[0]}`, settled }, { ...row.counted, figures: [...row.counted.figures, ...(boxes.onIncomePage ? [] : row.taxed)] }, row.left);
-    add({ id: `dividends-stated:${row.country}`, what: `Dividends from ${row.country}`, many: true, statedBy: row.stated.by, settle: `enter them, before the tax taken off, in pounds in ${at[0]}, and take them out of TR 3 box 4`, settled }, {}, { rows: row.stated.rows });
-    add({ id: `dividend-tax:${row.country}`, what: `Tax taken off dividends from ${row.country}`, group: 'other', settle: `enter it in pounds in ${at[1]}`, settled: taxSettled }, { figures: row.taxed }, { figures: row.leftTax });
+    const name = boxes.onIncomePage ? row.country : countryShown(entries, row.country);
+    const at = boxes.onIncomePage ? ['TR 3 box 6', 'TR 3 box 7'] : [`column B for ${name} on the Foreign page`, `column C for ${name} on the Foreign page`];
+    add({ id: `dividends:${row.country}`, what: `Dividends from ${name}`, many: true, settle: `enter them${boxes.onIncomePage ? '' : ', before the tax taken off,'} in pounds in ${at[0]}`, settled }, { ...row.counted, figures: [...row.counted.figures, ...(boxes.onIncomePage ? [] : row.taxed)] }, row.left);
+    add({ id: `dividends-stated:${row.country}`, what: `Dividends from ${name}`, many: true, statedBy: row.stated.by, settle: `enter them, before the tax taken off, in pounds in ${at[0]}, and take them out of TR 3 box 4`, settled }, {}, { rows: row.stated.rows });
+    add({ id: `dividend-tax:${row.country}`, what: `Tax taken off dividends from ${name}`, group: 'other', settle: `enter it in pounds in ${at[1]}`, settled: taxSettled }, { figures: row.taxed }, { figures: row.leftTax });
   }
 
   // ── Other income: your answer about each says what there was, or that there was none.

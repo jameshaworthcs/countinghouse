@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { addDays, addMonths, formatDate, startOfMonth, today } from '../../shared/dates';
 import { subMoney } from '../../shared/money';
+import { treatyRateText } from '../../shared/saforms';
 import { taxYear } from '../../shared/uk';
 import { csvCell, type AppContext } from '../context';
 import { StoreError } from '../store';
@@ -71,6 +72,10 @@ export function analyticsRoutes(ctx: AppContext): Hono {
       // The return box by box: the page it is printed on, what to enter online, on paper, and where it came from.
       lines.push('form,page,for,box,wording,enter online,on paper,state,basis');
       for (const p of r.pages) for (const b of p.boxes) if (b.state !== 'blank' || b.always) lines.push([p.form, b.page ?? p.page, p.instance ?? '', b.box, b.label, b.entered, b.paper ?? b.entered, b.state, b.basis].map(esc).join(','));
+      if (r.foreignTax) {
+        lines.push('', 'country,treaty rate,foreign tax taken off,most the treaty allows,in column C,not in column C: reclaim what is over the treaty rate from that country');
+        for (const t of r.foreignTax) lines.push([t.country, treatyRateText(t), t.takenOff.toFixed(2), t.allowed.toFixed(2), t.claimed.toFixed(2), t.over?.toFixed(2) ?? 'not known'].map(esc).join(','));
+      }
       const c = r.calculation;
       lines.push('', 'step,amount,rate,tax');
       lines.push(['Total income', c.totalIncome, '', ''].map(String).map(esc).join(','));

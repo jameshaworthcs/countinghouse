@@ -20,7 +20,7 @@ import type { BalanceEngine } from './balances';
 import { computeBaseline, DAYS_PER_MONTH, standardPeriods, type Baseline } from './baseline';
 import { Coverage, coveredIntervals, mergeIntervals, missingDays, type Interval } from './coverage';
 import { debtPayment, debtRate, debtRateEnds } from './debts';
-import { foreignDividends } from './foreign-dividends';
+import { foreignDividends, treatyLimit, treatyRate } from './foreign-dividends';
 import { figureAccount, mySumGbp } from './fx';
 import { muSdFromRange } from './model';
 import { accountParams, bucketOf, makeResolver, poolStats, type AccountParams } from './params';
@@ -88,14 +88,17 @@ function taxInputs(store: Store, sources: PlanningSources, on: ISODate): { input
     inputs.selfEmployment = Math.max(0, fromMinor(toMinor(sum('self-employment')) - toMinor(inputs.property) - toMinor(inputs.other)));
     const foreign = foreignDividends(store, ty, dividendsOf(store, ty));
     inputs.foreignDividends = fromMinor(foreign.grossMinor);
-    inputs.foreignTax = fromMinor(foreign.rows.reduce((s, r) => s + r.taxMinor, 0));
+    const entries = store.taxReturn(from.label)?.entries;
+    inputs.foreignTax = fromMinor(foreign.taxMinor);
+    // What a return would credit of it: no more than each country's treaty rate.
+    const credit = foreign.rows.reduce((s, r) => s + treatyLimit(r, treatyRate(entries ?? {}, r.country).rate).allowedMinor, 0);
+    inputs.foreignTaxCredit = credit < foreign.taxMinor ? fromMinor(credit) : null;
     inputs.ukDividends = Math.max(0, fromMinor(toMinor(sum('dividends')) - foreign.grossMinor));
     // One contribution of yours, however it is made: the way most of it went in.
     inputs.pension = fromMinor(own['salary-sacrifice'] + own['net-pay'] + own['relief-at-source']);
     inputs.pensionMethod = method;
     inputs.employerPension = fromMinor(pen.employer);
     inputs.giftAid = giftAid(store, ty).paid;
-    const entries = store.taxReturn(from.label)?.entries;
     const plan = entries?.['q:student-loan']?.value;
     if (plan === 'plan1' || plan === 'plan2' || plan === 'plan4' || plan === 'plan5') inputs.studentLoan = plan;
     inputs.postgraduateLoan = entries?.['q:postgraduate-loan']?.value === true;
