@@ -1356,12 +1356,20 @@ employer's form set up to pay into a pension account of yours, checked against t
   the amount used is then a minimum.
 - **Taper** (`pensionTaperIncome`, `pensionAnnualAllowance`), for this year and each earlier one, from
   that year's income (**Tax band**, below: pay, profits, interest and dividends) and pension money:
-  - threshold income = income − relief-at-source contributions (gross) + pay given up by salary
-    sacrifice (what payslips show you gave up, on an account marked salary sacrifice);
+  - threshold income = income − relief-at-source contributions that have relief (gross) + pay given up by
+    salary sacrifice (what payslips show you gave up, on an account marked salary sacrifice);
+  - relief at source stops at the higher of £3,600 and earnings: pay after what is taken from it before tax,
+    and profits, not rent, pensions received or other income. £12,570 of pay, £230,000 of dividends and
+    £60,000 paid in give £242,570 − £12,570 = £230,000. With £40,000 from an employer, adjusted income is
+    £282,570 and the allowance £48,715;
+  - that limit is the cautious reading of the law, here and in Planning (§23). FA 2004 s228ZA(5)(c) takes off
+    contributions you are entitled to relief at source on, and s190 sets the most relief there can be. HMRC's
+    manual (PTM057100) takes off what is paid by relief at source and does not mention any over that limit.
+    Taking all of it off would give a taper less often;
   - adjusted income = income + contributions taken from pay before tax + pay given up + the employer's
     contributions;
   - taxable pay on a P60 is already less both; the salary in Settings is before them, so from it
-    threshold income = salary − contributions taken from pay − relief at source, and adjusted income =
+    threshold income = salary − contributions taken from pay − relief at source (as above), and adjusted income =
     salary + the employer's;
   - when threshold income is over the year's limit and adjusted income over its own, the allowance is
     max(minimum, allowance − ⌊(adjusted − limit) ÷ 2⌋): £300,000 of salary alone gives £60,000 −
