@@ -305,6 +305,7 @@ export function planningDefaults(store: Store, engine: BalanceEngine, sources: P
   return {
     on,
     dateOfBirth: dob,
+    statePensionFrom: inv.retirement.statePension?.startsOn ?? null,
     inputs: { tax: tax.inputs, drawdown, lisa, debt },
     seeds: { tax: { notes: tax.notes }, drawdown: { notes: drawdownNotes }, lisa: { notes: lisaNotes }, debt: { notes: debtNotes } },
     has: { lisa: lisas.length > 0, debts: debts.list.length > 0 },

@@ -309,7 +309,7 @@ export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inpu
 
         <Card title="The rules it follows">
           <ul className="max-w-[65ch] list-disc space-y-1 pl-4 text-[13px] text-ink-2">
-            <li>A private pension opens at <span className="sensitive">{ages.pensionAge}</span> for you, and the State Pension starts at <span className="sensitive">{ages.statePensionAge}</span>, under the law as it is.</li>
+            <li>A private pension opens at <span className="sensitive">{ages.pensionAge}</span> for you, under the law as it is. The State Pension starts at <span className="sensitive">{ages.statePensionAge}</span>: when HMRC’s forecast says, if you have one and the age is yours, else by the same law.</li>
             {/* Said only of some ages, so not in privacy mode. */}
             {!privacy && shuts && <li>From {formatDate(PENSION_AGE_57_FROM, { year: true })} the age is 57: with no protected pension age, what you have not moved into drawdown by then shuts until you are 57. This plan starts with none in drawdown.</li>}
             <li>A quarter of a pension is tax-free, up to <PublicFigure className="whitespace-nowrap tabular-nums">£{lumpSumAllowance.toLocaleString('en-GB')}</PublicFigure> over your life. The rest is taxed as income, with the State Pension.</li>

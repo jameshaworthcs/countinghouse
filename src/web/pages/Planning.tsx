@@ -79,7 +79,7 @@ function Lab({ defaults }: { defaults: PlanningDefaults }) {
     }
   };
   // Stable, so a tab's workings are not redone when only the page around it changes.
-  const ctx = useMemo(() => ({ on: defaults.on, dateOfBirth: defaults.dateOfBirth ?? undefined }), [defaults]);
+  const ctx = useMemo(() => ({ on: defaults.on, dateOfBirth: defaults.dateOfBirth ?? undefined, statePensionFrom: defaults.statePensionFrom ?? undefined }), [defaults]);
   const mortgageRate = defaults.assumptions.debt.find((a) => a.key === 'mortgage.rate')?.value ?? 0;
 
   return (
