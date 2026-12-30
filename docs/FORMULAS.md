@@ -1075,8 +1075,10 @@ when the purchase had none.
   two accounts at one bank, or a fixed rate and the easy access it became under one number. The
   same holds whenever a transfer is linked (an import's commit, a proposal, enrichment).
 
-Its preview lists every payment it would recategorise, by group and payee, and each transfer whose
-payee it would name for the account it is linked with. Before applying, you can
+Its preview lists every payment it would recategorise, by group and payee, each transfer whose
+payee it would name for the account it is linked with, and each payment that would only gain a tag from
+a rule (`gift-aid` changes what Self Assessment counts as Gift Aid). It counts every payment that would
+gain a tag, as applying does, and says how many of them keep their category. Before applying, you can
 leave any of them as it is this time (`skip`: neither changed nor linked, and offered again next
 time), or give it a category of yours (`decided`: written first, as yours, so re-applying never
 changes it again). "Always" adds a rule for a payee, in the category you gave all its payments

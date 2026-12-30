@@ -49,13 +49,15 @@ export function nextPayee(t: Transaction, input: CategoriseInput, res: Categoris
 export interface EnrichResult {
   recategorised: number;
   transfersLinked: number;
+  /** Rows of yours given a tag; absent with none. */
+  tagged?: number;
   /** Transfers whose payee named another account of yours than the one they are linked with: given that one's name. */
   accountPayees?: string[];
   /** With `detail`: each row it would change, and how. */
   changes?: EnrichChange[];
 }
 
-/** A row enrichment changes: its payee, its category and what gave it, or a transfer link. */
+/** A row enrichment changes: its payee, its category and what gave it, its tags, or a transfer link. */
 export interface EnrichChange {
   id: string;
   accountId: string;
@@ -65,6 +67,8 @@ export interface EnrichChange {
   payee?: { from: string | null; to: string | null };
   category?: { from: string | null; to: string | null; by: Transaction['categorisedBy'] | null };
   counterparty?: { from: string | null; to: string | null };
+  /** Tags your rules add to it: none is ever taken away. */
+  tags?: string[];
   linked?: boolean;
   /** A link across the line between your money and a company's, taken away. */
   unlinked?: boolean;
@@ -165,6 +169,7 @@ export async function enrich(store: Store, opts: { accountIds?: string[]; rows?:
   const inScope = (t: Transaction) => (!scope || scope.has(t.accountId)) && (!opts.rows || opts.rows.has(t.id));
   const patches = new Map<string, Partial<Transaction>>();
   let recategorised = 0;
+  let tagged = 0;
   // Transfers given the name of the account they are linked with (`linkedPayee`).
   const accountPayees = new Set<string>();
   // Links across the line come off first; the rows are then worked out as rows that were never linked.
@@ -215,7 +220,10 @@ export async function enrich(store: Store, opts: { accountIds?: string[]; rows?:
     if (!t.transferGroup && res.counterpartyAccountId !== raw.counterpartyAccountId && (res.counterpartyAccountId || cats.kindOf(res.category) !== 'transfer')) patch.counterpartyAccountId = res.counterpartyAccountId;
     if (res.tags?.length) {
       const tags = [...new Set([...(t.tags ?? []), ...res.tags])];
-      if (tags.length !== (t.tags?.length ?? 0)) patch.tags = tags;
+      if (tags.length !== (t.tags?.length ?? 0)) {
+        patch.tags = tags;
+        tagged++;
+      }
     }
     note(raw, patch);
   }
@@ -323,20 +331,22 @@ export async function enrich(store: Store, opts: { accountIds?: string[]; rows?:
       if ('payee' in patch && patch.payee !== t.payee) change.payee = { from: t.payee ?? null, to: patch.payee ?? null };
       if ('category' in patch && patch.category !== t.category) change.category = { from: t.category ?? null, to: patch.category ?? null, by: ('categorisedBy' in patch ? patch.categorisedBy : t.categorisedBy) ?? null };
       if ('counterpartyAccountId' in patch && patch.counterpartyAccountId !== t.counterpartyAccountId) change.counterparty = { from: t.counterpartyAccountId ?? null, to: patch.counterpartyAccountId ?? null };
+      const added = patch.tags?.filter((tag) => !t.tags?.includes(tag));
+      if (added?.length) change.tags = added;
       if (patch.transferGroup) change.linked = true;
       if ('transferGroup' in patch && !patch.transferGroup && t.transferGroup) change.unlinked = true;
-      if (change.payee || change.category || change.counterparty || change.linked || change.unlinked) changes.push(change);
+      if (change.payee || change.category || change.counterparty || change.tags || change.linked || change.unlinked) changes.push(change);
     }
   }
   if (!opts.dryRun && patches.size) {
     await store.updateTransactions(
       [...patches.entries()].map(([id, patch]) => ({ id, patch })),
-      `enrich: ${recategorised} recategorised, ${transfersLinked} transfers linked${companyChanged || companyLinked ? `; company rows: ${companyChanged} worked out, ${companyLinked} transfers linked` : ''}${booksChanged ? `; ${booksChanged} coded or linked in a company’s books` : ''}`,
+      `enrich: ${recategorised} recategorised, ${transfersLinked} transfers linked${tagged ? `, ${tagged} tagged` : ''}${companyChanged || companyLinked ? `; company rows: ${companyChanged} worked out, ${companyLinked} transfers linked` : ''}${booksChanged ? `; ${booksChanged} coded or linked in a company’s books` : ''}`,
       // A company's books locked through a day keep their rows as filed: nothing here recodes, links or pairs them.
       { locked: 'skip' },
     );
   }
-  const named = accountPayees.size ? { accountPayees: [...accountPayees] } : {};
+  const named = { ...(tagged ? { tagged } : {}), ...(accountPayees.size ? { accountPayees: [...accountPayees] } : {}) };
   if (!opts.detail) return { recategorised, transfersLinked, ...named };
   return { recategorised, transfersLinked, ...named, changes };
 }
