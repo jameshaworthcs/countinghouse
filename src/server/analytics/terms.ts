@@ -20,7 +20,7 @@ export function interestFromTerms(store: Store, accountId: string, on: ISODate):
   const yearly = (r: TermsRate) => r.applies === 'interest' && r.per !== 'month';
   const terms = store
     .terms(accountId)
-    .filter((t) => t.rates.some(yearly))
+    .filter((t) => t.asOf <= on && t.rates.some(yearly))
     .at(-1);
   if (!terms) return undefined;
   const rates = terms.rates.filter(yearly);

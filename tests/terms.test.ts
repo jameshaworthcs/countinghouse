@@ -276,6 +276,13 @@ describe('an account’s terms over time', () => {
     expect(v.ending).toHaveLength(1);
   });
 
+  it('uses only terms available on the projection date', async () => {
+    await store.upsertRecords('terms', [terms('saver', '2026-09-01', { rates: [{ applies: 'interest', rate: 3, basis: 'AER' }] })], 'test: earlier rate');
+    const on = '2026-09-29';
+    const params = accountParams(store, new BalanceEngine(store), makeResolver(store, on), store.account('saver')!, on);
+    expect(params.interest).toMatchObject({ source: 'statement', value: 0.03, asOf: '2026-09-01' });
+  });
+
   it('projections take the rate a saver’s latest terms give, and not once it has ended', () => {
     const engine = new BalanceEngine(store);
     const saver = store.account('saver')!;
