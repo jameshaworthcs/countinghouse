@@ -646,6 +646,8 @@ function unheld(key: string, name: string, m: CgtMatching, own: Settled | undefi
 export type CgtBasis = 'trades' | 'part' | 'platform' | 'none';
 
 export interface CgtYear {
+  /** Each sale's counted part and the net result of that share's sales on its day, in pence. */
+  results: ReadonlyMap<BookDisposal, { part: number; day: number }>;
   ty: TaxYear;
   basis: CgtBasis;
   disposals: BookDisposal[];
@@ -744,7 +746,17 @@ export function cgtYear(store: Store, ty: TaxYear, now: ISODate = today()): CgtY
   // ── Every sale's own gain, but for what those figures stand for.
   const standsFor = new Set(disposals.filter((x) => x.accountIds.length > 0 && x.accountIds.every((id) => counted.has(id))));
   const kept = disposals.filter((x) => !standsFor.has(x) && x.d.gainMinor !== null).map((x) => ({ x, of: portion(x, (a) => !a || !counted.has(a)) }));
-  const gains = kept.flatMap(({ x, of }) => (x.d.gainMinor! > 0 ? [{ date: x.d.date, minor: of(x.d.gainMinor!) }] : []));
+  // TCGA 1992 s105: a sale with a cost of its own has separate working, but
+  // all sales of the same share that day give one gain or one loss.
+  const byDay = new Map<string, { date: ISODate; minor: number }>();
+  const disposalKey = (x: BookDisposal) => `${x.key}|${x.d.date}`;
+  for (const { x, of } of kept) {
+    const key = disposalKey(x);
+    byDay.set(key, { date: x.d.date, minor: (byDay.get(key)?.minor ?? 0) + of(x.d.gainMinor!) });
+  }
+  const results = new Map(kept.map(({ x, of }) => [x, { part: of(x.d.gainMinor!), day: byDay.get(disposalKey(x))!.minor }]));
+  const daily = [...byDay.values()];
+  const gains = daily.filter((g) => g.minor > 0);
   const theirs = amounts(platform);
   // What an account's sales raised, less its platform's gain and plus its loss, is what they cost.
   const theirGross = disposals.reduce((s, x) => s + portion(x, (a) => Boolean(a && counted.has(a)))(x.d.grossMinor ?? 0), 0) + mySumGbp(store, unreadSales.filter((u) => counted.has(u.account.id)).map((u) => u.t));
@@ -756,15 +768,16 @@ export function cgtYear(store: Store, ty: TaxYear, now: ISODate = today()): CgtY
     disposals,
     unreadSales: unreadSales.map((u) => u.t),
     // All of one share sold on one day is one disposal, a sale you gave with its own cost among them (TCGA 1992 s105(1)(a)).
-    count: new Set(disposals.map((x) => `${x.key}|${x.d.date}`)).size + new Set(unreadSales.map((u) => `${u.date}|${u.t.description.replace(/^.*·\s*/, '')}`)).size,
+    count: new Set(disposals.map(disposalKey)).size + new Set(unreadSales.map((u) => `${u.date}|${u.t.description.replace(/^.*·\s*/, '')}`)).size,
     grossMinor,
     gains: [...gains, ...(theirs.gain ? [{ date: ty.end, minor: theirs.gain }] : [])],
     gainsMinor: gains.reduce((s, g) => s + g.minor, 0) + theirs.gain,
-    lossesMinor: kept.reduce((s, { x, of }) => s + Math.max(0, -of(x.d.gainMinor!)), 0) + theirs.loss,
+    lossesMinor: daily.reduce((s, g) => s + Math.max(0, -g.minor), 0) + theirs.loss,
     costsMinor: kept.reduce((s, { x, of }) => s + of(x.d.costMinor! + x.d.feesMinor), 0) + (!disposals.length && platform.length && grossMinor ? grossMinor - theirs.gain + theirs.loss : theirGross ? theirGross - soldHere.gain + soldHere.loss : 0),
     problems: distinctBy(problems),
     platform,
     standsFor,
+    results,
   };
 }
 
@@ -869,11 +882,11 @@ function disposalView(store: Store, x: BookDisposal, now: ISODate): CgtDisposalV
 const RULE_WORDS: Record<CgtLegView['rule'], string> = { 'same-day': 'bought the same day', 'thirty-day': 'bought in the 30 days after', 'section-104': 'from the pool', stated: 'at the cost you gave' };
 
 /** A year's disposals as a box's working: each with the shares it was matched with, and the figure of it the box adds up. */
-export function disposalTraces(store: Store, year: CgtYear, amount: (d: CgtDisposalView) => number | null, now: ISODate = today(), opts: { gains?: boolean } = {}): ReturnTrace[] {
+export function disposalTraces(store: Store, year: CgtYear, amount: (d: CgtDisposalView, result: { part: number; day: number } | undefined) => number | null, now: ISODate = today(), opts: { gains?: boolean } = {}): ReturnTrace[] {
   return year.disposals.flatMap((x) => {
     const v = disposalView(store, x, now);
     // A platform's figure stands for it: its own gain is in the working, and not in the box.
-    const a = opts.gains && year.standsFor.has(x) ? null : amount(v);
+    const a = opts.gains && year.standsFor.has(x) ? null : amount(v, year.results.get(x));
     if (a === 0) return [];
     const how = v.legs.map((l) => `${l.units} ${RULE_WORDS[l.rule]}`).join(', ');
     const sale = v.sales.find((s) => s.accountId);

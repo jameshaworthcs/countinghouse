@@ -1193,6 +1193,22 @@ describe('what must never pass for worked out', () => {
     expect(ret().pages.flatMap((p) => p.boxes).find((b) => b.key === 'TR2:Q7')).toMatchObject({ value: true });
   });
 
+  it('reports the net gain of one share sold twice on the same day, including a cost you gave', async () => {
+    await deals(deal('broker', '2024-05-01', 'buy', 100, 1_000), deal('broker', '2025-06-02', 'sell', 50, 3_550));
+    await add({ kind: 'manual_disposal', instrumentKey: 'GB00EXAMPLE1', date: '2025-06-02', units: 10, proceedsGbp: 20, allowableCostGbp: 100 });
+    expect(view().reporting.gainsOverExemptAmount).toBe(false);
+    expect(cgtYear(store, ty, NOW)).toMatchObject({ count: 1, gainsMinor: 297_000, lossesMinor: 0 });
+    await add({ kind: 'manual_disposal', instrumentKey: 'GB00EXAMPLE1', date: '2025-06-03', units: 10, proceedsGbp: 200, allowableCostGbp: 100 });
+    expect(boxes('23', '26', '27')).toEqual([2, 3_070, 0]);
+    expect(box('26')?.trace.map((t) => t.amount)).toEqual([3_050, -80, 100]);
+
+    // The next day's disposal turns into a loss. Keep its two sales together in box 27.
+    await add({ kind: 'manual_disposal', instrumentKey: 'GB00EXAMPLE1', date: '2025-06-03', units: 20, proceedsGbp: 10, allowableCostGbp: 200 });
+    await put('q:capital-gains', true);
+    expect(boxes('23', '26', '27')).toEqual([2, 2_970, 90]);
+    expect(box('27')?.trace.map((t) => t.amount)).toEqual([-100, 190]);
+  });
+
   it('a sale you gave the cost of, on the day of another of the same share, is one disposal with it', async () => {
     await deals(deal('broker', '2024-05-01', 'buy', 100, 1_000), deal('broker', '2025-06-02', 'sell', 50, 5_000));
     await add({ kind: 'manual_disposal', instrumentKey: 'GB00EXAMPLE1', date: '2025-06-02', units: 10, proceedsGbp: 1_000, allowableCostGbp: 100 });

@@ -9,7 +9,7 @@
 
 import { movesDirectorLoan } from '../../shared/company';
 import type { CgtProblemCode } from '../../shared/cgt';
-import type { CgtDisposalView, ReturnBoxView, ReturnCheck, ReturnPageView, ReturnQuestion, ReturnTrace, TaxReturnView } from '../../shared/api';
+import type { ReturnBoxView, ReturnCheck, ReturnPageView, ReturnQuestion, ReturnTrace, TaxReturnView } from '../../shared/api';
 import { formatDate, today, type ISODate } from '../../shared/dates';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import { withShareText } from '../../shared/ownership';
@@ -545,7 +545,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       const platformCheck = cg.basis === 'platform' && cgNeeded ? PLATFORM_GAINS : undefined;
       const both = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' ') || undefined;
       const working = 'Each share matched with purchases the same day, then in the 30 days after, then with the pool of the rest at its average cost, across your taxable accounts';
-      const traces = (amount: (d: CgtDisposalView) => number | null, gains = false) => disposalTraces(store, cg, amount, now, { gains });
+      const traces = (amount: Parameters<typeof disposalTraces>[2], gains = false) => disposalTraces(store, cg, amount, now, { gains });
       const platformTrace = (kind: Figure['kind']) => figureTrace(store, cg.platform.filter((f) => f.kind === kind));
       const saleTrace = () => cg.unreadSales.slice(0, 50).map((t) => ({ ...txTrace(t, myRowPounds(store, t)), label: withShareText(t.payee ?? t.description, store.account(t.accountId)) }));
       box(sa108, '23', { records: disposals || none, trace: worked ? [...traces((d) => d.units), ...saleTrace()].map(({ amount: _units, ...t }) => t) : [], basis: worked ? 'All of one share or fund sold on one day is one disposal' : 'Sales on different days, or of different shares, count separately', editable: true, required: cgNeeded, check: wrong((c) => MISSING_SALE_PROBLEMS.has(c) || (c === 'unread-trade' && cg.unreadSales.length > 0)) });
@@ -563,7 +563,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       const g = num(
         box(sa108, '26', {
           ...whole(known ? (byTrades ? partly(cg.gainsMinor) : gainsRec) : none, 'gains', both(platformCheck, wrong())),
-          trace: [...platformTrace('capital_gain'), ...traces((d) => (d.gain === null ? null : Math.max(0, d.gain)), true)],
+          trace: [...platformTrace('capital_gain'), ...traces((_, r) => (!r ? null : r.day > 0 ? fromMinor(r.part) : 0), true)],
           basis: byTrades ? `${working}. Fees and stamp duty count as cost` : 'The platform’s realised gains for the year',
           notes: byTrades ? [`Ordinary gains${params.cgtRates ? ` at ${percent(params.cgtRates.lower)} and ${percent(params.cgtRates.higher)}` : ''}: Business Asset Disposal Relief (${percent(params.badrRate)}) and Investors’ Relief are not worked out.`, 'HMRC wants your computations with the return: each disposal below is one.', ...(cg.platform.length ? [`${cg.platform.length === 1 ? 'One figure in it is a platform’s own' : `${cg.platform.length} figures in it are platforms’ own`}, for an account whose sales are not all worked out. ${PLATFORM_GAINS}`] : gainsFig.length ? [`Your platform’s own figures are ${formatMoney(fromMinor(mySumFiguresGbp(store, gainsFig.filter((f) => f.kind === 'capital_gain'))))} of gains and ${formatMoney(fromMinor(mySumFiguresGbp(store, gainsFig.filter((f) => f.kind === 'capital_loss')) || 0))} of losses. ${PLATFORM_GAINS}`] : [])] : [],
           editable: true,
@@ -573,7 +573,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       const l = num(
         box(sa108, '27', {
           ...whole(known ? (byTrades ? partly(cg.lossesMinor) : lossesRec) : none, 'losses', wrong()),
-          trace: [...platformTrace('capital_loss'), ...traces((d) => (d.gain === null ? null : Math.max(0, -d.gain)), true)],
+          trace: [...platformTrace('capital_loss'), ...traces((_, r) => (!r ? null : r.day < 0 ? fromMinor(-r.part) : 0), true)],
           basis: byTrades ? working : 'The platform’s realised losses for the year',
           editable: true,
           required: cgNeeded,
