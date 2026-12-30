@@ -397,6 +397,130 @@ describe('what a share changes, and what it does not', () => {
     expect((await at('stocks_isa', 'Vanguard Investor', 'Other Broker'))[0]).toBe(400_000);
   });
 
+  describe('a dividend statement that gives a tax year and no days', () => {
+    const YEAR = parseTaxYear('2025/26')!;
+    const undated = (amount: number, extra: Partial<Figure> = {}) => fig('dividends_paid', amount, { label: 'Dividends', ...extra });
+    const paid = (accountId: string, date: string, amount: number) => tx(accountId, date, amount, { category: 'investment-income', description: 'DIVIDEND EXAMPLE PLC' });
+    const at = async (documents: Figure[], accounts: Account[] = [acct('broker', 'gia', { institutionId: 'vanguard' })], added: { id: string; name: string }[] = []) => {
+      const s = await open();
+      await s.setInstitutions([{ id: 'vanguard', name: 'Vanguard', kind: 'investment_platform' }, ...added.map((i) => ({ ...i, kind: 'investment_platform' as const }))]);
+      await s.setAccounts(accounts);
+      await s.addTransactions([paid('broker', '2025-09-01', 1500), paid('broker', '2026-03-01', 500)], 'test');
+      await s.addFigures(documents, 'test');
+      const box = taxReturn(s, '2025/26', undefined, '2026-11-25')!.pages.flatMap((p) => p.boxes).find((b) => b.key === 'TR3:4')!;
+      return [dividendsOf(s, YEAR).minor, allowances(s, '2025/26', NOW).dividends.amount, box.value];
+    };
+
+    it('stands for its account’s own dividends all that year, so they count once', async () => {
+      expect(await at([undated(2000, { payer: 'Vanguard' })])).toEqual([200_000, 2000, 2000]);
+      expect(await at([undated(2000, { accountId: 'broker' })])).toEqual([200_000, 2000, 2000]);
+      expect(await at([undated(2000, { accountId: 'broker', payer: 'Vanguard' })])).toEqual([200_000, 2000, 2000]);
+      // The statement's figure is the one that counts, and two parts of it are both in it.
+      expect(await at([undated(2100, { payer: 'Vanguard' })])).toEqual([210_000, 2100, 2100]);
+      expect(await at([undated(1500, { payer: 'Vanguard', label: 'UK dividends' }), undated(500, { payer: 'Vanguard', label: 'Other dividends' })])).toEqual([200_000, 2000, 2000]);
+      // Named for the provider, the account or the year, it is still the whole statement.
+      for (const label of ['Vanguard dividends', 'Total dividends 2025/26', 'UK dividend income', 'Annual dividend summary', 'Dividends and distributions received in the tax year'])
+        expect((await at([undated(2000, { payer: 'Vanguard', label })]))[0]).toBe(200_000);
+      // Your share of a joint account's, once.
+      expect(await at([undated(2000, { payer: 'Vanguard' })], [acct('broker', 'gia', { institutionId: 'vanguard', ownershipShare: 0.5 })])).toEqual([100_000, 1000, 1000]);
+    });
+
+    it('is not one company’s voucher, nor a payment on a day: those are one dividend beside the others', async () => {
+      const [all] = await at([undated(300, { accountId: 'broker', payer: 'Example Widgets plc' })]);
+      expect(all).toBe(230_000);
+      expect((await at([undated(300, { accountId: 'broker', label: 'Dividend, GB00B03MLX29' })]))[0]).toBe(230_000);
+      expect((await at([undated(300, { accountId: 'broker', label: 'Example Widgets plc dividend' })]))[0]).toBe(230_000);
+      expect((await at([undated(300, { payer: 'Vanguard', date: '2025-07-01' })]))[0]).toBe(230_000);
+      // Its label says so whoever the payer is: a platform is given as the payer of a share it holds for you.
+      for (const label of ['Example Widgets plc dividend', 'Tesco dividend', 'Dividend: Tesco', 'Dividend voucher']) {
+        expect((await at([undated(300, { payer: 'Vanguard', label })]))[0]).toBe(230_000);
+        expect((await at([undated(300, { accountId: 'broker', label })]))[0]).toBe(230_000);
+      }
+      // Three of them are three more dividends.
+      expect(await at([1, 2, 3].map((i) => undated(300, { payer: 'Vanguard', label: `Example Widgets ${i} plc dividend` })))).toEqual([290_000, 2900, 2900]);
+      // One that takes some back is an adjustment to the others.
+      expect((await at([undated(-300, { payer: 'Vanguard' })]))[0]).toBe(170_000);
+      // Another year's says nothing of this one.
+      expect((await at([undated(300, { payer: 'Vanguard', taxYear: '2024/25' })]))[0]).toBe(200_000);
+    });
+
+    /** TR 3 box 4 with an account's rows of £2,000 (on UK shares, by their ISINs) and these documents. */
+    const box4 = async (documents: Figure[], name: string, institutionId: string) => {
+      const s = await open();
+      await s.setInstitutions([{ id: institutionId, name, kind: 'investment_platform' }]);
+      await s.setAccounts([acct('broker', 'gia', { institutionId })]);
+      await s.addTransactions([paid('broker', '2025-09-01', 1500), paid('broker', '2026-03-01', 500)].map((t) => ({ ...t, raw: { ISIN: 'GB00B03MLX29' } })), 'test');
+      await s.addFigures(documents, 'test');
+      const box = taxReturn(s, '2025/26', undefined, '2026-11-25')!.pages.flatMap((p) => p.boxes).find((b) => b.key === 'TR3:4')!;
+      return [box.value, box.state === 'check'];
+    };
+
+    it.each([
+      'Total dividends for the tax year ended 5 April 2026',
+      'Total Dividends Paid GBP',
+      'Dividends paid to you',
+      'Dividends received (6 Apr 2025 - 5 Apr 2026)',
+      'Gross dividend amount',
+      'Dividends (box 4)',
+      'SA100 TR3 box 4: dividends from UK companies, 06/04/2025 to 05/04/2026',
+      'Total dividends £2,000.00',
+      'Income from your holdings: dividends',
+      'Consolidated tax voucher',
+      'Vanguard Investor annual tax certificate',
+    ])('knows a whole year’s by its title: %s', async (label) => {
+      for (const whose of [{ payer: 'Vanguard' }, { payer: 'Vanguard', accountId: 'broker' }, { accountId: 'broker' }]) expect(await box4([undated(2000, { ...whose, label })], 'Vanguard', 'vanguard')).toEqual([2000, false]);
+    });
+
+    it('knows it by the provider’s other names too, or its company’s, beside a tax certificate’s wording', async () => {
+      expect(await box4([undated(2000, { payer: 'AJ Bell', label: 'AJ Bell Youinvest consolidated tax certificate' })], 'AJ Bell', 'aj-bell')).toEqual([2000, false]);
+      expect(await box4([undated(2000, { payer: 'AJ Bell Securities Limited', label: 'AJ Bell Securities Limited consolidated tax certificate' })], 'AJ Bell', 'aj-bell')).toEqual([2000, false]);
+      // A share in the provider, and another company's certificate, are not.
+      expect((await box4([undated(300, { payer: 'AJ Bell plc', label: 'AJ Bell plc dividend' })], 'AJ Bell', 'aj-bell'))[0]).toBe(2300);
+      expect((await box4([undated(300, { payer: 'AJ Bell', label: 'Example Widgets plc tax certificate' })], 'AJ Bell', 'aj-bell'))[0]).toBe(2300);
+    });
+
+    it.each(['Example Widgets plc dividend', 'Tesco dividend', 'BP dividend', '3i dividend', '888 dividend', 'Tesco dividend tax voucher', 'Tesco tax certificate', 'Final dividend', 'Example Tracker ETF dividend', 'Example Investment Trust dividend', 'Vanguard UK Equity Income Fund dividend', 'Example Holdings dividend', 'Example Group dividend'])('is not one share’s: %s', async (label) => {
+      for (const whose of [{ payer: 'Vanguard' }, { payer: 'Vanguard', accountId: 'broker' }, { accountId: 'broker' }]) {
+        expect(await box4([undated(300, { ...whose, label })], 'Vanguard', 'vanguard')).toEqual([2300, false]);
+        expect((await box4([1, 2].map((i) => undated(300, { ...whose, label, id: `fig_00000000000000${i}0` })), 'Vanguard', 'vanguard'))[0]).toBe(2600);
+      }
+    });
+
+    it('with a title that settles nothing, is told by its amount, and is to check', async () => {
+      // The same as all the payments: the same money.
+      expect(await box4([undated(2000, { payer: 'Vanguard', label: 'Oakleaf dividends' })], 'Vanguard', 'vanguard')).toEqual([2000, true]);
+      // Not the same, but as much as a year's: counted beside them, and said.
+      expect(await box4([undated(1700, { payer: 'Vanguard', label: 'Oakleaf dividends' })], 'Vanguard', 'vanguard')).toEqual([3700, true]);
+      // One that says it is a company's is one more dividend whatever it comes to, and said.
+      expect(await box4([undated(2000, { payer: 'Vanguard', label: 'Example Widgets plc dividend' })], 'Vanguard', 'vanguard')).toEqual([4000, true]);
+    });
+
+    it('does not take the place of payments that come to far more: they count, and it is to check', async () => {
+      const s = await open();
+      await s.setInstitutions([{ id: 'vanguard', name: 'Vanguard', kind: 'investment_platform' }]);
+      const total = async (accounts: Account[], documents: Figure[]) => {
+        await s.setAccounts(accounts);
+        await s.addFigures(documents, 'test');
+        const box = taxReturn(s, '2025/26', undefined, '2026-11-25')!.pages.flatMap((p) => p.boxes).find((b) => b.key === 'TR3:4')!;
+        return [dividendsOf(s, YEAR).minor, box.value, box.state, box.check];
+      };
+      const broker = acct('broker', 'gia', { institutionId: 'vanguard' });
+      await s.setAccounts([broker]);
+      await s.addTransactions([paid('broker', '2025-09-01', 1500), paid('broker', '2026-03-01', 500)], 'test');
+      const few = undated(300, { payer: 'Vanguard' });
+      const [minor, value, state, check] = await total([broker], [few]);
+      expect([minor, value, state]).toEqual([200_000, 2000, 'check']);
+      expect(check).toContain('£300.00 (Dividends, Vanguard, for 2025/26) is not counted');
+      expect(check).toContain('£2,000.00');
+      // Your half of a joint account's £2,000 is £1,000: £300 is far less than that too.
+      expect((await total([{ ...broker, ownershipShare: 0.5 }], []))[0]).toBe(100_000);
+      // With another part of the same statement they come to enough, so both stand, and what they are short by is said.
+      const both = await total([broker], [undated(1500, { payer: 'Vanguard', label: 'UK dividends' })]);
+      expect(both.slice(0, 3)).toEqual([180_000, 1800, 'check']);
+      expect(both[3]).toContain('£200.00 more');
+    });
+  });
+
   it('nor is one surer in a currency with no rate, counted at what it paid into an account in pounds', async () => {
     await store.setInstitutions([{ id: 'example-broker', name: 'Example Broker', kind: 'investment_platform' }]);
     await store.setAccounts([acct('joint-broker', 'gia', { ownershipShare: 0.5, institutionId: 'example-broker' }), acct('mine', 'gia', { institutionId: 'example-broker' }), acct('everyday', 'current')]);

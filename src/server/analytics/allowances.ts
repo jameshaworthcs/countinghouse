@@ -9,6 +9,7 @@ import { settledThrough } from '../../shared/coverage';
 import { addDays, diffDays, formatDate, formatSpan, maxDate, minDate, today, type ISODate } from '../../shared/dates';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import { notCountedText } from '../../shared/not-counted';
+import { catalogInstitution } from '../../shared/institutions';
 import { applyShareMinor, isJoint, withShareText } from '../../shared/ownership';
 import { saFormsFor } from '../../shared/saforms';
 import type { Account, Figure, ReturnEntry, Transaction } from '../../shared/schema';
@@ -37,7 +38,7 @@ import { BalanceEngine } from './balances';
 import { categoryLines } from './cashflow';
 import { covers, coveredIntervals, missingDays } from './coverage';
 import { figureAccount, figureGbp, figureMinor, fxBookOf, gbpMinor, gbpParts, hasRate as currencyHasRate, mySumFiguresGbp, mySumGbp, rowGbp, statesYourShare, sumFiguresGbp, sumGbp, unconverted } from './fx';
-import { dividendBoxes, foreignDividends, given, grossOf } from './foreign-dividends';
+import { dividendBoxes, foreignDividends, given, grossOf, isinOfFigure } from './foreign-dividends';
 import { DOCUMENT_TOLERANCE, jointOwnerOf, readJoint, type JointOwner, type JointReading } from './joint-documents';
 import { fromEmployer, isPayslipFigure, pairPay, payerKey } from './pay';
 import { jobSlug, payByEmployer } from './sources';
@@ -325,6 +326,48 @@ function sumCategory(store: Store, accounts: Account[], ty: TaxYear, category: s
   return { minor, lines };
 }
 
+/** What a company calls itself, and what a fund's or a trust's own name ends in. */
+const SECURITY = /\b(plc|ltd|limited|inc|corp|corporation|llc|etf|trust|fund|holdings|group)\b/i;
+/** A document of all an account's income for tax, whatever other name its title has (a brand of the provider's, say). */
+const CONSOLIDATED = /\bconsolidated tax\b/i;
+/** So is one of these with the provider's or the account's name on it; without, it may be one company's. */
+const TAX_CERTIFICATE = /\btax (certificate|pack|report|statement|summary)\b/i;
+/** The words a statement of all an account's dividends is titled in. Any other may be a share's name. */
+const STATEMENT_WORDS = new Set(
+  [
+    'a all amount amounts and any are as at between by each excluding for from in including is me my of on or other per sum the these this to total totals until value you your',
+    'account accounts annual box boxes breakdown certificate consolidated date dates document figure figures form hmrc pack page report return sa schedule section self assessment statement subtotal sub summary tr',
+    'cash credited deducted distributed earned gross net paid payment payments received reinvested taxable tax taxed untaxed withheld withholding',
+    'companies company distribution distributions dividend dividends equities equity etfs foreign funds general gia income interest international investment investments isa non ordinary overseas portfolio property share shares stock stocks dealing platform trading trusts uk united kingdom us',
+    'after before during end ended ending period since th st nd rd year years yearly ytd',
+    'jan january feb february mar march apr april may jun june jul july aug august sep sept september oct october nov november dec december',
+    'eur euro euros gbp pence pounds sterling usd dollars',
+  ].flatMap((line) => line.split(' ')),
+);
+const wordsOf = (text: string | undefined): string[] => (text ?? '').toLowerCase().match(/[a-z0-9]+/g) ?? [];
+/** A day, a year, a box's number, or one of those on its word ("5th", "TR3", "2025"). A longer number can be a company's name. */
+const isNumbering = (w: string): boolean => /^(tr|sa|box|fy)?\d+(st|nd|rd|th)?$/.test(w) && (/^sa\d+$/.test(w) || ((n) => n <= 31 || (n >= 1990 && n < 2100))(Number(w.replace(/\D/g, ''))));
+/**
+ * What an undated dividend document's title says it is: a whole `statement`, one `share`'s, or neither for certain
+ * (`undefined`: a word in it is not one a statement is titled in, so may be a share's name). `names`: the provider's
+ * and the account's, which a statement's title may have in it.
+ */
+const titledAs = (label: string, names: readonly (string | undefined)[]): 'statement' | 'share' | undefined => {
+  const known = new Set(names.flatMap(wordsOf).filter((w) => !/^\d+$/.test(w)));
+  const ofAll = CONSOLIDATED.test(label) || (TAX_CERTIFICATE.test(label) && wordsOf(label).some((w) => known.has(w) && !STATEMENT_WORDS.has(w)));
+  // The provider's own name can have "Limited" in it.
+  if (ofAll && !SECURITY.test(names.reduce<string>((x, name) => (name ? x.replaceAll(name.toLowerCase(), ' ') : x), label.toLowerCase()))) return 'statement';
+  const title = label
+    .replace(/[£$€]\s*[\d,.]+/g, ' ')
+    .replace(/\b(20)?(\d\d)\/(\d\d)\b(?!\/)/g, ' ')
+    .replace(/\b(all|any|my|your|uk|foreign|overseas) holdings\b/gi, ' ');
+  if (SECURITY.test(title)) return 'share';
+  return wordsOf(title).every((w) => STATEMENT_WORDS.has(w) || known.has(w) || isNumbering(w)) ? 'statement' : undefined;
+};
+/** How near a document with a title that settles nothing is to its account's payments to be of the same money. */
+const SAME_DIVIDENDS = 0.01;
+/** How little of its account's own dividends a statement with no days can come to and still stand for them. */
+const UNDATED_STATEMENT_SHARE = 0.75;
 /** A figure for a span of days (a year's statement), not one payment. */
 const forPeriod = (f: Pick<Figure, 'periodStart' | 'periodEnd'>) => Boolean(f.periodStart && f.periodEnd && f.periodStart < f.periodEnd);
 
@@ -692,15 +735,67 @@ export function dividendsOf(store: Store, ty: TaxYear): Dividends {
     counted.push(of);
   };
   const unused = () => credits.filter((t) => !used.has(t.id));
+  /** What of an account's dividends in the year documents of it are held against: your share of a joint account's too, in its own money when they are in it, else in pounds. */
+  const against = (documents: readonly Figure[], account: Account, rows: readonly Transaction[] = credits.filter((t) => t.accountId === account.id)) => {
+    const inIts = documents.every((x) => x.currency === account.currency);
+    const whole = inIts ? ownMinor(rows) : sumGbp(store, rows);
+    return { stated: documents.reduce((x, f) => x + (inIts ? toMinor(f.amount) : (figureMinor(store, f) ?? 0)), 0), whole, yours: applyShareMinor(whole, account), currency: inIts ? account.currency : 'GBP' };
+  };
+  /** Gives the year and no days, and is not an adjustment to others. */
+  const undated = (f: Figure) => f.kind === 'dividends_paid' && f.taxYear === ty.label && f.amount >= 0 && !f.periodStart && !f.periodEnd && !f.date;
+  /** Whether an undated document's payer is its account's provider, or it gives none; and who that is. */
+  const issuerOf = (f: Figure): { fits: boolean; issuer?: string | undefined } => {
+    const provider = providerOf(store, f.payer);
+    const issuer = f.accountId ? store.account(f.accountId)?.institutionId : provider;
+    return { fits: !f.payer || Boolean(provider && provider === issuer), issuer };
+  };
+  /**
+   * What an undated document is: a `statement` of all its account's dividends, or (undefined) one more of them. A
+   * title that settles neither is a statement's when it comes to what the account's payments do: `byAmount`.
+   */
+  const undatedAs = (f: Figure): 'statement' | 'byAmount' | undefined => {
+    const { fits, issuer } = issuerOf(f);
+    if (!undated(f) || !fits || isinOfFigure(f)) return undefined;
+    const account = store.accounts.find((a) => a.id === statementAccountOf(store, f));
+    const titled = titledAs(f.label, [f.payer, store.institutions.find((i) => i.id === issuer)?.name, issuer ? catalogInstitution(issuer)?.name : undefined, account?.name]);
+    if (titled || !account) return titled === 'statement' ? titled : undefined;
+    const { stated, whole, yours } = against([f], account);
+    return [whole, yours].some((x) => x > 0 && Math.abs(x - stated) <= Math.max(DOCUMENT_TOLERANCE, x * SAME_DIVIDENDS)) ? 'byAmount' : undefined;
+  };
+  /**
+   * The days a statement of an account's dividends is for: its own, else all of the tax year it names
+   * (`undatedAs`). One that takes some back is an adjustment, beside what it adjusts.
+   */
+  const spanOf = (f: Figure): { from: ISODate; to: ISODate } | undefined => (forPeriod(f) ? { from: f.periodStart!, to: f.periodEnd! } : undatedAs(f) ? { from: ty.start, to: ty.end } : undefined);
+  /** What an account's payments come to beyond its undated statements, taken together. */
+  const shortOf = (f: Figure, account: Account, rows: readonly Transaction[]): { rows: number; short: number; currency: string } | undefined => {
+    if (forPeriod(f) || !rows.length) return undefined;
+    const { stated, yours, currency } = against(store.figures.filter((x) => x === f || (undatedAs(x) && statementAccountOf(store, x) === account.id)), account, rows);
+    return { rows: yours, short: yours - stated, currency };
+  };
+  /** What to check of an undated document counted beside an account's payments: that it, with others like it, is not a statement of them. */
+  const besideRows = (f: Figure): string | undefined => {
+    const at = (x: Figure): Account[] => {
+      const { fits, issuer } = issuerOf(x);
+      if (!undated(x) || !fits) return [];
+      return x.accountId ? store.accounts.filter((a) => a.id === x.accountId) : gias.filter((a) => !issuer || a.institutionId === issuer);
+    };
+    const account = at(f).find((a) => {
+      const { stated, yours } = against(store.figures.filter((x) => x === f || (at(x).includes(a) && !undatedAs(x))), a);
+      return yours > 0 && stated >= yours * UNDATED_STATEMENT_SHARE;
+    });
+    return account && `${formatMoney(f.amount, { currency: f.currency })} (${f.label}) is counted beside the payments on ${account.name}, as a dividend that is not among them. If it is a statement of them, they are counted twice: check it, and enter the year’s figure yourself if so.`;
+  };
   const paidBy = (f: Figure) => (f.payer ? creditOf(store, f, unused().filter((t) => fromEmployer(t, f.payer!))) : undefined);
   const place = (f: Figure, paid: Transaction | undefined) => {
     // A statement of an account's dividends for a period (a platform's annual tax pack) stands for
     // that account's dividend credits in it.
-    let statementOf = forPeriod(f) ? statementAccountOf(store, f) : undefined;
+    const span = spanOf(f);
+    let statementOf = span ? statementAccountOf(store, f) : undefined;
     let unclear: string | undefined;
-    if (forPeriod(f) && !statementOf) {
+    if (span && !statementOf) {
       const owner = jointOwnerOf(store, f, gias, (a) => {
-        const its = unused().filter((t) => t.accountId === a.id && t.date >= f.periodStart! && t.date <= f.periodEnd!);
+        const its = unused().filter((t) => t.accountId === a.id && t.date >= span.from && t.date <= span.to);
         return its.length ? [ownMinor(its), its.reduce((x, t) => x + grossOf(store, t, a).own, 0)] : [];
       });
       if (owner?.unsure) {
@@ -710,11 +805,21 @@ export function dividendsOf(store: Store, ty: TaxYear): Dividends {
       unclear = owner?.doubt;
       statementOf = owner?.account;
     }
-    if (statementOf) {
-      const inIt = unused().filter((t) => t.accountId === statementOf && t.date >= f.periodStart! && t.date <= f.periodEnd!);
+    if (span && statementOf) {
+      const inIt = unused().filter((t) => t.accountId === statementOf && t.date >= span.from && t.date <= span.to);
       // One whose currency has no rate stands for what its credits came to, and that is said.
       if (!hasRate(f) && sumGbp(store, inIt)) unsure.push(paidInstead(store, f, statementOf));
-      count(f, inIt, store.account(statementOf), { accountId: statementOf, label: withShareText(`${store.account(statementOf)?.name ?? f.payer ?? f.label} (statement, ${formatSpan(f.periodStart!, f.periodEnd!)})`, store.account(statementOf)), date: f.periodEnd! });
+      const its = store.account(statementOf);
+      const gap = its && hasRate(f) ? shortOf(f, its, inIt) : undefined;
+      const money = (minor: number) => formatMoney(fromMinor(minor), { currency: gap!.currency });
+      // One of far less than the payments is not the whole year's: one dividend, or part of a statement.
+      if (its && gap && gap.short > gap.rows * (1 - UNDATED_STATEMENT_SHARE)) {
+        unsure.push({ figure: f, why: `it gives no days, and the payments on ${its.name} come to far more (${money(gap.rows)}), so they count instead` });
+        return;
+      }
+      if (undatedAs(f) === 'byAmount' && inIt.length) unclear ??= `${formatMoney(f.amount, { currency: f.currency })} (${f.label}) is what the payments on ${its?.name ?? 'its account'} come to, so it is taken as a statement of them and they count once. Check it, and enter the year’s figure yourself if it is another dividend.`;
+      if (its && gap && gap.currency === its.currency && gap.short > DOCUMENT_TOLERANCE && !isJoint(its)) unclear ??= `The payments on ${its.name} come to ${money(gap.short)} more than its statement for ${ty.label}, which counts. Check it, and enter the year’s figure yourself if that is wrong.`;
+      count(f, inIt, store.account(statementOf), { accountId: statementOf, label: withShareText(`${store.account(statementOf)?.name ?? f.payer ?? f.label} (statement, ${forPeriod(f) ? formatSpan(span.from, span.to) : ty.label})`, store.account(statementOf)), ...(f.periodEnd ? { date: f.periodEnd } : {}) }, unclear);
       return;
     }
     const day = f.periodEnd ?? f.date;
@@ -723,7 +828,7 @@ export function dividendsOf(store: Store, ty: TaxYear): Dividends {
       ...(day ? { date: day } : {}),
       ...(paid ? { accountId: paid.accountId } : {}),
     };
-    count(f, paid ? [paid] : [], figureAccount(store, f), line, unclear);
+    count(f, paid ? [paid] : [], figureAccount(store, f), line, unclear ?? (paid ? undefined : besideRows(f)));
   };
   const byDay = (a: Figure, b: Figure) => (a.periodEnd ?? a.date ?? '').localeCompare(b.periodEnd ?? b.date ?? '');
   for (const f of store.figures.filter((x) => x.taxYear === ty.label && x.kind === 'dividends_paid' && !sheltered(store, x)).sort(byDay)) place(f, paidBy(f));

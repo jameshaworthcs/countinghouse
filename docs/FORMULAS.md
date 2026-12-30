@@ -1649,9 +1649,24 @@ the account, both are compared in pounds, and the nearest within 25% is it (`DIV
 the bank's rate that day is not the one here, and tax may be taken off abroad); the dividend is the
 voucher's amount at its day's rate (§2), or what was paid in when there is none. A dividend figure for a span of days (a platform's
 annual tax pack) whose account is known (as for interest, below) stands instead for every dividend
-credit of that account in its span. Credits no voucher accounts for count as they are,
-and so does a voucher whose payment is not in your data, when it names the tax year ("Documents that name no
-tax year", above, has the others).
+credit of that account in its span. One that gives a tax year and no days is for all of that year, when its
+payer is the account's provider or it names none: £2,000 for 2025/26 beside £2,000 on the rows is £2,000.
+What such a document is goes by its title (`titledAs`):
+- a statement, when every word is one a statement is titled in (`STATEMENT_WORDS`: "Total dividends for the tax
+  year ended 5 April 2026", "Dividends (box 4)"), a date, or in the provider's or the account's name; or when it
+  is a consolidated tax certificate, or a tax certificate or pack with one of those names on it ("AJ Bell Youinvest
+  tax certificate"), that names no company but the provider;
+- one share's voucher, when its payer or an ISIN names a company, or its title has a company's, a fund's or a trust's own
+  word (`SECURITY`: "plc", "ETF", "Trust", "Holdings"): £300 titled "Example Widgets plc dividend" is £2,300;
+- with any other word ("Tesco dividend", an unknown brand), a voucher, unless it comes to what the account's
+  payments do within 1% (`SAME_DIVIDENDS`): then it is taken as a statement of them, and is to check.
+
+Vouchers with no day that come together to 75% or more of the account's payments are counted beside them, and
+are to check. One below £0 is an adjustment. When such statements of an account come
+together to under 75% of its payments (`UNDATED_STATEMENT_SHARE`; your share, for a joint account), the
+payments count, and each is to check. Between that and all of them the statements count, and what they are
+short by is to check. Credits no voucher accounts for count as they are, and so does a voucher whose payment
+is not in your data, when it names the tax year ("Documents that name no tax year", above, has the others).
 
 ## 12. Paid in, growth and money-weighted return (`analytics/investments.ts`)
 

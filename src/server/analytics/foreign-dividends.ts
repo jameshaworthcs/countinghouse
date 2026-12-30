@@ -50,7 +50,7 @@ export const countryCode = (country: string): string | undefined => (country.len
 
 const isinOfRow = (t: Transaction): string | undefined => (typeof t.raw?.['ISIN'] === 'string' ? t.raw['ISIN'] : undefined);
 /** The ISIN of a document: the one it gives as that, else the only one printed on it. */
-function isinOfFigure(f: Figure): string | undefined {
+export function isinOfFigure(f: Figure): string | undefined {
   const attributes = Object.entries(f.attributes ?? {});
   const [own] = isinsIn(attributes.filter(([k]) => /^isin$/i.test(k)).map(([, v]) => v).join(' '));
   const printed = isinsIn([f.label, f.payer, f.payerReference, ...attributes.map(([, v]) => v)].join(' '));
