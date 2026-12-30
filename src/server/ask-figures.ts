@@ -74,6 +74,8 @@ interface TypedValue {
   about?: 'spending' | 'income';
   /** Of a day still to come: under a `projected` field, or in the projection tool's result. */
   projected?: true;
+  /** A tax return's settling with HMRC: still yours to pay, due back to you, paid already, or the tax for the whole year. */
+  settles?: 'pay' | 'back' | 'paid' | 'whole';
 }
 
 interface Typed {
@@ -117,6 +119,20 @@ function typedOf(value: unknown, key = '', path = '', currency = 'GBP', out: Typ
   return out;
 }
 
+/**
+ * Which way a tax return's figure settles with HMRC. A balance there is what you owe, so its sign is the other way
+ * round from money of yours, and `dueBack` is the same amount above nothing. HMRC's own figures say which by its outcome.
+ */
+function settlesOf(v: TypedValue, outcome: unknown): TypedValue['settles'] {
+  if (v.kind !== 'money' || v.value === 0) return undefined;
+  if (/^(?:tax\.dueBack|payments\.januaryCredit)$/.test(v.path)) return 'back';
+  if (/^tax\.(?:takenOffAlready|paidOnAccountAlready)$/.test(v.path)) return 'paid';
+  if (v.path === 'tax.forTheYear') return 'whole';
+  if (/^(?:tax\.(?:balance|leftToPay)|payments\.\w+|orThroughYourTaxCode\.\w+)$/.test(v.path)) return v.value > 0 ? 'pay' : 'back';
+  if (/^hmrcWorkedOut\.(?:amount|outstanding)$/.test(v.path)) return outcome === 'overpaid' ? 'back' : outcome === 'underpaid' ? 'pay' : undefined;
+  return undefined;
+}
+
 /** The result a step was given, from its text ("Result of step 1 (month):" and its JSON). Nothing when it is not whole JSON. */
 function resultOf({ tool, resultText: text }: Pick<AskStep, 'tool' | 'resultText'>): Typed {
   const at = text.indexOf('{');
@@ -127,6 +143,13 @@ function resultOf({ tool, resultText: text }: Pick<AskStep, 'tool' | 'resultText
     // `spending_by` says what it groups spending by; `compare` says its measure.
     const about = result.measure === 'money in' ? 'income' : result.measure === 'spending' || typeof result.by === 'string' ? 'spending' : undefined;
     if (about) for (const v of typed.values) v.about = about;
+    if (tool === 'self_assessment') {
+      const outcome = (result.hmrcWorkedOut as { outcome?: unknown } | undefined)?.outcome;
+      for (const v of typed.values) {
+        const settles = settlesOf(v, outcome);
+        if (settles) v.settles = settles;
+      }
+    }
     // A projection starts from today's figures and is one all the same: balances gives what is so today.
     if (tool === 'projection') for (const v of [...typed.values, ...typed.dates]) v.projected = true;
     return typed;
@@ -216,6 +239,62 @@ const SAYS_OUT = /\b(money out|out|spen[dt]|spending|overspent|costs?|paid (?:to
 const SAYS_LESS = /\b(less|fewer|down|lower|below|decreased?|reduced|fell|fall|drop(?:ped)?|negative|shortfall)\b/i;
 /** Words that say money came in, or one amount is over another. "Paid in December" is when, not which way. */
 const SAYS_IN = new RegExp(`\\b(money in|paid in(?! (?:${MONTH}|(?:19|20)\\d{2})\\b)|came in|income|received|earned|wages?|salary|refund(?:ed|s)?|more|up|higher|above|increased?|rose|surplus|left over|saved|positive)\\b`, 'i');
+/** Words that say tax is yours to pay: "Left to pay", "Tax owed", "Tax bill", "Tax due by 31 January". */
+const SAYS_TO_PAY = /\b(?:to pay|pay|payable|owe|owing|owed(?! (?:back|to (?:you|me|us))\b)|bill|underpa(?:id|yment)|payments?|(?:tax|balance|amount) due(?! back\b)(?! to (?:you|me|us)\b))\b/i;
+/** Words that say tax is yours to pay unless others say it is coming back: "Still due" and "To be paid", but not "Refund due". */
+const SAYS_DUE = /\b(?:due|outstanding|(?:to|must|should) be paid|be paid to HMRC)\b/i;
+/** Words that say tax is still to pay, so neither the whole year's nor any of what was paid already. */
+const SAYS_LEFT = /\b(?:left (?:to (?:pay|be paid)|owing)|still|remaining|outstanding|underpaid|(?:due|owed|owing|pay|payable|bill)\b.*\bafter)\b/i;
+/** Words that say tax was paid, or taken off before you had it. "To be paid", "not yet paid" and "not been paid" are not. */
+const SAYS_PAID = /(?<!\b(?:be|not|yet|never)(?: been)? )\b(?:paid|made|taken off|deducted|withheld|collected)\b|\b(?:PAYE|at source)\b/i;
+/** What tax paid ahead is called, when nothing after it says it is still to come: "Your payments on account". */
+const PAID_AHEAD = /^\W*(?:(?:your|total|the|all|HMRC) )*payments? on account\b(?!.*\b(?:to|due|by|payable|owed?|owing|must|will|should)\b)/i;
+/** Words that tell you to pay, or say you will: "Pay HMRC", "You will pay". The "pay" in "taken off your pay" is wages. */
+const SAYS_PAY_IT = /^\W*pay\b|\b(?:to|will|must|should|shall|can|now|please) pay\b|\bpay HMRC\b/i;
+/** Words that say it was paid already, so is not what there is to pay. */
+const SAYS_PAID_ALREADY = /\balready (?:been )?(?:paid|made|taken off|deducted|withheld)\b|\b(?:paid|made|taken off|deducted|withheld)(?: on account)? already\b/i;
+/**
+ * Words that say HMRC is the one paying: "Tax payable by HMRC", "You're owed", "HMRC is due to pay you". Their "owed"
+ * and "pay" are not yours. "Due by HMRC's deadline" is when, not who.
+ */
+const HMRC_PAYS = new RegExp(
+  [
+    `\\b(?:payments?(?: due)?|due|owed|payable|paid|made) (?:from|by) HMRC\\b(?!['’]s\\b| (?:\\w+ )?deadline\\b)`,
+    `\\bHMRC\\b[^.,;:]{0,30}?\\b(?:(?:re)?pay(?:s|ing)?|owes?) (?:back )?(?:you|me|us)\\b`,
+    `\\bHMRC (?:must|will|should|has to|needs to|is (?:due )?to) (?:re)?pay\\b`,
+    `\\bHMRC to (?:repay|pay back)\\b(?! (?:to )?HMRC\\b)`,
+    `\\b(?:you(?: are|['’]re)|I(?: am|['’]m)|we(?: are|['’]re)) (?:owed|due(?! to\\b))\\b`,
+    `\\b(?:payable|payments?(?: due| owed)?) to (?:you|me|us)\\b`,
+    `\\b(?:refund|rebate|repayment) (?:payments?|payable)\\b`,
+    `\\bbe paid (?:out )?(?:back|(?:in)?to (?:you|me|us|your|my|our))\\b`,
+    `\\bbe paid\\b[^.,;:]{0,30}? by HMRC\\b(?!['’]s\\b| (?:\\w+ )?deadline\\b)`,
+    `\\b(?:you|I|we)(?: are|['’]re| am|['’]m)?(?: due| owed)? (?:to|must|should|will) be paid\\b`,
+  ].join('|'),
+  'gi',
+);
+/**
+ * Words that say you are the one paying it back: "You must repay HMRC", "Repayment to HMRC", "Pay HMRC back". Tested once
+ * what says HMRC pays is taken out, so "HMRC will repay you" is none of them; nor is "Refund due to HMRC error".
+ */
+const YOU_REPAY = new RegExp(
+  [
+    `\\b(?:you|I|we)(?:['’]ll)?(?: \\w+){0,3} (?:repay|pay (?:it |tax )?back)\\b(?! (?:to )?(?:you|me|us)\\b)`,
+    `(?<!\\bHMRC\\b[^.,;:]{0,30})\\b(?:repay(?:ing)?|pay(?:ing)? (?:it |tax )?back)\\b(?! (?:to )?(?:you|me|us)\\b)`,
+    `\\bpay(?:ing)? HMRC back\\b`,
+    `\\b(?:to|must|should|will) return to HMRC\\b`,
+    `\\brepayments? (?:you|I|we) (?:must|should|will|have to|need to) make\\b`,
+    `\\b(?:repayments?|repayable|refund(?:s|ed)?|(?:due|owed) back)(?: (?:due|owed|payable|made))? to HMRC\\b(?! (?:errors?|mistakes?|delays?)\\b)`,
+  ].join('|'),
+  'i',
+);
+/** The pay a job gives you, which is nothing to pay; and payments, which may be made or still to come. */
+const PAY_YOU_GET = /\b(?:your|my|our|gross|off|from|through) pay\b|\bpayments?\b/gi;
+/** Words that say what was paid or taken off is not this figure, but is set against it: "Balance after tax deducted". */
+const NOT_THE_PAID = /(?:\b(?:be|after|less|net of|not|never|without|besides|minus|outside|on top of|too little|not enough|includ(?:es|ing)|plus|and)\b|n['’]t\b).*\b(?:paid|made|taken off|deducted|withheld|collected|PAYE|at source)\b/i;
+/** Words that say a tax code collects it: a bill, though it is taken off your pay. */
+const BY_TAX_CODE = /\btax code\b|\bcod(?:ed|ing)\b/i;
+/** Words that say tax is coming back to you: "Refund due", "Overpaid", "HMRC owes you". */
+const SAYS_DUE_BACK = /\b(?:refund(?:ed|s|able)?|repa(?:id|yment|yable)|rebate|reclaim|overpa(?:id|yment)|credit|too much|excess|HMRC owes|(?:repay|repays|repaying) (?:you|me|us)|(?:due|owed|paid|pay|money|tax) back|(?:due|owed|back) to (?:you|me|us))\b/i;
 /** Changes: which way they go is said by "less" and "more", not by money going in or out. */
 const CHANGES = /^(difference|change|changePercent)$/;
 const SAYS_CHANGE = /\b(?:changed?|difference)\b/i;
@@ -252,8 +331,31 @@ function sameMagnitude(n: FigureNumber, v: TypedValue, said: string, about?: (n:
   return true;
 }
 
+/** Whether a tax figure's words fit which way it goes. Undefined when they say neither way ("Balance"), or both. */
+function fitsSettling(settles: NonNullable<TypedValue['settles']>, said: string): boolean | undefined {
+  const rest = said.replace(HMRC_PAYS, ' ');
+  if (rest === said && YOU_REPAY.test(said)) return settles === 'pay';
+  const back = rest !== said || SAYS_DUE_BACK.test(said);
+  const toPay = SAYS_TO_PAY.test(rest) || (!back && SAYS_DUE.test(rest));
+  if (back) return toPay ? undefined : settles === 'back';
+  if (SAYS_LEFT.test(rest)) return settles === 'pay';
+  if (SAYS_PAID_ALREADY.test(rest)) return settles === 'paid';
+  // Only words of what was done: "Taken off your pay" and "Payments on account", not "Pay HMRC", "Payment to HMRC" or "Tax due".
+  const paid = SAYS_PAID.test(rest) && !SAYS_PAY_IT.test(rest);
+  if (settles === 'paid') return paid || PAID_AHEAD.test(rest);
+  // And those words are of nothing else: "Tax deducted at source" and "Paid on account" are not what is left, due back or the whole year's.
+  const others = rest.replace(PAY_YOU_GET, ' ');
+  if (paid && !NOT_THE_PAID.test(rest) && !BY_TAX_CODE.test(rest) && !SAYS_TO_PAY.test(others) && !SAYS_DUE.test(others)) return false;
+  return toPay ? settles !== 'back' : undefined;
+}
+
 /** Is it the same way round, by its sign or, with none written, by its words? */
 function sameSign(n: FigureNumber, v: TypedValue, said: string): boolean {
+  // A bill is not a refund of the same size. Words that say both, or neither ("Balance"), are left to the checks below.
+  if (v.settles && !n.sign) {
+    const fits = fitsSettling(v.settles, said);
+    if (fits !== undefined) return fits;
+  }
   const out = SAYS_OUT.test(said);
   const into = SAYS_IN.test(said);
   if (v.value > 0 && !n.sign) {
