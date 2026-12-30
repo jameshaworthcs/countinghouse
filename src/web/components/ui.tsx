@@ -14,6 +14,7 @@ import {
   useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
+  type KeyboardEvent,
   type ReactNode,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
@@ -437,14 +438,35 @@ export function Switch({ checked, onChange, label, description }: { checked: boo
   );
 }
 
+/** One Tab stop per group. Move focus and activate the next choice together. */
+function choiceKey(e: KeyboardEvent<HTMLDivElement>) {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const radios = e.currentTarget.getAttribute('role') === 'radiogroup';
+  const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>(':scope > button')];
+  const index = buttons.findIndex((button) => button === e.target);
+  if (index < 0) return;
+  let next: number;
+  if (e.key === 'Home') next = 0;
+  else if (e.key === 'End') next = buttons.length - 1;
+  else if (e.key === 'ArrowLeft' || (radios && e.key === 'ArrowUp')) next = (index + buttons.length - 1) % buttons.length;
+  else if (e.key === 'ArrowRight' || (radios && e.key === 'ArrowDown')) next = (index + 1) % buttons.length;
+  else return;
+  e.preventDefault();
+  if (next === index) return;
+  buttons[next]!.focus();
+  buttons[next]!.click();
+}
+
 export function Segmented<T extends string>({ value, onChange, options, size = 'md', className, label }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode }[]; size?: 'sm' | 'md'; className?: string; label?: string }) {
+  const stop = Math.max(0, options.findIndex((o) => o.value === value));
   return (
-    <div role="radiogroup" aria-label={label} className={cn('inline-flex rounded-lg border border-line bg-panel-2 p-0.5', className)}>
-      {options.map((o) => (
+    <div role="radiogroup" onKeyDown={choiceKey} aria-label={label} className={cn('inline-flex rounded-lg border border-line bg-panel-2 p-0.5', className)}>
+      {options.map((o, i) => (
         <button
           key={o.value}
           type="button"
           role="radio"
+          tabIndex={i === stop ? 0 : -1}
           aria-checked={value === o.value}
           onClick={() => onChange(o.value)}
           className={cn(
@@ -471,16 +493,18 @@ export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; on
   }, [value, tabs.length]);
   // The line is an inset shadow the active tab's border paints over. A negative margin would do it
   // too, but overflow-x-auto makes the y axis scroll as well, and it would scroll by that 1px.
+  const stop = Math.max(0, tabs.findIndex((t) => t.value === value));
   return (
-    <div ref={list} role="tablist" className="scrollbar-thin mb-4 flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--line)]">
-      {tabs.map((t) => (
+    <div ref={list} role="tablist" onKeyDown={choiceKey} className="scrollbar-thin mb-4 flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--line)]">
+      {tabs.map((t, i) => (
         <button
           key={t.value}
           role="tab"
+          tabIndex={i === stop ? 0 : -1}
           type="button"
           aria-selected={value === t.value}
           onClick={() => onChange(t.value)}
-          className={cn('border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap', value === t.value ? 'border-accent text-ink' : 'border-transparent text-ink-3 hover:text-ink')}
+          className={cn('border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap focus-visible:-outline-offset-2', value === t.value ? 'border-accent text-ink' : 'border-transparent text-ink-3 hover:text-ink')}
         >
           {t.label}
           {t.count !== undefined && <span className="ml-1.5 rounded bg-panel-2 px-1.5 py-0.5 text-xs text-ink-3 tabular-nums">{t.count}</span>}
