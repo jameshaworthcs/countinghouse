@@ -2548,7 +2548,13 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   £500 of interest and £200 of dividends is £7,526, less £252, not £7,486 with no claim; then Foreign
   Tax Credit Relief source by source (HS263): each the lower of its foreign tax and the UK tax on it,
   taken off the top of what is still counted (income tax after reducers, with the HICBC), in the
-  order that gives most;
+  order that gives most ([TIOPA 2010 s.36(3)](https://www.legislation.gov.uk/ukpga/2010/8/section/36)).
+  For up to 12 sources that order is found exactly: sets of sources are built up one at a time,
+  keeping the most relief any order of each gives. With more, only the 924 sets that lose the least
+  foreign tax are kept at each step, so the relief may fall short of the most there is, but it is
+  never less than taking the highest foreign rate first, the lowest first, or the order listed: ten
+  sources of £2,000, five with £600 taken off and five with £100, on £35,000 of pay in 2025/26, get
+  £2,407.49;
 - the charge for Gift Aid's basic rate tax that income tax and capital gains tax do not cover;
 - the High Income Child Benefit Charge: whole percentage points of adjusted net income over
   £60,000 (one per £200) times 1% of the benefit in whole pounds, at most the benefit, rounded down;
