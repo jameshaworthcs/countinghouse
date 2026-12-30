@@ -6,6 +6,8 @@ repository** of its own (`npm run init-data`; [docs/SELF_HOSTING.md](docs/SELF_H
 layout"), never here. Read this file, then [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the map
 and [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md) before touching data or schemas.
 
+**Start and finish with [docs/TODO.md](docs/TODO.md):** follow its approvals, and log there anything deferred or held.
+
 ## Commands
 
 - `npm run check`: typecheck (server + web), ESLint, Vitest. Must be green before you call
