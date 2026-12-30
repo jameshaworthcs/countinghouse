@@ -240,6 +240,39 @@ const CAME_IN = /^(c|cr|crdt|credit)$/i;
  * Balances cannot settle it: a card's, as money owed, follow the printed signs as well.
  */
 function withDirection(rows: string[][], headerIndex: number, profile: CsvProfile): CsvProfile {
+  return fromColumn(rows, headerIndex, profile, (payments) => {
+    const hasDebits = payments.some((p) => p.debit);
+    return payments.every((p) => (p.debit ? p.value >= 0 : p.credit && (p.value >= 0 || hasDebits)));
+  });
+}
+
+/**
+ * Columns to save, from a file that prints its signs, with the column that says debit or credit in them too:
+ * a later file may print none, and would be read as all money in. Only when every payment says one there and
+ * it is the way its sign goes. "Type" can be the kind of card or account, so under a heading that does not
+ * say both ways there must be a debit and a credit. A card-style sign is one you chose, and stands. Each later
+ * file's own signs are still checked, and it is said when the column decides them (`withoutDirection`). Columns
+ * that had the rule already are as you confirmed them on this file, so on later ones nothing is said.
+ */
+export function learnDirection(rows: string[][], headerIndex: number, profile: CsvProfile): CsvProfile {
+  const { directionLearned: _was, ...asChosen } = profile;
+  if (profile.negativeWhen || profile.positiveWhen || profile.amountSign !== 'normal') return asChosen;
+  const learned = fromColumn(rows, headerIndex, asChosen, (payments, heading) => {
+    const agrees = payments.every((p) => (p.debit ? p.value <= 0 : p.credit && p.value >= 0));
+    return agrees && payments.some((p) => p.debit && p.value < 0) && (BOTH_WAYS.test(heading) || payments.some((p) => p.credit && p.value > 0));
+  });
+  return learned === asChosen ? asChosen : { ...learned, directionLearned: true };
+}
+
+/** A payment's printed amount, and what a column says of it. */
+interface Said {
+  value: number;
+  debit: boolean;
+  credit: boolean;
+}
+
+/** The layout with the way the money went taken from the first column headed as one that says it, and that `follows` accepts. */
+function fromColumn(rows: string[][], headerIndex: number, profile: CsvProfile, follows: (payments: Said[], heading: string) => boolean): CsvProfile {
   const header = rows[headerIndex]!;
   const { date, amount, balance, description } = profile.columns;
   if (!amount) return profile;
@@ -251,10 +284,10 @@ function withDirection(rows: string[][], headerIndex: number, profile: CsvProfil
   });
   const taken = new Set([dateAt, amountAt, ...(balance ? [at(balance)] : []), ...description.map(at)]);
   const says = header.findIndex((h, i) => {
-    if (taken.has(i) || !DIRECTION.test(normHeader(h)) || KIND_HELD.test(normHeader(h)) || !payments.length) return false;
+    const heading = normHeader(h);
+    if (taken.has(i) || !DIRECTION.test(heading) || KIND_HELD.test(heading) || !payments.length) return false;
     const wayOf = (row: string[]) => row[i]?.trim() ?? '';
-    const hasDebits = payments.some(({ row }) => WENT_OUT.test(wayOf(row)));
-    return payments.every(({ row, value }) => (WENT_OUT.test(wayOf(row)) ? value >= 0 : CAME_IN.test(wayOf(row)) && (value >= 0 || hasDebits)));
+    return follows(payments.map(({ row, value }) => ({ value, debit: WENT_OUT.test(wayOf(row)), credit: CAME_IN.test(wayOf(row)) })), heading);
   });
   if (says < 0) return profile;
   // Matched by how a value starts, so a lone letter only when that is what the file uses.
@@ -266,15 +299,16 @@ function withDirection(rows: string[][], headerIndex: number, profile: CsvProfil
   };
 }
 
-/** `asPrinted`: a saved column that says debit or credit was not followed, and why. */
-export type SignedMatch = ProfileMatch & { asPrinted?: string };
+/** `asPrinted`: a saved column that says debit or credit was not followed, and why. `byColumn`: one learned from a file with signs decides those of a file without. */
+export type SignedMatch = ProfileMatch & { asPrinted?: string; byColumn?: string };
 
 /**
  * A layout saved from an unsigned file, for one that may print its signs: its debit or credit column is left
  * out where `withDirection` would not have taken it for these amounts, or for that heading. A row whose word
  * says neither changes nothing for the rest. A card's own export of payments to it alone has only negative
  * credits, so for a card those are still money in. Where the column and the printed signs agree there is
- * nothing to leave out; where they do not, `asPrinted` says so, for you to check.
+ * nothing to leave out; where they do not, `asPrinted` says so, for you to check. A column learned from a file
+ * that did print its signs may have a refund marked debit, so `byColumn` says when it changes a sign.
  */
 function withoutDirection(rows: string[][], match: ProfileMatch, accountType: AccountType | undefined): SignedMatch {
   const { profile, headerIndex, headerless } = match;
@@ -292,7 +326,10 @@ function withoutDirection(rows: string[][], match: ProfileMatch, accountType: Ac
   const signedCredit = said.some((p) => p.credit && p.value < 0) && !said.some((p) => p.debit) && (accountType ?? profile.accountType) !== 'credit_card';
   const heading = normHeader(out.column);
   const kindHeld = KIND_HELD.test(heading) && !BOTH_WAYS.test(heading);
-  if (!signedDebit && !signedCredit && !kindHeld) return match;
+  if (!signedDebit && !signedCredit && !kindHeld) {
+    if (!profile.directionLearned) return match;
+    return { ...match, byColumn: `The file you saved these columns from printed a minus on money out. This one does not, so “${out.column}” decides: debits are money out and credits money in. Check them, as a refund can be marked debit. Save the columns again and later files like this are read without asking.` };
+  }
   const why = kindHeld ? 'that is the kind of card or account' : 'this file prints signs of its own';
   const card = signedCredit ? ' If the file is for a credit card, a negative credit is a payment to it, which is money in.' : '';
   const asPrinted = `The columns you saved take money in and out from “${out.column}”, but ${why}, so the amounts have their signs as printed. Check them.${card} To go by “${out.column}” instead, apply the columns as you saved them.`;

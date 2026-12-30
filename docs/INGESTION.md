@@ -65,7 +65,7 @@ Other actions keep the printed sign. In ordinary bank accounts the cheque number
 
 ### What a CSV says as a whole
 
-`src/server/ingest/csv.ts` (`csv-6`) settles five things from the whole file, never row by row:
+`src/server/ingest/csv.ts` (`csv-7`) settles five things from the whole file, never row by row:
 
 - **Which way round it is** (`src/server/ingest/order.ts`). Newest first or oldest first is told from
   its first and last days. Rows of one day, and a file of only one, go by which order makes each
@@ -87,8 +87,21 @@ Other actions keep the printed sign. In ordinary bank accounts the cheque number
   Type", "Account Type", "Acct Type", "A/C Type") is never such a column: "Debit" and "Credit" there are the
   kind held. One that says both ways for an account ("Account Dr/Cr", "A/C Dr/Cr") is one. A negative credit
   is read as money in, as a card's own export prints it, only when at least one row says debit; with credits
-  alone, the printed signs stand. Signs you choose on the review page take the column's place. Columns you
-  saved from an unsigned file are held to the same rule on each later one: where a debit is negative, or
+  alone, the printed signs stand. Signs you choose on the review page take the column's place.
+
+  Columns you save from a file that prints its signs keep such a column too, as a later file may print none
+  and would be read as all money in. That is when every payment in the file says debit or credit there, every
+  debit is negative and no credit is, and there is one of each; under a heading that says both ways ("Dr/Cr",
+  "Debit/Credit"), debits alone will do. The file you save from is still read by its own signs. Not when you
+  chose card-style signs. When the column changes a printed sign on a later file (a debit with no minus becomes
+  money out), a warning holds the import back for you to look, as a refund can be marked "Debit" too. Save the
+  columns again from that file and later ones like it are read without asking.
+
+  Columns saved before 2026-12-30 do not have it, and a file they fit offers no columns to save. Delete the layout
+  in Settings, then import the bank's next file and save its columns. Columns you save take the place of any saved
+  before for the same headings.
+
+  Saved columns are held to the same rule on each later file: where a debit is negative, or
   there are only credits and one is, that file's printed signs stand (but for a card's account, where a
   negative credit is a payment to it). When that is not what the saved column says, a warning holds the
   import back for you to look, and the columns are there to apply as you saved them. A payment to a card
