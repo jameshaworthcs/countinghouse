@@ -265,8 +265,8 @@ export interface SpendingResponse {
   total: number;
   previousTotal: number;
   dailyAverage: number;
-  /** Days in the period (and the previous one) on which every account has data. */
-  coverage: { days: number; totalDays: number; previousDays: number; limiting: { accountId: string; name: string; missingDays: number }[] };
+  /** Days in the period (and the previous one) on which every account has data, and what was spent on them. */
+  coverage: { days: number; totalDays: number; previousDays: number; spent: number; previousSpent: number; limiting: { accountId: string; name: string; missingDays: number }[] };
   categories: CategoryAmount[];
   groups: CategoryAmount[];
   heatmap: { months: string[]; rows: { id: string; name: string; values: number[]; total: number }[] };
