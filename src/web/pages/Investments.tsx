@@ -168,7 +168,10 @@ export default function Investments() {
                           '—'
                         )}
                       </td>
-                      <td className={cn(tableClasses.td, tableClasses.num, 'tabular-nums')}>{a.xirr !== null ? pct(a.xirr, 1, true) : '—'}</td>
+                      <td className={cn(tableClasses.td, tableClasses.num, 'tabular-nums')}>
+                        {a.xirr !== null ? pct(a.xirr, 1, true) : '—'}
+                        {a.xirrTo && a.xirrTo < today() && <div className="text-xs whitespace-nowrap text-ink-3">to {formatDate(a.xirrTo)}</div>}
+                      </td>
                       <td className={cn(tableClasses.td, 'text-right')} title={hide(`Fund: ${a.params.fundFee.basis}\nPlatform: ${a.params.platformFee.basis}`)}>
                         <div className="tabular-nums">{formatAssumptionValue('fee.fund', a.charges.rate)}</div>
                         <div className="inline-flex items-center gap-1 text-xs text-ink-3">

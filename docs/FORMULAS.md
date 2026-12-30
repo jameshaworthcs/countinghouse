@@ -1811,6 +1811,7 @@ the penny too: $1,000 at 0.8 grown to $1,200 at 0.75 is £100, £160 of its own 
   - Both ends are what the account was worth that day (§9), with its cash when the valuation is of its
     investments alone.
   - With one valuation and no live reading there is no return.
+  - The day it ends on is given with it (`xirrTo`), and the page says it when that is before today.
 - Solve Σ F_i / (1+r)^(t_i) = 0 with t in years (days/365.25).
 - Newton's method, with bisection on [−0.99, 5] as a fallback.
 - Undefined for spans under a month.

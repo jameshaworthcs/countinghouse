@@ -719,6 +719,8 @@ export interface InvestmentAccountSummary {
   growth: number | null;
   growthPct: number | null;
   xirr: number | null;
+  /** The day that return ends on: today with a live reading, else the last day its value is known for. Null with no return. */
+  xirrTo: string | null;
   history: { date: string; value: number; contributions: number | null }[];
   holdings: HoldingsSnapshot | null;
   params: AccountParamsSummary;
