@@ -748,9 +748,10 @@ function corrections(views: readonly VatReturnView[], filings: readonly Extract<
     total += counted;
     errors.push({ start: v.period.start, end: v.period.end, due: v.period.due, error, output, input, correctedBy, uncorrected, counted, runningTotal: total, outputUntil, inputUntil, outOfTime, unsettled });
   }
-  const on = running ? { start: running.period.start, end: running.period.end, box6: boxValue(running.boxes, 'totalValueSalesExVAT'), provisional: !running.ready } : undefined;
-  const chosen = total ? vatCorrectionMethod(total, on?.box6 ?? 0, today) : undefined;
-  return { errors, net: total, ...(on ? { on } : {}), method: chosen?.method ?? 'none', limit: chosen?.limit ?? null, maxMinor: chosen?.maxMinor ?? toMinor(rules.limit), rules: { from: rules.from, limit: rules.limit, upperLimit: rules.upperLimit, box6Percent: rules.box6Percent, years: rules.years } };
+  // The final return can still be shown after deregistration. Once filed it cannot take a correction.
+  const on = running && !running.period.filedOn ? { start: running.period.start, end: running.period.end, box6: boxValue(running.boxes, 'totalValueSalesExVAT'), provisional: !running.ready } : undefined;
+  const chosen = total && on ? vatCorrectionMethod(total, on.box6, today) : undefined;
+  return { errors, net: total, ...(on ? { on } : {}), method: chosen?.method ?? (total ? 'separately' : 'none'), limit: chosen?.limit ?? null, maxMinor: chosen?.maxMinor ?? (on ? toMinor(rules.limit) : 0), rules: { from: rules.from, limit: rules.limit, upperLimit: rules.upperLimit, box6Percent: rules.box6Percent, years: rules.years } };
 }
 
 /**

@@ -369,6 +369,17 @@ describe('errors on returns filed (VAT Notice 700/45)', () => {
   // Box 1 filed £30 short.
   const short = { ...FILED, vatDueSales: 157.2, totalVatDue: 157.2, netVatDue: 120 };
 
+  it('keeps the error but never offers to correct it on a final return already filed', () => {
+    const company = companyOf({
+      vat: { registeredFrom: '2024-04-01', scheme: 'cash', schedule: [{ from: '2024-04-01', stagger: 'quarterly-1' }], deregisteredOn: '2024-10-01' },
+      filings: [filing('2024-04-01', '2024-06-30', '2024-07-20'), filing('2024-07-01', '2024-09-30', '2024-10-20', short)],
+    });
+    const v = vatOn(memory(QUARTER, { company }), '2024-12-15');
+    expect(v.next).toBeUndefined();
+    expect(v.corrections).toMatchObject({ net: 3_000, method: 'separately', limit: null, maxMinor: 0 });
+    expect(v.corrections.on).toBeUndefined();
+  });
+
   it('finds the net error by output and input tax, and what is left after a correction on a later return', () => {
     const company = companyOf({ filings: [filing('2024-07-01', '2024-09-30', '2024-11-01', short)] });
     const v = vatOn(memory(QUARTER, { company }), '2024-12-15');

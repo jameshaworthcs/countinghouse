@@ -3863,6 +3863,8 @@ when |*N*| ≤ £10,000, or |*N*| ≤ £50,000 and no more than 1% of that retur
 far, provisional until the period ends). Otherwise, and for errors made deliberately, they are reported
 to HMRC separately (method 2: online or in writing; form VAT652 was withdrawn in September 2025), which
 may be chosen for an error of any size (`vatCorrectionMethod`, `VAT_ERROR_CORRECTION_RULES`).
+Once the final return is filed, there is no return to adjust. The net error still shows, with
+method 2 alone and no box 6 test.
 
 The owner records what was done (`PUT /api/companies/:id/filings/:filingId/vat-corrections`): on the
 later return, the earlier periods it corrected and by how much (`corrections`); on the return with the
