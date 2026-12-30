@@ -25,12 +25,14 @@ None.
 
 **Import**
 
-- [ ] **CH-T1: account headings shortened to `Acct Type` or `A/C Type`** (after #113). `KIND_HELD` in
+- [x] **CH-T1 (done 2026-12-30): account headings shortened to `Acct Type` or `A/C Type`** (after #113). `KIND_HELD` in
   `src/server/ingest/csv.ts` knows only "card" and "account", so such a column can be read as the payment's
   direction and flip signed amounts.
-- [ ] **CH-T2: a saved column mapping keeps its direction rule without checking it again** (after #113). A later file
+- [x] **CH-T2 (done 2026-12-30): a saved column mapping keeps its direction rule without checking it again** (after #113). A later file
   that signs its own amounts can have them flipped. Check the file's signs each time, and say so in
   [INGESTION.md](INGESTION.md).
+- [ ] **CH-T10: columns saved from a signed file do not learn a debit or credit column** (after CH-T2). A later file
+  with no signs is read as all money in.
 
 **Pensions**
 

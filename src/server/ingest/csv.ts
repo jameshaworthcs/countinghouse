@@ -15,6 +15,7 @@ import { BUILTIN_CSV_PROFILES } from './csv-profiles';
 import { balanceSense, oldestFirst } from './order';
 
 /**
+ * csv-6 (2026-12-30): a saved layout's debit or credit column gives way to signs the file prints; "Acct Type" and "A/C Type" are the kind of account.
  * csv-5 (2026-12-29): unsigned amounts take their sign from a column that says debit or credit.
  * csv-4 (2026-12-29): report a damaged debit or credit even when the other column is filled in.
  * csv-3 (2026-12-23): a stock split's rows are kept, at nothing, for what they did to the units held.
@@ -22,7 +23,7 @@ import { balanceSense, oldestFirst } from './order';
  * put in order by their running balances, held or owed; numeric dates are read one way for the whole file;
  * a file of several currencies gives an account for each; a row left out as it could not be read is said.
  */
-export const CSV_ENGINE_VERSION = 'csv-5';
+export const CSV_ENGINE_VERSION = 'csv-6';
 
 /** A line of the file whose quotes are malformed: `kept` when its cells could still be told apart. */
 export interface CsvProblem {
@@ -221,8 +222,13 @@ const namesNoBank = ({ profile: p, headerless }: ProfileMatch) => Boolean(p.buil
 
 /** Headings of a column that can say which way each payment went ("Dr/Cr", "Debit or Credit", "Transaction Type"). */
 const DIRECTION = /\b(debit|credit|dr|cr|type|direction|indicator|sign|flag)\b|^d ?\/ ?c$/;
-/** Headings of the kind of card or account a payment was on, which can be "Debit" or "Credit" too. */
-const KIND_HELD = /card|account/;
+/**
+ * Headings of the kind of card or account a payment was on, which can be "Debit" or "Credit" too. "Account
+ * Dr/Cr" says the way instead, and so does "Acct" or "A/C" but for its type.
+ */
+const KIND_HELD = /card|account(?! \(?(dr|debit|cr|credit) ?(\/|or) ?(dr|debit|cr|credit)\b)|\b(acct?\.?|a ?\/ ?c) type\b/;
+/** A heading that says both ways: in a layout you saved, never taken for the kind held. */
+const BOTH_WAYS = /\b(dr|debit) ?(\/|or) ?(cr|credit)\b|\b(cr|credit) ?(\/|or) ?(dr|debit)\b/;
 const WENT_OUT = /^(d|dr|db|dbit|debit)$/i;
 const CAME_IN = /^(c|cr|crdt|credit)$/i;
 
@@ -258,6 +264,39 @@ function withDirection(rows: string[][], headerIndex: number, profile: CsvProfil
     negativeWhen: { column: header[says]!, values: ['Debit', 'DBIT', 'DR', 'DB', ...letter('D')] },
     positiveWhen: { column: header[says]!, values: ['Credit', 'CRDT', 'CR', ...letter('C')] },
   };
+}
+
+/** `asPrinted`: a saved column that says debit or credit was not followed, and why. */
+export type SignedMatch = ProfileMatch & { asPrinted?: string };
+
+/**
+ * A layout saved from an unsigned file, for one that may print its signs: its debit or credit column is left
+ * out where `withDirection` would not have taken it for these amounts, or for that heading. A row whose word
+ * says neither changes nothing for the rest. A card's own export of payments to it alone has only negative
+ * credits, so for a card those are still money in. Where the column and the printed signs agree there is
+ * nothing to leave out; where they do not, `asPrinted` says so, for you to check.
+ */
+function withoutDirection(rows: string[][], match: ProfileMatch, accountType: AccountType | undefined): SignedMatch {
+  const { profile, headerIndex, headerless } = match;
+  const { negativeWhen: out, positiveWhen: into, ...rest } = profile;
+  if (profile.builtin || headerless || !profile.columns.amount || !out || !into || out.column !== into.column) return match;
+  const header = rows[headerIndex]!.map(normHeader);
+  const [amountAt, wayAt] = [header.indexOf(normHeader(profile.columns.amount)), header.indexOf(normHeader(out.column))];
+  const said = rows.slice(headerIndex + 1).flatMap((row) => {
+    const value = parseAmount(row[amountAt]);
+    const way = row[wayAt]?.trim() ?? '';
+    return value === null ? [] : [{ value, debit: WENT_OUT.test(way), credit: CAME_IN.test(way) }];
+  });
+  if (!said.some((p) => (p.debit && p.value > 0) || (p.credit && p.value < 0))) return match;
+  const signedDebit = said.some((p) => p.debit && p.value < 0);
+  const signedCredit = said.some((p) => p.credit && p.value < 0) && !said.some((p) => p.debit) && (accountType ?? profile.accountType) !== 'credit_card';
+  const heading = normHeader(out.column);
+  const kindHeld = KIND_HELD.test(heading) && !BOTH_WAYS.test(heading);
+  if (!signedDebit && !signedCredit && !kindHeld) return match;
+  const why = kindHeld ? 'that is the kind of card or account' : 'this file prints signs of its own';
+  const card = signedCredit ? ' If the file is for a credit card, a negative credit is a payment to it, which is money in.' : '';
+  const asPrinted = `The columns you saved take money in and out from “${out.column}”, but ${why}, so the amounts have their signs as printed. Check them.${card} To go by “${out.column}” instead, apply the columns as you saved them.`;
+  return { ...match, profile: { ...rest, amountSign: 'normal' }, asPrinted };
 }
 
 function last4Of(value: string | undefined): string | undefined {
@@ -712,10 +751,12 @@ export function suggestMapping(rows: string[][], opts: { accountType?: AccountTy
 /**
  * A built-in layout that names no bank (Date / Description / Amount) says nothing about which way
  * round its signs are. For a file going to a credit card, it is read card style on the same rule as
- * columns worked out automatically. A bank's layout, or one you saved, is kept as it is.
+ * columns worked out automatically. A bank's layout is kept as it is, and so is one you saved, but for a
+ * column that says debit or credit when the file prints its own signs (`withoutDirection`).
  */
-export function withCardSigns(rows: string[][], match: ProfileMatch, accountType: AccountType | undefined): ProfileMatch {
+export function withCardSigns(rows: string[][], match: ProfileMatch, accountType: AccountType | undefined): SignedMatch {
   const p = match.profile;
+  if (!p.builtin) return withoutDirection(rows, match, accountType);
   if (accountType !== 'credit_card' || !namesNoBank(match)) return match;
   return readsCardStyle(rows, match.headerIndex, p) ? { ...match, profile: { ...p, amountSign: 'inverted' } } : match;
 }

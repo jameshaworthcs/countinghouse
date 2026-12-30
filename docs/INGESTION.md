@@ -65,7 +65,7 @@ Other actions keep the printed sign. In ordinary bank accounts the cheque number
 
 ### What a CSV says as a whole
 
-`src/server/ingest/csv.ts` (`csv-5`) settles five things from the whole file, never row by row:
+`src/server/ingest/csv.ts` (`csv-6`) settles five things from the whole file, never row by row:
 
 - **Which way round it is** (`src/server/ingest/order.ts`). Newest first or oldest first is told from
   its first and last days. Rows of one day, and a file of only one, go by which order makes each
@@ -84,9 +84,15 @@ Other actions keep the printed sign. In ordinary bank accounts the cheque number
   "Debit or Credit", "Transaction Type"). When every payment says debit (`Debit`, `DBIT`, `DR`, `DB`, `D`)
   or credit (`Credit`, `CRDT`, `CR`, `C`) there, and no debit is negative, a debit is money out and a credit
   money in. A file that signs its debits is kept as it is. A heading that names a card or an account ("Card
-  Type", "Account Type") is never such a column: "Debit" and "Credit" there are the kind held. A negative
-  credit is read as money in, as a card's own export prints it, only when at least one row says debit; with
-  credits alone, the printed signs stand. Signs you choose on the review page take the column's place.
+  Type", "Account Type", "Acct Type", "A/C Type") is never such a column: "Debit" and "Credit" there are the
+  kind held. One that says both ways for an account ("Account Dr/Cr", "A/C Dr/Cr") is one. A negative credit
+  is read as money in, as a card's own export prints it, only when at least one row says debit; with credits
+  alone, the printed signs stand. Signs you choose on the review page take the column's place. Columns you
+  saved from an unsigned file are held to the same rule on each later one: where a debit is negative, or
+  there are only credits and one is, that file's printed signs stand (but for a card's account, where a
+  negative credit is a payment to it). When that is not what the saved column says, a warning holds the
+  import back for you to look, and the columns are there to apply as you saved them. A payment to a card
+  uploaded with no account is held the same way, and stays held once you choose the card.
 - **How many currencies it has.** A file whose currency column names more than one gives an account for
   each, with its own rows and balances: money in one currency is never added to another. Uploaded to an
   account, the part in that account's currency goes there. A row that names no currency takes the
