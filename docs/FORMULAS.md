@@ -4221,7 +4221,7 @@ charges and i the interest on cash:
 - **Tax:** `computeTax` on the pensions, the taxed withdrawals, the interest and dividends on what cash and
   general investments held as the year began, and the gains sold (a sale takes its share of the cost). Its
   bands rise with inflation, or stay in pounds, as chosen. The rates are each tax year's.
-- **Short:** what no step covers. **Locked:** short while a pension you hold is not open yet.
+- **Short:** what no step covers, when it is over £1. **Locked:** short while a pension you hold is not open yet.
 - What is left grows by G; pensions over the spending go into cash.
 
 **The central path** has G = e^m·(1−f), the median (§5). **The range** is 400 paths from a fixed seed

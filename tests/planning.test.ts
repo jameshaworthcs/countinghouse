@@ -534,6 +534,11 @@ const anyPlan: fc.Arbitrary<DrawdownInputs> = fc
   })
   .map(({ retireIn, gain, ...x }) => plan({ ...x, retireAge: x.age + retireIn, toAge: Math.max(90, x.age + retireIn + 1), giaCost: x.gia * (1 - gain) }));
 
+/** Runs out part-way through a year, by less than the £1 a plan is said to be short by; then by £1.50, which is said; and one whose tax is a penny out 54 years on. */
+const lastPence = plan({ age: 30, retireAge: 30, toAge: 90, spending: 0.03, cash: 0.04, cashRate: 0, isa: 0, lisa: 0, gia: 0, giaCost: 0, giaYield: 0, pension: 0 });
+const lastPounds = plan({ ...lastPence, spending: 3, cash: 4.56 });
+const latePenny = plan({ age: 33, retireAge: 57, toAge: 90, spending: 17_177.97, cash: 92_779.33, isa: 0, lisa: 0, gia: 299_999.17, giaCost: 299_999.17, pension: 0, order: 'pension-first', cashRate: 0.035 });
+
 const amounts = (o: object) => Object.values(o) as number[];
 
 describe('drawdown: every year', () => {
@@ -548,21 +553,28 @@ describe('drawdown: every year', () => {
           if (y.phase === 'working') continue;
           const drawn = amounts(y.sources).reduce((s, v) => s + v, 0);
           const over = drawn - y.tax + y.shortfall - y.target;
-          // Pensions over the spending are saved; else the year comes out to the penny.
-          if (y.sources.cash + y.sources.gia + y.sources.isa + y.sources.pensionTaxed + y.sources.pensionTaxFree > 0.01) expect(Math.abs(over)).toBeLessThan(0.02);
-          else expect(over).toBeGreaterThan(-1.01);
+          const reachable = y.close.cash + y.close.isa + y.close.gia + (y.date >= ages.lisaFrom ? y.close.lisa : 0) + (y.date >= ages.pensionFrom ? y.close.pension : 0);
+          // To the penny in the pounds its tax bands are in: today's if they are frozen, else raised with prices.
+          const pence = 0.02 * (i.bands === 'inflation' ? y.deflator : 1);
+          // The year comes out to that, but for the last of the money: under £1 short is not said.
+          if (over <= -pence) {
+            expect(over).toBeGreaterThan(-1.01);
+            expect(reachable).toBeLessThan(1);
+          }
+          // Pensions over the spending are saved.
+          if (y.sources.cash + y.sources.gia + y.sources.isa + y.sources.pensionTaxed + y.sources.pensionTaxFree > 0.01) expect(over).toBeLessThan(pence);
           saved += Math.max(0, over);
           // No pension before it opens.
           if (y.date < ages.pensionFrom) expect(y.sources.pensionTaxFree + y.sources.pensionTaxed).toBe(0);
           // Short only when nothing it can reach is left.
-          if (y.shortfall > 0) expect(y.close.cash + y.close.isa + y.close.gia + (y.date >= ages.lisaFrom ? y.close.lisa : 0) + (y.date >= ages.pensionFrom ? y.close.pension : 0)).toBeLessThan(1);
+          if (y.shortfall > 0) expect(reachable).toBeLessThan(1);
         }
         expect(saved).toBeGreaterThanOrEqual(0);
         // Tax-free cash over the plan is never more than the allowance, in pounds of the day.
         const free = path.years.reduce((s, y) => s + y.sources.pensionTaxFree, 0);
         expect(free).toBeLessThanOrEqual(taxYearParams(2026).lumpSumAllowance! + 0.05);
       }),
-      { numRuns: 120 },
+      { numRuns: 120, examples: [[lastPence], [lastPounds], [latePenny]] },
     );
   });
 
