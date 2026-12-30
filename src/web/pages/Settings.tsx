@@ -232,7 +232,7 @@ function CategoriesEditor() {
   const [newName, setNewName] = useState('');
   const [newParent, setNewParent] = useState('');
   const [newKind, setNewKind] = useState<Category['kind']>('expense');
-  const save = useApiMutation((l: Category[]) => api('/categories', { method: 'PUT', body: l }), { onSuccess: () => toast({ tone: 'good', text: 'Categories saved' }) });
+  const save = useApiMutation((l: Category[]) => api('/categories', { method: 'PUT', body: l }), { onSuccess: () => toast({ tone: 'good', text: 'Categories saved' }), onError: (e) => toast({ tone: 'bad', text: e.message }) });
   const groups = list.filter((c) => !c.parent);
   const id = newName
     .toLowerCase()
