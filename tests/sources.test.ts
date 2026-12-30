@@ -263,6 +263,45 @@ describe('a pension forecast with no balance', () => {
     expect(seen().income).toBe(0);
   });
 
+  it('gives way to the yearly income you typed for the same day, whichever was recorded first', async () => {
+    await store.setProfile({ ...store.profile, dateOfBirth: '1990-03-01' });
+    for (const type of ['db_pension', 'state_pension'] as const) {
+      const id = type.replace('_', '-');
+      await store.setAccounts([...store.accounts, account(id, type, id, { includeInNetWorth: false })]);
+      const read = (annualIncome: number, balanceDate: string, extra: object = {}) =>
+        importDocument('pension_statement', [], { accounts: [{ accountName: id, accountType: type, annualIncome, balanceDate, ...extra }], hintAccountId: id });
+      const typed = (annualIncome: number, date: string) =>
+        store.addBalances([{ id: `bal_${String(n++).padStart(16, '0')}`, accountId: id, date, balance: 0, annualIncome, currency: 'GBP', kind: 'manual', dateSource: 'manual', source: {}, createdAt: stamp }], 'test: typed');
+      const income = () => {
+        const engine = new BalanceEngine(store);
+        const { dbIncome, statePension } = investments(store, engine).retirement;
+        return [accountSummary(store, engine, store.account(id)!, '2026-10-01').annualIncome, type === 'db_pension' ? dbIncome : statePension?.annual];
+      };
+      await read(8000, '2026-03-31');
+      await typed(8500, '2026-03-31');
+      expect(income(), type).toEqual([8500, 8500]);
+      await typed(8600, '2026-06-30');
+      await read(8100, '2026-06-30');
+      expect(income(), type).toEqual([8600, 8600]);
+      // A document from a later day is newer than what you typed.
+      await read(8700, '2026-09-30');
+      expect(income(), type).toEqual([8700, 8700]);
+    }
+  });
+
+  it('makes only a pension that pays a yearly income up to date, not a pot whose value is old', async () => {
+    const seen = async (type: Account['type']) => {
+      const id = type.replace('_', '-');
+      await store.setAccounts([...store.accounts, account(id, type)]);
+      await importDocument('pension_statement', [], { accounts: [{ accountName: id, accountType: type, closingBalance: 40_000, balanceDate: '2024-03-31' }], hintAccountId: id });
+      await importDocument('pension_statement', [], { accounts: [{ accountName: id, accountType: type, annualIncome: 2100, balanceDate: '2026-09-30' }], hintAccountId: id });
+      const { asOf, stale } = accountSummary(store, new BalanceEngine(store), store.account(id)!, '2026-10-01');
+      return { asOf, stale };
+    };
+    for (const type of ['workplace_pension', 'sipp', 'personal_pension'] as const) expect(await seen(type), type).toEqual({ asOf: '2024-03-31', stale: true });
+    for (const type of ['db_pension', 'state_pension'] as const) expect(await seen(type), type).toEqual({ asOf: '2026-09-30', stale: false });
+  });
+
   it('HMRC’s forecast, when newer, takes over, from the State Pension age it gives', async () => {
     await store.setProfile({ ...store.profile, dateOfBirth: '1990-03-01' });
     await store.setAccounts([account('current', 'current', 'Current account'), account('state', 'state_pension', 'State Pension', { includeInNetWorth: false })]);
