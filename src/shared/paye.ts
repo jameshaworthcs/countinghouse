@@ -144,15 +144,28 @@ function payeDue(input: PayeInput): number | null {
  * period, never over the year. Null for a tax year not modelled.
  */
 export function employeeNi(gross: number, payDate: ISODate): number | null {
+  const parts = employeeNiParts(gross, payDate);
+  return parts && toPenny(parts.main + parts.upper);
+}
+
+/** The part of `employeeNi` at the main rate, which counts towards the year's maximum with Class 4 (`class4Beside`). */
+export function employeeNiAtMainRate(gross: number, payDate: ISODate): number | null {
+  const parts = employeeNiParts(gross, payDate);
+  return parts && toPenny(parts.main);
+}
+
+/** Class 1 on one month's pay at each rate, in pence, not rounded. */
+function employeeNiParts(gross: number, payDate: ISODate): { main: number; upper: number } | null {
   const ni = taxYearParams(taxYearOf(payDate)).employeeNi;
   if (!ni) return null;
   const pay = toMinor(gross);
   const pt = ni.primaryThresholdMonthly * 100;
   const uel = ni.upperEarningsLimitMonthly * 100;
-  const main = Math.max(0, Math.min(pay, uel) - pt) * ni.mainRate;
-  const upper = Math.max(0, pay - uel) * ni.upperRate;
-  // To the penny, a half penny down (HMRC's exact percentage method).
-  const total = main + upper;
+  return { main: Math.max(0, Math.min(pay, uel) - pt) * ni.mainRate, upper: Math.max(0, pay - uel) * ni.upperRate };
+}
+
+/** Pence in pounds, to the penny, a half penny down (HMRC's exact percentage method). */
+function toPenny(total: number): number {
   const floor = Math.floor(total);
   return fromMinor(total - floor > 0.5 + 1e-9 ? floor + 1 : floor);
 }

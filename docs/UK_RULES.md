@@ -1187,6 +1187,10 @@ payments on account on the second. 2025/26 figures:
   Postgraduate Loan £21,000 at 6%; unearned income counts in full once over £2,000. No Plan 5
   repayments are due through the 2025/26 return (they start from April 2026).
 - Class 4 NI: 6% on profits from £12,570 to £50,270, 2% above.
+- **Class 4 beside a job** has a yearly maximum ([SI 2001/1004 reg 100](https://www.legislation.gov.uk/uksi/2001/1004/regulation/100)):
+  Class 1 paid at its main rate comes off 6% of £37,700 (£2,262), and what is left is the most Class 4 at 6%.
+  The rest of the profits over £12,570 pay 2%. You are liable for the full amount "in the first instance"
+  (reg 100(6)), so HMRC may take it and owe the rest back. The Planning Lab counts the maximum.
 - Capital gains tax: 18% and 24% on all gains from 6 April 2025 (`cgtRates`). 2024/25's rates changed
   on 30 October 2024: there is no return for that year here, and its tax is worked out on the Tax year page's Capital
   gains tab (`/tax/capital-gains?year=2024/25`, from `/api/cgt/2024-25`).
