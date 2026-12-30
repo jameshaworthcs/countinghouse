@@ -13,7 +13,10 @@
 //      agrees too → duplicate; when it does not → possible duplicate. Two that are not matched here are
 //      two trades, and no step below makes them one.
 //   2. Same date, amount and simplified description → duplicate, as a multiset: two identical £3
-//      coffees on one day stay two transactions if the new file also has two.
+//      coffees on one day stay two transactions if the new file also has two. Money in is matched all
+//      together, as in step 1: one refund's posted day can be the day an equal one was made (`matchMoneyIn`).
+//      Money in is never matched here when both show a balance after them and the balances differ. A payment
+//      out is, when both post it on one day.
 //   2b. Same amount and simplified description, with the same date printed in both ("S Date
 //      16/06/26"), up to 10 days apart → duplicate, as a multiset: one source posts a trade on the
 //      day it was made, another on the day it settled.
@@ -167,11 +170,17 @@ const minuteOf = (time: string | undefined) => {
   return hm && /^\d{2}:\d{2}$/.test(hm) && hm !== '00:00' ? hm : undefined;
 };
 
+/** What two rows that share no day add to how unlike they are: more than all else over 1,000 rows. */
+const NO_SHARED_DAY = 1e8;
+
 /** 0 when both say the same, 1 when either says nothing, 2 when they differ. */
 const apart = <T>(a: T | undefined, b: T | undefined): number => (a === undefined || b === undefined ? 1 : a === b ? 0 : 2);
 
+/** A row's reference, to compare: case and the space around it aside. */
+const referenceOf = (x: { reference?: string | undefined }) => x.reference?.trim().toLowerCase() || undefined;
+
 /**
- * How unlike two rows of one bank id and amount are, to match equal refunds to their own. First, whether they
+ * How unlike two rows of one amount are, and of one bank id or description, to match equal refunds to their own. First, whether they
  * share a day, of either kind: a refund can be made on the day an equal one was posted, so the posted day alone
  * would take the other's. Then what each says besides (the day it was made, its time, the balance after it, its
  * reference), and last whether they were posted on one day. A day outweighs all the rest over 1,000 rows.
@@ -180,13 +189,12 @@ function unlikeness(c: DedupCandidate, t: Transaction): number {
   const posted = c.date === t.date;
   const time = posted ? t.time : c.date === t.transactionDate ? t.transactionTime : undefined;
   const pence = (balance: number | undefined) => (balance === undefined ? undefined : Math.abs(toMinor(balance)));
-  const words = (reference: string | undefined) => reference?.trim().toLowerCase() || undefined;
   const says =
     apart(c.transactionDate, t.transactionDate) +
     apart(minuteOf(c.time), minuteOf(time)) +
     (posted ? apart(pence(c.balanceAfter), pence(t.balanceAfter)) : 1) +
-    apart(words(c.reference), words(t.reference));
-  return (shareDay(c, t) ? 0 : 1e8) + says * 1e4 + (posted ? 0 : 1);
+    apart(referenceOf(c), referenceOf(t));
+  return (shareDay(c, t) ? 0 : NO_SHARED_DAY) + says * 1e4 + (posted ? 0 : 1);
 }
 
 /**
@@ -296,7 +304,11 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
   matchOrders(incoming, existing, results, used);
 
   // 2. Exact date + amount + description, as a multiset: on the posted day first, then on either
-  // day of each side (a statement's processed day, an app's day the card was used).
+  // day of each side (a statement's processed day, an app's day the card was used). Equal refunds first,
+  // all together; the two passes after find nothing more for them. Money in with another balance after it is
+  // another credit, on the posted day too: a payment out posted on that day is matched whatever its balance.
+  const otherCredit = (c: DedupCandidate, t: Transaction) => c.amount > 0 && otherBalance(c, t);
+  matchMoneyIn(incoming, existing, results, used, (c, t) => !conflictingIds(c, t) && !clockDiffers(c, t) && !otherBalance(c, t) && (c.date === t.date || (descriptionKey(c.description) !== '' && shareDay(c, t))));
   const key = (date: string, amount: number, desc: string) => `${date}|${toMinor(amount)}|${descriptionKey(desc)}`;
   const buckets = new Map<string, Transaction[]>();
   for (const t of existing) {
@@ -307,7 +319,7 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
   incoming.forEach((c, i) => {
     if (results[i]!.status !== 'new') return;
     const bucket = buckets.get(key(c.date, c.amount, c.description));
-    const idx = bucket?.findIndex((t) => !used.has(t.id) && !conflictingIds(c, t) && !clockDiffers(c, t)) ?? -1;
+    const idx = bucket?.findIndex((t) => !used.has(t.id) && !conflictingIds(c, t) && !otherCredit(c, t) && !clockDiffers(c, t)) ?? -1;
     if (bucket && idx >= 0) {
       const t = bucket.splice(idx, 1)[0]!;
       used.add(t.id);
@@ -326,12 +338,13 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
   });
 
   // 2b. The same amount and description with the same date printed in it, as a multiset: one source
-  // posts a trade on the day it was made and another on the day it settled ("S Date 16/06/26").
+  // posts a trade on the day it was made and another on the day it settled ("S Date 16/06/26"), so the
+  // balance after it can differ, except where both post money in on one day.
   const printed = (desc: string) => PRINTED_DATE.exec(desc)?.[0];
   incoming.forEach((c, i) => {
     const on = printed(c.description);
     if (results[i]!.status !== 'new' || !on) return;
-    const t = existing.find((x) => !used.has(x.id) && !conflictingIds(c, x) && toMinor(x.amount) === toMinor(c.amount) && printed(x.description) === on && descriptionKey(x.description) === descriptionKey(c.description) && Math.abs(diffDays(x.date, c.date)) <= PRINTED_DATE_DAYS);
+    const t = existing.find((x) => !used.has(x.id) && !conflictingIds(c, x) && !(x.date === c.date && otherCredit(c, x)) && toMinor(x.amount) === toMinor(c.amount) && printed(x.description) === on && descriptionKey(x.description) === descriptionKey(c.description) && Math.abs(diffDays(x.date, c.date)) <= PRINTED_DATE_DAYS);
     if (t) {
       used.add(t.id);
       results[i] = { status: 'duplicate', duplicateOf: t.id, reason: `Same amount and description, with the same date printed in it (${on})` };
@@ -445,6 +458,72 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
     });
   }
   return results;
+}
+
+/**
+ * Step 2 of `classifyDuplicates` for money in: rows of one amount and description are matched all together, each to
+ * its own as far as they can be told apart (`unlikeness`), and as many as `may` be one with a stored row. Taken in
+ * turn, a refund made on the day an equal one was posted would use up the other's record, and the other would be
+ * offered again. Marks what it matches in `results`, and takes the stored rows it matched them to.
+ */
+function matchMoneyIn(incoming: readonly DedupCandidate[], existing: readonly Transaction[], results: DedupResult[], used: Set<string>, may: (c: DedupCandidate, t: Transaction) => boolean): void {
+  type Row = Pick<DedupCandidate, 'date' | 'amount' | 'description' | 'transactionDate' | 'reference'>;
+  const like = (x: Row) => `${toMinor(x.amount)}|${descriptionKey(x.description)}`;
+  const coming = incoming.flatMap((c, i) => (c.amount > 0 && results[i]!.status === 'new' ? [i] : []));
+  if (!coming.length) return;
+  const wanted = new Set(coming.map((i) => like(incoming[i]!)));
+  const kept = existing.filter((t) => t.amount > 0 && !used.has(t.id) && wanted.has(like(t)));
+
+  const match = (groupOf: (x: Row) => string | undefined) => {
+    const groups = new Map<string, { rows: number[]; stored: Transaction[] }>();
+    for (const i of coming) {
+      const k = results[i]!.status === 'new' ? groupOf(incoming[i]!) : undefined;
+      if (k !== undefined) (groups.get(k) ?? groups.set(k, { rows: [], stored: [] }).get(k)!).rows.push(i);
+    }
+    for (const t of kept) {
+      const k = used.has(t.id) ? undefined : groupOf(t);
+      if (k !== undefined) groups.get(k)?.stored.push(t);
+    }
+    for (const { rows, stored } of groups.values()) {
+      // Two that may not be one cost as much as two that share no day, so as many as can be are matched.
+      const pairs = cheapestPairs(rows.length, stored.length, (r, s) => (may(incoming[rows[r]!]!, stored[s]!) ? unlikeness(incoming[rows[r]!]!, stored[s]!) : NO_SHARED_DAY));
+      pairs.forEach((s, r) => {
+        const [i, t] = [rows[r]!, s === undefined ? undefined : stored[s]!];
+        if (!t || !may(incoming[i]!, t)) return;
+        used.add(t.id);
+        results[i] = { status: 'duplicate', duplicateOf: t.id, reason: incoming[i]!.date === t.date ? 'Same date, amount and description' : 'Same amount and description, on the day it was made' };
+      });
+    }
+  };
+
+  // Those that give both days alike are one refund, whatever else could share a day with them.
+  match((x) => (x.transactionDate ? `${like(x)}|${x.date}|${x.transactionDate}` : undefined));
+  // Then two that give one reference, when no other of these gives it on either side: another refund does not take its
+  // record. One reference can be on every refund, and says nothing then. Different ones block nothing: sources
+  // print different things as the reference (a CSV its note, an OFX file its number).
+  const named = (x: Row) => (referenceOf(x) ? `${like(x)}|${referenceOf(x)}` : undefined);
+  const givenOnce = (rows: readonly Row[]) => {
+    const times = new Map<string, number>();
+    for (const k of rows.map(named)) if (k !== undefined) times.set(k, (times.get(k) ?? 0) + 1);
+    return (k: string) => times.get(k) === 1;
+  };
+  const [inFile, onRecord] = [givenOnce(coming.map((i) => incoming[i]!)), givenOnce(kept)];
+  match((x) => {
+    const k = named(x);
+    return k !== undefined && inFile(k) && onRecord(k) ? k : undefined;
+  });
+  // Then those whose days link them, one to the next: no row can be matched outside its own group.
+  const linkedTo = new Map<string, string>();
+  const groupOf = (x: Row, date = x.date) => {
+    let k = `${like(x)}|${date}`;
+    for (let next = linkedTo.get(k); next !== undefined; next = linkedTo.get(k)) k = next;
+    return k;
+  };
+  for (const x of [...coming.filter((i) => results[i]!.status === 'new').map((i) => incoming[i]!), ...kept.filter((t) => !used.has(t.id))]) {
+    const [a, b] = [groupOf(x), groupOf(x, x.transactionDate ?? x.date)];
+    if (a !== b) linkedTo.set(a, b);
+  }
+  match((x) => groupOf(x));
 }
 
 /** Step 1b of `classifyDuplicates`: marks what it matches in `results`, and takes the stored rows it matched them to. */

@@ -373,8 +373,8 @@ const UNDATED_STATEMENT_SHARE = 0.75;
 /** A figure for a span of days (a year's statement), not one payment. */
 const forPeriod = (f: Pick<Figure, 'periodStart' | 'periodEnd'>) => Boolean(f.periodStart && f.periodEnd && f.periodStart < f.periodEnd);
 
-/** Interest in a general investment account: income in it worded as interest, not as a dividend. */
-const giaInterest = (t: Transaction) => t.category === 'investment-income' && t.amount > 0 && /INTEREST/i.test(t.description) && !DIVIDEND_WORDING.test(t.description);
+/** Interest in a general investment account: income in it with the word interest (not "Pinterest"), not worded as a dividend. */
+const giaInterest = (t: Transaction) => t.category === 'investment-income' && t.amount > 0 && /\bINTEREST\b/i.test(t.description) && !DIVIDEND_WORDING.test(t.description);
 
 /** The rows and documents' figures a total rests on. */
 export interface Records {

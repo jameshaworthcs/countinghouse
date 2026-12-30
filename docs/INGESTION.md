@@ -1060,10 +1060,16 @@ the page shows it, and committing that is your answer. Nothing committed changes
      then the posted day decides. So with one refund made on the 8th and posted on the 10th, and an equal
      one made on the 10th and posted on the 12th, an app's row for the 10th is the second;
   2. same date + amount + simplified description, matched as a multiset (two identical coffees
-     stay two): on the posted day first, then on either day of each side;
+     stay two): on the posted day first, then on either day of each side. Money in (a refund) is matched all
+     together, as in step 1, so a refund made on the day an equal one was posted does not take its record and
+     leave the other to be offered again. A row that gives both days as recorded is matched before the rest, then one
+     whose reference only it and one recorded row give. Differing references do not keep two apart, as sources print
+     different things there. Money in is never matched here when both show a balance after them and the balances differ
+     (either sign); a payment out is, when both post it on one day;
   2b. same amount + simplified description with the same date printed in both ("S Date
      16/06/26"), up to 10 days apart, matched as a multiset: ii's export posts a trade on the day it
-     was made and its statement on the day it settled;
+     was made and its statement on the day it settled. Not money in that both post on one day with different balances
+     after it;
   3. same date + amount + balance after it (both known), matched as a multiset. The running
      balance places a row whatever each source calls it: Chase's statement says "To Credit Card"
      where its export says "To Revolving Line Account";
