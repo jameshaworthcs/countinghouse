@@ -61,6 +61,35 @@ describe('a change sent for part of a record', () => {
     expect(app.ctx.store.account('euro')).toMatchObject({ currency: 'EUR' });
   });
 
+  it('does not revalue an existing dollar balance when the account form changes currency', async () => {
+    const { store, analytics } = app.ctx;
+    await store.setSettings({ ...store.settings, fx: { USD: 0.75 } });
+    await send('POST', '/accounts', { id: 'dollars', name: 'Example dollars', type: 'savings', currency: 'USD', balance: 10000, balanceDate: '2026-01-01' });
+    const value = () => analytics.engine.balanceOn('dollars', '2026-01-01')?.gbp;
+    expect(value()).toBe(7500);
+    const res = await app.app.request('http://localhost/api/accounts/dollars', {
+      method: 'PATCH',
+      headers: { host: 'localhost', 'x-finance-csrf': '1', 'content-type': 'application/json' },
+      body: JSON.stringify({ currency: 'GBP' }),
+    });
+    expect([res.status, store.account('dollars')?.currency, value()]).toEqual([409, 'USD', 7500]);
+    expect(await send('PATCH', '/accounts/dollars', { name: 'Travel', currency: 'USD' })).toMatchObject({ name: 'Travel', currency: 'USD' });
+  });
+
+  it('allows a currency correction until the first payment or holding, even without a balance', async () => {
+    const { store } = app.ctx;
+    for (const id of ['travel', 'fund']) {
+      await send('POST', '/accounts', { id, name: id, type: id === 'fund' ? 'gia' : 'current' });
+      await send('PATCH', `/accounts/${id}`, { currency: 'EUR' });
+    }
+    await store.addTransactions([{ id: 'tx_00000000000000aa', accountId: 'travel', date: '2026-01-01', amount: -60, currency: 'EUR', description: 'Example fare', source: {} }], 'payment');
+    await store.addHoldings([{ id: 'hld_00000000000000aa', accountId: 'fund', date: '2026-01-01', holdings: [{ name: 'Example fund', value: 4500, currency: 'EUR' }], totalValue: 4500, source: {}, createdAt: stamp }], 'holding');
+    for (const id of ['travel', 'fund']) {
+      await expect(store.updateAccount(id, (a) => ({ ...a, currency: 'GBP' }))).rejects.toMatchObject({ status: 409 });
+      expect(store.account(id)?.currency).toBe('EUR');
+    }
+  });
+
   it('keeps the Spaces given for a new account, as it does when one is edited', async () => {
     expect(await send('POST', '/accounts', { id: 'bank', name: 'Example bank', type: 'current', spaces: ['Holiday', 'Rainy day'] })).toMatchObject({ spaces: ['Holiday', 'Rainy day'] });
     expect(app.ctx.store.account('bank')).toMatchObject({ spaces: ['Holiday', 'Rainy day'] });

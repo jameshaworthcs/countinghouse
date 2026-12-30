@@ -469,7 +469,16 @@ describe('a proposal must fit the data', () => {
 
     it.each(PATCHES)('stops when its %s changed before anything was written', async (_, body) => {
       const { store, id } = await start();
-      const [, res] = await Promise.all([store.updateAccount('access', (a) => ({ ...a, ...body })), owner(`/api/proposals/${id}/apply`)]);
+      // A populated account's currency can now differ only after an external edit.
+      // Give the proposal that changed account when it checks under the write lock.
+      const edit = (a: Account) => ({ ...a, ...body });
+      if (body.currency) {
+        const update = store.updateAccounts.bind(store);
+        vi.spyOn(store, 'updateAccounts').mockImplementationOnce((change, message, opts) =>
+          update((current) => change(current.map((a) => (a.id === 'access' ? edit(a) : a))), message, opts),
+        );
+      }
+      const [, res] = await Promise.all([body.currency ? undefined : store.updateAccount('access', edit), owner(`/api/proposals/${id}/apply`)]);
       expect(res.status).toBe(409);
       expect(((await res.json()) as { error: string }).error).toMatch(/access changed while this was being applied/);
       expect(store.balances('access')).toEqual([]);
