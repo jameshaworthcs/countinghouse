@@ -64,6 +64,10 @@ None.
 
 ## Deferred / held
 
+- [ ] **Check mixed interest categories on a general investment account.** In `interestOf`, a row
+  marked Interest can hide other payments described as interest but marked Investment income.
+  Check both together and with an annual certificate when next changing the savings total.
+
 - [ ] **CH-T8: equal refunds can swap details** (after #112). When one refund is made on the day an equal one is
   posted, their references swap; no row is lost or added. Resume when: refund matching is next changed.
 

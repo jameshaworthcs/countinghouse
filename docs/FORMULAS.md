@@ -1673,14 +1673,15 @@ sent and paid):
   status; sending the return once it is sent. The July payment on account is the next year's, worked
   out from the return, so only a year with no return (nothing to do, HMRC told) has it done; it is
   never alerted, since the app cannot tell whether you make payments on account.
-- **Tell HMRC:** when a reason to file needs HMRC told by the year's notice date (`requiresNotice`:
-  dividends over the dividend allowance, side income over the trading allowance, the year's rent
-  (`rental_income` figures together) over the property allowance; not interest over
-  the savings allowance, which HMRC usually collects through your tax code or a tax calculation, nor
-  higher-rate relief, which you can claim for four years; nor Child Benefit, whose charge needs
-  telling HMRC by 5 October if it applies but turns on a partner's income the app does not know, so
-  it stays a hint) and that deadline is not done: an alert from 60 days before 5 October, a warning
-  from 14 days before, and after it until you say what happened.
+- **Tell HMRC.** The app flags income that needs reporting by the year's notice date
+  (`requiresNotice`). This includes dividends over the dividend allowance, side income over the
+  trading allowance, the year's rent
+  (`rental_income` figures together) over the property allowance, or savings interest over £10,000
+  before allowances. Interest up to £10,000, even above the savings allowance, usually goes through
+  your tax code or a tax calculation and gives no registration alert. Nor does
+  higher-rate relief, which you can claim for four years, or Child Benefit, whose charge depends on
+  a partner's income the app does not know. For a reason that needs notice, the alert starts 60 days
+  before 5 October, becomes a warning 14 days before and stays until the deadline is marked done.
 - Otherwise, **send the return and pay** (once sent: **pay**) by 31 January, when you send returns
   or the year is registered or sent: from 60 days before, a warning from 14 days before, and after
   it, worded as past, until you say. Sending returns every year raises nothing for a year with
