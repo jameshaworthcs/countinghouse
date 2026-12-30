@@ -17,6 +17,7 @@ import { applyShareMinor, isJoint, shareOf } from '../../shared/ownership';
 import type { Account } from '../../shared/schema';
 import type { Store } from '../store';
 import { liveFor, type LiveOverride, type LiveOverrides } from '../feeds/live';
+import { hasRate } from './fx';
 import { lastUpdated, yearlyIncomes, type BalanceEngine } from './balances';
 
 /** Sampling dates for a chart over [from, to]: daily, weekly or month-ends depending on span. */
@@ -91,11 +92,25 @@ export function firstDataDate(store: Store, engine: BalanceEngine): ISODate | nu
   return first;
 }
 
+// A zero balance needs no rate, including after an account closes.
+function unpriced(engine: BalanceEngine, id: string, date: ISODate): boolean {
+  const point = engine.balanceOn(id, date);
+  return point?.gbp === null && point.value !== 0;
+}
+
+/** The currencies of the balances the estate on a date leaves out for want of an exchange rate. */
+export function missingRatesOn(store: Store, engine: BalanceEngine, date: ISODate): string[] {
+  const left = includedAccounts(store).filter((a) => !hasRate(store, a.currency) && unpriced(engine, a.id, date));
+  return [...new Set(left.map((a) => a.currency))].sort();
+}
+
 /**
  * Whether the estate on a date is fully known: every included account with data has data by then,
- * or had not opened yet (it held nothing). Accounts with no data at all are left out.
+ * or had not opened yet, and each non-zero balance can be valued in pounds.
+ * Accounts with no data at all are left out.
  */
 export function estateKnownOn(store: Store, engine: BalanceEngine, date: ISODate): boolean {
+  if (missingRatesOn(store, engine, date).length) return false;
   return includedAccounts(store).every((a) => {
     const first = engine.firstDataDate(a.id);
     return !first || first <= date || (a.openedOn !== undefined && date < a.openedOn);
@@ -123,19 +138,38 @@ export function unknownStretches(store: Store, engine: BalanceEngine): { account
  * the accounts it leaves out on each, split wherever that set changes.
  */
 export function incompleteStretches(store: Store, engine: BalanceEngine, from: ISODate, to: ISODate): EstateSeriesResponse['incomplete'] {
-  const clipped = unknownStretches(store, engine)
+  const clipped: { account: Account; from: ISODate; to: ISODate; noRate?: string }[] = unknownStretches(store, engine)
     .map((u) => ({ ...u, from: u.from && u.from > from ? u.from : from, to: u.to < to ? u.to : to }))
     .filter((u) => u.from <= u.to);
+  // Only an account without any rate needs this check. A zero balance can separate
+  // two stretches, and a closed account no longer leaves anything out.
+  for (const account of includedAccounts(store)) {
+    if (hasRate(store, account.currency)) continue;
+    const first = engine.firstDataDate(account.id);
+    if (!first) continue;
+    const end = account.closedOn && account.closedOn < to ? account.closedOn : to;
+    let start: ISODate | undefined;
+    for (let day = first > from ? first : from; day <= end; day = addDays(day, 1)) {
+      if (unpriced(engine, account.id, day)) start ??= day;
+      else if (start) {
+        clipped.push({ account, from: start, to: addDays(day, -1), noRate: account.currency });
+        start = undefined;
+      }
+    }
+    if (start) clipped.push({ account, from: start, to: end, noRate: account.currency });
+  }
+  // The same account left out for another reason is another stretch.
+  const leftOut = (x: { id: string; noRate?: string }) => `${x.id}:${x.noRate ?? ''}`;
   // Every day a stretch starts or ends after, the set of accounts left out may change.
   const cuts = [...new Set(clipped.flatMap((u) => [u.from, addDays(u.to, 1)]))].filter((d) => d <= to).sort();
   const out: EstateSeriesResponse['incomplete'] = [];
   for (let i = 0; i < cuts.length; i++) {
     const start = cuts[i]!;
     const end = i + 1 < cuts.length ? addDays(cuts[i + 1]!, -1) : to;
-    const left = clipped.filter((u) => u.from <= start && start <= u.to).map((u) => ({ id: u.account.id, name: u.account.name }));
+    const left = clipped.filter((u) => u.from <= start && start <= u.to).map((u) => ({ id: u.account.id, name: u.account.name, ...(u.noRate ? { noRate: u.noRate } : {}) }));
     if (!left.length) continue;
     const prev = out[out.length - 1];
-    if (prev && addDays(prev.to, 1) === start && prev.accounts.map((x) => x.id).join() === left.map((x) => x.id).join()) prev.to = end;
+    if (prev && addDays(prev.to, 1) === start && prev.accounts.map(leftOut).join() === left.map(leftOut).join()) prev.to = end;
     else out.push({ from: start, to: end, accounts: left });
   }
   return out;
@@ -159,7 +193,7 @@ export function estateSeries(store: Store, engine: BalanceEngine, from: ISODate,
     const src = grouping === 'wrapper' ? e.wrapper : e.access;
     for (const k of keys) groupValues.get(k)!.push((src as Map<string, number>).get(k) ?? 0);
   }
-  // Before an account's first data, from when it opened, the total leaves it out.
+  // The total leaves out accounts awaiting data or an exchange rate.
   const incomplete = incompleteStretches(store, engine, from, to);
   return {
     grouping,

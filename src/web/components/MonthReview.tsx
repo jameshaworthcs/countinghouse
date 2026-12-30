@@ -16,7 +16,7 @@ import { MiniBars } from './charts/bars';
 import { EvidenceChips, EvidenceLinks } from './Intel';
 import { NotCounted } from './NotCounted';
 import { PrivateText, usePrivateTitle } from './Private';
-import { Badge, Button, Card, Dialog, EmptyState, Input, Loading, Money, Segmented, Select, StatusBadge, TableScroll, Textarea, tableClasses, useToast } from './ui';
+import { Badge, Button, Callout, Card, Dialog, EmptyState, Input, Loading, Money, Segmented, Select, StatusBadge, TableScroll, Textarea, tableClasses, useToast } from './ui';
 
 interface MonthJob {
   id: string;
@@ -130,6 +130,7 @@ function Figures({ s }: { s: MonthSummary }) {
   const { lines: inLines } = s.moneyIn;
   const old = s.worth.accounts.filter((a) => a.oldValuation);
   const priced = s.worth.accounts.filter((a) => a.basis?.prices);
+  const noRate = s.worth.missingRates?.join(' and ');
   const [by, setBy] = useState<'groups' | 'top'>('groups');
   // A line shows when it has something this month or in the months it is compared with.
   const shown = (l: MonthLine) => l.amount !== 0 || (l.compared !== undefined && (l.compared.low !== 0 || l.compared.high !== 0));
@@ -147,8 +148,13 @@ function Figures({ s }: { s: MonthSummary }) {
         <Figure label="Money in" value={s.moneyIn.total} sub={s.moneyIn.borrowed ? `${money(s.moneyIn.borrowed, { decimals: 0 })} of it borrowed` : undefined} />
         <Figure label="Spent" value={s.spending.total} sub={s.spending.compared ? `typical ${money(s.spending.compared.median, { decimals: 0 })}` : undefined} />
         <Figure label="Left over" value={s.net.amount} sub="income less spending" />
-        <Figure label="Worth" value={s.worth.change} sign sub={`${money(s.worth.end, { decimals: 0 })} at the end${s.worth.estimated ? ', partly estimated' : ''}`} />
+        <Figure label="Worth" value={s.worth.change} sign sub={`${money(s.worth.end, { decimals: 0 })} at the end${noRate ? `, without ${noRate}` : ''}${s.worth.estimated ? ', partly estimated' : ''}`} />
       </div>
+      {noRate && (
+        <Callout tone="warn" title={`No exchange rate for ${noRate}`}>
+          Worth leaves out balances in {noRate}, so its change over the month isn’t known. <Link className="text-accent hover:underline" to="/settings#extraction">Add a rate in Settings</Link>.
+        </Callout>
+      )}
       <NotCounted of={s} />
 
       <section>
@@ -313,7 +319,7 @@ function Figures({ s }: { s: MonthSummary }) {
   );
 }
 
-function Figure({ label, value, sub, sign }: { label: string; value: number; sub?: string | undefined; sign?: boolean }) {
+function Figure({ label, value, sub, sign }: { label: string; value: number | null; sub?: string | undefined; sign?: boolean }) {
   return (
     <div>
       <div className="text-xs text-ink-3">{label}</div>

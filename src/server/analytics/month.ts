@@ -24,7 +24,7 @@ import { agreementsView } from './agreements';
 import type { BalanceEngine } from './balances';
 import { categoryLines, classifyFlow, flows, scanFlows, type FlowTx } from './cashflow';
 import type { Coverage } from './coverage';
-import { estateOn } from './estate';
+import { estateOn, missingRatesOn } from './estate';
 import { hasRate, myRowGbp, myRowParts, myRowPounds, rowGbp, unconverted, withNotCounted } from './fx';
 import { DECIDED, GUESSED, paidInto, personParties } from './queue';
 import { detectRecurring } from './recurring';
@@ -423,7 +423,9 @@ export class MonthContext {
       )
       .sort((a, b) => a.date.localeCompare(b.date));
 
-    const worthChange = fromMinor(toMinor(end.total) - toMinor(start.total));
+    // With no rate for a balance at either end, money moved into it would look like a loss: no change is given.
+    const missingRates = [...new Set([startDay, to].flatMap((d) => missingRatesOn(store, this.engine, d)))].sort();
+    const worthChange = missingRates.length ? null : fromMinor(toMinor(end.total) - toMinor(start.total));
     const split = this.worthSplit(from, to, lines.net, worthChange, accounts);
     const spendingCompared = this.compared(month, (l) => l.spendingTotal);
     const runway: MonthRunway = runwayOf(end.access.get('now') ?? 0, spendingCompared?.median);
@@ -446,7 +448,7 @@ export class MonthContext {
       },
       net: { amount: fromMinor(lines.net), ...(netCompared ? { compared: netCompared } : {}) },
       moved: [...moved.entries()].filter(([, v]) => v !== 0).map(([id, minor]) => ({ id, label: MOVED_TO[id] ?? id, amount: fromMinor(minor) })).sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)),
-      worth: { start: start.total, end: end.total, change: worthChange, estimated: start.estimated || end.estimated, groups, accounts, split },
+      worth: { start: start.total, end: end.total, change: worthChange, estimated: start.estimated || end.estimated, ...(missingRates.length ? { missingRates } : {}), groups, accounts, split },
       runway,
       quality: {
         uncategorisedSpending: fromMinor(uncatSpend),
@@ -486,7 +488,7 @@ export class MonthContext {
    * bonuses), market movement on values at market that are the month's, and the rest. The rest is
    * whatever the first three do not explain, so the four add up to the change to the penny.
    */
-  private worthSplit(from: ISODate, to: ISODate, netMinor: number, change: number, accounts: MonthAccountValue[]): MonthWorthSplit {
+  private worthSplit(from: ISODate, to: ISODate, netMinor: number, change: number | null, accounts: MonthAccountValue[]): MonthWorthSplit {
     const startDay = addDays(from, -1);
     const inMonth = (d: string) => d >= from && d <= to;
     // The month's market only when both ends rest on a valuation of their own: at the end, one inside
@@ -554,7 +556,7 @@ export class MonthContext {
       saved: fromMinor(netMinor),
       fromOutside: fromMinor(outside),
       market: fromMinor(market),
-      other: fromMinor(toMinor(change) - netMinor - outside - market),
+      other: change === null ? null : fromMinor(toMinor(change) - netMinor - outside - market),
       ...(otherOwners ? { otherOwners: fromMinor(-otherOwners) } : {}),
       marketEstimated: estimated,
       marketAccounts: counted,

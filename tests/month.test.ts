@@ -493,7 +493,7 @@ describe('the month’s worth, split; cash cover; who a payment was with', () =>
     expect(s.saved).toBe(m.net.amount);
     // The ISA rests on December's valuation: not the month's market.
     expect(s).toMatchObject({ fromOutside: 0, market: 0, marketAccounts: [] });
-    expect(toMinor(s.saved) + toMinor(s.fromOutside) + toMinor(s.market) + toMinor(s.other)).toBe(toMinor(m.worth.change));
+    expect(toMinor(s.saved) + toMinor(s.fromOutside) + toMinor(s.market) + toMinor(s.other!)).toBe(toMinor(m.worth.change!));
     // The tuition (spent on the loan, which the estate leaves out) and the maintenance instalment.
     expect(s.other).toBe(m.moneyIn.borrowed);
   });
@@ -517,7 +517,7 @@ describe('the month’s worth, split; cash cover; who a payment was with', () =>
     // ISA: 700 up, 500 of it paid in. Pension: 350 up, 300 of it the employer's.
     expect(s.market).toBe(250);
     expect(s.marketAccounts.sort()).toEqual(['isa', 'pension']);
-    expect(toMinor(s.saved) + toMinor(s.fromOutside) + toMinor(s.market) + toMinor(s.other)).toBe(toMinor(m.worth.change));
+    expect(toMinor(s.saved) + toMinor(s.fromOutside) + toMinor(s.market) + toMinor(s.other!)).toBe(toMinor(m.worth.change!));
     expect(s.other).toBe(m.moneyIn.borrowed);
   });
 
@@ -601,7 +601,7 @@ describe('the month’s worth, split; cash cover; who a payment was with', () =>
           );
           const m = new Analytics(local).month('2026-06');
           expect(m.worth.split).toMatchObject({ fromOutside: 0, market: 0, other: 0 });
-          expect(toMinor(m.worth.split.saved)).toBe(toMinor(m.worth.change));
+          expect(toMinor(m.worth.split.saved)).toBe(toMinor(m.worth.change!));
         },
       ),
       { numRuns: 25 },

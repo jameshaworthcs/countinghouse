@@ -146,10 +146,11 @@ export interface LiveFigure {
 
 export interface SummaryResponse {
   asOf: string;
-  estate: { value: number; assets: number; liabilities: number };
+  estate: { value: number; assets: number; liabilities: number; missingRates?: string[] };
   /** Accounts whose value today is a live feed's reading (docs/FORMULAS.md §9, "Live readings"). */
   live?: { accountId: string; name: string; feed: string; at: string }[];
-  deltas: { id: string; label: string; since: string; change: number | null; pct: number | null }[];
+  /** `missingRates`: the currencies with no exchange rate at either end, so there is no change to give. */
+  deltas: { id: string; label: string; since: string; change: number | null; pct: number | null; missingRates?: string[] }[];
   groups: { id: WrapperGroup; label: string; value: number }[];
   access: { id: AccessGroup; label: string; value: number }[];
   accounts: AccountSummary[];
@@ -188,10 +189,11 @@ export interface EstateSeriesResponse {
   estimated: boolean[];
   /**
    * Stretches of [first date, last date] in which some included account was open (or may have
-   * been: it has no opening date) but has no data yet, so the total leaves it out
-   * (`incompleteStretches`, docs/FORMULAS.md §9). Sorted, not overlapping.
+   * been: it has no opening date) but lacks data or an exchange rate for a non-zero balance
+   * (`incompleteStretches`, docs/FORMULAS.md §9). Sorted, not overlapping. `noRate` is the currency
+   * of an account that has data then but no exchange rate.
    */
-  incomplete: { from: string; to: string; accounts: { id: string; name: string }[] }[];
+  incomplete: { from: string; to: string; accounts: { id: string; name: string; noRate?: string }[] }[];
 }
 
 export interface CategoryAmount {
@@ -3226,8 +3228,8 @@ export interface MonthWorthSplit {
   fromOutside: number;
   /** What values at market moved by, less what was paid in or taken out. */
   market: number;
-  /** What the other three do not explain. */
-  other: number;
+  /** What the other three do not explain; null when the change is not known. */
+  other: number | null;
   /** Of `other`: what moving money into joint accounts of yours left with their other owners (negative), or moving it out of them brought you. */
   otherOwners?: number;
   /** A market value was estimated from published prices or is otherwise rough. */
@@ -3277,8 +3279,11 @@ export interface MonthSummary {
   worth: {
     start: number;
     end: number;
-    change: number;
+    /** Null when either end leaves out a balance with no exchange rate (`missingRates`). */
+    change: number | null;
     estimated: boolean;
+    /** The currencies of the balances either end leaves out for want of an exchange rate. */
+    missingRates?: string[];
     groups: { id: WrapperGroup; label: string; start: number; end: number }[];
     accounts: MonthAccountValue[];
     /** The change split into left over, money from outside, market movement and the rest (§18). */

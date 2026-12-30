@@ -19,7 +19,7 @@ import { AssumptionSet } from '../../shared/assumptions';
 import { computeBaseline, standardPeriods } from './baseline';
 import { fxBookOf } from './fx';
 import { Coverage } from './coverage';
-import { accountSummary, estateKnownOn, estateOn, estateSeries, firstDataDate } from './estate';
+import { accountSummary, estateKnownOn, estateOn, estateSeries, firstDataDate, missingRatesOn } from './estate';
 import { dataHealth } from './health';
 import { closedHolding, handovers } from './handover';
 import { investments } from './investments';
@@ -202,11 +202,13 @@ export class Analytics {
       const e = estateOn(this.store, engine, now, live);
       const accounts = this.accountSummaries(live);
       const ty = taxYearOf(now);
+      const missingRates = [...new Set(accounts.filter((a) => a.includeInNetWorth && a.balance !== null && a.balance !== 0 && a.balanceGBP === null).map((a) => a.currency))].sort();
       // A change is only measured from a day the estate is fully known: comparing with an estate
       // that left some accounts out would show their arrival as growth.
       const anyData = firstDataDate(this.store, engine) !== null;
       const compare = (id: string, label: string, since: string) => {
-        if (!anyData || !estateKnownOn(this.store, engine, since)) return { id, label, since, change: null, pct: null };
+        const missing = [...new Set([...missingRates, ...missingRatesOn(this.store, engine, since)])].sort();
+        if (missing.length || !anyData || !estateKnownOn(this.store, engine, since)) return { id, label, since, change: null, pct: null, ...(missing.length ? { missingRates: missing } : {}) };
         const then = estateOn(this.store, engine, since).total;
         const change = Math.round((e.total - then) * 100) / 100;
         return { id, label, since, change, pct: then !== 0 ? change / Math.abs(then) : null };
@@ -302,6 +304,9 @@ export class Analytics {
           action: { label: 'Details', href: '/settings#health' },
         });
       }
+      for (const currency of missingRates) {
+        alerts.push({ id: `exchange-rate-${currency}`, level: 'warning', title: `No exchange rate for ${currency}`, detail: `Estate value leaves out balances in ${currency}. Add a rate to include them and see changes in value.`, action: { label: 'Settings', href: '/settings#extraction' } });
+      }
       // An exchange rate too old to stand for today, with none in Settings instead (docs/FORMULAS.md §2).
       for (const currency of [...new Set(this.store.accounts.filter((a) => a.status === 'open' && a.includeInNetWorth).map((a) => a.currency))].sort()) {
         const r = fxBookOf(this.store).rateOn(currency, now);
@@ -349,7 +354,7 @@ export class Analytics {
       });
       return {
         asOf: now,
-        estate: { value: e.total, assets: e.assets, liabilities: e.liabilities },
+        estate: { value: e.total, assets: e.assets, liabilities: e.liabilities, ...(missingRates.length ? { missingRates } : {}) },
         ...(liveAccounts.length ? { live: liveAccounts } : {}),
         deltas,
         groups: WRAPPER_GROUPS.map((id) => ({ id, label: WRAPPER_GROUP_LABELS[id], value: e.wrapper.get(id) ?? 0 })).filter((g) => g.value !== 0),

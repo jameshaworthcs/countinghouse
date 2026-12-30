@@ -135,7 +135,9 @@ The equations are in [FORMULAS.md](FORMULAS.md); the rules for writing these rec
     what it cannot settle. Documents are held against payments whole and in the account's own currency, and only
     then turned into pounds and shared.
   - The balance engine gives an account's whole balance in its own currency (`value`) and your share of it in
-    pounds at that day's rate (`gbp`).
+    pounds at that day's rate (`gbp`). When a non-zero balance has no rate, the Overview names
+    the missing currency and marks the affected days as incomplete. A change in estate value
+    needs a sterling valuation at both ends. Zero balances need no rate.
 - **Research and insights** are written by agent jobs through `records.ts`, with provenance.
   - Pages show insights in a panel labelled as Claude's inferences, apart from computed figures
     and computed signals.

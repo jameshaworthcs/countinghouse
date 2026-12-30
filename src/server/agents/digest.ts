@@ -17,7 +17,7 @@ import { agreementsView } from '../analytics/agreements';
 import { arrangementsInto } from '../analytics/arrangements';
 import { flows } from '../analytics/cashflow';
 import { companiesView } from '../analytics/companies';
-import { estateOn } from '../analytics/estate';
+import { estateOn, missingRatesOn } from '../analytics/estate';
 import { gbpMinor, rowPounds, sumGbp } from '../analytics/fx';
 import { owedPay, owedPayslips } from '../analytics/earned';
 import { termsView } from '../analytics/terms';
@@ -209,6 +209,7 @@ export function buildMonthDigest(store: Store, analytics: Analytics, opts: Month
   const history = eachMonth(addMonths(end, -11), end).map((m) => {
     const l = context.lines(m);
     const worth = estateOn(store, analytics.engine, endOfMonth(`${m}-01`));
+    const missingRates = missingRatesOn(store, analytics.engine, endOfMonth(`${m}-01`));
     const p = (v: number) => r2(v / 100);
     return {
       month: m,
@@ -228,6 +229,7 @@ export function buildMonthDigest(store: Store, analytics: Analytics, opts: Month
       net: p(l.net),
       worthAtEnd: worth.total,
       worthEstimated: worth.estimated,
+      ...(missingRates.length ? { worthMissingRates: missingRates } : {}),
     };
   });
 
@@ -282,6 +284,7 @@ export function buildMonthDigest(store: Store, analytics: Analytics, opts: Month
     leftOver: focus.net.amount,
     worthChange: focus.worth.change,
     worthSplit: focus.worth.split,
+    ...(focus.worth.missingRates ? { worthMissingRates: focus.worth.missingRates } : {}),
     cashCoverMonths: focus.runway.months,
     accessibleCash: focus.runway.accessibleCash,
   };

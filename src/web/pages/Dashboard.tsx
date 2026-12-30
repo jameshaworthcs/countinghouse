@@ -18,6 +18,7 @@ import { AlertList } from '../components/Alerts';
 import { DropZone } from '../components/Upload';
 import { qs, useApi } from '../lib/api';
 import { useAppData } from '../lib/data';
+import { changesHint, partialStretches } from '../lib/estate';
 import { bandLabel, cn, formatMonth, money, pct, timeAgo } from '../lib/format';
 import { accessColor, wrapperColor } from '../lib/groups';
 
@@ -31,26 +32,13 @@ function rangeFrom(r: Range): string | undefined {
   return undefined;
 }
 
-/** The sampled dates each incomplete stretch takes in, as index ranges, with who it leaves out. */
-function partialStretches(d: EstateSeriesResponse): { from: number; to: number; label: string }[] {
-  return d.incomplete.flatMap((s) => {
-    const from = d.dates.findIndex((x) => x >= s.from);
-    const after = d.dates.findIndex((x) => x > s.to);
-    const to = (after < 0 ? d.dates.length : after) - 1;
-    if (from < 0 || to < from) return [];
-    const names = s.accounts.map((a) => a.name);
-    const who = names.length > 2 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(' and ');
-    return [{ from, to, label: `No data yet for ${who}` }];
-  });
-}
-
 function EstateChart() {
   const [range, setRange] = useState<Range>('1y');
   const [grouping, setGrouping] = useState<'wrapper' | 'access'>('wrapper');
   const q = useApi<EstateSeriesResponse>(['estate', range, grouping], `/estate${qs({ from: rangeFrom(range), grouping })}`);
   const d = q.data;
   const color = grouping === 'wrapper' ? wrapperColor : accessColor;
-  // Where an account was open but has no data yet the total leaves it out: those stretches are
+  // Where an account has no data yet, or no exchange rate, the total leaves it out: those stretches are
   // marked partial and have no total line, only what is known.
   const partial = d ? partialStretches(d) : [];
   const incomplete = (i: number) => partial.some((p) => p.from <= i && i <= p.to);
@@ -365,7 +353,7 @@ export default function Dashboard() {
                     <Delta value={d.change} percent={d.pct} />
                   </li>
                 ))}
-                {s.deltas.every((d) => d.change === null) && <li className="text-xs text-ink-3">Changes show once every account has data from before then.</li>}
+                {s.deltas.every((d) => d.change === null) && <li className="text-xs text-ink-3">{changesHint(s.deltas)}</li>}
               </ul>
               <ul className="mt-4 flex flex-col gap-1 border-t border-line pt-3 text-[13px]">
                 {groups.map((g) => (
