@@ -3,17 +3,17 @@
 // transactions, so the transaction profiles do not apply. Deterministic, read on this machine.
 
 import { parseFlexibleDate, type ISODate } from '../../shared/dates';
-import { formatMoney, parseAmount } from '../../shared/money';
+import { formatMoney, parseAmount, roundMoney } from '../../shared/money';
 import { ExtractionSchema, type AccountType, type Extraction } from '../../shared/schema';
 import { normHeader } from './csv';
 
-export const HOLDINGS_CSV_VERSION = 'holdings-csv-5';
+export const HOLDINGS_CSV_VERSION = 'holdings-csv-6';
 
 const NAME = /^(name|investment|holding|security|stock|description|fund)( name)?$/;
 /** "Holding" is the units only where no other column gives them and it has numbers in it: it can be what is held. */
 const UNITS = [/^(qty|quantity|units|units held|shares)$/, /^holding$/];
 const PRICE = /^(?:last |current |unit )?price(?: \(?(pence|p|[a-z]{3}|[£$€])\)?)?$/;
-const VALUE_HEADER = /^(?:market value|value|current value)(?: \(?([a-z]{3}|[£$€])\)?)?$/;
+const VALUE_HEADER = /^(?:market value|value|current value)(?: \(?(pence|p|[a-z]{3}|[£$€])\)?)?$/;
 const VALUE = [/^market value £$/, VALUE_HEADER];
 
 function currencyOf(label: string | undefined): string | undefined {
@@ -121,7 +121,10 @@ export function parseHoldingsCsv(rows: string[][], fileName: string, left: strin
   };
   // A column headed in pence has its prices in pence, whether or not each says so; one that says "£" is in pounds.
   const priceHeader = rows[headerIndex]![col.price] ?? '';
-  const inPence = /\b(pence|p|gbx)\b/i.test(priceHeader) || /\bGBp\b/.test(priceHeader);
+  const denotesPence = (header: string) => /\b(pence|p|gbx)\b/i.test(header) || /\bGBp\b/.test(header);
+  const inPence = denotesPence(priceHeader);
+  // Keep the original case here: normalising the heading makes GBp and GBP identical.
+  const valueInPence = denotesPence(rows[headerIndex]![col.value] ?? '');
   const priceCurrency = inPence ? 'GBP' : currencyOf(PRICE.exec(headers[col.price] ?? '')?.[1]);
   const valueHeader = headers[col.value] ?? '';
   const valueCurrency = currencyOf(VALUE_HEADER.exec(valueHeader)?.[1]);
@@ -134,7 +137,9 @@ export function parseHoldingsCsv(rows: string[][], fileName: string, left: strin
   const notes: string[] = [];
   for (const row of rows.slice(headerIndex + 1)) {
     const name = row[col.name]?.trim() ?? '';
-    const value = parseAmount(row[col.value]);
+    const printed = row[col.value];
+    const amount = parseAmount(printed);
+    const value = valueInPence && amount !== null && !/£|GBP/.test(printed ?? '') ? roundMoney(amount / 100) : amount;
     const cell = row[col.price]?.trim();
     const code = row[col.currency]?.trim();
     const penceQuote = code === 'GBp' || code?.toUpperCase() === 'GBX';
