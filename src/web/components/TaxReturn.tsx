@@ -324,12 +324,17 @@ function Trace({ trace, gains }: { trace: ReturnTrace[]; gains: boolean }) {
   );
 }
 
+const YOUR_NOTE = 'Your note: ';
+/** The note you saved with a box's figure: a return lists it among the box's own notes. */
+const yourNote = (b: ReturnBoxView): string => b.notes.find((n) => n.startsWith(YOUR_NOTE))?.slice(YOUR_NOTE.length) ?? '';
+
 /** Your figure for a box: a value of its kind, a nil, or back to the records. */
 function BoxEditor({ b, taxYear, onDone }: { b: ReturnBoxView; taxYear: string; onDone: () => void }) {
   const save = useSaveEntry(taxYear);
   const [num, setNum] = useState<number | undefined>(typeof b.value === 'number' ? b.value : undefined);
   const [text, setText] = useState(typeof b.value === 'string' ? b.value : '');
-  const [note, setNote] = useState('');
+  const [note, setNote] = useState(yourNote(b));
+  // The whole entry is replaced, so one saved with no note has none: deleting its text here takes it away.
   const submit = (value: Value) => save.mutate({ key: b.key, value, ...(note.trim() ? { note } : {}) }, { onSuccess: onDone });
   return (
     <div className="mt-2 flex flex-wrap items-end gap-2 rounded-lg bg-panel-2 p-3">
@@ -376,7 +381,6 @@ function BoxEditor({ b, taxYear, onDone }: { b: ReturnBoxView; taxYear: string; 
   );
 }
 
-const YOUR_NOTE = 'Your note: ';
 /** A note under a box. One you typed is hidden whole: it can say any figure in any way. */
 function BoxNote({ of, children }: { of: string; children: string }) {
   if (children.startsWith(YOUR_NOTE)) return <>{YOUR_NOTE}<span className="sensitive">{children.slice(YOUR_NOTE.length)}</span></>;
