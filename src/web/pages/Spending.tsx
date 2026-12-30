@@ -179,7 +179,8 @@ export default function Spending() {
                 }
                 table={{
                   columns: ['Month', 'Income', 'Spending', 'Left over', 'Savings rate', 'Data'],
-                  rows: (activeMonths.length ? cfMonths : cf.data.months).map((m) => [formatMonth(m.month), money(m.income), money(m.spending), m.covered >= 0.9 ? money(m.net) : '—', m.covered >= 0.9 ? pct(m.savingsRate, 0) : '—', m.covered >= 0.9 ? 'complete' : m.covered > 0 ? `${Math.round(m.covered * 100)}% of days` : 'none']),
+                  sortValues: cfMonths.map((m) => [m.month, m.income, m.spending, m.covered >= 0.9 ? m.net : null, m.covered >= 0.9 ? m.savingsRate : null, m.covered]),
+                  rows: cfMonths.map((m) => [formatMonth(m.month), money(m.income), money(m.spending), m.covered >= 0.9 ? money(m.net) : '—', m.covered >= 0.9 ? pct(m.savingsRate, 0) : '—', m.covered >= 0.9 ? 'complete' : m.covered > 0 ? `${Math.round(m.covered * 100)}% of days` : 'none']),
                 }}
               >
                 {hasTrend ? (

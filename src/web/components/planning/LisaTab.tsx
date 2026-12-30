@@ -157,6 +157,7 @@ export function LisaTab({ inputs, ctx, seed, assumptions, has, onChange }: { inp
                   table={{
                     columns: ['Date', 'No charge', 'Home over the cap', 'Anything else', 'Your payments in an ISA'],
                     private: [0],
+                    sortValues: r.points.map((x) => [x.date, x.value, x.overCap, x.other, x.isa]),
                     rows: r.points.map((x) => [formatDate(x.date, { year: true }), whole(x.value), whole(x.overCap), whole(x.other), whole(x.isa)]),
                   }}
                 >

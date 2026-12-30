@@ -210,7 +210,11 @@ export default function Investments() {
                 ]
               : undefined
           }
-          table={{ columns: ['Date', 'Value', 'Paid in'], rows: [...current.history].reverse().map((h) => [formatDate(h.date), money(h.value), h.contributions !== null ? money(h.contributions) : null]) }}
+          table={{
+            columns: ['Date', 'Value', 'Paid in'],
+            rows: current.history.map((h) => [formatDate(h.date), money(h.value), h.contributions !== null ? money(h.contributions) : null]).reverse(),
+            sortValues: current.history.map((h) => [h.date, h.value, h.contributions]).reverse(),
+          }}
         >
           {current.history.length > 1 ? (
             <TimeChart

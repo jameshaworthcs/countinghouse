@@ -95,6 +95,7 @@ function EstateChart() {
         d
           ? {
               columns: ['Date', ...d.groups.map((g) => g.label), 'Estate value'],
+              sortValues: d.dates.map((date, i) => [date, ...d.groups.map((g) => g.values[i] ?? null), d.total[i] ?? null]).reverse(),
               rows: d.dates.map((date, i) => [formatDate(date), ...d.groups.map((g) => money(g.values[i])), incomplete(i) ? `${money(d.total[i])} (incomplete)` : money(d.total[i])]).reverse(),
             }
           : undefined

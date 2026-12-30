@@ -491,7 +491,11 @@ export default function AccountDetail() {
             className="mb-5"
             title={market ? 'Value over time' : 'Balance over time'}
             subtitle={market ? 'Dots are recorded valuations; between them, contributions are added' : loan ? 'Worked out from the payments you marked and the balances you recorded' : 'Rebuilt from statements and transactions'}
-            table={{ columns: ['Date', 'Balance'], rows: [...points].reverse().map((p) => [formatDate(p.date), own(p.value)]) }}
+            table={{
+              columns: ['Date', 'Balance'],
+              rows: points.map((p) => [formatDate(p.date), own(p.value)]).reverse(),
+              sortValues: points.map((p) => [p.date, p.value]).reverse(),
+            }}
           >
             <TimeChart
               dates={series.map((p) => p.date)}
