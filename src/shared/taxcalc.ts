@@ -456,43 +456,69 @@ function core(input: TaxCalcInput): Core {
   return { total, ani, pa: r.pa, extension, rasOverCap: ras - rasCounted, taxable: r.taxable, psa: r.psa, alloc: r.alloc, maRefused, afterMa, maLine, hicbc };
 }
 
+/** Sets of foreign sources kept at each step: every one there can be of up to 12 sources (12 choose 6). */
+const FOREIGN_CREDIT_SETS = 924;
+
 /**
  * Foreign Tax Credit Relief, source by source (HS263): each source's credit is the lower of its
  * foreign tax and the UK tax on it, taking it off the top of the income still counted (income tax
- * after reducers, with the HICBC). The order that gives the most relief is used.
+ * after reducers, with the HICBC). The order that gives the most relief is used (TIOPA 2010 s.36(3)):
+ * found exactly for up to 12 sources, and the best of those tried for more.
  */
 function foreignCredit(input: TaxCalcInput, sources: ForeignSource[], base: Core): number {
   const valid = sources.filter((s) => s.amount > 0 && s.taxTaken > 0);
   if (!valid.length) return 0;
-  const ukTax = (c: Core) => c.afterMa + c.hicbc;
-  const withOut = (left: ForeignSource[]) => {
-    const removed = sources.filter((s) => !left.includes(s)).reduce((a, s) => a + minor(s.amount), 0);
-    return core({ ...input, dividends: major(clamp0(minor(input.dividends) - removed)), foreignDividends: undefined });
-  };
-  const orders: ForeignSource[][] = [];
-  const permute = (list: ForeignSource[], acc: ForeignSource[] = []) => {
-    if (!list.length) orders.push(acc);
-    else list.forEach((s, i) => permute([...list.slice(0, i), ...list.slice(i + 1)], [...acc, s]));
-  };
-  if (valid.length <= 4) permute(valid);
-  else {
-    const rate = (s: ForeignSource) => s.taxTaken / s.amount;
-    orders.push([...valid].sort((a, b) => rate(b) - rate(a)), [...valid].sort((a, b) => rate(a) - rate(b)), valid);
-  }
-  let best = 0;
-  for (const order of orders) {
-    let left = [...sources];
-    let current = ukTax(base);
-    let total = 0;
-    for (const s of order) {
-      left = left.filter((x) => x !== s);
-      const without = ukTax(withOut(left));
-      total += Math.min(minor(s.taxTaken), clamp0(current - without));
-      current = without;
+  // The UK tax left once some sources are taken off turns only on how much they come to, not on their order.
+  const known = new Map<number, number>([[0, base.afterMa + base.hicbc]]);
+  const ukTax = (removed: number) => {
+    let tax = known.get(removed);
+    if (tax === undefined) {
+      const c = core({ ...input, dividends: major(clamp0(minor(input.dividends) - removed)), foreignDividends: undefined });
+      tax = c.afterMa + c.hicbc;
+      known.set(removed, tax);
     }
-    best = Math.max(best, total);
+    return tax;
+  };
+  const amounts = valid.map((s) => minor(s.amount));
+  const taken = valid.map((s) => minor(s.taxTaken));
+  const claim = (n: number, removed: number) => Math.min(taken[n]!, clamp0(ukTax(removed) - ukTax(removed + amounts[n]!)));
+  // Whole orders: the highest foreign rate first, the lowest first, and as listed. With more sources than can all be
+  // tried, the sets below can miss one of these, so the relief is never less than any of them gives.
+  const rate = (n: number) => valid[n]!.taxTaken / valid[n]!.amount;
+  const listed = valid.map((_, n) => n);
+  const inOrder = [[...listed].sort((a, b) => rate(b) - rate(a)), [...listed].sort((a, b) => rate(a) - rate(b)), listed].map((order) => {
+    let removed = 0;
+    let relief = 0;
+    for (const n of order) {
+      relief += claim(n, removed);
+      removed += amounts[n]!;
+    }
+    return relief;
+  });
+  // Every set of sources taken off so far, with the most relief any order of them gives; one more is added each time.
+  // With more sources than can all be tried, the sets that lose the least of their foreign tax are kept.
+  interface Taken {
+    /** A character for each source: 1 once it is taken off. */
+    key: string;
+    removed: number;
+    relief: number;
+    lost: number;
   }
-  return best;
+  let sets: Taken[] = [{ key: '0'.repeat(valid.length), removed: 0, relief: 0, lost: 0 }];
+  for (let round = 0; round < valid.length; round++) {
+    const next = new Map<string, Taken>();
+    for (const set of sets) {
+      for (const n of listed) {
+        if (set.key[n] === '1') continue;
+        const key = `${set.key.slice(0, n)}1${set.key.slice(n + 1)}`;
+        const credit = claim(n, set.removed);
+        const best = next.get(key);
+        if (!best || set.relief + credit > best.relief) next.set(key, { key, removed: set.removed + amounts[n]!, relief: set.relief + credit, lost: set.lost + taken[n]! - credit });
+      }
+    }
+    sets = [...next.values()].sort((x, y) => x.lost - y.lost).slice(0, FOREIGN_CREDIT_SETS);
+  }
+  return Math.max(sets[0]!.relief, ...inOrder);
 }
 
 export function computeTax(input: TaxCalcInput): TaxCalcResult {
