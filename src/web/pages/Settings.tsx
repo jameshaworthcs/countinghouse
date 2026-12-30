@@ -6,6 +6,7 @@ import { notCountedText, type WithNotCounted } from '../../shared/not-counted';
 import { formatDate, today } from '../../shared/dates';
 import { FIGURE_KINDS } from '../../shared/enums';
 import type { Category, Figure, Profile, Rule, Settings as SettingsT } from '../../shared/schema';
+import { figureTaxYear } from '../../shared/tax-figures';
 import { taxYearOf, taxYearParams } from '../../shared/uk';
 import { AuditLog } from '../components/Audit';
 import { CoverageGaps, CoverageGrid } from '../components/Coverage';
@@ -830,7 +831,7 @@ function TaxDocuments() {
   );
   const del = useApiMutation((id: string) => api(`/figures/${id}`, { method: 'DELETE' }));
   const d = docs.data;
-  const yearFigures = (figures.data ?? []).filter((f) => d && f.taxYear === d.taxYear.label);
+  const yearFigures = (figures.data ?? []).filter((f) => d && figureTaxYear(f) === d.taxYear.label);
   const accountName = (id: string | undefined) => (id ? (data.accounts.find((a) => a.id === id)?.name ?? id) : undefined);
   return (
     <div className="flex flex-col gap-5">
@@ -951,6 +952,7 @@ function TaxDocuments() {
                             <td className={tableClasses.td}>
                               {f.label}
                               {(f.payer ?? accountName(f.accountId)) && <div className="text-[12px] text-ink-3">{f.payer ?? accountName(f.accountId)}</div>}
+                              {f.notInTotal && <div className="text-[12px] text-warn-ink"><PrivateText>{f.notInTotal}</PrivateText></div>}
                             </td>
                             <td className={cn(tableClasses.td, 'hidden text-[12.5px] text-ink-3 sm:table-cell')}>
                               {f.importId ? (

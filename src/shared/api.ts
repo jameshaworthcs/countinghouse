@@ -1625,8 +1625,8 @@ export interface TaxDocumentsResponse {
     /** HMRC's records of its payments this year. */
     hmrcPayments: number;
   }[];
-  /** The year's other tax figures (interest, dividends, pension statements, gift aid…), by kind. */
-  other: { kind: string; label: string; total: number; figures: { id: string; label: string; amount: number; payer?: string; accountId?: string; date?: string; importId?: string; fileName?: string; yours: boolean }[] }[];
+  /** The year's other tax figures (interest, dividends, pension statements, gift aid…), by kind. `notInTotal`: why one listed is not in `total`, as a copy or to check. */
+  other: { kind: string; label: string; total: number; figures: { id: string; label: string; amount: number; payer?: string; accountId?: string; date?: string; importId?: string; fileName?: string; yours: boolean; notInTotal?: string }[] }[];
 }
 
 /** A company you hold shares in, with what it is worth and the dividends it paid you. */

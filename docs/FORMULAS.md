@@ -1456,6 +1456,12 @@ employer's form set up to pay into a pension account of yours, checked against t
     twice: neither counts); or payments that are counted may be the same money. Your figure in the box settles
     it. In a currency with no exchange rate it is left out as any other is (§20), once: not again for
     something here in that currency that it may repeat.
+- **Settings → Tax documents** lists every figure of the year, a dated one by the year its last day is in
+  (`figureTaxYear`), but a kind's total has each amount once (`notInTotal`): £120 for 2025/26 and a copy with only
+  its days is £120. Interest and dividends leave out what the return does (a copy, and one to check); Child Benefit,
+  what another figure replaces. Of any other kind, and on an ISA, a figure that names no year is left out when it
+  repeats one of the same payer or account: its amount to the same day, or a statement for days in another's
+  (`repeats`). Each says why beside it. One that comes to its account's own payments is in the total.
 - The allowance is for your tax band, which is worked out, not set (below).
 - A minimum while a ledger account outside ISAs (not a debt) without an interest certificate for
   the year has days of it missing (§3, **Missing days**). The ISA and LISA figures follow the same

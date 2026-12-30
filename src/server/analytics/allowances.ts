@@ -381,7 +381,7 @@ export interface Records {
 }
 
 /** A figure about an ISA or a pension: its interest and dividends are not taxed, so they are in no figure here. */
-const sheltered = (store: Pick<Store, 'account'>, f: Figure): boolean => {
+export const sheltered = (store: Pick<Store, 'account'>, f: Figure): boolean => {
   const meta = f.accountId ? ACCOUNT_TYPE_META[store.account(f.accountId)?.type ?? 'current'] : undefined;
   return Boolean(meta && (meta.isa || meta.pension || meta.taxFreeInterest));
 };
@@ -428,12 +428,13 @@ function mayBeOne(a: Whose, b: Whose): boolean {
  * of them is another document's or has payments of an account it may be about, in whatever currency (a dollar
  * certificate may be for interest paid in pounds). A copy of another document, or
  * one that comes to exactly its account's payments, adds nothing and is not said. The rest are `unsure`, and
- * `left` those in a currency with no exchange rate that nothing else here stands for.
+ * `left` those in a currency with no exchange rate that nothing else here stands for, and `copies` those of
+ * another document here.
  *
  * `rowsOf`: each account's payments that no document naming the year replaces. `paidBy`: the credit that paid a
  * voucher, which says what its date does not, and whose account it is about.
  */
-function datedDocuments(store: Store, ty: TaxYear, kind: YearKind, rowsOf: RowsOf, paidBy: (f: Figure) => Transaction | undefined = () => undefined): { sure: Figure[]; unsure: Unplaced[]; left: Figure[] } {
+function datedDocuments(store: Store, ty: TaxYear, kind: YearKind, rowsOf: RowsOf, paidBy: (f: Figure) => Transaction | undefined = () => undefined): { sure: Figure[]; unsure: Unplaced[]; left: Figure[]; copies: Figure[] } {
   const every = store.figures.filter((f) => f.kind === kind && !sheltered(store, f));
   const endOf = (f: Figure) => f.periodEnd ?? f.date;
   /** The days it is for: one that names the year and no days (or only the day it was issued) is for all of it. */
@@ -453,12 +454,14 @@ function datedDocuments(store: Store, ty: TaxYear, kind: YearKind, rowsOf: RowsO
   };
   // The one that reaches furthest first: of a year so far given twice, it has the other in it.
   const dated: Figure[] = [];
+  const copies: Figure[] = [];
   for (const f of every.filter((x) => !x.taxYear && endOf(x) && overlap(daysOf(x), { from: ty.start, to: ty.end })).sort((a, b) => daysOf(b).to.localeCompare(daysOf(a).to) || daysOf(a).from.localeCompare(daysOf(b).from))) {
-    if (![...named, ...dated].some((o) => isCopy(f, o))) dated.push(f);
+    if ([...named, ...dated].some((o) => isCopy(f, o))) copies.push(f);
+    else dated.push(f);
   }
   const paidOn = new Map([...named, ...dated].filter((f) => !(whose.get(f)!.account && forPeriod(f))).map((f) => [f, paidBy(f)?.accountId] as const));
   const who = (f: Figure): Whose => (paidOn.get(f) ? { account: paidOn.get(f) } : whose.get(f)!);
-  const out = { sure: [] as Figure[], unsure: [] as Unplaced[], left: [] as Figure[] };
+  const out = { sure: [] as Figure[], unsure: [] as Unplaced[], left: [] as Figure[], copies };
   for (const f of dated) {
     const mine = whose.get(f)!;
     const days = daysOf(f);
@@ -508,9 +511,10 @@ const paidInstead = (store: Store, f: Figure, id: string): Unplaced => ({ figure
  * `counted`: what it rests on. `left`: what is in none of it, for want of an exchange rate, each once: an
  * account's statement stands for its rows there too. `unsure`: documents in none of it for you to check, a
  * statement with no rate whose account's rows are counted among them. `doubts`: what is not settled about
- * documents that are counted (a joint account's: all of it, or your share).
+ * documents that are counted (a joint account's: all of it, or your share). `copies`: documents that say again
+ * what another does.
  */
-export function interestOf(store: Store, ty: TaxYear): { minor: number; lines: AllowanceLine[]; needDays: Account[]; counted: Records; left: Records; unsure: Unplaced[]; doubts: string[] } {
+export function interestOf(store: Store, ty: TaxYear): { minor: number; lines: AllowanceLine[]; needDays: Account[]; counted: Records; left: Records; unsure: Unplaced[]; copies: Figure[]; doubts: string[] } {
   const rowsOf = new Map<string, Transaction[]>();
   /** The accounts a certificate that names none could be for: interest on an ISA, a pension or a debt is on no such one. */
   const earning = store.accounts.filter((a) => {
@@ -605,7 +609,7 @@ export function interestOf(store: Store, ty: TaxYear): { minor: number; lines: A
     );
   }
   const forYear = (f: Figure) => f.taxYear === ty.label || (f.periodStart === ty.start && f.periodEnd === ty.end);
-  return { minor: lines.reduce((x, l) => x + toMinor(l.amount), 0), lines, needDays: interestAccounts(store).filter((a) => !figures.some((f) => accountOf(f) === a.id && forYear(f))), counted, left, unsure, doubts };
+  return { minor: lines.reduce((x, l) => x + toMinor(l.amount), 0), lines, needDays: interestAccounts(store).filter((a) => !figures.some((f) => accountOf(f) === a.id && forYear(f))), counted, left, unsure, copies: dated.copies, doubts };
 }
 
 /** Rows of one account added up in its own currency, whoever's they are. */
@@ -656,6 +660,8 @@ export interface Dividends {
   counted: CountedDividends[];
   left: Records;
   unsure: Unplaced[];
+  /** Documents that say again what another does, so are in nothing here. */
+  copies: Figure[];
   held: ReadonlyMap<Figure, Transaction[]>;
   /** What is not settled about documents that are counted: a joint account's, whose it may be. */
   doubts: string[];
@@ -860,7 +866,7 @@ export function dividendsOf(store: Store, ty: TaxYear): Dividends {
     lines.push({ accountId: a.id, label: withShareText(a.name, a), amount: fromMinor(m), source: 'transactions', transactionIds: rest.map((t) => t.id) });
     counted.push({ rows: rest, figures: [] });
   }
-  return { minor, lines, counted, left, unsure, held, doubts };
+  return { minor, lines, counted, left, unsure, copies: dated.copies, held, doubts };
 }
 
 /** A pension account whose contributions get basic-rate relief added by the provider. */
