@@ -163,6 +163,16 @@ describe('set aside: the sum', () => {
     expect(r.result!.spendable).toBe(fromMinor(toMinor(r.result!.everydayTotal) + toMinor(60) - toMinor(pot(r).setAside)));
   });
 
+  it('stops carrying the last balance of a closed account into spendable money', () => {
+    const data = input(base(), [tx('card', '2026-09-29', -10, 'EXAMPLE SHOP')]);
+    data.accounts = accounts.map((a) => a.id === 'current' ? { ...a, status: 'closed', closedOn: '2026-09-10' } : a);
+    const result = computeEarmarks(data).result!;
+    expect(result.series[0]!.total).toBe(300);
+    expect(result.series.find((p) => p.date === '2026-09-15')!.total).toBe(0);
+    expect(result.everydayTotal).toBe(-10);
+    expect(result.spendable).toBe(-10);
+  });
+
   it('can’t work out an account with no balance', () => {
     const setup = { ...base(), everyday: ['current', 'card', 'platform'] };
     const r = computeEarmarks(input(setup, rows));

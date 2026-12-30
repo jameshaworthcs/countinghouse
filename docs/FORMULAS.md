@@ -2607,6 +2607,8 @@ account and not yet shown in the other).
 - Spendable = everyday total − Σ *N* over the pots.
 - *N* < 0: you've covered that much for the pot; moving it from a set-aside account squares up.
 - Held in set-aside accounts = Σ their balances at their latest days (for information).
+  For both totals a closed account contributes zero from its closing day onwards, even if its
+  last statement was earlier. Earlier points in the chart still include its balance.
 - Lowest spendable: the least of the everyday total − *N* on each day with a payment, from the first
   start to the newest latest day (for information: short dips that later money in makes good are
   fine).
