@@ -4268,3 +4268,19 @@ award, or add a total to its parts. Read amounts with a £, a thousands comma or
 “£2074.80” is not the year 2074, and other amounts after them, so “April 2025 GBP” is a day. A whole
 number of one or two digits with no £ is always the child's, whatever word is before it, so “1 GBP”
 and “2 GBP” remain distinct.
+
+## 2026-12-30: Interest paid back
+
+Interest you were charged and got back is a refund, so it offsets the charge in spending. Read as
+savings interest, it was counted as taxable. The wordings covered, in the singular or plural:
+
+- interest, or an interest charge or fee, that is a refund, rebate or reversal: “OVERDRAFT INTEREST
+  REFUND”, “INTEREST FEE REFUND”, “INTEREST REVERSAL”;
+- a refund, rebate or reversal of interest, alone or on borrowing: “REVERSAL OF INTEREST”, “REFUND OF
+  YOUR OVERDRAFT INTEREST”, “REFUND CREDIT CARD INTEREST”.
+
+Interest paid to you stays interest, as it is taxable, whichever way round the row says it. That is
+interest on compensation (“PPI INTEREST REFUND”, “REFUND OF PPI INTEREST”, “STATUTORY INTEREST REFUND”,
+“COMPENSATION INTEREST REFUND”), interest added to a refund (“PPI REFUND INTEREST”, “INTEREST ON TAX
+REFUND”) and savings interest, even when reversed (“SAVINGS INTEREST REVERSAL”): a credit on savings is
+not a charge given back. HMRC's own rows (“HMRC REPAYMENT INTEREST”) stay tax refunds.

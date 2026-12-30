@@ -7,6 +7,19 @@
 export type Direction = 'in' | 'out';
 export type MerchantDef = [pattern: string, payee: string, category: string, direction?: Direction];
 
+/** What interest you are charged is on, in a refund of it ("REFUND OF YOUR CREDIT CARD INTEREST"). */
+const BORROWING = '(?:OVERDRAFT|MORTGAGE|LOAN|CARD|PURCHASES?|DEBIT|CASH|FINANCE)';
+const ABOUT_BORROWING = `(?:(?:THE|YOUR|CREDIT|STORE|PERSONAL|CAR|ARRANGED|UNARRANGED|UNAUTHORISED|CHARGED|OVERCHARGED|EXCESS|MONTHLY|${BORROWING}) )*`;
+/**
+ * Interest you were charged, paid back. Not interest paid to you, which is taxable whatever is said of a
+ * refund beside it: on compensation ("PPI INTEREST REFUND", "STATUTORY INTEREST REFUND"), added to a
+ * refund ("REFUND OF FEES PLUS INTEREST") or on savings ("SAVINGS INTEREST REVERSAL").
+ */
+const INTEREST_PAID_BACK =
+  '^(?!.*\\b(?:PPI|PAYMENT PROTECTION|STATUTORY|COMPENSATION|COMPENSATORY|REDRESS|SAVINGS?|SAVER|ISA|DEPOSIT|GROSS INTEREST|CREDIT INTEREST)\\b)' +
+  '.*(?:\\bINTEREST (?:(?:CHARGE[SD]?|FEES?) )?(?:REFUND(?:S|ED)?|REBATE[SD]?|REVERSALS?|REVERSED)\\b' +
+  `|\\b(?:REFUND|REBATE|REVERSAL)S? (?:OF ${ABOUT_BORROWING}|${ABOUT_BORROWING}${BORROWING} )INTEREST\\b)`;
+
 export const MERCHANTS: MerchantDef[] = [
   // ── Transfers, cards and financial plumbing (before anything that could shadow them) ──
   ['THANK ?YOU|PAYMENT RECEIVED.*THANK', 'Card payment', 'credit-card-payment', 'in'],
@@ -62,6 +75,8 @@ export const MERCHANTS: MerchantDef[] = [
   ['HMRC.*(CHILD BENEFIT|TAX CREDIT)|CHILD BENEFIT|UNIVERSAL CREDIT|\\bDWP\\b', 'Benefits', 'benefits', 'in'],
   ['HMRC', 'HMRC', 'tax-refund', 'in'],
   ['HMRC', 'HMRC', 'tax', 'out'],
+  // Interest you were charged, paid back: not savings interest, which is taxed.
+  [INTEREST_PAID_BACK, 'Refund', 'refunds', 'in'],
   ['GROSS INTEREST|INTEREST (PAID|EARNED|CREDIT)|CREDIT INTEREST|\\bINTEREST\\b(?!.*CHARGE)', 'Interest', 'interest', 'in'],
   ['DIVIDEND', 'Dividend', 'dividends', 'in'],
   ['CASHBACK|REWARDS? (CREDIT|PAYOUT)|TOPCASHBACK|QUIDCO', 'Cashback', 'cashback', 'in'],
