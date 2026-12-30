@@ -9,7 +9,7 @@ import { isISODate, type ISODate } from '../dates';
 import { DEBT_KINDS, type Debt, type DebtInputs, type DebtKind } from './debt';
 import { DRAW_ORDERS, TAX_FREE_STYLES, type DrawdownInputs } from './drawdown';
 import type { LisaInputs } from './lisa';
-import { PENSION_METHODS, PLANNING_TAX_YEARS, STUDENT_LOAN_CHOICES, type TaxInputs } from './tax';
+import { CARRY_YEARS, inTaxYear, PENSION_METHODS, PLANNING_TAX_YEARS, STUDENT_LOAN_CHOICES, withOtherCarry, type TaxInputs } from './tax';
 
 export const PLANNING_TABS = ['tax', 'drawdown', 'lisa', 'debt'] as const;
 export type PlanningTab = (typeof PLANNING_TABS)[number];
@@ -74,6 +74,23 @@ const amounts = (param: string, count: number): Field<number[]> => ({
     return parts.length === count && parts.every((x) => x !== undefined) ? parts : undefined;
   },
 });
+/** "2022_500~2025_10000": amounts by tax year (its first calendar year), each year once. */
+const byYear = (param: string, years: readonly number[]): Field<Record<number, number> | undefined> => ({
+  param,
+  write: (v) => Object.entries(v ?? {}).map(([year, n]) => `${year}_${tidy(n, 2)}`).join('~') || 'none',
+  read: (t) => {
+    if (t === 'none') return {};
+    const out: Record<number, number> = {};
+    for (const part of t.split('~')) {
+      const [year, amount, ...rest] = part.split('_');
+      const y = years.find((x) => String(x) === year);
+      const n = number(amount ?? '', 0, MAX_AMOUNT);
+      if (y === undefined || n === undefined || rest.length || y in out) return undefined;
+      out[y] = n;
+    }
+    return out;
+  },
+});
 
 const KIND_CODE: Record<DebtKind, string> = { mortgage: 'm', 'credit-card': 'c', loan: 'l' };
 export const DEBT_KIND_LABELS: Record<DebtKind, string> = { mortgage: 'Mortgage', 'credit-card': 'Credit card', loan: 'Loan' };
@@ -122,6 +139,7 @@ const TAX: Spec<TaxInputs> = {
   postgraduateLoan: flag('pg'),
   children: whole('kids', 0, 12),
   carryForward: amounts('cf', 3),
+  otherCarryForward: byYear('cfo', CARRY_YEARS),
   flexiblyAccessed: flag('mpaa'),
 };
 const DRAWDOWN: Spec<DrawdownInputs> = {
@@ -191,26 +209,40 @@ const SPECS: { [T in PlanningTab]: Spec<PlanningInputs[T]> } = { tax: TAX, drawd
 
 const fieldsOf = (tab: PlanningTab) => Object.entries(SPECS[tab]) as [string, Field<unknown>][];
 
+/** What a tab starts from: for tax, in the tax year asked for. */
+function startOf<T extends PlanningTab>(tab: T, from: PlanningInputs[T], year: TaxInputs['taxYear'] | undefined): PlanningInputs[T] {
+  return tab === 'tax' && year !== undefined ? (inTaxYear(from as TaxInputs, year, from as TaxInputs) as PlanningInputs[T]) : from;
+}
+
 /**
  * A tab's inputs as query parameters: all of them, or, with `from`, only those that differ from it.
  */
 export function encodeScenario<T extends PlanningTab>(tab: T, inputs: PlanningInputs[T], from?: PlanningInputs[T]): URLSearchParams {
   const out = new URLSearchParams({ tab });
+  const start = from && startOf(tab, from, (inputs as TaxInputs).taxYear);
   for (const [key, f] of fieldsOf(tab)) {
     const text = f.write(inputs[key as keyof PlanningInputs[T]]);
-    if (!from || f.write(from[key as keyof PlanningInputs[T]]) !== text) out.set(f.param, text);
+    // The tax year is what the rest starts from, so it is compared with the first one.
+    const was = key === 'taxYear' ? from : start;
+    if (!was || f.write(was[key as keyof PlanningInputs[T]]) !== text) out.set(f.param, text);
   }
   return out;
 }
 
 /** A tab's inputs from an address, over the values it starts from. What the address does not say, or says wrongly, stays as it was. */
 export function decodeScenario<T extends PlanningTab>(tab: T, params: URLSearchParams, defaults: PlanningInputs[T]): PlanningInputs[T] {
-  const out = { ...defaults };
-  if (params.has('tab') && params.get('tab') !== tab) return out;
+  if (params.has('tab') && params.get('tab') !== tab) return { ...defaults };
+  const out = { ...startOf(tab, defaults, TAX.taxYear.read(params.get(TAX.taxYear.param) ?? '')) };
   for (const [key, f] of fieldsOf(tab)) {
     const text = params.get(f.param);
     const v = text === null ? undefined : f.read(text);
     if (v !== undefined) (out as unknown as Record<string, unknown>)[key] = v;
+  }
+  if (tab === 'tax') {
+    const i = out as TaxInputs;
+    // An address that says what other years left says it of all of them: one it does not name left nothing.
+    const others = TAX.otherCarryForward.read(params.get(TAX.otherCarryForward.param) ?? '');
+    if (others) return withOtherCarry(i, (year) => others[year] ?? 0, defaults as TaxInputs) as PlanningInputs[T];
   }
   if (tab === 'debt') {
     const own = (defaults as DebtInputs).debts;

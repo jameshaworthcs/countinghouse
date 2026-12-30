@@ -3,10 +3,12 @@
 
 import { useDeferredValue, useMemo, useState } from 'react';
 import {
+  carryKnown,
   compareOutcomes,
   compareTaxYears,
   emptyTaxInputs,
   escapeThreshold,
+  inTaxYear,
   MAX_AMOUNT,
   PENSION_METHODS,
   PLANNING_TAX_YEARS,
@@ -227,8 +229,8 @@ export function TaxTab({ inputs, base, seed, onChange }: { inputs: TaxInputs; ba
   // What is said only of some incomes says which yours is, so in privacy mode the page says what it would of anyone's.
   const { privacy } = usePrefs();
   const now = useMemo(() => taxOutcome(inputs), [inputs]);
-  const before = useMemo(() => taxOutcome({ ...base, taxYear: inputs.taxYear }), [base, inputs.taxYear]);
-  const years = useMemo(() => compareTaxYears(settled, 2026, 2027), [settled]);
+  const before = useMemo(() => taxOutcome(inTaxYear(base, inputs.taxYear, base)), [base, inputs.taxYear]);
+  const years = useMemo(() => compareTaxYears(settled, 2026, 2027, base), [settled, base]);
   const next = useMemo(() => zoneAt(rateSweep(settled, 'pay', Math.max(20_000, settled.pay + 10_000)).zones, settled.pay), [settled]);
   const p = taxYearParams(inputs.taxYear);
   const year = label(inputs.taxYear);
@@ -244,7 +246,7 @@ export function TaxTab({ inputs, base, seed, onChange }: { inputs: TaxInputs; ba
   const caveated: TaxInputs = privacy ? { ...emptyTaxInputs(inputs.taxYear), scottish: true, studentLoan: 'plan2', children: 1 } : inputs;
   const caveats = [...new Set([...yearCaveats(caveated), ...yearCaveats({ ...caveated, taxYear: 2027 })])];
   const against = (change: number) => (Math.round(change) === 0 ? 'as your figures are' : <Delta value={Math.round(change)} label="on your figures" />);
-  const earlier = (n: number) => label(inputs.taxYear - inputs.carryForward.length + n);
+  const earlier = (n: number) => inputs.taxYear - inputs.carryForward.length + n;
 
   return (
     <>
@@ -262,7 +264,7 @@ export function TaxTab({ inputs, base, seed, onChange }: { inputs: TaxInputs; ba
           <>
             <div className="flex flex-col gap-1">
               <span className="text-[13px] font-medium text-ink-2">Tax year</span>
-              <Segmented label="Tax year" value={String(inputs.taxYear)} onChange={(v) => set('taxYear')(Number(v) as TaxInputs['taxYear'])} options={PLANNING_TAX_YEARS.map((y) => ({ value: String(y), label: label(y) }))} className="self-start" />
+              <Segmented label="Tax year" value={String(inputs.taxYear)} onChange={(v) => onChange(inTaxYear(inputs, Number(v) as TaxInputs['taxYear'], base))} options={PLANNING_TAX_YEARS.map((y) => ({ value: String(y), label: label(y) }))} className="self-start" />
             </div>
             <FieldGroup title="Income a year">
               <AmountField label="Pay, before pension contributions" value={inputs.pay} onValue={set('pay')} max={MAX_AMOUNT} step={1_000} slider />
@@ -290,7 +292,7 @@ export function TaxTab({ inputs, base, seed, onChange }: { inputs: TaxInputs; ba
             </FieldGroup>
             <FieldGroup title="Pension allowance carried forward" folded>
               {inputs.carryForward.map((v, n) => (
-                <AmountField key={n} label={`Unused from ${earlier(n)}`} value={v} onValue={(x) => set('carryForward')(inputs.carryForward.map((c, k) => (k === n ? x : c)))} max={MAX_AMOUNT} />
+                <AmountField key={n} label={`Unused from ${label(earlier(n))}`} hint={carryKnown(base, earlier(n)) ? undefined : 'Not worked out here: enter it if you know it'} value={v} onValue={(x) => set('carryForward')(inputs.carryForward.map((c, k) => (k === n ? x : c)))} max={MAX_AMOUNT} />
               ))}
               <Switch checked={inputs.flexiblyAccessed} onChange={set('flexiblyAccessed')} label="Flexible income already taken from a pension" />
             </FieldGroup>

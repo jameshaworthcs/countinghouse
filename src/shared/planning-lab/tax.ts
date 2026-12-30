@@ -51,6 +51,8 @@ export interface TaxInputs {
   children: number;
   /** Unused pension annual allowance of the 3 years before, oldest first. */
   carryForward: number[];
+  /** What is known to be left of the other years a plan here can use, by first calendar year: kept for when it is for a year that uses them. */
+  otherCarryForward?: Record<number, number>;
   /** Flexible income already taken from a pension: the money purchase annual allowance applies. */
   flexiblyAccessed: boolean;
 }
@@ -76,6 +78,33 @@ export const emptyTaxInputs = (year: PlanningTaxYear): TaxInputs => ({
   carryForward: Array.from({ length: PENSION_CARRY_FORWARD_YEARS }, () => 0),
   flexiblyAccessed: false,
 });
+
+/** Every tax year some plan can carry unused allowance from, by first calendar year. */
+export const CARRY_YEARS: readonly number[] = Array.from({ length: PLANNING_TAX_YEARS.at(-1)! - PLANNING_TAX_YEARS[0] + PENSION_CARRY_FORWARD_YEARS }, (_, n) => PLANNING_TAX_YEARS[0] - PENSION_CARRY_FORWARD_YEARS + n);
+
+/** What a scenario says was left unused in a tax year (by its first calendar year); undefined when it says nothing of it. */
+const leftIn = (i: TaxInputs, year: number): number | undefined => i.carryForward[year - i.taxYear + i.carryForward.length] ?? i.otherCarryForward?.[year];
+
+/** Whether what a scenario starts from says how much allowance was left unused in an earlier tax year. */
+export const carryKnown = (from: TaxInputs, year: number): boolean => leftIn(from, year) !== undefined;
+
+/** A scenario with `left` for the years its own tax year does not use. Nothing left is kept only where `start` has some. */
+export function withOtherCarry({ otherCarryForward: _was, ...i }: TaxInputs, left: (year: number) => number, start: TaxInputs): TaxInputs {
+  const others = CARRY_YEARS.filter((y) => (y < i.taxYear - i.carryForward.length || y >= i.taxYear) && (left(y) || leftIn(start, y)));
+  return others.length ? { ...i, otherCarryForward: Object.fromEntries(others.map((y) => [y, left(y)])) } : i;
+}
+
+/**
+ * A scenario in another tax year, with each earlier year's unused pension allowance still that year's: the
+ * three years before the new one are not the three before the old. An amount the new year does not use is kept
+ * for one that does. A year the scenario says nothing of comes from `start`, what it started from, else it is
+ * not known and is nothing.
+ */
+export function inTaxYear(i: TaxInputs, taxYear: PlanningTaxYear, start: TaxInputs): TaxInputs {
+  if (taxYear === i.taxYear) return i;
+  const left = (year: number) => leftIn(i, year) ?? leftIn(start, year) ?? 0;
+  return withOtherCarry({ ...i, taxYear, carryForward: i.carryForward.map((_, n, all) => left(taxYear - all.length + n)) }, left, start);
+}
 
 export { CHILD_BENEFIT_RATES };
 
@@ -638,10 +667,10 @@ export function compareOutcomes(a: TaxOutcome, b: TaxOutcome, every = false): Co
     .map(({ always: _always, ...l }) => l);
 }
 
-/** The same income in two tax years. */
-export function compareTaxYears(i: TaxInputs, from: PlanningTaxYear, to: PlanningTaxYear): { from: TaxOutcome; to: TaxOutcome; lines: ComparedLine[] } {
-  const a = taxOutcome({ ...i, taxYear: from });
-  const b = taxOutcome({ ...i, taxYear: to });
+/** The same income in two tax years, each with the allowance the years before it left (`inTaxYear`). */
+export function compareTaxYears(i: TaxInputs, from: PlanningTaxYear, to: PlanningTaxYear, start: TaxInputs = i): { from: TaxOutcome; to: TaxOutcome; lines: ComparedLine[] } {
+  const a = taxOutcome(inTaxYear(i, from, start));
+  const b = taxOutcome(inTaxYear(i, to, start));
   return { from: a, to: b, lines: compareOutcomes(a, b) };
 }
 
