@@ -3443,7 +3443,8 @@ and through the app, before and after the approval.
   books start within the period, or when a company said to be dormant has income. A charge posted on a day
   of that period settles it.
 - **Reserves on the day it was declared** (`dividendReserves`; CA 2006 ss830, 836), in pence: *reserve* =
-  the profit and loss reserve that day (`reservesOn`) + what was already paid of this dividend by then;
+  the profit and loss reserve that day (`reservesOn`) + payments by then for this dividend and any
+  later declarations on the same day (ordered by id). Earlier declarations still count in full;
   available = *reserve* − *committed* (the dividends declared before it and not yet paid by then) −
   Corporation Tax not posted; after it = available − its total. It is `sufficient` when that is not below
   nothing **and** the tax is known. Otherwise the record is kept with a warning, and its papers carry it.
