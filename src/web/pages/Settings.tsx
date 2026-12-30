@@ -13,6 +13,7 @@ import { CoverageGaps, CoverageGrid } from '../components/Coverage';
 import { HandoverText } from '../components/Handover';
 import { CategorySelect } from '../components/TransactionList';
 import { AmountInput, Badge, Button, Callout, Card, Checkbox, Dialog, Field, Input, KeyValue, Loading, Money, NumberInput, PageHeader, Segmented, Select, SortHeader, StatusBadge, Switch, Tabs, TableScroll, tableClasses, useToast } from '../components/ui';
+import { taxFigureErrorsOf, taxFigureOf } from '../lib/amount-forms';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { bandLabel, cn, money, timeAgo } from '../lib/format';
@@ -819,8 +820,10 @@ function TaxDocuments() {
   const ty = typedYear ?? docs.data?.taxYear.label ?? '';
   const [payer, setPayer] = useState('');
   const [accountId, setAccountId] = useState('');
+  const typed = taxFigureOf({ amount, taxYear: ty });
+  const wrong = taxFigureErrorsOf({ amount, taxYear: ty });
   const add = useApiMutation(
-    () => api('/figures', { body: { kind, label: label || kind.replace(/_/g, ' '), amount: Number(amount), taxYear: ty, ...(payer ? { payer } : {}), ...(accountId ? { accountId } : {}) } }),
+    (figure: { amount: number; taxYear: string }) => api('/figures', { body: { kind, label: label || kind.replace(/_/g, ' '), ...figure, ...(payer ? { payer } : {}), ...(accountId ? { accountId } : {}) } }),
     {
       onSuccess: () => {
         toast({ tone: 'good', text: 'Figure added' });
@@ -1029,10 +1032,10 @@ function TaxDocuments() {
           <Field label="Label as on the document">
             <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Pay" />
           </Field>
-          <Field label="Amount">
+          <Field label="Amount" error={wrong.amount}>
             <AmountInput value={amount} onText={setAmount} />
           </Field>
-          <Field label="Tax year">
+          <Field label="Tax year" error={wrong.taxYear}>
             <Input value={ty} onChange={(e) => setTypedYear(e.target.value)} placeholder="2025/26" />
           </Field>
           <Field label="Payer (employer, bank…)">
@@ -1051,7 +1054,7 @@ function TaxDocuments() {
         </div>
         {add.error && <Callout tone="bad" className="mt-3">{add.error.message}</Callout>}
         <div className="mt-4 flex justify-end">
-          <Button variant="primary" loading={add.isPending} disabled={!amount || !/^\d{4}\/\d{2}$/.test(ty)} onClick={() => add.mutate(undefined)}>
+          <Button variant="primary" loading={add.isPending} disabled={!typed} onClick={() => typed && add.mutate(typed)}>
             Add figure
           </Button>
         </div>

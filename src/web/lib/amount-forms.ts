@@ -3,6 +3,7 @@
 // read an amount by the one rule here (`amountOf`).
 
 import type { Budget, Goal } from '../../shared/schema';
+import { parseTaxYear } from '../../shared/uk';
 
 /** Whole pounds with no separators, or in threes by commas (or spaces, as some statements print them); then up to two digits of pence. */
 const AMOUNT = /^(?=\.?\d)(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:\s\d{3})+)?(?:\.\d{0,2})?$/;
@@ -65,6 +66,23 @@ export function goalErrorsOf(r: Pick<GoalDraft, 'kind' | 'amount' | 'price'>): {
   };
   const [amount, price] = [wrong(r.amount, 'The amount'), r.kind === 'home-deposit' ? wrong(r.price, 'The home’s price') : undefined];
   return { ...(amount ? { amount } : {}), ...(price ? { price } : {}) };
+}
+
+export const NOT_A_TAX_YEAR = 'Not a tax year: use one such as 2025/26';
+
+/**
+ * What a tax figure added by hand is saved with (Settings → Tax documents); null while either is missing or
+ * is no such thing. A year that is none ("2025/27") would keep the figure out of every return, unsaid.
+ */
+export function taxFigureOf(r: { amount: string; taxYear: string }): { amount: number; taxYear: string } | null {
+  const [amount, taxYear] = [amountOf(r.amount, { signed: true }), r.taxYear.trim()];
+  return typeof amount === 'number' && parseTaxYear(taxYear)?.label === taxYear ? { amount, taxYear } : null;
+}
+
+/** What is wrong with them, to say at each field: nothing of one still empty. */
+export function taxFigureErrorsOf(r: { amount: string; taxYear: string }): { amount?: string; taxYear?: string } {
+  const [amount, year] = [amountError(r.amount, { signed: true }), r.taxYear.trim()];
+  return { ...(amount ? { amount } : {}), ...(year && parseTaxYear(year)?.label !== year ? { taxYear: NOT_A_TAX_YEAR } : {}) };
 }
 
 /** The amounts of a balance recorded by hand; null while none is given, or one is no amount. */
