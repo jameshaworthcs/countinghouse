@@ -46,6 +46,7 @@ import {
   type Account,
   type Company,
   type BalanceSnapshot,
+  type Category,
   type CoverageConfirmation,
   type Figure,
   type Institution,
@@ -776,10 +777,28 @@ export function dataRoutes(ctx: AppContext): Hono {
 
   app.get('/categories', (c) => c.json(store.categories));
 
+  /** What would be left naming a category were it gone from `list`, in words: payments and split lines, categories in it, budgets, rules, agreements and money set aside. */
+  const categoryUses = (id: string, list: readonly Category[]): string[] => {
+    const payments = store.transactions().filter((t) => t.category === id || t.splits?.some((l) => l.category === id)).length;
+    return [
+      ...(payments ? [`${payments} payment${payments === 1 ? '' : 's'}`] : []),
+      ...list.filter((x) => x.parent === id).map((x) => `the category “${x.name}”`),
+      ...(store.budgets.some((b) => b.category === id) ? ['a budget'] : []),
+      ...store.rules.filter((r) => r.set.category === id).map((r) => `the rule “${r.name ?? r.match.value}”`),
+      ...store.agreements.filter((a) => a.category === id).map((a) => `the agreement “${a.name}”`),
+      ...(store.earmarks?.pots.some((p) => p.rules.some((r) => r.category === id)) ? ['money set aside'] : []),
+    ];
+  };
+
   app.put('/categories', async (c) => {
     const list = await readJson(c, z.array(CategorySchema));
     const ids = new Set(list.map((x) => x.id));
     for (const sys of SYSTEM_CATEGORY_IDS) if (store.categories.some((x) => x.id === sys) && !ids.has(sys)) throw new StoreError(`"${sys}" is a system category and cannot be removed`, 409);
+    // The list is replaced whole, so one from a page opened before a category was added leaves it out.
+    for (const gone of store.categories.filter((x) => !ids.has(x.id))) {
+      const naming = categoryUses(gone.id, list);
+      if (naming.length) throw new StoreError(`“${gone.name}” is not in this list, but ${naming.join(', ')} ${naming.length === 1 ? 'uses' : 'use'} it. Nothing was saved: if your categories changed since you opened the page, reload it and make your change again.`, 409);
+    }
     await store.setCategories(list);
     return c.json(store.categories);
   });
