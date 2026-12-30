@@ -1771,7 +1771,13 @@ the penny too: $1,000 at 0.8 grown to $1,200 at 0.75 is £100, £160 of its own 
 
 - Flows: the first real valuation as money put in, later external flows, and the end value as
   money out.
-  - The end value is today's value, or the last real valuation when today's is an estimate.
+  - The end value is a live reading's today, else the last real valuation on its own day. £10,000 valued at
+    £11,000 a year later made 10% a year, and still does a year after that with no newer valuation: the time
+    since says nothing of what it made, and money moved since is left out.
+  - An account that moves with its rows (a cash Lifetime ISA) ends on the last day it has data for.
+  - Both ends are what the account was worth that day (§9), with its cash when the valuation is of its
+    investments alone.
+  - With one valuation and no live reading there is no return.
 - Solve Σ F_i / (1+r)^(t_i) = 0 with t in years (days/365.25).
 - Newton's method, with bisection on [−0.99, 5] as a fallback.
 - Undefined for spans under a month.

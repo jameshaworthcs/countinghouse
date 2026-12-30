@@ -172,17 +172,21 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
     // The pounds shown always add up: growth is the value less what went in, each at its own day's rate.
     const growth = value !== null && invested !== null ? subMoney(value, invested) : null;
     // Money-weighted return over the period with valuations: the first recorded value as if
-    // invested then, later external flows, and today's value, or the last valuation when today's
-    // value is only an estimate.
+    // invested then, later external flows, and the last value known: a live reading's today, else the
+    // last valuation's on its own day, as the time since says nothing of what it made. An account that
+    // moves with its rows is known to its last one. Each is what the engine says it was worth that
+    // day, with the cash a valuation of its investments alone leaves out.
     const firstSnap = snaps[0];
-    const lastReal = snaps[snaps.length - 1];
-    const end = ownValue !== null && (mine || !latest?.estimated) ? { date: now, amount: ownValue } : lastReal && lastReal !== firstSnap ? { date: lastReal.date, amount: lastReal.balance } : null;
-    const cashFlows = firstSnap && end ? [{ date: firstSnap.date, amount: -firstSnap.balance }, ...flowsTx.filter((t) => t.date > firstSnap.date && t.date <= end.date).map((t) => ({ date: t.date, amount: -t.amount }))] : [];
+    const worthOn = (day: ISODate) => engine.balanceOn(a.id, day)?.value ?? 0;
+    const knownTo = balanceModeOf(a) === 'ledger' ? minDate(engine.lastDataDate(a.id), now) : snaps.findLast((b) => b.date <= now)?.date;
+    const end = mine ? { date: now, amount: mine.value } : firstSnap && knownTo && knownTo > firstSnap.date ? { date: knownTo, amount: worthOn(knownTo) } : null;
+    const started = firstSnap ? worthOn(firstSnap.date) : 0;
+    const cashFlows = firstSnap && end ? [{ date: firstSnap.date, amount: -started }, ...flowsTx.filter((t) => t.date > firstSnap.date && t.date <= end.date).map((t) => ({ date: t.date, amount: -t.amount }))] : [];
     // With published rates, in pounds as the growth is: what exchange rates did is part of the return. At
     // one rate it is the same either way, so the account's own currency gives it unrounded.
     const inPounds = convertible && rates.span(a.currency) !== undefined;
     const returnFlows = inPounds ? [...cashFlows, ...(end ? [end] : [])].map((f) => ({ date: f.date, amount: sumAtRates([at(f.amount, f.date)]) / 100 })) : [...cashFlows, ...(end ? [end] : [])];
-    const irr = end && firstSnap && firstSnap.balance > 0 ? xirr(returnFlows) : null;
+    const irr = end && started > 0 ? xirr(returnFlows) : null;
     // The growth shown, split between the investment and exchange rates; with what went in not known, the
     // gain since its first valuation.
     let attribution: InvestmentAccountSummary['attribution'];
