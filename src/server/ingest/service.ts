@@ -846,10 +846,11 @@ export class ImportService extends EventEmitter {
         } else if (match) {
           const layout = withCardSigns(rows, match, goingTo);
           const parsed = parseWithProfile(rows, layout, goingTo);
-          const flipped = layout.profile.amountSign !== match.profile.amountSign;
-          result = { extraction: parsed.extraction, warnings: [...(flipped ? [CARD_STYLE_WARNING] : []), ...damage, ...parsed.problems], durationMs: msSince(started) };
-          // Signs chosen for you can be changed on the review page, as with columns worked out.
-          if (flipped) mapping = { profile: layout.profile, headers: rows[layout.headerIndex]!, sample: rows.slice(layout.headerIndex + 1).filter((r) => r.length >= 2).slice(0, 8), headerIndex: layout.headerIndex };
+          const flipped = layout.profile.amountSign === 'inverted' && match.profile.amountSign !== 'inverted';
+          result = { extraction: parsed.extraction, warnings: [...(flipped ? [CARD_STYLE_WARNING] : []), ...(layout.asPrinted ? [layout.asPrinted] : []), ...damage, ...parsed.problems], durationMs: msSince(started) };
+          // Signs chosen for you can be changed on the review page, as with columns worked out. A saved
+          // column not followed is there as you saved it, to be applied after all.
+          if (flipped || layout.asPrinted) mapping = { profile: flipped ? layout.profile : match.profile, headers: rows[layout.headerIndex]!, sample: rows.slice(layout.headerIndex + 1).filter((r) => r.length >= 2).slice(0, 8), headerIndex: layout.headerIndex };
           detail = match.profile.id;
         } else {
           const suggestion = suggestMapping(rows, { accountType: goingTo });
@@ -1523,7 +1524,7 @@ export class ImportService extends EventEmitter {
       if (match) {
         const signed = withCardSigns(rows, match, wentTo);
         parsed = parseWithProfile(rows, signed, wentTo);
-        layout = `the ${match.profile.name} layout${signed.profile.amountSign !== match.profile.amountSign ? ', with card-style signs' : ''}`;
+        layout = `the ${match.profile.name} layout${signed.profile.amountSign === 'inverted' && match.profile.amountSign !== 'inverted' ? ', with card-style signs' : signed.asPrinted ? ', with its signs as printed' : ''}`;
       } else if (own) {
         parsed = parseWithProfile(rows, own, wentTo);
         layout = 'the columns you chose';

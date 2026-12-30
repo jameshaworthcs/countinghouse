@@ -3,7 +3,7 @@
 
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { csvProblemNotes, findProfile, parseWithProfile, readCsvRows, suggestMapping } from '../src/server/ingest/csv';
+import { csvProblemNotes, findProfile, parseWithProfile, readCsvRows, suggestMapping, withCardSigns } from '../src/server/ingest/csv';
 import { decodeText, decodeTextFile } from '../src/server/ingest/detect';
 import { oldestFirst } from '../src/server/ingest/order';
 import { parseSantanderTxt } from '../src/server/ingest/santander';
@@ -371,6 +371,11 @@ describe('unsigned amounts beside a column that says debit or credit', () => {
     ['Debit or Credit', 'DBIT', 'CRDT'],
     ['Transaction Type', 'Debit', 'Credit'],
     ['Credit/Debit Indicator', 'D', 'C'],
+    ['Acct Dr/Cr', 'DR', 'CR'],
+    ['A/C Dr/Cr', 'DR', 'CR'],
+    ['Acct. Debit/Credit', 'Debit', 'Credit'],
+    ['Account Dr/Cr', 'DR', 'CR'],
+    ['Account (Debit or Credit)', 'Debit', 'Credit'],
   ])('%s: %s is money out and %s money in, in a known layout and one worked out', (header, out, into) => {
     for (const words of ['Description', 'Narrative']) expect(amounts(file(`Date,${words},Amount,${header}`, [['12.00', out], ['100.00', into]]))).toEqual([-12, 100]);
   });
@@ -389,7 +394,7 @@ describe('unsigned amounts beside a column that says debit or credit', () => {
     expect(problems).toEqual([]);
   });
 
-  it.each(['Account Type', 'Card Type'])('%s: a file of a debit and a credit one keeps its signs', (header) => {
+  it.each(['Account Type', 'Card Type', 'Acct Type', 'Acct. Type', 'A/C Type', 'a/c type', 'Acc Type', 'Debit/Credit Card', 'Account Type (Debit/Credit)'])('%s: a file of a debit and a credit one keeps its signs', (header) => {
     for (const words of ['Description', 'Narrative']) {
       expect(amounts(file(`Date,${words},Amount,${header}`, [['1500.00', 'Debit'], ['-12.00', 'Credit'], ['20.00', 'Debit']]))).toEqual([1500, -12, 20]);
       expect(amounts(file(`Date,${words},Amount,${header}`, [['1500.00', 'Debit'], ['20.00', 'Debit']]))).toEqual([1500, 20]);
@@ -406,6 +411,82 @@ describe('unsigned amounts beside a column that says debit or credit', () => {
     expect(amounts(file('Date,Description,Amount,Type', [['-12.00', 'Debit'], ['5.00', 'Debit'], ['100.00', 'Credit']]))).toEqual([-12, 5, 100]);
     expect(amounts(file('Date,Description,Amount,Type', [['12.00', 'Debit'], ['5.00', 'Transfer']]))).toEqual([12, 5]);
     expect(amounts(file('Date,Description,Amount,Class', [['12.00', 'D'], ['5.00', 'C']]))).toEqual([12, 5]);
+  });
+
+  describe('columns saved from an unsigned file, on a later one', () => {
+    const UNSIGNED: [string, string][] = [['12.00', 'Debit'], ['7.00', 'Debit'], ['30.00', 'Credit']];
+    /** The later file's amounts, after the first one's columns were saved from the review page. */
+    const later = async (rows: [string, string][], { type = 'current', header = 'Date,Narrative,Amount,Type', uploadedTo = 'mine' }: { type?: 'current' | 'credit_card'; header?: string; uploadedTo?: string | null } = {}) => {
+      await app?.close();
+      app = await importing([acct('mine', type)]);
+      const first = await app.upload('first.csv', Buffer.from(file(header, UNSIGNED)), 'mine');
+      const saved = await app.svc.applyMapping(first.id, first.mapping!.profile, 'My bank');
+      expect(saved.draft!.sections[0]!.transactions.map((t) => t.amount)).toEqual([-12, -7, 30]);
+      const r = await app.upload('later.csv', Buffer.from(file(header, rows)), uploadedTo ?? undefined);
+      expect(r.extraction.detail).toBe('my-bank');
+      return { id: r.id, mapping: r.mapping, amounts: r.draft!.sections[0]!.transactions.map((t) => t.amount), warnings: r.extraction.warnings, ready: app.svc.readiness(r).ready };
+    };
+
+    it('leave the signs of one that prints them as they are', async () => {
+      expect((await later([['-12.00', 'Credit'], ['-7.00', 'Credit']])).amounts).toEqual([-12, -7]);
+      expect((await later([['-12.00', 'Debit'], ['5.00', 'Debit'], ['100.00', 'Credit']])).amounts).toEqual([-12, 5, 100]);
+    });
+
+    it('hold the import for a look when the column is not followed, and say so', async () => {
+      const r = await later([['20.00', 'Debit'], ['45.00', 'Debit'], ['-45.00', 'Debit'], ['900.00', 'Credit']]);
+      expect(r).toMatchObject({ amounts: [20, 45, -45, 900], ready: false });
+      expect(r.warnings).toEqual([expect.stringMatching(/“Type”.*signs as printed/)]);
+      expect((await later([['-12.00', 'Credit']])).ready).toBe(false);
+      // The columns as saved are there to apply: the column is then followed, and nothing is left to ask.
+      const held = await later([['20.00', 'Debit'], ['-45.00', 'Debit'], ['900.00', 'Credit']]);
+      const applied = await app!.svc.applyMapping(held.id, held.mapping!.profile);
+      expect(applied.draft!.sections[0]!.transactions.map((t) => t.amount)).toEqual([-20, -45, 900]);
+      expect(applied.extraction.warnings).toEqual([]);
+    });
+
+    it('say nothing when the column and the printed signs agree', async () => {
+      expect(await later([['-12.00', 'Debit'], ['-5.00', 'Debit'], ['100.00', 'Credit']])).toMatchObject({ amounts: [-12, -5, 100], warnings: [], ready: true });
+      expect(await later([['20.00', 'Debit'], ['4.00', 'Credit']])).toMatchObject({ amounts: [-20, 4], warnings: [], ready: true });
+    });
+
+    it.each(['A/C Dr/Cr', 'Acct Dr/Cr', 'Acct Debit/Credit', 'Account Dr/Cr'])('are kept under %s, which says the way and not the kind of account', (heading) => {
+      const { rows } = readCsvRows(file(`Date,Narrative,Amount,${heading}`, [['20.00', 'DR'], ['5.00', 'DR'], ['900.00', 'CR']]));
+      const profile = { ...suggestMapping(rows)!.profile, id: 'mine', negativeWhen: { column: heading, values: ['Debit', 'DR'] }, positiveWhen: { column: heading, values: ['Credit', 'CR'] } };
+      const match = withCardSigns(rows, findProfile(rows, [profile])!, 'current');
+      expect(parseWithProfile(rows, match).extraction.accounts[0]!.transactions.map((t) => t.amount)).toEqual([-20, -5, 900]);
+    });
+
+    it('hold a card’s payment uploaded with no account, and take it as money in once applied to the card', async () => {
+      const r = await later([['-19.00', 'Credit']], { type: 'credit_card', uploadedTo: null });
+      expect(r).toMatchObject({ amounts: [-19], ready: false });
+      expect(r.warnings).toEqual([expect.stringMatching(/credit card.*payment to it/)]);
+      const onCard = await app!.svc.setHint(r.id, 'mine');
+      // Still held with the card chosen, until the signs are settled.
+      expect(app!.svc.readiness(onCard).ready).toBe(false);
+      const applied = await app!.svc.applyMapping(r.id, onCard.mapping!.profile);
+      expect(applied.draft!.sections[0]).toMatchObject({ target: { mode: 'existing', accountId: 'mine' }, transactions: [{ amount: 19 }] });
+      expect(applied.extraction.warnings).toEqual([]);
+    });
+
+    it('still take the way the money went from the column when it is not signed', async () => {
+      expect((await later([['20.00', 'Debit'], ['4.00', 'Credit']])).amounts).toEqual([-20, 4]);
+      expect((await later([['20.00', 'Credit']])).amounts).toEqual([20]);
+      // A refund, negative beside "Credit", is money in beside a debit; and a word it does not know changes no other row.
+      expect((await later([['20.00', 'Debit'], ['-4.00', 'Credit']])).amounts).toEqual([-20, 4]);
+      expect((await later([['20.00', 'Debit'], ['5.00', 'Transfer']])).amounts).toEqual([-20, 5]);
+    });
+
+    it('take a card’s payments, all negative credits, as money in', async () => {
+      expect((await later([['-19.00', 'Credit']], { type: 'credit_card' })).amounts).toEqual([19]);
+      expect((await later([['-12.00', 'Debit'], ['19.00', 'Credit'], ['-3.00', 'Debit']], { type: 'credit_card' })).amounts).toEqual([-12, 19, -3]);
+    });
+
+    it('are not read by a column of the kind of account, saved before that was known', () => {
+      const { rows } = readCsvRows(file('Date,Narrative,Amount,Acct Type', [['1500.00', 'Debit'], ['-12.00', 'Credit'], ['20.00', 'Debit']]));
+      const profile = { ...suggestMapping(rows)!.profile, id: 'mine', negativeWhen: { column: 'Acct Type', values: ['Debit', 'DBIT', 'DR', 'DB'] }, positiveWhen: { column: 'Acct Type', values: ['Credit', 'CRDT', 'CR'] } };
+      const match = withCardSigns(rows, findProfile(rows, [profile])!, 'current');
+      expect(parseWithProfile(rows, match).extraction.accounts[0]!.transactions.map((t) => t.amount)).toEqual([1500, -12, 20]);
+    });
   });
 
   it('is drafted that way for a current account and for a card', async () => {
