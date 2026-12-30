@@ -109,7 +109,9 @@ describe('tax: one year’s outcome', () => {
         });
         expect(o.incomeTax).toBe(direct.incomeTaxDue);
         expect(o.hicbc).toBe(direct.hicbc);
-        expect(o.class4).toBe(direct.class4);
+        // Beside a job's Class 1 it can be less (tests/planning-class4.test.ts), never more.
+        if (o.employeeNi) expect(o.class4).toBeLessThanOrEqual(direct.class4);
+        else expect(o.class4).toBe(direct.class4);
         const kinds = [o.tax.pay, o.tax.property, o.tax.savings, o.tax.dividends, o.adjustments];
         expect(kinds.reduce((s, v) => s + toMinor(v), 0)).toBe(toMinor(o.incomeTax));
         for (const v of kinds.slice(0, 4)) expect(v).toBeGreaterThanOrEqual(0);

@@ -4171,7 +4171,10 @@ One year's outcome is `computeTax` (§20) on the figures given, with:
   pay, pay for tax only; by relief at source, the bands are widened by P and it costs you P less basic-rate
   relief on what counts. A sacrifice or net-pay contribution is at most the pay.
 - **National Insurance:** Class 1 on a twelfth of the pay after a sacrifice, twelve times (§17); Class 4 on
-  profits.
+  profits, held to the year's maximum beside a job (`class4Beside`). With L and U the profits limits, C the
+  Class 1 at the main rate and M = max(0, (U − L) × 6% − C), it is at most M + 2% × max(0, min(profit, U) − L −
+  M ÷ 6%) + 2% × max(0, profit − U). £30,000 of pay and £30,000 of profit: C is £1,393.92 and M £868.08, so
+  £868.08 + 2% × £2,962 = £927.32, not £1,045.80.
 - **Student loan:** on the greater of two incomes. Payroll takes it on the pay National Insurance is on,
   which only a sacrifice lowers. A return takes it on taxable pay, profits and, over its limit, other income,
   less relief-at-source contributions (§20, HMRC's stage 27), but gives back nothing payroll took.

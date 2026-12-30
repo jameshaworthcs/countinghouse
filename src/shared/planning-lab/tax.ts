@@ -6,7 +6,7 @@
 // holds is the marginal rate, by measuring it: the change in what you keep over the change in pay.
 
 import { fromMinor, toMinor } from '../money';
-import { employeeNi } from '../paye';
+import { employeeNi, employeeNiAtMainRate } from '../paye';
 import { computeTax, type StudentLoanPlan, type TaxCalcResult } from '../taxcalc';
 import { CHILD_BENEFIT_RATES, childBenefitWeeks, grossUpReliefAtSource, pensionAnnualAllowance, pensionCarryForward, PENSION_CARRY_FORWARD_YEARS, TAX_YEAR_PARAMS, taxYear, taxYearParams, type TaxYear, type TaxYearParams } from '../uk';
 import { diffDays } from '../dates';
@@ -120,6 +120,7 @@ export interface TaxOutcome {
   adjustments: number;
   incomeTax: number;
   employeeNi: number;
+  /** On profits, no more than the year's maximum beside `employeeNi`: under `calc.class4` when that holds it down. */
   class4: number;
   studentLoan: number;
   childBenefit: number;
@@ -196,6 +197,20 @@ function allowanceCharge(excess: number, calc: TaxCalcResult, p: TaxYearParams, 
   return charge;
 }
 
+/**
+ * Class 4 on a year's profits beside Class 1 on pay, in pence: never more than the year's maximum (Social
+ * Security (Contributions) Regulations 2001 reg 100). What Class 1 at its main rate leaves of the main
+ * rate on a whole band of profits is the most Class 4 at that rate; the rest of the band is at the upper rate.
+ */
+function class4Beside(profit: number, class1AtMain: number, charged: number, p: TaxYearParams): number {
+  if (!p.class4 || class1AtMain <= 0) return charged;
+  const [lower, upper] = [toMinor(p.class4.lowerProfitsLimit), toMinor(p.class4.upperProfitsLimit)];
+  const { mainRate, upperRate } = p.class4;
+  const most = clamp0((upper - lower) * mainRate - class1AtMain);
+  const rest = clamp0(clamp0(Math.min(profit, upper) - lower) - most / mainRate);
+  return Math.min(charged, at(most + rest * upperRate + clamp0(profit - upper) * upperRate, 1));
+}
+
 /** One year's tax and what is left of it, for a set of inputs. */
 export const taxOutcome = (i: TaxInputs): TaxOutcome => outcomeOf(i, false);
 
@@ -238,7 +253,9 @@ function outcomeOf(i: TaxInputs, hicbcBeforeRounding: boolean): TaxOutcome {
   });
 
   // National Insurance on twelve equal months.
-  const ni = toMinor(employeeNi(fromMinor(Math.round(cashPay / 12)), ty.start) ?? 0) * 12;
+  const monthlyPay = fromMinor(Math.round(cashPay / 12));
+  const ni = toMinor(employeeNi(monthlyPay, ty.start) ?? 0) * 12;
+  const class4 = class4Beside(profit, toMinor(employeeNiAtMainRate(monthlyPay, ty.start) ?? 0) * 12, toMinor(calc.class4), p);
 
   const employer = pence(i.employerPension);
   const paidIn = own + employer;
@@ -259,7 +276,7 @@ function outcomeOf(i: TaxInputs, hicbcBeforeRounding: boolean): TaxOutcome {
   const incomeTax = toMinor(calc.incomeTaxDue);
   const adjustments = incomeTax - toMinor(byKind.pay) - toMinor(byKind.property) - toMinor(byKind.savings) - toMinor(byKind.dividends);
   const loan = toMinor(calc.studentLoan?.due ?? 0);
-  const deductions = incomeTax + ni + toMinor(calc.class4) + loan + toMinor(calc.hicbc) + charge;
+  const deductions = incomeTax + ni + class4 + loan + toMinor(calc.hicbc) + charge;
   const received = taxablePay + interest + ukDiv + foreignDiv - foreignTax + property + profit + other + toMinor(childBenefit);
   const takeHome = received - (atSource - relief) - gift - deductions;
 
@@ -273,7 +290,7 @@ function outcomeOf(i: TaxInputs, hicbcBeforeRounding: boolean): TaxOutcome {
     adjustments: fromMinor(adjustments),
     incomeTax: calc.incomeTaxDue,
     employeeNi: fromMinor(ni),
-    class4: calc.class4,
+    class4: fromMinor(class4),
     studentLoan: fromMinor(loan),
     childBenefit,
     hicbc: calc.hicbc,
