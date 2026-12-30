@@ -92,15 +92,26 @@ function billTotals(payments: readonly Priced[]): readonly Priced[] {
  * as monthly that mostly come whole weeks apart (every four weeks), give or take a day for a bank holiday.
  * Only those: a calendar quarter is often 91 days, which is 13 weeks.
  */
-function nextPayment(dates: readonly string[], intervals: readonly number[], usual: number, months: number | undefined): string {
+function nextPayment(dates: readonly string[], usual: number, months: number | undefined): string {
   const last = dates.at(-1)!;
-  const wholeWeeks = months === 1 && usual % 7 === 0 && intervals.filter((iv) => Math.abs(iv - usual) <= 1).length > intervals.length / 2;
-  if (!months || wholeWeeks) return addDays(last, Math.round(usual));
+  if (!months) return addDays(last, Math.round(usual));
   const next = addMonths(last, months);
   if (last !== endOfMonth(last)) return next;
   const day = Math.max(...dates.slice(-3).map((d) => Number(d.slice(8))));
   const end = endOfMonth(next);
   return day < Number(end.slice(8)) ? `${next.slice(0, 8)}${String(day).padStart(2, '0')}` : end;
+}
+
+/**
+ * Whether a bill as often as monthly, mostly whole weeks apart, is paid on a weekday of the month (its first
+ * Monday, its last Friday) rather than every four weeks. Those come four weeks apart, or five about one time in
+ * three. A four-weekly bill is five apart only when a payment is a week late, and the next is then three after it.
+ * A missed one leaves eight, and a bank holiday moves a payment by four days at most.
+ */
+function onMonthlyWeekday(intervals: readonly number[], usual: number): boolean {
+  const about = (days: number) => intervals.filter((iv) => Math.abs(iv - days) <= 1).length;
+  const other = usual === 35 ? 28 : 35;
+  return about(other) - about(2 * usual - other) > intervals.length / 8;
 }
 
 const byDate = (a: FlowTx, b: FlowTx) => (a.t.date < b.t.date ? -1 : a.t.date > b.t.date ? 1 : 0);
@@ -163,7 +174,9 @@ export function detectRecurring(store: Store, on: string = today()): RecurringIt
     if (spread > R.maxSpread && new Set(recent).size > 1) continue;
     const first = list[0]!;
     const last = list[list.length - 1]!;
-    const nextDate = nextPayment(dates, intervals, m, cadence.months);
+    const wholeWeeks = cadence.months === 1 && m % 7 === 0 && intervals.filter((iv) => Math.abs(iv - m) <= 1).length > intervals.length / 2;
+    const nextDate = nextPayment(dates, m, wholeWeeks ? undefined : cadence.months);
+    const perMonth = wholeWeeks && !onMonthlyWeekday(intervals, m) ? 52 / (m / 7) / 12 : cadence.perMonth;
     const active = diffDays(last.t.date, on) <= m * R.activeWithin;
     const firstAmount = amounts[0]!;
     const lastAmount = amounts[amounts.length - 1]!;
@@ -182,8 +195,8 @@ export function detectRecurring(store: Store, on: string = today()): RecurringIt
       categoryName: cats.name(last.t.category),
       cadence: cadence.id,
       typicalAmount: fromMinor(typical),
-      monthlyCost: fromMinor(Math.round(typical * cadence.perMonth)),
-      annualCost: fromMinor(Math.round(typical * cadence.perMonth * 12)),
+      monthlyCost: fromMinor(Math.round(typical * perMonth)),
+      annualCost: fromMinor(Math.round(typical * perMonth * 12)),
       count: list.length,
       firstDate: first.t.date,
       lastDate: last.t.date,
