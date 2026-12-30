@@ -12,6 +12,7 @@ import { createApp, type App } from '../src/server/app';
 import { CLAUDE_TASKS } from './claude-tasks';
 import { categoryLines, flows } from '../src/server/analytics/cashflow';
 import { loadConfig } from '../src/server/config';
+import { readCsvRows } from '../src/server/ingest/csv';
 import { transactionId } from '../src/server/ids';
 import { attachReceipt, detachReceipt, readReceipt } from '../src/server/receipts';
 import { toMinor } from '../src/shared/money';
@@ -65,6 +66,18 @@ describe('splitting a payment', () => {
     ]);
     const list = (await (await req('/api/transactions?categories=home-garden&period=custom&from=2026-09-01&to=2026-09-30')).json()) as { total: number };
     expect(list.total).toBe(1);
+  });
+
+  it('exports each category amount once when a split matches the filter', async () => {
+    const splits = [{ category: 'groceries', amount: -45 }, { category: 'home-garden', amount: -15, note: 'pots, compost' }];
+    expect((await patch(shopId, { splits })).status).toBe(200);
+    const csv = await (await req('/api/transactions/export.csv?categories=home-garden')).text();
+    const [, ...rows] = readCsvRows(csv).rows;
+    expect(rows.map((r) => [r[2], r[6], r[10]])).toEqual([
+      ['-45.00', 'Groceries', shopId],
+      ['-15.00', 'Home & garden', shopId],
+    ]);
+    expect(rows[1]![8]).toContain('pots, compost');
   });
 
   it('a corrected amount the lines no longer add up to takes the split away; a shortfall stays in the category', async () => {

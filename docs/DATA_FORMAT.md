@@ -175,6 +175,12 @@ depend on).
 | `tags` | yours: short labels to group and filter by (up to 20, each up to 40 characters, one spelling per tag whatever the case). Tag Gift Aided donations `gift-aid` |
 | `splits` | yours: `[{amount, category, note?}]`, two or more lines adding up to `amount`, each signed like it, in spending or income categories. Spending, income and budgets count the lines ([FORMULAS.md §14](FORMULAS.md)). A transfer is never split, and correcting the amount so the lines no longer add up removes the split |
 
+**Transactions CSV export**. Filters select whole payments. A split payment has one row per
+category line, each with the same transaction id, its own signed amount, category and group,
+and any line note alongside the payment notes. Any remainder stays in the payment’s own
+category. Sum the rows for an id to recover the payment amount. Count distinct ids to count
+payments.
+
 **Coding a payment** (`books`): `{ledger?, vat?, covers?, invoicedOn?, asset?, reduces?, lines?, invoiceToCompany?, uncoded?, setBy, ruleId?}`, the
 company's chart of accounts and what each code means being [FORMULAS.md §22](FORMULAS.md), "The
 general ledger" (`src/shared/ledger.ts`):
