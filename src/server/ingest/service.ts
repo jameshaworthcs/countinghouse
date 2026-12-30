@@ -47,7 +47,7 @@ import { linkTransfers } from '../enrich';
 import { BUILTIN_CSV_PROFILES } from './csv-profiles';
 import { candidateOf, classifyDuplicates, recheckDraft, sameClockImports, sameTradeFund } from './dedup';
 import { compareReading, newPrinted } from './reread';
-import { CSV_ENGINE_VERSION, csvProblemNotes, findProfile, parseWithProfile, readCsvRows, suggestMapping, withCardSigns } from './csv';
+import { CSV_ENGINE_VERSION, csvProblemNotes, findProfile, learnDirection, normHeader, parseWithProfile, readCsvRows, suggestMapping, withCardSigns } from './csv';
 import { HOLDINGS_CSV_VERSION, parseHoldingsCsv } from './holdings-csv';
 import { INVESTMENT_CSV_VERSION, parseInvestmentCsv } from './investment-csv';
 import { PENSION_CSV_VERSION, parseContributionsCsv, parseFundTradesCsv } from './pension-csv';
@@ -847,10 +847,10 @@ export class ImportService extends EventEmitter {
           const layout = withCardSigns(rows, match, goingTo);
           const parsed = parseWithProfile(rows, layout, goingTo);
           const flipped = layout.profile.amountSign === 'inverted' && match.profile.amountSign !== 'inverted';
-          result = { extraction: parsed.extraction, warnings: [...(flipped ? [CARD_STYLE_WARNING] : []), ...(layout.asPrinted ? [layout.asPrinted] : []), ...damage, ...parsed.problems], durationMs: msSince(started) };
+          result = { extraction: parsed.extraction, warnings: [...(flipped ? [CARD_STYLE_WARNING] : []), ...(layout.asPrinted ? [layout.asPrinted] : []), ...(layout.byColumn ? [layout.byColumn] : []), ...damage, ...parsed.problems], durationMs: msSince(started) };
           // Signs chosen for you can be changed on the review page, as with columns worked out. A saved
           // column not followed is there as you saved it, to be applied after all.
-          if (flipped || layout.asPrinted) mapping = { profile: flipped ? layout.profile : match.profile, headers: rows[layout.headerIndex]!, sample: rows.slice(layout.headerIndex + 1).filter((r) => r.length >= 2).slice(0, 8), headerIndex: layout.headerIndex };
+          if (flipped || layout.asPrinted || layout.byColumn) mapping = { profile: flipped ? layout.profile : match.profile, headers: rows[layout.headerIndex]!, sample: rows.slice(layout.headerIndex + 1).filter((r) => r.length >= 2).slice(0, 8), headerIndex: layout.headerIndex };
           detail = match.profile.id;
         } else {
           const suggestion = suggestMapping(rows, { accountType: goingTo });
@@ -2166,15 +2166,20 @@ export class ImportService extends EventEmitter {
     const parsed = parseWithProfile(rows, { profile, headerIndex, headerless: false }, record.hintAccountId ? this.store.account(record.hintAccountId)?.type : undefined);
     if (!parsed.rowCount) throw new StoreError('No rows could be read with this mapping; check the date and amount columns.');
     if (saveAs) {
+      const headerSignature = (record.mapping?.headers ?? profile.headerSignature).filter(Boolean).map((h) => h.trim().toLowerCase());
+      // A file goes by the first layout with its headings, so one saved for the same ones takes that one's place.
+      const headings = (list: readonly string[]) => [...new Set(list.map(normHeader))].sort().join('\n');
+      const others = this.store.csvProfiles.filter((p) => p.headerless || headings(p.headerSignature) !== headings(headerSignature));
       const saved: CsvProfile = {
-        ...profile,
-        id: slugify(saveAs, [...this.store.csvProfiles.map((p) => p.id), ...BUILTIN_CSV_PROFILES.map((p) => p.id)]),
+        // This file is read by its own signs, as you saw it; a later one may print none.
+        ...learnDirection(rows, headerIndex, profile),
+        id: slugify(saveAs, [...others.map((p) => p.id), ...BUILTIN_CSV_PROFILES.map((p) => p.id)]),
         name: saveAs,
         builtin: false,
-        headerSignature: (record.mapping?.headers ?? profile.headerSignature).filter(Boolean).map((h) => h.trim().toLowerCase()),
+        headerSignature,
         createdAt: nowISO(),
       };
-      await this.store.setCsvProfiles([...this.store.csvProfiles, saved], `csv profile: ${saveAs}`);
+      await this.store.setCsvProfiles([...others, saved], `csv profile: ${saveAs}`);
     }
     // Drafted afresh from the columns you chose, so the warning about ones worked out automatically
     // no longer applies. What is wrong with the file itself still does.

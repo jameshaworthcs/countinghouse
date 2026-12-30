@@ -206,6 +206,9 @@
               "values"
             ]
           },
+          "directionLearned": {
+            "type": "boolean"
+          },
           "amountSign": {
             "default": "normal",
             "type": "string",

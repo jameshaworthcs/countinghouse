@@ -1951,6 +1951,8 @@ export const CsvProfileSchema = z.object({
   negativeWhen: z.object({ column: z.string(), values: z.array(z.string()) }).optional(),
   /** Money IN when `column` starts with one of `values`, whatever the amount's sign in the file. */
   positiveWhen: z.object({ column: z.string(), values: z.array(z.string()) }).optional(),
+  /** Those two were learned from a file that printed its signs: a file they decide the signs of is said, to check. */
+  directionLearned: z.boolean().optional(),
   /** "inverted": positive numbers in the amount column are money OUT (e.g. Amex). */
   amountSign: z.enum(['normal', 'inverted']).default('normal'),
   /** Keep only rows whose `column` is one of `values` (e.g. Revolut State = COMPLETED). */

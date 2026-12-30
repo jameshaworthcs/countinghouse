@@ -1148,7 +1148,9 @@ A monthly spending budget, yours to set (Spending → Budgets). How it is measur
     keeps its own (`/api/companies/:id/book-rules`).
 - **CSV profile**: `headerSignature` (normalised header names), column mapping, `dateOrder`,
   `timeZone?` (`"UTC"`: the date column's date-times are UTC, read as the UK day and time),
-  `amountSign`, `filter`, `splitBy`, `negativeWhen`, `positiveWhen`, `skipDescriptions`. Same shape as the built-in bank profiles in
+  `amountSign`, `filter`, `splitBy`, `negativeWhen`, `positiveWhen`, `directionLearned?`
+  (those two came from a file that printed its signs, so a file they decide the signs of waits for a look),
+  `skipDescriptions`. Same shape as the built-in bank profiles in
   `src/server/ingest/csv-profiles.ts`.
 
 ## Assumptions, research, insights and context

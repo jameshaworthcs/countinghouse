@@ -8,6 +8,7 @@ import { decodeText, decodeTextFile } from '../src/server/ingest/detect';
 import { oldestFirst } from '../src/server/ingest/order';
 import { parseSantanderTxt } from '../src/server/ingest/santander';
 import { detectDateOrder } from '../src/shared/dates';
+import type { CsvProfile } from '../src/shared/schema';
 import { acct, importing, type Importing } from './importing';
 
 const parse = (text: string) => {
@@ -486,6 +487,95 @@ describe('unsigned amounts beside a column that says debit or credit', () => {
       const profile = { ...suggestMapping(rows)!.profile, id: 'mine', negativeWhen: { column: 'Acct Type', values: ['Debit', 'DBIT', 'DR', 'DB'] }, positiveWhen: { column: 'Acct Type', values: ['Credit', 'CRDT', 'CR'] } };
       const match = withCardSigns(rows, findProfile(rows, [profile])!, 'current');
       expect(parseWithProfile(rows, match).extraction.accounts[0]!.transactions.map((t) => t.amount)).toEqual([1500, -12, 20]);
+    });
+  });
+
+  describe('columns saved from a file that prints its signs, on a later one with none', () => {
+    const SIGNED: [string, string][] = [['-12.00', 'Debit'], ['-7.00', 'Debit'], ['30.00', 'Credit']];
+    /** The first file saved from the review page, with any change you make to its columns there; then the later one. */
+    const later = async (first: [string, string][], rows: [string, string][], { heading = 'Type', chosen = {} }: { heading?: string; chosen?: Partial<CsvProfile> } = {}) => {
+      await app?.close();
+      app = await importing([acct('mine', 'current')]);
+      const header = `Date,Narrative,Amount,${heading}`;
+      const from = await app.upload('first.csv', Buffer.from(file(header, first)), 'mine');
+      const saved = await app.svc.applyMapping(from.id, { ...from.mapping!.profile, ...chosen }, 'My bank');
+      const r = await app.upload('later.csv', Buffer.from(file(header, rows)), 'mine');
+      expect(r.extraction.detail).toBe('my-bank');
+      const amountsOf = (x: typeof r) => x.draft!.sections[0]!.transactions.map((t) => t.amount);
+      return { first: amountsOf(saved), later: amountsOf(r), warnings: r.extraction.warnings, ready: app.svc.readiness(r).ready };
+    };
+    const UNSIGNED: [string, string][] = [['20.00', 'Debit'], ['4.00', 'Credit']];
+
+    const DECIDES = expect.stringMatching(/^The file you saved these columns from printed a minus.*“Type” decides/) as string;
+
+    it('take the way the money went from the column', async () => {
+      expect(await later(SIGNED, UNSIGNED)).toEqual({ first: [-12, -7, 30], later: [-20, 4], warnings: [DECIDES], ready: false });
+      expect((await later([['-12.00', 'DR'], ['30.00', 'CR']], [['20.00', 'DR'], ['4.00', 'CR']], { heading: 'A/C Dr/Cr' })).later).toEqual([-20, 4]);
+      expect((await later([['-12.00', 'D'], ['30.00', 'C']], [['20.00', 'D'], ['4.00', 'C']], { heading: 'Direction' })).later).toEqual([-20, 4]);
+    });
+
+    it('take it from payments out alone only under a heading that says both ways', async () => {
+      const out: [string, string][] = [['-12.00', 'Debit'], ['-7.00', 'Debit']];
+      expect((await later(out, UNSIGNED, { heading: 'Debit/Credit' })).later).toEqual([-20, 4]);
+      expect((await later(out, UNSIGNED)).later).toEqual([20, 4]);
+    });
+
+    it('still keep the signs of a later file that prints its own', async () => {
+      expect(await later(SIGNED, [['-20.00', 'Debit'], ['4.00', 'Credit']])).toMatchObject({ later: [-20, 4], warnings: [], ready: true });
+      const refund = await later(SIGNED, [['-12.00', 'Debit'], ['5.00', 'Debit'], ['100.00', 'Credit']]);
+      expect(refund).toMatchObject({ later: [-12, 5, 100], ready: false });
+      expect(refund.warnings).toEqual([expect.stringMatching(/“Type”.*signs as printed/)]);
+    });
+
+    it.each(['Acct Type', 'A/C Type', 'Card Type', 'Account Type'])('learn nothing from %s, the kind of card or account', async (heading) => {
+      expect((await later(SIGNED, UNSIGNED, { heading })).later).toEqual([20, 4]);
+    });
+
+    it('learn nothing from a column that does not go with the signs, or does not say for every payment', async () => {
+      expect((await later([['-12.00', 'Debit'], ['5.00', 'Debit'], ['30.00', 'Credit']], UNSIGNED)).later).toEqual([20, 4]);
+      expect((await later([['-12.00', 'Debit'], ['-5.00', 'Credit'], ['30.00', 'Credit']], UNSIGNED)).later).toEqual([20, 4]);
+      expect((await later([['-12.00', 'Debit'], ['-5.00', 'Transfer'], ['30.00', 'Credit']], UNSIGNED)).later).toEqual([20, 4]);
+    });
+
+    it('hold a later file for a look when the column decides a sign, as a refund can be marked debit', async () => {
+      expect(await later([['-20.00', 'Debit'], ['50.00', 'Credit']], [['5.00', 'Debit'], ['9.00', 'Credit']])).toMatchObject({ later: [-5, 9], warnings: [DECIDES], ready: false });
+      // One with a minus only on a credit too; with only money in, there is nothing it changes.
+      expect(await later(SIGNED, [['20.00', 'Debit'], ['-4.00', 'Credit']])).toMatchObject({ later: [-20, 4], warnings: [DECIDES], ready: false });
+      expect(await later(SIGNED, [['4.00', 'Credit']])).toMatchObject({ later: [4], warnings: [], ready: true });
+    });
+
+    it('are read without asking once saved again from a file with none, in place of the ones before', async () => {
+      await later(SIGNED, UNSIGNED);
+      const held = app!.svc.listPending().find((r) => r.document.fileName === 'later.csv')!;
+      await app!.svc.applyMapping(held.id, held.mapping!.profile, 'My bank');
+      expect(app!.store.csvProfiles.map((p) => p.id)).toEqual(['my-bank']);
+      const next = await app!.upload('next.csv', Buffer.from(file('Date,Narrative,Amount,Type', [['23.00', 'Debit'], ['53.00', 'Credit']])), 'mine');
+      expect(next.draft!.sections[0]!.transactions.map((t) => t.amount)).toEqual([-23, 53]);
+      expect(next.extraction.warnings).toEqual([]);
+    });
+
+    it('take the place of columns saved before this for the same headings, whether deleted first or not', async () => {
+      for (const deleted of [true, false]) {
+        await app?.close();
+        app = await importing([acct('mine', 'current')]);
+        const text = file('Date,Narrative,Amount,Type', SIGNED);
+        const waiting = await app.upload('first.csv', Buffer.from(text), 'mine');
+        // As saved before: no debit or credit column. A file it fits offers no columns to save.
+        const old = { ...waiting.mapping!.profile, id: 'my-bank', name: 'My bank' };
+        const elsewhere = { ...old, id: 'other-bank', name: 'Other bank', headerSignature: ['date', 'narrative', 'amount', 'type', 'branch'] };
+        await app.store.setCsvProfiles([old, elsewhere]);
+        const fits = await app.upload('fits.csv', Buffer.from(file('Date,Narrative,Amount,Type', [['-1.00', 'Debit'], ['2.00', 'Credit']])), 'mine');
+        expect(fits.mapping).toBeUndefined();
+        if (deleted) await app.store.setCsvProfiles([elsewhere]);
+        await app.svc.applyMapping(waiting.id, waiting.mapping!.profile, 'My bank');
+        expect(app.store.csvProfiles.map((p) => p.id)).toEqual(['other-bank', 'my-bank']);
+        const r = await app.upload('later.csv', Buffer.from(file('Date,Narrative,Amount,Type', [['23.00', 'Debit'], ['53.00', 'Credit']])), 'mine');
+        expect(r.draft!.sections[0]!.transactions.map((t) => t.amount)).toEqual([-23, 53]);
+      }
+    });
+
+    it('keep the signs you chose', async () => {
+      expect(await later(SIGNED, UNSIGNED, { chosen: { amountSign: 'inverted' } })).toMatchObject({ first: [12, 7, -30], later: [-20, -4] });
     });
   });
 
