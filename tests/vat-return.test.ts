@@ -572,6 +572,15 @@ describe('after review', () => {
     expect(ret.notes.join(' ')).toMatch(/A reverse charge is taken on the day paid, with no period said/);
   });
 
+  it('keeps a settled net error closed when the output tax deadline passes first', () => {
+    // £30 of output tax and £10 of input tax omitted, the £20 difference already reported.
+    const both = { ...FILED, vatDueSales: 157.2, totalVatDue: 157.2, vatReclaimedCurrPeriod: 27.2, netVatDue: 130 };
+    const company = companyOf({ filings: [filing('2024-07-01', '2024-09-30', '2024-11-01', both, { disclosed: { on: '2024-12-01', amount: 20 } })] });
+    const { corrections } = vatOn(memory(QUARTER, { company }), '2028-10-15');
+    expect(corrections.errors[0]).toMatchObject({ uncorrected: 0, counted: 0 });
+    expect(corrections).toMatchObject({ net: 0, method: 'none' });
+  });
+
   it('gives each part of an error its own 4 years: input tax under-claimed from the due day', () => {
     // Box 1 £30 short (output under-declared), box 4 £10 short (input under-claimed).
     const both = { ...FILED, vatDueSales: 157.2, totalVatDue: 157.2, vatReclaimedCurrPeriod: 27.2, netVatDue: 130 };
