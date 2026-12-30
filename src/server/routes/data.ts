@@ -1378,7 +1378,11 @@ export function dataRoutes(ctx: AppContext): Hono {
 
   app.get('/profile', (c) => c.json(store.profile));
   app.put('/profile', async (c) => {
-    await store.setProfile(await readJson(c, ProfileSchema));
+    // Where each return stands is set on its own route below, so a page opened before it was changed
+    // does not put back what it was.
+    const { selfAssessment: _asOpened, ...details } = await readJson(c, ProfileSchema);
+    const { selfAssessment } = store.profile;
+    await store.setProfile({ ...details, ...(selfAssessment ? { selfAssessment } : {}) });
     return c.json(store.profile);
   });
 
