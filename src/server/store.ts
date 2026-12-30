@@ -366,6 +366,12 @@ export class Store extends EventEmitter {
     await mkdir(this.dataDir, { recursive: true });
     const metaText = await readTextIfExists(this.abs('meta.json'));
     if (metaText !== null) return;
+    // meta.json is the first file a new directory gets, so data without one has lost it (a partial restore,
+    // a copy cut short): setting it up as new would write empty files over the rest.
+    const there = await this.dataFiles();
+    if (there.length) {
+      throw new StoreError(`${this.dataDir} has data in it (${there.slice(0, 3).join(', ')}${there.length > 3 ? ` and ${there.length - 3} more` : ''}) but no meta.json, so it was not set up as a new data directory and nothing in it was changed. Put meta.json back from your backup or its git history, then try again.`, 409);
+    }
     this.created = true;
     const writes: [string, unknown][] = [
       ['meta.json', { format: 'finance-data', version: FORMAT_VERSION, baseCurrency: 'GBP', createdAt: nowISO() }],
@@ -399,6 +405,21 @@ export class Store extends EventEmitter {
     } catch {
       // Optional; the format is documented in docs/DATA_FORMAT.md regardless.
     }
+  }
+
+  /** The files of the app's own that are in the data directory, meta.json aside: none in a new one. */
+  private async dataFiles(): Promise<string[]> {
+    const single = ['profile.json', 'settings.json', 'earmarks.json', 'figures.jsonl', ...[...Object.values(ARRAY_FILES), ...Object.values(JSONL_FILES)].map((def) => def.file)];
+    const root = new Set(await listFiles(this.dataDir));
+    const out = single.filter((f) => root.has(f));
+    for (const dir of ['transactions', 'balances', 'holdings', 'imports', 'proposals', 'documents']) {
+      const found = await readdir(this.abs(dir), { recursive: true, withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
+        if (err.code === 'ENOENT') return [];
+        throw err;
+      });
+      if (found.some((e) => !e.isDirectory() && !e.name.startsWith('.'))) out.push(`${dir}/`);
+    }
+    return out;
   }
 
   async load(): Promise<void> {

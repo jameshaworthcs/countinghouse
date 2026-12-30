@@ -76,6 +76,8 @@ until you deploy.
   why). Move it with `npm run init-data`.
 - **A missing data directory is an error in production.** A wrong `FINANCE_DATA_DIR` fails the start
   instead of creating an empty dataset. `FINANCE_INIT_DATA=1` creates one on purpose.
+- **Data without its `meta.json` is never taken for a new directory.** The app and `npm run validate`
+  stop and change nothing: put the file back from your backup or the data repository's history.
 
 ## Setting up
 
