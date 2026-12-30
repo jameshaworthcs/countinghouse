@@ -62,14 +62,39 @@ const DATES = new RegExp(
 );
 /** How many children a label is for, which names none of them ("Total for 2 children"). */
 const HOW_MANY = /\b(?:\d+|two|three|four|five|six)\s+children\b/g;
+/** Amounts that can be nothing else (£2074.80, 1,300, 2025.50). They go before days: "2074" alone reads as a year. */
+const AMOUNTS = new RegExp(
+  [
+    String.raw`£\s*\d[\d,]*(?:\.\d+)?(?!\d|(?:st|nd|rd|th)\b)`,
+    String.raw`(?<![\d.,])(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d{2}|\d+\.\d+(?=\s*(?:gbp|pounds?)\b))(?![\d,]*\d|\.\d)`,
+  ]
+    .map((amount) => String.raw`${amount}(?:\s*(?:pounds?\s+)?sterling\b)?`)
+    .join('|'),
+  'g',
+);
+/**
+ * What is left of money once days and counts of children are gone: whole amounts beside a currency, and
+ * its wording. One or two digits are a child's number ("Child 1 GBP"), and "Sterling" alone may be a name.
+ */
+const MONEY = new RegExp(
+  [
+    String.raw`\bgbp\s*\d{3,}\b`,
+    String.raw`\b\d{3,}\s*(?:gbp(?!\s*\d)|(?:pounds?\s+)?sterling|pounds?)\b`,
+    String.raw`\b(?:in\s+(?:pounds?\s+)?sterling|pounds?(?:\s+sterling)?)\b`,
+    String.raw`(?<=\d)gbp\b`,
+  ].join('|'),
+  'g',
+);
 /** The words of a label that say which child it is for ("First child, revised": first). None when it is for no child by name. */
 const childIn = (f: Figure): string[] =>
   (
     f.label
       .toLowerCase()
       .replace(REVISED, ' ')
+      .replace(AMOUNTS, ' ')
       .replace(DATES, ' ')
       .replace(HOW_MANY, ' ')
+      .replace(MONEY, ' ')
       .replace(/['’]s\b/g, '')
       .match(/[\p{L}\p{N}]+/gu) ?? []
   )

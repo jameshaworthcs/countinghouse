@@ -339,8 +339,44 @@ describe('the tax year in full', () => {
     ['a label with a full date', [['First child 2026-05-02', 900], ['First child revised 2026-06-01', 920], ['Second child', 400]], 1320],
     ['a label with days either side', [['First child 2025-04-06 to 2026-04-05', 900], ['First child revised 01-06-2026', 920], ['Second child 2025/04/06', 400]], 1320],
     ['labels with days and no year', [['Child Benefit 6 April', 1300], ['Child Benefit revised 7 May', 1320]], 1320],
+    ['amounts in the labels', [['Child Benefit £1,300', 1300], ['Child Benefit revised £1,320.00', 1320]], 1320],
+    ['numbered children with a currency', [['Child 1 GBP', 900], ['Child 2 GBP', 400], ['Child 2 revised GBP', 700]], 1600],
+    ['a tax year before an amount', [['Child Benefit 2025/26 GBP 1,300', 1300], ['Child Benefit 2025/26 revised GBP 1,320', 1320]], 1320],
+    ['amounts with pound suffixes', [['Child Benefit 1,300 pounds', 1300], ['Child Benefit revised £1,320 sterling', 1320]], 1320],
+    ['a child named Sterling', [['Sterling', 900], ['Sam', 400], ['Sterling revised', 920]], 1320],
+    ['a currency in the revision', [['Child Benefit', 1300], ['Child Benefit revised in pounds sterling', 1320]], 1320],
+    ['a total with a currency', [['First child', 900], ['Second child', 400], ['Total in sterling', 1300]], 1300],
     ['a label with the month first', [['First child April 6', 900], ['First child revised May 7th, 2026', 920], ['Second child 6/4', 400], ['Second child revised 7/5', 410]], 1330],
     ['a child whose name starts as a month does', [['Mary 2025', 900], ['Marie 2025', 400], ['Marie revised 2025', 880]], 1780],
+    ...['Child No %', 'Child #%', 'Child no. %', 'Child number %', 'Child-%', 'Child: %', 'Child Benefit %', 'Child %', 'Son %', 'Child % 2025'].map((label): [string, [string, number][], number] => {
+      const of = (child: number, revised = '') => `${label.replace('%', String(child))}${revised} GBP`;
+      return [`children numbered as in “${of(1)}”`, [[of(1), 900], [of(2), 400], [of(2, ' revised'), 700]], 1600];
+    }),
+    ...([['April 2025', 'May 2025'], ['06-04-2025', '07-05-2025'], ['06.04.2025', '07.05.2025'], ['April 6', 'May 7'], ['6 April 2025', '7 May 2025'], ['2025-04-06', '2025-05-07']] as const).map(([first, later]): [string, [string, number][], number] => [
+      `a day before a currency, as in “${first} GBP”`,
+      [[`Child Benefit ${first} GBP`, 1300], [`Child Benefit revised ${later} GBP`, 1320]],
+      1320,
+    ]),
+    ['amounts before a currency', [['Sam 900 GBP', 900], ['Alex 1,400.50 GBP', 1400.5], ['Sam revised 90 GBP', 90]], 1490.5],
+    ['a number and an amount', [['Child 1 900 GBP', 900], ['Child 2 GBP 400', 400], ['Child 2 revised 700 GBP', 700]], 1600],
+    ['an amount before how many children', [['Child Benefit 1,300 GBP 2 children', 1300], ['Child Benefit revised 1,320 GBP 2 children', 1320]], 1320],
+    ['amounts that start as a year does', [['Child Benefit £2074.80', 2074.8], ['Child Benefit revised £2088.90', 2088.9]], 2088.9],
+    ['an amount like a year, its currency after it and then before', [['Child Benefit amount 2025.50 GBP', 2025.5], ['Child Benefit amount revised £2026.50', 2026.5]], 2026.5],
+    ['whole amounts like years', [['Child Benefit £2074', 2074], ['Child Benefit revised 2088 GBP', 2088]], 2088],
+    ...['  ', '\u00a0', '\n'].flatMap((gap): [string, [string, number][], number][] =>
+      ['in pounds sterling', 'in sterling', 'pounds sterling', '1,320 pounds sterling'].map((words) => [
+        `“${words}” spaced with ${JSON.stringify(gap)}`,
+        [[`Child Benefit ${words}`, 1300], [`Child Benefit revised ${words.replaceAll(' ', gap)}`, 1320]],
+        1320,
+      ]),
+    ),
+    ...['%', 'Dependant %', 'Kids %', 'Child ref %', 'Child aged %', 'Twin %'].flatMap((label): [string, [string, number][], number][] =>
+      [' GBP', 'GBP', ' pounds'].map((currency) => {
+        const of = (child: number, revised = '') => `${label.replace('%', String(child))}${currency}${revised}`;
+        return [`children told apart by a number alone, as in “${of(1)}”`, [[of(1), 900], [of(2), 400], [of(2, ' revised'), 700]], 1600];
+      }),
+    ),
+    ['a currency before a child in turn', [['GBP 1st child', 900], ['GBP 2nd child', 400], ['GBP 2nd child revised', 700]], 1600],
   ])('counts a revised figure on a document in place of only what it revises: %s', async (_, printed, amount) => {
     const doc = { source: { importId: 'imp_00000000000000aa' }, periodStart: '2025-04-06', periodEnd: '2026-04-05' };
     expect((await benefit([], printed.map(([label, x]) => cbFig(x, { label, ...doc })))).amount).toBe(amount);

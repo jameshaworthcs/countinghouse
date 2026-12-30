@@ -4248,3 +4248,12 @@ Two recurring manual steps in the import queue were traced to gaps in matching a
   matching (CSV export vs app screenshot), UTC/BST offsets, same-day clock drift, undated statements
   posting up to 3 days later, and exports with separate made-on/completed days working while
   preventing repeat commutes or coffees on nearby days from stalling a scrolled screenshot batch.
+
+## 2026-12-30: Matching Child Benefit figures
+
+When matching a revised award to a child, ignore printed pound amounts and wording such as
+“in pounds sterling”. Keeping them as part of the name can count both the original and revised
+award, or add a total to its parts. Read amounts with a £, a thousands comma or pence before days, so
+“£2074.80” is not the year 2074, and other amounts after them, so “April 2025 GBP” is a day. A whole
+number of one or two digits with no £ is always the child's, whatever word is before it, so “1 GBP”
+and “2 GBP” remain distinct.
