@@ -687,6 +687,28 @@ describe('store, balances and analytics', () => {
     expect(bill).toMatchObject({ lastDate: dates.at(-1), nextDate: next, active: true });
   });
 
+  it('costs a four-weekly bill at thirteen payments a year', async () => {
+    await store.setCategories(defaultCategories());
+    const dates = ['2025-12-05', '2026-01-02', '2026-01-30', '2026-02-27'];
+    await store.addTransactions(dates.map((d) => tx('current', d, -40, 'EXAMPLE BROADBAND', { payee: 'Example Broadband', category: 'broadband' })), 'test');
+    expect(detectRecurring(store, dates.at(-1))[0]).toMatchObject({ nextDate: '2026-03-27', annualCost: 520, monthlyCost: 43.33 });
+  });
+
+  it.each([
+    ['the last Friday of each month', ['2025-01-31', '2025-02-28', '2025-03-28', '2025-04-25', '2025-05-30', '2025-06-27', '2025-07-25', '2025-08-29', '2025-09-26', '2025-10-31', '2025-11-28', '2025-12-26'], 480],
+    ['the first Monday of each month', ['2025-01-06', '2025-02-03', '2025-03-03', '2025-04-07', '2025-05-05', '2025-06-02', '2025-07-07', '2025-08-04', '2025-09-01', '2025-10-06', '2025-11-03', '2025-12-01'], 480],
+    ['the first Monday of each month, a day late for bank holidays', ['2026-02-02', '2026-03-02', '2026-04-07', '2026-05-05', '2026-06-01', '2026-07-06'], 480],
+    ['the last Friday of each month, mostly five weeks apart', ['2026-04-24', '2026-05-29', '2026-06-26', '2026-07-31'], 480],
+    ['every four weeks, one missed', ['2026-01-02', '2026-01-30', '2026-03-27', '2026-04-24', '2026-05-22'], 520],
+    ['every four weeks, one four days late for Easter', ['2026-02-06', '2026-03-06', '2026-04-07', '2026-05-01', '2026-05-29', '2026-06-26'], 520],
+    ['every four weeks, one a week late', ['2026-01-02', '2026-01-30', '2026-03-06', '2026-03-27', '2026-04-24', '2026-05-22'], 520],
+    ['every four weeks, moved back a week once', ['2025-01-03', '2025-01-31', '2025-02-28', '2025-03-28', '2025-04-25', '2025-05-30', '2025-06-27', '2025-07-25', '2025-08-22', '2025-09-19'], 520],
+  ])('costs a bill paid %s by how many there are a year', async (_when, dates, annualCost) => {
+    await store.setCategories(defaultCategories());
+    await store.addTransactions(dates.map((d) => tx('current', d, -40, 'EXAMPLE BROADBAND', { payee: 'Example Broadband', category: 'broadband' })), 'test');
+    expect(detectRecurring(store, dates.at(-1))[0]).toMatchObject({ cadence: 'monthly', annualCost });
+  });
+
   it('keeps a yearly payment among the regular ones all year, not only on the day of its third', async () => {
     await store.setCategories(defaultCategories());
     const paid = (payee: string, amount: number, dates: string[]) => dates.map((d) => tx('current', d, -amount, payee.toUpperCase(), { payee, category: 'broadband' }));

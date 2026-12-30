@@ -948,7 +948,13 @@ Deterministic rules with named thresholds (`SIGNAL_RULES` in `analytics/spending
     of the month. When the last was on a month's last day, it is the latest day of the month among the last three
     payments, or the month's last day when that is sooner (31 January, 28 February, 31 March). Weekly and
     fortnightly payments are next due the median interval after the last, and so are those as often as monthly
-    whose median is whole weeks, with most intervals within a day of it (every four weeks).
+    whose median is whole weeks, with most intervals within a day of it;
+  - a monthly payment costs 12 a year. One whose median is whole weeks, as above, costs 52 weeks' worth: 13 a year
+    when it is paid every four weeks, averaged over 12 months. One on a weekday of the month (the first Monday,
+    the last Friday) is mostly 28 days apart too, but costs 12: it is one when the intervals of 35 days, less those
+    of 21, are more than 1 in 8 (each ± 1 day). A four-weekly payment a week late gives one of each, and a missed one
+    gives 56. When the median is 35, those of 28 less those of 42 are counted instead. Until it has an interval
+    of 35 days, which can take four, a payment on a weekday of the month is counted as four-weekly.
 - **Price change:** first and last amounts differ by > 3%, and the last three are equal.
 - **Habit:** ≥ 6 purchases in a category in the last 30 days (≥ 25 of them covered).
 - **Weekends:** the weekend daily average is ≥ 1.5× the weekday one.
