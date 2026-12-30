@@ -339,7 +339,7 @@ describe('what you give', () => {
     await deals(deal('broker', '2023-05-01', 'buy', 100, 9_000), deal('broker', '2024-06-01', 'sell', 50, 2_500), deal('broker', '2025-06-02', 'sell', 50, 12_500));
     await answerAll();
     // £2,000 lost in 2024/25; £8,000 gained in 2025/26, which leaves room for £5,000.
-    expect(box('45')).toMatchObject({ value: 2_000, state: 'check', check: expect.stringContaining('£2,000.00 of losses in 2024/25 are from your trades alone') as string });
+    expect(box('45')).toMatchObject({ value: 2_000, state: 'check', check: expect.stringContaining('£2,000.00 of losses in 2024/25 are from your records alone') as string });
     expect(ret().readiness.ready).toBe(false);
     await add({ kind: 'prior_loss', taxYear: '2024/25', amountGbp: 2_000 });
     await add({ kind: 'prior_loss', taxYear: '2021/22', amountGbp: 7_000, note: 'On that year’s return' });
@@ -348,6 +348,24 @@ describe('what you give', () => {
     expect(view()).toMatchObject({ complete: true, summary: { lossesBroughtForward: 9_000, lossesUsed: 5_000, lossesCarriedForward: 4_000, exemptAmountUsed: 3_000 }, losses: { broughtForward: [{ taxYear: '2021/22', amount: 7_000, basis: 'stated' }, { taxYear: '2024/25', amount: 2_000, basis: 'stated' }] } });
     // One loss for each year.
     expect((await call('POST', '/cgt/adjustments', { kind: 'prior_loss', taxYear: '2021/22', amountGbp: 1 })).status).toBe(422);
+  });
+
+  it.each(['return', 'statement'] as const)('uses losses in a year with only a %s and no trades', async (source) => {
+    await add({ kind: 'prior_loss', taxYear: '2023/24', amountGbp: 10_000 });
+    if (source === 'return') {
+      await store.setReturns([{ id: '2024-25', taxYear: '2024/25', entries: { 'SA108:26': { value: 12_000, updatedAt: stamp }, 'SA108:27': { value: 1_000, updatedAt: stamp } }, updatedAt: stamp }]);
+    } else {
+      await store.addFigures([fig('capital_gain', 12_000, { taxYear: '2024/25' }), fig('capital_loss', 1_000, { taxYear: '2024/25' })], 'test');
+    }
+    await deals(deal('broker', '2025-05-01', 'buy', 100, 1_000), deal('broker', '2025-07-01', 'sell', 100, 11_000));
+    // 2024/25 used £12,000 − £1,000 − £3,000 = £8,000. Only £2,000 can offset this year's £10,000 gain.
+    expect(view()).toMatchObject({ summary: { lossesBroughtForward: 2_000, lossesUsed: 2_000, taxable: 5_000 }, tax: { amount: 1_200 } });
+    expect(boxes('45', '47')).toEqual([2_000, null]);
+  });
+
+  it('carries a loss entered on a return alone, still subject to confirmation', async () => {
+    await store.setReturns([{ id: '2024-25', taxYear: '2024/25', entries: { 'SA108:27': { value: 4_000, updatedAt: stamp } }, updatedAt: stamp }]);
+    expect(view()).toMatchObject({ complete: false, summary: { lossesBroughtForward: 4_000, lossesCarriedForward: 4_000 } });
   });
 
   it('2024/25: the gains before and after 30 October at their own rates, and box 51 for the difference', async () => {

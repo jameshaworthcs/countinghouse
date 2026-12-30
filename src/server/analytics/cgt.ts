@@ -668,14 +668,15 @@ export interface CgtYear {
   standsFor: ReadonlySet<BookDisposal>;
 }
 
-/** The capital gains and losses a platform's documents give for a year. Not an ISA's or a pension's, which are taxed nowhere. */
+function taxablePlatformFigure(store: Store, f: Figure): boolean {
+  if (f.kind !== 'capital_gain' && f.kind !== 'capital_loss') return false;
+  const account = figureAccount(store, f);
+  return !(account && (ACCOUNT_TYPE_META[account.type].isa || ACCOUNT_TYPE_META[account.type].pension));
+}
+
+/** The capital gains and losses a platform's documents give for a year. */
 export const platformGains = (store: Store, ty: TaxYear): Figure[] =>
-  store.figures.filter((f) => {
-    if (f.kind !== 'capital_gain' && f.kind !== 'capital_loss') return false;
-    if (!(f.taxYear === ty.label || (f.periodStart === ty.start && f.periodEnd === ty.end) || (!f.taxYear && inYear(f.periodEnd ?? f.date ?? '', ty)))) return false;
-    const account = figureAccount(store, f);
-    return !(account && (ACCOUNT_TYPE_META[account.type].isa || ACCOUNT_TYPE_META[account.type].pension));
-  });
+  store.figures.filter((f) => (f.taxYear === ty.label || (f.periodStart === ty.start && f.periodEnd === ty.end) || (!f.taxYear && inYear(f.periodEnd ?? f.date ?? '', ty))) && taxablePlatformFigure(store, f));
 
 const soldOf = (store: Store, figures: readonly Figure[], kind: 'capital_gain' | 'capital_loss') => figures.reduce((s, f) => (f.kind === kind ? s + Math.abs(myFigureGbp(store, f)) : s), 0);
 
@@ -806,11 +807,22 @@ function unreadProblems(rows: readonly UnreadRow[], what: 'sale' | 'purchase'): 
   });
 }
 
-/** The losses each year brings and leaves, from your trades (or your own figures on its return) and the losses you gave. */
+/** The losses each year brings and leaves, from trades, statements, returns and the losses you gave. */
 export function cgtLosses(store: Store, ty: TaxYear, now: ISODate = today()): { year: CgtLossYear; unsure: string[] } {
   const stated = store.cgtAdjustments.flatMap((a) => (a.kind === 'prior_loss' ? [{ startYear: parseTaxYear(a.taxYear)!.startYear, minor: toMinor(a.amountGbp) }] : []));
   const book = bookOf(store, now);
   const starts = new Set([ty.startYear, ...stated.map((s) => s.startYear), ...book.disposals.map((x) => taxYearOf(x.d.date).startYear)]);
+  // A return or a statement alone can use up an earlier loss, or leave a new one.
+  for (const { taxYear, entries } of store.returns) {
+    const year = parseTaxYear(taxYear);
+    if (year && (typeof entries['SA108:26']?.value === 'number' || typeof entries['SA108:27']?.value === 'number')) starts.add(year.startYear);
+  }
+  for (const f of store.figures) {
+    if (!taxablePlatformFigure(store, f)) continue;
+    const date = f.periodEnd ?? f.date;
+    const year = f.taxYear ? parseTaxYear(f.taxYear) : date && taxYearOf(date);
+    if (year) starts.add(year.startYear);
+  }
   const unsure: string[] = [];
   const years = [...starts].filter((y) => y <= ty.startYear).sort((a, b) => a - b).map((startYear) => {
     const y = cgtYear(store, makeTaxYear(startYear), now);
@@ -835,10 +847,10 @@ export function cgtLossBoxes(store: Store, ty: TaxYear, gainsMinor: number, loss
   const usedMinor = lossesUsable(net, toMinor(cgtRules(ty).annualExemptAmount), available);
   const only = year.broughtForward.filter((l) => l.basis === 'worked-out');
   const check = [
-    ...(only.length ? [`${only.map((l) => `${formatMoney(fromMinor(l.minor))} of losses in ${makeTaxYear(l.startYear).label}`).join(' and ')} are from your trades alone. A loss counts only once HMRC has been told of it, within 4 years of the end of its tax year (TCGA 1992 s16(2A)): if you did, add it as a loss of that year.`] : []),
+    ...(only.length ? [`${only.map((l) => `${formatMoney(fromMinor(l.minor))} of losses in ${makeTaxYear(l.startYear).label}`).join(' and ')} are from your records alone. A loss counts only once HMRC has been told of it, within 4 years of the end of its tax year (TCGA 1992 s16(2A)): if you did, add it as a loss of that year.`] : []),
     ...(unsure.length ? [`The gains of ${unsure.join(' and ')} are not all worked out, so how much of the losses before was used by then is not known.`] : []),
   ].join(' ');
-  return { broughtForwardMinor: available, usedMinor, carriedMinor: available - usedMinor + Math.max(0, -net), ...(check ? { check } : {}), sources: year.broughtForward.map((l) => ({ label: `${makeTaxYear(l.startYear).label}: ${l.basis === 'stated' ? 'the loss you gave' : 'from your trades'}`, amount: fromMinor(l.minor) })) };
+  return { broughtForwardMinor: available, usedMinor, carriedMinor: available - usedMinor + Math.max(0, -net), ...(check ? { check } : {}), sources: year.broughtForward.map((l) => ({ label: `${makeTaxYear(l.startYear).label}: ${l.basis === 'stated' ? 'the loss you gave' : 'from your records'}`, amount: fromMinor(l.minor) })) };
 }
 
 // ─── For the API and the return ──────────────────────────────────────────────────────────────────
