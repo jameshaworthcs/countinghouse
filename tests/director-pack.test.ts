@@ -31,6 +31,15 @@ const books = (dividends: CompanyDividend[]) => ({ books: { dividends } as Compa
 const dividendViews = (company: Pick<Company, 'books'>, postings: readonly LedgerPosting[], tax = TAXED) => viewsOf(company, postings, tax);
 
 describe('a dividend against the reserves on its day', () => {
+  it('tests paid dividends declared on the same day in declaration order', () => {
+    const first = dividend({ transactionIds: ['tx_3'] });
+    const second = dividend({ id: 'div_00000000000b', transactionIds: ['tx_4'] });
+    const paid = [...PROFIT, posting(first.declaredOn, 'dividends', 300_000, 'tx_3'), posting(second.declaredOn, 'dividends', 300_000, 'tx_4')];
+    const all = [second, first];
+    expect(dividendReserves(first, all, paid)).toMatchObject({ available: 500_000, after: 200_000, sufficient: true });
+    expect(dividendReserves(second, all, paid)).toMatchObject({ available: 200_000, after: -100_000, sufficient: false });
+  });
+
   it('is covered by the profit the books show then, and no later profit', () => {
     const d = dividend();
     expect(dividendReserves(d, [d], PROFIT)).toEqual({ on: '2025-04-10', reserve: 500_000, committed: 0, tax: { estimated: 0, posted: 0 }, available: 500_000, after: 200_000, sufficient: true, notes: [] });

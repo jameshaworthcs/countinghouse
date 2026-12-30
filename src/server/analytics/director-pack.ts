@@ -165,10 +165,14 @@ const unmatchedNote = (minor: number, sources: readonly Paid[]) =>
 export function dividendReserves(d: CompanyDividend, all: readonly CompanyDividend[], postings: readonly LedgerPosting[], taxOn: TaxOn = TAX_UNKNOWN, { of: paid, unmatched } = paidBy(all, postings)): DividendReserves {
   const paidThen = (x: CompanyDividend) => (paid.get(x.id) ?? []).filter((s) => s.date <= d.declaredOn).reduce((n, s) => n + s.minor, 0);
   const total = toMinor(d.totalAmount);
-  const before = inOrder(all).slice(0, inOrder(all).findIndex((x) => x.id === d.id));
+  const ordered = inOrder(all);
+  const index = ordered.findIndex((x) => x.id === d.id);
+  const before = ordered.slice(0, index);
+  // The closing reserve already includes payments for later declarations on the same day.
+  const laterPaid = ordered.slice(index + 1).reduce((n, x) => n + (x.declaredOn === d.declaredOn ? paidThen(x) : 0), 0);
   const committed = before.reduce((n, x) => n + Math.max(0, toMinor(x.totalAmount) - paidThen(x)), 0);
   const tax = taxOn(d.declaredOn);
-  const reserve = reservesOn(postings, d.declaredOn) + paidThen(d);
+  const reserve = reservesOn(postings, d.declaredOn) + paidThen(d) + laterPaid;
   const available = reserve - committed - tax.estimated;
   const after = available - total;
   // Payments of dividends near an unpaid or current declaration that are no dividend's here: perhaps of one that looks unpaid.
