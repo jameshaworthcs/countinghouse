@@ -1460,7 +1460,7 @@ employer's form set up to pay into a pension account of yours, checked against t
 
 - Interest on taxable accounts: `interest` rows, and in a general investment account also its
   investment income worded as interest and not as a dividend ("Interest on cash", "Share lending
-  interest"). An account can have both, and each row counts once: £30 marked Interest and £20 of investment
+  interest"): "interest" as a word of its own, not inside a name ("Pinterest Inc"). An account can have both, and each row counts once: £30 marked Interest and £20 of investment
   income worded as interest is £50. Replaced per account by that account's interest-certificate figures, all of them
   together (a platform gives one for its cash and one for lending shares). A figure is an account's
   when it names it, else when its payer is a provider with exactly one general investment account

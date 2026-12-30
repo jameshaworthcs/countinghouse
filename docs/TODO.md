@@ -76,13 +76,10 @@ None.
   income rise with inflation before and after it starts; a scheme may cap that or not raise it at all. Resume when:
   the owner wants each scheme's rule kept on its account.
 
-- [ ] **CH-T17: an equal refund with no bank id can be offered as new** (after CH-T8). Step 2 of `classifyDuplicates`
-  in `src/server/ingest/dedup.ts` takes rows in turn, by the posted day first. With one refund made on the day an equal
-  one was posted, a list by the day made matches one to the other's record and offers the first again, as new or to
-  check. Resume when: matching by day, amount and description is next changed.
-
 ## Recently completed
 
+- [x] 2026-12-30: CH-T17, an equal refund with no bank id is matched to its own record, not offered again.
+- [x] 2026-12-30: a company with "interest" inside its name is not counted as interest on a general investment account.
 - [x] 2026-12-30: interest on a general investment account counted whether marked Interest or Investment income, together
   and beside an annual certificate (`interestOf`).
 - [x] 2026-12-30: CH-T8, equal refunds under one bank id keep their own details when one is made on the day another is

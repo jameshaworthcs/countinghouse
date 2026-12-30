@@ -98,6 +98,30 @@ describe('a general investment account with interest under two categories', () =
     expect(interestOf(store, ty)).toMatchObject({ minor: 5000, unsure: [{ figure: { amount: 30 } }] });
   });
 
+  it.each(['Interest', 'INTEREST', 'Gross interest', 'Bond interest', 'Bank interest', 'Interest on cash', 'Interest: July', 'Share-lending interest'])('counts investment income worded “%s”, on its own and beside a row marked Interest', async (description) => {
+    await store.addTransactions([row(20, 'investment-income', description)], 'test');
+    expect(interestOf(store, ty).minor).toBe(2000);
+    await store.addTransactions([marked()], 'test');
+    expect(interestOf(store, ty).minor).toBe(5000);
+  });
+
+  it.each(['Pinterest Inc', 'PINTEREST INC', 'Dividend', 'Distribution', 'Interest distribution', 'Rebate'])('does not count investment income worded “%s”, on its own or beside interest', async (description) => {
+    await store.addTransactions([row(400, 'investment-income', description)], 'test');
+    expect(interestOf(store, ty)).toMatchObject({ minor: 0, lines: [] });
+    await store.addTransactions([marked(), asIncome()], 'test');
+    expect(interestOf(store, ty).minor).toBe(5000);
+    expect(box2()).toBe(50);
+  });
+
+  it('a company with “interest” inside its name is not in what a certificate is compared with', async () => {
+    await store.addTransactions([marked(), asIncome(), row(400, 'investment-income', 'Pinterest Inc')], 'test');
+    await store.addFigures([certificate(50, { periodStart: ty.start, periodEnd: ty.end })], 'test');
+    expect(interestOf(store, ty)).toMatchObject({ minor: 5000, unsure: [] });
+    // One that names the year stands for the interest alone.
+    await store.addFigures([certificate(55, { taxYear: YEAR })], 'test');
+    expect(interestOf(store, ty)).toMatchObject({ minor: 5500, counted: { rows: [] } });
+  });
+
   it('comes to the same whichever of the two each row is under', async () => {
     let year = 2010;
     await fc.assert(

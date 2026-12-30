@@ -246,6 +246,148 @@ describe('duplicate detection', () => {
     });
   });
 
+  describe('equal refunds with no bank id', () => {
+    // Each made on the 8th, 10th and 12th, and posted two days later: on the day the next was made.
+    const refund = (date: string, extra: Partial<Transaction> = {}, amount = 5) => tx('a', date, amount, 'EXAMPLE SHOP', extra);
+    const first = refund('2026-09-10', { transactionDate: '2026-09-08' });
+    const second = refund('2026-09-12', { transactionDate: '2026-09-10' });
+    const third = refund('2026-09-14', { transactionDate: '2026-09-12' });
+    const rowOf = ({ date, amount, description, transactionDate, time, balanceAfter, reference }: Transaction) => ({ date, amount, description, transactionDate, time, balanceAfter, reference });
+    const madeOn = (t: Transaction) => ({ date: t.transactionDate!, amount: t.amount, description: t.description });
+    const own = (rows: readonly Transaction[]) => rows.map((t) => ({ status: 'duplicate', duplicateOf: t.id }));
+
+    it.each([['oldest first', [first, second]], ['newest first', [second, first]], ['three in a row', [second, third, first]]])('one made on the day an equal one was posted is not offered again, %s', (_, rows) => {
+      for (const stored of [rows, rows.toReversed()]) {
+        // Listed by the day each was made, by the day it was posted, and with both.
+        expect(classifyDuplicates(rows.map(madeOn), stored)).toMatchObject(own(rows));
+        expect(classifyDuplicates(rows.map((t) => ({ ...rowOf(t), transactionDate: undefined })), stored)).toMatchObject(own(rows));
+        expect(classifyDuplicates(rows.map(rowOf), stored)).toMatchObject(own(rows));
+        // With an id on one side only, there is none to match by.
+        expect(classifyDuplicates(rows.map((t, i) => ({ ...madeOn(t), sourceId: `CARD-${i}` })), stored)).toMatchObject(own(rows));
+      }
+      // The other way about: what is recorded has only the day each was made.
+      const recorded = rows.map((t) => ({ ...t, date: t.transactionDate!, transactionDate: undefined }));
+      expect(classifyDuplicates(rows.map(rowOf), recorded.toReversed())).toMatchObject(own(rows));
+    });
+
+    it('any number made on different days each keep to their own, in any order', () => {
+      const day = (d: number) => addDays('2026-09-01', d);
+      const refunds = fc.uniqueArray(fc.record({ made: fc.nat(20), wait: fc.nat(8) }), { selector: (r) => r.made, minLength: 1, maxLength: 7 });
+      fc.assert(
+        fc.property(
+          refunds.chain((list) => fc.tuple(fc.shuffledSubarray(list, { minLength: list.length }), fc.shuffledSubarray(list, { minLength: list.length }))),
+          ([listed, recorded]) => {
+            const stored = new Map(recorded.map((r) => [r.made, refund(day(r.made + r.wait), r.wait ? { transactionDate: day(r.made) } : {})]));
+            const res = classifyDuplicates(listed.map((r) => ({ date: day(r.made), amount: 5, description: 'EXAMPLE SHOP' })), [...stored.values()]);
+            expect(res).toMatchObject(own(listed.map((r) => stored.get(r.made)!)));
+          },
+        ),
+      );
+    });
+
+    it.each([
+      ['time', { time: '09:15' }, { time: '17:40:12' }],
+      ['balance after', { balanceAfter: 105 }, { balanceAfter: 110 }],
+      ['reference', { reference: 'REF-A' }, { reference: 'REF-B' }],
+    ])('two on one day are told apart by %s', (_, a, b) => {
+      const rows = [refund('2026-09-12', a), refund('2026-09-12', b)];
+      for (const listed of [rows, rows.toReversed(), [rows[1]!]]) for (const stored of [rows, rows.toReversed()]) expect(classifyDuplicates(listed.map(rowOf), stored)).toMatchObject(own(listed));
+    });
+
+    it('one more than is recorded is still offered', () => {
+      const more = classifyDuplicates([first, second, first].map(madeOn), [first, second]);
+      expect(more.filter((r) => r.status === 'duplicate').map((r) => r.duplicateOf).sort()).toEqual([first.id, second.id].sort());
+      expect(more.filter((r) => r.status === 'new')).toHaveLength(1);
+      // A row that gives both days as recorded is that refund, so an earlier one is not taken for it.
+      const earlier = { ...rowOf(first), date: '2026-09-08', transactionDate: '2026-09-06' };
+      for (const listed of [[earlier, rowOf(first)], [rowOf(first), earlier]]) {
+        const res = classifyDuplicates(listed, [first, second]);
+        expect(res[listed.indexOf(earlier)]!.status).not.toBe('duplicate');
+        expect(res[1 - listed.indexOf(earlier)]).toMatchObject({ status: 'duplicate', duplicateOf: first.id });
+      }
+    });
+
+    it('other balances after them, other words or another amount are not matched', () => {
+      const stored = refund('2026-09-10', { transactionDate: '2026-09-08', balanceAfter: 105 });
+      expect(classifyDuplicates([{ ...madeOn(stored), balanceAfter: 250 }], [stored])).toEqual([{ status: 'new' }]);
+      expect(classifyDuplicates([{ ...madeOn(stored), description: 'ANOTHER CAFE' }], [stored])).toEqual([{ status: 'new' }]);
+      expect(classifyDuplicates([{ ...madeOn(stored), amount: 6 }], [stored])).toEqual([{ status: 'new' }]);
+    });
+
+    describe('with another balance after it, one posted on the day of a recorded one is new', () => {
+      const a = { ...first, balanceAfter: 105 };
+      const b = { ...second, balanceAfter: 110 };
+      const again = { ...madeOn(b), balanceAfter: 110 };
+      const another = { ...madeOn(b), balanceAfter: 115 };
+      const isB = { status: 'duplicate', duplicateOf: b.id };
+
+      it.each([
+        ['after the recorded one', [again, another], [isB, { status: 'new' }]],
+        ['before the recorded one', [another, again], [{ status: 'new' }, isB]],
+        ['on its own', [another], [{ status: 'new' }]],
+      ])('%s', (_, listed, expected) => {
+        for (const stored of [[a, b], [b, a]]) expect(classifyDuplicates(listed, stored)).toMatchObject(expected);
+      });
+
+      it('with both days given, or a date printed in its description', () => {
+        expect(classifyDuplicates([{ ...rowOf(a), balanceAfter: 115 }], [a, b])).toEqual([{ status: 'new' }]);
+        const sold = tx('a', '2026-09-10', 5, 'Example Fund S Date 08/09/26', { balanceAfter: 105 });
+        expect(classifyDuplicates([{ ...rowOf(sold), balanceAfter: 115 }], [sold])).toEqual([{ status: 'new' }]);
+        // Posted on another day, the balance after it is that day's: the printed date still says it is one sale.
+        expect(classifyDuplicates([{ ...rowOf(sold), date: '2026-09-12', balanceAfter: 115 }], [sold])).toMatchObject(own([sold]));
+      });
+
+      it('not where the balance is the same but for its sign, or only one side gives it', () => {
+        for (const balanceAfter of [-105, undefined]) expect(classifyDuplicates([{ ...rowOf(a), balanceAfter }], [a])).toMatchObject(own([a]));
+      });
+
+      it('a payment out posted on that day is matched whatever its balance, as before', () => {
+        const paid = refund('2026-09-10', { balanceAfter: 105 }, -5);
+        expect(classifyDuplicates([{ ...rowOf(paid), balanceAfter: 115 }], [paid])).toMatchObject(own([paid]));
+      });
+    });
+
+    describe('references', () => {
+      const a = { ...first, reference: 'REF-A' };
+      const b = { ...second, reference: 'REF-B' };
+
+      it('one that gives the reference of a recorded one is that one, so another is not hidden', () => {
+        // Dated as the first was posted; the other was made on the day the first was.
+        const again = { date: '2026-09-10', amount: 5, description: 'EXAMPLE SHOP', reference: 'ref-a ' };
+        const another = { ...again, date: '2026-09-08', reference: 'REF-N' };
+        for (const stored of [[a, b], [b, a]])
+          for (const listed of [[again, another], [another, again]]) {
+            const res = classifyDuplicates(listed, stored);
+            expect(res[listed.indexOf(again)]).toMatchObject({ status: 'duplicate', duplicateOf: a.id });
+            // Left for you to decide, as the second is two days from it.
+            expect(res[listed.indexOf(another)]).toMatchObject({ status: 'possible_duplicate', duplicateOf: b.id });
+          }
+      });
+
+      it('sources that print different references for one refund still match', () => {
+        for (const stored of [[a, b], [b, a]]) expect(classifyDuplicates([a, b].map((t, i) => ({ ...madeOn(t), reference: `00${i}` })), stored)).toMatchObject(own([a, b]));
+      });
+
+      it('one reference on every refund says nothing', () => {
+        // Only the first has it on record.
+        const one = { ...first, reference: 'REFUND' };
+        for (const stored of [[one, second], [second, one]])
+          for (const rows of [[one, second], [second, one]]) expect(classifyDuplicates(rows.map((t) => ({ ...madeOn(t), reference: 'REFUND' })), stored)).toMatchObject(own(rows));
+      });
+    });
+
+    it('equal payments out are matched in turn, as before', () => {
+      const paid = [refund('2026-09-10', { transactionDate: '2026-09-08' }, -5), refund('2026-09-12', { transactionDate: '2026-09-10' }, -5)];
+      // The one listed for the 10th is taken as posted then, and the other is left to check.
+      expect(classifyDuplicates(paid.map(madeOn), paid)).toMatchObject([
+        { status: 'possible_duplicate', duplicateOf: paid[1]!.id },
+        { status: 'duplicate', duplicateOf: paid[0]!.id, reason: 'Same date, amount and description' },
+      ]);
+      // A payment is never matched to its refund.
+      expect(classifyDuplicates([rowOf(paid[0]!)], [first])).toEqual([{ status: 'new' }]);
+    });
+  });
+
   it('a letter confirming a deposit made in two payments is the same money', () => {
     const saved = [tx('s', '2024-02-02', 400, 'Faster Payment Posted: 01/02/2024'), tx('s', '2024-02-02', 10100.5, 'Faster Payment'), tx('s', '2024-02-08', 250, 'Faster Payment')];
     const letter = [{ date: '2024-02-01', amount: 10500.5, description: 'Confirmation of deposit to your savings account' }];

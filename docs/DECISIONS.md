@@ -4341,3 +4341,26 @@ rows of one id and amount are now matched at once, for the best fit overall ([IN
 - **When nothing tells two apart**, they are matched in the order they are listed, as before.
 - **Rows with no bank id are matched as before**: that step takes every everyday payment, so it is a change of its own
   (CH-T17 in [TODO.md](TODO.md)).
+
+## 2026-12-30: Equal refunds with no bank id are matched together too
+
+Rows matched by day, amount and description were taken in turn, by the posted day first. With one refund made on the
+day an equal one was posted, a list by the day each was made gave one the other's record, and offered the first
+again. Money in is now matched all together there as well ([INGESTION.md](INGESTION.md), "Duplicates"; CH-T17).
+
+- **Money in only.** Payments out are matched in turn, as before: that is every everyday payment.
+- **A row that gives both days as recorded is matched before the rest**, so an earlier refund that is not recorded yet
+  is not taken for it.
+- **With only one day on a row, it may be either day.** Two such rows that fit two recorded refunds are taken as those
+  two, unless something below tells them apart.
+- **Balances after them that differ say they are two refunds**, on the posted day too, where they were not looked at
+  before: a new refund was hidden as a copy of one posted on the day it was made. It is then new, not a possible
+  duplicate, as in the later steps. The same goes where one date is printed in both descriptions, when both are
+  posted on one day. A payment out posted on the same day is still matched whatever its balance.
+- **The same reference on one row of each side matches those two first**, when they share a day and their balances do
+  not differ. So a refund with another reference does not take that record. A reference that several equal refunds
+  give says nothing.
+- **References that differ do not keep two rows apart**, for money in or out. Sources print different things as the
+  reference: American Express's export the name on the statement, Aqua's the note, an OFX file its own number. Turning
+  those down would offer the same refunds again from every other format. So a new refund that shares a day with a
+  recorded one, and differs from it only in its reference, is still taken as that one when nothing else matches it.
