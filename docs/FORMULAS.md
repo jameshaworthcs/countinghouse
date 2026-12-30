@@ -4225,6 +4225,12 @@ Your own accounts only; a company's never reach it (`tests/company-scope.test.ts
   its pay in full, else this year's so far. The student loan plan and the separate Postgraduate Loan
   answer both come from that pay year's return. Allowance carried forward is §11's; a year not known gives
   nothing.
+  - **In another tax year** (`inTaxYear`), each earlier year keeps its own unused allowance, and one the start
+    does not have gives nothing until you enter it. From 2026/27 with £60,000, £50,000 and £40,000 left of
+    2023/24, 2024/25 and 2025/26, a plan for 2025/26 has nothing of 2022/23, £60,000 and £50,000; one for
+    2027/28 has £50,000, £40,000 and nothing of 2026/27, which is not over. An amount you change stays with its
+    year while the plan is for one that does not use it, and is there when you go back. "The same income in" two
+    tax years counts each year's own earlier years the same way.
 - **Drawdown:** balances by wrapper today; what is paid in and spent, the last 12 covered months (else the
   last 3) (§3); the return, its range, volatility and charges, those of your market and pension accounts
   as one portfolio (§4), with a cash ISA in it at its interest and no volatility. With nothing invested,
@@ -4408,8 +4414,9 @@ essential spending. "Covered" when income meets it all.
 ### Links
 
 A tab's inputs as query parameters. The address holds only what differs from where it started (and only the
-tab in privacy mode); "Copy scenario link" holds them all. A value outside its field's bounds is ignored.
-Neither holds a name or a date of birth, and debts are named from your own data or by their kind.
+tab in privacy mode); "Copy scenario link" holds them all, with the unused allowance of years the plan does not
+use (`cfo`). A value outside its field's bounds is ignored. Neither holds a name or a date of birth, and debts
+are named from your own data or by their kind.
 
 ### Privacy mode
 
