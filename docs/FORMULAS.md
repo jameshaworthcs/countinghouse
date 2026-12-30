@@ -1264,10 +1264,17 @@ schedules and the names the merchant list knows are not guesses.
 - **A pension statement's figures for the year replace its account's rows**, kind by kind (what
   you paid, the relief, the employer's), as an interest certificate replaces its account's interest.
   The statement's scheme is the account its figures name, else the one pension account the same
-  statement updated, else a scheme of its own. Documents state what you paid and the basic-rate
+  statement updated, else (below) the one it is known to be for, else a scheme of its own. Documents state what you paid and the basic-rate
   relief the provider added separately (`pension_contribution_employee`, `pension_tax_relief`):
   their sum is your gross contribution, and a statement that shows relief is relief at source.
   Salary sacrifice is an employer contribution.
+- **A statement that shows relief and names no account** (`placeUnlinked`) is an account's, not a second pension:
+  - when it gives what you paid as that account's rows (up to its last day) or own statement do, within 2p,
+    unless their providers are known and differ;
+  - or when its provider has one relief at source account, and it gives no less than the rows there.
+  - £800 with £200 of relief on a SIPP's rows and on such a statement is £1,000. A second copy of a statement
+    adds nothing. One that may be money already counted, and is not known to be, stays a scheme of its own in
+    the allowance (too much is safer there) and is left out of the relief claimed (§20).
 - **Payroll pensions** (`analytics/payroll-pensions.ts`). Each payslip's pension money is your
   deduction (its pension lines, else the rise in its year to date) and the employer's (printed,
   else the rise in its year to date: §17). A row of a pension account is a payslip's money when it
@@ -2471,7 +2478,10 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   in the account's currency. The list gives the tax in the share's: tax × paid in ÷ net distribution, to the penny
   ($150 beside $850 paid in as £680 is £120, so £800). With no net distribution, tax in the account's currency is as
   printed and pence are ÷ 100; in any other currency it is not known, and is left out.
-- TR 4 box 1 (relief at source, gross), box 5 (Gift Aid, when you say you gave under it).
+- TR 4 box 1 (relief at source, gross: `reliefAtSource`), box 5 (Gift Aid, when you say you gave under it). Box 1
+  is SIPPs, personal pensions, accounts marked as relief at source, and any other pension whose statement shows
+  relief. Never an account you marked as net pay or salary sacrifice, whatever its statement shows, nor a
+  statement that names no account and may be money counted already (§14): the box is to check, and says which.
 - TR 5: the student loan box when repayments were due before 6 April; Plan 5 has none for 2025/26.
 - TR 6 box 1 (tax refunded in the year): asked, never assumed from a payment from HMRC, since a
   refund in the summer is usually the year before's.
