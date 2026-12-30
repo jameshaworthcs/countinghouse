@@ -91,6 +91,18 @@ export default function Transactions() {
     clearSelection();
   };
 
+  const clearFilters = () => {
+    const next = new URLSearchParams();
+    if (period !== 'all') next.set('period', period);
+    // A custom period from a link is defined by its dates, unlike a preset.
+    if (period === 'custom' && from) next.set('from', from);
+    if (period === 'custom' && to) next.set('to', to);
+    if (filters.sort) next.set('sort', filters.sort);
+    setSearch('');
+    setParams(next, { replace: true });
+    clearSelection();
+  };
+
   const recategorise = useApiMutation((v: { id: string; category: string | undefined }) => api(`/transactions/${v.id}`, { method: 'PATCH', body: { category: v.category ?? null } }));
   const bulk = useApiMutation((body: Record<string, unknown>) => api<{ updated: number }>('/transactions/bulk', { body }), {
     onSuccess: (r) => {
@@ -212,7 +224,7 @@ export default function Transactions() {
         </Select>
         </div>
         {active && (
-          <Button size="sm" variant="ghost" icon={<X className="size-3.5" />} onClick={() => { setSearch(''); setParams(new URLSearchParams({ ...(period !== 'all' ? { period } : {}), ...(filters.sort ? { sort: filters.sort } : {}) }), { replace: true }); }}>
+          <Button size="sm" variant="ghost" icon={<X className="size-3.5" />} onClick={clearFilters}>
             Clear
           </Button>
         )}
