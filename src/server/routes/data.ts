@@ -61,6 +61,7 @@ import { categoriserFor, ruleCatches } from '../categoriser';
 import { applyRule, enrich, reapply, salaryByPayroll, separateSides, stopsNaming } from '../enrich';
 import { nowISO, randomHex } from '../fsutil';
 import { balanceId, figureId, ruleId, transactionId } from '../ids';
+import { categoryLines } from '../analytics/cashflow';
 import { payerKey } from '../analytics/pay';
 import { payeReference } from '../analytics/sources';
 import { agreementsView, agreementView } from '../analytics/agreements';
@@ -618,10 +619,15 @@ export function dataRoutes(ctx: AppContext): Hono {
     const cats = new CategoryIndex(store.categories);
     const esc = csvCell;
     const header = ['date', 'account', 'amount', 'currency', 'description', 'payee', 'category', 'group', 'notes', 'tags', 'id'];
-    const rows = list.map((t) =>
-      [t.date, store.account(t.accountId)?.name ?? t.accountId, t.amount.toFixed(2), t.currency, t.description, t.payee, cats.name(t.category), cats.groupOf(t.category)?.name, t.notes, (t.tags ?? []).join(' '), t.id]
-        .map(esc)
-        .join(','),
+    // Filters select payments. Export all their lines so category totals and the payment total both survive.
+    const rows = list.flatMap((payment) =>
+      categoryLines(payment, store).map((t, i) => {
+        const note = t === payment ? undefined : payment.splits?.[i]?.note;
+        const notes = note ? appendNote(t.notes, note) : t.notes;
+        return [t.date, store.account(t.accountId)?.name ?? t.accountId, t.amount.toFixed(2), t.currency, t.description, t.payee, cats.name(t.category), cats.groupOf(t.category)?.name, notes, (t.tags ?? []).join(' '), t.id]
+          .map(esc)
+          .join(',');
+      }),
     );
     return new Response([header.join(','), ...rows].join('\n') + '\n', {
       headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="transactions-${today()}.csv"` },
