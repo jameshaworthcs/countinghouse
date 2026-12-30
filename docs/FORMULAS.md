@@ -1619,7 +1619,8 @@ sent and paid):
   out from the return, so only a year with no return (nothing to do, HMRC told) has it done; it is
   never alerted, since the app cannot tell whether you make payments on account.
 - **Tell HMRC:** when a reason to file needs HMRC told by the year's notice date (`requiresNotice`:
-  dividends over the dividend allowance, side income over the trading allowance; not interest over
+  dividends over the dividend allowance, side income over the trading allowance, the year's rent
+  (`rental_income` figures together) over the property allowance; not interest over
   the savings allowance, which HMRC usually collects through your tax code or a tax calculation, nor
   higher-rate relief, which you can claim for four years; nor Child Benefit, whose charge needs
   telling HMRC by 5 October if it applies but turns on a partner's income the app does not know, so
