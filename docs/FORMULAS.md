@@ -313,7 +313,9 @@ Income and spending classification is §14.
 
 **Averages on the Spending page and Overview** divide by covered days (daily average) or covered
 months (rates). A period-on-period change compares rates over covered days, and only when both
-periods are at least half covered.
+periods are at least half covered. What is divided is what was spent on those days alone: with £10 a
+day on one account and another's statement missing for half of June, June is £10 a day, not £20. With no
+covered day, the daily average is the whole total over the calendar's days.
 
 ## 4. Parameters of an account
 

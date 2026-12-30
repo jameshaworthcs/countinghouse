@@ -80,8 +80,8 @@ export default function Spending() {
   useHashPart(Boolean(s));
   // Compare spending rates over covered days, and only when both periods are at least half covered.
   const rateChange =
-    s && s.previousTotal > 0 && s.coverage.days >= s.coverage.totalDays / 2 && s.coverage.previousDays >= s.coverage.totalDays / 2
-      ? s.total / s.coverage.days / (s.previousTotal / s.coverage.previousDays) - 1
+    s && s.coverage.previousSpent > 0 && s.coverage.days >= s.coverage.totalDays / 2 && s.coverage.previousDays >= s.coverage.totalDays / 2
+      ? s.coverage.spent / s.coverage.days / (s.coverage.previousSpent / s.coverage.previousDays) - 1
       : null;
 
   return (

@@ -63,6 +63,9 @@ export function previousPeriod(from: string, to: string): { from: string; to: st
   return { from: addDays(previousTo, -(days - 1)), to: previousTo };
 }
 
+/** Whether every account has data for a day. */
+const inCoverage = (c: JointCoverage, d: ISODate) => c.intervals.some((i) => i.from <= d && d <= i.to);
+
 /**
  * Spending this month so far, and how it compares with the same days last month (FORMULAS §14).
  * Unknown until some day of the month has data for every account. The change is like for like:
@@ -74,7 +77,6 @@ export function monthToDate(store: Store, coverage: Coverage, now: ISODate): Sum
   const prev = previousPeriod(from, now);
   const cov = coverage.joint(from, now);
   const prevCov = coverage.joint(prev.from, prev.to);
-  const covered = (c: JointCoverage, d: ISODate) => c.intervals.some((i) => i.from <= d && d <= i.to);
   const byDay = new Map<ISODate, number>();
   for (const f of flows(store, prev.from, now)) if (f.cls === 'spending') byDay.set(f.t.date, (byDay.get(f.t.date) ?? 0) + f.minor);
   let spent = 0;
@@ -84,7 +86,7 @@ export function monthToDate(store: Store, coverage: Coverage, now: ISODate): Sum
   let current = 0;
   let previous = 0;
   for (let d = from, p = prev.from; d <= now && p <= prev.to; d = addDays(d, 1), p = addDays(p, 1)) {
-    if (!covered(cov, d) || !covered(prevCov, p)) continue;
+    if (!inCoverage(cov, d) || !inCoverage(prevCov, p)) continue;
     compared++;
     current += byDay.get(d) ?? 0;
     previous += byDay.get(p) ?? 0;
@@ -111,6 +113,10 @@ export function spending(store: Store, from: string, to: string, coverage: Cover
   const previousTotal = prev.reduce((s, f) => s + f.minor, 0);
   const cov = coverage.joint(from, to);
   const prevCov = coverage.joint(previousFrom, previousTo);
+  // What was spent on the days every account has data for: what a rate over those days is of.
+  const onCovered = (rows: typeof list, c: JointCoverage) => rows.reduce((s, f) => s + (inCoverage(c, f.t.date) ? f.minor : 0), 0);
+  const spent = onCovered(list, cov);
+  const previousSpent = onCovered(prev, prevCov);
   const { categories, groups } = categoryBreakdown(list, cats, 'spending', prev);
 
   // Heatmap: leaf categories × months, for the months in range (at most the last 12).
@@ -188,7 +194,7 @@ export function spending(store: Store, from: string, to: string, coverage: Cover
   const smallList = list.filter((f) => f.minor > 0 && f.minor <= threshold);
 
   const recurring = detectRecurring(store);
-  const signals = buildSignals(store, cats, coverage, { total, previousTotal, cov, prevCov, list, recurring, weekdayStats, smallCount: smallList.length, smallTotal: smallList.reduce((s, f) => s + f.minor, 0), categories, to });
+  const signals = buildSignals(store, cats, coverage, { total, spent, previousSpent, cov, prevCov, list, recurring, weekdayStats, smallCount: smallList.length, smallTotal: smallList.reduce((s, f) => s + f.minor, 0), categories, to });
 
   return {
     from,
@@ -197,9 +203,9 @@ export function spending(store: Store, from: string, to: string, coverage: Cover
     previousTo,
     total: fromMinor(total),
     previousTotal: fromMinor(previousTotal),
-    // Averages divide by the days every account has data for, not the calendar.
-    dailyAverage: fromMinor(Math.round(total / Math.max(1, cov.days || diffDays(from, to) + 1))),
-    coverage: { days: cov.days, totalDays: cov.totalDays, limiting: cov.limiting.slice(0, 5), previousDays: prevCov.days },
+    // Over the days every account has data for, not the calendar: what was spent on them, by how many there are.
+    dailyAverage: fromMinor(Math.round(cov.days ? spent / cov.days : total / Math.max(1, diffDays(from, to) + 1))),
+    coverage: { days: cov.days, totalDays: cov.totalDays, limiting: cov.limiting.slice(0, 5), previousDays: prevCov.days, spent: fromMinor(spent), previousSpent: fromMinor(previousSpent) },
     categories,
     groups,
     heatmap: { months, rows: heatRows },
@@ -233,7 +239,9 @@ function buildSignals(
   coverage: Coverage,
   ctx: {
     total: number;
-    previousTotal: number;
+    /** Of the total, and of the previous period's, what was spent on covered days. */
+    spent: number;
+    previousSpent: number;
     cov: JointCoverage;
     prevCov: JointCoverage;
     list: ReturnType<typeof flows>;
@@ -250,9 +258,9 @@ function buildSignals(
   const money = (minorOrMajor: number, isMinor = false) => formatMoney(isMinor ? minorOrMajor / 100 : minorOrMajor, { decimals: 0 });
   const enough = (c: JointCoverage) => c.days >= R.minCoverage * c.totalDays;
 
-  if (ctx.previousTotal > 0 && ctx.total > 0 && enough(ctx.cov) && enough(ctx.prevCov)) {
-    const rate = ctx.total / ctx.cov.days;
-    const prevRate = ctx.previousTotal / ctx.prevCov.days;
+  if (ctx.previousSpent > 0 && ctx.spent > 0 && enough(ctx.cov) && enough(ctx.prevCov)) {
+    const rate = ctx.spent / ctx.cov.days;
+    const prevRate = ctx.previousSpent / ctx.prevCov.days;
     const change = (rate - prevRate) / prevRate;
     if (Math.abs(change) >= R.totalChange) {
       out.push({
