@@ -708,6 +708,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       balanceAfter: t.balanceAfter ?? undefined,
       time: t.time && /^\d{2}:\d{2}(:\d{2})?$/.test(t.time) ? t.time : undefined,
       transactionDate: t.transactionDate && t.transactionDate !== t.date ? t.transactionDate : undefined,
+      reference: t.reference ?? undefined,
       apiOrder: isApiOrder(t.attributes),
       trade: tradePartOf({ date: t.date, amount: t.amount, description: t.description, time: t.time, sourceId: t.sourceId, currency: t.currency ?? currency, raw: t.raw, attributes: t.attributes }),
     }));

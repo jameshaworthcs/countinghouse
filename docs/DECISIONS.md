@@ -4329,3 +4329,15 @@ default: £150, with the other £150 shown as tax to reclaim from that country (
 - **No limit** is for a country with no treaty, where all of the tax may count.
 - **A plan has the tax taken off and the tax credited as two amounts.** With one, either the tax over the rate was
   credited or it was counted as money received, though it is still to be reclaimed abroad.
+
+## 2026-12-30: Equal refunds are matched together
+
+Two equal refunds of one payment can have the same bank id. Matching each row in turn, by the posted day first, gave
+a refund the record of an equal one posted on the day it was made, and each then got the other's reference. All the
+rows of one id and amount are now matched at once, for the best fit overall ([INGESTION.md](INGESTION.md),
+"Duplicates").
+
+- **Sharing a day comes before anything else a row says**, as a document can print one reference for every refund.
+- **When nothing tells two apart**, they are matched in the order they are listed, as before.
+- **Rows with no bank id are matched as before**: that step takes every everyday payment, so it is a change of its own
+  (CH-T17 in [TODO.md](TODO.md)).

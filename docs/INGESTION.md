@@ -1053,9 +1053,12 @@ the page shows it, and committing that is your answer. Nothing committed changes
   statement posts a payment on the day it was processed, months later for an adjustment, and an
   app lists it on the day the card was used.
   1. same bank id. A bank can give a refund the id of its payment, so a row takes the
-     recorded one with its own amount first: on the posted day, then on either day of each side, then
-     on any other. One whose amount has changed still matches, but never one that went the other
-     way: that is another movement;
+     recorded one with its own amount first. One whose amount has changed still matches, but never one
+     that went the other way: that is another movement. Equal refunds under one id are matched all
+     together, so that each gets its own details: as many as can be share a day (either day of each
+     side), then as few as can be differ in the day they were made, time, balance after or reference,
+     then the posted day decides. So with one refund made on the 8th and posted on the 10th, and an equal
+     one made on the 10th and posted on the 12th, an app's row for the 10th is the second;
   2. same date + amount + simplified description, matched as a multiset (two identical coffees
      stay two): on the posted day first, then on either day of each side;
   2b. same amount + simplified description with the same date printed in both ("S Date

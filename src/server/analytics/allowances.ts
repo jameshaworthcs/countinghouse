@@ -525,11 +525,9 @@ export function interestOf(store: Store, ty: TaxYear): { minor: number; lines: A
   });
   for (const a of store.accounts) {
     if (ACCOUNT_TYPE_META[a.type].taxFreeInterest) continue;
-    const own = store.transactions(a.id).filter((t) => inYear(t, ty) && t.amount > 0);
-    const interest = own.filter((t) => t.category === 'interest');
     // Interest a general investment account pays on its cash (or for lending its shares) is savings
-    // interest too: its rows are the account's income, worded as interest.
-    const rows = interest.length || a.type !== 'gia' ? interest : own.filter(giaInterest);
+    // interest too, marked Interest or as the account's income worded as interest: it can have both.
+    const rows = store.transactions(a.id).filter((t) => inYear(t, ty) && t.amount > 0 && (t.category === 'interest' || (a.type === 'gia' && giaInterest(t))));
     if (rows.length) rowsOf.set(a.id, rows);
   }
   const paid = new Map(rowsOf);
