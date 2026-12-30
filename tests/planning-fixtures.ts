@@ -18,7 +18,7 @@ export const FULL: PlanningDefaults = {
     tax: { ...emptyTaxInputs(2026), pay: 113_400, interest: 1_870.25, ukDividends: 2_310, property: 6_400, pension: 6_200, employerPension: 9_100, studentLoan: 'plan2', children: 2, carryForward: [1_250, 14_000, 31_000] },
     drawdown: {
       age: 45, retireAge: 55, toAge: 92, spending: 31_450, cash: 38_200, isa: 142_300, lisa: 21_700, gia: 47_900, giaCost: 33_100, pension: 318_600,
-      payCash: 0, payIsa: 410, payLisa: 120, payGia: 0, payPension: 1_130, giaYield: 0.02, statePension: 11_973.5, otherPension: 3_350, otherPensionAge: 65, lumpSumTaken: 0,
+      payCash: 0, payIsa: 410, payLisa: 120, payGia: 0, payPension: 1_130, giaYield: 0.02, statePension: 11_973.5, schemePensions: [], otherPension: 3_350, otherPensionAge: 65, lumpSumTaken: 0,
       order: 'basic-band', taxFree: 'each-withdrawal', bands: 'inflation', scottish: false, ...pool, returnUncertainty: 0.015, cashRate: 0.03, inflation: 0.02, contributionGrowth: 0.03, statePensionGrowth: 0.03,
     },
     lisa: { balance: 21_700, paidIn: 14_400, bonus: 3_600, paying: 1_440, price: 463_500, buyOn: '2028-02-11', age: 45, ...pool, inflation: 0.02, priceGrowth: 0.03 },

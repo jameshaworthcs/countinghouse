@@ -11,7 +11,7 @@ import { FEED_IDS } from './feeds';
 import { z } from 'zod';
 import { ACTION_KEY, ACTION_PAGE_IDS } from './actions';
 import { isISODate } from './dates';
-import { ASSET_CLASSES, COMPANY_MARKS, COMPANY_TYPES, CONTEXT_KINDS, DETAIL_FIELDS, EARMARK_EFFECTS, EFFORTS, FIGURE_KINDS, GOAL_KINDS, INSTRUMENT_TYPES, MICRO_ENTITY_LINES, NON_MODEL_ENGINES, REGISTERED_IN, TASK_KINDS, VAT_TREATMENTS } from './enums';
+import { ASSET_CLASSES, COMPANY_MARKS, COMPANY_TYPES, CONTEXT_KINDS, DETAIL_FIELDS, EARMARK_EFFECTS, EFFORTS, FIGURE_KINDS, GOAL_KINDS, INSTRUMENT_TYPES, MICRO_ENTITY_LINES, NON_MODEL_ENGINES, PAYABLE_AGE, REGISTERED_IN, TASK_KINDS, VAT_TREATMENTS } from './enums';
 import { ASSET_REGISTER_CLASSES } from './ledger';
 import { isMoney } from './money';
 import { ProviderIdSchema } from './providers';
@@ -140,6 +140,8 @@ export const PensionDetailsSchema = z.object({
   employer: z.string().optional(),
   /** How personal contributions receive tax relief. */
   method: z.enum(['relief_at_source', 'net_pay', 'salary_sacrifice']).optional(),
+  /** A final-salary pension's: the age its scheme pays it from. Absent: not said, so a plan starts it at your retirement age. */
+  payableAge: z.number().int().min(PAYABLE_AGE.min).max(PAYABLE_AGE.max).optional(),
 });
 
 export const AccountSchema = z.object({

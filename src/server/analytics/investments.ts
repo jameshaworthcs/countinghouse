@@ -362,9 +362,11 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
     const gap = Math.round((diffDays(retirementDate, spDate) / 365.25) * 10) / 10;
     notes.push(`The State Pension starts on ${formatDate(spDate)}, ${gap} year${gap === 1 ? '' : 's'} after you plan to retire.`);
   }
-  const dbIncome = store.accounts
+  const dbPensions = store.accounts
     .filter((a) => a.type === 'db_pension' && a.status === 'open')
-    .reduce((s, a) => s + (yearlyIncomes(store, a.id).at(-1)?.annualIncome ?? 0), 0);
+    .map((a) => ({ accountId: a.id, name: a.name, annual: yearlyIncomes(store, a.id).at(-1)?.annualIncome ?? 0, payableAge: a.pension?.payableAge ?? null }))
+    .filter((p) => p.annual > 0);
+  const dbIncome = fromMinor(dbPensions.reduce((s, p) => s + toMinor(p.annual), 0));
   const ty = taxYearParams(taxYearOf(now));
 
   const allocTotal = [...allocation.values()].reduce((s, v) => s + v, 0);
@@ -394,6 +396,7 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
       statePension,
       niRecord: niRecord(store),
       dbIncome,
+      dbPensions,
       taxFreeCash: { share: ty.pensionTaxFreeShare, lumpSumAllowance: ty.lumpSumAllowance },
       pool: { mu: pool.mu, sigma: pool.sigma, fee: pool.fee },
       assumptions: assumptionsInUse(set, ['inflation', 'contribution.growth', 'withdrawal.rate']),

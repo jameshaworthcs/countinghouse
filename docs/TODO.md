@@ -43,9 +43,9 @@ None.
   `lastUpdated` should count forecasts only for final-salary and State Pensions.
 - [x] **CH-T9 (done 2026-12-30): HMRC's State Pension forecast still wins a same-day tie with an income you typed** (after CH-T3).
   `investments` in `src/server/analytics/investments.ts` puts HMRC's records last.
-- [ ] **CH-T5: final-salary income starts at your retirement age, not the scheme's** (`otherPensionAge` in
-  `src/server/analytics/planning.ts`). A scheme that pays later is counted too early unless you edit the age.
-  Revaluation before it starts is not modelled either.
+- [x] **CH-T5 (done 2026-12-30): final-salary income starts at your retirement age, not the scheme's** (`otherPensionAge`
+  in `src/server/analytics/planning.ts`). A scheme that pays later was counted too early unless you edited the age. Each
+  account now has its scheme's age (`pension.payableAge`). Revaluation is CH-T16.
 - [x] **CH-T13 (done 2026-12-30): Tax → Allowances takes contributions with no relief off threshold income.** `pensionTaperIncome` in
   `src/server/analytics/allowances.ts` took off all that is paid by relief at source. Only what has relief counts (at
   most the higher of £3,600 and earnings), as Planning does, so a taper could be missed on low pay with high dividends.
@@ -78,6 +78,10 @@ None.
 - [ ] **CH-T15: rent, self-employment, benefit and Gift Aid figures for overlapping days are added up** (after #171). £12,000
   for the year and £3,000 for a quarter of it count as £15,000, on the return and in Tax documents: the quarter may be
   part of the year or other money. Resume when: a rule can tell the two apart, or say so for you to check.
+
+- [ ] **CH-T16: a final-salary pension's own revaluation and increases are not modelled** (after CH-T5). Planning has its
+  income rise with inflation before and after it starts; a scheme may cap that or not raise it at all. Resume when:
+  the owner wants each scheme's rule kept on its account.
 
 ## Recently completed
 

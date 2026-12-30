@@ -75,7 +75,7 @@ data/
 | `spaces` | string[]? | Spaces (or pots) inside it whose money its statements count in the balance: moves to and from them are left out of imports ([INGESTION.md](INGESTION.md), "Moves inside an account") |
 | `balanceMode` | `ledger` \| `market`? | overrides the type default (see ARCHITECTURE.md) |
 | `includeInNetWorth` | boolean | the estate value includes it |
-| `flexibleIsa`, `interestRate`, `maturesOn`, `pension{employer,method}`, `notes`, `attributes` | optional | |
+| `flexibleIsa`, `interestRate`, `maturesOn`, `pension{employer,method,payableAge}`, `notes`, `attributes` | optional | `pension.payableAge`: the age a final-salary pension's scheme pays it from, a whole number from 50 to 100. Absent: not said, and Planning starts it at your retirement age |
 | `continues` | `{accountId, from}`? | the account this one carries on from, from that day: a product change under one account number (a fixed rate maturing into easy access). A statement that runs across the day is split between the two ([INGESTION.md](INGESTION.md), "Linked accounts"). Only between two accounts on one side (both yours, or both one company's) |
 | `companyId` | slug? | → companies.json. A company's own account (its bank account, its card), not yours: its money is the company's. Absent: yours |
 | `ownershipShare` | number? | how much of a joint account is yours: more than 0, at most 1 (`0.5` for half). Absent: all of it |

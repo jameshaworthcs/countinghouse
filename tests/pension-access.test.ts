@@ -9,7 +9,7 @@ const ON = '2026-12-23';
 /** £20,000 a year from a pension alone, with no growth, inflation or other money. */
 const plan = (x: Partial<DrawdownInputs>): DrawdownInputs => ({
   age: 54, retireAge: 56, toAge: 60, spending: 20_000, cash: 0, isa: 0, lisa: 0, gia: 0, giaCost: 0, pension: 600_000,
-  payCash: 0, payIsa: 0, payLisa: 0, payGia: 0, payPension: 0, giaYield: 0, statePension: 0, otherPension: 0, otherPensionAge: 65,
+  payCash: 0, payIsa: 0, payLisa: 0, payGia: 0, payPension: 0, giaYield: 0, statePension: 0, schemePensions: [], otherPension: 0, otherPensionAge: 65,
   lumpSumTaken: 0, order: 'basic-band', taxFree: 'each-withdrawal', bands: 'inflation', scottish: false, expectedReturn: 0,
   returnUncertainty: 0, volatility: 0, fee: 0, cashRate: 0, inflation: 0, contributionGrowth: 0, statePensionGrowth: 0, ...x,
 });

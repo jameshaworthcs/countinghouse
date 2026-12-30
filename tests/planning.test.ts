@@ -472,7 +472,7 @@ const plan = (x: Partial<DrawdownInputs> = {}): DrawdownInputs => ({
   age: 50, retireAge: 55, toAge: 95, spending: 32_000,
   cash: 40_000, isa: 180_000, lisa: 15_000, gia: 60_000, giaCost: 35_000, pension: 420_000,
   payCash: 0, payIsa: 400, payLisa: 0, payGia: 0, payPension: 900,
-  giaYield: 0.02, statePension: 12_547.6, otherPension: 0, otherPensionAge: 65, lumpSumTaken: 0,
+  giaYield: 0.02, statePension: 12_547.6, schemePensions: [], otherPension: 0, otherPensionAge: 65, lumpSumTaken: 0,
   order: 'basic-band', taxFree: 'each-withdrawal', bands: 'inflation', scottish: false,
   expectedReturn: 0.055, returnUncertainty: 0, volatility: 0.12, fee: 0.004, cashRate: 0.03, inflation: 0.02, contributionGrowth: 0.03, statePensionGrowth: 0.03,
   ...x,

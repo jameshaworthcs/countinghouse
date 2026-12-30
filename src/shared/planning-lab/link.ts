@@ -7,7 +7,8 @@
 
 import { isISODate, type ISODate } from '../dates';
 import { DEBT_KINDS, type Debt, type DebtInputs, type DebtKind } from './debt';
-import { DRAW_ORDERS, TAX_FREE_STYLES, type DrawdownInputs } from './drawdown';
+import { PAYABLE_AGE } from '../enums';
+import { DRAW_ORDERS, TAX_FREE_STYLES, type DrawdownInputs, type SchemePension } from './drawdown';
 import type { LisaInputs } from './lisa';
 import { CARRY_YEARS, inTaxYear, PENSION_METHODS, PLANNING_TAX_YEARS, STUDENT_LOAN_CHOICES, withOtherCarry, type TaxInputs } from './tax';
 
@@ -118,6 +119,24 @@ const debtList: Field<Debt[]> = {
   },
 };
 
+const SCHEME_NAME = 'Final-salary pension';
+/** More schemes than this in an address are left out. */
+const MAX_SCHEMES = 12;
+/** "7250_60~4600_65": what each final-salary pension pays a year, and from what age. Never its name, as with debts. */
+const schemeList: Field<SchemePension[]> = {
+  param: 'dbs',
+  write: (v) => v.map((p) => `${tidy(p.annual, 2)}_${p.age}`).join('~') || 'none',
+  read: (t) => {
+    if (t === 'none') return [];
+    const list = t.split('~').slice(0, MAX_SCHEMES).map((part) => {
+      const [annual, age, ...rest] = part.split('_');
+      const [a, from] = [number(annual ?? '', 0, MAX_AMOUNT), number(age ?? '', PAYABLE_AGE.min, PAYABLE_AGE.max)];
+      return a === undefined || from === undefined || !Number.isInteger(from) || rest.length ? undefined : { name: '', annual: Math.round(a * 100) / 100, age: from };
+    });
+    return list.every((p) => p !== undefined) ? list : undefined;
+  },
+};
+
 type Spec<T> = { [K in keyof T]-?: Field<T[K]> };
 
 const TAX: Spec<TaxInputs> = {
@@ -160,8 +179,9 @@ const DRAWDOWN: Spec<DrawdownInputs> = {
   payPension: money('ppot'),
   giaYield: rate('yield', 0, 0.2),
   statePension: money('sp'),
+  schemePensions: schemeList,
   otherPension: money('db'),
-  otherPensionAge: whole('dbage', 50, 100),
+  otherPensionAge: whole('dbage', PAYABLE_AGE.min, PAYABLE_AGE.max),
   lumpSumTaken: money('lsa'),
   order: oneOf('order', DRAW_ORDERS),
   taxFree: oneOf('tfc', TAX_FREE_STYLES),
@@ -226,6 +246,8 @@ export function encodeScenario<T extends PlanningTab>(tab: T, inputs: PlanningIn
     const was = key === 'taxYear' ? from : start;
     if (!was || f.write(was[key as keyof PlanningInputs[T]]) !== text) out.set(f.param, text);
   }
+  // Other pensions' total is never sent without the schemes: alone, it is an older address's total of them all.
+  if (out.has(DRAWDOWN.otherPension.param) && tab === 'drawdown') out.set(schemeList.param, schemeList.write((inputs as DrawdownInputs).schemePensions));
   return out;
 }
 
@@ -243,6 +265,14 @@ export function decodeScenario<T extends PlanningTab>(tab: T, params: URLSearchP
     // An address that says what other years left says it of all of them: one it does not name left nothing.
     const others = TAX.otherCarryForward.read(params.get(TAX.otherCarryForward.param) ?? '');
     if (others) return withOtherCarry(i, (year) => others[year] ?? 0, defaults as TaxInputs) as PlanningInputs[T];
+  }
+  if (tab === 'drawdown') {
+    const [i, own] = [out as DrawdownInputs, (defaults as DrawdownInputs).schemePensions];
+    // An address made before schemes had ages of their own gives one total for them all. It has to be one that can
+    // be read: a total that is not an amount is ignored, and schemes that cannot be read are not added to a total.
+    const says = (f: Field<unknown>) => f.read(params.get(f.param) ?? '') !== undefined;
+    if (says(DRAWDOWN.otherPension) && !says(schemeList)) i.schemePensions = [];
+    i.schemePensions = i.schemePensions.map((p, n) => (p.name ? p : { ...p, name: own[n]?.name ?? SCHEME_NAME }));
   }
   if (tab === 'debt') {
     const own = (defaults as DebtInputs).debts;

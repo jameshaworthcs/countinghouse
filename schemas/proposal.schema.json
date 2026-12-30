@@ -4368,6 +4368,11 @@
                       "net_pay",
                       "salary_sacrifice"
                     ]
+                  },
+                  "payableAge": {
+                    "type": "integer",
+                    "minimum": 50,
+                    "maximum": 100
                   }
                 }
               },

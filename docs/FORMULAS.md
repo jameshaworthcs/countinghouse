@@ -522,6 +522,8 @@ within 5%, percentiles within 3–6%.
   its `pension_income_forecast` figure. A statement of £8,400 a year and no transfer value counts £8,400.
   A yearly income you typed comes before a document's of the same day: £8,500 typed beside a forecast of
   £8,000 is £8,500 (`yearlyIncomes`; a State Pension's too).
+  - The age its scheme pays from is yours to add on the account (`pension.payableAge`). The total here is a
+    year's once all are paid; Planning's drawdown starts each at its own age (§23).
 - Tax-free cash: 25% of each pot, up to the Lump Sum Allowance (UK tables).
 
 ## 8. The cost of charges
@@ -4324,7 +4326,9 @@ Your own accounts only; a company's never reach it (`tests/company-scope.test.ts
 - **Drawdown:** balances by wrapper today; what is paid in and spent, the last 12 covered months (else the
   last 3) (§3); the return, its range, volatility and charges, those of your market and pension accounts
   as one portfolio (§4), with a cash ISA in it at its interest and no volatility. With nothing invested,
-  the general assumptions. The State Pension, the day it starts and final-salary income are §7's. The yield of general
+  the general assumptions. The State Pension, the day it starts and final-salary income are §7's. Each
+  final-salary pension starts at its account's `payableAge`; those with none start together at your retirement age
+  in Settings (from 50 to 100), and a note names them. The yield of general
   investments is the dividends those accounts paid in the last tax year (§11, on their own rows or on a
   document about them) ÷ their value today, never under 0 or over 20%. Dividends paid into other accounts, such
   as your own company's, are not in it: £2,000 from £100,000 of investments beside £30,000 from a company is 2%.
@@ -4419,12 +4423,16 @@ charges and i the interest on cash:
 
 - **While you work:** each wrapper V ← V·G + c·(1+γ_c)^t·Σ_{k=1…12} G^(k/12), c the monthly payment. A
   Lifetime ISA's payments stop at 50 and have the bonus added, within the year's limit. Pay, tax on it and
-  a State Pension drawn early are not counted.
+  a State Pension or other pension paid before you stop are not counted.
 - **Each retired year,** at its start, spending S·(1+π)^t is met in this order until it is covered:
   1. the State Pension, SP·(1+g_sp)^t for the part of the year it is paid, and any other pension. It is
      paid from the day §7 gives, HMRC's forecast before the timetable; at an age that is not yours, or with
      no date of birth in Settings, from the timetable's. A forecast of 1 March 2063 for someone born on
-     1 March 1990 pays nothing at 68 to 72, when the timetable alone would pay from 1 March 2058;
+     1 March 1990 pays nothing at 68 to 72, when the timetable alone would pay from 1 March 2058.
+     Other pensions are Σ Pₙ·(1+π)^t over those whose age you have reached as the year begins, each final-salary
+     pension at its scheme's age: £7,250 a year from 60 and £4,600 from 65, for someone who stopped at 58, is
+     nothing at 58 and 59, £7,250 at 60 to 64 and £11,850 from 65, in today's money. So a scheme's income is
+     taken to rise with inflation before it starts as after; its own revaluation and increases are not modelled;
   2. the steps of the order chosen (below); each is drawn only as far as it is needed, so that what is
      drawn less the year's tax is the spending.
 - **Savings steps:** general investments up to the gain the year's capital gains exemption covers, cash, the

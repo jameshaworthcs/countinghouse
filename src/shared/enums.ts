@@ -5,6 +5,9 @@
 
 // ─── The data format's lists (shared/schema.ts) ───────────────────────────────────────────────────────────────────
 
+/** The ages a final-salary pension can be set to be paid from (`pension.payableAge` on its account, and in Planning). */
+export const PAYABLE_AGE = { min: 50, max: 100 } as const;
+
 /**
  * The source fields another document can fill in on a recorded payment when they are empty
  * (shared/detail.ts). Never the date, amount or description: those are what the payment was
