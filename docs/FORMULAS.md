@@ -4436,7 +4436,9 @@ worked-out sales already come to (by more than £1): those stay counted, and `pl
 exempt amount, or out of sight of what HMRC must be told. The accounts are added
 up: a figure for one never touches another's. A share sold on one day from two of them is shared between them by units. A figure that says
 nothing of which account it is of is counted only when there are no trades to have it already, and is said. All of a share sold on one day is one disposal
-for box 23, a sale you gave with its own cost among them. A platform's figure has no days of its own: in 2024/25 it is taxed as if made
+for box 23, a sale you gave with its own cost among them. Add the results of those sales before
+putting the day's gain in box 26 or its loss in box 27. The working shows each sale's signed
+contribution to that box. A platform's figure has no days of its own: in 2024/25 it is taxed as if made
 from 30 October. An ISA's or a pension's figures are left out.
 
 **A year** (`cgtYearTax`), with `G` its gains, `L` its losses, `A` the exempt amount and `B` earlier years' losses:
