@@ -3784,10 +3784,11 @@ out. A due day before the rates covered (1 April 2025) is shown without figures.
 28 February begin on 1 March, after a leap year too, here and for each scheme's limits: `yearTo`): −Σ
 *n* on income codes at the standard, reduced or zero rate, −Σ income postings with no VAT treatment
 (counted as taxable: nothing says they are exempt or outside the scope), and Σ *n* of reverse charges
-(services received from abroad count, Notice 700 para 5.4); not exempt sales, interest
+(services received from abroad count at the same tax point as on the return, `reverseChargeTaxPoint`,
+VAT Notice 741A para 5.7 and VAT Regulations 1995 reg 82). Leave out exempt sales, interest
 (`interest-receivable`, exempt whatever a coding says), sales outside the scope or supplied outside the
-UK, nor `disposals` (supplies of the business's capital assets, VATA 1994 Sch 1 para 1(7)). The law
-counts supplies by their tax point (Sch 1 para 1); the books count them by the day paid, so sales on
+UK, and `disposals` (supplies of the business's capital assets, VATA 1994 Sch 1 para 1(7)). The law
+counts supplies by their tax point (Sch 1 para 1); the books count sales by posting date, so sales on
 credit not yet paid are missing and, for a company not registered, the figure can be too low: the panel
 says so. Set against the registration and deregistration thresholds in force on the day (£90,000 and
 £88,000 from 1 April 2024). The deregistration test looks ahead (Sch 1 para 4: supplies in the year

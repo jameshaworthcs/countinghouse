@@ -458,6 +458,21 @@ describe('the registration thresholds', () => {
     expect(vatThresholdsOn('2011-04-01')).toMatchObject({ registration: 73_000 });
   });
 
+  it('counts reverse charges in rolling turnover at the tax point, even when paid later', () => {
+    const company = companyOf();
+    delete company.books!.vat;
+    const src = memory([
+      bank('2024-08-01', 87_000, 'SALE', coded('turnover')),
+      bank('2024-10-03', -6_000, 'CLOUD SERVICES', coded('software-hosting', { vat: { amount: -1_200, treatment: 'reverse-charge' }, covers: { from: '2024-09-01', to: '2024-09-30' } })),
+    ], { company });
+    // September's service takes the company over £90,000 in September (reg 82), not October.
+    const t = vatOn(src, '2024-11-01').threshold;
+    expect(t.months.slice(-3).map((m) => m.taxable)).toEqual([8_700_000, 9_300_000, 9_300_000]);
+    expect(t.cash.turnover).toBe(8_700_000);
+    // It drops out a year after the service ended, even though payment is still inside the window.
+    expect(vatOn(src, '2025-09-30').threshold.parts.reverseCharge).toBe(0);
+  });
+
   it('count taxable sales, untreated sales and the reverse charge, but not exempt, outside the scope or capital assets', () => {
     const rows = [
       bank('2024-07-05', 1200, 'SALE', coded('turnover', { vat: std(200) })),
