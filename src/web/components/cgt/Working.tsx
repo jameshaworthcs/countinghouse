@@ -94,7 +94,7 @@ function Losses({ title, list }: { title: string; list: CgtLossView[] }) {
         {list.map((l) => (
           <li key={`${l.taxYear}-${l.basis}`} className="flex justify-between gap-3 text-ink-2">
             <span className="min-w-0">
-              {l.taxYear} <span className="text-ink-3">{l.basis === 'stated' ? 'the loss you gave' : 'from your trades'}</span>
+              {l.taxYear} <span className="text-ink-3">{l.basis === 'stated' ? 'the loss you gave' : 'from your records'}</span>
             </span>
             <Money value={l.amount} />
           </li>

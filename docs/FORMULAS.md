@@ -2486,7 +2486,7 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   sales (`cgt.json`) or give all five boxes yourself.
 
   Box 45 is the losses brought forward that bring boxes 26 and 27 down to the exempt amount, and box 47 what is left of
-  them with this year's own; to check while any rests on your trades alone, as HMRC counts only losses it was told of.
+  them with this year's own; to check while any rests on your records alone, as HMRC counts only losses it was told of.
   Each box carries the disposals behind it, with the shares each was matched with, their cost and the rates used. Your own
   figure stands over any of them. When you gave income a fund kept (`cgt.json`), a question asks whether it is in the
   income boxes: it adds to the cost only because it is taxed as income.
@@ -4498,7 +4498,9 @@ from 30 October. An ISA's or a pension's figures are left out.
 - 2024/25: what comes off goes against gains from 30 October first (24% against 20%), and the band to gains before it first (it saves 10
   points there and 6 after): the least tax there is, checked against every other split. Box 51 = that less the same taxable gains at the first rates.
 - Losses carry year to year (`carryLosses`): what you gave for a year stands for what its trades show, and is used first.
-  A year whose return has your own gains and losses goes by those.
+  Include years with only a platform statement or a figure entered on SA108, even without recorded trades.
+  Entries in boxes 26 and 27 take precedence over the corresponding gains and losses from records.
+  A loss worked out from these figures still needs confirmation that HMRC was told of it.
 
 The return's own tax (§20) is on the boxes in whole pounds, gains down and losses up, so it can be a little under this.
 
