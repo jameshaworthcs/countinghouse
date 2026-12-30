@@ -260,6 +260,28 @@ describe('what your records do not have', () => {
     expect(cgtYear(store, ty, NOW)).toMatchObject({ basis: 'part', gainsMinor: 850_000, problems: [{ code: 'unread-trade', effect: 'check' }] });
   });
 
+  it('counts a dated copy of a platform statement once in the gains and losses on SA108', async () => {
+    const annual = { accountId: 'broker', periodStart: ty.start, periodEnd: ty.end };
+    const dated = { ...annual, taxYear: undefined };
+    await store.addFigures([
+      fig('capital_gain', 8_000, annual), fig('capital_gain', 8_000, dated),
+      fig('capital_loss', 1_000, dated), fig('capital_loss', 1_000, annual),
+    ], 'test');
+    expect(boxes('26', '27')).toEqual([8_000, 1_000]);
+    expect(view().summary).toMatchObject({ gains: 8_000, losses: 1_000 });
+  });
+
+  it('keeps equal amounts on different accounts and keeps a loss separate from a gain', async () => {
+    await store.setAccounts([acct('broker', 'gia'), acct('second', 'gia')]);
+    const dated = { date: ty.end, taxYear: undefined, label: 'Annual result' };
+    await store.addFigures([
+      fig('capital_gain', 4_000, { ...dated, accountId: 'broker' }),
+      fig('capital_gain', 4_000, { ...dated, accountId: 'second' }),
+      fig('capital_loss', 4_000, { ...dated, accountId: 'broker' }),
+    ], 'test');
+    expect(boxes('26', '27')).toEqual([8_000, 4_000]);
+  });
+
   it('a platform’s own figure is only beside sales that are all worked out, and one that is not the same is said', async () => {
     await deals(deal('broker', '2024-05-01', 'buy', 100, 1_000), deal('broker', '2025-06-02', 'sell', 100, 9_000));
     await store.addFigures([fig('capital_gain', 8_000.6, { accountId: 'broker' })], 'test');

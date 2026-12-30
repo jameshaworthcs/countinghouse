@@ -54,6 +54,7 @@ import { AccountRecords, type Days, type HoldingGap, type Settled } from './cgt-
 import { atRate, figureAccount, fxBookOf, myFigureGbp, mySumGbp, type FxBook } from './fx';
 import { brokenFrom, PRICE_RULES, PriceBook } from './prices';
 import { matchInstrument } from './research';
+import { figuresOnce } from './sources';
 
 const day = (d: ISODate) => formatDate(d, { year: true });
 const inYear = (d: ISODate, ty: TaxYear) => d >= ty.start && d <= ty.end;
@@ -745,8 +746,11 @@ function taxablePlatformFigure(store: Store, f: Figure): boolean {
 }
 
 /** The capital gains and losses a platform's documents give for a year. */
-export const platformGains = (store: Store, ty: TaxYear): Figure[] =>
-  store.figures.filter((f) => (f.taxYear === ty.label || (f.periodStart === ty.start && f.periodEnd === ty.end) || (!f.taxYear && inYear(f.periodEnd ?? f.date ?? '', ty))) && taxablePlatformFigure(store, f));
+export const platformGains = (store: Store, ty: TaxYear): Figure[] => {
+  // Exclude sheltered accounts before comparing copies, and compare gains and losses separately.
+  const taxable = { figures: store.figures.filter((f) => taxablePlatformFigure(store, f)), employments: store.employments };
+  return [...figuresOnce(taxable, ty, 'capital_gain'), ...figuresOnce(taxable, ty, 'capital_loss')];
+};
 
 const soldOf = (store: Store, figures: readonly Figure[], kind: 'capital_gain' | 'capital_loss') => figures.reduce((s, f) => (f.kind === kind ? s + Math.abs(myFigureGbp(store, f)) : s), 0);
 
