@@ -10,15 +10,16 @@ import { diffDays, formatDate, formatSpan, today, type ISODate } from '../../sha
 import { formatMoney, fromMinor, subMoney, toMinor } from '../../shared/money';
 import { notCountedAmounts, notCountedText } from '../../shared/not-counted';
 import { withShareText } from '../../shared/ownership';
-import type { Figure, FigureKind, HmrcRecord, SaStatus } from '../../shared/schema';
+import type { Figure, HmrcRecord, SaStatus } from '../../shared/schema';
 import { parseTaxYear, personalSavingsAllowance, saDeadlines, taxYearOf, taxYearParams, untaxedIncomeNoticeBy, type SaDeadline, type TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
-import { allowances, dividendsOf, giftAid, incomeRecords, interestOf, pensionTotals, reliefAtSource, unplacedText, type Unplaced } from './allowances';
+import { allowances, dividendsOf, incomeRecords, interestOf, pensionTotals, reliefAtSource, unplacedText, type Unplaced } from './allowances';
 import type { BalanceEngine } from './balances';
 import { cgtLossBoxes, cgtYear, disposalTraces } from './cgt';
 import { childBenefitOf } from './child-benefit';
 import { mySumFiguresGbp, mySumGbp, myRowPounds, rowPounds, sumFiguresGbp, sumGbp } from './fx';
-import { employerYears, jobSlug, type PaySource } from './sources';
+import { giftAidOnce } from './gift-aid';
+import { employerYears, figuresOnce, jobSlug, type PaySource } from './sources';
 import { jobStartedOn } from './pay';
 import { rateKey, ratesOf, rateText, taxCurrencies } from './tax-currencies';
 import { taxReturn } from './taxreturn';
@@ -26,10 +27,6 @@ import { taxReturn } from './taxreturn';
 export { SA_DISCLAIMER };
 
 const inYear = (d: string | undefined, ty: TaxYear) => Boolean(d && d >= ty.start && d <= ty.end);
-
-function figuresOf(store: Store, ty: TaxYear, kind: FigureKind): Figure[] {
-  return store.figures.filter((f) => f.kind === kind && (f.taxYear === ty.label || (!f.taxYear && inYear(f.periodEnd ?? f.date, ty))));
-}
 
 function sumFigures(store: Store, list: Figure[]): number {
   return fromMinor(sumFiguresGbp(store, list));
@@ -100,7 +97,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   // What the year's figures came from, for the basis: "P60 figures", else each kind there is.
   const kinds = new Set(withPay.map((e) => (e.chosen.gross_pay!.label === 'P60' ? 'P60s' : e.chosen.gross_pay!.kind === 'yours' ? 'your own' : 'other documents')));
   const wholeYear = kinds.size === 1 && kinds.has('P60s') ? 'P60 figures' : `Figures for the whole year: ${[...kinds].sort().join(' and ')}`;
-  const bik = figuresOf(store, ty, 'benefit_in_kind');
+  const bik = figuresOnce(store, ty, 'benefit_in_kind');
   // Student loan deducted, like pay: one source per job, which can be a payslip's year to date. A payslip
   // that prints nil says nothing of a loan when you have none.
   const hasLoan = store.accounts.some((a) => a.type === 'student_loan');
@@ -248,7 +245,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   const rasAccounts = ras.accounts;
   const rasPersonalGross = ras.personalGross;
   const band = allow.taxBand.band;
-  const gift = giftAid(store, ty);
+  const gift = giftAidOnce(store, ty);
   const charityTx = gift.charity;
   const giftAided = gift.aided;
   const giftFigures = gift.figures;
@@ -317,7 +314,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
     });
   }
   const side = store.transactions().filter((t) => inYear(t.date, ty) && t.category === 'side-income' && t.amount > 0 && !movesDirectorLoan(t, store));
-  const sideFigures = figuresOf(store, ty, 'self_employment_income');
+  const sideFigures = figuresOnce(store, ty, 'self_employment_income');
   const sideTotal = fromMinor(sumGbp(store, side) + sumFiguresGbp(store, sideFigures));
   const sideLeft = isLeft((id) => id === 'side-income');
   if (sideTotal > 0 || sideLeft) {
@@ -341,7 +338,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
     if (sideTotal > params.tradingAllowance) mayNeedToFile.push({ reason: `Self-employment income over £${params.tradingAllowance.toLocaleString('en-GB')}`, detail: `${formatMoney(sideTotal)} of side income this tax year. Sole traders earning more than this must send a return.`, requiresNotice: true });
   }
   // Rent: the property allowance is on all of it, so on what the year's documents come to together.
-  const rents = figuresOf(store, ty, 'rental_income');
+  const rents = figuresOnce(store, ty, 'rental_income');
   if (rents.length) {
     const rent = sumFigures(store, rents);
     const allowance = formatMoney(params.propertyAllowance, { decimals: 0 });

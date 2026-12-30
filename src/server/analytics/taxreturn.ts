@@ -19,13 +19,14 @@ import type { Figure, ReturnEntry, Transaction } from '../../shared/schema';
 import { computeTax, planLabel, type ForeignSource, type StudentLoanPlan, type TaxCalcInput } from '../../shared/taxcalc';
 import { childBenefitWeeks, codingOutLimit, formTaxYear, parseTaxYear, saDeadlines, taxYear as makeTaxYear, taxYearParams, type TaxYear } from '../../shared/uk';
 import type { Store } from '../store';
-import { allowances, dividendsOf, giftAid, interestBox, interestOf, pensionTotals, reliefAtSource, unplacedText } from './allowances';
+import { allowances, dividendsOf, interestBox, interestOf, pensionTotals, reliefAtSource, unplacedText } from './allowances';
 import type { BalanceEngine } from './balances';
 import { cgtLossBoxes, cgtYear, disposalTraces, MISSING_SALE_PROBLEMS, PLATFORM_GAINS, platformGains, PROCEEDS_PROBLEMS } from './cgt';
 import { countryCode, dividendBoxes, foreignDividends } from './foreign-dividends';
 import { figureAccount, myFigureGbp, myRowPounds, mySumFiguresGbp, mySumGbp, rowPounds, sumFiguresGbp, sumGbp, unconverted } from './fx';
 import { childBenefitOf } from './child-benefit';
-import { benefitsIn, employerYears, figureInYear, jobEntries, jobSlug, payerKey, type EmployerYear, type PaySource } from './sources';
+import { giftAidOnce } from './gift-aid';
+import { benefitsIn, employerYears, figuresOnce, jobEntries, jobSlug, payerKey, type EmployerYear, type PaySource } from './sources';
 import { ownerStatusOf } from './selfassessment';
 import { leftOutText, notInBox, rateKey, ratesOf, rateText, taxCurrencies } from './tax-currencies';
 
@@ -416,7 +417,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     notes: hasRas ? ['Contributions from your employer, or taken from pay before tax, do not go here.'] : [],
     editable: true,
   });
-  const gift = giftAid(store, ty);
+  const gift = giftAidOnce(store, ty);
   const untagged = gift.charity.length - gift.aided.length;
   const giftQ = ask(Q.giftAid, 'Did you make Gift Aid donations in the year (or want to treat some made after 5 April as made in it)?', {
     coverage: 'figures',
@@ -625,7 +626,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
 
   // ─── Areas Counting House does not prepare ───────────────────────────────────────────────────
   const side = store.transactions().filter((t) => inYear(t.date, ty) && t.category === 'side-income' && t.amount > 0 && !movesDirectorLoan(t, store));
-  const sideFigures = store.figures.filter((f) => f.kind === 'self_employment_income' && figureInYear(f, ty));
+  const sideFigures = figuresOnce(store, ty, 'self_employment_income');
   const sideTotal = fromMinor(sumGbp(store, side) + sumFiguresGbp(store, sideFigures));
   const sideLeft = unconverted(store, side, sideFigures);
   ask(Q.selfEmployment, 'Did you do any work for yourself in the year (freelancing, a side business, selling things you made or bought to sell), however small?', {
@@ -635,7 +636,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   });
   // Rent up to the property allowance is no Yes to a question about more than it. Nor is it a No: a document can
   // give what was left after costs, or one of several lets.
-  const rents = store.figures.filter((f) => f.kind === 'rental_income' && figureInYear(f, ty));
+  const rents = figuresOnce(store, ty, 'rental_income');
   const rent = fromMinor(sumFiguresGbp(store, rents));
   const rentLeft = unconverted(store, [], rents);
   const allowance = formatMoney(params.propertyAllowance, { decimals: 0 });

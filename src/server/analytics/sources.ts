@@ -341,7 +341,8 @@ export function employerYears(store: Store, ty: TaxYear, kinds: readonly PayKind
   const together = benefits.length ? new Employers([...unlinked.map((x) => x.who), ...benefits.filter((f) => !f.employmentId)]) : undefined;
   for (const f of benefits) {
     const root = together!.keyOf(f);
-    const ref = together!.referenceOf(root);
+    // Its own reference first: two jobs under one name are one employer here, which has the first one's.
+    const ref = payeReference(f.payerReference) ?? together!.referenceOf(root);
     const only = (list: EmployerYear[]) => (list.length === 1 ? list[0] : undefined);
     const jobs = out.filter((y) => y.employmentId && !(ref && y.payeReference && y.payeReference !== ref));
     const paid = new Set(root ? unlinked.filter((x) => together!.keyOf(x.who) === root).map((x) => x.key) : []);
@@ -356,8 +357,52 @@ export function employerYears(store: Store, ty: TaxYear, kinds: readonly PayKind
   return out.sort((a, b) => a.payer.localeCompare(b.payer));
 }
 
+/** Why a copy is in no total, as Settings → Tax documents says it. */
+export const SAYS_AGAIN = 'Looks like a copy of another figure here, so it is not in the total. Delete it if it is one.';
+/** Kinds a statement gives as one amount for its days, so one for days inside another's is part of it. */
+const RUNNING: ReadonlySet<FigureKind> = new Set(['interest_paid', 'interest_tax_deducted', 'dividends_paid', 'pension_contribution_employee', 'pension_contribution_employer', 'pension_tax_relief']);
+
+/**
+ * Of a year's figures of one kind, those that name no tax year and say again what another does, and why: the
+ * same amount from the same payer or account for the same days, or a statement for days that are in another's.
+ * One that is not a statement is a copy only with the same label: two benefits can be of one amount. Two jobs
+ * or PAYE references are two payers, whatever their names.
+ */
+export function repeats(figures: readonly Figure[], ty: TaxYear): Map<Figure, string> {
+  const out = new Map<Figure, string>();
+  const last = (f: Figure) => f.periodEnd ?? f.date;
+  const whole = (f: Figure) => !last(f);
+  const spans = (f: Figure) => whole(f) || Boolean(f.periodStart && f.periodEnd && f.periodStart < f.periodEnd);
+  const from = (f: Figure) => (whole(f) ? ty.start : (f.periodStart ?? last(f)!));
+  const to = (f: Figure) => last(f) ?? ty.end;
+  // Two jobs can be under one name: figures that name different ones, or give different references, are never one.
+  const refOf = (f: Figure) => payeReference(f.payerReference) ?? f.payerReference?.trim().toUpperCase();
+  const differ = (a: string | undefined, b: string | undefined) => Boolean(a && b && a !== b);
+  const sameWho = (a: Figure, b: Figure) =>
+    !differ(a.employmentId, b.employmentId) &&
+    !differ(refOf(a), refOf(b)) &&
+    (a.accountId && b.accountId ? a.accountId === b.accountId : Boolean(payerKey(a.payer)) && payerKey(a.payer) === payerKey(b.payer));
+  const isCopy = (a: Figure, b: Figure) => a.currency === b.currency && a.amount === b.amount && (whole(b) || to(a) === to(b)) && (from(a) === from(b) || !spans(a) || !spans(b)) && (RUNNING.has(a.kind) || payerKey(a.label) === payerKey(b.label));
+  const kept = figures.filter((f) => f.taxYear);
+  // The one that reaches furthest first: of a year so far given twice, it has the other in it.
+  for (const f of figures.filter((x) => !x.taxYear).sort((a, b) => to(b).localeCompare(to(a)) || from(a).localeCompare(from(b)))) {
+    const its = kept.filter((o) => sameWho(f, o));
+    if (its.some((o) => isCopy(f, o))) out.set(f, SAYS_AGAIN);
+    else if (RUNNING.has(f.kind) && spans(f) && its.some((o) => spans(o) && from(f) <= to(o) && from(o) <= to(f))) out.set(f, 'Not in the total: its days are also in another figure’s here.');
+    else kept.push(f);
+  }
+  return out;
+}
+
+/** The year's figures of a kind, each once: without the dated copies that Settings → Tax documents leaves out of its total. */
+export function figuresOnce(store: Pick<Store, 'figures'>, ty: TaxYear, kind: FigureKind): Figure[] {
+  const figures = store.figures.filter((f) => f.kind === kind && figureInYear(f, ty));
+  const copies = repeats(figures, ty);
+  return figures.filter((f) => !copies.has(f));
+}
+
 /** The year's benefits in kind, whoever gave them. */
-export const benefitsIn = (store: Pick<Store, 'figures'>, ty: TaxYear): Figure[] => store.figures.filter((f) => f.kind === 'benefit_in_kind' && figureInYear(f, ty));
+export const benefitsIn = (store: Pick<Store, 'figures'>, ty: TaxYear): Figure[] => figuresOnce(store, ty, 'benefit_in_kind');
 
 /**
  * Each employer's pay (or tax, or another payroll figure) for a tax year, from the one source that
