@@ -238,6 +238,7 @@ export default function Projections() {
               ]}
               table={{
                 columns: ['Date', ...p.series.flatMap((s) => [`${s.label} (median)`, '10th percentile', '90th percentile'])],
+                sortValues: (p.series[0]?.points ?? []).map((pt) => [pt.date]),
                 rows: (p.series[0]?.points ?? []).map((pt, i) => [formatDate(pt.date), ...p.series.flatMap((s) => [money(s.points[i]?.total ?? null, { decimals: 0 }), money(s.points[i]?.band.p10 ?? null, { decimals: 0 }), money(s.points[i]?.band.p90 ?? null, { decimals: 0 })])]),
               }}
             >
