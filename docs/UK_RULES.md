@@ -1248,6 +1248,11 @@ Until then the year is still open: Settings → Data health lists the days no do
 to the start of the oldest open year, since its figures can still change what you send.
 Overpayment relief can be claimed for 4 years after the year ends; the app does not use that.
 
+**Savings interest** (`savingsReturnThreshold` in `src/shared/uk.ts`). Over £10,000 of
+interest outside tax-free accounts, before allowances, needs a Self Assessment return.
+At or below that amount, HMRC usually collects any tax through a tax code or Simple
+Assessment. See [How you pay tax on savings interest](https://www.gov.uk/apply-tax-free-interest-on-savings/how-you-pay-tax-on-savings-interest).
+
 **Dividends over the allowance** (`dividendsReturnThreshold`, `untaxedIncomeNoticeBy` in
 `src/shared/uk.ts`):
 

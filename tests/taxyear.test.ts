@@ -578,6 +578,20 @@ describe('Self Assessment: what you told the app, and the alerts it drives', () 
     expect(alertsOn('2027-01-20')).toMatchObject([{ id: 'sa-file-2025-26' }]);
   });
 
+  it.each([10_000, 10_000.01])('checks £%s of savings interest against the filing limit before allowances', async (amount) => {
+    await store.addTransactions([{ id: transactionId('bank', '2025-12-31', amount, 'INTEREST', 0), accountId: 'bank', date: '2025-12-31', amount, currency: 'GBP', description: 'INTEREST', category: 'interest', categorisedBy: 'user', source: {} }], 't');
+    const alerts = alertsOn('2026-09-25');
+    if (amount === 10_000) {
+      expect(alerts).toEqual([]);
+      return;
+    }
+    expect(alerts).toMatchObject([{ id: 'sa-register-2025-26' }]);
+    expect(alerts[0]!.detail).toContain('£10,000.01');
+    expect(alerts[0]!.detail).toContain('Self Assessment return');
+    await tell({ sendsReturns: true });
+    expect(alertsOn('2026-09-25')).toEqual([]);
+  });
+
   it('a hint HMRC usually sorts out itself (interest over the savings allowance) raises no alert', async () => {
     await store.addTransactions([{ id: transactionId('bank', '2025-12-31', 3000, 'INTEREST', 0), accountId: 'bank', date: '2025-12-31', amount: 3000, currency: 'GBP', description: 'INTEREST', category: 'interest', categorisedBy: 'user', source: {} }], 't');
     const sa = selfAssessment(store, '2025/26');

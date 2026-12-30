@@ -420,7 +420,14 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   if (other.length) sections.push({ id: 'other', title: 'Other income and charges', description: 'Only shown when something in your data suggests it applies.', items: other });
 
   // ── Do you need to file? (hints only; gov.uk/check-if-you-need-tax-return is the authority) ──
-  if (allow.savings.interest > allow.savings.allowance) {
+  if (allow.savings.interest > params.savingsReturnThreshold) {
+    const threshold = formatMoney(params.savingsReturnThreshold, { decimals: 0 });
+    mayNeedToFile.push({
+      reason: `Savings interest over ${threshold}`,
+      detail: `You earned ${formatMoney(allow.savings.interest)} in savings interest. Above ${threshold} before allowances, you must report it on a Self Assessment return. If you do not usually send one, register by ${formatDate(untaxedIncomeNoticeBy(ty))}.`,
+      requiresNotice: true,
+    });
+  } else if (allow.savings.interest > allow.savings.allowance) {
     mayNeedToFile.push({
       reason: `Interest above ${taxFreeInterest}`,
       detail: 'HMRC usually collects the tax through your tax code or sends a tax calculation (simple assessment). You can also declare it on a return.',

@@ -111,6 +111,8 @@ export interface TaxYearParams {
    * can be paid through your tax code instead (HMRC must hear of them by `untaxedIncomeNoticeBy`).
    */
   dividendsReturnThreshold: number;
+  /** Savings interest above this, before allowances, means a Self Assessment return. */
+  savingsReturnThreshold: number;
   /** Full new State Pension, per week. */
   statePensionFullWeekly: number;
   /**
@@ -199,6 +201,7 @@ export const TAX_YEAR_PARAMS: ParamsRow[] = [
     rentARoomLimit: 7_500,
     cgtReportingProceeds: null,
     dividendsReturnThreshold: 10_000,
+    savingsReturnThreshold: 10_000,
     statePensionFullWeekly: 155.65,
     employeeNi: null,
     scottishBands: null,
