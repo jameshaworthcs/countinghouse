@@ -4448,6 +4448,19 @@ no crypto account and not a company's. A trade's day is the day it was made (`tr
   stands for a day up to 4 days after its own (a weekend with bank holidays beside it). One carried further, a month's
   rate among them, or one that is not published for the day at all (Settings', or a later one): worked out, and to check. This is stricter
   than the 31 days of §2: a return is to be right to the day.
+- **Gilts are left out** (`isGilt`): no gain on one is taxed and no loss on one counts (TCGA 1992 s115(1)(a), s16(2)). A sale of one
+  is in no box, no total and no limit, whether or not its row says how many units, needs nothing settled, and is listed apart.
+  A profit on a gilt strip is income instead (ITTOIA 2005 s443), and is not worked out.
+  - An instrument given the type `gilt`, by you or by research, is one before anything else is looked at. It is matched by its
+    codes, its name or any of its `aliases`. One given as a fund, ETF, trust, share, money market fund or crypto is not one.
+  - Else every row and holding of it is read, in no order. One with an ISIN that is not the UK's, or priced in anything but
+    pounds or pence, is not a gilt.
+  - It is one when a name it has gives its interest and the year it is repaid, says "Treasury", "Exchequer", "Gilt", "UKT" or
+    "UK Government", and has no word that a gilt's name does not (`GILT_WORDS`): a country, a company, a fund, a note or a bill. A shorter name
+    on another row changes nothing. With no UK ISIN, no word such as "UK" or "Gilt" and nothing that says it is priced in
+    pounds (a sale you typed), "Treasury" alone is not enough.
+  - It is also one by its London ticker (`TN28`, `T26`, `TR30`, `TG34`) in pounds, unless a name it has says otherwise.
+  - Anything else is taxed: tax that is not due can be seen and put right.
 - **A joint account's** units, gross proceeds, fees and cost are your share, each rounded on its running total, so that
   what was all sold leaves nothing.
 - **Splits**: new units ÷ old, all of a share's lots on an account and a day added up on each side, as the simplest ratio both allow
