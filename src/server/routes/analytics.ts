@@ -68,9 +68,9 @@ export function analyticsRoutes(ctx: AppContext): Hono {
     const r = sa.taxReturn;
     const lines: string[] = [];
     if (r) {
-      // The return box by box: what to enter online, on paper, and where it came from.
+      // The return box by box: the page it is printed on, what to enter online, on paper, and where it came from.
       lines.push('form,page,for,box,wording,enter online,on paper,state,basis');
-      for (const p of r.pages) for (const b of p.boxes) if (b.state !== 'blank' || b.always) lines.push([p.form, p.page, p.instance ?? '', b.box, b.label, b.entered, b.paper ?? b.entered, b.state, b.basis].map(esc).join(','));
+      for (const p of r.pages) for (const b of p.boxes) if (b.state !== 'blank' || b.always) lines.push([p.form, b.page ?? p.page, p.instance ?? '', b.box, b.label, b.entered, b.paper ?? b.entered, b.state, b.basis].map(esc).join(','));
       const c = r.calculation;
       lines.push('', 'step,amount,rate,tax');
       lines.push(['Total income', c.totalIncome, '', ''].map(String).map(esc).join(','));

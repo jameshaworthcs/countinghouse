@@ -1725,6 +1725,11 @@ payments count, and each is to check. Between that and all of them the statement
 short by is to check. Credits no voucher accounts for count as they are, and so does a voucher whose payment
 is not in your data, when it names the tax year ("Documents that name no tax year", above, has the others).
 
+Dividends are taxed before the foreign tax taken off them, and a platform pays them in after it. So where its payments
+are split by country for the return (§20, "Foreign dividends on a platform"), that tax is added to the account's line,
+which says so (`dividendsBeforeTax`): £850 paid in with £150 taken off is £1,000 against the allowance and in the band.
+A statement or a voucher counts as it says.
+
 ## 12. Paid in, growth and money-weighted return (`analytics/investments.ts`)
 
 **Paid in** (per account), the first that applies:

@@ -871,6 +871,28 @@ export function dividendsOf(store: Store, ty: TaxYear): Dividends {
   return { minor, lines, counted, left, unsure, copies: dated.copies, held, doubts };
 }
 
+/**
+ * The year's dividends as they are taxed: before the foreign tax taken off them. A platform pays them in after it, so
+ * its line has that tax added, by the split the return's boxes use (`foreignDividends`). A document's line is as it says.
+ */
+function dividendsBeforeTax(store: Store, ty: TaxYear, dividends: Dividends): Pick<Dividends, 'minor' | 'lines'> {
+  const { split, rows } = foreignDividends(store, ty, dividends);
+  /** Documents that name the share are a country's whole, as they are: the split gives them as its source. */
+  const placed = new Set(rows.flatMap((r) => r.trace.flatMap((t) => (t.ref?.type === 'figure' ? [t.ref.id] : []))));
+  let { minor } = dividends;
+  const lines = dividends.lines.map((l, i) => {
+    const { rows: paid, byPayment, document } = dividends.counted[i]!;
+    const account = l.accountId ? store.account(l.accountId) : undefined;
+    // A line that is not of payments, or whose payments are counted with their tax already, is as it is.
+    if (!account || !split.has(l) || !paid.length || byPayment || (document && placed.has(document.id))) return l;
+    const tax = applyShareMinor(paid.reduce((x, t) => x + grossOf(store, t, account).pounds, 0), account) - toMinor(l.amount);
+    if (!tax) return l;
+    minor += tax;
+    return { ...l, label: `${l.label} (with ${formatMoney(fromMinor(tax))} of tax taken off them)`, amount: fromMinor(toMinor(l.amount) + tax) };
+  });
+  return { minor, lines };
+}
+
 /** A pension account whose contributions get basic-rate relief added by the provider. */
 const reliefAtSourceAccount = (a: Account) => a.type === 'sipp' || a.type === 'personal_pension' || a.pension?.method === 'relief_at_source';
 
@@ -1693,7 +1715,7 @@ export interface InvestmentIncome {
 function investmentIncome(store: Store, ty: TaxYear, interest: ReturnType<typeof interestOf>, dividends: Dividends): InvestmentIncome {
   const entries = store.taxReturn(ty.label)?.entries ?? {};
   const box = (key: string) => given(entries, key) ?? 0;
-  const out: InvestmentIncome = { interest: { amount: fromMinor(interest.minor) }, dividends: { amount: fromMinor(dividends.minor) }, unknown: [] };
+  const out: InvestmentIncome = { interest: { amount: fromMinor(interest.minor) }, dividends: { amount: fromMinor(dividendsBeforeTax(store, ty, dividends).minor) }, unknown: [] };
   const say = (what: string, left: Records, unsure: readonly Unplaced[]) => {
     const noRate = unsure.filter((u) => u.noRate).map((u) => u.figure);
     for (const n of unconverted(store, left.rows, [...left.figures, ...noRate])) {
@@ -2172,7 +2194,7 @@ export function allowances(store: Store, label?: string, now: ISODate = today(),
   const interestConfirmed = confirmedIn(interest.needDays);
   // Dividends outside ISAs and pensions, each counted once: a voucher and the credit that paid it are one.
   const dividends = dividendsOf(store, ty);
-  const dividendsMinor = dividends.minor;
+  const { minor: dividendsMinor, lines: dividendLines } = dividendsBeforeTax(store, ty, dividends);
 
   // The band, and with it the Personal Savings Allowance, follows from the year's income.
   const taxBand = taxBandEstimate(store, ty, now, investmentIncome(store, ty, interest, dividends));
@@ -2252,7 +2274,7 @@ export function allowances(store: Store, label?: string, now: ISODate = today(),
       amount: fromMinor(dividendsMinor),
       allowance: params.dividendAllowance,
       remaining: fromMinor(Math.max(0, toMinor(params.dividendAllowance) - dividendsMinor)),
-      lines: dividends.lines,
+      lines: dividendLines,
     },
     taxBand,
     ruleNotes,
