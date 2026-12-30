@@ -550,6 +550,19 @@ describe('a return with money in dollars', () => {
   const put = async (key: string, value: unknown) => expect((await app.app.request('http://127.0.0.1/api/self-assessment/entry', { method: 'PUT', headers: { host: '127.0.0.1', 'x-finance-csrf': '1', 'content-type': 'application/json' }, body: JSON.stringify({ taxYear: '2025/26', key, value }) })).status, key).toBe(200);
   const rate = (USD: number) => store.setSettings({ ...store.settings, fx: { USD } });
 
+  it('checks the rate for tagged Gift Aid payments as well as donation certificates', async () => {
+    await store.addTransactions([usd('dollars', '2025-10-01', -800, { category: 'charity', tags: ['gift-aid'] }), usd('dollars', '2025-10-02', -50, { category: 'charity' })], 'test');
+    await put('q:gift-aid', true);
+    expect(currency()).toEqual(['currency:gift-aid:USD']);
+    expect(ret().readiness.blockers.find((b) => b.key === 'currency:gift-aid:USD')!.text).toContain('US$800.00 out');
+    await rate(0.75);
+    expect(currency()).toEqual([]);
+    expect(box('TR4:5').value).toBe(600);
+    expect(ret().readiness.blockers.map((b) => b.key)).toContain('q:exchange-rate:USD:0.75');
+    await put('TR4:5', 620);
+    expect(ret().readiness.blockers.map((b) => b.key)).not.toContain('q:exchange-rate:USD:0.75');
+  });
+
   it('pay and tax from a P60 in dollars are to check, never £0.00', async () => {
     await store.addFigures([w2('gross_pay', 50_000), w2('tax_deducted', 9000)], 'test');
     const slug = ret().pages.find((p) => p.id === 'SA102')!.keyPrefix;
