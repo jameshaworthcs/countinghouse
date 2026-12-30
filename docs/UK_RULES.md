@@ -107,6 +107,15 @@ are the year's in `src/shared/uk.ts`, and a test holds the two files to the same
 - **An ISA's shares are apart.** The ISA Regulations 1998 reg. 34 treat them as held "in a capacity other than
   that in which he holds any other securities of the same class", so a purchase in an ISA is not matched with a
   sale outside it: "bed and ISA" makes the gain or loss real. A pension's are its trustees', and exempt (TCGA 1992 s271).
+- **Gilts are exempt** (TCGA 1992 s115(1)(a); CG54900): no gain on one is a chargeable gain. s16(2) applies what the Act says
+  of which gains are chargeable to losses too, so a loss on one is not allowable. Qualifying corporate bonds are exempt by the
+  same section, but nothing in the records says which bonds qualify: they are still counted, so check any you sold.
+  - **A gilt strip is a gilt** for this (Sch 9 para 1A), but it is always a deeply discounted security (ITTOIA 2005 s443), so a profit
+    on it is taxed as income (s427, Part 4 Chapter 8). The app does not work that out: put it on the return yourself.
+  - **Treasury bills** are not gilt-edged securities (Sch 9 paras 1 and 1A), and other countries' bonds are not either.
+  - **If your broker uses an unusual name** and a gilt is counted as taxable, say that it is one: Assumptions & research →
+    Funds & providers → Add a fund, with its ISIN (or its name just as your broker prints it) and the type "gilt". That
+    is taken before anything its name says. In `instruments.json` it is `"type": "gilt"`, and `aliases` holds its other names.
 - **What counts as cost:** what was paid, with fees and stamp duty (s38). A platform's currency conversion fee is
   recorded with its dealing fees and counted with them; s38 does not name it, so check a large one.
 - **Other currencies:** each purchase in pounds at the rate on its own day and each sale at the rate on its own

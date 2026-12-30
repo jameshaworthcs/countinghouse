@@ -17,6 +17,7 @@ import {
   cgtYearTax,
   distinctProblems,
   fromUnits,
+  isGilt,
   lossesUsable,
   lossTotal,
   matchShares,
@@ -28,6 +29,7 @@ import {
   UNIT_DUST,
   unitsText,
   type CgtDisposal,
+  type CgtExemptSale,
   type CgtHistory,
   type CgtLeg,
   type CgtLoss,
@@ -292,6 +294,8 @@ export interface Read {
   /** Splits only an import's own document shows, counted here and not recorded; and documents that cannot be looked in for them. */
   splitsNotRecorded: { key: string; date: ISODate; problem: CgtProblem }[];
   unseen: { accountId: string; problem: CgtProblem }[];
+  /** What each row, holding and record of yours calls the share it is of, and what it is priced in. */
+  said: { key: string; codes: Codes; currency?: string | undefined }[];
 }
 
 /** A share's codes in a trade. */
@@ -376,11 +380,21 @@ function read(store: Store): Read {
     renamed,
   );
 
+  const said: Read['said'] = [
+    ...accounts.flatMap((a) => store.holdings(a.id).flatMap((s) => s.holdings.map((h) => ({ codes: { isin: h.isin, sedol: h.sedol, symbol: h.ticker, name: h.name }, currency: h.currency })))),
+    ...[...rows, ...unread].flatMap(({ t }) => {
+      const trade = tradeOf(t);
+      return trade ? [{ codes: codesOf(trade), currency: trade.priceCurrency ?? t.currency }] : [];
+    }),
+  ].map((x) => ({ key: shares.of(x.codes).key, ...x }));
+
   // One only your own records have goes by what you called it: the name you gave, or a whole name in place of a code.
   for (const a of store.cgtAdjustments) {
     if (a.kind === 'prior_loss') continue;
     const called = a.name ?? (/\s/.test(a.instrumentKey.trim()) ? plainKey(a.instrumentKey.trim()) : undefined);
-    if (called) shares.call(shares.ofRecord(a).key, called);
+    const { key } = shares.ofRecord(a);
+    if (called) shares.call(key, called);
+    said.push({ key, codes: { name: called } });
   }
 
   const histories: Read['histories'] = new Map();
@@ -478,7 +492,7 @@ function read(store: Store): Read {
     return [{ code: 'unmatched-record', effect: 'check', text: `The ${RECORD_WORDS[a.kind]} you gave for “${a.name ?? plainKey(a.instrumentKey)}” is of no share in your trades or holdings, so it counts for nothing. Take it away, and add it again under the share’s ISIN or ticker.` }];
   });
   const unseen = archive.unseen.map(({ accountId, fileName }) => ({ accountId, problem: { code: 'split-not-recorded', effect: 'check', text: `“${fileName}” was imported to ${store.account(accountId)?.name ?? accountId} before stock splits were kept, and its file is not here to look in. Import an export of the same days again, or add any split of a share it traded.` } satisfies CgtProblem }));
-  return { histories, trades, shares, unread, stated, moves, unmatched, splitsNotRecorded, unseen };
+  return { histories, trades, shares, unread, stated, moves, unmatched, splitsNotRecorded, unseen, said };
 }
 
 /** What each of your records is called, on its own. */
@@ -546,6 +560,45 @@ interface BookDisposal {
   stated: boolean;
   /** The accounts it was sold from. */
   accountIds: string[];
+  /** A gilt's: it counts for nothing, so `d` has no money in it. What it raised, in pence, is here to be shown. */
+  exempt?: { grossMinor: number | null; units: Units | null; name: string };
+}
+
+/** A sale of a gilt: a disposal with no gain, no loss, no proceeds and nothing to settle. */
+const exemptSale = (x: BookDisposal, name: string): BookDisposal => ({ ...x, exempt: { grossMinor: x.d.grossMinor, units: x.d.units, name }, d: { ...x.d, grossMinor: 0, feesMinor: 0, costMinor: 0, gainMinor: 0, legs: [], missingUnits: 0n, problems: [] } });
+
+/** One whose row does not say how many units: nothing is worked out from them, so what it raised is all there is to say. */
+function exemptUnread(store: Store, { t, date }: UnreadRow, trade: Trade, key: string, name: string): BookDisposal {
+  const gross = fromMinor(Math.abs(toMinor(t.amount)) + toMinor(trade.fee ?? 0) + toMinor(trade.tax ?? 0));
+  const grossMinor = t.amount ? mySumGbp(store, [{ ...t, amount: gross }]) : null;
+  const sale = exemptSale({ key, stated: false, accountIds: [t.accountId], d: { date, ids: [t.id], units: 0n, grossMinor, feesMinor: 0, legs: [], missingUnits: 0n, costMinor: 0, gainMinor: 0, problems: [] } }, name);
+  return { ...sale, exempt: { grossMinor, units: null, name } };
+}
+
+/** Which shares are gilts, by the instruments you keep and by everything your records say of each. */
+function giltsOf(store: Store, { shares, said }: Pick<Read, 'shares' | 'said'>): (key: string) => boolean {
+  const by = new Map<string, Read['said']>();
+  for (const x of said) (by.get(x.key) ?? by.set(x.key, []).get(x.key)!).push(x);
+  const kept = store.instruments.map((i) => {
+    const codes = { isin: i.isin, sedol: i.sedol, symbol: i.ticker };
+    return { i, codes, key: shares.of({ ...codes, name: i.name }).key, names: new Set([i.name, ...i.aliases].map(plainName)) };
+  });
+  const answers = new Map<string, boolean>();
+  const answer = (key: string): boolean => {
+    if (key === UNNAMED) return false;
+    const rows = by.get(key) ?? [];
+    const names = [...new Set(rows.flatMap(({ codes }) => (codes.name ? [codes.name] : [])))];
+    // An instrument is this share by its code, or by any name it has, unless its codes are another's.
+    const mine = kept.filter((x) => x.key === key || (names.some((n) => x.names.has(plainName(n))) && !shares.differ(x.codes, key)));
+    return isGilt({
+      types: mine.map((x) => x.i.type),
+      isins: [...(ISIN.test(key) ? [key] : []), ...rows.flatMap(({ codes }) => upper(codes.isin)?.match(/^[A-Z]{2}[A-Z0-9]{6,}$/)?.[0] ?? [])],
+      tickers: rows.flatMap(({ codes }) => (codes.symbol ? [plainTicker(upper(codes.symbol) ?? '')] : [])),
+      names: [...names, ...mine.flatMap((x) => [x.i.name, ...x.i.aliases])],
+      currencies: [...rows.flatMap((x) => x.currency ?? []), ...mine.flatMap((x) => x.i.currency ?? [])],
+    });
+  };
+  return (key) => answers.get(key) ?? answers.set(key, answer(key)).get(key)!;
 }
 
 interface Book {
@@ -557,6 +610,9 @@ interface Book {
   /** Sales that may not be in your records at all, by what a platform holds, and when they can have been. */
   missing: { key: string; problem: CgtProblem; days: Days }[];
   records: AccountRecords;
+  /** Rows that do not say what of, or how many: but for a gilt's, which nothing is worked out from. */
+  unread: UnreadRow[];
+  isGilt: (key: string) => boolean;
 }
 
 const books = new WeakMap<object, { version: number; now: ISODate; book: Book }>();
@@ -568,13 +624,25 @@ function bookOf(store: Store, now: ISODate): Book {
   const r = read(store);
   const records = new AccountRecords(store, r, store.accounts.filter(isCgtAccount));
   const settled = records.settled();
-  const gaps = [...settled.values()].flatMap((s) => s.gaps);
-  const book: Book = { disposals: [], pools: [], read: r, unapplied: [], missing: gaps.flatMap(({ key, problem, sold }) => (sold ? [{ key, problem, days: sold }] : [])), records };
+  const gilt = giltsOf(store, r);
+  // A gilt's sale that is missing would be in no figure either.
+  const gaps = [...settled.values()].flatMap((s) => s.gaps).filter((x) => !gilt(x.key));
+  const book: Book = { disposals: [], pools: [], read: r, unapplied: [], missing: gaps.flatMap(({ key, problem, sold }) => (sold ? [{ key, problem, days: sold }] : [])), records, unread: [], isGilt: gilt };
+  for (const u of r.unread) {
+    const trade = tradeOf(u.t);
+    const { key } = trade ? r.shares.of(codesOf(trade)) : { key: UNNAMED };
+    if (!trade || !gilt(key)) book.unread.push(u);
+    else if (trade.side === 'sell') book.disposals.push(exemptUnread(store, u, trade, key, trade.name ?? r.shares.name(key)));
+  }
   const ownCost = new Map<string, CgtProblem>();
   for (const [key, history] of r.histories) {
     const own = settled.get(key);
     const stated = r.stated.filter((x) => x.key === key).map(({ adjustment: a }) => ({ id: a.id, date: a.date, units: toUnits(a.units), cost: toMinor(a.allowableCostGbp!), ...(own ? { from: own.stated.get(a.id) ?? 0n } : {}) }));
     const m = matchShares({ ...history, stated, arrivals: own?.arrivals ?? [] });
+    if (gilt(key)) {
+      for (const d of m.disposals) book.disposals.push(exemptSale({ key, d, stated: false, accountIds: [...new Set(d.ids.flatMap((id) => r.trades.get(id)?.accountId ?? []))] }, r.shares.name(key)));
+      continue;
+    }
     const name = r.shares.name(key);
     for (const s of m.stated) {
       const over = s.units > 0n && s.missingUnits <= UNIT_DUST && s.costMinor !== null ? stated.find((x) => x.id === s.id)!.cost - s.costMinor : 0;
@@ -619,7 +687,8 @@ function bookOf(store: Store, now: ISODate): Book {
   }
   for (const { key, adjustment: a } of r.stated) {
     const [gross, fees, cost, units] = [toMinor(a.proceedsGbp), toMinor(a.feesGbp ?? 0), toMinor(a.allowableCostGbp!), toUnits(a.units)];
-    book.disposals.push({ key, stated: true, accountIds: [], d: { date: a.date, ids: [a.id], units, grossMinor: gross, feesMinor: fees, legs: [{ rule: 'section-104', units, proceedsMinor: gross - fees, costMinor: cost }], missingUnits: 0n, costMinor: cost, gainMinor: gross - fees - cost, problems: [ownCost.get(a.id)].filter((p) => p !== undefined) } });
+    const sale: BookDisposal = { key, stated: true, accountIds: [], d: { date: a.date, ids: [a.id], units, grossMinor: gross, feesMinor: fees, legs: [{ rule: 'section-104', units, proceedsMinor: gross - fees, costMinor: cost }], missingUnits: 0n, costMinor: cost, gainMinor: gross - fees - cost, problems: [ownCost.get(a.id)].filter((p) => p !== undefined) } };
+    book.disposals.push(gilt(key) ? exemptSale(sale, r.shares.name(key)) : sale);
   }
   book.disposals.sort((a, b) => a.d.date.localeCompare(b.d.date) || a.key.localeCompare(b.key));
   books.set(store, { version: store.version, now, book });
@@ -650,6 +719,7 @@ export interface CgtYear {
   results: ReadonlyMap<BookDisposal, { part: number; day: number }>;
   ty: TaxYear;
   basis: CgtBasis;
+  /** Every sale, a gilt's among them: those count for nothing (`exempt`). */
   disposals: BookDisposal[];
   /** Sales that do not say what of or how many: their money is in `grossMinor`, and their gains are not known. */
   unreadSales: Transaction[];
@@ -689,7 +759,7 @@ export function cgtYear(store: Store, ty: TaxYear, now: ISODate = today()): CgtY
   const book = bookOf(store, now);
   const { trades } = book.read;
   const disposals = book.disposals.filter((x) => inYear(x.d.date, ty));
-  const unreadSales = book.read.unread.filter((u) => u.t.amount > 0 && inYear(u.date, ty));
+  const unreadSales = book.unread.filter((u) => u.t.amount > 0 && inYear(u.date, ty));
   const problems: CgtProblemView[] = disposals.flatMap(({ key, d }) => d.problems.map((p) => ({ ...p, key })));
   for (const m of book.missing) if ((m.days.from ?? '') <= ty.end && m.days.to >= ty.start) problems.push({ ...m.problem, key: m.key });
   problems.push(...book.records.yearGaps(ty, now));
@@ -698,7 +768,7 @@ export function cgtYear(store: Store, ty: TaxYear, now: ISODate = today()): CgtY
     const keys = new Set(disposals.map((x) => x.key));
     for (const u of book.unapplied) if (keys.has(u.key)) problems.push({ ...u.problem, key: u.key });
     problems.push(...book.read.unmatched);
-    problems.push(...unreadProblems(book.read.unread.filter((u) => u.t.amount <= 0 && u.date <= addDays(last!, THIRTY_DAYS)), 'purchase'));
+    problems.push(...unreadProblems(book.unread.filter((u) => u.t.amount <= 0 && u.date <= addDays(last!, THIRTY_DAYS)), 'purchase'));
   }
 
   // ── A platform's own figures, by the account they are of.
@@ -769,7 +839,7 @@ export function cgtYear(store: Store, ty: TaxYear, now: ISODate = today()): CgtY
     disposals,
     unreadSales: unreadSales.map((u) => u.t),
     // All of one share sold on one day is one disposal, a sale you gave with its own cost among them (TCGA 1992 s105(1)(a)).
-    count: new Set(disposals.map(disposalKey)).size + new Set(unreadSales.map((u) => `${u.date}|${u.t.description.replace(/^.*·\s*/, '')}`)).size,
+    count: new Set(disposals.filter((x) => !x.exempt).map(disposalKey)).size + new Set(unreadSales.map((u) => `${u.date}|${u.t.description.replace(/^.*·\s*/, '')}`)).size,
     grossMinor,
     gains: [...gains, ...(theirs.gain ? [{ date: ty.end, minor: theirs.gain }] : [])],
     gainsMinor: gains.reduce((s, g) => s + g.minor, 0) + theirs.gain,
@@ -896,6 +966,7 @@ const RULE_WORDS: Record<CgtLegView['rule'], string> = { 'same-day': 'bought the
 /** A year's disposals as a box's working: each with the shares it was matched with, and the figure of it the box adds up. */
 export function disposalTraces(store: Store, year: CgtYear, amount: (d: CgtDisposalView, result: { part: number; day: number } | undefined) => number | null, now: ISODate = today(), opts: { gains?: boolean } = {}): ReturnTrace[] {
   return year.disposals.flatMap((x) => {
+    if (x.exempt) return [];
     const v = disposalView(store, x, now);
     // A platform's figure stands for it: its own gain is in the working, and not in the box.
     const a = opts.gains && year.standsFor.has(x) ? null : amount(v, year.results.get(x));
@@ -923,7 +994,7 @@ export interface CgtIncome {
 }
 
 /** The whole working of a tax year (GET /cgt/:taxYear). */
-export function cgtView(store: Store, ty: TaxYear, income: CgtIncome, now: ISODate = today()): CgtResponse {
+export function cgtView(store: Store, ty: TaxYear, income: CgtIncome, now: ISODate = today()): CgtResponse & { exempt: CgtExemptSale[] } {
   const year = cgtYear(store, ty, now);
   const book = bookOf(store, now);
   const rules = cgtRules(ty);
@@ -975,7 +1046,8 @@ export function cgtView(store: Store, ty: TaxYear, income: CgtIncome, now: ISODa
       box('47', 'Losses available to be carried forward', boxes45.carriedMinor, boxes45.check),
       ...(tax.adjustmentMinor ? [box('51', 'Adjustments to Capital Gains Tax', tax.adjustmentMinor, check)] : []),
     ],
-    disposals: year.disposals.map((x) => disposalView(store, x, now)),
+    disposals: year.disposals.filter((x) => !x.exempt).map((x) => disposalView(store, x, now)),
+    exempt: year.disposals.flatMap((x) => (x.exempt ? [{ key: x.key, name: x.exempt.name, date: x.d.date, units: x.exempt.units === null ? null : fromUnits(x.exempt.units), proceeds: pounds(x.exempt.grossMinor) }] : [])),
     pools: poolViews(book),
     problems,
     headroom: headroom(store, now),
@@ -1019,6 +1091,9 @@ export function cgtShare(store: Store, a: { instrumentKey: string; isin?: string
   // An instrument you keep and never held is named, and not known: nothing here is of it.
   return { key, known: known || Boolean(h?.openings.length || h?.sales.length), name: shares.name(key), ...(ISIN.test(key) ? { isin: key } : {}), ...(problem ? { problem: problem.text } : {}) };
 }
+
+/** Why a gilt you hold is in no figure. */
+const GILT_HELD = 'It is a gilt, and gains and losses on gilts are exempt from Capital Gains Tax (TCGA 1992 s115(1)(a)): selling it uses none of the exempt amount.';
 
 /** One unit's price in pounds: the later of your last holdings snapshot and the last published price. */
 function priceNow(store: Store, shares: Shares, key: string, now: ISODate, prices: PriceBook): { valueOf: (units: Units) => number; date: ISODate; from: 'holdings' | 'prices' } | undefined {
@@ -1106,7 +1181,7 @@ function headroom(store: Store, now: ISODate): CgtResponse['headroom'] {
       const { key } = shares.of({ isin: h.isin, sedol: h.sedol, symbol: h.ticker, name: h.name });
       if (pooled.has(key) || !(h.value > 0)) continue;
       pooled.add(key);
-      left.push({ key, name: shares.name(key), reason: 'What it cost is not known: none of your trades are of it. Import the statements it was bought on, or add it as an opening holding.' });
+      left.push({ key, name: shares.name(key), reason: book.isGilt(key) ? GILT_HELD : 'What it cost is not known: none of your trades are of it. Import the statements it was bought on, or add it as an opening holding.' });
     }
   }
   return { taxYear: ty.label, notAdvice: CGT_NOT_ADVICE, netGains: pounds(netMinor), remaining: pounds(remaining), ...(known && soFar.length ? { check: soFar.map((p) => p.text).join(' ') } : {}), holdings: holdings.sort((a, b) => a.name.localeCompare(b.name)), left };

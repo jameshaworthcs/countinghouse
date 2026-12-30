@@ -9,6 +9,7 @@
 // holding that cannot be read leave the gain unknown (null), never a cost of £0.
 
 import { addDays, formatDate, type ISODate } from './dates';
+import type { Instrument } from './schema';
 import { taxYearParams, type TaxYear } from './uk';
 
 // ─── Units ───────────────────────────────────────────────────────────────────────────────────────
@@ -118,6 +119,78 @@ export function cgtRules(ty: TaxYear): CgtRules {
     return from <= to ? [{ from, to, lower: r.lower, higher: r.higher }] : [];
   });
   return { annualExemptAmount: p.cgtAnnualExemptAmount, reportingProceeds: p.cgtReportingProceeds ?? p.cgtAnnualExemptAmount * 4, badrRate: p.badrRate, periods: periods[0]?.from === ty.start ? periods : [] };
+}
+
+// ─── What is not taxed ───────────────────────────────────────────────────────────────────────────
+
+/** Kinds of holding that are not a gilt, whatever their name says of what they hold. A bond may be one. */
+const NOT_GILTS: ReadonlySet<Instrument['type']> = new Set(['fund', 'etf', 'investment_trust', 'share', 'money_market', 'crypto']);
+/** What only a fund, a note or a bill is called: none is a gilt, whatever else the name says. */
+const OTHER_KIND = /\b(?:funds?|etfs?|ucits|oeic|trusts?|tracker|notes?|bills?|(?:treasury|treas|tsy)\s+(?:bonds?|bds))\b/i;
+/** The UK by its long names, whose words mean nothing apart ("Ireland"). */
+const UK_NAMES = /\b(?:united kingdom|great britain)(?:\s+(?:of great britain\s+)?(?:and|&)\s+northern ireland)?\b/gi;
+const INDEX_LINKED = /\b(?:index(?:ed)?|idx)[\s-]*(?:linked|link|lkd|lnkd|lnk)\b|\bi\/l\b/gi;
+const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*';
+/** The day or year a bond is repaid: "07/12/2027", "01/31/29", "7-Dec-27", "2027". */
+const REPAID = new RegExp(String.raw`(?<![\d./])\d{1,2}[/.-]\d{1,2}[/.-](?:20)?\d{2}\b|(?<![\d./])(?:\d{1,2}[\s/-]?)?${MONTH}[\s/'-]*(?:20)?\d{2}\b|\b20\d{2}\b`, 'gi');
+/** The interest a bond is named by: "4.25%", "0 1/8%", "1⅛%", and with no sign "4.125", "4 1/4", "UKT 4". */
+const COUPON = /[\d½¼¾⅛⅜⅝⅞]\s*%|\b\d{1,2}[\s-]\d\/\d{1,2}\b|\d?[½¼¾⅛⅜⅝⅞]|\b\d{1,2}\.\d+\b|\bukti?\s+\d{1,2}\b/i;
+const GILT_WORD = /\b(?:treasury|treas|tsy|exchequer|exch|gilts?|ukti?)\b/i;
+const UK_GOVERNMENT = /\b(?:uk|united kingdom|great britain|british)\W+(?:government|govt?)\b/i;
+/** Words that say a gilt is the UK's, with no code or currency to say it. */
+const UK_WORD = /\b(?:uk|hm|united kingdom|great britain|british|exchequer|exch|gilts?|ukti?)\b/i;
+/** Every word a gilt's name is made of. Any other is another country's, a company's or a fund's. */
+const GILT_WORDS: ReadonlySet<string> = new Set(
+  'uk hm gb british government govt gov of the treasury treas tsy exchequer exch gilt gilts ukt ukti green conventional conversion conv stock stk loan ln bond bonds bds snr sr red redeemable reg registered regd strip strips coupon cpn principal due gbp xd cd'.split(' '),
+);
+/** The tickers gilts have in London: "TN28", "T26", "TR30", "TG34". */
+const GILT_TICKER = /^T[NRG]?\d{2}$/;
+
+/** What your records say of one holding, in every row and record of it: no answer rests on which came last. */
+export interface CgtHoldingSays {
+  /** The kinds its instruments were given, by you or by research. */
+  types: readonly Instrument['type'][];
+  isins: readonly string[];
+  /** Without the market a platform prints beside one. */
+  tickers: readonly string[];
+  names: readonly string[];
+  /** What it is priced in. None: nothing says. */
+  currencies: readonly string[];
+}
+
+/**
+ * Whether a holding is a gilt, a UK government bond: no gain on one is chargeable (TCGA 1992 s115(1)(a)), nor a loss
+ * allowable (s16(2)). The kind it was given decides. Else it must be in sterling, with a UK ISIN if it has one, and
+ * have a gilt's name in some row: its interest, the year it is repaid and no word a gilt's has not. One that
+ * cannot be told is taxed: tax that is not due is seen and put right, and tax left out is not.
+ */
+export function isGilt(h: CgtHoldingSays): boolean {
+  if (h.types.includes('gilt')) return true;
+  if (h.types.some((t) => NOT_GILTS.has(t)) || h.isins.some((i) => !i.startsWith('GB')) || h.currencies.some((c) => c !== 'GBP' && c !== 'GBX')) return false;
+  const uk = h.isins.length > 0;
+  const read = h.names.map((name) => {
+    const says = name.replace(REPAID, ' ');
+    const words = says.replace(UK_NAMES, ' ').replace(INDEX_LINKED, ' ').replace(/\bGB[A-Z0-9]{9}\d\b/g, ' ').match(/[a-z]+/gi) ?? [];
+    const only = words.every((w) => GILT_WORDS.has(w.toLowerCase()));
+    const gilt = GILT_WORD.test(name) || UK_GOVERNMENT.test(name);
+    return { name, only, gilt, whole: only && gilt && says !== name && COUPON.test(says) };
+  });
+  // With no ISIN to hold rows together by, one that says more, such as whose Treasury it is, is believed.
+  if (h.names.some((n) => OTHER_KIND.test(n)) || (!uk && read.some((r) => r.gilt && !r.only))) return false;
+  if (read.some((r) => r.whole && (uk || h.currencies.length > 0 || UK_WORD.test(r.name)))) return true;
+  const plain = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return h.currencies.length > 0 && h.tickers.some((t) => GILT_TICKER.test(t) && read.every((r) => r.only || plain(r.name) === t));
+}
+
+/** A sale that is in no figure, as no gain or loss on it counts. */
+export interface CgtExemptSale {
+  key: string;
+  name: string;
+  date: ISODate;
+  /** Null when its row does not say. */
+  units: number | null;
+  /** What it raised before the costs of selling: null when that is not known. */
+  proceeds: number | null;
 }
 
 // ─── Which shares a sale is of ───────────────────────────────────────────────────────────────────

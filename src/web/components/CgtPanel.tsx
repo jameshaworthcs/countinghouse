@@ -4,17 +4,21 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { CgtAdjustmentsResponse, CgtResponse } from '../../shared/api';
+import type { CgtExemptSale } from '../../shared/cgt';
 import { useApi } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { Checks, CHECKS_ID } from './cgt/Checks';
 import { taxable, type Draft } from './cgt/kinds';
 import { RateDialog } from './cgt/Rate';
 import { ADD_RECORD_ID, RecordDialog, RecordsCard } from './cgt/Records';
-import { TaxRate } from './cgt/text';
+import { CgtText, Day, Share, TaxRate, Units } from './cgt/text';
 import { DisposalsTable, PoolsTable } from './cgt/Trace';
 import { Headlines, Headroom, Limit, ReturnBoxes, TaxWorking } from './cgt/Working';
 import { CheckEverything } from './CheckEverything';
-import { Button, Card, EmptyState, ErrorNote, Loading } from './ui';
+import { Button, Card, EmptyState, ErrorNote, Loading, Money } from './ui';
+
+/** A year's working, with the sales that are in none of it. */
+type CgtYearView = CgtResponse & { exempt?: readonly CgtExemptSale[] };
 
 const FRAMING = 'Arithmetic on your records, not tax advice.';
 
@@ -44,11 +48,27 @@ function Nothing({ v, onAdd }: { v: CgtResponse; onAdd: (d: Draft) => void }) {
   );
 }
 
+/** Sales of gilts: in none of the figures, and said, so that none looks lost. */
+function ExemptSales({ sales }: { sales: readonly CgtExemptSale[] }) {
+  return (
+    <Card title="Gilts sold: not taxed" description="Gains and losses on UK government bonds are exempt (TCGA 1992 s115(1)(a)), so these are in none of the figures or boxes here. Interest on them is still taxed as income, and so is a profit on a gilt strip." padded={false}>
+      <ul className="divide-y divide-line border-t border-line">
+        {sales.map((s, i) => (
+          <li key={`${s.key}|${s.date}|${i}`} className="px-5 py-3 text-[13px] text-ink-2">
+            <Share name={s.name} />
+            <Day date={s.date} />: {s.units === null ? 'sold for ' : <><Units value={s.units} unit /> sold for </>}{s.proceeds === null ? <CgtText>an amount not known</CgtText> : <Money value={s.proceeds} />}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 /** Whether a year has nothing in it at all: no sale, no holding, no platform's figure, no loss and no question. */
-export const nothingIn = (v: CgtResponse): boolean => !v.summary.disposals && !v.summary.gains && !v.summary.losses && !v.summary.lossesBroughtForward && !v.pools.length && !v.problems.length && !v.headroom.holdings.length && !v.headroom.left.length;
+export const nothingIn = (v: CgtYearView): boolean => !v.exempt?.length && !v.summary.disposals && !v.summary.gains && !v.summary.losses && !v.summary.lossesBroughtForward && !v.pools.length && !v.problems.length && !v.headroom.holdings.length && !v.headroom.left.length;
 
 /** The panel, with what it shows given: the page fetches it, and tests draw it. */
-export function CgtView({ v, records, onAdd, onRemoved }: { v: CgtResponse; records: CgtAdjustmentsResponse; onAdd: (d: Draft) => void; onRemoved: () => void }) {
+export function CgtView({ v, records, onAdd, onRemoved }: { v: CgtYearView; records: CgtAdjustmentsResponse; onAdd: (d: Draft) => void; onRemoved: () => void }) {
   const { data } = useAppData();
   const accounts = data.accounts.filter(taxable);
   if (nothingIn(v))
@@ -70,12 +90,13 @@ export function CgtView({ v, records, onAdd, onRemoved }: { v: CgtResponse; reco
           <DisposalsTable key={v.taxYear.label} disposals={v.disposals} label={`Disposals in ${v.taxYear.label}`} />
         ) : (
           <div className="border-t border-line px-5 py-4">
-            <EmptyState compact title={v.summary.disposals || v.summary.gains || v.summary.losses ? 'No sale here says what was sold' : `No sales recorded in ${v.taxYear.label}`}>
+            <EmptyState compact title={v.summary.disposals || v.summary.gains || v.summary.losses ? 'No sale here says what was sold' : `No ${v.exempt?.length ? 'taxable sales' : 'sales'} recorded in ${v.taxYear.label}`}>
               {v.summary.disposals || v.summary.gains || v.summary.losses ? 'The figures above are a platform’s own, or of sales that do not say how many units. Its export of your transactions says more.' : 'Sales in your taxable accounts are listed here, each with its working.'}
             </EmptyState>
           </div>
         )}
       </Card>
+      {v.exempt && v.exempt.length > 0 && <ExemptSales sales={v.exempt} />}
       <div className="grid items-start gap-5 lg:grid-cols-2">
         <TaxWorking v={v} />
         <ReturnBoxes v={v} />
@@ -112,7 +133,7 @@ function useFocusKept(busy: boolean): (...places: string[]) => void {
 
 export default function CgtPanel({ taxYear }: { taxYear: string }) {
   const { data } = useAppData();
-  const year = useApi<CgtResponse>(['cgt', taxYear], `/cgt/${taxYear.replace('/', '-')}`);
+  const year = useApi<CgtYearView>(['cgt', taxYear], `/cgt/${taxYear.replace('/', '-')}`);
   const records = useApi<CgtAdjustmentsResponse>(['cgt', 'adjustments'], '/cgt/adjustments');
   const [draft, setDraft] = useState<Draft | null>(null);
   const keepFocus = useFocusKept(year.isFetching || records.isFetching);

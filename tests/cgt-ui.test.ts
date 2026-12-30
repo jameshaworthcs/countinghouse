@@ -187,6 +187,29 @@ describe('the Capital gains tab', () => {
     expect(words(draw(web.PoolHistory, { p: views['2025/26'].pools.find((x) => x.key === ABROAD.isin)! }))).toContain('USD at 0.7531 pounds, published for 12 May 2025');
   });
 
+  it('lists gilts sold apart, as not taxed, with what was sold hidden in privacy mode', () => {
+    const sales = [{ key: 'GB00EXAMPLE4', name: 'Treasury 0.5% 31/01/2029', date: '2025-06-02', units: 1_017, proceeds: 99_013.2 }];
+    const html = panel({ ...empty, exempt: sales } as CgtResponse, { adjustments: [], holdings: [] });
+    expect(words(html)).toContain('Gilts sold: not taxed');
+    expect(words(html)).toContain('Treasury 0.5% 31/01/2029');
+    const open = pieces(html).filter((p) => p.open).map((p) => p.text).join(' ');
+    for (const own of ['1,017', '£99,013.20', '2 Jun 2025']) {
+      expect(words(html)).toContain(own);
+      expect(open).not.toContain(own);
+    }
+    expect(words(panel(views['2025/26']))).not.toContain('Gilts sold');
+    // A row that gives no units says only what came in.
+    expect(words(panel({ ...empty, exempt: [{ ...sales[0]!, units: null }] } as CgtResponse, { adjustments: [], holdings: [] }))).toContain('2 Jun 2025: sold for £99,013.20');
+  });
+
+  it('does not say nothing was sold in a year only gilts were', () => {
+    const year = (exempt: unknown[]) => words(panel({ ...empty, pools: views['2025/26'].pools, exempt } as CgtResponse, { adjustments: [], holdings: [] }));
+    expect(year([])).toContain(`No sales recorded in ${empty.taxYear.label}`);
+    const gilts = year([{ key: 'GB00EXAMPLE4', name: 'Treasury 0.5% 31/01/2029', date: '2025-06-02', units: 1_017, proceeds: 99_013.2 }]);
+    expect(gilts).toContain(`No taxable sales recorded in ${empty.taxYear.label}`);
+    expect(gilts).not.toContain('No sales recorded');
+  });
+
   it('never shows a cost that is not known as nothing', () => {
     const d = views['2025/26'].disposals.find((x) => x.name === 'Example Rockets plc')!;
     expect(d).toMatchObject({ allowableCost: null, gain: null, missingCostUnits: 127 });
