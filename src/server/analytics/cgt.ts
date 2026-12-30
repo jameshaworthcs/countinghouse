@@ -755,7 +755,7 @@ export const platformGains = (store: Store, ty: TaxYear): Figure[] => {
 /** Those left out of them as copies of another, each said: Tax documents lists them, and nothing else here would. */
 function skippedCopies(store: Store, ty: TaxYear): string[] {
   return (['capital_gain', 'capital_loss'] as const).flatMap((kind) => {
-    const copies = repeats(store.figures.filter((f) => f.kind === kind && figureInYear(f, ty) && taxablePlatformFigure(store, f)), ty);
+    const copies = repeats(store.figures.filter((f) => f.kind === kind && figureInYear(f, ty) && taxablePlatformFigure(store, f)), ty, store.employments);
     return [...copies.keys()].map((f) => {
       const end = f.periodEnd ?? f.date;
       const days = end && formatSpan(f.periodStart ?? end, end);
