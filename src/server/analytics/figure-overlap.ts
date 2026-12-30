@@ -20,7 +20,8 @@ function periodOf(f: Figure, ty: TaxYear) {
     return { from: f.periodStart, to: f.periodEnd ?? (f.taxYear ? ty.end : (f.date ?? f.periodStart)) };
   }
   if (f.periodEnd) {
-    const yearEnd = f.taxYear && f.periodEnd === ty.end;
+    // Include late accounting dates from 31 March, but stop at the statement's own end.
+    const yearEnd = f.taxYear && f.periodEnd >= `${ty.startYear + 1}-03-31` && f.periodEnd <= ty.end;
     return { from: yearEnd ? ty.start : f.periodEnd, to: f.periodEnd };
   }
   if (f.date) {

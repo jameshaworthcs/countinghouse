@@ -108,11 +108,21 @@ async function importFigures(
   });
 }
 
-it.each(['2026-05-10', '2026-04-05', undefined])(
-  'uses the named year for a statement issued on %s',
-  async (issued) => {
+it.each([
+  ['2026-05-10', undefined, '5 Apr 2026'],
+  ['2026-04-05', undefined, '5 Apr 2026'],
+  [undefined, undefined, '5 Apr 2026'],
+  ['2026-05-10', '2026-03-31', '31 Mar 2026'],
+  ['2026-05-10', '2026-04-01', '1 Apr 2026'],
+  ['2026-05-10', '2026-04-04', '4 Apr 2026'],
+  ['2026-05-10', '2026-04-05', '5 Apr 2026'],
+] as const)(
+  'uses the named year for a statement issued on %s with period end %s',
+  async (issued, periodEnd, end) => {
     for (const [kind, item] of kinds) {
-      await importFigures(`${item}.pdf`, issued, [{ kind, label: 'Year', amount: 12000, taxYear: year }]);
+      await importFigures(`${item}.pdf`, issued, [
+        { kind, label: 'Year', amount: 12000, taxYear: year, periodEnd },
+      ]);
     }
     await importFigures(
       'Quarter.pdf',
@@ -127,12 +137,52 @@ it.each(['2026-05-10', '2026-04-05', undefined])(
     for (const warning of warnings) {
       expect.soft(warning?.groups).toHaveLength(4);
       for (const group of warning?.groups ?? []) {
-        expect(group.documents[0]).toContain('6 Apr 2025 – 5 Apr 2026');
+        expect(group.documents[0]).toContain(`6 Apr 2025 – ${end}`);
         expect(group.documents[1]).toContain('6 Apr – 5 Jul 2025');
       }
     }
   },
 );
+
+it.each([
+  { taxYear: year, periodEnd: '2025-09-30' },
+  { taxYear: year, periodEnd: '2026-03-30' },
+  { taxYear: year, periodEnd: '2026-04-06' },
+  { periodEnd: '2026-03-31' },
+  { taxYear: year, periodStart: '2026-03-31', periodEnd: '2026-03-31' },
+])('does not extend %j back to the first quarter', async (dates) => {
+  const kind = 'self_employment_income';
+  await importFigures('Income.pdf', '2026-05-10', [{ kind, label: 'Income', amount: 500, ...dates }]);
+  await importFigures('Quarter.pdf', '2025-07-08', [
+    { kind, label: 'First quarter', amount: 3000, ...quarter },
+  ]);
+  const { docs, warnings } = await views([]);
+  expect(docs.other[0]?.total).toBe(3500);
+  expect(warnings).toEqual([undefined, undefined]);
+});
+
+it('keeps dated Gift Aid receipts separate and stops a March statement on its printed last day', async () => {
+  const kind = 'gift_aid_donation';
+  for (const [date, amount] of [
+    ['2025-11-15', 30],
+    ['2026-03-31', 20],
+    ['2026-04-01', 25],
+  ] as const) {
+    await importFigures(`${date}.pdf`, date, [{ kind, label: 'Gift', amount, taxYear: year }]);
+  }
+  expect((await views([])).warnings).toEqual([undefined, undefined]);
+  await importFigures('Gifts.pdf', '2026-05-10', [
+    { kind, label: 'Gifts', amount: 50, taxYear: year, periodEnd: '2026-03-31' },
+  ]);
+  const { warnings, docs } = await views([]);
+  expect(docs.other[0]?.total).toBe(125);
+  for (const w of warnings)
+    expect(w?.groups[0]?.documents).toEqual([
+      'Gifts.pdf · Gifts (6 Apr 2025 – 31 Mar 2026)',
+      '2025-11-15.pdf · Gift (15 Nov 2025)',
+      '2026-03-31.pdf · Gift (31 Mar 2026)',
+    ]);
+});
 
 it('keeps two dated Gift Aid receipts separate and checks each against a year ending on 5 April', async () => {
   const kind = 'gift_aid_donation';
@@ -176,23 +226,29 @@ it('uses an explicit day even on 5 April and an explicit quarter even with a lat
   expect(warnings).toEqual([undefined, undefined]);
 });
 
-it('does not compare lines for the same days on one P11D, but still checks a second document', async () => {
-  const kind = 'benefit_in_kind';
-  await importFigures('Benefits.pdf', '2026-05-10', [
-    { kind, label: 'Car', amount: 4000, ...annual },
-    { kind, label: 'Medical cover', amount: 600, ...annual },
-  ]);
-  const { warnings, docs } = await views([]);
-  expect(docs.other[0]?.total).toBe(4600);
-  expect.soft(warnings).toEqual([undefined, undefined]);
-  await importFigures('Benefits.pdf', '2026-05-11', [{ kind, label: 'Total', amount: 4600, ...annual }]);
-  for (const w of (await views([])).warnings)
-    expect(w?.groups[0]?.documents.sort()).toEqual([
-      'Benefits.pdf · Car (6 Apr 2025 – 5 Apr 2026)',
-      'Benefits.pdf · Medical cover (6 Apr 2025 – 5 Apr 2026)',
-      'Benefits.pdf · Total (6 Apr 2025 – 5 Apr 2026)',
+it.each([
+  [annual, '5 Apr 2026'],
+  [{ taxYear: year, periodEnd: '2026-03-31' }, '31 Mar 2026'],
+] as const)(
+  'does not compare lines on one P11D for %j, but still checks a second document',
+  async (dates, end) => {
+    const kind = 'benefit_in_kind';
+    await importFigures('Benefits.pdf', '2026-05-10', [
+      { kind, label: 'Car', amount: 4000, ...dates },
+      { kind, label: 'Medical cover', amount: 600, ...dates },
     ]);
-});
+    const { warnings, docs } = await views([]);
+    expect(docs.other[0]?.total).toBe(4600);
+    expect.soft(warnings).toEqual([undefined, undefined]);
+    await importFigures('Benefits.pdf', '2026-05-11', [{ kind, label: 'Total', amount: 4600, ...dates }]);
+    for (const w of (await views([])).warnings)
+      expect(w?.groups[0]?.documents.sort()).toEqual([
+        `Benefits.pdf · Car (6 Apr 2025 – ${end})`,
+        `Benefits.pdf · Medical cover (6 Apr 2025 – ${end})`,
+        `Benefits.pdf · Total (6 Apr 2025 – ${end})`,
+      ]);
+  },
+);
 
 it('names the lines when a single document gives a year and a quarter', async () => {
   const kind = 'rental_income';
