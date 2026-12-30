@@ -121,6 +121,28 @@ describe('imports waiting, when several things happen at once', () => {
     await rm(dir, { recursive: true, force: true, maxRetries: 5 });
   });
 
+  it('keeps a dollar statement out of a sterling account and lets the owner choose the dollar account', async () => {
+    await store.upsertAccount(acct('dollars', 'current', { currency: 'USD' }));
+    const id = await waiting(reading([{ currency: 'USD', accountType: 'current', closingBalance: 5000, balanceDate: '2026-09-02', rows: [['2026-09-02', 2000, 'Example payment']] }]), 'current');
+    await start();
+    const draft = structuredClone(of(id).draft!);
+    const section = draft.sections[0]!;
+    expect(section.currency).toBe('USD');
+    expect(section.target).not.toEqual({ mode: 'existing', accountId: 'current' });
+    section.target = { mode: 'existing', accountId: 'current' };
+    await expect(svc.commit(id, draft)).rejects.toThrow(/USD.*GBP/);
+    expect(store.transactions()).toEqual([]);
+    expect(store.balances()).toEqual([]);
+    expect(store.imports).toEqual([]);
+    section.target = { mode: 'new', account: { id: 'wrong', name: 'Example account', currency: 'GBP', type: 'current' } };
+    await expect(svc.commit(id, draft)).rejects.toThrow(/USD.*GBP/);
+    expect(store.account('wrong')).toBeUndefined();
+    section.target = { mode: 'existing', accountId: 'dollars' };
+    await svc.commit(id, draft);
+    expect(store.transactions('dollars')).toMatchObject([{ currency: 'USD', amount: 2000 }]);
+    expect(store.balances('dollars')).toMatchObject([{ currency: 'USD', balance: 5000 }]);
+  });
+
   describe('the work area', () => {
     it('joins nothing but an import’s id to a path', async () => {
       const victim = path.join(dir, 'victim.json');

@@ -2,10 +2,10 @@
 // inspected first and the order that makes every readable date valid wins, preferring UK day-first.
 
 import { parseFlexibleDate, type DateOrder } from '../../shared/dates';
-import { fromMinor, parseAmount, toMinor } from '../../shared/money';
+import { currencyMarked, fromMinor, parseAmount, toMinor } from '../../shared/money';
 import { ExtractionSchema, type AccountType, type ExtractedTransaction, type Extraction } from '../../shared/schema';
 
-export const QIF_ENGINE_VERSION = 'qif-4';
+export const QIF_ENGINE_VERSION = 'qif-5';
 
 interface QifRecord {
   fields: Record<string, string>;
@@ -146,6 +146,10 @@ export function parseQif(text: string): Extraction {
 
   const read = listed.map((section) => {
     const txs: ExtractedTransaction[] = [];
+    // The format has no field for a currency: only a mark on the amounts can say it.
+    const marked = new Set(section.records.flatMap((r) => currencyMarked(r.fields.T ?? r.fields.U) ?? []));
+    const currency = marked.size === 1 ? [...marked][0]! : null;
+    if (marked.size > 1) notes.push(`Its amounts are marked in several currencies (${[...marked].join(', ')}): check them against the original.`);
     const investment = qifKind(section.type) === 'investment';
     let opening: { date: string; amount: number } | undefined;
     let whole = true;
@@ -174,7 +178,7 @@ export function parseQif(text: string): Extraction {
         category: null,
         payee: payee ?? null,
         pending: false,
-        currency: 'GBP',
+        currency,
         originalAmount: null,
         originalCurrency: null,
         transactionDate: null,
@@ -199,7 +203,7 @@ export function parseQif(text: string): Extraction {
     return {
       accountName: section.name,
       accountType: qifAccountType(section.type),
-      currency: 'GBP',
+      currency,
       periodStart: opening && !(txs[0] && txs[0].date < opening.date) ? opening.date : (txs[0]?.date ?? null),
       periodEnd: txs.at(-1)?.date ?? opening?.date ?? null,
       ...(opening ? { openingBalance: opening.amount } : {}),

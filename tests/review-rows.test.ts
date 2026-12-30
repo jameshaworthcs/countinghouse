@@ -132,6 +132,18 @@ describe('the CSV preview', () => {
   ];
   const profile = (columns: Partial<CsvProfile['columns']>, more: Partial<CsvProfile> = {}) => CsvProfileSchema.parse({ id: 'x', name: 'X', headerSignature: ['date'], amountSign: 'normal', columns: { date: 'Date', description: ['Name'], ...columns }, ...more });
 
+  it.each([
+    ['a sign in the currency column', 'Amount', [['10.00', '£'], ['2.00', '']], ['GBP', 'GBP']],
+    ['a name in it', 'Amount', [['10.00', 'US Dollar'], ['2.00', 'EUR']], ['USD', 'EUR']],
+    ['a heading over a “$”', 'Amount (CAD)', [['$10.00', ''], ['2.00', '']], ['CAD', 'CAD']],
+    ['nothing', 'Amount', [['10.00', ''], ['2.00', '']], [null, null]],
+  ])('gives the currency the reader will, from %s', (_, amount, cells, currencies) => {
+    const [head, list] = [['Date', 'Name', amount, 'Currency'], cells.map(([a, c]) => ['05/10/2026', 'Example Shop', a!, c!])];
+    const p = profile({ amount, currency: 'Currency' });
+    expect(previewRows(head, list, p).map((r) => r.currency)).toEqual(currencies);
+    expect(parseWithProfile([head, ...list], { profile: p, headerIndex: 0, headerless: false }).extraction.accounts.flatMap((a) => a.transactions.map((t) => t.currency))).toEqual(currencies);
+  });
+
   it('says what the reader will, for the choices the form has', () => {
     const cases = [
       profile({ amount: 'Amount' }),

@@ -6,7 +6,7 @@ import Papa from 'papaparse';
 import { ACCOUNT_TYPE_META } from '../../shared/accounts';
 import { detectDateOrder, parseFlexibleDate, ukDateTimeOfUtc, type ISODate } from '../../shared/dates';
 import { catalogInstitution } from '../../shared/institutions';
-import { parseAmount, roundMoney } from '../../shared/money';
+import { currenciesStated, currencyCode, currencyNamed, parseAmount, roundMoney } from '../../shared/money';
 import { cardSigns } from '../../shared/review';
 import type { AccountType, CsvProfile, ExtractedAccount, ExtractedTransaction, Extraction } from '../../shared/schema';
 import { ExtractionSchema } from '../../shared/schema';
@@ -23,7 +23,7 @@ import { balanceSense, oldestFirst } from './order';
  * put in order by their running balances, held or owed; numeric dates are read one way for the whole file;
  * a file of several currencies gives an account for each; a row left out as it could not be read is said.
  */
-export const CSV_ENGINE_VERSION = 'csv-6';
+export const CSV_ENGINE_VERSION = 'csv-7';
 
 /** A line of the file whose quotes are malformed: `kept` when its cells could still be told apart. */
 export interface CsvProblem {
@@ -386,6 +386,14 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
   const TOTAL_ROW = /^(?:(?:grand |sub-? ?)?totals?(?: (?:(?:paid|money) (?:in|out)|debits?|credits?))?|(?:(?:opening|closing|current|available|account|final|start|end|ending) )?balance(?: (?:brought|carried) forward)?|b\/f|c\/f)\s*:?$/i;
   const skipDescriptions = (profile.skipDescriptions ?? []).map((d) => d.toLowerCase());
 
+  // What the file says its money is in: a row's own currency column, else the mark on its amounts, else
+  // the headings of those ("Amount (GBP)") or a line above them. A file that says none is in its account's.
+  const moneyColumns = [profile.columns.amount, profile.columns.debit, profile.columns.credit, profile.columns.balance].filter((c) => c !== undefined);
+  const currencyCell = (row: string[]) => col(profile.columns.currency, row);
+  const statedIn = currenciesStated(dataRows.map((row) => ({ column: currencyCell(row), amounts: moneyColumns.map((c) => col(c, row)) })), moneyColumns, preamble['account currency'] ?? preamble.currency);
+  // What its currency column says that is no currency known here.
+  const unknownCurrency = new Map<string, number>();
+
   dataRows.forEach((row, i) => {
     if (row.every((c) => !c)) return;
     const lineNo = (match.headerless ? 0 : match.headerIndex + 1) + i;
@@ -400,8 +408,7 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
     if (row.slice(header.length).some(Boolean)) wide.push(lineNo + 1);
     const groupValues: Record<string, string> = {};
     for (const c of profile.splitBy ?? []) groupValues[c] = col(c, row) ?? '';
-    const stated = col(profile.columns.currency, row)?.toUpperCase();
-    const currencyShown = stated && /^[A-Z]{3}$/.test(stated) ? stated : undefined;
+    const currencyShown = statedIn[i];
     // A UTC export is dated by the UK day: 23:30 UTC on 1 July is 00:30 on 2 July in BST.
     const uk = profile.timeZone === 'UTC' ? ukDateTimeOfUtc(col(profile.columns.date, row)) : null;
     const date = uk?.date ?? parseFlexibleDate(col(profile.columns.date, row), dateOrder);
@@ -469,9 +476,10 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
       skipped++;
       return;
     }
-    const currency = currencyShown ?? 'GBP';
-    const localCurrency = col(profile.columns.localCurrency, row)?.toUpperCase();
+    const localCurrency = currencyCode(col(profile.columns.localCurrency, row));
     const localAmount = parseAmount(col(profile.columns.localAmount, row));
+    // With the account's own currency not said, the same amount again is no exchange.
+    const exchanged = localCurrency && localAmount !== null && (currencyShown ? localCurrency !== currencyShown : Math.abs(localAmount) !== Math.abs(amount));
     const merchant = {
       ...(col(profile.columns.payee, row) ? { name: col(profile.columns.payee, row)! } : {}),
       ...(col(profile.columns.merchantAddress, row) ? { address: col(profile.columns.merchantAddress, row)! } : {}),
@@ -487,9 +495,9 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
       category: split ? 'trade' : null,
       payee: col(profile.columns.payee, row) || null,
       pending: false,
-      currency,
-      originalAmount: localCurrency && localCurrency !== currency && localAmount !== null ? localAmount : null,
-      originalCurrency: localCurrency && localCurrency !== currency && /^[A-Z]{3}$/.test(localCurrency) ? localCurrency : null,
+      currency: currencyShown ?? null,
+      originalAmount: exchanged ? localAmount : null,
+      originalCurrency: exchanged ? localCurrency : null,
       transactionDate: parseFlexibleDate(col(profile.columns.transactionDate, row), dateOrder),
       time: (uk && profile.columns.time === profile.columns.date ? uk.time : timeOf(col(profile.columns.time, row))) ?? null,
       // Both halves of a split carry the id of the purchase they are of, which is no id of theirs.
@@ -508,6 +516,8 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
       row: lineNo,
       uncertain: null,
     };
+    const inColumn = currencyCell(row)?.trim();
+    if (inColumn && !NOTHING.test(inColumn) && !currencyNamed(inColumn)) unknownCurrency.set(inColumn, (unknownCurrency.get(inColumn) ?? 0) + 1);
     parsed.push({ tx, groupValues, currency: currencyShown, accountNumber: col(profile.columns.accountNumber, row) });
   });
 
@@ -515,9 +525,13 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
   // account each (a multi-currency account's export): money in one is never added to another.
   const currencies = [...new Set(parsed.flatMap((r) => r.currency ?? []))];
   const unnamed = parsed.filter((r) => r.currency === undefined);
-  if (currencies.length === 1) for (const r of unnamed) r.tx.currency = currencies[0]!;
+  if (currencies.length) for (const r of unnamed) r.tx.currency = currencies.length === 1 ? currencies[0]! : 'GBP';
   const byCurrency = currencies.length > 1 && !(profile.splitBy ?? []).some((c) => normHeader(c) === normHeader(profile.columns.currency ?? ''));
   if (currencies.length > 1 && unnamed.length) problems.push(`The file has several currencies (${currencies.join(', ')}), and ${unnamed.length === 1 ? 'a row names' : `${unnamed.length} rows name`} none: ${unnamed.length === 1 ? 'it was' : 'they were'} taken as GBP.`);
+  if (unknownCurrency.size) {
+    const n = [...unknownCurrency.values()].reduce((a, b) => a + b, 0);
+    problems.push(`The currency column says ${[...unknownCurrency.keys()].slice(0, 5).map((c) => `“${c.slice(0, 40)}”`).join(', ')} on ${n === 1 ? 'a row' : `${n} rows`}, which is not a currency known here, so ${n === 1 ? 'it was' : 'they were'} read as if it said nothing: check the currency against the original.`);
+  }
   const groupOf = (groupValues: Record<string, string>, currency: string) => [...Object.values(groupValues), ...(byCurrency ? [currency] : [])].join(' · ');
 
   const groups = new Map<string, Row[]>();
@@ -542,7 +556,7 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
       balanceDate = lastTx.date;
     }
     if (firstTx && firstTx.balanceAfter !== null) openingBalance = roundMoney(firstTx.balanceAfter - balanceSense(txs, owes) * firstTx.amount);
-    const currency = list[0]!.tx.currency ?? 'GBP';
+    const currency = list[0]!.tx.currency ?? balanceRows.find((b) => b.currency)?.currency ?? null;
     const ownBalances = balanceRows.filter((b) => (!b.currency || b.currency === currency) && (groups.size === 1 || groupOf(b.groupValues, b.currency ?? 'GBP') === group));
     const openingRow = ownBalances.find((b) => b.opening);
     if (openingBalance === null && openingRow) openingBalance = openingRow.balance;

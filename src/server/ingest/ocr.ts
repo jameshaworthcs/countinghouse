@@ -5,13 +5,13 @@
 import { mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { parseFlexibleDate, type ISODate } from '../../shared/dates';
-import { parseAmount, roundMoney, toMinor } from '../../shared/money';
-import { ExtractionSchema, type ExtractedTransaction } from '../../shared/schema';
+import { currencyMarked, parseAmount, SIGN_PREFIX, roundMoney, toMinor } from '../../shared/money';
+import { ExtractionSchema, type ExtractedTransaction, type Extraction } from '../../shared/schema';
 import { msSince } from '../fsutil';
 import { runProcess } from './claude-cli';
 import type { EngineResult } from './engines';
 
-export const OCR_ENGINE_VERSION = 'ocr-1';
+export const OCR_ENGINE_VERSION = 'ocr-2';
 
 interface OcrLine {
   text: string;
@@ -37,7 +37,7 @@ async function tesseractLines(file: string, cwd: string): Promise<OcrLine[]> {
   return [...lines.values()].map((l) => ({ text: l.words.join(' '), height: l.height, top: l.top })).sort((a, b) => a.top - b.top);
 }
 
-const MONEY_RE = /[-−]?\s?£\s?\d{1,3}(?:,\d{3})*(?:\.\d{2})?|[-−]?\d{1,3}(?:,\d{3})*\.\d{2}(?:\s?(?:CR|DR))?/gi;
+const MONEY_RE = new RegExp(String.raw`[-−]?\s?(?:\b(?:${SIGN_PREFIX})(?=\$))?[£$€]\s?\d{1,3}(?:,\d{3})*(?:\.\d{2})?|[-−]?\d{1,3}(?:,\d{3})*\.\d{2}(?:\s?(?:CR|DR))?`, 'gi');
 const DATE_RE = /\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?(?:\s+\d{2,4})?\b|\b\d{4}-\d{2}-\d{2}\b/gi;
 
 export function candidatesFromText(text: string, pivotYear?: number): { amounts: number[]; dates: ISODate[] } {
@@ -52,22 +52,31 @@ export function candidatesFromText(text: string, pivotYear?: number): { amounts:
   return { amounts, dates };
 }
 
+/** A statement line whose amounts carry one currency's mark, or none: another's is part of the description. */
+const LINES = ['£', String.raw`(?:${SIGN_PREFIX})?\$`, '€'].map((mark) => {
+  const amount = String.raw`[-−]?(?:${mark})?\d{1,3}(?:,\d{3})*\.\d{2}(?:\s?(?:CR|DR))?`;
+  return {
+    line: new RegExp(String.raw`^\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}(?:\s+\d{2,4})?)\s+(.+?)\s+((?:${amount}\s*){1,3})\s*$`),
+    amounts: new RegExp(amount, 'g'),
+  };
+});
+
 /** Statement lines: "<date> <description> <amount> [<balance>]". Signs come from balance changes. */
 export function parseStatementText(text: string, year: number): ExtractedTransaction[] {
-  const rows: { date: ISODate; description: string; amount: number; balance: number | null }[] = [];
-  const lineRe = /^\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}(?:\s+\d{2,4})?)\s+(.+?)\s+((?:[-−]?£?\d{1,3}(?:,\d{3})*\.\d{2}(?:\s?(?:CR|DR))?\s*){1,3})\s*$/;
+  const rows: { date: ISODate; description: string; amount: number; balance: number | null; currency: string | undefined }[] = [];
   let lastDate: ISODate | null = null;
   for (const line of text.split('\n')) {
-    const m = lineRe.exec(line);
-    if (!m) continue;
+    const form = LINES.find((x) => x.line.test(line));
+    const m = form?.line.exec(line);
+    if (!form || !m) continue;
     const date: ISODate | null = parseFlexibleDate(m[1], 'DMY', { defaultYear: year }) ?? lastDate;
     if (!date) continue;
     lastDate = date;
-    const nums = (m[3]!.match(/[-−]?£?\d{1,3}(?:,\d{3})*\.\d{2}(?:\s?(?:CR|DR))?/g) ?? []).map((x) => parseAmount(x)).filter((n): n is number => n !== null);
+    const nums = (m[3]!.match(form.amounts) ?? []).map((x) => parseAmount(x)).filter((n): n is number => n !== null);
     if (!nums.length) continue;
     const description = m[2]!.replace(/\s{2,}/g, ' ').trim();
     if (/balance (brought|carried) forward|opening balance|closing balance/i.test(description)) continue;
-    rows.push({ date, description, amount: nums[0]!, balance: nums.length > 1 ? nums[nums.length - 1]! : null });
+    rows.push({ date, description, amount: nums[0]!, balance: nums.length > 1 ? nums[nums.length - 1]! : null, currency: currencyMarked(m[3]) });
   }
   // Infer signs from consecutive running balances where possible.
   for (let i = 1; i < rows.length; i++) {
@@ -77,6 +86,8 @@ export function parseStatementText(text: string, year: number): ExtractedTransac
     const delta = toMinor(cur.balance) - toMinor(prev.balance);
     if (Math.abs(delta) === Math.abs(toMinor(cur.amount))) cur.amount = roundMoney(delta / 100);
   }
+  // One currency marked is that of the rows with no mark too.
+  const marked = [...new Set(rows.flatMap((r) => r.currency ?? []))];
   return rows.map((r, i) => ({
     date: r.date,
     description: r.description,
@@ -85,7 +96,7 @@ export function parseStatementText(text: string, year: number): ExtractedTransac
     category: null,
     payee: null,
     pending: false,
-    currency: 'GBP',
+    currency: r.currency ?? (marked.length === 1 ? marked[0]! : null),
     originalAmount: null,
     originalCurrency: null,
     transactionDate: null,
@@ -107,10 +118,32 @@ export function parseStatementText(text: string, year: number): ExtractedTransac
   }));
 }
 
+/** What the text of a document gives: its headline balance as printed (none for a PDF), and its statement lines. */
+export function readingOfText(text: string, from: { mediaType: string; year: number; headline?: string | undefined; notes?: string[] }): Extraction {
+  const { mediaType, year, headline, notes = [] } = from;
+  const transactions = parseStatementText(text, year);
+  if (transactions.length) notes.push(`${transactions.length} statement-style lines found; signs were inferred from running balances where possible.`);
+  const currencies = [...new Set(transactions.flatMap((t) => t.currency ?? []))];
+  if (currencies.length > 1) notes.push(`Its amounts are marked in several currencies (${currencies.join(', ')}): check which the account is in.`);
+  return ExtractionSchema.parse({
+    documentType: mediaType === 'application/pdf' ? 'bank_statement' : 'account_overview_screenshot',
+    accounts: [
+      {
+        currency: currencyMarked(headline) ?? (currencies.length === 1 ? currencies[0]! : null),
+        closingBalance: parseAmount(headline) ?? (transactions.length ? (transactions[transactions.length - 1]!.balanceAfter ?? null) : null),
+        balanceDate: transactions.length ? transactions[transactions.length - 1]!.date : null,
+        transactions,
+      },
+    ],
+    notes,
+    confidence: 'low',
+  });
+}
+
 export async function extractWithOcr(file: { path: string; mediaType: string }, workDir: string, year: number): Promise<EngineResult & { ocrText: string; candidates: { amounts: number[]; dates: string[] } }> {
   const started = performance.now();
   let text = '';
-  let headline: number | null = null;
+  let headline: string | undefined;
   const notes: string[] = ['Read offline with OCR. Check every value against the original.'];
   if (file.mediaType === 'application/pdf') {
     const pdf = await runProcess('pdftotext', ['-layout', file.path, '-'], { cwd: workDir, timeoutMs: 60_000 });
@@ -128,23 +161,10 @@ export async function extractWithOcr(file: { path: string; mediaType: string }, 
   } else {
     const lines = await tesseractLines(file.path, workDir);
     text = lines.map((l) => l.text).join('\n');
-    const withMoney = lines.filter((l) => /£\s?\d/.test(l.text)).sort((a, b) => b.height - a.height);
-    if (withMoney[0]) headline = parseAmount(withMoney[0].text.match(MONEY_RE)?.[0]);
+    const withMoney = lines.filter((l) => /[£$€]\s?\d/.test(l.text)).sort((a, b) => b.height - a.height);
+    headline = withMoney[0]?.text.match(MONEY_RE)?.[0];
   }
   const candidates = candidatesFromText(text, year);
-  const transactions = parseStatementText(text, year);
-  if (transactions.length) notes.push(`${transactions.length} statement-style lines found; signs were inferred from running balances where possible.`);
-  const extraction = ExtractionSchema.parse({
-    documentType: file.mediaType === 'application/pdf' ? 'bank_statement' : 'account_overview_screenshot',
-    accounts: [
-      {
-        closingBalance: headline ?? (transactions.length ? (transactions[transactions.length - 1]!.balanceAfter ?? null) : null),
-        balanceDate: transactions.length ? transactions[transactions.length - 1]!.date : null,
-        transactions,
-      },
-    ],
-    notes,
-    confidence: 'low',
-  });
+  const extraction = readingOfText(text, { mediaType: file.mediaType, year, headline, notes });
   return { extraction, warnings: [], model: 'tesseract', durationMs: msSince(started), ocrText: text.slice(0, 20_000), candidates };
 }

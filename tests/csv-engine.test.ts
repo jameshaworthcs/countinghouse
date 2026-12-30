@@ -610,13 +610,14 @@ describe('other banks’ columns', () => {
       ['Amount', 'Billing Amount'],
       ['Fee Amount', 'Amount'],
     ])('beside %s, %s is what the account paid, whichever comes first', (other, own) => {
-      const want = { columns: { amount: own }, confident: true, amounts: [[-17, 'GBP'], [-8.5, 'GBP']] };
+      const currency = own.includes('GBP') ? 'GBP' : null;
+      const want = { columns: { amount: own }, confident: true, amounts: [[-17, currency], [-8.5, currency]] };
       expect(suggest(`Date,Details,${other},${own}\n01/09/2026,EXAMPLE SHOP,-20.00,-17.00\n02/09/2026,EXAMPLE CAFE,-10.00,-8.50\n`)).toMatchObject(want);
       expect(suggest(`Date,Details,${own},${other}\n01/09/2026,EXAMPLE SHOP,-17.00,-20.00\n02/09/2026,EXAMPLE CAFE,-8.50,-10.00\n`)).toMatchObject(want);
     });
 
     it('money out and money in come before an amount in another currency', () => {
-      expect(suggest('Date,Details,Original Amount,Debit,Credit\n01/09/2026,EXAMPLE SHOP,20.00,17.00,\n02/09/2026,EXAMPLE REFUND,10.00,,8.50\n')).toMatchObject({ columns: { debit: 'Debit', credit: 'Credit' }, confident: true, amounts: [[-17, 'GBP'], [8.5, 'GBP']] });
+      expect(suggest('Date,Details,Original Amount,Debit,Credit\n01/09/2026,EXAMPLE SHOP,20.00,17.00,\n02/09/2026,EXAMPLE REFUND,10.00,,8.50\n')).toMatchObject({ columns: { debit: 'Debit', credit: 'Credit' }, confident: true, amounts: [[-17, null], [8.5, null]] });
     });
 
     it('the currency is the one of the amount that is read', () => {

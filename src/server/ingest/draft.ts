@@ -708,7 +708,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       time: t.time && /^\d{2}:\d{2}(:\d{2})?$/.test(t.time) ? t.time : undefined,
       transactionDate: t.transactionDate && t.transactionDate !== t.date ? t.transactionDate : undefined,
       apiOrder: isApiOrder(t.attributes),
-      trade: tradePartOf({ date: t.date, amount: t.amount, description: t.description, time: t.time, sourceId: t.sourceId, currency: t.currency ?? undefined, raw: t.raw, attributes: t.attributes }),
+      trade: tradePartOf({ date: t.date, amount: t.amount, description: t.description, time: t.time, sourceId: t.sourceId, currency: t.currency ?? currency, raw: t.raw, attributes: t.attributes }),
     }));
     const sameClock = sameClockImports(store.imports, extraction.documentType);
     const ownDups = classifyDuplicates(
@@ -1076,7 +1076,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     else
       sections.push({
         key: `s${sections.length}`,
-        detected: { institutionName: studentFinance[0]!.provider, accountType: 'student_loan', accountName: 'Student loan' },
+        detected: { institutionName: studentFinance[0]!.provider, accountType: 'student_loan', accountName: 'Student loan', currency: 'GBP' },
         target: loan ? { mode: 'existing', accountId: loan.id } : { mode: 'new', account: newLoan! },
         matchReason: 'Student finance pays out of your student loan: each instalment it paid is money the loan lent you, or paid for you',
         fromSchedule: true,
