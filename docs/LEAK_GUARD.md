@@ -137,9 +137,32 @@ itself a finding.
   - The data-only check runs in the shell before Node starts, so the app's commits work wherever
     it runs.
   - Never commit with `--no-verify`.
+  - They run no tests. Git sets `GIT_DIR` and others for whatever a hook starts, and a test's own git
+    commands would then act on the repository being committed to: `vitest.config.ts` and
+    `scripts/workspace-setup.sh` clear them, for a hook of yours that does run tests.
 - **Claude Code:** `.claude/settings.json` runs `--claude-hook` before every Write, Edit and
   NotebookEdit. A write into the project that holds a finding is blocked, and Claude is told
   what was found, masked. Paths outside the project or ignored by git are not checked.
+
+### A clone with no data
+
+The guard finds your data by your own settings, not by the checkout, so its hooks read it from every clone
+on the machine. A clone meant to stay apart from it (a coding agent's, say) can be set to run on the
+built-in patterns alone, as CI does:
+
+```bash
+git config leakguard.patternsOnly true     # in that clone: its hooks, its worktrees and Claude Code's writes
+LEAK_GUARD_PATTERNS_ONLY=1 git push        # or for one command
+```
+
+Neither the data, its cached denylist nor the extras are read, and the guard says so on each run. Nothing
+sets this for you, and without it every check is as before. It cannot see your own names and amounts, so
+never set it in a checkout you use with your data. To keep it from being set by accident:
+
+- `leakguard.patternsOnly` counts only in the clone's own configuration, never in your global one. A clone's
+  worktrees share it, so a worktree of your usual checkout is checked in full: use a separate clone.
+- A repository that tracks its data beside the code ignores both, and says so.
+- `--data <dir>` on the command line is still followed. `--deep` refuses to run.
 
 ## When it finds something
 

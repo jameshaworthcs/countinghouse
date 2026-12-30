@@ -4249,6 +4249,17 @@ Two recurring manual steps in the import queue were traced to gaps in matching a
   posting up to 3 days later, and exports with separate made-on/completed days working while
   preventing repeat commutes or coffees on nearby days from stalling a scrolled screenshot batch.
 
+## 2026-12-30: A clone can run the leak guard on patterns alone
+
+A coding agent's clone holds no data, but the hooks find the owner's by the machine's settings, so every
+commit there read it. A clone can now opt in to patterns only, as CI runs
+([LEAK_GUARD.md](LEAK_GUARD.md), "A clone with no data"). The default is unchanged.
+
+- **Only the clone's own git configuration, or the environment, sets it.** A global setting would weaken
+  the owner's checkout too, so it is not read, and a repository that tracks its data ignores the opt-in.
+- **The workspace script does not set it.** A worktree shares its clone's configuration, so setting it from
+  one would turn the full check off in the checkout it was made from.
+
 ## 2026-12-30: Matching Child Benefit figures
 
 When matching a revised award to a child, ignore printed pound amounts and wording such as

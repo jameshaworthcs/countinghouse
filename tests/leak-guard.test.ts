@@ -620,6 +620,65 @@ describe('git modes and hooks', () => {
     expect(git('log', '--format=%s', '-1').trim()).toBe('feat: add a');
   });
 
+  describe('in a clone set to patterns only', () => {
+    const EMAIL = ['olly', 'mail.co.uk'].join('@');
+    /** Commit a file of this text, with a cache of its own: a denylist in it means the data was read. */
+    const commit = (repo: string, name: string, text: string, extra: Record<string, string> = {}) => {
+      const cache = path.join(tmp, `cache-${path.basename(repo)}-${name}`);
+      const e = env({ XDG_CACHE_HOME: cache, ...extra });
+      writeFileSync(path.join(repo, name), text);
+      execFileSync('git', ['add', name], { cwd: repo, env: e });
+      const r = spawnSync('git', ['commit', '-q', '-m', 'chore: add a file'], { cwd: repo, env: e, encoding: 'utf8' });
+      return { ok: r.status === 0, err: r.stderr + r.stdout, readData: existsSync(path.join(cache, 'finance', 'leak-denylist.json')) };
+    };
+
+    it('commits and pushes without reading the data, still checked for patterns', () => {
+      const { repo, git } = hookedRepo('patterns-repo');
+      expect(commit(repo, 'a.ts', `// ${PAYEE}\n`)).toMatchObject({ ok: false, readData: true });
+      git('reset', '-q');
+      git('config', 'leakguard.patternsOnly', 'true');
+      expect(commit(repo, 'b.ts', `// ${PAYEE}\n`)).toMatchObject({ ok: true, readData: false });
+      expect(commit(repo, 'c.ts', `// ${EMAIL}\n`)).toMatchObject({ ok: false, readData: false, err: expect.stringMatching(/pattern\/email/) as string });
+      git('reset', '-q');
+      const remote = path.join(tmp, 'patterns-remote.git');
+      git('init', '-q', '--bare', remote);
+      const cache = path.join(tmp, 'cache-push');
+      const push = spawnSync('git', ['push', '-q', remote, 'main'], { cwd: repo, env: env({ XDG_CACHE_HOME: cache }), encoding: 'utf8' });
+      expect(push.status).toBe(0);
+      expect(push.stderr).toMatch(/patterns only/);
+      expect(existsSync(cache)).toBe(false);
+    });
+
+    it('goes for its worktrees, a run with the variable set, and Claude Code’s writes', () => {
+      const { repo, git } = hookedRepo('patterns-env-repo');
+      expect(commit(repo, 'a.ts', `// ${PAYEE}\n`, { LEAK_GUARD_PATTERNS_ONLY: '1' })).toMatchObject({ ok: true, readData: false });
+      const write = () => run(['--claude-hook'], { cwd: repo, env: { CLAUDE_PROJECT_DIR: repo }, input: JSON.stringify({ tool_name: 'Write', tool_input: { file_path: path.join(repo, 'x.ts'), content: PAYEE } }) }).code;
+      expect(write()).toBe(2);
+      git('config', 'leakguard.patternsOnly', 'true');
+      expect(write()).toBe(0);
+      const linked = path.join(tmp, 'patterns-linked');
+      git('worktree', 'add', '-q', '-b', 'side', linked);
+      expect(run(['--stdin'], { cwd: linked, input: PAYEE }).code).toBe(0);
+      expect(run(['--deep'], { cwd: repo }).code).toBe(2);
+    });
+
+    it('is asked for by that clone alone, and never where the data is', () => {
+      const { repo, git } = hookedRepo('patterns-default-repo');
+      const scan = (extra: Record<string, string> = {}, ...args: string[]) => run(['--stdin', ...args], { cwd: repo, input: PAYEE, env: extra }).code;
+      const global = path.join(tmp, 'patterns-global');
+      writeFileSync(global, '[leakguard]\n\tpatternsOnly = true\n');
+      expect(scan({ GIT_CONFIG_GLOBAL: global })).toBe(1);
+      expect(scan({ LEAK_GUARD_PATTERNS_ONLY: '0' })).toBe(1);
+      git('config', 'leakguard.patternsOnly', 'true');
+      expect(scan()).toBe(0);
+      expect(scan({}, '--data', dataDir)).toBe(1);
+      mkdirSync(path.join(repo, 'data'));
+      writeFileSync(path.join(repo, 'data', 'meta.json'), '{}\n');
+      git('add', 'data');
+      expect(scan({ LEAK_GUARD_PATTERNS_ONLY: '1' })).toBe(1);
+    });
+  });
+
   it('keeps a hook that was already there, and runs it after the guard', () => {
     const { repo, git } = newRepo('chain-repo');
     const hooks = path.join(repo, '.git', 'hooks');

@@ -16,7 +16,8 @@
 //
 // Options: --data <dir>, --patterns-only (CI: no data), --json, --summary, --pence, --exclude <glob>
 // (repeatable), --repo <dir>. Output is always masked. Exit 0 clean, 1 findings, 2 error (for
-// --claude-hook, 2 blocks the write).
+// --claude-hook, 2 blocks the write). LEAK_GUARD_PATTERNS_ONLY=1, or `git config leakguard.patternsOnly true`
+// in a clone, is --patterns-only for the hooks too (docs/LEAK_GUARD.md, "A clone with no data").
 
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -71,6 +72,22 @@ function parseArgs(argv: string[]): Args {
 }
 
 const warn = (message: string) => process.stderr.write(`leak-guard: ${message}\n`);
+
+/**
+ * Is this clone set to run on patterns alone, so that no hook in it reads your data? By the environment, or
+ * its own git configuration (never your global one, which would reach every checkout). Not where the data is
+ * tracked beside the code, and not when a data directory is named.
+ */
+function patternsOnlyHere(args: Args, root: string | undefined): boolean {
+  if (args.data) return false;
+  const asked = process.env.LEAK_GUARD_PATTERNS_ONLY === '1' || (root !== undefined && tryGit(root, ['config', '--local', '--type=bool', 'leakguard.patternsOnly'])?.trim() === 'true');
+  if (!asked) return false;
+  if (root && isCombined(root)) {
+    warn('patterns only was asked for, but this repository tracks its data: checking against it as usual');
+    return false;
+  }
+  return true;
+}
 
 /** The denylist and extras, unless --patterns-only. */
 async function loadSources(args: Args, quiet: boolean): Promise<{ denylist?: Denylist; extras?: Extras; stats?: BuildStats }> {
@@ -275,6 +292,7 @@ async function claudeHook(args: Args): Promise<number> {
   if (tryGit(root, ['check-ignore', '-q', '--', relRoot]) !== undefined) return 0;
   const combined = isCombined(root);
   if (combined && isPrivatePath(relRoot)) return 0;
+  args.patternsOnly ||= patternsOnlyHere(args, root);
   const { denylist, extras } = await loadSources(args, true);
   const scanner = new Scanner({ denylist, extras, allow: Allowlist.load(path.join(root, ALLOW_FILE)), pence: args.pence });
   const findings = scanner.scanText(relRoot, hookContent(input)).filter((f) => !f.warning);
@@ -296,6 +314,7 @@ async function claudeHook(args: Args): Promise<number> {
  * every statement, a shop's on one.
  */
 async function deep(args: Args): Promise<number> {
+  if (args.patternsOnly) throw new Error('--deep reads your data, and this run is on patterns only');
   const dataDir = resolveDataDir(args.data);
   if (!dataDir) throw new Error('--deep needs a data directory');
   // What the denylist has already (shops' addresses from your payments) needs no decision.
@@ -371,9 +390,13 @@ function report(args: Args, findings: Finding[], stats?: BuildStats): number {
 async function main(argv: string[]): Promise<number> {
   const args = parseArgs(argv);
   if (args.mode === '--claude-hook') return claudeHook(args);
-  if (args.mode === '--deep') return await deep(args);
 
   const root = repoRoot(path.resolve(args.repo ?? process.cwd()));
+  if (!args.patternsOnly && patternsOnlyHere(args, root)) {
+    args.patternsOnly = true;
+    if (!args.json) warn('patterns only, as this clone is set to: your data and extras are not read');
+  }
+  if (args.mode === '--deep') return await deep(args);
   const quiet = args.json;
   const { denylist, extras, stats } = await loadSources(args, quiet);
   if (args.mode === '--rebuild') {
