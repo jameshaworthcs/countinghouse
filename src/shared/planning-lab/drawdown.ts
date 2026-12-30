@@ -82,6 +82,7 @@ export interface DrawdownContext {
 export interface DrawdownAges {
   /** The date of birth used: yours, or a birthday today at the age given. */
   dateOfBirth: ISODate;
+  /** The birthday a pension opens on for this plan. One open at 55 can shut again on 6 April 2028, until 57 (`pensionOpen`). */
   pensionFrom: ISODate;
   /** 55 or 57: the normal minimum pension age that applies. */
   pensionAge: number;
@@ -91,9 +92,15 @@ export interface DrawdownAges {
   lisaPaymentsEnd: ISODate;
 }
 
-export function drawdownAges(age: number, ctx: DrawdownContext): DrawdownAges {
+/** Whether a private pension not yet touched can be drawn on a day. One already in drawdown stays open when the age rises. */
+export const pensionOpen = (dateOfBirth: ISODate, date: ISODate): boolean => date >= pensionAccessDate(dateOfBirth, date);
+
+/** `retireAge`: when the plan starts to draw (unset: now). A pension opens at 55 for it only if one of its years can begin before the age is 57. */
+export function drawdownAges(age: number, ctx: DrawdownContext, retireAge: number = age): DrawdownAges {
   const dateOfBirth = ctx.dateOfBirth && ageOn(ctx.dateOfBirth, ctx.on) === age ? ctx.dateOfBirth : addYears(ctx.on, -age);
-  const pensionFrom = pensionAccessDate(dateOfBirth);
+  let draws = addYears(ctx.on, Math.max(0, retireAge - age));
+  for (let n = 1; draws < pensionAccessDate(dateOfBirth); n++) draws = addYears(ctx.on, Math.max(0, retireAge - age) + n);
+  const pensionFrom = pensionAccessDate(dateOfBirth, draws);
   const statePensionFrom = statePensionDate(dateOfBirth);
   const lisa = lisaRules(dateOfBirth, ctx.on);
   return { dateOfBirth, pensionFrom, pensionAge: ageOn(dateOfBirth, pensionFrom), statePensionFrom, statePensionAge: ageOn(dateOfBirth, statePensionFrom), lisaFrom: lisa.penaltyFreeFrom!, lisaPaymentsEnd: lisa.contributionsEnd! };
@@ -134,9 +141,11 @@ export interface DrawdownYear {
   tax: number;
   /** Spending the plan could not meet. */
   shortfall: number;
-  /** The shortfall is while a pension you hold cannot be reached yet. */
+  /** The shortfall is while untouched pension you hold cannot be reached yet. */
   locked: boolean;
   close: Balances;
+  /** What of the pension left is already in drawdown: open still in a year the rest is shut. */
+  inDrawdown: number;
   /** Tax-free lump sum allowance left, in pounds of the day: it does not rise with inflation. */
   lumpSumLeft: number;
 }
@@ -238,7 +247,7 @@ function walk(i: DrawdownInputs, ages: DrawdownAges, calendar: readonly PlanYear
     const k = i.bands === 'inflation' ? deflator : 1;
     const allowanceLeft = () => Math.max(0, (p.lumpSumAllowance ?? 0) - i.lumpSumTaken - lumpSum);
     const retired = age >= i.retireAge;
-    const reachable = date >= ages.pensionFrom;
+    const reachable = pensionOpen(ages.dateOfBirth, date);
     const sources: YearSources = { statePension: 0, otherPension: 0, cash: 0, gia: 0, isa: 0, pensionTaxFree: 0, pensionTaxed: 0 };
     let tax = 0;
     let shortfall = 0;
@@ -289,6 +298,9 @@ function walk(i: DrawdownInputs, ages: DrawdownAges, calendar: readonly PlanYear
         };
       };
       const shareFree = p.pensionTaxFreeShare;
+      // The untouched pension that can be drawn on: none while it is shut. What is in drawdown went there
+      // while it was open, so it still pays (docs/UK_RULES.md, "Normal minimum pension age").
+      const untouched = () => (reachable ? s.pot : 0);
       /** Tax-free cash from `x` of the untouched pension. */
       const free = (x: number) => Math.min(x * shareFree, allowanceLeft());
       /** The most of the untouched pension that leaves `room` of taxed income. */
@@ -298,7 +310,7 @@ function walk(i: DrawdownInputs, ages: DrawdownAges, calendar: readonly PlanYear
       };
       // Each withdrawal is part tax-free, part taxed.
       const eachWithdrawal = (room: number): Step => ({
-        cap: Math.min(s.pot, grossFor(room)),
+        cap: Math.min(untouched(), grossFor(room)),
         taxable: true,
         draw: (x) => ({ cash: x, taxed: x - free(x), gain: 0 }),
         take: (x) => {
@@ -312,9 +324,9 @@ function walk(i: DrawdownInputs, ages: DrawdownAges, calendar: readonly PlanYear
       // Flexi-access drawdown, a part at a time: taxed income from the drawdown pot, filled by moving
       // pension into it, whose tax-free part is paid out.
       const fromDrawdown = (room: number): Step => {
-        const moved = (x: number) => (x <= s.drawdown ? 0 : Math.min(s.pot, grossFor(x - s.drawdown)));
+        const moved = (x: number) => (x <= s.drawdown ? 0 : Math.min(untouched(), grossFor(x - s.drawdown)));
         return {
-          cap: Math.min(room, s.drawdown + s.pot - free(s.pot)),
+          cap: Math.min(room, s.drawdown + untouched() - free(untouched())),
           taxable: true,
           draw: (x) => ({ cash: x + free(moved(x)), taxed: x, gain: 0 }),
           take: (x) => {
@@ -329,7 +341,7 @@ function walk(i: DrawdownInputs, ages: DrawdownAges, calendar: readonly PlanYear
         };
       };
       const taxFreeOnly = (): Step => ({
-        cap: free(s.pot),
+        cap: free(untouched()),
         taxable: false,
         draw: (x) => ({ cash: x, taxed: 0, gain: 0 }),
         take: (x) => {
@@ -346,9 +358,8 @@ function walk(i: DrawdownInputs, ages: DrawdownAges, calendar: readonly PlanYear
         i.taxFree === 'each-withdrawal' ? [() => eachWithdrawal(room())] : [() => fromDrawdown(Math.min(room(), toAllowance())), taxFreeOnly, () => fromDrawdown(room())];
       const saved: (() => Step)[] = [() => gia(true), () => plain('cash'), () => gia(false), () => plain('isa'), ...(date >= ages.lisaFrom ? [() => plain('lisa')] : [])];
       const everything = () => Infinity;
-      const plan: (() => Step)[] = !reachable
-        ? saved
-        : i.order === 'basic-band'
+      const plan: (() => Step)[] =
+        i.order === 'basic-band'
           ? [...pension(toHigher), ...saved, ...pension(everything)]
           : i.order === 'allowance'
             ? [...(i.taxFree === 'phased' ? [() => fromDrawdown(toAllowance())] : pension(toAllowance)), ...saved, ...pension(everything)]
@@ -411,13 +422,14 @@ function walk(i: DrawdownInputs, ages: DrawdownAges, calendar: readonly PlanYear
       age,
       date,
       deflator,
-      phase: !retired ? 'working' : statePensionShare > 0 ? 'state-pension' : reachable ? 'pension' : 'bridge',
+      phase: !retired ? 'working' : statePensionShare > 0 ? 'state-pension' : reachable || sources.pensionTaxed > 0 ? 'pension' : 'bridge',
       target,
       sources,
       tax,
       shortfall,
       locked,
       close: { cash: s.cash, isa: s.isa, lisa: s.lisa, gia: s.gia, pension: s.pot + s.drawdown },
+      inDrawdown: s.drawdown,
       lumpSumLeft: allowanceLeft(),
     });
   }
@@ -429,7 +441,7 @@ function walk(i: DrawdownInputs, ages: DrawdownAges, calendar: readonly PlanYear
 export function drawdownPath(i: DrawdownInputs, ctx: DrawdownContext): DrawdownPath {
   const { m } = logParams(i.expectedReturn, i.volatility);
   const g = Math.exp(m) * (1 - i.fee);
-  const ages = drawdownAges(i.age, ctx);
+  const ages = drawdownAges(i.age, ctx, i.retireAge);
   return walk(i, ages, planYears(i, ctx, ages), () => g, 0.005);
 }
 
@@ -475,7 +487,7 @@ const quantile = (sorted: readonly number[], q: number): number => {
 export function drawdownRange(i: DrawdownInputs, ctx: DrawdownContext, opts: { paths?: number; seed?: number } = {}): DrawdownRange {
   const paths = opts.paths ?? DRAWDOWN_PATHS;
   const random = seededRandom(opts.seed ?? DRAWDOWN_SEED);
-  const ages = drawdownAges(i.age, ctx);
+  const ages = drawdownAges(i.age, ctx, i.retireAge);
   const calendar = planYears(i, ctx, ages);
   const T = calendar.length;
   const known: Map<number, number>[] = [];

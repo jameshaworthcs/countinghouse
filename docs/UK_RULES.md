@@ -242,8 +242,22 @@ Used only to estimate the deductions on pay that is owed and not yet paid ([FORM
   s192), for the return and the annual allowance, though the provider has the £20 from HMRC weeks later.
   So a statement to 5 April may not show the £20 on a payment in March; it still belongs to that year. One total
   with no relief beside it can be the £80 or the £100: the account's rows say which ([FORMULAS.md](FORMULAS.md) §11).
-- **Normal minimum pension age** rises from **55 to 57 on 6 April 2028**. The app uses 55 if you
-  reach 55 before that date, otherwise 57; protected pension ages are not modelled.
+- **Normal minimum pension age** rises from **55 to 57 on 6 April 2028** (FA 2004
+  [s279(1)](https://www.legislation.gov.uk/ukpga/2004/12/section/279); HMRC's
+  [PTM062100](https://www.gov.uk/hmrc-internal-manuals/pensions-tax-manual/ptm062100)). It is the age on the day
+  a pension is drawn on, not the day you reached 55. Born on or before 6 April 1971, you are 57 by then; born on
+  or after 6 April 1973, you never have it at 55. In between, a pension is open from 55 to 5 April 2028, then
+  shut until you are 57. Protected pension ages are not modelled.
+  - **Only what is untouched shuts.** Money moved into drawdown by 5 April 2028 can still be paid out at 55 or 56,
+    as an authorised payment (HMRC's
+    [Pension Schemes Newsletter 180](https://www.gov.uk/government/publications/pension-schemes-newsletter-180-april-2026/newsletter-180-april-2026),
+    April 2026, which calls this provisional). Until 57 no more can be moved in, no tax-free cash comes from doing so,
+    and no lump sum that is part tax-free (UFPLS) can be taken.
+  - The law for it is still a draft: article 43A in the
+    [draft Order](https://www.gov.uk/government/consultations/normal-minimum-pension-age-transitional-provisions-regulations/draft-legislation-accessible-version)
+    HMRC consulted on until 28 September 2026. It was not made when this was checked, on 30 December 2026.
+  - The app has no input for a pension already in drawdown today: Planning counts all of it as untouched, so it can
+    show a year at 55 or 56 as short that your drawdown would pay for.
 - Salary sacrifice: from 6 April 2029, pension contributions above £2,000 a year made by salary
   sacrifice become subject to National Insurance (Budget 2025; informational only).
 

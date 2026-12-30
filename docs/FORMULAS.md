@@ -4254,17 +4254,25 @@ charges and i the interest on cash:
      drawn less the year's tax is the spending.
 - **Savings steps:** general investments up to the gain the year's capital gains exemption covers, cash, the
   rest of them, ISAs, and from 60 a Lifetime ISA.
-- **Before a pension opens** (`pensionAccessDate`: 55, or 57 for anyone who reaches 55 on or after 6 April
-  2028) only those. After, by the order chosen: taxed pension to the top of the basic rate, then savings,
-  then more pension; taxed pension to the personal allowance, then the same; savings first; pension first.
-  A year counts a pension or Lifetime ISA as open when it is open as the year begins.
+- **While a pension is open,** by the order chosen: taxed pension to the top of the basic rate, then savings, then
+  more pension; taxed pension to the personal allowance, then the same; savings first; pension first. A year
+  counts a pension or Lifetime ISA as open when it is open as the year begins.
+- **While it is shut** (`pensionOpen`: under 55, or from 6 April 2028 under 57) nothing comes from the untouched
+  pension: no withdrawal, no move into drawdown and no tax-free cash. So one open at 55 shuts again for anyone 55
+  or 56 on that day: born on 1 June 1972, £20,000 a year, a quarter of each withdrawal tax-free, from a pension
+  alone is all short at 56, in December 2028, and met at 57.
+  - What is already in drawdown still pays, taxed, in the same order (HMRC's Pension Schemes Newsletter 180, April
+    2026; the Order for it, with article 43A, is still a draft: [UK_RULES.md](UK_RULES.md), "Pensions"). The same
+    person with £160,000, no growth and £40,000 a year, tax-free cash first, has £69,720 in drawdown after the
+    year at 55. At 56 it pays £46,857.50: £40,000 and £6,857.50 of tax.
+  - A plan starts with nothing in drawdown: there is no input for a pot already there today.
 - **Tax-free cash:** a quarter of each withdrawal, or in stages (flexi-access): taxed income up to the
   personal allowance, then tax-free cash from moving pension into drawdown, then taxed income. Both stop at
   the Lump Sum Allowance less what was already taken, in pounds of the day: it does not rise with prices.
 - **Tax:** `computeTax` on the pensions, the taxed withdrawals, the interest and dividends on what cash and
   general investments held as the year began, and the gains sold (a sale takes its share of the cost). Its
   bands rise with inflation, or stay in pounds, as chosen. The rates are each tax year's.
-- **Short:** what no step covers, when it is over £1. **Locked:** short while a pension you hold is not open yet.
+- **Short:** what no step covers, when it is over £1. **Locked:** short while untouched pension you hold is not open.
 - What is left grows by G; pensions over the spending go into cash.
 
 **The central path** has G = e^m·(1−f), the median (§5). **The range** is 400 paths from a fixed seed

@@ -39,6 +39,7 @@ import {
   lisaOutcomes,
   overpayOrInvest,
   payoff,
+  pensionOpen,
   PLANNING_TABS,
   PLANNING_TAX_YEARS,
   LISA_YEARS_AHEAD,
@@ -540,6 +541,10 @@ const anyPlan: fc.Arbitrary<DrawdownInputs> = fc
 const lastPence = plan({ age: 30, retireAge: 30, toAge: 90, spending: 0.03, cash: 0.04, cashRate: 0, isa: 0, lisa: 0, gia: 0, giaCost: 0, giaYield: 0, pension: 0 });
 const lastPounds = plan({ ...lastPence, spending: 3, cash: 4.56 });
 const latePenny = plan({ age: 33, retireAge: 57, toAge: 90, spending: 17_177.97, cash: 92_779.33, isa: 0, lisa: 0, gia: 299_999.17, giaCost: 299_999.17, pension: 0, order: 'pension-first', cashRate: 0.035 });
+/** Open at 55, shut the next December, and open again at 57. */
+const shutAgain = plan({ age: 54, retireAge: 55, spending: 30_000, cash: 10_000, isa: 0, lisa: 0, gia: 0, giaCost: 0 });
+/** The same, with some of it in drawdown by then. */
+const shutInDrawdown = plan({ ...shutAgain, spending: 40_000, pension: 160_000, taxFree: 'phased' });
 
 const amounts = (o: object) => Object.values(o) as number[];
 
@@ -555,7 +560,7 @@ describe('drawdown: every year', () => {
           if (y.phase === 'working') continue;
           const drawn = amounts(y.sources).reduce((s, v) => s + v, 0);
           const over = drawn - y.tax + y.shortfall - y.target;
-          const reachable = y.close.cash + y.close.isa + y.close.gia + (y.date >= ages.lisaFrom ? y.close.lisa : 0) + (y.date >= ages.pensionFrom ? y.close.pension : 0);
+          const reachable = y.close.cash + y.close.isa + y.close.gia + (y.date >= ages.lisaFrom ? y.close.lisa : 0) + (pensionOpen(ages.dateOfBirth, y.date) ? y.close.pension : y.inDrawdown);
           // To the penny in the pounds its tax bands are in: today's if they are frozen, else raised with prices.
           const pence = 0.02 * (i.bands === 'inflation' ? y.deflator : 1);
           // The year comes out to that, but for the last of the money: under £1 short is not said.
@@ -566,8 +571,11 @@ describe('drawdown: every year', () => {
           // Pensions over the spending are saved.
           if (y.sources.cash + y.sources.gia + y.sources.isa + y.sources.pensionTaxed + y.sources.pensionTaxFree > 0.01) expect(over).toBeLessThan(pence);
           saved += Math.max(0, over);
-          // No pension before it opens.
-          if (y.date < ages.pensionFrom) expect(y.sources.pensionTaxFree + y.sources.pensionTaxed).toBe(0);
+          // While it is shut, only what was already in drawdown, all of it taxed.
+          if (!pensionOpen(ages.dateOfBirth, y.date)) {
+            expect(y.sources.pensionTaxFree).toBe(0);
+            expect(y.sources.pensionTaxed).toBeLessThanOrEqual((path.years.find((x) => x.age === y.age - 1)?.inDrawdown ?? 0) + 0.01);
+          }
           // Short only when nothing it can reach is left.
           if (y.shortfall > 0) expect(reachable).toBeLessThan(1);
         }
@@ -576,7 +584,7 @@ describe('drawdown: every year', () => {
         const free = path.years.reduce((s, y) => s + y.sources.pensionTaxFree, 0);
         expect(free).toBeLessThanOrEqual(taxYearParams(2026).lumpSumAllowance! + 0.05);
       }),
-      { numRuns: 120, examples: [[lastPence], [lastPounds], [latePenny]] },
+      { numRuns: 120, examples: [[lastPence], [lastPounds], [latePenny], [shutAgain], [shutInDrawdown]] },
     );
   });
 

@@ -10,6 +10,7 @@ import {
   drawdownPath,
   drawdownRange,
   MAX_AMOUNT,
+  pensionOpen,
   totalOf,
   type DrawdownContext,
   type DrawdownInputs,
@@ -18,8 +19,8 @@ import {
   type YearSources,
 } from '../../../shared/planning';
 import type { AssumptionInUse } from '../../../shared/api';
-import { taxYearOf, taxYearParams } from '../../../shared/uk';
-import { cn, compact, money } from '../../lib/format';
+import { ageOn, PENSION_AGE_57_FROM, pensionAccessDate, taxYearOf, taxYearParams } from '../../../shared/uk';
+import { cn, compact, formatDate, money } from '../../lib/format';
 import { usePrefs } from '../../lib/prefs';
 import { ChartFrame, SERIES } from '../charts/common';
 import { PublicFigure } from '../Private';
@@ -48,7 +49,7 @@ export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inpu
   // Four hundred paths take a moment: they follow once a slider rests.
   const rested = useDebounced(inputs, 300);
   const range = useMemo(() => drawdownRange(rested, ctx), [rested, ctx]);
-  const ages = drawdownAges(inputs.age, ctx);
+  const ages = drawdownAges(inputs.age, ctx, inputs.retireAge);
   const p = taxYearParams(taxYearOf(ctx.on));
   const lumpSumAllowance = p.lumpSumAllowance ?? 0;
 
@@ -57,7 +58,12 @@ export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inpu
   const retired = path.years.filter((y) => y.phase !== 'working');
   const planned = settled.spending > 0 && retired.length > 0;
   const locked = path.years.find((y) => y.locked);
-  const firstPension = path.years.find((y) => y.date >= ages.pensionFrom)?.age;
+  // Shut in that year, it opens at 55 or 57: after it was open at 55, 57; and 57 when no year of the plan begins while it is open at 55.
+  const opensAt = locked ? Math.max(ages.pensionAge, ageOn(ages.dateOfBirth, pensionAccessDate(ages.dateOfBirth, locked.date))) : ages.pensionAge;
+  // Said only of some ages, so not in privacy mode.
+  const drewWhileShut = !privacy && locked !== undefined && path.years.some((y) => y.date <= locked.date && y.sources.pensionTaxed > 0 && !pensionOpen(ages.dateOfBirth, y.date));
+  const firstPension = path.years.find((y) => y.age >= settled.retireAge && pensionOpen(ages.dateOfBirth, y.date))?.age;
+  const shuts = ages.pensionFrom < PENSION_AGE_57_FROM && !pensionOpen(ages.dateOfBirth, PENSION_AGE_57_FROM);
   const bridge = inputs.retireAge < ages.pensionAge;
 
   const ageAxis = range.bands.map((b) => b.age);
@@ -161,7 +167,7 @@ export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inpu
       >
         {planned && locked && (
           <Callout tone="warn" title="Your pension cannot fill this gap">
-            Savings and ISAs run out at <span className="sensitive">{locked.age}</span>, before your pension opens at <span className="sensitive">{ages.pensionAge}</span>. Stopping later, spending less, or saving more outside your pension would cover it.
+            {drewWhileShut ? 'Savings, ISAs and what is in drawdown run out at' : 'Savings and ISAs run out at'} <span className="sensitive">{locked.age}</span>, before {drewWhileShut ? 'the rest of your pension' : 'your pension'} opens at <span className="sensitive">{opensAt}</span>. Stopping later, spending less, or saving more outside your pension would cover it.
           </Callout>
         )}
         {planned && bridge && !locked && (
@@ -304,6 +310,8 @@ export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inpu
         <Card title="The rules it follows">
           <ul className="max-w-[65ch] list-disc space-y-1 pl-4 text-[13px] text-ink-2">
             <li>A private pension opens at <span className="sensitive">{ages.pensionAge}</span> for you, and the State Pension starts at <span className="sensitive">{ages.statePensionAge}</span>, under the law as it is.</li>
+            {/* Said only of some ages, so not in privacy mode. */}
+            {!privacy && shuts && <li>From {formatDate(PENSION_AGE_57_FROM, { year: true })} the age is 57: with no protected pension age, what you have not moved into drawdown by then shuts until you are 57. This plan starts with none in drawdown.</li>}
             <li>A quarter of a pension is tax-free, up to <PublicFigure className="whitespace-nowrap tabular-nums">£{lumpSumAllowance.toLocaleString('en-GB')}</PublicFigure> over your life. The rest is taxed as income, with the State Pension.</li>
             <li>General investments are sold up to the year’s capital gains exemption first, then cash is used, then the rest of them, then ISAs.</li>
             <li>A year counts a pension or a Lifetime ISA as open only when it is open as the year begins.</li>

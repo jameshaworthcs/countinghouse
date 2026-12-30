@@ -63,6 +63,10 @@ None.
 - [ ] **CH-T8: equal refunds can swap details** (after #112). When one refund is made on the day an equal one is
   posted, their references swap; no row is lost or added. Resume when: refund matching is next changed.
 
+- [ ] **CH-T12: no input for a pension already in drawdown today** (after #143). Planning counts it as untouched, so a
+  year at 55 or 56 from 6 April 2028 can show as short when it is not. Resume when: HMRC's draft Order (article 43A,
+  [UK_RULES.md](UK_RULES.md), "Pensions") is made; check the rule against it then too.
+
 ## Recently completed
 
 - [x] 2026-12-30: this file, and `AGENTS.md` as a link to `CLAUDE.md`, so every coding agent reads the same rules.
