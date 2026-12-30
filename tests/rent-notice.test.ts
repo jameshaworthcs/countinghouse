@@ -38,6 +38,16 @@ describe('rent and telling HMRC', () => {
     expect(selfAssessmentAlerts(sa(), '2026-09-25')[0]!.detail).toContain('£9,600.00');
   });
 
+  it('says a lodger’s rent within the Rent a Room limit has nothing to report', async () => {
+    await store.addFigures([rent(6000)], 'test: rent');
+    const said = 'Rent from a lodger is different: up to £7,500 a year for furnished rooms in your own home (£3,750 if you share the income) is tax-free under the Rent a Room Scheme, with nothing to report.';
+    expect(hint()!.detail).toContain(said);
+    // The records do not say who the rent is from, so HMRC's date is still given, and the alert says both.
+    expect(hint()).toMatchObject({ requiresNotice: true });
+    expect(hint()!.detail).toContain('5 Oct 2026');
+    expect(selfAssessmentAlerts(sa(), '2026-09-25')[0]!.detail).toContain(said);
+  });
+
   it('counts the year’s rent together, from a penny over the allowance', async () => {
     await store.addFigures([rent(600), rent(400, '2025/26', { payer: 'Example Rooms' })], 'test: rent');
     expect(hint()).toBeUndefined();

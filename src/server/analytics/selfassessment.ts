@@ -370,7 +370,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
     if (over)
       mayNeedToFile.push({
         reason: params.propertyAllowance ? `Rent over the ${allowance} property allowance` : 'Rent from property',
-        detail: `${formatMoney(rent)} of rent this tax year. If you send a return, it goes on the UK property pages. If not, HMRC must hear of it by ${formatDate(untaxedIncomeNoticeBy(ty))}: GOV.UK (“Renting out your property”) says whether to contact it or to register for a return.`,
+        detail: `${formatMoney(rent)} of rent this tax year. If you send a return, it goes on the UK property pages. If not, HMRC must hear of it by ${formatDate(untaxedIncomeNoticeBy(ty))}: GOV.UK (“Renting out your property”) says whether to contact it or to register for a return. Rent from a lodger is different: up to ${formatMoney(params.rentARoomLimit, { decimals: 0 })} a year for furnished rooms in your own home (${formatMoney(params.rentARoomLimit / 2, { decimals: 0 })} if you share the income) is tax-free under the Rent a Room Scheme, with nothing to report.`,
         requiresNotice: true,
       });
   }
