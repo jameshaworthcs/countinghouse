@@ -25,7 +25,7 @@ import { cgtLossBoxes, cgtYear, disposalTraces, MISSING_SALE_PROBLEMS, PLATFORM_
 import { countryCode, dividendBoxes, foreignDividends } from './foreign-dividends';
 import { figureAccount, myFigureGbp, myRowPounds, mySumFiguresGbp, mySumGbp, rowPounds, sumFiguresGbp, sumGbp, unconverted } from './fx';
 import { childBenefitOf } from './child-benefit';
-import { employerYears, figureInYear, jobSlug, payerKey, type EmployerYear, type PaySource } from './sources';
+import { benefitsIn, employerYears, figureInYear, jobEntries, jobSlug, payerKey, type EmployerYear, type PaySource } from './sources';
 import { ownerStatusOf } from './selfassessment';
 import { leftOutText, notInBox, rateKey, ratesOf, rateText, taxCurrencies } from './tax-currencies';
 
@@ -116,7 +116,9 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   if (!found) return null;
   const forms = found.forms;
   const params = taxYearParams(ty);
-  const entries = entriesOverride ?? store.taxReturn(ty.label)?.entries ?? {};
+  // One job's answers are on one page, whichever page of it they were given on.
+  const years = employerYears(store, ty);
+  const { entries, doubts: entryDoubts } = jobEntries(store, ty, entriesOverride ?? store.taxReturn(ty.label)?.entries ?? {}, years);
   const entry = (key: string): ReturnEntry | undefined => entries[key];
   const answer = (key: string): Value | undefined => entry(key)?.value;
   const allow = allowances(store, ty.label, now, engine);
@@ -163,7 +165,6 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const isYes = (v: Value | undefined) => v === true;
 
   // ─── Employment (SA102), one page per job ──────────────────────────────────────────────────
-  const years = employerYears(store, ty);
   const jobs = years.filter((e) => e.chosen.gross_pay || e.chosen.tax_deducted);
   ask(Q.employment, 'Were you an employee, director, office holder or agency worker in the year?', {
     coverage: 'covered',
@@ -185,7 +186,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const benefitsQ = ask(Q.benefitsExpenses, 'Did you have taxable benefits from a job that were not payrolled (a P11D), tips not on a P60, or work expenses your employer did not repay?', {
     coverage: 'figures',
     help: 'For example a company car or private medical insurance on a P11D, professional subscriptions, or business mileage in your own car. The boxes for each job open for you to fill in.',
-    ...(store.figures.some((f) => f.kind === 'benefit_in_kind' && figureInYear(f, ty)) ? { inferred: { answer: true, why: 'Your records have benefits in kind for the year' } } : {}),
+    ...(benefitsIn(store, ty).length ? { inferred: { answer: true, why: 'Your records have benefits in kind for the year' } } : {}),
   });
 
   const companies = store.companies;
@@ -198,7 +199,13 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     const page = newPage(forms, 'SA102', job.payer || 'An employer', base);
     const p = job.chosen.gross_pay;
     const t = job.chosen.tax_deducted;
-    const company = companies.find((c) => (job.employmentId && c.employmentId === job.employmentId) || payerKey(c.name) === payerKey(job.payer));
+    // Its company: the one linked to the job, else of its own name, else of another it goes by (not one that is another job's).
+    const called = (names: readonly string[]) => companies.filter((c) => names.some((n) => payerKey(n) === payerKey(c.name)));
+    const linked = companies.filter((c) => job.employmentId && c.employmentId === job.employmentId);
+    const named = linked.length ? linked : called([job.payer]);
+    const matches = named.length ? named : called(job.names).filter((c) => !c.employmentId);
+    const company = matches[0];
+    const whichCompany = matches.length > 1 ? `More than one company in your records may be this job’s (${matches.map((c) => c.name).join(', ')}), and this is the first of them. Link the job’s company to it, or enter the right one here` : undefined;
     const so = (s: PaySource | undefined) => (s && !s.final ? `${describe(s)}: not the whole year yet. Its P60 (or a P45 for a job you left) gives the figure to enter.` : undefined);
     const pay = box(page, '1', {
       ...whole(p?.amount, `pay:${slug}`, so(p)),
@@ -223,8 +230,8 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       box(page, '6.1', { editable: true, basis: 'Only if you stopped being a director before 6 April' });
       const close = box(page, '7', { editable: true, required: true, always: true, nil: 'refused', basis: 'A UK company controlled by its directors, or by five or fewer shareholders (CTA 2010 s.439): HMRC’s notes say what counts' });
       if (close === true) {
-        box(page, '7.1', { records: company?.name ?? job.payer, basis: company ? 'The company in your records: its full name' : 'The employer’s name in your records: its full name', editable: true, required: true, nil: 'refused' });
-        box(page, '7.2', { records: company?.number, basis: company?.number ? 'Its Companies House number in your records' : 'Not in your records: its Companies House number', editable: true, required: true, nil: 'refused' });
+        box(page, '7.1', { records: company?.name ?? job.payer, basis: company ? 'The company in your records: its full name' : 'The employer’s name in your records: its full name', check: whichCompany, editable: true, required: true, nil: 'refused' });
+        box(page, '7.2', { records: company?.number, basis: company?.number ? 'Its Companies House number in your records' : 'Not in your records: its Companies House number', check: whichCompany, editable: true, required: true, nil: 'refused' });
         // Dividends from it: the year's dividends whose payer is this company (they are also in TR 3 box 4).
         const names = new Set([payerKey(job.payer), ...(company ? [payerKey(company.name)] : []), ...job.names.map(payerKey)]);
         const from = dividendLines.filter((l) => names.has(payerKey(l.label.replace(/\s*\(.*$/, ''))));
@@ -233,6 +240,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
           records: from.length ? fromMinor(sum) : undefined,
           trace: from.map((l) => ({ label: l.label, amount: l.amount, ...(l.date ? { date: l.date } : {}) })),
           basis: from.length ? 'Its dividends in your records (also in TR 3 box 4)' : 'No dividends from it in your records: say None if it paid you none (the form takes 0); one you received goes in TR 3 box 4 too',
+          check: whichCompany,
           editable: true,
           required: true,
           nil: 'zero',
@@ -241,7 +249,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
         box(page, '7.4', {
           records: holding ? Math.round(holding * 100) / 100 : undefined,
           basis: holding ? 'Your shares as a share of all its shares, from your records: the form wants it by nominal value, at its highest in the year (check if its classes differ in value)' : 'Not in your records: the highest percentage of its share capital you held in the year, by nominal value',
-          check: holding && company!.holdings.some((h) => !h.totalShares) ? 'Some holdings do not say how many shares the company has' : undefined,
+          check: [whichCompany, holding && company!.holdings.some((h) => !h.totalShares) ? 'Some holdings do not say how many shares the company has' : undefined].filter(Boolean).join('. ') || undefined,
           editable: true,
           required: true,
           nil: 'zero',
@@ -255,7 +263,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     let slBenefits = 0;
     let payrolled = 0;
     if (isYes(benefitsQ)) {
-      const bik = store.figures.filter((f) => f.kind === 'benefit_in_kind' && figureInYear(f, ty) && ((job.employmentId && f.employmentId === job.employmentId) || payerKey(f.payer) === payerKey(job.payer)));
+      const bik = job.benefits ?? [];
       payrolled = toMinor(num(box(page, '1.1', { editable: true, basis: 'Only payrolled cars, vans, fuel, medical insurance and goods (already in box 1): they do not count towards student loan repayments' })));
       for (const b of ['9', '10', '11', '12', '13', '14', '15', '16']) {
         const v = box(page, b, b === '15' && bik.length ? { records: fromMinor(sumFiguresGbp(store, bik)), trace: figureTrace(store, bik), basis: 'Benefits in kind in your records: put each in the box its P11D section gives', editable: true, check: 'Split it across the boxes as the P11D does' } : { editable: true });
@@ -282,6 +290,14 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
     sa102Inputs.push({ key: base, income: fromMinor(income), slEarned: fromMinor(slEarned), tax: typeof tax === 'number' ? tax : 0, pay: payV });
     pages.push(page);
   }
+  // Benefits that go on no page, as no one job here gave them. What is on a page may be another benefit, so each is asked about by itself.
+  if (isYes(benefitsQ))
+    for (const f of benefitsIn(store, ty).filter((x) => !jobs.some((j) => j.benefits?.includes(x)))) {
+      const key = `q:benefit-placed:${f.id}`;
+      const what = `${f.payer ? `from ${f.payer} ` : ''}(${f.label})`;
+      const help = `${formatMoney(f.amount, { currency: f.currency })} in your records is on no Employment page, as it is not known which job here gave it. Enter it in boxes 9 to 16 of that job’s page, or add the job’s pay in Settings → Tax documents and it goes there by itself. Say Yes once it is there, or if it does not belong on your return.`;
+      if (ask(key, `Have you dealt with the benefit ${what}, which is on no Employment page?`, { coverage: 'covered', help }) === false) blockers.push({ key, kind: 'missing', text: `The benefit ${what} is on no Employment page: enter it in boxes 9 to 16 of its job’s page` });
+    }
 
   // ─── Interest and dividends (TR 3) ───────────────────────────────────────────────────────────
   const tr3 = newPage(forms, 'TR3');
@@ -785,6 +801,8 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   // ─── Helpers that close over the year ───────────────────────────────────────────────────────
   function box(page: ReturnPageView, boxNo: string, opts: BoxOpts): Value {
     const b = makeBox(forms, page.id, boxNo, `${page.keyPrefix}:${boxNo}`, entries, opts);
+    const doubt = entryDoubts.get(b.key);
+    if (doubt) Object.assign(b, { state: 'check', check: [doubt, b.check].filter(Boolean).join(' '), clearable: true } satisfies Partial<ReturnBoxView>);
     page.boxes.push(b);
     return b.value;
   }

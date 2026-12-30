@@ -41,7 +41,7 @@ import { figureAccount, figureGbp, figureMinor, fxBookOf, gbpMinor, gbpParts, ha
 import { dividendBoxes, foreignDividends, given, grossOf, isinOfFigure } from './foreign-dividends';
 import { DOCUMENT_TOLERANCE, jointOwnerOf, readJoint, type JointOwner, type JointReading } from './joint-documents';
 import { fromEmployer, isPayslipFigure, pairPay, payerKey } from './pay';
-import { jobSlug, payByEmployer } from './sources';
+import { jobEntries, jobSlug, payByEmployer } from './sources';
 import { contributoryPension, payrollPensions } from './payroll-pensions';
 import { providerOf, statementAccountOf } from './statement-account';
 import { yearSoFar } from './payslips';
@@ -1542,7 +1542,7 @@ type PayOfYear = ReturnType<typeof payByEmployer>[number];
 /** A job's pay as you gave it in pounds on the year's return (SA102 box 1), when its documents are in a currency with no exchange rate. */
 function payOnReturn(store: Store, ty: TaxYear, e: Pick<PayOfYear, 'key' | 'figures'>): number | undefined {
   if (!unconverted(store, [], e.figures).length) return undefined;
-  const value = store.taxReturn(ty.label)?.entries[`SA102:${jobSlug(e.key)}:1`]?.value;
+  const value = jobEntries(store, ty, store.taxReturn(ty.label)?.entries ?? {}).entries[`SA102:${jobSlug(e.key)}:1`]?.value;
   return typeof value === 'number' ? value : undefined;
 }
 

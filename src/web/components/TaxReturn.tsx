@@ -45,9 +45,9 @@ const gainsLink = (taxYear: string) => `/tax/capital-gains?year=${encodeURICompo
 const isGains = (key: string) => key.startsWith('SA108');
 /** Whether you must report gains, on the first page: its reason says whether yours are over a limit. */
 const GAINS_NEEDED = 'TR2:Q7';
-/** Words about the return: those about gains say how many shares, how many sales and when, which privacy mode hides with the amounts. */
+/** Words about the return: those about gains say how many shares, how many sales and when, which privacy mode hides with the amounts. A benefit's amount is yours, even when it is the same as a rule's. */
 function Said({ of, children }: { of: string; children: string }) {
-  return isGains(of) || of === 'q:capital-gains' || of === FUND_INCOME ? <CgtText>{children}</CgtText> : <PrivateText rules>{children}</PrivateText>;
+  return isGains(of) || of === 'q:capital-gains' || of === FUND_INCOME ? <CgtText>{children}</CgtText> : <PrivateText rules={!of.startsWith('q:benefit-placed:')}>{children}</PrivateText>;
 }
 
 /** Payments on account you made for the year: no box of the forms, but part of what is left to pay. */
@@ -366,7 +366,7 @@ function BoxEditor({ b, taxYear, onDone }: { b: ReturnBoxView; taxYear: string; 
           Use the records’ figure
         </Button>
       )}
-      {(b.state === 'yours' || b.state === 'nil') && b.fromRecords === undefined && (
+      {(b.clearable || ((b.state === 'yours' || b.state === 'nil') && b.fromRecords === undefined)) && (
         <Button size="sm" variant="ghost" loading={save.isPending} onClick={() => save.mutate({ key: b.key, clear: true }, { onSuccess: onDone })}>
           Clear
         </Button>

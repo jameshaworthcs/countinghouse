@@ -78,6 +78,7 @@ import { paidIn } from '../analytics/investments';
 import { handoverOf } from '../analytics/handover';
 import { categoriseQueue, payeeRuleMatch } from '../analytics/queue';
 import { parseTaxYear } from '../../shared/uk';
+import { entryKeysBefore } from '../analytics/sources';
 import { taxReturn } from '../analytics/taxreturn';
 import { ownCoverage } from '../analytics/coverage';
 import { directorLoanView } from '../analytics/director-loan';
@@ -1472,6 +1473,8 @@ export function dataRoutes(ctx: AppContext): Hono {
     const id = body.taxYear.replace('/', '-');
     const current = store.taxReturn(body.taxYear) ?? { id, taxYear: body.taxYear, entries: {}, updatedAt: nowISO() };
     const entries = { ...current.entries };
+    // Yours on this page replaces what you gave on the one its job had before, or clearing it would bring that back.
+    for (const key of entryKeysBefore(store, parseTaxYear(body.taxYear)!, body.key)) delete entries[key];
     if (body.clear) delete entries[body.key];
     else entries[body.key] = { value: typeof body.value === 'string' ? body.value.trim() : body.value!, ...(body.note?.trim() ? { note: body.note.trim() } : {}), updatedAt: nowISO() };
     const next = { ...current, entries, updatedAt: nowISO() };

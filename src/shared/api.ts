@@ -630,6 +630,8 @@ export interface ReturnBoxView {
   trace: ReturnTrace[];
   notes: string[];
   editable: boolean;
+  /** To check for an answer of yours, which you can clear. */
+  clearable?: boolean;
   /** A nil is no answer here: the form needs a figure, a name or a Yes or No. */
   nilRefused?: boolean;
   /** Shown even when blank: a Yes/No the form says you must answer. */
