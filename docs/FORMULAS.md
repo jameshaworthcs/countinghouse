@@ -509,6 +509,8 @@ within 5%, percentiles within 3–6%.
   are HMRC's.
 - DB pensions: the yearly income each open one's newest document gives, on a balance or, with none, as
   its `pension_income_forecast` figure. A statement of £8,400 a year and no transfer value counts £8,400.
+  A yearly income you typed comes before a document's of the same day: £8,500 typed beside a forecast of
+  £8,000 is £8,500 (`yearlyIncomes`; a State Pension's too).
 - Tax-free cash: 25% of each pot, up to the Lump Sum Allowance (UK tables).
 
 ## 8. The cost of charges
@@ -907,8 +909,9 @@ it is recorded as research (`MARKET_RULES`):
 an annual statement): a year plus a month for the statement to arrive
 (`shared/accounts.ts`, `staleAfterDays`).
 
-- An account's latest data is its newest transaction or balance, or the newest pension forecast on
-  it, HMRC's or a document's, which has no balance (`analytics/balances.ts`, `lastUpdated`).
+- An account's latest data is its newest transaction or balance, or the newest forecast on a State or
+  final-salary pension, HMRC's or a document's, which has no balance (`analytics/balances.ts`,
+  `lastUpdated`). A forecast on any other pension does not make the value of its pot newer.
 - The same date drives "last updated" and the monthly update checklist, where a yearly account is
   up to date while its latest data is ≤ 365 days old.
 

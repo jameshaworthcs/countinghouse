@@ -34,11 +34,13 @@ None.
 
 **Pensions**
 
-- [ ] **CH-T3: a balance you typed loses a same-day tie to a forecast** (after #120). `yearlyIncomes` in
+- [x] **CH-T3 (done 2026-12-30): a balance you typed loses a same-day tie to a forecast** (after #120). `yearlyIncomes` in
   `src/server/analytics/balances.ts` puts forecasts last. A correction you typed should win; state the rule in
   [FORMULAS.md](FORMULAS.md).
-- [ ] **CH-T4: a forecast on a defined contribution pension makes an old balance look up to date** (after #120).
+- [x] **CH-T4 (done 2026-12-30): a forecast on a defined contribution pension makes an old balance look up to date** (after #120).
   `lastUpdated` should count forecasts only for final-salary and State Pensions.
+- [ ] **CH-T9: HMRC's State Pension forecast still wins a same-day tie with an income you typed** (after CH-T3).
+  `investments` in `src/server/analytics/investments.ts` puts HMRC's records last.
 - [ ] **CH-T5: final-salary income starts at your retirement age, not the scheme's** (`otherPensionAge` in
   `src/server/analytics/planning.ts`). A scheme that pays later is counted too early unless you edit the age.
   Revaluation before it starts is not modelled either.

@@ -467,22 +467,27 @@ export function ledgerDates<T extends { date: ISODate; amount: number; balanceAf
 /**
  * What a State or final-salary pension's documents say it pays a year, the oldest first: on a balance
  * that carries it, or a `pension_income_forecast` figure when there was none to (docs/FORMULAS.md §7).
+ * Of one day, what you typed comes last, as it corrects the documents.
  */
 export function yearlyIncomes(store: Pick<Store, 'balances' | 'figures'>, accountId: string): { date: ISODate; annualIncome: number }[] {
   return [
-    ...store.balances(accountId).flatMap((b) => (b.annualIncome !== undefined ? [{ date: b.date, annualIncome: b.annualIncome }] : [])),
-    ...store.figures.flatMap((f) => (f.kind === 'pension_income_forecast' && f.accountId === accountId && f.date ? [{ date: f.date, annualIncome: f.amount }] : [])),
-  ].sort((a, b) => a.date.localeCompare(b.date));
+    ...store.balances(accountId).flatMap((b) => (b.annualIncome !== undefined ? [{ date: b.date, annualIncome: b.annualIncome, typed: b.kind === 'manual' || b.enteredBy === 'user' }] : [])),
+    ...store.figures.flatMap((f) => (f.kind === 'pension_income_forecast' && f.accountId === accountId && f.date ? [{ date: f.date, annualIncome: f.amount, typed: false }] : [])),
+  ]
+    .sort((a, b) => a.date.localeCompare(b.date) || Number(a.typed) - Number(b.typed))
+    .map(({ date, annualIncome }) => ({ date, annualIncome }));
 }
 
 /**
  * Newest date with any data for an account, for "last updated" and staleness: its balance data, or a
- * pension forecast on it, yours or HMRC's, which is a yearly update with no balance (docs/FORMULAS.md §9).
+ * State or final-salary pension's forecast, yours or HMRC's, which is a yearly update with no balance
+ * (docs/FORMULAS.md §9). A pot's forecast says nothing of what is in it, so its value stays as old as it is.
  */
-export function lastUpdated(store: Pick<Store, 'balances' | 'figures' | 'hmrc'>, engine: BalanceEngine, accountId: string): ISODate | null {
+export function lastUpdated(store: Pick<Store, 'account' | 'balances' | 'figures' | 'hmrc'>, engine: BalanceEngine, accountId: string): ISODate | null {
   let last = engine.lastDataDate(accountId);
   for (const r of store.hmrc) if (r.type === 'state-pension-forecast' && r.accountId === accountId && (!last || r.asOf > last)) last = r.asOf;
-  const forecast = yearlyIncomes(store, accountId).at(-1)?.date;
+  const type = store.account(accountId)?.type;
+  const forecast = type === 'db_pension' || type === 'state_pension' ? yearlyIncomes(store, accountId).at(-1)?.date : undefined;
   if (forecast && (!last || forecast > last)) last = forecast;
   return last;
 }
