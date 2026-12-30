@@ -388,7 +388,8 @@ rates, its limit and a card's minimum payment, as each document gives them on it
   else not known.
 - **Payment** (`debtPayment`): what you usually pay a month, in your share: the middle one (the lower of
   two) of the months with a payment among the last 3 whole ones. A month with no data does not thin it, and
-  a lump sum does not swell it. The rows are the debt's own when it has any then, else the payments your
+  a lump sum does not swell it. Money in on a card under a category of spending or income (a refund,
+  cashback) is not a payment. The rows are the debt's own when it has any then, else the payments your
   other accounts mark as its, or, for your only open mortgage, those categorised as mortgage payments. It
   also says whether those payments are spending in your cash flow (§14) or transfers. Not known with less
   than £1 paid.

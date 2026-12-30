@@ -57,7 +57,8 @@ const paysSomeMortgage = (t: Transaction) => t.category === MORTGAGE_PAYMENT && 
  * What you usually pay on a debt a month, in your share: the middle one of the months with a payment among
  * the last 3 whole ones (the lower of two), so neither a month your data lacks nor a lump sum moves it.
  * From the debt's own rows when it has any then, else from the payments to it on your other accounts:
- * marked as its, or, for your only mortgage, categorised as mortgage payments.
+ * marked as its, or, for your only mortgage, categorised as mortgage payments. Money in on a card under a
+ * category of spending or income (a refund, cashback) is not a payment on it.
  *
  * `monthly`: your share of the debt repayment (scaled by the debt's `ownershipShare`, so paying a joint
  * mortgage from a sole account reduces your half of the debt only by your share of the payment, matching
@@ -69,11 +70,12 @@ export function debtPayment(store: Store, account: Account, on: ISODate): { mont
   const to = endOfMonth(addMonths(on, -1));
   const from = `${addMonths(to, -(PAYMENT_MONTHS - 1)).slice(0, 7)}-01`;
   const within = (date: ISODate) => date >= from && date <= to;
-  const own = store.transactions(account.id).filter((t) => within(t.date) && t.amount > 0);
+  const cats = new CategoryIndex(store.categories);
+  const notRepaid = (t: Transaction) => account.type === 'credit_card' && !t.transferGroup && ['expense', 'income'].includes(cats.kindOf(t.category) ?? '');
+  const own = store.transactions(account.id).filter((t) => within(t.date) && t.amount > 0 && !notRepaid(t));
   const onlyMortgage = account.type === 'mortgage' && store.accounts.filter((a) => a.type === 'mortgage' && a.status === 'open').length === 1;
   const out = store.transactions().filter((t) => t.accountId !== account.id && within(t.date) && t.amount < 0);
   const sent = out.filter((t) => t.counterpartyAccountId === account.id || (onlyMortgage && paysSomeMortgage(t)));
-  const cats = new CategoryIndex(store.categories);
   const spent = (t: Transaction) => classifyFlow(t, cats, store.account(t.accountId), store) === 'spending';
   // With its own rows and none sent to it by name, one of several mortgages is paid by the payments that name none.
   const inSpending = sent.length > 0 ? sent.every(spent) : account.type === 'mortgage' && own.length > 0 && out.some((t) => paysSomeMortgage(t) && spent(t));
