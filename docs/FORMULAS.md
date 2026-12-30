@@ -2580,7 +2580,8 @@ still decides whether the code can take it). The page shows both ways.
 The page's working and the CSV (`GET /api/self-assessment?format=csv`) give every step, so the tax
 column adds up to the tax for the year and, from there, to what is left to pay (`settling`, those that
 are not nil). What employers took off for a student loan is set against that loan's repayments only as
-far as they go, and shows as that much.
+far as they go, and shows as that much. The CSV then has what to pay and when, each way the page shows:
+the balance, both payments on account and January's total.
 
 **Checks**: the return's pay against Tax → Pay, its interest and dividends against Tax →
 Allowances, its tax band against Allowances' estimate, its tax on pay against HMRC's record of your
