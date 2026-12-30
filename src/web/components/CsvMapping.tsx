@@ -8,6 +8,7 @@ import type { ImportView } from '../../shared/api';
 import type { CsvProfile, ImportRecord } from '../../shared/schema';
 import { api, useApiMutation } from '../lib/api';
 import { missingColumns, previewDateOrder, previewRows } from '../lib/csv-preview';
+import { useAppData } from '../lib/data';
 import { cn, formatDate, plural } from '../lib/format';
 import { Button, Callout, Card, Field, Input, Money, Select, TableScroll, tableClasses, useToast } from './ui';
 
@@ -24,8 +25,8 @@ const ROLE_LABELS: [Exclude<keyof CsvProfile['columns'], 'description'>, string]
   ['time', 'Time'],
 ];
 
-/** The first rows as the columns chosen would have them read, changing with each choice. */
-function Preview({ mapping, profile }: { mapping: NonNullable<ImportRecord['mapping']>; profile: CsvProfile }) {
+/** The first rows as the columns chosen would have them read, changing with each choice. `currency`: what they are in when the file does not say. */
+function Preview({ mapping, profile, currency }: { mapping: NonNullable<ImportRecord['mapping']>; profile: CsvProfile; currency: string }) {
   const rows = useMemo(() => previewRows(mapping.headers, mapping.sample, profile), [mapping, profile]);
   const dates = useMemo(() => previewDateOrder(mapping.headers, mapping.sample, profile), [mapping, profile]);
   if (!rows.length) return null;
@@ -57,10 +58,10 @@ function Preview({ mapping, profile }: { mapping: NonNullable<ImportRecord['mapp
               <tr key={i} className={r.problem ? 'bg-warn-soft/60' : undefined}>
                 <td className={cn(tableClasses.td, 'pl-5 whitespace-nowrap tabular-nums')}>{r.date ? formatDate(r.date) : <span className="text-warn-ink">{r.problem}</span>}</td>
                 <td className={cn(tableClasses.td, 'sensitive [overflow-wrap:anywhere]')}>{r.description || <span className="text-ink-3">(no description)</span>}</td>
-                <td className={cn(tableClasses.td, tableClasses.num, !balances && 'pr-5')}>{r.amount !== null ? <Money value={r.amount} currency={r.currency} className={r.amount > 0 ? 'text-good-ink' : undefined} /> : <span className="text-warn-ink">{r.date ? r.problem : '—'}</span>}</td>
+                <td className={cn(tableClasses.td, tableClasses.num, !balances && 'pr-5')}>{r.amount !== null ? <Money value={r.amount} currency={r.currency ?? currency} className={r.amount > 0 ? 'text-good-ink' : undefined} /> : <span className="text-warn-ink">{r.date ? r.problem : '—'}</span>}</td>
                 {balances && (
                   <td className={cn(tableClasses.td, tableClasses.num, 'hidden pr-5 text-ink-3 sm:table-cell')}>
-                    <Money value={r.balance} currency={r.currency} />
+                    <Money value={r.balance} currency={r.currency ?? currency} />
                   </td>
                 )}
               </tr>
@@ -92,6 +93,9 @@ export function descriptionSelects(parts: readonly string[], options: (taken: re
 export function CsvMapping({ rec, onApplied }: { rec: ImportView; onApplied?: (r: ImportRecord) => void }) {
   const toast = useToast();
   const mapping = rec.mapping!;
+  const { data } = useAppData();
+  // A file that names no currency is in the currency of the account it goes to.
+  const currency = data?.accounts.find((a) => a.id === rec.hintAccountId)?.currency ?? 'GBP';
   const drafted = rec.status === 'review';
   const [open, setOpen] = useState(!drafted);
   const [profile, setProfile] = useState<CsvProfile>(mapping.profile);
@@ -184,7 +188,7 @@ export function CsvMapping({ rec, onApplied }: { rec: ImportView; onApplied?: (r
               </Select>
             </Field>
           </div>
-          <Preview mapping={mapping} profile={profile} />
+          <Preview mapping={mapping} profile={profile} currency={currency} />
           <details className="text-[13px]">
             <summary className="cursor-pointer font-medium text-ink-2">The file’s own columns</summary>
             <TableScroll label="The file’s own columns" className="mt-2">

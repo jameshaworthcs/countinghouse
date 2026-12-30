@@ -154,6 +154,8 @@ export function matchAccount(detected: Detected, accounts: Account[], institutio
   for (const a of accounts) {
     // A director's loan takes no document: its movements are the payments you mark.
     if (ACCOUNT_TYPE_META[a.type].derived) continue;
+    // Even a matching number or an upload hint cannot put dollars into a sterling ledger.
+    if (detected.currency && detected.currency !== a.currency) continue;
     let score = 0;
     const reasons: string[] = [];
     // A closed account still takes its old statements, but an open one wins a tie.
@@ -219,7 +221,6 @@ export function matchAccount(detected: Detected, accounts: Account[], institutio
       // provider: the provider and kind alone are then not enough.
       score -= 25;
     }
-    if (detected.currency && detected.currency !== a.currency) score -= 50;
     // Never for an account whose number the document contradicts.
     const known = detected.last4 && a.last4 && detected.last4 !== a.last4 ? { score: 0, reasons: [] } : recordedPoints(detected.recorded?.get(a.id));
     score += known.score;

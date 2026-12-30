@@ -82,6 +82,9 @@ export function balanceSeenAt(date: string, kind: BalanceSnapshot['kind'], byYou
   return undefined;
 }
 
+/** Readers from before a file could state no currency (docs/INGESTION.md, "From extraction to draft"). */
+const TOOK_POUNDS = /(?:^|\+)(?:csv-[1-6]|holdings-csv-[1-7]|qif-[1-4]|ofx-[1-6]|ocr-1)$/;
+
 type NewAccount = Extract<DraftSection['target'], { mode: 'new' }>['account'];
 
 /** The provider a new account would be at: the one given, else the one its name is, else a new one's id. */
@@ -232,6 +235,16 @@ async function recordDraft(store: Store, input: CommitInput, hold: Set<string>):
   for (const section of draft.sections) {
     const account = resolved.get(section.key);
     if (!account) continue;
+    // Review can change the target after matching. Its ledger and valuations all use one currency: a
+    // document that names none is in its account's, and one that names another is refused.
+    if (section.currency !== account.currency && !section.detected.currency) {
+      const named = new Set(record.extraction.raw?.accounts.flatMap((a) => a.holdings.flatMap((h) => (h.currency ? [h.name] : []))));
+      section.holdings = section.holdings.map((h) => (h.currency === section.currency && !named.has(h.name) ? { ...h, currency: account.currency } : h));
+      section.currency = account.currency;
+    }
+    if (section.currency !== account.currency) {
+      throw new StoreError(`This section is in ${section.currency} and ${account.name} is in ${account.currency}. Choose an account in ${section.currency} or skip the section.${section.currency === 'GBP' && TOOK_POUNDS.test(record.extraction.engineVersion ?? '') ? ' It was read by an earlier version of the app, which took a file that names no currency to be in pounds: read it again if it names none.' : ''}`);
+    }
     accountIds.push(account.id);
     const occurrences = new Map<string, number>();
     // A company's account (enrich.ts, "Company accounts"): its rows keep only a category you gave on

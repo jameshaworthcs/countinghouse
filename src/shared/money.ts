@@ -107,7 +107,90 @@ export function isMoney(amount: number): boolean {
   return Math.round(amount * 100) / 100 === amount;
 }
 
-const AMOUNT_NOISE = /[£$€¥\s\u00a0\u202f']|GBP|USD|EUR/gi;
+/** What a dollar or yen sign can have before it to say whose it is: "US$", "C$". */
+export const SIGN_PREFIX = 'US|CA?|AU?|NZ|HK|SG?|CN|JP';
+const AMOUNT_NOISE = new RegExp(String.raw`\b(?:${SIGN_PREFIX})(?=[$¥])|[£$€¥\s\u00a0\u202f']|GBP|USD|EUR`, 'gi');
+
+const CURRENCIES = new Set(Intl.supportedValuesOf('currency'));
+/** Currencies looked for beside other words ("Amount USD"), where any three letters could be a word. */
+const COMMON = 'GBP|USD|EUR|CAD|AUD|NZD|HKD|SGD|CHF|JPY|CNY';
+const SIGNS: Record<string, string> = { '£': 'GBP', '€': 'EUR', US$: 'USD', C$: 'CAD', CA$: 'CAD', A$: 'AUD', AU$: 'AUD', NZ$: 'NZD', HK$: 'HKD', S$: 'SGD', SG$: 'SGD', 'JP¥': 'JPY', 'CN¥': 'CNY' };
+/** Signs several currencies share: the one meant when nothing else says, and the others it can be. */
+const SHARED: Record<string, string[]> = { $: ['USD', 'CAD', 'AUD', 'NZD', 'HKD', 'SGD'], '¥': ['JPY', 'CNY'] };
+const NAMES: Record<string, string> = {
+  pound: 'GBP', 'pound sterling': 'GBP', sterling: 'GBP', 'british pound': 'GBP', 'british pound sterling': 'GBP', 'uk pound': 'GBP', euro: 'EUR',
+  'us dollar': 'USD', 'u.s. dollar': 'USD', 'united states dollar': 'USD', 'american dollar': 'USD', 'canadian dollar': 'CAD', 'australian dollar': 'AUD', 'new zealand dollar': 'NZD', 'hong kong dollar': 'HKD', 'singapore dollar': 'SGD',
+  'swiss franc': 'CHF', yen: 'JPY', 'japanese yen': 'JPY', yuan: 'CNY', 'chinese yuan': 'CNY', renminbi: 'CNY',
+};
+
+/** The sign in a text, as a currency's code, or as itself when several currencies share it ("$"). */
+function signIn(text: string): string | undefined {
+  const [, before = '', sign] = /([A-Z]*)([£$€¥])/i.exec(text) ?? [];
+  if (!sign) return undefined;
+  const prefix = before.toUpperCase();
+  return SIGNS[prefix + sign] ?? (CURRENCIES.has(prefix) ? prefix : prefix ? undefined : sign);
+}
+
+/** The currency a printed amount is marked with ("£12.00", "12.00 EUR"), or a sign several share. */
+const markIn = (amount: string) => signIn(amount) ?? /GBP|USD|EUR/i.exec(amount)?.[0].toUpperCase();
+
+/** A shared sign as the currency it is here: the first of these it can be, else the one it usually is. */
+const settle = (mark: string, among: readonly string[]) => (SHARED[mark] ? (among.find((c) => SHARED[mark]!.includes(c)) ?? SHARED[mark][0]!) : mark);
+
+/** The currency a cell or label gives alone: a code, a sign or a name ("USD", "US$", "US Dollar"), or a sign several share. */
+function named(cell: string | undefined): string | undefined {
+  const text = cell?.trim().replace(/\s+/g, ' ') ?? '';
+  if (/^[A-Z]{3}$/i.test(text)) return text.toUpperCase();
+  if (/^[A-Z]{0,3} ?[£$€¥]$/i.test(text)) return signIn(text.replace(' ', ''));
+  return NAMES[text.toLowerCase().replace(/\b(pound|dollar|euro|franc)s\b/g, '$1')] ?? new RegExp(`\\b(?:${COMMON})\\b`, 'i').exec(text)?.[0].toUpperCase();
+}
+
+/** The currency a column of money is headed with: "Amount (GBP)", "Paid out (£)", "Amount in USD", "GBP". */
+function headed(heading: string): string | undefined {
+  const text = heading.trim();
+  const code = (/^[A-Z]{3}$/i.exec(text)?.[0] ?? /\(\s*([A-Z]{3})\s*\)/i.exec(text)?.[1])?.toUpperCase();
+  if (code && CURRENCIES.has(code)) return code;
+  return signIn(text) ?? new RegExp(`\\s(${COMMON})$`, 'i').exec(text)?.[1]!.toUpperCase();
+}
+
+/** The currency a printed amount says it is in, when it says one. A "$" with nothing else is US dollars. */
+export function currencyMarked(amount: string | null | undefined): string | undefined {
+  const mark = markIn(amount ?? '');
+  return mark && settle(mark, []);
+}
+
+/** The currency a cell or label gives alone. `among`: what a sign several currencies share can be, by what is beside it. */
+export function currencyNamed(cell: string | undefined, among: readonly (string | undefined)[] = []): string | undefined {
+  const mark = named(cell);
+  return mark && settle(mark, among.flatMap((c) => c ?? []));
+}
+
+/** An ISO 4217 code as a cell gives it. */
+export function currencyCode(cell: string | undefined): string | undefined {
+  const code = cell?.trim().toUpperCase();
+  return code && /^[A-Z]{3}$/.test(code) ? code : undefined;
+}
+
+/** What says a row's currency: the cell of its currency column, and its amounts as printed. */
+export interface CurrencyCells {
+  column: string | undefined;
+  amounts: readonly (string | undefined)[];
+}
+
+/**
+ * The currency each row of a file states: its currency column's, else the mark on its amounts, else the
+ * one the headings of those give (`headings`, the first first). A "$" or "¥" is the currency a heading
+ * names when it can be, as in "Amount (CAD)", else the one another row names.
+ */
+export function currenciesStated(rows: readonly CurrencyCells[], headings: readonly string[], above?: string): (string | undefined)[] {
+  const heads = [...headings.map(headed), named(above)].flatMap((c) => c ?? []);
+  const read = rows.map((r) => {
+    const marks = [named(r.column), ...r.amounts.map((a) => markIn(a ?? ''))].flatMap((c) => c ?? []);
+    return { mark: marks[0] ?? heads[0], beside: marks };
+  });
+  const file = read.flatMap((r) => r.beside);
+  return read.map((r) => r.mark && settle(r.mark, [...r.beside, ...heads, ...file]));
+}
 
 /** The mark of a currency, before an amount or after it: "$", "US$", "€", "USD". */
 const MARK = '(?:[A-Z]{0,3}[£$€¥]|[A-Z]{3})';

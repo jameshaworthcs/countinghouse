@@ -3,25 +3,23 @@
 // transactions, so the transaction profiles do not apply. Deterministic, read on this machine.
 
 import { parseFlexibleDate, type ISODate } from '../../shared/dates';
-import { formatMoney, parseAmount, roundMoney } from '../../shared/money';
+import { currencyCode, currencyNamed, formatMoney, parseAmount, roundMoney } from '../../shared/money';
 import { ExtractionSchema, type AccountType, type Extraction } from '../../shared/schema';
 import { normHeader } from './csv';
 
-export const HOLDINGS_CSV_VERSION = 'holdings-csv-7';
+export const HOLDINGS_CSV_VERSION = 'holdings-csv-8';
 
 const NAME = /^(name|investment|holding|security|stock|description|fund)( name)?$/;
 /** "Holding" is the units only where no other column gives them and it has numbers in it: it can be what is held. */
 const UNITS = [/^(qty|quantity|units|units held|shares)$/, /^holding$/];
-const PRICE = /^(?:last |current |unit )?price(?: \(?(pence|p|[a-z]{3}|[£$€])\)?)?$/;
-const VALUE_HEADER = /^(?:market value|value|current value)(?: \(?(pence|p|[a-z]{3}|[£$€])\)?)?$/;
+const PRICE = /^(?:last |current |unit )?price(?: \(?(pence|p|[a-z]{3}|[a-z]{0,2}[£$€])\)?)?$/;
+const VALUE_HEADER = /^(?:market value|value|current value)(?: \(?(pence|p|[a-z]{3}|[a-z]{0,2}[£$€])\)?)?$/;
 const VALUE = [/^market value £$/, VALUE_HEADER];
 
-function currencyOf(label: string | undefined): string | undefined {
+/** What a label or a price's mark says. `among`: what a "$" can be, by what is beside it. */
+function currencyOf(label: string | undefined, among: readonly (string | undefined)[] = []): string | undefined {
   if (!label) return undefined;
-  if (label === '£' || /^(p|pence|gbx)$/i.test(label)) return 'GBP';
-  if (label === '$') return 'USD';
-  if (label === '€') return 'EUR';
-  return label.toUpperCase();
+  return /^(p|pence|gbx)$/i.test(label) ? 'GBP' : (currencyNamed(label, among) ?? label.toUpperCase());
 }
 
 const pick = (headers: string[], ...names: RegExp[]) => {
@@ -35,7 +33,7 @@ const pick = (headers: string[], ...names: RegExp[]) => {
 /** A price as printed: "290.19p" is pence, "£7.1375" pounds; any precision. */
 export function price(cell: string | undefined): number | null {
   if (!cell) return null;
-  const s = cell.replace(/[£$€,\s]/g, '');
+  const s = cell.replace(/[a-z]{0,2}[£$€]|[,\s]/gi, '');
   if (!s || /^p$/i.test(s)) return null;
   const pence = /p$/i.test(s);
   const n = Number(s.replace(/p$/i, ''));
@@ -144,6 +142,20 @@ export function parseHoldingsCsv(rows: string[][], fileName: string, left: strin
   const groups = new Map<string, { holdings: Holdings; pricedOn: ISODate[] }>();
   let printedTotal: number | null = null;
   let printedGain: number | null = null;
+  const signOf = (cell: string | undefined) => cell?.match(/[a-z]{0,2}[£$€]|p$/i)?.[0];
+  /** What a row says its value is in. `among`: what the rest of the file says, for a "$". */
+  const namedBy = (row: string[], among: readonly (string | undefined)[]) => {
+    const code = row[col.currency]?.trim();
+    const quote = code?.toUpperCase() === 'GBX' ? 'GBP' : currencyOf(code, [priceCurrency, ...among]);
+    // A price in pounds or pence says pounds; one in dollars may be a foreign holding in any account.
+    return valueCurrency ?? quote ?? priceCurrency ?? currencyNamed(/[a-z]{0,2}[£$€¥]|gbp|usd|eur/i.exec(row[col.value] ?? '')?.[0], among) ?? (currencyOf(signOf(row[col.price]?.trim())) === 'GBP' ? 'GBP' : undefined);
+  };
+  const listed = rows.slice(headerIndex + 1).filter((row) => row[col.name]?.trim() && !/^totals?$/i.test(row[col.name]!.trim()));
+  const codes = listed.flatMap((row) => currencyCode(row[col.currency]) ?? []);
+  /** What the file says its money is in. One is that of the rows that say none too; if it says none, its account does. */
+  const inFile = new Set([...listed.flatMap((row) => namedBy(row, codes) ?? []), ...(sterlingCost || sterlingGain || headers.includes('gbp') ? ['GBP'] : [])]);
+  const stated = inFile.size > 0;
+  const unnamed = inFile.size === 1 ? [...inFile][0]! : 'GBP';
   const notes: string[] = [];
   for (const row of rows.slice(headerIndex + 1)) {
     const name = row[col.name]?.trim() ?? '';
@@ -151,8 +163,10 @@ export function parseHoldingsCsv(rows: string[][], fileName: string, left: strin
     const cell = row[col.price]?.trim();
     const code = row[col.currency]?.trim();
     const penceQuote = code === 'GBp' || code?.toUpperCase() === 'GBX';
-    const quote = penceQuote ? 'GBP' : code?.toUpperCase() || undefined;
-    const currency = valueCurrency ?? quote ?? priceCurrency ?? 'GBP';
+    const quote = penceQuote ? 'GBP' : currencyOf(code, [priceCurrency, ...codes]);
+    const symbol = signOf(cell);
+    const said = namedBy(row, codes);
+    const currency = said ?? unnamed;
     const label = name.toUpperCase();
     const currencyTotal =
       /^[A-Z]{3}$/.test(label) &&
@@ -180,8 +194,8 @@ export function parseHoldingsCsv(rows: string[][], fileName: string, left: strin
     const group = groups.get(currency) ?? { holdings: [] as Holdings, pricedOn: [] as ISODate[] };
     groups.set(currency, group);
     const { holdings, pricedOn } = group;
-    const symbol = cell?.match(/[£$€]|p$/i)?.[0];
-    const quotedIn = currencyOf(symbol) ?? priceCurrency ?? quote ?? currency;
+    if (!said && inFile.size > 1) notes.push(`"${name}" names no currency in a file with several, and was taken to be in GBP.`);
+    const quotedIn = currencyOf(symbol, [quote ?? currency]) ?? priceCurrency ?? quote ?? currency;
     const asPence = !symbol && (inPence || (penceQuote && !priceCurrency));
     const unitPrice = quotedIn === currency ? price(asPence && cell ? cell + 'p' : cell) : null;
     const day = col.priced >= 0 ? parseFlexibleDate(row[col.priced], 'DMY') : null;
@@ -254,12 +268,12 @@ export function parseHoldingsCsv(rows: string[][], fileName: string, left: strin
     return {
       institutionName: provider,
       accountType: typeFromName(fileName) ?? (hl ? typeFromName(rows[0]?.find(Boolean) ?? '') : null),
-      currency,
+      currency: stated ? currency : null,
       closingBalance: withCash ? whole : (printedTotal ?? sum),
       ...(withCash ? { cashBalance: cash } : {}),
       balanceDate: valuedOn ?? createdOn,
       gainLoss: printedGain,
-      holdings,
+      holdings: stated ? holdings : holdings.map((h) => ({ ...h, currency: null })),
     };
   });
   return ExtractionSchema.parse({

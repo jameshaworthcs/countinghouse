@@ -27,7 +27,8 @@ export interface ArchivedSplits {
 
 interface FoundRow {
   date: string;
-  currency: string;
+  /** Absent when the file names none: its account's. */
+  currency?: string | undefined;
   description: string;
   type: string;
   raw: Record<string, string>;
@@ -56,7 +57,7 @@ function splitRowsIn(store: Store, i: ImportSummary): FoundRow[] | null {
     const { rows } = readCsvRows(text);
     const match = findProfile(rows, store.csvProfiles);
     if (!match) return null;
-    found = parseWithProfile(rows, match).extraction.accounts.flatMap((a) => a.transactions.flatMap((t) => (t.raw && splitPart(t.raw) ? [{ date: t.date, currency: t.currency ?? a.currency ?? 'GBP', description: t.description, type: t.type ?? '', raw: t.raw }] : [])));
+    found = parseWithProfile(rows, match).extraction.accounts.flatMap((a) => a.transactions.flatMap((t) => (t.raw && splitPart(t.raw) ? [{ date: t.date, currency: t.currency ?? a.currency ?? undefined, description: t.description, type: t.type ?? '', raw: t.raw }] : [])));
   }
   read.set(i.documentId, found);
   return found;
@@ -92,7 +93,7 @@ export function archivedSplits(store: Store, accountIds: readonly string[]): Arc
       // An export of several currencies went to an account for each.
       const account = went.length === 1 ? went[0]! : went.find((a) => a.currency === r.currency);
       if (!account || !ours.has(account.id)) continue;
-      const row: Transaction = { id: `archived:${i.id}:${n}`, accountId: account.id, date: r.date, amount: 0, currency: r.currency, description: r.description, type: r.type, category: 'trade', raw: r.raw, source: { importId: i.id, documentId: i.documentId } };
+      const row: Transaction = { id: `archived:${i.id}:${n}`, accountId: account.id, date: r.date, amount: 0, currency: r.currency ?? account.currency, description: r.description, type: r.type, category: 'trade', raw: r.raw, source: { importId: i.id, documentId: i.documentId } };
       const key = signature(row);
       (here.get(key) ?? here.set(key, []).get(key)!).push({ row, importId: i.id, fileName: i.fileName });
     }

@@ -4,7 +4,7 @@ import { parseFlexibleDate } from '../../shared/dates';
 import { parseAmount, roundMoney } from '../../shared/money';
 import { ExtractionSchema, type ExtractedAccount, type ExtractedTransaction, type Extraction } from '../../shared/schema';
 
-export const OFX_ENGINE_VERSION = 'ofx-6';
+export const OFX_ENGINE_VERSION = 'ofx-7';
 
 interface Node {
   name: string;
@@ -177,7 +177,8 @@ export function parseOfx(text: string): Extraction {
     const acct = find(st, isCard ? 'CCACCTFROM' : 'BANKACCTFROM');
     const acctId = val(acct, 'ACCTID') ?? '';
     const acctType = val(acct, 'ACCTTYPE')?.toUpperCase();
-    const currency = (val(st, 'CURDEF') ?? 'GBP').toUpperCase();
+    // Required, but some files leave it out: the account it goes to then says it.
+    const currency = val(st, 'CURDEF')?.trim().toUpperCase() || null;
     const list = find(st, 'BANKTRANLIST');
     const txs: ExtractedTransaction[] = [];
     findAll(list ?? st, 'STMTTRN').forEach((t, i) => {
@@ -200,7 +201,8 @@ export function parseOfx(text: string): Extraction {
       const orig = origAgg ?? curAgg;
       const rate = ofxRate(val(orig ?? t, 'CURRATE'));
       const origCur = val(orig ?? t, 'CURSYM');
-      const foreign = Boolean(orig && origCur && origCur.toUpperCase() !== currency && Number.isFinite(rate) && rate > 0);
+      // A rate of 1 with no account currency given is no exchange.
+      const foreign = Boolean(orig && origCur && (currency ? origCur.toUpperCase() !== currency : rate !== 1) && Number.isFinite(rate) && rate > 0);
       const accountAmount = foreign && curAgg ? roundMoney(amount * rate) : amount;
       const originalAmount = foreign ? (curAgg ? amount : roundMoney(amount / rate)) : null;
       txs.push({

@@ -4,7 +4,7 @@
 // Applying the columns reads the whole file on the server, which has the last word.
 
 import { detectDateOrder, parseFlexibleDate, type ISODate } from '../../shared/dates';
-import { parseAmount, roundMoney } from '../../shared/money';
+import { currenciesStated, parseAmount, roundMoney } from '../../shared/money';
 import type { CsvProfile } from '../../shared/schema';
 
 export interface PreviewRow {
@@ -12,7 +12,8 @@ export interface PreviewRow {
   description: string;
   amount: number | null;
   balance: number | null;
-  currency: string;
+  /** Null when neither the row nor the file says one: it is then its account's. */
+  currency: string | null;
   category?: string;
   /** Why the reader would leave it out. */
   problem?: string;
@@ -59,7 +60,11 @@ export function previewRows(headers: readonly string[], rows: readonly Row[], pr
   const at = cells(headers);
   const { columns } = profile;
   const { order } = previewDateOrder(headers, rows, profile);
-  return rows.map((row) => {
+  const money = [columns.amount, columns.debit, columns.credit, columns.balance].filter((c) => c !== undefined);
+  const stated = currenciesStated(rows.map((row) => ({ column: at(row, columns.currency), amounts: money.map((c) => at(row, c)) })), money);
+  const named = [...new Set(stated.flatMap((c) => c ?? []))];
+  const other = named.length === 1 ? named[0]! : named.length ? 'GBP' : null;
+  return rows.map((row, i) => {
     const cell = (name: string | undefined) => at(row, name);
     const date = parseFlexibleDate(cell(columns.date), order);
     let amount: number | null = null;
@@ -76,9 +81,8 @@ export function previewRows(headers: readonly string[], rows: readonly Row[], pr
       if (amount !== null && when?.values.some((v) => way.startsWith(v.toLowerCase()))) amount = sign * Math.abs(amount);
     }
     const category = cell(columns.category);
-    const currency = (cell(columns.currency) || 'GBP').toUpperCase();
     const problem = !date ? 'no date to read' : amount === null ? 'no amount to read' : undefined;
-    return { date, description: joined(columns.description.map(cell)), amount, balance: parseAmount(cell(columns.balance)), currency: /^[A-Z]{3}$/.test(currency) ? currency : 'GBP', ...(category ? { category } : {}), ...(problem ? { problem } : {}) };
+    return { date, description: joined(columns.description.map(cell)), amount, balance: parseAmount(cell(columns.balance)), currency: stated[i] ?? other, ...(category ? { category } : {}), ...(problem ? { problem } : {}) };
   });
 }
 
