@@ -4,32 +4,59 @@ import { parseFlexibleDate } from '../../shared/dates';
 import { parseAmount, roundMoney } from '../../shared/money';
 import { ExtractionSchema, type ExtractedAccount, type ExtractedTransaction, type Extraction } from '../../shared/schema';
 
-export const OFX_ENGINE_VERSION = 'ofx-5';
+export const OFX_ENGINE_VERSION = 'ofx-6';
 
 interface Node {
   name: string;
   value?: string;
   children: Node[];
+  /** Its opening tag has no final bracket. */
+  unfinished?: true;
+}
+
+/** Skip comments and protect literal text before reading tags and decoding entities. */
+function statementText(text: string): string {
+  const opener = /<!--|<!\[CDATA\[/g;
+  const parts: string[] = [];
+  const missing = new Set<string>();
+  let start = 0;
+  let match: RegExpExecArray | null;
+  while ((match = opener.exec(text))) {
+    const comment = match[0] === '<!--';
+    const closer = comment ? '-->' : ']]>';
+    // A truncated section stays as printed. Search the remaining text at most
+    // once for each missing delimiter, even if more openers follow.
+    if (missing.has(closer)) continue;
+    const end = text.indexOf(closer, opener.lastIndex);
+    if (end < 0) {
+      missing.add(closer);
+      continue;
+    }
+    parts.push(text.slice(start, match.index));
+    if (!comment) parts.push(text.slice(opener.lastIndex, end).replaceAll('&', '&amp;').replaceAll('<', '&lt;'));
+    start = end + closer.length;
+    opener.lastIndex = start;
+  }
+  return parts.join('') + text.slice(start);
 }
 
 /** Tolerant OFX tree parser: handles unclosed SGML leaf tags and XML alike. */
 export function parseOfxTree(text: string): Node {
-  // Handle comments and CDATA together so delimiters inside literal text stay literal.
-  // Escape only what the tag reader and its single entity decoding pass would interpret.
-  const xml = text.replace(/<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, literal: string | undefined) =>
-    literal === undefined ? '' : literal.replaceAll('&', '&amp;').replaceAll('<', '&lt;'),
-  );
+  const xml = statementText(text);
   const body = xml.slice(Math.max(0, xml.search(/<OFX>/i)));
   const root: Node = { name: 'ROOT', children: [] };
   const stack: Node[] = [root];
-  const re = /<(\/?)([A-Za-z0-9._]+)[^>]*>([^<]*)/g;
+  /** Where the open transaction is in the stack; 0 when none is. */
+  let row = 0;
+  // A tag without a final bracket ends at the next tag.
+  const re = /<(\/?)([A-Za-z0-9._]+)[^<>]*(>?)([^<]*)/g;
   let m: RegExpExecArray | null;
   let lastLeaf: Node | null = null;
   while ((m = re.exec(body))) {
     const closing = m[1] === '/';
     const name = m[2]!.toUpperCase();
-    const text = decodeEntities(m[3]!).trim();
-    const top = stack[stack.length - 1]!;
+    const finished = m[3] === '>';
+    const text = decodeEntities(m[4]!).trim();
     if (closing) {
       if (lastLeaf && lastLeaf.name === name) {
         lastLeaf = null;
@@ -37,16 +64,27 @@ export function parseOfxTree(text: string): Node {
       }
       const idx = stack.map((n) => n.name).lastIndexOf(name);
       if (idx > 0) stack.length = idx;
+      if (stack.length <= row) row = 0;
       lastLeaf = null;
       continue;
     }
+    const transaction = name === 'STMTTRN';
+    // Of unfinished opening tags only a transaction's counts, so that it can be said to be skipped.
+    if (!finished && !transaction) continue;
+    // Transactions never nest: one still open lost its closing tag, and must not take in those after it.
+    if (transaction && row) {
+      stack.length = row;
+      row = 0;
+    }
+    const top = stack[stack.length - 1]!;
     if (text !== '') {
       const leaf: Node = { name, value: text, children: [] };
       top.children.push(leaf);
       lastLeaf = leaf;
     } else {
-      const agg: Node = { name, children: [] };
+      const agg: Node = finished ? { name, children: [] } : { name, children: [], unfinished: true };
       top.children.push(agg);
+      if (transaction) row = stack.length;
       stack.push(agg);
       lastLeaf = null;
     }
@@ -143,6 +181,10 @@ export function parseOfx(text: string): Extraction {
     const list = find(st, 'BANKTRANLIST');
     const txs: ExtractedTransaction[] = [];
     findAll(list ?? st, 'STMTTRN').forEach((t, i) => {
+      if (t.unfinished) {
+        notes.push(`Transaction ${i + 1} has an unfinished opening tag; skipped`);
+        return;
+      }
       const date = parseFlexibleDate(val(t, 'DTPOSTED') ?? val(t, 'DTUSER'), 'YMD');
       const amount = ofxAmount(val(t, 'TRNAMT'));
       if (!date || amount === null) {
