@@ -55,8 +55,9 @@ None.
 - [x] **CH-T7 (done 2026-12-30): a provider you added is matched even if you hold only an ISA there** (after #119). `providerOf` in
   `src/server/analytics/statement-account.ts` asks for any account, so a similarly named provider's document can miss
   the general account it belongs to and be counted twice.
-- [ ] **CH-T11: a dividend statement with a tax year and no days is added to its account's own rows** (`dividendsOf`
-  in `src/server/analytics/allowances.ts`), so £2,000 can count as £4,000. Waiting for #139, which changes that file.
+- [x] **CH-T11 (done 2026-12-30): a dividend statement with a tax year and no days is added to its account's own rows**
+  (after #139). `dividendsOf` in `src/server/analytics/allowances.ts` read it as one more payment, so £2,000 could
+  count as £4,000.
 
 ## Deferred / held
 
