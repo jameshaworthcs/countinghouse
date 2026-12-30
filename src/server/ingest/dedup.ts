@@ -4,7 +4,8 @@
 // gives both: a card statement posts a payment on the day it was processed, an app lists it on the
 // day the card was used. Where a step below says "same date", either day of each side will do.
 //
-//   1. Same bank transaction id (sourceId) → duplicate.
+//   1. Same bank transaction id (sourceId) → duplicate. A bank can give a refund its payment's id, so
+//      one with the same amount is taken first, and never one whose money went the other way.
 //   1b. A trade read from a provider's API as an order, and the same trade in its export: matched by side,
 //      fund, units and the moment it was filled, whatever the ids and the money say, and an order's fills
 //      together with the row or rows that come to the same units (./split-trades.ts). When the money
@@ -236,16 +237,24 @@ export function classifyDuplicates(incoming: DedupCandidate[], existing: Transac
   const conflictingIds = (c: DedupCandidate, t: Transaction) => (Boolean(c.apiOrder) === isApiOrder(t.attributes, t.sourceId ?? null) ? Boolean(c.sourceId && t.sourceId && c.sourceId !== t.sourceId) : toldApart(c.trade, partIn(t)));
 
   // 1. Bank transaction ids.
-  const bySource = new Map<string, Transaction>();
-  for (const t of existing) if (t.sourceId) bySource.set(t.sourceId, t);
-  incoming.forEach((c, i) => {
-    if (!c.sourceId) return;
-    const t = bySource.get(c.sourceId);
-    if (t && !used.has(t.id)) {
+  const bySource = new Map<string, Transaction[]>();
+  for (const t of existing) if (t.sourceId) (bySource.get(t.sourceId) ?? bySource.set(t.sourceId, []).get(t.sourceId)!).push(t);
+  const matchIds = (fits: (c: DedupCandidate, t: Transaction) => boolean) =>
+    incoming.forEach((c, i) => {
+      if (!c.sourceId || results[i]!.status !== 'new') return;
+      const t = bySource.get(c.sourceId)?.find((x) => !used.has(x.id) && fits(c, x));
+      if (!t) return;
       used.add(t.id);
       results[i] = { status: 'duplicate', duplicateOf: t.id, reason: 'Same bank transaction id' };
-    }
-  });
+    });
+  // A refund can carry its payment's id: each row is matched to its own day and amount first (the posted
+  // day, then either day of each side), then its own amount. One whose amount has changed since (it settled
+  // for another) still matches, the same way only.
+  const sameAmount = (c: DedupCandidate, t: Transaction) => toMinor(c.amount) === toMinor(t.amount);
+  matchIds((c, t) => sameAmount(c, t) && c.date === t.date);
+  matchIds((c, t) => sameAmount(c, t) && shareDay(c, t));
+  matchIds(sameAmount);
+  matchIds((c, t) => c.amount * t.amount >= 0);
 
   // 1b. An order from a provider's API, and the same trade in its export, in as many parts as each gives it.
   matchOrders(incoming, existing, results, used);

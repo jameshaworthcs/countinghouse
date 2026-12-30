@@ -1000,7 +1000,10 @@ the page shows it, and committing that is your answer. Nothing committed changes
   or the day it was made (`transactionDate`) where its source gives both, on either side: a card
   statement posts a payment on the day it was processed, months later for an adjustment, and an
   app lists it on the day the card was used.
-  1. same bank id;
+  1. same bank id. A bank can give a refund the id of its payment, so a row takes the
+     recorded one with its own amount first: on the posted day, then on either day of each side, then
+     on any other. One whose amount has changed still matches, but never one that went the other
+     way: that is another movement;
   2. same date + amount + simplified description, matched as a multiset (two identical coffees
      stay two): on the posted day first, then on either day of each side;
   2b. same amount + simplified description with the same date printed in both ("S Date
