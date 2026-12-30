@@ -77,6 +77,8 @@ export interface DrawdownContext {
   on: ISODate;
   /** When known, and still the age given: pension and State Pension ages go by it. */
   dateOfBirth?: ISODate | undefined;
+  /** When your State Pension starts, by HMRC's forecast when it says: used with your date of birth. Else the timetable's. */
+  statePensionFrom?: ISODate | undefined;
 }
 
 export interface DrawdownAges {
@@ -97,11 +99,13 @@ export const pensionOpen = (dateOfBirth: ISODate, date: ISODate): boolean => dat
 
 /** `retireAge`: when the plan starts to draw (unset: now). A pension opens at 55 for it only if one of its years can begin before the age is 57. */
 export function drawdownAges(age: number, ctx: DrawdownContext, retireAge: number = age): DrawdownAges {
-  const dateOfBirth = ctx.dateOfBirth && ageOn(ctx.dateOfBirth, ctx.on) === age ? ctx.dateOfBirth : addYears(ctx.on, -age);
+  const yours = ctx.dateOfBirth !== undefined && ageOn(ctx.dateOfBirth, ctx.on) === age;
+  const dateOfBirth = yours ? ctx.dateOfBirth! : addYears(ctx.on, -age);
   let draws = addYears(ctx.on, Math.max(0, retireAge - age));
   for (let n = 1; draws < pensionAccessDate(dateOfBirth); n++) draws = addYears(ctx.on, Math.max(0, retireAge - age) + n);
   const pensionFrom = pensionAccessDate(dateOfBirth, draws);
-  const statePensionFrom = statePensionDate(dateOfBirth);
+  // A forecast is about you: at another age, the plan is someone else's.
+  const statePensionFrom = (yours ? ctx.statePensionFrom : undefined) ?? statePensionDate(dateOfBirth);
   const lisa = lisaRules(dateOfBirth, ctx.on);
   return { dateOfBirth, pensionFrom, pensionAge: ageOn(dateOfBirth, pensionFrom), statePensionFrom, statePensionAge: ageOn(dateOfBirth, statePensionFrom), lisaFrom: lisa.penaltyFreeFrom!, lisaPaymentsEnd: lisa.contributionsEnd! };
 }

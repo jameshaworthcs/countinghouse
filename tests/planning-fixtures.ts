@@ -13,6 +13,7 @@ const none = { notes: ['Nothing is known yet.'] };
 export const FULL: PlanningDefaults = {
   on: '2026-12-23',
   dateOfBirth: '1981-03-14',
+  statePensionFrom: '2049-03-14',
   inputs: {
     tax: { ...emptyTaxInputs(2026), pay: 113_400, interest: 1_870.25, ukDividends: 2_310, property: 6_400, pension: 6_200, employerPension: 9_100, studentLoan: 'plan2', children: 2, carryForward: [1_250, 14_000, 31_000] },
     drawdown: {
@@ -37,6 +38,7 @@ export const FULL: PlanningDefaults = {
 export const NOTHING: PlanningDefaults = {
   ...FULL,
   dateOfBirth: null,
+  statePensionFrom: null,
   inputs: {
     tax: emptyTaxInputs(2026),
     drawdown: { ...FULL.inputs.drawdown, age: 40, retireAge: 67, spending: 0, cash: 0, isa: 0, lisa: 0, gia: 0, giaCost: 0, pension: 0, payIsa: 0, payLisa: 0, payPension: 0, otherPension: 0, giaYield: 0 },

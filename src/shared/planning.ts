@@ -25,6 +25,8 @@ export interface PlanningDefaults {
   on: ISODate;
   /** Yours, when Settings has it: pension, State Pension and Lifetime ISA ages go by it. */
   dateOfBirth: ISODate | null;
+  /** When your State Pension starts, as Investments has it: HMRC's forecast, else the timetable. Null when neither says. */
+  statePensionFrom: ISODate | null;
   inputs: PlanningInputs;
   seeds: { tax: PlanningSeed; drawdown: PlanningSeed; lisa: PlanningSeed; debt: PlanningSeed };
   /** Whether your data has any: a tab with none still works, on figures you give it. */

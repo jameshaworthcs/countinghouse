@@ -4225,7 +4225,7 @@ Your own accounts only; a company's never reach it (`tests/company-scope.test.ts
 - **Drawdown:** balances by wrapper today; what is paid in and spent, the last 12 covered months (else the
   last 3) (§3); the return, its range, volatility and charges, those of your market and pension accounts
   as one portfolio (§4), with a cash ISA in it at its interest and no volatility. With nothing invested,
-  the general assumptions. The State Pension and final-salary income are §7's. The yield of general
+  the general assumptions. The State Pension, the day it starts and final-salary income are §7's. The yield of general
   investments is the dividends those accounts paid in the last tax year (§11, on their own rows or on a
   document about them) ÷ their value today, never under 0 or over 20%. Dividends paid into other accounts, such
   as your own company's, are not in it: £2,000 from £100,000 of investments beside £30,000 from a company is 2%.
@@ -4321,7 +4321,10 @@ charges and i the interest on cash:
   Lifetime ISA's payments stop at 50 and have the bonus added, within the year's limit. Pay, tax on it and
   a State Pension drawn early are not counted.
 - **Each retired year,** at its start, spending S·(1+π)^t is met in this order until it is covered:
-  1. the State Pension, SP·(1+g_sp)^t for the part of the year it is paid, and any other pension;
+  1. the State Pension, SP·(1+g_sp)^t for the part of the year it is paid, and any other pension. It is
+     paid from the day §7 gives, HMRC's forecast before the timetable; at an age that is not yours, or with
+     no date of birth in Settings, from the timetable's. A forecast of 1 March 2063 for someone born on
+     1 March 1990 pays nothing at 68 to 72, when the timetable alone would pay from 1 March 2058;
   2. the steps of the order chosen (below); each is drawn only as far as it is needed, so that what is
      drawn less the year's tax is the spending.
 - **Savings steps:** general investments up to the gain the year's capital gains exemption covers, cash, the
