@@ -950,7 +950,22 @@ the page shows it, and committing that is your answer. Nothing committed changes
   3. wrapper flows (contribution, employer contribution, tax relief, LISA bonus, fees, trades,
      withdrawals), read from the provider's type for the row first ("Contribution", "Switch In"),
      then from its description: a fund's name ("Fixed Interest Fund") can hold the words of another
-     flow. A row with a settlement date is a trade, whatever the fund is called
+     flow. A row that says you paid it in ("Contribution", "Subscription", "Direct debit", "Lump sum",
+     "Payment to ISA", in its type or its description) is money you paid in, whatever else it names
+     ("Contribution to Fixed Interest on 5 May", "Transfer of ISA subscription from Example Bank"),
+     unless that is what interest was paid on ("Interest on your contributions") or what is in an ISA
+     moved ("ISA transfer in - previous years' subscriptions"). A bank's general type ("Deposit",
+     "Withdrawal", "Bank transfer") says only which way the money went, so plain words in the
+     description win over it:
+     - interest or a dividend the account paid ("Interest paid on deposit", "Monthly interest",
+       "Fund distribution") uses no allowance;
+     - an ISA moved from another provider ("ISA transfer in", "Transfer of ISA from Example Bank") is
+       a transfer, which uses none either, and not a payment from your current account at that bank;
+     - one moved away ("ISA transfer out") is a transfer, not a withdrawal, so it gives a flexible ISA
+       nothing back, unless it went to your current or nominated account;
+     - the provider's charge for moving one ("ISA transfer out fee") is a fee.
+
+     A row with a settlement date is a trade, whatever the fund is called
      (interactive investor: "12 VANGUARD FTSE GLOB Del 105.20 S Date 03/02/25"), and "Div 250 …" is
      a dividend; both take the investment's name as the payee. "Reg Contribution (E)" is an
      employer's regular payment into a pension;

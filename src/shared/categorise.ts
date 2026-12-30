@@ -5,7 +5,7 @@
 //   1. your rules (data/rules.json), by priority
 //   2. transfers to/from your own accounts (by account aliases and institution names; never cash
 //      from a machine, whichever bank runs it)
-//   3. wrapper-account flows (contributions, tax relief, LISA bonus, fees) on ISA/pension accounts
+//   3. wrapper-account flows (interest and dividends, contributions, tax relief, LISA bonus, fees) on ISA/pension accounts
 //   3b. a payment one of your agreements schedules (agreements.json)
 //   3c. a payment to a credit card, as the card words it ("Payment", "Direct debit")
 //   4a. money in from an investment platform: a withdrawal
@@ -155,6 +155,58 @@ type WrapperRule = [pattern: RegExp, category: string, direction?: 'in' | 'out',
  */
 const PLATFORM_REWARD = /FREE SHARES?\b|\bPROMOTION\b|\bREFERRAL\b|(WELCOME|SIGN[- ]?UP) BONUS|\bCASHBACK\b/i;
 
+/** What an account paid you, with the words that say which ("Monthly interest", "Fund distribution"). "Fixed" is not one: that is a fund's name. */
+const INCOME_NAME = String.raw`(?:(?:CASH|GROSS|NET|CREDIT|DEPOSIT|SAVINGS|TAX[- ]FREE|DAILY|WEEKLY|MONTHLY|QUARTERLY|(?:HALF|BI)[- ]YEARLY|SEMI[- ]ANNUAL|ANNUAL|YEARLY|INTERIM|FINAL|SPECIAL|ACCRUED|ISA|FUND|INCOME|YOUR)\s+)*(?:INTEREST|DIVIDENDS?|DISTRIBUTIONS?)`;
+const WHEN = String.raw`(?:\s+(?:(?:FOR|TO)\s+)?(?:\d[\d/.-]*(?:ST|ND|RD|TH)?|(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*))*`;
+
+/**
+ * Interest or a dividend an account paid, whatever else its row says ("Interest paid on deposit",
+ * "Dividend payment in", or just "Monthly interest" typed "Deposit"): growth inside the account, so it
+ * uses no allowance. Only words for the payment itself: a fund's name ("Fixed Interest Fund", "Dividend
+ * Payment Fund"), or an ISA's ("interest paid monthly"), in what a contribution was for is not one.
+ */
+const INCOME_PAID = new RegExp(
+  [
+    /\b(?:INTEREST|DIVIDENDS?|DISTRIBUTIONS?|COUPON)\s+(?:PAID(?!\s+(?:MONTHLY|QUARTERLY|ANNUALLY|YEARLY|AT MATURITY))|RECEIVED|EARNED|CREDITED|ADDED|APPLIED)\b(?!\s+FUND)/.source,
+    /(?<!\bFIXED\s+)\b(?:INTEREST|DIVIDENDS?|DISTRIBUTIONS?|COUPON)\s+(?:PAYMENT|DEPOSIT(?:ED)?|FROM)\b(?!\s+FUND)/.source,
+    /(?<!\bFIXED\s+)\bINTEREST\s+ON\b|^\s*INCOME\s+(?:PAID|PAYMENT|RECEIVED)\b(?!\s+FUND)/.source,
+    String.raw`^\s*${INCOME_NAME}${WHEN}\s*(?:$|:|\s[·|-]\s)`,
+  ].join('|'),
+  'i',
+);
+
+/** You paid it in, by the provider's type for the row: not a bank's general one ("Deposit", "Bank transfer"). */
+const PAID_IN_TYPE = /\b(?:CONTRIBUTIONS?|SUBSCRIPTIONS?|DIRECT DEBITS?|LUMP SUM|TOP[- ]?UP|REGULAR (?:SAVING|INVEST)\w*)\b/i;
+/** The same, by its description: "Payment to ISA …" too. */
+const PAID_IN_WORDS = /\b(?:CONTRIBUTIONS?|SUBSCRIPTIONS?|DIRECT DEBITS?|LUMP SUM|TOP[- ]?UP|REGULAR INVEST\w*)\b|(?<!\b(?:INTEREST|DIVIDENDS?|DISTRIBUTIONS?)\s+)\bPAYMENT (?:IN)?TO (?:(?!FROM )[\w&-]+ ){0,3}(?:L|IF)?ISA\b/i;
+/** Except where they say what the interest was paid on ("Interest on your contributions"), or what is in an ISA moved ("ISA transfer in - previous years' subscriptions"). */
+const PAID_IN_BEFORE = new RegExp(
+  String.raw`^\s*${INCOME_NAME}\s+(?:(?:PAID|PAYMENT|RECEIVED|EARNED|CREDITED|ADDED|APPLIED)\s+)?(?:ON|FROM|FOR|TO)\b|(?<!V)ISA TRANSFER(?:RED)? IN\b|\b(?:PREVIOUS|PRIOR|PAST|EARLIER|CURRENT) (?:TAX )?YEAR(?:S|['’]S|S['’])? (?:SUBSCRIPTION|CONTRIBUTION)`,
+  'i',
+);
+
+/** Does a row of money in say you paid it in, so that no other word in it (a fund's name, a move) makes it anything else? */
+function saysPaidIn(description: string, type: string | undefined): boolean {
+  return (type !== undefined && PAID_IN_TYPE.test(type)) || (PAID_IN_WORDS.test(description) && !PAID_IN_BEFORE.test(description));
+}
+
+/** What a move of the whole of something says is moving, before its name: not money, nor where it is going. */
+const MOVED = String.raw`\bTRANSFER OF (?:(?!(?:FROM|TO|INTO|FUNDS|MONEY) )[\w&-]+ ){0,5}`;
+/** After its name: money for it ("Transfer of ISA subscription") is not the thing itself. */
+const NOT_MONEY = String.raw`\b(?!\s+(?:SUBSCRIPTION|CONTRIBUTION|PAYMENT|DEPOSIT|TOP[- ]?UP|ALLOWANCE|INSTALMENT))`;
+const ISA_MOVED = `${MOVED}(?:L|IF)?ISAS?${NOT_MONEY}`;
+/** Taken out to spend, whatever the row calls it. */
+const TO_YOUR_BANK = String.raw`(?!.*\b(?:CURRENT|NOMINATED|BANK) ACCOUNT)`;
+/**
+ * An ISA moving here from another provider, or from here to one, in the words for it ("ISA transfer
+ * from Example Bank", "Transfer of ISA to Example Bank"). It uses no allowance, and gives none back.
+ */
+const ISA_TRANSFER_IN = new RegExp(`(?<!V)ISA TRANSFER|${ISA_MOVED}`, 'i');
+const ISA_TRANSFER_OUT = new RegExp(String.raw`(?<!V)ISA TRANSFER(?:RED)? OUT\b${TO_YOUR_BANK}|${ISA_MOVED} TO\b${TO_YOUR_BANK}`, 'i');
+const PENSION_TRANSFER_IN = new RegExp(`${MOVED}(?:PENSION|SIPP)${NOT_MONEY}`, 'i');
+/** What a provider charges for moving one ("ISA transfer out fee"), but not "no fee". */
+const ISA_TRANSFER_FEE = new RegExp(String.raw`^(?=.*(?:(?<!V)ISA TRANSFER|${ISA_MOVED})).*(?<!\b(?:NO|ZERO|WITHOUT|WITHOUT A) )\b(?:FEE|CHARGE)S?\b(?![- ]FREE)`, 'i');
+
 /** Flows inside ISA / pension / investment accounts, recognised from the provider's wording. */
 const WRAPPER_RULES: WrapperRule[] = [
   // Trading 212's two rows for a split, whatever the fund is called: units, and no money.
@@ -166,13 +218,23 @@ const WRAPPER_RULES: WrapperRule[] = [
   [/TAX RELIEF|BASIC RATE RELIEF|RELIEF AT SOURCE|\bHMRC\b|INCOME TAX RECLAIM/i, 'tax-relief', 'in'],
   // interactive investor marks an employer's regular payment "(E)": "Reg Contribution (E)".
   [/EMPLOYER|CONTRIBUTION \(E\)/i, 'employer-contribution', 'in'],
-  [/ISA TRANSFER|TRANSFER IN FROM|TRANSFER FROM .*(ISA|PENSION|PLAN)|PENSION TRANSFER|\bTRANSFER IN\b/i, 'transfer', 'in'],
+  [ISA_TRANSFER_IN, 'transfer', 'in'],
+  [/TRANSFER IN FROM|TRANSFER FROM .*((?<!V)ISA|PENSION|PLAN)|PENSION TRANSFER|\bTRANSFER IN\b/i, 'transfer', 'in'],
+  [PENSION_TRANSFER_IN, 'transfer', 'in'],
+  [ISA_TRANSFER_FEE, 'investment-fee', 'out'],
+  [ISA_TRANSFER_OUT, 'transfer', 'out'],
   [/CONTRIBUTION|SUBSCRIPTION|DEPOSIT|LUMP SUM|TOP ?UP|DIRECT DEBIT|REGULAR (SAVING|INVEST)|PAYMENT IN|MONEY IN|FASTER PAYMENT|BANK TRANSFER|CARD PAYMENT/i, 'contribution', 'in'],
   [new RegExp(`${DIVIDEND_WORDING.source}|INTEREST|COUPON|INCOME`, 'i'), 'investment-income', 'in', /^DIV\s+[\d,.]+\s+(.+)$/i],
   [/FEE|CHARGE|COMMISSION|STAMP DUTY|PTM LEVY|\bFX\b/i, 'investment-fee', 'out'],
   [/\bBUY\b|\bSELL\b|\bBOUGHT\b|\bSOLD\b|PURCHASE|\bSALE\b|SWITCH|REBALANC|ORDER/i, 'trade'],
   [/WITHDRAW|TRANSFER OUT|PAYMENT OUT|MONEY OUT|DRAWDOWN|TAX[- ]FREE CASH|LUMP SUM PAID/i, 'withdrawal', 'out'],
 ];
+
+/** Money you paid in whose words are in no rule above ("Payment to ISA"). */
+const PAID_IN: WrapperRule = [PAID_IN_WORDS, 'contribution', 'in'];
+
+/** Moves so plain that a description's words for one win over a bank's general type for the row ("Deposit", "Withdrawal"). */
+const PLAIN_MOVES: ReadonlySet<RegExp> = new Set([ISA_TRANSFER_IN, PENSION_TRANSFER_IN, ISA_TRANSFER_OUT, ISA_TRANSFER_FEE]);
 
 interface CompiledRule {
   rule: Rule;
@@ -427,6 +489,22 @@ export class Categoriser {
     return [...openOnTheDay(byAlias.map((m) => m.account), date), ...aliveOn(byBank.map((m) => m.account), date)];
   }
 
+  /**
+   * Your accounts a row's words say its money moved to or from. An ISA moving between providers
+   * ("Transfer of ISA from Example Bank") is not money from or to your current account there: the
+   * bank's name alone then names only an ISA, a pension or an investment account of yours. The fee
+   * for moving one names none: it is the provider's.
+   */
+  private transferSides(account: Account | undefined, input: CategoriseInput, description: string): Account[] {
+    if (account && isWrapperAccount(account.type) && input.amount < 0 && ISA_TRANSFER_FEE.test(description)) return [];
+    const byBankToo = !account || !isWrapperAccount(account.type) || account.type === 'cash_isa';
+    const sides = this.ownAccountsMentioned(input.accountId, description, byBankToo, input.type, input.date);
+    const isaMoves = account?.type === 'cash_isa' && (input.amount >= 0 ? !saysPaidIn(description, input.type) && ISA_TRANSFER_IN.test(description) : ISA_TRANSFER_OUT.test(description));
+    if (!isaMoves || !sides.length) return sides;
+    const named = new Set(this.ownAccountsMentioned(input.accountId, description, false, input.type, input.date).map((a) => a.id));
+    return sides.filter((a) => named.has(a.id) || isWrapperAccount(a.type));
+  }
+
   /** Does the description pay you, or come from you, by name? */
   namesOwner(description: string): boolean {
     return this.ownName?.test(plainName(description)) ?? false;
@@ -467,7 +545,7 @@ export class Categoriser {
     if (paidIn) return { payee: paidIn === 'cheque' ? CHEQUE_PAID_IN : CASH_PAID_IN };
 
     // 2. Transfers to your own accounts.
-    const mentioned = texts.map((d) => this.ownAccountsMentioned(input.accountId, d, !isWrapper || account?.type === 'cash_isa', input.type, input.date)).find((m) => m.length > 0) ?? [];
+    const mentioned = texts.map((d) => this.transferSides(account, input, d)).find((m) => m.length > 0) ?? [];
     if (mentioned.length > 0) {
       const types = new Set(mentioned.map((a) => (account ? transferLegCategory(account.type, a.type, input.amount) : transferCategoryFor(a.type))));
       const [only] = mentioned;
@@ -489,18 +567,21 @@ export class Categoriser {
 
     // 3. Flows inside wrapper accounts: by the provider's type for the row first ("Contribution",
     // "Switch In"), then by its description, which may name a fund ("Fixed Interest Fund") with words
-    // of another flow.
+    // of another flow. A bank's general type ("Deposit", "Withdrawal") says only which way the money
+    // went, so plain words for interest, a dividend or an ISA moved win over it.
     if (isWrapper) {
       const dir = input.amount >= 0 ? 'in' : 'out';
-      if (dir === 'in' && PLATFORM_REWARD.test(input.description)) return { payee: fallbackPayee, category: 'investment-income', categorisedBy: 'builtin' };
-      for (const text of input.type ? [input.type, input.description] : [input.description]) {
-        for (const [re, category, direction, names] of WRAPPER_RULES) {
-          if (direction && direction !== dir) continue;
-          if (re.test(text)) {
-            const investment = input.payee || input.aiPayee ? undefined : names?.exec(input.description)?.[1]?.replace(/\s+/g, ' ').trim();
-            return { payee: investment || fallbackPayee, category, categorisedBy: 'builtin' };
-          }
-        }
+      const paidIn = dir === 'in' && saysPaidIn(input.description, input.type);
+      const flowOf = (text: string) => WRAPPER_RULES.find(([re, , direction]) => (!direction || direction === dir) && !(paidIn && PLAIN_MOVES.has(re)) && re.test(text));
+      const typed = input.type ? flowOf(input.type) : undefined;
+      const general = !typed || typed[1] === 'contribution' || typed[1] === 'withdrawal';
+      if (dir === 'in' && (PLATFORM_REWARD.test(input.description) || (general && !paidIn && INCOME_PAID.test(input.description)))) return { payee: fallbackPayee, category: 'investment-income', categorisedBy: 'builtin' };
+      const said = flowOf(input.description);
+      const flow = typed && !(general && said && PLAIN_MOVES.has(said[0])) ? typed : (said ?? (paidIn ? PAID_IN : undefined));
+      if (flow) {
+        const [, category, , names] = flow;
+        const investment = input.payee || input.aiPayee ? undefined : names?.exec(input.description)?.[1]?.replace(/\s+/g, ' ').trim();
+        return { payee: investment || fallbackPayee, category, categorisedBy: 'builtin' };
       }
     }
 
