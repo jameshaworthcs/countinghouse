@@ -1,17 +1,24 @@
 // Data health: validation problems, statement gaps, uncategorised spending, accounts with no known
-// balance, stale accounts and FSCS exposure.
+// balance, currencies with no exchange rate, stale accounts and FSCS exposure.
 
 import { balanceModeOf, staleAfterDays } from '../../shared/accounts';
 import type { DataHealthResponse } from '../../shared/api';
 import { CategoryIndex } from '../../shared/categories';
 import { addDays, diffDays, today } from '../../shared/dates';
 import { fromMinor, toMinor } from '../../shared/money';
-import { fscsDepositLimit } from '../../shared/uk';
+import type { MissingRate, WithMissingRates } from '../../shared/not-counted';
+import { figureTaxYear } from '../../shared/tax-figures';
+import { fscsDepositLimit, parseTaxYear, taxYearOf, type TaxYear } from '../../shared/uk';
+import type { Transaction } from '../../shared/schema';
 import type { Store } from '../store';
 import { lastUpdated, type BalanceEngine } from './balances';
 import { companyMarkProblem, markCounts } from '../../shared/company';
 import { classifyFlow } from './cashflow';
+import { dividendsOf } from './allowances';
 import { directorLoanWarnings, loanDays, loanMovements, owedLots, owedMostInTaxYear } from './director-loan';
+import { dividendBoxes, foreignDividends, type TaxTaken } from './foreign-dividends';
+import { hasRate } from './fx';
+import { taxCurrencies } from './tax-currencies';
 
 const DEPOSIT_TYPES = new Set(['current', 'savings', 'cash_isa']);
 
@@ -38,7 +45,7 @@ export function fscsExposure(store: Store, engine: BalanceEngine): DataHealthRes
     .sort((a, b) => b.total - a.total);
 }
 
-export function dataHealth(store: Store, engine: BalanceEngine): DataHealthResponse {
+export function dataHealth(store: Store, engine: BalanceEngine): DataHealthResponse & WithMissingRates {
   const now = today();
   const cats = new CategoryIndex(store.categories);
   const accounts = new Map(store.accounts.map((a) => [a.id, a]));
@@ -59,7 +66,52 @@ export function dataHealth(store: Store, engine: BalanceEngine): DataHealthRespo
     .filter((t) => t.date >= since && !t.category && classifyFlow(t, cats, accounts.get(t.accountId), store) !== 'excluded').length;
   const directorLoans = directorLoanChecks(store, engine, now);
   const marks = marksThatDoNotCount(store);
-  return { issues: store.issues, gaps, uncategorised, noBalance, stale, fscs: fscsExposure(store, engine), ...(directorLoans.length ? { directorLoans } : {}), ...(marks.length ? { marksThatDoNotCount: marks } : {}) };
+  const rates = missingRates(store, engine, now);
+  return { issues: store.issues, gaps, uncategorised, noBalance, stale, fscs: fscsExposure(store, engine), ...(directorLoans.length ? { directorLoans } : {}), ...(marks.length ? { marksThatDoNotCount: marks } : {}), ...(rates.length ? { missingRates: rates } : {}) };
+}
+
+/**
+ * The currencies with no exchange rate that something of yours is in (docs/FORMULAS.md §2): an account with a
+ * balance or a payment other than zero, on any day; the tax documents a year's figures leave out for want of one;
+ * and the tax taken off dividends in it, whatever the account they were paid into is in. The last two are as Self
+ * Assessment says them, until your return gives them in pounds (`taxCurrencies`, `taxLeftOut`).
+ */
+export function missingRates(store: Store, engine: BalanceEngine, on: string): MissingRate[] {
+  const by = new Map<string, MissingRate>();
+  const of = (currency: string) => by.get(currency) ?? by.set(currency, { currency, accounts: [], documents: [] }).get(currency)!;
+  for (const a of store.accounts) {
+    if (hasRate(store, a.currency)) continue;
+    if (store.transactions(a.id).some((t) => t.amount !== 0) || store.balances(a.id).some((b) => b.balance !== 0) || engine.balanceOn(a.id, on)?.value) of(a.currency).accounts.push({ id: a.id, name: a.name });
+  }
+  const years = new Set([
+    ...store.figures.filter((f) => f.amount !== 0 && !hasRate(store, f.currency)).flatMap((f) => figureTaxYear(f) ?? []),
+    ...store.accounts.flatMap((a) => store.transactions(a.id).filter(givesTaxTakenOff).map((t) => taxYearOf(t.date).label)),
+  ]);
+  for (const label of years) {
+    const ty = parseTaxYear(label);
+    if (!ty) continue;
+    for (const tax of taxLeftOut(store, ty)) {
+      const r = of(tax.currency);
+      const named = [...r.accounts, ...(r.taxTakenOff ?? [])];
+      if (!named.some((a) => a.id === tax.accountId)) (r.taxTakenOff ??= []).push({ id: tax.accountId, name: tax.label });
+    }
+    for (const left of taxCurrencies(store, ty).filter((i) => !i.id.startsWith('dividend-tax:')).flatMap((i) => i.left)) {
+      const { accounts, documents } = of(left.currency);
+      // An account's own rows are said by the account.
+      for (const where of left.where) if (!documents.includes(where) && !accounts.some((a) => a.name === where)) documents.push(where);
+    }
+  }
+  return [...by.values()].sort((a, b) => a.currency.localeCompare(b.currency));
+}
+
+/** Whether a platform's row has a column for tax taken off a dividend: the years worth looking in. */
+const givesTaxTakenOff = (t: Transaction): boolean => Object.keys(t.raw ?? {}).some((k) => /withh[eo]ld/i.test(k));
+
+/** Tax taken off a year's dividends that is in none of its figures for want of a rate, and that your return does not give in pounds. */
+function taxLeftOut(store: Store, ty: TaxYear): TaxTaken[] {
+  const foreign = foreignDividends(store, ty, dividendsOf(store, ty));
+  const boxes = dividendBoxes(foreign, store.taxReturn(ty.label)?.entries ?? {});
+  return [...boxes.countries.flatMap((c) => (c.taxSettled ? [] : c.row.leftTax)), ...(boxes.uk.settled ? [] : foreign.box4.leftTax)];
 }
 
 /**

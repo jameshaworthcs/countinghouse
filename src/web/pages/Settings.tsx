@@ -2,7 +2,7 @@ import { ChevronDown, ChevronRight, Copy, Eye, GitCommitHorizontal, KeyRound, Pl
 import { Fragment, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { AllowancesResponse, DataHealthResponse, EnrichGroup, EnrichPreview, Handover, TaxDocSource, TaxDocumentsResponse, TokensResponse } from '../../shared/api';
-import { notCountedText, type WithNotCounted } from '../../shared/not-counted';
+import { notCountedText, type MissingRate, type WithMissingRates, type WithNotCounted } from '../../shared/not-counted';
 import { formatDate, today } from '../../shared/dates';
 import { FIGURE_KINDS } from '../../shared/enums';
 import type { Category, Figure, Profile, Rule, Settings as SettingsT } from '../../shared/schema';
@@ -1189,12 +1189,50 @@ function Handovers({ list }: { list: Handover[] }) {
   );
 }
 
-function Health() {
-  const q = useApi<DataHealthResponse>(['data-health'], '/data-health');
+/** Each currency something of yours is in that has no exchange rate, so no total in pounds has it (docs/FORMULAS.md §2). */
+function MissingRates({ list }: { list: MissingRate[] }) {
+  const links = (accounts: MissingRate['accounts']) =>
+    accounts.map((a, i) => (
+      <Fragment key={a.id}>
+        {i > 0 && ', '}
+        <Link to={`/accounts/${a.id}`} className="text-accent hover:underline">
+          <PrivateText>{a.name}</PrivateText>
+        </Link>
+      </Fragment>
+    ));
+  return (
+    <Callout tone="warn" title={`No exchange rate for ${list.map((r) => r.currency).join(', ')}`}>
+      <ul className="flex flex-col gap-1">
+        {list.map((r) => (
+          <li key={r.currency}>
+            {r.currency}:{' '}
+            {links(r.accounts)}
+            {r.taxTakenOff && (
+              <>
+                {r.accounts.length > 0 && '; '}tax taken off dividends on {links(r.taxTakenOff)}
+              </>
+            )}
+            {r.documents.length > 0 && <PrivateText>{`${r.accounts.length || r.taxTakenOff ? '; ' : ''}tax documents from ${r.documents.join(', ')}`}</PrivateText>}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-1">
+        Totals in pounds leave these out until there is one.{' '}
+        <Link to="/settings#extraction" className="text-accent hover:underline">
+          Add a rate in Settings
+        </Link>
+        .
+      </div>
+    </Callout>
+  );
+}
+
+export function Health() {
+  const q = useApi<DataHealthResponse & WithMissingRates>(['data-health'], '/data-health');
   const h = q.data;
   if (!h) return <Loading />;
   const clean =
-    !h.remotes &&
+    !h.remotes && !h.missingRates?.length &&
     !h.issues.length && !h.gaps.length && !h.noBalance.length && !h.stale.length && !h.coverageGaps?.some((g) => g.evidence.status === 'unexplained') && !h.handovers?.some((x) => x.status === 'unexplained') && !h.closedHolding?.length && !h.directorLoans?.length && !h.marksThatDoNotCount?.length;
   const cov = h.coverage;
   return (
@@ -1205,6 +1243,7 @@ function Health() {
           {h.remotes.warning}
         </Callout>
       )}
+      {(h.missingRates?.length ?? 0) > 0 && <MissingRates list={h.missingRates!} />}
       {cov && cov.accounts.length > 0 && (
         <Card
           title="Coverage"

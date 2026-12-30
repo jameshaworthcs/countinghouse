@@ -64,7 +64,9 @@ A figure that adds up rows is in pounds, so each row counts at its currency's ra
 - With no rate the row is in no total, as its account's balance is not in net worth. It is never taken as
   pounds, and never left out unsaid: cash flow, spending, budgets, the month, the Transactions page and a
   company's dividends list what they leave out (`notCounted`: the currency, how many, in and out in it,
-  and where), Ask is told how many (`notInPounds`), Tax → Allowances names the rows and documents'
+  and where), Settings → Data health names each such currency with the accounts and tax documents in it,
+  and the accounts whose dividends had tax taken off in it, whatever their own currency (`missingRates`),
+  for any day, Ask is told how many (`notInPounds`), Tax → Allowances names the rows and documents'
   figures, and a return is not ready while its year has any (§20).
 - Bounds in pounds (`min`, `max`) are compared with the amount in pounds. One with no rate is in no range.
 - It applies to cash flow, spending, budgets, baselines, goals, the month's figures, the allowances,

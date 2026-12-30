@@ -1,13 +1,25 @@
 // Privacy mode in words: finding the figures inside a sentence, so a note, a signal or a hover title
 // can hide its amounts and still say what it is about. Pure; components/Private.tsx uses it.
 
+/** Currency codes a figure can be written with. Not one that is a word too (ALL, TOP, TRY). */
+const CODE = 'GBP|USD|EUR|CHF|JPY|AED|AUD|BGN|BRL|CAD|CNY|CZK|DKK|HKD|HUF|IDR|ILS|INR|ISK|KRW|MXN|MYR|NOK|NZD|PHP|PLN|RON|SAR|SEK|SGD|THB|TWD|ZAR';
+
+/** The digits of an amount, with its thousands set apart by a comma or, as many countries print them, a space (1 240). */
+const DIGITS = '(?:\\d{1,3}(?:[ \\u00a0\\u2009\\u202f]\\d{3})+(?!\\d)|\\d+(?:,\\d{3})*)';
+
 /**
- * A figure in prose: an amount with its currency (£1,200, -£64.00, US$5, £12.3k, 12.50 GBP), or one
+ * A figure in prose: an amount with its currency (£1,200, -£64.00, SEK −40, US$5, £12.3k, 12.50 GBP), or one
  * with pence and no sign (1,234.56). A date, a count, a percentage, a plain whole number and a
  * paragraph of a standard (FRS 105 para 12.18) are not. The £ and the minus go with the number: blurred apart they would say which way it went.
  */
-const FIGURE =
-  /(?:[-−+]\s?)?(?:[A-Z]{0,3}[£$€¥]|(?<![A-Za-z])(?:GBP|USD|EUR|CHF|JPY)\s?)\s?-?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:\s?(?:k|m|bn)\b)?|(?<![\d.,/])[-−+]?\d+(?:,\d{3})*(?:\.\d+)?\s?(?:[£$€¥]|(?:GBP|USD|EUR|CHF|JPY)\b)|(?<![\d.,/]|\bparas?\s|§\s?)[-−+]?\d+(?:,\d{3})*\.\d{2}(?![\d%]|\.\d)(?!\s?%)/g;
+const FIGURE = new RegExp(
+  [
+    `(?:[-−+]\\s?)?(?:[A-Z]{0,3}[£$€¥]|(?<![A-Za-z])(?:${CODE})\\s?)\\s?(?:−\\s?|[-+])?(?:${DIGITS}(?:\\.\\d+)?|\\.\\d+)(?:\\s?(?:k|m|bn)\\b)?`,
+    `(?<![\\d.,/])[-−+]?${DIGITS}(?:\\.\\d+)?\\s?(?:[£$€¥]|(?:${CODE})\\b)`,
+    `(?<![\\d.,/]|\\bparas?\\s|§\\s?)[-−+]?${DIGITS}\\.\\d{2}(?![\\d%]|\\.\\d)(?!\\s?%)`,
+  ].join('|'),
+  'g',
+);
 
 export interface TextPart {
   text: string;
