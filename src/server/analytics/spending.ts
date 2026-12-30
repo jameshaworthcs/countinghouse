@@ -3,13 +3,13 @@
 import type { Signal, SpendingResponse, SummaryResponse } from '../../shared/api';
 import { CategoryIndex } from '../../shared/categories';
 import { addDays, addMonths, diffDays, endOfMonth, formatDate, monthKey, startOfMonth, today, weekday, eachMonth, type ISODate } from '../../shared/dates';
-import { cleanPayee } from '../../shared/merchants';
+import { cleanPayee, saysNothing } from '../../shared/merchants';
 import { formatMoney, formatPercent, fromMinor } from '../../shared/money';
 import type { WithNotCounted } from '../../shared/not-counted';
 import { taxYearOf } from '../../shared/uk';
 import type { Store } from '../store';
 import { categoryBreakdown, flows, scanFlows } from './cashflow';
-import { Coverage, type JointCoverage } from './coverage';
+import { Coverage, coveredDays, coveredIntervals, type JointCoverage } from './coverage';
 import { unconverted, withNotCounted } from './fx';
 import { detectRecurring } from './recurring';
 
@@ -22,6 +22,12 @@ export const SIGNAL_RULES = {
   trendMinimumPounds: 20,
   /** Categories below this monthly average are too small to trend. */
   trendBasePounds: 30,
+  /** A category stopped only if some payee in it was paid in at least this many months of the 9 before… */
+  stoppedMinMonths: 3,
+  /** …and has now gone unpaid for longer than this many times its longest gap between days paid. */
+  stoppedGaps: 1.6,
+  /** An account with data for less of the last 3 months than this is behind: what it paid is not known. */
+  accountCoverage: 0.9,
   /** A "small purchase" is this much or less. */
   smallPurchase: 10,
   smallCount: 20,
@@ -208,6 +214,14 @@ export function spending(store: Store, from: string, to: string, coverage: Cover
   };
 }
 
+/** Whether a payee paid regularly, on these days, has gone unpaid to `end` for longer than its gaps explain. */
+function overdue(days: ISODate[], end: ISODate): boolean {
+  if (new Set(days.map(monthKey)).size < SIGNAL_RULES.stoppedMinMonths) return false;
+  days.sort();
+  const longest = Math.max(...days.slice(1).map((d, i) => diffDays(days[i]!, d)));
+  return diffDays(days.at(-1)!, end) > SIGNAL_RULES.stoppedGaps * longest;
+}
+
 /**
  * Computed signals: deterministic observations with named thresholds (SIGNAL_RULES), never
  * inferences. Each says which rule produced it. Rates compare covered time, so partial data does
@@ -262,31 +276,61 @@ function buildSignals(
     const all = flows(store, baseFrom, end).filter((f) => f.cls === 'spending');
     const recent = new Map<string, number>();
     const base = new Map<string, number>();
+    // Accounts not closed whose own data leaves out too much of the last 3 months to say what they paid.
+    const late = new Set(store.accounts.filter((a) => a.status !== 'closed' && coveredDays(coveredIntervals(store, a), recentFrom, end) < R.accountCoverage * recentCov.totalDays).map((a) => a.id));
+    /** Categories spent on since `recentFrom`: on any day, and on a covered one. */
+    const spentLately = new Set<string>();
+    const spentCovered = new Set<string>();
+    /** Categories an account that is behind paid for before `recentFrom`. */
+    const behind = new Set<string>();
+    /** The days before `recentFrom` each payee was paid, by category. A row that names no one belongs to no payee. */
+    const paidOn = new Map<string, Map<string, Set<ISODate>>>();
     for (const f of all) {
       const id = f.t.category ?? 'uncategorised';
+      if (f.minor > 0) {
+        if (f.t.date >= recentFrom) {
+          spentLately.add(id);
+          if (inCov(recentCov, f.t.date)) spentCovered.add(id);
+        } else {
+          if (late.has(f.t.accountId)) behind.add(id);
+          const payee = (f.t.payee ?? cleanPayee(f.t.description)).trim().toLowerCase();
+          if (!saysNothing(payee)) {
+            const payees = paidOn.get(id) ?? paidOn.set(id, new Map()).get(id)!;
+            (payees.get(payee) ?? payees.set(payee, new Set()).get(payee)!).add(f.t.date);
+          }
+        }
+      }
       if (f.t.date >= recentFrom && inCov(recentCov, f.t.date)) recent.set(id, (recent.get(id) ?? 0) + f.minor);
       else if (f.t.date < recentFrom && inCov(baseCov, f.t.date)) base.set(id, (base.get(id) ?? 0) + f.minor);
     }
     const recentMonths = recentCov.days / 30.44;
     const baseMonths = baseCov.days / 30.44;
-    const trends: Signal[] = [];
-    for (const [id, r] of recent) {
-      const recentAvg = r / recentMonths;
+    const trends: { signal: Signal; moved: number }[] = [];
+    // Every category of either stretch: one with nothing spent in it lately has moved too.
+    for (const id of new Set([...recent.keys(), ...base.keys()])) {
+      const recentAvg = (recent.get(id) ?? 0) / recentMonths;
       const baseAvg = (base.get(id) ?? 0) / baseMonths;
       if (baseAvg < R.trendBasePounds * 100 || id === 'uncategorised') continue;
+      // Nothing spent on covered days. It has stopped only if nothing was spent on the other days either, no account
+      // that paid it is behind, and some payee in it is overdue: a yearly or quarterly bill is often not due in 3 months,
+      // and several yearly ones to different payees are not one paid every few months.
+      if (!spentCovered.has(id) && (spentLately.has(id) || behind.has(id) || ![...(paidOn.get(id)?.values() ?? [])].some((days) => overdue([...days], end)))) continue;
       const change = (recentAvg - baseAvg) / baseAvg;
       if (Math.abs(change) >= R.trendChange && Math.abs(recentAvg - baseAvg) >= R.trendMinimumPounds * 100) {
         trends.push({
-          id: `trend-${id}`,
-          tone: change > 0 ? 'warning' : 'good',
-          title: `${cats.name(id)} ${change > 0 ? 'up' : 'down'} ${formatPercent(Math.abs(change), 0)}`,
-          detail: `${money(recentAvg, true)} a month over the last 3 months, against ${money(baseAvg, true)} before.`,
-          rule: `Monthly average over covered time changed by ${Math.round(R.trendChange * 100)}% and £${R.trendMinimumPounds} or more`,
+          moved: Math.abs(recentAvg - baseAvg),
+          signal: {
+            id: `trend-${id}`,
+            tone: change > 0 ? 'warning' : 'good',
+            title: `${cats.name(id)} ${change > 0 ? 'up' : 'down'} ${formatPercent(Math.abs(change), 0)}`,
+            detail: `${money(recentAvg, true)} a month over the last 3 months, against ${money(baseAvg, true)} before.`,
+            rule: `Monthly average over covered time changed by ${Math.round(R.trendChange * 100)}% and £${R.trendMinimumPounds} or more`,
+          },
         });
       }
     }
-    trends.sort((a, b) => b.title.localeCompare(a.title));
-    out.push(...trends.slice(0, 4));
+    trends.sort((a, b) => b.moved - a.moved || a.signal.id.localeCompare(b.signal.id));
+    out.push(...trends.slice(0, 4).map((t) => t.signal));
   }
 
   const active = ctx.recurring.filter((r) => r.active);
