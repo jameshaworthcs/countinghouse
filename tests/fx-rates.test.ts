@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildMonthDigest } from '../src/server/agents/digest';
 import { Analytics } from '../src/server/analytics';
 import { allowances } from '../src/server/analytics/allowances';
 import { attributeGain, type AtRate } from '../src/server/analytics/attribution';
@@ -21,6 +22,7 @@ import { detectRecurring } from '../src/server/analytics/recurring';
 import { taxReturn } from '../src/server/analytics/taxreturn';
 import { filterTransactions } from '../src/server/routes/data';
 import { applyRecords } from '../src/server/records';
+import { runTool } from '../src/server/ask-tools';
 import { Store } from '../src/server/store';
 import { defaultCategories } from '../src/shared/categories';
 import { addDays, addMonths, today } from '../src/shared/dates';
@@ -307,6 +309,72 @@ describe('figures in pounds', () => {
       { numRuns: 40 },
     );
   }, 60_000);
+
+  it('does not report a loss when savings move to an account with no exchange rate', async () => {
+    const s = await open();
+    const now = today();
+    const before = addDays(now, -30);
+    await s.setSettings({ ...s.settings, fx: {} });
+    await s.setAccounts([acct('bank', 'current'), acct('dollars', 'savings', 'USD', { openedOn: now })]);
+    await s.addBalances([bal('bank', before, 12000, { currency: 'GBP' }), bal('dollars', now, 10000)], 'balances');
+    await s.addTransactions([tx('bank', now, -7500, { currency: 'GBP', category: 'transfer' })], 'transfer');
+    const analytics = new Analytics(s);
+    const summary = () => analytics.summary({});
+    const change = () => summary().deltas.find((d) => d.id === '30d')!.change;
+    const warning = () => summary().alerts.find((a) => a.id === 'exchange-rate-USD');
+    const history = () => estateSeries(s, analytics.engine, before, now, 'wrapper');
+    expect(summary().estate).toMatchObject({ value: 4500, missingRates: ['USD'] });
+    expect(change()).toBeNull();
+    expect(warning()).toMatchObject({ level: 'warning', title: 'No exchange rate for USD' });
+    expect(history().incomplete).toEqual([{ from: now, to: now, accounts: [{ id: 'dollars', name: 'dollars', noRate: 'USD' }] }]);
+
+    await s.setSettings({ ...s.settings, fx: { USD: 0.75 } });
+    expect([summary().estate.value, change(), warning(), history().incomplete]).toEqual([12000, 0, undefined, []]);
+  });
+
+  it('gives no change in worth for a month when either end has a balance with no exchange rate', async () => {
+    const s = await open();
+    await s.setSettings({ ...s.settings, fx: {} });
+    await s.setAccounts([acct('bank', 'current'), acct('dollars', 'savings', 'USD', { openedOn: '2026-05-15' })]);
+    await s.addBalances([bal('bank', '2026-04-30', 12000, { currency: 'GBP' }), bal('dollars', '2026-05-15', 10000), bal('dollars', '2026-06-20', 0)], 'balances');
+    await s.addTransactions([tx('bank', '2026-05-15', -7500, { currency: 'GBP', category: 'transfer' }), tx('bank', '2026-06-20', 7500, { currency: 'GBP', category: 'transfer' })], 'transfers');
+    const analytics = new Analytics(s);
+    const worth = (month: string) => analytics.month(month).worth;
+    const asked = (month: string) => (runTool(s, analytics, 'month', { month }).result as { netWorth: Record<string, unknown> }).netWorth;
+
+    // The dollars are held at the end of May, so at the start of June.
+    expect(worth('2026-05')).toMatchObject({ start: 12000, end: 4500, change: null, missingRates: ['USD'], split: { saved: 0, other: null } });
+    expect(worth('2026-06')).toMatchObject({ start: 4500, end: 12000, change: null, missingRates: ['USD'], split: { other: null } });
+    expect(asked('2026-05')).toMatchObject({ change: null, missingRates: ['USD'] });
+    expect(asked('2026-05').note).toContain('leave out balances in USD');
+    const digest = buildMonthDigest(s, analytics, { month: '2026-05', catchUp: true });
+    expect(digest.verdictInputs).toMatchObject({ worthChange: null, worthMissingRates: ['USD'] });
+    expect(digest.derived.worthChangeWithoutMarket).toBeNull();
+    expect(digest.history.at(-1)).toMatchObject({ month: '2026-05', worthMissingRates: ['USD'] });
+    expect(digest.history.at(-2)).not.toHaveProperty('worthMissingRates');
+    // Before the dollars, and once they have gone, nothing is left out.
+    for (const month of ['2026-04', '2026-07']) expect(worth(month), month).not.toHaveProperty('missingRates');
+    expect(worth('2026-07').change).toBe(0);
+
+    await s.setSettings({ ...s.settings, fx: { USD: 0.75 } });
+    expect(worth('2026-05')).toMatchObject({ start: 12000, end: 12000, change: 0, split: { other: 0 } });
+    for (const seen of [worth('2026-05'), asked('2026-05')]) expect(seen).not.toHaveProperty('missingRates');
+  });
+
+  it('marks only the days with an unpriced debt, including the start of a comparison', async () => {
+    const s = await open();
+    const now = today();
+    const before = addDays(now, -30);
+    const cleared = addDays(before, 2);
+    await s.setSettings({ ...s.settings, fx: {} });
+    await s.setAccounts([acct('card', 'credit_card', 'USD', { openedOn: before }), acct('other', 'savings', 'EUR', { includeInNetWorth: false })]);
+    await s.addBalances([bal('card', before, -3000), bal('card', cleared, 0), bal('other', before, 600, { currency: 'EUR' })], 'balances');
+    const analytics = new Analytics(s);
+    const summary = analytics.summary({});
+    expect(summary.estate.missingRates).toBeUndefined();
+    expect(summary.deltas.find((d) => d.id === '30d')).toMatchObject({ change: null, missingRates: ['USD'] });
+    expect(estateSeries(s, analytics.engine, before, now, 'access').incomplete).toEqual([{ from: before, to: addDays(before, 1), accounts: [{ id: 'card', name: 'card', noRate: 'USD' }] }]);
+  });
 
   it('an old record of rates leaves today’s to Settings, and with none there the Overview says how old it is', async () => {
     const today_ = today();

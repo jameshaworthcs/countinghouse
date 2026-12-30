@@ -826,6 +826,7 @@ of this tax year so far (the engine's balance each day from the tax year's start
 
 **Known on D** (`estateKnownOn`): every included account with data has data on or before D, or
 opened after D (`openedOn`), so it held nothing then. Accounts with no data at all don't count.
+A balance other than zero on D also needs an exchange rate for its currency (§2).
 An account known from its opening (above) has data from then.
 
 **Changes on the Overview** (past 30 days, since the tax year began, past year):
@@ -835,18 +836,21 @@ An account known from its opening (above) has data from then.
   - Otherwise there is no figure: an account whose data starts later would show its arrival as
     growth.
   - An approximate figure given today leaves every change empty until older data arrives.
+  - A balance with no exchange rate on *then* or today leaves it empty too, and the Overview names
+    the currency.
 
 **Incomplete stretches** (`incompleteStretches`, the estate chart): the days the estate is not
 known on, each with the accounts it leaves out. An included account with data leaves out the days
 from its opening date (or, with none, from always: it may have been open before) to the day before
 its first data; one whose data starts on or before its opening leaves out nothing. The stretches
 split wherever the set of accounts left out changes. An account opened after the rest only
-leaves out its own days, never the history before it.
+leaves out its own days, never the history before it. An account with data but no exchange rate
+leaves out the days its balance is not zero.
 
 - The chart includes both ends of the date range. Between them it samples daily through 120 days,
   weekly through 800 days and at month-ends for longer spans.
-- The chart marks each stretch's sampled dates as partial ("No data yet for …"), with no total line
-  there: the areas show what is known.
+- The chart marks each stretch's sampled dates as partial ("No data yet for …", or "No exchange
+  rate for …" with the currency), with no total line there: the areas show what is known.
 - It draws a history from two sampled dates on which some account has data; otherwise it says
   there is not enough history yet.
 - The headline says how much of today's value comes from estimated balances, and from how many
@@ -2166,7 +2170,9 @@ account's value at both ends with what the end value rests on (§9, `basis`). A 
 that published prices did not shape, resting on a valuation more than 31 days before the month's
 end (`valuationDays`), worked back from a later one, or shared out between two by days, is marked
 `oldValuation`: its change is not the month's. One shaped by prices (`basis.prices`) is the month's,
-estimated.
+estimated. When either day has a balance other than zero in a currency with no exchange rate (§2),
+the change is not known: it is empty, as is the rest of its split, and `missingRates` names the
+currency on the card, in Ask and in the review's digest.
 
 **Worth split** (`worth.split`): the change in worth, four ways that add up to it to the penny:
 
