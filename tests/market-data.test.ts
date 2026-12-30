@@ -57,7 +57,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const seconds = (d: string) => Date.parse(`${d}T08:00:00Z`) / 1000;
 const chart = (symbol: string, currency: string, points: [string, number | null][]) => json({ chart: { result: [{ meta: { currency, symbol, exchangeTimezoneName: 'Europe/London' }, timestamp: points.map(([d]) => seconds(d)), indicators: { quote: [{ close: points.map(([, p]) => p) }] } }], error: null } });
 
-/** The providers, faked: rates near 0.75, the fund near £100, the share near £5 in pence. */
+/** The providers, faked: rates near 0.75, the fund near £100, the share near £6 in pence. */
 function fakeNet(answer: (url: URL) => Response | undefined = () => undefined) {
   const sent: Sent[] = [];
   const fetchFn = ((input: string, init?: RequestInit) => {
@@ -68,7 +68,7 @@ function fakeNet(answer: (url: URL) => Response | undefined = () => undefined) {
     if (url.host === 'api.frankfurter.dev') return Promise.resolve(json({ amount: 1, base: url.searchParams.get('base'), rates: { '2026-05-29': { GBP: 0.75 }, '2026-06-15': { GBP: 0.751 }, '2026-06-16': { GBP: 0.752 }, [TODAY]: { GBP: 0.753 } } }));
     if (url.pathname === '/v1/finance/search') return Promise.resolve(json({ quotes: [{ symbol: 'EXWD.DE', exchange: 'GER' }, { symbol: 'EXWD.L', exchange: 'LSE' }] }));
     const symbol = decodeURIComponent(url.pathname.split('/').at(-1)!);
-    return Promise.resolve(symbol === 'EXWD.L' ? chart(symbol, 'GBP', [['2026-05-29', 100.1500015258789], ['2026-06-15', null], [YESTERDAY, 101.75], [TODAY, 150]]) : chart(symbol, 'GBp', [['2026-06-15', 529.4000244140625], [YESTERDAY, 531]]));
+    return Promise.resolve(symbol === 'EXWD.L' ? chart(symbol, 'GBP', [['2026-05-29', 100.1500015258789], ['2026-06-15', null], [YESTERDAY, 101.75], [TODAY, 150]]) : chart(symbol, 'GBp', [['2026-06-15', 614.4000244140625], [YESTERDAY, 619]]));
   }) as unknown as typeof fetch;
   return { fetch: fetchFn, sent };
 }
@@ -85,7 +85,7 @@ describe('public market data', () => {
     await store.setInstruments([instrument({ id: FUND, name: 'Example World Fund', isin: ISIN, notes: OWNER.note }), instrument({ id: SHARE, name: 'Example Share', ticker: 'EXSHl_EQ' }), instrument({ id: 'private-shares', name: `${OWNER.payee} Ltd shares`, ticker: OWNER.payee.slice(0, 20) })], 'instruments');
     await store.addBalances([{ id: balanceId('nest-egg', '2026-05-01', OWNER.balance, 'statement'), accountId: 'nest-egg', date: '2026-05-01', balance: OWNER.balance, currency: 'GBP', kind: 'statement', source: {}, createdAt: stamp }], 'balance');
     await store.addHoldings(
-      [HoldingsSnapshotSchema.parse({ id: holdingsId('nest-egg', '2026-05-01', OWNER.balance), accountId: 'nest-egg', date: '2026-05-01', holdings: [{ name: 'Example World Fund', isin: ISIN, units: OWNER.units, value: 122_838.5, currency: 'GBP' }, { name: 'Example Share', ticker: 'EXSHl_EQ', units: 100, value: 520, currency: 'GBP' }], totalValue: OWNER.balance, source: {}, createdAt: stamp })],
+      [HoldingsSnapshotSchema.parse({ id: holdingsId('nest-egg', '2026-05-01', OWNER.balance), accountId: 'nest-egg', date: '2026-05-01', holdings: [{ name: 'Example World Fund', isin: ISIN, units: OWNER.units, value: 122_838.5, currency: 'GBP' }, { name: 'Example Share', ticker: 'EXSHl_EQ', units: 100, value: 608, currency: 'GBP' }], totalValue: OWNER.balance, source: {}, createdAt: stamp })],
       'holdings',
     );
     await store.addTransactions([TransactionSchema.parse({ id: transactionId('dollars', '2026-05-02', -45.67, OWNER.payee, 0), accountId: 'dollars', date: '2026-05-02', amount: -45.67, currency: 'USD', description: `${OWNER.payee} ${OWNER.number}`, source: {}, createdAt: stamp })], 'payment');
@@ -148,7 +148,7 @@ describe('public market data', () => {
     await s.refresh({ since: '2026-06-01' });
     expect(net.sent.length).toBeGreaterThanOrEqual(5);
     const words = [OWNER.name, OWNER.account, OWNER.payee, OWNER.note, ...store.accounts.flatMap((a) => [a.id, a.name, ...a.aliases])].flatMap((x) => x.toLowerCase().split(/[^a-z0-9]+/)).filter((w) => w.length >= 4);
-    const amounts = [OWNER.last4, '8412', OWNER.number, String(OWNER.units), String(OWNER.balance), String(Math.trunc(OWNER.balance)), String(Math.trunc(OWNER.units)), '122838', '45.67', '520'];
+    const amounts = [OWNER.last4, '8412', OWNER.number, String(OWNER.units), String(OWNER.balance), String(Math.trunc(OWNER.balance)), String(Math.trunc(OWNER.units)), '122838', '45.67', '608'];
     const personal = [...new Set([...words.filter((w) => !['example', 'dollar', 'account', 'current'].includes(w)), ...amounts])];
     expect(personal).toEqual(expect.arrayContaining(['quillfeather', 'nest', 'perpetua', '7391', '40417391', '1234.5678', '98765.43']));
     for (const { url, init } of net.sent) {
@@ -259,7 +259,7 @@ describe('public market data', () => {
       [FUND, { currency: 'GBP', listing: 'Yahoo Finance: EXWD.L', points: [{ date: '2026-05-29', price: 100.15 }] }],
       [FUND, { currency: 'GBP', listing: 'Yahoo Finance: EXWD.L', points: [{ date: YESTERDAY, price: 101.75 }] }],
       // Quoted in pence, recorded in pounds.
-      [SHARE, { currency: 'GBP', listing: 'Yahoo Finance: EXSH.L', points: [{ date: '2026-06-15', price: 5.294 }, { date: YESTERDAY, price: 5.31 }] }],
+      [SHARE, { currency: 'GBP', listing: 'Yahoo Finance: EXSH.L', points: [{ date: '2026-06-15', price: 6.144 }, { date: YESTERDAY, price: 6.19 }] }],
     ]);
     // Its symbol is known now: the ISIN is looked up once.
     const next = fakeNet();
@@ -268,13 +268,13 @@ describe('public market data', () => {
     // And the account is worth what it holds at them, as an estimate.
     const e = new BalanceEngine(store).balanceOn('nest-egg', YESTERDAY)!;
     expect(e).toMatchObject({ estimated: true, estimatedFrom: '2026-05-01' });
-    expect(e.value).toBeCloseTo(OWNER.balance + (OWNER.units * 101.75 - 122_838.5) + (531 - 520), 2);
+    expect(e.value).toBeCloseTo(OWNER.balance + (OWNER.units * 101.75 - 122_838.5) + (619 - 608), 2);
   });
 
   it('pence taken for pounds, either way round, are caught before anything is written', async () => {
     await turn({ enabled: true, prices: { enabled: true } });
-    // The fund's units were worth about £99.50 each, the share's £5.20: a hundredfold out each way.
-    const net = fakeNet((u) => (u.pathname.endsWith('/EXWD.L') ? chart('EXWD.L', 'GBP', [['2026-06-15', 9950], [YESTERDAY, 9960]]) : u.pathname.endsWith('/EXSH.L') ? chart('EXSH.L', 'GBp', [['2026-06-15', 5.29], [YESTERDAY, 5.31]]) : undefined));
+    // The fund's units were worth about £99.50 each, the share's £6.08: a hundredfold out each way.
+    const net = fakeNet((u) => (u.pathname.endsWith('/EXWD.L') ? chart('EXWD.L', 'GBP', [['2026-06-15', 9950], [YESTERDAY, 9960]]) : u.pathname.endsWith('/EXSH.L') ? chart('EXSH.L', 'GBp', [['2026-06-15', 6.14], [YESTERDAY, 6.19]]) : undefined));
     const r = await service(net).refresh();
     expect(r.written).toEqual([]);
     expect(r.rejected).toHaveLength(4);
