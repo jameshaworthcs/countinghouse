@@ -543,7 +543,9 @@ function CorrectionsCard({ c, companyId, filings }: { c: VatCorrectionsView; com
             <PrivateText rules>
               {c.method === 'next-return'
                 ? `It may be corrected on the current return${c.on ? ` (for ${formatSpan(c.on.start, c.on.end)})` : ''}, in box ${c.net > 0 ? 1 : 4}${c.limit === 'box6' ? `: above ${pounds(c.rules.limit)}, but within ${c.rules.box6Percent}% of its box 6 and ${pounds(c.rules.upperLimit)}` : ''}.`
-                : 'It is over the limit for the current return: report it to HMRC separately (method 2: online or in writing).'}
+                : c.on
+                  ? 'It is over the limit for the current return. Report it to HMRC separately (method 2, online or in writing).'
+                  : 'There is no current return to correct it on. Report it to HMRC separately (method 2, online or in writing).'}
             </PrivateText>
           </p>
         )}
