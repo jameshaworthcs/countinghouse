@@ -1488,6 +1488,10 @@ employer's form set up to pay into a pension account of yours, checked against t
   what another figure replaces. Of any other kind, and on an ISA, a figure that names no year is left out when it
   repeats one of the same payer or account: its amount to the same day, or a statement for days in another's
   (`repeats`). Each says why beside it. One that comes to its account's own payments is in the total.
+  The return and its preparation leave the same copies out of benefits in kind, rent, self-employment income and
+  Gift Aid (`figuresOnce`): £1,200 of benefits for 2025/26 and a copy with only its days is £1,200 in box 15.
+  Figures that name different jobs, or give different PAYE references, are never copies, though the employer's
+  name is the same: £1,200 from each of two such jobs is £2,400, £1,200 on each one's page.
 - The allowance is for your tax band, which is worked out, not set (below).
 - A minimum while a ledger account outside ISAs (not a debt) without an interest certificate for
   the year has days of it missing (§3, **Missing days**). The ISA and LISA figures follow the same

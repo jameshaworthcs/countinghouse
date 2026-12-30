@@ -11,11 +11,12 @@ import type { Figure, ReturnEntry, Transaction } from '../../shared/schema';
 import type { TaxYear } from '../../shared/uk';
 import { shortHash } from '../fsutil';
 import type { Store } from '../store';
-import { dividendsOf, giftAid, incomeRecords, interestBox, interestOf, type Records } from './allowances';
+import { dividendsOf, incomeRecords, interestBox, interestOf, type Records } from './allowances';
 import { dividendBoxes, foreignDividends, type TaxTaken } from './foreign-dividends';
 import { FX_RULES, fxBookOf, mergeRates, ratesUsed, unconverted, type RateUsed } from './fx';
 import { childBenefitOf } from './child-benefit';
-import { employerYears, isPayslipFigure, jobEntries, jobSlug } from './sources';
+import { giftAidOnce } from './gift-aid';
+import { benefitsIn, employerYears, figuresOnce, isPayslipFigure, jobEntries, jobSlug } from './sources';
 
 /** What a thing is to a return: income, sales of investments, or a figure that is neither (tax taken off, a relief, a loss). */
 export type CurrencyGroup = 'income' | 'sales' | 'other';
@@ -88,7 +89,7 @@ export function taxCurrencies(store: Store, ty: TaxYear, given: Entries = store.
   const byJobs = { settle: 'add its P60, or say that the jobs listed are all of yours', settled: has('q:all-jobs') || no('q:employment') };
   add({ id: 'take-home', what: 'Take-home pay', ...byJobs }, { rows: income.takeHome });
   add({ id: 'bonuses', what: 'Bonuses', many: true, ...byJobs }, { rows: income.bonuses });
-  add({ id: 'benefits-in-kind', what: 'Benefits from a job', many: true, settle: 'enter them in pounds on its Employment page', settled: no('q:benefits-expenses') || Object.keys(entries).some((k) => /^SA102:.*:(9|1[0-6])$/.test(k)) }, { figures: income.benefitsInKind });
+  add({ id: 'benefits-in-kind', what: 'Benefits from a job', many: true, settle: 'enter them in pounds on its Employment page', settled: no('q:benefits-expenses') || Object.keys(entries).some((k) => /^SA102:.*:(9|1[0-6])$/.test(k)) }, { figures: benefitsIn(store, ty) });
 
   // ── Interest and dividends: what their own working counts and leaves out.
   const interest = interestOf(store, ty);
@@ -113,8 +114,8 @@ export function taxCurrencies(store: Store, ty: TaxYear, given: Entries = store.
   }
 
   // ── Other income: your answer about each says what there was, or that there was none.
-  add({ id: 'side-income', what: 'Side income', settle: 'answer the question on work for yourself', settled: has('q:self-employment') }, income.side);
-  add({ id: 'rent', what: 'Rent', settle: 'answer the question on property', settled: has('q:property') }, { figures: income.rent });
+  add({ id: 'side-income', what: 'Side income', settle: 'answer the question on work for yourself', settled: has('q:self-employment') }, { rows: income.side.rows, figures: figuresOnce(store, ty, 'self_employment_income') });
+  add({ id: 'rent', what: 'Rent', settle: 'answer the question on property', settled: has('q:property') }, { figures: figuresOnce(store, ty, 'rental_income') });
   add({ id: 'other-income', what: 'Other income', settle: 'enter it in pounds in TR 3 box 17, or say you had none', settled: no('q:other-income') || has('TR3:17') }, income.other);
   add({ id: 'benefits', what: 'Benefits', many: true, settle: 'enter the taxed ones in pounds in TR 3, or say you had none', settled: no('q:pensions-benefits') || has('TR3:8', 'TR3:11', 'TR3:13', 'TR3:15', 'TR3:16') }, { rows: income.benefits });
 
@@ -126,7 +127,7 @@ export function taxCurrencies(store: Store, ty: TaxYear, given: Entries = store.
 
   // ── Reliefs and Child Benefit: figures a return takes that are not income.
   add({ id: 'pension', what: 'Pension contributions', many: true, group: 'other', settle: 'enter what you paid, gross, in pounds in TR 4 box 1', settled: has('TR4:1') }, { figures: figuresOf('pension_contribution_employee', 'pension_tax_relief').filter((f) => !f.employmentId && !isPayslipFigure(store, f)) });
-  const gifts = giftAid(store, ty);
+  const gifts = giftAidOnce(store, ty);
   add({ id: 'gift-aid', what: 'Gift Aid donations', many: true, group: 'other', settle: 'enter them in pounds in TR 4 box 5', settled: no('q:gift-aid') || has('TR4:5') }, { rows: gifts.aided, figures: gifts.figures });
   const benefit = childBenefitOf(store, ty);
   add({ id: 'child-benefit', what: 'Child Benefit', group: 'other', settle: 'enter it in pounds in TR 5', settled: no('q:child-benefit') || has('TR5:CB1') }, { figures: benefit.figures, rows: benefit.rows.filter((t) => t.currency !== 'GBP' && !ACCOUNT_TYPE_META[store.account(t.accountId)?.type ?? 'current'].pension) });
