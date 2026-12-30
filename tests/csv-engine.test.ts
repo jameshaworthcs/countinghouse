@@ -354,6 +354,70 @@ describe('text encodings', () => {
   });
 });
 
+describe('unsigned amounts beside a column that says debit or credit', () => {
+  const file = (header: string, rows: [amount: string, way: string][]) => `${header}\n${rows.map(([amount, way], i) => `0${i + 1}/09/2026,EXAMPLE ${i + 1},${amount},${way}`).join('\n')}\n`;
+  const amounts = (text: string) => simple(text)[0]!.map((t) => t[2]);
+
+  it('takes the way the money went from the column, so the balances follow', () => {
+    const { profile, extraction, problems } = parse(readFileSync(new URL('./fixtures/direction-column.csv', import.meta.url), 'utf8'));
+    expect(profile).toBe('date-description-amount');
+    expect(extraction.accounts[0]).toMatchObject({ openingBalance: 100, closingBalance: 1550 });
+    expect(extraction.accounts[0]!.transactions.map((t) => t.amount)).toEqual([1500, -45.2, -4.8]);
+    expect(problems).toEqual([]);
+  });
+
+  it.each([
+    ['Dr/Cr', 'DR', 'CR'],
+    ['Debit or Credit', 'DBIT', 'CRDT'],
+    ['Transaction Type', 'Debit', 'Credit'],
+    ['Credit/Debit Indicator', 'D', 'C'],
+  ])('%s: %s is money out and %s money in, in a known layout and one worked out', (header, out, into) => {
+    for (const words of ['Description', 'Narrative']) expect(amounts(file(`Date,${words},Amount,${header}`, [['12.00', out], ['100.00', into]]))).toEqual([-12, 100]);
+  });
+
+  it('a card’s refund, negative beside "Credit", is money in', () => {
+    expect(amounts(file('Date,Description,Amount,Debit/Credit', [['12.00', 'Debit'], ['-5.00', 'Credit']]))).toEqual([-12, 5]);
+  });
+
+  it.each(['Card Type', 'Account Type', 'Type'])('%s: "Credit" on every row is the kind of card or account, and the signs stand', (header) => {
+    const spent: [string, string][] = [['-12.00', 'Credit'], ['-7.00', 'Credit'], ['-3.10', 'Credit']];
+    for (const words of ['Description', 'Narrative']) expect(amounts(file(`Date,${words},Amount,${header}`, spent))).toEqual([-12, -7, -3.1]);
+    // With a running balance, which follows from the signs as printed.
+    const { extraction, problems } = parse(file(`Date,Description,Amount,Balance,${header}`, [['-12.00,88.00', 'Credit'], ['-7.00,81.00', 'Credit'], ['-3.10,77.90', 'Credit']]));
+    expect(extraction.accounts[0]).toMatchObject({ openingBalance: 100, closingBalance: 77.9 });
+    expect(extraction.accounts[0]!.transactions.map((t) => t.amount)).toEqual([-12, -7, -3.1]);
+    expect(problems).toEqual([]);
+  });
+
+  it.each(['Account Type', 'Card Type'])('%s: a file of a debit and a credit one keeps its signs', (header) => {
+    for (const words of ['Description', 'Narrative']) {
+      expect(amounts(file(`Date,${words},Amount,${header}`, [['1500.00', 'Debit'], ['-12.00', 'Credit'], ['20.00', 'Debit']]))).toEqual([1500, -12, 20]);
+      expect(amounts(file(`Date,${words},Amount,${header}`, [['1500.00', 'Debit'], ['20.00', 'Debit']]))).toEqual([1500, 20]);
+    }
+  });
+
+  it.each(['Type', 'Transaction Type', 'Debit/Credit'])('%s: a card’s own export, purchases positive and money back negative, is turned round', (header) => {
+    for (const words of ['Description', 'Narrative']) expect(amounts(file(`Date,${words},Amount,${header}`, [['12.00', 'Debit'], ['7.00', 'Debit'], ['-19.00', 'Credit']]))).toEqual([-12, -7, 19]);
+    // What is owed goes up as it is spent on, so the balances follow the printed signs too.
+    expect(amounts(file(`Date,Description,Amount,Balance,${header}`, [['12.00,112.00', 'Debit'], ['7.00,119.00', 'Debit'], ['-19.00,100.00', 'Credit']]))).toEqual([-12, -7, 19]);
+  });
+
+  it('leaves signs the file gives as they are, and a column that does not say for every row', () => {
+    expect(amounts(file('Date,Description,Amount,Type', [['-12.00', 'Debit'], ['5.00', 'Debit'], ['100.00', 'Credit']]))).toEqual([-12, 5, 100]);
+    expect(amounts(file('Date,Description,Amount,Type', [['12.00', 'Debit'], ['5.00', 'Transfer']]))).toEqual([12, 5]);
+    expect(amounts(file('Date,Description,Amount,Class', [['12.00', 'D'], ['5.00', 'C']]))).toEqual([12, 5]);
+  });
+
+  it('is drafted that way for a current account and for a card', async () => {
+    app = await importing([acct('everyday', 'current'), acct('card', 'credit_card')]);
+    const text = file('Date,Description,Amount,Debit/Credit', [['12.00', 'Debit'], ['7.00', 'Debit'], ['30.00', 'Credit']]);
+    for (const [id, name] of [['everyday', 'a.csv'], ['card', 'b.csv']] as const) {
+      const r = await app.upload(name, Buffer.from(id === 'card' ? `${text}\n` : text), id);
+      expect(r.draft!.sections[0]!.transactions.map((t) => t.amount)).toEqual([-12, -7, 30]);
+    }
+  });
+});
+
 describe('other banks’ columns', () => {
   it('Virgin Money’s card: the flag gives the sign, in the older Windows encoding', () => {
     const text = 'Transaction Date,Posting Date,Billing Amount,Merchant,Merchant City,Merchant State,Merchant Postal Code,Reference Number,Debit/Credit Flag,SICMCC Code\n03/09/2026,04/09/2026,£12.34,EXAMPLE BOOKSHOP,YORK,,,7000000123,Debit,5942\n14/09/2026,15/09/2026,-£20.00,PAYMENT RECEIVED,,,,,Credit,\n';

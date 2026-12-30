@@ -55,7 +55,7 @@ export function previewDateOrder(headers: readonly string[], rows: readonly Row[
   return { order, unsure: ambiguous };
 }
 
-export function previewRows(headers: readonly string[], rows: readonly Row[], profile: Pick<CsvProfile, 'columns' | 'dateOrder' | 'amountSign'>): PreviewRow[] {
+export function previewRows(headers: readonly string[], rows: readonly Row[], profile: Pick<CsvProfile, 'columns' | 'dateOrder' | 'amountSign' | 'negativeWhen' | 'positiveWhen'>): PreviewRow[] {
   const at = cells(headers);
   const { columns } = profile;
   const { order } = previewDateOrder(headers, rows, profile);
@@ -70,6 +70,10 @@ export function previewRows(headers: readonly string[], rows: readonly Row[], pr
       const out = parseAmount(cell(columns.debit));
       const back = parseAmount(cell(columns.credit));
       if (out !== null || back !== null) amount = roundMoney(Math.abs(back ?? 0) - Math.abs(out ?? 0));
+    }
+    for (const [when, sign] of [[profile.negativeWhen, -1], [profile.positiveWhen, 1]] as const) {
+      const way = when ? (cell(when.column) ?? '').toLowerCase() : '';
+      if (amount !== null && when?.values.some((v) => way.startsWith(v.toLowerCase()))) amount = sign * Math.abs(amount);
     }
     const category = cell(columns.category);
     const currency = (cell(columns.currency) || 'GBP').toUpperCase();

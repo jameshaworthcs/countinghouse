@@ -138,6 +138,8 @@ describe('the CSV preview', () => {
       profile({ amount: 'Amount', description: ['Name', 'Details'], balance: 'Balance', currency: 'Currency' }),
       profile({ amount: 'Amount', description: ['Details', 'Name'] }, { amountSign: 'inverted' }),
       profile({ debit: 'Paid out', credit: 'Paid in' }, { dateOrder: 'auto' }),
+      // A column that says which way the money went sets the sign.
+      profile({ amount: 'Amount' }, { negativeWhen: { column: 'Currency', values: ['EUR'] }, positiveWhen: { column: 'Name', values: ['Example Shop'] } }),
     ];
     for (const c of cases) {
       const read = parseWithProfile([headers, ...rows], { profile: c, headerIndex: 0, headerless: false }).extraction.accounts.flatMap((a) => a.transactions);
