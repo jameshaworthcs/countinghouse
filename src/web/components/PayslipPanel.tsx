@@ -10,6 +10,7 @@ import { formatMonth } from '../../shared/dates';
 import type { PayslipRecord, PayslipYtdKey } from '../../shared/schema';
 import { useApi } from '../lib/api';
 import { cn, formatDate } from '../lib/format';
+import { usePrefs } from '../lib/prefs';
 import { PrivateText } from './Private';
 import { Badge, Button, Drawer, IconButton, KeyValue, Loading, Money, StatusBadge, tableClasses, useMediaQuery } from './ui';
 
@@ -47,28 +48,31 @@ const docUrl = (id: string) => `/api/documents/${id}`;
 const isPdf = (d: NonNullable<PayMonth['document']>) => d.mediaType === 'application/pdf';
 const isImage = (d: NonNullable<PayMonth['document']>) => d.mediaType.startsWith('image/');
 
-/** The original document: a PDF or picture shown in place, anything else a link to open it. */
+/**
+ * The original document: a PDF or picture shown in place, anything else a link to open it. Its name is hidden
+ * whole in privacy mode: it can say an amount or a payroll number, and nothing says how it writes one.
+ */
 function Original({ doc, className }: { doc: NonNullable<PayMonth['document']>; className?: string }) {
   const url = docUrl(doc.id);
   return (
     <div className={cn('flex min-h-0 flex-col bg-panel-2', className)}>
       <div className="flex items-center gap-2 border-b border-line bg-panel px-3 py-2 text-[12.5px]">
         <FileText className="size-4 shrink-0 text-ink-3" aria-hidden />
-        <span className="min-w-0 flex-1 truncate font-medium text-ink">{doc.fileName}</span>
+        <span className="sensitive min-w-0 flex-1 truncate font-medium text-ink">{doc.fileName}</span>
         <a href={url} target="_blank" rel="noreferrer" className="rounded p-1 text-ink-3 hover:bg-panel-2" aria-label="Open the original in a new tab" title="Open in a new tab">
           <ExternalLink className="size-4" />
         </a>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         {isPdf(doc) ? (
-          <iframe key={doc.id} src={`${url}#navpanes=0&view=FitH`} title={doc.fileName} className="sensitive h-full min-h-[60dvh] w-full" />
+          <iframe key={doc.id} src={`${url}#navpanes=0&view=FitH`} title="The original payslip" className="sensitive h-full min-h-[60dvh] w-full" />
         ) : isImage(doc) ? (
-          <img src={url} alt={doc.fileName} className="sensitive mx-auto w-full" />
+          <img src={url} alt="The original payslip" className="sensitive mx-auto w-full" />
         ) : (
           <p className="p-4 text-[13px] text-ink-2">
             This file can’t be shown here.{' '}
             <a href={url} target="_blank" rel="noreferrer" className="text-accent hover:underline">
-              Open {doc.fileName}
+              Open <span className="sensitive">{doc.fileName}</span>
             </a>
           </p>
         )}
@@ -240,7 +244,7 @@ function Reading({ m, record, loading }: { m: PayMonth; record: PayslipRecord | 
 
       {m.document && (
         <p className="text-[12.5px] text-ink-3">
-          Read from {m.document.fileName}.{' '}
+          Read from <span className="sensitive">{m.document.fileName}</span>.{' '}
           <Link to={`/import/${m.document.importId}`} className="text-accent hover:underline">
             Its import
           </Link>
@@ -336,10 +340,11 @@ const employerName = (e: PayEmployer) => e.payer || 'Employer not named';
 
 /** A month's payslip, as a button that opens it in the panel. */
 export function OpenPayslip({ m, onOpen, children, className }: { m: PayMonth; onOpen: (key: string) => void; children: ReactNode; className?: string }) {
+  const { privacy } = usePrefs();
   const key = payslipKey(m);
   if (!key) return <>{children}</>;
   return (
-    <button type="button" onClick={() => onOpen(key)} className={cn('inline-flex items-center gap-1 text-left text-accent hover:underline', className)} title={m.document ? `See the payslip beside ${m.document.fileName}` : 'See what was read from the payslip'}>
+    <button type="button" onClick={() => onOpen(key)} className={cn('inline-flex items-center gap-1 text-left text-accent hover:underline', className)} title={m.document ? `See the payslip beside ${privacy ? 'its document' : m.document.fileName}` : 'See what was read from the payslip'}>
       {children}
       {m.document && <FileText className="size-3.5 text-ink-3" aria-label="its document is kept" />}
     </button>

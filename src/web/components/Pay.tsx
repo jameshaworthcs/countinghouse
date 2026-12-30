@@ -486,7 +486,7 @@ function EmployerCard({ e, choices, onOpen }: { e: PayEmployer; choices: string[
           {e.document && (
             <span>
               {e.document.title}
-              {e.document.fileName && <span className="text-ink-3"> ({e.document.fileName})</span>}: pay {cell(e.document.gross)}
+              {e.document.fileName && <span className="text-ink-3"> (<span className="sensitive">{e.document.fileName}</span>)</span>}: pay {cell(e.document.gross)}
               {e.document.tax !== null && <>, tax {cell(e.document.tax)}</>}
               {e.document.ni !== null && <>, NI {cell(e.document.ni)}</>}. <PrivateText>{e.document.note}</PrivateText>
             </span>
