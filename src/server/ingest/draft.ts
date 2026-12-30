@@ -9,6 +9,7 @@ import { addDays, dateOf, diffDays, formatDate, today } from '../../shared/dates
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
 import { spaceMove } from '../../shared/spaces';
 import { termsOfReading } from '../../shared/terms';
+import { parseTaxYear } from '../../shared/uk';
 import { categoriserFor } from '../categoriser';
 import { addsAnything, detailToAdd, fillIn, seenInEntry } from '../../shared/detail';
 import { companyTransferReader, rederive, transferEvidence, transferReader, type TransferSide } from '../enrich';
@@ -1051,7 +1052,8 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       ...(f.periodStart ? { periodStart: f.periodStart } : {}),
       ...(f.periodEnd ? { periodEnd: f.periodEnd } : {}),
       // Earned pay belongs to no tax year until it is paid.
-      ...(!earned && f.taxYear && /^\d{4}\/\d{2}$/.test(f.taxYear) ? { taxYear: f.taxYear } : {}),
+      // A year misread as one that cannot be ("2025/27") is left out, as one in another form is.
+      ...(!earned && f.taxYear && parseTaxYear(f.taxYear)?.label === f.taxYear ? { taxYear: f.taxYear } : {}),
       ...(f.payer ? { payer: f.payer } : {}),
       // A "reference" that is your National Insurance number is not the payer's: it is left out.
       ...(f.payerReference && !isNiNumber(f.payerReference) ? { payerReference: f.payerReference } : {}),

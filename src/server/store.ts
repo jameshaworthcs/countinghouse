@@ -100,7 +100,9 @@ import {
   type Settings,
   type Transaction,
 } from '../shared/schema';
+import { isMoney } from '../shared/money';
 import { isModelEngine } from '../shared/providers';
+import { parseTaxYear } from '../shared/uk';
 import { diffById, DiffCollector, diffFields, listed } from './auditdiff';
 import { atomicWrite, Mutex, nowISO, readTextIfExists, sha256 } from './fsutil';
 
@@ -1446,7 +1448,12 @@ export class Store extends EventEmitter {
   setPeople(list: Person[], message = 'people: update'): Promise<void> {
     return this.setArray('people', list, message);
   }
-  setReturns(list: TaxReturn[], message = 'returns: update'): Promise<void> {
+  async setReturns(list: TaxReturn[], message = 'returns: update'): Promise<void> {
+    // What you paid on account is money, but no box of the forms whose kind says so. One already kept is left be.
+    for (const r of list) {
+      const paid = r.entries['owed:poa-made']?.value;
+      if (typeof paid === 'number' && !isMoney(paid) && paid !== this.taxReturn(r.taxYear)?.entries['owed:poa-made']?.value) throw new StoreError('Give what you paid on account in pounds and whole pence, such as 1250.50.');
+    }
     return this.setArray('returns', list, message);
   }
   /** Change your Capital Gains Tax records from what they are at the moment of writing, under the lock. `change` may throw to refuse. */
@@ -2075,6 +2082,7 @@ export class Store extends EventEmitter {
 
   addBalances(snaps: BalanceSnapshot[], message: string): Promise<number> {
     return this.exclusive(async () => {
+      for (const x of snaps) checkTaxYear(x.taxYear);
       const touched = new Set<string>();
       let added = 0;
       const diff = new DiffCollector();
@@ -2106,6 +2114,7 @@ export class Store extends EventEmitter {
         const i = list.findIndex((b) => b.id === id);
         if (i < 0) continue;
         const { id: _id, accountId: _acc, ...rest } = patch;
+        checkTaxYear(rest.taxYear);
         const next = BalanceSnapshotSchema.parse({ ...list[i], ...rest });
         const diff = new DiffCollector();
         diff.changed(list[i]!, next);
@@ -2218,6 +2227,7 @@ export class Store extends EventEmitter {
 
   addFigures(figs: Figure[], message: string): Promise<number> {
     return this.exclusive(async () => {
+      for (const x of figs) checkTaxYear(x.taxYear);
       let added = 0;
       const diff = new DiffCollector();
       for (const raw of figs) {
@@ -2242,6 +2252,7 @@ export class Store extends EventEmitter {
       const i = this.state.figures.findIndex((f) => f.id === id);
       if (i < 0) throw new StoreError(`Unknown figure ${id}`, 404);
       const { id: _id, ...rest } = patch;
+      checkTaxYear(rest.taxYear);
       const next = FigureSchema.parse({ ...this.state.figures[i], ...rest });
       const diff = new DiffCollector();
       diff.changed(this.state.figures[i]!, next);
@@ -2595,4 +2606,9 @@ async function listFiles(dir: string): Promise<string[]> {
   } catch {
     return [];
   }
+}
+
+/** Refuse a tax year that cannot be ("2025/27"): no year's page would ever count what is kept under it. */
+function checkTaxYear(taxYear: string | undefined): void {
+  if (taxYear !== undefined && parseTaxYear(taxYear)?.label !== taxYear) throw new StoreError(`${taxYear} is not a tax year: give one such as 2025/26.`);
 }
