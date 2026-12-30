@@ -302,6 +302,9 @@ function selfAssessmentView(analytics: Analytics, section: string, args: ViewArg
     };
   }
   const owed = r?.owed;
+  // An overpayment counts against the first payment on account: more than covers it, and January has a credit, not a bill.
+  const january = owed?.withoutCoding.dueJanuary ?? 0;
+  const poa = owed?.withoutCoding.poa;
   return {
     summary,
     href,
@@ -316,9 +319,10 @@ function selfAssessmentView(analytics: Analytics, section: string, args: ViewArg
             ready: r.readiness.ready,
             stillNeededCount: blockers.length,
             income: { total: r.calculation.totalIncome, personalAllowance: r.calculation.personalAllowance, taxable: r.calculation.taxableIncome },
-            tax: { forTheYear: owed.liability, takenOffAlready: owed.deductedAtSource, balance: owed.balance, ...(owed.balance < 0 ? { dueBack: fromMinor(-toMinor(owed.balance)) } : { leftToPay: owed.balance }) },
-            payments: { januaryDue: owed.withoutCoding.dueJanuary, januaryOn: owed.januaryDue, julyDue: owed.withoutCoding.dueJuly, julyOn: owed.julyDue },
-            ...(owed.withCoding ? { orThroughYourTaxCode: { amount: owed.withCoding.coded, ifSentBy: owed.withCoding.by } } : {}),
+            tax: { forTheYear: owed.liability, takenOffAlready: owed.deductedAtSource, ...(owed.paymentsOnAccountMade ? { paidOnAccountAlready: owed.paymentsOnAccountMade } : {}), balance: owed.balance, ...(owed.balance < 0 ? { dueBack: fromMinor(-toMinor(owed.balance)) } : { leftToPay: owed.balance }) },
+            payments: { januaryDue: Math.max(0, january), ...(poa?.reason === 'due' ? { ...(january < 0 ? { januaryCredit: fromMinor(-toMinor(january)) } : {}), firstPaymentOnAccount: poa.first } : {}), januaryOn: owed.januaryDue, julyDue: owed.withoutCoding.dueJuly, julyOn: owed.julyDue },
+            // What the code does not collect is still to pay: the payments on account, when there are any.
+            ...(owed.withCoding ? { orThroughYourTaxCode: { amount: owed.withCoding.coded, ifSentBy: owed.withCoding.by, januaryStillDue: owed.withCoding.dueJanuary, julyStillDue: owed.withCoding.dueJuly } } : {}),
           }
         : { note: 'this year’s forms are not in the app: what it has for them, by item', ...rows('items', items, 40, 5000) }),
       ...(sa.settlement ? { hmrcWorkedOut: { outcome: sa.settlement.outcome, ...some('amount', sa.settlement.amount), outstanding: sa.settlement.outstanding, asOf: sa.settlement.asOf } } : {}),

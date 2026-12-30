@@ -2396,6 +2396,9 @@ and money in are §14's, through `flows`; every sum is in integer pence.
   here, in integer pence, are of what one page lists: the accounts asked about, a job's payslips, the
   regular payments' costs, an agreement's payments still to come. Rates are given in per cent, to 2 dp.
   Lists are cut by whole rows, with how many are left out (`…LeftOut`) beside them.
+  `self_assessment` gives what to pay each way the return's page does (§20): directly, with the first payment on
+  account that is in January's, or a credit when an overpayment is more than that payment; and through the tax
+  code, with what is still due in January and July.
 - **Cut to size** (`fitResult`): totals and `byYear` come before the lists. A result over 12,000
   characters loses whole entries of its longest list (the earliest months; the last of any other
   list), and `cut` says which list and how many. It is always whole JSON.
@@ -2426,6 +2429,21 @@ and money in are §14's, through `flows`; every sum is in integer pence.
     out ("spent", "money out", "fees") and none for money in; a negative difference or change, only with a
     minus or "less". So "Interest £412.50" is not money out of £412.50. Nor is a money-in value matched as
     spending, or spending as income.
+  - What a tax return comes to is yours to pay or due back to you, and one is never taken for the other: a
+    refund of £407.20 is not "Tax owed £407.20", nor a bill "Refund £407.20". Its balance is above nothing when
+    you owe, the other way round from money of yours; HMRC's own figures go by its outcome. "Due" and
+    "outstanding" are yours to pay unless other words say it is coming back ("Refund due", "Due from HMRC"),
+    and who pays whom is read from the words: "Payable by HMRC" and "HMRC must pay you" are a refund,
+    "Payable to HMRC" and "To be paid" a bill, "To be paid to you" a refund. "HMRC will repay you" is a refund,
+    but "You must repay HMRC", "Repayment to HMRC", "Tax to return to HMRC" and "Repayment you must make" are a
+    bill. A figure whose words say neither ("Balance"), or both, or that has a sign, has the ordinary sign check
+    alone.
+  - What was paid on account or taken off already is neither a refund nor still to pay: £8,000 paid on account
+    is "Payments on account already made £8,000", never "Refund due £8,000", "Left to pay £8,000", "Tax owed
+    £8,000" or "Pay HMRC £8,000": only words that say it was paid or taken off are of it. Nor is what is still to pay, or due
+    back, "Tax deducted at source", "Paid on account" or "already paid". The tax for the whole year can be called due or a
+    bill, never a refund, what is left to pay or already paid, unless another figure of the return is that
+    and the same amount.
   - A figure called a loss ("loss", "lost", "negative", "less than paid in", "below paid in") is never
     positive investment growth, and matches negative growth written without a minus. One called a gain
     ("gain", "gained", "profit", "positive", "more than paid in") is negative growth only when written with
