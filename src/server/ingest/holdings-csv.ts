@@ -7,7 +7,7 @@ import { formatMoney, parseAmount, roundMoney } from '../../shared/money';
 import { ExtractionSchema, type AccountType, type Extraction } from '../../shared/schema';
 import { normHeader } from './csv';
 
-export const HOLDINGS_CSV_VERSION = 'holdings-csv-6';
+export const HOLDINGS_CSV_VERSION = 'holdings-csv-7';
 
 const NAME = /^(name|investment|holding|security|stock|description|fund)( name)?$/;
 /** "Holding" is the units only where no other column gives them and it has numbers in it: it can be what is held. */
@@ -110,21 +110,31 @@ export function parseHoldingsCsv(rows: string[][], fileName: string, left: strin
     // The day the prices are from, when the file prints one (a pension provider's "Price Date").
     priced: pick(headers, /^(price date|priced at|valuation date|value date|as at|as of)$/),
     value: pick(headers, ...VALUE),
-    cost: pick(
-      headers,
-      /^(book cost|cost|total cost|amount invested|cost £|book cost £|cost \(£\)|book cost \(£\))$/,
-    ),
-    gain: pick(
-      headers,
-      /^(gain\/loss|gain \/ loss|profit\/loss|total gain\/loss|gain|gain\/loss £|gain ?\/ ?loss \(£\)|profit\/loss \(£\))$/,
-    ),
+    cost: pick(headers, /^(book cost|cost|total cost|amount invested)(?: \(?(pence|p|gbx|gbp|£)\)?)?$/),
+    gain: pick(headers, /^(gain ?\/ ?loss|profit\/loss|total gain\/loss|gain)(?: \(?(pence|p|gbx|gbp|£)\)?)?$/),
   };
   // A column headed in pence has its prices in pence, whether or not each says so; one that says "£" is in pounds.
   const priceHeader = rows[headerIndex]![col.price] ?? '';
   const denotesPence = (header: string) => /\b(pence|p|gbx)\b/i.test(header) || /\bGBp\b/.test(header);
   const inPence = denotesPence(priceHeader);
   // Keep the original case here: normalising the heading makes GBp and GBP identical.
-  const valueInPence = denotesPence(rows[headerIndex]![col.value] ?? '');
+  const readAmount = (index: number) => {
+    const pence = denotesPence(rows[headerIndex]![index] ?? '');
+    return (row: string[]) => {
+      const printed = row[index];
+      const amount = parseAmount(printed);
+      return pence && amount !== null && !/£|GBP/.test(printed ?? '') ? roundMoney(amount / 100) : amount;
+    };
+  };
+  const inSterling = (index: number) => {
+    const heading = rows[headerIndex]![index] ?? '';
+    return /£|\bgbp\b/i.test(heading) || denotesPence(heading);
+  };
+  const sterlingCost = inSterling(col.cost);
+  const sterlingGain = inSterling(col.gain);
+  const valueOf = readAmount(col.value);
+  const costOf = readAmount(col.cost);
+  const gainOf = readAmount(col.gain);
   const priceCurrency = inPence ? 'GBP' : currencyOf(PRICE.exec(headers[col.price] ?? '')?.[1]);
   const valueHeader = headers[col.value] ?? '';
   const valueCurrency = currencyOf(VALUE_HEADER.exec(valueHeader)?.[1]);
@@ -137,9 +147,7 @@ export function parseHoldingsCsv(rows: string[][], fileName: string, left: strin
   const notes: string[] = [];
   for (const row of rows.slice(headerIndex + 1)) {
     const name = row[col.name]?.trim() ?? '';
-    const printed = row[col.value];
-    const amount = parseAmount(printed);
-    const value = valueInPence && amount !== null && !/£|GBP/.test(printed ?? '') ? roundMoney(amount / 100) : amount;
+    const value = valueOf(row);
     const cell = row[col.price]?.trim();
     const code = row[col.currency]?.trim();
     const penceQuote = code === 'GBp' || code?.toUpperCase() === 'GBX';
@@ -155,7 +163,7 @@ export function parseHoldingsCsv(rows: string[][], fileName: string, left: strin
     if (!name || currencyTotal || /^totals?$/i.test(name)) {
       if (value !== null && (currencyTotal || row.some((c) => /^(gbp|total|totals)$/i.test(c.trim())))) {
         printedTotal = value;
-        printedGain = col.gain >= 0 ? parseAmount(row[col.gain]) : null;
+        printedGain = gainOf(row);
       }
       continue;
     }
@@ -179,8 +187,8 @@ export function parseHoldingsCsv(rows: string[][], fileName: string, left: strin
     const day = col.priced >= 0 ? parseFlexibleDate(row[col.priced], 'DMY') : null;
     if (day) pricedOn.push(day);
     const units = Number((row[col.units] ?? '').replace(/,/g, ''));
-    const cost = col.cost >= 0 ? parseAmount(row[col.cost]) : null;
-    const gain = col.gain >= 0 ? parseAmount(row[col.gain]) : null;
+    const cost = sterlingCost && currency !== 'GBP' ? null : costOf(row);
+    const gain = sterlingGain && currency !== 'GBP' ? null : gainOf(row);
     const id = identifier(col.symbol >= 0 ? row[col.symbol] : undefined);
     holdings.push({
       name,
@@ -197,6 +205,8 @@ export function parseHoldingsCsv(rows: string[][], fileName: string, left: strin
     });
   }
   if (!groups.size) return null;
+  // A total can precede the holdings or omit the currency column.
+  if (sterlingGain && !groups.has('GBP')) printedGain = null;
   if (groups.size > 1) {
     notes.push('Holdings are grouped by currency. Each balance is the sum in that currency alone.');
     printedTotal = printedGain = null;
