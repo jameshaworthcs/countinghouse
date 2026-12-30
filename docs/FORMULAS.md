@@ -505,7 +505,8 @@ within 5%, percentiles within 3–6%.
   the latest `asOf` per year), newest first, with a year that is not full given with the voluntary
   contribution that fills it and the day to pay it by. Nothing is worked out: the costs and dates
   are HMRC's.
-- DB pensions: their recorded yearly income.
+- DB pensions: the yearly income each open one's newest document gives, on a balance or, with none, as
+  its `pension_income_forecast` figure. A statement of £8,400 a year and no transfer value counts £8,400.
 - Tax-free cash: 25% of each pot, up to the Lump Sum Allowance (UK tables).
 
 ## 8. The cost of charges
@@ -904,8 +905,8 @@ it is recorded as research (`MARKET_RULES`):
 an annual statement): a year plus a month for the statement to arrive
 (`shared/accounts.ts`, `staleAfterDays`).
 
-- An account's latest data is its newest transaction or balance, or the newest HMRC State Pension
-  forecast on it, which has no balance (`analytics/balances.ts`, `lastUpdated`).
+- An account's latest data is its newest transaction or balance, or the newest pension forecast on
+  it, HMRC's or a document's, which has no balance (`analytics/balances.ts`, `lastUpdated`).
 - The same date drives "last updated" and the monthly update checklist, where a yearly account is
   up to date while its latest data is ≤ 365 days old.
 
