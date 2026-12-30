@@ -655,6 +655,24 @@ export default function TaxYear() {
   const allowances = useApi<AllowancesResponse>(['allowances', ty], ty ? `/allowances${qs({ taxYear: ty })}` : null);
   const sa = useApi<SelfAssessmentResponse>(['self-assessment', ty], ty && tab === 'self-assessment' ? `/self-assessment${qs({ taxYear: ty })}` : null);
   const payQ = useApi<PayResponse>(['pay', ty], ty && tab === 'pay' ? `/pay${qs({ taxYear: ty })}` : null);
+  /** In place of figures not here yet: loading, or that they (or the years, which come first) could not be fetched. */
+  const waiting = (what: string, figures?: { error: Error | null; refetch: () => Promise<unknown> }) => {
+    const q = ty ? figures : years;
+    if (!q?.error) return <Loading />;
+    return (
+      <Callout
+        tone="bad"
+        title={`Couldn’t load ${ty ? what : 'your tax years'}`}
+        action={
+          <Button size="sm" onClick={() => void q.refetch()}>
+            Retry
+          </Button>
+        }
+      >
+        {q.error.message}
+      </Callout>
+    );
+  };
   return (
     <div>
       <PageHeader
@@ -693,9 +711,9 @@ export default function TaxYear() {
             <CgtPanel taxYear={ty} />
           </Suspense>
         ) : (
-          <Loading />
+          waiting('your capital gains')
         )
-      ) : tab === 'pay' ? payQ.data ? <PayView pay={payQ.data} /> : <Loading /> : tab === 'self-assessment' ? sa.data ? <SelfAssessment sa={sa.data} taxYear={ty} /> : <Loading /> : allowances.data ? <Allowances a={allowances.data} /> : <Loading />}
+      ) : tab === 'pay' ? payQ.data ? <PayView pay={payQ.data} /> : waiting('your pay', payQ) : tab === 'self-assessment' ? sa.data ? <SelfAssessment sa={sa.data} taxYear={ty} /> : waiting('your Self Assessment prep', sa) : allowances.data ? <Allowances a={allowances.data} /> : waiting('your allowances', allowances)}
       {tab === 'allowances' && (
         <Link to={`/tax/self-assessment${qs({ year })}`} className="no-print mt-6 inline-flex items-center gap-1 text-[13px] font-medium text-accent hover:underline">
           Preparing a Self Assessment return? <ChevronRight className="size-4" />
