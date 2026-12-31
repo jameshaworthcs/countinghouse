@@ -146,7 +146,8 @@ Do B first and live with it for a few days; C builds on it. Both go in a **drop-
 The examples use `/home/you`, and systemd needs the full paths (`~`, `$HOME` and, in a system unit, `%h`
 are not your home). Take a backup first ("Backups"), and have a terminal open on the machine. B's
 drop-in was tried with the demo data (start, health check, a data commit, `claude --version`); a reading by
-`claude` in it was not, and C has not been run from end to end: rehearse it with a copy of the data.
+`claude` in it was not. C was run from end to end with demo data (an upload, its data commit, deploys, a deploy that fails, and
+back), with a stand-in for `claude`.
 
 ### What breaks if you only hide the home directory
 
@@ -255,11 +256,11 @@ through `sudo` to work on it by hand.
    ```
 
 2. **Move the live worktree** where that user can reach it. It stays yours, so deploys work as before and
-   the service cannot change its own code. Only `.env` needs its group:
+   the service cannot change its own code, only read it:
 
    ```bash
    git -C ~/dev/finance worktree move ~/dev/finance-live /srv/finance/live
-   sudo chgrp finance /srv/finance/live/.env && chmod 640 /srv/finance/live/.env
+   chmod -R go+rX /srv/finance/live/node_modules /srv/finance/live/dist
    ```
 
 3. **Move the data repository**, whole (its history is the audit trail: copy, check, and only then
@@ -272,7 +273,12 @@ through `sudo` to work on it by hand.
    ```
 
    Change `FINANCE_DATA_DIR`, `FINANCE_INBOX_DIR` and `FINANCE_WORK_DIR` in `/srv/finance/live/.env` to the
-   new paths.
+   new paths, and **then** let the service read that file. Most editors, and `sed -i`, write a new file with your own group, so
+   do this again after every edit:
+
+   ```bash
+   sudo chgrp finance /srv/finance/live/.env && chmod 640 /srv/finance/live/.env
+   ```
 
 4. **Set up git for the user.** Git refuses a repository that belongs to someone else ("dubious
    ownership"), which the live worktree and the `.git` behind it do, and `/api/health` would then have no
@@ -289,13 +295,16 @@ through `sudo` to work on it by hand.
    To go on signing data commits, make this user a key of its own (`ssh-keygen` as `finance`) instead of
    the third line. Never give it yours.
 
-5. **Put `node` and `claude` where it can run them** (a system-wide Node, `claude` in `/usr/local/bin`), or
-   bind them from your home as in B, and **log in as that user**. Its home is a real directory, so
-   `~/.claude.json` is replaced without trouble:
+5. **Log `claude` in as that user.** It uses your copies of Node and `claude`, which the drop-in shows it read-only. Your home is
+   closed to it otherwise, so sign in through the same view. Its own home is a real directory, so `~/.claude.json` is replaced
+   without trouble:
 
    ```bash
-   sudo -u finance -H claude                                          # /login, then /exit
-   sudo -u finance -H agy acp --gemini-dir /var/lib/finance/agy --login   # if you use it
+   as_finance() { sudo systemd-run --quiet --wait --pty -p User=finance -p ProtectHome=tmpfs \
+     -p BindReadOnlyPaths="$HOME/.local/bin $HOME/.local/share/claude" -E HOME=/var/lib/finance \
+     -E PATH="$HOME/.local/bin:/usr/bin:/bin" --working-directory=/var/lib/finance "$@"; }
+   as_finance ~/.local/bin/claude                                          # /login, then /exit
+   as_finance ~/.local/bin/agy acp --gemini-dir /var/lib/finance/agy --login   # if you use it
    ```
 
 6. **Write the drop-in**, in place of B's:
@@ -311,29 +320,39 @@ through `sudo` to work on it by hand.
    # above it can be passed through, whatever the mode of your real home.)
    BindReadOnlyPaths=/home/you/dev/finance/.git
    BindReadOnlyPaths=-/home/you/.nvm/versions/node
+   BindReadOnlyPaths=-/home/you/.local/bin
+   BindReadOnlyPaths=-/home/you/.local/share/claude
    Environment=HOME=/var/lib/finance
    Environment=FINANCE_AGY_PROFILE_DIR=/var/lib/finance/agy
    ```
 
-7. **Tell your own tools where things went.** Deploys, from now on (put them in your shell's profile):
+7. **Tell your own tools where things went.** Every deploy reads this file:
 
    ```bash
-   export FINANCE_LIVE_DIR=/srv/finance/live FINANCE_DATA_REPO=/var/lib/finance/finance-data
+   printf 'FINANCE_LIVE_DIR=/srv/finance/live\nFINANCE_DATA_REPO=/var/lib/finance/finance-data\n' > ~/.config/finance/deploy.env
    ```
 
    - The leak guard reads the data as you (`dataDir` in `~/.config/finance/leak-guard.json`). Without it, it
      says it is on patterns only. Give yourself read access and nothing more:
      `sudo setfacl -m u:you:x /var/lib/finance` and
-     `sudo setfacl -R -m u:you:rX -m d:u:you:rX /var/lib/finance/finance-data/data`.
+     `sudo setfacl -R -m u:you:rX -m d:u:you:rX /var/lib/finance/finance-data/data`. Point `dataDir` at the new path.
    - The nightly backup must run as `finance` or root.
    - `npm run validate` and `npm run records` need `sudo -u finance` and that user's Node.
 
-8. **Start it and check** as in B, step 4, and that it is who you think: `systemctl show finance -p User`.
+8. **Start it with a deploy** of the commit it was on, which also writes the new paths into the unit. A plain start would look
+   for the old folder:
+
+   ```bash
+   sudo systemctl daemon-reload
+   cd ~/dev/finance && npm run deploy -- "$(git -C /srv/finance/live rev-parse HEAD)"
+   ```
+
+   **Check** as in B, step 4, and that it is who you think: `systemctl show finance -p User`.
    Remove the old `~/dev/finance-data` only when a backup of the new one has been restored somewhere.
 
-9. **To go back:** stop the service, remove the drop-in, move the two directories back
-   (`git worktree move`, and `sudo cp -a` then `chown -R you:you`), put the old paths back in `.env`,
-   `daemon-reload` and start.
+9. **To go back:** stop the service, remove the drop-in and `~/.config/finance/deploy.env`, move the two directories back
+   (`git worktree move`, and `sudo cp -a` then `chown -R you:you`), put the old paths back in `.env` with your own group and mode
+   600, and deploy the same commit as in step 8.
 
 ## Caddy
 
