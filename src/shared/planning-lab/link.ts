@@ -163,6 +163,7 @@ const TAX: Spec<TaxInputs> = {
   foreignTaxCredit: moneyOrAll('fcred'),
   property: money('rent'),
   selfEmployment: money('self'),
+  pensionIncome: money('pinc'),
   other: money('other'),
   pension: money('pen'),
   pensionMethod: oneOf('how', PENSION_METHODS),
@@ -260,7 +261,9 @@ export function encodeScenario<T extends PlanningTab>(tab: T, inputs: PlanningIn
     const was = key === 'taxYear' ? from : start;
     if (!was || f.write(was[key as keyof PlanningInputs[T]]) !== text) out.set(f.param, text);
   }
-  // Other pensions' total is never sent without the schemes: alone, it is an older address's total of them all.
+  // Other income is never sent without the pensions received: alone, it is an older address's total of the two.
+  if (out.has(TAX.other.param) && tab === 'tax') out.set(TAX.pensionIncome.param, TAX.pensionIncome.write((inputs as TaxInputs).pensionIncome));
+  // Nor other pensions' total without the schemes: alone, it is an older address's total of them all.
   if (out.has(DRAWDOWN.otherPension.param) && tab === 'drawdown') out.set(schemeList.param, schemeList.write((inputs as DrawdownInputs).schemePensions));
   return out;
 }
@@ -276,6 +279,8 @@ export function decodeScenario<T extends PlanningTab>(tab: T, params: URLSearchP
   }
   if (tab === 'tax') {
     const i = out as TaxInputs;
+    // An address made before pensions had a field of their own has them in its other income: yours are not added to it.
+    if (TAX.other.read(params.get(TAX.other.param) ?? '') !== undefined && TAX.pensionIncome.read(params.get(TAX.pensionIncome.param) ?? '') === undefined) i.pensionIncome = 0;
     // An address that says what other years left says it of all of them: one it does not name left nothing.
     const others = TAX.otherCarryForward.read(params.get(TAX.otherCarryForward.param) ?? '');
     if (others) return withOtherCarry(i, (year) => others[year] ?? 0, defaults as TaxInputs) as PlanningInputs[T];

@@ -13,6 +13,7 @@ import { api, useApi, useApiMutation } from '../lib/api';
 import { goalAmountsOf, goalErrorsOf, type GoalDraft as Draft } from '../lib/amount-forms';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money, pct } from '../lib/format';
+import { useMeterValue } from './charts/bars';
 import { PrivateText, usePrivateTitle } from './Private';
 import { AmountInput, Button, Callout, Card, Checkbox, Dialog, EmptyState, failedToLoad, Field, Input, LoadState, Money, Select, StaleNote, StatusBadge, Textarea, useToast } from './ui';
 
@@ -28,8 +29,9 @@ const STATUS: Record<GoalProgress['status'], { tone: 'good' | 'warn' | 'info' | 
 /** Progress towards a goal: neutral, since how far along it is is not a status. */
 function GoalBar({ name, current, target }: { name: string; current: number; target: number | null }) {
   const ratio = target ? Math.min(1, Math.max(0, current / target)) : 0;
+  const value = useMeterValue(current, target, `${money(current, { decimals: 0 })}${target === null ? '' : ` of ${money(target, { decimals: 0 })}`}`);
   return (
-    <div className="h-2.5 rounded-full" style={{ background: 'var(--seq-1)' }} role="meter" aria-label={name} aria-valuemin={0} aria-valuemax={target ?? undefined} aria-valuenow={current}>
+    <div className="h-2.5 rounded-full" style={{ background: 'var(--seq-1)' }} role="meter" aria-label={name} {...value}>
       <div className="h-full rounded-full" style={{ width: `${ratio * 100}%`, background: 'var(--seq-5)' }} />
     </div>
   );

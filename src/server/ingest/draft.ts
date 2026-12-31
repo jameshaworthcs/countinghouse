@@ -47,6 +47,7 @@ import { EMPTY_LIST_PROVIDER, readsNothing, type EmptyList } from './empty-list'
 import { saysNothing } from '../../shared/merchants';
 import { isCancelled, isReinvested } from '../../shared/review';
 import { dateFromFileName, dateRangeFromFileName, readInParts } from './images';
+import { inUkTime } from './uk-time';
 import { isEmptySection, mayBeAnOffer } from './verify';
 import { fitsAccount, identifies, matchAccount, onlyKind, proposeAccount, providerBeside, providerShown, rowsRecorded, sameHolding, type AccountMatch, type Detected, type RecordedEvidence } from './match';
 import { Grounder, missingNote, type TextIndex } from './pdf-grounding';
@@ -731,13 +732,17 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     // Transactions.
     const existingForAccount = existing ? others(store.transactions(existing.id)) : [];
     const recordedById = new Map(existingForAccount.map((t) => [t.id, t]));
+    // An extraction saved before a stamp was put in the UK's time is compared as one read now. Its rows keep what was read.
+    const ukTimeOf = (t: Extraction['accounts'][number]['transactions'][number]) => {
+      const { date, time } = inUkTime({ date: t.date, time: t.time && /^\d{2}:\d{2}(:\d{2})?$/.test(t.time) ? t.time : undefined, raw: t.raw }).row;
+      return { date, time };
+    };
     const candidates = acc.transactions.map((t) => ({
-      date: t.date,
+      ...ukTimeOf(t),
       amount: t.amount,
       description: t.description,
       sourceId: t.sourceId ?? undefined,
       balanceAfter: t.balanceAfter ?? undefined,
-      time: t.time && /^\d{2}:\d{2}(:\d{2})?$/.test(t.time) ? t.time : undefined,
       transactionDate: t.transactionDate && t.transactionDate !== t.date ? t.transactionDate : undefined,
       reference: t.reference ?? undefined,
       apiOrder: isApiOrder(t.attributes),

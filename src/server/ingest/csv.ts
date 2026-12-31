@@ -6,7 +6,7 @@ import Papa from 'papaparse';
 import { ACCOUNT_TYPE_META } from '../../shared/accounts';
 import { amountOf, BALANCE_ROW, NOTHING, opensAccount, sidesPrinted, sidesRows } from '../../shared/csv-sides';
 import { leftOutBy } from '../../shared/csv-status';
-import { detectDateOrder, parseFlexibleDate, ukDateTimeOfUtc, type ISODate } from '../../shared/dates';
+import { detectDateOrder, parseFlexibleDate, ukDateTimeOfUtc, zonedDateTime, type DateOrder, type ISODate, type ZonedDateTime } from '../../shared/dates';
 import { catalogInstitution } from '../../shared/institutions';
 import { currenciesStated, currencyCode, currencyNamed, parseAmount, roundMoney } from '../../shared/money';
 import { balanceSense, oldestFirst } from '../../shared/order';
@@ -17,6 +17,7 @@ import { splitPart } from '../../shared/trades';
 import { BUILTIN_CSV_PROFILES } from './csv-profiles';
 
 /**
+ * csv-10 (2026-12-31): a timestamp with a zone (Z or an offset), and the older Trading 212 layout's "Time", is dated by the UK day it fell on.
  * csv-9 (2026-12-31): an amount alone in its money out or money in column with a minus is said when no balance shows if it is a reversal; a line of the opening balance helps to show it.
  * csv-8 (2026-12-30): a reversal signed against its money out or money in column goes back the other way; rows whose status says no money moved (pending, declined) are left out.
  * csv-6 (2026-12-30): a saved layout's debit or credit column gives way to signs the file prints; "Acct Type" and "A/C Type" are the kind of account.
@@ -27,7 +28,7 @@ import { BUILTIN_CSV_PROFILES } from './csv-profiles';
  * put in order by their running balances, held or owed; numeric dates are read one way for the whole file;
  * a file of several currencies gives an account for each; a row left out as it could not be read is said.
  */
-export const CSV_ENGINE_VERSION = 'csv-9';
+export const CSV_ENGINE_VERSION = 'csv-10';
 
 /** A line of the file whose quotes are malformed: `kept` when its cells could still be told apart. */
 export interface CsvProblem {
@@ -353,6 +354,17 @@ function timeOf(value: string | undefined): string | undefined {
   return `${m[1]!.padStart(2, '0')}:${m[2]}${m[3] ? `:${m[3]}` : ''}`;
 }
 
+/** The UK time of a stamp with a zone. A midnight is how a date alone is often written, so on its own day it stays one, never 01:00 on every row of the summer. */
+const ukTimeOf = ({ printed, uk }: ZonedDateTime): string => (/^00:00(:00)?$/.test(printed.time) && printed.date === uk.date ? printed.time : uk.time);
+
+/** A row's time in the UK. `day`: its date's own stamp, whose clock a time column of its own repeats. */
+function ukTimeIn(cell: string | undefined, day: ZonedDateTime | null, order: DateOrder): string | undefined {
+  const own = zonedDateTime(cell, order);
+  if (own) return ukTimeOf(own);
+  const time = timeOf(cell);
+  return day && time && time.slice(0, 5) === day.printed.time.slice(0, 5) ? ukTimeOf(day) : time;
+}
+
 function joinDescription(values: (string | undefined)[]): string {
   const parts: string[] = [];
   for (const v of values) {
@@ -473,9 +485,11 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
     const groupValues: Record<string, string> = {};
     for (const c of profile.splitBy ?? []) groupValues[c] = col(c, row) ?? '';
     const currencyShown = statedIn[i];
-    // A UTC export is dated by the UK day: 23:30 UTC on 1 July is 00:30 on 2 July in BST.
+    // A UTC export is dated by the UK day: 23:30 UTC on 1 July is 00:30 on 2 July in BST. So is any
+    // stamp that says its zone, whatever the profile.
     const uk = profile.timeZone === 'UTC' ? ukDateTimeOfUtc(col(profile.columns.date, row)) : null;
-    const date = uk?.date ?? parseFlexibleDate(col(profile.columns.date, row), dateOrder);
+    const zoned = uk ? null : zonedDateTime(col(profile.columns.date, row), dateOrder);
+    const date = uk?.date ?? zoned?.uk.date ?? parseFlexibleDate(col(profile.columns.date, row), dateOrder);
     if (!date) {
       skipped++;
       const cell = col(profile.columns.date, row) ?? '';
@@ -556,7 +570,7 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
       originalAmount: exchanged ? localAmount : null,
       originalCurrency: exchanged ? localCurrency : null,
       transactionDate: parseFlexibleDate(col(profile.columns.transactionDate, row), dateOrder),
-      time: (uk && profile.columns.time === profile.columns.date ? uk.time : timeOf(col(profile.columns.time, row))) ?? null,
+      time: (uk && profile.columns.time === profile.columns.date ? uk.time : ukTimeIn(col(profile.columns.time, row), zoned, dateOrder)) ?? null,
       // Both halves of a split carry the id of the purchase they are of, which is no id of theirs.
       sourceId: (!split && col(profile.columns.id, row)?.replace(/^'+|'+$/g, '')) || null,
       type: col(profile.columns.type, row) || null,

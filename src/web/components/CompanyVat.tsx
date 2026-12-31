@@ -642,7 +642,7 @@ function ThresholdCard({ t, cash = false }: { t: VatThresholdView; /** It uses c
         )}
         {/* Below what it explains, not in the card's header, where it read as a label of the figure. */}
         <div className="no-print">
-          <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          <Button size="sm" variant="ghost" className="h-auto min-h-8 max-w-full py-1.5 text-left whitespace-normal" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
             {open ? 'Hide the 12 months to each month’s end' : 'Show the 12 months to each month’s end'}
           </Button>
         </div>
@@ -697,7 +697,7 @@ export function VatTab({ companyId, filings, booksUpdatedAt }: { companyId: stri
     <div className="flex flex-col gap-5">
       <StaleNote query={q} />
       <div className="no-print flex flex-wrap items-end gap-3">
-        <Field label="VAT period">
+        <Field label="VAT period" className="max-w-full min-w-0">
           <Select value={ret?.period.end ?? ''} onChange={(e) => setPeriod(e.target.value)} aria-label="VAT period" className="w-80 max-w-full">
             {[...view.periods].reverse().map((p) => (
               <option key={p.end} value={p.end}>

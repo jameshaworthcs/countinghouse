@@ -692,7 +692,7 @@ function BookValueCard({ v, companyId }: { v: CompanyFilingResponse; companyId: 
             ))}
             <Checkbox checked={oneClass} onChange={setOneClass} label={`It has issued ${b.shareClass ?? 'these'} shares only, every share ranking alike for capital`} />
             <div>
-              <Button size="sm" disabled={!oneClass} loading={record.isPending} onClick={() => record.mutate(undefined)}>
+              <Button size="sm" className="h-auto min-h-8 max-w-full py-1.5 text-left whitespace-normal" disabled={!oneClass} loading={record.isPending} onClick={() => record.mutate(undefined)}>
                 Record it as your shares’ value at {formatDate(b.asOf)}
               </Button>
               {b.caveats.length > 0 && <span className="ml-2 text-[12px] text-ink-3">The note recorded with it says this too.</span>}

@@ -15,7 +15,7 @@ const web = (path: string) => {
   const file = `../src/web/${path}`;
   return import(/* @vite-ignore */ file) as Promise<Record<string, Component>>;
 };
-const [{ Meter }, { SignalList }, { PrivateText }, { CorrectionTrail, OriginalRow, TransactionList }, { AmountInput, Checkbox, EmptyState, Money }, { DataProvider }, { PrintedList }, { JobLine }, { EmploymentPages }, { TextCheck }, { descriptionSelects }, { ReducesField }, { PrefsProvider }, { ReceiptsSection, SplitSection }, { EarmarkSetupForm }, { ChangeBody }] = await Promise.all([
+const [{ BudgetMeter, Meter }, { SignalList }, { PrivateText }, { CorrectionTrail, OriginalRow, TransactionList }, { AmountInput, Checkbox, EmptyState, Money }, { DataProvider }, { PrintedList }, { JobLine }, { EmploymentPages }, { TextCheck }, { descriptionSelects }, { ReducesField }, { PrefsProvider }, { ReceiptsSection, SplitSection }, { EarmarkSetupForm }, { ChangeBody }] = await Promise.all([
   web('components/charts/bars'),
   web('components/Intel'),
   web('components/Private'),
@@ -243,6 +243,38 @@ describe('tables', () => {
 });
 
 describe('status, never by colour alone', () => {
+  /** With the preferences a page has: privacy mode on or off. */
+  const drawn = (children: ReactNode, privacy: 'on' | 'off' = 'off') => {
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+    vi.stubGlobal('localStorage', { getItem: (key: string) => (key === 'finance.privacy' ? privacy : null) });
+    try {
+      return renderToStaticMarkup(h(PrefsProvider, {}, children));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  };
+  /** What a screen reader is told of the one meter drawn. */
+  const spoken = (html: string): Record<string, string> => Object.fromEntries([...(/<div[^>]*role="meter"[^>]*>/.exec(html)?.[0] ?? '').matchAll(/aria-(\w+)="([^"]*)"/g)].map((m) => [m[1]!, m[2]!] as const));
+
+  it('gives a meter’s value within its range, and the real figures in words', () => {
+    const meter = (used: number, extra = {}) => spoken(drawn(h(Meter, { label: 'Dividends', used, limit: 500, ...extra })));
+    expect(meter(100)).toEqual({ label: 'Dividends', valuemin: '0', valuemax: '500', valuenow: '100', valuetext: '£100 of £500' });
+    expect(meter(1632.72)).toEqual({ label: 'Dividends', valuemin: '0', valuemax: '500', valuenow: '500', valuetext: '£1,633 of £500, over the limit by £1,133' });
+    expect(meter(-20)).toMatchObject({ valuenow: '0' });
+    expect(meter(100, { atLeast: true })).toMatchObject({ valuetext: 'at least £100 of £500' });
+    const budget = (spent: number, privacy?: 'on') => spoken(drawn(h(BudgetMeter, { label: 'Groceries', spent, budget: 300, expected: null, status: spent > 300 ? 'over' : 'ok' }), privacy));
+    expect(budget(120)).toEqual({ label: 'Groceries', valuemin: '0', valuemax: '300', valuenow: '120', valuetext: '£120 of £300' });
+    expect(budget(345)).toMatchObject({ valuemax: '300', valuenow: '300', valuetext: '£345 of £300, over by £45' });
+  });
+
+  it('tells a screen reader none of a meter’s figures in privacy mode', () => {
+    const hidden = { valuemin: '0', valuemax: '100', valuenow: '0', valuetext: 'Amounts hidden' };
+    for (const used of [100, 1632.72]) {
+      expect(spoken(drawn(h(Meter, { label: 'Dividends', used, limit: 500 }), 'on'))).toEqual({ label: 'Dividends', ...hidden });
+      expect(spoken(drawn(h(BudgetMeter, { label: 'Groceries', spent: used, budget: 300, expected: null, status: 'ok' }), 'on'))).toEqual({ label: 'Groceries', ...hidden });
+    }
+  });
+
   it('names each kind of signal, and hides the amounts in it', () => {
     const signals = (['warning', 'good', 'neutral'] as const).map((tone) => ({ id: tone, tone, title: `Spending up £${120}`, detail: 'Was £80 before.', rule: 'A category up by £50 or more' }) satisfies Signal);
     const html = renderToStaticMarkup(h(SignalList, { signals }));
@@ -252,7 +284,7 @@ describe('status, never by colour alone', () => {
   });
 
   it('says when an allowance is nearly used, all used or gone over', () => {
-    const meter = (used: number) => renderToStaticMarkup(h(Meter, { label: 'Dividends', used, limit: 500 }));
+    const meter = (used: number) => drawn(h(Meter, { label: 'Dividends', used, limit: 500 }));
     expect(text(meter(470))).toContain('Nearly used');
     expect(text(meter(500))).toContain('All used');
     expect(text(meter(640))).toContain('Over the limit');
@@ -260,7 +292,7 @@ describe('status, never by colour alone', () => {
   });
 
   it('hides the share of a public limit with the amount it would give away', () => {
-    expect(readable(renderToStaticMarkup(h(Meter, { label: 'ISA allowance', used: 7300, limit: 20_000 })))).not.toMatch(/37%|7,300|12,700/);
+    expect(readable(drawn(h(Meter, { label: 'ISA allowance', used: 7300, limit: 20_000 })))).not.toMatch(/37%|7,300|12,700/);
   });
 });
 

@@ -1162,7 +1162,8 @@ A monthly spending budget, yours to set (Spending → Budgets). How it is measur
     are company data: `GET /api/rules` and Settings → Rules list yours only, and the company's Books tab
     keeps its own (`/api/companies/:id/book-rules`).
 - **CSV profile**: `headerSignature` (normalised header names), column mapping, `dateOrder`,
-  `timeZone?` (`"UTC"`: the date column's date-times are UTC, read as the UK day and time),
+  `timeZone?` (`"UTC"`: the date column's date-times are UTC without saying so, read as the UK day and time; one that
+  says its zone is read so in any profile),
   `amountSign`, `filter`, `splitBy`, `negativeWhen`, `positiveWhen`, `directionLearned?`
   (those two came from a file that printed its signs, so a file they decide the signs of waits for a look),
   `skipDescriptions`. Same shape as the built-in bank profiles in

@@ -290,6 +290,15 @@ describe('the salary and dividend model', () => {
     expect(model({ scottish: true, companyProfitBeforeSalary: 150_000, directorSalary: 60_000, dividendDrawn: 0 }).result.incomeTax).toBeGreaterThan(11_432);
     expect(model({ scottish: true }).result.incomeTax).toBe(3_106.6);
   });
+  it('takes your other income as earned in a student loan, so it never takes a small dividend over the £2,000 limit', () => {
+    const loan = (x: Partial<SalaryDividendInput>) => model({ companyProfitBeforeSalary: 50_000, directorSalary: 0, otherPersonalIncome: 30_000, studentLoanPlan: 'plan1', ...x }).result.studentLoan;
+    expect(loan({ dividendDrawn: 1_500 })).toBe(0);
+    expect(loan({ dividendDrawn: 2_000 })).toBe(0);
+    // Over it, all of the dividend counts: £5,600 over £26,900 at 9% is £504, less the £279 on the other income alone.
+    expect(loan({ dividendDrawn: 2_500 })).toBe(225);
+    // A salary is earned however small the dividend: £8,100 at 9% is £729, less £279.
+    expect(loan({ directorSalary: 5_000, dividendDrawn: 1_500 })).toBe(450);
+  });
   it('compares no salary, the secondary threshold and the personal allowance with yours, in order', () => {
     const m = model({ directorSalary: 30_000 });
     expect(m.comparison.map((r) => [r.salary, Boolean(r.yours)])).toEqual([[0, false], [5_000, false], [12_570, false], [30_000, true]]);

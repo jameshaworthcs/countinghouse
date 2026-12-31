@@ -4601,3 +4601,19 @@ drafted before either was stored, so "Commit all ready" recorded both.
 - **A stored gift stands for one line.** A receipt for two equal gifts, after one of them is stored, has the other to add.
 - **A draft you changed is left alone**, as everywhere else.
 - **Only Gift Aid for now.** An equal interest certificate can be another account's, so other figures need their own rule.
+
+## 2026-12-31: A timestamp is dated by the UK's day, and a pension is earned income to a student loan
+
+- **A CSV's timestamp with a zone is put on the UK day it fell on**, whatever the layout. 23:30 UTC on 5 April is 6 April
+  in BST, so it was in the wrong tax year. The older Trading 212 layout's "Time" is read as UTC, as the current one is.
+- **Rows already recorded are not moved.** Moving them is a change to what is stored, which is the owner's to make: reading
+  the document again offers it. Every comparison of rows reads both sides on the UK's day from the stamp in `raw`, so
+  importing the same file again records nothing twice.
+- **A midnight stays a midnight.** Many exports write a date alone as `T00:00:00Z`; 01:00 on every summer row would pass for
+  a time, and equal payments of a day would match by it.
+- **Planning has a field for pensions received**, apart from other income. The loan's £2,000 limit is on unearned income
+  only, and a pension is earned (FORMULAS.md §20). An older address's other income is kept as it was, all unearned.
+- **The salary and dividend model takes your other income as earned**, as it says it is taxed as pay or a pension would be.
+  A £1,500 dividend beside £30,000 of it no longer adds £135 of student loan.
+- **A meter over its limit tells a screen reader its limit as the value, and the real figures in words.** In privacy mode it
+  says neither, only that they are hidden.

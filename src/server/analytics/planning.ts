@@ -85,11 +85,17 @@ function taxInputs(store: Store, sources: PlanningSources, on: ISODate): { input
     const other = otherIncomeOf(store, ty).lines;
     const otherSum = (pick: (label: string) => boolean) => fromMinor(other.filter((l) => pick(l.label)).reduce((s, l) => s + toMinor(l.amount), 0));
     inputs.property = otherSum((l) => l === 'Rent');
-    inputs.other = otherSum((l) => l !== 'Rent');
-    inputs.selfEmployment = Math.max(0, fromMinor(toMinor(sum('self-employment')) - toMinor(inputs.property) - toMinor(inputs.other)));
+    const rest = otherSum((l) => l !== 'Rent');
+    inputs.selfEmployment = Math.max(0, fromMinor(toMinor(sum('self-employment')) - toMinor(inputs.property) - toMinor(rest)));
     const foreign = foreignDividends(store, ty, dividendsOf(store, ty));
     inputs.foreignDividends = fromMinor(foreign.grossMinor);
     const entries = store.taxReturn(from.label)?.entries;
+    // Of what the return gives, the State Pension, other pensions and taxable benefits are earned income to a student loan,
+    // as on the return (taxreturn.ts); Jobseeker's Allowance and the rest are not.
+    const box = (n: string) => entries?.[`TR3:${n}`]?.value;
+    const pensions = entries?.['q:pensions-benefits']?.value === true ? ['8', '11', '16'].reduce((s, n) => s + (typeof box(n) === 'number' ? toMinor(box(n) as number) : 0), 0) : 0;
+    inputs.pensionIncome = fromMinor(Math.min(pensions, toMinor(rest)));
+    inputs.other = fromMinor(toMinor(rest) - toMinor(inputs.pensionIncome));
     inputs.foreignTax = fromMinor(foreign.taxMinor);
     // What a return would credit of it: no more than each country's treaty rate.
     const credit = foreign.rows.reduce((s, r) => s + treatyLimit(r, treatyRate(entries ?? {}, r.country).rate).allowedMinor, 0);

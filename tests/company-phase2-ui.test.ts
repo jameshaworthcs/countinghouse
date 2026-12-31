@@ -91,6 +91,14 @@ describe('the company page', () => {
     expect(page).toContain('<Suspense');
   });
 
+  it('wraps its longest buttons, which are wider than a 320px screen in some fonts', async () => {
+    for (const [file, words] of [['CompanyVat', 'Show the 12 months to each month’s end'], ['CompanyFiling', 'Record it as your shares’ value']] as const) {
+      const source = await readFile(new URL(`../src/web/components/${file}.tsx`, import.meta.url), 'utf8');
+      const button = source.slice(source.lastIndexOf('<Button', source.indexOf(words)), source.indexOf(words));
+      expect(button, file).toMatch(/className="[^"]*\bh-auto\b[^"]*\bwhitespace-normal\b/);
+    }
+  });
+
   it('has no zod of its own in the web app', async () => {
     const root = new URL('../src/web/', import.meta.url);
     const using: string[] = [];
