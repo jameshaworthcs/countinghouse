@@ -65,9 +65,9 @@ Other actions keep the printed sign. In ordinary bank accounts the cheque number
 
 ### What a CSV says as a whole
 
-`src/server/ingest/csv.ts` (`csv-8`) settles seven things from the whole file, never row by row:
+`src/server/ingest/csv.ts` (`csv-9`) settles seven things from the whole file, never row by row:
 
-- **Which way round it is** (`src/server/ingest/order.ts`). Newest first or oldest first is told from
+- **Which way round it is** (`src/shared/order.ts`). Newest first or oldest first is told from
   its first and last days. Rows of one day, and a file of only one, go by which order makes each
   running balance follow from the one before; with no balances, by the rows' times, else as listed. Balances
   are tried as money held (spending lowers them) and as money owed (a card's export, where spending raises
@@ -106,13 +106,19 @@ Other actions keep the printed sign. In ordinary bank accounts the cheque number
   negative credit is a payment to it). When that is not what the saved column says, a warning holds the
   import back for you to look, and the columns are there to apply as you saved them. A payment to a card
   uploaded with no account is held the same way, and stays held once you choose the card.
-- **How it prints money out and money in with a column each** (`sidesPrinted`). Most files print both without a sign,
-  and some put a minus on every payment out. An amount against its column's own way is a reversal: `-12.00` under
-  "Debit Amount" beside debits with no minus is £12 back. A column is printed the way most of its amounts are,
-  unless the running balances follow only when read the other way. With no money in the other column, balances fit
-  every sign turned round just as well (money owed for money held), so they settle nothing, whatever the kind of
-  account. A column with both kinds of amount that the balances do not settle is a warning, which holds the import
-  back. On an account known to be of your money, balances held that agree with most of the column settle it. An amount marked DR or CR says itself which way it went: `50.00 DR` and `-50.00 DR` are £50 out.
+- **How it prints money out and money in with a column each** (`sidesPrinted`, `src/shared/csv-sides.ts`). Most files
+  print both without a sign, and some put a minus on every payment out. An amount against its column's own way is a
+  reversal: `-12.00` under "Debit Amount" beside debits with no minus is £12 back. A column is printed the way most of
+  its amounts are, unless the running balances follow only when read the other way. With no money in the other column,
+  balances fit every sign turned round just as well (money owed for money held), so they settle nothing, whatever the
+  kind of account. A column with both kinds of amount that the balances do not settle is a warning, which holds the
+  import back. So is a column whose only amount has a minus: `-12.00` alone under "Debit Amount" can be a payment in a
+  file that prints a minus on each, or £12 back. It is read as the first, and the warning says it could be the other.
+  Two or more, all with a minus, are how the file prints them. The first row's own balance settles nothing, but a line
+  of the opening balance before it does, in a file of one account (one currency, and one account number where a column gives it). Lines of a balance are never put among the payments,
+  so an empty one, or a closing one, changes nothing. On an account known to be of your money, balances held that agree with most of
+  the column settle it. An amount marked DR or CR says itself which way it went: `50.00 DR` and `-50.00 DR` are £50 out.
+  The column form's preview (`src/web/lib/csv-preview.ts`) reads the signs by the same rule, from the few rows it shows.
 - **Which rows have moved no money.** In a layout with no rule of its own for it (Revolut's and Tide's have one), a
   "Status" or "State" column (each is looked at, as a "State" can be a place) that says a row is pending, processing, uncleared, declined, rejected, failed, cancelled,
   reverted, void or expired leaves it out, and a note says how many. A refund listed as pending and again as posted

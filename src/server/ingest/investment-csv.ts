@@ -12,7 +12,7 @@ import { parseFlexibleDate, ukDateTimeOfUtc, type ISODate } from '../../shared/d
 import { formatMoney, fromMinor, parseAmount, printedNumber, roundMoney, toMinor } from '../../shared/money';
 import { ExtractionSchema, type Extraction } from '../../shared/schema';
 import { normHeader } from './csv';
-import { oldestFirst } from './order';
+import { oldestFirst } from '../../shared/order';
 
 /** investment-csv-2 (2026-12-29): the tax withheld on Freetrade's list is put in the account's currency. */
 export const INVESTMENT_CSV_VERSION = 'investment-csv-2';

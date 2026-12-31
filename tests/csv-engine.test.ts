@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { csvProblemNotes, findProfile, parseWithProfile, readCsvRows, suggestMapping, withCardSigns } from '../src/server/ingest/csv';
 import { decodeText, decodeTextFile } from '../src/server/ingest/detect';
-import { oldestFirst } from '../src/server/ingest/order';
+import { oldestFirst } from '../src/shared/order';
 import { parseSantanderTxt } from '../src/server/ingest/santander';
 import { detectDateOrder } from '../src/shared/dates';
 import type { CsvProfile } from '../src/shared/schema';

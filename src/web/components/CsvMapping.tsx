@@ -5,7 +5,7 @@
 import { Pencil, TriangleAlert } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import type { ImportView } from '../../shared/api';
-import type { CsvProfile, ImportRecord } from '../../shared/schema';
+import type { AccountType, CsvProfile, ImportRecord } from '../../shared/schema';
 import { api, useApiMutation } from '../lib/api';
 import { missingColumns, previewDateOrder, previewRows } from '../lib/csv-preview';
 import { useAppData } from '../lib/data';
@@ -25,9 +25,9 @@ const ROLE_LABELS: [Exclude<keyof CsvProfile['columns'], 'description'>, string]
   ['time', 'Time'],
 ];
 
-/** The first rows as the columns chosen would have them read, changing with each choice. `currency`: what they are in when the file does not say. */
-function Preview({ mapping, profile, currency }: { mapping: NonNullable<ImportRecord['mapping']>; profile: CsvProfile; currency: string }) {
-  const rows = useMemo(() => previewRows(mapping.headers, mapping.sample, profile), [mapping, profile]);
+/** The first rows as the columns chosen would have them read, changing with each choice. `accountType` and `currency`: the account they go to, when known, and what they are in when the file does not say. */
+function Preview({ mapping, profile, accountType, currency }: { mapping: NonNullable<ImportRecord['mapping']>; profile: CsvProfile; accountType: AccountType | undefined; currency: string }) {
+  const rows = useMemo(() => previewRows(mapping.headers, mapping.sample, profile, accountType), [mapping, profile, accountType]);
   const dates = useMemo(() => previewDateOrder(mapping.headers, mapping.sample, profile), [mapping, profile]);
   if (!rows.length) return null;
   const unread = rows.filter((r) => r.problem).length;
@@ -95,7 +95,8 @@ export function CsvMapping({ rec, onApplied }: { rec: ImportView; onApplied?: (r
   const mapping = rec.mapping!;
   const { data } = useAppData();
   // A file that names no currency is in the currency of the account it goes to.
-  const currency = data?.accounts.find((a) => a.id === rec.hintAccountId)?.currency ?? 'GBP';
+  const account = data?.accounts.find((a) => a.id === rec.hintAccountId);
+  const currency = account?.currency ?? 'GBP';
   const drafted = rec.status === 'review';
   const [open, setOpen] = useState(!drafted);
   const [profile, setProfile] = useState<CsvProfile>(mapping.profile);
@@ -188,7 +189,7 @@ export function CsvMapping({ rec, onApplied }: { rec: ImportView; onApplied?: (r
               </Select>
             </Field>
           </div>
-          <Preview mapping={mapping} profile={profile} currency={currency} />
+          <Preview mapping={mapping} profile={profile} accountType={account?.type} currency={currency} />
           <details className="text-[13px]">
             <summary className="cursor-pointer font-medium text-ink-2">The file’s own columns</summary>
             <TableScroll label="The file’s own columns" className="mt-2">
