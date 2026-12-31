@@ -9,6 +9,7 @@ import { Fragment, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { ActionsResponse, ActionView, CoverageResponse, MonthCategory, MonthLine, MonthSummary, MonthWhereItem } from '../../shared/api';
 import { formatDate, formatMonth } from '../../shared/dates';
+import { fromMinor, toMinor } from '../../shared/money';
 import type { Insight } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn, money, pct, plural } from '../lib/format';
@@ -135,11 +136,10 @@ function cashSplit(parts: MonthWhereItem['parts']): { current: number; savings: 
   let current = 0;
   let savings = 0;
   for (const p of parts) {
-    const minor = Math.round(p.amount * 100);
-    if (p.type === 'current') current += minor;
-    else savings += minor;
+    if (p.type === 'current') current += toMinor(p.amount);
+    else savings += toMinor(p.amount);
   }
-  return { current: current / 100, savings: savings / 100 };
+  return { current: fromMinor(current), savings: fromMinor(savings) };
 }
 
 /** One row of "Where it went": its label, the first four parts (then "and N more"), and its amount. */

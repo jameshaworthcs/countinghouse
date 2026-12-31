@@ -86,6 +86,10 @@ describe('the month card', () => {
     expect(html).toContain('saver5 +£500 · saver4 +£400 · saver3 +£300 · saver2 +£200 · and 1 more');
     expect(html).not.toContain('saver1');
     expect(html).toContain('bank £500');
+    // Each row ends on its own total: cash £500 (salary less the five transfers), savings £1,500.
+    const from = html.indexOf('Added to savings');
+    expect(html.slice(html.indexOf('Kept as cash'), from).endsWith('£500')).toBe(true);
+    expect(html.slice(from, html.indexOf('Left over', from)).endsWith('£1,500')).toBe(true);
   });
 });
 
