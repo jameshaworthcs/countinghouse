@@ -17,6 +17,7 @@ import {
   type InputHTMLAttributes,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react';
@@ -747,6 +748,29 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
         </RDialog.Content>
       </RDialog.Portal>
     </RDialog.Root>
+  );
+}
+
+/**
+ * What a dialog asks, as a form: Enter in a field saves it, as its button does, and is still a new line in a notes box.
+ * The button is in the dialog's footer, so it names the form (`type="submit" form={id}`). While it is off, so is Enter.
+ */
+export function DialogForm({ id, onSave, className, children, ref }: { id: string; onSave: () => void; className?: string; children: ReactNode; ref?: Ref<HTMLFormElement> }) {
+  return (
+    <form
+      ref={ref}
+      id={id}
+      noValidate
+      className={className}
+      onSubmit={(e) => {
+        e.preventDefault();
+        // A dialog opened from inside another form is not that one's to save.
+        e.stopPropagation();
+        onSave();
+      }}
+    >
+      {children}
+    </form>
   );
 }
 

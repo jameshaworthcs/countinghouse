@@ -1,7 +1,8 @@
-// A row from a CSV, with its day and time in the UK's. Since csv-10 a stamp that says its zone
-// ("2026-07-01T23:30:00Z") is dated by the UK day it fell on (./csv.ts). A row recorded before that has
-// the day the stamp printed, and a row is not moved by itself: so wherever rows are compared, both are
-// read this way, from the stamp kept in `raw`, and a file imported again is not recorded twice.
+// A row from a CSV or an OFX file, with its day and time in the UK's. Since csv-10 and ofx-8 a stamp that says its
+// zone ("2026-07-01T23:30:00Z", "20260701233000[0:GMT]") is dated by the UK day it fell on (./csv.ts,
+// ./ofx.ts). A row recorded before that has the day the stamp printed, and a row is not moved by itself: so
+// wherever rows are compared, both are read this way, from the stamp kept in `raw`, and a file imported
+// again is not recorded twice.
 
 import { parseFlexibleDate, ukDateTimeOfUtc, zonedDateTime, type ZonedDateTime } from '../../shared/dates';
 
@@ -13,7 +14,9 @@ interface Stamped {
 }
 
 /** What nearly every cell is not: a time of day, with a date before it. */
-const HAS_CLOCK = /\d,?[T\s]\s*\d{1,2}:\d{2}/i;
+const HAS_CLOCK = /\d,?[T\s]\s*\d{1,2}:\d{2}|^\s*\d{12,14}(?:\.\d+)?\s*\[/i;
+/** The days an OFX transaction gives: the one it was posted on dates it, else the one it was made on (./ofx.ts). */
+const OFX_DAYS = ['DTPOSTED', 'DTUSER'];
 /** Trading 212's times are UTC's, in "Time (UTC)" and in the older layout's "Time", which does not say so. */
 const T212_TIME = /^time( \(utc\))?$/i;
 const PLAIN_STAMP = /^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2}(?::\d{2})?)(?:\.\d+)?$/;
@@ -43,7 +46,9 @@ function stampsIn(cell: string, utc: boolean): Stamp[] {
  * `known`: its time is the UK's for certain.
  */
 export function inUkTime<T extends Stamped>(row: T): { row: T; known: boolean } {
-  const cells = Object.entries(row.raw ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string');
+  const ofxDay = OFX_DAYS.find((k) => typeof row.raw?.[k] === 'string');
+  // An OFX row's other days are not the one it was dated by, and are no sign that its stamps disagree.
+  const cells = Object.entries(row.raw ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string' && (!ofxDay || e[0] === ofxDay));
   const trading212 = cells.some(([k]) => /^action$/i.test(k.trim())) && cells.some(([k]) => /^(total|ticker)$/i.test(k.trim()));
   const read = cells.map(([k, v]) => ({ cell: v, stamps: HAS_CLOCK.test(v) ? stampsIn(v, T212_TIME.test(k.trim()) && (trading212 || /utc/i.test(k))) : [] }));
   const stamps = read.flatMap((r) => r.stamps);

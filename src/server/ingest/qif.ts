@@ -1,15 +1,17 @@
 // QIF (Quicken Interchange Format). Dates are ambiguous (US vs UK order), so the whole file is
-// inspected first and the order that makes every readable date valid wins, preferring UK day-first.
+// inspected first and the order that most of the dates that can only be read one way say wins, preferring UK day-first.
 
 import { parseFlexibleDate, type DateOrder } from '../../shared/dates';
 import { currencyMarked, fromMinor, parseAmount, toMinor } from '../../shared/money';
 import { ExtractionSchema, type AccountType, type ExtractedTransaction, type Extraction } from '../../shared/schema';
 
-export const QIF_ENGINE_VERSION = 'qif-5';
+export const QIF_ENGINE_VERSION = 'qif-6';
 
 interface QifRecord {
   fields: Record<string, string>;
   index: number;
+  /** The next record started with no "^" before it: which fields are whose is not certain. */
+  unended?: true;
 }
 
 /** The records under one account's `!Type` headers. */
@@ -27,19 +29,19 @@ function normaliseQifDate(s: string): string {
   return s.replace(/'\s*(\d{1,2})$/, (_m, y: string) => `/20${y.padStart(2, '0')}`).replace(/\s+/g, '');
 }
 
-function detectOrder(dates: string[]): { order: DateOrder; ambiguous: boolean } {
-  let dmyOk = true;
-  let mdyOk = true;
+/** One order for the whole file, never one a row: as `detectDateOrder` (shared/dates.ts), but only a real day counts. */
+function detectOrder(dates: string[]): { order: DateOrder; ambiguous: boolean; conflicts: number } {
+  let dayFirst = 0;
+  let monthFirst = 0;
   for (const d of dates) {
     const dmy = parseFlexibleDate(d, 'DMY');
     const mdy = parseFlexibleDate(d, 'MDY');
     if (!dmy && !mdy) continue; // A skipped record tells us nothing about the date order.
-    if (!dmy) dmyOk = false;
-    if (!mdy) mdyOk = false;
+    if (!mdy) dayFirst++;
+    if (!dmy) monthFirst++;
   }
-  if (dmyOk) return { order: 'DMY', ambiguous: mdyOk };
-  if (mdyOk) return { order: 'MDY', ambiguous: false };
-  return { order: 'auto', ambiguous: true };
+  const order = monthFirst > dayFirst ? 'MDY' : 'DMY';
+  return { order, ambiguous: !dayFirst && !monthFirst, conflicts: order === 'MDY' ? dayFirst : monthFirst };
 }
 
 /** The kinds of account a QIF file has: an investment account has several names, and all its rows are "Invst". */
@@ -47,6 +49,10 @@ const QIF_KINDS: [kind: string, type: RegExp][] = [['bank', /^bank$/i], ['cash',
 const qifKind = (type: string | undefined) => QIF_KINDS.find(([, re]) => re.test(type ?? ''))?.[0];
 /** Fields only a transaction has: payee, memo, cleared, split, address and second amount. */
 const TRANSACTION_ONLY = /^[PMCSEAU]/;
+/** Fields a record has once: another is the next record's. A split's (S, E, $, %) and an address's (A) repeat. */
+const ONCE = /^[DTU]$/;
+/** Fields that also say so when the record began with one, as every record in a file begins alike. */
+const FIRST = /^[PNCLM]$/;
 
 const qifAccountType = (type: string): AccountType => (/ccard/i.test(type) ? 'credit_card' : qifKind(type) === 'investment' ? 'gia' : 'current');
 
@@ -76,6 +82,9 @@ export function parseQif(text: string, left: string[] = []): Extraction {
   let section: QifSection | undefined;
   let index = 0;
   let current: Record<string, string> = {};
+  /** How many of each field `current` has, and its first: a split can have tens of thousands. */
+  let seen = new Map<string, number>();
+  let begins: string | undefined;
   const open = (type: string) => {
     // An account that says it is of another kind is not the one these rows are in.
     const [own, rows] = [qifKind(account?.type), qifKind(type)];
@@ -91,7 +100,7 @@ export function parseQif(text: string, left: string[] = []): Extraction {
     // The first is the account's own, whatever its description says; any other has to look like one.
     return inBlock === 0 || (r.T ? qifKind(r.T) !== undefined : Boolean(r.N) && !parseFlexibleDate(normaliseQifDate(r.D ?? '')));
   };
-  const finish = () => {
+  const finish = (unended = false) => {
     if (Object.keys(current).length) {
       if (isAccount(current)) {
         const found = { name: current.N || null, type: current.T || undefined };
@@ -101,11 +110,13 @@ export function parseQif(text: string, left: string[] = []): Extraction {
       } else if (reading !== 'list') {
         reading = 'transactions';
         if (!section) open(account?.type ?? 'Bank');
-        section!.records.push({ fields: current, index });
+        section!.records.push({ fields: current, index, ...(unended ? { unended } : {}) });
       }
       index++;
     }
     current = {};
+    seen = new Map();
+    begins = undefined;
   };
   for (const line of lines) {
     if (!line.trim()) continue;
@@ -132,8 +143,12 @@ export function parseQif(text: string, left: string[] = []): Extraction {
     }
     const code = line[0]!;
     const value = line.slice(1).trim();
-    const key = code in current ? `${code}${Object.keys(current).filter((k) => k.startsWith(code)).length + 1}` : code;
-    current[key] = value;
+    // With its "^" missing, a record would take in the next one, which would be lost unseen.
+    if (reading !== 'list' && seen.has(code) && (ONCE.test(code) || (code === begins && FIRST.test(code)))) finish(true);
+    begins ??= code;
+    const n = (seen.get(code) ?? 0) + 1;
+    seen.set(code, n);
+    current[n > 1 ? `${code}${n}` : code] = value;
   }
   finish();
   // An account with nothing in it is left out, unless that is all the file has.
@@ -141,9 +156,11 @@ export function parseQif(text: string, left: string[] = []): Extraction {
   const listed = filled.length ? filled : [sections[0] ?? { name: named.length === 1 ? named[0]!.name : null, type: (named.length === 1 && named[0]!.type) || 'Bank', records: [] }];
 
   const dates = listed.flatMap((x) => x.records.map((r) => normaliseQifDate(r.fields.D ?? ''))).filter(Boolean);
-  const { order, ambiguous } = detectOrder(dates);
+  const { order, ambiguous, conflicts } = detectOrder(dates);
   const notes: string[] = [];
   if (ambiguous && order === 'DMY') notes.push('QIF dates were ambiguous; read as day/month/year (UK). Check a few dates in the review.');
+  const [first, other] = order === 'DMY' ? ['day', 'month'] : ['month', 'day'];
+  if (conflicts) notes.push(`The file’s dates are ${first} first, but ${conflicts === 1 ? 'one' : conflicts} can only be ${other} first: check the dates against the original.`);
 
   const read = listed.map((section) => {
     const txs: ExtractedTransaction[] = [];
@@ -155,13 +172,21 @@ export function parseQif(text: string, left: string[] = []): Extraction {
     let opening: { date: string; amount: number } | undefined;
     let whole = true;
     for (const [i, r] of section.records.entries()) {
+      if (r.unended) {
+        notes.push(`Record ${r.index + 1} has no end mark (^) before the next one starts; skipped`);
+        left.push(`record ${r.index + 1}, with no end mark (^)`);
+        whole = false;
+        continue;
+      }
       const action = r.fields.N ?? '';
       if (investment && /^(reinv.*|shrsin|shrsout|stksplit|grant|vest|expire|reminder)$/i.test(action)) continue;
-      const date = parseFlexibleDate(normaliseQifDate(r.fields.D ?? ''), order);
+      const written = normaliseQifDate(r.fields.D ?? '');
+      const date = parseFlexibleDate(written, order);
       const amount = parseAmount(r.fields.T ?? r.fields.U);
       if (!date || amount === null) {
-        notes.push(`Record ${r.index + 1}: no readable date or amount; skipped`);
-        left.push(`record ${r.index + 1}`);
+        const mixed = !date && parseFlexibleDate(written, order === 'DMY' ? 'MDY' : 'DMY');
+        notes.push(`Record ${r.index + 1}: ${mixed ? `its date can only be ${other} first` : 'no readable date or amount'}; skipped`);
+        left.push(`record ${r.index + 1}${mixed ? `, dated ${other} first in a ${first}-first file` : ''}`);
         whole = false;
         continue;
       }
@@ -222,6 +247,6 @@ export function parseQif(text: string, left: string[] = []): Extraction {
     documentType: accounts.every((a) => a.accountType === 'credit_card') ? 'credit_card_statement' : 'bank_statement',
     accounts,
     notes,
-    confidence: ambiguous ? 'medium' : 'high',
+    confidence: ambiguous || conflicts ? 'medium' : 'high',
   });
 }

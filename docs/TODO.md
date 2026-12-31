@@ -59,11 +59,13 @@ Nothing.
 - [ ] **A gap of a penny or so can pass as rounding on an account you own under half of.** When your share of it is under
   half a penny, "Why your total changed" calls it `rounding`, with no warning. `health.ts` still checks the full balance.
 
-- [ ] **Rows recorded before `csv-10` keep the day their UTC stamp printed.** One late on 5 April in BST is in the wrong tax
-  year until its document is read again and the change accepted ([INGESTION.md](INGESTION.md), "The day of a timestamp").
-  Nothing lists them yet.
+- [ ] **Rows recorded before `csv-10` or `ofx-8` keep the day their stamp printed.** One late on 5 April in BST is in the wrong
+  tax year until its CSV is read again and the change accepted, or an OFX row's date is corrected by hand
+  ([INGESTION.md](INGESTION.md), "The day of a timestamp"). Nothing lists them yet.
 
-- [ ] **An OFX file's bracketed zone is not read** (`20260405233000[0:GMT]` is 5 April). Resume when: a bank's file has times.
+- [ ] **An OFX balance taken part way through a UK day counts that day's later payments as in it.** Only a stamp past the
+  UK's midnight is checked against them ([INGESTION.md](INGESTION.md), "The day of a timestamp"). Banks also stamp a
+  payment noon when they mean its day, so the times alone cannot settle it.
 
 ## Recently completed
 
@@ -71,6 +73,8 @@ Nothing.
   ([HOSTED_DEMO.md](HOSTED_DEMO.md), steps 1 and 2).
 - [x] 2026-12-31: a branch rebased over someone else's commit already on its remote can be pushed, and a commit on one
   remote is checked before it goes to another ([LEAK_GUARD.md](LEAK_GUARD.md), "What a push checks").
+- [x] 2026-12-31: an OFX file's times are dated by the UK's day, a QIF record with no end mark is never lost unseen, Enter saves
+  in every dialog, and a save that fails is announced ([INGESTION.md](INGESTION.md)).
 - [x] 2026-12-31: a CSV's UTC times are dated by the UK's day, pensions count as earned for a student loan, meters stay within
   their range, and three company tabs fit a 320px screen.
 - [x] 2026-12-31: every page and card says what it could not load and offers to try again, privacy mode's blur grows with
@@ -83,5 +87,3 @@ Nothing.
 - [x] 2026-12-31: the month review says "Taken from cash" when current accounts went down ([FORMULAS.md](FORMULAS.md) §18).
 - [x] 2026-12-31: CH-T16, each final-salary pension follows its scheme's own revaluation and increases, caps included
   (#222, [FORMULAS.md](FORMULAS.md) §23). RPI rules are not modelled.
-- [x] 2026-12-30: takeovers, demergers, capital and equalisation paid back and transfers between spouses are worked out
-  from what the owner records, and shown with splits on the Capital gains tab ([FORMULAS.md](FORMULAS.md) §24).

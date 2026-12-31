@@ -20,7 +20,7 @@ import { cn, plural } from '../lib/format';
 import { Pence } from './CompanyMoney';
 import { SalaryModelCard } from './CompanySalaryModel';
 import { PrivateText } from './Private';
-import { Button, Callout, Card, Checkbox, Dialog, EmptyState, failedToLoad, Field, Input, LoadState, Money, NumberInput, Segmented, Select, StaleNote, Stat, StatusBadge, tableClasses, TableScroll, Textarea, useToast } from './ui';
+import { Button, Callout, Card, Checkbox, Dialog, DialogForm, EmptyState, failedToLoad, Field, Input, LoadState, Money, NumberInput, Segmented, Select, StaleNote, Stat, StatusBadge, tableClasses, TableScroll, Textarea, useToast } from './ui';
 
 // ─── What could be declared today ───────────────────────────────────────────────────────────────────
 
@@ -187,6 +187,7 @@ export function dividendInput(f: DividendDraft, sums: DividendSplit): CompanyDiv
 const FIELDS = { declaredOn: 'Declared on', paidOn: 'Paid on', shareClass: 'Class of share', totalAmount: 'Dividend in all', ratePerShare: 'Dividend a share', name: 'Shareholder', shares: 'Shares held', amount: 'Shares held', sharesHeld: 'Shares held', directorName: 'Director in the chair', meetingLocation: 'Where the board met', note: 'Note for the minutes', transactionIds: 'What paid it', journalIds: 'What paid it' };
 
 function DividendDialog({ companyId, d, last, available, onClose }: { companyId: string; d?: DividendView; last?: DividendView | undefined; available: DividendsAvailable; onClose: () => void }) {
+  const form = useId();
   const toast = useToast();
   const figureId = useId();
   const [f, setF] = useState<DividendDraft>(() => draftOf(d, last));
@@ -218,13 +219,13 @@ function DividendDialog({ companyId, d, last, available, onClose }: { companyId:
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" saves loading={save.isPending} disabled={!ready} onClick={submit}>
+          <Button variant="primary" saves loading={save.isPending} disabled={!ready} type="submit" form={form}>
             {d ? 'Save' : 'Record dividend'}
           </Button>
         </>
       }
     >
-      <div className="flex flex-col gap-5">
+      <DialogForm id={form} onSave={submit} className="flex flex-col gap-5">
         <div className="grid gap-4 sm:grid-cols-3">
           <Field label="Declared on">
             <Input type="date" value={f.declaredOn} max={today()} onChange={(e) => set({ declaredOn: e.target.value })} />
@@ -341,7 +342,7 @@ function DividendDialog({ companyId, d, last, available, onClose }: { companyId:
             <PrivateText>{plainRefusal(save.error.message, FIELDS)}</PrivateText>
           </Callout>
         )}
-      </div>
+      </DialogForm>
     </Dialog>
   );
 }

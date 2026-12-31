@@ -26,7 +26,7 @@ export function KeepBooks({ companyId, companyName, onDone }: { companyId: strin
       <Button variant="primary" disabled={!inc} loading={keep.isPending} onClick={() => keep.mutate(undefined)}>
         Keep its books here
       </Button>
-      {keep.error && <span className="text-[12px] text-bad-ink">{keep.error.message}</span>}
+      {keep.error && <span role="alert" className="text-[12px] text-bad-ink">{keep.error.message}</span>}
     </div>
   );
 }

@@ -6,7 +6,9 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'vitest';
+import { BalanceEngine } from '../src/server/analytics/balances';
 import { findProfile, parseWithProfile, readCsvRows, suggestMapping } from '../src/server/ingest/csv';
+import { parseOfx } from '../src/server/ingest/ofx';
 import { fromMinor, sumMoney } from '../src/shared/money';
 import { sectionChecks } from '../src/shared/review';
 import type { AccountType, ImportRecord } from '../src/shared/schema';
@@ -48,7 +50,7 @@ describe('one export, however its bytes are written', () => {
     ['in UTF-16', (t) => Buffer.from(`\uFEFF${crlf(t)}`, 'utf16le')],
     ['in UTF-16, big endian', (t) => Buffer.from(`\uFEFF${crlf(t)}`, 'utf16le').swap16()],
   ];
-  const files = ['uk-exports/split-reversal.csv', 'uk-exports/lone-reversal.csv', 'uk-exports/status-column.csv', 'uk-exports/unread-rows.ofx', 'uk-exports/unread-rows.qif', 'uk-exports/unread-rows.txt', 'starling.csv', 'natwest.csv', 'statement.ofx', 'statement.qif'];
+  const files = ['uk-exports/split-reversal.csv', 'uk-exports/lone-reversal.csv', 'uk-exports/status-column.csv', 'uk-exports/unread-rows.ofx', 'uk-exports/unread-rows.qif', 'uk-exports/unread-rows.txt', 'uk-exports/zoned-midnight.ofx', 'uk-exports/missing-end.qif', 'starling.csv', 'natwest.csv', 'statement.ofx', 'statement.qif'];
 
   it.each(files)('%s is read the same with a byte order mark, CRLF or UTF-16', async (file) => {
     const text = fixture(file).replace(/\r\n/g, '\n').replace(/^\uFEFF/, '');
@@ -338,6 +340,21 @@ describe('rows that cannot be read', () => {
     expect(app!.store.transactions('everyday')).toEqual([]);
   });
 
+  it('a QIF record with no end mark is said, and the one after it is read, never lost inside it', async () => {
+    const r = await upload('missing-end.qif', exported('missing-end.qif'));
+    expect(rows(r)).toEqual([['2026-09-14', -600, 'EXAMPLE LETTINGS'], ['2026-09-15', -7, 'EXAMPLE GROCER']]);
+    expect(r.extraction.warnings).toEqual(['A row is not here, as it could not be read (record 1, with no end mark (^)): check the file.']);
+    expect((await app!.svc.commitReady()).committed).toEqual([]);
+  });
+
+  it('a QIF file with dates both ways round is read one way, and the others are said', async () => {
+    const r = await upload('mixed-dates.qif', exported('mixed-dates.qif'));
+    expect(rows(r)).toEqual([['2026-09-04', -2, 'EXAMPLE GROCER'], ['2026-09-13', -1, 'EXAMPLE CAFE'], ['2026-09-15', -4, 'EXAMPLE FLORIST']]);
+    expect(r.extraction.warnings).toEqual([expect.stringContaining('record 3, dated month first in a day-first file')]);
+    expect(r.draft!.notes).toContain('The file’s dates are day first, but one can only be month first: check the dates against the original.');
+    expect((await app!.svc.commitReady()).committed).toEqual([]);
+  });
+
   it('a CSV with a day that is none and an amount in words waits too', async () => {
     const r = await upload('bad.csv', csv('Date,Description,Amount,Balance', '31/02/2026,EXAMPLE CAFE,-1.00,99.00', '02/09/2026,EXAMPLE GROCER,ten,89.00', '03/09/2026,EXAMPLE CINEMA,-1.00,88.00'));
     expect(rows(r)).toEqual([['2026-09-03', -1, 'EXAMPLE CINEMA']]);
@@ -351,6 +368,64 @@ describe('rows that cannot be read', () => {
       ['clean.txt', exported('unread-rows.txt').replace('twenty', '-20.00')],
     ] as const;
     for (const [name, text] of clean) expect([name, (await upload(name, text)).extraction.warnings]).toEqual([name, []]);
+  });
+});
+
+describe('an OFX file whose times say their zone', () => {
+  const NEXT_YEAR = ['EXAMPLE TAXI', 'EXAMPLE DINER', 'EXAMPLE KIOSK'];
+
+  it('dates each payment by the UK’s day, on the right side of 5 April', async () => {
+    const r = await upload('zoned.ofx', exported('zoned-midnight.ofx'));
+    const all = section(r).transactions;
+    expect(all).toHaveLength(9);
+    expect(all.filter((t) => t.date === '2026-04-06').map((t) => t.description)).toEqual(NEXT_YEAR);
+    expect(all.filter((t) => t.date !== '2026-04-06').every((t) => t.date === '2026-04-05')).toBe(true);
+    // What the file printed is kept as it was, and its last second is still the end of its own day.
+    expect(all.find((t) => t.description === 'EXAMPLE TAXI')!.detail?.raw).toMatchObject({ DTPOSTED: '20260405233000[0:GMT]' });
+    expect([section(r).periodStart, section(r).periodEnd, section(r).balanceDate]).toEqual(['2026-04-01', '2026-04-06', '2026-04-06']);
+    expect(r.extraction.warnings).toEqual([]);
+  });
+
+  /** £99.00 at 00:59:59 on 6 April in the UK, with a £10 payment at each of these. */
+  const taken = (...at: string[]) =>
+    `OFXHEADER:100\n\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>GBP<BANKACCTFROM><ACCTID>00001234<ACCTTYPE>CHECKING</BANKACCTFROM><BANKTRANLIST>${at.map((d, i) => `<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>${d}<TRNAMT>-10.00<FITID>EX${i}<NAME>EXAMPLE CAFE ${i}</STMTTRN>`).join('')}</BANKTRANLIST><LEDGERBAL><BALAMT>99.00<DTASOF>20250405235959[0:GMT]</LEDGERBAL></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`;
+
+  it.each(['20250406120000[0:GMT]', '20250406', '20250410'])('counts a payment made after its balance was taken (%s)', async (at) => {
+    const r = await upload('balance.ofx', taken(at));
+    expect([section(r).balance, section(r).balanceDate]).toEqual([99, '2025-04-05']);
+    await app!.svc.commit(r.id);
+    expect(new BalanceEngine(app!.store).balanceOn('everyday', '2026-12-30')?.value).toBe(89);
+  });
+
+  it.each(['20250406120000[0:GMT]', '20250406'])('holds a file whose balance was taken between two payments of a day (the other: %s), and never records it', async (later) => {
+    const r = await upload('split.ofx', taken('20250405233000[0:GMT]', later));
+    expect(section(r).transactions.map((t) => [t.date, t.amount])).toEqual([['2025-04-06', -10], ['2025-04-06', -10]]);
+    expect(section(r).balance).toBeUndefined();
+    expect(r.extraction.warnings).toEqual([expect.stringContaining('The balance of £99.00 is not here')]);
+    expect(reasons(r)).toContain('warnings from reading the document');
+    // "Commit all ready" leaves it.
+    const all = await app!.svc.commitReady();
+    expect([all.committed, all.skipped.map((s) => s.id)]).toEqual([[], [r.id]]);
+    expect([app!.store.transactions('everyday'), app!.store.balances('everyday')]).toEqual([[], []]);
+    // Committed by you after a look, its payments go in and the balance still does not.
+    await app!.svc.commit(r.id);
+    expect(app!.store.transactions('everyday')).toHaveLength(2);
+    expect(app!.store.balances('everyday')).toEqual([]);
+  });
+
+  it('finds its rows when they were recorded on the day printed, before ofx-8', async () => {
+    await open();
+    await app!.store.addTransactions(
+      parseOfx(exported('zoned-midnight.ofx')).accounts[0]!.transactions.map((t, i) => ({
+        id: `tx_${String(i).padStart(16, '0')}`, accountId: 'everyday', currency: 'GBP', amount: t.amount, description: t.description, createdAt: '2026-04-10T09:00:00+01:00',
+        date: String(t.raw!.DTPOSTED).replace(/^(\d{4})(\d{2})(\d{2}).*$/, '$1-$2-$3'), raw: t.raw!, source: { importId: 'imp_20260410_090000_aaaa' },
+      })),
+      'test',
+    );
+    expect(app!.store.transactions('everyday').every((t) => t.date <= '2026-04-06')).toBe(true);
+    expect(app!.store.transactions('everyday').find((t) => t.description === 'EXAMPLE TAXI')!.date).toBe('2026-04-05');
+    const again = await upload('zoned again.ofx', exported('zoned-midnight.ofx'));
+    expect(section(again).transactions.map((t) => t.status)).toEqual(Array(9).fill('duplicate'));
   });
 });
 

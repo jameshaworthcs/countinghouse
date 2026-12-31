@@ -2,7 +2,7 @@
 // nothing, and ask for nothing, without earmarks.json.
 
 import { HandCoins, Plus, Trash2, TriangleAlert } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { EarmarkFigures, EarmarksResponse } from '../../shared/api';
 import type { EarmarkEffect, Transaction } from '../../shared/schema';
@@ -12,7 +12,7 @@ import { BY_WORDS, EFFECT_WORDS } from '../lib/earmarks';
 import { subMoney, sumMoney } from '../../shared/money';
 import { cn, formatDate, money } from '../lib/format';
 import { doerHeld, useDoer } from '../lib/models';
-import { Button, Card, Dialog, ErrorNote, failedToLoad, Field, IconButton, Input, LoadState, Money, NumberInput, Select, StaleNote, Switch, useToast } from './ui';
+import { Button, Card, Dialog, DialogForm, ErrorNote, failedToLoad, Field, IconButton, Input, LoadState, Money, NumberInput, Select, StaleNote, Switch, useToast } from './ui';
 
 /** Which effects a payment in or out can have (as the server checks). */
 const EFFECTS_IN: EarmarkEffect[] = ['source', 'from-pot', 'own-back', 'use', 'own'];
@@ -39,6 +39,7 @@ export function DecisionDialog({ payment, onClose }: { payment: DecidePayment | 
 }
 
 function DecisionForm({ payment, onClose }: { payment: DecidePayment; onClose: () => void }) {
+  const form = useId();
   const { accountName } = useAppData();
   const toast = useToast();
   const [parts, setParts] = useState(payment.parts);
@@ -92,13 +93,13 @@ function DecisionForm({ payment, onClose }: { payment: DecidePayment; onClose: (
               Take my decision away
             </Button>
           )}
-          <Button variant="primary" saves disabled={invalid} loading={save.isPending} onClick={() => save.mutate(body)}>
+          <Button variant="primary" saves disabled={invalid} loading={save.isPending} type="submit" form={form}>
             Decide
           </Button>
         </>
       }
     >
-      <div className="grid gap-4 text-sm">
+      <DialogForm id={form} onSave={() => save.mutate(body)} className="grid gap-4 text-sm">
         <div className="rounded-lg border border-line bg-panel-2 px-3 py-2">
           <div className="sensitive text-ink">{payment.description}</div>
           <div className="text-ink-3">
@@ -148,9 +149,9 @@ function DecisionForm({ payment, onClose }: { payment: DecidePayment; onClose: (
             )}
           </div>
         )}
-        {previewError && <p className="text-bad-ink">{previewError}</p>}
+        {previewError && <p role="alert" className="text-bad-ink">{previewError}</p>}
         {save.error && <ErrorNote error={save.error} />}
-      </div>
+      </DialogForm>
     </Dialog>
   );
 }

@@ -83,7 +83,7 @@ export function SuggestCategories() {
               : `Last run: nothing it was sure enough of, from ${last.asked ?? 0} descriptions${last.stopped ? ` (stopped early: ${last.stopped})` : ''}.`}
         </div>
       )}
-      {start.error && <div className="mt-1 text-[13px] text-bad-ink">{start.error.message}</div>}
+      {start.error && <div role="alert" className="mt-1 text-[13px] text-bad-ink">{start.error.message}</div>}
     </Callout>
   );
 }
@@ -284,7 +284,7 @@ function PersonCard({ group, saved }: { group: PersonGroup; saved: Person[] }) {
               It is a person
             </Button>
           </div>
-          {asPayee.error && <div className="mt-2 text-[12px] text-bad-ink">{asPayee.error.message}</div>}
+          {asPayee.error && <div role="alert" className="mt-2 text-[12px] text-bad-ink">{asPayee.error.message}</div>}
         </div>
       ) : (
         <>
@@ -386,7 +386,7 @@ function PersonCard({ group, saved }: { group: PersonGroup; saved: Person[] }) {
               </Button>
             )}
           </div>
-          {confirm.error && <div className="px-5 pb-3 text-[12px] text-bad-ink">{confirm.error.message}</div>}
+          {confirm.error && <div role="alert" className="px-5 pb-3 text-[12px] text-bad-ink">{confirm.error.message}</div>}
         </>
       )}
     </Card>
@@ -537,7 +537,7 @@ function RuleCard({ rule }: { rule: RuleSuggestion }) {
             </Button>
           </div>
         )}
-        {make.error && <div className="mt-2 text-[12px] text-bad-ink">{make.error.message}</div>}
+        {make.error && <div role="alert" className="mt-2 text-[12px] text-bad-ink">{make.error.message}</div>}
       </div>
     </Card>
   );
@@ -585,7 +585,7 @@ function MarkForCompany({ ids, direction }: { ids: string[]; direction: 'in' | '
       <Button size="sm" disabled={!mark} loading={save.isPending} onClick={() => save.mutate(undefined)}>
         Mark {ids.length}
       </Button>
-      {save.error && <span className="text-[12px] text-bad-ink">{save.error.message}</span>}
+      {save.error && <span role="alert" className="text-[12px] text-bad-ink">{save.error.message}</span>}
     </div>
   );
 }
@@ -655,7 +655,7 @@ function PayeeRow({ group }: { group: PayeeGroup }) {
         </Button>
       </div>
       <MarkForCompany ids={group.ids} direction={group.direction} />
-      {save.error && <div className="mt-2 pl-[1.375rem] text-[12px] text-bad-ink">{save.error.message}</div>}
+      {save.error && <div role="alert" className="mt-2 pl-[1.375rem] text-[12px] text-bad-ink">{save.error.message}</div>}
     </li>
   );
 }
@@ -744,7 +744,7 @@ function GuessRow({ group }: { group: GuessGroup }) {
         </Button>
       </div>
       <MarkForCompany ids={group.ids} direction={group.direction} />
-      {save.error && <div className="mt-2 pl-[1.375rem] text-[12px] text-bad-ink">{save.error.message}</div>}
+      {save.error && <div role="alert" className="mt-2 pl-[1.375rem] text-[12px] text-bad-ink">{save.error.message}</div>}
     </li>
   );
 }

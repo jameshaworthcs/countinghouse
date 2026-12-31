@@ -2,7 +2,7 @@
 // editor (docs/FORMULAS.md §16). The full card is on Projections; a short one on the Overview.
 
 import { Flag, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router';
 import { ACCOUNT_TYPE_META, slugify } from '../../shared/accounts';
 import type { GoalProgress, GoalsResponse } from '../../shared/api';
@@ -15,7 +15,7 @@ import { useAppData } from '../lib/data';
 import { cn, formatDate, money, pct } from '../lib/format';
 import { useMeterValue } from './charts/bars';
 import { PrivateText, usePrivateTitle } from './Private';
-import { AmountInput, Button, Callout, Card, Checkbox, Dialog, EmptyState, failedToLoad, Field, Input, LoadState, Money, Select, StaleNote, StatusBadge, Textarea, useToast } from './ui';
+import { AmountInput, Button, Callout, Card, Checkbox, Dialog, DialogForm, EmptyState, failedToLoad, Field, Input, LoadState, Money, Select, StaleNote, StatusBadge, Textarea, useToast } from './ui';
 
 const KIND_LABEL: Record<(typeof GOAL_KINDS)[number], string> = { savings: 'Savings', 'emergency-fund': 'Emergency fund', 'home-deposit': 'Home deposit' };
 const STATUS: Record<GoalProgress['status'], { tone: 'good' | 'warn' | 'info' | 'pending'; label: string } | null> = {
@@ -145,6 +145,7 @@ export function GoalAccounts({ accounts, named, onChange }: { accounts: Account[
 }
 
 function GoalEditor({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const form = useId();
   const { data } = useAppData();
   const toast = useToast();
   const [rows, setRows] = useState<Draft[]>([]);
@@ -189,13 +190,13 @@ function GoalEditor({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
       footer={
         <>
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="primary" loading={save.isPending} disabled={invalid} onClick={() => save.mutate(undefined)}>
+          <Button variant="primary" loading={save.isPending} disabled={invalid} type="submit" form={form}>
             Save
           </Button>
         </>
       }
     >
-      <div className="flex flex-col gap-4">
+      <DialogForm id={form} onSave={() => save.mutate(undefined)} className="flex flex-col gap-4">
         {rows.length === 0 && <p className="text-[13px] text-ink-3">No goals yet.</p>}
         {rows.map((r, i) => (
           <div key={r.id} className="rounded-lg border border-line p-3">
@@ -213,7 +214,7 @@ function GoalEditor({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
                 </Select>
               </Field>
               <div className="flex items-end">
-                <button className="rounded p-2 text-ink-3 hover:bg-panel-2" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label="Remove goal">
+                <button type="button" className="rounded p-2 text-ink-3 hover:bg-panel-2" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label="Remove goal">
                   <Trash2 className="size-4" />
                 </button>
               </div>
@@ -252,7 +253,7 @@ function GoalEditor({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
           </Button>
         </div>
         {save.error && <Callout tone="bad">{save.error.message}</Callout>}
-      </div>
+      </DialogForm>
     </Dialog>
   );
 }

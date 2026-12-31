@@ -76,7 +76,7 @@ export function LinkLine({ importId, row, view, onChanged }: { importId: string;
       {(!row.include || (view.kind === 'pending' && view.included === false)) && (
         <span className="text-warn-ink">{!row.include ? 'This row is not ticked' : 'The other row is not ticked'}: nothing is linked unless both are recorded.</span>
       )}
-      {unlink.error && <span className="text-bad-ink">{unlink.error.message}</span>}
+      {unlink.error && <span role="alert" className="text-bad-ink">{unlink.error.message}</span>}
     </div>
   );
 }

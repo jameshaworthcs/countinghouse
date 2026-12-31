@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { findProfile, parseWithProfile, readCsvRows, suggestMapping } from '../src/server/ingest/csv';
 import { candidateOf, classifyDuplicates, tradePartOf } from '../src/server/ingest/dedup';
 import { buildDraft } from '../src/server/ingest/draft';
+import { parseOfx } from '../src/server/ingest/ofx';
 import { compareRows } from '../src/server/ingest/reread';
 import { sameTrade } from '../src/server/ingest/split-trades';
 import { inUkTime } from '../src/server/ingest/uk-time';
@@ -85,6 +86,39 @@ describe('the day of a timestamp with a zone', () => {
     const { profile, rows } = read(`${T212}\nMarket buy,2026-01-15 23:30:00,GB00EXAMPLE1,EXA,Example plc,EOF1,1,10,GBP,1,10.00,GBP\nDeposit,2026-04-05 23:30:00,,,,dep-1,,,,,100.00,GBP\n`);
     expect(profile).toMatchObject({ id: 'trading-212', timeZone: 'UTC' });
     expect(rows.map((r) => [r.date, r.time])).toEqual([['2026-01-15', '23:30:00'], ['2026-04-06', '00:30:00']]);
+  });
+
+  it.each([
+    ['20260405233000[0:GMT]', '2026-04-06', '2026/27'],
+    ['20260405233000.000[0:GMT]', '2026-04-06', '2026/27'],
+    ['202604052330[0]', '2026-04-06', '2026/27'],
+    ['20260115233000[0:GMT]', '2026-01-15', '2025/26'],
+    ['20260405175959[-5:EST]', '2026-04-05', '2025/26'],
+    ['20260405180000[-5:EST]', '2026-04-06', '2026/27'],
+    ['20260406042959[5.5:IST]', '2026-04-05', '2025/26'],
+    ['20260406043000[+5.5:IST]', '2026-04-06', '2026/27'],
+    // The minutes themselves after the point: no zone is 5.3 hours out.
+    ['20260406042959[+5.30:IST]', '2026-04-05', '2025/26'],
+    ['20260406043000[+5.30:IST]', '2026-04-06', '2026/27'],
+    ['20260405193000[-3.5:NST]', '2026-04-06', '2026/27'],
+    // A midnight is how a date alone is written, wherever it is from.
+    ['20260406000000[5.5:IST]', '2026-04-06', '2026/27'],
+    ['20260405000000.000[-5:EST]', '2026-04-05', '2025/26'],
+    // A space before the zone changes neither.
+    ['20260405000000 [0:GMT]', '2026-04-05', '2025/26'],
+    ['20260405233000 [0:GMT]', '2026-04-06', '2026/27'],
+    // No zone, or none there is: the day written.
+    ['20260405', '2026-04-05', '2025/26'],
+    ['20260405233000', '2026-04-05', '2025/26'],
+    ['20260405233000[99:XXX]', '2026-04-05', '2025/26'],
+    ['20260405233000[GMT]', '2026-04-05', '2025/26'],
+  ])('OFX’s %s is %s, in %s', (stamp, day, year) => {
+    const row = parseOfx(`<OFX><STMTRS><BANKTRANLIST><STMTTRN><DTPOSTED>${stamp}<TRNAMT>-1.00</STMTTRN></BANKTRANLIST></STMTRS></OFX>`).accounts[0]!.transactions[0]!;
+    expect([row.date, taxYearOf(row.date).label]).toEqual([day, year]);
+    expect(row.raw).toMatchObject({ DTPOSTED: stamp });
+    // Recorded on the day printed or on the UK's, it is compared on the UK's.
+    const printed = `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}`;
+    for (const date of [printed, day]) expect(inUkTime({ date, raw: { DTPOSTED: stamp, DTUSER: '20260401101500[0:GMT]' } }).row.date).toBe(day);
   });
 
   it('is no day when there is none', () => {

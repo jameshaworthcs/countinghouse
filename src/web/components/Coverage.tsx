@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Link } from 'react-router';
 import type { CoverageGapView, CoverageResponse, DataHealthResponse } from '../../shared/api';
 import { confirmableTo, settledStretches, settledThrough } from '../../shared/coverage';
@@ -7,7 +7,7 @@ import type { BalanceEvidence } from '../../shared/schema';
 import { api, useApiMutation } from '../lib/api';
 import { cn, formatMonth, money, plural } from '../lib/format';
 import { PrivateText } from './Private';
-import { Button, Card, Dialog, Field, Input, StatusBadge, useToast, TableScroll } from './ui';
+import { Button, Card, Dialog, DialogForm, Field, Input, StatusBadge, useToast, TableScroll } from './ui';
 
 /** Sequential shade for the share of a month's days that have data. */
 const shade = (f: number) => (f <= 0 ? 'var(--panel-2)' : f < 0.5 ? 'var(--seq-2)' : f < 0.9 ? 'var(--seq-4)' : 'var(--seq-6)');
@@ -168,6 +168,7 @@ export function CoverageGaps({
     },
     onError: (e) => toast({ tone: 'bad', text: e.message }),
   });
+  const form = useId();
   const confirmAsked = () => {
     if (!asking) return;
     const why = note.trim();
@@ -310,13 +311,13 @@ export function CoverageGaps({
               <Button variant="ghost" onClick={() => setAsking(null)}>
                 Cancel
               </Button>
-              <Button variant="primary" loading={confirm.isPending} onClick={confirmAsked}>
+              <Button variant="primary" loading={confirm.isPending} type="submit" form={form}>
                 Confirm
               </Button>
             </>
           }
         >
-          <div className="flex flex-col gap-3 text-[13px]">
+          <DialogForm id={form} onSave={confirmAsked} className="flex flex-col gap-3 text-[13px]">
             <p className="text-ink-2">
               <StretchText g={asking.g} />
             </p>
@@ -329,15 +330,12 @@ export function CoverageGaps({
               <Input
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') confirmAsked();
-                }}
                 maxLength={500}
                 placeholder={asking.g.noData ? 'e.g. No statements: it paid next to no interest' : 'e.g. Not used in those weeks'}
                 autoFocus
               />
             </Field>
-          </div>
+          </DialogForm>
         </Dialog>
       )}
     </>

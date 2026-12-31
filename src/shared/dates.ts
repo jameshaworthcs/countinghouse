@@ -206,8 +206,31 @@ export interface ZonedDateTime {
   uk: { date: ISODate; time: string };
 }
 
-/** A timestamp that says its zone (Z, UTC or a numeric offset), as written and in the UK. Null for any other: its day is the one written. */
+/** OFX's date and time, with the hours its zone is from UTC in brackets: "20260405233000.000[-5:EST]", "20260405233000[5.5:IST]". */
+const OFX_STAMP = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?(?:\.\d+)?\s*\[\s*([+-]?)(\d{1,2})(?:\.(\d{1,2}))?\s*(?::[^\]]*)?\]$/;
+
+/** The minutes after an offset's point. They are a fraction of an hour (".5", ".75"); a file that writes the minutes (".30", ".45") is told apart as no zone is on such a fraction. */
+function offsetMinutes(fraction: string | undefined): number {
+  if (!fraction) return 0;
+  const part = Number(`0.${fraction}`) * 60;
+  return Number.isInteger(part) && part % 15 === 0 ? part : Number(fraction.padEnd(2, '0'));
+}
+
+/** An OFX timestamp with its zone, as `zonedDateTime` gives it. Null at midnight: that is how a date alone is written. */
+function ofxDateTime(s: string): ZonedDateTime | null {
+  const m = OFX_STAMP.exec(s);
+  if (!m) return null;
+  const [, y, mo, d, h, min, sec, sign, hours, fraction] = m;
+  if (/^0+$/.test(`${h}${min}${sec ?? ''}`)) return null;
+  const [date, time] = [`${y}-${mo}-${d}`, `${h}:${min}${sec ? `:${sec}` : ''}`];
+  const uk = ukDateTimeOfUtc(`${date}T${time}${sign || '+'}${hours!.padStart(2, '0')}:${String(offsetMinutes(fraction)).padStart(2, '0')}`);
+  return uk ? { printed: { date, time }, uk } : null;
+}
+
+/** A timestamp that says its zone (Z, UTC, a numeric offset or OFX's in brackets), as written and in the UK. Null for any other: its day is the one written. */
 export function zonedDateTime(input: string | null | undefined, order: DateOrder = 'auto', opts: { pivotYear?: number; defaultYear?: number } = {}): ZonedDateTime | null {
+  const ofx = ofxDateTime((input ?? '').trim());
+  if (ofx) return ofx;
   const m = ZONED.exec((input ?? '').replace(/\u00a0/g, ' ').trim());
   const date = m && parseFlexibleDate(m[1], order, opts);
   const uk = date && ukDateTimeOfUtc(`${date}T${m[2]}${m[3]}`);
@@ -223,7 +246,8 @@ export function zonedDateTime(input: string | null | undefined, order: DateOrder
  * "Fri 26 Sep 2026", "26th September 2026". Returns null if nothing sensible is found.
  *
  * A timestamp that says its zone gives the UK's day at that moment: 2026-04-05T23:30:00Z is 00:30 on
- * 6 April in BST, in the next tax year. One with no zone gives the day written.
+ * 6 April in BST, in the next tax year, and so does OFX's 20260405233000[0:GMT]. One with no zone gives the
+ * day written, as does OFX's midnight, which stands for a date alone.
  */
 export function parseFlexibleDate(
   input: string | null | undefined,
@@ -241,8 +265,8 @@ export function parseFlexibleDate(
   let m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/.exec(s);
   if (m) return makeDate(+m[1]!, +m[2]!, +m[3]!);
 
-  // Compact: 20260926 (OFX, optionally followed by time and timezone).
-  m = /^(\d{4})(\d{2})(\d{2})(?:\d{0,6}(?:\.\d+)?(?:\[.*\])?)?$/.exec(s);
+  // Compact: 20260926 (OFX, optionally followed by a time; one with a zone was read above, unless it is midnight or damaged).
+  m = /^(\d{4})(\d{2})(\d{2})(?:\d{0,6}(?:\.\d+)?(?:\s*\[.*\])?)?$/.exec(s);
   if (m) return makeDate(+m[1]!, +m[2]!, +m[3]!);
 
   // Strip weekday names and ordinal suffixes: "Fri 26th Sep 2026" -> "26 Sep 2026".

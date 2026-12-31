@@ -15,7 +15,7 @@ import type { BooksCoding, BooksLine, Journal, JournalInput, JournalLine, Rule, 
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn, matchWords } from '../lib/format';
 import { usePrefs } from '../lib/prefs';
-import { Badge, Button, Callout, Card, Checkbox, Dialog, EmptyState, ErrorNote, failedToLoad, Field, Input, LoadState, Money, NumberFields, NumberInput, Select, StaleNote, StatusBadge, tableClasses, TableScroll, Textarea, useToast } from './ui';
+import { Badge, Button, Callout, Card, Checkbox, Dialog, DialogForm, EmptyState, ErrorNote, failedToLoad, Field, Input, LoadState, Money, NumberFields, NumberInput, Select, StaleNote, StatusBadge, tableClasses, TableScroll, Textarea, useToast } from './ui';
 import { CHECK_TITLES, checkLine } from './CompanyChecks';
 import { PrivateText, PublicFigure } from './Private';
 
@@ -304,6 +304,7 @@ function AssetFields({ d, set, assetClass }: { d: Pick<LineDraft, 'months' | 'di
 
 /** The coding editor: one ledger, or a split across lines that add up to the row. */
 function CodingDialog({ companyId, row, vat, assets, onClose }: { companyId: string; row: BooksRowView; vat: CompanyCodingResponse['vat']; assets: CompanyCodingResponse['assets']; onClose: () => void }) {
+  const form = useId();
   const toast = useToast();
   const b = row.books;
   const [lines, setLines] = useState<LineDraft[]>(
@@ -348,13 +349,13 @@ function CodingDialog({ companyId, row, vat, assets, onClose }: { companyId: str
               Leave it uncoded
             </Button>
           )}
-          <Button variant="primary" saves loading={save.isPending} disabled={lines.some((l) => !l.ledger) || (split && (left !== 0 || lines.some((l) => !toMinor(l.amount ?? 0))))} onClick={() => save.mutate({ body: books() })}>
+          <Button variant="primary" saves loading={save.isPending} disabled={lines.some((l) => !l.ledger) || (split && (left !== 0 || lines.some((l) => !toMinor(l.amount ?? 0))))} type="submit" form={form}>
             Save
           </Button>
         </div>
       }
     >
-      <div className="flex flex-col gap-4">
+      <DialogForm id={form} onSave={() => save.mutate({ body: books() })} className="flex flex-col gap-4">
         {lines.map((l, i) => (
           <div key={i} className={cn(split && 'rounded-lg border border-line p-3')}>
             {split && (
@@ -393,7 +394,7 @@ function CodingDialog({ companyId, row, vat, assets, onClose }: { companyId: str
           </div>
         )}
         {save.error && <ErrorNote error={save.error} />}
-      </div>
+      </DialogForm>
     </Dialog>
   );
 }
@@ -683,6 +684,7 @@ function CorrectsFields({ periods, date, lockedThrough, forPeriodId, reason, onP
  * dated in the period the error was found and naming the earlier one it corrects.
  */
 function JournalDialog({ companyId, accounts, assets, periods, lockedThrough, initial, corrects = false, onClose }: { companyId: string; accounts: CompanyCodingResponse['accounts']; assets: CompanyCodingResponse['assets']; periods: readonly BooksPeriod[]; lockedThrough: string | undefined; initial?: Journal; corrects?: boolean; onClose: () => void }) {
+  const form = useId();
   const toast = useToast();
   const [date, setDate] = useState(initial?.date ?? today());
   const [memo, setMemo] = useState(initial?.memo ?? '');
@@ -729,12 +731,12 @@ function JournalDialog({ companyId, accounts, assets, periods, lockedThrough, in
           : 'An entry in the company’s books that is not a payment: shares issued at incorporation, a month’s pay and its PAYE, a dividend declared, a fixed asset brought in at its carrying amount. Debits are positive and credits negative; the lines add up to nothing.'
       }
       footer={
-        <Button variant="primary" saves disabled={!ready} loading={save.isPending} onClick={() => save.mutate(journal())}>
+        <Button variant="primary" saves disabled={!ready} loading={save.isPending} type="submit" form={form}>
           Save
         </Button>
       }
     >
-      <div className="flex flex-col gap-3">
+      <DialogForm id={form} onSave={() => save.mutate(journal())} className="flex flex-col gap-3">
         <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
           <Field label="Date" error={locked ? `Locked through ${formatDate(lockedThrough!)}` : undefined}>
             <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
@@ -780,7 +782,7 @@ function JournalDialog({ companyId, accounts, assets, periods, lockedThrough, in
           <span className={total ? 'text-warn-ink' : 'text-good-ink'}>{total ? <>Out by <span className="sensitive">{minorText(total)}</span></> : 'The lines add up to nothing.'}</span>
         </div>
         {save.error && <ErrorNote error={save.error} />}
-      </div>
+      </DialogForm>
     </Dialog>
   );
 }

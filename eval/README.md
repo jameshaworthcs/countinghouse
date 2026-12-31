@@ -43,7 +43,8 @@ broker's cash in dollars and euros, and four quarterly savings statements follow
 Each is written once, as the lines of its pages with the reading a right reader gives. `tests/uk-documents.test.ts`
 takes the same documents from upload to what is recorded, with no model: the P60, P45 and SA302 are read by rule,
 and the rest are given that reading. `tests/uk-exports.test.ts` does the same for awkward CSV, OFX, QIF and Santander
-exports (`tests/fixtures/uk-exports/`). Both run in `npm run check`.
+exports (`tests/fixtures/uk-exports/`), among them OFX times either side of the UK's midnight on 5 April, a QIF record
+with no end mark and a QIF file with dates both ways round. Both run in `npm run check`.
 
 ## What it runs
 
