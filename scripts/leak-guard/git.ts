@@ -167,6 +167,29 @@ export function revList(root: string, args: string[]): string[] {
     .filter(Boolean);
 }
 
+/** A repository's address, with GitHub's ways of writing one (HTTPS to fetch, SSH to push) as the same. */
+function address(url: string): string {
+  const github = /^(?:(?:https|ssh):\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:)(.+?)(?:\.git)?\/?$/i.exec(url);
+  return github ? `github.com/${github[1]!.toLowerCase()}` : url;
+}
+
+/**
+ * What this clone knows a push's remote to have, as `rev-list --not` arguments: that remote's own
+ * tracking refs, never another's, as a commit on one remote is still new to a second. None for a URL,
+ * nor for a remote that pushes anywhere but where it fetches from: its refs say nothing of that place.
+ */
+export function trackedOn(root: string, remote: string | undefined): string[] {
+  const lines = (args: string[]) => (tryGit(root, args) ?? '').split('\n').filter(Boolean);
+  const remotes = lines(['remote']);
+  // Git refuses a name with a wildcard, but one written into its config by hand would match other remotes' refs.
+  if (!remote || !remotes.includes(remote) || /[*?[\]\\]/.test(remote)) return [];
+  const [from] = lines(['remote', 'get-url', remote]);
+  const to = lines(['remote', 'get-url', '--push', '--all', remote]);
+  if (!from || !to.length || to.some((url) => address(url) !== address(from))) return [];
+  // A remote named "origin/two" keeps its refs under origin's.
+  return [...remotes.filter((r) => r.startsWith(`${remote}/`)).map((r) => `--exclude=${r}/*`), `--remotes=${remote}`];
+}
+
 export interface TreeFile {
   path: string;
   blob: string;

@@ -67,6 +67,8 @@ Updated: 2026-12-31
 
 ## Recently completed
 
+- [x] 2026-12-31: a branch rebased over someone else's commit already on its remote can be pushed, and a commit on one
+  remote is checked before it goes to another ([LEAK_GUARD.md](LEAK_GUARD.md), "What a push checks").
 - [x] 2026-12-31: a CSV's UTC times are dated by the UK's day, pensions count as earned for a student loan, meters stay within
   their range, and three company tabs fit a 320px screen.
 - [x] 2026-12-31: every page and card says what it could not load and offers to try again, privacy mode's blur grows with
@@ -84,4 +86,3 @@ Updated: 2026-12-31
 - [x] 2026-12-30: CH-T15, Self Assessment and Tax documents name overlapping rent, self-employment income,
   benefits in kind and Gift Aid figures to check, including annual statements issued later. Separate lines
   for the same period on one form count without a warning ([FORMULAS.md](FORMULAS.md) §11).
-- [x] 2026-12-30: CH-T17, an equal refund with no bank id is matched to its own record, not offered again.

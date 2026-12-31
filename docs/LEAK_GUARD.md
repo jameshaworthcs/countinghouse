@@ -109,7 +109,7 @@ only within 24 characters after "ending", "last 4", `**`, `xx`, `•`, "account"
 | `--staged` | Added lines and new files in the index (the pre-commit hook) |
 | `--commit-msg <file>` | A commit message (the commit-msg hook) |
 | `--range <a>..<b>` | Each commit's message, its author's and committer's email (they must be yours, or GitHub's own on commits it makes: a merge on the website, Dependabot's updates), the lines it adds and its new files |
-| `--pre-push <remote>` | The same, for what git is about to push (the pre-push hook; for a new branch, every commit on no remote) |
+| `--pre-push <remote>` | The same, for what git is about to push (the pre-push hook): the commits its remote does not have yet, as far as this clone knows ([below](#what-a-push-checks)) |
 | `--tree [<rev>]` | Every file at a revision |
 | `--worktree` | Every file as it is on disk, tracked or new (ignored files are left out) |
 | `--history` | Every file version and every message reachable from a branch, a tag or a remote: what can be published. Other refs (a stash, a tool's checkpoints) stay on the machine, and the pre-push hook checks anything leaving it. `--json` adds each finding's line key (sha256 of the line) |
@@ -126,6 +126,20 @@ findings, 2 error. For `--claude-hook`, 2 blocks the write; a guard that cannot 
 `data/meta.json` is tracked), they are left out of every scan, and a commit that changes nothing
 else (the app's own data commits) is not scanned at all. Anywhere else, adding a file under them is
 itself a finding.
+
+### What a push checks
+
+Every commit being pushed is checked, except those the remote being pushed to already has: the branch's old
+tip there, as git reports it, and what that remote's own tracking refs (`refs/remotes/<remote>/`) hold. So a
+branch can be rebased over someone else's commit already on `origin/main`, while a new or rewritten commit
+is always checked.
+
+- **Another remote's refs never count.** A commit on `origin` is checked before it goes to `backup`.
+- **Some pushes leave out the old tip alone:** one to a URL, and one to a remote whose push address is
+  another repository than it fetches from. HTTPS and SSH addresses of one GitHub repository are the same.
+- **Tracking refs are as of your last fetch.** If a push stops on commits its remote has, `git fetch <remote>`
+  first. On a fork, bring its `main` up to date and fetch it before you push a branch made from the original's.
+  After pointing a remote at another repository, run `git fetch --prune <remote>`, or the old one's refs still count.
 
 ## Hooks
 
