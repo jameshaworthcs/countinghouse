@@ -155,7 +155,7 @@ function TaskRow({
         )}
         {tested !== 'passed' && <Badge>{tested === 'older' ? 'Not tested on this prompt' : 'Not tested'}</Badge>}
       </div>
-      <div className="mt-0.5 text-[12.5px] text-ink-3">
+      <div className="mt-0.5 text-[13px] text-ink-3">
         {def.description} Needs: {def.needs.map((n) => NEED_NAMES[n] ?? n).join(', ')}.
       </div>
       {modelled && <TestedLine task={task} engine={c.engine} model={c.model} prompt={prompt} />}
@@ -183,7 +183,7 @@ function TaskRow({
         </Callout>
       )}
       {locked ? (
-        <div className="mt-2 text-[12.5px] text-ink-3">
+        <div className="mt-2 text-[13px] text-ink-3">
           {active?.label ?? STATIC_ENGINE_NAMES[c.engine] ?? c.engine}, {c.model}
           {reasoningMode === 'effort' ? `, effort ${c.effort}` : ''}.
         </div>
@@ -380,7 +380,7 @@ export function ModelsCard({ s, setS, sys }: { s: Settings; setS: (s: Settings) 
   return (
     <Card
       title="Models"
-      description="Which provider and model does each piece of work. Local models run on this machine, so nothing they read leaves it. External providers are faster and may offer tools, and only receive personal data when you allow their destination below."
+      description="Local models keep data on this machine. External providers receive personal data only after you approve their destination."
     >
       <ul className="mb-3 flex flex-col gap-2">
         {providers.map((p) => {

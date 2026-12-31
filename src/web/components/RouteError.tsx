@@ -87,7 +87,7 @@ export function RouteError() {
           </Button>
         </div>
         {detail && (
-          <details className="mt-5 text-[12.5px] text-ink-3">
+          <details className="mt-5 text-[13px] text-ink-3">
             <summary className="cursor-pointer select-none">Technical details</summary>
             <p className="mt-2 break-words font-mono">{detail}</p>
           </details>

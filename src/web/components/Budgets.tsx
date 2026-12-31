@@ -100,7 +100,7 @@ function BudgetEditor({ open, onOpenChange, suggestions }: { open: boolean; onOp
       onOpenChange={onOpenChange}
       wide
       title="Budgets"
-      description="A monthly amount for all spending, a group or a category. A group’s budget covers every category in it. Unspent money does not carry over."
+      description="Group budgets cover all their categories. Unspent money does not carry over."
       footer={
         <>
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>

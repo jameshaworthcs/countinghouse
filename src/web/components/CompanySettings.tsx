@@ -30,7 +30,7 @@ const DAYS_IN = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 function PeriodsField({ label, hint, value, onChange }: { label: string; hint: ReactNode; value: { start: string; end: string }[]; onChange: (v: { start: string; end: string }[]) => void }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="text-[12.5px] font-medium text-ink-2">{label}</span>
+      <span className="text-[13px] font-medium text-ink-2">{label}</span>
       {value.map((p, i) => (
         <div key={i} className="flex flex-wrap items-center gap-2">
           <Input type="date" aria-label={`${label}: first day`} value={p.start} onChange={(e) => onChange(value.map((x, j) => (j === i ? { ...x, start: e.target.value } : x)))} className="w-40" />
@@ -55,7 +55,7 @@ type Policy = NonNullable<CompanyBooksSetup['policies']>[number];
 function PoliciesField({ value, onChange, convention, onConvention }: { value: Policy[]; onChange: (v: Policy[]) => void; convention: CompanyBooksSetup['depreciationMonths']; onConvention: (v: CompanyBooksSetup['depreciationMonths']) => void }) {
   return (
     <div className="flex flex-col gap-1.5 border-t border-line pt-4">
-      <span className="text-[12.5px] font-medium text-ink-2">Depreciation policies</span>
+      <span className="text-[13px] font-medium text-ink-2">Depreciation policies</span>
       {value.map((p, i) => (
         <div key={i} className="flex flex-wrap items-center gap-2">
           <Select aria-label="Class of asset" value={p.class} onChange={(e) => onChange(value.map((x, j) => (j === i ? { ...x, class: e.target.value as Policy['class'] } : x)))} className="w-56">
@@ -66,7 +66,7 @@ function PoliciesField({ value, onChange, convention, onConvention }: { value: P
             ))}
           </Select>
           <NumberInput aria-label="Life in months" value={p.months || undefined} onValue={(v) => onChange(value.map((x, j) => (j === i ? { ...x, months: v === undefined ? 0 : Math.max(0, Math.round(v)) } : x)))} className="w-24 tabular" />
-          <span className="text-[12.5px] text-ink-3">months, from</span>
+          <span className="text-[13px] text-ink-3">months, from</span>
           <Input type="date" aria-label="From (empty: from the start)" value={p.effectiveFrom ?? ''} onChange={(e) => onChange(value.map((x, j) => (j === i ? { class: x.class, months: x.months, ...(e.target.value ? { effectiveFrom: e.target.value } : {}) } : x)))} className="w-40" />
           <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} aria-label="Take it away" onClick={() => onChange(value.filter((_, j) => j !== i))} />
         </div>
@@ -182,7 +182,7 @@ function CorporationTaxFields({ d, set, ctPeriods }: { d: Draft; set: (patch: Pa
   );
   return (
     <div className="grid gap-4 border-t border-line pt-4">
-      <span className="text-[12.5px] font-medium text-ink-2">Corporation Tax</span>
+      <span className="text-[13px] font-medium text-ink-2">Corporation Tax</span>
       <Field label="Close investment-holding company" className="sm:max-w-xl" hint={`${CIHC_TEST} A close company is one controlled by five or fewer people, or by its directors. It is for you to decide.`}>
         <Select value={d.closeInvestmentHolding === undefined || d.closeInvestmentHolding === null ? '' : d.closeInvestmentHolding ? 'yes' : 'no'} onChange={(e) => set({ closeInvestmentHolding: e.target.value === '' ? null : e.target.value === 'yes' })}>
           <option value="">Not said</option>
@@ -191,14 +191,14 @@ function CorporationTaxFields({ d, set, ctPeriods }: { d: Draft; set: (patch: Pa
         </Select>
       </Field>
       <div className="flex flex-col gap-1.5">
-        <span className="text-[12.5px] font-medium text-ink-2">Associated companies</span>
+        <span className="text-[13px] font-medium text-ink-2">Associated companies</span>
         {assoc.map((a, i) => (
           <div key={i} className="flex flex-wrap items-center gap-2">
             {periodSelect(a.periodEnd, (periodEnd) => set({ associatedCompanies: assoc.map((x, j) => (j === i ? { ...x, periodEnd } : x)) }))}
             <NumberInput aria-label="Number of associated companies" value={a.count} onValue={(v) => set({ associatedCompanies: assoc.map((x, j) => (j === i ? { ...x, count: clampCount(v) } : x)) })} className="w-20 tabular" />
             {straddles(a.periodEnd) && (
               <>
-                <span className="text-[12.5px] text-ink-3">in its first financial year; in its second</span>
+                <span className="text-[13px] text-ink-3">in its first financial year; in its second</span>
                 <NumberInput aria-label="Number in its second financial year (empty: the same)" value={a.secondYear} onValue={(v) => set({ associatedCompanies: assoc.map((x, j) => (j === i ? { periodEnd: x.periodEnd, count: x.count, ...(v === undefined ? {} : { secondYear: clampCount(v) }) } : x)) })} className="w-20 tabular" />
               </>
             )}
@@ -213,7 +213,7 @@ function CorporationTaxFields({ d, set, ctPeriods }: { d: Draft; set: (patch: Pa
         <span className="text-[12px] text-ink-3">{ASSOCIATED_TEST} The small profits limits are divided by one more than the number. For a period over 1 April, give the second financial year’s number when it differs (a company associated only in one part does not reduce the other’s limits, CTM03640). A period with none said is taken as none.</span>
       </div>
       <div className="flex flex-col gap-1.5">
-        <span className="text-[12.5px] font-medium text-ink-2">Annual investment allowance shared</span>
+        <span className="text-[13px] font-medium text-ink-2">Annual investment allowance shared</span>
         {aia.map((a, i) => (
           <div key={i} className="flex flex-wrap items-center gap-2">
             {periodSelect(a.periodEnd, (periodEnd) => set({ aiaAllocated: aia.map((x, j) => (j === i ? { ...x, periodEnd } : x)) }))}
@@ -315,7 +315,7 @@ export function BooksForm({ view, justSaved = false, onSaved }: { view: CompanyB
             <Input type="date" value={d.incorporatedOn} max={today()} onChange={(e) => set({ incorporatedOn: e.target.value })} required />
           </Field>
           <div className="flex flex-col gap-1">
-            <span className="text-[12.5px] font-medium text-ink-2">Accounting reference date</span>
+            <span className="text-[13px] font-medium text-ink-2">Accounting reference date</span>
             <div className="flex gap-2">
               <Select
                 aria-label="Accounting reference date: month"
@@ -404,10 +404,10 @@ export function BooksForm({ view, justSaved = false, onSaved }: { view: CompanyB
                 )}
               </p>
               <div className="flex flex-col gap-1.5">
-                <span className="text-[12.5px] font-medium text-ink-2">Returns</span>
+                <span className="text-[13px] font-medium text-ink-2">Returns</span>
                 {vat.schedule.map((s, i) => (
                   <div key={i} className="flex flex-wrap items-center gap-2">
-                    <span className="w-12 text-[12.5px] text-ink-3">{i === 0 ? 'From' : 'Then'}</span>
+                    <span className="w-12 text-[13px] text-ink-3">{i === 0 ? 'From' : 'Then'}</span>
                     <Input type="date" aria-label="From" value={s.from} disabled={i === 0} onChange={(e) => setVat({ schedule: vat.schedule.map((x, j) => (j === i ? { ...x, from: e.target.value } : x)) })} className="w-40" />
                     <Select aria-label="How often" value={s.stagger} onChange={(e) => setVat({ schedule: vat.schedule.map((x, j) => (j === i ? { ...x, stagger: e.target.value as VatStagger } : x)) })} className="min-w-0 flex-1 sm:max-w-lg">
                       {VAT_STAGGERS.map((st) => (

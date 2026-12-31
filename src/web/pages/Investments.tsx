@@ -121,7 +121,7 @@ export default function Investments() {
       <div>
         <PageHeader title="Investments & pensions" />
         <Card>
-          <EmptyState title="No investment or pension accounts yet">Upload a screenshot of your ISA, LISA, SIPP or workplace pension app. Its value, contributions and holdings are read automatically.</EmptyState>
+          <EmptyState title="No investment or pension accounts yet">Import a statement or app screenshot showing your balance and holdings.</EmptyState>
         </Card>
       </div>
     );
@@ -131,14 +131,14 @@ export default function Investments() {
   const funds = d.accounts.flatMap((a) => a.params.holdings.filter((h) => h.name !== 'Uninvested cash' && a.params.holdingsKnown).map((h) => ({ ...h, account: a.name, accountId: a.id, estimatedFrom: a.estimatedFrom })));
   const r = d.retirement;
   return (
-    <div>
-      <PageHeader title="Investments & pensions" subtitle="ISAs, LISA, general accounts and pensions" />
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
+    <div className="@container">
+      <PageHeader title="Investments & pensions" />
+      <div className="mb-5 grid grid-cols-1 gap-3 @min-[20rem]:grid-cols-2 @min-[56rem]:grid-cols-5">
         <Stat label="Invested value" value={<Money value={d.totals.value} decimals={0} />} />
-        <Stat label="Paid in" value={<Money value={d.totals.contributions} decimals={0} />} sub={d.totals.paidInUnknown ? `not known yet for ${d.totals.paidInUnknown} account${d.totals.paidInUnknown > 1 ? 's' : ''}` : 'as reported or from your contributions'} />
+        <Stat label="Paid in" value={<Money value={d.totals.contributions} decimals={0} />} sub={d.totals.paidInUnknown ? `not known yet for ${d.totals.paidInUnknown} account${d.totals.paidInUnknown > 1 ? 's' : ''}` : 'Reported or from contributions'} />
         <Stat label="Growth" value={<Money value={d.totals.growth} decimals={0} />} sub={d.totals.growthPct !== null ? `${pct(d.totals.growthPct, 1, true)}${d.totals.paidInUnknown ? ' on the accounts with paid in known' : ''}` : 'needs what you paid in'} />
         <Stat label="Pensions" value={<Money value={d.totals.pensions} decimals={0} />} sub={<>ISAs <Money value={d.totals.isas} decimals={0} /></>} />
-        <Stat label="Charges this year" value={<Money value={d.totals.annualCharges} decimals={0} />} sub={d.totals.value ? `${pct(d.totals.annualCharges / d.totals.value, 2)} of the value` : undefined} className="col-span-2 lg:col-span-1" />
+        <Stat label="Charges this year" value={<Money value={d.totals.annualCharges} decimals={0} />} sub={d.totals.value ? `${pct(d.totals.annualCharges / d.totals.value, 2)} of the value` : undefined} className="@min-[20rem]:col-span-2 @min-[56rem]:col-span-1" />
       </div>
 
       <Card title="Accounts" padded={false} className="mb-5">
@@ -259,7 +259,7 @@ export default function Investments() {
             <div className="py-10 text-center text-[13px] text-ink-3">{current.history.length ? 'One valuation so far. Upload a screenshot each month to build the history.' : 'No valuations yet. Upload a statement or screenshot to start the history.'}</div>
           )}
         </ChartFrame>
-        <Card title="What you own" description="From the latest holdings of each account; accounts whose holdings are not known yet are shown apart">
+        <Card title="What you own" description="Latest holdings by account. Accounts without a holdings list appear separately.">
           {d.allocation.length ? (
             <>
               <AllocationBar

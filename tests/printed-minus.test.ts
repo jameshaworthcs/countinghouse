@@ -137,14 +137,16 @@ describe('a form with a number field whose text is no number', () => {
     'components/cgt/Records.tsx': 1,
     // Planning saves nothing.
     'components/planning/fields.tsx': 0,
-    'pages/Settings.tsx': 1,
+    'pages/settings/ProfileForm.tsx': 1,
   };
   it('is every form with one', async () => {
     const web = fileURLToPath(new URL('../src/web/', import.meta.url));
     const found: Record<string, number> = {};
     for (const file of (await readdir(web, { recursive: true })).filter((f) => f.endsWith('.tsx') && f !== 'components/ui.tsx')) {
       const text = await readFile(path.join(web, file), 'utf8');
-      if (text.includes('<NumberInput')) found[file] = text.match(/<Button\b[^>]*? saves\b/g)?.length ?? 0;
+      if (!text.includes('<NumberInput')) continue;
+      const controls = text.includes('<SaveBar') ? text + await readFile(path.join(web, 'pages/settings/SaveBar.tsx'), 'utf8') : text;
+      found[file] = controls.match(/<Button\b[^>]*? saves\b/g)?.length ?? 0;
     }
     expect(found).toEqual(SAVES);
     // An import is committed by a key too, so the page asks for itself.

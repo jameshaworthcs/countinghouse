@@ -82,7 +82,7 @@ export function SplitSection({ tx, proposal, onProposalUsed, onSaved }: { tx: Tr
       ) : null}
       {lines && (
         <div className="flex flex-col gap-2">
-          {proposal && <p className="text-[12.5px] text-ink-3">From the receipt: check the lines, then save.</p>}
+          {proposal && <p className="text-[13px] text-ink-3">From the receipt: check the lines, then save.</p>}
           {lines.map((l, i) => (
             <div key={i} className="grid grid-cols-[1fr_6.5rem_auto] items-center gap-2">
               <CategorySelect value={l.category} onChange={(v) => set(i, { category: v })} placeholder="Category…" ariaLabel={`Category of line ${i + 1}`} />
@@ -92,7 +92,7 @@ export function SplitSection({ tx, proposal, onProposalUsed, onSaved }: { tx: Tr
               </button>
             </div>
           ))}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
             <span className={cn(left === 0 ? 'text-good-ink' : 'text-ink-2')}>
               <PrivateText>{left === 0 ? 'Adds up to the payment' : left > 0 ? `${money(fromMinor(left), { currency: tx.currency })} left to split` : `${money(fromMinor(-left), { currency: tx.currency })} more than the payment`}</PrivateText>
             </span>
@@ -180,7 +180,7 @@ export function ReceiptsSection({ tx, onPropose }: { tx: Transaction; onPropose:
                 </div>
                 <ul className="flex flex-col gap-0.5">
                   {r.reading.lines.map((l, i) => (
-                    <li key={i} className="flex items-baseline justify-between gap-3 text-[12.5px]">
+                    <li key={i} className="flex items-baseline justify-between gap-3 text-[13px]">
                       <span className="min-w-0 truncate">
                         <PrivateText>{l.description}</PrivateText> <span className="text-ink-3">· {l.category ? cats.name(l.category) : 'no category'}</span>
                       </span>

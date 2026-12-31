@@ -71,7 +71,7 @@ export function CoverageGrid({ cov, only }: { cov: CoverageResponse; only?: stri
               )}
               {a.source === 'none' ? (
                 // Tracked by balances or valuations alone: nothing is missing, so no empty months.
-                <td colSpan={a.months.length} className="h-6 px-2 text-[11.5px] text-ink-3">
+                <td colSpan={a.months.length} className="h-6 px-2 text-xs text-ink-3">
                   no transactions: tracked by its balances
                 </td>
               ) : (
@@ -87,7 +87,7 @@ export function CoverageGrid({ cov, only }: { cov: CoverageResponse; only?: stri
           ))}
         </tbody>
       </table>
-      <div className="mt-2 flex flex-wrap items-center gap-3 text-[11.5px] text-ink-3">
+      <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-ink-3">
         {(
           [
             ['none', 0],

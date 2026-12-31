@@ -45,7 +45,7 @@ function ArrangementsCard({ accountId }: { accountId: string }) {
                 <span className="font-medium text-ink">{x.employer}</span>: <Money value={a.amount} /> {a.kind === 'single' ? 'once' : 'a month'}, gross, from its form of {formatDate(a.from)}
                 {a.until ? ` to ${formatDate(a.until)}` : ''}.{a.note ? <span className="text-ink-3"> <PrivateText>{a.note}</PrivateText>.</span> : null}
               </div>
-              <div className="text-[12.5px] text-ink-3">
+              <div className="text-[13px] text-ink-3">
                 {a.kind === 'single'
                   ? x.arrived
                     ? `Arrived on ${formatDate(x.arrived.date)}.`
@@ -59,7 +59,7 @@ function ArrangementsCard({ accountId }: { accountId: string }) {
         })}
       </ul>
       {d.others.length > 0 && (
-        <p className="mt-3 text-[12.5px] text-ink-3">
+        <p className="mt-3 text-[13px] text-ink-3">
           Other employer contributions, on no arrangement: <PrivateText>{d.others.map((o) => `${money(o.amount)} on ${formatDate(o.date)}`).join(', ')}</PrivateText>.
         </p>
       )}
@@ -167,7 +167,7 @@ function MoveDirectorLoan({ company }: { company: { id: string; name: string } }
   });
   if (!free.length) return null;
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3 text-[12.5px] text-ink-3">
+    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3 text-[13px] text-ink-3">
       <span>Not your director’s loan with {company.name}? Move it, with its balances, to</span>
       <Select value={choice} onChange={(e) => setChoice(e.target.value)} aria-label="Company to move it to" className="w-56">
         <option value="">Choose the company…</option>
@@ -224,7 +224,7 @@ function LinkDirectorLoan({ accountId }: { accountId: string }) {
 
 /** A director's loan's movements, newest first: what each was, the payment it comes from, and its account. */
 function MovementsTable({ view }: { view: DirectorLoanView }) {
-  if (!view.movements.length) return <EmptyState title="No movements yet">Mark a payment of yours as paid for the company or lent to it: open it on the Transactions page and choose “Your company”.</EmptyState>;
+  if (!view.movements.length) return <EmptyState title="No movements yet">Choose “Your company” on a transaction to record a payment or loan.</EmptyState>;
   return (
     <TableScroll label="Director’s loan movements">
       <table className={tableClasses.table}>
@@ -484,7 +484,7 @@ export default function AccountDetail() {
       {empty && loan ? null : empty ? (
         <Card>
           <EmptyState icon={<Upload className="size-8" />} title="No data for this account yet" action={<FilePickerButton accountId={account.id} variant="primary">Upload a statement or screenshot</FilePickerButton>}>
-            Upload a statement, export or screenshot and it will be matched to this account.
+            Uploads here are set to this account. You review them before anything is saved.
           </EmptyState>
         </Card>
       ) : (
@@ -558,7 +558,7 @@ export default function AccountDetail() {
               )}
             </>
           ) : (
-            <EmptyState title="No transactions">{market ? 'Investment accounts are usually tracked by valuations; transactions (contributions, fees) are optional.' : 'Import a statement to see transactions.'}</EmptyState>
+            <EmptyState title="No transactions">{market ? 'Valuations track this account. Contributions and fees are optional.' : 'Import a statement to see transactions.'}</EmptyState>
           )}
         </Card>
       )}

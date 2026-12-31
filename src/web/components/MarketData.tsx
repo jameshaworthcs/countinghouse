@@ -90,7 +90,7 @@ export function MarketDataCard() {
           Public market data <span className="text-xs font-normal text-ink-3">optional</span>
         </span>
       }
-      description="Daily exchange rates and closing prices, so a foreign balance or a fund can be valued between statements. Off until you turn it on, and asked for only when you press Refresh."
+      description="Use daily exchange rates and closing prices between statements. Data is fetched only when enabled and you press Refresh."
       actions={
         <Button icon={<RefreshCw className="size-3.5" aria-hidden />} disabled={!any} loading={refresh.isPending} onClick={() => refresh.mutate(undefined)}>
           Refresh market data

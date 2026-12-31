@@ -140,7 +140,7 @@ export function EarmarkSetupForm({ current, onDone }: { current: Earmarks | null
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start">
       <div className="flex min-w-0 flex-col gap-5">
         <Card title="Accounts" description="Everyday: where your money and the pots’ mix (current accounts, and the cards you pay from them). Set aside: everything in them is set aside, your own money moved in included.">
-          <ul className="grid gap-1.5 text-[13.5px]">
+          <ul className="grid gap-1.5 text-sm">
             {accounts.map((a) => (
               <li key={a.id} className="flex items-center justify-between gap-3">
                 <span className={cn('min-w-0 truncate', a.status === 'closed' ? 'text-ink-3' : 'text-ink')}>
@@ -185,7 +185,7 @@ export function EarmarkSetupForm({ current, onDone }: { current: Earmarks | null
             </div>
             <div className="mt-4">
               <div className="mb-1 text-[13px] font-medium text-ink">Rules, in order: the first that fits a payment decides</div>
-              <p className="mb-2 text-[12.5px] text-ink-3">Payments no rule fits are your own money; money to or from a set-aside account is put back into, or borrowed from, the pot.</p>
+              <p className="mb-2 text-[13px] text-ink-3">Payments no rule fits are your own money; money to or from a set-aside account is put back into, or borrowed from, the pot.</p>
               <ol className="grid gap-3">
                 {pot.rules.map((rule, k) => (
                   <RuleEditor
@@ -240,7 +240,7 @@ export function EarmarkSetupForm({ current, onDone }: { current: Earmarks | null
           ) : preview?.problems.length ? (
             <p className="text-[13px] text-bad-ink">{preview.problems[0]}</p>
           ) : r ? (
-            <div className="grid gap-1 text-[13.5px]">
+            <div className="grid gap-1 text-sm">
               <div className="flex justify-between">
                 <span className="text-ink-3">Spendable</span>
                 <span className="sensitive font-semibold text-ink">{money(r.spendable)}</span>
@@ -285,7 +285,7 @@ export function EarmarkSetupForm({ current, onDone }: { current: Earmarks | null
           </Button>
         }
       >
-        {remove.error ? <ErrorNote error={remove.error} /> : <p className="text-[13.5px] text-ink-2">The page, the Overview card and the drawer’s section stop showing.</p>}
+        {remove.error ? <ErrorNote error={remove.error} /> : <p className="text-sm text-ink-2">The page, the Overview card and the drawer’s section stop showing.</p>}
       </Dialog>
     </div>
   );
@@ -424,7 +424,7 @@ function RuleEditor({
           </div>
         </div>
       )}
-      <p className="sensitive mt-2 text-[12.5px] text-ink-3">{caught ? `Catches ${plural(caught.count, 'payment')}, ${money(caught.total)} counted.` : 'Catches nothing yet.'}</p>
+      <p className="sensitive mt-2 text-[13px] text-ink-3">{caught ? `Catches ${plural(caught.count, 'payment')}, ${money(caught.total)} counted.` : 'Catches nothing yet.'}</p>
     </li>
   );
 }

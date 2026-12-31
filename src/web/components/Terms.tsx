@@ -70,7 +70,7 @@ function Changes({ changes, type }: { changes: TermsResponse['changes']; type: A
   return (
     <div className="mt-3">
       <div className="mb-1 text-[12px] font-medium text-ink-3">How they changed</div>
-      <ul className="flex flex-col gap-1 text-[12.5px] text-ink-2">
+      <ul className="flex flex-col gap-1 text-[13px] text-ink-2">
         {moved.map(([what, list]) => (
           <li key={what}>
             <span className="text-ink-3">{what === 'limit' ? limitName(type) : RATE_NAMES[what as TermsRate['applies']]}: </span>
@@ -169,7 +169,7 @@ export function TermsCard({ account }: { account: Account }) {
       ))}
       {parts.length > 0 && <RatesList terms={{ rates: t?.rates?.rates ?? [], ...(t?.limit ? { limit: t.limit.value } : {}), ...(t?.minimum ? { minimumPayment: t.minimum.amount, ...(t.minimum.due ? { paymentDue: t.minimum.due } : {}) } : {}) }} type={account.type} />}
       {(account.interestRate !== undefined || account.maturesOn) && (
-        <div className="mt-2 text-[12.5px] text-ink-3">
+        <div className="mt-2 text-[13px] text-ink-3">
           {account.interestRate !== undefined && <>Your own rate for it: {account.interestRate}%, which projections use. </>}
           {account.maturesOn && <>It matures on {formatDate(account.maturesOn)}.</>}
         </div>

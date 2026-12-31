@@ -191,12 +191,12 @@ function TodoCard({ view, onRecord }: { view: CompanyBooksResponse; onRecord: (d
         </ul>
       )}
       {view.withinCharge?.assumed && (
-        <p className="mt-3 text-[12.5px] text-ink-3">
+        <p className="mt-3 text-[13px] text-ink-3">
           <Badge tone="muted">Assumed</Badge> Its Corporation Tax periods start at incorporation: the records do not say when it came within the charge (began business, or had income such as interest). Set it in Settings.
         </p>
       )}
       {view.withinCharge && view.withinCharge.from === null && (
-        <p className="mt-3 text-[12.5px] text-ink-3">Dormant for Corporation Tax: no CT600 or payment is listed. If HMRC sends a notice to deliver a Company Tax Return, one is due all the same.</p>
+        <p className="mt-3 text-[13px] text-ink-3">Dormant for Corporation Tax: no CT600 or payment is listed. If HMRC sends a notice to deliver a Company Tax Return, one is due all the same.</p>
       )}
       {view.problems.length > 0 && (
         <Callout tone="warn" className="mt-3" title="Its records need a look">

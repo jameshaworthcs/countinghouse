@@ -43,7 +43,7 @@ export default function Reviews() {
               <Card
                 title={formatMonth(m)}
                 actions={
-                  <Link to={`/?month=${m}#month-review`} className="text-[12.5px] text-accent hover:underline">
+                  <Link to={`/?month=${m}#month-review`} className="text-[13px] text-accent hover:underline">
                     With its figures
                   </Link>
                 }

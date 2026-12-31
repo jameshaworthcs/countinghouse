@@ -271,7 +271,7 @@ export function AuditLog() {
     <div className="flex flex-col gap-5">
       <Card
         title="Audit log"
-        description="Every change to your data and to the app’s work area: who made it (you, with the address and device it came from; an agent’s token; an agent job; the app by itself; or a file changed outside the app), when, and what it changed, field by field. It sits beside git’s history and is kept in the work area, never in your data."
+        description="See who changed each field and when, including changes outside the app. The log stays in the work area, separate from your data and git history."
       >
         {d ? (
           <div className="flex flex-col gap-3 text-[13px] text-ink-2">

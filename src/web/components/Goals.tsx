@@ -236,7 +236,7 @@ function GoalEditor({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
               )}
             </div>
             <div className="mt-3">
-              <div className="mb-1.5 text-[12.5px] font-medium text-ink-2">Accounts that fund it</div>
+              <div className="mb-1.5 text-[13px] font-medium text-ink-2">Accounts that fund it</div>
               <GoalAccounts accounts={data.accounts} named={r.accountIds} onChange={(accountIds) => set(i, { accountIds })} />
             </div>
             <Field label="Notes" className="mt-3">
