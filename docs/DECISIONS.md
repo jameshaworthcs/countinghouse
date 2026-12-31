@@ -4396,3 +4396,29 @@ after it was typed in ([FORMULAS.md](FORMULAS.md) §24, "Corporate actions"; the
 - **Units that came are given, not a ratio.** A takeover pays the odd part of a share in money, so a ratio would leave a pool a fraction out from what is held.
 - **The election to take all the cost off a small sum is taken as made**, as HMRC's helpsheet works it. Over the small limit it is not open, so what the holding
   was worth is asked for, and the gain is not known without it.
+
+## 2026-12-30: Each final-salary pension rises by its scheme's own rules (CH-T16)
+
+Planning had every final-salary pension rise with inflation for life. Many schemes cap that, and some pay the
+same amount every year, so a plan with inflation over the cap showed income that would not be there.
+
+- **Two rules on the account**, `pension.revaluation` until it is paid and `pension.increases` once it is, as
+  schemes set them apart. They change over at the scheme's own age (`pension.payableAge`).
+- **Three kinds of rule**: with inflation, with inflation up to a cap (and, if given, never under a floor), or a fixed
+  rate. The usual caps, 2.5% and 5%, are the law's and are in `uk.ts`; offered as choices, they come with a floor of 0%,
+  as a pension is not cut when prices fall.
+- **They are facts about the scheme, not assumptions**, so they are on the account like its age. The inflation they are
+  measured against is the assumption.
+- **No RPI or "CPI plus" rule.** There is no assumption for RPI, and a guessed gap over CPI would be a hard-coded
+  constant.
+- **With no rule, a pension matches inflation**, as before and to the penny. The form, Investments and a note in Planning say
+  when that is assumed. The fields are optional, so accounts are unchanged and the format version stays as it is.
+- **One with a rule and no age is listed on its own** at your retirement age: the one total for the rest can rise only
+  one way.
+- **An address made before this that gives pensions** (`dbs`, or the older one total `db`) has no rules for them, so they are read as
+  matching inflation, whatever rules the account has since. One that gives no pensions, such as `tab=drawdown&spend=20000`,
+  starts from the account as it is now, rules included, as it does for every figure it leaves out.
+- **Service earned at different times under different caps** in one scheme is not split: a scheme has one rule for each part
+  of its life. Planning lets you try another.
+- **Rates keep every digit they were saved with**, in the form and in an address: saving an account's notes never rounds
+  its rule.

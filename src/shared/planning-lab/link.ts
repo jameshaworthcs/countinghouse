@@ -8,6 +8,7 @@
 import { isISODate, type ISODate } from '../dates';
 import { DEBT_KINDS, type Debt, type DebtInputs, type DebtKind } from './debt';
 import { PAYABLE_AGE } from '../enums';
+import { increaseCode, increaseOfCode, matchesInflation } from '../pension-increases';
 import { DRAW_ORDERS, TAX_FREE_STYLES, type DrawdownInputs, type SchemePension } from './drawdown';
 import type { LisaInputs } from './lisa';
 import { CARRY_YEARS, inTaxYear, PENSION_METHODS, PLANNING_TAX_YEARS, STUDENT_LOAN_CHOICES, withOtherCarry, type TaxInputs } from './tax';
@@ -122,18 +123,28 @@ const debtList: Field<Debt[]> = {
 };
 
 const SCHEME_NAME = 'Final-salary pension';
-/** More schemes than this in an address are left out. */
-const MAX_SCHEMES = 12;
-/** "7250_60~4600_65": what each final-salary pension pays a year, and from what age. Never its name, as with debts. */
+/** More schemes than this in an address are left out: more than anyone has, as one left out is income lost from the plan. */
+const MAX_SCHEMES = 100;
+/** How a scheme's pension rises before and after it is paid, when either is not simply with inflation: "_c5-0_c2.5-0". */
+const writeRises = (p: SchemePension) => (matchesInflation(p.revaluation) && matchesInflation(p.increases) ? '' : `_${increaseCode(p.revaluation)}_${increaseCode(p.increases)}`);
+/** Undefined when they are not two rules. One that matches inflation is left out, as in a plan. */
+function readRises(codes: readonly string[]): Pick<SchemePension, 'revaluation' | 'increases'> | undefined {
+  if (!codes.length) return {};
+  const [revaluation, increases] = codes.map(increaseOfCode);
+  if (codes.length !== 2 || !revaluation || !increases) return undefined;
+  return { ...(matchesInflation(revaluation) ? {} : { revaluation }), ...(matchesInflation(increases) ? {} : { increases }) };
+}
+/** "7250_60~4600_65_c5-0_f3": what each final-salary pension pays a year, from what age, and how it rises. Never its name, as with debts. */
 const schemeList: Field<SchemePension[]> = {
   param: 'dbs',
-  write: (v) => v.map((p) => `${tidy(p.annual, 2)}_${p.age}`).join('~') || 'none',
+  write: (v) => v.map((p) => `${tidy(p.annual, 2)}_${p.age}${writeRises(p)}`).join('~') || 'none',
   read: (t) => {
     if (t === 'none') return [];
     const list = t.split('~').slice(0, MAX_SCHEMES).map((part) => {
-      const [annual, age, ...rest] = part.split('_');
+      const [annual, age, ...codes] = part.split('_');
+      const rises = readRises(codes);
       const [a, from] = [number(annual ?? '', 0, MAX_AMOUNT), number(age ?? '', PAYABLE_AGE.min, PAYABLE_AGE.max)];
-      return a === undefined || from === undefined || !Number.isInteger(from) || rest.length ? undefined : { name: '', annual: Math.round(a * 100) / 100, age: from };
+      return a === undefined || from === undefined || !Number.isInteger(from) || !rises ? undefined : { name: '', annual: Math.round(a * 100) / 100, age: from, ...rises };
     });
     return list.every((p) => p !== undefined) ? list : undefined;
   },

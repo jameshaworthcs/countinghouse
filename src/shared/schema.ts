@@ -11,7 +11,7 @@ import { FEED_IDS } from './feeds';
 import { z } from 'zod';
 import { ACTION_KEY, ACTION_PAGE_IDS } from './actions';
 import { isISODate } from './dates';
-import { ASSET_CLASSES, COMPANY_MARKS, COMPANY_TYPES, CONTEXT_KINDS, DETAIL_FIELDS, EARMARK_EFFECTS, EFFORTS, FIGURE_KINDS, GOAL_KINDS, INSTRUMENT_TYPES, MICRO_ENTITY_LINES, NON_MODEL_ENGINES, PAYABLE_AGE, REGISTERED_IN, TASK_KINDS, VAT_TREATMENTS } from './enums';
+import { ASSET_CLASSES, COMPANY_MARKS, COMPANY_TYPES, CONTEXT_KINDS, DETAIL_FIELDS, EARMARK_EFFECTS, EFFORTS, FIGURE_KINDS, GOAL_KINDS, INSTRUMENT_TYPES, MICRO_ENTITY_LINES, NON_MODEL_ENGINES, PAYABLE_AGE, PENSION_INCREASE_RATE, REGISTERED_IN, TASK_KINDS, VAT_TREATMENTS } from './enums';
 import { ASSET_REGISTER_CLASSES } from './ledger';
 import { isMoney } from './money';
 import { ProviderIdSchema } from './providers';
@@ -136,12 +136,27 @@ export type Institution = z.infer<typeof InstitutionSchema>;
 
 export const BALANCE_MODES = ['ledger', 'market'] as const;
 
+const IncreaseRateSchema = z.number().min(PENSION_INCREASE_RATE.min).max(PENSION_INCREASE_RATE.max);
+/** How a final-salary pension rises in a year. Strict: a cap or rate the rule does not have is refused, never dropped. */
+export const PensionIncreaseSchema = z.discriminatedUnion('rule', [
+  z.strictObject({ rule: z.literal('inflation') }),
+  /** With inflation, up to the cap; with a floor, never less than it. */
+  z.strictObject({ rule: z.literal('inflation_capped'), cap: IncreaseRateSchema, floor: IncreaseRateSchema.optional() }).refine((r) => r.floor === undefined || r.floor <= r.cap, { path: ['floor'], message: 'The least it rises cannot be more than its cap' }),
+  /** The same rate whatever inflation is: 0 is a level pension. */
+  z.strictObject({ rule: z.literal('fixed'), rate: IncreaseRateSchema }),
+]);
+export type PensionIncrease = z.infer<typeof PensionIncreaseSchema>;
+
 export const PensionDetailsSchema = z.object({
   employer: z.string().optional(),
   /** How personal contributions receive tax relief. */
   method: z.enum(['relief_at_source', 'net_pay', 'salary_sacrifice']).optional(),
   /** A final-salary pension's: the age its scheme pays it from. Absent: not said, so a plan starts it at your retirement age. */
   payableAge: z.number().int().min(PAYABLE_AGE.min).max(PAYABLE_AGE.max).optional(),
+  /** A final-salary pension's: how it rises until its scheme pays it. Absent: not said, so a plan has it match inflation. */
+  revaluation: PensionIncreaseSchema.optional(),
+  /** A final-salary pension's: how it rises once it is paid. Absent: as above. */
+  increases: PensionIncreaseSchema.optional(),
 });
 
 export const AccountSchema = z.object({

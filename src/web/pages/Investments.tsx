@@ -8,6 +8,7 @@ import { ChartFrame, SERIES } from '../components/charts/common';
 import { TimeChart } from '../components/charts/TimeChart';
 import { estimatedWords, ShareCaption } from '../components/AccountCaptions';
 import { isJoint } from '../../shared/ownership';
+import { describeIncrease } from '../../shared/pension-increases';
 import { formatAssumptionValue } from '../../shared/assumptions';
 import { AssumptionsLink, InsightsPanel, SourceTag } from '../components/Intel';
 import { Callout, Card, EmptyState, KeyValue, Loading, Money, PageHeader, Select, SortHeader, Stat, TableScroll, tableClasses } from '../components/ui';
@@ -29,6 +30,31 @@ const ASSET_LABELS: Record<string, string> = {
   unknown: 'Holdings not known',
 };
 const ASSET_ORDER = ['equity', 'mixed', 'bond', 'property', 'commodity', 'crypto', 'cash', 'other', 'unclassified', 'unknown'];
+
+/** What final-salary pensions pay a year once all are paid, and each one's age and rules, as its account has them. */
+export function SchemePensions({ r }: { r: Pick<InvestmentsResponse['retirement'], 'dbIncome' | 'dbPensions'> }) {
+  const rises = (rule: InvestmentsResponse['retirement']['dbPensions'][number]['revaluation']) => (rule ? describeIncrease(rule) : 'Matches inflation (not set)');
+  return (
+    <>
+      <Money value={r.dbIncome} decimals={0} /> a year
+      <ul className="mt-1 flex flex-col gap-1.5">
+        {r.dbPensions.map((p) => (
+          <li key={p.accountId} className="text-xs text-ink-2 tabular-nums">
+            <div>
+              {p.name}: <Money value={p.annual} decimals={0} /> from <span className="sensitive">{p.payableAge ?? 'your retirement age'}</span>
+            </div>
+            <div className="text-ink-3">
+              Until paid: <span className="sensitive">{rises(p.revaluation)}</span>
+            </div>
+            <div className="text-ink-3">
+              Once paid: <span className="sensitive">{rises(p.increases)}</span>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
 
 /** HMRC's State Pension forecast in full, and your National Insurance record year by year. */
 function StatePensionCard({ r }: { r: InvestmentsResponse['retirement'] }) {
@@ -355,7 +381,7 @@ export default function Investments() {
                   'Add your date of birth in Settings'
                 ),
               ],
-              ...(r.dbIncome ? ([['Defined-benefit pensions', <span><Money value={r.dbIncome} decimals={0} /> a year</span>]] as [string, React.ReactNode][]) : []),
+              ...(r.dbIncome ? ([['Defined-benefit pensions', <SchemePensions r={r} />]] as [string, React.ReactNode][]) : []),
               ['Tax-free cash', <PublicFigure>{`Usually ${Math.round(r.taxFreeCash.share * 100)}% of each pot${r.taxFreeCash.lumpSumAllowance ? `, up to £${r.taxFreeCash.lumpSumAllowance.toLocaleString('en-GB')} in all` : ''}`}</PublicFigure>],
             ]}
           />

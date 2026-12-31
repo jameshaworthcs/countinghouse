@@ -11,6 +11,7 @@ import { findInstitution } from '../../shared/institutions';
 import { PAYABLE_AGE } from '../../shared/enums';
 import { fromMinor, roundMoney, toMinor } from '../../shared/money';
 import { applyShareMinor } from '../../shared/ownership';
+import { matchesInflation } from '../../shared/pension-increases';
 import { emptyTaxInputs, PLANNING_TAX_YEARS, type Debt, type DebtInputs, type DebtKind, type DrawdownInputs, type LisaInputs, type PlanningDefaults, type TaxInputs } from '../../shared/planning';
 import type { Account, Figure, Transaction } from '../../shared/schema';
 import { ageOn, LISA_OVER_CAP_CHARGES, taxYear, taxYearOf, taxYearParams, type TaxYear } from '../../shared/uk';
@@ -200,9 +201,21 @@ export function planningDefaults(store: Store, engine: BalanceEngine, sources: P
   const cost = giaCost(gias, now.value.gia);
   const giaIncome = giaYield(store, now, taxYear(taxYearOf(on).startYear - 1));
   const retireAge = Math.min(100, Math.max(age, store.profile.retirementAge));
-  // A final-salary pension starts at its own scheme's age; those whose accounts do not say, together at your retirement age.
-  const schemePensions = inv.retirement.dbPensions.flatMap((p) => (p.payableAge === null ? [] : [{ name: p.name, annual: roundMoney(p.annual), age: p.payableAge }]));
-  const ageless = inv.retirement.dbPensions.filter((p) => p.payableAge === null);
+  // A final-salary pension starts at its own scheme's age; one whose account does not say, at your retirement age.
+  // One total rises one way, so only those that match inflation are added together.
+  const otherPensionAge = Math.min(PAYABLE_AGE.max, Math.max(PAYABLE_AGE.min, store.profile.retirementAge));
+  const { dbPensions } = inv.retirement;
+  const ageless = dbPensions.filter((p) => p.payableAge === null);
+  const together = ageless.filter((p) => matchesInflation(p.revaluation) && matchesInflation(p.increases));
+  const schemePensions = dbPensions
+    .filter((p) => !together.includes(p))
+    .map((p) => ({
+      name: p.name,
+      annual: roundMoney(p.annual),
+      age: p.payableAge ?? otherPensionAge,
+      ...(p.revaluation && !matchesInflation(p.revaluation) ? { revaluation: p.revaluation } : {}),
+      ...(p.increases && !matchesInflation(p.increases) ? { increases: p.increases } : {}),
+    }));
   const drawdown: DrawdownInputs = {
     age,
     retireAge,
@@ -222,8 +235,8 @@ export function planningDefaults(store: Store, engine: BalanceEngine, sources: P
     giaYield: four(giaIncome.rate),
     statePension: roundMoney(inv.retirement.statePension?.annual ?? taxYearParams(taxYearOf(on)).statePensionFullWeekly * 52),
     schemePensions,
-    otherPension: fromMinor(ageless.reduce((s, p) => s + toMinor(p.annual), 0)),
-    otherPensionAge: Math.min(PAYABLE_AGE.max, Math.max(PAYABLE_AGE.min, store.profile.retirementAge)),
+    otherPension: fromMinor(together.reduce((s, p) => s + toMinor(p.annual), 0)),
+    otherPensionAge,
     lumpSumTaken: 0,
     order: 'basic-band',
     taxFree: 'each-withdrawal',
@@ -241,6 +254,7 @@ export function planningDefaults(store: Store, engine: BalanceEngine, sources: P
     baseline ? `Spending and what you pay in are your last ${covered} of data, carried on for a year.` : 'Spending and what you pay in are not known yet: they need a month of data for every account. Enter your own.',
     inv.retirement.statePension?.source === 'forecast' ? 'The State Pension is your own forecast.' : 'The State Pension is the full new one; your forecast on GOV.UK may be less.',
     ...(ageless.length ? [`${and(ageless.map((p) => p.name))} ${ageless.length === 1 ? 'is' : 'are'} counted from your retirement age. If ${ageless.length === 1 ? 'its scheme pays' : 'their schemes pay'} from another, add it to the account (Edit, “Paid from age”).`] : []),
+    ...(dbPensions.some((p) => !p.revaluation || !p.increases) ? ['A final-salary pension is taken to match inflation where its account does not say how it rises. If its scheme caps that, or pays the same each year, add it to the account (Edit).'] : []),
     ...(cost.guessed ? ['What your general investment account cost is not known, so it is taken as its value today, with no gain to tax. Enter it if you know it.'] : []),
     ...(now.value.gia > 0 ? ['Dividends paid into your other accounts are not in the yield of your general investments: they may be your company’s, or on shares held elsewhere.'] : []),
     ...(giaIncome.unvalued.length ? [`${and(giaIncome.unvalued)} ${giaIncome.unvalued.length === 1 ? 'has' : 'have'} no value recorded today, so the dividends paid there are left out of the yield of your general investments.`] : []),

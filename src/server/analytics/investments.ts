@@ -364,7 +364,7 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
   }
   const dbPensions = store.accounts
     .filter((a) => a.type === 'db_pension' && a.status === 'open')
-    .map((a) => ({ accountId: a.id, name: a.name, annual: yearlyIncomes(store, a.id).at(-1)?.annualIncome ?? 0, payableAge: a.pension?.payableAge ?? null }))
+    .map((a) => ({ accountId: a.id, name: a.name, annual: yearlyIncomes(store, a.id).at(-1)?.annualIncome ?? 0, payableAge: a.pension?.payableAge ?? null, revaluation: a.pension?.revaluation ?? null, increases: a.pension?.increases ?? null }))
     .filter((p) => p.annual > 0);
   const dbIncome = fromMinor(dbPensions.reduce((s, p) => s + toMinor(p.annual), 0));
   const ty = taxYearParams(taxYearOf(now));

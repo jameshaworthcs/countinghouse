@@ -294,6 +294,16 @@ Used only to estimate the deductions on pay that is owed and not yet paid ([FORM
     HMRC consulted on until 28 September 2026. It was not made when this was checked, on 30 December 2026.
   - The app has no input for a pension already in drawdown today: Planning counts all of it as untouched, so it can
     show a year at 55 or 56 as short that your drawdown would pay for.
+- **Final-salary pensions:** the least a scheme must raise one by, with CPI, has a cap of 2.5% or 5% a year. A scheme's
+  own rules can give more.
+  - **Once it is paid** (Pensions Act 1995 [s51](https://www.legislation.gov.uk/ukpga/1995/26/section/51)): up to 5% for
+    service from April 1997 to 5 April 2005, and up to 2.5% for service since. The law asks for nothing on most
+    earlier service.
+  - **Until it is paid, once you have left** (Pension Schemes Act 1993
+    [Sch 3](https://www.legislation.gov.uk/ukpga/1993/48/schedule/3)): up to 5% for service before 6 April 2009, and up to
+    2.5% for service since, over the whole wait and not year by year.
+  - The caps are `PENSION_INCREASE_CAPS`. The app offers them as choices and never applies one by itself: which a scheme
+    uses is yours to say on the account ([FORMULAS.md](FORMULAS.md) §23).
 - Salary sacrifice: from 6 April 2029, pension contributions above £2,000 a year made by salary
   sacrifice become subject to National Insurance (Budget 2025; informational only).
 

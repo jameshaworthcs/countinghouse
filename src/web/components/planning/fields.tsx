@@ -86,11 +86,12 @@ export function RateField({ label, hint, value, onValue, min = 0, max, step = 0.
   );
 }
 
-export function ChoiceField<T extends string>({ label, hint, value, onValue, options, className }: { label: string; hint?: ReactNode; value: T; onValue: (v: T) => void; options: { value: T; label: string }[]; className?: string }) {
+/** One of a few. `mine`: which one says something about you, so hidden in privacy mode. */
+export function ChoiceField<T extends string>({ label, hint, value, onValue, options, mine = false, className }: { label: string; hint?: ReactNode; value: T; onValue: (v: T) => void; options: { value: T; label: string }[]; mine?: boolean; className?: string }) {
   const id = useId();
   return (
     <Shell id={id} label={label} hint={hint} className={className}>
-      <Select id={id} value={value} onChange={(e) => onValue(e.target.value as T)}>
+      <Select id={id} className={cn('tabular-nums', mine && 'sensitive')} value={value} onChange={(e) => onValue(e.target.value as T)}>
         {options.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}

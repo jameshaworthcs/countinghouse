@@ -12,6 +12,7 @@
 import { addYears, diffDays, type ISODate } from '../dates';
 import { logParams } from '../growth';
 import { fromMinor, toMinor } from '../money';
+import { paidToday, type RisingPension } from '../pension-increases';
 import { computeTax } from '../taxcalc';
 import { ageOn, lisaRules, pensionAccessDate, statePensionDate, taxYear, taxYearOf, taxYearParams, type TaxYear, type TaxYearParams } from '../uk';
 
@@ -29,10 +30,9 @@ export const DRAW_ORDER_LABELS: Record<DrawOrder, { label: string; detail: strin
 export const TAX_FREE_STYLES = ['each-withdrawal', 'phased'] as const;
 export type TaxFreeStyle = (typeof TAX_FREE_STYLES)[number];
 
-/** A final-salary pension with an age of its own: what it pays a year, in today's money, and from when. */
-export interface SchemePension {
+/** A final-salary pension with an age or a rule of its own: what it pays a year, in today's money, from when, and how it rises before and after. */
+export interface SchemePension extends RisingPension {
   name: string;
-  annual: number;
   age: number;
 }
 
@@ -62,7 +62,7 @@ export interface DrawdownInputs {
   statePension: number;
   /** Final-salary pensions paid from their own schemes' ages. */
   schemePensions: SchemePension[];
-  /** Any other pension, together, from one age. */
+  /** Any other pension, together, from one age, rising with inflation. */
   otherPension: number;
   otherPensionAge: number;
   /** Tax-free lump sums already taken from pensions, in pounds. */
@@ -269,7 +269,9 @@ function walk(i: DrawdownInputs, ages: DrawdownAges, calendar: readonly PlanYear
 
     if (retired) {
       sources.statePension = i.statePension * Math.pow(1 + i.statePensionGrowth, t) * statePensionShare;
-      const due = i.schemePensions.reduce((sum, x) => sum + (age >= x.age ? x.annual : 0), age >= i.otherPensionAge ? i.otherPension : 0);
+      // Each rises by one rule until its scheme's age and by another from it. Past that age today, it is paid already.
+      const until = (x: SchemePension) => Math.max(0, x.age - i.age);
+      const due = i.schemePensions.reduce((sum, x) => sum + (age >= x.age ? paidToday(x, until(x), t - until(x), i.inflation) : 0), age >= i.otherPensionAge ? i.otherPension : 0);
       sources.otherPension = due * deflator;
       const fixed = sources.statePension + sources.otherPension;
       // Interest and dividends outside ISAs, on what the year starts with, are taxed whether spent or not.

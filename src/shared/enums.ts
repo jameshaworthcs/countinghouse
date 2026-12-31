@@ -8,6 +8,9 @@
 /** The ages a final-salary pension can be set to be paid from (`pension.payableAge` on its account, and in Planning). */
 export const PAYABLE_AGE = { min: 50, max: 100 } as const;
 
+/** The yearly rates a final-salary pension's rule can have, as a cap, a least or a fixed rise (`pension.revaluation`, `pension.increases`): 0.025 is 2.5%. */
+export const PENSION_INCREASE_RATE = { min: 0, max: 0.2 } as const;
+
 /**
  * The source fields another document can fill in on a recorded payment when they are empty
  * (shared/detail.ts). Never the date, amount or description: those are what the payment was

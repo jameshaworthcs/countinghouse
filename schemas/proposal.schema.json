@@ -4373,6 +4373,126 @@
                     "type": "integer",
                     "minimum": 50,
                     "maximum": 100
+                  },
+                  "revaluation": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "rule": {
+                            "type": "string",
+                            "const": "inflation"
+                          }
+                        },
+                        "required": [
+                          "rule"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "rule": {
+                            "type": "string",
+                            "const": "inflation_capped"
+                          },
+                          "cap": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 0.2
+                          },
+                          "floor": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 0.2
+                          }
+                        },
+                        "required": [
+                          "rule",
+                          "cap"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "rule": {
+                            "type": "string",
+                            "const": "fixed"
+                          },
+                          "rate": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 0.2
+                          }
+                        },
+                        "required": [
+                          "rule",
+                          "rate"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "increases": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "rule": {
+                            "type": "string",
+                            "const": "inflation"
+                          }
+                        },
+                        "required": [
+                          "rule"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "rule": {
+                            "type": "string",
+                            "const": "inflation_capped"
+                          },
+                          "cap": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 0.2
+                          },
+                          "floor": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 0.2
+                          }
+                        },
+                        "required": [
+                          "rule",
+                          "cap"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "rule": {
+                            "type": "string",
+                            "const": "fixed"
+                          },
+                          "rate": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 0.2
+                          }
+                        },
+                        "required": [
+                          "rule",
+                          "rate"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
                   }
                 }
               },

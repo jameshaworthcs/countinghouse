@@ -3,9 +3,10 @@ import { ACCOUNT_TYPE_META, ACCOUNT_TYPE_ORDER } from '../../shared/accounts';
 import { today } from '../../shared/dates';
 import { INSTITUTION_CATALOG } from '../../shared/institutions';
 import type { CompanyAccountsGroup, CompanyView } from '../../shared/api';
-import type { Account, AccountType } from '../../shared/schema';
+import { describeIncrease, INCREASE_PRESETS, increaseCode } from '../../shared/pension-increases';
+import type { Account, AccountType, PensionIncrease } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
-import { amountError, amountOf, balanceAmountsOf, NOT_A_PAYABLE_AGE, payableAgeOf } from '../lib/amount-forms';
+import { amountError, amountOf, balanceAmountsOf, increaseDraft, increaseErrors, increaseOf, NOT_A_PAYABLE_AGE, payableAgeOf, type IncreaseDraft } from '../lib/amount-forms';
 import { useAppData } from '../lib/data';
 import { percentOf } from '../lib/percent';
 import { AmountInput, Button, Callout, Checkbox, Dialog, Field, Input, Select, Textarea, useToast } from './ui';
@@ -20,13 +21,19 @@ export function shareFrom(ownership: Ownership, percent: string): number | undef
 }
 
 /**
- * What saving an account sends for its provider, pension (tax relief, the age it is paid from) and notes. One you clear is sent as
+ * What saving an account sends for its provider, pension (tax relief, the age it is paid from, how it rises) and notes. One you clear is sent as
  * null, which takes it away; `shown` is the provider's name the form opened with, so one it could not name
  * is left alone. A pension keeps the employer it is matched to.
  */
-export function detailsBody(account: Account | undefined, form: { institutionId?: string | undefined; institution: string; shown: string; pension: boolean; method: string; payableAge?: number | undefined; notes: string }): Record<string, unknown> {
-  const { method: _method, payableAge: _age, ...rest } = account?.pension ?? {};
-  const pension = { ...rest, ...(form.method ? { method: form.method } : {}), ...(form.payableAge !== undefined ? { payableAge: form.payableAge } : {}) };
+export function detailsBody(account: Account | undefined, form: { institutionId?: string | undefined; institution: string; shown: string; pension: boolean; method: string; payableAge?: number | undefined; revaluation?: PensionIncrease | undefined; increases?: PensionIncrease | undefined; notes: string }): Record<string, unknown> {
+  const { method: _method, payableAge: _age, revaluation: _before, increases: _after, ...rest } = account?.pension ?? {};
+  const pension = {
+    ...rest,
+    ...(form.method ? { method: form.method } : {}),
+    ...(form.payableAge !== undefined ? { payableAge: form.payableAge } : {}),
+    ...(form.revaluation ? { revaluation: form.revaluation } : {}),
+    ...(form.increases ? { increases: form.increases } : {}),
+  };
   const provider = form.institution.trim();
   const notes = form.notes.trim();
   return {
@@ -53,6 +60,35 @@ export function OwnershipField({ ownership, percent, onOwnership, onPercent }: {
           <Input inputMode="decimal" className="sensitive tabular-nums" value={percent} aria-invalid={bad ? true : undefined} onChange={(e) => onPercent(e.target.value)} placeholder="e.g. 25" />
         </Field>
       )}
+    </>
+  );
+}
+
+/** How a final-salary pension rises, before or after it is paid: a usual rule, or one with its own rates. */
+export function IncreaseField({ label, hint, draft, onDraft }: { label: string; hint: string; draft: IncreaseDraft; onDraft: (d: IncreaseDraft) => void }) {
+  const errors = increaseErrors(draft);
+  const box = (key: 'rate' | 'cap' | 'floor', name: string, placeholder: string, hint?: string) => (
+    <Field label={`${label}: ${name}`} hint={hint} error={errors[key]} className={key === 'rate' ? 'sm:col-span-2' : undefined}>
+      <Input inputMode="decimal" className="sensitive tabular-nums" value={draft[key]} aria-invalid={errors[key] ? true : undefined} onChange={(e) => onDraft({ ...draft, [key]: e.target.value })} placeholder={placeholder} />
+    </Field>
+  );
+  return (
+    <>
+      <Field label={label} hint={hint} className="sm:col-span-2">
+        <Select className="sensitive tabular-nums" value={draft.choice} onChange={(e) => onDraft({ ...draft, choice: e.target.value })}>
+          <option value="">Not sure (taken to match inflation)</option>
+          {INCREASE_PRESETS.map((p) => (
+            <option key={increaseCode(p)} value={increaseCode(p)}>
+              {describeIncrease(p)}
+            </option>
+          ))}
+          <option value="fixed">Another fixed rate</option>
+          <option value="capped">CPI with another cap</option>
+        </Select>
+      </Field>
+      {draft.choice === 'fixed' && box('rate', 'per cent a year', 'e.g. 3')}
+      {draft.choice === 'capped' && box('cap', 'most, per cent', 'e.g. 3')}
+      {draft.choice === 'capped' && box('floor', 'least, per cent', 'optional', 'Usually 0. Empty, it falls when prices do')}
     </>
   );
 }
@@ -94,6 +130,8 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
   const [flexible, setFlexible] = useState(account?.flexibleIsa ?? false);
   const [pensionMethod, setPensionMethod] = useState(account?.pension?.method ?? '');
   const [payableFrom, setPayableFrom] = useState(String(account?.pension?.payableAge ?? ''));
+  const [before, setBefore] = useState(() => increaseDraft(account?.pension?.revaluation));
+  const [after, setAfter] = useState(() => increaseDraft(account?.pension?.increases));
   const [notes, setNotes] = useState(account?.notes ?? '');
   const [openedOn, setOpenedOn] = useState(account?.openedOn ?? '');
   const [closedOn, setClosedOn] = useState(account?.closedOn ?? '');
@@ -102,8 +140,9 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
   const [balance, setBalance] = useState('');
   const [balanceDate, setBalanceDate] = useState(today());
   const meta = ACCOUNT_TYPE_META[type];
-  // Only a final-salary pension has one: another kind of account takes away what was there.
+  // Only a final-salary pension has these: another kind of account takes away what was there.
   const payableAge = type === 'db_pension' ? payableAgeOf(payableFrom) : undefined;
+  const [revaluation, increases] = type === 'db_pension' ? [increaseOf(before), increaseOf(after)] : [undefined, undefined];
   // A company's money is never in your estate: the box is unticked and cannot be ticked.
   const counts = include && !companyId;
   // A company's account is none of yours, so it takes no share; nor does a director's loan, which is owed to you alone.
@@ -127,7 +166,7 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
           .map((a) => a.trim())
           .filter(Boolean),
         ...(meta.balanceMode === 'ledger' ? { spaces: [...new Set(spaces.split(',').map((x) => x.trim()).filter(Boolean))] } : {}),
-        ...detailsBody(account, { institutionId: inst?.id, institution, shown: shownInstitution, pension: Boolean(meta.pension), method: pensionMethod, payableAge: payableAge ?? undefined, notes }),
+        ...detailsBody(account, { institutionId: inst?.id, institution, shown: shownInstitution, pension: Boolean(meta.pension), method: pensionMethod, payableAge: payableAge ?? undefined, revaluation: revaluation ?? undefined, increases: increases ?? undefined, notes }),
         ...(last4.trim() ? { last4: last4.trim() } : account ? { last4: null } : {}),
         ...(meta.isa && type !== 'lisa' ? { flexibleIsa: flexible } : {}),
         // Dates you clear are cleared; a closing date closes the account, and clearing it reopens it.
@@ -157,7 +196,7 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
       footer={
         <>
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="primary" loading={save.isPending} disabled={!name.trim() || share === undefined || payableAge === null || (!account && !!amountError(balance, { signed: true }))} onClick={() => save.mutate(undefined)}>
+          <Button variant="primary" loading={save.isPending} disabled={!name.trim() || share === undefined || payableAge === null || revaluation === null || increases === null || (!account && !!amountError(balance, { signed: true }))} onClick={() => save.mutate(undefined)}>
             {account ? 'Save' : 'Add account'}
           </Button>
         </>
@@ -233,9 +272,13 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
           </Field>
         )}
         {type === 'db_pension' && (
-          <Field label="Paid from age" hint="Your scheme’s normal pension age, on its statement. Planning starts it then; empty, at your retirement age" error={payableAge === null ? NOT_A_PAYABLE_AGE : undefined} className="sm:col-span-2">
-            <Input inputMode="numeric" className="sensitive tabular-nums" value={payableFrom} aria-invalid={payableAge === null ? true : undefined} onChange={(e) => setPayableFrom(e.target.value)} placeholder="e.g. 65" />
-          </Field>
+          <>
+            <Field label="Paid from age" hint="Your scheme’s normal pension age, on its statement. Planning starts it then; empty, at your retirement age" error={payableAge === null ? NOT_A_PAYABLE_AGE : undefined} className="sm:col-span-2">
+              <Input inputMode="numeric" className="sensitive tabular-nums" value={payableFrom} aria-invalid={payableAge === null ? true : undefined} onChange={(e) => setPayableFrom(e.target.value)} placeholder="e.g. 65" />
+            </Field>
+            <IncreaseField label="Rises until it is paid" hint="Your scheme’s revaluation while you wait for it. Often CPI up to a cap" draft={before} onDraft={setBefore} />
+            <IncreaseField label="Rises once it is paid" hint="Your scheme’s yearly increases to a pension in payment, in its booklet or on its statement" draft={after} onDraft={setAfter} />
+          </>
         )}
         {!account && (
           <>
