@@ -4484,3 +4484,12 @@ into lines that add up to it to the penny, each opening on its accounts and thei
   out of the payments' own order and checks: among them, an empty or closing line could turn a reversal round unsaid.
 - **The reader and the column form's preview share one rule** (`src/shared/csv-sides.ts`, with `order.ts` beside it), so
   they give the same signs for the same rows. The preview has only the file's first rows, so the reader has the last word.
+
+## 2026-12-31: Current accounts and savings have a row each in the month review
+
+"Where it went" had one line for both, so money moved to savings looked the same as money left in a current account
+([FORMULAS.md](FORMULAS.md) §18). The page splits the line by account type; the figure behind it is unchanged.
+
+- **A row shows only when an account in it moved**, not whenever its total is not £0. Without savings, a £0 row says
+  nothing; a move between two savings accounts comes to £0 and is still worth showing.
+- **Savings that went down read "Taken from savings", still with a minus**, so the rows add up to what was left over.
