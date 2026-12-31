@@ -12,7 +12,7 @@ import { FigureOverlap } from '../components/FigureOverlap';
 import { InsightsPanel } from '../components/Intel';
 import { PayView } from '../components/Pay';
 import { TaxReturn } from '../components/TaxReturn';
-import { Badge, Button, Callout, Card, Checkbox, Input, KeyValue, Loading, Money, PageHeader, Select, StatusBadge, Tabs, tableClasses, useToast } from '../components/ui';
+import { Badge, Button, ButtonLink, Callout, Card, Checkbox, Holding, Input, KeyValue, Loading, Money, PageHeader, Select, StatusBadge, Tabs, tableClasses, useToast } from '../components/ui';
 import { api, qs, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { bandLabel, cn, money } from '../lib/format';
@@ -537,11 +537,9 @@ function SelfAssessment({ sa, taxYear }: { sa: SelfAssessmentResponse; taxYear: 
           <Button size="sm" icon={<Printer className="size-3.5" />} onClick={() => window.print()}>
             Print
           </Button>
-          <a href={`/api/self-assessment${qs({ taxYear, format: 'csv' })}`}>
-            <Button size="sm" icon={<Download className="size-3.5" />}>
-              Export CSV
-            </Button>
-          </a>
+          <ButtonLink href={`/api/self-assessment${qs({ taxYear, format: 'csv' })}`} size="sm" icon={<Download className="size-3.5" />}>
+            Export CSV
+          </ButtonLink>
         </div>
       </div>
 
@@ -678,7 +676,7 @@ export default function TaxYear() {
     <div>
       <PageHeader
         title={`Tax year ${ty}`}
-        subtitle={allowances.data ? `${formatDate(allowances.data.taxYear.start)} – ${formatDate(allowances.data.taxYear.end)}${allowances.data.taxYear.daysLeft !== null ? ` · ${allowances.data.taxYear.daysLeft} days left` : ''}` : undefined}
+        subtitle={allowances.data ? `${formatDate(allowances.data.taxYear.start)} – ${formatDate(allowances.data.taxYear.end)}${allowances.data.taxYear.daysLeft !== null ? ` · ${allowances.data.taxYear.daysLeft} days left` : ''}` : <Holding>6 Apr 2026 – 5 Apr 2027 · 365 days left</Holding>}
         actions={
           <Select value={ty} onChange={(e) => setSearch({ year: e.target.value }, { replace: true })} className="w-36" aria-label="Tax year">
             {/* A year asked for from before your data starts is still the one shown. */}

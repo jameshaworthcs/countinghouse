@@ -18,7 +18,7 @@ import { api, useApi, useApiMutation } from '../lib/api';
 import { cn } from '../lib/format';
 import { CheckEverything } from './CheckEverything';
 import { PrivateText } from './Private';
-import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Field, Loading, Money, Select, StatusBadge, TableScroll, tableClasses, useToast } from './ui';
+import { Badge, Button, ButtonLink, Callout, Card, EmptyState, ErrorNote, Field, Loading, Money, Select, StatusBadge, TableScroll, tableClasses, useToast } from './ui';
 
 /** Pence as money. */
 const Pence = ({ value, className }: { value: number | null; className?: string }) => <Money value={value === null ? null : fromMinor(value)} className={cn('sensitive tabular', className)} />;
@@ -124,11 +124,9 @@ function ComputationCard({ v, companyId }: { v: CtComputationView; companyId: st
           <Button size="sm" icon={<Printer className="size-3.5" />} onClick={() => window.print()}>
             Print
           </Button>
-          <a href={`/api/companies/${companyId}/corporation-tax?period=${p.end}&format=csv`}>
-            <Button size="sm" icon={<Download className="size-3.5" />}>
-              CSV
-            </Button>
-          </a>
+          <ButtonLink href={`/api/companies/${companyId}/corporation-tax?period=${p.end}&format=csv`} size="sm" icon={<Download className="size-3.5" />}>
+            CSV
+          </ButtonLink>
         </div>
       }
     >

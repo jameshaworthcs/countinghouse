@@ -61,6 +61,28 @@ export function menuFor({ earmarks, companies }: Kept): (Place & { match: string
   );
 }
 
+const APP = 'Counting House';
+
+/**
+ * What the browser's tab says for an address: which page it is, first, so that tabs and history can be told
+ * apart and a screen reader says where it has landed. Never a name of yours (an account, a company, a file):
+ * a tab's title is not blurred in privacy mode, and stays in the browser's history.
+ */
+export function titleFor(pathname: string): string {
+  const path = pathname.replace(/(?<=.)\/+$/, '');
+  const own = path === '/login' ? 'Sign in' : [...MENU, ...PARTS].find((p) => p.to === path)?.label;
+  const under: [RegExp, string][] = [
+    [/^\/accounts\/[^/]+$/, 'Account'],
+    [/^\/company\/[^/]+(\/[^/]+)?$/, 'Company'],
+    [/^\/import\/[^/]+$/, 'Import review'],
+    [/^\/proposals\/[^/]+$/, 'Proposal'],
+    [/^\/sessions\/[^/]+$/, 'Agent session'],
+    [/^\/ask\/[^/]+$/, 'Ask'],
+    [/^\/tax\/[^/]+$/, 'Tax year'],
+  ];
+  return `${own ?? under.find(([at]) => at.test(path))?.[1] ?? 'Page not found'} · ${APP}`;
+}
+
 /** Each company's books, for the palette, which lists them all. */
 export const companyPlace = (c: { id: string; name: string }): Place => ({ to: `/company/${c.id}`, label: c.name, icon: BookOpenCheck, words: 'company books' });
 

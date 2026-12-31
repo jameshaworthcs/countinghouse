@@ -980,6 +980,10 @@ no document gives one (FORMULAS.md §2, and §9, "After the last valuation"). Ap
   skeletons), and Tailwind v4 with CSS-variable tokens for light and dark.
 - Live updates come over server-sent events (`/api/events`): a `data` event invalidates queries,
   an `import` event refreshes the import queue, and a `session` event an agent session's page.
+- A page whose top part comes from a second request waits for that request's first try, so that nothing
+  moves when it comes (`useFirstTry`, `lib/api.ts`: Agent sessions, an account, Settings → Models & import,
+  Import). If the try fails, the page is drawn without it, and later tries never take the page away
+  (`tests/web-first-try.test.ts`).
 - A page that fails to show gets `RouteError` (`components/RouteError.tsx`), never React Router's
   developer error page:
   - an ended session (a 401) goes to sign-in, coming back to the same page;
@@ -1008,6 +1012,8 @@ no document gives one (FORMULAS.md §2, and §9, "After the last valuation"). Ap
   - Zod is in none of it. `schema.ts`, `tasks.ts` and `providers.ts` give the web app types only (a lint
     rule); the lists and the task table it needs are in `enums.ts` and `task-table.ts`, which those three
     export again for the server.
+  - The server sends what is built gzipped to a browser that takes it, so a demo or a site with no proxy
+    in front is not three times the size. The API's answers are not compressed (`tests/web-static.test.ts`).
   - The command palette and the drawing of a proposal are not in the first load. Asking how many
     proposals wait is `lib/proposals.ts`, apart from `components/Proposals.tsx`, which draws them.
   - The import review leaves out the editors few documents need (a payslip in full, HMRC's records,
@@ -1021,6 +1027,14 @@ no document gives one (FORMULAS.md §2, and §9, "After the last valuation"). Ap
   - No amount or account number is ever in it, in privacy mode or out: it is given names and ids only, and
     an amount or a long number inside a name (a file's, a proposal's title) is taken out (`safeName`).
   - An open dialog keeps the key: ⌘K does nothing until it is closed.
+- **For a keyboard or a screen reader** (`tests/web-access.test.ts`):
+  - The first Tab stop is "Skip to the page", which moves the focus to `main` without touching the
+    address, whose `#` names a part of a page or a tab.
+  - Each page has a title of its own (`titleFor`, `lib/nav.ts`): the kind of page, never the name of an
+    account, a company or a file, as a title is not blurred and stays in the browser's history.
+  - What Tab moves to is scrolled clear of the bars that stay on screen (`index.css`): the one at the top of a
+    narrow screen, and a page's actions at its foot (`data-action-bar`, `data-foot-bar`).
+  - The edge of a field and of a switch that is off is `--field`, at 3:1 or better on every surface.
 - **`npm run screens`** opens every page light, dark and on a 390px phone, saves a picture of each, and
   fails on a page that:
   - logs an error or never finishes loading;

@@ -19,7 +19,7 @@ import { api, useApi, useApiMutation } from '../lib/api';
 import { cn } from '../lib/format';
 import { CheckEverything } from './CheckEverything';
 import { IxbrlCard } from './CompanyIxbrl';
-import { Badge, Button, Callout, Card, Checkbox, Dialog, ErrorNote, Field, Input, Loading, Money, NumberFields, NumberInput, Select, StatusBadge, Textarea, TableScroll, tableClasses, useToast } from './ui';
+import { Badge, Button, ButtonLink, Callout, Card, Checkbox, Dialog, ErrorNote, Field, Input, Loading, Money, NumberFields, NumberInput, Select, StatusBadge, Textarea, TableScroll, tableClasses, useToast } from './ui';
 import { PrivateText, PublicFigure } from './Private';
 
 /** Whole pounds as money, no pence. */
@@ -184,16 +184,12 @@ function SheetCard({ v, companyId }: { v: CompanyFilingResponse; companyId: stri
           <Button size="sm" icon={<Printer className="size-3.5" />} onClick={() => window.print()}>
             Print
           </Button>
-          <a href={`/api/companies/${companyId}/filing?period=${p.end}&format=csv`}>
-            <Button size="sm" icon={<Download className="size-3.5" />}>
-              CSV
-            </Button>
-          </a>
-          <a href={`/api/companies/${companyId}/filing?period=${p.end}&format=json`}>
-            <Button size="sm" icon={<Download className="size-3.5" />}>
-              JSON
-            </Button>
-          </a>
+          <ButtonLink href={`/api/companies/${companyId}/filing?period=${p.end}&format=csv`} size="sm" icon={<Download className="size-3.5" />}>
+            CSV
+          </ButtonLink>
+          <ButtonLink href={`/api/companies/${companyId}/filing?period=${p.end}&format=json`} size="sm" icon={<Download className="size-3.5" />}>
+            JSON
+          </ButtonLink>
         </div>
       }
     >

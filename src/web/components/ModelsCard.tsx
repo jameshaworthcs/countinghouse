@@ -395,7 +395,7 @@ export function ModelsCard({ s, setS, sys }: { s: Settings; setS: (s: Settings) 
                     stays on this machine
                   </Badge>
                 ) : (
-                  <Badge tone={approved ? 'neutral' : 'warn'} className="ml-2">
+                  <Badge tone={approved ? 'neutral' : 'warn'} className="ml-2 whitespace-normal">
                     sends to {p.destination}
                     {!approved ? ' (off for personal data)' : ''}
                   </Badge>

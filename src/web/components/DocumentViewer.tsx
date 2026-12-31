@@ -10,7 +10,7 @@ import type { ImportView } from '../../shared/api';
 import { api, pageImage, useApi, type ApiError, type DocumentPages, type PageLines } from '../lib/api';
 import { cn, fileSize } from '../lib/format';
 import { nextTurn, turnedBox, turnedShape, type Box, type Turn } from '../lib/rotate';
-import { Button, IconButton, Select } from './ui';
+import { ButtonLink, IconButton, Select } from './ui';
 
 /** Where to look: a row's page, and the words to mark on it, best first. A new `at` looks again. */
 export interface LookAt {
@@ -222,9 +222,7 @@ export function DocumentViewer({ rec, look = null, bar = true, className }: { re
           undrawn === page ? (
             <div className="flex flex-col items-start gap-2 p-4 text-[13px] text-ink-2">
               Page {page} could not be drawn.
-              <a href={`${url}#page=${page}`} target="_blank" rel="noreferrer">
-                <Button size="sm">Open the file</Button>
-              </a>
+              <ButtonLink href={`${url}#page=${page}`} target="_blank" rel="noreferrer" size="sm">Open the file</ButtonLink>
             </div>
           ) : (
             // Its own element for each page: the last one's picture never shows under this one's marks.

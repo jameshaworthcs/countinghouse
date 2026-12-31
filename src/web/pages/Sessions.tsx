@@ -11,7 +11,7 @@ import type { SessionDetail, SessionListResponse, SessionSearchResponse, Session
 import { when } from '../components/Audit';
 import { PrivateText } from '../components/Private';
 import { Badge, Button, Callout, Card, Checkbox, Field, Input, KeyValue, Loading, PageHeader, Select, StatusBadge, TableScroll, tableClasses, useDebounced, Verbatim } from '../components/ui';
-import { api, useApi, useApiMutation } from '../lib/api';
+import { api, useApi, useApiMutation, useFirstTry } from '../lib/api';
 import { cn, fileSize, plural } from '../lib/format';
 import { useDemoText, useSystem } from '../lib/system';
 
@@ -180,6 +180,8 @@ function SessionList() {
   // Searching inside the transcripts too: on the server, newest first.
   const found = useApi<SessionSearchResponse>(['sessions', 'search', q], inside && q.length >= 2 ? `/sessions/search?q=${encodeURIComponent(q)}` : null);
   const hits = useMemo(() => new Map((found.data?.hits ?? []).map((h) => [h.id, h])), [found.data]);
+  const totals = useApi<SessionTotalsResponse>(['sessions', 'totals'], '/sessions/totals');
+  const waiting = useFirstTry(res, totals);
   const d = res.data;
   const rows = useMemo(
     () =>
@@ -194,9 +196,18 @@ function SessionList() {
   );
   const running = d?.sessions.filter((s) => s.status === 'running' && s.source !== 'token').length ?? 0;
   const spent = rows.reduce((sum, s) => sum + (s.costUsd ?? 0), 0);
+  const header = <PageHeader title="Agent sessions" subtitle="Every time the app has run an agent, and agents using your tokens, with what each one did" />;
+  // What stands above the search comes with it: arriving after, each would push it down as you reach for it.
+  if (waiting)
+    return (
+      <div>
+        {header}
+        <Loading />
+      </div>
+    );
   return (
     <div>
-      <PageHeader title="Agent sessions" subtitle="Every time the app has run an agent, and agents using your tokens, with what each one did" />
+      {header}
       <div className="flex flex-col gap-5">
         {d && (
           <Callout tone="neutral">

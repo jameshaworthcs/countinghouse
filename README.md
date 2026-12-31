@@ -62,6 +62,7 @@ sign-in page shows a throwaway login, made afresh each time it starts
 ([SELF_HOSTING.md](docs/SELF_HOSTING.md), "The demo in a codespace"). Or run it yourself:
 
 ```bash
+git clone https://github.com/jameshaworthcs/countinghouse.git && cd countinghouse
 npm install
 npm run demo          # generated demo data at http://127.0.0.1:4770: nothing real is touched
 npm run dev           # development on demo data: API on :4760, UI with hot reload on :4761
@@ -89,6 +90,21 @@ or cloud, see [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md#antigravity-and-extra-
 
 Two optional features run on fewer models for now: monthly reviews and insights need Claude Code, and
 web research needs Claude Code or Antigravity.
+
+### How well a local model reads documents
+
+On 5 October 2026, a fully local model (Qwen3.6-35B-A3B) got **99.3% of 2,614 fields** right on 40
+synthetic documents, with nothing sent to a cloud model. Read that figure with care:
+
+- **It is a development set, not a held-out one.** The local model's instructions were corrected after
+  an earlier run on the same documents, so expect less on layouts it has not seen.
+- The documents are invented and imitate common layouts. Four of the 40 are CSV files, which need no
+  model.
+- It was weakest on Premium Bonds screenshots, with 7 of 17 fields right on two of them.
+- It is slow: the run took 5.4 hours on one machine.
+
+[eval/README.md](eval/README.md) says what is measured and how to run it on your own model. Whatever
+reads a document, you still check the draft before anything is saved.
 
 ## Use it with your own data
 
@@ -140,6 +156,9 @@ Nothing leaves your machine except:
 - **Trading 212,** only if you set up its optional live feed (an API key in `.env`): the app asks
   Trading 212 for your account's value and holdings. Only the key goes there; nothing of yours is
   sent ([docs/SELF_HOSTING.md](docs/SELF_HOSTING.md), "Trading 212 live feed").
+- **Public market data,** only if you turn it on (Settings → Feeds & market data): exchange rates from
+  Frankfurter and fund prices from Yahoo Finance. Only currency codes, ISINs, tickers and dates are
+  sent, never holdings or balances.
 
 There are no analytics, no CDNs and no fonts from the web.
 
@@ -215,4 +234,4 @@ never need to re-import old documents. See [docs/ARCHITECTURE.md](docs/ARCHITECT
 
 Counting House is released under the [MIT License](LICENSE).
 
-Made by James Haworth.
+Made by [James Haworth](https://j-h.ai).

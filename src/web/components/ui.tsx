@@ -12,6 +12,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type AnchorHTMLAttributes,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type KeyboardEvent,
@@ -19,6 +20,7 @@ import {
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react';
+import { Link } from 'react-router';
 import { plainDecimal } from '../../shared/money';
 import { cn, compact as compactMoney, flipSign, money, numberTyped, pct } from '../lib/format';
 import type { SortProps } from '../lib/sort';
@@ -44,6 +46,14 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   saves?: boolean;
 }
 
+const buttonClass = (variant: ButtonVariant, size: 'sm' | 'md' | 'lg', className?: string) =>
+  cn(
+    'inline-flex items-center justify-center gap-1.5 rounded-lg font-medium whitespace-nowrap transition-colors disabled:opacity-50',
+    size === 'sm' ? 'h-8 px-2.5 text-[13px]' : size === 'lg' ? 'h-11 px-5 text-[15px]' : 'h-9 px-3.5 text-sm',
+    BUTTON_VARIANTS[variant],
+    className,
+  );
+
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button({ variant = 'secondary', size = 'md', loading, icon, saves, className, children, disabled, ...rest }, ref) {
   const { slips } = useContext(NumberSlipsContext);
   return (
@@ -51,12 +61,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       type="button"
       disabled={disabled || loading || (saves && slips > 0)}
-      className={cn(
-        'inline-flex items-center justify-center gap-1.5 rounded-lg font-medium whitespace-nowrap transition-colors disabled:opacity-50',
-        size === 'sm' ? 'h-8 px-2.5 text-[13px]' : size === 'lg' ? 'h-11 px-5 text-[15px]' : 'h-9 px-3.5 text-sm',
-        BUTTON_VARIANTS[variant],
-        className,
-      )}
+      className={buttonClass(variant, size, className)}
       {...rest}
     >
       {loading ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : icon}
@@ -64,6 +69,25 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     </button>
   );
 });
+
+/**
+ * A link that looks like a button: to a page of the app (`to`), or to a file or another site (`href`). A Button
+ * inside a link is two stops for the keyboard, and a screen reader says both.
+ */
+export function ButtonLink({ to, variant = 'secondary', size = 'md', icon, className, children, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & { to?: string; variant?: ButtonVariant; size?: 'sm' | 'md' | 'lg'; icon?: ReactNode }) {
+  const looks = buttonClass(variant, size, className);
+  return to === undefined ? (
+    <a className={looks} {...rest}>
+      {icon}
+      {children}
+    </a>
+  ) : (
+    <Link to={to} className={looks} {...rest}>
+      {icon}
+      {children}
+    </Link>
+  );
+}
 
 export const IconButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & { label: string }>(function IconButton({ label, className, children, ...rest }, ref) {
   return (
@@ -90,6 +114,15 @@ export function Card({ title, description, actions, children, className, padded 
       )}
       <div className={padded ? 'p-5' : 'card-flush'}>{children}</div>
     </section>
+  );
+}
+
+/** Room for words not here yet, the length they will be, so that nothing under them moves when they come. */
+export function Holding({ children }: { children: string }) {
+  return (
+    <span aria-hidden className="invisible">
+      {children}
+    </span>
   );
 }
 
@@ -297,7 +330,7 @@ function useFieldError(): { 'aria-invalid'?: true; 'aria-describedby'?: string }
   return id ? { 'aria-invalid': true, 'aria-describedby': id } : {};
 }
 
-const inputBase = 'h-9 w-full rounded-lg border border-line-strong bg-panel px-3 text-sm text-ink placeholder:text-ink-3 focus:border-accent focus:outline-none disabled:opacity-60';
+const inputBase = 'h-9 w-full rounded-lg border border-field bg-panel px-3 text-sm text-ink -outline-offset-1 placeholder:text-ink-3 focus:border-accent disabled:opacity-60';
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, ...rest }, ref) {
   return <input ref={ref} className={cn(inputBase, className)} {...useFieldError()} {...rest} />;
@@ -487,7 +520,7 @@ export function Switch({ checked, onChange, label, description }: { checked: boo
         role="switch"
         aria-checked={checked}
         onClick={() => onChange(!checked)}
-        className={cn('relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors', checked ? 'bg-accent' : 'bg-panel-3')}
+        className={cn('relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors', checked ? 'bg-accent' : 'bg-field')}
       >
         <span className={cn('absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow transition-transform', checked ? 'translate-x-4' : 'translate-x-0')} />
       </button>

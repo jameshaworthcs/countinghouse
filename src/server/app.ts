@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono, type Context } from 'hono';
+import { compress } from 'hono/compress';
 import { ZodError } from 'zod';
 import { JobRunner, type JobRecord } from './agents/jobs';
 import { Analytics } from './analytics';
@@ -288,6 +289,9 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
   const indexFile = path.join(config.webDist, 'index.html');
   if (existsSync(indexFile)) {
     const root = path.relative(process.cwd(), config.webDist) || '.';
+    // Only what is built, the same for everyone: a third of the size over the wire. Every /api route has
+    // answered by here, so nothing of yours is compressed, nor the live stream held back.
+    app.use('*', compress());
     app.use(
       '/assets/*',
       serveStatic({

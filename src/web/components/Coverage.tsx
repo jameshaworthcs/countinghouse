@@ -33,7 +33,7 @@ export function CoverageGrid({ cov, only }: { cov: CoverageResponse; only?: stri
       <table className="border-separate border-spacing-[2px] text-[12px]">
         <thead>
           <tr>
-            {!only && <th />}
+            {!only && <td />}
             {years.map((y) => (
               <th key={y.year} colSpan={y.span} className="border-b border-line pb-0.5 text-left text-xs font-medium text-ink-3 tabular-nums">
                 {y.year}

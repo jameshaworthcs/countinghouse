@@ -176,7 +176,7 @@ function EarnedSection({ w, choices, months, onOpen }: { w: EarnedPayroll; choic
                 <th className={cn(tableClasses.th, 'text-right')}>Earned</th>
                 <th className={tableClasses.th}>Paid on</th>
                 <th className={cn(tableClasses.th, 'text-right')}>Into your bank</th>
-                <th className={tableClasses.th} />
+                <th className={cn(tableClasses.th, 'relative')}><span className="sr-only">Status</span></th>
               </tr>
             </thead>
             <tbody>
@@ -442,7 +442,7 @@ function EmployerCard({ e, choices, onOpen }: { e: PayEmployer; choices: string[
               <SortHeader label="Student loan" sort={sortProps('studentLoan')} numeric />
               <SortHeader label="Net pay" sort={sortProps('net')} numeric title="The net pay the payslip prints, else its gross less the deductions read from it" />
               <SortHeader label="Into your bank" sort={sortProps('paidIn')} numeric />
-              <th className={tableClasses.th} />
+              <th className={cn(tableClasses.th, 'relative')}><span className="sr-only">Status</span></th>
             </tr>
           </thead>
           <tbody>

@@ -5,11 +5,11 @@ import type { CaptureAskView, CaptureItemView, CaptureResponse, ImportHistoryRes
 import { coveredSpans } from '../../shared/coverage';
 import type { ImportRecord } from '../../shared/schema';
 import { resolveFallbackTarget, resolveTask } from '../../shared/task-table';
-import { Badge, Button, Callout, Card, Checkbox, EmptyState, Input, Loading, PageHeader, Pager, StatusBadge, useDebounced, useToast } from '../components/ui';
+import { Badge, Button, ButtonLink, Callout, Card, Checkbox, EmptyState, Input, Loading, PageHeader, Pager, StatusBadge, useDebounced, useToast } from '../components/ui';
 import { LABEL_BATCH } from '../../shared/api';
 import { ProposalQueue } from '../components/Proposals';
 import { DropZone, FilePickerButton } from '../components/Upload';
-import { api, qs, useApi, useApiMutation } from '../lib/api';
+import { api, qs, useApi, useApiMutation, useFirstTry } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, fileSize, formatDate, formatMonth, money, plural, timeAgo } from '../lib/format';
 import { readerOf, readingLine } from '../lib/import-status';
@@ -121,11 +121,9 @@ function QueueItem({ p }: { p: Pending }) {
           </Button>
         )}
         {!busy && (
-          <Link to={`/import/${p.id}`}>
-            <Button size="sm" icon={<ChevronRight className="size-3.5" />}>
-              {p.status === 'needs_mapping' ? 'Map' : p.status === 'failed' ? 'Details' : 'Review'}
-            </Button>
-          </Link>
+          <ButtonLink to={`/import/${p.id}`} size="sm" icon={<ChevronRight className="size-3.5" />}>
+            {p.status === 'needs_mapping' ? 'Map' : p.status === 'failed' ? 'Details' : 'Review'}
+          </ButtonLink>
         )}
         <button className="rounded-lg p-2 text-ink-3 hover:bg-panel-2 hover:text-bad-ink" aria-label={`Discard ${p.document.fileName}`} title="Discard" disabled={discard.isPending} onClick={() => setDiscarding(true)}>
           <Trash2 className="size-4" />
@@ -470,6 +468,7 @@ function NotDone({ title, failed }: { title: string; failed: Outcomes['failed'] 
 
 export default function Import() {
   const q = useApi<ImportListResponse>(['imports'], '/imports', { refetchInterval: 5000 });
+  const waiting = useFirstTry(q);
   const { data } = useAppData();
   const toast = useToast();
   const commitReady = useApiMutation(() => api<{ committed: string[]; dismissed: string[] } & Outcomes>('/imports/commit-ready', { method: 'POST' }), {
@@ -491,9 +490,22 @@ export default function Import() {
   const pending = q.data?.pending ?? [];
   const ready = pending.filter((p) => p.readiness?.ready).length;
   const nothingNew = pending.filter((p) => p.status === 'review' && p.nothingNew).length;
+  const header = <PageHeader title="Import" subtitle="Statements, exports and screenshots in; reviewed data out" />;
+  // What waits for you comes before the rest: drawn after it, it would push all of it down.
+  if (waiting)
+    return (
+      <div>
+        {header}
+        <div className="flex flex-col gap-5">
+          <DropZone />
+          <EngineLine />
+          <Loading />
+        </div>
+      </div>
+    );
   return (
     <div>
-      <PageHeader title="Import" subtitle="Statements, exports and screenshots in; reviewed data out" />
+      {header}
       <div className="flex flex-col gap-5">
         <DropZone />
         <EngineLine />

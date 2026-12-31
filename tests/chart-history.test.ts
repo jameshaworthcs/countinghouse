@@ -31,6 +31,8 @@ function history(key: string, dir: 'asc' | 'desc') {
       { date: '2026-02-10', value: 12 },
     ],
   });
+  // The page waits for the months covered, which it draws above the payments.
+  client.setQueryData(['coverage'], { months: [], accounts: [] });
   const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(QueryClientProvider, { client }, createElement(AccountDetail))));
   return [...html.matchAll(/<tr><td[^>]*>([^<]+)<\/td><td[^>]*>([^<]+)<\/td><\/tr>/g)].map((m) => [m[1], m[2]]);
 }

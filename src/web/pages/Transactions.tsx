@@ -9,7 +9,7 @@ import { formatSortParam, parseSortParam, type SortDir } from '../../shared/sort
 import { amountLimit, dateLimit } from '../../shared/transaction-filters';
 import { taxYearOf } from '../../shared/uk';
 import { CategorySelect, COMPANY_MARK_HINT, CompanyMarkSelect, NoteDialog, parseMark, SelectionBar, TAG_LIST_ID, TagOptions, TAGS_HINT, TransactionDrawer, useCompanies } from '../components/TransactionList';
-import { Button, Checkbox, EmptyState, ErrorNote, Input, Loading, Money, PageHeader, Segmented, Select, SortHeader, useDebounced, useMediaQuery, useToast } from '../components/ui';
+import { Button, ButtonLink, Checkbox, EmptyState, ErrorNote, Holding, Input, Loading, Money, PageHeader, Segmented, Select, SortHeader, useDebounced, useMediaQuery, useToast } from '../components/ui';
 import { NotCounted } from '../components/NotCounted';
 import { usePrivateTitle } from '../components/Private';
 import { api, qs, useApi, useApiMutation } from '../lib/api';
@@ -162,13 +162,11 @@ export default function Transactions() {
               {plural(query.data.total, 'transaction')} · in <Money value={query.data.sum.in} /> · out <Money value={Math.abs(query.data.sum.out)} />
             </>
           ) : (
-            ' '
+            <Holding>1,000 transactions · in 100,000.00 · out 100,000.00</Holding>
           )
         }
         actions={
-          <a href={exportHref}>
-            <Button icon={<Download className="size-4" />}>Export CSV</Button>
-          </a>
+          <ButtonLink href={exportHref} icon={<Download className="size-4" />}>Export CSV</ButtonLink>
         }
       />
       <NotCounted of={query.data} className="mb-3" />

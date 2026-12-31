@@ -579,6 +579,19 @@ How it reads:
 - Only the key goes to Trading 212, as HTTP Basic auth; it is never logged. Only the last 4 digits
   of the account number are kept.
 
+## Public market data (optional)
+
+Daily exchange rates and daily fund and ETF prices, off until you turn each on in Settings → Feeds &
+market data. There is no key to set up and nothing to add to `.env`.
+
+- Exchange rates come from Frankfurter (`api.frankfurter.dev`), and prices from Yahoo Finance
+  (`query1.finance.yahoo.com`). If the server's outbound traffic is filtered, allow those two hosts.
+- Nothing is asked for until you press **Refresh market data**: there is no timer.
+- A request carries a currency code, or a fund's ISIN or ticker, and the dates asked for: never how much
+  you hold, a balance or a name. The provider does see your server's IP address and which funds it asks
+  about.
+- What comes back is stored as research, with its source and date.
+
 ## Backups
 
 A `git bundle` alone is not a full backup. It holds only what is committed to git, so it leaves out:

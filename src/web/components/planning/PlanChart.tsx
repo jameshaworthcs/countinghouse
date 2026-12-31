@@ -113,7 +113,7 @@ export function PlanChart({ x: xs, series, height = 260, xFormat, xTick = xForma
       <svg
         width={width}
         height={height}
-        className="chart-svg block overflow-visible focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+        className="chart-svg block overflow-visible"
         role="img"
         aria-label={ariaLabel}
         tabIndex={0}
