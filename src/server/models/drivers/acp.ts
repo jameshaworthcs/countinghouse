@@ -1295,7 +1295,7 @@ export class AcpProvider implements ModelProvider {
         return allow ? allowPermissionOutcome(params) : rejectPermissionOutcome(params);
       };
 
-      const seenTools = new Map<string, { name: string; kind?: string }>();
+      const seenTools = new Map<string, { name?: string; kind?: string }>();
       let text = '';
       let reasoning = '';
 
@@ -1320,7 +1320,8 @@ export class AcpProvider implements ModelProvider {
           const rawName = typeof u.name === 'string' ? u.name : undefined;
           const rawKind = typeof u.kind === 'string' ? u.kind : undefined;
           const display = rawName ?? strOf(u.title ?? u.kind, 'tool');
-          seenTools.set(id, { name: rawName ?? display, ...(rawKind ? { kind: rawKind } : {}) });
+          // Only a structured name is kept: a title is prose, not something an allow-list can match.
+          seenTools.set(id, { ...(rawName ? { name: rawName } : {}), ...(rawKind ? { kind: rawKind } : {}) });
           emitModelToolCall(sink, { id, name: display, ...(rawKind ? { kind: rawKind } : {}), ...(typeof u.title === 'string' ? { title: u.title } : {}) });
           if (u.status === 'completed' && !isAllowedTool(rawName, rawKind)) {
             triggerViolation(`Disallowed tool "${display}" completed during ${req.privacy} task.`);

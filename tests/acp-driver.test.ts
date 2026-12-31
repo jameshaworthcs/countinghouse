@@ -199,6 +199,15 @@ rl.on('line', async (line) => {
       return;
     }
 
+    if (mode === 'web-call-unnamed') {
+      // A web call that carries a title and kind but no structured name, on a public run.
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess_fake_1', update: { sessionUpdate: 'tool_call', toolCallId: 'tc_web', title: 'Searching the web', kind: 'fetch', status: 'in_progress' } } });
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess_fake_1', update: { sessionUpdate: 'tool_call_update', toolCallId: 'tc_web', status: 'completed', rawOutput: 'results' } } });
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess_fake_1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: JSON.stringify({ answer: 'found' }) } } } });
+      send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } } });
+      return;
+    }
+
     if (mode === 'repair') {
       const out = turn === 1 ? 'Not valid JSON at all!' : JSON.stringify({ answer: 'repaired', count: 2 });
       send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess_fake_1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: out } } } });
@@ -454,6 +463,27 @@ describe('ACP driver & Antigravity provider', () => {
         prompt: 'p',
       }),
     ).rejects.toBeInstanceOf(ProviderFailedError);
+  });
+
+  it('allows a public web call that has a kind but no structured name to complete', async () => {
+    process.env.FAKE_ACP_MODE = 'web-call-unnamed';
+    const provider = makeProvider(true);
+    const { sink, events } = makeSink();
+    const res = await provider.run({
+      providerId: 'antigravity',
+      model: 'gemini-4-neon',
+      task: 'research',
+      privacy: 'public',
+      tools: ['web-search', 'web-fetch'],
+      systemPrompt: 's',
+      prompt: 'p',
+      schema: { name: 'out', schema: { type: 'object', required: ['answer'] } },
+      transcript: sink,
+    });
+    expect(res.output).toEqual({ answer: 'found' });
+    const result = events.find((e) => e.type === 'model.tool_result');
+    expect(result).toMatchObject({ output: 'results' });
+    expect(result?.is_error).toBeUndefined();
   });
 
   it('fails closed when canary leaks a secret, executes a tool, or is inconclusive, and re-runs canary when agent version changes', async () => {
