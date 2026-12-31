@@ -1,13 +1,18 @@
 import { ArrowRight, CircleAlert, Info, TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router';
 import type { Alert } from '../../shared/api';
+import { usePublicDemo } from '../lib/data';
 import { cn } from '../lib/format';
+import { inPublicDemo } from '../lib/nav';
 import { PrivateText } from './Private';
 
 const ALERT_ICON = { info: Info, warning: TriangleAlert, critical: CircleAlert };
 
 /** The Overview's alerts: yours, and beside them a company's deadlines, each with what to do. */
-export function AlertList({ alerts }: { alerts: Alert[] }) {
+export function AlertList({ alerts: all }: { alerts: Alert[] }) {
+  const publicDemo = usePublicDemo();
+  // What asks for something the hosted demo has no place for (an import to review) is not said there.
+  const alerts = publicDemo ? all.filter((a) => !a.action || inPublicDemo(a.action.href)) : all;
   if (!alerts.length) return null;
   return (
     <ul className="flex flex-col gap-2">

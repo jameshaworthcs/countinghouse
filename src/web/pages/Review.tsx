@@ -14,6 +14,7 @@ import { isInferenceAlias, isModelEngine } from '../../shared/enums';
 import type { Draft, DraftSection, DraftTransaction, ImportRecord } from '../../shared/schema';
 import { DiscardDialog } from '../components/DiscardImport';
 import { DocumentViewer, OpenFile, useDocumentPages, type LookAt } from '../components/DocumentViewer';
+import { NotInDemo } from '../components/NotInDemo';
 import { LazyPart, type Hold } from '../components/LazyPart';
 import { PrintedValues } from '../components/PrintedValues';
 import { PrivateText } from '../components/Private';
@@ -24,10 +25,10 @@ import type { Linking } from '../components/ReviewRows';
 import { ReviewSection } from '../components/ReviewSection';
 import { SessionsLink } from '../components/SessionsLink';
 import { SheetReadAs } from '../components/SheetReadAs';
-import { Badge, Button, Callout, Drawer, failedToLoad, IconButton, Input, Kbd, KeyValue, LoadState, Money, NumberFields, StaleNote, StatusBadge, useMediaQuery, useNumberSlips, useToast, Verbatim } from '../components/ui';
+import { Badge, Button, Callout, Drawer, failedToLoad, IconButton, Input, Kbd, KeyValue, LoadState, Money, NumberFields, StaleNote, useMediaQuery, useNumberSlips, useToast, Verbatim } from '../components/ui';
 import { api, useApi, useApiMutation, type DraftHints, type SourceHints } from '../lib/api';
 import { useArmed } from '../lib/arrival';
-import { useAppData } from '../lib/data';
+import { useAppData, usePublicDemo } from '../lib/data';
 import { useDemoText } from '../lib/system';
 import { cn, money, plural } from '../lib/format';
 import { lookFor, nextWaiting, tickedTotals } from '../lib/review-rows';
@@ -160,6 +161,7 @@ const shortName = (model: string) => {
 function ImportName({ rec }: { rec: Rec }) {
   const toast = useToast();
   const { data } = useAppData();
+  const publicDemo = usePublicDemo();
   const [editing, setEditing] = useState<string | undefined>();
   const save = useApiMutation((text: string | null) => api(`/imports/${rec.id}/label`, { method: 'PUT', body: { text } }), {
     onSuccess: (_r, text) => {
@@ -197,10 +199,12 @@ function ImportName({ rec }: { rec: Rec }) {
     <>
       <div className="flex min-w-0 items-center gap-1">
         <h1 className="line-clamp-2 text-[22px] font-semibold tracking-tight text-ink sm:truncate">{label?.text ?? rec.document.fileName}</h1>
-        <IconButton label="Rename" className="size-8 shrink-0" onClick={() => setEditing(label?.text ?? '')}>
-          <Pencil className="size-3.5" />
-        </IconButton>
-        {!label && data.settings.agents.labelImports && (
+        {!publicDemo && (
+          <IconButton label="Rename" className="size-8 shrink-0" onClick={() => setEditing(label?.text ?? '')}>
+            <Pencil className="size-3.5" />
+          </IconButton>
+        )}
+        {!label && !publicDemo && data.settings.agents.labelImports && (
           <Button size="sm" variant="ghost" className="shrink-0" icon={<Sparkles className="size-3.5" />} loading={name.isPending} disabled={name.isSuccess} onClick={() => name.mutate(undefined)} title="The agent names it from what was read from it: its kind, provider, accounts and dates">
             {name.isSuccess ? 'Naming…' : 'Name it with the agent'}
           </Button>
@@ -211,9 +215,11 @@ function ImportName({ rec }: { rec: Rec }) {
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[13px] text-ink-3">
           <span className="truncate">{rec.document.fileName}</span>
           <span>· {label.provenance.setBy === 'owner' ? 'your name for it' : 'named by the agent'}</span>
-          <button type="button" className="text-accent hover:underline" onClick={() => save.mutate(null)}>
-            {label.provenance.setBy === 'owner' ? 'take your name away' : 'take the name away'}
-          </button>
+          {!publicDemo && (
+            <button type="button" className="text-accent hover:underline" onClick={() => save.mutate(null)}>
+              {label.provenance.setBy === 'owner' ? 'take your name away' : 'take the name away'}
+            </button>
+          )}
         </div>
       )}
     </>
@@ -267,6 +273,7 @@ const NO_DOCUMENT = { id: '', document: { mediaType: '' } } as Pick<ImportView, 
 
 function Review({ id }: { id: string }) {
   const { data } = useAppData();
+  const publicDemo = usePublicDemo();
   const navigate = useNavigate();
   const location = useLocation();
   const toast = useToast();
@@ -404,6 +411,8 @@ function Review({ id }: { id: string }) {
   }, []);
 
   if (failedToLoad(q) || !rec) return <LoadState query={q} what="this import" page="Import" />;
+  // The hosted demo shows a document already recorded, as the source of its figures; it has nothing to review.
+  if (publicDemo && rec.status !== 'committed') return <NotInDemo />;
   const onLook = pages
     ? (t: DraftTransaction & SourceHints) => {
         if (t.sourcePage === undefined) return;
@@ -426,9 +435,11 @@ function Review({ id }: { id: string }) {
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-3">
-        <Link to="/import" className="inline-flex items-center gap-1 py-1 text-[13px] text-ink-3 hover:text-ink">
-          <ArrowLeft className="size-4" aria-hidden /> Import
-        </Link>
+        {!publicDemo && (
+          <Link to="/import" className="inline-flex items-center gap-1 py-1 text-[13px] text-ink-3 hover:text-ink">
+            <ArrowLeft className="size-4" aria-hidden /> Import
+          </Link>
+        )}
       </div>
       {arrived && (
         <div role="status" className="mb-4 flex items-start gap-2 rounded-lg bg-good-soft px-3.5 py-2.5 text-[13px] text-ink motion-safe:animate-[notice-in_200ms_ease-out]">
@@ -497,7 +508,7 @@ function Review({ id }: { id: string }) {
         <Callout tone="neutral" title={`Filed ${rec.committedAt ? formatDate(rec.committedAt.slice(0, 10)) : ''}: nothing new`}>
           {filed} The document is kept with your other documents; nothing was recorded from it.
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Button size="sm" loading={reopen.isPending} onClick={() => reopen.mutate(undefined)}>
+            <Button size="sm" disabled={publicDemo} loading={reopen.isPending} onClick={() => reopen.mutate(undefined)}>
               Open it again
             </Button>
             <span className="text-[13px] text-ink-3">Drafted again from its reading as the app would draft it now, to find what it had no place for before. Nothing is read with Claude unless you ask.</span>
@@ -525,7 +536,7 @@ function Review({ id }: { id: string }) {
         </Callout>
       )}
 
-      {committed && !filed && (isModelEngine(rec.extraction.engine) || (rec.extraction.engine === 'csv' && !/holdings export/.test(rec.extraction.detail ?? ''))) && (
+      {!publicDemo && committed && !filed && (isModelEngine(rec.extraction.engine) || (rec.extraction.engine === 'csv' && !/holdings export/.test(rec.extraction.detail ?? ''))) && (
         <div className="mt-4">
           <ReadAgainCard rec={rec} currentVersion={rereads.data?.current ?? null} />
         </div>
@@ -709,7 +720,7 @@ function Review({ id }: { id: string }) {
                     </div>
                   </div>
                 )}
-                {committed && <StatusBadge status="good">This import is committed; edit the data from the account or transaction pages.</StatusBadge>}
+                {committed && !publicDemo && <p className="text-[13px] text-ink-3">This import is committed; edit the data from the account or transaction pages.</p>}
               </>
             )}
           </div>

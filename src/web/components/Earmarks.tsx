@@ -7,7 +7,7 @@ import { Link } from 'react-router';
 import type { EarmarkFigures, EarmarksResponse } from '../../shared/api';
 import type { EarmarkEffect, Transaction } from '../../shared/schema';
 import { api, useApi, useApiMutation, type Json } from '../lib/api';
-import { useAppData } from '../lib/data';
+import { useAppData, usePublicDemo } from '../lib/data';
 import { BY_WORDS, EFFECT_WORDS } from '../lib/earmarks';
 import { subMoney, sumMoney } from '../../shared/money';
 import { cn, formatDate, money } from '../lib/format';
@@ -278,6 +278,7 @@ export function EarmarkSection({ tx }: { tx: Transaction }) {
 /** Settings → Set aside: optional, and the only trace of it until it is set up. */
 export function EarmarksSettings() {
   const { data } = useAppData();
+  const publicDemo = usePublicDemo();
   const doer = useDoer('suggest-earmarks');
   const toast = useToast();
   const save = useApiMutation((on: boolean) => api('/settings', { method: 'PUT', body: { ...data.settings, agents: { ...data.settings.agents, earmarkSuggest: on } } as unknown as Json }), { onSuccess: () => toast({ tone: 'good', text: 'Saved' }) });
@@ -291,7 +292,7 @@ export function EarmarksSettings() {
             {data.earmarks.length ? 'Open Set aside' : 'Set one up'}
           </Link>
         </div>
-        {data.earmarks.length > 0 && (
+        {data.earmarks.length > 0 && !publicDemo && (
           <Switch
             checked={data.settings.agents.earmarkSuggest}
             onChange={(v) => save.mutate(v)}

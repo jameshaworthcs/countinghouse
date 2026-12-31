@@ -369,9 +369,11 @@ export function dataRoutes(ctx: AppContext): Hono {
       csvProfiles: store.csvProfiles,
       earmarks: store.earmarks?.pots.map((p) => ({ id: p.id, name: p.name })) ?? [],
       user: ctx.auth.sessionFrom(c)?.user ?? null,
-      dataDir: demo ? demoPath(ctx.config.dataDir) : ctx.config.dataDir,
-      inboxDir: demo ? demoPath(ctx.config.inboxDir) : ctx.config.inboxDir,
+      // The public is not told where anything is on the server, not even by a folder's own name.
+      dataDir: ctx.publicDemo ? '' : demo ? demoPath(ctx.config.dataDir) : ctx.config.dataDir,
+      inboxDir: ctx.publicDemo ? '' : demo ? demoPath(ctx.config.inboxDir) : ctx.config.inboxDir,
       demo,
+      ...(ctx.publicDemo ? { publicDemo: true } : {}),
     };
     return c.json(body);
   });

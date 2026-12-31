@@ -5,10 +5,11 @@
 import type { ProposalListResponse } from '../../shared/api';
 import type { ProposalStatus, Provenance } from '../../shared/schema';
 import { useApi } from './api';
+import { usePublicDemo } from './data';
 
-/** Those waiting for you, and those decided. */
+/** Those waiting for you, and those decided. None on the hosted demo, where nobody can decide one. */
 export function useProposals() {
-  return useApi<ProposalListResponse>(['proposals'], '/proposals', { refetchInterval: 30_000 });
+  return useApi<ProposalListResponse>(['proposals'], usePublicDemo() ? null : '/proposals', { refetchInterval: 30_000 });
 }
 
 /** "Claude Code on my-server (claude-opus-5-5)", or the in-app job that proposed it. */

@@ -11,8 +11,8 @@ all adds up to and where it is going: Counting House brings it together on your 
   approve it.
 - **Data you keep:** plain JSON files in a private git repository on your machine.
 
-**What you need:** a computer to run it on, with Node.js; there is no hosted version. You import files
-yourself, as it does not log in to your bank. The demo and CSV, OFX and QIF imports need no LLM and no
+**What you need:** a computer to run it on, with Node.js; there is no hosted version for your own data.
+You import files yourself, as it does not log in to your bank. The demo and CSV, OFX and QIF imports need no LLM and no
 API key. Reading PDFs and screenshots well needs a model you set up: one on your own machine, or one
 from a provider such as OpenAI, Google or Anthropic. See [Requirements](#requirements).
 
@@ -165,7 +165,9 @@ There are no analytics, no CDNs and no fonts from the web.
 ## Security
 
 - **Network exposure.** The server binds to `127.0.0.1` only. A reverse proxy (Caddy) can expose it
-  to a private network such as a tailnet; never the public internet.
+  to a private network such as a tailnet; never the public internet. The one exception is a read-only
+  demo mode with no sign-in, which refuses to start on anything but generated demo data
+  ([docs/HOSTED_DEMO.md](docs/HOSTED_DEMO.md)).
 - **Login.** OpenID Connect (with PKCE; only a verified address on `FINANCE_OIDC_ALLOWED_EMAILS`
   gets in) or a password (a scrypt hash in `.env`, with throttling). The session is a signed
   HttpOnly, Secure, SameSite=Strict cookie. Without a login, the app answers only direct local
@@ -226,7 +228,7 @@ never need to re-import old documents. See [docs/ARCHITECTURE.md](docs/ARCHITECT
 | [docs/FORMULAS.md](docs/FORMULAS.md) | Every computed figure: the formula, its inputs and its tests |
 | [docs/AGENTS.md](docs/AGENTS.md) | The contract for agents: research, assumptions, insights and the write path |
 | [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) | Running it as a service behind Caddy on a private network |
-| [docs/HOSTED_DEMO.md](docs/HOSTED_DEMO.md) | Plan for a public, read-only demo (not built) |
+| [docs/HOSTED_DEMO.md](docs/HOSTED_DEMO.md) | The public, read-only demo: its mode, and what is left before it is hosted |
 | [docs/LEAK_GUARD.md](docs/LEAK_GUARD.md) | How personal data is kept out of this repository |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Decision log |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute: synthetic data only, the leak guard, commit messages |

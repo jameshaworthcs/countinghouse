@@ -65,6 +65,8 @@ export interface AppContext {
   marketData: MarketDataService;
   /** Names the tailnet device behind an address, when on. */
   devices?: DeviceNames | undefined;
+  /** The hosted demo, open to anyone and read-only (publicdemo.ts). */
+  publicDemo: boolean;
   /** The demo's throwaway login in a codespace (codespace.ts), shown on the sign-in form. */
   demoLogin?: DemoLogin | undefined;
   version: string;

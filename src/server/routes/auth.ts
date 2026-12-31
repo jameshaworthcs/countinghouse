@@ -38,6 +38,8 @@ export function authRoutes(ctx: AppContext): Hono {
       localAccess: !ctx.auth.configured && isDirectLocal(c),
       // The demo's throwaway login in a codespace (codespace.ts), for the form to show. Never set otherwise.
       demoLogin: ctx.demoLogin ?? null,
+      // The hosted demo has no sign-in at all (publicdemo.ts).
+      publicDemo: ctx.publicDemo,
     });
   });
 

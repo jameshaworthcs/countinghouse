@@ -11,6 +11,7 @@ import { formatDate, today } from '../../shared/dates';
 import { fromMinor, toMinor } from '../../shared/money';
 import type { CompanyDividendInput } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
+import { usePublicDemo } from '../lib/data';
 import { dividendSums, givenBy, type DividendSplit, type HolderShares, type RecordedSums } from '../lib/dividend';
 import { download, saveText } from '../lib/download';
 import { plainRefusal } from '../lib/errors';
@@ -527,6 +528,7 @@ function DividendItem({ d, payments, companyId, onEdit, onPaper, onDeleted }: { 
 
 /** The Dividends tab. */
 export function DividendsTab({ companyId }: { companyId: string }) {
+  const publicDemo = usePublicDemo();
   const q = useApi<CompanyDividendsResponse>(['company-dividends', companyId], `/company-books/${companyId}/dividends`);
   const coding = useApi<CompanyCodingResponse>(['company-coding', companyId, 'all'], `/companies/${companyId}/coding`);
   /** Recording a new one (`{}`), or changing one. */
@@ -565,7 +567,8 @@ export function DividendsTab({ companyId }: { companyId: string }) {
           </ul>
         )}
       </Card>
-      <SalaryModelCard companyId={companyId} />
+      {/* It is worked out by a POST, which the read-only demo refuses. */}
+      {!publicDemo && <SalaryModelCard companyId={companyId} />}
       {editing && <DividendDialog companyId={companyId} {...(editing.d ? { d: editing.d } : {})} last={v.dividends[0]} available={v.today} onClose={() => setEditing(null)} />}
       {paper && <PaperDialog companyId={companyId} d={paper.d} kind={paper.kind} onClose={() => setPaper(null)} />}
     </div>

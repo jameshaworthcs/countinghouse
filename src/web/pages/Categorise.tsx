@@ -11,7 +11,7 @@ import type { Person, Rule } from '../../shared/schema';
 import { CategorySelect, CompanyMarkSelect, parseMark, useCompanies } from '../components/TransactionList';
 import { Badge, Button, Callout, Card, Checkbox, EmptyState, failedToLoad, Field, Input, LoadState, Money, PageHeader, Segmented, Select, StaleNote, Tabs, useToast } from '../components/ui';
 import { api, qs, useApi, useApiMutation } from '../lib/api';
-import { useAppData } from '../lib/data';
+import { useAppData, usePublicDemo } from '../lib/data';
 import { cn, matchWords, money, plural } from '../lib/format';
 import { doerHeld, doerName, doerWhere, useDoer } from '../lib/models';
 import { PrivateText, usePrivateTitle } from '../components/Private';
@@ -53,7 +53,8 @@ interface SuggestStatus {
  * an outside provider for it, and says which.
  */
 export function SuggestCategories() {
-  const s = useApi<SuggestStatus>(['suggest-categories'], '/suggest-categories', { refetchInterval: (d) => (d?.running ? 4000 : false) });
+  const publicDemo = usePublicDemo();
+  const s = useApi<SuggestStatus>(['suggest-categories'], publicDemo ? null : '/suggest-categories', { refetchInterval: (d) => (d?.running ? 4000 : false) });
   const start = useApiMutation(() => api('/suggest-categories', { method: 'POST' }));
   const doer = useDoer('suggest-categories');
   const held = doerHeld(doer);
@@ -455,6 +456,7 @@ function RulesTab({ rules }: { rules: RuleSuggestion[] }) {
 }
 
 function RuleCard({ rule }: { rule: RuleSuggestion }) {
+  const publicDemo = usePublicDemo();
   const { cats } = useAppData();
   const toast = useToast();
   const [category, setCategory] = useState<string | undefined>(rule.category);
@@ -463,7 +465,8 @@ function RuleCard({ rule }: { rule: RuleSuggestion }) {
   // What making it moves, in the category chosen: by the category each payment has now.
   const [moves, setMoves] = useState<RuleMove[] | null>(null);
   useEffect(() => {
-    if (!category) return setMoves(null);
+    // A preview is a POST, which the read-only demo refuses.
+    if (!category || publicDemo) return setMoves(null);
     let live = true;
     void api<{ moves: RuleMove[] }>('/rules/preview', { body: { enabled: true, priority: 100, match: rule.match, set: { category } } })
       .then((r) => live && setMoves(r.moves))
@@ -471,7 +474,7 @@ function RuleCard({ rule }: { rule: RuleSuggestion }) {
     return () => {
       live = false;
     };
-  }, [rule.match, category]);
+  }, [rule.match, category, publicDemo]);
   const make = useApiMutation(
     () =>
       api<{ rule: Rule; result: { recategorised: number } | null }>('/rules', {

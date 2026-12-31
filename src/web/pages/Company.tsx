@@ -14,8 +14,10 @@ import { DEADLINE_WARN_DAYS } from '../../shared/deadlines';
 import { toMinor, fromMinor } from '../../shared/money';
 import { Badge, Button, Callout, Card, EmptyState, failedToLoad, Loading, LoadState, Money, PageHeader, Select, StaleNote, StatusBadge, tableClasses, TableScroll, Tabs, useToast } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
+import { usePublicDemo } from '../lib/data';
 import { KeepBooks } from '../components/KeepBooks';
 import { cn } from '../lib/format';
+import { inPublicDemo } from '../lib/nav';
 
 const BooksTab = lazy(() => import('../components/CompanyLedger').then((m) => ({ default: m.BooksTab })));
 const AccountsTab = lazy(() => import('../components/CompanyAccounts').then((m) => ({ default: m.AccountsTab })));
@@ -306,6 +308,7 @@ export default function Company() {
   const { id = '', tab: tabParam } = useParams();
   const tab: Tab = TABS.find((t) => t.value === tabParam)?.value ?? 'overview';
   const navigate = useNavigate();
+  const publicDemo = usePublicDemo();
   const q = useApi<CompanyBooksResponse>(['company-books', id], `/companies/${id}/books`);
   const list = useApi<CompanyBooksListItem[]>(['company-books'], '/company-books');
   /** Recording a filing: for a deadline, or any (`{}`). */
@@ -338,7 +341,7 @@ export default function Company() {
         </Card>
       ) : (
         <>
-          <Tabs value={tab} onChange={(v) => void navigate(v === 'overview' ? `/company/${id}` : `/company/${id}/${v}`)} tabs={[...TABS]} />
+          <Tabs value={tab} onChange={(v) => void navigate(v === 'overview' ? `/company/${id}` : `/company/${id}/${v}`)} tabs={TABS.filter((t) => !publicDemo || inPublicDemo(`/company/${id}/${t.value}`))} />
           <div className="mt-5 flex flex-col gap-5">
             {/* Keyed by the tab, so opening one shows it is on its way instead of leaving the last one up. */}
             <Suspense key={tab} fallback={<Loading label={`Opening ${TABS.find((t) => t.value === tab)!.label}…`} />}>

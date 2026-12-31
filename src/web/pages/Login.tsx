@@ -15,6 +15,8 @@ interface AuthStatus {
   user: string | null;
   /** The demo's throwaway login in a GitHub codespace: only ever set there, over invented data. */
   demoLogin?: { username: string; password: string } | null;
+  /** The hosted demo has no sign-in: this page goes straight on. */
+  publicDemo?: boolean;
 }
 
 /** Why an OIDC sign-in came back here (the callback's ?error= codes), in the provider's name. */
@@ -51,7 +53,7 @@ export function Login() {
   const status = useApi<AuthStatus>(['auth-status'], '/auth/status');
   const navigate = useNavigate();
   const target = safeNext(params.get('next'));
-  const signedIn = Boolean(status.data?.user) && !status.isFetching;
+  const signedIn = Boolean(status.data?.user ?? status.data?.publicDemo) && !status.isFetching;
 
   useEffect(() => {
     if (signedIn) void navigate(target, { replace: true });

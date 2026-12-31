@@ -3,7 +3,9 @@ import { AuditLog } from '../components/Audit';
 import { EarmarksSettings } from '../components/Earmarks';
 import { LiveFeedsSettings } from '../components/LiveFeed';
 import { NumberFields, PageHeader, Tabs } from '../components/ui';
+import { usePublicDemo } from '../lib/data';
 import { cn } from '../lib/format';
+import { inPublicDemo } from '../lib/nav';
 import { AgentAccess } from './settings/AgentAccess';
 import { CategoriesEditor } from './settings/CategoriesEditor';
 import { DataAndGit } from './settings/DataAndGit';
@@ -17,7 +19,7 @@ export { Health };
 export { FlexiblyAccessedField } from './settings/ProfileForm';
 export { ReapplyPayee, ReapplyPreview, type ReapplyBody } from './settings/ReapplyPreview';
 
-const groups = [
+const allGroups = [
   {
     label: 'Personal',
     tabs: [
@@ -54,6 +56,9 @@ const groups = [
 export default function Settings() {
   const { hash } = useLocation();
   const navigate = useNavigate();
+  const publicDemo = usePublicDemo();
+  // The hosted demo leaves out the server's own settings, and a group with nothing else in it.
+  const groups = publicDemo ? allGroups.map((g) => ({ ...g, tabs: g.tabs.filter((t) => inPublicDemo(`/settings#${t.value}`)) })).filter((g) => g.tabs.length > 0) : allGroups;
   const requested = hash.slice(1);
   const match = groups.find((g) => g.tabs.some((t) => t.value === requested));
   const group = match ?? groups[0]!;

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { serve } from '@hono/node-server';
 import { createApp } from './app';
 import { isLoopbackHost, loadConfig, loadDotEnv, PROJECT_ROOT } from './config';
+import { publicDemoRequested } from './publicdemo';
 
 loadDotEnv();
 let config: ReturnType<typeof loadConfig>;
@@ -20,7 +21,9 @@ try {
 const version = (JSON.parse(readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')) as { version: string }).version;
 
 const loginMethod = !process.env.FINANCE_USERNAME ? null : process.env.FINANCE_OIDC_CLIENT_ID ? `OIDC (${process.env.FINANCE_OIDC_NAME?.trim() || process.env.FINANCE_OIDC_ISSUER?.trim() || 'no issuer set'})` : process.env.FINANCE_PASSWORD_HASH ? 'password' : null;
-if (!isLoopbackHost(config.host) && !loginMethod) {
+// The hosted demo has none on purpose; createApp refuses it over anything but untracked demo data.
+const publicDemo = publicDemoRequested(process.env);
+if (!isLoopbackHost(config.host) && !loginMethod && !publicDemo) {
   console.error(`Refusing to listen on ${config.host} without a login. Run \`npm run set-password\` first, or keep HOST=127.0.0.1.`);
   process.exit(1);
 }
@@ -47,6 +50,7 @@ const server = serve({ fetch: app.fetch.bind(app), hostname: config.host, port: 
   console.log(`  data:   ${config.dataDir}${ctx.git.enabled ? ' (git auto-commit on)' : ' (not committed to git)'}`);
   console.log(`  inbox:  ${config.inboxDir}`);
   if (ctx.demoLogin) console.log(`  login:  demo codespace (user ${ctx.demoLogin.username}, a throwaway password shown on the sign-in page)`);
+  else if (publicDemo) console.log('  login:  none, the public demo: open to anyone who can reach it, and read-only');
   else console.log(`  login:  ${loginMethod ? `required (user ${process.env.FINANCE_USERNAME}, ${loginMethod})` : 'not configured: only direct local access is allowed'}`);
   if (config.allowedHosts.length) console.log(`  hosts:  ${config.allowedHosts.join(', ')}`);
   if (ctx.store.issues.length) console.log(`  ⚠ ${ctx.store.issues.length} data issue(s); see Settings → Data health`);

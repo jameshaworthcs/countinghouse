@@ -96,6 +96,12 @@ export class Analytics {
     return this.cached(`estate:${start}:${end}:${grouping}`, () => estateSeries(this.store, this.engine, start, end, grouping));
   }
 
+  /** The days there is anything to report on: from the first data to today. */
+  get span(): { first: string; last: string } {
+    const last = today();
+    return this.cached(`span:${last}`, () => ({ first: firstDataDate(this.store, this.engine) ?? last, last }));
+  }
+
   /** Why the total changed over one of the Overview's periods, or since a day (docs/FORMULAS.md §9). */
   worthChange(period: string | { since: string; to: string }, live?: LiveOverrides): WorthChangeResponse {
     const now = today();

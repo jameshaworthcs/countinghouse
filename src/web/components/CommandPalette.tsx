@@ -8,7 +8,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { useNavigate } from 'react-router';
 import type { CompanyBooksListItem, ImportListResponse } from '../../shared/api';
 import { useApi } from '../lib/api';
-import { useAppData } from '../lib/data';
+import { useAppData, usePublicDemo } from '../lib/data';
 import { cn, plural } from '../lib/format';
 import { moveTo, paletteItems, paletteSections, type PaletteItem } from '../lib/palette';
 import { usePrefs } from '../lib/prefs';
@@ -192,6 +192,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
 function Contents({ close }: { close: () => void }) {
   const navigate = useNavigate();
   const { data } = useAppData();
+  const publicDemo = usePublicDemo();
   const { privacy, togglePrivacy, resolvedTheme, setTheme } = usePrefs();
   const books = useApi<CompanyBooksListItem[]>(['company-books'], '/company-books');
   const imports = useApi<ImportListResponse>(['imports'], '/imports');
@@ -205,12 +206,14 @@ function Contents({ close }: { close: () => void }) {
         earmarks: data.earmarks.length > 0,
         companies: (books.data ?? []).map((c) => ({ id: c.id, name: c.name })),
         accounts: data.accounts,
-        imports: (imports.data?.pending ?? []).map((i) => ({ id: i.id, name: i.document.fileName, status: i.status })),
+        publicDemo,
+        // Nothing waits for a visitor to the hosted demo, who can review none of it.
+        imports: (publicDemo ? [] : (imports.data?.pending ?? [])).map((i) => ({ id: i.id, name: i.document.fileName, status: i.status })),
         proposals: (proposals.data?.pending ?? []).map((v) => ({ id: v.proposal.id, title: v.proposal.title })),
         privacy,
         dark,
       }),
-    [data, books.data, imports.data, proposals.data, privacy, dark],
+    [data, publicDemo, books.data, imports.data, proposals.data, privacy, dark],
   );
   const run = ({ run: what }: PaletteItem) => {
     close();

@@ -8,12 +8,15 @@ import { isLoopbackHost, isLoopbackIpv4 } from './config';
 import { maskIdentifiers } from './audit';
 import { nowISO } from './fsutil';
 import { BACKCHANNEL_LOGOUT_PATH } from './oidc';
+import { publicDemoCaching } from './publicdemo';
 import { AGENT_SESSION_HEADER, isAgentSessionId } from '../shared/sessions';
 import { requiredScope, type AgentTokens } from './tokens';
 
 export interface SecurityOptions {
   allowedHosts: string[];
   production: boolean;
+  /** The hosted demo (publicdemo.ts): what it answers may be kept for a minute. */
+  publicDemo?: boolean;
 }
 
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]', '::1'];
@@ -132,7 +135,7 @@ export function securityHeaders(opts: SecurityOptions): MiddlewareHandler {
     c.header('Cross-Origin-Opener-Policy', 'same-origin');
     c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
     if (opts.production) c.header('Content-Security-Policy', csp);
-    if (c.req.path.startsWith('/api/')) c.header('Cache-Control', 'no-store');
+    if (c.req.path.startsWith('/api/')) c.header('Cache-Control', opts.publicDemo ? publicDemoCaching(c) : 'no-store');
   };
 }
 

@@ -4497,7 +4497,7 @@ into lines that add up to it to the penny, each opening on its accounts and thei
 
 ## 2026-12-31: A hosted demo, on invented data only
 
-The owner approved a public, read-only demo at `countinghouse.j-h.ai` ([HOSTED_DEMO.md](HOSTED_DEMO.md)). It is not built.
+The owner approved a public, read-only demo at `countinghouse.j-h.ai` ([HOSTED_DEMO.md](HOSTED_DEMO.md)). It is not hosted.
 
 - **An exception to two rules, for generated demo data only.** The sign-in gate stays on and the app stays off the public
   internet for everything else. The mode refuses to start on data tracked in git, or with any login, model or feed set.
@@ -4506,6 +4506,10 @@ The owner approved a public, read-only demo at `countinghouse.j-h.ai` ([HOSTED_D
 - **Every request that isn't GET or HEAD is refused**, previews too, before the audit log. A list of exceptions would need
   checking with every new route.
 - **Search engines may index it.** The owner chose this over keeping it out of results.
+- **A whole family of settings refuses the start, not one name each** (`FINANCE_OIDC_*`, `INFERENCE_*`, `FINANCE_T212_*`), so
+  one added later is covered. A login with nothing to sign in to is a mistake worth stopping for.
+- **Forms stay and pages that need a POST to say anything go.** Hiding every button would hide how the app is used, and
+  each one refused says so. A page that could only say "Working it out" is left out.
 
 ## 2026-12-31: The band from a salary in Settings is after pension contributions
 

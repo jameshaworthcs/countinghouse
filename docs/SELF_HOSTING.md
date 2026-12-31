@@ -436,6 +436,9 @@ tracked in git, and its directory's name contains `demo`, and unless no login of
 (`FINANCE_USERNAME`, `FINANCE_PASSWORD_HASH`, `FINANCE_OIDC_CLIENT_ID`) is set. Never set it
 anywhere else.
 
+`FINANCE_PUBLIC_DEMO=1` is a different mode, for a demo open to the public with no sign-in and nothing to
+change ([HOSTED_DEMO.md](HOSTED_DEMO.md)). Never set it on a server with your data: it refuses to start there.
+
 ## Agent access
 
 Agents (a Claude Code session on the server, a script) use the live API with a token, without you

@@ -12,6 +12,7 @@ import { formatDate, formatMonth } from '../../shared/dates';
 import { fromMinor, toMinor } from '../../shared/money';
 import type { Insight } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
+import { usePublicDemo } from '../lib/data';
 import { cn, money, pct, plural } from '../lib/format';
 import { MiniBars } from './charts/bars';
 import { EvidenceChips, EvidenceLinks } from './Intel';
@@ -42,6 +43,7 @@ const FOLLOW_UP: Record<string, { label: string; icon: typeof Check }> = {
 };
 
 export function MonthReviewCard() {
+  const publicDemo = usePublicDemo();
   const coverage = useApi<CoverageResponse>(['coverage'], '/coverage');
   const [params, setParams] = useSearchParams();
   const months = [...(coverage.data?.completeMonths ?? [])].reverse();
@@ -50,7 +52,7 @@ export function MonthReviewCard() {
   const latest = months[0];
   const summary = useApi<MonthSummary>(['month', month ?? ''], month ? `/month/${month}` : null);
   const reviews = useApi<Insight[]>(['insights', 'month-review'], '/insights?kind=month-review&all=1');
-  const jobs = useApi<JobsView>(['jobs'], '/jobs', { refetchInterval: 15_000 });
+  const jobs = useApi<JobsView>(['jobs'], publicDemo ? null : '/jobs', { refetchInterval: 15_000 });
   const review = latestReview(reviews.data ?? [], month);
   const pending = (jobs.data?.jobs ?? []).filter((j) => j.kind === 'monthly-review' && (j.status === 'queued' || j.status === 'running'));
   const thisPending = pending.find((j) => j.params.month === month);
@@ -546,6 +548,7 @@ function Feedback({ review, compact }: { review: Insight; compact: boolean }) {
 
 function Review({ month, review, pending, latest, catchUp, queued }: { month: string; review: Insight | undefined; pending: MonthJob | undefined; latest: boolean; catchUp: string[]; queued: number }) {
   const toast = useToast();
+  const publicDemo = usePublicDemo();
   const [confirm, setConfirm] = useState(false);
   const write = useApiMutation(() => api('/jobs', { method: 'POST', body: { kind: 'monthly-review', params: { month } } }), { onSuccess: () => toast({ tone: 'good', text: `Writing the review of ${formatMonth(month)}` }) });
   const earlier = useApiMutation(() => api<{ months: string[] }>('/jobs/month-reviews', { method: 'POST' }), {
@@ -562,7 +565,7 @@ function Review({ month, review, pending, latest, catchUp, queued }: { month: st
       {pending && <Badge tone="accent">{pending.status === 'running' ? 'Writing this review now' : 'This review is queued'}</Badge>}
       {review ? <ReviewView review={review} actions={<ReviewActions month={month} latest={latest} review={review} />} /> : <p className="text-[13px] text-ink-3">No review of {formatMonth(month)} yet.</p>}
       {!review && latest && <ReviewActions month={month} latest review={undefined} />}
-      <div className={cn('flex flex-wrap gap-2', (review || pending) && 'border-t border-line pt-3', !review && !pending && !latest && !catchUp.length && !queued && 'hidden')}>
+      {!publicDemo && <div className={cn('flex flex-wrap gap-2', (review || pending) && 'border-t border-line pt-3', !review && !pending && !latest && !catchUp.length && !queued && 'hidden')}>
         {latest && (
           <Button size="sm" variant={review ? 'secondary' : 'primary'} disabled={Boolean(pending)} loading={write.isPending} onClick={() => write.mutate(undefined)}>
             {review ? 'Write this month’s review again' : 'Write this month’s review'}
@@ -574,7 +577,7 @@ function Review({ month, review, pending, latest, catchUp, queued }: { month: st
           </Button>
         )}
         {queued > 0 && <span className="self-center text-[12px] text-ink-3">{plural(queued, 'review')} queued or running</span>}
-      </div>
+      </div>}
       {(write.error || earlier.error) && <div className="text-[12px] text-bad-ink">{(write.error ?? earlier.error)!.message}</div>}
       <Dialog
         open={confirm}
