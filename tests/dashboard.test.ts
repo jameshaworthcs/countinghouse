@@ -11,7 +11,7 @@ import { MemoryRouter } from 'react-router';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Analytics } from '../src/server/analytics';
 import { Store } from '../src/server/store';
-import { SettingsSchema, type Account, type BalanceSnapshot } from '../src/shared/schema';
+import { SettingsSchema, type Account, type BalanceSnapshot, type Transaction } from '../src/shared/schema';
 import { changesHint, partialStretches } from '../src/web/lib/estate';
 
 const stamp = '2026-01-01T00:00:00+00:00';
@@ -56,6 +56,40 @@ describe('the month card', () => {
     await store.setSettings({ ...store.settings, fx: { USD: 0.75 } });
     expect(card()).toContain('£12,000 at the end');
     expect(card()).not.toContain('exchange rate for USD');
+  });
+
+  it('splits what was kept in current accounts from what went to savings, a row each, four parts each', async () => {
+    const savers = ['saver1', 'saver2', 'saver3', 'saver4', 'saver5'].map(
+      (id): Account => ({ id, name: id, type: 'savings', currency: 'GBP', status: 'open', aliases: [], includeInNetWorth: true, createdAt: stamp, updatedAt: stamp }),
+    );
+    await store.setAccounts([...store.accounts, ...savers]);
+    const id = (k: number) => `tx_${k.toString(16).padStart(16, '0')}`;
+    const tx = (n: number, accountId: string, date: string, amount: number, description: string, extra: Partial<Transaction> = {}): Transaction => ({
+      id: id(n),
+      accountId,
+      date,
+      amount,
+      currency: 'GBP',
+      description,
+      source: {},
+      ...extra,
+    });
+    const transfer = (amount: number, n: number) => [
+      tx(100 + n * 2, 'bank', '2026-05-11', -amount, 'TO SAVER', { category: 'savings-transfer', categorisedBy: 'transfer', transferGroup: `tg_${n}`, counterpartyAccountId: `saver${n + 1}` }),
+      tx(101 + n * 2, `saver${n + 1}`, '2026-05-11', amount, 'FROM BANK', { category: 'savings-transfer', categorisedBy: 'transfer', transferGroup: `tg_${n}`, counterpartyAccountId: 'bank' }),
+    ];
+    await store.addTransactions([tx(1, 'bank', '2026-05-10', 2000, 'EXAMPLE SALARY', { category: 'salary', categorisedBy: 'user' }), ...[100, 200, 300, 400, 500].flatMap(transfer)], 't');
+    const html = card();
+    expect(html).toContain('Kept as cash');
+    expect(html).toContain('Added to savings');
+    // The savings row lists its largest four and counts the fifth; the current-accounts row has its one part.
+    expect(html).toContain('saver5 +£500 · saver4 +£400 · saver3 +£300 · saver2 +£200 · and 1 more');
+    expect(html).not.toContain('saver1');
+    expect(html).toContain('bank £500');
+    // Each row ends on its own total: cash £500 (salary less the five transfers), savings £1,500.
+    const from = html.indexOf('Added to savings');
+    expect(html.slice(html.indexOf('Kept as cash'), from).endsWith('£500')).toBe(true);
+    expect(html.slice(from, html.indexOf('Left over', from)).endsWith('£1,500')).toBe(true);
   });
 });
 

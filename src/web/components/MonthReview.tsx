@@ -7,8 +7,9 @@
 import { ArrowRight, Bot, Calculator, CalendarClock, Check, CircleHelp, ListChecks, ThumbsDown, ThumbsUp, TriangleAlert, Undo2, X } from 'lucide-react';
 import { Fragment, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import type { ActionsResponse, ActionView, CoverageResponse, MonthCategory, MonthLine, MonthSummary } from '../../shared/api';
+import type { ActionsResponse, ActionView, CoverageResponse, MonthCategory, MonthLine, MonthSummary, MonthWhereItem } from '../../shared/api';
 import { formatDate, formatMonth } from '../../shared/dates';
+import { fromMinor, toMinor } from '../../shared/money';
 import type { Insight } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn, money, pct, plural } from '../lib/format';
@@ -125,6 +126,47 @@ function against(c: MonthCategory): string | undefined {
   return undefined;
 }
 
+/**
+ * "Kept in current accounts and savings" is one line; what stayed in current accounts and what moved to
+ * savings are two different things. Parts carry their account's type: current accounts are cash kept,
+ * everything else in the line (savings, premium bonds) is savings. Undefined when no part has a type.
+ */
+function cashSplit(parts: MonthWhereItem['parts']): { current: number; savings: number } | undefined {
+  if (!parts.some((p) => p.type)) return undefined;
+  let current = 0;
+  let savings = 0;
+  for (const p of parts) {
+    if (p.type === 'current') current += toMinor(p.amount);
+    else savings += toMinor(p.amount);
+  }
+  return { current: fromMinor(current), savings: fromMinor(savings) };
+}
+
+/** One row of "Where it went": its label, the first four parts (then "and N more"), and its amount. */
+function WhereRow({ label, amount, parts }: { label: string; amount: number; parts: MonthWhereItem['parts'] }) {
+  return (
+    <tr>
+      <td className={tableClasses.td}>
+        {label}
+        {parts.length > 0 && (
+          <div className="text-xs text-ink-3">
+            {parts.slice(0, 4).map((p, n) => (
+              <Fragment key={p.id}>
+                {n > 0 && ' · '}
+                {p.name} <Money value={p.amount} decimals={0} sign={parts.length > 1} />
+              </Fragment>
+            ))}
+            {parts.length > 4 && ` · and ${parts.length - 4} more`}
+          </div>
+        )}
+      </td>
+      <td className={cn(tableClasses.td, tableClasses.num, 'align-top')}>
+        <Money value={amount} decimals={0} />
+      </td>
+    </tr>
+  );
+}
+
 function Figures({ s }: { s: MonthSummary }) {
   const hide = usePrivateTitle();
   const { lines: inLines } = s.moneyIn;
@@ -161,27 +203,16 @@ function Figures({ s }: { s: MonthSummary }) {
         <h3 className="mb-1 text-[13px] font-semibold text-ink">Where it went</h3>
         <table className={tableClasses.table}>
           <tbody>
-            {s.whereItWent.items.map((i) => (
-              <tr key={i.id}>
-                <td className={tableClasses.td}>
-                  {i.label}
-                  {i.parts.length > 0 && (
-                    <div className="text-xs text-ink-3">
-                      {i.parts.slice(0, 4).map((p, n) => (
-                        <Fragment key={p.name}>
-                          {n > 0 && ' · '}
-                          {p.name} <Money value={p.amount} decimals={0} sign={i.parts.length > 1} />
-                        </Fragment>
-                      ))}
-                      {i.parts.length > 4 && ` · and ${i.parts.length - 4} more`}
-                    </div>
-                  )}
-                </td>
-                <td className={cn(tableClasses.td, tableClasses.num, 'align-top')}>
-                  <Money value={i.amount} decimals={0} />
-                </td>
-              </tr>
-            ))}
+            {s.whereItWent.items.map((i) => {
+              const split = i.id === 'cash' ? cashSplit(i.parts) : undefined;
+              if (!split) return <WhereRow key={i.id} label={i.label} amount={i.amount} parts={i.parts} />;
+              return (
+                <Fragment key={i.id}>
+                  <WhereRow label="Kept as cash" amount={split.current} parts={i.parts.filter((p) => p.type === 'current')} />
+                  <WhereRow label="Added to savings" amount={split.savings} parts={i.parts.filter((p) => p.type !== 'current')} />
+                </Fragment>
+              );
+            })}
             <tr>
               <td className={cn(tableClasses.td, 'font-medium')}>{s.moneyIn.borrowed ? 'Left over, and borrowed' : 'Left over'}</td>
               <td className={cn(tableClasses.td, tableClasses.num, 'font-medium')}>

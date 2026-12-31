@@ -158,8 +158,8 @@ describe('a month’s figures', () => {
     expect(m.whereItWent.total).toBe(2156.99);
     expect(m.whereItWent.items.map((i) => [i.id, i.amount])).toEqual([['cash', 2156.99]]);
     expect(m.whereItWent.items[0]!.parts).toEqual([
-      { id: 'bank', name: 'bank', amount: 1956.94 },
-      { id: 'saver', name: 'saver', amount: 200.05 },
+      { id: 'bank', name: 'bank', amount: 1956.94, type: 'current' },
+      { id: 'saver', name: 'saver', amount: 200.05, type: 'savings' },
     ]);
     // By category: groceries against the months before, with each of the 12 months' amounts.
     const groceries = m.categories.top.find((c) => c.id === 'groceries')!;

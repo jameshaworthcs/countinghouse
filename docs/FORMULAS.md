@@ -2346,7 +2346,9 @@ review use "Where it went".)
 **Where it went** (`whereItWent`): left over + borrowed, item by item, adding up to it to the penny.
 From the rows in the month on your cash accounts (current, savings, Premium Bonds) and cards:
 
-- **Kept in current accounts and savings**: Σ rows on them, by account.
+- **Kept in current accounts and savings**: Σ rows on them, by account. Each account part names the
+  account's type (`type`), so the month review gives **Kept as cash** and **Added to savings** a
+  row each.
 - **Paid off credit cards**: Σ rows on them (repayments less what was spent on them), by card.
 - **Put into ISAs, pensions and investments**: each part of a row that is not income or spending
   (§14) whose other side is such an account, by account; plus income and spending on those
