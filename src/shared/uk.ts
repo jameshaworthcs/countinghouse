@@ -767,12 +767,13 @@ export function s455RateHistory(on: ISODate): { from: ISODate; rate: number }[] 
 export const S455_DUE_MONTHS = 9;
 
 /**
- * Repaying and borrowing again (CTA 2010 s464ZA from 30 October 2024, before then s464C): a repayment
- * of £5,000 or more followed within 30 days by new borrowing of £5,000 or more in a later accounting
- * period is matched to the new borrowing, not the old; so is one made while £15,000 or more is owed
- * with arrangements to borrow again.
+ * Repaying and borrowing again (CTA 2010 s464ZA from 30 October 2024, before then s464C, for repayments
+ * from 20 March 2013): repayments of £5,000 or more and new borrowing of £5,000 or more in a later
+ * accounting period, in any 30 days and in either order, are matched, so the old loan is not repaid
+ * (`matchLoans`, participator-loans.ts); so is one made while £15,000 or more is owed with arrangements to
+ * borrow again.
  */
-export const S455_REBORROWING = { days: 30, repaid: 5_000, owedWithArrangements: 15_000 } as const;
+export const S455_REBORROWING = { from: '2013-03-20', days: 30, repaid: 5_000, owedWithArrangements: 15_000 } as const;
 
 /**
  * A loan from your employer (your company, when you work for it) outstanding above this at any time

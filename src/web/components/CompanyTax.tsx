@@ -205,7 +205,7 @@ function ComputationCard({ v, companyId }: { v: CtComputationView; companyId: st
             {v.losses.trading.usedAgainstTotal > 0 && <Row indent label="Trading losses carried forward, claimed (CTA 2010 s45A)" value={<Pence value={-v.losses.trading.usedAgainstTotal} />} />}
             {v.losses.nonTrading.used > 0 && <Row indent label="Non-trading deficits carried forward, claimed (CTA 2009 s463G)" value={<Pence value={-v.losses.nonTrading.used} />} />}
             <Row label="Profits chargeable to Corporation Tax" value={<Pounds value={v.chargeable.whole} />} sub={<>exact <Pence value={v.chargeable.exact} />; the CT600 takes whole pounds</>} strong />
-            {v.s455 && <Row label="Tax on loans to participators (CTA 2010 s455; box 480)" value={<Pence value={v.s455.tax} />} sub={<>on <Pence value={v.s455.outstanding} /> lent in the period and owed at its end, less relief for <Pence value={v.s455.relief} /> repaid by {formatDate(v.s455.due)}{v.s455.provisional ? ' (so far)' : ''}: paid with the Corporation Tax</>} />}
+            {v.s455 && <Row label="Tax on loans to participators (CTA 2010 s455; box 480)" value={<Pence value={v.s455.tax} />} sub={<>on <Pence value={v.s455.outstanding} /> lent in the period {v.s455.reborrowed ? 'that counts as owed' : 'and owed'} at its end, less relief for <Pence value={v.s455.relief} /> repaid by {formatDate(v.s455.due)}{v.s455.provisional ? ' (so far)' : ''}: paid with the Corporation Tax</>} />}
           </tbody>
         </table>
       </TableScroll>

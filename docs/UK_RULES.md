@@ -347,8 +347,9 @@ the company's books (below), which are the company's records, kept apart.
   taxed as the participator's income (ITTOIA 2005 s415).
 - **Repaying and borrowing again (CTA 2010 s464ZA).** Repayments of **£5,000 or more** and new
   borrowing of **£5,000 or more** within any **30-day** period, the new borrowing in a later
-  accounting period than the loan repaid, are matched: the repayment counts against the new borrowing,
-  not the old. So is a repayment made while **£15,000 or more** is owed, when there are arrangements
+  accounting period than the loan repaid, are matched, whichever came first and as far as the new
+  borrowing is not itself repaid in the 30 days (s464ZA(2)): the repayment counts against the new
+  borrowing, not the old. A company's books work this out (FORMULAS.md §22). So is a repayment made while **£15,000 or more** is owed, when there are arrangements
   to borrow again (£5,000 or more). Neither applies where the repayment is itself taxed as the
   participator's income, such as a dividend or salary used to clear the loan (s464ZA(6)). Finance Act
   2025 s81 re-enacted ss464C and 464D in Chapter 3 as ss464ZA and 464ZB, treated as in force from
@@ -1174,7 +1175,13 @@ inserted by FA 2021 Sch 1)
 **Tax on loans to participators** ([CTA 2010 s455](https://www.legislation.gov.uk/ukpga/2010/4/section/455)):
 a close company's loan to a participator outstanding at the end of the period is charged at the rate for
 the tax year it was made (`s455Rate`), relieved for what is repaid within 9 months after the period
-([s458](https://www.legislation.gov.uk/ukpga/2010/4/section/458)); it goes in box 480 from the CT600A,
+([s458](https://www.legislation.gov.uk/ukpga/2010/4/section/458)), but not for a repayment matched with
+money borrowed again ([s464ZA](https://www.legislation.gov.uk/ukpga/2010/4/section/464ZA); HMRC's
+[CTM61630](https://www.gov.uk/hmrc-internal-manuals/company-taxation-manual/ctm61630),
+[CTM61640](https://www.gov.uk/hmrc-internal-manuals/company-taxation-manual/ctm61640) and
+[CTM61642](https://www.gov.uk/hmrc-internal-manuals/company-taxation-manual/ctm61642)). A return already
+made that this makes wrong is to be told to HMRC within 3 months of finding out
+([s464ZB](https://www.legislation.gov.uk/ukpga/2010/4/section/464ZB)); it goes in box 480 from the CT600A,
 which the return needs while such a loan is outstanding at the period's end, and is payable with the
 Corporation Tax even when that is nil.
 

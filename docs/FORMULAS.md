@@ -4299,8 +4299,53 @@ What was lent in the period and still owed at
 its end is charged at the rate for the tax year each part was lent; repayments after the end, by today
 and within 9 months after it, relieve it (s458). The tax is box 480, in box 510 and the payable even
 when the Corporation Tax is nil, and the period says the CT600A is needed; provisional until the 9
-months are up. The rules on borrowing again (s464C, s464ZA) are not worked out. So £2,000 lent on 1
-June 2024 (2024/25: 33.75%) is £675, and £500 repaid in February 2025 relieves £168.75: £506.25.
+months are up. So £2,000 lent on 1 June 2024 (2024/25: 33.75%) is £675, and £500 repaid in February
+2025 relieves £168.75: £506.25.
+
+*Repaying and borrowing again* (s464ZA(1), before 30 October 2024 s464C; `matchLoans`,
+participator-loans.ts; HMRC's CTM61630 and CTM61640), for repayments from 20 March 2013:
+
+- Take each 30 days, both ends counted, that ends or begins on the day of a loan or a repayment, the earliest
+  first, and from the earliest again after each match. The law says "any period of 30 days". *R* is what
+  repayments in them paid of loans made in periods before *P*, and *N* the loans made in them in *P* or
+  later, for each period *P* a loan in them was made in. When *R* ≥ £5,000 and *N* ≥ £5,000, min(*R*, *N*)
+  of the repayments are of the new loans, the earliest first, whichever came first.
+  *R* and *N* are all there is in the 30 days, with what other 30 days that overlap them matched already; only
+  what is left is then matched, so nothing is twice. The newest *P* goes first, with what paid the oldest
+  loans first, and a repayment matched with one period's loan can go on to a later period's. So the order the
+  30 days are taken in settles nothing, nor does £1 borrowed between two larger loans.
+- The old loans are then owed as if that had not been paid; the new ones are repaid by it, so are not
+  charged as well. What else was repaid in any 30 days with a repayment matched stays on the loans it paid.
+  Repayments after them go to the oldest loan still owed.
+- With £20,000 lent on 1 June 2024 and £10,000 repaid on 10 September 2025, £6,000 borrowed on the 15th and
+  £6,000 on the 30th match all £10,000: £6,750. £7,000 on the 30th alone matches £7,000: £5,737.50.
+- *N* leaves out what was itself repaid within the same 30 days (s464ZA(2)): £10,000 borrowed on 1 September
+  and cleared with an old £20,000 by £30,000 on the 20th is not matched. But £20,000 repaid on 10
+  September, borrowed on the 15th and repaid on 5 October is: the 30 days to 15 September hold the first two
+  and not the last. So unrelated borrowing of £1, or the day you look, never changes the answer. The second
+  repayment is then of the old loan, and relieves it if it came within the 9 months.
+- *R* leaves out a repayment that is itself your income (s464ZA(6)): a credit to the loan in a journal, up to
+  what that journal puts to `dividends`, and to `directors-salaries` or `net-wages` after the PAYE it takes off
+  (`paye` credited, less `employer-ni`). A dividend paid to your bank and
+  paid back in is not one, nor is rent put to the loan (CTM61642).
+- So the postings are read past the 9 months: 29 days more can undo the relief of a repayment on their last
+  day, and until the end of the last of those days the relief is "so far". A loan cleared for the year end and borrowed again
+  after it is charged though the balance at the end was nothing (`owedAtEnd` 0, `outstanding` more).
+  `reborrowed` is what was repaid of the period's loans and set against new ones.
+- £20,000 lent on 1 June 2024 (year to 31 December) is £6,750, with no relief, when it is repaid on 20
+  September 2025 and £20,000 borrowed on 5 October; borrowed on 1 September and repaid on the 20th; or repaid on
+  30 December 2024 and borrowed on 2 January. Borrowed again on 19 October, the 30th day from 20 September,
+  it is the same; on the 20th it is £0.
+- *Not worked out:* a repayment made while £15,000 or more was owed, with arrangements then to borrow £5,000
+  or more again, is of the new loan however long after it comes (s464ZA(3)). The books cannot show what was
+  arranged, so the period warns when such a repayment counts in its tax and £5,000 or more has been
+  borrowed in a later period since, unmatched; with none borrowed yet, a note says what it would do. Loans to
+  your associates are not known here either.
+
+Properties: with all of it in one 30 days, what is matched is the closed form above to the penny; £1 more borrowed
+moves no period's debt by more than £2 (itself, and £1 of what the company owed you), unless it brings a total to
+£5,000; and more borrowed, in any history, never leaves less owed of the loans of the periods before, nor does the rule against
+repayments going to the oldest loan without it.
 
 **The CT600's boxes** (`CT600_BOXES`, the CT600 (2026) Version 3, HMRC 04/26: UK_RULES.md, "The CT600"),
 labels verbatim, each with its working: 1–4 (box 3, the tax reference, is left for you: never kept here;
@@ -4326,8 +4371,8 @@ Beside every computation, what to know: a company with no income or business has
 return unless HMRC sends a notice, and tells HMRC within 3 months of coming within the charge; HMRC's
 free filing closed on 31 March 2026, so the return goes through commercial software with the accounts
 and computations in iXBRL. Warnings that do not stop it: a connected seller's market value to confirm, assumptions
-said, claims the company may make, and a director's loan the company is owed at the period's end (s455
-tax may be due, not worked out).
+said, claims the company may make, the s455 tax on a director's loan, and a repayment of one that
+arrangements to borrow again would undo (above).
 
 **State**: CT600 filed (or filed late) when one is recorded; else before these books; else open (not
 ended); else ready or not ready. A CT600 recorded with `taxPayable` that differs from the books' figure
@@ -4335,7 +4380,8 @@ is marked. **Nothing to pay**: when a period has ended, is ready, the books give
 payment nor its CT600 says so, the tab offers one click to record a £0 payment (the deadline's own
 "Nothing to pay"); it is never recorded by itself.
 
-**Tested** (`tests/corporation-tax.test.ts`, `tests/company-ledger-api.test.ts`): HMRC's worked
+**Tested** (`tests/corporation-tax.test.ts`, `tests/participator-loans.test.ts`,
+`tests/company-ledger-api.test.ts`): HMRC's examples of repaying and borrowing again; HMRC's worked
 examples (CTM03955's straddle with associated companies, CTM03930's short period by days), the limits'
 edges and a close investment-holding company; limits by each financial year's days and associated
 companies by year; the hybrid rates of FA 2026 s28 and FA 2019 s31 and the note by the table; whole
@@ -4773,6 +4819,14 @@ only its own gain rests on the cost you gave.
 - **A split or a consolidation** (TCGA 1992 s127) changes the units and not `C`, and is no disposal. The new shares stand in the shoes of the old:
   they are no purchase, so a sale in the 30 days before is not matched with them (HS285, Example 3), and one on either side of the split is
   matched across it at its ratio. A bonus issue of 1 for 10 is a split of 11 for 10.
+- **A split of no known ratio** (or a merger) between a sale and what was bought back in its 30 days leaves not known how many of those shares the
+  sale took. So the doubt goes on to all that rests on it (`rests`): what is left of that purchase, for each later sale in reach of it and for the
+  pool; and what is left of that sale, for the pool from its day on, though that is before the split. A gain, or what shares given to a spouse
+  cost, that rests on any of them is not known. 1,000 bought for £2,000; 200 sold on 3 January and 400 for £730 on 6 January; split on the
+  17th; 200 bought for £540 on the 22nd. One for one, the second sale is of the pool, a loss of £70. One for ten, it is of those bought back,
+  a gain of £622. So neither is given.
+  - A `whole` opening holding after the split settles it only when no share bought back on its day or later is in doubt. Else what rests on them is
+    worked out as if the units had not changed, and is to check (`split-ratio` or `corporate-action`, with the effect `check`). Giving the split settles both.
 - **A takeover or share exchange** (ss127 and 135) gives all of the old pool, after the day's sales of it, for `units` of the new share, which is there from the
   start of that day. All in shares, the new pool gets `C`. HS285, Example 6: 5,000 at £6,000 for 25,000, beside 2,000 at £8,000, are 27,000 at £14,000.
 - **Money with it** (s128(3)) is small, or shares the cost: "Money for shares that were not sold", below, with what the new shares were worth as the rest.
@@ -4821,7 +4875,7 @@ a currency with no rate is null. The year is not complete, with:
 | `missing-cost` | more sold than was bought. Every later sale of that share from the pool rests on the same gap, and earlier ones are to check, until a `whole` opening holding. Or shares moved in from where none are recorded |
 | `unknown-cost` | shares that came for no money, with no price |
 | `missing-rate` | no exchange rate at all |
-| `split-ratio`, `corporate-action` | the units after it are not known, until the split, the takeover, the demerger or a `whole` opening holding is given |
+| `split-ratio`, `corporate-action` | the units after it are not known, until the split, the takeover, the demerger or a `whole` opening holding is given; nor what a sale before it left, when shares were bought back after it |
 | `value-needed` | money over £3,000 came for shares that were not sold, and nothing says what the rest was worth |
 | `identity`, `unread-trade` | a code of two shares; a sale that does not say what or how many |
 
@@ -4839,6 +4893,7 @@ Worked out, and to check:
 | `split-not-recorded` | a split only a stored document shows, or an older export whose file is not there to look in |
 | `stated-cost` | the cost you gave for a sale is over £1 more than its shares cost by the rules: the rest would count again |
 | `cost-with-no-holding`, `unmatched-record` | income, or capital paid back, you gave on a day none was held; a record of yours of no share here |
+| `split-ratio`, `corporate-action` | a `whole` opening holding came after it, but shares sold before it were bought back after that holding |
 | `corporate-action`, `over-cost` | a return of capital or a demerger between a sale and the shares bought back; equalisation of more than the units cost |
 | `platform-differs` | an account's trades and its platform's own figures are more than £1 apart |
 
@@ -4939,5 +4994,6 @@ unknown and every check; platforms' figures beside trades, account by account; l
 rounding) and, as a property over any trades of two accounts, that whole records leave nothing to check and any one sale taken out is said; ISAs, pensions and
 companies apart; rates by leg; joint shares; the boxes, the questions and the triggers; and as properties over any history,
 that every unit and penny is somewhere once, that a sale you gave the cost of leaves the pool as any other would, that with all of it sold the gains are what came in less what went out, that the pool
-is touched only when nothing nearer is left, that the order and grouping of rows change nothing, and that a split told in
-either side's units gives the same gains.
+is touched only when nothing nearer is left, that the order and grouping of rows change nothing, that a split told in
+either side's units gives the same gains, and that with a split of no known ratio, a gain (or a spouse's cost) with nothing said against it is the
+same at 1 for 10, 10 for 1, 1 for 1 and 3 for 2.

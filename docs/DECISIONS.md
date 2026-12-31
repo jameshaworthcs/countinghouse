@@ -4654,3 +4654,33 @@ now leaves out what the remote has on any branch ([LEAK_GUARD.md](LEAK_GUARD.md)
   private remote could reach a public one unchecked. That is stricter for a fork whose `main` is behind: update it first.
 - **A URL, or a remote that pushes elsewhere than it fetches from, has no refs to go by**, so only the branch's
   old tip there is left out.
+
+## 2026-12-31: Two tax figures that were stated and not known, or not due
+
+A gain could be stated as certain when a split's missing ratio decided it, and a director's loan repaid and borrowed
+again days later showed no s455 tax.
+
+- **A split with no ratio puts in doubt all that rests on it, not just the sale matched across it.** How many of the shares
+  bought back that sale took is not known, so what it left for later sales and the pool is not either (FORMULAS.md §24).
+  Trying a few ratios and giving the gain when they agree was the other way, but that proves nothing of the rest.
+- **Past a `whole` opening holding the figure stays, to check.** The holding gives the units again, but not which of the shares
+  bought back later stand for ones sold before the split. Leaving it blank would take away a figure that is most often right.
+- **s464ZA(1) is worked out, over all periods at once** (`participator-loans.ts`). A repayment moved to a new loan leaves the
+  old one owed and the new one repaid, so doing it period by period would charge both, or neither.
+- **Every 30 days that ends or begins on a loan or a repayment is tried, the earliest first.** The law says "any period of 30
+  days"; HMRC's manual says to start with the earliest. Trying only those that begin on one was the other way, and let £1 of
+  unrelated borrowing turn £0 of tax into £6,750. It leaves s464ZA(2) little to take out: new borrowing repaid later than some
+  30 days that hold it and the first repayment still counts. HMRC gives no example of that, so it is the reading with more tax.
+- **The £5,000 is of all that is in the 30 days, with what overlapping ones matched already.** Testing what they left made the
+  answer rest on which came first: borrowing £6,000 more took £337.50 off the tax, and £1 moved £1,687.33 of it.
+  - This is a choice. Subsections (4) and (5) take off what a "previous operation" of the rule matched, which can be read as before
+    the £5,000 test too. HMRC's manual has no example that settles it. Here (4) and (5) only stop an amount being matched twice.
+  - The two readings differ when loans are over 30 days apart: £10,000 repaid, with £6,000 borrowed 29 days before it and £6,000
+    29 days after, is matched in full here, and for £6,000 on the other. This is the one with more tax.
+- **A repayment matched with one period's loan can go on to a later period's.** Else a shorter 30 days could stop it at the
+  year end, and which year was taxed rested on their order. Newest period first with no such move was tried, and was not enough.
+- **The rule moves only what it matches.** What else was repaid in any 30 days with a matched repayment stays on the loans it
+  paid. Given out again to the oldest, it charged a loan that had been repaid.
+- **Only a journal says that a credit was income.** A dividend, or pay after its PAYE, put to the loan in one is left out of the rule. Cash paid out
+  and back in is not, even on the same day (CTM61642).
+- **Arrangements to borrow again (s464ZA(3)) are a warning, never a figure.** The books cannot show them.
