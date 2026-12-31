@@ -5,7 +5,7 @@ import type { CaptureAskView, CaptureItemView, CaptureResponse, ImportHistoryRes
 import { coveredSpans } from '../../shared/coverage';
 import type { ImportRecord } from '../../shared/schema';
 import { resolveFallbackTarget, resolveTask } from '../../shared/task-table';
-import { Badge, Button, ButtonLink, Callout, Card, Checkbox, EmptyState, Input, Loading, PageHeader, Pager, StatusBadge, useDebounced, useToast } from '../components/ui';
+import { Badge, Button, ButtonLink, Callout, Card, Checkbox, EmptyState, failedToLoad, Input, Loading, LoadState, PageHeader, Pager, StaleNote, StatusBadge, useDebounced, useToast } from '../components/ui';
 import { LABEL_BATCH } from '../../shared/api';
 import { ProposalQueue } from '../components/Proposals';
 import { DropZone, FilePickerButton } from '../components/Upload';
@@ -16,7 +16,6 @@ import { readerOf, readingLine } from '../lib/import-status';
 import { DiscardDialog } from '../components/DiscardImport';
 import { PrivateText } from '../components/Private';
 import { OlderReadings } from '../components/ReadAgain';
-import { demoPath } from '../lib/demo-mask';
 import { useHashPart } from '../lib/scroll';
 import { useDemoText, useSystem } from '../lib/system';
 
@@ -267,6 +266,7 @@ function CaptureList() {
   const c = q.data;
   const ready = Boolean(c?.items.length);
   useHashPart(ready);
+  if (failedToLoad(q)) return <Card title="Capture list"><LoadState query={q} what="the capture list" /></Card>;
   if (!c || !c.items.length) return null;
   const open = c.items.filter((i) => !i.done && !i.skipped);
   const rest = c.items.length - open.length;
@@ -285,6 +285,7 @@ function CaptureList() {
         ) : undefined
       }
     >
+      <StaleNote query={q} className="px-5 pb-2" />
       <div className="mx-5 mb-3 h-1.5 overflow-hidden rounded-full bg-panel-2" role="progressbar" aria-valuemin={0} aria-valuemax={c.asks} aria-valuenow={c.asksDone} aria-label="Collected">
         <div className="h-full rounded-full bg-[var(--seq-5)]" style={{ width: `${c.asks ? (c.asksDone / c.asks) * 100 : 0}%` }} />
       </div>
@@ -306,10 +307,11 @@ function CaptureList() {
 function Monthly() {
   const q = useApi<MonthlyChecklistResponse>(['monthly'], '/monthly');
   const m = q.data;
-  if (!m) return <Loading />;
+  if (!m) return failedToLoad(q) ? <Card title="Monthly update"><LoadState query={q} what="what each account needs" /></Card> : <Loading />;
   if (!m.total) return null;
   return (
     <Card title={`Monthly update · ${formatMonth(m.month)}`} description={`${m.done} of ${m.total} accounts are up to date. Upload straight onto an account to skip matching.`} padded={false}>
+      <StaleNote query={q} className="px-5 pb-2" />
       <ul className="divide-y divide-line border-t border-line">
         {m.items.map((i) => (
           <li key={i.accountId} className="flex flex-wrap items-center gap-3 px-5 py-3">
@@ -397,9 +399,10 @@ function History() {
           aria-label="Search history"
         />
       </div>
+      <StaleNote query={q} className="border-t border-line px-5 py-1.5" />
       {!h ? (
-        <div className="px-5">
-          <Loading />
+        <div className="px-5 pb-5">
+          <LoadState query={q} what="your import history" />
         </div>
       ) : h.items.length ? (
         <>
@@ -509,6 +512,12 @@ export default function Import() {
       <div className="flex flex-col gap-5">
         <DropZone />
         <EngineLine />
+        {failedToLoad(q) && (
+          <Card title="Waiting for you">
+            <LoadState query={q} what="what is waiting for you" />
+          </Card>
+        )}
+        <StaleNote query={q} />
         {pending.length > 0 && (
           <Card
             title="Waiting for you"
@@ -548,7 +557,7 @@ export default function Import() {
         <CaptureList />
         <Monthly />
         <Callout tone="neutral" title="Inbox folder" action={<FolderInput className="size-5 text-ink-3" />}>
-          Files saved into <code className="rounded bg-panel px-1">{data.demo ? demoPath(data.inboxDir) : data.inboxDir}</code> are imported automatically. Point a Syncthing or cloud-sync folder that your phone saves screenshots to at it, and your monthly screenshots arrive here on their own.
+          Files saved into <code className="rounded bg-panel px-1">{data.inboxDir}</code> are imported automatically. Point a Syncthing or cloud-sync folder that your phone saves screenshots to at it, and your monthly screenshots arrive here on their own.
         </Callout>
         <History />
         <OlderReadings />

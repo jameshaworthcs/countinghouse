@@ -12,11 +12,13 @@ import { api, useApi, useApiMutation } from '../lib/api';
 import { plainRefusal } from '../lib/errors';
 import { money, plural } from '../lib/format';
 import { MarketDataCard } from './MarketData';
-import { Badge, Button, Callout, Card, Field, Input, KeyValue, Money } from './ui';
+import { Badge, Button, Callout, Card, failedToLoad, Field, Input, KeyValue, LoadState, Money, StaleNote } from './ui';
+
+const useFeeds = () => useApi<FeedsResponse>(['feeds'], '/feeds', { refetchInterval: 60_000 });
 
 /** The Trading 212 feed's state; undefined until known. The live stream ('feed') refreshes it. */
 export function useTrading212(): FeedStatus | undefined {
-  const q = useApi<FeedsResponse>(['feeds'], '/feeds', { refetchInterval: 60_000 });
+  const q = useFeeds();
   return q.data?.feeds.find((f) => f.id === 'trading-212');
 }
 
@@ -208,13 +210,16 @@ function OrderHistory({ feed }: { feed: FeedStatus }) {
 
 /** Settings → Feeds & market data: whether the optional feed is set up, and how it is doing. */
 export function LiveFeedsSettings() {
+  const feeds = useFeeds();
   const feed = useTrading212();
   const ago = useAgo(feed?.latest?.at);
+  if (failedToLoad(feeds)) return <Card title="Feeds"><LoadState query={feeds} what="your feeds" /></Card>;
   if (!feed) return null;
   const minutes = (m: number) => (m % 60 === 0 ? `${m / 60} h` : `${m} min`);
   const cash = feed.cashMovements;
   return (
     <div className="flex flex-col gap-5">
+      <StaleNote query={feeds} />
       <Card
         title={
           <span className="inline-flex items-baseline gap-2">

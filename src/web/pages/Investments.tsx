@@ -11,9 +11,9 @@ import { isJoint } from '../../shared/ownership';
 import { describeIncrease } from '../../shared/pension-increases';
 import { formatAssumptionValue } from '../../shared/assumptions';
 import { AssumptionsLink, InsightsPanel, SourceTag } from '../components/Intel';
-import { Callout, Card, EmptyState, KeyValue, Loading, Money, PageHeader, Select, SortHeader, Stat, TableScroll, tableClasses } from '../components/ui';
+import { Callout, Card, EmptyState, KeyValue, LoadState, Money, PageHeader, Select, SortHeader, StaleNote, Stat, tableClasses, TableScroll } from '../components/ui';
 import { useApi } from '../lib/api';
-import { cn, money, pct } from '../lib/format';
+import { cn, money, pct, plural } from '../lib/format';
 import { Sorted } from '../lib/sort';
 import { PrivateText, PublicFigure, usePrivateTitle } from '../components/Private';
 
@@ -110,12 +110,38 @@ function StatePensionCard({ r }: { r: InvestmentsResponse['retirement'] }) {
   );
 }
 
+/** A column a phone has no room for: what it says goes under the account's name there (`OnPhone`). */
+const WIDER = 'hidden sm:table-cell';
+
+/** On a phone, an account's other figures under its name, so that the name keeps the width. */
+function OnPhone({ a }: { a: InvestmentsResponse['accounts'][number] }) {
+  return (
+    <div className="mt-1 flex flex-col gap-0.5 text-xs text-ink-3 sm:hidden">
+      {a.contributions !== null && (
+        <div>
+          Paid in <Money value={a.contributions} decimals={0} />
+          {a.bonusAdded !== undefined && <> and <Money value={a.bonusAdded} decimals={0} /> bonus</>}
+        </div>
+      )}
+      {a.growth !== null && (
+        <div className={a.growth < 0 ? 'text-bad-ink' : undefined}>
+          Growth <Money value={a.growth} decimals={0} /> ({pct(a.growthPct, 1, true)}){a.xirr !== null && `, ${pct(a.xirr, 1, true)} a year`}
+        </div>
+      )}
+      <div>
+        Charges {formatAssumptionValue('fee.fund', a.charges.rate)}, <Money value={a.charges.annual} decimals={0} /> a year; <Money value={a.charges.drag} decimals={0} /> over {a.charges.horizonYears} years
+      </div>
+      <div>{a.live ? <>Live, <LiveAt at={a.live.at} /></> : a.asOf ? `As of ${formatDate(a.asOf)}` : 'No data yet'}</div>
+    </div>
+  );
+}
+
 export default function Investments() {
   const hide = usePrivateTitle();
   const q = useApi<InvestmentsResponse>(['investments'], '/investments');
   const [selected, setSelected] = useState<string>('');
   const d = q.data;
-  if (!d) return <Loading />;
+  if (!d) return <LoadState query={q} what="your investments" page="Investments & pensions" />;
   if (!d.accounts.length) {
     return (
       <div>
@@ -133,10 +159,11 @@ export default function Investments() {
   return (
     <div className="@container">
       <PageHeader title="Investments & pensions" />
+      <StaleNote query={q} className="mb-3" />
       <div className="mb-5 grid grid-cols-1 gap-3 @min-[20rem]:grid-cols-2 @min-[56rem]:grid-cols-5">
         <Stat label="Invested value" value={<Money value={d.totals.value} decimals={0} />} />
-        <Stat label="Paid in" value={<Money value={d.totals.contributions} decimals={0} />} sub={d.totals.paidInUnknown ? `not known yet for ${d.totals.paidInUnknown} account${d.totals.paidInUnknown > 1 ? 's' : ''}` : 'Reported or from contributions'} />
-        <Stat label="Growth" value={<Money value={d.totals.growth} decimals={0} />} sub={d.totals.growthPct !== null ? `${pct(d.totals.growthPct, 1, true)}${d.totals.paidInUnknown ? ' on the accounts with paid in known' : ''}` : 'needs what you paid in'} />
+        <Stat label="Paid in" value={<Money value={d.totals.contributions} decimals={0} />} sub={d.totals.bonusAdded ? <>and <Money value={d.totals.bonusAdded} decimals={0} /> Lifetime ISA bonus{d.totals.paidInUnknown ? `; not known yet for ${plural(d.totals.paidInUnknown, 'account')}` : ''}</> : d.totals.paidInUnknown ? `not known yet for ${plural(d.totals.paidInUnknown, 'account')}` : 'Reported or from contributions'} />
+        <Stat label="Growth" value={<Money value={d.totals.growth} decimals={0} />} sub={d.totals.growthPct !== null ? `${pct(d.totals.growthPct, 1, true)}${d.totals.bonusAdded ? ' after the bonus' : ''}${d.totals.paidInUnknown ? ' on the accounts with paid in known' : ''}` : 'needs what you paid in'} />
         <Stat label="Pensions" value={<Money value={d.totals.pensions} decimals={0} />} sub={<>ISAs <Money value={d.totals.isas} decimals={0} /></>} />
         <Stat label="Charges this year" value={<Money value={d.totals.annualCharges} decimals={0} />} sub={d.totals.value ? `${pct(d.totals.annualCharges / d.totals.value, 2)} of the value` : undefined} className="@min-[20rem]:col-span-2 @min-[56rem]:col-span-1" />
       </div>
@@ -150,18 +177,18 @@ export default function Investments() {
                   <tr>
                     <SortHeader label="Account" sort={sortProps('account')} />
                     <SortHeader label="Value" sort={sortProps('value')} numeric />
-                    <SortHeader label="Paid in" sort={sortProps('paidIn')} numeric />
-                    <SortHeader label="Growth" sort={sortProps('growth')} numeric />
-                    <SortHeader label="Annual return" sort={sortProps('xirr')} numeric title="Money-weighted annual return" />
-                    <SortHeader label="Charges" sort={sortProps('charges')} numeric title="Fund charges plus the platform fee, this year" />
-                    <SortHeader label="Cost of charges" sort={sortProps('drag')} numeric title="What the charges cost by retirement (or over 10 years), in today's money" />
-                    <SortHeader label="As of" sort={sortProps('asOf')} />
+                    <SortHeader label="Paid in" sort={sortProps('paidIn')} numeric className={WIDER} />
+                    <SortHeader label="Growth" sort={sortProps('growth')} numeric className={WIDER} />
+                    <SortHeader label="Annual return" sort={sortProps('xirr')} numeric className={WIDER} title="Money-weighted annual return" />
+                    <SortHeader label="Charges" sort={sortProps('charges')} numeric className={WIDER} title="Fund charges plus the platform fee, this year" />
+                    <SortHeader label="Cost of charges" sort={sortProps('drag')} numeric className={WIDER} title="What the charges cost by retirement (or over 10 years), in today's money" />
+                    <SortHeader label="As of" sort={sortProps('asOf')} className={WIDER} />
                   </tr>
                 </thead>
                 <tbody>
                   {rows.map((a) => (
                     <tr key={a.id} className="hover:bg-panel-2">
-                      <td className={tableClasses.td}>
+                      <td className={cn(tableClasses.td, 'align-top sm:min-w-44 sm:align-middle')}>
                         <Link to={`/accounts/${a.id}`} className="font-medium hover:underline">
                           {a.name}
                         </Link>
@@ -175,15 +202,21 @@ export default function Investments() {
                           )}
                         </div>
                         {a.estimatedFrom && <div className="text-xs text-ink-3">{estimatedWords(a)}</div>}
+                        <OnPhone a={a} />
                       </td>
-                      <td className={cn(tableClasses.td, tableClasses.num, 'font-medium')}>
+                      <td className={cn(tableClasses.td, tableClasses.num, 'align-top font-medium sm:align-middle')}>
                         <Money value={a.value} decimals={0} />
                         {a.estimated && <div className="text-xs font-normal text-ink-3">estimated</div>}
                       </td>
-                      <td className={cn(tableClasses.td, tableClasses.num)}>
+                      <td className={cn(tableClasses.td, tableClasses.num, WIDER)}>
                         <Money value={a.contributions} decimals={0} />
+                        {a.bonusAdded !== undefined && (
+                          <div className="text-xs text-ink-3">
+                            and <Money value={a.bonusAdded} decimals={0} /> bonus
+                          </div>
+                        )}
                       </td>
-                      <td className={cn(tableClasses.td, tableClasses.num, a.growth !== null && a.growth < 0 ? 'text-bad-ink' : '')}>
+                      <td className={cn(tableClasses.td, tableClasses.num, WIDER, a.growth !== null && a.growth < 0 ? 'text-bad-ink' : '')}>
                         {a.growth !== null ? (
                           <>
                             <Money value={a.growth} decimals={0} />
@@ -194,21 +227,21 @@ export default function Investments() {
                           '—'
                         )}
                       </td>
-                      <td className={cn(tableClasses.td, tableClasses.num, 'tabular-nums')}>
+                      <td className={cn(tableClasses.td, tableClasses.num, WIDER, 'tabular-nums')}>
                         {a.xirr !== null ? pct(a.xirr, 1, true) : '—'}
                         {a.xirrTo && a.xirrTo < today() && <div className="text-xs whitespace-nowrap text-ink-3">to {formatDate(a.xirrTo)}</div>}
                       </td>
-                      <td className={cn(tableClasses.td, 'text-right')} title={hide(`Fund: ${a.params.fundFee.basis}\nPlatform: ${a.params.platformFee.basis}`)}>
+                      <td className={cn(tableClasses.td, WIDER, 'text-right')} title={hide(`Fund: ${a.params.fundFee.basis}\nPlatform: ${a.params.platformFee.basis}`)}>
                         <div className="tabular-nums">{formatAssumptionValue('fee.fund', a.charges.rate)}</div>
                         <div className="inline-flex items-center gap-1 text-xs text-ink-3">
                           <Money value={a.charges.annual} decimals={0} /> a year <SourceTag value={a.params.fundFee.source === 'fallback' ? a.params.platformFee : a.params.fundFee} />
                         </div>
                       </td>
-                      <td className={cn(tableClasses.td, tableClasses.num)}>
+                      <td className={cn(tableClasses.td, tableClasses.num, WIDER)}>
                         <Money value={a.charges.drag} decimals={0} />
                         <div className="text-xs text-ink-3">over {a.charges.horizonYears} years</div>
                       </td>
-                      <td className={cn(tableClasses.td, 'text-ink-3 tabular-nums whitespace-nowrap')}>{a.live ? <>live, <LiveAt at={a.live.at} /></> : a.asOf ? formatDate(a.asOf) : '—'}</td>
+                      <td className={cn(tableClasses.td, WIDER, 'text-ink-3 tabular-nums whitespace-nowrap')}>{a.live ? <>live, <LiveAt at={a.live.at} /></> : a.asOf ? formatDate(a.asOf) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -296,10 +329,10 @@ export default function Investments() {
                   <thead>
                     <tr>
                       <SortHeader label="Holding" sort={sortProps('name')} />
-                      <SortHeader label="Account" sort={sortProps('account')} />
+                      <SortHeader label="Account" sort={sortProps('account')} className={WIDER} />
                       <SortHeader label="Value" sort={sortProps('value')} numeric />
-                      <SortHeader label="Fund charge" sort={sortProps('fee')} numeric />
-                      <th className={tableClasses.th}>Make-up</th>
+                      <SortHeader label="Fund charge" sort={sortProps('fee')} numeric className={WIDER} />
+                      <th className={cn(tableClasses.th, WIDER)}>Make-up</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -309,17 +342,21 @@ export default function Investments() {
                           <div className="font-medium text-ink">{h.name}</div>
                           {!h.instrumentId && <div className="text-xs text-ink-3">Not researched yet</div>}
                           {h.estimatedFrom && <div className="text-xs text-ink-3">{estimatedWords({ estimated: true, estimatedFrom: h.estimatedFrom })}</div>}
+                          <div className="mt-1 text-xs text-ink-3 sm:hidden">
+                            {h.account} · charge {formatAssumptionValue('fee.fund', h.fundFee.value)}
+                          </div>
+                          <div className="text-xs text-ink-3 sm:hidden">{h.exposureBasis}</div>
                         </td>
-                        <td className={cn(tableClasses.td, 'text-ink-2')}>{h.account}</td>
-                        <td className={cn(tableClasses.td, tableClasses.num)}>
+                        <td className={cn(tableClasses.td, WIDER, 'text-ink-2')}>{h.account}</td>
+                        <td className={cn(tableClasses.td, tableClasses.num, 'align-top sm:align-middle')}>
                           <Money value={h.value} decimals={0} />
                         </td>
-                        <td className={cn(tableClasses.td, 'text-right')} title={hide(h.fundFee.basis)}>
+                        <td className={cn(tableClasses.td, WIDER, 'text-right')} title={hide(h.fundFee.basis)}>
                           <span className="inline-flex items-center gap-1.5">
                             <span className="tabular-nums">{formatAssumptionValue('fee.fund', h.fundFee.value)}</span> <SourceTag value={h.fundFee} />
                           </span>
                         </td>
-                        <td className={cn(tableClasses.td, 'text-xs text-ink-3')}>{h.exposureBasis}</td>
+                        <td className={cn(tableClasses.td, WIDER, 'text-xs text-ink-3')}>{h.exposureBasis}</td>
                       </tr>
                     ))}
                   </tbody>

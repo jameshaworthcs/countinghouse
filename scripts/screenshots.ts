@@ -518,7 +518,7 @@ async function shootAll(browser: Browser, configured: boolean) {
         // A category of yours for all of the first payee's payments, and "always".
         const all = await p.$('main select[aria-label^="All "]');
         if (!all) return;
-        await p.select('main select[aria-label^="All "]', 'public-transport');
+        await p.select('main select[aria-label^="All "]', 'coffee');
         await p.click('main ::-p-text(Always: a rule)');
         await p.waitForSelector('main ::-p-text(in all)', { timeout: 5_000 });
       },

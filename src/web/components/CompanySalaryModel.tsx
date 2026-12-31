@@ -12,7 +12,7 @@ import { plainRefusal } from '../lib/errors';
 import { cn } from '../lib/format';
 import { usePrefs } from '../lib/prefs';
 import { PrivateText, PublicFigure } from './Private';
-import { Badge, Callout, Card, Checkbox, EmptyState, Field, Loading, Money, NumberInput, Select, Stat, TableScroll, tableClasses, useDebounced } from './ui';
+import { Badge, Button, Callout, Card, Checkbox, EmptyState, Field, Loading, Money, NumberInput, Select, Stat, tableClasses, TableScroll, useDebounced } from './ui';
 
 export const SALARY_MODEL_BANNER = 'Uses only the figures you type here — never reads your personal records. Arithmetic on tax rules, not financial or tax advice.';
 
@@ -263,7 +263,7 @@ export function SalaryModelCard({ companyId }: { companyId: string }) {
         {Object.keys(problems).length > 0 ? (
           <p className="border-t border-line pt-4 text-[13px] text-ink-3">Nothing is worked out until what is marked above is put right.</p>
         ) : typed && q.error ? (
-          <Callout tone="bad">
+          <Callout tone="bad" action={q.error.status >= 400 && q.error.status < 500 ? undefined : <Button size="sm" loading={q.isFetching} onClick={() => void q.refetch()}>Try again</Button>}>
             <PrivateText rules>{plainRefusal(q.error.message, FIELDS)}</PrivateText>
           </Callout>
         ) : !typed ? (

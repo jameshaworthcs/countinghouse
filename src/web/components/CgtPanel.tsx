@@ -18,7 +18,7 @@ import { CgtText, Day, Share, TaxRate, Units } from './cgt/text';
 import { DisposalsTable, PoolsTable } from './cgt/Trace';
 import { Headlines, Headroom, Limit, ReturnBoxes, TaxWorking } from './cgt/Working';
 import { CheckEverything } from './CheckEverything';
-import { Button, Callout, Card, EmptyState, ErrorNote, Loading, Money } from './ui';
+import { Button, Callout, Card, EmptyState, LoadState, Money, StaleNote } from './ui';
 
 /** A year's working, with the sales that are in none of it. */
 type CgtYearView = CgtResponse & { exempt?: readonly CgtExemptSale[] };
@@ -160,11 +160,11 @@ export default function CgtPanel({ taxYear }: { taxYear: string }) {
   const records = useApi<CgtAdjustmentsResponse>(['cgt', 'adjustments'], '/cgt/adjustments');
   const [draft, setDraft] = useState<Draft | null>(null);
   const keepFocus = useFocusKept(year.isFetching || records.isFetching);
-  if (year.error || records.error) return <ErrorNote error={year.error ?? records.error} />;
-  if (!year.data || !records.data) return <Loading />;
+  if (!year.data || !records.data) return <LoadState query={[year, records]} what="your capital gains" />;
   const dialog = { onSaved: () => keepFocus(CHECKS_ID, ADD_RECORD_ID), onClose: () => setDraft(null) };
   return (
     <div id={PANEL_ID} tabIndex={-1} className="outline-none">
+      <StaleNote query={[year, records]} className="mb-3" />
       <CgtView v={year.data} records={records.data} onAdd={setDraft} onRemoved={() => keepFocus(ADD_RECORD_ID)} />
       {draft?.kind === 'exchange_rate' ? (
         <RateDialog draft={draft} {...dialog} />

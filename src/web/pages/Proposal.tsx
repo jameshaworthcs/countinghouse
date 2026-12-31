@@ -12,7 +12,7 @@ import type { ProposalCheckResponse, ProposalDecision, ProposalView } from '../.
 import type { ProposedChange } from '../../shared/schema';
 import { CHANGE_LABELS, ChangeBody, DecidedNotice, ProposalStatusBadge } from '../components/Proposals';
 import { PrivateText } from '../components/Private';
-import { Badge, Button, Callout, Card, Checkbox, Dialog, ErrorNote, Field, Kbd, Loading, PageHeader, StatusBadge, Textarea } from '../components/ui';
+import { Badge, Button, Callout, Card, Checkbox, Dialog, failedToLoad, Field, Kbd, LoadState, PageHeader, StaleNote, StatusBadge, Textarea } from '../components/ui';
 import { api, useApiMutation, type ApiError } from '../lib/api';
 import { useArmed } from '../lib/arrival';
 import { useAppData } from '../lib/data';
@@ -388,8 +388,7 @@ function ProposalPage({ id }: { id: string }) {
     },
   });
 
-  if (q.error) return <ErrorNote error={q.error} />;
-  if (!view) return <Loading />;
+  if (failedToLoad(q) || !view) return <LoadState query={q} what="this proposal" page="Proposed fix" />;
   const p = view.proposal;
   const superseded = p.status === 'superseded';
   // Waiting, but your data already says all of it: there is nothing to apply, only to close.
@@ -433,6 +432,7 @@ function ProposalPage({ id }: { id: string }) {
         />
       </div>
 
+      <StaleNote query={q} className="mb-3" />
       {p.status === 'applied' && (
         <Callout tone="good" className="mb-5" title={`Applied ${when(p.decidedAt!)}`}>
           {applied.size} of {plural(p.changes.length, 'change')} applied. The rows below are as they were before, so you can see what changed. It is kept in your data’s history.

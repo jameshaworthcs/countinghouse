@@ -10,7 +10,7 @@ import type { Settings } from '../../shared/schema';
 import { api, useApi, useApiMutation, type Json } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { plural } from '../lib/format';
-import { Button, Callout, Card, ErrorNote, Loading, Switch, TableScroll, tableClasses, useToast } from './ui';
+import { Button, Callout, Card, LoadState, StaleNote, Switch, tableClasses, TableScroll, useToast } from './ui';
 
 type Part = 'fx' | 'prices';
 
@@ -74,9 +74,8 @@ export function MarketDataCard() {
     },
     onError: (e) => toast({ tone: 'bad', text: e.message }),
   });
-  if (q.error) return <ErrorNote error={q.error} />;
   const s = q.data;
-  if (!s) return <Loading />;
+  if (!s) return <LoadState query={q} what="market data" />;
   const now = { fx: s.fx.enabled, prices: s.prices.enabled };
   const any = now.fx || now.prices;
   const rows = [
@@ -98,6 +97,7 @@ export function MarketDataCard() {
       }
     >
       <div className="flex flex-col gap-4">
+        <StaleNote query={q} />
         <Callout tone="neutral">Only public codes leave this machine: a currency’s three letters, or a fund’s ISIN or ticker, with the days asked for. Never a balance, units held, an account or your name.</Callout>
         <div className="flex flex-col gap-2">
           <Switch checked={now.fx} onChange={(on) => save.mutate(withMarketData(data.settings.marketData, now, 'fx', on))} label="Daily exchange rates" description={`From ${s.fx.provider}, by currency code. ${coverage(s.fx.series, 'currency', 'currencies')}`} />

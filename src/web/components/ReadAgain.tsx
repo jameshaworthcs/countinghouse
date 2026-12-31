@@ -11,7 +11,7 @@ import { useAppData } from '../lib/data';
 import { cn, formatDate, money } from '../lib/format';
 import { useDemoText } from '../lib/system';
 import { PrivateText } from './Private';
-import { Badge, Button, Callout, Card, StatusBadge, TableScroll, tableClasses } from './ui';
+import { Badge, Button, Callout, Card, failedToLoad, LoadState, StaleNote, StatusBadge, tableClasses, TableScroll } from './ui';
 import { PrintedList } from './PrintedValues';
 import { SessionsLink } from './SessionsLink';
 
@@ -63,6 +63,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
           Off: reading stored documents again runs the model that reads uploads (using your configured provider). Turn it on in <Link to="/settings#extraction" className="text-accent hover:underline">Settings → Models & import</Link>.
         </p>
       )}
+      <LoadState query={q} what="the last reading" compact />
       {start.error && <Callout tone="bad"><PrivateText>{demoText(start.error.message)}</PrivateText></Callout>}
       {r?.status === 'failed' && <Callout tone="bad" title="It could not be read again"><PrivateText>{demoText(r.error)}</PrivateText></Callout>}
       {r?.status === 'done' && (
@@ -192,6 +193,7 @@ interface RereadsResponse {
 export function OlderReadings() {
   const q = useApi<RereadsResponse>(['rereads'], '/imports/rereads');
   const d = q.data;
+  if (failedToLoad(q)) return <LoadState query={q} what="which documents are worth reading again" compact />;
   if (!d?.older.length) return null;
   const claude = d.older.some((o) => !o.reason);
   return (
@@ -200,6 +202,7 @@ export function OlderReadings() {
       description={`Read by an earlier reader (it is now ${d.current}), or a CSV whose columns were worked out automatically. Open one to read it again and compare${claude && !d.enabled ? '; reading PDFs and screenshots again is off in Settings → Models & import' : ''}.`}
       padded={false}
     >
+      <StaleNote query={q} className="px-5 pb-2" />
       <details className="border-t border-line">
         <summary className="cursor-pointer px-5 py-2.5 text-[13px] font-medium text-ink-2">Show them</summary>
         <ul className="divide-y divide-line border-t border-line">

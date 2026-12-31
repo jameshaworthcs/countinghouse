@@ -1,11 +1,11 @@
 // Privacy mode in sentences and hover titles, and what the demo says of the machine it runs on
-// (src/web/lib/privacy.ts, statutory.ts, system.ts).
+// (src/web/lib/privacy.ts, statutory.ts, src/shared/demo-mask.ts).
 
 import { describe, expect, it } from 'vitest';
 import type { SystemResponse } from '../src/shared/api';
 import { figureParts, withoutFigures } from '../src/web/lib/privacy';
 import { isStatutory } from '../src/web/lib/statutory';
-import { demoPath, maskedSystem, withoutHosts, withoutMachine, withoutPaths } from '../src/web/lib/demo-mask';
+import { demoPath, maskedSystem, withoutHosts, withoutMachine, withoutPaths } from '../src/shared/demo-mask';
 
 const figures = (text: string) => figureParts(text).flatMap((p) => (p.figure ? [p.text.trim()] : []));
 
@@ -74,7 +74,7 @@ describe('the demo and the machine it runs on', () => {
     for (const text of ['statement-oct.pdf could not be read', 'GET /api/imports/imp_1 answered 404', 'read from www.gov.uk', 'extract-17 gave no rows']) expect(withoutMachine(text), text).toBe(text);
   });
 
-  it('masks what /system shows and keeps the ids and keys things are chosen by', () => {
+  it('masks what /system shows and keeps the ids things are chosen by', () => {
     const provider = { id: 'inference', label: 'Inference service (gpu-box.example:8080)', driver: 'openai-compat', locality: 'local', destination: 'gpu-box.example:8080', destinationKey: 'origin:http://gpu-box.example:8080', detail: 'gpu-box.example:8080: ready' };
     const s = {
       dataDir: '/home/someone/x/demo-data',
@@ -86,9 +86,7 @@ describe('the demo and the machine it runs on', () => {
       git: { enabled: false, dirty: 0 },
     } as unknown as SystemResponse;
     const m = maskedSystem(s);
-    const { destinationKey, ...shown } = m.providers![0]!;
-    expect(destinationKey).toBe(provider.destinationKey);
-    expect(shown.id).toBe('inference');
-    expect(JSON.stringify([m.dataDir, m.inboxDir, m.workDir, m.inbox, m.engines, shown])).not.toMatch(/someone|gpu-box/);
+    expect(m.providers![0]).toMatchObject({ id: 'inference', destinationKey: 'configured:inference' });
+    expect(JSON.stringify(m)).not.toMatch(/someone|gpu-box/);
   });
 });

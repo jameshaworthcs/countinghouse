@@ -7,13 +7,13 @@ import { Link } from 'react-router';
 import { formatMonth } from '../../shared/dates';
 import type { Insight } from '../../shared/schema';
 import { latestReview, ReviewView } from '../components/MonthReview';
-import { Card, EmptyState, Loading, PageHeader, Segmented } from '../components/ui';
+import { Card, EmptyState, LoadState, PageHeader, Segmented, StaleNote } from '../components/ui';
 import { useApi } from '../lib/api';
 
 export default function Reviews() {
   const reviews = useApi<Insight[]>(['insights', 'month-review'], '/insights?kind=month-review&all=1');
   const [view, setView] = useState<'short' | 'full'>('short');
-  if (!reviews.data) return <Loading />;
+  if (!reviews.data) return <LoadState query={reviews} what="the reviews of your months" page="Month in review" />;
   const months = [...new Set(reviews.data.map((r) => r.subject.month).filter((m): m is string => Boolean(m)))].sort().reverse();
   return (
     <div className="flex flex-col gap-5">
@@ -33,6 +33,7 @@ export default function Reviews() {
           />
         }
       />
+      <StaleNote query={reviews} />
       {!months.length && <EmptyState title="No reviews yet">Write one from the Overview’s Month in review.</EmptyState>}
       <ol className="flex flex-col gap-4">
         {months.map((m) => {

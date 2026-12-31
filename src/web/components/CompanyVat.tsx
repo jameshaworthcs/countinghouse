@@ -18,7 +18,7 @@ import { cn } from '../lib/format';
 import { CheckEverything } from './CheckEverything';
 import { CHECK_TITLES, checkLine } from './CompanyChecks';
 import { FlatRateCard, schemeName, VatSchemeCard } from './CompanyVatScheme';
-import { Badge, Button, ButtonLink, Callout, Card, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberInput, Select, StatusBadge, TableScroll, tableClasses, useToast } from './ui';
+import { Badge, Button, ButtonLink, Callout, Card, Dialog, EmptyState, failedToLoad, Field, Input, LoadState, Money, NumberInput, Select, StaleNote, StatusBadge, tableClasses, TableScroll, useToast } from './ui';
 import { PrivateText, PublicFigure } from './Private';
 
 /** Pence as money. */
@@ -679,13 +679,13 @@ function ThresholdCard({ t, cash = false }: { t: VatThresholdView; /** It uses c
 export function VatTab({ companyId, filings, booksUpdatedAt }: { companyId: string; filings: CompanyFiling[]; booksUpdatedAt: string }) {
   const [period, setPeriod] = useState<string | undefined>(undefined);
   const q = useApi<CompanyVatResponse>(['company-vat', companyId, period ?? 'next'], `/companies/${companyId}/vat${period ? `?period=${period}` : ''}`);
-  if (q.error) return <ErrorNote error={q.error} />;
   const view = q.data;
-  if (!view || view.company.id !== companyId) return <Loading />;
+  if (failedToLoad(q) || !view || view.company.id !== companyId) return <LoadState query={q} what="the VAT periods" />;
   const vatFilings = filings.filter((f): f is VatFiling => f.kind === 'vat');
   if (!view.registration)
     return (
       <div className="flex flex-col gap-5">
+        <StaleNote query={q} />
         <Card title="Not registered for VAT here" description="Give its VAT registration in Settings to work out its returns from the books.">
           <p className="text-[13px] text-ink-2">Its taxable turnover against the registration threshold is below.</p>
         </Card>
@@ -695,6 +695,7 @@ export function VatTab({ companyId, filings, booksUpdatedAt }: { companyId: stri
   const ret = view.ret;
   return (
     <div className="flex flex-col gap-5">
+      <StaleNote query={q} />
       <div className="no-print flex flex-wrap items-end gap-3">
         <Field label="VAT period">
           <Select value={ret?.period.end ?? ''} onChange={(e) => setPeriod(e.target.value)} aria-label="VAT period" className="w-80 max-w-full">

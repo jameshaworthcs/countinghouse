@@ -12,10 +12,11 @@ import { FigureOverlap } from '../components/FigureOverlap';
 import { InsightsPanel } from '../components/Intel';
 import { PayView } from '../components/Pay';
 import { TaxReturn } from '../components/TaxReturn';
-import { Badge, Button, ButtonLink, Callout, Card, Checkbox, Holding, Input, KeyValue, Loading, Money, PageHeader, Select, StatusBadge, Tabs, tableClasses, useToast } from '../components/ui';
+import { Badge, Button, ButtonLink, Callout, Card, Checkbox, Holding, Input, KeyValue, Loading, Money, PageHeader, Select, StaleNote, StatusBadge, tableClasses, Tabs, useToast } from '../components/ui';
 import { api, qs, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { bandLabel, cn, money } from '../lib/format';
+import { carryNotes, datedNote, namedYear } from '../lib/tax-notes';
 import { Dotted, PayeReference } from '../components/JobIds';
 import { PrivateText, PublicFigure, usePrivateTitle } from '../components/Private';
 
@@ -255,11 +256,11 @@ function Allowances({ a }: { a: AllowancesResponse }) {
               {a.pension.carryForward.map((c) => (
                 <li key={c.taxYear} className="flex justify-between text-ink-3">
                   <span>{c.taxYear}</span>
-                  <span title={hide(c.basis)}>{c.unused === null ? 'not known' : <Money value={c.unused} decimals={0} />}</span>
+                  <span title={hide(namedYear(c.basis, [c.taxYear]))}>{c.unused === null ? 'not known' : <Money value={c.unused} decimals={0} />}</span>
                 </li>
               ))}
             </ul>
-            {[...new Set(a.pension.carryForward.filter((c) => c.unused === null).map((c) => c.basis))].map((b) => (
+            {carryNotes(a.pension.carryForward).map((b) => (
               <p key={b} className="mt-1 text-[12px] text-ink-3">
                 <PrivateText rules>{b}</PrivateText>
               </p>
@@ -286,7 +287,7 @@ function Allowances({ a }: { a: AllowancesResponse }) {
           <ul className="list-disc pl-4">
             {a.ruleNotes.map((n) => (
               <li key={n} data-public="true">
-                {n}
+                {datedNote(n)}
               </li>
             ))}
           </ul>
@@ -664,7 +665,7 @@ export default function TaxYear() {
         title={`Couldn’t load ${ty ? what : 'your tax years'}`}
         action={
           <Button size="sm" onClick={() => void q.refetch()}>
-            Retry
+            Try again
           </Button>
         }
       >
@@ -703,6 +704,7 @@ export default function TaxYear() {
           <span className="[overflow-wrap:anywhere]">“{asked.length > 40 ? `${asked.slice(0, 40)}…` : asked}” is not a tax year Counting House has figures for, so this is {ty}.</span>
         </Callout>
       )}
+      <StaleNote query={[years, ...(tab === 'allowances' ? [allowances] : tab === 'pay' ? [payQ] : tab === 'self-assessment' ? [sa] : [])]} className="mt-3 mb-2" />
       {tab === 'allowances' && <InsightsPanel page="tax" title="Agent notes on your allowances" className="my-5" />}
       {tab === 'capital-gains' ? (
         ty ? (

@@ -9,7 +9,7 @@ import { Meter, Sparkline } from '../components/charts/bars';
 import { ChartFrame, type LegendItem } from '../components/charts/common';
 import { TimeChart, type TimeSeries } from '../components/charts/TimeChart';
 import { TransactionList } from '../components/TransactionList';
-import { Badge, ButtonLink, Card, Delta, EmptyState, ErrorNote, Loading, Money, PageHeader, Segmented, StaleNote, Stat } from '../components/ui';
+import { Badge, ButtonLink, Card, Delta, EmptyState, failedToLoad, Loading, LoadState, Money, PageHeader, Segmented, StaleNote, Stat } from '../components/ui';
 import { GoalsPanel } from '../components/Goals';
 import { EarmarksPanel } from '../components/Earmarks';
 import { InsightsPanel } from '../components/Intel';
@@ -99,8 +99,9 @@ function EstateChart() {
           <div className="py-12 text-center text-sm text-ink-3">Not enough history yet. Older statements or balances will draw it.</div>
         )
       ) : (
-        <Loading />
+        <LoadState query={q} what="your estate’s history" />
       )}
+      <StaleNote query={q} className="mt-2" />
     </ChartFrame>
   );
 }
@@ -150,7 +151,8 @@ function AccountsPanel({ accounts }: { accounts: AccountSummary[] }) {
                       ) : (
                         <>
                           <Money value={a.balanceGBP} className={cn('text-sm font-medium', a.includeInNetWorth ? 'text-ink' : 'text-ink-3')} />
-                          {a.estimated ? <div className="text-xs text-ink-3">estimated</div> : !a.includeInNetWorth ? <div className="text-xs text-ink-3">not in estate</div> : null}
+                          {!a.includeInNetWorth && <div className="text-xs text-ink-3">not in estate</div>}
+                          {a.estimated && <div className="text-xs text-ink-3">estimated</div>}
                         </>
                       )}
                     </div>
@@ -168,7 +170,7 @@ function AccountsPanel({ accounts }: { accounts: AccountSummary[] }) {
 function TaxPanel() {
   const q = useApi<AllowancesResponse>(['allowances', 'current'], '/allowances');
   const a = q.data;
-  if (!a) return <Card title="Tax year"><Loading /></Card>;
+  if (!a) return <Card title="Tax year"><LoadState query={q} what="your allowances" /></Card>;
   return (
     <Card
       title={`Tax year ${a.taxYear.label}`}
@@ -176,6 +178,7 @@ function TaxPanel() {
       actions={<Link to="/tax" className="text-[13px] font-medium text-accent hover:underline">Details</Link>}
     >
       <div className="flex flex-col gap-4">
+        <StaleNote query={q} />
         <Meter label="ISA allowance" used={a.isa.used} limit={a.isa.allowance} atLeast={a.isa.incomplete !== null} />
         {a.lisa && <Meter label="Lifetime ISA" used={a.lisa.contributed} limit={a.lisa.allowance} atLeast={a.lisa.incomplete !== null} sub={a.lisa.bonusStillDue > 0 ? <>Bonus <Money value={a.lisa.bonusReceived} decimals={0} /> of <Money value={a.lisa.bonusEarned} decimals={0} />, <Money value={a.lisa.bonusStillDue} decimals={0} /> to come</> : <>Bonus <Money value={a.lisa.bonusReceived} decimals={0} /> received</>} />}
         <Meter label="Pension annual allowance" used={a.pension.total} limit={a.pension.annualAllowance} atLeast={a.pension.incomplete !== null} sub="Incl. employer and tax relief" />
@@ -188,10 +191,12 @@ function TaxPanel() {
 function MonthlyPanel() {
   const q = useApi<MonthlyChecklistResponse>(['monthly'], '/monthly');
   const m = q.data;
+  if (failedToLoad(q)) return <Card title="Monthly update"><LoadState query={q} what="what each account needs" /></Card>;
   if (!m || m.total === 0) return null;
   const due = m.items.filter((i) => i.due);
   return (
     <Card title="Monthly update" description={`${m.done} of ${m.total} accounts up to date for ${formatMonth(m.month)}`} actions={<ButtonLink to="/import" size="sm" variant={due.length ? 'primary' : 'secondary'} icon={<Upload className="size-3.5" />}>Update</ButtonLink>}>
+      <StaleNote query={q} className="mb-3" />
       <div className="mb-3 h-1.5 overflow-hidden rounded-full bg-panel-2">
         <div className="h-full rounded-full bg-[var(--seq-5)]" style={{ width: `${(m.done / m.total) * 100}%` }} />
       </div>
@@ -319,8 +324,8 @@ export default function Dashboard() {
   const { data } = useAppData();
   const s = q.data;
   const groups = useMemo(() => (s ? [...s.groups].sort((a, b) => WRAPPER_GROUPS.indexOf(a.id) - WRAPPER_GROUPS.indexOf(b.id)) : []), [s]);
-  if (q.error && !s) return <ErrorNote error={q.error} />;
-  if (!s || waiting) return <Loading />;
+  if (!s) return <LoadState query={q} what="your overview" page="Overview" />;
+  if (waiting) return <Loading />;
   const first = data.profile.name ? `, ${data.profile.name.split(' ')[0]}` : '';
   const estimates = s.accounts.filter((a) => a.includeInNetWorth && a.estimated && a.balanceGBP);
   return (
@@ -333,6 +338,7 @@ export default function Dashboard() {
         <div className="flex flex-col gap-5">
           {/* Yours, then a company's deadlines from its own route (never among yours: DECISIONS 2026-11-26). */}
           <AlertList alerts={[...s.alerts, ...(companyAlerts.data?.alerts ?? [])]} />
+          <LoadState query={companyAlerts} what="your companies’ deadlines" compact />
 
           <section className="grid gap-5 xl:grid-cols-[minmax(260px,320px)_1fr]">
             <div className="flex flex-col justify-center rounded-xl border border-line bg-panel px-6 py-5 shadow-card">
@@ -393,7 +399,16 @@ export default function Dashboard() {
           </section>
 
           <Card title="Recent activity" actions={<Link to="/transactions" className="text-[13px] font-medium text-accent hover:underline">All transactions</Link>} padded={false}>
-            {recent.data?.items.length ? <TransactionList items={recent.data.items} compact /> : <EmptyState compact className="border-t border-line px-5 py-4" title="No transactions yet" />}
+            {!recent.data ? (
+              <div className="px-5 pb-5">
+                <LoadState query={recent} what="your recent activity" />
+              </div>
+            ) : (
+              <>
+                <StaleNote query={recent} className="border-t border-line px-5 py-1.5" />
+                {recent.data.items.length ? <TransactionList items={recent.data.items} compact /> : <EmptyState compact className="border-t border-line px-5 py-4" title="No transactions yet" />}
+              </>
+            )}
           </Card>
         </div>
       )}

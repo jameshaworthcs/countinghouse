@@ -12,7 +12,7 @@ import { useApi } from '../lib/api';
 import { cn, formatDate } from '../lib/format';
 import { usePrefs } from '../lib/prefs';
 import { PrivateText } from './Private';
-import { Badge, Button, Drawer, IconButton, KeyValue, Loading, Money, StatusBadge, tableClasses, useMediaQuery } from './ui';
+import { Badge, Button, Drawer, failedToLoad, IconButton, KeyValue, Loading, LoadState, Money, StatusBadge, tableClasses, useMediaQuery } from './ui';
 
 export const STATUS: Record<PayMonth['status'], { tone: 'good' | 'warn' | 'bad' | 'info' | 'pending'; label: string } | null> = {
   paid: { tone: 'good', label: 'Paid' },
@@ -284,7 +284,7 @@ export function PayslipPanel({ pay, open, onOpen }: { pay: PayResponse; open: st
   const { e, m } = found;
   const record = m.payslipId ? slips.data?.find((r) => r.id === m.payslipId) : undefined;
   const doc = m.document;
-  const reading = <Reading m={m} record={record} loading={Boolean(m.payslipId) && slips.isLoading} />;
+  const reading = m.payslipId && failedToLoad(slips) ? <LoadState query={slips} what="this payslip’s lines" /> : <Reading m={m} record={record} loading={Boolean(m.payslipId) && slips.isLoading} />;
   const title = `${m.periodEnd ? formatMonth(m.periodEnd) : formatDate(m.payDate!)} payslip`;
   return (
     <Drawer

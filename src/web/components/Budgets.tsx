@@ -12,7 +12,7 @@ import { useAppData } from '../lib/data';
 import { cn, formatDate, money } from '../lib/format';
 import { BudgetMeter } from './charts/bars';
 import { PrivateText, usePrivateTitle } from './Private';
-import { Button, Callout, Card, Dialog, EmptyState, Input, Loading, Money, Select, useToast } from './ui';
+import { Button, Callout, Card, Dialog, EmptyState, Input, LoadState, Money, Select, StaleNote, useToast } from './ui';
 
 /** What a line says under its meter: what is left, how far over, or where it is heading. */
 function LineSub({ line: l, complete }: { line: BudgetLine; complete: boolean }) {
@@ -180,8 +180,9 @@ export function BudgetsCard() {
         </div>
       }
     >
+      <StaleNote query={q} className="mb-3" />
       {!b ? (
-        <Loading />
+        <LoadState query={q} what="your budgets" />
       ) : b.lines.length === 0 ? (
         <EmptyState compact title="No budgets yet">
           {b.suggestions.length

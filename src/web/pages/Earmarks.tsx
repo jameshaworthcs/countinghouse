@@ -13,7 +13,7 @@ import { DecisionDialog, useEarmarks, type DecidePayment } from '../components/E
 import { EarmarkSetupForm } from '../components/EarmarkSetup';
 import { ChartFrame, SERIES } from '../components/charts/common';
 import { TimeChart } from '../components/charts/TimeChart';
-import { Badge, Button, Callout, Card, Dialog, EmptyState, ErrorNote, IconButton, Loading, Money, NumberFields, PageHeader, Stat, useToast } from '../components/ui';
+import { Badge, Button, Callout, Card, Dialog, EmptyState, ErrorNote, failedToLoad, IconButton, LoadState, Money, NumberFields, PageHeader, StaleNote, Stat, useToast } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { BY_WORDS, EFFECT_WORDS, earmarkRuleWords } from '../lib/earmarks';
@@ -46,8 +46,7 @@ export default function EarmarksPage() {
       </div>
     );
   }
-  if (q.error) return <ErrorNote error={q.error} />;
-  if (!q.data) return <Loading />;
+  if (!q.data) return <LoadState query={q} what="what is set aside" page="Set aside" />;
   const { setup, result, problems } = q.data;
   return (
     <div>
@@ -60,6 +59,7 @@ export default function EarmarksPage() {
           </Button>
         }
       />
+      <StaleNote query={q} className="mb-3" />
       <Pending />
       {problems.length > 0 && (
         <Callout tone="warn" className="mb-5" title="The figure can’t be worked out">
@@ -316,6 +316,7 @@ export function SuggestDecisions() {
   const doer = useDoer('suggest-earmarks');
   const held = doerHeld(doer);
   const s = q.data;
+  if (failedToLoad(q)) return <LoadState query={q} what="whether a model can suggest decisions" compact className="mt-3" />;
   if (!s?.enabled) return null;
   const last = s.last;
   return (

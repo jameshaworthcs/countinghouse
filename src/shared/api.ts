@@ -845,6 +845,8 @@ export interface InvestmentAccountSummary {
   /** The value is a live feed's reading (docs/FORMULAS.md §9, "Live readings"). */
   live?: LiveFigure;
   contributionsSource: 'provider' | 'transactions' | null;
+  /** A Lifetime ISA's bonus, when the provider gives it apart from what you paid in: `contributions`, this and `growth` add up to the value. */
+  bonusAdded?: number;
   growth: number | null;
   growthPct: number | null;
   xirr: number | null;
@@ -866,9 +868,10 @@ export interface InvestmentAccountSummary {
 export interface InvestmentsResponse {
   /**
    * `contributions` (paid in) and `growth` cover only the accounts where both the value and what
-   * went in are known, null when none are; `paidInUnknown` counts the accounts left out.
+   * went in are known, null when none are; `paidInUnknown` counts the accounts left out. `bonusAdded`:
+   * the Lifetime ISA bonuses in neither.
    */
-  totals: { value: number; contributions: number | null; growth: number | null; growthPct: number | null; paidInUnknown: number; pensions: number; isas: number; annualCharges: number };
+  totals: { value: number; contributions: number | null; bonusAdded?: number; growth: number | null; growthPct: number | null; paidInUnknown: number; pensions: number; isas: number; annualCharges: number };
   accounts: InvestmentAccountSummary[];
   allocation: { assetClass: string; value: number; share: number }[];
   retirement: {
@@ -1404,7 +1407,7 @@ export interface SystemResponse {
   providers?: ProviderStatusView[];
   /** The engine documents are read with (Settings → Models). */
   selectedEngine: string | null;
-  git: { enabled: boolean; branch?: string; dirty: number; ahead?: number; behind?: number; remote?: string; lastCommit?: { hash: string; date: string; subject: string }; lastError?: string; remotes?: { name: string; url: string; public: boolean }[]; remoteWarning?: string };
+  git: { enabled: boolean; branch?: string; dirty: number; ahead?: number; behind?: number; remote?: string; lastCommit?: { hash: string; date: string; subject: string }; lastError?: string; remotes?: { name: string; public: boolean }[]; remoteWarning?: string };
   inbox: { dir: string; lastError?: string };
   auth: { configured: boolean; method: 'oidc' | 'password' | null; provider: string | null; user: string | null };
   counts: { accounts: number; transactions: number; balances: number; imports: number; figures: number };

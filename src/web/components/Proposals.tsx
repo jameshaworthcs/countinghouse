@@ -14,7 +14,7 @@ import { FILING_KIND_LABELS, VAT_STAGGER_LABELS, formatMonthDay } from '../../sh
 import { ledgerName } from '../../shared/ledger';
 import { limitName, RatesList, rateText } from './Terms';
 import { PrivateText } from './Private';
-import { Badge, Button, ButtonLink, Card, IconButton, StatusBadge } from './ui';
+import { Badge, Button, ButtonLink, Card, failedToLoad, IconButton, LoadState, StaleNote, StatusBadge } from './ui';
 import { EFFECT_WORDS, earmarkRuleWords } from '../lib/earmarks';
 import { proposedBy, useProposals, type DecidedHandoff, type DecidedState } from '../lib/proposals';
 import { useHashPart } from '../lib/scroll';
@@ -882,6 +882,7 @@ export function ProposalQueue() {
   const list = q.data;
   const shown = Boolean(list && (list.pending.length || list.decided.length));
   useHashPart(shown);
+  if (failedToLoad(q)) return <Card title="Proposed fixes"><LoadState query={q} what="the proposed fixes" /></Card>;
   if (!list || !shown) return null;
   const decided = list.decided.slice(0, 10);
   const waiting = list.pending.filter((v) => v.proposal.id !== justDecided?.id);
@@ -904,6 +905,7 @@ export function ProposalQueue() {
         ) : undefined
       }
     >
+      <StaleNote query={q} className="px-5 pb-2" />
       {justDecided && (
         <div className="px-5 pb-1">
           <DecidedNotice decided={justDecided} last={waiting.length === 0} onHide={() => setJustDecided(undefined)} />

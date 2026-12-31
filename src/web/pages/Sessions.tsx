@@ -10,7 +10,7 @@ import { actorName, type AuditEntry } from '../../shared/audit';
 import type { SessionDetail, SessionListResponse, SessionSearchResponse, SessionSummary, SessionTotalsResponse, SessionTotalsRow, TranscriptResponse } from '../../shared/sessions';
 import { when } from '../components/Audit';
 import { PrivateText } from '../components/Private';
-import { Badge, Button, Callout, Card, Checkbox, Field, Input, KeyValue, Loading, PageHeader, Select, StatusBadge, TableScroll, tableClasses, useDebounced, Verbatim } from '../components/ui';
+import { Badge, Button, Callout, Card, Checkbox, failedToLoad, Field, Input, KeyValue, Loading, LoadState, PageHeader, Select, StaleNote, StatusBadge, tableClasses, TableScroll, useDebounced, Verbatim } from '../components/ui';
 import { api, useApi, useApiMutation, useFirstTry } from '../lib/api';
 import { cn, fileSize, plural } from '../lib/format';
 import { useDemoText, useSystem } from '../lib/system';
@@ -85,6 +85,7 @@ function Totals() {
   const shown = month || months[0] || '';
   const rows = (res.data?.rows ?? []).filter((r) => r.month === shown);
   const sum = (k: keyof Pick<SessionTotalsRow, 'sessions' | 'failed' | 'cancelled' | 'inputTokens' | 'outputTokens' | 'costUsd' | 'gpuMs'>) => rows.reduce((n, r) => n + r[k], 0);
+  if (failedToLoad(res)) return <Card title="Totals"><LoadState query={res} what="the totals" /></Card>;
   if (!res.data || !months.length) return null;
   const th = tableClasses.th;
   const td = tableClasses.td;
@@ -105,6 +106,7 @@ function Totals() {
       }
       padded={false}
     >
+      <StaleNote query={res} className="px-5 pb-2" />
       <TableScroll label="Sessions by kind of work">
         <table className={tableClasses.table}>
           <thead>
@@ -214,6 +216,7 @@ function SessionList() {
             Transcripts include what the agent saw, document contents too, apart from the files’ own bytes. Account and card numbers keep only their last 4 digits. They’re kept in the work area beside their job or import, never in your data, git or logs. Each is deleted after {d.retention.days} days, and each is cut at {fileSize(d.retention.maxBytesPerSession)}. Together they’re held under {fileSize(d.retention.maxBytesTotal)}, oldest deleted first, and they use {fileSize(d.retention.bytes)} now. Sessions from before transcripts were kept show what their job, import or receipt recorded.
           </Callout>
         )}
+        <StaleNote query={found.data ? [res, found] : res} />
         <Totals />
         <Card padded={false}>
           <div className="grid gap-3 px-5 py-4 sm:grid-cols-3">
@@ -260,7 +263,7 @@ function SessionList() {
             {d ? `${plural(rows.length, 'session')}${spent ? `, ${cost(spent)} at API prices` : ''}${running ? `; ${running} running now` : ''}.` : ''}
           </p>
           {!d ? (
-            res.error ? <Callout tone="bad" className="m-5">{res.error.message}</Callout> : <Loading />
+            <div className="px-5 pb-5"><LoadState query={res} what="the agent sessions" /></div>
           ) : rows.length === 0 ? (
             <p className="border-t border-line px-5 py-4 text-[13px] text-ink-3">{d.sessions.length ? 'Nothing matches.' : 'No agent has run yet.'}</p>
           ) : (
@@ -840,8 +843,13 @@ function StopButton({ id }: { id: string }) {
 function SessionPage({ id }: { id: string }) {
   const res = useApi<SessionDetail>(['session', id], `/sessions/${encodeURIComponent(id)}`, { refetchInterval: 10_000 });
   const d = res.data;
-  if (!d) return res.error ? <Callout tone="bad">{res.error.message}</Callout> : <Loading />;
-  return <SessionView d={d} />;
+  if (failedToLoad(res) || !d) return <LoadState query={res} what="this session" page="Agent session" />;
+  return (
+    <>
+      <StaleNote query={res} className="mb-3" />
+      <SessionView d={d} />
+    </>
+  );
 }
 
 function SessionView({ d }: { d: SessionDetail }) {

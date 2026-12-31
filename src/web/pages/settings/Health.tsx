@@ -6,7 +6,7 @@ import { type MissingRate, type WithMissingRates } from '../../../shared/not-cou
 import { formatDate } from '../../../shared/dates';
 import { CoverageGaps, CoverageGrid } from '../../components/Coverage';
 import { HandoverText } from '../../components/Handover';
-import { Button, Callout, Card, Loading, Money, StatusBadge, tableClasses } from '../../components/ui';
+import { Button, Callout, Card, LoadState, Money, StaleNote, StatusBadge, tableClasses } from '../../components/ui';
 import { useApi } from '../../lib/api';
 import { cn, money } from '../../lib/format';
 import { PrivateText, PublicFigure } from '../../components/Private';
@@ -79,13 +79,14 @@ function MissingRates({ list }: { list: MissingRate[] }) {
 export function Health() {
   const q = useApi<DataHealthResponse & WithMissingRates>(['data-health'], '/data-health');
   const h = q.data;
-  if (!h) return <Loading />;
+  if (!h) return <LoadState query={q} what="your data’s health" />;
   const clean =
     !h.remotes && !h.missingRates?.length &&
     !h.issues.length && !h.gaps.length && !h.noBalance.length && !h.stale.length && !h.coverageGaps?.some((g) => g.evidence.status === 'unexplained') && !h.handovers?.some((x) => x.status === 'unexplained') && !h.closedHolding?.length && !h.directorLoans?.length && !h.marksThatDoNotCount?.length;
   const cov = h.coverage;
   return (
     <div className="flex flex-col gap-5">
+      <StaleNote query={q} />
       {clean && <Callout tone="good" title="All good">No problems found in your data.</Callout>}
       {h.remotes && (
         <Callout tone={h.remotes.public ? 'bad' : 'warn'} title="Your data repository has a remote">

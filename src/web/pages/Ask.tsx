@@ -9,7 +9,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import type { AskConversation, AskFigure, AskListResponse, AskTurn } from '../../shared/ask';
 import { addDays, today } from '../../shared/dates';
 import { SessionsLink } from '../components/SessionsLink';
-import { Badge, Button, Callout, Card, Checkbox, EmptyState, Field, Input, Loading, PageHeader, Select, StatusBadge, Textarea } from '../components/ui';
+import { Badge, Button, Callout, Card, Checkbox, EmptyState, failedToLoad, Field, Input, LoadState, PageHeader, Select, StaleNote, StatusBadge, Textarea } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { plural, timeAgo } from '../lib/format';
@@ -193,8 +193,9 @@ function AskList() {
           </div>
         )}
         <Card title="Conversations" padded={false}>
+          <StaleNote query={list} className="px-5 pb-2" />
           {!d ? (
-            list.error ? <Callout tone="bad" className="m-5">{list.error.message}</Callout> : <Loading />
+            <div className="px-5 pb-5"><LoadState query={list} what="your conversations" /></div>
           ) : d.conversations.length === 0 ? (
             <EmptyState icon={<MessageCircleQuestion className="size-8" />} title="No questions yet" />
           ) : (
@@ -444,7 +445,7 @@ function Conversation({ id }: { id: string }) {
     document.getElementById(location.hash.slice(1))?.scrollIntoView();
     setScrolled(true);
   }, [c, scrolled]);
-  if (!c) return res.error ? <Callout tone="bad">{res.error.message}</Callout> : <Loading />;
+  if (failedToLoad(res) || !c) return <LoadState query={res} what="this conversation" page="Ask" />;
   return (
     <div>
       <Link to="/ask" className="mb-3 inline-flex items-center gap-1 text-[13px] text-ink-3 hover:text-ink">
@@ -461,6 +462,7 @@ function Conversation({ id }: { id: string }) {
           )
         }
       />
+      <StaleNote query={res} className="mb-3" />
       <div className="flex flex-col gap-4">
         {c.hidden && <Callout tone="neutral">Deleted {timeAgo(c.hidden.at)}: it is off the list, and kept until the retention period ends. Asking a follow-up puts it back.</Callout>}
         {c.turns.map((t) => (

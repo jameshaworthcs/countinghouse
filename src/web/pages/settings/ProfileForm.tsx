@@ -4,7 +4,7 @@ import type { AllowancesResponse } from '../../../shared/api';
 import { today } from '../../../shared/dates';
 import type { Profile } from '../../../shared/schema';
 import { taxYearOf, taxYearParams } from '../../../shared/uk';
-import { Callout, Card, Field, Input, NumberInput, Select, useToast } from '../../components/ui';
+import { Callout, Card, failedToLoad, Field, Input, LoadState, NumberInput, Select, StaleNote, useToast } from '../../components/ui';
 import { api, useApi, useApiMutation } from '../../lib/api';
 import { useAppData } from '../../lib/data';
 import { bandLabel, money } from '../../lib/format';
@@ -23,7 +23,10 @@ function TaxBandLine() {
           <Link to="/tax" className="text-[13px] text-accent hover:underline">
             See calculation
           </Link>
+          <StaleNote query={q} />
         </>
+      ) : failedToLoad(q) ? (
+        <LoadState query={q} what="your tax band" compact />
       ) : (
         <span className="text-ink-3">…</span>
       )}
@@ -75,7 +78,7 @@ export function ProfileForm() {
             <option value="northern-ireland">Northern Ireland</option>
           </Select>
         </Field>
-        <Field label="Gross salary (optional)" hint="Estimates your tax band until your P60 is imported; pension taper warnings">
+        <Field label="Gross salary (optional)" hint="A year, before pension contributions. Estimates your tax band until your P60 is imported, and warns of the pension taper">
           <NumberInput value={p.grossSalary} onValue={(v) => set({ grossSalary: v })} />
         </Field>
         <Field label="Retirement age">

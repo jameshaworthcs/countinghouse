@@ -9,7 +9,7 @@ import { formatSortParam, parseSortParam, type SortDir } from '../../shared/sort
 import { amountLimit, dateLimit } from '../../shared/transaction-filters';
 import { taxYearOf } from '../../shared/uk';
 import { CategorySelect, COMPANY_MARK_HINT, CompanyMarkSelect, NoteDialog, parseMark, SelectionBar, TAG_LIST_ID, TagOptions, TAGS_HINT, TransactionDrawer, useCompanies } from '../components/TransactionList';
-import { Button, ButtonLink, Checkbox, EmptyState, ErrorNote, Holding, Input, Loading, Money, PageHeader, Segmented, Select, SortHeader, useDebounced, useMediaQuery, useToast } from '../components/ui';
+import { Button, ButtonLink, Checkbox, EmptyState, Holding, Input, LoadState, Money, PageHeader, Segmented, Select, SortHeader, StaleNote, useDebounced, useMediaQuery, useToast } from '../components/ui';
 import { NotCounted } from '../components/NotCounted';
 import { usePrivateTitle } from '../components/Private';
 import { api, qs, useApi, useApiMutation } from '../lib/api';
@@ -266,7 +266,7 @@ export default function Transactions() {
           </button>
         </div>
       )}
-      {query.error && <ErrorNote error={query.error} />}
+      <StaleNote query={query} className="mb-2" />
       <div className="print-plain overflow-hidden rounded-xl border border-line bg-panel shadow-card">
         <div className="flex items-center gap-3 border-b border-line px-4 py-2 text-xs font-medium text-ink-3 md:grid md:grid-cols-[28px_92px_1fr_180px_200px_120px]">
           <Checkbox checked={allSelected} indeterminate={selected.size > 0 && !allSelected} onChange={(v) => (v ? setSelected(order) : clearSelection())} ariaLabel="Select all" />
@@ -277,7 +277,9 @@ export default function Transactions() {
           <SortHeader as="div" label="Amount" sort={sortProps('amount')} numeric className="max-md:ml-auto" />
         </div>
         {!query.data ? (
-          <Loading />
+          <div className="px-4 py-3">
+            <LoadState query={query} what="your transactions" />
+          </div>
         ) : items.length === 0 ? (
           <EmptyState title="No transactions match">Try a longer period or clear the filters.</EmptyState>
         ) : (

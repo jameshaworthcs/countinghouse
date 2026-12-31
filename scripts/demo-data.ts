@@ -21,7 +21,7 @@ import { applyReviewActions } from '../src/server/actions';
 import { applyRecords, researchIdOf, setOwnerAssumption } from '../src/server/records';
 import { WorkArea } from '../src/server/ingest/workarea';
 import { Store } from '../src/server/store';
-import { addDays, addMonths, endOfMonth, formatDate, formatMonth, startOfMonth, today, weekday } from '../src/shared/dates';
+import { addDays, addMonths, diffDays, endOfMonth, formatDate, formatMonth, startOfMonth, today, weekday } from '../src/shared/dates';
 import { reverseChargeVat, vatInGross } from '../src/shared/ledger';
 import { fromMinor, poundsWithoutPence, roundMoney, toMinor } from '../src/shared/money';
 import { employeeNi, parseTaxCode, payeTax, taxMonth } from '../src/shared/paye';
@@ -30,7 +30,7 @@ import { accountingPeriodsOf, companyDeadlines, type CompanyDeadline } from '../
 import { companyEngine } from '../src/server/analytics/company-accounts';
 import { periodAccounts } from '../src/server/analytics/period-accounts';
 import { companyVat, vatFigures } from '../src/server/analytics/vat-return';
-import { CompanyBooksSchema, EmploymentSchema, ExtractionSchema, HmrcRecordSchema, PayslipRecordSchema, type Account, type BalanceSnapshot, type CompanyFiling, type Employment, type ExtractedHmrc, type ExtractedPayslip, type Figure, type HmrcRecord, type HoldingsSnapshot, type ImportRecord, type MicroEntityLines, type PayslipRecord, type Transaction } from '../src/shared/schema';
+import { CgtAdjustmentSchema, CompanyBooksSchema, EmploymentSchema, ExtractionSchema, HmrcRecordSchema, PayslipRecordSchema, type Account, type BalanceSnapshot, type CgtAdjustment, type CompanyFiling, type Employment, type ExtractedHmrc, type ExtractedPayslip, type Figure, type HmrcRecord, type HoldingsSnapshot, type ImportRecord, type MicroEntityLines, type PayslipRecord, type Transaction } from '../src/shared/schema';
 // A PDF with a text layer, as a saved gov.uk page has (the tests' helper).
 import { textPdf } from '../tests/pdf';
 
@@ -379,6 +379,79 @@ async function studioMarks(store: Store): Promise<void> {
   if (updates.length) await store.updateTransactions(updates, 'demo: money with the studio');
 }
 
+/** Jo's general investment account: shares held outside an ISA, so what a sale makes is taxable (Tax → Capital gains). */
+const GIA = 'general-investments';
+const WIDGETS = { symbol: 'EXWD', isin: 'GB00EXAMPLW4', name: 'Example Widgets plc' };
+const GROUP = { symbol: 'EXGR', isin: 'GB00EXAMPLG8', name: 'Example Group plc' };
+const WORLD = { symbol: 'EXWF', isin: 'GB00EXAMPLF0', name: 'Example World Fund Acc' };
+
+/**
+ * What the account did, for the working to have something of each kind: shares and a fund bought when it was opened,
+ * the fund sold and bought back 12 days later (matched with that by the 30-day rule, not with what it first cost), a
+ * takeover for shares of another company and some money, and part of those sold. Prices follow the day alone, so
+ * nothing is drawn from the random sequence and every other figure is the same as without it.
+ */
+function demoGia(months: readonly string[]): { rows: Transaction[]; snapshots: BalanceSnapshot[]; holdings: HoldingsSnapshot; takeover: CgtAdjustment } {
+  const PAID_IN = 18_000;
+  const age = (day: string) => diffDays(START, day) / 30.4;
+  const price: Record<string, (day: string) => number> = {
+    [WIDGETS.isin]: (d) => roundMoney(6.4 * (1 + 0.022 * age(d)) + 0.12 * Math.sin(age(d))),
+    [GROUP.isin]: (d) => roundMoney(13.6 * (1 + 0.023 * age(d)) + 0.3 * Math.sin(age(d))),
+    [WORLD.isin]: (d) => roundMoney(20 * (1 + 0.007 * age(d)) + 0.5 * Math.sin(age(d) * 1.3)),
+  };
+  const day = (monthsAgo: number, of: number) => addDays(startOfMonth(addMonths(END, -monthsAgo)), of - 1);
+  const FEE = 5.95;
+  const rows: Transaction[] = [];
+  const moves: { date: string; isin: string; units: number; cash: number }[] = [];
+  const deal = (date: string, side: 'buy' | 'sell', share: typeof WORLD, units: number) => {
+    const unitPrice = price[share.isin]!(date);
+    const gross = roundMoney(units * unitPrice);
+    // Stamp duty is on shares bought, and on no fund.
+    const tax = side === 'buy' && share !== WORLD ? roundMoney(gross * 0.005) : 0;
+    const amount = side === 'buy' ? -roundMoney(gross + FEE + tax) : roundMoney(gross - FEE);
+    const description = `${side === 'buy' ? 'Bought' : 'Sold'} ${units} ${share.name}`;
+    rows.push({ id: transactionId(GIA, date, amount, description, 0), accountId: GIA, date, amount, currency: 'GBP', description, category: 'trade', categorisedBy: 'builtin', trade: { side, ...share, units, unitPrice, priceCurrency: 'GBP', grossAmount: gross, fee: FEE, ...(tax ? { tax } : {}) }, source: {}, createdAt: stamp });
+    moves.push({ date, isin: share.isin, units: side === 'buy' ? units : -units, cash: amount });
+  };
+  deal(addDays(START, 6), 'buy', WIDGETS, 900);
+  deal(addDays(START, 6), 'buy', WORLD, 450);
+  deal(addDays(startOfMonth(addMonths(START, 7)), 9), 'buy', WIDGETS, 300);
+  // Sold, and bought back within 30 days: "bed and breakfasting".
+  deal(day(5, 8), 'sell', WORLD, 300);
+  deal(day(5, 20), 'buy', WORLD, 300);
+  // The takeover: 1 new share and 80p for every 2 held.
+  const takenOver = day(7, 15);
+  const came = { units: 600, cash: 480 };
+  const said = `Takeover of ${WIDGETS.name} by ${GROUP.name}`;
+  rows.push({ id: transactionId(GIA, takenOver, came.cash, said, 0), accountId: GIA, date: takenOver, amount: came.cash, currency: 'GBP', description: said, type: 'Merger', category: 'trade', categorisedBy: 'builtin', trade: { side: 'corporate_action', ...WIDGETS }, source: {}, createdAt: stamp });
+  moves.push({ date: takenOver, isin: WIDGETS.isin, units: -1_200, cash: came.cash }, { date: takenOver, isin: GROUP.isin, units: came.units, cash: 0 });
+  deal(day(2, 11), 'sell', GROUP, 450);
+
+  const heldOn = (date: string) => {
+    const units = new Map<string, number>();
+    let cash = PAID_IN;
+    for (const m of moves.filter((x) => x.date <= date)) {
+      units.set(m.isin, (units.get(m.isin) ?? 0) + m.units);
+      cash = roundMoney(cash + m.cash);
+    }
+    return { cash, held: [WORLD, WIDGETS, GROUP].flatMap((s) => (units.get(s.isin) ? [{ ...s, units: units.get(s.isin)!, price: price[s.isin]!(date), value: roundMoney(units.get(s.isin)! * price[s.isin]!(date)) }] : [])) };
+  };
+  const snapshots = months.map((m): BalanceSnapshot => {
+    const date = endOfMonth(m) > END ? addDays(END, -2) : endOfMonth(m);
+    const { cash, held } = heldOn(date);
+    const balance = held.reduce((s, h) => roundMoney(s + h.value), cash);
+    return { id: balanceId(GIA, date, balance, 'screenshot'), accountId: GIA, date, balance, currency: 'GBP', kind: 'screenshot', contributions: PAID_IN, dateSource: 'exif', source: {}, createdAt: stamp };
+  });
+  const last = snapshots.at(-1)!;
+  const { cash, held } = heldOn(last.date);
+  return {
+    rows,
+    snapshots,
+    holdings: { id: holdingsId(GIA, last.date, last.balance), accountId: GIA, date: last.date, holdings: held.map((h) => ({ name: h.name, isin: h.isin, units: h.units, price: h.price, value: h.value, currency: 'GBP', assetClass: 'equity' as const })), cash, totalValue: last.balance, complete: true, source: {}, createdAt: stamp },
+    takeover: CgtAdjustmentSchema.parse({ id: 'cga_de0000000001', kind: 'share_exchange', instrumentKey: WIDGETS.isin, isin: WIDGETS.isin, name: WIDGETS.name, date: takenOver, newInstrumentKey: GROUP.isin, newIsin: GROUP.isin, newName: GROUP.name, units: came.units, newValueGbp: roundMoney(came.units * price[GROUP.isin]!(takenOver)), cashGbp: came.cash, note: 'From the scheme document: 1 new share and 80p for every 2 held (demo)', createdAt: stamp, updatedAt: stamp }),
+  };
+}
+
 async function main() {
   await rm(DIR, { recursive: true, force: true });
   await rm(WORK, { recursive: true, force: true });
@@ -406,6 +479,7 @@ async function main() {
     acct('premium-bonds', 'Premium Bonds', 'premium_bonds', 'ns-and-i'),
     acct('stocks-isa', 'Example Invest Stocks & Shares ISA', 'stocks_isa', 'example-invest'),
     acct('lifetime-isa', 'Example Lifetime ISA', 'lisa', 'example-app'),
+    ...(SPARSE ? [] : [acct(GIA, 'Example Invest general account', 'gia', 'example-invest', { openedOn: START })]),
     acct('workplace-pension', 'Acme Analytics workplace pension', 'workplace_pension', 'example-pensions', { pension: { employer: 'Acme Analytics Ltd', method: 'salary_sacrifice' } }),
     acct('sipp', 'Example Pensions SIPP', 'sipp', 'example-pensions', { pension: { method: 'relief_at_source' } }),
     acct('state-pension', 'State Pension forecast', 'state_pension', 'dwp'),
@@ -731,9 +805,15 @@ async function main() {
   snapshots.push({ id: balanceId('state-pension', '2026-01-15', 0, 'manual'), accountId: 'state-pension', date: '2026-01-15', balance: 0, currency: 'GBP', kind: 'manual', annualIncome: 11_502.8, source: {}, createdAt: stamp });
   snapshots.push({ id: balanceId('student-loan', '2026-04-05', -42_180.55, 'statement'), accountId: 'student-loan', date: '2026-04-05', balance: -42_180.55, currency: 'GBP', kind: 'statement', source: {}, createdAt: stamp });
 
-  await store.addTransactions(txs, 'demo: transactions');
-  await store.addBalances(snapshots, 'demo: balances');
-  await store.addHoldings(holdings, 'demo: holdings');
+  const gia = SPARSE ? null : demoGia(months);
+  await store.addTransactions([...txs, ...(gia?.rows ?? [])], 'demo: transactions');
+  await store.addBalances([...snapshots, ...(gia?.snapshots ?? [])], 'demo: balances');
+  await store.addHoldings([...holdings, ...(gia ? [gia.holdings] : [])], 'demo: holdings');
+  if (gia) {
+    await store.updateCgtAdjustments(() => [gia.takeover], 'demo: a takeover');
+    // Nothing was bought back after the last sale, which its rows alone cannot say.
+    await store.addCoverageConfirmations([{ id: 'cov_de0000000001', accountId: GIA, from: START, to: END, confirmedAt: stamp }], 'demo: nothing missing');
+  }
   const fig = (kind: Figure['kind'], label: string, amount: number, payer: string, extra: Partial<Figure> = {}): Figure => ({
     id: figureId(kind, amount, '2025/26', payer, label),
     kind,
@@ -889,9 +969,9 @@ async function main() {
   if (!SPARSE) await demoStudioFilingSheet(store);
   if (!SPARSE) await demoStudioVatFiled(store);
   console.log(`demo: ${txs.length} transactions, ${snapshots.length} balances; enrich: ${res.recategorised} categorised, ${res.transfersLinked} transfers linked`);
-  // Three fares as an older version of the app filed them, for re-applying categorisation to change.
-  const stale = store.transactions().filter((t) => t.category === 'public-transport' && t.categorisedBy === 'builtin').slice(-3);
-  if (stale.length) await store.updateTransactions(stale.map((t) => ({ id: t.id, patch: { category: 'other-expense' } })), 'demo: categories an older version gave');
+  // The three oldest coffees as an older version of the app filed them, for re-applying categorisation to change.
+  const stale = store.transactions().filter((t) => t.category === 'coffee' && t.categorisedBy === 'builtin').sort((a, b) => a.date.localeCompare(b.date)).slice(0, 3);
+  if (stale.length) await store.updateTransactions(stale.map((t) => ({ id: t.id, patch: { category: 'eating-out' } })), 'demo: categories an older version gave');
   // A first import has no research or insights yet: the agents have not run.
   if (!SPARSE) await demoIntelligence(store);
 

@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'r
 import type { BootstrapResponse, CompanyAccountsGroup } from '../../shared/api';
 import { CategoryIndex } from '../../shared/categories';
 import type { Account, Institution } from '../../shared/schema';
+import { failedToLoad, LoadState } from '../components/ui';
 import { useApi } from './api';
 
 interface AppData {
@@ -51,7 +52,7 @@ export function DataProvider({ children, fallback }: { children: ReactNode; fall
       ],
     };
   }, [q.data, companies.data]);
-  if (!value) return <>{q.error ? <div className="p-6 text-sm text-bad-ink">{q.error.message}</div> : fallback}</>;
+  if (!value) return <>{failedToLoad(q) ? <div className="p-6"><LoadState query={q} what="your accounts and settings" /></div> : fallback}</>;
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }
 

@@ -4552,3 +4552,22 @@ A session lasts up to 30 days, whatever happens at the provider. The app now tak
   do is end sessions from before the same sign-out again.
 - **`jose` is now a direct dependency.** It was already installed, as `openid-client` checks ID tokens with it, but that
   has no check for a logout token.
+
+## 2026-12-31: What could not be loaded says so, and a blur grows with its text
+
+- **One note for a failed request** (`LoadState` in `components/ui.tsx`). Before, some cards loaded for ever, some said
+  "No transactions yet" and some left themselves out. Now each says what it could not load, with "Try again". It stays
+  while the request is tried again, so a page that asks on a timer does not flicker.
+- **Held figures stay on every page**, with a line that they may be out of date. `tests/load-stale.test.ts` fails each
+  request of every page in turn, so one that goes unsaid is found by name. Only a record that is no longer there
+  (404) takes its page's place, and offers nothing to try again.
+- **Privacy mode blurs by half the text's size, never less than 7px.** A fixed 7px hid 14px text and left the Overview's
+  48px total readable. It no longer eases in: that showed amounts for a moment as a folded part was opened.
+  `npm run screens` fails on any amount blurred by less than 0.4 of its size.
+- **`GET /api/system` sends a list of named fields** (`src/server/system-view.ts`): no repository folder, no address of a
+  remote and no tool's folder. On demo data the server also masks its own folders and hosts there and in the bootstrap,
+  where the page alone did before, and an outside model service goes by a name (`configured:inference`), not its
+  address, in what you allow too. Your own Settings still say where your data is.
+- **A Lifetime ISA's bonus is shown beside what you paid in**, so paid in, bonus and growth add up to the value.
+- **The Planning rate table lists every stretch of pay**, however short. The chart still leaves out those under £500, which
+  are a pixel or two wide.

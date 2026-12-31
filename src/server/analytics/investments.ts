@@ -249,6 +249,7 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
       asOf: mine ? now : engine.lastDataDate(a.id),
       contributions,
       contributionsSource,
+      ...(contributions !== null && invested !== null && invested !== contributions ? { bonusAdded: subMoney(invested, contributions) } : {}),
       ...(mine ? { live: { at: mine.at, feed: mine.feed, recorded: latest?.gbp ?? null, recordedAsOf: engine.lastDataDate(a.id) } } : {}),
       growth,
       growthPct: growth !== null && ownValue !== null && ownInvested ? (inPounds ? (invested ? growth / invested : null) : subMoney(ownValue, ownInvested) / ownInvested) : null,
@@ -374,6 +375,7 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
     totals: {
       value: fromMinor(totalValue),
       contributions: known ? fromMinor(knownContrib) : null,
+      ...(knownInvested !== knownContrib ? { bonusAdded: fromMinor(knownInvested - knownContrib) } : {}),
       growth: known ? fromMinor(knownGrowth) : null,
       growthPct: known && knownInvested ? knownGrowth / knownInvested : null,
       paidInUnknown,
@@ -406,7 +408,7 @@ export function investments(store: Store, engine: BalanceEngine, live?: LiveOver
 }
 
 function fmtPct(v: number): string {
-  return `${(v * 100).toLocaleString('en-GB', { maximumFractionDigits: 1 })}%`;
+  return `${(v * 100).toLocaleString('en-GB', { maximumFractionDigits: 2 })}%`;
 }
 
 /** Your National Insurance record: each tax year as HMRC's page last showed it, newest first. */

@@ -19,7 +19,7 @@ import { cn, plural } from '../lib/format';
 import { Pence } from './CompanyMoney';
 import { SalaryModelCard } from './CompanySalaryModel';
 import { PrivateText } from './Private';
-import { Button, Callout, Card, Checkbox, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberInput, Segmented, Select, Stat, StatusBadge, TableScroll, tableClasses, Textarea, useToast } from './ui';
+import { Button, Callout, Card, Checkbox, Dialog, EmptyState, failedToLoad, Field, Input, LoadState, Money, NumberInput, Segmented, Select, StaleNote, Stat, StatusBadge, tableClasses, TableScroll, Textarea, useToast } from './ui';
 
 // ─── What could be declared today ───────────────────────────────────────────────────────────────────
 
@@ -86,7 +86,7 @@ function PaperDialog({ companyId, d, kind, onClose }: { companyId: string; d: Di
         </div>
       }
     >
-      {q.error ? <ErrorNote error={q.error} /> : !q.data ? <Loading /> : <iframe ref={frame} title={`${title}, ${formatDate(d.declaredOn)}`} srcDoc={q.data} sandbox="allow-same-origin allow-modals" className="sensitive h-[60dvh] w-full rounded-lg border border-line bg-white" />}
+      {!q.data ? <LoadState query={q} what="this document" /> : <iframe ref={frame} title={`${title}, ${formatDate(d.declaredOn)}`} srcDoc={q.data} sandbox="allow-same-origin allow-modals" className="sensitive h-[60dvh] w-full rounded-lg border border-line bg-white" />}
     </Dialog>
   );
 }
@@ -313,7 +313,7 @@ function DividendDialog({ companyId, d, last, available, onClose }: { companyId:
           </div>
           <p className="mt-0.5 max-w-[65ch] text-xs text-ink-3">Tick each payment or journal of this dividend. With none ticked, the books match one by its amount when only one fits.</p>
           {!coding.data ? (
-            <Loading />
+            <LoadState query={coding} what="the payments in the books" />
           ) : payments.length === 0 ? (
             <p className="mt-2 text-[13px] text-ink-3">Nothing is coded to Dividends in the books yet.</p>
           ) : (
@@ -533,12 +533,13 @@ export function DividendsTab({ companyId }: { companyId: string }) {
   const [editing, setEditing] = useState<{ d?: DividendView } | null>(null);
   const [paper, setPaper] = useState<{ d: DividendView; kind: Paper } | null>(null);
   const record = useRef<HTMLButtonElement>(null);
-  if (q.error) return <ErrorNote error={q.error} />;
   const v = q.data;
-  if (!v || v.company.id !== companyId) return <Loading />;
+  if (failedToLoad(q) || !v || v.company.id !== companyId) return <LoadState query={q} what="the dividends" />;
   const payments = dividendPayments(coding.data);
   return (
     <div className="flex flex-col gap-5">
+      <StaleNote query={q} />
+      <LoadState query={coding} what="the payments that paid them" compact />
       <AvailableCard a={v.today} />
       <Card
         title="Dividends declared"

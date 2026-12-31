@@ -17,7 +17,7 @@ import { MiniBars } from './charts/bars';
 import { EvidenceChips, EvidenceLinks } from './Intel';
 import { NotCounted } from './NotCounted';
 import { PrivateText, usePrivateTitle } from './Private';
-import { Badge, Button, Callout, Card, Dialog, EmptyState, Input, Loading, Money, Segmented, Select, StatusBadge, TableScroll, Textarea, tableClasses, useToast } from './ui';
+import { Badge, Button, Callout, Card, Dialog, EmptyState, failedToLoad, Input, LoadState, Money, Segmented, Select, StaleNote, StatusBadge, tableClasses, TableScroll, Textarea, useToast } from './ui';
 
 interface MonthJob {
   id: string;
@@ -54,6 +54,8 @@ export function MonthReviewCard() {
   const review = latestReview(reviews.data ?? [], month);
   const pending = (jobs.data?.jobs ?? []).filter((j) => j.kind === 'monthly-review' && (j.status === 'queued' || j.status === 'running'));
   const thisPending = pending.find((j) => j.params.month === month);
+  /** Known to have no review, nor one on its way. */
+  const bare = Boolean(reviews.data) && !review && !thisPending;
   const pick = (m: string) =>
     setParams(
       (p) => {
@@ -63,6 +65,7 @@ export function MonthReviewCard() {
       { replace: true, preventScrollReset: true },
     );
 
+  if (failedToLoad(coverage)) return <Card title="Month in review"><LoadState query={[coverage, reviews]} what="the months your data covers" /></Card>;
   if (!coverage.data) return null;
   return (
     <Card
@@ -91,14 +94,20 @@ export function MonthReviewCard() {
       }
       padded={false}
     >
+      <StaleNote query={[coverage, summary, reviews]} className="px-5 pb-2" />
       {!month ? (
         <EmptyState compact className="border-t border-line px-5 py-4" title="No complete month yet">A month shows here once every account has data for nearly all of its days.</EmptyState>
       ) : (
-        // On a phone the review comes first: its verdict and actions, then the figures.
-        <div className="grid border-t border-line lg:grid-cols-[1fr_1fr]">
-          <div className="order-2 min-w-0 px-5 py-4 lg:order-1 lg:border-r lg:border-line">{summary.data ? <Figures s={summary.data} /> : <Loading />}</div>
-          <div className="order-1 min-w-0 border-b border-line px-5 py-4 lg:order-2 lg:border-b-0">
-            <Review month={month} review={review} pending={thisPending} latest={month === latest} catchUp={jobs.data?.catchUpMonths ?? []} queued={pending.length} />
+        // On a phone the review comes first: its verdict and actions, then the figures. With none written there is
+        // little to say of it, so it is a line above the figures, which take the width.
+        <div className={cn('grid border-t border-line', !bare && 'lg:grid-cols-[1fr_1fr]')}>
+          <div className={cn('order-2 min-w-0 px-5 py-4', !bare && 'lg:order-1 lg:border-r lg:border-line')}>{summary.data ? <Figures s={summary.data} wide={bare} /> : <LoadState query={summary} what="the month’s figures" />}</div>
+          <div className={cn('order-1 min-w-0 border-b border-line px-5', bare ? 'py-3' : 'py-4 lg:order-2 lg:border-b-0')}>
+            {failedToLoad(reviews) ? (
+              <LoadState query={reviews} what="the review of this month" />
+            ) : (
+              <Review month={month} review={review} pending={thisPending} latest={month === latest} catchUp={jobs.data?.catchUpMonths ?? []} queued={pending.length} />
+            )}
           </div>
         </div>
       )}
@@ -167,7 +176,8 @@ function WhereRow({ label, amount, parts }: { label: string; amount: number; par
   );
 }
 
-function Figures({ s }: { s: MonthSummary }) {
+/** `wide`: with the card to themselves, where the two tables stand side by side. */
+function Figures({ s, wide = false }: { s: MonthSummary; wide?: boolean }) {
   const hide = usePrivateTitle();
   const { lines: inLines } = s.moneyIn;
   const old = s.worth.accounts.filter((a) => a.oldValuation);
@@ -199,7 +209,8 @@ function Figures({ s }: { s: MonthSummary }) {
       )}
       <NotCounted of={s} />
 
-      <section>
+      <div className={cn('grid min-w-0 items-start gap-x-8 gap-y-5', wide && 'lg:grid-cols-2')}>
+      <section className="min-w-0">
         <h3 className="mb-1 text-[13px] font-semibold text-ink">Where it went</h3>
         <table className={tableClasses.table}>
           <tbody>
@@ -226,7 +237,7 @@ function Figures({ s }: { s: MonthSummary }) {
         </table>
       </section>
 
-      <section>
+      <section className="min-w-0">
         <div className="mb-1 flex items-center justify-between gap-2">
           <h3 className="text-[13px] font-semibold text-ink">Spending by category</h3>
           <Segmented
@@ -277,6 +288,7 @@ function Figures({ s }: { s: MonthSummary }) {
           Typical is the median of the complete months among the 12 before<span className="hidden sm:inline">; the bars are those 12 months, this one last</span>.
         </p>
       </section>
+      </div>
 
       <details className="group">
         <summary className="cursor-pointer text-[13px] font-semibold text-ink">Money in and spending by kind</summary>
@@ -550,7 +562,7 @@ function Review({ month, review, pending, latest, catchUp, queued }: { month: st
       {pending && <Badge tone="accent">{pending.status === 'running' ? 'Writing this review now' : 'This review is queued'}</Badge>}
       {review ? <ReviewView review={review} actions={<ReviewActions month={month} latest={latest} review={review} />} /> : <p className="text-[13px] text-ink-3">No review of {formatMonth(month)} yet.</p>}
       {!review && latest && <ReviewActions month={month} latest review={undefined} />}
-      <div className="flex flex-wrap gap-2 border-t border-line pt-3">
+      <div className={cn('flex flex-wrap gap-2', (review || pending) && 'border-t border-line pt-3', !review && !pending && !latest && !catchUp.length && !queued && 'hidden')}>
         {latest && (
           <Button size="sm" variant={review ? 'secondary' : 'primary'} disabled={Boolean(pending)} loading={write.isPending} onClick={() => write.mutate(undefined)}>
             {review ? 'Write this month’s review again' : 'Write this month’s review'}
@@ -595,7 +607,7 @@ const ACTION_KIND: Record<ActionView['kind'], string> = { money: 'Money', tax: '
  */
 function ReviewActions({ month, latest, review }: { month: string; latest: boolean; review: Insight | undefined }) {
   const actions = useApi<ActionsResponse>(['actions'], '/actions');
-  if (!actions.data) return null;
+  if (!actions.data) return <LoadState query={actions} what="what the reviews asked of you" compact />;
   const all = [...actions.data.open, ...actions.data.recent];
   if (!latest) {
     const asked = (review?.actionKeys ?? []).map((k) => all.find((a) => a.key === k)).filter((a): a is ActionView => Boolean(a));
@@ -603,6 +615,7 @@ function ReviewActions({ month, latest, review }: { month: string; latest: boole
     return (
       <div className="flex flex-col gap-1">
         <div className="text-xs font-medium text-ink">It asked you to</div>
+        <StaleNote query={actions} />
         <ul className="flex flex-col gap-1 text-[13px] text-ink-2">
           {asked.map((a) => (
             <li key={a.key} className="flex items-baseline gap-2">
@@ -626,6 +639,7 @@ function ReviewActions({ month, latest, review }: { month: string; latest: boole
         </span>
         <span className="font-normal text-ink-3">· from Claude’s reviews, inferred</span>
       </div>
+      <StaleNote query={actions} />
       {open.length ? (
         <ul className="flex flex-col divide-y divide-line">
           {open.map((a) => (

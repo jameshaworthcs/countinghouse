@@ -1,8 +1,9 @@
 // What `npm run screens` makes of what it finds on a page (scripts/page-checks.ts): which text is an
 // amount left readable, or cut in half at an edge. All figures are invented.
 
+import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
-import { cutFigures, readableFigures } from '../scripts/page-checks';
+import { blurHides, cutFigures, readableFigures } from '../scripts/page-checks';
 
 describe('what privacy mode left readable', () => {
   const text = (t: string) => readableFigures([{ kind: 'text', text: t, where: 'div > p' }]);
@@ -23,6 +24,26 @@ describe('what privacy mode left readable', () => {
   it('is said once for each place', () => {
     expect(text('£5')).toEqual(text('£5'));
     expect(readableFigures([1, 2, 3].map(() => ({ kind: 'title' as const, text: '£5.00', where: 'button' })))).toHaveLength(1);
+  });
+});
+
+describe('a blur', () => {
+  it('hides text only when it grows with it: what hides 14px leaves a 48px total to be read', () => {
+    expect(blurHides({ blur: 7, font: 14 })).toBe(true);
+    expect(blurHides({ blur: 7, font: 48 })).toBe(false);
+    expect(blurHides({ blur: 24, font: 48 })).toBe(true);
+    expect(blurHides({ blur: 0, font: 0 })).toBe(false);
+    const total = (blur: number) => readableFigures([{ kind: 'text', text: '£123,456', where: 'section > div', blurred: { blur, font: 48 } }]);
+    expect(total(7)).toEqual(['£123,456 is blurred by only 7px at 48px, so it can be read in section > div: “£123,456”']);
+    expect(total(24)).toEqual([]);
+  });
+
+  it('is asked for by the size of the text, at every size the app has', async () => {
+    const css = await readFile(new URL('../src/web/index.css', import.meta.url), 'utf8');
+    const [, least, em] = /\[data-privacy='on'\] \.sensitive \{\s*filter: blur\(max\((\d+)px, ([\d.]+)em\)\)/.exec(css)!;
+    for (const font of [11, 12, 14, 16, 22, 48, 72]) expect(blurHides({ blur: Math.max(Number(least), Number(em) * font), font }), `${font}px`).toBe(true);
+    // No rule of its own for hovering, or any other state, that shows it again.
+    expect(css.match(/\[data-privacy='on'\][^{]*\{/g)).toHaveLength(2);
   });
 });
 

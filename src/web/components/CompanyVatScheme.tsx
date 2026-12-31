@@ -19,7 +19,7 @@ import { cn } from '../lib/format';
 import { percentOf } from '../lib/percent';
 import { Pence, Pounds } from './CompanyMoney';
 import { PrivateText, PublicFigure } from './Private';
-import { Badge, Button, Callout, Card, Checkbox, ErrorNote, Field, Input, KeyValue, Loading, Money, Select, TableScroll, tableClasses, useToast } from './ui';
+import { Badge, Button, Callout, Card, Checkbox, Field, Input, KeyValue, LoadState, Money, Select, StaleNote, tableClasses, TableScroll, useToast } from './ui';
 
 /** GET /company-books/:companyId/vat/scheme. */
 export interface VatSchemeView {
@@ -284,9 +284,8 @@ export function VatSchemeCard({ companyId, booksUpdatedAt }: { companyId: string
   // The button leaves as the form opens, and the form as it closes: the focus goes from each to the other.
   useFocusAfter(!editing, () => form.current?.querySelector<HTMLElement>('select, input'));
   useFocusAfter(editing, () => change.current);
-  if (q.error) return <ErrorNote error={q.error} />;
   const v = q.data;
-  if (!v) return <Loading />;
+  if (!v) return <LoadState query={q} what="the VAT scheme" />;
   if (!v.registeredFrom || !v.scheme || !v.now) return null;
   const rows = schemeRowsOf(v);
   return (
@@ -303,6 +302,7 @@ export function VatSchemeCard({ companyId, booksUpdatedAt }: { companyId: string
       }
     >
       <div className="flex flex-col gap-4">
+        <StaleNote query={q} />
         {!editing && (
           <KeyValue
             items={rows.map((r, i) => {

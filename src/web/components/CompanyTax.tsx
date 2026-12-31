@@ -18,7 +18,7 @@ import { api, useApi, useApiMutation } from '../lib/api';
 import { cn } from '../lib/format';
 import { CheckEverything } from './CheckEverything';
 import { PrivateText } from './Private';
-import { Badge, Button, ButtonLink, Callout, Card, EmptyState, ErrorNote, Field, Loading, Money, Select, StatusBadge, TableScroll, tableClasses, useToast } from './ui';
+import { Badge, Button, ButtonLink, Callout, Card, EmptyState, failedToLoad, Field, LoadState, Money, Select, StaleNote, StatusBadge, tableClasses, TableScroll, useToast } from './ui';
 
 /** Pence as money. */
 const Pence = ({ value, className }: { value: number | null; className?: string }) => <Money value={value === null ? null : fromMinor(value)} className={cn('sensitive tabular', className)} />;
@@ -609,13 +609,13 @@ function SetupLine({ view, companyId }: { view: CompanyCtResponse; companyId: st
 export function CorporationTaxTab({ companyId }: { companyId: string }) {
   const [period, setPeriod] = useState<string | undefined>(undefined);
   const q = useApi<CompanyCtResponse>(['company-ct', companyId, period ?? 'next'], `/companies/${companyId}/corporation-tax${period ? `?period=${period}` : ''}`);
-  if (q.error) return <ErrorNote error={q.error} />;
   const view = q.data;
-  if (!view || view.company.id !== companyId) return <Loading />;
+  if (failedToLoad(q) || !view || view.company.id !== companyId) return <LoadState query={q} what="the Corporation Tax" />;
   const v = view.computation;
   const shown = v?.period.end ?? period;
   return (
     <div className="flex flex-col gap-5">
+      <StaleNote query={q} />
       <div className="no-print flex flex-wrap items-end gap-3">
         <Field label="Corporation Tax period">
           <Select value={shown ?? ''} onChange={(e) => setPeriod(e.target.value)} aria-label="Corporation Tax period" className="w-80 max-w-full">

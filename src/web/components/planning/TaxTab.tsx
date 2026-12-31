@@ -41,7 +41,7 @@ const LOAN_LABELS: Record<StudentLoanChoice, string> = { none: 'None', plan1: 'P
 const label = (year: number) => taxYear(year).label;
 const rateText = (v: number) => `${Number((v * 100).toFixed(1))}%`;
 
-/** Zones narrower than this are where one limit follows another by a few pounds: a spike a pixel or two wide, so neither drawn nor listed. */
+/** Zones narrower than this are where one limit follows another by a few pounds: a spike a pixel or two wide, so not drawn. The tables list every one. */
 const NARROW = 500;
 const SWEEP_TO: Record<SweepAxis, number> = { pay: 200_000, pension: 60_000 };
 
@@ -99,15 +99,15 @@ function MarginalCurve({ inputs }: { inputs: TaxInputs }) {
   const end = axis === 'pay' || inputs.pensionMethod === 'relief-at-source' ? Math.min(upTo, 1_000_000) : Math.min(upTo, Math.max(1_000, inputs.pay));
   const { zones, steps } = useMemo(() => rateSweep(inputs, axis, end), [inputs, axis, end]);
   const wide = zones.filter((z) => z.to - z.from >= NARROW);
-  const rows = wide.length ? wide : zones;
+  const drawn = wide.length ? wide : zones;
   // Two points a zone, so the step is drawn at the threshold itself and the tooltip finds it. One runs on to
-  // the next listed, over any too narrow to be, so every step is upright.
-  const xs = rows.flatMap((z, n) => [z.from, (rows[n + 1]?.from ?? z.to) - 0.01]);
-  const rates = rows.flatMap((z) => [z.rate, z.rate]);
-  const part = (n: number): RateZone => rows[Math.floor(n / 2)]!;
-  const shown = PART_LABELS.filter(([key]) => rows.some((z) => Math.abs(z.parts[key]) >= 0.0005));
+  // the next drawn, over any too narrow to be, so every step is upright.
+  const xs = drawn.flatMap((z, n) => [z.from, (drawn[n + 1]?.from ?? z.to) - 0.01]);
+  const rates = drawn.flatMap((z) => [z.rate, z.rate]);
+  const part = (n: number): RateZone => drawn[Math.floor(n / 2)]!;
+  const shown = PART_LABELS.filter(([key]) => zones.some((z) => Math.abs(z.parts[key]) >= 0.0005));
   // What is taken once between the row before and this one.
-  const stepInto = (n: number) => steps.filter((s) => s.at <= rows[n]!.from && s.at >= (rows[n - 1]?.to ?? 0)).reduce((sum, s) => sum + s.amount, 0);
+  const stepInto = (n: number) => steps.filter((s) => s.at <= zones[n]!.from && s.at >= (zones[n - 1]?.to ?? 0)).reduce((sum, s) => sum + s.amount, 0);
   const pounds = (v: number) => money(v, { decimals: 0 });
   return (
     <>
@@ -128,14 +128,14 @@ function MarginalCurve({ inputs }: { inputs: TaxInputs }) {
         }
         table={{
           columns: ['From', 'To', axis === 'pay' ? 'Marginal rate' : 'Saved', ...shown.map(([, name]) => name)],
-          rows: rows.map((z) => [pounds(z.from), pounds(z.to), pct(z.rate), ...shown.map(([key]) => pct(z.parts[key]))]),
+          rows: zones.map((z) => [pounds(z.from), pounds(z.to), pct(z.rate), ...shown.map(([key]) => pct(z.parts[key]))]),
           numeric: Array.from({ length: 3 + shown.length }, (_, n) => n),
         }}
       >
         <PlanChart
           x={xs}
           series={[{ id: 'rate', label: axis === 'pay' ? 'Marginal rate' : 'Saved', color: SERIES[0]!, kind: 'line', values: rates }]}
-          xFormat={(v) => `${axis === 'pay' ? 'Pay' : 'Your contribution'} from ${pounds(zoneAt(zones, v)?.from ?? v)}`}
+          xFormat={(v) => `${axis === 'pay' ? 'Pay' : 'Your contribution'} from ${pounds(zoneAt(drawn, v)?.from ?? v)}`}
           xTick={(v) => compact(v)}
           yFormat={(v) => rateText(v)}
           yTick={(v) => pct(v, 0)}
@@ -179,7 +179,7 @@ function MarginalCurve({ inputs }: { inputs: TaxInputs }) {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((z, n) => {
+                {zones.map((z, n) => {
                   const here = at >= z.from && at < z.to;
                   const step = stepInto(n);
                   return (

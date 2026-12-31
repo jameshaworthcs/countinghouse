@@ -8,7 +8,7 @@ import { FIGURE_KINDS } from '../../../shared/enums';
 import type { Figure } from '../../../shared/schema';
 import { figureTaxYear } from '../../../shared/tax-figures';
 import { FigureOverlap } from '../../components/FigureOverlap';
-import { AmountInput, Button, Callout, Card, Field, Input, Loading, Money, Select, TableScroll, tableClasses, useToast } from '../../components/ui';
+import { AmountInput, Button, Callout, Card, Field, Input, LoadState, Money, Select, StaleNote, tableClasses, TableScroll, useToast } from '../../components/ui';
 import { taxFigureErrorsOf, taxFigureOf } from '../../lib/amount-forms';
 import { api, useApi, useApiMutation } from '../../lib/api';
 import { useAppData } from '../../lib/data';
@@ -85,8 +85,9 @@ export function TaxDocuments() {
           </Select>
         )}
       </div>
+      <StaleNote query={docs} />
       {!d ? (
-        <Loading />
+        <LoadState query={docs} what="your tax documents" />
       ) : (
         <>
           {d.jobs.map((job) => (
@@ -220,6 +221,7 @@ export function TaxDocuments() {
             </Card>
           )}
           {!d.jobs.length && !d.other.length && <Card><div className="text-[13px] text-ink-3">No tax figures for {d.taxYear.label} yet.</div></Card>}
+          <LoadState query={figures} what="every figure stored for the year" compact />
           {yearFigures.length > 0 && (
             <details className="rounded-xl border border-line bg-panel">
               <summary className="cursor-pointer px-5 py-3 text-[13px] font-medium text-ink-2">Every figure stored for {d.taxYear.label} ({yearFigures.length})</summary>
