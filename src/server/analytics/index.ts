@@ -105,7 +105,7 @@ export class Analytics {
     // A live reading stands for today alone, as in the headline.
     const standing = to === now ? live : undefined;
     return this.cached(`worth-change:${named?.id ?? ''}:${since}:${to}:${liveKey(standing)}`, () => ({
-      period: named ? { id: named.id, label: named.label } : { id: 'custom', label: formatSpan(addDays(since, 1), to) },
+      period: named ? { id: named.id, label: named.label } : { id: 'custom', label: since === to ? `End of ${formatDate(to)}` : formatSpan(addDays(since, 1), to) },
       periods: periods.map(({ id, label }) => ({ id, label })),
       ...worthChange(this.store, this.engine, since, to, standing),
     }));
