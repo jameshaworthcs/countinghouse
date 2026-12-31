@@ -2357,8 +2357,9 @@ From the rows in the month on your cash accounts (current, savings, Premium Bond
 
 - **Kept in current accounts and savings**: Σ rows on them, by account. Each account part names the
   account's type (`type`), so the month review gives **Kept as cash** and **Added to savings** a
-  row each. A row with no account that moved is left out, and savings that went down read **Taken
-  from savings**, still negative, so the rows add up to the same total.
+  row each. A row with no account that moved is left out. When a row's total is below nothing it
+  reads **Taken from cash** or **Taken from savings**, still negative, so the rows add up to the
+  same total.
 - **Paid off credit cards**: Σ rows on them (repayments less what was spent on them), by card.
 - **Put into ISAs, pensions and investments**: each part of a row that is not income or spending
   (§14) whose other side is such an account, by account; plus income and spending on those

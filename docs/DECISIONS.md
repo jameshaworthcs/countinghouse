@@ -4493,6 +4493,7 @@ into lines that add up to it to the penny, each opening on its accounts and thei
 - **A row shows only when an account in it moved**, not whenever its total is not £0. Without savings, a £0 row says
   nothing; a move between two savings accounts comes to £0 and is still worth showing.
 - **Savings that went down read "Taken from savings", still with a minus**, so the rows add up to what was left over.
+  Current accounts that went down read "Taken from cash" in the same way: "Kept as cash" with a minus said the opposite.
 
 ## 2026-12-31: A hosted demo, on invented data only
 
