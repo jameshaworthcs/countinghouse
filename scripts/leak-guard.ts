@@ -22,7 +22,7 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { configDir, hasWordList, loadDenylist, loadExtras, resolveDataDir, type BuildStats, type Denylist, type Extras } from './leak-guard/denylist.ts';
-import { commitAdded, commitInfo, catBlobs, diffAdded, git, historyIndex, isCombined, isPrivatePath, repoRoot, revList, treeFiles, tryGit, ZERO, type FileChange, type AddedBlock } from './leak-guard/git.ts';
+import { commitAdded, commitInfo, catBlobs, diffAdded, git, historyIndex, isCombined, isPrivatePath, repoRoot, revList, trackedOn, treeFiles, tryGit, ZERO, type FileChange, type AddedBlock } from './leak-guard/git.ts';
 import { fileRules } from './leak-guard/patterns.ts';
 import { ALLOW_FILE, Allowlist, describe, Scanner, type Finding } from './leak-guard/scan.ts';
 import { globToRegExp, isBinary, mask, tokenKey } from './leak-guard/text.ts';
@@ -255,14 +255,19 @@ async function scanHistory(ctx: Context): Promise<Finding[]> {
   return out;
 }
 
-/** Git's pre-push input: `<local ref> <local sha> <remote ref> <remote sha>` per line. */
-function prePushCommits(root: string, input: string): string[] {
+/**
+ * The commits a push would add to its remote (a name or a URL, as git gives the hook). Git's input is
+ * `<local ref> <local sha> <remote ref> <remote sha>` per line. The branch's own old tip is not enough:
+ * one rebased onto main has commits that are new to it and on the remote already.
+ */
+function prePushCommits(root: string, remote: string | undefined, input: string): string[] {
+  const tracked = trackedOn(root, remote);
   const shas: string[] = [];
   for (const line of input.split('\n').filter(Boolean)) {
-    const [, local, , remote] = line.split(' ');
+    const [, local, , old] = line.split(' ');
     if (!local || local === ZERO) continue;
-    const known = remote && remote !== ZERO && tryGit(root, ['cat-file', '-e', `${remote}^{commit}`]) !== undefined;
-    shas.push(...(known ? revList(root, [`${remote}..${local}`]) : revList(root, [local, '--not', '--remotes'])));
+    const known = old && old !== ZERO && tryGit(root, ['cat-file', '-e', `${old}^{commit}`]) !== undefined;
+    shas.push(...revList(root, [local, '--not', ...(known ? [old] : []), ...tracked]));
   }
   return [...new Set(shas)];
 }
@@ -428,7 +433,7 @@ async function main(argv: string[]): Promise<number> {
       return report(args, await scanCommits(ctx, revList(root, [args.value])));
     }
     case '--pre-push':
-      return report(args, await scanCommits(ctx, prePushCommits(root, readFileSync(0, 'utf8'))));
+      return report(args, await scanCommits(ctx, prePushCommits(root, args.value, readFileSync(0, 'utf8'))));
     case '--tree':
       return report(args, await scanTree(ctx, args.value ?? 'HEAD'), stats);
     case '--worktree':

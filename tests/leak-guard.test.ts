@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildDenylist, distinctiveAmount, distinctiveCompanyAmount, hasWordList, parseExtras, type Denylist } from '../scripts/leak-guard/denylist.ts';
+import { trackedOn } from '../scripts/leak-guard/git.ts';
 import { ibanValid, luhn, scanPatterns } from '../scripts/leak-guard/patterns.ts';
 import { Allowlist, Scanner } from '../scripts/leak-guard/scan.ts';
 import { globToRegExp, mask, splitCamel, tokenKey, trieSource, bounded, wordKey } from '../scripts/leak-guard/text.ts';
@@ -803,5 +804,133 @@ describe('git modes and hooks', () => {
     expect(r.code).toBe(1);
     expect(r.out).toMatch(/e\.ts @\w+:1 \[denylist\/payee\]/);
     expect(existsSync(path.join(repo, '.git'))).toBe(true);
+  });
+
+  describe('on a push, where the remote has some of the commits', () => {
+    const OUTSIDER = 'someone@example.org';
+
+    /** A hooked repository with `main` on a bare remote called origin, and a branch pushed there before main moved on. */
+    function pushedRepo(name: string) {
+      const { repo, git } = hookedRepo(name);
+      const bare = (remote: string) => {
+        const dir = path.join(tmp, `${name}-${remote}.git`);
+        git('init', '-q', '--bare', '-b', 'main', dir);
+        return dir;
+      };
+      const commit = (file: string, text: string, email?: string) => {
+        writeFileSync(path.join(repo, file), text);
+        git('add', file);
+        git(...(email ? ['-c', `user.email=${email}`] : []), 'commit', '-q', '--no-verify', '-m', `chore: add ${file}`);
+        return git('rev-parse', '--short=10', 'HEAD').trim();
+      };
+      const push = (...args: string[]) => {
+        const r = spawnSync('git', ['push', '-q', ...args], { cwd: repo, env: env(), encoding: 'utf8' });
+        const all = r.stdout + r.stderr;
+        expectMasked(all);
+        return { ok: r.status === 0, all };
+      };
+      const origin = bare('origin');
+      git('remote', 'add', 'origin', origin);
+      expect(push('origin', 'main').ok).toBe(true);
+      git('checkout', '-q', '-b', 'work');
+      commit('work.ts', 'export const a = 1;\n');
+      expect(push('origin', 'work').ok).toBe(true);
+      return { repo, git, bare, commit, push, origin };
+    }
+
+    /** The same, once someone else's commit was merged to origin's main and the branch rebased onto it. */
+    function rebasedRepo(name: string) {
+      const r = pushedRepo(name);
+      r.git('checkout', '-q', 'main');
+      const outside = r.commit('outside.ts', 'export const b = 1;\n', OUTSIDER);
+      r.git('push', '-q', '--no-verify', 'origin', 'main');
+      r.git('checkout', '-q', 'work');
+      r.git('rebase', '-q', 'main');
+      return { ...r, outside };
+    }
+
+    it('lets a branch be rebased over someone else’s commit already there', () => {
+      const { push } = rebasedRepo('push-rebased');
+      expect(push('--force', 'origin', 'work')).toMatchObject({ ok: true });
+    });
+
+    it('still blocks a new commit by someone else, or with personal data', () => {
+      const { git, commit, push } = rebasedRepo('push-new');
+      const theirs = commit('new.ts', 'export const c = 1;\n', 'other@example.org');
+      const wrong = push('--force', 'origin', 'work');
+      expect(wrong.ok).toBe(false);
+      expect(wrong.all).toContain(`commit ${theirs} [identity/author-email]`);
+      expect(wrong.all.match(/\[identity\/author-email\]/g)).toHaveLength(1);
+      git('reset', '-q', '--hard', 'HEAD~1');
+      commit('new.ts', `export const c = '${PAYEE}';\n`);
+      // A pattern is found in a clone with no data too. A later commit that takes it out does not hide it.
+      commit('mail.ts', `// ${['olly', 'mail.co.uk'].join('@')}\n`);
+      commit('mail.ts', 'export {};\n');
+      const leak = push('--force', 'origin', 'work');
+      expect(leak.ok).toBe(false);
+      expect(leak.all).toMatch(/new\.ts @\w+:1 \[denylist\/payee\]/);
+      expect(leak.all).toMatch(/mail\.ts @\w+:1 \[pattern\/email\]/);
+      expect(leak.all).not.toMatch(/outside\.ts|identity/);
+    });
+
+    it('still checks a commit amended since it was pushed', () => {
+      const { repo, git, push } = pushedRepo('push-amended');
+      writeFileSync(path.join(repo, 'work.ts'), `export const a = '${PAYEE}';\n`);
+      git('add', 'work.ts');
+      git('commit', '-q', '--no-verify', '--amend', '--no-edit');
+      const r = push('--force', 'origin', 'work');
+      expect(r.ok).toBe(false);
+      expect(r.all).toMatch(/work\.ts @\w+:1 \[denylist\/payee\]/);
+    });
+
+    it('checks a commit one remote has before it goes to another', () => {
+      const { git, bare, push, outside } = rebasedRepo('push-second');
+      expect(push('--force', 'origin', 'work').ok).toBe(true);
+      const finding = `commit ${outside} [identity/author-email]`;
+      git('remote', 'add', 'backup', bare('backup'));
+      // A branch new to it, then one it has an older version of.
+      expect(push('backup', 'work')).toMatchObject({ ok: false, all: expect.stringContaining(finding) as string });
+      expect(push('backup', 'work~2:refs/heads/work').ok).toBe(true);
+      expect(push('backup', 'work')).toMatchObject({ ok: false, all: expect.stringContaining(finding) as string });
+      // By its address, no remote's refs count.
+      expect(push(bare('address'), 'work')).toMatchObject({ ok: false, all: expect.stringContaining(finding) as string });
+      // Once it has the commit, a new branch on top of it goes.
+      git('push', '-q', '--no-verify', 'backup', 'main');
+      expect(push('backup', 'work:refs/heads/again').ok).toBe(true);
+    });
+
+    it('does not take a remote’s refs for a place it only pushes to', () => {
+      const { git, bare, push, origin, outside } = rebasedRepo('push-url');
+      const finding = `commit ${outside} [identity/author-email]`;
+      git('remote', 'set-url', '--push', 'origin', bare('fork'));
+      expect(push('origin', 'work')).toMatchObject({ ok: false, all: expect.stringContaining(finding) as string });
+      git('remote', 'set-url', '--push', 'origin', origin);
+      expect(push('--force', 'origin', 'work').ok).toBe(true);
+    });
+
+    it('takes no refs for a remote whose name is a pattern', () => {
+      const { repo, git } = pushedRepo('push-glob');
+      for (const name of ['o*', 'origi?', '[o]rigin']) {
+        git('config', `remote.${name}.url`, path.join(tmp, 'glob.git'));
+        expect(git('remote').split('\n')).toContain(name);
+        expect(trackedOn(repo, name)).toEqual([]);
+      }
+    });
+
+    it('knows which refs a remote answers for', () => {
+      const { repo, git, origin } = pushedRepo('push-refs');
+      expect(trackedOn(repo, 'origin')).toEqual(['--remotes=origin']);
+      for (const other of [undefined, 'orig', '*', origin]) expect(trackedOn(repo, other)).toEqual([]);
+      // Older versions of git let one remote's name sit under another's.
+      git('config', 'remote.origin/two.url', path.join(tmp, 'two.git'));
+      expect(trackedOn(repo, 'origin')).toEqual(['--exclude=origin/two/*', '--remotes=origin']);
+      git('config', '--remove-section', 'remote.origin/two');
+      const ssh = ['git', 'github.com'].join('@');
+      git('remote', 'set-url', 'origin', 'https://github.com/example/app');
+      git('remote', 'set-url', '--push', 'origin', `${ssh}:example/app.git`);
+      expect(trackedOn(repo, 'origin')).toEqual(['--remotes=origin']);
+      git('remote', 'set-url', '--push', 'origin', `${ssh}:someone/app.git`);
+      expect(trackedOn(repo, 'origin')).toEqual([]);
+    });
   });
 });

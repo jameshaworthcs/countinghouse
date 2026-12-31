@@ -4637,3 +4637,14 @@ the Import page after it. The sixth tab of the app could load nothing at all.
   restarted would otherwise leave every tab without updates, not just one. The tab with the stream can be hidden, and
   waits up to five minutes; so a tab in view tells it to ask now, as it opens (signed in again, say), as it is shown, and
   every half a minute.
+
+## 2026-12-31: A push is checked against what its own remote has
+
+A branch pushed before someone else's pull request was merged could not be pushed again once rebased onto
+`main`: the check took every commit since the branch's old tip, so it stopped on theirs, already on `main`. It
+now leaves out what the remote has on any branch ([LEAK_GUARD.md](LEAK_GUARD.md), "What a push checks").
+
+- **Only the remote being pushed to counts.** A new branch used to leave out commits on any remote, so one on a
+  private remote could reach a public one unchecked. That is stricter for a fork whose `main` is behind: update it first.
+- **A URL, or a remote that pushes elsewhere than it fetches from, has no refs to go by**, so only the branch's
+  old tip there is left out.
