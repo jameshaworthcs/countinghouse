@@ -1,4 +1,4 @@
-// Your own records for Capital Gains Tax: the list of them, the form for each of the eight kinds, and taking one away.
+// Your own records for Capital Gains Tax: the list of them, the form for each kind, and taking one away.
 // A record is yours alone to change (no token may), and the server checks it against your trades before it is kept.
 
 import { Plus, Trash2 } from 'lucide-react';
@@ -34,7 +34,7 @@ const joint = 'Your own share, if the account is joint.';
 export function RecordFields({ form, errors, holdings, accounts, onChange }: { form: RecordForm; errors: FormErrors; holdings: Holdings; accounts: readonly Account[]; onChange: (next: RecordForm) => void }) {
   const set = <K extends keyof RecordForm>(key: K) => (v: RecordForm[K]) => onChange({ ...form, [key]: v });
   const { kind } = form;
-  const number = (key: 'units' | 'cost' | 'proceeds' | 'fees' | 'amount' | 'ratioTo' | 'ratioFrom', label: string, hint?: ReactNode) => (
+  const number = (key: 'units' | 'cost' | 'proceeds' | 'fees' | 'amount' | 'cash' | 'newValue' | 'keptValue' | 'ratioTo' | 'ratioFrom', label: string, hint?: ReactNode) => (
     <Field label={label} hint={hint} error={errors[key]}>
       <NumberInput value={form[key]} onValue={set(key)} className="tabular-nums" />
     </Field>
@@ -100,6 +100,71 @@ export function RecordFields({ form, errors, holdings, accounts, onChange }: { f
         </div>
       )}
 
+      {(kind === 'share_exchange' || kind === 'demerger') && (
+        <>
+          <Field label="New share" error={errors.newShare}>
+            <Select value={form.newShare} onChange={(e) => set('newShare')(e.target.value)}>
+              <option value={OTHER}>One not listed here…</option>
+              {holdings.map((h) => (
+                <option key={h.key} value={h.key}>
+                  {h.isin ? `${h.name} (${h.isin})` : h.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {form.newShare === OTHER && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="New share’s ISIN, ticker or name" error={errors.newOther}>
+                <Input value={form.newOther} maxLength={200} onChange={(e) => set('newOther')(e.target.value)} />
+              </Field>
+              <Field label="New share’s name, if that is a code">
+                <Input value={form.newOtherName} maxLength={300} onChange={(e) => set('newOtherName')(e.target.value)} />
+              </Field>
+            </div>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            {day(kind === 'share_exchange' ? 'Exchanged on' : 'First priced apart on')}
+            {number('units', 'New shares you got', joint)}
+            {kind === 'share_exchange' && number('cash', 'Money that came too (£), if any')}
+            {number('newValue', kind === 'share_exchange' ? 'New shares worth (£)' : 'New shares worth that day (£)', kind === 'share_exchange' ? 'All of them that day. Needed only if money came too' : 'All of them, at that day’s price')}
+            {kind === 'demerger' && number('keptValue', 'Shares you kept worth that day (£)', 'All of them, at that day’s price')}
+          </div>
+          <p className="-mt-2 text-xs text-ink-3">
+            {kind === 'share_exchange'
+              ? 'Takes all you hold of the old share in your taxable accounts. All in money is a sale instead. Loan notes that came too are not worked out.'
+              : 'Only the split between the two values counts. The company’s own notice to shareholders often gives it. If money came for part of a share, add it as a return of capital on the new share.'}
+          </p>
+        </>
+      )}
+      {kind === 'return_of_capital' && (
+        <>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {day('First priced without it on')}
+            {number('amount', 'Amount (£)', joint)}
+            {number('keptValue', 'Holding worth just after (£)', 'Needed if the amount is over £3,000')}
+          </div>
+          <p className="-mt-2 text-xs text-ink-3">Not for anything taxed as a dividend. Up to £3,000, or 5% of what the holding was worth, comes off what it cost. More is a disposal of part of it.</p>
+        </>
+      )}
+      {kind === 'equalisation' && (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {day('Paid on')}
+            {number('amount', 'Equalisation (£)', joint)}
+          </div>
+          <p className="-mt-2 text-xs text-ink-3">The distribution’s tax voucher gives it apart from the income. Leave it out of your dividends and interest.</p>
+        </>
+      )}
+      {(kind === 'spouse_transfer_in' || kind === 'spouse_transfer_out') && (
+        <>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {day('Given on')}
+            {number('units', 'Units')}
+            {kind === 'spouse_transfer_in' && number('cost', 'What they cost your partner (£)', 'As your partner’s own pool has it')}
+          </div>
+          <p className="-mt-2 text-xs text-ink-3">For partners living together, and for up to 3 tax years after the one you separate in, or under a divorce agreement or order. Otherwise it is a sale at what they were worth.</p>
+        </>
+      )}
       {kind === 'opening_pool' && (
         <>
           <div className="grid gap-3 sm:grid-cols-3">
@@ -270,6 +335,28 @@ function RecordWords({ a }: { a: CgtAdjustment }) {
       return <>{place(a.accountId)} held <Units value={a.units} unit /> at the end of <Day date={a.date} /></>;
     case 'prior_loss':
       return <><Money value={a.amountGbp} /> from {a.taxYear}, not used by its end</>;
+    case 'return_of_capital':
+      return <><Money value={a.amountGbp} /> on <Day date={a.date} />{a.valueAfterGbp !== undefined && <>, with the holding worth <Money value={a.valueAfterGbp} /> after it</>}</>;
+    case 'equalisation':
+      return <><Money value={a.amountGbp} /> on <Day date={a.date} /></>;
+    case 'share_exchange':
+      return (
+        <>
+          All of it for <Units value={a.units} unit /> of {a.newName ?? plainKey(a.newInstrumentKey)} on <Day date={a.date} />
+          {a.newValueGbp !== undefined && <>, worth <Money value={a.newValueGbp} /></>}
+          {a.cashGbp !== undefined && <>, and <Money value={a.cashGbp} /> in money</>}
+        </>
+      );
+    case 'demerger':
+      return (
+        <>
+          <Units value={a.units} unit /> of {a.newName ?? plainKey(a.newInstrumentKey)} came on <Day date={a.date} />, worth <Money value={a.newValueGbp} /> beside <Money value={a.keptValueGbp} /> of what you kept
+        </>
+      );
+    case 'spouse_transfer_in':
+      return <><Units value={a.units} unit /> on <Day date={a.date} />, at your partner’s cost of <Money value={a.allowableCostGbp} /></>;
+    case 'spouse_transfer_out':
+      return <><Units value={a.units} unit /> on <Day date={a.date} />, at what they cost you</>;
   }
 }
 
@@ -324,7 +411,7 @@ export function RecordsCard({ data, onAdd, onRemoved }: { data: CgtAdjustmentsRe
       id="cgt-records"
       className="scroll-mt-20"
       title="Your capital gains records"
-      description="What no trade says: holdings from before your records, moves, splits, sales, losses and income a fund kept."
+      description="What no trade says: holdings from before your records, moves, corporate actions, transfers between spouses, sales, losses and fund income."
       actions={
         <Button id={ADD_RECORD_ID} size="sm" className="no-print scroll-mt-20" icon={<Plus className="size-3.5" />} onClick={() => onAdd({ kind: 'opening_pool' })}>
           Add a record

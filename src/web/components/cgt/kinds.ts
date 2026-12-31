@@ -18,13 +18,21 @@ export const KINDS: Record<CgtKind, { label: string; what: string }> = {
   prior_loss: { label: 'Loss from an earlier year', what: 'A loss you told HMRC of, as much of it as you had not used by the end of that year.' },
   notional_distribution: { label: 'Fund income kept in the fund', what: 'Income an accumulation fund kept and that was taxed as yours. It adds to what your units cost.' },
   excess_reportable_income: { label: 'Excess reportable income', what: 'An offshore reporting fund’s income over what it paid you, dated its fund distribution date. It is taxed as income, and adds to what your units cost.' },
+  share_exchange: { label: 'Takeover or share exchange', what: 'All of a holding given for shares in another company. No sale: the new shares have what the old ones cost, less a part for any money that came too.' },
+  demerger: { label: 'Demerger or spin-off', what: 'Shares in another company given to you beside the ones you hold. What those cost is shared between the two by what each was worth.' },
+  return_of_capital: { label: 'Return of capital', what: 'Money a company paid back that is not a dividend. A small amount comes off what the shares cost; a larger one is a disposal of part of them.' },
+  equalisation: { label: 'Fund equalisation', what: 'Part of the price of units you had just bought, paid back with their first distribution. It is not income, and comes off what they cost.' },
+  spouse_transfer_in: { label: 'From your spouse or civil partner', what: 'Shares your partner gave you while you lived together. They cost you what they cost your partner.' },
+  spouse_transfer_out: { label: 'To your spouse or civil partner', what: 'Shares you gave your partner while you lived together. They go at what they cost you: no gain and no loss.' },
 };
 
 /** The kinds as the form lists them, by what they are about. */
 export const KIND_GROUPS: { label: string; kinds: CgtKind[] }[] = [
-  { label: 'What you held', kinds: ['opening_pool', 'account_transfer', 'confirmed_holding', 'stock_split'] },
+  { label: 'What you held', kinds: ['opening_pool', 'account_transfer', 'confirmed_holding'] },
+  { label: 'Corporate actions', kinds: ['stock_split', 'share_exchange', 'demerger', 'return_of_capital'] },
   { label: 'Sales and losses', kinds: ['manual_disposal', 'prior_loss'] },
-  { label: 'Fund income', kinds: ['notional_distribution', 'excess_reportable_income'] },
+  { label: 'Spouse or civil partner', kinds: ['spouse_transfer_out', 'spouse_transfer_in'] },
+  { label: 'Funds', kinds: ['equalisation', 'notional_distribution', 'excess_reportable_income'] },
 ];
 
 /** In the share's list: one that is not on it. */
@@ -42,12 +50,20 @@ export interface RecordForm {
   /** The key a check named a share by that is not on the list: sent as it is while `otherShare` still holds it. */
   shareKey: string;
   otherName: string;
+  /** The share a takeover or a demerger gave: a key from the list, OTHER, or '' for not chosen. */
+  newShare: string;
+  newOther: string;
+  newOtherName: string;
   date: string;
   units?: number | undefined;
   cost?: number | undefined;
   proceeds?: number | undefined;
   fees?: number | undefined;
   amount?: number | undefined;
+  /** Money that came with new shares, what those were worth, and what the old were worth after it. */
+  cash?: number | undefined;
+  newValue?: number | undefined;
+  keptValue?: number | undefined;
   ratioTo?: number | undefined;
   ratioFrom?: number | undefined;
   whole: boolean;
@@ -72,6 +88,10 @@ export function startForm(draft: RecordDraft, holdings: CgtAdjustmentsResponse['
     otherShare: share && !listed ? plainKey(share) : '',
     shareKey: share && !listed ? share : '',
     otherName: '',
+    // Seldom one you had before.
+    newShare: OTHER,
+    newOther: '',
+    newOtherName: '',
     date: '',
     whole: false,
     accountId: accounts.length === 1 ? accounts[0]!.id : '',
@@ -93,6 +113,8 @@ const amount = (n: number | undefined): n is number => n !== undefined && n >= 0
 /** The most a record holds (`CgtAdjustmentInputSchema`): of units, and on either side of a split. */
 const MOST = { units: 1e12, ratio: 1e6 } as const;
 const NOT_YET = 'That day has not come yet.';
+/** Money paid back over this is not always small, so what the rest is worth is needed (`SMALL_CASH` of shared/cgt.ts; a test holds the two together). */
+export const ALWAYS_SMALL = 3_000;
 
 /** The form as the API takes it; or what is still to put right, by field, in the form's own words. The server checks what only it knows. */
 export function formInput(f: RecordForm, holdings: CgtAdjustmentsResponse['holdings'], now = today()): { input: CgtAdjustmentInput } | { errors: FormErrors } {
@@ -101,7 +123,7 @@ export function formInput(f: RecordForm, holdings: CgtAdjustmentsResponse['holdi
   const need = (ok: boolean, field: keyof RecordForm, text: string) => {
     if (!ok) errors[field] ??= text;
   };
-  const pence = (field: 'cost' | 'proceeds' | 'fees' | 'amount') => need(f[field] === undefined || isMoney(f[field]), field, 'Give pounds and pence, with no more than 2 decimal places.');
+  const pence = (field: 'cost' | 'proceeds' | 'fees' | 'amount' | 'cash' | 'newValue' | 'keptValue') => need(f[field] === undefined || isMoney(f[field]), field, 'Give pounds and pence, with no more than 2 decimal places.');
   const note = f.note.trim() ? { note: f.note.trim() } : {};
   if (f.kind === 'prior_loss') {
     need(Boolean(f.taxYear), 'taxYear', 'Choose the tax year.');
@@ -128,6 +150,22 @@ export function formInput(f: RecordForm, holdings: CgtAdjustmentsResponse['holdi
   const units = () => {
     need(positive(f.units), 'units', 'Give a number more than 0.');
     most();
+  };
+  /** The share that came of it, named as the holding is. */
+  const came = () => {
+    const listed = holdings.find((h) => h.key === f.newShare);
+    const said = f.newOther.trim();
+    const isin = ISIN.test(said.toUpperCase()) ? said.toUpperCase() : undefined;
+    const called = f.newOtherName.trim() || (/[a-z\s]/.test(said) && !isin ? said : '');
+    need(f.newShare !== '', 'newShare', 'Choose the new share.');
+    if (f.newShare === OTHER) need(said !== '', 'newOther', 'Give its ISIN, its ticker or its whole name.');
+    const made = listed ? { newInstrumentKey: listed.key, newName: listed.name, ...(listed.isin ? { newIsin: listed.isin } : {}) } : { newInstrumentKey: isin ?? said, ...(isin ? { newIsin: isin } : {}), ...(called ? { newName: called } : {}) };
+    need(!made.newInstrumentKey || made.newInstrumentKey !== share.instrumentKey, f.newShare === OTHER ? 'newOther' : 'newShare', 'Choose another share than the one it came from.');
+    return made;
+  };
+  const worth = (field: 'newValue' | 'keptValue', text: string) => {
+    need(positive(f[field]), field, text);
+    pence(field);
   };
   let input: (() => CgtAdjustmentInput) | undefined;
   switch (f.kind) {
@@ -157,6 +195,46 @@ export function formInput(f: RecordForm, holdings: CgtAdjustmentsResponse['holdi
       for (const field of ['fees', 'cost'] as const) need((f[field] ?? 0) >= 0, field, 'Give an amount of 0 or more, or leave it empty.');
       need((f.fees ?? 0) <= (f.proceeds ?? Infinity), 'fees', 'The costs of selling are more than it raised.');
       input = () => ({ kind: 'manual_disposal', ...share, date: f.date, units: f.units!, proceedsGbp: f.proceeds!, ...(f.fees !== undefined ? { feesGbp: f.fees } : {}), ...(f.cost !== undefined ? { allowableCostGbp: f.cost } : {}), ...note });
+      break;
+    case 'return_of_capital':
+      need(positive(f.amount), 'amount', 'Give an amount more than 0.');
+      pence('amount');
+      need(f.keptValue !== undefined || (f.amount ?? 0) <= ALWAYS_SMALL, 'keptValue', 'Give what the holding was worth just after it, as this is over £3,000.');
+      need((f.keptValue ?? 0) >= 0, 'keptValue', 'Give an amount of 0 or more, or leave it empty.');
+      pence('keptValue');
+      input = () => ({ kind: 'return_of_capital', ...share, date: f.date, amountGbp: f.amount!, ...(f.keptValue !== undefined ? { valueAfterGbp: f.keptValue } : {}), ...note });
+      break;
+    case 'equalisation':
+      need(positive(f.amount), 'amount', 'Give an amount more than 0.');
+      pence('amount');
+      input = () => ({ kind: 'equalisation', ...share, date: f.date, amountGbp: f.amount!, ...note });
+      break;
+    case 'share_exchange': {
+      const to = came();
+      units();
+      need(f.cash === undefined || f.cash >= 0, 'cash', 'Give an amount of 0 or more, or leave it empty.');
+      pence('cash');
+      if (positive(f.cash) || f.newValue !== undefined) worth('newValue', 'Give what the new shares were worth that day: the cost is shared by it.');
+      input = () => ({ kind: 'share_exchange', ...share, date: f.date, ...to, units: f.units!, ...(f.newValue !== undefined ? { newValueGbp: f.newValue } : {}), ...(positive(f.cash) ? { cashGbp: f.cash } : {}), ...note });
+      break;
+    }
+    case 'demerger': {
+      const to = came();
+      units();
+      worth('newValue', 'Give what the new shares were worth on their first day.');
+      worth('keptValue', 'Give what the shares you kept were worth that day.');
+      input = () => ({ kind: 'demerger', ...share, date: f.date, ...to, units: f.units!, newValueGbp: f.newValue!, keptValueGbp: f.keptValue!, ...note });
+      break;
+    }
+    case 'spouse_transfer_in':
+      units();
+      need(amount(f.cost), 'cost', 'Give what they cost your partner. It can be 0 only if they cost nothing.');
+      pence('cost');
+      input = () => ({ kind: 'spouse_transfer_in', ...share, date: f.date, units: f.units!, allowableCostGbp: f.cost!, ...note });
+      break;
+    case 'spouse_transfer_out':
+      units();
+      input = () => ({ kind: 'spouse_transfer_out', ...share, date: f.date, units: f.units!, ...note });
       break;
     case 'account_transfer':
       units();

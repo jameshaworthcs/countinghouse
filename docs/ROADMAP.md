@@ -44,12 +44,14 @@ system as built, and [DECISIONS.md](DECISIONS.md) records why it is the way it i
 
 ## Not built yet
 
-- **Capital gains beyond shares and funds in your taxable accounts** (FORMULAS.md §24): crypto, takeovers and
-  other reorganisations, equalisation, transfers between spouses, and reliefs.
+- **Capital gains beyond shares and funds in your taxable accounts** (FORMULAS.md §24): crypto, loan notes from a
+  takeover, and reliefs. Splits, takeovers, demergers, capital and equalisation paid back, and transfers between
+  spouses are worked out from what you record; reading them from a platform's own rows is not built, but for splits.
 - **Open Banking** read-only feeds, in place of exports (read-only Trading 212 live valuations and filled-order
   drafts, plus opt-in public daily FX rates and fund/ETF prices, are built).
 - **Multi-person household mode:** joint accounts with split ownership (`ownershipShare`) are built; full
-  two-partner tax returns, allowances, and spouse CGT transfers are not.
+  two-partner tax returns and allowances are not. A transfer of shares to or from your spouse or civil partner is
+  recorded on your side alone (FORMULAS.md §24): your partner's pool is not kept.
 - **Small (non-micro) company accounts and direct filing submission:** micro-entity accounts, accrual/cash/flat-rate
   VAT schemes, prior-period adjustments, distributable reserves & dividends, salary-vs-dividend modelling,
   Companies House / HMRC iXBRL generation, and isolated Company Ask are built (FORMULAS.md §22); full FRS 102

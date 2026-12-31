@@ -9,6 +9,7 @@ import type { CgtExemptSale } from '../../shared/cgt';
 import { useApi } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { plural } from '../lib/format';
+import { CorporateActions } from './cgt/CorporateActions';
 import { Checks, CHECKS_ID } from './cgt/Checks';
 import { taxable, type Draft } from './cgt/kinds';
 import { RateDialog } from './cgt/Rate';
@@ -118,6 +119,7 @@ export function CgtView({ v, records, onAdd, onRemoved }: { v: CgtYearView; reco
         )}
       </Card>
       {v.exempt && v.exempt.length > 0 && <ExemptSales sales={v.exempt} />}
+      {v.corporateActions.length > 0 && <CorporateActions list={v.corporateActions} year={v.taxYear.label} />}
       <div className="grid items-start gap-5 lg:grid-cols-2">
         <TaxWorking v={v} />
         <ReturnBoxes v={v} />

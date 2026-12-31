@@ -18,7 +18,7 @@ export const PROBLEM_TITLES: Record<CgtProblemCode, string> = {
   'rate-unverified': 'Exchange rate to confirm',
   'split-ratio': 'Split with no ratio',
   'split-not-recorded': 'Split not in your records',
-  'corporate-action': 'Merger or other change to a holding',
+  'corporate-action': 'Takeover, demerger or other change to a holding',
   'unread-trade': 'Trades that do not say enough',
   identity: 'Not clear which share it is',
   'units-mismatch': 'More shares than your records explain',
@@ -28,9 +28,11 @@ export const PROBLEM_TITLES: Record<CgtProblemCode, string> = {
   'window-open': '30 days after a sale still open',
   'price-gap': 'Price and proceeds do not agree',
   'platform-differs': 'A platform gives another figure',
-  'cost-with-no-holding': 'Fund income on a day you held none',
+  'cost-with-no-holding': 'Fund income or capital on a day you held none',
   'stated-cost': 'The cost you gave is over the records’',
   'unmatched-record': 'A record of yours of no share here',
+  'value-needed': 'What the shares were worth is needed',
+  'over-cost': 'More paid back than the units cost',
 };
 
 type NamedAccount = Pick<Account, 'id' | 'name'>;
@@ -55,7 +57,7 @@ function tradeOf(p: CgtProblemView, v: Working): CgtAction[] {
 
 /** The ways to settle a problem, the likeliest first. None for one that only time settles. */
 export function actionsFor(p: CgtProblemView, v: Working, accounts: readonly NamedAccount[]): CgtAction[] {
-  const share = p.key ? { share: p.key } : {};
+  const share = (p.about?.share ?? p.key) ? { share: p.about?.share ?? p.key! } : {};
   const one = named(p.text, '', accounts);
   const inAccount = one ? { accountId: one } : {};
   const { currency } = p.about ?? {};
@@ -80,8 +82,10 @@ export function actionsFor(p: CgtProblemView, v: Working, accounts: readonly Nam
       return [opening(short ? { units: short.missingCostUnits } : units), IMPORT];
     }
     case 'unknown-cost':
-    case 'corporate-action':
       return [opening(wholeAfter)];
+    case 'corporate-action':
+      // One you gave already is worked out: only the whole holding after it says more.
+      return p.effect === 'check' ? [opening(wholeAfter), records] : [{ label: 'Record takeover', add: { kind: 'share_exchange', ...share, ...date } }, { label: 'Record demerger', add: { kind: 'demerger', ...share, ...date } }, opening(wholeAfter)];
     case 'missing-rate':
     case 'rate-fallback':
       return [rate];
@@ -117,6 +121,8 @@ export function actionsFor(p: CgtProblemView, v: Working, accounts: readonly Nam
     case 'cost-with-no-holding':
     case 'stated-cost':
     case 'unmatched-record':
+    case 'value-needed':
+    case 'over-cost':
       return [records];
   }
 }

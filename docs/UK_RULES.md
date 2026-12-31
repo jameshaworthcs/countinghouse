@@ -136,8 +136,28 @@ are the year's in `src/shared/uk.ts`, and a test holds the two files to the same
   exempt amount, proceeds over £50,000, or a loss to claim.
 - **SA108:** all of one class of share sold on a day is one disposal (box 23); box 24 is before costs.
 
-Not worked out: crypto, takeovers and other reorganisations, equalisation, gifts and transfers between spouses,
-shares held on 31 March 1982, any relief, and purchases while not resident in the UK (s106A(5A)).
+- **Reorganisations** (ss126 to 130; HS285). A split, a consolidation, a bonus issue or a takeover paid in shares is no disposal,
+  and the new shares are "the same asset, acquired as the original shares were acquired" (s127). They are not matched with a sale in
+  the 30 days before (HS285, Example 3).
+  - **A takeover** has s127 when the new company ends with over 25% of the old one's ordinary shares, makes a general offer for control, or has most of
+    the votes (s135), and not when a main purpose is to avoid the tax (s137). The company's circular says so.
+  - **Money that came too** is a disposal of part (s128(3)), its cost by market value (ss128(4) and 129).
+  - **A demerger** that is an exempt distribution is the same (s192). Quoted shares share the cost by their prices on the first day
+    both were quoted (s130). A company that is not quoted: by what each is worth on the day one is sold (s129), which the app does not work out.
+- **Capital paid back** (s122) is a disposal of part of the shares, unless it is small: then it comes off their cost. HMRC takes as
+  small 5% or less of what the shares were worth just before it, or £3,000 or less whatever that is (CG57835; `SMALL_CASH` in `src/shared/cgt.ts`). HS285 says "less than £3,000": at £3,000 exactly the
+  manual's words are taken. When a small one is more than the cost, you can elect to take all the cost off it, and the rest is a gain (s122(4)).
+  - An ordinary dividend, and anything else taxed as income, is not one (s122(5)(b)).
+- **Equalisation** in a fund's first distribution is "not income" and "a return of the initial price paid", off the cost of the units (CG57705).
+  On accumulation units, only the income the fund keeps, which is taxed, adds to the cost (CG57707).
+- **Spouses and civil partners living together** pass shares at no gain and no loss (s58): your partner has them at your cost. So do those who have
+  separated, up to the end of the third tax year after the one they separated in or their divorce, if sooner, and after that only under a divorce agreement or order (s58(1C) and (1D), from 6 April 2023; HS281).
+  Otherwise it is a sale at market value. Such a transfer is not a "chargeable disposal" for the limit on proceeds (TMA 1970 s8C(3)(b)).
+  - **Which shares go** is by the same order as a sale: ss105 and 106A are of any disposal, and leave none of these out. HMRC's manual gives no example, so check one with
+    purchases within 30 days of it.
+
+Not worked out: crypto, loan notes from a takeover (qualifying corporate bonds hold the gain over, s116), rights sold unpaid, gifts to anyone but a spouse or civil partner (give each as a sale at
+market value), shares held on 31 March 1982, any relief, and purchases while not resident in the UK (s106A(5A)).
 
 ### Payroll: PAYE and employee NI
 
@@ -1354,6 +1374,11 @@ Checked 23 December 2026 (Capital Gains Tax on shares):
 - legislation.gov.uk, TCGA 1992 [s1H](https://www.legislation.gov.uk/ukpga/1992/12/section/1H), [s1I](https://www.legislation.gov.uk/ukpga/1992/12/section/1I), [s1K](https://www.legislation.gov.uk/ukpga/1992/12/section/1K), [s16](https://www.legislation.gov.uk/ukpga/1992/12/section/16), [s38](https://www.legislation.gov.uk/ukpga/1992/12/section/38), [s104](https://www.legislation.gov.uk/ukpga/1992/12/section/104), [s105](https://www.legislation.gov.uk/ukpga/1992/12/section/105) and [s106A](https://www.legislation.gov.uk/ukpga/1992/12/section/106A); [TMA 1970 s8C](https://www.legislation.gov.uk/ukpga/1970/9/section/8C); [ISA Regulations 1998 reg. 34](https://www.legislation.gov.uk/uksi/1998/1870/regulation/34); [Offshore Funds (Tax) Regulations 2009 reg. 94](https://www.legislation.gov.uk/uksi/2009/3001/regulation/94) and [reg. 99](https://www.legislation.gov.uk/uksi/2009/3001/regulation/99); [Finance Act 2025 s7](https://www.legislation.gov.uk/ukpga/2025/8/section/7) and [Sch. 1](https://www.legislation.gov.uk/ukpga/2025/8/schedule/1)
 - HMRC, [HS284 Shares and Capital Gains Tax 2026](https://www.gov.uk/government/publications/shares-and-capital-gains-tax-hs284-self-assessment-helpsheet/hs284-shares-and-capital-gains-tax-2026) and its [Example 3](https://assets.publishing.service.gov.uk/media/69c14ad87e02b81c0d1c7669/HS284-Example-3-2026.pdf); [CG51560](https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51560), [CG57707](https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg57707) and [CG78310](https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg78310); the SA108 notes 2026 (below)
 - GOV.UK, [Capital Gains Tax rates and allowances](https://www.gov.uk/guidance/capital-gains-tax-rates-and-allowances), [Budget 2026, Annex A](https://www.gov.uk/government/publications/budget-2026-overview-of-tax-legislation-and-rates-ootlar/annex-a-rates-and-allowances) (18%, 24% and £3,000 in 2026/27 and 2027/28), [Work out your Capital Gains Tax adjustment for 2024 to 2025](https://www.gov.uk/guidance/work-out-your-capital-gains-tax-adjustment-for-the-2024-to-2025-tax-year) and [Capital losses](https://www.gov.uk/capital-gains-tax/losses)
+
+Checked 30 December 2026 (corporate actions and transfers between spouses):
+
+- legislation.gov.uk, TCGA 1992 [s42](https://www.legislation.gov.uk/ukpga/1992/12/section/42), [s58](https://www.legislation.gov.uk/ukpga/1992/12/section/58), [s122](https://www.legislation.gov.uk/ukpga/1992/12/section/122), [s126](https://www.legislation.gov.uk/ukpga/1992/12/section/126), [s127](https://www.legislation.gov.uk/ukpga/1992/12/section/127), [s128](https://www.legislation.gov.uk/ukpga/1992/12/section/128), [s129](https://www.legislation.gov.uk/ukpga/1992/12/section/129), [s130](https://www.legislation.gov.uk/ukpga/1992/12/section/130), [s135](https://www.legislation.gov.uk/ukpga/1992/12/section/135), [s137](https://www.legislation.gov.uk/ukpga/1992/12/section/137) and [s192](https://www.legislation.gov.uk/ukpga/1992/12/section/192); [TMA 1970 s8C](https://www.legislation.gov.uk/ukpga/1970/9/section/8C)
+- HMRC, HS285 Share reorganisations, company takeovers and Capital Gains Tax 2026 (Examples 2, 3, 5, 6 and 7) and HS281 Capital Gains Tax, civil partners and spouses 2026 ([helpsheets](https://www.gov.uk/government/collections/self-assessment-helpsheets-capital-gains)); [CG57835](https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg57835), [CG57847](https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg57847), [CG57705](https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg57705), [CG51700](https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51700), [CG22200](https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg22200) and [CG51555](https://www.gov.uk/hmrc-internal-manuals/capital-gains-manual/cg51555)
 
 Checked 26 November 2026 (companies: a director's loan):
 

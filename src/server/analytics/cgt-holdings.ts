@@ -6,7 +6,7 @@
 // that the trades since the one before do not explain is a gap, and stays one whatever a later list says: a
 // share sold and bought back was sold. Only a record of yours settles it, or the trades themselves.
 
-import type { CgtProblem, Units } from '../../shared/cgt';
+import type { CgtProblem, CgtReorganisation, Units } from '../../shared/cgt';
 import { fromUnits, shareOfUnits, THIRTY_DAYS, toUnits } from '../../shared/cgt';
 import { addDays, diffDays, formatDate, formatSpan, minDate, type ISODate } from '../../shared/dates';
 import { likeFundName, sameFundName } from '../../shared/funds';
@@ -45,6 +45,8 @@ export interface Settled {
   stated: ReadonlyMap<string, Units>;
   /** What every account should hold now, all told; null when some of it is not known. */
   units: number | null;
+  /** Of each takeover and demerger of these shares: how many each account had to give for the new ones, or null where that is not known. By account, and '' for those not here. */
+  gave: ReadonlyMap<string, ReadonlyMap<string, number | null>>;
 }
 
 /** What one list says of what an account held. */
@@ -89,16 +91,20 @@ interface Change extends Days {
 /** What a list says of one share, given the units there should be: null when it says nothing. `as`: the unnamed holding taken to be it. */
 type Said = { units: number; as?: string; closed?: boolean } | null;
 
-/** A step in the units an account should hold, in the order of a day: splits, a whole holding you gave, one that adds to it, what came in, what went out. */
+/** A step in the units an account should hold, in the order of a day: splits and what came in the place of other shares, a whole holding you gave, one that adds to it, what came in, what went out, and all of it given for others. */
 interface Step {
   date: ISODate;
-  at: 0 | 1 | 2 | 3 | 4;
+  at: 0 | 1 | 2 | 3 | 4 | 5;
   /** In, or out when under nothing. */
   units: Units;
   split?: { to: Units; from: Units };
   /** Of a move, or a sale with a cost of its own: the record. */
   move?: string;
   stated?: string;
+  /** The takeover (all of it goes) or demerger (none does) that is on what is held here. */
+  gives?: { id: string; all: boolean };
+  /** Shares that came in the place of others: `unsure` when how many of them are this account's is not known, and `near` how far off that can be. */
+  came?: { unsure: boolean; near: number };
 }
 
 /** One way of reading an account's records and lists of a share, from its first day. */
@@ -112,6 +118,7 @@ interface Walk {
   /** Units a move took that were not there. */
   lacking: { date: ISODate; units: number; there: number; move: string }[];
   stated: Map<string, Units>;
+  gave: Map<string, number | null>;
 }
 
 /** Shares can be this long between two platforms: gone from one's list, and not yet on the other's. */
@@ -121,6 +128,12 @@ const MAX_WAYS = 256;
 const MAX_ROUNDS = 24;
 /** Where a record of yours goes when it is of no account here. */
 const ELSEWHERE = -1;
+
+type SpouseIn = Extract<CgtAdjustment, { kind: 'spouse_transfer_in' }>;
+type Opening = Extract<CgtAdjustment, { kind: 'opening_pool' }>;
+/** Shares a record of yours brings in, and ones it takes out, with no account said for either. */
+const bringsIn = (x: CgtAdjustment): x is Opening | SpouseIn => x.kind === 'opening_pool' || x.kind === 'spouse_transfer_in';
+const takesOut = (x: CgtAdjustment): x is Extract<CgtAdjustment, { kind: 'manual_disposal' | 'spouse_transfer_out' }> => x.kind === 'manual_disposal' || x.kind === 'spouse_transfer_out';
 
 /** How far a list's units may be from the exact ones: the rounding of the last place it prints, and never a hundredth of a share. */
 export function listRounding(units: number): number {
@@ -198,6 +211,9 @@ const sum = (list: readonly number[]) => list.reduce((s, x) => s + x, 0);
 export class AccountRecords {
   private readonly covered = new Map<string, Interval[]>();
   private readonly lists = new Map<string, Listed[]>();
+  /** The accounts each share is or was in, and what each share's records come to, once worked out. */
+  private readonly within = new Map<string, Account[]>();
+  private readonly done = new Map<string, Settled | null>();
   /** Every share your trades, or records of yours, are of. */
   private readonly known: ReadonlySet<string>;
 
@@ -247,15 +263,24 @@ export class AccountRecords {
 
   /** Your records of a share that change what its accounts should hold. */
   private given(key: string): CgtAdjustment[] {
-    return this.store.cgtAdjustments.filter((x) => x.kind !== 'prior_loss' && this.r.shares.ofRecord(x).key === key);
+    return this.store.cgtAdjustments.filter((x) => x.kind !== 'prior_loss' && !this.r.onRows.has(x.id) && this.r.shares.ofRecord(x).key === key);
   }
 
   /** What an account's trades, and the records of yours that are its own, do to the units of a share it holds: your share of them. `a` null: an account that is not here. */
   private steps(a: Account | null, key: string, given: readonly CgtAdjustment[]): Step[] {
     const steps: Step[] = (this.r.histories.get(key)?.splits ?? []).map((x) => ({ date: x.date, at: 0, units: 0n, split: { to: x.to, from: x.from } }));
+    for (const e of this.r.reorganisations) {
+      if (e.to === key) {
+        const came = this.cameTo(e, a);
+        if (came) steps.push({ date: e.date, at: 0, units: toUnits(came.units), came });
+      }
+      if (e.from === key) steps.push({ date: e.date, at: e.kind === 'exchange' ? 5 : 2, units: 0n, gives: { id: e.id, all: e.kind === 'exchange' } });
+    }
     for (const x of a ? (this.r.moves.get(a.id)?.get(key) ?? []) : []) steps.push({ date: x.date, at: x.units < 0n ? 4 : 3, units: shareOfUnits(x.units, shareOf(a!)) });
     for (const x of given) {
       if (x.kind === 'opening_pool') steps.push({ date: x.asOf, at: x.whole ? 1 : 2, units: toUnits(x.units) });
+      else if (x.kind === 'spouse_transfer_in') steps.push({ date: x.date, at: 3, units: toUnits(x.units) });
+      else if (x.kind === 'spouse_transfer_out') steps.push({ date: x.date, at: 4, units: -toUnits(x.units) });
       else if (x.kind === 'manual_disposal') steps.push({ date: x.date, at: 4, units: -toUnits(x.units), ...(x.allowableCostGbp !== undefined ? { stated: x.id } : {}) });
       else if (x.kind === 'account_transfer') {
         if (x.toAccountId === a?.id) steps.push({ date: x.date, at: 3, units: toUnits(x.units), move: x.id });
@@ -263,6 +288,28 @@ export class AccountRecords {
       }
     }
     return steps.sort((x, y) => x.date.localeCompare(y.date) || x.at - y.at);
+  }
+
+  /**
+   * How many of the shares a takeover or a demerger gave are an account's: its part of the ones they were given for.
+   * All of them when it alone had those; between several, to within the part of a share each was paid for in money.
+   */
+  private cameTo(e: CgtReorganisation, a: Account | null): { units: number; unsure: boolean; near: number } | undefined {
+    const units = fromUnits(e.units);
+    const gave = this.settle(e.from)?.gave.get(e.id);
+    const had = [...(gave ?? [])].filter(([, n]) => n === null || n > 0);
+    const id = a?.id ?? '';
+    if (!had.length) {
+      // Nothing says who held them: the one account there is, or not known.
+      const accounts = this.within.get(e.to) ?? [];
+      if (!a) return undefined;
+      return accounts.length === 1 ? { units, unsure: false, near: 0 } : { units: 0, unsure: true, near: 0 };
+    }
+    const mine = had.find(([x]) => x === id);
+    if (!mine) return undefined;
+    if (had.length === 1) return { units, unsure: false, near: 0 };
+    if (had.some(([, n]) => n === null)) return { units: 0, unsure: true, near: 0 };
+    return { units: (units * mine[1]!) / sum(had.map(([, n]) => n!)), unsure: false, near: 1 };
   }
 
   /** What each list, or your own word for a day, says an account held of a share, given the units there should be. */
@@ -304,7 +351,7 @@ export class AccountRecords {
   private walk(a: Account | null, key: string, given: readonly CgtAdjustment[], alone: boolean, starts: readonly (number | null)[] = []): Walk {
     const steps = this.steps(a, key, given);
     const share = a ? shareOf(a) : 1;
-    const walk: Walk = { changes: [], taken: [], ends: [], bases: [], lacking: [], stated: new Map() };
+    const walk: Walk = { changes: [], taken: [], ends: [], bases: [], lacking: [], stated: new Map(), gave: new Map() };
     let units: Units = 0n;
     /** What is there over what the records come to, by the lists and by what was sold or moved: and how exact that is. */
     let [apart, loose, known] = [0, 0, true];
@@ -325,6 +372,18 @@ export class AccountRecords {
         const ratio = Number(s.split.to) / Number(s.split.from);
         [units, apart, loose] = [(units * s.split.to) / s.split.from, apart * ratio, loose * ratio];
         readings = readings.map((x) => ({ ...x, change: x.change * ratio }));
+        return;
+      }
+      if (s.gives) {
+        walk.gave.set(s.gives.id, known ? Math.max(0, have()) : null);
+        if (s.gives.all) [units, apart, loose, known, readings] = [0n, 0, 0, true, []];
+        return;
+      }
+      if (s.came) {
+        units += s.units;
+        loose += s.came.near;
+        if (s.came.unsure) known = false;
+        first ??= s.date;
         return;
       }
       if (s.at === 1) {
@@ -371,7 +430,7 @@ export class AccountRecords {
       const fits = (n: number, l: (typeof said)[number]) => Math.abs(n) <= l.near + loose;
       const own = steps.slice(at, next);
       // The day's trades can have been in any order, with its lists anywhere among them; a split, or what is not all there, only before or after.
-      const whole = own.every((x) => !x.split && x.at !== 1 && !x.stated) && walk.changes.length + walk.lacking.length === found;
+      const whole = own.every((x) => !x.split && x.at !== 1 && !x.stated && !x.gives && !x.came) && walk.changes.length + walk.lacking.length === found;
       const trades = start === null ? [] : whole ? own.map((x) => fromUnits(x.units)) : [have() - start];
       const missing = known ? missingBefore(start ?? have(), trades, said.map((l) => ({ held: l.held, near: l.near + loose }))) : [];
       const others = missing.filter((n) => n !== 0);
@@ -389,7 +448,9 @@ export class AccountRecords {
         // Said once for the day, whatever its lists are: a change before them all that explains them, else one during it.
         const change = dayChange(have(), start ?? have(), trades, said, missing);
         const shown = said.find((l) => fits(l.held - have() - change, l)) ?? said.at(-1)!;
-        if (!known) walk.bases[walk.bases.length - 1] = { date, units: change };
+        if (!known) {
+          if (walk.bases.length) walk.bases[walk.bases.length - 1] ??= { date, units: change };
+        }
         else {
           const largest = missing.filter((n) => n * change > 0).reduce((m, n) => (Math.abs(n) > Math.abs(m) ? n : m), change);
           const since = sinceWhen(largest);
@@ -411,15 +472,26 @@ export class AccountRecords {
    * leaves the least that nothing explains, an account that is not here among them (a sale with a cost of its own,
    * and what was held before it was moved here, or sold, can be of none).
    */
-  private settle(key: string, accounts: readonly Account[]): Settled {
+  private settle(key: string): Settled | null {
+    const had = this.done.get(key);
+    if (had !== undefined) return had;
+    if (!this.within.get(key)?.length) return null;
+    // Shares given for others that were given for these: who had how many is then not known.
+    this.done.set(key, null);
+    const settled = this.settleShare(key, this.within.get(key) ?? []);
+    this.done.set(key, settled);
+    return settled;
+  }
+
+  private settleShare(key: string, accounts: readonly Account[]): Settled {
     const given = this.given(key);
-    const loose = given.filter((x) => (x.kind === 'opening_pool' && !x.whole) || x.kind === 'manual_disposal').sort((x, y) => dayOf(x).localeCompare(dayOf(y)));
+    const loose = given.filter((x) => (bringsIn(x) && !('whole' in x && x.whole)) || takesOut(x)).sort((x, y) => dayOf(x).localeCompare(dayOf(y)));
     const wholes = given.flatMap((x) => (x.kind === 'opening_pool' && x.whole ? [x] : [])).sort((x, y) => x.asOf.localeCompare(y.asOf));
     const fixed = given.filter((x) => !loose.includes(x));
     const moves = new Map(given.flatMap((x) => (x.kind === 'account_transfer' ? [[x.id, x] as const] : [])));
     const [cameIn, wentOut] = [[...moves.values()].filter((x) => !x.fromAccountId), [...moves.values()].filter((x) => !x.toAccountId)];
     const alone = accounts.length === 1 && !cameIn.length && !wentOut.length;
-    const options = (x: CgtAdjustment) => [...accounts.keys(), ...((x.kind === 'opening_pool' ? cameIn.length || loose.some((y) => y.kind === 'manual_disposal') : (x.kind === 'manual_disposal' && x.allowableCostGbp !== undefined) || loose.some((y) => y.kind === 'opening_pool')) ? [ELSEWHERE] : [])];
+    const options = (x: CgtAdjustment) => [...accounts.keys(), ...((bringsIn(x) ? cameIn.length || loose.some(takesOut) : (x.kind === 'manual_disposal' && x.allowableCostGbp !== undefined) || loose.some(bringsIn)) ? [ELSEWHERE] : [])];
     const seen = new Map<string, Walk>();
     const at = (a: Account, own: readonly CgtAdjustment[]) => {
       const id = `${a.id}|${own.map((x) => x.id).join()}`;
@@ -456,7 +528,7 @@ export class AccountRecords {
       });
       const stated = new Map(all.flatMap((x) => [...x.stated]));
       // A holding you gave of an account that is not here is of no use to anything until it comes here, or is sold.
-      const idle = Math.max(0, sum(loose.flatMap((x, k) => (x.kind === 'opening_pool' && where[k] === ELSEWHERE ? [x.units] : []))) - sum(cameIn.map((x) => x.units)) - sum(loose.flatMap((x, k) => (x.kind === 'manual_disposal' && where[k] === ELSEWHERE ? [stated.has(x.id) ? fromUnits(stated.get(x.id)!) : x.units] : []))));
+      const idle = Math.max(0, sum(loose.flatMap((x, k) => (bringsIn(x) && where[k] === ELSEWHERE ? [x.units] : []))) - sum(cameIn.map((x) => x.units)) - sum(loose.flatMap((x, k) => (takesOut(x) && where[k] === ELSEWHERE ? [stated.has(x.id) ? fromUnits(stated.get(x.id)!) : x.units] : []))));
       const apart = sum(loose.flatMap((x) => (x.kind === 'manual_disposal' && x.allowableCostGbp !== undefined ? [x.units - fromUnits(stated.get(x.id) ?? 0n)] : [])));
       const cost = sum(all.flatMap((x) => [...x.changes.map((c) => Math.abs(c.change)), ...x.lacking.map((l) => l.units)])) + sum(totals.map((t) => Math.abs(t.units - t.given))) + idle + apart / 1e4;
       return { cost, all, totals, stated, idle };
@@ -483,7 +555,7 @@ export class AccountRecords {
     // One holding with no code is one share of yours, not every one short of its units.
     for (const t of all.flatMap((w) => w.taken)) t.list.taken.add(t.as);
     const name = this.r.shares.name(key);
-    const idleSince = loose.flatMap((x, k) => (x.kind === 'opening_pool' && best[k] === ELSEWHERE ? [x.asOf] : [])).sort()[0];
+    const idleSince = loose.flatMap((x, k) => (bringsIn(x) && best[k] === ELSEWHERE ? [dayOf(x)] : [])).sort()[0];
     const lost: HoldingGap[] =
       idle > tolerance
         ? [
@@ -501,7 +573,9 @@ export class AccountRecords {
         : [];
     const arrivals = all.flatMap((w) => w.lacking).map((l) => ({ date: l.date, units: toUnits(l.units), problem: this.arrivalProblem(l, moves.get(l.move)!, name) }));
     const ends = all.map((w) => w.ends.at(-1)!.units);
-    return { gaps: [...this.gapsOf(key, all.flatMap((w) => w.changes)), ...lost, ...totals.map((t) => totalGap(key, t, name)), ...this.awayGaps(key, wentOut, cameIn)], arrivals, stated, units: ends.includes(null) ? null : sum(ends.map(Number)) };
+    const gave = new Map<string, Map<string, number | null>>();
+    for (const [i, w] of all.entries()) for (const [id, n] of w.gave) (gave.get(id) ?? gave.set(id, new Map()).get(id)!).set(accounts[i]?.id ?? '', n);
+    return { gave, gaps: [...this.gapsOf(key, all.flatMap((w) => w.changes)), ...lost, ...totals.map((t) => totalGap(key, t, name)), ...this.awayGaps(key, wentOut, cameIn)], arrivals, stated, units: ends.includes(null) ? null : sum(ends.map(Number)) };
   }
 
   private arrivalProblem(l: Walk['lacking'][number], move: MoveRecord, name: string): CgtProblem {
@@ -543,14 +617,19 @@ export class AccountRecords {
 
   /** Every share, with what its lists show that its records do not explain. */
   settled(): Map<string, Settled> {
-    const keys = new Map<string, Account[]>();
+    const keys = this.within;
     for (const a of this.accounts) {
       const own = new Set([...(this.r.moves.get(a.id)?.keys() ?? []), ...(this.lists.get(a.id) ?? []).flatMap((l) => [...l.units.keys()]), ...this.store.cgtAdjustments.flatMap((x) => ((x.kind === 'account_transfer' && [x.fromAccountId, x.toAccountId].includes(a.id)) || (x.kind === 'confirmed_holding' && x.accountId === a.id) ? [this.r.shares.ofRecord(x).key] : []))]);
+      // Where shares were, those that came in their place are, though no list has them yet.
+      for (let size = -1; size !== own.size; ) {
+        size = own.size;
+        for (const e of this.r.reorganisations) if (own.has(e.from)) own.add(e.to);
+      }
       for (const key of own) keys.set(key, [...(keys.get(key) ?? []), a]);
     }
     // Those your records name first: a holding with no code can be one of them before it is a share of its own.
     const inTurn = [...keys].sort(([x], [y]) => Number(this.known.has(y)) - Number(this.known.has(x)));
-    return new Map(inTurn.map(([key, accounts]) => [key, this.settle(key, accounts)]));
+    return new Map(inTurn.map(([key]) => [key, this.settle(key)!]));
   }
 
   // ─── The days the records show ─────────────────────────────────────────────────────────────────

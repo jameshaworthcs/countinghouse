@@ -597,7 +597,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       const traces = (amount: Parameters<typeof disposalTraces>[2], gains = false) => disposalTraces(store, cg, amount, now, { gains });
       const platformTrace = (kind: Figure['kind']) => figureTrace(store, cg.platform.filter((f) => f.kind === kind));
       const saleTrace = () => cg.unreadSales.slice(0, 50).map((t) => ({ ...txTrace(t, myRowPounds(store, t)), label: withShareText(t.payee ?? t.description, store.account(t.accountId)) }));
-      box(sa108, '23', { records: disposals || none, trace: worked ? [...traces((d) => d.units), ...saleTrace()].map(({ amount: _units, ...t }) => t) : [], basis: worked ? 'All of one share or fund sold on one day is one disposal' : 'Sales on different days, or of different shares, count separately', editable: true, required: cgNeeded, check: wrong((c) => MISSING_SALE_PROBLEMS.has(c) || (c === 'unread-trade' && cg.unreadSales.length > 0)) });
+      box(sa108, '23', { records: disposals || none, trace: worked ? [...traces(() => 1), ...saleTrace()].map(({ amount: _counted, ...t }) => t) : [], basis: worked ? 'All of one share or fund sold on one day is one disposal' : 'Sales on different days, or of different shares, count separately', editable: true, required: cgNeeded, check: wrong((c) => MISSING_SALE_PROBLEMS.has(c) || (c === 'unread-trade' && cg.unreadSales.length > 0)) });
       box(sa108, '24', {
         ...whole(disposals ? proceeds : none, 'sales', raisedCheck),
         trace: worked ? [...traces((d) => d.grossProceeds), ...saleTrace()] : sales.slice(0, 50).map((t) => ({ ...txTrace(t, myRowPounds(store, t)), label: withShareText(t.payee ?? t.description, store.account(t.accountId)) })),

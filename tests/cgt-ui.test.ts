@@ -39,6 +39,7 @@ const WIDGETS = { isin: 'GB00EXAMPLE1', symbol: 'EXA', name: 'Example Widgets pl
 const FUND = { isin: 'IE00EXAMPLE3', symbol: 'EXFD', name: 'Example World Fund' };
 const ABROAD = { isin: 'US00EXAMPLE2', symbol: 'EXUS', name: 'Example Machines Inc' };
 const MILLS = { isin: 'GB00EXAMPLM5', symbol: 'EXM', name: 'Example Mills plc' };
+const SMITHY = { isin: 'GB00EXAMPLS2', symbol: 'EXSM', name: 'Example Smithy plc' };
 const deal = (accountId: string, date: string, side: 'buy' | 'sell', units: number, cash: number, share: Partial<Trade> & { name: string }, extra: Partial<Trade> = {}, currency = 'GBP'): Transaction => ({ id: `tx_${hex()}`, accountId, date, amount: side === 'buy' ? -cash : cash, currency, description: `${side} ${share.name}`, category: 'trade', trade: { side, units, ...share, ...extra }, source: {} });
 const held = (accountId: string, date: string, holdings: HoldingsSnapshot['holdings']): HoldingsSnapshot => ({ id: `hld_${hex()}`, accountId, date, holdings, totalValue: sumMoney(holdings.map((h) => h.value)), source: {}, createdAt: stamp });
 const holding = (share: { isin: string; name: string }, units: number, value: number): HoldingsSnapshot['holdings'][number] => ({ isin: share.isin, name: share.name, units, value, currency: 'GBP' });
@@ -53,6 +54,12 @@ const TYPED: Record<CgtKind, Partial<RecordForm>> = {
   prior_loss: { taxYear: '2024/25', amount: 5_240.5 },
   notional_distribution: { share: FUND.isin, date: '2025-05-31', amount: 112.4 },
   excess_reportable_income: { share: FUND.isin, date: '2025-06-30', amount: 64.25 },
+  share_exchange: { share: SMITHY.isin, date: '2025-10-01', newShare: OTHER, newOther: 'gb00examplg9', newOtherName: 'Example Forge plc', units: 87, cash: 4_013.6, newValue: 9_871.2 },
+  demerger: { share: SMITHY.isin, date: '2025-08-04', newShare: OTHER, newOther: 'Example Anvils plc', units: 23, newValue: 611.8, keptValue: 12_407.3 },
+  return_of_capital: { share: SMITHY.isin, date: '2025-07-02', amount: 217.35 },
+  equalisation: { share: FUND.isin, date: '2023-06-30', amount: 21.15 },
+  spouse_transfer_in: { share: SMITHY.isin, date: '2025-06-11', units: 31, cost: 702.45 },
+  spouse_transfer_out: { share: SMITHY.isin, date: '2025-06-25', units: 19 },
 };
 const KIND_LIST = Object.keys(KINDS) as CgtKind[];
 
@@ -103,6 +110,8 @@ beforeAll(async () => {
       deal('one', '2025-06-02', 'sell', 307, 13_189.3, WIDGETS, { grossAmount: 13_201.25, fee: 11.95 }),
       deal('one', '2025-06-20', 'buy', 101, 4_051.7, WIDGETS),
       deal('one', '2025-07-01', 'buy', 613, 3_007.4, MILLS),
+      // Given to and by a partner, paid back in part, split from another and taken over: see TYPED.
+      deal('one', '2024-05-07', 'buy', 209, 5_104.9, SMITHY),
       deal('one', '2025-09-01', 'sell', 120.25, 4_811.2, FUND),
       deal('one', '2025-11-04', 'sell', 31, 4_456.1, ABROAD, {}, 'USD'),
       deal('one', '2026-01-15', 'sell', 127, 5_643.2, { symbol: 'RCKT', name: 'Example Rockets plc' }),
@@ -273,6 +282,67 @@ describe('the Capital gains tab', () => {
   });
 });
 
+describe('corporate actions and transfers', () => {
+  const v = () => views['2025/26'];
+  const card = (x = v()) => words(panel(x));
+
+  it('are listed for their year, each with what was done, by which rule, and its pools before and after', () => {
+    // The split was before any of the share was held, so it changed no pool.
+    expect(v().corporateActions.map((a) => a.kind)).toEqual(['spouse_transfer_in', 'spouse_transfer_out', 'return_of_capital', 'demerger', 'share_exchange']);
+    const text = card();
+    expect(text).toContain('Corporate actions and transfers in 2025/26');
+    expect(text).toContain('£217.35 in money is small beside the shares, so it comes off their cost and nothing is taxed now (TCGA 1992 s122(2)).');
+    expect(text).toContain('87 units of Example Forge plc');
+    expect(text).toMatch(/£4,013\.60 in money is a disposal of part of the shares\. £[\d,.]+ of their cost goes with it/);
+    for (const head of ['Units before', 'Units after', 'Cost before', 'Cost after']) expect(text).toContain(head);
+    expect(card(views['2026/27'])).not.toContain('Corporate actions and transfers in');
+  });
+
+  it('say what each way of taking money that came does, and a cost not known is never £0', () => {
+    const a = v().corporateActions.find((x) => x.kind === 'return_of_capital')!;
+    const said = (cash: NonNullable<typeof a.cash>) => card({ ...v(), corporateActions: [{ ...a, cash }] });
+    expect(card({ ...v(), corporateActions: [{ ...a, kind: 'stock_split', ratio: { to: 3, from: 2 } }] })).toContain('3 new for every 2 old. The new shares stand for the old: the same cost, and no sale (TCGA 1992 s127).');
+    expect(said({ amount: 900, treatment: 'past-cost', cost: 611, gain: 289 })).toContain('It takes all £611.00 of that, and the other £289.00 is a gain, as you can elect (TCGA 1992 s122(4)).');
+    expect(said({ amount: 9_000, treatment: 'not-known', cost: null, gain: null })).toContain('what goes with it of their cost is not known');
+    expect(said({ amount: 9_000, treatment: 'part-disposal', cost: null, gain: null })).toContain('What goes with it of their cost is not known.');
+    const fund = card({ ...v(), corporateActions: [{ ...a, kind: 'equalisation', cash: { amount: 21.15, treatment: 'off-cost', cost: 21.15, gain: 0 } }] });
+    expect(fund).toContain('it is not income, and £21.15 comes off their cost (CG57705)');
+  });
+
+  it('are in each pool’s own history, by the other share’s name', () => {
+    const history = (key: string) => words(draw(web.PoolHistory, { p: v().pools.find((x) => x.key === key)! }));
+    const old = history(SMITHY.isin);
+    for (const line of ['Given to your spouse or civil partner', 'Capital paid back', 'Part of the cost went to Example Anvils plc', 'Given for Example Forge plc', 'From your spouse or civil partner, at what they cost your partner']) expect(old).toContain(line);
+    expect(history('GB00EXAMPLG9')).toContain('Came for Example Smithy plc');
+    expect(history(FUND.isin)).toContain('Fund equalisation');
+  });
+
+  it('money that came with a takeover is a disposal with no share sold', () => {
+    const d = v().disposals.find((x) => x.cash)!;
+    expect(d).toMatchObject({ units: 0, cash: 'exchange', grossProceeds: 4_013.6 });
+    const text = words(draw(web.Matching, { d }));
+    expect(text).toContain('The part of the pool’s cost that goes with the money');
+    expect(text).toContain('What came, with no share sold');
+    expect(text).toContain('Money from a takeover, as you gave it');
+    expect(card()).toContain('Money from a takeover');
+  });
+
+  it('are asked for what their rule needs, and no more', () => {
+    const errors = (kind: CgtKind, change: Partial<RecordForm>) => {
+      const made = formInput({ ...startForm({ kind }, records.holdings, ACCOUNTS), ...TYPED[kind], ...change }, records.holdings);
+      return 'errors' in made ? Object.keys(made.errors) : [];
+    };
+    expect(errors('share_exchange', { cash: undefined, newValue: undefined })).toEqual([]);
+    expect(errors('share_exchange', { newValue: undefined })).toEqual(['newValue']);
+    expect(errors('share_exchange', { newShare: SMITHY.isin })).toEqual(['newShare']);
+    expect(errors('demerger', { keptValue: undefined, newOther: ' ' })).toEqual(['newOther', 'keptValue']);
+    expect(errors('return_of_capital', { amount: 3_000 })).toEqual([]);
+    expect(errors('return_of_capital', { amount: 3_000.01 })).toEqual(['keptValue']);
+    expect(errors('return_of_capital', { amount: 3_000.01, keptValue: 0 })).toEqual([]);
+    expect(errors('spouse_transfer_in', { cost: undefined })).toEqual(['cost']);
+  });
+});
+
 describe('what settles each check', () => {
   const problem = (code: CgtProblemView['code'], text = 'x', key: string | null = WIDGETS.isin): CgtProblemView => ({ code, text, effect: 'check', ...(key ? { key } : {}) });
   const labels = (p: CgtProblemView) => actionsFor(p, views['2025/26'], ACCOUNTS).map((a) => a.label);
@@ -281,7 +351,10 @@ describe('what settles each check', () => {
     expect(Object.keys(PROBLEM_TITLES).sort()).toEqual([...CGT_PROBLEMS].sort());
     expect(labels(problem('missing-cost'))[0]).toBe('Add opening holding');
     expect(labels(problem('unknown-cost'))).toEqual(['Add opening holding']);
-    expect(labels(problem('corporate-action'))).toEqual(['Add opening holding']);
+    expect(labels(problem('corporate-action'))).toEqual(['Add opening holding', 'See your records']);
+    expect(labels({ ...problem('corporate-action'), effect: 'unknown' })).toEqual(['Record takeover', 'Record demerger', 'Add opening holding']);
+    expect(labels(problem('value-needed'))).toEqual(['See your records']);
+    expect(labels(problem('over-cost'))).toEqual(['See your records']);
     expect(labels(problem('split-ratio'))).toEqual(['Record split']);
     expect(labels(problem('split-not-recorded'))[0]).toBe('Record split');
     expect(labels(problem('possible-move'))).toEqual(['Confirm transfer', 'Add manual disposal']);

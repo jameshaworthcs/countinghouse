@@ -821,13 +821,21 @@ hex digits), `createdAt`, `updatedAt`, a `note?`, and by its `kind`:
 | `manual_disposal` | the holding, `date`, `units`, `proceedsGbp`, `feesGbp?`, `allowableCostGbp?` | a sale your records do not have. `proceedsGbp` is before `feesGbp`. Matched like any other, so its shares leave the pool; with `allowableCostGbp` its gain rests on that cost, which is to check when it is more than your records make it |
 | `account_transfer` | the holding, `date`, `units`, `fromAccountId?`, `toAccountId?` | shares moved from one taxable account of yours to another, and not sold: no pool changes, only what each account's lists of holdings should show. At least one account; with one alone, the other is not here. Shares that came from an account with none recorded, or from one not here, have no known cost until you give an `opening_pool` of them from before the move; those that went to one not here are to check in every year they are there. An ISA, a pension or a company's account is refused: shares put into one are sold first |
 | `confirmed_holding` | the holding, `date`, `accountId`, `units` | what an account held of it at the end of a day, by you, where a list of its holdings that day left it out or cut it short. It stands for the list for that share. The whole account's units, as its platform counts them, joint or not. One a day for each share and account |
+| `share_exchange` | the holding, `date`, the new share, `units`, `newValueGbp?`, `cashGbp?` | a takeover: all of the holding given at the end of `date` for `units` of the new share, with its cost. With `cashGbp`, money that came too, `newValueGbp` (what the new shares were worth) is needed. One a day for each holding |
+| `demerger` | the holding, `date`, the new share, `units`, `newValueGbp`, `keptValueGbp` | `units` of another company given beside the holding from the start of `date`: its cost is shared by what the new and the kept shares were worth |
+| `return_of_capital` | the holding, `date`, `amountGbp`, `valueAfterGbp?` | capital a company paid back, on the day the shares were first priced without it: off the cost when small, else a disposal of part. `valueAfterGbp`, what the holding was worth just after, is needed over £3,000 |
+| `equalisation` | the holding, `date`, `amountGbp` | a fund's equalisation, paid on `date`: off what the units cost, and not income |
+| `spouse_transfer_in` | the holding, `date`, `units`, `allowableCostGbp` | shares your spouse or civil partner gave you, at what they cost your partner. Stands for a row that brought as many for no money within 7 days |
+| `spouse_transfer_out` | the holding, `date`, `units` | shares you gave your spouse or civil partner, at what they cost you: no gain and no loss. Stands for a row that took as many for no money within 7 days |
 | `prior_loss` | `taxYear`, `amountGbp` | an allowable loss of that year that you told HMRC of and had not used by the end of it. One a year; it stands for what your trades show of that year's loss |
 
 "The holding" is `instrumentKey` (an ISIN, a ticker, or a key as the working gives it: `sedol:B0XMPL1`,
-`symbol:EXA`, `name:example fund`) or its whole name, with `isin?` and `name?`. The API keeps it under the key the share
-goes by in your trades and taxable accounts' holdings, and refuses a split, a fund's income, a move or a confirmed holding for one that is not there
-(422), an instrument you keep and never held among them; a holding from before or a sale may be of a share nothing else has. A record in the file that is of no share here counts for
-nothing, and the working says so. No format change: a new optional file.
+`symbol:EXA`, `name:example fund`) or its whole name, with `isin?` and `name?`. "The new share" is the same in
+`newInstrumentKey`, `newIsin?` and `newName?`, and may be one nothing here has yet. The API keeps it under the key the share
+goes by in your trades and taxable accounts' holdings, and refuses a split, a takeover, a demerger, capital or equalisation paid back, shares given away, a fund's income, a move or a confirmed holding for one that is not there
+(422), an instrument you keep and never held among them; a holding from before, a sale or shares your partner gave you may be of a share nothing else has. A record in the file that is of no share here counts for
+nothing, and the working says so. No format change: a new optional file, whose later kinds no older file has. An app from
+before a kind was added reports a record of it as one it cannot read, and keeps it.
 
 ## earmarks.json
 

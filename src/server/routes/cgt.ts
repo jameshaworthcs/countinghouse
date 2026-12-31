@@ -3,6 +3,7 @@
 
 import { Hono } from 'hono';
 import type { CgtAdjustmentsResponse } from '../../shared/api';
+import { isSmallCash } from '../../shared/cgt';
 import { formatDate, today, type ISODate } from '../../shared/dates';
 import { fromMinor, toMinor } from '../../shared/money';
 import { CgtAdjustmentInputSchema, CgtAdjustmentSchema, type CgtAdjustmentInput } from '../../shared/schema';
@@ -22,6 +23,12 @@ const KIND_WORDS: Record<CgtAdjustmentInput['kind'], string> = {
   account_transfer: 'a move between accounts',
   confirmed_holding: 'a holding you confirmed',
   prior_loss: 'an earlier year’s loss',
+  return_of_capital: 'capital paid back',
+  equalisation: 'an equalisation payment',
+  share_exchange: 'a takeover',
+  demerger: 'a demerger',
+  spouse_transfer_in: 'a transfer from a spouse or civil partner',
+  spouse_transfer_out: 'a transfer to a spouse or civil partner',
 };
 
 const DAY_WORDS = 'The day: give one there is, such as 6 April 2025.';
@@ -40,6 +47,13 @@ const recordWords = byField(
     allowableCostGbp: 'What they cost: give pounds and pence, such as 913.40, and no more than 2 decimal places.',
     proceedsGbp: 'What it raised: give pounds and pence, such as 913.40, and no more than 2 decimal places.',
     feesGbp: 'The costs of selling: give pounds and pence, such as 11.95, and no more than 2 decimal places.',
+    newInstrumentKey: 'The new share: give its ISIN, its ticker or its whole name.',
+    newIsin: 'The new share’s ISIN: 2 letters, then 9 letters or numbers, then a last number.',
+    newName: 'The name of the new share: give it in no more than 300 characters.',
+    newValueGbp: 'What the new shares were worth: give pounds and pence, such as 913.40, more than 0 and with no more than 2 decimal places.',
+    keptValueGbp: 'What the old shares were worth: give pounds and pence, such as 913.40, more than 0 and with no more than 2 decimal places.',
+    valueAfterGbp: 'What the holding was worth after it: give pounds and pence, such as 913.40, and no more than 2 decimal places.',
+    cashGbp: 'The money that came with them: give pounds and pence, such as 913.40, more than 0 and with no more than 2 decimal places.',
     amountGbp: 'The amount: give pounds and pence, such as 913.40, more than 0 and with no more than 2 decimal places.',
     taxYear: 'The tax year: give one such as 2024/25.',
     accountId: 'The account: choose one of yours.',
@@ -67,6 +81,11 @@ function problemOf(store: Store, a: CgtAdjustmentInput, current: readonly CgtAdj
   const date = dayOf(a);
   if (date && date > now) return `${formatDate(date, { year: true })} is in the future.`;
   if (a.kind === 'stock_split' && a.ratioFrom === a.ratioTo) return 'A split gives a different number of shares from the ones before it.';
+  // Over what is always small (CG57835), what goes with the money rests on what the rest is worth.
+  if (a.kind === 'return_of_capital' && a.valueAfterGbp === undefined && !isSmallCash(toMinor(a.amountGbp), undefined)) return 'It is over £3,000, so give what the holding was worth just after it: the cost that goes with it rests on that.';
+  if (a.kind === 'share_exchange' && a.cashGbp !== undefined && a.newValueGbp === undefined) return 'Money came with the new shares, so give what those were worth that day: the cost is shared between the two by it.';
+  if ((a.kind === 'share_exchange' || a.kind === 'demerger') && a.newInstrumentKey === a.instrumentKey) return 'The new share is the one it came from: choose another.';
+  if (a.kind === 'share_exchange' && current.some((x) => x.kind === 'share_exchange' && x.instrumentKey === a.instrumentKey && x.date === a.date)) return 'You gave a takeover of that share on that day already, and it takes all of them. For a second kind of share that came too, add it as a demerger of the first.';
   if (a.kind === 'manual_disposal' && (a.feesGbp ?? 0) > a.proceedsGbp) return 'The costs of selling are more than it raised.';
   if (a.kind === 'account_transfer') {
     const ids = [a.fromAccountId, a.toAccountId].filter((id) => id !== undefined);
@@ -101,18 +120,27 @@ export function cgtRoutes(ctx: AppContext): Hono {
     return { basicBandLeft: fromMinor(Math.max(0, limit - toMinor(band.taxable))), basis: band.basis };
   };
 
+  /** The share a takeover or a demerger gave, under the key it goes by here. It may be one nothing here has yet: this is how it came. */
+  const withNewShare = (a: CgtAdjustmentInput): CgtAdjustmentInput => {
+    if (a.kind !== 'share_exchange' && a.kind !== 'demerger') return a;
+    const share = cgtShare(store, { instrumentKey: a.newInstrumentKey, isin: a.newIsin, name: a.newName });
+    if (share.problem) throw new StoreError(`${share.problem} Give the new share’s ISIN.`, 422);
+    if (!share.known && !share.isin) return a;
+    return { ...a, newInstrumentKey: share.key, ...(share.isin ? { newIsin: share.isin } : {}), newName: a.newName ?? share.name };
+  };
+
   /**
    * A record under the key its share goes by here, whichever way it was named. One of no share here is refused,
-   * but for a holding from before or a sale, which may be all there is of it: it would change nothing, unseen.
+   * but for a holding from before, a sale or a transfer from your partner, which may be all there is of it: it would change nothing, unseen.
    */
   const named = (a: CgtAdjustmentInput): CgtAdjustmentInput => {
     if (a.kind === 'prior_loss') return a;
     const share = cgtShare(store, a);
-    const whole = { ...a, instrumentKey: share.key, ...(share.isin ? { isin: share.isin } : {}), name: a.name ?? share.name };
+    const whole = { ...withNewShare(a), instrumentKey: share.key, ...(share.isin ? { isin: share.isin } : {}), name: a.name ?? share.name };
     if (share.known) return whole;
     if (share.problem) throw new StoreError(`${share.problem} Give its ISIN.`, 422);
     // One of the instruments you keep is named in full, though nothing here holds it.
-    if (a.kind === 'opening_pool' || a.kind === 'manual_disposal') return share.isin ? whole : a;
+    if (a.kind === 'opening_pool' || a.kind === 'manual_disposal' || a.kind === 'spouse_transfer_in') return share.isin ? whole : a;
     throw new StoreError(`No share in your trades or holdings goes by “${a.instrumentKey}”. Choose it from the list, or give its ISIN, its ticker or its whole name.`, 422);
   };
 
