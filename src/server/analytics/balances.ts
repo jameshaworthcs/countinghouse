@@ -126,6 +126,24 @@ interface AccountData {
   fromStart: boolean;
   /** Market accounts: the external flows, each dated from when the value holds it (`insideValuations`). */
   flowRows: { id: string; date: ISODate; amount: number }[];
+  /** Every row that moves the balance, dated from when it counts: all of a ledger account's, a market account's external flows. */
+  counted: CountedRow[];
+}
+
+/** A row that moves an account's balance, with the day it counts from (`ledgerDates`, `insideValuations`). */
+export interface CountedRow {
+  t: Transaction;
+  on: ISODate;
+}
+
+/** What a ledger account's balance on `to` is beyond the one before it carried by the rows between. */
+export interface BalanceStep {
+  from: ISODate;
+  to: ISODate;
+  /** In the account's own currency, in pence. */
+  minor: number;
+  /** Interest its documents say was added between, which took this much off it (`statedInterest`). */
+  interest: number;
 }
 
 /** A total paid in that a document states for a day: a valuation's, or a provider's summary. */
@@ -575,10 +593,12 @@ export class BalanceEngine {
       // they say nothing of how up to date a valued account is.
       const lastRow = mode === 'market' ? txs.findLast((t) => !isApiOrder(t.attributes))?.date : lastTx;
       const lastDate = [lastRow, lastSnapshot].filter(Boolean).sort().reverse()[0] ?? null;
+      const byId = new Map(txs.map((t) => [t.id, t]));
+      const dated = mode === 'ledger' ? ledgerDates(txs, snaps, sortedAnchors.filter(isStrong), Boolean(ACCOUNT_TYPE_META[account.type].interestUnrecorded)) : [];
       this.data.set(account.id, {
         account,
         mode,
-        tx: buildSeries(mode === 'ledger' ? ledgerDates(txs, snaps, sortedAnchors.filter(isStrong), Boolean(ACCOUNT_TYPE_META[account.type].interestUnrecorded)).map((t) => ({ date: t.countsFrom, amount: t.amount })) : txs),
+        tx: buildSeries(mode === 'ledger' ? dated.map((t) => ({ date: t.countsFrom, amount: t.amount })) : txs),
         flows: buildSeries(flows),
         flowList: flows.map((t) => ({ date: t.date, minor: toMinor(t.amount) })),
         rows: mode === 'market' ? txs : [],
@@ -589,6 +609,7 @@ export class BalanceEngine {
         lastTransaction: lastTx,
         fromStart,
         flowRows: flows.map((t) => ({ id: t.id, date: t.date, amount: t.amount })),
+        counted: mode === 'ledger' ? dated.map((t) => ({ t: byId.get(t.id)!, on: t.countsFrom })) : flows.map((t) => ({ t: byId.get(t.id)!, on: t.date })),
       });
     }
   }
@@ -596,6 +617,28 @@ export class BalanceEngine {
   /** A market account's external flows, each dated from when its value holds it. */
   flowsOf(accountId: string): readonly { id: string; date: ISODate; amount: number }[] {
     return this.data.get(accountId)?.flowRows ?? [];
+  }
+
+  /** The rows that move an account's balance on days after `after` up to `to`, dated from when they count. */
+  countedRows(accountId: string, after: ISODate, to: ISODate): CountedRow[] {
+    return (this.data.get(accountId)?.counted ?? []).filter((r) => r.on > after && r.on <= to);
+  }
+
+  /**
+   * Where a ledger account's balance stepped with no row to move it, on days after `after` up to `to`:
+   * each balance less the one before it carried by the rows between. With the rows of those days they
+   * come to the change in `balanceOn` exactly. Every balance counts here, a screenshot's too, as
+   * `balanceOn` starts again from each: `gaps` is the check on what is missing.
+   */
+  steps(accountId: string, after: ISODate, to: ISODate): BalanceStep[] {
+    const d = this.data.get(accountId);
+    if (!d || d.mode !== 'ledger') return [];
+    return d.anchors.flatMap((b, i) => {
+      const a = d.anchors[i - 1];
+      if (!a || b.date <= after || b.date > to) return [];
+      const minor = b.minor - a.minor - (sumTo(d.tx, b.date) - sumTo(d.tx, a.date));
+      return minor ? [{ from: a.date, to: b.date, minor, interest: this.statedInterest(d, a, b) }] : [];
+    });
   }
 
   /** Whether a market account's external flows go back to its start (flowsFromStart). */

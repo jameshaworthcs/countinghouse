@@ -28,6 +28,7 @@ import { estateOn, missingRatesOn } from './estate';
 import { hasRate, myRowGbp, myRowParts, myRowPounds, rowGbp, unconverted, withNotCounted } from './fx';
 import { DECIDED, GUESSED, paidInto, personParties } from './queue';
 import { detectRecurring } from './recurring';
+import { FROM_OUTSIDE, rowsNaming, unrecordedArrivals } from './worth-change';
 
 /** The month's rules, named (docs/FORMULAS.md §18). */
 export const MONTH_RULES = {
@@ -72,9 +73,6 @@ const MOVED_TO: Record<string, string> = { company: 'your company', savings: 'sa
 
 /** What a value at market rests on (balances.ts). */
 type Basis = NonNullable<ReturnType<BalanceEngine['balanceOn']>>['basis'];
-
-/** Money into your accounts from outside that is neither income nor your own: an employer's pension payment, tax relief, a LISA bonus. */
-const FROM_OUTSIDE = new Set(['employer-contribution', 'tax-relief', 'government-bonus']);
 
 /**
  * How many months the cash you could reach at once would cover at your typical spending (FORMULAS.md
@@ -500,8 +498,7 @@ export class MonthContext {
       if (b.after || b.to !== undefined) return false;
       return end ? inMonth(b.date) : diffDays(b.date, startDay) <= MONTH_RULES.valuationDays;
     };
-    const byCounterparty = new Map<string, Transaction[]>();
-    for (const t of this.store.transactions()) if (t.counterpartyAccountId && t.counterpartyAccountId !== t.accountId) (byCounterparty.get(t.counterpartyAccountId) ?? byCounterparty.set(t.counterpartyAccountId, []).get(t.counterpartyAccountId)!).push(t);
+    const byCounterparty = rowsNaming(this.store);
     let outside = 0;
     let market = 0;
     let estimated = false;
@@ -535,18 +532,9 @@ export class MonthContext {
       if (v.start === null || v.end === null || !s?.basis || !e?.basis || !fresh(s.basis, false) || !fresh(e.basis, true)) continue;
       // What your other accounts sent it, by their rows naming it: a transfer, not income or spending,
       // with no row of its own for it (linked, or the same amount within 10 days), between the two
-      // valuations (the engine moves a value on by its own rows, never by these).
-      const groups = new Set(rows.flatMap((t) => (t.transferGroup ? [t.transferGroup] : [])));
-      const unlinked = all.filter((f) => !byId.get(f.id)?.transferGroup);
-      for (const t of byCounterparty.get(a.id) ?? []) {
-        if (t.date <= s.basis.date || t.date > e.basis.date) continue;
-        if (t.transferGroup && groups.has(t.transferGroup)) continue;
-        const source = this.accounts.get(t.accountId);
-        if (classifyFlow(t, this.cats, source, this.store) !== 'excluded') continue;
-        if (unlinked.some((f) => toMinor(f.amount) === -toMinor(t.amount) && Math.abs(diffDays(f.date, t.date)) <= 10)) continue;
-        // All of it arrived, whoever's account it left.
-        own -= rowGbp(this.store, t);
-      }
+      // valuations (the engine moves a value on by its own rows, never by these). All of it arrived,
+      // whoever's account it left.
+      for (const t of unrecordedArrivals(this.store, this.cats, a, all, byCounterparty.get(a.id) ?? [], s.basis.date, e.basis.date)) own -= rowGbp(this.store, t);
       market += toMinor(v.end) - toMinor(v.start) - applyShareMinor(own, a) - applyShareMinor(fromOutside, a);
       if (s.estimated || e.estimated || s.basis.prices || e.basis.prices) estimated = true;
       counted.push(a.id);
