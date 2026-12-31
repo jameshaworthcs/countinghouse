@@ -8,6 +8,7 @@ import type { PersonSuggestion } from './people';
 import type {
   InferenceProvenance,
   Account,
+  AccountType,
   Agreement,
   BalanceEvidence,
   CoverageConfirmation,
@@ -3374,8 +3375,12 @@ export interface MonthWhereItem {
   label: string;
   /** Positive: money that went there (kept in cash, paid off cards, invested, paid for or lent to your company, sent away). */
   amount: number;
-  /** By account (cash, cards, invested), by company (company), or by who it went to (unknown), the largest first. */
-  parts: { id: string; name: string; amount: number; count?: number }[];
+  /**
+   * By account (cash, cards, invested), by company (company), or by who it went to (unknown), the
+   * largest first. Account parts carry the account's type: the month review tells current accounts
+   * (cash kept) from savings within "Kept in current accounts and savings".
+   */
+  parts: { id: string; name: string; amount: number; count?: number; type?: AccountType }[];
 }
 
 export interface MonthWhereItWent {

@@ -659,7 +659,10 @@ export class MonthContext {
     const parts = (m: Map<string, number>) =>
       [...m.entries()]
         .filter(([, v]) => v !== 0)
-        .map(([id, v]) => ({ id, name: name(id), amount: fromMinor(v) }))
+        .map(([id, v]) => {
+          const account = this.accounts.get(id);
+          return { id, name: name(id), amount: fromMinor(v), ...(account ? { type: account.type } : {}) };
+        })
         .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
     const sum = (m: Map<string, number>) => [...m.values()].reduce((s, v) => s + v, 0);
     const unknownNet = [...unknown.values()].reduce((s, e) => s + e.minor, 0);
