@@ -1,0 +1,97 @@
+# The hosted demo's image (docs/HOSTED_DEMO.md). A pull request that touches it builds and checks it. Only a push to
+# main also publishes it, signed with cosign as this workflow (keyless: there is no signing key to keep or lose). The
+# host pulls it by digest, after checking that signature. Publishing it deploys nothing.
+name: Demo image
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - deploy/demo/**
+      - .github/workflows/demo-image.yml
+      - package.json
+      - package-lock.json
+      - tsconfig*.json
+      - vite.config.ts
+      - scripts/demo-data.ts
+      - src/**
+      - tests/pdf.ts
+  pull_request:
+    paths: *paths
+
+permissions: {}
+
+concurrency:
+  group: demo-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/jameshaworthcs/countinghouse-demo
+
+jobs:
+  # Not called check: that is ci.yml's job, which the branch rules ask for by name.
+  image-check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f deploy/demo/Dockerfile -t "$IMAGE:check" .
+      - run: bash deploy/demo/smoke.sh "$IMAGE:check"
+
+  # ci.yml runs the same check beside this workflow, where nothing here can wait for it.
+  test:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # pdftotext and pdfimages: without them every test that reads a real PDF is skipped.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends poppler-utils
+      - run: npm run check
+
+  publish:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      # The signature's identity: a short-lived token that says which workflow ran.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          docker build -f deploy/demo/Dockerfile -t "$IMAGE:$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.licenses=MIT" .
+      # What is pushed is what was checked: it is not built again.
+      - run: bash deploy/demo/smoke.sh "$IMAGE:$GITHUB_SHA"
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Push and sign
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          docker push "$IMAGE:$GITHUB_SHA"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")
+          cosign sign --yes "$digest"
+          cosign verify "$digest" \
+            --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/demo-image.yml@refs/heads/main" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
+          echo "Signed: \`$digest\`" >> "$GITHUB_STEP_SUMMARY"

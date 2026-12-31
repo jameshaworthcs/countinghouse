@@ -228,7 +228,7 @@ never need to re-import old documents. See [docs/ARCHITECTURE.md](docs/ARCHITECT
 | [docs/FORMULAS.md](docs/FORMULAS.md) | Every computed figure: the formula, its inputs and its tests |
 | [docs/AGENTS.md](docs/AGENTS.md) | The contract for agents: research, assumptions, insights and the write path |
 | [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) | Running it as a service behind Caddy on a private network |
-| [docs/HOSTED_DEMO.md](docs/HOSTED_DEMO.md) | The public, read-only demo: its mode, and what is left before it is hosted |
+| [docs/HOSTED_DEMO.md](docs/HOSTED_DEMO.md) | The public, read-only demo: its mode, its container image, and what is left before it is hosted |
 | [docs/LEAK_GUARD.md](docs/LEAK_GUARD.md) | How personal data is kept out of this repository |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Decision log |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute: synthetic data only, the leak guard, commit messages |

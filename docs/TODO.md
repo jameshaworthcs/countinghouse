@@ -19,12 +19,12 @@ Updated: 2026-12-31
 
 ## Awaiting owner approval
 
-- [ ] **Hosting the demo** ([HOSTED_DEMO.md](HOSTED_DEMO.md), step 3). Ask once the read-only mode is merged.
+- [ ] **Hosting the demo** ([HOSTED_DEMO.md](HOSTED_DEMO.md), step 3). The read-only mode and its signed image are built.
+  Ask once both are merged and the first image is published. To decide: whether to host it now, and on which server.
 
 ## Approved next
 
-- [ ] **The hosted demo's container image and its signed build** ([HOSTED_DEMO.md](HOSTED_DEMO.md), step 2). Approved by the
-  owner on 2026-12-31. It deploys nothing.
+Nothing.
 
 ## Deferred / held
 
@@ -67,7 +67,8 @@ Updated: 2026-12-31
 
 ## Recently completed
 
-- [x] 2026-12-31: the hosted demo's read-only mode, `FINANCE_PUBLIC_DEMO=1` ([HOSTED_DEMO.md](HOSTED_DEMO.md), step 1).
+- [x] 2026-12-31: the hosted demo's read-only mode, `FINANCE_PUBLIC_DEMO=1`, and its signed container image
+  ([HOSTED_DEMO.md](HOSTED_DEMO.md), steps 1 and 2).
 - [x] 2026-12-31: a branch rebased over someone else's commit already on its remote can be pushed, and a commit on one
   remote is checked before it goes to another ([LEAK_GUARD.md](LEAK_GUARD.md), "What a push checks").
 - [x] 2026-12-31: a CSV's UTC times are dated by the UK's day, pensions count as earned for a student loan, meters stay within

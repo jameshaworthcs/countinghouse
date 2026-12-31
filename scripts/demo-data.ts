@@ -4,7 +4,7 @@
 //   npm run demo:reset          regenerate
 //   tsx scripts/demo-data.ts --if-missing
 //   npm run demo:sparse         one month of data in demo-sparse/, as after a first import
-//   tsx scripts/demo-data.ts --months=N --dir=<dir>
+//   tsx scripts/demo-data.ts --months=N --dir=<dir> --work=<dir>
 
 import { existsSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
@@ -40,7 +40,8 @@ const option = (name: string) => [...args].find((a) => a.startsWith(`--${name}=`
 const MONTHS = Math.max(1, Number(option('months') ?? 24));
 const SPARSE = MONTHS <= 1;
 const DIR = path.resolve(PROJECT_ROOT, option('dir') ?? 'demo-data');
-const WORK = path.join(PROJECT_ROOT, '.work', path.basename(DIR));
+/** Its work area, emptied first. Never taken from FINANCE_WORK_DIR, which may be a real one. */
+const WORK = option('work') ? path.resolve(PROJECT_ROOT, option('work')!) : path.join(PROJECT_ROOT, '.work', path.basename(DIR));
 
 if (args.has('--if-missing') && existsSync(path.join(DIR, 'meta.json'))) {
   console.log('demo-data/ already exists (npm run demo:reset to regenerate)');

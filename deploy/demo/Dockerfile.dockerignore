@@ -1,0 +1,11 @@
+# Only what the image is built from: never .env, data, a work area or anything else in a checkout.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.web.json
+!vite.config.ts
+!src
+!scripts/demo-data.ts
+!tests/pdf.ts
+!deploy/demo/start.sh

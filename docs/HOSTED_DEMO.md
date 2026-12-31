@@ -1,8 +1,8 @@
 # The hosted demo
 
 A public copy of the demo at `countinghouse.j-h.ai`: invented data, no sign-in, and nothing a visitor can change.
-The owner approved this design on 2026-12-31 ([DECISIONS.md](DECISIONS.md)). **The mode is built; nothing is hosted.**
-The container image comes next, and hosting it needs a separate approval.
+The owner approved this design on 2026-12-31 ([DECISIONS.md](DECISIONS.md)). **The mode and its image are built;
+nothing is hosted.** Hosting needs a separate approval.
 
 ## What the owner decided
 
@@ -11,7 +11,7 @@ The container image comes next, and hosting it needs a separate approval.
 | Address | `countinghouse.j-h.ai` |
 | Who can open it | Anyone, with no sign-in. Search engines may index it. It is linked from j-h.ai |
 | Reset | Every hour |
-| Rate limit | 20 requests a second for each address, with bursts of 100, adjusted after measuring a page load |
+| Rate limit | 20 requests a second for each address, with bursts of 100, adjusted after measuring a page load. Measured on 2026-12-31: opening a page for the first time is 25 to 62 requests, most of them in one second, so a burst of 100 fits one |
 | Rules | An exception to the sign-in and private-network rules, for generated demo data only |
 
 ## The mode: `FINANCE_PUBLIC_DEMO=1`
@@ -67,18 +67,45 @@ changed. Memory reached 347 MB with 20 requests at a time and a 256 MB heap.
 
 ## Data and reset
 
-`scripts/demo-data.ts` makes the household from a fixed seed, dated back from today. The server's start-up makes it in
-memory (tmpfs), then serves it, and a timer restarts the server every hour. Nothing can change in between, so the reset
+`scripts/demo-data.ts` makes the household from a fixed seed, dated back from today. The container's start-up
+(`deploy/demo/start.sh`) makes it in memory (a tmpfs at `/demo`), then serves it, and a timer on the host restarts the
+container every hour. Nothing can change in between, so the reset
 only keeps the dates current. No folder of the host is mounted, so real data can't be served by mistake.
 
 ## Container
 
-Node 24, a user of its own, read-only files, no privileges, no outbound network, no `.env` and no keys. 512 MB of
-memory, half a CPU and 64 processes. CI builds and signs the image, and the host pulls it by digest.
+`deploy/demo/Dockerfile`: Node 24, a user of its own (64770), the built app and the packages it runs with, and no npm,
+git, `.env` or keys. `Dockerfile.dockerignore` lets in only the files it names, so nothing else in a checkout can end up
+in it. The mode is set in the image.
+
+The host gives it read-only files, no privileges, no outbound network, 512 MB of memory, half a CPU and 64 processes:
+
+```bash
+docker run --read-only --tmpfs /demo:size=64m,mode=1777,noexec,nosuid,nodev --cap-drop ALL \
+  --security-opt no-new-privileges --memory 512m --memory-swap 512m --cpus 0.5 --pids-limit 64 \
+  -e FINANCE_ALLOWED_HOSTS=countinghouse.j-h.ai ghcr.io/jameshaworthcs/countinghouse-demo@sha256:<digest>
+```
+
+It listens on 4770 inside. `deploy/demo/smoke.sh <image>` runs it with those limits and no network at all, and checks
+that it starts, serves, refuses changes, refuses a key, stops when asked (while starting too) and comes back after a
+restart. The image has a health check of its own. On 2026-12-31 it was ready in 15
+seconds, on a busy machine, and used 168 MB at most with 20 requests at a time.
+
+`.github/workflows/demo-image.yml` builds and checks it on a pull request. On a push to `main`, once `npm run check` has
+passed there, it also pushes that same image to `ghcr.io/jameshaworthcs/countinghouse-demo` and signs its digest with cosign, as the workflow itself, so there
+is no signing key to keep. The host pulls it by digest, once this passes:
+
+```bash
+cosign verify ghcr.io/jameshaworthcs/countinghouse-demo@sha256:<digest> \
+  --certificate-identity https://github.com/jameshaworthcs/countinghouse/.github/workflows/demo-image.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+The base image is pinned by digest and nothing updates it, so change it by hand when Node has a security release.
 
 ## Order
 
 1. The mode, its tests and the interface, with the README and `CLAUDE.md`'s security invariants. **Done.**
-2. The container image and its signed build.
+2. The container image and its signed build. **Done.** The first image is published when this is merged.
 3. Hosting, after the owner approves it.
 4. The link from j-h.ai, once the demo has been up for a week.
