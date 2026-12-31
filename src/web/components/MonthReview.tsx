@@ -206,10 +206,13 @@ function Figures({ s }: { s: MonthSummary }) {
             {s.whereItWent.items.map((i) => {
               const split = i.id === 'cash' ? cashSplit(i.parts) : undefined;
               if (!split) return <WhereRow key={i.id} label={i.label} amount={i.amount} parts={i.parts} />;
+              const current = i.parts.filter((p) => p.type === 'current');
+              const savings = i.parts.filter((p) => p.type !== 'current');
+              // A row only for accounts that moved: £0 between two savings accounts is still said.
               return (
                 <Fragment key={i.id}>
-                  <WhereRow label="Kept as cash" amount={split.current} parts={i.parts.filter((p) => p.type === 'current')} />
-                  <WhereRow label="Added to savings" amount={split.savings} parts={i.parts.filter((p) => p.type !== 'current')} />
+                  {current.length > 0 && <WhereRow label="Kept as cash" amount={split.current} parts={current} />}
+                  {savings.length > 0 && <WhereRow label={split.savings < 0 ? 'Taken from savings' : 'Added to savings'} amount={split.savings} parts={savings} />}
                 </Fragment>
               );
             })}
