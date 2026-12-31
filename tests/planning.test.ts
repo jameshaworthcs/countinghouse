@@ -80,6 +80,7 @@ const anyTax: fc.Arbitrary<TaxInputs> = fc.record({
   foreignTaxCredit: fc.option(pounds(500)),
   property: pounds(30_000),
   selfEmployment: pounds(40_000),
+  pensionIncome: pounds(20_000),
   other: pounds(20_000),
   pension: pounds(80_000),
   pensionMethod: fc.constantFrom('salary-sacrifice' as const, 'net-pay' as const, 'relief-at-source' as const),
@@ -103,7 +104,7 @@ describe('tax: one year’s outcome', () => {
         const direct = computeTax({
           ty: taxYear(i.taxYear),
           scottish: i.scottish,
-          nonSavings: { employment: (toMinor(i.pay) - toMinor(beforeTax)) / 100, selfEmployment: i.selfEmployment, property: i.property, other: i.other },
+          nonSavings: { employment: (toMinor(i.pay) - toMinor(beforeTax)) / 100, selfEmployment: i.selfEmployment, property: i.property, pensions: i.pensionIncome, other: i.other },
           savings: i.interest,
           dividends: (toMinor(i.ukDividends) + toMinor(i.foreignDividends)) / 100,
           ...(credited > 0 ? { foreignDividends: [{ label: 'x', amount: i.foreignDividends, taxTaken: credited }] } : {}),
@@ -163,6 +164,21 @@ describe('tax: one year’s outcome', () => {
     // Other income counts in full once it is over the limit.
     expect(loan({ pension: 0, interest: p.unearnedIncomeLimit })).toBe(on(45_000));
     expect(loan({ pension: 0, interest: p.unearnedIncomeLimit + 1 })).toBe(on(47_001));
+  });
+
+  it('counts a pension received as earned to a student loan, and other income as unearned', () => {
+    const loan = (x: Partial<TaxInputs>) => taxOutcome(tax({ studentLoan: 'plan1', ...x })).studentLoan;
+    // All of it over £26,900, whatever its size: 9% of £5,000.
+    expect(loan({ pay: 30_000, pensionIncome: 1_900 })).toBe(450);
+    // It does not take £500 of interest over the £2,000 limit: 9% of £3,100, not of £3,600.
+    expect(loan({ pensionIncome: 30_000, interest: 500 })).toBe(279);
+    expect(loan({ pensionIncome: 30_000, interest: 2_001 })).toBe(459);
+    // Other income still counts only over the limit, together with the interest.
+    expect(loan({ pay: 30_000, other: 1_900 })).toBe(279);
+    expect(loan({ pay: 30_000, other: 1_900, interest: 101 })).toBe(459);
+    // To income tax and National Insurance the two are one.
+    const [a, b] = [taxOutcome(tax({ pay: 30_000, pensionIncome: 9_000 })), taxOutcome(tax({ pay: 30_000, other: 9_000 }))];
+    expect([a.incomeTax, a.employeeNi, a.takeHome]).toEqual([b.incomeTax, b.employeeNi, b.takeHome]);
   });
 
   it('counts Child Benefit for the weeks whose Monday is in the year, and takes it back between the thresholds', () => {
@@ -916,6 +932,17 @@ describe('a scenario as an address', () => {
     expect(decodeScenario('debt', shared, debts()).debts.map((d) => d.name)).toEqual(['Mortgage', 'Loan']);
     expect(decodeScenario('debt', shared, INPUTS.debt).debts.map((d) => d.name)).toEqual(['Home', 'Car']);
     expect(decodeScenario('debt', new URLSearchParams('tab=debt&debts=none'), INPUTS.debt).debts).toEqual([]);
+  });
+
+  it('reads an address from before pensions had a field of their own as it was', () => {
+    const yours = tax({ pay: 20_000, pensionIncome: 12_000, other: 500 });
+    // Its other income is both together, so your own pension is not added to it.
+    expect(decodeScenario('tax', new URLSearchParams('tab=tax&other=9000'), yours)).toMatchObject({ pay: 20_000, pensionIncome: 0, other: 9_000 });
+    // One that says nothing of either keeps yours, and one made now always says both.
+    expect(decodeScenario('tax', new URLSearchParams('tab=tax&pay=1'), yours)).toMatchObject({ pensionIncome: 12_000, other: 500 });
+    const now = encodeScenario('tax', { ...yours, other: 700 }, yours);
+    expect(now.toString()).toBe('tab=tax&other=700&pinc=12000');
+    expect(decodeScenario('tax', now, yours)).toEqual({ ...yours, other: 700 });
   });
 
   it('ignores what is not a value its field takes', () => {

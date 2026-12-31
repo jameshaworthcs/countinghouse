@@ -59,8 +59,16 @@ Updated: 2026-12-31
 - [ ] **A gap of a penny or so can pass as rounding on an account you own under half of.** When your share of it is under
   half a penny, "Why your total changed" calls it `rounding`, with no warning. `health.ts` still checks the full balance.
 
+- [ ] **Rows recorded before `csv-10` keep the day their UTC stamp printed.** One late on 5 April in BST is in the wrong tax
+  year until its document is read again and the change accepted ([INGESTION.md](INGESTION.md), "The day of a timestamp").
+  Nothing lists them yet.
+
+- [ ] **An OFX file's bracketed zone is not read** (`20260405233000[0:GMT]` is 5 April). Resume when: a bank's file has times.
+
 ## Recently completed
 
+- [x] 2026-12-31: a CSV's UTC times are dated by the UK's day, pensions count as earned for a student loan, meters stay within
+  their range, and three company tabs fit a 320px screen.
 - [x] 2026-12-31: every page and card says what it could not load and offers to try again, privacy mode's blur grows with
   the text, and the demo has a taxable account with a buy-back, a takeover and a part sale.
 - [x] 2026-12-31: equal Gift Aid receipts on different days are both ticked (#232), and a copy waiting beside its receipt is
@@ -77,5 +85,3 @@ Updated: 2026-12-31
   benefits in kind and Gift Aid figures to check, including annual statements issued later. Separate lines
   for the same period on one form count without a warning ([FORMULAS.md](FORMULAS.md) §11).
 - [x] 2026-12-30: CH-T17, an equal refund with no bank id is matched to its own record, not offered again.
-- [x] 2026-12-30: interest on a general investment account counted whether marked Interest or Investment income, together
-  and beside an annual certificate (`interestOf`).

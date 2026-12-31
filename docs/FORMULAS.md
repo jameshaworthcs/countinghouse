@@ -3805,7 +3805,7 @@ not tax advice". Rates are the tax year's (UK_RULES.md, "Dividends and a directo
 | Dividend *D* | what you ask for, at most taxable profit less Corporation Tax; all of it when you do not say |
 | Your NI | over the year: 8% from £12,570 to £50,270, 2% above, rounded as the employer's |
 | Income tax | `computeTax` with *S*, *D* and your other income, less `computeTax` with your other income alone |
-| Student loan | the same difference; a repayment, not a tax |
+| Student loan | the same difference, with *S* and your other income as earned income and *D* as unearned (§20); a repayment, not a tax |
 | Total tax | Corporation Tax + (*E* − *A*) + your NI + income tax |
 | Take-home | *S* + *D* − your NI − income tax − student loan |
 | Effective rate | total tax ÷ *P*, per cent to two places (0 when *P* is 0) |
@@ -4444,7 +4444,8 @@ Your own accounts only; a company's never reach it (`tests/company-scope.test.ts
 
 - **Tax:** pay is the salary in Settings, else a document's taxable pay with the contributions taken
   before tax added back. Other income and contributions are the last tax year's when its documents cover
-  its pay in full, else this year's so far. The student loan plan and the separate Postgraduate Loan
+  its pay in full, else this year's so far. Pensions received are boxes 8, 11 and 16 of that year's return; the rest of its
+  pensions and benefits, such as Jobseeker's Allowance, is other income, as a student loan counts it. The student loan plan and the separate Postgraduate Loan
   answer both come from that pay year's return, as do the treaty rates foreign tax is credited at. Allowance carried forward is §11's; a year not known gives
   nothing.
   - **In another tax year** (`inTaxYear`), each earlier year keeps its own unused allowance, and one the start
@@ -4511,8 +4512,10 @@ One year's outcome is `computeTax` (§20) on the figures given, with:
   M ÷ 6%) + 2% × max(0, profit − U). £30,000 of pay and £30,000 of profit: C is £1,393.92 and M £868.08, so
   £868.08 + 2% × £2,962 = £927.32, not £1,045.80.
 - **Student loan:** on the greater of two incomes. Payroll takes it on the pay National Insurance is on,
-  which only a sacrifice lowers. A return takes it on taxable pay, profits and, over its limit, other income,
-  less relief-at-source contributions (§20, HMRC's stage 27), but gives back nothing payroll took.
+  which only a sacrifice lowers. A return takes it on earned income (taxable pay, profits and pensions received) and
+  all unearned income (interest, dividends, rent and other income) once that is over £2,000, less relief-at-source
+  contributions (§20, HMRC's stage 27), but gives back nothing payroll took. On Plan 1 in 2026/27, £30,000 of pay and
+  £1,900 of pension is 9% of £5,000, £450; £30,000 of pension and £500 of interest is 9% of £3,100, £279.
 - **Child Benefit:** the weekly rates (`CHILD_BENEFIT_RATES`) for the weeks whose Monday is in the year.
 - **By kind of income:** the lines of the liability. Before 2027/28, and in Scotland, property income is the
   top slice of the income it is taxed with, the personal allowance going against the rest first.
@@ -4669,7 +4672,8 @@ essential spending. "Covered" when income meets it all.
 
 A tab's inputs as query parameters. The address holds only what differs from where it started (and only the
 tab in privacy mode); "Copy scenario link" holds them all, with the unused allowance of years the plan does not
-use (`cfo`). `fcred` is `all` when all the foreign tax is credited. A value outside its field's bounds is ignored. Neither holds a name or a date of birth, and debts
+use (`cfo`). Other income (`other`) is never written without the pensions received (`pinc`): alone, it is from an address made
+when one field held both, so the pensions are nothing and yours are not added. `fcred` is `all` when all the foreign tax is credited. A value outside its field's bounds is ignored. Neither holds a name or a date of birth, and debts
 are named from your own data or by their kind.
 A final-salary pension is its amount and age (`7250_60`), then, unless both its rules match inflation, the rule until it is
 paid and the one after: `7250_60_c5-0_f3` is CPI from 0% to 5%, then 3% a year (`i` is inflation). A

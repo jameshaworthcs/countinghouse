@@ -51,6 +51,7 @@ import type { Draft, DraftTransaction, ExtraCopy, Transaction } from '../../shar
 import { tradeOf } from '../../shared/trades';
 import { cheapestPairs } from './pairing';
 import { matchTrades, sameTrade, toldApart, type TradePart } from './split-trades';
+import { inUkTime } from './uk-time';
 
 export interface DedupCandidate {
   date: string;
@@ -76,15 +77,16 @@ export function tradePartOf(t: Pick<Transaction, 'date' | 'amount' | 'descriptio
   const trade = tradeOf({ amount: t.amount, currency: t.currency ?? 'GBP', description: t.description, ...(t.trade ? { trade: t.trade } : {}), ...(t.raw ? { raw: t.raw } : {}), ...(t.attributes ? { attributes: t.attributes } : {}) });
   if (!trade?.units || (trade.side !== 'buy' && trade.side !== 'sell')) return undefined;
   const not = otherOrdersOf(t.attributes);
+  const at = inUkTime(t);
   return {
     side: trade.side,
     units: trade.units,
     isin: trade.isin,
     symbol: trade.symbol && exchangeTicker(trade.symbol).ticker,
-    date: t.date,
-    time: t.time ?? undefined,
-    // Its source says the time is UTC's, so it was put in the UK's (ingest/csv.ts); any other is as it was printed.
-    ukTime: Object.keys(t.raw ?? {}).some((k) => /^time \(utc\)$/i.test(k.trim())),
+    date: at.row.date,
+    time: at.row.time ?? undefined,
+    // Its source gives the time's zone, so it is the UK's here (ingest/uk-time.ts); any other is as it was printed.
+    ukTime: at.known || Object.keys(t.raw ?? {}).some((k) => /^time \(utc\)$/i.test(k.trim())),
     minor: Math.abs(toMinor(t.amount)),
     id: t.sourceId ?? undefined,
     ...(not.length ? { not } : {}),
@@ -92,18 +94,22 @@ export function tradePartOf(t: Pick<Transaction, 'date' | 'amount' | 'descriptio
 }
 
 /** A draft row as dedup sees it: its bank id and time are in its detail. */
-export const candidateOf = (t: Pick<DraftTransaction, 'date' | 'amount' | 'description' | 'balanceAfter' | 'detail'>): DedupCandidate => ({
-  date: t.date,
-  amount: t.amount,
-  description: t.description,
-  sourceId: t.detail?.sourceId,
-  balanceAfter: t.balanceAfter,
-  time: t.detail?.time,
-  transactionDate: t.detail?.transactionDate,
-  reference: t.detail?.reference,
-  apiOrder: isApiOrder(t.detail?.attributes),
-  trade: tradePartOf({ date: t.date, amount: t.amount, description: t.description, time: t.detail?.time, sourceId: t.detail?.sourceId, raw: t.detail?.raw, attributes: t.detail?.attributes }),
-});
+export function candidateOf(t: Pick<DraftTransaction, 'date' | 'amount' | 'description' | 'balanceAfter' | 'detail'>): DedupCandidate {
+  // A draft made before a stamp was put in the UK's time is read as one made now.
+  const { date, time } = inUkTime({ date: t.date, time: t.detail?.time, raw: t.detail?.raw }).row;
+  return {
+    date,
+    amount: t.amount,
+    description: t.description,
+    sourceId: t.detail?.sourceId,
+    balanceAfter: t.balanceAfter,
+    time,
+    transactionDate: t.detail?.transactionDate,
+    reference: t.detail?.reference,
+    apiOrder: isApiOrder(t.detail?.attributes),
+    trade: tradePartOf({ date: t.date, amount: t.amount, description: t.description, time: t.detail?.time, sourceId: t.detail?.sourceId, raw: t.detail?.raw, attributes: t.detail?.attributes }),
+  };
+}
 
 /** The days a row can be placed on: the day it was posted, and the day it was made when known. */
 const daysOf = (x: { date: string; transactionDate?: string | undefined }): string[] => (x.transactionDate && x.transactionDate !== x.date ? [x.date, x.transactionDate] : [x.date]);
@@ -259,7 +265,9 @@ export function sameTradeFund(a: string, b: string): boolean {
 }
 
 /** `sums`: the document is not a list of transactions, so a row may restate several (step 5). */
-export function classifyDuplicates(incoming: DedupCandidate[], existing: Transaction[], fuzzyDays = 3, opts: { sums?: boolean; sameClock?: boolean | ReadonlySet<string> | undefined } = {}): DedupResult[] {
+export function classifyDuplicates(incoming: DedupCandidate[], stored: Transaction[], fuzzyDays = 3, opts: { sums?: boolean; sameClock?: boolean | ReadonlySet<string> | undefined } = {}): DedupResult[] {
+  // A row recorded on the day its UTC stamp printed is compared on the UK's, as the same row is dated now.
+  const existing = stored.map((t) => inUkTime(t).row);
   const results: DedupResult[] = incoming.map(() => ({ status: 'new' }));
   const used = new Set<string>();
   const sameClock = (t: Transaction) => opts.sameClock === true || (opts.sameClock instanceof Set && Boolean(t.source.importId && opts.sameClock.has(t.source.importId)));

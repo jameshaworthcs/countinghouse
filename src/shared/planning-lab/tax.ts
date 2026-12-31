@@ -39,7 +39,9 @@ export interface TaxInputs {
   property: number;
   /** Trading profit. */
   selfEmployment: number;
-  /** Pensions received and other taxable income (no National Insurance on it). */
+  /** Pensions received: no National Insurance on them, and earned income to a student loan. */
+  pensionIncome: number;
+  /** Other taxable income: no National Insurance on it, and unearned to a student loan. */
   other: number;
   /** Your own contribution, as it reaches the pension (gross). */
   pension: number;
@@ -70,6 +72,7 @@ export const emptyTaxInputs = (year: PlanningTaxYear): TaxInputs => ({
   foreignTaxCredit: null,
   property: 0,
   selfEmployment: 0,
+  pensionIncome: 0,
   other: 0,
   pension: 0,
   pensionMethod: 'salary-sacrifice',
@@ -260,23 +263,23 @@ function outcomeOf(i: TaxInputs, hicbcBeforeRounding: boolean): TaxOutcome {
   const atSource = i.pensionMethod === 'relief-at-source' ? own : 0;
   const cashPay = pay - sacrificed;
   const taxablePay = cashPay - netPay;
-  const [interest, ukDiv, foreignDiv, property, profit, other] = [pence(i.interest), pence(i.ukDividends), pence(i.foreignDividends), pence(i.property), pence(i.selfEmployment), pence(i.other)];
+  const [interest, ukDiv, foreignDiv, property, profit, pensions, other] = [pence(i.interest), pence(i.ukDividends), pence(i.foreignDividends), pence(i.property), pence(i.selfEmployment), pence(i.pensionIncome), pence(i.other)];
   const foreignTax = Math.min(pence(i.foreignTax), foreignDiv);
   const foreignCredit = i.foreignTaxCredit === null ? foreignTax : Math.min(pence(i.foreignTaxCredit), foreignTax);
   const gift = pence(i.giftAid);
   const childBenefit = childBenefitFor(ty, i.children);
   // Payroll takes a student loan on the pay National Insurance is on, which only a sacrifice lowers. A return
-  // counts other income over its limit too, and takes off contributions with relief on it (HMRC's stage 27),
-  // but gives back nothing payroll took: so the loan is on whichever of the two incomes is more.
+  // counts pensions too, and unearned income in full once it is over its limit, and takes off contributions with
+  // relief on it (HMRC's stage 27), but gives back nothing payroll took: so the loan is on whichever of the two incomes is more.
   const unearned = interest + ukDiv + foreignDiv + property + other;
-  const onReturn = taxablePay + profit + (p.studentLoan && unearned > toMinor(p.studentLoan.unearnedIncomeLimit) ? unearned : 0) - Math.ceil(atSource / 100) * 100;
+  const onReturn = taxablePay + profit + pensions + (p.studentLoan && unearned > toMinor(p.studentLoan.unearnedIncomeLimit) ? unearned : 0) - Math.ceil(atSource / 100) * 100;
   const loanIncome = Math.max(cashPay, onReturn);
   const plans: StudentLoanPlan[] = [...(i.studentLoan === 'none' ? [] : [i.studentLoan]), ...(i.postgraduateLoan ? (['postgraduate'] as const) : [])];
 
   const calc = computeTax({
     ty,
     scottish,
-    nonSavings: { employment: fromMinor(taxablePay), selfEmployment: fromMinor(profit), property: fromMinor(property), other: fromMinor(other) },
+    nonSavings: { employment: fromMinor(taxablePay), selfEmployment: fromMinor(profit), property: fromMinor(property), pensions: fromMinor(pensions), other: fromMinor(other) },
     savings: fromMinor(interest),
     dividends: fromMinor(ukDiv + foreignDiv),
     ...(foreignCredit > 0 ? { foreignDividends: [{ label: 'Foreign dividends', amount: fromMinor(foreignDiv), taxTaken: fromMinor(foreignCredit) }] } : {}),
@@ -308,12 +311,12 @@ function outcomeOf(i: TaxInputs, hicbcBeforeRounding: boolean): TaxOutcome {
   const charge = allowanceCharge(mine.uncovered, calc, p, scottish);
 
   const relief = at(relieved, p.reliefAtSourceRate);
-  const byKind = taxByKind(calc, property, taxablePay + profit + other);
+  const byKind = taxByKind(calc, property, taxablePay + profit + pensions + other);
   const incomeTax = toMinor(calc.incomeTaxDue);
   const adjustments = incomeTax - toMinor(byKind.pay) - toMinor(byKind.property) - toMinor(byKind.savings) - toMinor(byKind.dividends);
   const loan = toMinor(calc.studentLoan?.due ?? 0);
   const deductions = incomeTax + ni + class4 + loan + toMinor(calc.hicbc) + charge;
-  const received = taxablePay + interest + ukDiv + foreignDiv - foreignTax + property + profit + other + toMinor(childBenefit);
+  const received = taxablePay + interest + ukDiv + foreignDiv - foreignTax + property + profit + pensions + other + toMinor(childBenefit);
   const takeHome = received - (atSource - relief) - gift - deductions;
 
   return {

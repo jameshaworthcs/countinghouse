@@ -26,23 +26,28 @@ export function fromUTC(d: Date): ISODate {
   return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
+const UK_CLOCK = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+
 /**
  * A UTC timestamp ("2026-07-01 23:30:00", "2026-07-01T23:30:00+00:00", "…Z") as the UK calendar
- * date and time it fell on (Europe/London: BST in summer). Null when it has no time of day.
+ * date and time it fell on (Europe/London: BST in summer). One that gives another offset ("+02:00",
+ * "+0200", "+02") is read by it. Null when it has no time of day.
  */
 export function ukDateTimeOfUtc(input: string | null | undefined): { date: ISODate; time: string } | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?$/i.exec((input ?? '').trim());
-  if (!m) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(Z|UTC|[+-]\d{2}(?::?\d{2})?)?$/i.exec((input ?? '').trim());
+  // Date.UTC would otherwise roll an impossible time into the next day.
+  if (!m || +m[4]! > 23 || +m[5]! > 59 || +(m[6] ?? 0) > 59) return null;
   // Date.UTC would otherwise roll an impossible day into the following month.
   if (!makeDate(+m[1]!, +m[2]!, +m[3]!)) return null;
-  const offset = m[7] && m[7].toUpperCase() !== 'Z' ? m[7] : '';
-  const offMinutes = offset ? (offset[0] === '-' ? -1 : 1) * (Number(offset.slice(1, 3)) * 60 + Number(offset.slice(-2))) : 0;
+  const offset = /^[+-]/.test(m[7] ?? '') ? m[7]! : '';
+  const [offHours, offMins] = [Number(offset.slice(1, 3)), Number(offset.slice(3).replace(':', '') || 0)];
+  // No zone is further than 14 hours from UTC: "10:15-23:30" is a stretch of a day.
+  if (offMins > 59 || offHours * 60 + offMins > 14 * 60) return null;
+  const offMinutes = (offset[0] === '-' ? -1 : 1) * (offHours * 60 + offMins);
   const ms = Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, m[6] ? +m[6] : 0) - offMinutes * 60_000;
   if (!Number.isFinite(ms)) return null;
   const parts = Object.fromEntries(
-    new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
-      .formatToParts(new Date(ms))
-      .map((p) => [p.type, p.value]),
+    UK_CLOCK.formatToParts(new Date(ms)).map((p) => [p.type, p.value]),
   );
   return { date: `${parts.year}-${parts.month}-${parts.day}`, time: m[6] ? `${parts.hour}:${parts.minute}:${parts.second}` : `${parts.hour}:${parts.minute}` };
 }
@@ -191,6 +196,24 @@ export function detectDateOrder(values: Iterable<string | null | undefined>): { 
   return { order, ambiguous: numeric > 0 && !dayFirst && !monthFirst, conflicts: order === 'MDY' ? dayFirst : monthFirst };
 }
 
+/** A date, in any format, with a time of day and the zone it is in: "2026-07-01T23:30:00Z", "01/07/2026 23:30 +0200". */
+const ZONED = /^(.+?)[T\s]\s*(\d{1,2}:\d{2}(?::\d{2})?)(?:\.\d+)?\s*(Z|UTC|[+-]\d{2}(?::?\d{2})?)$/i;
+
+export interface ZonedDateTime {
+  /** The date and time as written, by the clock of its own zone. */
+  printed: { date: ISODate; time: string };
+  /** The UK's at that moment. */
+  uk: { date: ISODate; time: string };
+}
+
+/** A timestamp that says its zone (Z, UTC or a numeric offset), as written and in the UK. Null for any other: its day is the one written. */
+export function zonedDateTime(input: string | null | undefined, order: DateOrder = 'auto', opts: { pivotYear?: number; defaultYear?: number } = {}): ZonedDateTime | null {
+  const m = ZONED.exec((input ?? '').replace(/\u00a0/g, ' ').trim());
+  const date = m && parseFlexibleDate(m[1], order, opts);
+  const uk = date && ukDateTimeOfUtc(`${date}T${m[2]}${m[3]}`);
+  return uk ? { printed: { date, time: m[2]!.padStart(m[2]!.length + (m[2]!.indexOf(':') === 1 ? 1 : 0), '0') }, uk } : null;
+}
+
 /**
  * Parse the date formats UK banks and apps actually use. Day-first by default: "03/04/2026" is
  * 3 April, never 4 March, unless `order` says otherwise.
@@ -198,6 +221,9 @@ export function detectDateOrder(values: Iterable<string | null | undefined>): { 
  * Handles: 2026-09-26, 2026-09-26T14:30:00Z, 2026-09-26 14:30:00, 20260926 (OFX), 26/09/2026,
  * 26/09/26, 26-09-2026, 26.09.2026, 26 Sep 2026, 26-Sep-26, 26 September 2026, Sep 26, 2026,
  * "Fri 26 Sep 2026", "26th September 2026". Returns null if nothing sensible is found.
+ *
+ * A timestamp that says its zone gives the UK's day at that moment: 2026-04-05T23:30:00Z is 00:30 on
+ * 6 April in BST, in the next tax year. One with no zone gives the day written.
  */
 export function parseFlexibleDate(
   input: string | null | undefined,
@@ -207,6 +233,9 @@ export function parseFlexibleDate(
   if (!input) return null;
   let s = input.trim().replace(/\u00a0/g, ' ');
   if (!s) return null;
+
+  const zoned = zonedDateTime(s, order, opts);
+  if (zoned) return zoned.uk.date;
 
   // ISO-ish: 2026-09-26, optionally with a time part.
   let m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/.exec(s);

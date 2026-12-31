@@ -333,11 +333,13 @@ export const BUILTIN_CSV_PROFILES: CsvProfile[] = [
   // Trading 212 (Invest and Stocks ISA export alike, so no account type: the account is the one you
   // upload it to, or the only Trading 212 one). "Total" is the cash moved, fees and tax included.
   // A stock split's close and open rows each carry the holding's value but move no cash: ./csv.ts records them at nothing.
+  // Its older layout's "Time" does not say so, but is UTC's too.
   P({
     id: 'trading-212',
     name: 'Trading 212',
     institutionId: 'trading-212',
     dateOrder: 'YMD',
+    timeZone: 'UTC',
     headerSignature: ['action', 'time', 'isin', 'ticker', 'name', 'total'],
     columns: { ...T212_COLUMNS, date: 'Time', time: 'Time' },
     negativeWhen: T212_MONEY_OUT,

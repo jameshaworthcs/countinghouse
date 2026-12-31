@@ -10,20 +10,31 @@ import { planningDefaults } from '../src/server/analytics/planning';
 import { Store } from '../src/server/store';
 import { taxOutcome } from '../src/shared/planning';
 
-it('starts the tax plan with both loans recorded on the return', async () => {
+/** The tax plan a return of these answers starts, for 2025/26. */
+async function planFrom(answers: Record<string, string | number | boolean>) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'planning-loans-'));
   const store = await Store.open(path.join(dir, 'data'));
   try {
     const on = '2026-01-01';
     const updatedAt = '2026-01-01T00:00:00+00:00';
     await store.setProfile({ ...store.profile, grossSalary: 41_000 });
-    await store.setReturns([{ id: '2025-26', taxYear: '2025/26', updatedAt, entries: { 'q:student-loan': { value: 'plan2', updatedAt }, 'q:postgraduate-loan': { value: true, updatedAt } } }]);
+    await store.setReturns([{ id: '2025-26', taxYear: '2025/26', updatedAt, entries: Object.fromEntries(Object.entries(answers).map(([k, value]) => [k, { value, updatedAt }])) }]);
     const engine = new BalanceEngine(store);
-    const { tax } = planningDefaults(store, engine, { allowances: (y) => allowances(store, y, on, engine), investments: () => investments(store, engine), coverage: new Coverage(store) }, on).inputs;
-    expect(tax.studentLoan).toBe('plan2');
-    expect(taxOutcome(tax).studentLoan - taxOutcome({ ...tax, postgraduateLoan: false }).studentLoan).toBe(1_200);
+    return planningDefaults(store, engine, { allowances: (y) => allowances(store, y, on, engine), investments: () => investments(store, engine), coverage: new Coverage(store) }, on).inputs.tax;
   } finally {
     store.stopWatching();
     await rm(dir, { recursive: true, force: true, maxRetries: 5 });
   }
+}
+
+it('starts the tax plan with both loans recorded on the return', async () => {
+  const tax = await planFrom({ 'q:student-loan': 'plan2', 'q:postgraduate-loan': true });
+  expect(tax.studentLoan).toBe('plan2');
+  expect(taxOutcome(tax).studentLoan - taxOutcome({ ...tax, postgraduateLoan: false }).studentLoan).toBe(1_200);
+});
+
+it('starts it with the pensions on the return apart from other income, as a student loan counts them', async () => {
+  // The State Pension, another pension and Jobseeker's Allowance, which is not earned.
+  const tax = await planFrom({ 'q:pensions-benefits': true, 'TR3:8': 9_000, 'TR3:11': 3_000, 'TR3:15': 700 });
+  expect(tax).toMatchObject({ pensionIncome: 12_000, other: 700, selfEmployment: 0 });
 });

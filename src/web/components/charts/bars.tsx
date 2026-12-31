@@ -5,6 +5,7 @@ import { line as d3line } from 'd3-shape';
 import { TriangleAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { cn, compact, money, pct } from '../../lib/format';
+import { usePrefs } from '../../lib/prefs';
 import { PublicFigure, usePrivateTitle } from '../Private';
 import { ChartTooltip, SEQ, SEQ_INK, TooltipRow, useWidth } from './common';
 import { heatSteps } from './scale';
@@ -302,6 +303,17 @@ export function MiniBars({ values, width = 84, height = 22, color = 'var(--deemp
   );
 }
 
+/**
+ * What a screen reader is told of a meter. Its value has to be within its range, so one over the limit is at the
+ * end of it and `text` says the real figures. In privacy mode none of them is there to be read.
+ */
+export function useMeterValue(value: number, limit: number | null, text: string): { 'aria-valuemin': number; 'aria-valuemax': number; 'aria-valuenow': number; 'aria-valuetext': string } {
+  const { privacy } = usePrefs();
+  if (privacy) return { 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': 0, 'aria-valuetext': 'Amounts hidden' };
+  const max = Math.max(0, limit ?? value);
+  return { 'aria-valuemin': 0, 'aria-valuemax': max, 'aria-valuenow': Math.min(max, Math.max(0, value)), 'aria-valuetext': text };
+}
+
 // ─── Meter ───────────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -313,6 +325,8 @@ export function Meter({ used, limit, label, sub, overLabel = 'Over the limit', a
   const ratio = limit > 0 ? used / limit : 0;
   const over = used > limit;
   const near = !over && ratio >= 0.9;
+  const whole = (n: number) => money(n, { decimals: 0 });
+  const value = useMeterValue(used, limit, `${atLeast ? 'at least ' : ''}${whole(used)} of ${whole(limit)}${over ? `, ${overLabel.toLowerCase()} by ${whole(used - limit)}` : ''}`);
   return (
     <div>
       <div className="mb-1.5 flex items-baseline justify-between gap-3">
@@ -323,7 +337,7 @@ export function Meter({ used, limit, label, sub, overLabel = 'Over the limit', a
           <PublicFigure className="tabular-nums">{money(limit, { decimals: 0 })}</PublicFigure>
         </span>
       </div>
-      <div className="h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--seq-1)' }} role="meter" aria-valuemin={0} aria-valuemax={limit} aria-valuenow={used} aria-label={typeof label === 'string' ? label : undefined}>
+      <div className="h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--seq-1)' }} role="meter" {...value} aria-label={typeof label === 'string' ? label : undefined}>
         <div className="h-full rounded-full" style={{ width: `${Math.min(100, ratio * 100)}%`, background: over ? 'var(--bad)' : near ? 'var(--serious)' : 'var(--seq-5)' }} />
       </div>
       <div className="mt-1 flex items-baseline justify-between gap-3 text-xs text-ink-3">
@@ -362,6 +376,8 @@ export function Meter({ used, limit, label, sub, overLabel = 'Over the limit', a
  */
 export function BudgetMeter({ spent, budget, expected, status, label, sub }: { spent: number; budget: number; expected: number | null; status: 'over' | 'pace' | 'near' | 'ok'; label: ReactNode; sub?: ReactNode }) {
   const ratio = budget > 0 ? spent / budget : 0;
+  const whole = (n: number) => money(n, { decimals: 0 });
+  const value = useMeterValue(spent, budget, `${whole(spent)} of ${whole(budget)}${spent > budget ? `, over by ${whole(spent - budget)}` : ''}`);
   const fill = status === 'over' ? 'var(--bad)' : status === 'pace' || status === 'near' ? 'var(--serious)' : 'var(--seq-5)';
   return (
     <div>
@@ -371,7 +387,7 @@ export function BudgetMeter({ spent, budget, expected, status, label, sub }: { s
           <span className="sensitive tabular-nums font-semibold text-ink">{money(spent, { decimals: 0 })}</span> of <span className="sensitive tabular-nums">{money(budget, { decimals: 0 })}</span>
         </span>
       </div>
-      <div className="relative h-2.5 rounded-full" style={{ background: 'var(--seq-1)' }} role="meter" aria-valuemin={0} aria-valuemax={budget} aria-valuenow={spent} aria-label={typeof label === 'string' ? label : undefined}>
+      <div className="relative h-2.5 rounded-full" style={{ background: 'var(--seq-1)' }} role="meter" {...value} aria-label={typeof label === 'string' ? label : undefined}>
         <div className="h-full rounded-full" style={{ width: `${Math.min(100, ratio * 100)}%`, background: fill }} />
         {expected !== null && expected > 0 && expected < 1 && <div className="absolute -top-0.5 -bottom-0.5 w-0.5 rounded-full bg-ink-2" style={{ left: `calc(${expected * 100}% - 1px)` }} title="Usual by now" aria-hidden />}
       </div>

@@ -617,7 +617,7 @@ export function CorporationTaxTab({ companyId }: { companyId: string }) {
     <div className="flex flex-col gap-5">
       <StaleNote query={q} />
       <div className="no-print flex flex-wrap items-end gap-3">
-        <Field label="Corporation Tax period">
+        <Field label="Corporation Tax period" className="max-w-full min-w-0">
           <Select value={shown ?? ''} onChange={(e) => setPeriod(e.target.value)} aria-label="Corporation Tax period" className="w-80 max-w-full">
             {[...view.periods].reverse().map((p) => (
               <option key={p.end} value={p.end}>

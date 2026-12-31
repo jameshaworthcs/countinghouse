@@ -379,8 +379,10 @@ function modelRow(input: SalaryDividendInput, startYear: number, salaryPounds: n
   const pt = toMinor(limits.primaryThreshold);
   const uel = toMinor(limits.upperEarningsLimit);
   const employeeNi = ni(Math.min(salary, uel) - pt, employee.mainRate) + ni(salary - uel, employee.upperRate);
-  const plans = input.studentLoanPlan ? { plans: [input.studentLoanPlan], deductedByEmployers: 0 } : undefined;
-  const personal = (employment: number, dividends: number) => computeTax({ ty, scottish: input.scottish, nonSavings: { employment: fromMinor(employment), other: input.otherPersonalIncome }, savings: 0, dividends: fromMinor(dividends), ...(plans ? { studentLoan: plans } : {}) });
+  // To the loan your other income is earned, as pay and pensions are; only the dividend is not (FORMULAS.md §20).
+  const other = toMinor(input.otherPersonalIncome);
+  const loan = (employment: number, dividends: number) => (input.studentLoanPlan ? { studentLoan: { plans: [input.studentLoanPlan], deductedByEmployers: 0, earned: fromMinor(employment + other), unearned: fromMinor(dividends) } } : {});
+  const personal = (employment: number, dividends: number) => computeTax({ ty, scottish: input.scottish, nonSavings: { employment: fromMinor(employment), other: input.otherPersonalIncome }, savings: 0, dividends: fromMinor(dividends), ...loan(employment, dividends) });
   const [withBoth, without] = [personal(salary, dividend), personal(0, 0)];
   const incomeTax = toMinor(withBoth.incomeTaxDue) - toMinor(without.incomeTaxDue);
   const studentLoan = toMinor(withBoth.studentLoan?.due ?? 0) - toMinor(without.studentLoan?.due ?? 0);
@@ -456,7 +458,7 @@ export function salaryDividendModel(input: SalaryDividendInput): SalaryDividendM
       `The company’s accounting period is the financial year from 1 April ${ty.startYear}, its profit all trading profit, and it is not a close investment-holding company.`,
       'You are a director for the whole tax year, on category A, paid in it; you have no benefits, and no reliefs or Child Benefit.',
       'Your other income is taxed as pay or a pension would be, before the dividends; the tax shown is what the salary and dividend add to it.',
-      ...(input.studentLoanPlan ? ['A student loan is worked out as Self Assessment does: dividends count in full once income that is not earned is over £2,000. A repayment is not a tax, so it is in your take-home and not in the rate.'] : []),
+      ...(input.studentLoanPlan ? ['A student loan is worked out as Self Assessment does: your salary and other income count as earned, and dividends count in full once they are over £2,000. A repayment is not a tax, so it is in your take-home and not in the rate.'] : []),
       ...(input.employmentAllowanceEligible ? [`The Employment Allowance is set against this salary first, up to £${employer.employmentAllowance.toLocaleString('en-GB')}. A company cannot claim it when its only director is its only employee paid above the secondary threshold${employer.allowanceLiabilityLimit ? `, or when its employer’s National Insurance was £${employer.allowanceLiabilityLimit.toLocaleString('en-GB')} or more the year before` : ''}.`] : []),
       ...(input.scottish && ty.startYear > SCOTTISH_BANDS_THROUGH ? [`Scotland has not set its income tax bands for ${ty.label} here yet: ${taxYear(SCOTTISH_BANDS_THROUGH).label}’s are used, until the Scottish Budget confirms them.`] : []),
       'Not looked at: State Pension years (a salary below the lower earnings limit earns none), the minimum wage for a director with a contract of employment, and whether the company has the reserves on the day (Companies Act 2006 s830).',
