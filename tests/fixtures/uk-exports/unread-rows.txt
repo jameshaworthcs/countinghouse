@@ -1,0 +1,18 @@
+From: 01/09/2026 to 30/09/2026
+
+Account: XXXX XXXX XXXX 1234
+
+Date: 03/09/2026
+Description: EXAMPLE CAFE REFUND
+Amount: 10.00
+Balance: 100.00
+
+Date: 02/09/2026
+Description: EXAMPLE GROCER
+Amount: twenty
+Balance: 90.00
+
+Date: 01/09/2026
+Description: EXAMPLE CAFE
+Amount: -10.00
+Balance: 110.00

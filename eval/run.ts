@@ -3,6 +3,7 @@
 //   npm run eval                          every case, with the app's extraction settings
 //   npm run eval -- --only pdf-amex-card,png-revolut-fx
 //   npm run eval -- --tag fx              cases with a tag
+//   npm run eval -- --set uk-documents    the UK documents of uk-documents.ts, a set of its own, in place of the 40
 //   npm run eval -- --render              write the documents to eval/.out/docs and stop
 //   npm run eval -- --model sonnet --effort medium --concurrency 3 --label note
 //   npm run eval -- --everything --only png-payslip-scan,pdf-p60,pdf-barclaycard,pdf-marcus-savings   the reader that reads everything (extract-14)
@@ -37,6 +38,7 @@ import { isInferenceAlias, type TaskEngine } from '../src/shared/tasks';
 import { buildCases, EVAL_ACCOUNTS, type EvalCase } from './cases';
 import { renderPdf, renderPng, renderScan } from './render';
 import { scoreCase, type CaseScore, type Tally } from './score';
+import { buildUkCases, UK_ACCOUNTS } from './uk-documents';
 
 const argv = process.argv.slice(2);
 const arg = (name: string) => {
@@ -45,6 +47,16 @@ const arg = (name: string) => {
 };
 const OUT = path.join(PROJECT_ROOT, 'eval', '.out');
 const RESULTS = path.join(PROJECT_ROOT, 'eval', 'results');
+
+/** The sets of documents: a run is of one, and its results say which when it is not the first. */
+const SETS: Record<string, { cases: () => EvalCase[]; accounts: typeof EVAL_ACCOUNTS }> = {
+  documents: { cases: buildCases, accounts: EVAL_ACCOUNTS },
+  'uk-documents': { cases: buildUkCases, accounts: [...EVAL_ACCOUNTS, ...UK_ACCOUNTS] },
+};
+const setName = arg('set') ?? 'documents';
+const chosen = Object.hasOwn(SETS, setName) ? SETS[setName]! : undefined;
+if (!chosen) throw new Error(`No set of documents called ${setName}: ${Object.keys(SETS).join(', ')}`);
+const { accounts: ACCOUNTS } = chosen;
 
 async function renderAll(cases: EvalCase[]): Promise<Map<string, Buffer>> {
   const files = new Map<string, Buffer>();
@@ -125,11 +137,11 @@ async function runGroup(cases: EvalCase[], files: Map<string, Buffer>, opts: Run
   const out: CaseResult[] = [];
   try {
     await store.setCategories(defaultCategories());
-    for (const a of EVAL_ACCOUNTS) {
+    for (const a of ACCOUNTS) {
       if (!store.institution(a.institutionId)) await store.upsertInstitution({ id: a.institutionId, name: a.institutionId.replace(/-/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase()), kind: 'bank' });
     }
     const stamp = new Date().toISOString();
-    await store.setAccounts(EVAL_ACCOUNTS.map((a) => ({ id: a.id, name: a.name, type: a.type, institutionId: a.institutionId, currency: 'GBP', status: 'open', aliases: [], includeInNetWorth: true, createdAt: stamp, updatedAt: stamp, ...(a.last4 ? { last4: a.last4 } : {}) })));
+    await store.setAccounts(ACCOUNTS.map((a) => ({ id: a.id, name: a.name, type: a.type, institutionId: a.institutionId, currency: 'GBP', status: 'open', aliases: [], includeInNetWorth: true, createdAt: stamp, updatedAt: stamp, ...(a.last4 ? { last4: a.last4 } : {}) })));
     await store.setSettings({
       ...store.settings,
       extraction: { ...store.settings.extraction, readEverything: opts.everything },
@@ -200,7 +212,7 @@ async function main() {
   loadDotEnv();
   const only = arg('only')?.split(',');
   const tag = arg('tag');
-  let cases = buildCases();
+  let cases = chosen!.cases();
   if (only || tag) {
     const wanted = cases.filter((c) => only?.includes(c.id) || (tag && c.tags.includes(tag)));
     // A later case in a group needs the earlier ones in its store.
@@ -265,6 +277,7 @@ async function main() {
   const summary = {
     ranAt: new Date().toISOString(),
     promptVersion: promptVersion(opts.everything),
+    ...(setName === 'documents' ? {} : { set: setName }),
     label: arg('label') ?? null,
     engine: opts.engine ?? 'app default',
     model: opts.model ?? 'app default',
@@ -292,7 +305,7 @@ async function main() {
     for (const e of r.score.errors.slice(0, 8)) console.log(`  - ${e}`);
   }
   if (!existsSync(RESULTS)) await mkdir(RESULTS, { recursive: true });
-  const file = path.join(RESULTS, `${summary.ranAt.slice(0, 16).replace(/[:T]/g, '-')}_${summary.promptVersion}${summary.label ? `_${summary.label}` : ''}.json`);
+  const file = path.join(RESULTS, `${summary.ranAt.slice(0, 16).replace(/[:T]/g, '-')}_${summary.promptVersion}${setName === 'documents' ? '' : `_${setName}`}${summary.label ? `_${summary.label}` : ''}.json`);
   // The summary readable, then one line per case: small, and diffs between runs stay legible.
   await writeFile(file, `{"summary": ${JSON.stringify(summary, null, 1)},\n"results": [\n${results.map((r) => JSON.stringify(r)).join(',\n')}\n]}\n`);
   console.log(`\nResults in ${path.relative(PROJECT_ROOT, file)}`);

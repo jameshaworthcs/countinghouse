@@ -26,6 +26,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      # pdftotext and pdfimages: without them every test that reads a real PDF is skipped.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends poppler-utils
       - run: npm run check
       - name: Leak guard (patterns)
         run: |

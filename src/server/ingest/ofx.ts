@@ -166,7 +166,8 @@ function joinDesc(a?: string, b?: string): string {
   return `${x} · ${y}`;
 }
 
-export function parseOfx(text: string): Extraction {
+/** `left`: takes the transactions left out as they could not be read, in words. */
+export function parseOfx(text: string, left: string[] = []): Extraction {
   const tree = parseOfxTree(text);
   const org = val(tree, 'ORG') ?? null;
   const statements = [...findAll(tree, 'STMTRS'), ...findAll(tree, 'CCSTMTRS')];
@@ -184,12 +185,14 @@ export function parseOfx(text: string): Extraction {
     findAll(list ?? st, 'STMTTRN').forEach((t, i) => {
       if (t.unfinished) {
         notes.push(`Transaction ${i + 1} has an unfinished opening tag; skipped`);
+        left.push(`transaction ${i + 1}`);
         return;
       }
       const date = parseFlexibleDate(val(t, 'DTPOSTED') ?? val(t, 'DTUSER'), 'YMD');
       const amount = ofxAmount(val(t, 'TRNAMT'));
       if (!date || amount === null) {
         notes.push(`Transaction ${i + 1} has no readable date or amount; skipped`);
+        left.push(`transaction ${i + 1}`);
         return;
       }
       const name = val(t, 'NAME') ?? val(find(t, 'PAYEE') ?? t, 'NAME');

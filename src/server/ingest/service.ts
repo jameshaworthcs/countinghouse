@@ -146,6 +146,9 @@ export interface Outcomes {
 export type CommitReadyResult = Outcomes & { committed: string[]; dismissed: string[] };
 export type DismissNothingNewResult = Outcomes & { dismissed: string[] };
 
+/** What is said of the rows a reader on this machine left out as it could not read them: a warning, so the import waits for you. */
+const notHere = (rows: readonly string[]): string[] => (rows.length ? [`${rows.length === 1 ? 'A row is' : `${rows.length} rows are`} not here, as ${rows.length === 1 ? 'it' : 'they'} could not be read (${rows.slice(0, 10).join('; ')}${rows.length > 10 ? `; and ${rows.length - 10} more` : ''}): check the file.`] : []);
+
 const CARD_STYLE_WARNING = 'The amounts were read card style, money out positive: the file is for a credit card, and its purchases and payments only have the right signs that way round.';
 
 /** Screenshots uploaded within this long of each other were uploaded together. */
@@ -833,7 +836,7 @@ export class ImportService extends EventEmitter {
         const own = trades ?? contributions;
         // Rows of those it left out as they could not be read: they hold it back too.
         const unread = trades ? left.trades : holdings ? left.holdings : contributions ? left.contributions : [];
-        if (unread.length) damage.push(`${unread.length === 1 ? 'A row is' : `${unread.length} rows are`} not here, as ${unread.length === 1 ? 'it' : 'they'} could not be read (${unread.slice(0, 10).join('; ')}): check the file.`);
+        damage.push(...notHere(unread));
         if (holdings) {
           result = { extraction: holdings, warnings: damage, durationMs: msSince(started) };
           detail = 'holdings export';
@@ -888,17 +891,23 @@ export class ImportService extends EventEmitter {
         }
       } else if (kind === 'ofx') {
         const { text, note } = decodeTextFile(bytes);
-        result = { extraction: parseOfx(text), warnings: note ? [note] : [], durationMs: msSince(started) };
+        const left: string[] = [];
+        const extraction = parseOfx(text, left);
+        result = { extraction, warnings: [...(note ? [note] : []), ...notHere(left)], durationMs: msSince(started) };
         engine = 'ofx';
         engineVersion = OFX_ENGINE_VERSION;
       } else if (kind === 'qif') {
         const { text, note } = decodeTextFile(bytes);
-        result = { extraction: parseQif(text), warnings: note ? [note] : [], durationMs: msSince(started) };
+        const left: string[] = [];
+        const extraction = parseQif(text, left);
+        result = { extraction, warnings: [...(note ? [note] : []), ...notHere(left)], durationMs: msSince(started) };
         engine = 'qif';
         engineVersion = QIF_ENGINE_VERSION;
       } else if (kind === 'santander-txt') {
         const { text, note } = decodeTextFile(bytes);
-        result = { extraction: parseSantanderTxt(text), warnings: note ? [note] : [], durationMs: msSince(started) };
+        const left: string[] = [];
+        const extraction = parseSantanderTxt(text, left);
+        result = { extraction, warnings: [...(note ? [note] : []), ...notHere(left)], durationMs: msSince(started) };
         engine = 'santander-txt';
         engineVersion = SANTANDER_ENGINE_VERSION;
       } else if (kind === 'pdf' && !askedForEngine(opts) && (local = await readTextPdf(this.work.filePath(record.document)))) {

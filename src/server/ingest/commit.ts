@@ -11,7 +11,7 @@ import { diffDays } from '../../shared/dates';
 import { parseTaxYear, taxYearOf } from '../../shared/uk';
 import { detailToAdd, fillIn, seenInEntry, stillAdds } from '../../shared/detail';
 import { sameTerms, termsOfReading } from '../../shared/terms';
-import type { Account, Agreement, BalanceSnapshot, DetailField, Draft, DraftSection, Employment, Extraction, Figure, HmrcRecord, Holding, HoldingsSnapshot, ImportRecord, Institution, PayslipRecord, Terms, Transaction } from '../../shared/schema';
+import type { Account, Agreement, BalanceSnapshot, DetailField, Draft, DraftFigure, DraftSection, Employment, Extraction, Figure, HmrcRecord, Holding, HoldingsSnapshot, ImportRecord, Institution, PayslipRecord, Terms, Transaction } from '../../shared/schema';
 import { AccountSchema, AgreementSchema, BalanceSnapshotSchema, DraftSchema, EmploymentSchema, FigureSchema, HmrcRecordSchema, HoldingsSnapshotSchema, PayslipRecordSchema, TermsSchema, TransactionSchema } from '../../shared/schema';
 import { learn, learnFromPayslip, matchEmployment } from '../employments';
 import { scheduledPatches } from '../analytics/agreements';
@@ -526,10 +526,19 @@ async function recordDraft(store: Store, input: CommitInput, hold: Set<string>):
     const section = draft.sections.find((x) => x.target.mode === 'new' && x.target.account.id === id);
     return (section ? resolved.get(section.key)?.id : undefined) ?? id;
   };
+  // Lines alike in what an id is made of (a year's quarterly dividends of one amount, two months' equal pay) are
+  // figures of their own: each after the first has its number in its id, the same on a retry.
+  const alike = new Map<string, number>();
+  const idOf = (f: DraftFigure): string => {
+    const make = (n: number) => figureId(f.kind, f.amount, f.taxYear ?? f.periodEnd ?? '', f.payer ?? '', f.label, n > 1 ? `${record.id}|${n}` : record.id);
+    const n = (alike.get(make(1)) ?? 0) + 1;
+    alike.set(make(1), n);
+    return make(n);
+  };
   const figures: Figure[] = draft.figures
     .filter((f) => f.include)
     .map((f) => ({
-      id: figureId(f.kind, f.amount, f.taxYear ?? f.periodEnd ?? '', f.payer ?? '', f.label, record.id),
+      id: idOf(f),
       kind: f.kind,
       label: f.label,
       amount: f.amount,

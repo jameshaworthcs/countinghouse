@@ -13,6 +13,7 @@ imitate layouts, not any bank's branding.
 npm run eval                                  # every case; PDFs and screenshots go to Claude
 npm run eval -- --only pdf-amex-card          # some cases (comma-separated)
 npm run eval -- --tag card-signs              # cases with a tag
+npm run eval -- --set uk-documents            # the second set, in place of the first
 npm run eval -- --render                      # write the documents to eval/.out/docs and stop
 npm run eval -- --model sonnet --effort medium --concurrency 3 --label try-sonnet
 npm run eval -- --verify-model off            # the reading model alone, without the check
@@ -23,6 +24,26 @@ By default a run uses the app's own settings: Sonnet reads, and Opus checks anyt
 document's arithmetic cannot confirm (docs/INGESTION.md). Each case records how it was checked.
 A local run (`--engine inference`) reads and checks every document locally, NS&I's too (which the
 app sends to Claude), and stops at once if a document is read by Claude: it must cost $0.
+
+## The two sets
+
+| Set | Documents | Run it |
+|---|---|---|
+| `documents` (`cases.ts`) | the first set, which every published result is of | `npm run eval` |
+| `uk-documents` (`uk-documents.ts`) | UK tax, pension and foreign-currency documents, and statements that cover the same days | `npm run eval -- --set uk-documents` |
+
+A run is of one set, so a score on one never changes what a score on the other means. The published 99.3% is of the
+40 documents the first set had then; it has grown since, and all 40 are still in it. A run of the second says so in
+its summary (`set`) and its file's name. No model has been run on it yet.
+
+The second set has a consolidated tax voucher over three pages (interest, UK and foreign dividends, tax withheld,
+equalisation), a P11D with three benefits, a P60, a P45, an SA302, a SIPP's statement with relief at source, a
+broker's cash in dollars and euros, and four quarterly savings statements followed by the year's.
+
+Each is written once, as the lines of its pages with the reading a right reader gives. `tests/uk-documents.test.ts`
+takes the same documents from upload to what is recorded, with no model: the P60, P45 and SA302 are read by rule,
+and the rest are given that reading. `tests/uk-exports.test.ts` does the same for awkward CSV, OFX, QIF and Santander
+exports (`tests/fixtures/uk-exports/`). Both run in `npm run check`.
 
 ## What it runs
 

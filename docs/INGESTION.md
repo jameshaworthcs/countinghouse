@@ -65,7 +65,7 @@ Other actions keep the printed sign. In ordinary bank accounts the cheque number
 
 ### What a CSV says as a whole
 
-`src/server/ingest/csv.ts` (`csv-7`) settles five things from the whole file, never row by row:
+`src/server/ingest/csv.ts` (`csv-8`) settles seven things from the whole file, never row by row:
 
 - **Which way round it is** (`src/server/ingest/order.ts`). Newest first or oldest first is told from
   its first and last days. Rows of one day, and a file of only one, go by which order makes each
@@ -106,6 +106,17 @@ Other actions keep the printed sign. In ordinary bank accounts the cheque number
   negative credit is a payment to it). When that is not what the saved column says, a warning holds the
   import back for you to look, and the columns are there to apply as you saved them. A payment to a card
   uploaded with no account is held the same way, and stays held once you choose the card.
+- **How it prints money out and money in with a column each** (`sidesPrinted`). Most files print both without a sign,
+  and some put a minus on every payment out. An amount against its column's own way is a reversal: `-12.00` under
+  "Debit Amount" beside debits with no minus is £12 back. A column is printed the way most of its amounts are,
+  unless the running balances follow only when read the other way. With no money in the other column, balances fit
+  every sign turned round just as well (money owed for money held), so they settle nothing, whatever the kind of
+  account. A column with both kinds of amount that the balances do not settle is a warning, which holds the import
+  back. On an account known to be of your money, balances held that agree with most of the column settle it. An amount marked DR or CR says itself which way it went: `50.00 DR` and `-50.00 DR` are £50 out.
+- **Which rows have moved no money.** In a layout with no rule of its own for it (Revolut's and Tide's have one), a
+  "Status" or "State" column (each is looked at, as a "State" can be a place) that says a row is pending, processing, uncleared, declined, rejected, failed, cancelled,
+  reverted, void or expired leaves it out, and a note says how many. A refund listed as pending and again as posted
+  is one refund. Any other word there leaves nothing out.
 - **How many currencies it has.** A row's currency is its currency column's (a code, a sign or a name:
   "USD", "US$", "US Dollar"), else the mark on its amounts, else the one their headings give ("Amount
   (GBP)", "Amount in USD"). "C$" and "A$" are Canadian and Australian dollars. A "$" or "¥" alone is the
@@ -128,7 +139,7 @@ is never in "Commit all ready": malformed quotes (rows read without them, and ro
 read at all, each counted), a row with more values than there are columns, mixed date orders,
 characters that are not valid text, and **any row left out as its date or amount could not be read**, named by
 its row and what it has there. That goes for every list read from a CSV (holdings, fund trades and contributions
-too). A total or a balance under the rows ("Total", "Closing balance": the whole of a cell, as "TOTAL FITNESS" is a
+too, and for an OFX, QIF or Santander text file). A total or a balance under the rows ("Total", "Closing balance": the whole of a cell, as "TOTAL FITNESS" is a
 shop), a line of words, and a card payment not cleared yet (it has the day
 it was made and no other) are not payments left out.
 
@@ -1380,6 +1391,11 @@ the page shows it, and committing that is your answer. Nothing committed changes
   - A draft you edited still proposes the job as new. When it is committed, a job set up since with
     the id it proposes, which this employer is (and no other PAYE reference says otherwise), is
     that job: it is not set up twice.
+- **Tax figures that are alike.** Every figure ticked on the draft is recorded, however like another on the same
+  document: two payslips of equal pay, a year's equal quarterly dividends, one amount of interest on each of two
+  accounts. Two the same in every way are recorded too, but hold the import back, as one line can be read twice. A
+  figure is a copy of one recorded from another document of the same kind when its kind, amount, currency, year,
+  period and payer are the same, unless the two are of different accounts.
 - **One new account, not two** (`reuseNewAccounts` in `commit.ts`). Two statements of a new account
   wait together, and each proposes it. When the second is committed, an account set up since it was
   uploaded with the same provider, kind, currency and last digits is that account: its rows are
