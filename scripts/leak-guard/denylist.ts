@@ -10,7 +10,7 @@ import path from 'node:path';
 import { tokenKey } from './text.ts';
 
 /** Bump when the build changes what it collects, so caches are rebuilt. */
-const BUILDER_VERSION = 21;
+const BUILDER_VERSION = 22;
 
 export interface Denylist {
   version: number;
@@ -235,7 +235,7 @@ const MONEY_KEYS = new Set(
     // Money set aside (earmarks.json): what a pot opened with, what was checked, and a rule's most.
     'opening setAside spendable upTo ' +
     // Capital gains records (cgt.json).
-    'allowableCostGbp amountGbp proceedsGbp feesGbp'
+    'allowableCostGbp amountGbp proceedsGbp feesGbp valueAfterGbp newValueGbp keptValueGbp cashGbp'
   ).split(/\s+/),
 );
 

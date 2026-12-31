@@ -3420,10 +3420,12 @@ export interface CgtRateView {
   rateDate?: string;
 }
 
-/** A recorded trade, or a sale you gave (`yours`), in pounds and your share of a joint account's. */
+/** A recorded trade, or a sale or other record you gave (`yours`), in pounds and your share of a joint account's. */
 export interface CgtTradeView {
   id: string;
   yours?: true;
+  /** What a record of yours is, when it is no sale: money paid for shares you kept or exchanged, or a transfer from your partner. */
+  record?: 'return_of_capital' | 'share_exchange' | 'spouse_transfer_in';
   accountId?: string;
   accountName?: string;
   date: string;
@@ -3486,6 +3488,30 @@ export interface CgtDisposalView {
   incomplete: boolean;
   problems: CgtProblemView[];
   sales: CgtTradeView[];
+  /** No share was sold (`units` is 0): it is money a company paid back, or paid beside new shares in a takeover. */
+  cash?: import('./cgt').CgtDisposal['cash'];
+}
+
+/** What something other than a trade did to your pools, and what it was worked out to be (docs/FORMULAS.md §24, "Corporate actions"). */
+export interface CgtActionView {
+  id: string;
+  kind: 'stock_split' | 'return_of_capital' | 'equalisation' | 'share_exchange' | 'demerger' | 'spouse_transfer_in' | 'spouse_transfer_out';
+  date: string;
+  /** `yours`: a record you gave. `statement`: a platform's own rows. */
+  from: 'yours' | 'statement';
+  key: string;
+  name: string;
+  /** Each pool it changed, before and after it. A cost not known is null. */
+  pools: { key: string; name: string; isin?: string; unitsBefore: number; unitsAfter: number; costBefore: number | null; costAfter: number | null }[];
+  /** A split's new shares for old. */
+  ratio?: { to: number; from: number };
+  /** Units that came, or that went to your partner. */
+  units?: number;
+  /** Money that came, what was done with it, what of the cost went with it, and the gain when that is a disposal. */
+  cash?: { amount: number; treatment: import('./cgt').CgtCashTreatment; cost: number | null; gain: number | null };
+  /** What went with the shares: to the new ones, or to your partner, whose cost it is. */
+  costCarried?: number | null;
+  problems: CgtProblemView[];
 }
 
 export interface CgtPoolView {
@@ -3497,7 +3523,7 @@ export interface CgtPoolView {
   allowableCost: number | null;
   problems: CgtProblemView[];
   /** A cost not known is null, never 0. A pool with nothing left in it has a cost of 0 after. */
-  changes: { date: string; kind: import('./cgt').CgtPoolChange['kind']; units: number; cost: number | null; unitsAfter: number; costAfter: number | null; trades?: CgtTradeView[] }[];
+  changes: { date: string; kind: import('./cgt').CgtPoolChange['kind']; units: number; cost: number | null; unitsAfter: number; costAfter: number | null; trades?: CgtTradeView[]; /** The other share of an exchange or a demerger. */ other?: string }[];
 }
 
 /** A holding against what is left of this tax year's exempt amount: arithmetic on your records, not advice. */
@@ -3565,6 +3591,8 @@ export interface CgtResponse {
   boxes: { box: string; label: string; value: number | null; check?: string }[];
   disposals: CgtDisposalView[];
   pools: CgtPoolView[];
+  /** Splits, takeovers, demergers, capital paid back and transfers between spouses in the year. */
+  corporateActions: CgtActionView[];
   /** What stops the year being complete. */
   problems: CgtProblemView[];
   /** A platform's figures left out as copies of another, each in words: for you to know of, and nothing to settle. */

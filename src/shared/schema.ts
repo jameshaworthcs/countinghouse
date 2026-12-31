@@ -2058,6 +2058,9 @@ const CgtInstrument = {
   name: z.string().trim().min(1).max(300).optional(),
 };
 const CgtNote = { note: z.string().trim().max(500).optional() };
+const CgtMoneyOver0 = CgtMoneySchema.refine((v) => v > 0, { message: 'More than nothing' });
+/** The shares that came in the place of a holding's, or beside them: as `CgtInstrument` has the holding. */
+const CgtNewInstrument = { newInstrumentKey: CgtInstrument.instrumentKey, newIsin: CgtInstrument.isin, newName: CgtInstrument.name };
 const cgtKinds = [
   /** Shares held before your records start: they seed the pool at the start of `asOf`. */
   z.object({
@@ -2095,6 +2098,18 @@ const cgtKinds = [
   z.object({ kind: z.literal('confirmed_holding'), ...CgtInstrument, date: ISODateSchema, accountId: SlugSchema, units: z.number().nonnegative().max(1e12), ...CgtNote }),
   /** A tax year's allowable loss that you told HMRC of and had not used by the end of it. */
   z.object({ kind: z.literal('prior_loss'), taxYear: z.string().refine((y) => parseTaxYear(y)?.label === y, 'A tax year such as 2024/25'), amountGbp: CgtMoneySchema.refine((v) => v > 0, { message: 'More than nothing' }), ...CgtNote }),
+  /** Capital a company paid back, which is not income (TCGA 1992 s122): off the cost when small, else a part disposal by `valueAfterGbp`, what the holding was worth just after. `date` is the day the shares were first priced without it. */
+  z.object({ kind: z.literal('return_of_capital'), ...CgtInstrument, date: ISODateSchema, amountGbp: CgtMoneyOver0, valueAfterGbp: CgtMoneySchema.optional(), ...CgtNote }),
+  /** A fund's equalisation: part of the price of units just bought, paid back with their first distribution. Not income, and off their cost (CG57705). */
+  z.object({ kind: z.literal('equalisation'), ...CgtInstrument, date: ISODateSchema, amountGbp: CgtMoneyOver0, ...CgtNote }),
+  /** A takeover or other reorganisation: all of the holding given for `units` of the new one at the end of `date`, with its cost (TCGA 1992 ss127 and 135). `cashGbp`, with what the new shares were worth (`newValueGbp`), is money that came too. */
+  z.object({ kind: z.literal('share_exchange'), ...CgtInstrument, date: ISODateSchema, ...CgtNewInstrument, units: z.number().positive().max(1e12), newValueGbp: CgtMoneyOver0.optional(), cashGbp: CgtMoneyOver0.optional(), ...CgtNote }),
+  /** Shares of another company given beside the holding, from the start of `date`: its cost is shared by what each was worth on the first day both had a price (TCGA 1992 ss130 and 192). */
+  z.object({ kind: z.literal('demerger'), ...CgtInstrument, date: ISODateSchema, ...CgtNewInstrument, units: z.number().positive().max(1e12), newValueGbp: CgtMoneyOver0, keptValueGbp: CgtMoneyOver0, ...CgtNote }),
+  /** Shares given to you by your spouse or civil partner, at what they cost your partner (TCGA 1992 s58): bought that day, for that. */
+  z.object({ kind: z.literal('spouse_transfer_in'), ...CgtInstrument, date: ISODateSchema, units: z.number().positive().max(1e12), allowableCostGbp: CgtMoneySchema, ...CgtNote }),
+  /** Shares you gave to your spouse or civil partner: matched as a sale is, for what they cost, with no gain and no loss (TCGA 1992 s58). */
+  z.object({ kind: z.literal('spouse_transfer_out'), ...CgtInstrument, date: ISODateSchema, units: z.number().positive().max(1e12), ...CgtNote }),
 ] as const;
 const cgtRecord = { id: z.string().regex(/^cga_[0-9a-f]{12}$/), createdAt: TimestampSchema, updatedAt: TimestampSchema };
 
@@ -2112,6 +2127,12 @@ export const CgtAdjustmentSchema = z.discriminatedUnion('kind', [
   z.object({ ...cgtRecord, ...cgtKinds[5].shape }),
   z.object({ ...cgtRecord, ...cgtKinds[6].shape }),
   z.object({ ...cgtRecord, ...cgtKinds[7].shape }),
+  z.object({ ...cgtRecord, ...cgtKinds[8].shape }),
+  z.object({ ...cgtRecord, ...cgtKinds[9].shape }),
+  z.object({ ...cgtRecord, ...cgtKinds[10].shape }),
+  z.object({ ...cgtRecord, ...cgtKinds[11].shape }),
+  z.object({ ...cgtRecord, ...cgtKinds[12].shape }),
+  z.object({ ...cgtRecord, ...cgtKinds[13].shape }),
 ]);
 export type CgtAdjustment = z.infer<typeof CgtAdjustmentSchema>;
 

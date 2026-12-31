@@ -4639,12 +4639,50 @@ no crypto account and not a company's. A trade's day is the day it was made (`tr
 2. 30 days: for each disposal, the earliest first, the purchases with `day < bought ≤ day + 30`, the earliest first, of what is
    left of each. Across a split of `to` for `from`, `u` sold are `u × to ÷ from` bought. A unit is matched once, and what is
    matched here never enters the pool;
-3. the pool. Each day in turn: splits (units × to ÷ from, cost unchanged); opening holdings; shares moved in at no known cost; purchases
-   not matched; income a fund kept (cost up, units unchanged); then what is left of the day's disposal, at
-   `part(pool cost, units, pool units)`.
+3. the pool. Each day in turn: splits (units × to ÷ from, cost unchanged); shares that came for others; opening holdings; shares
+   moved in at no known cost; what a demerger takes of the cost; capital paid back; purchases not matched; income a fund kept (cost up, units
+   unchanged); equalisation; what is left of the day's disposal, at `part(pool cost, units, pool units)`; then a takeover, which takes all of it.
 
 A sale you gave with a cost of its own is matched the same way, after the day's others, so its shares leave the pool with what they cost there;
 only its own gain rests on the cost you gave.
+
+**Corporate actions** (`matchAll`, `cashFromCost`). Nothing here is guessed from a price or a platform's words: each is a record of yours
+(`cgt.json`), but for splits, which platforms print too. `C` is the pool's cost, `M` money that came with no share sold.
+
+- **A split or a consolidation** (TCGA 1992 s127) changes the units and not `C`, and is no disposal. The new shares stand in the shoes of the old:
+  they are no purchase, so a sale in the 30 days before is not matched with them (HS285, Example 3), and one on either side of the split is
+  matched across it at its ratio. A bonus issue of 1 for 10 is a split of 11 for 10.
+- **A takeover or share exchange** (ss127 and 135) gives all of the old pool, after the day's sales of it, for `units` of the new share, which is there from the
+  start of that day. All in shares, the new pool gets `C`. HS285, Example 6: 5,000 at £6,000 for 25,000, beside 2,000 at £8,000, are 27,000 at £14,000.
+- **Money with it** (s128(3)) is small, or shares the cost: "Money for shares that were not sold", below, with what the new shares were worth as the rest.
+  The new pool gets what is left of `C`. HS285, Example 7: £80,000 and shares worth £240,000 for shares that cost £60,000 put
+  £60,000 × 80,000 ÷ 320,000 = £15,000 with the money, a gain of £65,000, and £45,000 with the new shares.
+- **A demerger** (ss129, 130 and 192), from the start of its day, takes `part(C, value of the new, value of the new + value of the old)` to the new shares' pool, by the values
+  on the first day both had a price. The units held do not change. HS285, Example 5: £2,425 over £8,000 and £650 is £2,242.77 and £182.23.
+- **Money for shares that were not sold** (s122): a return of capital, on what was held at the start of the day the shares were first priced without it.
+  With `R` what the rest was worth just after:
+  1. **small**, `M ≤ £3,000` or `M ≤ 5% × (M + R)` (`SMALL_CASH`): `C − M`, and no disposal (s122(2));
+  2. small, and more than `C`: `C` goes to £0, and `M − C` is a gain (s122(4), an election; HS285 works it so);
+  3. not small: a part disposal with `part(C, M, M + R)` of the cost (s42), whether or not `M` is over `C`: HMRC takes that election only for a small one
+     (CG57847). With no `R` its gain is not known, nor is any that rests on the pool after it.
+
+  You may choose a part disposal for a small one (CG57835). That is not worked out: give the figure on the return.
+- **Equalisation** (CG57705) is part of the price of units just bought, paid back: `C − M`, never a disposal and never income. It counts after the day's
+  purchases and before its sales. It never takes `C` under £0: more than that is to check. If the units it was paid on were matched with a sale
+  before them, it still comes off the pool.
+- **To or from a spouse or civil partner** (s58). Shares you give are matched as a sale is (ss105 and 106A), at just what those shares cost: no gain and no
+  loss. What they cost is said, for your partner's own records. With a sale the same day they are one disposal, and each has its part, by units, of every match. They are in no box,
+  no count and no limit on proceeds (TMA 1970 s8C(3)(b)). Shares you are given are a purchase that day at what they cost your partner, so a sale in the 30 days before is matched with them.
+
+Pounds are what you give, at the day's rate for a share in another currency. What was not known of the old shares' cost is not known of the new ones', and what was to check still is; the same
+goes for what the old shares' lists show missing. Shares given for others there are none of have a cost that is not known. A return of capital or a demerger while shares sold before
+it are bought back after it is to check: the pool that day has more than you held.
+
+A record stands for a platform's own row of the same thing within 7 days, which would else leave the holding not known (`corporate-action`); a transfer between spouses stands
+for a row that moved as many units for no money. **Each account's lists** ("Held against traded", below) have the new shares in place of the old, or beside them: all at the one account that had the old, or else
+by how many each had, to within a share, as each is paid the odd part of one in money.
+
+The Capital gains tab lists the year's (`corporateActions`), each with every pool it touched before and after and the rule, and a pool's own history has them for every year.
 
 `gain = net proceeds − the cost of every part`. The 1,500 shares of HMRC's Example 3 (HS284) cost £6,280: 700 sold for £3,360
 less £100 cost £6,280 × 700 ÷ 1,500 = £2,930.67, a gain of £329.33 (HMRC, in whole pounds: £329).
@@ -4662,7 +4700,8 @@ a currency with no rate is null. The year is not complete, with:
 | `missing-cost` | more sold than was bought. Every later sale of that share from the pool rests on the same gap, and earlier ones are to check, until a `whole` opening holding. Or shares moved in from where none are recorded |
 | `unknown-cost` | shares that came for no money, with no price |
 | `missing-rate` | no exchange rate at all |
-| `split-ratio`, `corporate-action` | the units after it are not known, until a split or a `whole` opening holding is given |
+| `split-ratio`, `corporate-action` | the units after it are not known, until the split, the takeover, the demerger or a `whole` opening holding is given |
+| `value-needed` | money over £3,000 came for shares that were not sold, and nothing says what the rest was worth |
 | `identity`, `unread-trade` | a code of two shares; a sale that does not say what or how many |
 
 Worked out, and to check:
@@ -4678,7 +4717,8 @@ Worked out, and to check:
 | `window-open` | the 30 days after a sale are not up, or some taxable account's records do not show them |
 | `split-not-recorded` | a split only a stored document shows, or an older export whose file is not there to look in |
 | `stated-cost` | the cost you gave for a sale is over £1 more than its shares cost by the rules: the rest would count again |
-| `cost-with-no-holding`, `unmatched-record` | income you gave on a day none was held; a record of yours of no share here |
+| `cost-with-no-holding`, `unmatched-record` | income, or capital paid back, you gave on a day none was held; a record of yours of no share here |
+| `corporate-action`, `over-cost` | a return of capital or a demerger between a sale and the shares bought back; equalisation of more than the units cost |
 | `platform-differs` | an account's trades and its platform's own figures are more than £1 apart |
 
 **Lists and the days they give** (`missingBefore`). A list says what was held on a day, and not at what time.
@@ -4770,7 +4810,9 @@ now = `min(loss, max(0, net so far − A))`. A sale of it in the last 30 days is
 back in a taxable account are matched with it. With a gain so far not known, nothing is said to be left. Days not covered yet, and sales whose 30 days are not up, are
 said beside it (`check`).
 
-**Tested** (`tests/cgt.test.ts`, `tests/cgt-sa108.test.ts`, `tests/company-scope.test.ts`): HMRC's examples (HS284, CG51560);
+**Tested** (`tests/cgt.test.ts`, `tests/cgt-reorganisations.test.ts`, `tests/cgt-corporate-actions.test.ts`, `tests/cgt-sa108.test.ts`, `tests/company-scope.test.ts`): HMRC's examples (HS284, HS285, CG51560);
+each corporate action and transfer alone and with others, and as properties over any history that each penny of cost is in one sale, one transfer, one sum paid back or one pool, and that a
+takeover one for one changes no gain;
 each rule and its order; splits, before, between and after a sale and what is bought back, in lots, and from a stored document; every
 unknown and every check; platforms' figures beside trades, account by account; lists held against trades (every list, each way a share can be named, moves,
 rounding) and, as a property over any trades of two accounts, that whole records leave nothing to check and any one sale taken out is said; ISAs, pensions and

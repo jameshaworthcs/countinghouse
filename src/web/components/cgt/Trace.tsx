@@ -45,7 +45,7 @@ function OpenRow({ name, code, span, cells, children, label }: { name: string; c
 }
 
 /** One line of a breakdown: words, then its figures under the same heads on every line. On a phone each figure has its head beside it. */
-function Line({ heads, figures, children, className }: { heads: string[]; figures: ReactNode[]; children: ReactNode; className?: string }) {
+export function Line({ heads, figures, children, className }: { heads: string[]; figures: ReactNode[]; children: ReactNode; className?: string }) {
   return (
     <li className={cn('grid grid-cols-2 gap-x-4 gap-y-1 py-2.5 sm:grid-cols-[minmax(0,1fr)_repeat(4,6.75rem)]', className)}>
       <div className="col-span-2 min-w-0 sm:col-span-1">{children}</div>
@@ -59,7 +59,7 @@ function Line({ heads, figures, children, className }: { heads: string[]; figure
   );
 }
 
-function Breakdown({ first, heads, children }: { first: string; heads: string[]; children: ReactNode }) {
+export function Breakdown({ first, heads, children }: { first: string; heads: string[]; children: ReactNode }) {
   return (
     <div className="text-[13px]">
       <div aria-hidden className="hidden grid-cols-[minmax(0,1fr)_repeat(4,6.75rem)] gap-x-4 border-b border-line pb-1.5 text-xs font-medium text-ink-3 sm:grid">
@@ -76,11 +76,18 @@ function Breakdown({ first, heads, children }: { first: string; heads: string[];
 }
 
 const Unknown = () => <span className="whitespace-nowrap text-ink-3">Not known</span>;
-const orUnknown = (v: number | null) => (v === null ? <Unknown /> : <Money value={v} />);
+export const orUnknown = (v: number | null) => (v === null ? <Unknown /> : <Money value={v} />);
+
+const YOURS: Record<NonNullable<CgtTradeView['record']> | 'sale', string> = {
+  sale: 'A sale you gave',
+  return_of_capital: 'Capital paid back, as you gave it',
+  share_exchange: 'Money from a takeover, as you gave it',
+  spouse_transfer_in: 'From your spouse or civil partner, at what they cost your partner',
+};
 
 /** A recorded trade in a line: where, when, how many, for what, with its charges and its exchange rate. */
 function TradeLine({ t }: { t: CgtTradeView }) {
-  const where = t.yours ? 'A sale you gave' : (t.accountName ?? 'An account');
+  const where = t.yours ? YOURS[t.record ?? 'sale'] : (t.accountName ?? 'An account');
   const charge = (label: string, v: number | null) => (v === null ? `, ${label} not known` : v > 0 && <>, {label} <Money value={v} /></>);
   return (
     <li className="[overflow-wrap:anywhere]">
@@ -91,7 +98,7 @@ function TradeLine({ t }: { t: CgtTradeView }) {
       ) : (
         where
       )}
-      , <Day date={t.date} />: <Units value={t.units} unit /> for {t.gross === null ? 'an amount not known' : <Money value={t.gross} />}
+      , <Day date={t.date} />: {t.units > 0 && <><Units value={t.units} unit /> for </>}{t.gross === null ? 'an amount not known' : <Money value={t.gross} />}
       {charge('fees', t.fees)}
       {charge('stamp duty', t.stampDuty)}
       {t.fx.source !== 'pounds' && <>; <FxRate fx={t.fx} /></>}
@@ -108,7 +115,7 @@ export const RULES: Record<CgtLegView['rule'], { label: string; what: string }> 
 const LEG_HEADS = ['Units', 'Proceeds, net', 'Cost', 'Gain or loss'];
 
 /** What a gain or a pool rests on that is wrong, beside its own working. */
-function Problems({ list }: { list: CgtProblemView[] }) {
+export function Problems({ list }: { list: CgtProblemView[] }) {
   if (!list.length) return null;
   return (
     <ul className="flex flex-col gap-1.5">
@@ -138,7 +145,7 @@ export function Matching({ d }: { d: CgtDisposalView }) {
           <Line key={i} heads={LEG_HEADS} figures={[<Units value={l.units} />, orUnknown(l.proceeds), orUnknown(l.allowableCost), orUnknown(l.gain)]}>
             <div className="font-medium text-ink">{RULES[l.rule].label}</div>
             <div className="text-xs text-ink-3">
-              {RULES[l.rule].what}
+              {d.cash ? 'The part of the pool’s cost that goes with the money' : RULES[l.rule].what}
               {l.pool && <>: <Units value={l.pool.units} unit /> held{l.pool.allowableCost === null ? ', at a cost not known' : <> for <Money value={l.pool.allowableCost} />, <PerUnit cost={l.pool.allowableCost} units={l.pool.units} /> each</>}</>}
               {l.acquiredOn && l.acquiredUnits !== undefined && l.acquiredUnits !== l.units && <>: <Units value={l.acquiredUnits} unit /> as they were counted then</>}
             </div>
@@ -159,7 +166,7 @@ export function Matching({ d }: { d: CgtDisposalView }) {
         )}
       </Breakdown>
       <div className="text-xs text-ink-3">
-        <div className="font-medium text-ink-2">{d.sales.length === 1 ? 'The sale' : 'The sales that day, taken as one'}</div>
+        <div className="font-medium text-ink-2">{d.cash ? 'What came, with no share sold' : d.sales.length === 1 ? 'The sale' : 'The sales that day, taken as one'}</div>
         <ul>
           {d.sales.map((t) => (
             <TradeLine key={t.id} t={t} />
@@ -209,8 +216,9 @@ export function DisposalsTable({ disposals, label }: { disposals: CgtDisposalVie
                 label={
                   <>
                     <div className="text-xs text-ink-3 sm:hidden">
-                      <Day date={d.date} /> · <Units value={d.units} unit /> · proceeds {orUnknown(d.grossProceeds)}
+                      <Day date={d.date} /> · {!d.cash && <><Units value={d.units} unit /> · </>}proceeds {orUnknown(d.grossProceeds)}
                     </div>
+                    {d.cash && <div className="text-xs text-ink-3">{d.cash === 'return' ? 'Capital paid back' : 'Money from a takeover'}</div>}
                     {d.incomplete ? (
                       <span className="inline-flex items-center gap-1 text-xs font-medium text-bad-ink">
                         <CircleAlert className="size-3.5" aria-hidden /> Not worked out
@@ -225,7 +233,7 @@ export function DisposalsTable({ disposals, label }: { disposals: CgtDisposalVie
                 cells={
                   <>
                     <td className={cn(td, 'hidden whitespace-nowrap sm:table-cell')}><Day date={d.date} /></td>
-                    <td className={cn(td, num, 'hidden sm:table-cell')}><Units value={d.units} /></td>
+                    <td className={cn(td, num, 'hidden sm:table-cell')}>{d.cash ? '—' : <Units value={d.units} />}</td>
                     <td className={cn(td, num, 'hidden sm:table-cell')}>{orUnknown(d.grossProceeds)}</td>
                     <td className={cn(td, num, 'hidden sm:table-cell')}>{orUnknown(d.allowableCost)}</td>
                     <td className={cn(td, num, 'hidden sm:table-cell')}>{orUnknown(d.disposalCosts)}</td>
@@ -251,7 +259,18 @@ const CHANGES: Record<CgtPoolView['changes'][number]['kind'], string> = {
   split: 'Split or consolidation',
   addition: 'Income the fund kept',
   disposal: 'Sold from the pool',
+  return: 'Capital paid back',
+  equalisation: 'Fund equalisation',
+  exchange: 'Takeover or share exchange',
+  demerger: 'Demerger',
+  transfer: 'Given to your spouse or civil partner',
 };
+/** What an exchange or a demerger did to this pool, with the other share it was with. */
+function withOther(c: CgtPoolView['changes'][number]): string {
+  if (!c.other) return CHANGES[c.kind];
+  if (c.kind === 'exchange') return c.units < 0 ? `Given for ${c.other}` : `Came for ${c.other}`;
+  return c.units > 0 ? `Split off from ${c.other}` : `Part of the cost went to ${c.other}`;
+}
 const POOL_HEADS = ['Units', 'Cost', 'Units after', 'Cost after'];
 
 /** What went in and out of a pool, in turn, and what it held after each. */
@@ -262,7 +281,7 @@ export function PoolHistory({ p }: { p: CgtPoolView }) {
       <Breakdown first="What changed it" heads={POOL_HEADS}>
         {p.changes.map((c, i) => (
           <Line key={i} heads={POOL_HEADS} figures={[<Units value={c.units} />, c.kind === 'split' ? '—' : orUnknown(c.cost), <Units value={c.unitsAfter} />, orUnknown(c.costAfter)]}>
-            <span className="text-ink">{CHANGES[c.kind]}</span> <Day date={c.date} className="text-ink-3" />
+            <span className="text-ink">{withOther(c)}</span> <Day date={c.date} className="text-ink-3" />
             {c.kind === 'purchase' && c.trades && c.trades.length > 0 && (
               <ul className="text-xs text-ink-3">
                 {c.trades.map((t) => (

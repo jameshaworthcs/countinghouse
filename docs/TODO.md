@@ -35,8 +35,13 @@ None.
   income rise with inflation before and after it starts; a scheme may cap that or not raise it at all. Resume when:
   the owner wants each scheme's rule kept on its account.
 
+- [ ] **CH-T18: small capital paid back cannot be taken as a part disposal.** HMRC may accept one (CG57835), which can use
+  up a year's exempt amount ([FORMULAS.md](FORMULAS.md) §24). It always comes off the cost here. Resume when: the owner has one.
+
 ## Recently completed
 
+- [x] 2026-12-30: takeovers, demergers, capital and equalisation paid back and transfers between spouses are worked out
+  from what the owner records, and shown with splits on the Capital gains tab ([FORMULAS.md](FORMULAS.md) §24).
 - [x] 2026-12-30: CH-T15, Self Assessment and Tax documents name overlapping rent, self-employment income,
   benefits in kind and Gift Aid figures to check, including annual statements issued later. Separate lines
   for the same period on one form count without a warning ([FORMULAS.md](FORMULAS.md) §11).
@@ -50,4 +55,3 @@ None.
 - [x] 2026-12-30: CH-T10, saved mappings learn a debit or credit column even from signed files.
 - [x] 2026-12-30: CH-T13, only contributions with relief reduce threshold income for the pension taper.
 - [x] 2026-12-30: CH-T11, a dividend statement naming only the year counts once beside the account's rows.
-- [x] 2026-12-30: CH-T9, a State Pension income you typed wins a same-day tie with HMRC's forecast.

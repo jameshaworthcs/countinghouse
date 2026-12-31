@@ -231,6 +231,8 @@ export const CGT_PROBLEMS = [
   'cost-with-no-holding',
   'stated-cost',
   'unmatched-record',
+  'value-needed',
+  'over-cost',
 ] as const;
 export type CgtProblemCode = (typeof CGT_PROBLEMS)[number];
 
@@ -244,7 +246,13 @@ export interface CgtProblem {
    * What the words above give, for the record that settles it: the day a rate, a split or a list of holdings is
    * of, how many units, and the currency there is no rate of that day's for.
    */
-  about?: { date?: ISODate; units?: number; currency?: string };
+  about?: {
+    date?: ISODate;
+    units?: number;
+    currency?: string;
+    /** The share the record is to be of, when that is not the one the problem is on: the one another came from. */
+    share?: string;
+  };
 }
 
 /** Shares bought in one row, in pence with fees and stamp duty in the cost (TCGA 1992 s38). A cost not known is null, never 0. */
@@ -264,10 +272,58 @@ export interface CgtSale {
   grossMinor: number | null;
   feesMinor: number;
   problems?: readonly CgtProblem[];
+  /**
+   * Given to your spouse or civil partner: matched as a sale is, and at just what they cost, so there is no gain
+   * and no loss (TCGA 1992 s58).
+   */
+  noGain?: true;
+}
+
+/** Money a company or a fund paid back out of what its shares cost, in place of income. */
+export interface CgtReturn {
+  id: string;
+  date: ISODate;
+  minor: number;
+  /** What the shares were worth just after it. Needed when it is not small. */
+  valueAfterMinor?: number;
+  /** A fund's equalisation: part of the price paid back, and no distribution (CG57705), so it only ever takes from the cost. */
+  equalisation?: true;
+}
+
+/**
+ * Shares given for others, that stand in their place (TCGA 1992 ss126 to 136): no sale of the old and no purchase of
+ * the new. `exchange`: all of the old for the new, at the end of `date`. `demerger`: new ones beside the old, from its start.
+ */
+export interface CgtReorganisation {
+  id: string;
+  date: ISODate;
+  kind: 'exchange' | 'demerger';
+  from: string;
+  to: string;
+  /** How many of the new came. */
+  units: Units;
+  /** What those were worth: needed to share the cost out with anything else. */
+  newValueMinor?: number;
+  /** What the old ones, kept, were worth after a demerger. */
+  keptValueMinor?: number;
+  /** Money that came with the new ones in an exchange. */
+  cashMinor?: number;
+}
+
+/** Shares that came in the place of others, with what those cost. They are no purchase, so no sale is matched with them (HS284, HS285). */
+export interface CgtJoined {
+  id: string;
+  date: ISODate;
+  kind: CgtReorganisation['kind'];
+  units: Units;
+  costMinor: number | null;
+  problems: readonly CgtProblem[];
 }
 
 /** Everything that happened to one class of share or unit in your taxable accounts, whichever it was in. */
 export interface CgtHistory {
+  /** What it is called, for the words of what is wrong. */
+  name?: string;
   purchases: readonly CgtPurchase[];
   sales: readonly CgtSale[];
   /** New units for old, from the start of `date`: trades that day are in new units. */
@@ -279,6 +335,10 @@ export interface CgtHistory {
   openings?: readonly { date: ISODate; units: Units; costMinor: number; whole?: boolean }[];
   /** Income a fund kept that was taxed as yours (a notional distribution, excess reportable income): more cost, and no more units. */
   additions?: readonly { id: string; date: ISODate; amountMinor: number }[];
+  returns?: readonly CgtReturn[];
+  /** What became of these shares, and what came to be these. `matchAll` fills in `joined`. */
+  leaving?: readonly CgtReorganisation[];
+  joined?: readonly CgtJoined[];
   /**
    * A sale you gave with a cost of its own: its shares are matched and leave the pool like any other's, but its
    * gain rests on your cost. `from`: how many of them were among these shares, when that is not all of them.
@@ -320,24 +380,46 @@ export interface CgtDisposal {
   costMinor: number | null;
   gainMinor: number | null;
   problems: CgtProblem[];
+  /** Nothing was sold: it is money that came for the shares, and is a disposal of part of what they are (TCGA 1992 ss122, 128(3)). `units` is 0. */
+  cash?: 'return' | 'exchange';
 }
+
+/** How money paid for shares that were not sold is taken: off their cost, as a part disposal, or as a gain past all they cost. */
+export type CgtCashTreatment = 'off-cost' | 'part-disposal' | 'past-cost' | 'not-known';
 
 export interface CgtPoolChange {
   date: ISODate;
-  kind: 'opening' | 'arrival' | 'purchase' | 'split' | 'addition' | 'disposal';
+  /** `exchange` and `demerger` are out of one pool and into another, by the sign. */
+  kind: 'opening' | 'arrival' | 'purchase' | 'split' | 'addition' | 'disposal' | 'return' | 'equalisation' | 'exchange' | 'demerger' | 'transfer';
   units: Units;
   /** What it added to the pool's cost, or took from it. Null when that is not known, never 0. */
   costMinor: number | null;
   /** What the pool holds after it. Its cost is null while any of it is not known; a pool with nothing left in it cost nothing. */
   after: { units: Units; costMinor: number | null };
-  /** The rows bought, for a purchase. */
+  /** The rows bought, for a purchase; the record it is from, for what no trade says. */
   ids?: readonly string[];
+}
+
+/** Shares given to a spouse or civil partner on one day: what they cost, which is what your partner has them at. */
+export interface CgtTransfer {
+  date: ISODate;
+  ids: readonly string[];
+  units: Units;
+  legs: CgtLeg[];
+  missingUnits: Units;
+  costMinor: number | null;
+  problems: CgtProblem[];
 }
 
 export interface CgtMatching {
   disposals: CgtDisposal[];
   pool: { units: Units; costMinor: number; problems: CgtProblem[]; changes: CgtPoolChange[] };
-  /** Additions to the cost of a pool that held nothing that day: they count for nothing. */
+  transfers: CgtTransfer[];
+  /** What was done with each sum paid back, or paid in an exchange: how much of the pool's cost went with it (null: not known). */
+  cash: { id: string; treatment: CgtCashTreatment; costMinor: number | null }[];
+  /** What went to the shares that came for these. */
+  carried: { id: string; costMinor: number | null; problems: CgtProblem[] }[];
+  /** Additions to the cost of a pool that held nothing that day, and money paid back out of it: they count for nothing. */
   unapplied: string[];
   /** Each sale you gave the cost of: how many of its shares were found here, and what those cost by the rules (null: not known). */
   stated: { id: string; date: ISODate; units: Units; costMinor: number | null; missingUnits: Units }[];
@@ -363,6 +445,9 @@ interface SoldDay {
   stated?: string;
   date: ISODate;
   units: Units;
+  /** Those of them given to a spouse or civil partner, and their rows. */
+  given: Units;
+  givenIds: string[];
   grossMinor: number | null;
   feesMinor: number;
   ids: string[];
@@ -377,6 +462,24 @@ function dayOf<T extends { date: ISODate }>(days: Map<ISODate, T>, date: ISODate
   return days.get(date) ?? days.set(date, make()).get(date)!;
 }
 const plus = (a: number | null, b: number | null): number | null => (a === null || b === null ? null : a + b);
+
+/**
+ * How much money for shares that were not sold may be and still be small, which takes it off their cost with no
+ * disposal (TCGA 1992 s122(2)): 5% of what the shares were worth just before it, or £3,000 whatever they were worth (CG57835).
+ */
+export const SMALL_CASH = { minor: 300_000, percent: 5 } as const;
+export const isSmallCash = (minor: number, restMinor: number | undefined): boolean => minor <= SMALL_CASH.minor || (restMinor !== undefined && minor * 100 <= (minor + restMinor) * SMALL_CASH.percent);
+
+/**
+ * What of a holding's cost goes with money paid for it when no share was sold. Small: all of the money comes off the
+ * cost, and past that the rest is a gain (s122(2) and (4), HS285). Else it is a part disposal, whose cost is
+ * `cost × money ÷ (money + what the rest is worth)` (s42; ss128(4) and 129 in an exchange).
+ */
+export function cashFromCost(costMinor: number, minor: number, restMinor: number | undefined): { treatment: CgtCashTreatment; costMinor: number | null } {
+  if (isSmallCash(minor, restMinor)) return minor <= costMinor ? { treatment: 'off-cost', costMinor: minor } : { treatment: 'past-cost', costMinor };
+  if (restMinor === undefined) return { treatment: 'not-known', costMinor: null };
+  return { treatment: 'part-disposal', costMinor: partOf(costMinor, BigInt(minor), BigInt(minor + restMinor)) };
+}
 
 /**
  * Each sale matched with the shares it was of, in the order the law sets (HS284): purchases the same day
@@ -402,9 +505,16 @@ export function matchShares(history: CgtHistory): CgtMatching {
   }
   const soldOn = new Map<ISODate, SoldDay>();
   for (const s of history.sales) {
-    const d = dayOf(soldOn, s.date, () => ({ date: s.date, units: 0n, grossMinor: 0, feesMinor: 0, ids: [], problems: [], left: 0n, legs: [], missing: 0n, costUnknown: false }));
+    const d = dayOf(soldOn, s.date, () => ({ date: s.date, units: 0n, grossMinor: 0, feesMinor: 0, ids: [], problems: [], given: 0n, givenIds: [], left: 0n, legs: [], missing: 0n, costUnknown: false }));
     d.units += s.units;
     d.left += s.units;
+    if (s.noGain) {
+      // One disposal with the day's sales (s105(1)(a)), at no money of its own.
+      d.given += s.units;
+      d.givenIds.push(s.id);
+      d.problems.push(...(s.problems ?? []));
+      continue;
+    }
     d.grossMinor = plus(d.grossMinor, s.grossMinor);
     d.feesMinor += s.feesMinor;
     d.ids.push(s.id);
@@ -412,7 +522,7 @@ export function matchShares(history: CgtHistory): CgtMatching {
   }
   const bought = [...boughtOn.values()].filter((d) => d.units > 0n).sort(byDate);
   // One with a cost of its own comes after the day's others, so theirs is what it would be without it.
-  const stated = (history.stated ?? []).map((s): SoldDay => ({ stated: s.id, date: s.date, units: s.from ?? s.units, grossMinor: null, feesMinor: 0, ids: [s.id], problems: [], left: s.from ?? s.units, legs: [], missing: 0n, costUnknown: false }));
+  const stated = (history.stated ?? []).map((s): SoldDay => ({ stated: s.id, date: s.date, units: s.from ?? s.units, grossMinor: null, feesMinor: 0, ids: [s.id], problems: [], given: 0n, givenIds: [], left: s.from ?? s.units, legs: [], missing: 0n, costUnknown: false }));
   const sold = [...soldOn.values(), ...stated].filter((d) => d.units > 0n).sort(byDate);
 
   /** The cost of the next `u` units of a day's purchases: by running total, so the parts add up to the whole. */
@@ -472,12 +582,49 @@ export function matchShares(history: CgtHistory): CgtMatching {
   const openings = history.openings ?? [];
   const additions = history.additions ?? [];
   const arrivals = history.arrivals ?? [];
+  const returns = history.returns ?? [];
+  const joined = history.joined ?? [];
+  const leaving = history.leaving ?? [];
+  const cash: CgtMatching['cash'] = [];
+  const carried: CgtMatching['carried'] = [];
+  const received: CgtDisposal[] = [];
+  const called = history.name ?? 'These shares';
+  const told = (date: ISODate) => formatDate(date, { year: true });
+  /**
+   * Shares sold before a day and bought back after it are in the pool that day, and were not yours to be paid for
+   * or given others beside: what came was on fewer than the pool has.
+   */
+  const boughtBackSince = (date: ISODate) => {
+    if (!sold.some((s) => s.date < date && s.legs.some((l) => l.rule === 'thirty-day' && l.acquired!.date >= date))) return;
+    costProblems.push({ code: 'corporate-action', effect: 'check', text: `${called}: some were sold in the 30 days before ${told(date)} and bought back since, so the pool that day has more than you held. What came for them that day is shared over all of it. Check what the rest cost, and give the whole holding after it if that is not right.`, about: { date } });
+  };
+  /** Money that came for the shares, with none sold: what of the pool's cost goes with it, and the gain when that is a disposal. */
+  const paid = (id: string, date: ISODate, minor: number, restMinor: number | undefined, kind: 'return' | 'exchange'): number | null => {
+    const before = { ...pool };
+    const known = !unsure();
+    const taken = cashFromCost(pool.costMinor, minor, restMinor);
+    // With some of the cost not known, small money comes off it whatever it comes to: nothing says it is past it.
+    if (!known && taken.treatment === 'past-cost') Object.assign(taken, { treatment: 'off-cost' });
+    const problems = [...costProblems, ...unitProblems];
+    if (taken.treatment === 'not-known') {
+      const needed: CgtProblem = { code: 'value-needed', effect: 'unknown', text: `${called}: the money that came on ${told(date)} with no share sold is over £3,000, so what goes with it of the cost rests on what ${kind === 'return' ? 'the holding was worth just after it' : 'the new shares were worth that day'}, which is not given. Take the record away, and add it again with that.`, about: { date } };
+      costProblems.push(needed);
+      problems.push(needed);
+    }
+    const costMinor = known ? taken.costMinor : null;
+    cash.push({ id, treatment: taken.treatment, costMinor });
+    pool.costMinor -= taken.costMinor ?? 0;
+    if (taken.treatment !== 'off-cost') {
+      received.push({ date, ids: [id], units: 0n, grossMinor: minor, feesMinor: 0, legs: [{ rule: 'section-104', units: 0n, proceedsMinor: minor, costMinor, pool: before }], missingUnits: 0n, costMinor, gainMinor: costMinor === null ? null : minor - costMinor, problems: distinctProblems(problems), cash: kind });
+    }
+    return costMinor;
+  };
   /** Shares there were before a day that the pool did not have: what it gave until then was not at the whole pool's average. */
   const heldBefore = (date: ISODate, problem: CgtProblem) => {
     const since = openings.reduce<ISODate>((d, o) => (o.whole && o.date <= date && o.date > d ? o.date : d), '');
     for (const e of sold) if (e.date < date && e.date >= since && e.legs.some((l) => l.rule === 'section-104')) e.problems.push({ ...problem, effect: 'check' });
   };
-  const days = [...new Set([...bought, ...sold, ...splits, ...doubts, ...openings, ...additions, ...arrivals].map((x) => x.date))].sort();
+  const days = [...new Set([...bought, ...sold, ...splits, ...doubts, ...openings, ...additions, ...arrivals, ...returns, ...joined, ...leaving].map((x) => x.date))].sort();
   for (const date of days) {
     for (const s of splits) {
       if (s.date !== date || pool.units <= 0n) continue;
@@ -487,6 +634,14 @@ export function matchShares(history: CgtHistory): CgtMatching {
       log(date, 'split', more, 0);
     }
     for (const d of doubts) if (d.date === date) unitProblems.push(d.problem);
+    // In the place of others: with what those cost, and never a purchase a sale is matched with (s127).
+    for (const j of joined) {
+      if (j.date !== date) continue;
+      pool.units += j.units;
+      pool.costMinor += j.costMinor ?? 0;
+      costProblems.push(...j.problems);
+      log(date, j.kind, j.units, j.costMinor, [j.id]);
+    }
     for (const o of openings.filter((x) => x.date === date).sort((a, b) => Number(b.whole ?? false) - Number(a.whole ?? false))) {
       if (o.whole) {
         pool.units = 0n;
@@ -504,6 +659,17 @@ export function matchShares(history: CgtHistory): CgtMatching {
       costProblems.push(a.problem);
       heldBefore(date, a.problem);
       log(date, 'arrival', a.units, null);
+    }
+    for (const e of leaving) if (e.date === date && e.kind === 'demerger') demerge(e, date);
+    for (const x of returns) {
+      if (x.date !== date || x.equalisation) continue;
+      if (pool.units <= 0n) {
+        unapplied.push(x.id);
+        continue;
+      }
+      boughtBackSince(date);
+      const cost = paid(x.id, date, x.minor, x.valueAfterMinor, 'return');
+      log(date, 'return', 0n, cost === null ? null : -cost || 0, [x.id]);
     }
     const b = boughtOn.get(date);
     if (b && b.units > b.taken) {
@@ -523,7 +689,55 @@ export function matchShares(history: CgtHistory): CgtMatching {
       pool.costMinor += a.amountMinor;
       log(date, 'addition', 0n, a.amountMinor);
     }
+    for (const x of returns) {
+      if (x.date !== date || !x.equalisation) continue;
+      if (pool.units <= 0n) {
+        unapplied.push(x.id);
+        continue;
+      }
+      const known = !unsure();
+      const cost = Math.min(x.minor, pool.costMinor);
+      if (known && x.minor > cost) costProblems.push({ code: 'over-cost', effect: 'check', text: `${called}: the equalisation you gave for ${told(date)} is more than everything the units cost, and it is part of what was paid for them. Their cost is taken down to nothing. Check the amount, or add the units it was paid on.`, about: { date } });
+      pool.costMinor -= cost;
+      cash.push({ id: x.id, treatment: 'off-cost', costMinor: known ? cost : null });
+      log(date, 'equalisation', 0n, known ? -cost || 0 : null, [x.id]);
+    }
     for (const s of sold) if (s.date === date && s.left > 0n) fromPool(s, date);
+    for (const e of leaving) if (e.date === date && e.kind === 'exchange') exchange(e, date);
+  }
+
+  /** None held that day: what the new ones cost is not known, and never nothing. */
+  function noneToGive(e: CgtReorganisation, date: ISODate): boolean {
+    if (pool.units > 0n) return false;
+    carried.push({ id: e.id, costMinor: null, problems: [{ code: 'missing-cost', effect: 'unknown', text: `${called}: none are in your records by ${told(date)}, when others came in their place, so what those cost is not known. Add the old ones as an opening holding from before that day, with what they cost, or import the statements they were bought on.`, about: { date, share: e.from } }] });
+    return true;
+  }
+
+  /** New shares beside the old: what the old cost is shared by what each was worth (TCGA 1992 ss129, 130 and 192). */
+  function demerge(e: CgtReorganisation, date: ISODate): void {
+    if (noneToGive(e, date)) return;
+    boughtBackSince(date);
+    const [kept, came] = [e.keptValueMinor ?? 0, e.newValueMinor ?? 0];
+    const cost = kept + came > 0 ? partOf(pool.costMinor, BigInt(came), BigInt(kept + came)) : 0;
+    const known = !unsure();
+    pool.costMinor -= cost;
+    carried.push({ id: e.id, costMinor: known ? cost : null, problems: distinctProblems([...costProblems, ...unitProblems]) });
+    log(date, 'demerger', 0n, known ? -cost || 0 : null, [e.id]);
+  }
+
+  /** All of these for others: the pool goes to them, less what goes with any money that came too (ss127, 128(3) and 135). */
+  function exchange(e: CgtReorganisation, date: ISODate): void {
+    if (noneToGive(e, date)) return;
+    const units = pool.units;
+    const before = unsure() ? null : pool.costMinor;
+    if (e.cashMinor) paid(e.id, date, e.cashMinor, e.newValueMinor, 'exchange');
+    const known = !unsure();
+    carried.push({ id: e.id, costMinor: known ? pool.costMinor : null, problems: distinctProblems([...costProblems, ...unitProblems]) });
+    pool.units = 0n;
+    pool.costMinor = 0;
+    costProblems = [];
+    unitProblems = [];
+    log(date, 'exchange', -units, before === null ? null : -before || 0, [e.id]);
   }
 
   /** What is left of a day's sale, from the pool. */
@@ -568,7 +782,7 @@ export function matchShares(history: CgtHistory): CgtMatching {
         if (left) left.costMinor = null;
       }
     }
-    if (left) log(date, 'disposal', left.units, left.costMinor);
+    if (left) log(date, s.given === s.units ? 'transfer' : 'disposal', left.units, left.costMinor, s.given === s.units ? s.givenIds : undefined);
   }
   for (const s of history.stated ?? []) {
     const own = stated.find((d) => d.stated === s.id)!;
@@ -576,7 +790,36 @@ export function matchShares(history: CgtHistory): CgtMatching {
     if (missing > dustOf(s.units)) heldBefore(s.date, { code: 'units-mismatch', effect: 'check', text: `${unitsText(missing)} of the units you gave as sold on ${formatDate(s.date, { year: true })}, at a cost of your own, are not in your records. They are of one pool with the rest, so what any sold before them cost may be wrong: add them as an opening holding, with what they cost.` });
   }
 
-  const disposals = sold.filter((s) => !s.stated).map((s): CgtDisposal => {
+  const transfers: CgtMatching['transfers'] = [];
+  // What was given away of a day's shares has its part of each match; the rest are the day's sale.
+  for (const s of sold) {
+    if (!s.given) continue;
+    const of = s.units;
+    let [through, gone] = [0n, 0n];
+    /** Their part of the next `u`, by running total. */
+    const part = (u: Units): Units => {
+      through += u;
+      const next = mulDiv(through, s.given, of);
+      const own = next - gone;
+      gone = next;
+      return own;
+    };
+    const theirs: CgtLeg[] = [];
+    const kept: CgtLeg[] = [];
+    for (const l of s.legs) {
+      const units = part(l.units);
+      const cost = l.costMinor === null ? null : partOf(l.costMinor, units, l.units);
+      const acquired = l.acquired && mulDiv(l.acquired.units, units, l.units);
+      if (units > 0n) theirs.push({ ...l, units, costMinor: cost, ...(l.acquired ? { acquired: { ...l.acquired, units: acquired! } } : {}) });
+      if (units < l.units) kept.push({ ...l, units: l.units - units, costMinor: cost === null ? null : l.costMinor! - cost, ...(l.acquired ? { acquired: { ...l.acquired, units: l.acquired.units - acquired! } } : {}) });
+    }
+    const missing = part(s.missing);
+    const known = !s.costUnknown && !missing && theirs.every((l) => l.costMinor !== null) && !s.problems.some((p) => p.effect === 'unknown');
+    transfers.push({ date: s.date, ids: s.givenIds, units: s.given, legs: theirs, missingUnits: missing, costMinor: known ? theirs.reduce((sum, l) => sum + l.costMinor!, 0) : null, problems: distinctProblems(s.problems) });
+    Object.assign(s, { legs: kept, units: s.units - s.given, missing: s.missing - missing });
+  }
+
+  const matched = sold.filter((s) => !s.stated && s.units > 0n).map((s): CgtDisposal => {
     const problems = distinctProblems(s.problems);
     const net = s.grossMinor === null ? null : s.grossMinor - s.feesMinor;
     let units = 0n;
@@ -591,7 +834,10 @@ export function matchShares(history: CgtHistory): CgtMatching {
     return { date: s.date, ids: s.ids, units: s.units, grossMinor: s.grossMinor, feesMinor: s.feesMinor, legs: s.legs, missingUnits: s.missing, costMinor, gainMinor: unknownGain ? null : net - costMinor, problems };
   });
   return {
-    disposals,
+    disposals: received.length ? [...matched, ...received].sort(byDate) : matched,
+    transfers,
+    cash,
+    carried,
     pool: { ...pool, problems: distinctProblems([...costProblems, ...unitProblems]), changes },
     unapplied,
     stated: (history.stated ?? []).map((s) => {
@@ -600,6 +846,29 @@ export function matchShares(history: CgtHistory): CgtMatching {
       return { id: s.id, date: s.date, units: own.units - own.missing, costMinor: known ? own.legs.reduce((sum, l) => sum + l.costMinor!, 0) : null, missingUnits: s.units - own.units + own.missing };
     }),
   };
+}
+
+/**
+ * Every share's own matching, with what each was exchanged for or split off as: the cost goes from one pool to the
+ * other on the day, whatever came before. Taken by day, so that shares can come from ones that themselves came from
+ * others, there and back again.
+ */
+export function matchAll(histories: ReadonlyMap<string, CgtHistory>, reorganisations: readonly CgtReorganisation[] = []): Map<string, CgtMatching> {
+  const joined = new Map<string, CgtJoined[]>();
+  const one = (key: string) => {
+    const leaving = reorganisations.filter((e) => e.from === key);
+    return matchShares({ purchases: [], sales: [], ...histories.get(key), ...(leaving.length ? { leaving } : {}), ...(joined.has(key) ? { joined: joined.get(key)! } : {}) });
+  };
+  const left = reorganisations.map((e, i) => ({ e, i })).sort((a, b) => byDate(a.e, b.e) || Number(a.e.kind === 'exchange') - Number(b.e.kind === 'exchange') || a.i - b.i).map((x) => x.e);
+  while (left.length) {
+    // Of one day's, one whose own shares came that day is after the one they came by.
+    const today = left.filter((e) => e.date === left[0]!.date);
+    const e = today.find((x) => !today.some((y) => y !== x && y.to === x.from)) ?? today[0]!;
+    left.splice(left.indexOf(e), 1);
+    const c = one(e.from).carried.find((x) => x.id === e.id)!;
+    joined.set(e.to, [...(joined.get(e.to) ?? []), { id: e.id, date: e.date, kind: e.kind, units: e.units, costMinor: c.costMinor, problems: c.problems }]);
+  }
+  return new Map([...new Set([...histories.keys(), ...reorganisations.flatMap((e) => [e.from, e.to])])].map((key) => [key, one(key)]));
 }
 
 const missingCost = (units: Units, date: ISODate): CgtProblem => ({

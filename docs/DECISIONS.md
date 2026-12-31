@@ -4376,3 +4376,19 @@ An imported figure's date comes from the document, so the named tax year can end
 For Gift Aid, a date within the year before 5 April can be the only sign of a single receipt. When
 no period is printed, the check treats that as one day and 5 April as the year end. Lines covering
 exactly the same days on one form are additive, such as separate benefits on one P11D.
+
+## 2026-12-30: Corporate actions are records of yours, and their cost follows the shares
+
+Splits were worked out; a takeover, a demerger, capital paid back or shares given to a partner left a gain not known until the whole holding
+after it was typed in ([FORMULAS.md](FORMULAS.md) §24, "Corporate actions"; the rules are in [UK_RULES.md](UK_RULES.md)).
+
+- **New kinds in `cgt.json`, and still format 13.** No older file has them, as with `account_transfer` before, so there is nothing to migrate.
+- **You record them.** A platform's row says that something happened, and not at what value or how it was taxed. Reading a takeover's
+  terms from one would be a guess, so the row asks for the record, and the record then stands for it.
+- **New shares are never a purchase.** They join the pool with the old shares' cost, so no sale is matched with them. Making them a purchase that day would have been
+  simpler, and wrong for any sale in the 30 days before.
+- **A transfer to a spouse is matched as a sale is.** The pool's average alone would be wrong with shares bought that day or in the 30 days after: the law's
+  order is for any disposal, and leaves these out nowhere.
+- **Units that came are given, not a ratio.** A takeover pays the odd part of a share in money, so a ratio would leave a pool a fraction out from what is held.
+- **The election to take all the cost off a small sum is taken as made**, as HMRC's helpsheet works it. Over the small limit it is not open, so what the holding
+  was worth is asked for, and the gain is not known without it.
