@@ -204,8 +204,8 @@ async function machine() {
   const first = await commit('one');
   git('worktree', 'add', '-q', '--detach', live, first);
   await mkdir(path.join(live, 'node_modules'));
-  const deploy = (ref: string) => {
-    const r = spawnSync('bash', [path.join(repo, 'scripts/deploy.sh'), ref], { encoding: 'utf8', env });
+  const deploy = (ref: string, extra: NodeJS.ProcessEnv = {}) => {
+    const r = spawnSync('bash', [path.join(repo, 'scripts/deploy.sh'), ref], { encoding: 'utf8', env: { ...env, ...extra } });
     return { code: r.status, out: r.stdout + r.stderr };
   };
   const marker = async (file = unit) => /Marker=(.*)/.exec(await readFile(file, 'utf8'))?.[1];
@@ -215,6 +215,29 @@ async function machine() {
 }
 
 describe('a deploy', () => {
+  it('finds the live worktree and the data where ~/.config/finance/deploy.env says', async () => {
+    const m = await machine();
+    try {
+      const settings = path.join(m.dir, '.config/finance/deploy.env');
+      await mkdir(path.dirname(settings), { recursive: true });
+      const unset = { FINANCE_LIVE_DIR: undefined, FINANCE_DATA_REPO: undefined, XDG_CONFIG_HOME: undefined };
+      expect(m.deploy(m.first, unset).out).toContain(`no live worktree at ${m.dir}/dev/finance-live`);
+      await writeFile(settings, `# where things went\nFINANCE_LIVE_DIR=${m.live}\nFINANCE_DATA_REPO=${m.dir}/data-repo\n`);
+      expect(m.deploy(m.first, unset).code).toBe(0);
+      // The last line counts without a newline after it, too.
+      await writeFile(settings, `FINANCE_LIVE_DIR=${m.live}`);
+      expect(m.deploy(m.first, unset).code).toBe(0);
+      expect(await readFile(m.unit, 'utf8')).toContain(`WorkingDirectory=${m.live}\n`);
+      // The environment wins, and nothing else can be set there.
+      expect(m.deploy(m.first, { ...unset, FINANCE_LIVE_DIR: '/nowhere' }).out).toContain('no live worktree at /nowhere');
+      await writeFile(settings, 'FINANCE_UNIT=/etc/passwd\n');
+      const { code, out } = m.deploy(m.first, unset);
+      expect([code, out]).toEqual([1, expect.stringContaining("not 'FINANCE_UNIT'")]);
+    } finally {
+      await rm(m.dir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+
   it('installs the unit of the commit deployed, not of whatever this checkout has', async () => {
     const m = await machine();
     try {

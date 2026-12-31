@@ -20,8 +20,25 @@
 # /api/health to report the new commit. If any of it fails, or it is interrupted, it rolls back to the
 # previous commit, and to the unit file that was installed before (kept as finance.service.previous).
 set -euo pipefail
+# The code and its build are not secret, and a service with a user of its own must be able to read them.
+umask 022
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'deploy: %s\n' "$*" >&2; exit 1; }
 
 REPO="$(git -C "$(dirname "${BASH_SOURCE[0]}")/.." rev-parse --show-toplevel)"
+# Where the live worktree and the data are, when not in the default places, is kept in a file so that every
+# deploy finds them, whoever runs it (docs/SELF_HOSTING.md, option C). The environment wins over it.
+SETTINGS="${XDG_CONFIG_HOME:-$HOME/.config}/finance/deploy.env"
+if [[ -f "$SETTINGS" ]]; then
+  while IFS='=' read -r key value || [[ -n $key ]]; do
+    case "$key" in
+      FINANCE_LIVE_DIR | FINANCE_DATA_REPO) [[ -n "${!key:-}" ]] || export "$key=$value" ;;
+      '' | '#'*) ;;
+      *) die "$SETTINGS: only FINANCE_LIVE_DIR and FINANCE_DATA_REPO can be set there, not '$key'" ;;
+    esac
+  done <"$SETTINGS"
+fi
 LIVE_DIR="${FINANCE_LIVE_DIR:-$HOME/dev/finance-live}"
 # A checkout that tracks data/ (the layout before code and data were split) is its own data repository.
 if git -C "$REPO" ls-files --error-unmatch -- data/meta.json >/dev/null 2>&1; then
@@ -33,9 +50,6 @@ else
 fi
 UNIT="${FINANCE_UNIT:-/etc/systemd/system/finance.service}" # elsewhere only in tests
 HEALTH=http://127.0.0.1:4750/api/health
-
-say() { printf '%s\n' "$*"; }
-die() { printf 'deploy: %s\n' "$*" >&2; exit 1; }
 
 # The unit as the commit checked out in LIVE_DIR has it: the commit being deployed, whatever this checkout
 # is on (its own template may be another branch's, or half edited).
@@ -112,12 +126,14 @@ setup() {
   if [[ ! -f "$LIVE_DIR/.env" ]]; then
     [[ -f "$REPO/.env" ]] || die "no $REPO/.env to take the login from; run 'npm run set-password' in $LIVE_DIR after setup"
     say "Creating $LIVE_DIR/.env from $REPO/.env plus the live paths (values are not printed)…"
-    umask 077
-    {
-      grep -E '^(FINANCE_USERNAME|FINANCE_PASSWORD_HASH|FINANCE_OIDC_[A-Z_]+|FINANCE_SESSION_SECRET|FINANCE_ALLOWED_HOSTS|ANTHROPIC_API_KEY)=' "$REPO/.env" || true
-      printf 'HOST=127.0.0.1\nPORT=4750\n'
-      printf 'FINANCE_DATA_DIR=%s/data\nFINANCE_INBOX_DIR=%s/inbox\nFINANCE_WORK_DIR=%s/.work/live\nFINANCE_DATA_BRANCH=main\n' "$DATA_REPO" "$DATA_REPO" "$DATA_REPO"
-    } >"$LIVE_DIR/.env"
+    (
+      umask 077
+      {
+        grep -E '^(FINANCE_USERNAME|FINANCE_PASSWORD_HASH|FINANCE_OIDC_[A-Z_]+|FINANCE_SESSION_SECRET|FINANCE_ALLOWED_HOSTS|ANTHROPIC_API_KEY)=' "$REPO/.env" || true
+        printf 'HOST=127.0.0.1\nPORT=4750\n'
+        printf 'FINANCE_DATA_DIR=%s/data\nFINANCE_INBOX_DIR=%s/inbox\nFINANCE_WORK_DIR=%s/.work/live\nFINANCE_DATA_BRANCH=main\n' "$DATA_REPO" "$DATA_REPO" "$DATA_REPO"
+      } >"$LIVE_DIR/.env"
+    )
     chmod 600 "$LIVE_DIR/.env"
   fi
   build_live "$commit" "$commit"
