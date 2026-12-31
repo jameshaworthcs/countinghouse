@@ -114,7 +114,8 @@ export function candidateOf(t: Pick<DraftTransaction, 'date' | 'amount' | 'descr
 /** The days a row can be placed on: the day it was posted, and the day it was made when known. */
 const daysOf = (x: { date: string; transactionDate?: string | undefined }): string[] => (x.transactionDate && x.transactionDate !== x.date ? [x.date, x.transactionDate] : [x.date]);
 /** Do two rows share a day, of either kind? */
-export const shareDay = (a: { date: string; transactionDate?: string | undefined }, b: { date: string; transactionDate?: string | undefined }): boolean => daysOf(a).some((d) => daysOf(b).includes(d));
+export const shareDay = (a: { date: string; transactionDate?: string | undefined }, b: { date: string; transactionDate?: string | undefined }): boolean =>
+  a.date === b.date || Boolean(a.transactionDate && (a.transactionDate === b.date || a.transactionDate === b.transactionDate)) || Boolean(b.transactionDate && b.transactionDate === a.date);
 
 /**
  * One description is the other's words with more after them, whole words only ("EXAMPLE GROCER 0123" and
@@ -191,16 +192,145 @@ const referenceOf = (x: { reference?: string | undefined }) => x.reference?.trim
  * would take the other's. Then what each says besides (the day it was made, its time, the balance after it, its
  * reference), and last whether they were posted on one day. A day outweighs all the rest over 1,000 rows.
  */
-function unlikeness(c: DedupCandidate, t: Transaction): number {
+function unlikeness(c: DedupCandidate, t: Transaction, told: Told): number {
+  const [a, b] = [told(c), told(t)];
   const posted = c.date === t.date;
-  const time = posted ? t.time : c.date === t.transactionDate ? t.transactionTime : undefined;
-  const pence = (balance: number | undefined) => (balance === undefined ? undefined : Math.abs(toMinor(balance)));
   const says =
     apart(c.transactionDate, t.transactionDate) +
-    apart(minuteOf(c.time), minuteOf(time)) +
-    (posted ? apart(pence(c.balanceAfter), pence(t.balanceAfter)) : 1) +
-    apart(referenceOf(c), referenceOf(t));
+    apart(a.minute, posted ? b.minute : c.date === t.transactionDate ? b.minuteMade : undefined) +
+    (posted ? apart(a.balance, b.balance) : 1) +
+    apart(a.reference, b.reference);
   return (shareDay(c, t) ? 0 : NO_SHARED_DAY) + says * 1e4 + (posted ? 0 : 1);
+}
+
+/** What a row says, worked out once: matching compares each with many others. */
+interface Facts {
+  minor: number;
+  /** `descriptionKey` of its description. */
+  words: string;
+  minute: string | undefined;
+  /** The minute it was made, when its source posts it at another. */
+  minuteMade: string | undefined;
+  /** The balance after it, in pence, without its sign. */
+  balance: number | undefined;
+  reference: string | undefined;
+  /** It is an order read from a provider's API (shared/feeds.ts, `isApiOrder`). */
+  apiOrder: boolean;
+}
+type Told = (x: DedupCandidate | Transaction) => Facts;
+function telling(): Told {
+  const known = new Map<DedupCandidate | Transaction, Facts>();
+  return (x) => {
+    const had = known.get(x);
+    if (had) return had;
+    const facts: Facts = {
+      minor: toMinor(x.amount),
+      words: descriptionKey(x.description),
+      minute: minuteOf(x.time),
+      minuteMade: 'transactionTime' in x ? minuteOf(x.transactionTime) : undefined,
+      balance: x.balanceAfter === undefined ? undefined : Math.abs(toMinor(x.balanceAfter)),
+      reference: referenceOf(x),
+      apiOrder: 'source' in x ? isApiOrder(x.attributes, x.sourceId ?? null) : Boolean(x.apiOrder),
+    };
+    known.set(x, facts);
+    return facts;
+  };
+}
+
+/**
+ * `cheapestPairs` of incoming rows and recorded ones of one amount. Rows that say the same cost the same, so a
+ * thousand equal credits are compared once. `cost` may read anything `says` lists, and a trade.
+ */
+function pairRows(rows: readonly DedupCandidate[], stored: readonly Transaction[], told: Told, cost: (c: DedupCandidate, t: Transaction) => number): (Transaction | undefined)[] {
+  // What an order from a provider's API is depends on its trade: each of those is compared for itself.
+  const trades = [...rows, ...stored].some((x) => told(x).apiOrder);
+  const alike = <T extends DedupCandidate | Transaction>(list: readonly T[], others: readonly (DedupCandidate | Transaction)[]) => {
+    const ids = new Set(others.map((x) => x.sourceId));
+    const kinds = new Map<string, number>();
+    const says = (x: T, i: number) => {
+      const at = 'source' in x ? [x.transactionTime, x.source.importId] : [];
+      // An id tells it apart only from the same one on the other side.
+      const id = x.sourceId && (ids.has(x.sourceId) ? `=${x.sourceId}` : 'another');
+      return trades ? String(i) : JSON.stringify([x.date, x.transactionDate, x.time, x.balanceAfter, told(x).words, told(x).reference, id, ...at]);
+    };
+    const kindOf = list.map((x, i) => {
+      const k = says(x, i);
+      return kinds.get(k) ?? kinds.set(k, kinds.size).get(k)!;
+    });
+    return { kindOf, count: kinds.size };
+  };
+  const [a, b] = [alike(rows, stored), alike(stored, rows)];
+  const costs = new Float64Array(a.count * b.count).fill(-1);
+  return cheapestPairs(rows.length, stored.length, (r, s) => {
+    const at = a.kindOf[r]! * b.count + b.kindOf[s]!;
+    if (costs[at]! < 0) costs[at] = cost(rows[r]!, stored[s]!);
+    return costs[at]!;
+  }).map((s) => (s === undefined ? undefined : stored[s]));
+}
+
+/**
+ * Rows by what they are looked up by (a row can have several keys), so that a lookup reads the few that could
+ * match and not the whole list. Rows are known by their place in the list, and found in its order. One that is
+ * `gone` (matched since) never comes back, so it is dropped when it is next met.
+ */
+class RowIndex<T> {
+  private readonly places = new Map<string, number[]>();
+  constructor(
+    private readonly rows: readonly T[],
+    keysOf: (row: T) => readonly string[],
+    private readonly gone: (row: T, at: number) => boolean,
+  ) {
+    rows.forEach((row, at) => {
+      if (gone(row, at)) return;
+      for (const k of new Set(keysOf(row))) (this.places.get(k) ?? this.places.set(k, []).get(k)!).push(at);
+    });
+  }
+
+  /** The rows left under a key, in the list's order, until `visit` says to stop. */
+  private walk(key: string, visit: (row: T, at: number) => boolean): void {
+    const list = this.places.get(key);
+    for (let i = 0; list && i < list.length; ) {
+      const at = list[i]!;
+      if (this.gone(this.rows[at]!, at)) list.splice(i, 1);
+      else if (visit(this.rows[at]!, at)) return;
+      else i++;
+    }
+  }
+
+  /** The first row in the list under any of `keys` that fits. */
+  first(keys: readonly string[], fits: (row: T) => boolean): T | undefined {
+    let best = Infinity;
+    for (const k of keys)
+      this.walk(k, (row, at) => {
+        if (at < best && fits(row)) best = at;
+        return at >= best;
+      });
+    return this.rows[best];
+  }
+
+  /** The row under any of `keys`, when there is only one. */
+  only(keys: readonly string[]): T | undefined {
+    let one = -1;
+    let more = false;
+    for (const k of keys)
+      this.walk(k, (_, at) => {
+        more ||= one >= 0 && at !== one;
+        one = at;
+        return more;
+      });
+    return more ? undefined : this.rows[one];
+  }
+
+  /** Every row under any of `keys`, in the list's order. */
+  all(keys: readonly string[]): T[] {
+    const found = new Set<number>();
+    for (const k of keys)
+      this.walk(k, (_, at) => {
+        found.add(at);
+        return false;
+      });
+    return [...found].sort((a, b) => a - b).map((at) => this.rows[at]!);
+  }
 }
 
 /**
@@ -215,36 +345,33 @@ export function sameClockImports(imports: readonly { id: string; documentType?: 
 }
 
 const OTHER_TIME_MINUTES = 180;
-function otherTime(
-  a: { date: string; time?: string | undefined; transactionDate?: string | undefined },
-  b: { date: string; time?: string | undefined; transactionDate?: string | undefined; transactionTime?: string | undefined },
-): boolean {
-  const ta = minuteOf(a.time);
-  if (!ta || (a.transactionDate && a.transactionDate !== a.date)) return false;
-  const bStamps: [string, string][] = [];
-  const tb = minuteOf(b.time);
-  if (tb && (!b.transactionDate || b.transactionDate === b.date)) bStamps.push([b.date, tb]);
-  const tbt = minuteOf(b.transactionTime);
-  if (b.transactionDate && tbt) bStamps.push([b.transactionDate, tbt]);
-  if (!bStamps.length) return false;
-  // diffDays(a, b) = b - a, so diffDays('2000-01-01', d) increases with d.
-  const mins = (d: string, hm: string) => diffDays('2000-01-01', d) * 1440 + Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
-  const am = mins(a.date, ta);
-  return bStamps.every(([bd, bt]) => Math.abs(am - mins(bd, bt)) > OTHER_TIME_MINUTES);
+/** The moment a row's own time gives, in minutes, when it is of the day it was made. */
+function momentOf(x: { date: string; time?: string | undefined; transactionDate?: string | undefined }): number | undefined {
+  const minute = minuteOf(x.time);
+  return minute && (!x.transactionDate || x.transactionDate === x.date) ? minutesAt(x.date, minute) : undefined;
 }
-
-function tokens(s: string): Set<string> {
-  return new Set(descriptionKey(s).split(' ').filter((t) => t.length >= 3));
+/** Every moment a recorded row gives: its own, and when it was made. */
+function momentsOf(t: Transaction): number[] {
+  const own = momentOf(t);
+  const made = minuteOf(t.transactionTime);
+  return [...(own === undefined ? [] : [own]), ...(t.transactionDate && made ? [minutesAt(t.transactionDate, made)] : [])];
 }
+// diffDays(a, b) = b - a, so diffDays('2000-01-01', d) increases with d.
+const minutesAt = (d: string, hm: string) => diffDays('2000-01-01', d) * 1440 + Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
+/** Do the two give times, all of them more than 3 hours apart? */
+const otherTime = (a: number | undefined, b: readonly number[]): boolean => a !== undefined && b.length > 0 && b.every((m) => Math.abs(a - m) > OTHER_TIME_MINUTES);
 
-export function similarity(a: string, b: string): number {
-  const ka = descriptionKey(a);
-  const kb = descriptionKey(b);
+const tokens = (key: string): Set<string> => new Set(key.split(' ').filter((t) => t.length >= 3));
+
+export const similarity = (a: string, b: string): number => likeWords(descriptionKey(a), descriptionKey(b));
+
+/** `similarity`, of two `descriptionKey`s. */
+function likeWords(ka: string, kb: string): number {
   if (!ka || !kb) return 0;
   if (ka === kb) return 1;
   if (ka.includes(kb) || kb.includes(ka)) return 0.9;
-  const ta = tokens(a);
-  const tb = tokens(b);
+  const ta = tokens(ka);
+  const tb = tokens(kb);
   if (!ta.size || !tb.size) return ka.slice(0, 6) === kb.slice(0, 6) ? 0.6 : 0;
   let common = 0;
   for (const t of ta) if (tb.has(t)) common++;
@@ -270,18 +397,28 @@ export function classifyDuplicates(incoming: DedupCandidate[], stored: Transacti
   const existing = stored.map((t) => inUkTime(t).row);
   const results: DedupResult[] = incoming.map(() => ({ status: 'new' }));
   const used = new Set<string>();
+  const told = telling();
   const sameClock = (t: Transaction) => opts.sameClock === true || (opts.sameClock instanceof Set && Boolean(t.source.importId && opts.sameClock.has(t.source.importId)));
-  const clockDiffers = (c: DedupCandidate, t: Transaction) => sameClock(t) && otherTime(c, t);
+  const [moment, moments] = [new Map<DedupCandidate, number | undefined>(), new Map<Transaction, number[]>()];
+  const clockDiffers = (c: DedupCandidate, t: Transaction) => {
+    if (!sameClock(t)) return false;
+    if (!moment.has(c)) moment.set(c, momentOf(c));
+    return otherTime(moment.get(c), moments.get(t) ?? moments.set(t, momentsOf(t)).get(t)!);
+  };
+  // Each step looks its rows up by what they must share, and takes the first recorded that fits.
+  const isUsed = (t: Transaction) => used.has(t.id);
+  const recordedBy = (keysOf: (t: Transaction) => readonly string[]) => new RowIndex(existing, keysOf, isUsed);
   // Two ids say two payments, unless one is an order's number from the provider's API and the other its
   // export's: they number one trade each in their own way. Those were matched as trades (1b), and two that
   // were not are two trades, however alike their day, words and money.
   const parts = new Map<string, TradePart | undefined>();
   const partIn = (t: Transaction) => (parts.has(t.id) ? parts : parts.set(t.id, tradePartOf(t))).get(t.id);
-  const conflictingIds = (c: DedupCandidate, t: Transaction) => (Boolean(c.apiOrder) === isApiOrder(t.attributes, t.sourceId ?? null) ? Boolean(c.sourceId && t.sourceId && c.sourceId !== t.sourceId) : toldApart(c.trade, partIn(t)));
+  const orders = [...incoming, ...existing].some((x) => told(x).apiOrder);
+  const conflictingIds = (c: DedupCandidate, t: Transaction) => (!orders || told(c).apiOrder === told(t).apiOrder ? Boolean(c.sourceId && t.sourceId && c.sourceId !== t.sourceId) : toldApart(c.trade, partIn(t)));
 
   // 1. Bank transaction ids.
-  const bySource = new Map<string, Transaction[]>();
-  for (const t of existing) if (t.sourceId) (bySource.get(t.sourceId) ?? bySource.set(t.sourceId, []).get(t.sourceId)!).push(t);
+  const bySource = recordedBy((t) => (t.sourceId ? [t.sourceId] : []));
+  const bySourceAndAmount = recordedBy((t) => (t.sourceId ? [`${told(t).minor}|${t.sourceId}`] : []));
   const sameId = (i: number, t: Transaction) => {
     used.add(t.id);
     results[i] = { status: 'duplicate', duplicateOf: t.id, reason: 'Same bank transaction id' };
@@ -290,21 +427,21 @@ export function classifyDuplicates(incoming: DedupCandidate[], stored: Transacti
   // amount together, as one refund's day can be another's too.
   const byIdAndAmount = new Map<string, number[]>();
   incoming.forEach((c, i) => {
-    if (!c.sourceId || !bySource.has(c.sourceId)) return;
-    const k = `${toMinor(c.amount)}|${c.sourceId}`;
+    if (!c.sourceId) return;
+    const k = `${told(c).minor}|${c.sourceId}`;
     (byIdAndAmount.get(k) ?? byIdAndAmount.set(k, []).get(k)!).push(i);
   });
-  for (const rows of byIdAndAmount.values()) {
-    const { sourceId, amount } = incoming[rows[0]!]!;
-    const stored = bySource.get(sourceId!)!.filter((t) => toMinor(t.amount) === toMinor(amount));
-    cheapestPairs(rows.length, stored.length, (r, s) => unlikeness(incoming[rows[r]!]!, stored[s]!)).forEach((s, r) => {
-      if (s !== undefined) sameId(rows[r]!, stored[s]!);
+  for (const [k, rows] of byIdAndAmount) {
+    const stored = bySourceAndAmount.all([k]);
+    if (!stored.length) continue;
+    pairRows(rows.map((i) => incoming[i]!), stored, told, (c, t) => unlikeness(c, t, told)).forEach((t, r) => {
+      if (t) sameId(rows[r]!, t);
     });
   }
   // One whose amount has changed since (it settled for another) still matches, the same way only.
   incoming.forEach((c, i) => {
     if (!c.sourceId || results[i]!.status !== 'new') return;
-    const t = bySource.get(c.sourceId)?.find((x) => !used.has(x.id) && c.amount * x.amount >= 0);
+    const t = bySource.first([c.sourceId], (x) => c.amount * x.amount >= 0);
     if (t) sameId(i, t);
   });
 
@@ -316,29 +453,21 @@ export function classifyDuplicates(incoming: DedupCandidate[], stored: Transacti
   // all together; the two passes after find nothing more for them. Money in with another balance after it is
   // another credit, on the posted day too: a payment out posted on that day is matched whatever its balance.
   const otherCredit = (c: DedupCandidate, t: Transaction) => c.amount > 0 && otherBalance(c, t);
-  matchMoneyIn(incoming, existing, results, used, (c, t) => !conflictingIds(c, t) && !clockDiffers(c, t) && !otherBalance(c, t) && (c.date === t.date || (descriptionKey(c.description) !== '' && shareDay(c, t))));
-  const key = (date: string, amount: number, desc: string) => `${date}|${toMinor(amount)}|${descriptionKey(desc)}`;
-  const buckets = new Map<string, Transaction[]>();
-  for (const t of existing) {
-    if (used.has(t.id)) continue;
-    const k = key(t.date, t.amount, t.description);
-    (buckets.get(k) ?? buckets.set(k, []).get(k)!).push(t);
-  }
+  matchMoneyIn(incoming, existing, results, used, told, (c, t) => !conflictingIds(c, t) && !clockDiffers(c, t) && !otherBalance(c, t) && (c.date === t.date || (told(c).words !== '' && shareDay(c, t))));
+  const byDayAndWords = recordedBy((t) => [`${t.date}|${told(t).minor}|${told(t).words}`]);
   incoming.forEach((c, i) => {
     if (results[i]!.status !== 'new') return;
-    const bucket = buckets.get(key(c.date, c.amount, c.description));
-    const idx = bucket?.findIndex((t) => !used.has(t.id) && !conflictingIds(c, t) && !otherCredit(c, t) && !clockDiffers(c, t)) ?? -1;
-    if (bucket && idx >= 0) {
-      const t = bucket.splice(idx, 1)[0]!;
+    const t = byDayAndWords.first([`${c.date}|${told(c).minor}|${told(c).words}`], (x) => !conflictingIds(c, x) && !otherCredit(c, x) && !clockDiffers(c, x));
+    if (t) {
       used.add(t.id);
       results[i] = { status: 'duplicate', duplicateOf: t.id, reason: 'Same date, amount and description' };
     }
   });
+  const eitherDayAndWords = (x: DedupCandidate | Transaction) => daysOf(x).map((d) => `${d}|${told(x).minor}|${told(x).words}`);
+  const byEitherDayAndWords = recordedBy(eitherDayAndWords);
   incoming.forEach((c, i) => {
-    if (results[i]!.status !== 'new') return;
-    const k = descriptionKey(c.description);
-    if (!k) return;
-    const t = existing.find((x) => !used.has(x.id) && !conflictingIds(c, x) && !otherBalance(c, x) && !clockDiffers(c, x) && toMinor(x.amount) === toMinor(c.amount) && descriptionKey(x.description) === k && shareDay(c, x));
+    if (results[i]!.status !== 'new' || !told(c).words) return;
+    const t = byEitherDayAndWords.first(eitherDayAndWords(c), (x) => !conflictingIds(c, x) && !otherBalance(c, x) && !clockDiffers(c, x));
     if (t) {
       used.add(t.id);
       results[i] = { status: 'duplicate', duplicateOf: t.id, reason: 'Same amount and description, on the day it was made' };
@@ -349,10 +478,11 @@ export function classifyDuplicates(incoming: DedupCandidate[], stored: Transacti
   // posts a trade on the day it was made and another on the day it settled ("S Date 16/06/26"), so the
   // balance after it can differ, except where both post money in on one day.
   const printed = (desc: string) => PRINTED_DATE.exec(desc)?.[0];
+  const byPrinted = recordedBy((t) => (printed(t.description) ? [`${told(t).minor}|${printed(t.description)}|${told(t).words}`] : []));
   incoming.forEach((c, i) => {
     const on = printed(c.description);
     if (results[i]!.status !== 'new' || !on) return;
-    const t = existing.find((x) => !used.has(x.id) && !conflictingIds(c, x) && !(x.date === c.date && otherCredit(c, x)) && toMinor(x.amount) === toMinor(c.amount) && printed(x.description) === on && descriptionKey(x.description) === descriptionKey(c.description) && Math.abs(diffDays(x.date, c.date)) <= PRINTED_DATE_DAYS);
+    const t = byPrinted.first([`${told(c).minor}|${on}|${told(c).words}`], (x) => !conflictingIds(c, x) && !(x.date === c.date && otherCredit(c, x)) && Math.abs(diffDays(x.date, c.date)) <= PRINTED_DATE_DAYS);
     if (t) {
       used.add(t.id);
       results[i] = { status: 'duplicate', duplicateOf: t.id, reason: `Same amount and description, with the same date printed in it (${on})` };
@@ -360,9 +490,10 @@ export function classifyDuplicates(incoming: DedupCandidate[], stored: Transacti
   });
 
   // 3. Exact date + amount + balance after, as a multiset.
+  const byBalance = recordedBy((t) => (t.balanceAfter === undefined ? [] : [`${t.date}|${told(t).minor}|${toMinor(t.balanceAfter)}`]));
   incoming.forEach((c, i) => {
     if (results[i]!.status !== 'new' || c.balanceAfter === undefined) return;
-    const t = existing.find((x) => !used.has(x.id) && !conflictingIds(c, x) && x.date === c.date && toMinor(x.amount) === toMinor(c.amount) && x.balanceAfter !== undefined && toMinor(x.balanceAfter) === toMinor(c.balanceAfter!));
+    const t = byBalance.first([`${c.date}|${told(c).minor}|${toMinor(c.balanceAfter)}`], (x) => !conflictingIds(c, x));
     if (t) {
       used.add(t.id);
       results[i] = { status: 'duplicate', duplicateOf: t.id, reason: 'Same date, amount and balance after it' };
@@ -370,11 +501,14 @@ export function classifyDuplicates(incoming: DedupCandidate[], stored: Transacti
   });
 
   // 3b. Exact date + amount + time, as a multiset: the record's posting, or when it was made.
+  const byMinute = recordedBy((t) => {
+    const { minor, minute, minuteMade } = told(t);
+    return [...(minute ? [`${t.date}|${minute}|${minor}`] : []), ...(t.transactionDate && minuteMade ? [`${t.transactionDate}|${minuteMade}|${minor}`] : [])];
+  });
   incoming.forEach((c, i) => {
-    const minute = minuteOf(c.time);
+    const { minute, minor } = told(c);
     if (results[i]!.status !== 'new' || !minute) return;
-    const at = (x: Transaction) => (x.date === c.date && minuteOf(x.time) === minute) || (x.transactionDate === c.date && minuteOf(x.transactionTime) === minute);
-    const t = existing.find((x) => !used.has(x.id) && !conflictingIds(c, x) && !otherBalance(c, x) && toMinor(x.amount) === toMinor(c.amount) && at(x));
+    const t = byMinute.first([`${c.date}|${minute}|${minor}`], (x) => !conflictingIds(c, x) && !otherBalance(c, x));
     if (t) {
       used.add(t.id);
       results[i] = { status: 'duplicate', duplicateOf: t.id, reason: 'Same date, amount and time' };
@@ -386,15 +520,16 @@ export function classifyDuplicates(incoming: DedupCandidate[], stored: Transacti
   // timed differently ("To Example Lettings" at 01:06, "Example Lettings - REF" at 01:07), or an
   // investment app's trades tab alongside its cash ledger ("Example Equity Index Fund (UK) D Acc"
   // vs "Sale 2 Example Equity Index (UK) D Acc"). Below £20, requires the same fund name so
-  const incomingAlike = (c: DedupCandidate) => incoming.filter((x, j) => results[j]!.status === 'new' && toMinor(x.amount) === toMinor(c.amount) && shareDay(x, c)).length;
-  const storedAlike = (c: DedupCandidate) => existing.filter((x) => !used.has(x.id) && toMinor(x.amount) === toMinor(c.amount) && shareDay(c, x));
+  const dayAndAmount = (x: DedupCandidate | Transaction) => daysOf(x).map((d) => `${d}|${told(x).minor}`);
+  const incomingByDay = new RowIndex(incoming.map((c, i) => ({ c, i })), ({ c }) => dayAndAmount(c), ({ i }) => results[i]!.status !== 'new');
+  const recordedByDay = recordedBy(dayAndAmount);
+  /** The recorded row of its day and amount, when each side has only the one. */
+  const onlyOther = (c: DedupCandidate) => (incomingByDay.only(dayAndAmount(c)) ? recordedByDay.only(dayAndAmount(c)) : undefined);
   incoming.forEach((c, i) => {
-    if (results[i]!.status !== 'new' || toMinor(c.amount) % 100 === 0) return;
-    if (incomingAlike(c) !== 1) return;
-    const same = storedAlike(c);
-    const t = same.length === 1 ? same[0]! : undefined;
+    if (results[i]!.status !== 'new' || told(c).minor % 100 === 0) return;
+    const t = onlyOther(c);
     if (!t || conflictingIds(c, t) || otherBalance(c, t) || clockDiffers(c, t) || saysNothing(t.description) || saysNothing(c.description)) return;
-    const sim = similarity(t.description, c.description);
+    const sim = likeWords(told(t).words, told(c).words);
     const large = Math.abs(toMinor(c.amount)) >= DIFFERENT_WORDS_FROM * 100;
     const alike = (large && sim >= 0.4) || sameTradeFund(t.description, c.description);
     if (!alike) return;
@@ -407,33 +542,31 @@ export function classifyDuplicates(incoming: DedupCandidate[], stored: Transacti
   // side has only that one row of that day and amount. Two coffees at one shop on one day would be
   // two rows on at least one side, and are left to step 4.
   incoming.forEach((c, i) => {
-    if (results[i]!.status !== 'new' || incomingAlike(c) !== 1) return;
-    const same = storedAlike(c);
-    const t = same.length === 1 ? same[0]! : undefined;
+    if (results[i]!.status !== 'new') return;
+    const t = onlyOther(c);
     if (!t || conflictingIds(c, t) || otherBalance(c, t) || clockDiffers(c, t) || !extendsWords(t.description, c.description)) return;
     used.add(t.id);
     results[i] = { status: 'duplicate', duplicateOf: t.id, reason: 'Same date and amount, the same name with more words, and the only one of that day and amount' };
   });
 
   // 4. Fuzzy: same amount, nearby date; similar text, the same day, or an amount with pence.
-  const byAmount = new Map<number, Transaction[]>();
-  for (const t of existing) {
-    if (used.has(t.id)) continue;
-    const k = toMinor(t.amount);
-    (byAmount.get(k) ?? byAmount.set(k, []).get(k)!).push(t);
-  }
+  const amounts = new Set(existing.filter((t) => !isUsed(t)).map((t) => told(t).minor));
+  /** The days within `fuzzyDays` of one. */
+  const nearDays = new Map<string, string[]>();
+  const near = (day: string) => nearDays.get(day) ?? nearDays.set(day, Array.from({ length: 2 * fuzzyDays + 1 }, (_, n) => addDays(day, n - fuzzyDays))).get(day)!;
   incoming.forEach((c, i) => {
-    if (results[i]!.status !== 'new') return;
-    const pence = toMinor(c.amount) % 100 !== 0;
-    const large = Math.abs(toMinor(c.amount)) >= DIFFERENT_WORDS_FROM * 100;
+    const { minor, words } = told(c);
+    if (results[i]!.status !== 'new' || !amounts.has(minor)) return;
+    const pence = minor % 100 !== 0;
+    const large = Math.abs(minor) >= DIFFERENT_WORDS_FROM * 100;
     let best: { t: Transaction; score: number; similar: boolean; days: number } | null = null;
-    for (const t of byAmount.get(toMinor(c.amount)) ?? []) {
-      if (used.has(t.id) || conflictingIds(c, t) || otherBalance(c, t) || clockDiffers(c, t)) continue;
+    for (const t of recordedByDay.all(daysOf(c).flatMap((d) => near(d).map((day) => `${day}|${minor}`)))) {
+      if (conflictingIds(c, t) || otherBalance(c, t) || clockDiffers(c, t)) continue;
       // From either of the record's days: when it cleared, or when it was made.
       const days = Math.min(...daysOf(t).flatMap((d) => daysOf(c).map((e) => Math.abs(diffDays(d, e)))));
       if (days > fuzzyDays) continue;
       // A row that names no one is like any description: the same money, named elsewhere.
-      const sim = saysNothing(t.description) || saysNothing(c.description) ? 0.5 : similarity(t.description, c.description);
+      const sim = saysNothing(t.description) || saysNothing(c.description) ? 0.5 : likeWords(told(t).words, words);
       const similar = sim >= 0.4;
       if (!similar && !(large && (days === 0 || pence))) continue;
       const score = sim - days * 0.05;
@@ -453,12 +586,13 @@ export function classifyDuplicates(incoming: DedupCandidate[], stored: Transacti
 
   // 5. A letter restating money recorded as several payments.
   if (opts.sums) {
+    const byDate = recordedBy((t) => [t.date]);
     incoming.forEach((c, i) => {
       if (results[i]!.status !== 'new') return;
       const want = toMinor(c.amount);
       if (Math.abs(want) < SUM_FROM * 100) return;
-      const near = existing.filter((t) => !used.has(t.id) && Math.sign(t.amount) === Math.sign(c.amount) && Math.abs(toMinor(t.amount)) < Math.abs(want) && Math.abs(diffDays(t.date, c.date)) <= fuzzyDays);
-      const parts = rowsAddingUpTo(near, want);
+      const smaller = byDate.all(near(c.date)).filter((t) => Math.sign(t.amount) === Math.sign(c.amount) && Math.abs(told(t).minor) < Math.abs(want));
+      const parts = rowsAddingUpTo(smaller, want);
       if (!parts) return;
       for (const t of parts) used.add(t.id);
       const money = (t: Transaction) => formatMoney(Math.abs(t.amount), { currency: t.currency });
@@ -474,9 +608,9 @@ export function classifyDuplicates(incoming: DedupCandidate[], stored: Transacti
  * turn, a refund made on the day an equal one was posted would use up the other's record, and the other would be
  * offered again. Marks what it matches in `results`, and takes the stored rows it matched them to.
  */
-function matchMoneyIn(incoming: readonly DedupCandidate[], existing: readonly Transaction[], results: DedupResult[], used: Set<string>, may: (c: DedupCandidate, t: Transaction) => boolean): void {
-  type Row = Pick<DedupCandidate, 'date' | 'amount' | 'description' | 'transactionDate' | 'reference'>;
-  const like = (x: Row) => `${toMinor(x.amount)}|${descriptionKey(x.description)}`;
+function matchMoneyIn(incoming: readonly DedupCandidate[], existing: readonly Transaction[], results: DedupResult[], used: Set<string>, told: Told, may: (c: DedupCandidate, t: Transaction) => boolean): void {
+  type Row = DedupCandidate | Transaction;
+  const like = (x: Row) => `${told(x).minor}|${told(x).words}`;
   const coming = incoming.flatMap((c, i) => (c.amount > 0 && results[i]!.status === 'new' ? [i] : []));
   if (!coming.length) return;
   const wanted = new Set(coming.map((i) => like(incoming[i]!)));
@@ -494,9 +628,9 @@ function matchMoneyIn(incoming: readonly DedupCandidate[], existing: readonly Tr
     }
     for (const { rows, stored } of groups.values()) {
       // Two that may not be one cost as much as two that share no day, so as many as can be are matched.
-      const pairs = cheapestPairs(rows.length, stored.length, (r, s) => (may(incoming[rows[r]!]!, stored[s]!) ? unlikeness(incoming[rows[r]!]!, stored[s]!) : NO_SHARED_DAY));
-      pairs.forEach((s, r) => {
-        const [i, t] = [rows[r]!, s === undefined ? undefined : stored[s]!];
+      const pairs = pairRows(rows.map((i) => incoming[i]!), stored, told, (c, t) => (may(c, t) ? unlikeness(c, t, told) : NO_SHARED_DAY));
+      pairs.forEach((t, r) => {
+        const i = rows[r]!;
         if (!t || !may(incoming[i]!, t)) return;
         used.add(t.id);
         results[i] = { status: 'duplicate', duplicateOf: t.id, reason: incoming[i]!.date === t.date ? 'Same date, amount and description' : 'Same amount and description, on the day it was made' };
@@ -509,7 +643,7 @@ function matchMoneyIn(incoming: readonly DedupCandidate[], existing: readonly Tr
   // Then two that give one reference, when no other of these gives it on either side: another refund does not take its
   // record. One reference can be on every refund, and says nothing then. Different ones block nothing: sources
   // print different things as the reference (a CSV its note, an OFX file its number).
-  const named = (x: Row) => (referenceOf(x) ? `${like(x)}|${referenceOf(x)}` : undefined);
+  const named = (x: Row) => (told(x).reference ? `${like(x)}|${told(x).reference}` : undefined);
   const givenOnce = (rows: readonly Row[]) => {
     const times = new Map<string, number>();
     for (const k of rows.map(named)) if (k !== undefined) times.set(k, (times.get(k) ?? 0) + 1);

@@ -2541,8 +2541,32 @@ export class ImportService extends EventEmitter {
     };
   }
 
-  /** The imports waiting for review that add nothing new, and why (./novelty.ts). */
-  novelty(): Map<string, NothingNew> {
+  /** What `novelty` last said, and what it was worked out from. */
+  private noveltyKnown?: { from: readonly unknown[]; says: ReadonlyMap<string, NothingNew> };
+
+  /**
+   * Everything `novelty` reads: the data, and each import waiting. Compared by identity, as a draft or a reading is
+   * always replaced and never changed in place. Its revision alone would not do: one that could not be saved goes
+   * back to the revision it had, with the draft it has now.
+   */
+  private noveltyFrom(): unknown[] {
+    return [this.store.version, ...[...this.pending.values()].flatMap((r) => [r, r.revision, r.status, r.draft, r.extraction, r.hintAccountId, this.pages.get(r.document.sha256)])];
+  }
+
+  /**
+   * The imports waiting for review that add nothing new, and why (./novelty.ts). Every read of the Import page asks,
+   * so it is worked out again only when the data or an import waiting has changed.
+   */
+  novelty(): ReadonlyMap<string, NothingNew> {
+    const from = this.noveltyFrom();
+    const known = this.noveltyKnown;
+    if (known?.from.length === from.length && from.every((x, i) => x === known.from[i])) return known.says;
+    const says = this.findNovelty();
+    this.noveltyKnown = { from, says };
+    return says;
+  }
+
+  private findNovelty(): Map<string, NothingNew> {
     const cannotCommit = new Set<string>();
     // Each as committing it would record it: an empty list's days, and nothing else on its draft.
     const pending = [...this.pending.values()].map((r) => {

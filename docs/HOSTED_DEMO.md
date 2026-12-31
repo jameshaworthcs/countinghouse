@@ -22,7 +22,8 @@ One middleware, after the Host check and before the audit log, so a refused requ
 - **Every other method** gets 403 with the code `demo_read_only`. That includes the routes that only preview or check
   something: a rule with no exceptions is easier to trust.
 - **Hidden (404):** `/api/audit`, `/api/sessions`, `/api/tokens`, `/api/git` and `/api/auth/oidc`.
-- **`/api/events`** answers 204, so browsers stop asking and no stream is held open.
+- **`/api/events`** answers 204, so no stream is held open. One tab of a browser asks again, less and less often: down to
+  every half a minute with a tab in view, and every five minutes with none (`src/web/lib/live.ts`).
 - **`/api/system`** answers with a list of allowed fields, and on demo data names no folder or host (built:
   `src/server/system-view.ts`).
 - **API answers** may be cached for a minute (`public, max-age=60`): every visitor gets the same ones.

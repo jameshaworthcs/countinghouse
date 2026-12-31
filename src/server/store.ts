@@ -759,7 +759,15 @@ export class Store extends EventEmitter {
     if (this.state.meta.version > FORMAT_VERSION) {
       return Promise.reject(new StoreError(`The data is format v${this.state.meta.version}, newer than this app understands (v${FORMAT_VERSION}); it is read-only until the app is updated.`, 409));
     }
-    return this.mutex.run(fn);
+    return this.mutex.run(async () => {
+      try {
+        return await fn();
+      } catch (err) {
+        // A write the disk refused can leave the change in memory: nothing worked out before it still stands.
+        this.version++;
+        throw err;
+      }
+    });
   }
 
   // ─── Reads ──────────────────────────────────────────────────────────────────────────────────
