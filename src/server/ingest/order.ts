@@ -33,6 +33,17 @@ function follow(rows: readonly Placed[], sense: BalanceSense): { checked: number
 /** Which way two orders' balances fit better, each read its own way: as held, unless as owed fits better, or as well on a debt (`owes`). */
 const fitsAsOwed = (held: ReturnType<typeof follow>, owed: ReturnType<typeof follow>, owes: boolean) => owed.broken < held.broken || (owes && owed.checked > 0 && owed.broken === held.broken);
 
+/**
+ * How well the rows' balances follow from their amounts, put in the order that fits best: how many do not, and
+ * whether they are read the way an account of its kind lists them (as held, or as owed on a debt). Tells
+ * readings of one file's amounts apart (./csv.ts, `sidesPrinted`).
+ */
+export function balancesFit(rows: readonly Placed[], owes = false): { broken: number; usual: boolean } {
+  const ordered = oldestFirst(rows, (r) => r, owes);
+  const sense = balanceSense(ordered, owes);
+  return { broken: follow(ordered, sense).broken, usual: sense === (owes ? -1 : 1) };
+}
+
 /** What the balances of rows in order (oldest first) are of. `owes`: they are a card's or a loan's, which settles it when they fit both ways. */
 export function balanceSense(rows: readonly Placed[], owes = false): BalanceSense {
   return fitsAsOwed(follow(rows, 1), follow(rows, -1), owes) ? -1 : 1;

@@ -414,6 +414,9 @@ Standalone figures from documents, used for Self Assessment and the Pay tab:
   P60's PAYE code, `1257L M1`), `employmentId` (the job a pay figure, a payslip's pension deduction
   or a timesheet's earned pay is about: its id in `employments.json`), `notes`, `attributes`,
   `source`, `createdAt`.
+- Each line a document gives is a figure of its own, however alike: four quarterly dividends of one amount in one
+  tax year are four. An `id` is made of the kind, amount, tax year (else the period's end), payer, label and import;
+  the second line alike in all of them has its number in its id too, and so on.
 - Several documents can state one job's figure for a year (a P60, a P45, HMRC's pages, the
   payslips). All are kept; exactly one counts ([FORMULAS.md §11](FORMULAS.md), "One source per
   employer and year").

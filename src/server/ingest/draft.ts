@@ -1025,6 +1025,9 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       (x) =>
         x.kind === f.kind &&
         toMinor(x.amount) === toMinor(f.amount) &&
+        x.currency === (f.currency ?? 'GBP') &&
+        // The same interest on two of your accounts is two figures.
+        !(x.accountId && account && x.accountId !== account.id) &&
         // The same tax year and, for a payslip, the same pay period: two months' equal pay are two figures.
         (x.taxYear ?? x.periodEnd ?? '') === ((f.kind === 'earned_pay' ? null : f.taxYear) ?? f.periodEnd ?? '') &&
         (x.periodEnd ?? '') === (f.periodEnd ?? '') &&
@@ -1461,6 +1464,9 @@ export function draftIsClean(draft: Draft): { clean: boolean; reasons: string[] 
   if (draft.jobs?.some((j) => j.target.mode === 'new' && [...draft.figures, ...(draft.hmrc ?? []), ...(draft.payslips ?? [])].some((x) => x.include && x.jobKey === j.key))) reasons.push('sets up a new job');
   // The same words as the section check (shared/review.ts), so it is said once.
   if (hasNumberInDoubt(draft)) reasons.push('the account number isn’t in the document’s own text');
+  // Two lines of one document can say the same (two equal gifts), or one was read twice.
+  const lines = draft.figures.filter((f) => f.include).map((f) => JSON.stringify([f.kind, f.label, f.amount, f.currency, f.taxYear, f.periodStart, f.periodEnd, f.payer, f.payerReference, f.accountId, f.work]));
+  if (new Set(lines).size < lines.length) reasons.push('the same tax figure more than once');
   if (draft.figures.some((f) => f.include && f.replaces)) reasons.push('replaces earned pay recorded from an earlier upload');
   return { clean: reasons.length === 0, reasons: [...new Set(reasons)] };
 }

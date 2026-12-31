@@ -20,7 +20,8 @@ export const SANTANDER_ENGINE_VERSION = 'santander-txt-4';
  */
 export const SANTANDER_MAX_ROWS = 600;
 
-export function parseSantanderTxt(text: string): Extraction {
+/** `left`: takes the records left out as they could not be read, in words. */
+export function parseSantanderTxt(text: string, left: string[] = []): Extraction {
   const lines = text.replace(/\u00a0/g, ' ').split(/\r?\n/);
   const period = /From:\s*(\S+)\s+to\s+(\S+)/i.exec(text);
   const account = /Account:\s*([^\n]+)/i.exec(text);
@@ -45,6 +46,7 @@ export function parseSantanderTxt(text: string): Extraction {
     const amount = parseAmount(r.amount?.replace(/GBP/i, ''));
     if (!date || amount === null) {
       notes.push(`Record ${i + 1}: unreadable date or amount; skipped`);
+      left.push(`record ${i + 1}`);
       return;
     }
     listed.push({

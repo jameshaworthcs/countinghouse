@@ -4422,3 +4422,31 @@ same amount every year, so a plan with inflation over the cap showed income that
   of its life. Planning lets you try another.
 - **Rates keep every digit they were saved with**, in the form and in an address: saving an account's notes never rounds
   its rule.
+
+## 2026-12-30: A second set of synthetic documents, and what it found
+
+UK tax forms, relief at source, foreign-currency income and overlapping statements are a set of their own
+(`eval/uk-documents.ts`, `npm run eval -- --set uk-documents`), so results on the first set stay comparable. The tests
+take the same documents from upload to what is recorded, with no model ([eval/README.md](../eval/README.md)). They
+found five faults, now put right:
+
+- **Figures alike on one document were recorded once.** An id was made of the tax year and not the day, so two
+  payslips of equal pay in one PDF, or a year's equal quarterly dividends, kept only the first, though the draft
+  listed them all. Each now has an id of its own. The first keeps the id it always had, so nothing stored changes,
+  but figures lost before are not put back: the document has them, to add by hand.
+- **The same interest on two accounts was taken for a copy** when each had a certificate. Accounts that differ, or
+  currencies that do, now say two.
+- **A reversal in a money out column was read as another payment out**, as its minus was dropped. It is now read
+  against the way most of the column is printed, unless the balances follow only the other way ([INGESTION.md](INGESTION.md), "What a CSV says as a
+  whole"). Which way is not told by "any minus is a reversal": some banks print one on every payment out.
+  With money in one column only, balances fit every sign turned round as well, so the kind of account never decides
+  it: most of the column does, with a warning. DR or CR on an amount settles that amount.
+- **Pending and declined rows were recorded as settled** from a CSV layout with no rule for its status column, so a
+  refund listed as pending and as posted counted twice. They are left out and said, as for Revolut and Tide. Words
+  that can mean money moved ("Reversed", "Refunded", "Returned") leave nothing out.
+- **An OFX, QIF or Santander file with a row it could not read could be committed by "Commit all ready".** It now
+  waits, as a CSV does.
+
+Two things stay as they were. An OFX file with no transactions gives its balance but does not count its days as
+covered. An SA302 with a relief taken off the tax (Foreign Tax Credit Relief) goes to a model, as its sums are not
+ones the rule knows.

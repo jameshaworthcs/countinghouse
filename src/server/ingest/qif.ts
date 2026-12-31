@@ -63,7 +63,8 @@ function investmentCash(action: string, amount: number): number {
  */
 const isOpening = (r: QifRecord) => /^opening balance$/i.test(r.fields.P?.trim() ?? '') && /^(\[.*\])?$/.test(r.fields.L ?? '');
 
-export function parseQif(text: string): Extraction {
+/** `left`: takes the records left out as they could not be read, in words. */
+export function parseQif(text: string, left: string[] = []): Extraction {
   const lines = text.split(/\r\n?|\n/);
   const sections: QifSection[] = [];
   // The account an `!Account` record names, until a `!Type` header or a transaction starts its rows.
@@ -160,6 +161,7 @@ export function parseQif(text: string): Extraction {
       const amount = parseAmount(r.fields.T ?? r.fields.U);
       if (!date || amount === null) {
         notes.push(`Record ${r.index + 1}: no readable date or amount; skipped`);
+        left.push(`record ${r.index + 1}`);
         whole = false;
         continue;
       }
