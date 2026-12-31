@@ -980,6 +980,9 @@ no document gives one (FORMULAS.md §2, and §9, "After the last valuation"). Ap
   skeletons), and Tailwind v4 with CSS-variable tokens for light and dark.
 - Live updates come over server-sent events (`/api/events`): a `data` event invalidates queries,
   an `import` event refreshes the import queue, and a `session` event an agent session's page.
+  - The tabs open in one browser share one stream (`lib/live.ts`): the tab holding a Web Lock has it and passes events
+    on over a `BroadcastChannel`. When that tab goes, the next takes over and every tab asks again for what it shows.
+  - Without either (a page not on https or localhost has no locks), a tab has its own stream while it is in view.
 - A page whose top part comes from a second request waits for that request's first try, so that nothing
   moves when it comes (`useFirstTry`, `lib/api.ts`: Agent sessions, an account, Settings → Models & import,
   Import). If the try fails, the page is drawn without it, and later tries never take the page away

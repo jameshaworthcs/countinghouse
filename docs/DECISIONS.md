@@ -4617,3 +4617,23 @@ drafted before either was stored, so "Commit all ready" recorded both.
   A £1,500 dividend beside £30,000 of it no longer adds £135 of student loan.
 - **A meter over its limit tells a screen reader its limit as the value, and the real figures in words.** In privacy mode it
   says neither, only that they are hidden.
+
+## 2026-12-31: Duplicates are looked up, and tabs share one event stream
+
+A 5,000-row export checked against 5,000 recorded rows held the server up for many seconds, and so did every read of
+the Import page after it. The sixth tab of the app could load nothing at all.
+
+- **Each duplicate step looks rows up by what they must share** (day, amount, words, balance or time) and no longer reads
+  the whole list. The rules and their order have not changed: `tests/dedup-indexed.test.ts` checks the answers against
+  the old way, kept in `tests/naive-dedup.ts`. A change to a rule is made in both.
+- **"Nothing new" is kept until something it reads changes**: the store's version, or an import waiting. Drafts are
+  compared by identity, not only by revision, as one that could not be saved goes back to its old revision.
+- **A data write that fails moves the store's version on too.** The change can be in memory by then, so nothing worked
+  out before it still stands.
+- **One stream for all tabs**, not one each: over HTTP/1.1 a browser allows six connections to a host. A shared worker was
+  the other way, but not every phone's browser has one. A tab in view takes the stream over when the tab that has it goes
+  silent, as phones stop hidden tabs without letting their locks go.
+- **A stream the server refuses is asked for again**, after 5 seconds and then less often. One refusal while the server
+  restarted would otherwise leave every tab without updates, not just one. The tab with the stream can be hidden, and
+  waits up to five minutes; so a tab in view tells it to ask now, as it opens (signed in again, say), as it is shown, and
+  every half a minute.
