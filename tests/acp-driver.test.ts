@@ -322,6 +322,22 @@ describe('ACP driver & Antigravity provider', () => {
       encoding: 'utf8',
     });
     expect(parseDecision(denyRead.stdout)).toBe('deny');
+
+    // Antigravity's own PreToolUse payload has no top-level name: it nests it under toolCall.name.
+    const agy = (name: string) =>
+      JSON.stringify({ toolCall: { id: 'toolu_1', name, args: {} }, stepIdx: 0, hookEventName: 'PreToolUse', conversationId: 'c1', cwd: '/tmp' });
+    const agyAllow = spawnSync(process.execPath, [gatePath], {
+      input: agy('search_web'),
+      env: { PATH: process.env.PATH, CH_ACP_ALLOWED_TOOLS: 'search_web,read_url' },
+      encoding: 'utf8',
+    });
+    expect(parseDecision(agyAllow.stdout)).toBe('allow');
+    const agyDeny = spawnSync(process.execPath, [gatePath], {
+      input: agy('run_command'),
+      env: { PATH: process.env.PATH, CH_ACP_ALLOWED_TOOLS: 'search_web,read_url' },
+      encoding: 'utf8',
+    });
+    expect(parseDecision(agyDeny.stdout)).toBe('deny');
   });
 
   it('discovers models and streams thoughts, structured output, usage, effort mapping, and canonical transcript events', async () => {

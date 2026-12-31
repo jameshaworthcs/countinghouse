@@ -33,7 +33,7 @@ import { emitModelInit, emitModelPermission, emitModelRequest, emitModelResult, 
 import { ProviderFailedError, ProviderUnavailableError, type ModelProvider, type ProviderStatus, type UnifiedModelRequest, type UnifiedModelResult } from '../types';
 
 /** Moved on when the gate or what the canary must prove changes, so an earlier pass is not taken for one now. */
-const GATE_POLICY_VERSION = 3;
+const GATE_POLICY_VERSION = 4;
 const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
 interface JsonRpcMessage {
@@ -140,7 +140,10 @@ function deny(tool, reason) {
 try {
   const raw = readFileSync(0, 'utf8').trim();
   const payload = raw ? JSON.parse(raw) : {};
-  const tool = String(payload.tool_name || payload.toolName || payload.name || '');
+  // Antigravity's PreToolUse payload nests the name under toolCall ({"toolCall":{"name":…}});
+  // Claude-style hook shims send it at the top level (tool_name / toolName / name).
+  const call = payload.toolCall && typeof payload.toolCall === 'object' ? payload.toolCall : {};
+  const tool = String(payload.tool_name || payload.toolName || payload.name || call.name || call.toolName || '');
   const allowed = (process.env.CH_ACP_ALLOWED_TOOLS || '')
     .split(',')
     .map((s) => s.trim())
