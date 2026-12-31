@@ -166,6 +166,33 @@ describe('a session', () => {
   });
 });
 
+describe('sessions ended up to a time', () => {
+  const DAY = 86_400_000;
+  const cfg = { username: 'james', passwordHash: 'scrypt:1:1:1:x:x', secret: Buffer.alloc(32, 1) };
+
+  it('stay ended after a restart, carried on or not, and signing out everywhere still ends the rest', async () => {
+    const file = path.join(dir, 'session-generation');
+    writeFileSync(file, '1000\n');
+    const now = Date.now();
+    const generation = await SessionGeneration.open(dir);
+    const auth = new Auth({ ...cfg, generation });
+    const [old, newer] = [auth.issue('james', now, now - 2 * DAY), auth.issue('james', now, now - DAY)];
+    // A file from before there was a second line counts as it did.
+    expect([auth.verify(old), auth.verify(newer)]).not.toContain(null);
+    expect(await generation.endUntil(Math.floor((now - 1.5 * DAY) / 1000))).toBe(true);
+    const restarted = new Auth({ ...cfg, generation: await SessionGeneration.open(dir) });
+    for (const a of [auth, restarted]) {
+      expect(a.verify(old)).toBeNull();
+      expect(a.verify(a.issue('james', now, now - 2 * DAY))).toBeNull();
+      expect(a.verify(newer)).not.toBeNull();
+    }
+    expect(await restarted.revokeSessions()).toBe(true);
+    expect(restarted.verify(newer)).toBeNull();
+    expect(restarted.verify(restarted.issue('james'))).not.toBeNull();
+    expect(readFileSync(file, 'utf8')).toMatch(/^\d+\n$/);
+  });
+});
+
 describe('passwords tried all at once', () => {
   it('lets 10 through to be checked, however many are sent together', async () => {
     const auth = new Auth({ username: 'james', passwordHash, secret: Buffer.alloc(32, 1) });

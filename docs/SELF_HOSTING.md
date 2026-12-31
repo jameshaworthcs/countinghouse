@@ -383,10 +383,14 @@ One user, `FINANCE_USERNAME`, signs in one of two ways; a server uses exactly on
     - There is nothing to set in the app: it answers whenever OIDC is configured.
     - The provider's server calls it, not your browser, so that server must be able to reach the app at a name on
       `FINANCE_ALLOWED_HOSTS`. If the app is on a private network, the provider has to be on it too.
-    - It ends every session, on every device. `sub` alone is enough, so the provider need not send a session id
+      Even then, some providers refuse a callback URL at a private or tailnet address, and the
+      notice needs an endpoint they accept and can reach.
+    - It ends every session from before you signed out there, on every device. A notice that arrives late leaves alone a
+      session begun since. `sub` alone is enough, so the provider need not send a session id
       (`backchannel_logout_session_required` can stay off).
-    - It answers 200 when nothing is left to end, and 400 to a token it cannot verify; `journalctl -u finance` says
-      why. A clock more than a minute out is one reason.
+    - It answers 200 when nothing is left to end, and 400 to a token it refuses; `journalctl -u finance` says why. A
+      clock more than a minute out is one reason. A 503 asks the provider to send the notice again: its discovery
+      document or signing keys could not be had, or the sign-out could not be saved.
   - The sign-in page explains a failure in a sentence; `journalctl -u finance` has the detail. "Not
     with an account that can use" it: the address is not on the list, or not verified. "Couldn't
     be verified": the client secret is wrong, or the redirect URI does not match the registration

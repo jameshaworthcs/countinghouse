@@ -13,9 +13,11 @@
 // Privacy: the server talks to the provider only for discovery, the token exchange, its signing keys
 // and (if the ID token lacks an email) userinfo. Nothing about the finances goes there.
 
-import { createRemoteJWKSet, decodeJwt, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
+import { createRemoteJWKSet, decodeJwt, errors, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
 import * as client from 'openid-client';
+import { SESSION_MAX_SECONDS, type ProviderSignOut, type SignOutResult } from './auth';
 import { isLoopbackHost } from './config';
+import { Mutex } from './fsutil';
 
 export const OIDC_SCOPES = 'openid profile email';
 export const CALLBACK_PATH = '/api/auth/oidc/callback';
@@ -23,8 +25,6 @@ export const LOGIN_PATH = '/api/auth/oidc/login';
 export const BACKCHANNEL_LOGOUT_PATH = '/api/auth/oidc/backchannel-logout';
 
 const LOGOUT_EVENT = 'http://schemas.openid.net/event/backchannel-logout';
-/** A logout token is taken this long after it was made, and never twice: how long its id is remembered. */
-export const LOGOUT_TOKEN_SECONDS = 5 * 60;
 /** How far apart the provider's clock and this one may be. */
 const CLOCK_SECONDS = 60;
 
@@ -102,20 +102,15 @@ export interface OidcIdentity {
   email: string;
 }
 
-/** Whose sign-out a logout token tells of: the user, the provider's session, or both. */
-export interface LogoutNotice {
-  sub?: string | undefined;
-  sid?: string | undefined;
-}
-
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 export class OidcClient {
   private configPromise: Promise<client.Configuration> | null = null;
   private keys: { uri: string; get: JWTVerifyGetKey } | null = null;
-  /** The logout tokens taken, by id, and when (seconds) each is too old to be taken again anyway. */
+  /** The logout tokens taken, by id, and when (seconds) each has expired, so could not be taken again anyway. */
   private readonly spent = new Map<string, number>();
+  private readonly taking = new Mutex();
 
   constructor(readonly settings: OidcSettings) {}
 
@@ -146,24 +141,63 @@ export class OidcClient {
     return this.configPromise;
   }
 
-  /** The provider's signing keys, fetched when first needed and kept by jose, which asks again for a key it has not seen. */
+  /**
+   * The provider's signing keys, fetched when first needed and kept by jose, which asks again for a key it has not seen.
+   * Not getting them says nothing of the token, so that is `idp_unreachable`. So is a key it has not seen when it asked
+   * less than 30 seconds ago and will not yet again: the provider may have just changed its keys.
+   */
   private signingKeys(uri: string | undefined): JWTVerifyGetKey {
-    if (!uri) throw new OidcError('invalid_response', `${this.settings.name} publishes no signing keys`);
+    const unavailable = (why: string) => new OidcError('idp_unreachable', `${this.settings.name}'s signing keys could not be had: ${why}`);
+    if (!uri || !URL.canParse(uri)) throw unavailable('it gives no address for them');
     if (this.keys?.uri !== uri) {
       const url = new URL(uri);
-      if (url.protocol !== 'https:' && !(isLoopbackHost(url.hostname) && isLoopbackHost(new URL(this.settings.issuer).hostname))) throw new OidcError('invalid_response', `${this.settings.name}'s signing keys are not at an https address`);
-      this.keys = { uri, get: createRemoteJWKSet(url) };
+      if (url.protocol !== 'https:' && !(isLoopbackHost(url.hostname) && isLoopbackHost(new URL(this.settings.issuer).hostname))) throw unavailable('they are not at an https address');
+      const remote = createRemoteJWKSet(url);
+      const get: JWTVerifyGetKey = async (header, token) => {
+        const askedJustNow = remote.coolingDown;
+        try {
+          return await remote(header, token);
+        } catch (err) {
+          const noSuchKey = err instanceof errors.JWKSNoMatchingKey && !askedJustNow;
+          if (noSuchKey || err instanceof errors.JWKSMultipleMatchingKeys || err instanceof errors.JOSENotSupported) throw err;
+          throw unavailable((err as Error).message);
+        }
+      };
+      this.keys = { uri, get };
     }
     return this.keys.get;
   }
 
   /**
-   * Check a logout token (OpenID Connect Back-Channel Logout 1.0, section 2.6): signed by the provider as its ID
-   * tokens are, for this client, made in the last few minutes, saying it is a sign-out and whose, with no nonce (an
-   * ID token has one, and must not pass for this), and not taken before. Anything else is an OidcError.
+   * Check a logout token and act on it (`end`), once: an OidcError if it was taken before. One whose sign-out could not
+   * be saved was not taken, so it can be sent again. One at a time, so the same token sent twice at once is taken once.
    */
-  async verifyLogoutToken(token: string, now = Date.now()): Promise<LogoutNotice> {
-    const refuse = (why: string) => new OidcError('invalid_response', `${this.settings.name} sign-out refused: ${why}`);
+  async takeLogoutToken(token: string, end: (notice: ProviderSignOut) => Promise<SignOutResult>, now = Date.now()): Promise<SignOutResult> {
+    const { notice, jti, exp } = await this.verifyLogoutToken(token, now);
+    return this.taking.run(async () => {
+      const seconds = Math.floor(now / 1000);
+      for (const [id, until] of this.spent) if (until < seconds) this.spent.delete(id);
+      if (this.spent.has(jti)) throw this.refusal('it was used before');
+      const result = await end(notice);
+      if (result !== 'not-saved') this.spent.set(jti, exp + CLOCK_SECONDS);
+      return result;
+    });
+  }
+
+  private refusal(why: string): OidcError {
+    return new OidcError('invalid_response', `${this.settings.name} sign-out refused: ${why}`);
+  }
+
+  /**
+   * OpenID Connect Back-Channel Logout 1.0, section 2.6: signed by the provider as its ID tokens are, for this client,
+   * not expired, saying it is a sign-out and whose, with no nonce (an ID token has one, and must not pass for this).
+   * Anything else is an OidcError: `idp_unreachable` when the provider could not be asked, so the token may yet be good.
+   *
+   * `exp` says whether it is fresh. `iat` may be long past: a provider that could not get through sends the notice again
+   * for days, each time with a new `exp` and `jti` and the `iat` of the sign-out itself.
+   */
+  private async verifyLogoutToken(token: string, now: number): Promise<{ notice: ProviderSignOut; jti: string; exp: number }> {
+    const refuse = (why: string) => this.refusal(why);
     // Anyone can post here: what is plainly not for this client asks the provider nothing.
     try {
       const { aud } = decodeJwt(token);
@@ -181,7 +215,7 @@ export class OidcClient {
         issuer: server.issuer,
         audience: this.settings.clientId,
         algorithms: own ? [own] : listed.length ? listed : ['RS256'],
-        maxTokenAge: LOGOUT_TOKEN_SECONDS,
+        requiredClaims: ['exp', 'iat'],
         clockTolerance: CLOCK_SECONDS,
         currentDate: new Date(now),
       });
@@ -189,19 +223,18 @@ export class OidcClient {
     } catch (err) {
       throw err instanceof OidcError ? err : refuse((err as Error).message);
     }
+    const [iat, exp, seconds] = [claims.iat!, claims.exp!, Math.floor(now / 1000)];
+    if (iat > seconds + CLOCK_SECONDS) throw refuse('it is from the future');
+    // No session is as old as this: the time is a mistake, and there is nothing it could end.
+    if (iat < seconds - SESSION_MAX_SECONDS - CLOCK_SECONDS) throw refuse('it is of a sign-out too long ago');
     if ('nonce' in claims) throw refuse('it has a nonce');
     if (!isObject(claims.events) || !isObject(claims.events[LOGOUT_EVENT])) throw refuse('it does not say it is a sign-out');
     for (const k of ['sub', 'sid']) if (claims[k] !== undefined && !text(claims[k])) throw refuse(`its ${k} is not text`);
-    const notice: LogoutNotice = { sub: text(claims.sub), sid: text(claims.sid) };
+    const notice: ProviderSignOut = { sub: text(claims.sub), sid: text(claims.sid), at: iat };
     if (!notice.sub && !notice.sid) throw refuse('it does not say whose');
     const jti = text(claims.jti);
     if (!jti) throw refuse('it has no id');
-    // Nothing is awaited from here, so one sent twice at once is still taken once.
-    const seconds = Math.floor(now / 1000);
-    for (const [id, until] of this.spent) if (until < seconds) this.spent.delete(id);
-    if (this.spent.has(jti)) throw refuse('it was used before');
-    this.spent.set(jti, claims.iat! + LOGOUT_TOKEN_SECONDS + CLOCK_SECONDS);
-    return notice;
+    return { notice, jti, exp };
   }
 
   /** The provider's authorize URL, and the checks the callback must match. */

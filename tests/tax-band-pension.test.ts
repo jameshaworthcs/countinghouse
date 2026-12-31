@@ -97,8 +97,17 @@ describe('the band from a salary in Settings', () => {
     expect((await pay())[0]).toMatchObject({ label: 'Pay (your salary in Settings)', amount: 52_000 });
     await paid(5_200);
     expect(await pay()).toEqual([{ label: 'Pay (your salary in Settings, less what went into your pension before tax)', amount: 46_800, kind: 'pay' }, 'Your basic-rate band is estimated from your salary in Settings, less what went into your pension before tax; your P60 settles it.']);
-    await salary(4_000);
-    expect((await now()).total).toBe(0);
+    // All of the salary went in, or more: it is set, so the note does not ask for it.
+    const note = async () => (await get<AllowancesResponse>(`/allowances?taxYear=${YEAR}`)).taxBand.notes.join(' ');
+    for (const all of [5_200, 4_000]) {
+      await salary(all);
+      expect((await now()).total).toBe(0);
+      expect(await note()).toContain('Import your P60 or your payslips.');
+      expect(await note()).not.toContain('add your salary');
+    }
+    const { grossSalary: _, ...unset } = store.profile;
+    await store.setProfile(unset);
+    expect(await note()).toContain('or add your salary in Settings');
   });
 
   it('takes nothing off for relief at source, which widens the band instead', async () => {
