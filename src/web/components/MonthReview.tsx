@@ -211,7 +211,7 @@ function Figures({ s }: { s: MonthSummary }) {
               // A row only for accounts that moved: £0 between two savings accounts is still said.
               return (
                 <Fragment key={i.id}>
-                  {current.length > 0 && <WhereRow label="Kept as cash" amount={split.current} parts={current} />}
+                  {current.length > 0 && <WhereRow label={split.current < 0 ? 'Taken from cash' : 'Kept as cash'} amount={split.current} parts={current} />}
                   {savings.length > 0 && <WhereRow label={split.savings < 0 ? 'Taken from savings' : 'Added to savings'} amount={split.savings} parts={savings} />}
                 </Fragment>
               );

@@ -54,14 +54,12 @@ Updated: 2026-12-31
 - [ ] **A gap of a penny or so can pass as rounding on an account you own under half of.** When your share of it is under
   half a penny, "Why your total changed" calls it `rounding`, with no warning. `health.ts` still checks the full balance.
 
-- [ ] **"Kept as cash" when current accounts went down** (after #229). The month review shows it with a minus, where
-  savings now read "Taken from savings". Needs its own wording.
-
 ## Recently completed
 
 - [x] 2026-12-31: a lone amount with a minus in a money out or money in column holds the import when no balance settles it,
   and the column form's preview has the import's signs ([INGESTION.md](INGESTION.md), "What a CSV says as a whole").
 - [x] 2026-12-31: #222 to #226 are live, at `a3a95da`.
+- [x] 2026-12-31: the month review says "Taken from cash" when current accounts went down ([FORMULAS.md](FORMULAS.md) §18).
 - [x] 2026-12-31: CH-T16, each final-salary pension follows its scheme's own revaluation and increases, caps included
   (#222, [FORMULAS.md](FORMULAS.md) §23). RPI rules are not modelled.
 - [x] 2026-12-30: takeovers, demergers, capital and equalisation paid back and transfers between spouses are worked out
@@ -70,7 +68,6 @@ Updated: 2026-12-31
   benefits in kind and Gift Aid figures to check, including annual statements issued later. Separate lines
   for the same period on one form count without a warning ([FORMULAS.md](FORMULAS.md) §11).
 - [x] 2026-12-30: CH-T17, an equal refund with no bank id is matched to its own record, not offered again.
-- [x] 2026-12-30: a company with "interest" inside its name is not counted as interest on a general investment account.
 - [x] 2026-12-30: interest on a general investment account counted whether marked Interest or Investment income, together
   and beside an annual certificate (`interestOf`).
 - [x] 2026-12-30: CH-T8, equal refunds under one bank id keep their own details when one is made on the day another is

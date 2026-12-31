@@ -80,16 +80,12 @@ describe('the month card', () => {
     ];
     await store.addTransactions([tx(1, 'bank', '2026-05-10', 2000, 'EXAMPLE SALARY', { category: 'salary', categorisedBy: 'user' }), ...[100, 200, 300, 400, 500].flatMap(transfer)], 't');
     const html = card();
-    expect(html).toContain('Kept as cash');
-    expect(html).toContain('Added to savings');
-    // The savings row lists its largest four and counts the fifth; the current-accounts row has its one part.
-    expect(html).toContain('saver5 +£500 · saver4 +£400 · saver3 +£300 · saver2 +£200 · and 1 more');
-    expect(html).not.toContain('saver1');
-    expect(html).toContain('bank £500');
-    // Each row ends on its own total: cash £500 (salary less the five transfers), savings £1,500.
+    // Each row whole: its label, its parts, then its own total. Cash has its one part and £500 (salary less the
+    // five transfers); savings lists its largest four, counts the fifth, and has £1,500.
     const from = html.indexOf('Added to savings');
-    expect(html.slice(html.indexOf('Kept as cash'), from).endsWith('£500')).toBe(true);
-    expect(html.slice(from, html.indexOf('Left over', from)).endsWith('£1,500')).toBe(true);
+    expect(html.slice(html.indexOf('Kept as cash'), from)).toBe('Kept as cashbank £500£500');
+    expect(html.slice(from, html.indexOf('Left over', from))).toBe('Added to savingssaver5 +£500 · saver4 +£400 · saver3 +£300 · saver2 +£200 · and 1 more£1,500');
+    expect(html).not.toContain('saver1');
   });
 
   /** "Where it went" for May, from rows of [account, amount]; the two sides of a transfer share a group. */
@@ -126,6 +122,11 @@ describe('the month card', () => {
   it('says money was taken from savings, still negative so the rows add up', async () => {
     const rows = await whereItWent([['bank', 1000], ['saver1', -500, 'tg_1'], ['bank', 500, 'tg_1']]);
     expect(rows).toBe('Where it wentKept as cashbank £1,500£1,500Taken from savingssaver1 -£500-£500Left over£1,000');
+  });
+
+  it('says money was taken from cash when current accounts went down, still negative so the rows add up', async () => {
+    const rows = await whereItWent([['bank', 1000], ['bank', -1500, 'tg_1'], ['saver1', 1500, 'tg_1']]);
+    expect(rows).toBe('Where it wentTaken from cashbank -£500-£500Added to savingssaver1 £1,500£1,500Left over£1,000');
   });
 
   it('keeps the savings row at £0 when money only moved between savings accounts', async () => {
