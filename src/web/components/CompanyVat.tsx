@@ -6,7 +6,7 @@
 // yours, and nothing is sent to HMRC: the return is printed or exported, and filed elsewhere.
 
 import { Download, Printer } from 'lucide-react';
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useId, useState, type ReactNode } from 'react';
 import type { CompanyVatResponse, VatBoxView, VatCorrectionsView, VatErrorRow, VatFiledComparison, VatLeftOut, VatPenaltyView, VatPeriodRow, VatPeriodStatus, VatReturnCheck, VatReturnView, VatThresholdView } from '../../shared/api';
 import { addVatCorrection, addVatDisclosure, VAT_STAGGER_LABELS } from '../../shared/company-books';
 import { formatDate, formatSpan, today } from '../../shared/dates';
@@ -18,7 +18,7 @@ import { cn } from '../lib/format';
 import { CheckEverything } from './CheckEverything';
 import { CHECK_TITLES, checkLine } from './CompanyChecks';
 import { FlatRateCard, schemeName, VatSchemeCard } from './CompanyVatScheme';
-import { Badge, Button, ButtonLink, Callout, Card, Dialog, EmptyState, failedToLoad, Field, Input, LoadState, Money, NumberInput, Select, StaleNote, StatusBadge, tableClasses, TableScroll, useToast } from './ui';
+import { Badge, Button, ButtonLink, Callout, Card, Dialog, DialogForm, EmptyState, failedToLoad, Field, Input, LoadState, Money, NumberInput, Select, StaleNote, StatusBadge, tableClasses, TableScroll, useToast } from './ui';
 import { PrivateText, PublicFigure } from './Private';
 
 /** Pence as money. */
@@ -381,6 +381,7 @@ type VatFiling = Extract<CompanyFiling, { kind: 'vat' }>;
 
 /** Record that an error was corrected: on a later return (method 1), or reported to HMRC separately (method 2). */
 function CorrectionDialog({ companyId, error, filings, onClose }: { companyId: string; error: VatErrorRow; filings: VatFiling[]; onClose: () => void }) {
+  const form = useId();
   const toast = useToast();
   const later = filings.filter((f) => (f.periodStart ?? f.periodEnd) > error.end).sort((a, b) => a.periodEnd.localeCompare(b.periodEnd));
   const own = filings.find((f) => f.periodEnd === error.end);
@@ -413,15 +414,15 @@ function CorrectionDialog({ companyId, error, filings, onClose }: { companyId: s
       description="What was done about it: corrected on a later return (its box 1 or 4 included it), or reported to HMRC separately. The amount is net VAT, positive when the company owed HMRC."
       footer={
         <>
-          {save.error && <span className="mr-auto self-center text-[12px] text-bad-ink">{save.error.message}</span>}
+          {save.error && <span role="alert" className="mr-auto self-center text-[12px] text-bad-ink">{save.error.message}</span>}
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" saves loading={save.isPending} disabled={!amount || (how === 'return' ? !target : !own)} onClick={() => save.mutate(undefined)}>
+          <Button variant="primary" saves loading={save.isPending} disabled={!amount || (how === 'return' ? !target : !own)} type="submit" form={form}>
             Record
           </Button>
         </>
       }
     >
-      <div className="grid gap-4">
+      <DialogForm id={form} onSave={() => save.mutate(undefined)} className="grid gap-4">
         <Field label="How">
           <Select value={how} onChange={(e) => setHow(e.target.value as 'return' | 'separately')}>
             <option value="return" disabled={!later.length}>
@@ -464,7 +465,7 @@ function CorrectionDialog({ companyId, error, filings, onClose }: { companyId: s
         >
           <NumberInput value={amount} onValue={setAmount} className="sensitive tabular sm:w-48" />
         </Field>
-      </div>
+      </DialogForm>
     </Dialog>
   );
 }

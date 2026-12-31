@@ -451,6 +451,70 @@ describe('OFX, QIF, Santander TXT', () => {
     expect(parseQif('!Type:CCard\n').accounts.map((a) => [a.accountType, a.transactions.length])).toEqual([['credit_card', 0]]);
   });
 
+  describe('a QIF record with no end mark before the next', () => {
+    const read = (text: string) => {
+      const left: string[] = [];
+      const ex = parseQif(`!Type:Bank\n${text}`, left);
+      return { rows: ex.accounts.flatMap((a) => a.transactions.map((t) => [t.amount, t.description])), left, ex };
+    };
+
+    it.each([
+      ['date first', 'D13/09/2026\nT-5.00\nPEXAMPLE A\nD14/09/2026\nT-600.00\nPEXAMPLE B\n^\n'],
+      ['amount first', 'T-5.00\nPEXAMPLE A\nD13/09/2026\nT-600.00\nPEXAMPLE B\nD14/09/2026\n^\n'],
+      ['payee first', 'PEXAMPLE A\nD13/09/2026\nT-5.00\nPEXAMPLE B\nD14/09/2026\nT-600.00\n^\n'],
+      ['no amount on the first', 'D13/09/2026\nPEXAMPLE A\nD14/09/2026\nT-600.00\nPEXAMPLE B\n^\n'],
+    ])('is left out and said, and the next is read (%s)', (_name, text) => {
+      const { rows, left, ex } = read(text);
+      expect(rows).toEqual([[-600, 'EXAMPLE B']]);
+      expect(left).toEqual(['record 1, with no end mark (^)']);
+      expect(ex.notes).toContain('Record 1 has no end mark (^) before the next one starts; skipped');
+    });
+
+    it('accounts for every record, however many marks are missing', () => {
+      const n = 500;
+      const { rows, left } = read(Array.from({ length: n }, (_, i) => `D13/09/2026\nT-${i + 1}.00\nPEXAMPLE ${i}\n${i % 3 ? '^\n' : ''}`).join(''));
+      expect([rows.length, left.length]).toEqual([n - Math.ceil(n / 3), Math.ceil(n / 3)]);
+    });
+
+    it('works out no closing balance without it', () => {
+      const text = decodeText(fixture('opening-balance.qif'));
+      const at = text.lastIndexOf('^', text.lastIndexOf('^') - 1);
+      expect(parseQif(text.slice(0, at) + text.slice(at + 1)).accounts[0]).toMatchObject({ openingBalance: 500, closingBalance: null });
+    });
+
+    it('is not seen in a split or an address, whose fields repeat', () => {
+      const { rows, left, ex } = read('D13/09/2026\nT-9.00\nPEXAMPLE\nA1 Example Road\nAExample Town\nSGroceries\nEFood\n$-4.00\nSEating out\nELunch\n$-5.00\n^\n');
+      expect([rows, left]).toEqual([[[-9, 'EXAMPLE']], []]);
+      expect(ex.accounts[0]!.transactions[0]!.raw).toEqual({ D: '13/09/2026', T: '-9.00', P: 'EXAMPLE', A: '1 Example Road', A2: 'Example Town', S: 'Groceries', E: 'Food', $: '-4.00', S2: 'Eating out', E2: 'Lunch', $2: '-5.00' });
+    });
+
+    it('keeps an account whose record has none, and says the payment run into it', () => {
+      const left: string[] = [];
+      const ex = parseQif('!Account\nNExample Card\nTCCard\nD13/09/2026\nT-5.00\n^\nD14/09/2026\nT-6.00\nPEXAMPLE\n^\n', left);
+      expect(ex.accounts.map((a) => [a.accountName, a.transactions.map((t) => t.amount)])).toEqual([['Example Card', [-6]]]);
+      expect(left).toEqual(['record 2']);
+    });
+  });
+
+  it('reads a QIF record of 20,000 splits in under a second', () => {
+    const splits = Array.from({ length: 20_000 }, (_, i) => `SExample ${i}\n$-0.01\n`).join('');
+    const from = performance.now();
+    const [row] = parseQif(`!Type:Bank\nD13/09/2026\nT-200.00\nPEXAMPLE\n${splits}^\n`).accounts[0]!.transactions;
+    expect(performance.now() - from).toBeLessThan(1_000);
+    expect(Object.keys(row!.raw!)).toHaveLength(40_003);
+    expect(row!.raw).toMatchObject({ S: 'Example 0', S2: 'Example 1', S20000: 'Example 19999' });
+  });
+
+  it('reads a QIF file with dates both ways round the way most of them say', () => {
+    const file = (...dates: string[]) => {
+      const left: string[] = [];
+      const ex = parseQif(`!Type:Bank\n${dates.map((d) => `D${d}\nT-1.00\nPEXAMPLE\n^\n`).join('')}`, left);
+      return [ex.accounts[0]!.transactions.map((t) => t.date), left.length, ex.confidence, ex.notes.filter((n) => n.startsWith('The file’s dates'))];
+    };
+    expect(file('09/13/2026', '09/14/2026', '15/09/2026', '04/09/2026')).toEqual([['2026-04-09', '2026-09-13', '2026-09-14'], 1, 'medium', ['The file’s dates are month first, but one can only be day first: check the dates against the original.']]);
+    expect(file('13/09/2026', '14/09/2026')).toEqual([['2026-09-13', '2026-09-14'], 0, 'high', []]);
+  });
+
   describe('which account of a QIF file a row is in', () => {
     const list = '!Option:AutoSwitch\n!Account\nNEveryday\nTBank\n^\nNExample Card\nTCCard\n^\n';
     const row = (amount: string, more = '') => `D13/09/2026\nT${amount}\nPEXAMPLE\n${more}^\n`;

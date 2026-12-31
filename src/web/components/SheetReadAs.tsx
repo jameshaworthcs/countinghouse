@@ -18,7 +18,7 @@ export function SheetReadAs({ rec }: { rec: ImportView }) {
       <Button size="sm" variant="secondary" loading={redo.isPending} onClick={() => redo.mutate(undefined)}>
         {byClaude ? 'Map its columns instead' : 'Read it with the agent instead'}
       </Button>
-      {redo.error && <span className="w-full text-bad-ink">{redo.error.message}</span>}
+      {redo.error && <span role="alert" className="w-full text-bad-ink">{redo.error.message}</span>}
     </div>
   );
 }

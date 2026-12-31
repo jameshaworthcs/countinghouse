@@ -2,7 +2,7 @@
 // and the list of them on its Settings tab.
 
 import { Plus, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { CompanyBooksResponse } from '../../shared/api';
 import { FILING_KIND_LABELS, type CompanyDeadline } from '../../shared/company-books';
 import { formatDate, formatSpan, today } from '../../shared/dates';
@@ -10,7 +10,7 @@ import { fromMinor, toMinor } from '../../shared/money';
 import type { CompanyFiling, CompanyFilingInput, CompanyFilingKind, MicroEntityLines, VatBoxes } from '../../shared/schema';
 import { api, useApiMutation } from '../lib/api';
 import { cn } from '../lib/format';
-import { Button, Card, Dialog, EmptyState, Field, Input, Money, NumberInput, Select, TableScroll, tableClasses, useToast } from './ui';
+import { Button, Card, Dialog, DialogForm, EmptyState, Field, Input, Money, NumberInput, Select, TableScroll, tableClasses, useToast } from './ui';
 
 // ─── Filings ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -78,6 +78,7 @@ function filingOf(f: FilingDraft): CompanyFilingInput {
 
 /** Record something the company filed or paid; `deadline` fills in what it is and its period. */
 export function FilingDialog({ companyId, deadline, onClose }: { companyId: string; deadline?: CompanyDeadline | undefined; onClose: () => void }) {
+  const form = useId();
   const toast = useToast();
   const [f, setF] = useState<FilingDraft>(() => blankFiling(deadline));
   const set = (patch: Partial<FilingDraft>) => setF((x) => ({ ...x, ...patch }));
@@ -100,15 +101,15 @@ export function FilingDialog({ companyId, deadline, onClose }: { companyId: stri
       description="Something the company filed or paid: its kind, the period it is for, and the day."
       footer={
         <>
-          {add.error && <span className="mr-auto self-center text-[12px] text-bad-ink">{add.error.message}</span>}
+          {add.error && <span role="alert" className="mr-auto self-center text-[12px] text-bad-ink">{add.error.message}</span>}
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" saves loading={add.isPending} disabled={!f.periodEnd || !f.filedOn} onClick={() => add.mutate(undefined)}>
+          <Button variant="primary" saves loading={add.isPending} disabled={!f.periodEnd || !f.filedOn} type="submit" form={form}>
             Record
           </Button>
         </>
       }
     >
-      <div className="grid gap-4">
+      <DialogForm id={form} onSave={() => add.mutate(undefined)} className="grid gap-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="What">
             <Select value={f.kind} onChange={(e) => set({ kind: e.target.value as CompanyFilingKind })}>
@@ -165,7 +166,7 @@ export function FilingDialog({ companyId, deadline, onClose }: { companyId: stri
             <NumberInput value={f.amount} onValue={(v) => set({ amount: v })} className="sensitive tabular" />
           </Field>
         )}
-      </div>
+      </DialogForm>
     </Dialog>
   );
 }
@@ -239,7 +240,7 @@ export function FilingsCard({ view, onRecord }: { view: CompanyBooksResponse; on
           </table>
         </TableScroll>
       )}
-      {remove.error && <p className="px-5 pb-3 text-[12px] text-bad-ink">{remove.error.message}</p>}
+      {remove.error && <p role="alert" className="px-5 pb-3 text-[12px] text-bad-ink">{remove.error.message}</p>}
     </Card>
   );
 }

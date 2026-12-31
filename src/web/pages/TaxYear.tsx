@@ -374,7 +374,7 @@ function SaStatusCard({ sa }: { sa: SelfAssessmentResponse }) {
         </div>
         <Checkbox checked={owner.sendsReturns} onChange={(v) => save.mutate({ sendsReturns: v })} label="I send a Self Assessment return every year" />
         {owner.updatedAt && <p className="text-[12px] text-ink-3">Last set {formatDate(owner.updatedAt.slice(0, 10))}.</p>}
-        {save.error && <p className="text-[12px] text-bad-ink">{save.error.message}</p>}
+        {save.error && <p role="alert" className="text-[12px] text-bad-ink">{save.error.message}</p>}
       </div>
     </Card>
   );

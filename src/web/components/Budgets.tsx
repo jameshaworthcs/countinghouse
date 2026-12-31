@@ -2,7 +2,7 @@
 // suggestions from your complete months (docs/FORMULAS.md §15).
 
 import { Plus, Trash2, TriangleAlert, Wallet } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { BudgetLine, BudgetsResponse } from '../../shared/api';
 import { addMonths, formatMonth, monthKey, today } from '../../shared/dates';
 import type { Budget } from '../../shared/schema';
@@ -12,7 +12,7 @@ import { useAppData } from '../lib/data';
 import { cn, formatDate, money } from '../lib/format';
 import { BudgetMeter } from './charts/bars';
 import { PrivateText, usePrivateTitle } from './Private';
-import { Button, Callout, Card, Dialog, EmptyState, Input, LoadState, Money, Select, StaleNote, useToast } from './ui';
+import { Button, Callout, Card, Dialog, DialogForm, EmptyState, Input, LoadState, Money, Select, StaleNote, useToast } from './ui';
 
 /** What a line says under its meter: what is left, how far over, or where it is heading. */
 function LineSub({ line: l, complete }: { line: BudgetLine; complete: boolean }) {
@@ -47,6 +47,7 @@ function LineSub({ line: l, complete }: { line: BudgetLine; complete: boolean })
 }
 
 function BudgetEditor({ open, onOpenChange, suggestions }: { open: boolean; onOpenChange: (o: boolean) => void; suggestions: BudgetsResponse['suggestions'] }) {
+  const form = useId();
   const { data, cats } = useAppData();
   const toast = useToast();
   const hide = usePrivateTitle();
@@ -104,13 +105,13 @@ function BudgetEditor({ open, onOpenChange, suggestions }: { open: boolean; onOp
       footer={
         <>
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="primary" loading={save.isPending} disabled={invalid} onClick={() => save.mutate(undefined)}>
+          <Button variant="primary" loading={save.isPending} disabled={invalid} type="submit" form={form}>
             Save
           </Button>
         </>
       }
     >
-      <div className="flex flex-col gap-2">
+      <DialogForm id={form} onSave={() => save.mutate(undefined)} className="flex flex-col gap-2">
         {rows.length === 0 && <p className="text-[13px] text-ink-3">No budgets yet.</p>}
         {rows.map((r, i) => (
           <div key={i} className="grid grid-cols-[1fr_7.5rem_auto] items-center gap-2">
@@ -118,7 +119,7 @@ function BudgetEditor({ open, onOpenChange, suggestions }: { open: boolean; onOp
               {options(r.category)}
             </Select>
             <Input value={r.monthly} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, monthly: e.target.value } : x)))} inputMode="decimal" placeholder={suggestionFor(r.category) ? String(suggestionFor(r.category)) : '£ a month'} aria-label="Monthly amount" className={cn('sensitive', !positiveAmount(r.monthly) && 'border-bad')} />
-            <button className="rounded p-1.5 text-ink-3 hover:bg-panel-2" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label="Remove budget">
+            <button type="button" className="rounded p-1.5 text-ink-3 hover:bg-panel-2" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label="Remove budget">
               <Trash2 className="size-4" />
             </button>
           </div>
@@ -143,7 +144,7 @@ function BudgetEditor({ open, onOpenChange, suggestions }: { open: boolean; onOp
           </div>
         )}
         {save.error && <Callout tone="bad">{save.error.message}</Callout>}
-      </div>
+      </DialogForm>
     </Dialog>
   );
 }

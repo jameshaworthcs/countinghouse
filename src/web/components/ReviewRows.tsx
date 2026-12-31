@@ -7,7 +7,7 @@
 
 import { ChevronDown, ChevronRight, Ellipsis, FileSearch, Link2, Pencil, TriangleAlert, Wand2 } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { DraftLinkView, DraftOverlapView } from '../../shared/api';
 import { describeDetail, describeDifference } from '../../shared/detail';
@@ -22,7 +22,7 @@ import { useShiftHold } from '../lib/useSelection';
 import { LinkDialog, LinkLine } from './DraftLinks';
 import { PrivateText } from './Private';
 import { CategorySelect } from './TransactionList';
-import { Button, Callout, Checkbox, Dialog, Field, Input, Kbd, Money, NumberInput, tableClasses, useToast, type ClickModifiers } from './ui';
+import { Button, Callout, Checkbox, Dialog, DialogForm, Field, Input, Kbd, Money, NumberInput, tableClasses, useToast, type ClickModifiers } from './ui';
 
 /** What a section's rows need to show and change their transfer links (components/DraftLinks.tsx). */
 export interface Linking {
@@ -100,6 +100,7 @@ function RuleDialog({ row, onClose, onMade }: { row: DraftTransaction; onClose: 
     },
     onError: () => undefined,
   });
+  const form = useId();
   const moved = preview.data?.moves.reduce((n, m) => n + m.count, 0) ?? 0;
   const inRow = row.description.toLowerCase().includes(words.toLowerCase());
   return (
@@ -111,19 +112,13 @@ function RuleDialog({ row, onClose, onMade }: { row: DraftTransaction; onClose: 
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={make.isPending} disabled={!words || !category || !inRow} onClick={() => make.mutate(undefined)}>
+          <Button variant="primary" loading={make.isPending} disabled={!words || !category || !inRow} type="submit" form={form}>
             Make the rule
           </Button>
         </>
       }
     >
-      <form
-        className="flex flex-col gap-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (words && category && inRow) make.mutate(undefined);
-        }}
-      >
+      <DialogForm id={form} onSave={() => make.mutate(undefined)} className="flex flex-col gap-3">
         <Field label="When the description holds" hint={<span className="sensitive">{row.description}</span>} error={words && !inRow ? 'This row’s description does not hold that' : undefined}>
           <Input value={value} onChange={(e) => setValue(e.target.value)} maxLength={200} className="sensitive" data-autofocus />
         </Field>
@@ -140,7 +135,7 @@ function RuleDialog({ row, onClose, onMade }: { row: DraftTransaction; onClose: 
                 : 'Looking at what is recorded…'}
         </p>
         {make.error && <Callout tone="bad">{make.error.message}</Callout>}
-      </form>
+      </DialogForm>
     </Dialog>
   );
 }

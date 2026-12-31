@@ -1,12 +1,13 @@
 import { Bot, History, Play, Plus, RefreshCw, RotateCcw, Square, Undo2 } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { formatAssumptionValue } from '../../shared/assumptions';
 import { ASSET_CLASSES, CONTEXT_KINDS, INSTRUMENT_TYPES } from '../../shared/enums';
 import type { Assumption, AssumptionScope, ContextRecord, Instrument, Note, Research } from '../../shared/schema';
+import { FormProblems, useFailedTries } from '../components/cgt/form';
 import { SourceTag } from '../components/Intel';
 import { PrivateText } from '../components/Private';
-import { Badge, Button, Callout, Card, Dialog, EmptyState, Field, Input, LoadState, PageHeader, Select, StaleNote, StatusBadge, tableClasses, Tabs, Textarea, useToast } from '../components/ui';
+import { Badge, Button, Callout, Card, Dialog, DialogForm, EmptyState, Field, Input, LoadState, PageHeader, Select, StaleNote, StatusBadge, tableClasses, Tabs, Textarea, useToast } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData, usePublicDemo } from '../lib/data';
 import { cn, formatDate, timeAgo } from '../lib/format';
@@ -103,6 +104,12 @@ function OverrideDialog({ def, scope, current, onClose }: { def: AssumptionDefVi
   const [high, setHigh] = useState(show(current?.range?.high));
   const [why, setWhy] = useState('');
   const parse = (s: string) => (s.trim() === '' ? undefined : pctUnit ? Number(s) / 100 : Number(s));
+  const form = useRef<HTMLFormElement>(null);
+  const id = useId();
+  const [tries, failed] = useFailedTries(form);
+  // One end is no range: it is asked for, not left out unsaid.
+  const missing = (parse(low) === undefined) === (parse(high) === undefined) ? undefined : parse(low) === undefined ? 'low' : 'high';
+  const rangeError = (end: 'low' | 'high') => (tries && missing === end ? 'Give both ends of the range, or neither' : undefined);
   const save = useApiMutation(
     () =>
       api('/assumptions/override', {
@@ -120,21 +127,21 @@ function OverrideDialog({ def, scope, current, onClose }: { def: AssumptionDefVi
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={save.isPending} disabled={parse(value) === undefined || [value, low, high].some((x) => Number.isNaN(parse(x)))} onClick={() => save.mutate(undefined)}>
+          <Button variant="primary" loading={save.isPending} disabled={parse(value) === undefined || [value, low, high].some((x) => Number.isNaN(parse(x)))} type="submit" form={id}>
             Save override
           </Button>
         </>
       }
     >
-      <div className="grid gap-3">
+      <DialogForm id={id} ref={form} onSave={() => (missing ? failed() : save.mutate(undefined))} className="grid gap-3">
         <Field label={`Value${pctUnit ? ' (% a year)' : def.unit === 'gbpPerYear' ? ' (£ a year)' : ''}`}>
           <Input value={value} onChange={(e) => setValue(e.target.value)} inputMode="decimal" autoFocus />
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Range: low (optional)" hint="Roughly the 10th percentile">
+          <Field label="Range: low (optional)" hint="Roughly the 10th percentile" error={rangeError('low')}>
             <Input value={low} onChange={(e) => setLow(e.target.value)} inputMode="decimal" />
           </Field>
-          <Field label="Range: high (optional)" hint="Roughly the 90th percentile">
+          <Field label="Range: high (optional)" hint="Roughly the 90th percentile" error={rangeError('high')}>
             <Input value={high} onChange={(e) => setHigh(e.target.value)} inputMode="decimal" />
           </Field>
         </div>
@@ -142,8 +149,9 @@ function OverrideDialog({ def, scope, current, onClose }: { def: AssumptionDefVi
           <Textarea value={why} onChange={(e) => setWhy(e.target.value)} rows={2} placeholder="e.g. I would rather plan cautiously" />
         </Field>
         <p className="text-[13px] text-ink-3">Your value wins over research and agents until you remove it. Every change is kept in the history.</p>
+        {tries > 0 && missing && <FormProblems count={1} tries={tries} />}
         {save.error && <Callout tone="bad">{save.error.message}</Callout>}
-      </div>
+      </DialogForm>
     </Dialog>
   );
 }
@@ -379,6 +387,7 @@ function ResearchTab() {
   const { data } = useAppData();
   const toast = useToast();
   const [adding, setAdding] = useState(false);
+  const formId = useId();
   const [form, setForm] = useState({ name: '', isin: '', ticker: '', type: '' });
   const run = useApiMutation((v: { kind: string; params: Record<string, unknown> }) => api('/jobs', { method: 'POST', body: v }), { onSuccess: () => toast({ tone: 'good', text: 'Research queued. It runs in the background; results appear here.' }) });
   const add = useApiMutation(() => api('/instruments', { method: 'POST', body: { name: form.name.trim(), ...(form.isin.trim() ? { isin: form.isin.trim().toUpperCase() } : {}), ...(form.ticker.trim() ? { ticker: form.ticker.trim() } : {}), ...(form.type ? { type: form.type } : {}) } }), {
@@ -529,13 +538,13 @@ function ResearchTab() {
           footer={
             <>
               <Button onClick={() => setAdding(false)}>Cancel</Button>
-              <Button variant="primary" disabled={!form.name.trim()} loading={add.isPending} onClick={() => add.mutate(undefined)}>
+              <Button variant="primary" disabled={!form.name.trim()} loading={add.isPending} type="submit" form={formId}>
                 Add
               </Button>
             </>
           }
         >
-          <div className="grid gap-3">
+          <DialogForm id={formId} onSave={() => add.mutate(undefined)} className="grid gap-3">
             <Field label="Name">
               <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Vanguard LifeStrategy 80% Equity Fund Acc" autoFocus />
             </Field>
@@ -558,7 +567,7 @@ function ResearchTab() {
               </Select>
             </Field>
             {add.error && <Callout tone="bad">{add.error.message}</Callout>}
-          </div>
+          </DialogForm>
         </Dialog>
       )}
     </div>

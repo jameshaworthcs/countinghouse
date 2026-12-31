@@ -903,8 +903,9 @@ export class ImportService extends EventEmitter {
       } else if (kind === 'ofx') {
         const { text, note } = decodeTextFile(bytes);
         const left: string[] = [];
-        const extraction = parseOfx(text, left);
-        result = { extraction, warnings: [...(note ? [note] : []), ...notHere(left)], durationMs: msSince(started) };
+        const problems: string[] = [];
+        const extraction = parseOfx(text, left, problems);
+        result = { extraction, warnings: [...(note ? [note] : []), ...notHere(left), ...problems], durationMs: msSince(started) };
         engine = 'ofx';
         engineVersion = OFX_ENGINE_VERSION;
       } else if (kind === 'qif') {

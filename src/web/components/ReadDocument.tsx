@@ -59,7 +59,7 @@ export function ReadWithOther({ rec }: { rec: ImportView }) {
         Read with {shortNameOf} instead
       </Button>
       <span className="text-xs text-ink-3">{target.locality === 'local' ? 'Stays on your private network.' : `Sends this document to ${dest}.`}</span>
-      {redo.error && <span className="text-xs text-bad-ink">{redo.error.message}</span>}
+      {redo.error && <span role="alert" className="text-xs text-bad-ink">{redo.error.message}</span>}
     </span>
   );
 }
@@ -121,7 +121,7 @@ export function ReadAgainMenu({ rec }: { rec: ImportView }) {
         <Button size="sm" icon={<RefreshCw className="size-3.5" />} loading={retry.isPending} onClick={() => retry.mutate(undefined)}>
           Read again
         </Button>
-        {retry.error && <span className="text-xs text-bad-ink">{retry.error.message}</span>}
+        {retry.error && <span role="alert" className="text-xs text-bad-ink">{retry.error.message}</span>}
       </>
     );
   return (

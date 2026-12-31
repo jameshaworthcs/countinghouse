@@ -118,7 +118,7 @@ function DirectorLoanLine({ view }: { view: CompanyView }) {
       <Button size="sm" icon={<Plus className="size-3.5" />} loading={add.isPending} onClick={() => add.mutate(undefined)}>
         Add the director’s loan account for {view.company.name}
       </Button>
-      {add.error && <span className="text-[12px] text-bad-ink">{add.error.message}</span>}
+      {add.error && <span role="alert" className="text-[12px] text-bad-ink">{add.error.message}</span>}
     </div>
   );
 }
@@ -182,7 +182,7 @@ function MoveDirectorLoan({ company }: { company: { id: string; name: string } }
       <Button size="sm" disabled={!choice} loading={move.isPending} onClick={() => move.mutate(undefined)}>
         Move
       </Button>
-      {move.error && <span className="text-[12px] text-bad-ink">{move.error.message}</span>}
+      {move.error && <span role="alert" className="text-[12px] text-bad-ink">{move.error.message}</span>}
       {choice && (
         <span className="basis-full">
           It then moves with your money with {free.find((c) => c.company.id === choice)?.company.name}. Payments you marked with {company.name} stay marked with it, and count in no director’s loan of yours until you mark them again.
@@ -215,7 +215,7 @@ function LinkDirectorLoan({ accountId }: { accountId: string }) {
           <Button size="sm" variant="primary" disabled={!choice} loading={link.isPending} onClick={() => link.mutate(undefined)}>
             Link
           </Button>
-          {link.error && <span className="text-[12px] text-bad-ink">{link.error.message}</span>}
+          {link.error && <span role="alert" className="text-[12px] text-bad-ink">{link.error.message}</span>}
         </div>
       ) : (
         ' Every company you hold shares in has one already, or there is none yet.'
@@ -707,7 +707,7 @@ export default function AccountDetail() {
             Delete account
           </Button>
         )}
-        {delAccount.error && <span className="text-[13px] text-bad-ink">{delAccount.error.message}</span>}
+        {delAccount.error && <span role="alert" className="text-[13px] text-bad-ink">{delAccount.error.message}</span>}
       </div>
       {editing && <AccountDialog open onOpenChange={setEditing} account={account} institutionName={summary.institutionName} />}
       {recording && <BalanceDialog open onOpenChange={setRecording} account={account} />}

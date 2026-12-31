@@ -6,13 +6,13 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronLeft, ChevronRight, CircleCheck, CircleDashed, Info, Tag } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import type { ProposalCheckResponse, ProposalDecision, ProposalView } from '../../shared/api';
 import type { ProposedChange } from '../../shared/schema';
 import { CHANGE_LABELS, ChangeBody, DecidedNotice, ProposalStatusBadge } from '../components/Proposals';
 import { PrivateText } from '../components/Private';
-import { Badge, Button, Callout, Card, Checkbox, Dialog, failedToLoad, Field, Kbd, LoadState, PageHeader, StaleNote, StatusBadge, Textarea } from '../components/ui';
+import { Badge, Button, Callout, Card, Checkbox, Dialog, DialogForm, failedToLoad, Field, Kbd, LoadState, PageHeader, StaleNote, StatusBadge, Textarea } from '../components/ui';
 import { api, useApiMutation, type ApiError } from '../lib/api';
 import { useArmed } from '../lib/arrival';
 import { useAppData } from '../lib/data';
@@ -312,6 +312,7 @@ function ProposalPage({ id }: { id: string }) {
   const [leaving, setLeaving] = useState(false);
   const [leaveOut, setLeaveOutState] = useState(() => readLeftOut(id));
   const [dismissing, setDismissing] = useState(false);
+  const dismissForm = useId();
   const [reason, setReason] = useState('');
   const setLeaveOut = (keys: ReadonlySet<string>) => {
     setLeaveOutState(keys);
@@ -531,7 +532,7 @@ function ProposalPage({ id }: { id: string }) {
                 </>
               )}
             </div>
-            {failed && <div className="w-full text-[13px] text-bad-ink">{failed.message}</div>}
+            {failed && <div role="alert" className="w-full text-[13px] text-bad-ink">{failed.message}</div>}
           </div>
         </div>
       )}
@@ -555,17 +556,19 @@ function ProposalPage({ id }: { id: string }) {
         footer={
           <>
             <Button onClick={() => setDismissing(false)}>Cancel</Button>
-            <Button variant="danger" loading={dismiss.isPending} onClick={() => dismiss.mutate(undefined)}>
+            <Button variant="danger" loading={dismiss.isPending} type="submit" form={dismissForm}>
               Dismiss
             </Button>
           </>
         }
       >
-        <div className="mb-3 rounded-lg border border-line bg-panel-2 px-3 py-2 text-[13px] font-medium text-ink">{p.title}</div>
-        <Field label="Why (optional)" hint="Agents read this, so they know what you do not want.">
-          <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} maxLength={1000} placeholder="e.g. That payment did go to my saver" />
-        </Field>
-        {dismiss.error && <Callout tone="bad" className="mt-3">{dismiss.error.message}</Callout>}
+        <DialogForm id={dismissForm} onSave={() => dismiss.mutate(undefined)}>
+          <div className="mb-3 rounded-lg border border-line bg-panel-2 px-3 py-2 text-[13px] font-medium text-ink">{p.title}</div>
+          <Field label="Why (optional)" hint="Agents read this, so they know what you do not want.">
+            <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} maxLength={1000} placeholder="e.g. That payment did go to my saver" />
+          </Field>
+          {dismiss.error && <Callout tone="bad" className="mt-3">{dismiss.error.message}</Callout>}
+        </DialogForm>
       </Dialog>
     </div>
   );

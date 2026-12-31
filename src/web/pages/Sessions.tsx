@@ -835,7 +835,7 @@ function StopButton({ id }: { id: string }) {
       <Button variant="danger" icon={<CircleStop className="size-4" />} loading={stop.isPending} disabled={stop.isSuccess} onClick={() => confirm('Stop this session? Nothing it would have produced is applied; its transcript is kept.') && stop.mutate(undefined)}>
         {stop.isSuccess ? 'Stopping…' : 'Stop'}
       </Button>
-      {stop.error && <span className="text-[12px] text-bad-ink">{demoText(stop.error.message)}</span>}
+      {stop.error && <span role="alert" className="text-[12px] text-bad-ink">{demoText(stop.error.message)}</span>}
     </div>
   );
 }

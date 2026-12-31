@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { ACCOUNT_TYPE_META, ACCOUNT_TYPE_ORDER } from '../../shared/accounts';
 import { today } from '../../shared/dates';
 import { INSTITUTION_CATALOG } from '../../shared/institutions';
@@ -9,7 +9,7 @@ import { api, useApi, useApiMutation } from '../lib/api';
 import { amountError, amountOf, balanceAmountsOf, increaseDraft, increaseErrors, increaseOf, NOT_A_PAYABLE_AGE, payableAgeOf, type IncreaseDraft } from '../lib/amount-forms';
 import { useAppData } from '../lib/data';
 import { percentOf } from '../lib/percent';
-import { AmountInput, Button, Callout, Checkbox, Dialog, Field, Input, Select, Textarea, useToast } from './ui';
+import { AmountInput, Button, Callout, Checkbox, Dialog, DialogForm, Field, Input, Select, Textarea, useToast } from './ui';
 
 type Ownership = 'sole' | 'half' | 'custom';
 const ownershipOf = (share: number | undefined): Ownership => (share === undefined || share === 1 ? 'sole' : share === 0.5 ? 'half' : 'custom');
@@ -110,6 +110,7 @@ export function AccountTypeSelect({ value, onChange }: { value: AccountType; onC
  * provider only a company's accounts are at (it is not among yours).
  */
 export function AccountDialog({ open, onOpenChange, account, institutionName }: { open: boolean; onOpenChange: (o: boolean) => void; account?: Account; institutionName?: string | undefined }) {
+  const form = useId();
   const { data, allInstitutions } = useAppData();
   const toast = useToast();
   const companies = useApi<CompanyView[]>(['companies'], '/companies');
@@ -196,13 +197,13 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
       footer={
         <>
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="primary" loading={save.isPending} disabled={!name.trim() || share === undefined || payableAge === null || revaluation === null || increases === null || (!account && !!amountError(balance, { signed: true }))} onClick={() => save.mutate(undefined)}>
+          <Button variant="primary" loading={save.isPending} disabled={!name.trim() || share === undefined || payableAge === null || revaluation === null || increases === null || (!account && !!amountError(balance, { signed: true }))} type="submit" form={form}>
             {account ? 'Save' : 'Add account'}
           </Button>
         </>
       }
     >
-      <div className="grid gap-3 sm:grid-cols-2">
+      <DialogForm id={form} onSave={() => save.mutate(undefined)} className="grid gap-3 sm:grid-cols-2">
         <Field label="Name" className="sm:col-span-2">
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Vanguard Stocks & Shares ISA" autoFocus />
         </Field>
@@ -321,13 +322,14 @@ export function AccountDialog({ open, onOpenChange, account, institutionName }: 
           <Checkbox checked={counts} disabled={Boolean(companyId)} onChange={setInclude} label={companyId ? 'Include in estate value (never, for a company’s account)' : 'Include in estate value'} />
           {meta.isa && type !== 'lisa' && <Checkbox checked={flexible} onChange={setFlexible} label="Flexible ISA (withdrawals can be replaced in the same tax year)" />}
         </div>
-      </div>
-      {save.error && <Callout tone="bad" className="mt-3">{save.error.message}</Callout>}
+        {save.error && <Callout tone="bad" className="sm:col-span-2">{save.error.message}</Callout>}
+      </DialogForm>
     </Dialog>
   );
 }
 
 export function BalanceDialog({ open, onOpenChange, account }: { open: boolean; onOpenChange: (o: boolean) => void; account: Account }) {
+  const form = useId();
   const toast = useToast();
   const meta = ACCOUNT_TYPE_META[account.type];
   const [date, setDate] = useState(today());
@@ -364,13 +366,13 @@ export function BalanceDialog({ open, onOpenChange, account }: { open: boolean; 
       footer={
         <>
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="primary" loading={save.isPending} disabled={!amounts} onClick={() => save.mutate(undefined)}>
+          <Button variant="primary" loading={save.isPending} disabled={!amounts} type="submit" form={form}>
             Save
           </Button>
         </>
       }
     >
-      <div className="grid gap-3 sm:grid-cols-2">
+      <DialogForm id={form} onSave={() => save.mutate(undefined)} className="grid gap-3 sm:grid-cols-2">
         <Field label="Date">
           <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </Field>
@@ -393,8 +395,8 @@ export function BalanceDialog({ open, onOpenChange, account }: { open: boolean; 
         <div className="sm:col-span-2">
           <Checkbox checked={approximate} onChange={setApproximate} label="A rough figure: use it only until statements or screenshots bring real data past this date" />
         </div>
-      </div>
-      {save.error && <Callout tone="bad" className="mt-3">{save.error.message}</Callout>}
+        {save.error && <Callout tone="bad" className="sm:col-span-2">{save.error.message}</Callout>}
+      </DialogForm>
     </Dialog>
   );
 }

@@ -7,7 +7,7 @@
 // from the company's own route (GET /api/companies/:id/filing); nothing is sent to Companies House.
 
 import { Download, Printer } from 'lucide-react';
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useId, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { COMPANY_TYPE_LABELS, REGISTERED_IN_LABELS, type QualificationRule } from '../../shared/accounts-filing';
 import type { CompanyFilingResponse, EligibilityView, FilingSheetLine } from '../../shared/api';
@@ -19,7 +19,7 @@ import { api, useApi, useApiMutation } from '../lib/api';
 import { cn } from '../lib/format';
 import { CheckEverything } from './CheckEverything';
 import { IxbrlCard } from './CompanyIxbrl';
-import { Badge, Button, ButtonLink, Callout, Card, Checkbox, Dialog, failedToLoad, Field, Input, LoadState, Money, NumberFields, NumberInput, Select, StaleNote, StatusBadge, tableClasses, TableScroll, Textarea, useToast } from './ui';
+import { Badge, Button, ButtonLink, Callout, Card, Checkbox, Dialog, DialogForm, failedToLoad, Field, Input, LoadState, Money, NumberFields, NumberInput, Select, StaleNote, StatusBadge, tableClasses, TableScroll, Textarea, useToast } from './ui';
 import { PrivateText, PublicFigure } from './Private';
 
 /** Whole pounds as money, no pence. */
@@ -395,7 +395,7 @@ function EarlierEmployees({ v }: { v: CompanyFilingResponse }) {
           Save these
         </Button>
       </div>
-      {save.error && <p className="text-[12px] text-bad-ink">{save.error.message}</p>}
+      {save.error && <p role="alert" className="text-[12px] text-bad-ink">{save.error.message}</p>}
     </div>
   );
 }
@@ -414,7 +414,7 @@ function EligibilityCard({ v, draft, set, dirty, save }: { v: CompanyFilingRespo
       description={<span data-public="true">{`By its size: two or more of turnover (pro-rated for a period other than a year), balance sheet total (its assets, A to D) and average employees within the limits, ${pounds(e.micro.limits.turnover)}, ${pounds(e.micro.limits.balanceSheet)} and ${e.micro.limits.employees}, for financial years beginning from ${formatDate(e.from)} (CA 2006 s384A(4); the years before judged by the same limits, SI 2024/1303 reg 3).`}</span>}
     >
       <div className="flex flex-col gap-4 text-[13px] text-ink-2">
-        {save.error && <p className="text-bad-ink">{save.error}</p>}
+        {save.error && <p role="alert" className="text-bad-ink">{save.error}</p>}
         {!e.covered && <Callout tone="warn">Financial years beginning before {formatDate(e.coveredFrom)} are not covered: decide it yourself.</Callout>}
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium text-ink">Micro-entity:</span> {verdict(e.micro)} <span className="text-ink-3">{RULE_WORDS[e.micro.rule]}</span>
@@ -497,7 +497,7 @@ function ConfirmCard({ v, draft, set, dirty, save }: { v: CompanyFilingResponse;
       }
     >
       <div className="flex flex-col gap-5 text-[13px]">
-        {save.error && <p className="text-bad-ink">{save.error}</p>}
+        {save.error && <p role="alert" className="text-bad-ink">{save.error}</p>}
         <div className="flex flex-col gap-2">
           <Field
             label="Average number of employees in the period"
@@ -604,6 +604,7 @@ function PoliciesCard({ v }: { v: CompanyFilingResponse }) {
 }
 
 function RecordDialog({ v, companyId, onClose }: { v: CompanyFilingResponse; companyId: string; onClose: () => void }) {
+  const form = useId();
   const toast = useToast();
   const [filedOn, setFiledOn] = useState(today());
   // As the approval given before filing says, when it was.
@@ -626,15 +627,15 @@ function RecordDialog({ v, companyId, onClose }: { v: CompanyFilingResponse; com
       description="Only once you have submitted them at Companies House. Lines A to K are recorded as this sheet gives them, and the books are locked through the period’s end, so nothing filed moves."
       footer={
         <>
-          {(save.error || wrong) && <span className="mr-auto self-center text-[12px] text-bad-ink">{save.error?.message ?? wrong}</span>}
+          {(save.error || wrong) && <span role="alert" className="mr-auto self-center text-[12px] text-bad-ink">{save.error?.message ?? wrong}</span>}
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={save.isPending} disabled={Boolean(wrong) || !approvedBy.trim() || !office.trim()} onClick={() => save.mutate(undefined)}>
+          <Button variant="primary" loading={save.isPending} disabled={Boolean(wrong) || !approvedBy.trim() || !office.trim()} type="submit" form={form}>
             I have submitted them: record it
           </Button>
         </>
       }
     >
-      <div className="grid gap-4 sm:grid-cols-2">
+      <DialogForm id={form} onSave={() => save.mutate(undefined)} className="grid gap-4 sm:grid-cols-2">
         <Field label="Approved by the board on">
           <Input type="date" value={approvedOn} min={v.period.end} max={today()} onChange={(e) => setApprovedOn(e.target.value)} />
         </Field>
@@ -650,7 +651,7 @@ function RecordDialog({ v, companyId, onClose }: { v: CompanyFilingResponse; com
         <Field label="Submission reference (optional)">
           <Input className="sensitive" maxLength={60} value={reference} onChange={(e) => setReference(e.target.value)} />
         </Field>
-      </div>
+      </DialogForm>
     </Dialog>
   );
 }

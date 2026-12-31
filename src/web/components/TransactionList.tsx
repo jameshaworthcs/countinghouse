@@ -308,7 +308,7 @@ function RuleFromTransaction({ tx, category, onDone }: { tx: Transaction; catego
           Create rule
         </Button>
       </div>
-      {create.error && <div className="mt-2 text-[12px] text-bad-ink">{create.error.message}</div>}
+      {create.error && <div role="alert" className="mt-2 text-[12px] text-bad-ink">{create.error.message}</div>}
     </div>
   );
 }

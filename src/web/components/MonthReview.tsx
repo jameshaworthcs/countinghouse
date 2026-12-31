@@ -578,7 +578,7 @@ function Review({ month, review, pending, latest, catchUp, queued }: { month: st
         )}
         {queued > 0 && <span className="self-center text-[12px] text-ink-3">{plural(queued, 'review')} queued or running</span>}
       </div>}
-      {(write.error || earlier.error) && <div className="text-[12px] text-bad-ink">{(write.error ?? earlier.error)!.message}</div>}
+      {(write.error || earlier.error) && <div role="alert" className="text-[12px] text-bad-ink">{(write.error ?? earlier.error)!.message}</div>}
       <Dialog
         open={confirm}
         onOpenChange={setConfirm}
@@ -728,7 +728,7 @@ function ActionRow({ a, month }: { a: ActionView; month: string }) {
           </Button>
         </div>
       )}
-      {decide.error && <p className="text-[12px] text-bad-ink">{decide.error.message}</p>}
+      {decide.error && <p role="alert" className="text-[12px] text-bad-ink">{decide.error.message}</p>}
     </li>
   );
 }

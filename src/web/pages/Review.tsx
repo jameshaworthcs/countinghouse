@@ -79,7 +79,7 @@ function NothingNewPanel({ nothingNew, onDismiss, dismissing, error }: { nothing
           Dismiss
         </Button>
         <span className="min-w-0 flex-1 text-[13px] text-ink-3">Files it with your documents and records nothing from it.</span>
-        {error && <span className="w-full text-[13px] text-bad-ink">{error.message}</span>}
+        {error && <span role="alert" className="w-full text-[13px] text-bad-ink">{error.message}</span>}
       </div>
     </div>
   );
@@ -210,7 +210,7 @@ function ImportName({ rec }: { rec: Rec }) {
           </Button>
         )}
       </div>
-      {name.error && <div className="mt-0.5 text-[13px] text-bad-ink">{name.error.message}</div>}
+      {name.error && <div role="alert" className="mt-0.5 text-[13px] text-bad-ink">{name.error.message}</div>}
       {label && (
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[13px] text-ink-3">
           <span className="truncate">{rec.document.fileName}</span>
@@ -513,7 +513,7 @@ function Review({ id }: { id: string }) {
             </Button>
             <span className="text-[13px] text-ink-3">Drafted again from its reading as the app would draft it now, to find what it had no place for before. Nothing is read with Claude unless you ask.</span>
           </div>
-          {reopen.error && <div className="mt-1 text-[13px] text-bad-ink">{reopen.error.message}</div>}
+          {reopen.error && <div role="alert" className="mt-1 text-[13px] text-bad-ink">{reopen.error.message}</div>}
         </Callout>
       )}
       {committed && rec.result && !filed && (
