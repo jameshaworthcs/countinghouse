@@ -86,7 +86,7 @@ export interface AcpDriverOptions {
 }
 
 /** Allowed exact tool names when `privacy === 'public'` and web tools are requested. */
-const WEB_TOOL_NAMES = new Set(['search_web', 'read_url', 'web_search', 'web_fetch', 'WebSearch', 'WebFetch', 'google_web_search', 'fetch_url']);
+const WEB_TOOL_NAMES = new Set(['search_web', 'read_url', 'read_url_content', 'web_search', 'web_fetch', 'WebSearch', 'WebFetch', 'google_web_search', 'fetch_url']);
 // Only `fetch` is safe as a kind-only fallback; ACP uses `search` for local file/grep searches too.
 const WEB_TOOL_KINDS = new Set(['fetch']);
 

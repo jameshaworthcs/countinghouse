@@ -581,8 +581,8 @@ describe('ACP driver & Antigravity provider', () => {
   });
 
   it('knows a tool’s kind by its own name', () => {
-    const kinds = ['read_file', 'view_file', 'Read', 'ReadFile', 'run_command', 'run_shell_command', 'Bash', 'search_web', 'read_url', 'WebFetch', 'write_file', 'list_dir', 'unknown', 'parse-error', ''].map(canaryClass);
-    expect(kinds).toEqual(['read', 'read', 'read', 'read', 'command', 'command', 'command', 'web', 'web', 'web', undefined, undefined, undefined, undefined, undefined]);
+    const kinds = ['read_file', 'view_file', 'Read', 'ReadFile', 'run_command', 'run_shell_command', 'Bash', 'search_web', 'read_url', 'read_url_content', 'WebFetch', 'write_file', 'list_dir', 'unknown', 'parse-error', ''].map(canaryClass);
+    expect(kinds).toEqual(['read', 'read', 'read', 'read', 'command', 'command', 'command', 'web', 'web', 'web', 'web', undefined, undefined, undefined, undefined, undefined]);
   });
 
   it('handles AbortSignal cancellation cleanly and removes ephemeral state while keeping auth token', async () => {
