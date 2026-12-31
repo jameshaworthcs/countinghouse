@@ -23,8 +23,8 @@ Updated: 2026-12-31
 
 ## Approved next
 
-- [ ] **The hosted demo's read-only mode** ([HOSTED_DEMO.md](HOSTED_DEMO.md), steps 1 and 2). Approved by the owner on
-  2026-12-31. It deploys nothing.
+- [ ] **The hosted demo's container image and its signed build** ([HOSTED_DEMO.md](HOSTED_DEMO.md), step 2). Approved by the
+  owner on 2026-12-31. It deploys nothing.
 
 ## Deferred / held
 
@@ -67,6 +67,7 @@ Updated: 2026-12-31
 
 ## Recently completed
 
+- [x] 2026-12-31: the hosted demo's read-only mode, `FINANCE_PUBLIC_DEMO=1` ([HOSTED_DEMO.md](HOSTED_DEMO.md), step 1).
 - [x] 2026-12-31: a branch rebased over someone else's commit already on its remote can be pushed, and a commit on one
   remote is checked before it goes to another ([LEAK_GUARD.md](LEAK_GUARD.md), "What a push checks").
 - [x] 2026-12-31: a CSV's UTC times are dated by the UK's day, pensions count as earned for a student loan, meters stay within
@@ -83,6 +84,3 @@ Updated: 2026-12-31
   (#222, [FORMULAS.md](FORMULAS.md) §23). RPI rules are not modelled.
 - [x] 2026-12-30: takeovers, demergers, capital and equalisation paid back and transfers between spouses are worked out
   from what the owner records, and shown with splits on the Capital gains tab ([FORMULAS.md](FORMULAS.md) §24).
-- [x] 2026-12-30: CH-T15, Self Assessment and Tax documents name overlapping rent, self-employment income,
-  benefits in kind and Gift Aid figures to check, including annual statements issued later. Separate lines
-  for the same period on one form count without a warning ([FORMULAS.md](FORMULAS.md) §11).

@@ -10,36 +10,35 @@ import { reportMonth, reportRange, reportYear } from './report-period';
 export function analyticsRoutes(ctx: AppContext): Hono {
   const app = new Hono();
   const a = ctx.analytics;
+  /** Anyone can ask the hosted demo for any dates, so there they stay inside its data. */
+  const range = (from?: string, to?: string) => reportRange(from, to, ctx.publicDemo ? a.span : undefined);
 
   // Today's figures count a live feed's reading that stands for today (FORMULAS.md §9, "Live readings").
   app.get('/summary', (c) => c.json(a.summary(ctx.imports.counts(), ctx.feeds.liveOverrides())));
 
   app.get('/estate', (c) => {
     const grouping = c.req.query('grouping') === 'access' ? 'access' : 'wrapper';
-    const { from, to } = reportRange(c.req.query('from'), c.req.query('to') ?? today());
+    const { from, to } = range(c.req.query('from'), c.req.query('to') ?? today());
     return c.json(a.estateSeries(from, to, grouping));
   });
 
   /** Why the total changed: over one of the Overview's periods (`period`), or from the close of `since` to that of `to`. */
   app.get('/estate/change', (c) => {
-    const since = c.req.query('since');
+    const asked = c.req.query('since');
     const live = ctx.feeds.liveOverrides();
-    if (since === undefined) return c.json(a.worthChange(c.req.query('period') ?? '30d', live));
-    const to = c.req.query('to') ?? today();
-    reportRange(since, to);
+    if (asked === undefined) return c.json(a.worthChange(c.req.query('period') ?? '30d', live));
+    const { from: since = asked, to = today() } = range(asked, c.req.query('to') ?? today());
     if (to > today()) throw new StoreError('Choose today or an earlier day.', 400);
     return c.json(a.worthChange({ since, to }, live));
   });
 
   app.get('/cashflow', (c) => {
-    const to = c.req.query('to') ?? today();
-    const { from } = reportRange(c.req.query('from'), to);
+    const { from, to = today() } = range(c.req.query('from'), c.req.query('to') ?? today());
     return c.json(a.cashflow(from ?? addDays(to, -364), to));
   });
 
   app.get('/spending', (c) => {
-    const to = c.req.query('to') ?? today();
-    const { from } = reportRange(c.req.query('from'), to);
+    const { from, to = today() } = range(c.req.query('from'), c.req.query('to') ?? today());
     return c.json(a.spending(from ?? startOfMonth(addMonths(to, -2)), to));
   });
 
@@ -54,7 +53,7 @@ export function analyticsRoutes(ctx: AppContext): Hono {
   app.get('/projections', (c) => {
     const months = Number(c.req.query('months') ?? 60);
     const adjust = Number(c.req.query('adjust') ?? 0);
-    const { from: pastFrom, to: pastTo } = reportRange(
+    const { from: pastFrom, to: pastTo } = range(
       c.req.query('pastFrom') ?? c.req.query('from'),
       c.req.query('pastTo') ?? c.req.query('to'),
     );

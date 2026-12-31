@@ -4,15 +4,16 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router';
 import type { CompanyBooksListItem, ImportListResponse } from '../../shared/api';
 import { api, useApi } from '../lib/api';
-import { useAppData, useLiveUpdates } from '../lib/data';
+import { useAppData, useLiveUpdates, usePublicDemo } from '../lib/data';
 import { useFeedWatch } from './LiveFeed';
 import { cn } from '../lib/format';
-import { menuFor, titleFor } from '../lib/nav';
+import { inPublicDemo, menuFor, titleFor } from '../lib/nav';
 import { isEditableElement } from '../lib/paste';
 import { usePrefs } from '../lib/prefs';
 import { useProposals } from '../lib/proposals';
 import { scrollToTop } from '../lib/scroll';
 import { isPaletteShortcut } from '../lib/shortcut';
+import { DemoNotice, NotInDemo, useReadOnlyRefusals } from './NotInDemo';
 import { GlobalDrop, GlobalPaste } from './Upload';
 import { IconButton, Kbd, useMediaQuery, useToast } from './ui';
 
@@ -85,10 +86,11 @@ function PrivacyButton() {
 function NavList({ reviewCount, running, onNavigate }: { reviewCount: number; running: number; onNavigate?: () => void }) {
   const { pathname } = useLocation();
   const { data } = useAppData();
+  const publicDemo = usePublicDemo();
   // Companies whose books are kept here, from their own route: never part of your bootstrap.
   const books = useApi<CompanyBooksListItem[]>(['company-books'], '/company-books');
   const kept = books.data ?? [];
-  const items = menuFor({ earmarks: data.earmarks.length > 0, companies: kept });
+  const items = menuFor({ earmarks: data.earmarks.length > 0, companies: kept, publicDemo });
   return (
     <nav aria-label="Main" className="flex flex-col gap-0.5">
       {items.map((n) => (
@@ -132,16 +134,18 @@ export function Layout() {
   useLiveUpdates();
   // The optional Trading 212 feed reads often while the app is open (LiveFeed.tsx).
   useFeedWatch();
+  useReadOnlyRefusals();
   const { data } = useAppData();
+  const publicDemo = usePublicDemo();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const palette = usePalette();
   // Turned or widened to where the sidebar shows, there is no menu to hold the focus.
   const sidebar = useMediaQuery('(min-width: 1024px)');
-  const imports = useApi<ImportListResponse>(['imports'], '/imports', { refetchInterval: 15_000 });
+  const imports = useApi<ImportListResponse>(['imports'], publicDemo ? null : '/imports', { refetchInterval: 15_000 });
   const proposals = useProposals();
   // Claude at work (a reading, a job): the live stream refreshes it as sessions start and end.
-  const sessions = useApi<{ running: number }>(['sessions', 'running'], '/sessions/running', { refetchInterval: 60_000 });
+  const sessions = useApi<{ running: number }>(['sessions', 'running'], publicDemo ? null : '/sessions/running', { refetchInterval: 60_000 });
   const running = sessions.data?.running ?? 0;
   // Imports to review and proposed fixes to decide: both wait for you on the Import page.
   const reviewCount = (imports.data?.pending.filter((p) => p.status === 'review' || p.status === 'needs_mapping' || p.status === 'failed').length ?? 0) + (proposals.data?.pending.length ?? 0);
@@ -169,8 +173,8 @@ export function Layout() {
       >
         Skip to the page
       </a>
-      <GlobalDrop />
-      <GlobalPaste />
+      {!publicDemo && <GlobalDrop />}
+      {!publicDemo && <GlobalPaste />}
       {palette.element}
       {/* Sidebar (desktop) */}
       <aside className="no-print fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-line bg-canvas px-3 py-4 lg:flex">
@@ -247,14 +251,8 @@ export function Layout() {
       </header>
       <main ref={main} id="main" tabIndex={-1} className="px-4 outline-none pt-5 pb-16 sm:px-6 lg:ml-60 lg:px-8 lg:pt-7">
         <div className="mx-auto max-w-[1280px]">
-          {/* Demo data says so on every page, so no screenshot of it can pass for anyone's real finances. */}
-          {data.demo && (
-            <div role="note" className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-ink px-3 py-2 text-[13px] text-ink-inverse">
-              <span className="rounded bg-ink-inverse/15 px-1.5 py-0.5 text-xs font-semibold">Demo data</span>
-              <span>An invented person with made-up figures: nothing here is real.</span>
-            </div>
-          )}
-          <Outlet />
+          {data.demo && <DemoNotice publicDemo={publicDemo} />}
+          {publicDemo && !inPublicDemo(location.pathname + location.hash) ? <NotInDemo /> : <Outlet />}
         </div>
       </main>
     </div>

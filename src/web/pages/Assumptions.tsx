@@ -8,8 +8,9 @@ import { SourceTag } from '../components/Intel';
 import { PrivateText } from '../components/Private';
 import { Badge, Button, Callout, Card, Dialog, EmptyState, Field, Input, LoadState, PageHeader, Select, StaleNote, StatusBadge, tableClasses, Tabs, Textarea, useToast } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
-import { useAppData } from '../lib/data';
+import { useAppData, usePublicDemo } from '../lib/data';
 import { cn, formatDate, timeAgo } from '../lib/format';
+import { inPublicDemo } from '../lib/nav';
 import { SessionsLink } from '../components/SessionsLink';
 
 type Tab = 'assumptions' | 'research' | 'about' | 'jobs';
@@ -372,6 +373,7 @@ function ResearchSummary({ records }: { records: Research[] }) {
 }
 
 function ResearchTab() {
+  const publicDemo = usePublicDemo();
   const instruments = useApi<Instrument[]>(['instruments'], '/instruments');
   const research = useApi<Research[]>(['research'], '/research');
   const { data } = useAppData();
@@ -422,9 +424,11 @@ function ResearchTab() {
                     <ResearchSummary records={byInstrument(i.id)} />
                   </td>
                   <td className={cn(tableClasses.td, 'text-right')}>
-                    <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} onClick={() => run.mutate({ kind: 'research-instrument', params: { instrumentId: i.id } })}>
-                      Research now
-                    </Button>
+                    {!publicDemo && (
+                      <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} onClick={() => run.mutate({ kind: 'research-instrument', params: { instrumentId: i.id } })}>
+                        Research now
+                      </Button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -462,9 +466,11 @@ function ResearchTab() {
                       )}
                     </td>
                     <td className={cn(tableClasses.td, 'text-right')}>
-                      <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} onClick={() => run.mutate({ kind: 'research-provider', params: { institutionId: p.id } })}>
-                        Research now
-                      </Button>
+                      {!publicDemo && (
+                        <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} onClick={() => run.mutate({ kind: 'research-provider', params: { institutionId: p.id } })}>
+                          Research now
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 );
@@ -477,9 +483,11 @@ function ResearchTab() {
         title="Economy and market outlooks"
         description="The evidence behind the return and inflation assumptions: past figures and published forecasts, kept apart from the assumptions themselves."
         actions={
-          <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} onClick={() => run.mutate({ kind: 'refresh-assumptions', params: {} })}>
-            Refresh assumptions
-          </Button>
+          publicDemo ? undefined : (
+            <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} onClick={() => run.mutate({ kind: 'refresh-assumptions', params: {} })}>
+              Refresh assumptions
+            </Button>
+          )
         }
         padded={false}
       >
@@ -607,6 +615,7 @@ function NoteCard({ note }: { note: Note }) {
 }
 
 function AboutTab() {
+  const publicDemo = usePublicDemo();
   const notes = useApi<Note[]>(['notes'], '/notes', { refetchInterval: 8000 });
   const context = useApi<ContextRecord[]>(['context'], '/context');
   const toast = useToast();
@@ -619,14 +628,14 @@ function AboutTab() {
   return (
     <div className="grid gap-5 lg:grid-cols-[1.1fr_1fr]">
       <div className="flex flex-col gap-5">
-        <Card title="Tell the app" description="Describe your holdings or plans. An agent drafts records for you to confirm before agents and insights use them. Nothing goes on the web.">
+        {!publicDemo && <Card title="Tell the app" description="Describe your holdings or plans. An agent drafts records for you to confirm before agents and insights use them. Nothing goes on the web.">
           <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder="e.g. I hold Vanguard LifeStrategy 80 in my ISA. We plan to buy a house in 2028, using my LISA for the deposit." />
           <div className="mt-2 flex justify-end">
             <Button variant="primary" disabled={!text.trim()} loading={send.isPending} onClick={() => send.mutate(undefined)} icon={<Bot className="size-4" />}>
               Send
             </Button>
           </div>
-        </Card>
+        </Card>}
         <Card title="What you’ve told it">
           <StaleNote query={notes} className="mb-2" />
           {!notes.data ? (
@@ -816,11 +825,14 @@ export default function Assumptions() {
   const location = useLocation();
   const navigate = useNavigate();
   const fromHash = (location.hash.replace('#', '') as Tab) || 'assumptions';
-  const [tab, setTab] = useState<Tab>(['assumptions', 'research', 'about', 'jobs'].includes(fromHash) ? fromHash : 'assumptions');
+  const publicDemo = usePublicDemo();
+  // The hosted demo runs no agents.
+  const known = ['assumptions', 'research', 'about', 'jobs'].includes(fromHash) && (!publicDemo || inPublicDemo(`/assumptions#${fromHash}`));
+  const [tab, setTab] = useState<Tab>(known ? fromHash : 'assumptions');
   useEffect(() => {
-    if (['assumptions', 'research', 'about', 'jobs'].includes(fromHash)) setTab(fromHash);
-  }, [fromHash]);
-  const jobs = useApi<JobsView>(['jobs'], '/jobs');
+    if (known) setTab(fromHash);
+  }, [known, fromHash]);
+  const jobs = useApi<JobsView>(['jobs'], publicDemo ? null : '/jobs');
   const running = useMemo(() => jobs.data?.jobs.filter((j) => j.status === 'running' || j.status === 'queued').length ?? 0, [jobs.data]);
   return (
     <div>
@@ -835,7 +847,7 @@ export default function Assumptions() {
           { value: 'assumptions', label: 'Assumptions' },
           { value: 'research', label: 'Funds & providers' },
           { value: 'about', label: 'About you' },
-          { value: 'jobs', label: 'Agent jobs', ...(running ? { count: running } : {}) },
+          ...(publicDemo ? [] : [{ value: 'jobs' as const, label: 'Agent jobs', ...(running ? { count: running } : {}) }]),
         ]}
       />
       <div className="mt-5">

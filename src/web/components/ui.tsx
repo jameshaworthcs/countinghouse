@@ -797,7 +797,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const push = useCallback((t: Omit<ToastItem, 'id'>) => {
     const id = Date.now() + Math.random();
-    setItems((xs) => [...xs.slice(-3), { ...t, id }]);
+    // A form that says its own refusal, and the hosted demo's notice of it, say it once.
+    setItems((xs) => (t.tone !== 'good' && xs.some((x) => x.text === t.text) ? xs : [...xs.slice(-3), { ...t, id }]));
     setTimeout(() => setItems((xs) => xs.filter((x) => x.id !== id)), t.action ? 9000 : 4500);
   }, []);
   return (

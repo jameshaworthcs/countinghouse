@@ -17,6 +17,9 @@
 // touches a few pages; add `--dark` or `--mobile` (or both) to shoot those that way instead.
 // `--jobs <n>` sets how many pages are open at once.
 //
+// On the hosted demo (FINANCE_PUBLIC_DEMO=1) it shoots the pages that has, what stands in for one it
+// leaves out, and what a refused change says.
+//
 // It shoots demo data only. A server on real data is refused unless you pass `--allow-real` and an
 // `--out` directory outside every git repository: screenshots of your finances never belong in one.
 // Nothing of a page is then quoted in what it reports.
@@ -28,7 +31,7 @@ import puppeteer, { type Browser, type CookieData, type Page } from 'puppeteer-c
 import { PROJECT_ROOT } from '../src/server/config';
 import { commonDir } from '../src/server/datarepo';
 import type { CompanyBooksListItem } from '../src/shared/api';
-import { menuFor, PARTS } from '../src/web/lib/nav';
+import { inPublicDemo, menuFor, PARTS } from '../src/web/lib/nav';
 import { withoutFigures } from '../src/web/lib/privacy';
 import { accessProblems, paletteProblems, privacyProblems, sidewaysProblems } from './page-checks';
 
@@ -134,7 +137,7 @@ async function shoot(browser: Browser, cookies: CookieData[], shot: Shot, look: 
       localStorage.setItem('finance.theme', theme);
     }, look.theme);
     page.on('console', (msg) => {
-      if (msg.type() === 'error') found.push(`console: ${msg.text()}`);
+      if (msg.type() === 'error' && !(shot.name === 'refused-change' && /status of 403/.test(msg.text()))) found.push(`console: ${msg.text()}`);
     });
     page.on('pageerror', (err) => found.push((err as Error).message));
     const requests = watchRequests(page);
@@ -312,7 +315,7 @@ async function shootAll(browser: Browser, configured: boolean) {
     return (await res.json()) as T;
   };
   // Pages of whatever data is being shot: a small demo has fewer of them.
-  const boot = await get<{ accounts: { id: string; type: string }[]; demo?: boolean; earmarks?: { id: string }[] }>('/bootstrap');
+  const boot = await get<{ accounts: { id: string; type: string }[]; demo?: boolean; publicDemo?: boolean; earmarks?: { id: string }[] }>('/bootstrap');
   // Real data is shot only on purpose, and only into a directory no repository can take in.
   if (!boot.demo) {
     if (!allowReal) throw new Error('This server is not serving demo data. Use the demo (npm run demo), or pass --allow-real with --out <a directory outside every git repository>.');
@@ -323,12 +326,13 @@ async function shootAll(browser: Browser, configured: boolean) {
     get<{ pending: { id: string; nothingNew?: unknown; draft?: { sections: unknown[]; hmrc?: unknown[]; payslips?: unknown[]; agreements?: unknown[] } }[] }>('/imports'),
     get<{ total: number }>('/transactions?limit=1'),
     get<{ pending: { proposal: { id: string } }[] }>('/proposals'),
-    get<{ sessions: { id: string; source: string }[] }>('/sessions'),
+    // Neither is part of the hosted demo.
+    boot.publicDemo ? { sessions: [] } : get<{ sessions: { id: string; source: string }[] }>('/sessions'),
     get<{ conversations: { id: string }[] }>('/ask'),
     get<{ records: { id: string }[] }[]>('/company-accounts'),
     get<CompanyBooksListItem[]>('/company-books'),
     get<unknown[]>('/payslips'),
-    get<{ entries: unknown[] }>('/audit?limit=1'),
+    boot.publicDemo ? { entries: [] } : get<{ entries: unknown[] }>('/audit?limit=1'),
   ]);
   const page = (name: string, route: string | undefined | false): Shot[] => (route ? [{ name, route }] : []);
   const importPage = (name: string, id: string | undefined) => page(name, id && `/import/${id}`);
@@ -525,7 +529,26 @@ async function shootAll(browser: Browser, configured: boolean) {
     },
   ];
 
-  const shots = [...listed, ...more, ...acted].filter((s) => s.name.includes(only));
+  // Pressed there, each of these asks for a preview, which the hosted demo refuses with every other POST.
+  const previews = ['earmarks-decide', 'settings-rules-reapply'];
+  const inDemo: Shot[] = [
+    ...[...listed, ...more, ...acted].filter((s) => inPublicDemo(s.route) && !s.route.startsWith('/import/') && !previews.includes(s.name)),
+    // A document already recorded, which keeps its page there as the source of its figures.
+    ...(boot.publicDemo ? importPage('recorded-document', (await get<{ items: { id: string }[] }>('/imports/history')).items[0]?.id) : []),
+    { name: 'not-in-demo', route: '/ask' },
+    {
+      name: 'refused-change',
+      route: '/settings',
+      act: async (p: Page) => {
+        // The browser logs the refusal itself, which is what is wanted here.
+        const said = `[...document.querySelectorAll('.toasts > *')].filter((t) => t.textContent.includes('read-only')).length === 1`;
+        await p.type('main input[type="text"], main input:not([type])', ' Example');
+        await p.click('main button::-p-text(Save)');
+        await p.waitForFunction(said, { timeout: 5_000 });
+      },
+    },
+  ];
+  const shots = (boot.publicDemo ? inDemo : [...listed, ...more, ...acted]).filter((s) => s.name.includes(only));
   if (!shots.length) throw new Error(`No page has “${only}” in its name.`);
   const looks: Look[] = only ? [{ suffix: `${dark ? '-dark' : ''}${mobile ? '-mobile' : ''}`, theme: dark ? 'dark' : 'light', mobile }] : [LIGHT, DARK, PHONE];
   const say = (what: string, found: string[]) => {

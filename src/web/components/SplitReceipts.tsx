@@ -7,7 +7,7 @@ import { fromMinor, toMinor } from '../../shared/money';
 import type { Receipt, Transaction } from '../../shared/schema';
 import { proposedSplit } from '../../shared/splits';
 import { api, useApi, useApiMutation } from '../lib/api';
-import { useAppData } from '../lib/data';
+import { useAppData, usePublicDemo } from '../lib/data';
 import { cn, currencySign, formatDate, money, typedAmount } from '../lib/format';
 import { CategorySelect } from './TransactionList';
 import { PrivateText } from './Private';
@@ -133,7 +133,8 @@ export function ReceiptsSection({ tx, onPropose }: { tx: Transaction; onPropose:
   const { data, cats } = useAppData();
   const toast = useToast();
   const q = useApi<Receipt[]>(['receipts', tx.id], `/receipts?transactionId=${tx.id}`, { refetchInterval: (list) => (list?.some((r) => r.status === 'reading') ? 5000 : false) });
-  const reading = data.settings.extraction.readReceipts;
+  const publicDemo = usePublicDemo();
+  const reading = data.settings.extraction.readReceipts && !publicDemo;
   const attach = useApiMutation(
     (file: File) => {
       const form = new FormData();
@@ -145,6 +146,8 @@ export function ReceiptsSection({ tx, onPropose }: { tx: Transaction; onPropose:
   const read = useApiMutation((id: string) => api<Receipt>(`/receipts/${id}/read`, { method: 'POST' }));
   const remove = useApiMutation((id: string) => api(`/receipts/${id}`, { method: 'DELETE' }), { onSuccess: () => toast({ tone: 'good', text: 'Receipt removed' }) });
   const receipts = q.data ?? [];
+  // Nothing can be attached on the hosted demo, so without one there is nothing to head.
+  if (publicDemo && !receipts.length) return null;
   return (
     <section>
       <h3 className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-ink">
@@ -201,21 +204,23 @@ export function ReceiptsSection({ tx, onPropose }: { tx: Transaction; onPropose:
             )}
           </div>
         ))}
-        <label className="inline-flex w-fit cursor-pointer items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-panel-2">
-          <Paperclip className="size-3.5" /> {attach.isPending ? (reading ? 'Attaching and reading…' : 'Attaching…') : 'Attach a receipt'}
-          <input
-            type="file"
-            accept="image/png,image/jpeg,image/webp,image/heic,image/heif,application/pdf"
-            className="sr-only"
-            disabled={attach.isPending}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) attach.mutate(f);
-              e.target.value = '';
-            }}
-          />
-        </label>
-        {!reading && (
+        {!publicDemo && (
+          <label className="inline-flex w-fit cursor-pointer items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-panel-2">
+            <Paperclip className="size-3.5" /> {attach.isPending ? (reading ? 'Attaching and reading…' : 'Attaching…') : 'Attach a receipt'}
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/heic,image/heif,application/pdf"
+              className="sr-only"
+              disabled={attach.isPending}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) attach.mutate(f);
+                e.target.value = '';
+              }}
+            />
+          </label>
+        )}
+        {!reading && !publicDemo && (
           <p className="text-[12px] text-ink-3">
             Receipts are kept with your documents. Reading them with the agent to suggest split lines is off (<Link to="/settings#extraction" className="text-accent hover:underline">Settings → Models & import</Link>).
           </p>

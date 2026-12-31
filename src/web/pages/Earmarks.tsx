@@ -15,7 +15,7 @@ import { ChartFrame, SERIES } from '../components/charts/common';
 import { TimeChart } from '../components/charts/TimeChart';
 import { Badge, Button, Callout, Card, Dialog, EmptyState, ErrorNote, failedToLoad, IconButton, LoadState, Money, NumberFields, PageHeader, StaleNote, Stat, useToast } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
-import { useAppData } from '../lib/data';
+import { useAppData, usePublicDemo } from '../lib/data';
 import { BY_WORDS, EFFECT_WORDS, earmarkRuleWords } from '../lib/earmarks';
 import { cn, formatDate, money, plural } from '../lib/format';
 import { doerHeld, doerName, doerWhere, useDoer } from '../lib/models';
@@ -23,6 +23,7 @@ import { proposedBy, useProposals } from '../lib/proposals';
 
 export default function EarmarksPage() {
   const { data } = useAppData();
+  const publicDemo = usePublicDemo();
   const q = useEarmarks();
   const location = useLocation();
   const navigate = useNavigate();
@@ -54,9 +55,11 @@ export default function EarmarksPage() {
         title="Set aside"
         subtitle="Money in your everyday accounts that’s spoken for, and what’s yours to spend. Worked out from your payments and balances."
         actions={
-          <Button icon={<Pencil className="size-4" />} onClick={() => setEditing(true)}>
-            Change the setup
-          </Button>
+          publicDemo ? undefined : (
+            <Button icon={<Pencil className="size-4" />} onClick={() => setEditing(true)}>
+              Change the setup
+            </Button>
+          )
         }
       />
       <StaleNote query={q} className="mb-3" />
@@ -309,6 +312,7 @@ function ToCheck({ result: r, setup }: { result: EarmarksResult; setup: Earmarks
 
 /** A model's suggestions for the payments to check (Settings → Models says whose): only with its switch on, only when you press it. */
 export function SuggestDecisions() {
+  const publicDemo = usePublicDemo();
   const q = useApi<{ enabled: boolean; available: boolean; running: boolean; waiting: number; last: { asked?: number; suggested?: number; proposalId?: string; stopped?: string; error?: string; at: string } | null }>(['earmarks-suggest'], '/earmarks/suggest', {
     refetchInterval: (d) => (d?.running ? 3000 : false),
   });
@@ -316,6 +320,7 @@ export function SuggestDecisions() {
   const doer = useDoer('suggest-earmarks');
   const held = doerHeld(doer);
   const s = q.data;
+  if (publicDemo) return null;
   if (failedToLoad(q)) return <LoadState query={q} what="whether a model can suggest decisions" compact className="mt-3" />;
   if (!s?.enabled) return null;
   const last = s.last;

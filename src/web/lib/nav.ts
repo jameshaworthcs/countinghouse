@@ -52,11 +52,27 @@ export interface Kept {
   earmarks: boolean;
   /** The companies whose books are kept here. */
   companies: { id: string; name: string }[];
+  /** The hosted demo, which leaves out what can't work there. */
+  publicDemo?: boolean;
+}
+
+/** Settings about running a server of your own: its models, feeds, agents, folders and logs. */
+const SERVER_SETTINGS = ['extraction', 'feeds', 'access', 'data', 'audit'];
+
+/**
+ * Whether the hosted demo has this place: not what adds data, sets something up, starts an agent or is about the server. One
+ * imported document's own page (/import/<id>) stays, as the source of what is recorded from it.
+ */
+export function inPublicDemo(to: string): boolean {
+  const [path = '', part = ''] = to.split('#');
+  if (/^\/(import|ask|sessions)\/?$|^\/(ask|sessions|proposals)\/|^\/company\/[^/]+\/ask\/?$/.test(path)) return false;
+  if (path === '/settings') return !SERVER_SETTINGS.includes(part);
+  return !(path === '/assumptions' && part === 'jobs') && !(path === '/earmarks' && part === 'setup');
 }
 
 /** The menu for this data. `match`: what an address begins with when it is this place. */
-export function menuFor({ earmarks, companies }: Kept): (Place & { match: string })[] {
-  return MENU.filter((p) => (p.to !== '/earmarks' || earmarks) && (p.to !== '/company' || companies.length > 0)).map((p) =>
+export function menuFor({ earmarks, companies, publicDemo = false }: Kept): (Place & { match: string })[] {
+  return MENU.filter((p) => (!publicDemo || inPublicDemo(p.to)) && (p.to !== '/earmarks' || earmarks) && (p.to !== '/company' || companies.length > 0)).map((p) =>
     p.to === '/company' ? { ...p, to: `/company/${companies[0]!.id}`, label: companies.length === 1 ? companies[0]!.name : p.label, match: '/company/' } : { ...p, match: p.to },
   );
 }

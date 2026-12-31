@@ -14,7 +14,7 @@ import { PayView } from '../components/Pay';
 import { TaxReturn } from '../components/TaxReturn';
 import { Badge, Button, ButtonLink, Callout, Card, Checkbox, Holding, Input, KeyValue, Loading, Money, PageHeader, Select, StaleNote, StatusBadge, tableClasses, Tabs, useToast } from '../components/ui';
 import { api, qs, useApi, useApiMutation } from '../lib/api';
-import { useAppData } from '../lib/data';
+import { useAppData, usePublicDemo } from '../lib/data';
 import { bandLabel, cn, money } from '../lib/format';
 import { carryNotes, datedNote, namedYear } from '../lib/tax-notes';
 import { Dotted, PayeReference } from '../components/JobIds';
@@ -526,6 +526,7 @@ function SaSectionCard({ section, items, taxYear }: { section: SelfAssessmentRes
 const isGainsHint = (reason: string) => /^(?:Capital gains|Disposal proceeds) over /.test(reason);
 
 function SelfAssessment({ sa, taxYear }: { sa: SelfAssessmentResponse; taxYear: string }) {
+  const publicDemo = usePublicDemo();
   const [showNA, setShowNA] = useState(false);
   return (
     <div className="flex flex-col gap-5">
@@ -620,7 +621,7 @@ function SelfAssessment({ sa, taxYear }: { sa: SelfAssessmentResponse; taxYear: 
           ))}
         </ul>
         <p className="mt-4 text-xs text-ink-3">
-          Add figures by hand (for example from a P60 you have on paper) in Settings → Tax documents, or upload the document on the <Link to="/import" className="text-accent underline">Import</Link> page.
+          Add figures by hand (for example from a P60 you have on paper) in Settings → Tax documents, or upload the document on the {publicDemo ? 'Import' : <Link to="/import" className="text-accent underline">Import</Link>} page.
         </p>
       </Card>}
     </div>

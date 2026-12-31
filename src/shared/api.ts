@@ -1065,6 +1065,8 @@ export interface BootstrapResponse {
   dataDir: string;
   inboxDir: string;
   demo: boolean;
+  /** The hosted demo: open to anyone, and read-only (src/server/publicdemo.ts). Left out everywhere else. */
+  publicDemo?: boolean;
 }
 
 export interface AccountDetailResponse {

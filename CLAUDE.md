@@ -27,6 +27,8 @@ and [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md) before touching data or schemas.
       FINANCE_DATA_DIR=demo-data PORT=4770 npm run serve &
     npm run screens -- --base http://127.0.0.1:4770
     ```
+  - `FINANCE_PUBLIC_DEMO=1` serves the demo as the public would see it (no login); the same command shoots
+    the pages it has.
   - When a change touches what a page shows with little data, repeat it on one month of data:
     `npm run demo:sparse`, serve `FINANCE_DATA_DIR=demo-sparse` on another port, and pass
     `--out <dir>` to `npm run screens`.
@@ -129,6 +131,12 @@ and [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md) before touching data or schemas.
   - auth gate on `/api/*` (a session, or an agent token within its scopes);
   - CSP in production;
   - documents served by id, never by path.
+  - One exception, approved by the owner on 2026-12-31 for generated demo data only: the hosted demo
+    (`FINANCE_PUBLIC_DEMO=1`, `src/server/publicdemo.ts`, [docs/HOSTED_DEMO.md](docs/HOSTED_DEMO.md)) has no
+    auth gate and may listen beyond loopback.
+    - It refuses every request that isn't GET or HEAD, and refuses to start on data tracked in git or with
+      a login, model provider or feed key set. Never loosen either, or add an exception to them.
+    - A new page or control that can't work there is left out of it (`inPublicDemo`, `usePublicDemo`).
 - **UK rules are data.** Figures live in the dated tables in `src/shared/uk.ts` with sources in
   `docs/UK_RULES.md`. Update both together.
 - **Self Assessment output always carries the "check everything yourself" disclaimer.**

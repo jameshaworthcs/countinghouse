@@ -21,6 +21,7 @@ import { ImportService } from './ingest/service';
 import { WorkArea } from './ingest/workarea';
 import { recordInstrumentsFromHoldings } from './instruments';
 import { runMigrations } from './migrations';
+import { PUBLIC_DEMO_ROBOTS, publicDemoGuard, publicDemoRefusal, publicDemoRequested } from './publicdemo';
 import { dataInCodeRepository } from './datarepo';
 import { LOGIN_PATH, OidcClient, oidcSettingsFromEnv } from './oidc';
 import { ProposalProblems, ProposalService } from './proposals';
@@ -92,6 +93,14 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
     const why = codespaceRefusal({ dataDir: config.dataDir, exists: existsSync(path.join(config.dataDir, 'meta.json')), tracked, env });
     if (why) throw new Error(why);
     demoLogin = newDemoLogin();
+  }
+  // The hosted demo, open to anyone (publicdemo.ts), is refused over real data at the same point. It
+  // serves what was generated and nothing else: no inbox, no feed, no watching for changes.
+  const publicDemo = publicDemoRequested(env);
+  if (publicDemo) {
+    const why = publicDemoRefusal({ dataDir: config.dataDir, env });
+    if (why) throw new Error(why);
+    config = { ...config, watch: false };
   }
   // Who did what, beside git's history: open first, so start-up's own changes are in it too.
   const audit = AuditLog.open(path.join(config.workDir, 'audit'));
@@ -246,18 +255,21 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
   // Optional: public exchange rates and fund prices, only when you turned them on in Settings and ask.
   const marketData = new MarketDataService(store, { asActor: (fn) => runAs({ type: 'app', task: 'market data' }, fn), ...(opts.marketDataFetch ? { fetch: opts.marketDataFetch } : {}) });
 
-  const ctx: AppContext = { config, store, analytics, imports, proposals, git, auth, oidc, inbox, jobs: runner, runner, tokens, audit, sessions, models, ask, companyAsk, feeds, marketData, devices, demoLogin, version: opts.version };
+  const ctx: AppContext = { config, store, analytics, imports, proposals, git, auth, oidc, inbox, jobs: runner, runner, tokens, audit, sessions, models, ask, companyAsk, feeds, marketData, devices, demoLogin, publicDemo, version: opts.version };
   const app = new Hono();
-  const secOpts = { allowedHosts: config.allowedHosts, production: config.production };
+  const secOpts = { allowedHosts: config.allowedHosts, production: config.production, publicDemo };
 
   app.use('*', securityHeaders(secOpts));
   app.use('*', hostGuard(secOpts));
+  // Before the audit log, so a refused request writes nothing.
+  if (publicDemo) app.use('*', publicDemoGuard());
   // Before the guards, so what they refuse is recorded too.
   app.use('/api/*', auditRequests(audit, { auth, tokens, devices }));
   // Before anything reads a body; the guards after it read none.
   app.use('/api/*', limitBodies());
   app.use('/api/*', csrfGuard({ codespace: Boolean(demoLogin) }));
-  app.use('/api/*', authGate(auth, tokens));
+  // The one place without it: invented data, which the guard above lets nobody change.
+  if (!publicDemo) app.use('/api/*', authGate(auth, tokens));
   // What a request sent is only for the log once it has been let in.
   app.use('/api/*', auditBodies());
   // With OIDC, opening any page signed out goes straight to the provider. (The SPA does the same for
@@ -293,6 +305,9 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
   app.route('/api', modelRoutes(ctx));
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 
+  // Without a file of its own, a crawler would be given the app's page.
+  if (publicDemo) app.get('/robots.txt', (c) => c.text(PUBLIC_DEMO_ROBOTS));
+
   // The built web app (production). In development Vite serves it instead.
   const indexFile = path.join(config.webDist, 'index.html');
   if (existsSync(indexFile)) {
@@ -309,6 +324,8 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
         },
       }),
     );
+    // The app asks search engines to stay away; the hosted demo is the one copy they may list.
+    if (publicDemo) app.use('*', async (c: Context, next) => (isPageRequest(c) ? c.html(readFileSync(indexFile, 'utf8').replace(/\s*<meta name="robots"[^>]*>/, ''), 200, { 'Cache-Control': 'no-cache' }) : next()));
     app.use('*', serveStatic({ root }));
     app.get('*', (c) => {
       c.header('Cache-Control', 'no-cache');
@@ -332,6 +349,8 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
     if (err instanceof StoreError) return c.json({ error: err.message, ...err.details }, err.status as 400);
     if (err instanceof ZodError) return c.json({ error: err.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') }, 400);
     console.error(`[api] ${c.req.method} ${c.req.path}:`, err);
+    // An unexpected error can name a file on the server.
+    if (publicDemo) return c.json({ error: 'Something went wrong. Try again in a moment.' }, 500);
     return c.json({ error: (err).message || 'Internal error' }, 500);
   });
 

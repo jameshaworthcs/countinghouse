@@ -6,7 +6,7 @@
 import { Eye, EyeOff, FileText, Moon, Search, Sparkles, Sun, Wallet, type LucideIcon } from 'lucide-react';
 import { ACCOUNT_TYPE_META } from '../../shared/accounts';
 import type { Account, ImportStatus } from '../../shared/schema';
-import { companyPlace, companySubPlaces, menuFor, PARTS, type Kept, type Place } from './nav';
+import { companyPlace, companySubPlaces, inPublicDemo, menuFor, PARTS, type Kept, type Place } from './nav';
 import { safeName } from './privacy';
 
 export type PaletteRun = { kind: 'go'; to: string } | { kind: 'privacy' } | { kind: 'theme' };
@@ -41,7 +41,7 @@ const go = (p: Place, group: PaletteGroup): PaletteItem => ({ id: `go:${p.to}`, 
 
 /** Everything it can do for this data, before anything is typed. */
 export function paletteItems(d: PaletteData): PaletteItem[] {
-  return [
+  const items: PaletteItem[] = [
     // A company is listed under its own heading, so the menu's one entry for them is not needed.
     ...[...menuFor({ earmarks: d.earmarks, companies: [] }), ...PARTS].map((p) => go(p, 'Go to')),
     { id: 'privacy', group: 'Actions', label: d.privacy ? 'Turn privacy mode off' : 'Turn privacy mode on', hint: d.privacy ? 'Shows amounts' : 'Hides amounts', words: 'toggle hide show amounts blur', icon: d.privacy ? Eye : EyeOff, run: { kind: 'privacy' } },
@@ -51,6 +51,7 @@ export function paletteItems(d: PaletteData): PaletteItem[] {
     ...d.companies.flatMap((c) => [{ ...go(companyPlace(c), 'Company books'), hint: 'Company' }, ...companySubPlaces(c).map((p) => ({ ...go(p, 'Company books'), hint: safeName(c.name) }))]),
     ...d.accounts.map((a): PaletteItem => ({ id: `account:${a.id}`, group: 'Accounts', label: safeName(a.name), hint: `${ACCOUNT_TYPE_META[a.type].label}${a.status === 'closed' ? ', closed' : ''}`, icon: Wallet, run: { kind: 'go', to: `/accounts/${a.id}` } })),
   ];
+  return d.publicDemo ? items.filter(({ run }) => run.kind !== 'go' || inPublicDemo(run.to)) : items;
 }
 
 /** How many of a long group are listed before you type: the rest are found by typing. */

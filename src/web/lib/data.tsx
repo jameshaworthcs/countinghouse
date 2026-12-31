@@ -63,8 +63,15 @@ export function useAppData(): AppData {
   return ctx;
 }
 
+/** True on the hosted demo, which anyone can open and nobody can change: what can't work there is not shown. */
+export function usePublicDemo(): boolean {
+  return useContext(DataContext)?.data.publicDemo ?? false;
+}
+
 /** Refetch whenever the server says data changed (imports, edits, external file changes): ./live.ts. */
 export function useLiveUpdates(): void {
   const qc = useQueryClient();
-  useEffect(() => startLiveUpdates(qc), [qc]);
+  // Nothing on the hosted demo changes while a page is open.
+  const publicDemo = usePublicDemo();
+  useEffect(() => (publicDemo ? undefined : startLiveUpdates(qc)), [qc, publicDemo]);
 }

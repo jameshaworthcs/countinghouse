@@ -1075,6 +1075,9 @@ no document gives one (FORMULAS.md §2, and §9, "After the last valuation"). Ap
 
 - **Network.** The server binds to `127.0.0.1`. Caddy fronts it on the tailnet (see SELF_HOSTING.md). A
   non-loopback `HOST` refuses to start without a login.
+- **The hosted demo** (`FINANCE_PUBLIC_DEMO=1`, `src/server/publicdemo.ts`, [HOSTED_DEMO.md](HOSTED_DEMO.md)) is the one
+  exception to that and to the auth gate, for untracked demo data only. Its guard comes before the audit log and refuses
+  everything but GET and HEAD, so nothing a visitor sends writes a file.
 - **Host guard.** Unknown `Host` headers get a 421 (DNS rebinding).
 - **CSRF.** Mutating `/api` calls require the `x-finance-csrf: 1` header, and `Origin` must match
   `Host` (`X-Forwarded-Host` through the local proxy). The session cookie is `SameSite=Strict`.

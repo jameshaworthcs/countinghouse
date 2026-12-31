@@ -2,9 +2,11 @@
 
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
+import type { SystemResponse } from '../../shared/api';
 import type { ImportRecord } from '../../shared/schema';
 import { agentTokenOf, isDemo, type AppContext } from '../context';
 import { detectEngines } from '../ingest/engines';
+import { publicDemoSystem } from '../publicdemo';
 import { resolveTask } from '../../shared/tasks';
 import { FORMAT_VERSION } from '../store';
 import { systemView } from '../system-view';
@@ -12,7 +14,18 @@ import { systemView } from '../system-view';
 export function systemRoutes(ctx: AppContext): Hono {
   const app = new Hono();
 
+  const counts = (): SystemResponse['counts'] => ({
+    accounts: ctx.store.accounts.length,
+    transactions: ctx.store.transactionCount(),
+    balances: ctx.store.balances().length,
+    // Yours, as the other counts are: not a statement of a company's accounts alone.
+    imports: ctx.store.imports.filter((i) => !ctx.store.companyImport(i)).length,
+    figures: ctx.store.figures.length,
+  });
+
   app.get('/system', async (c) => {
+    // The public gets a list of allowed fields, and nothing here is asked of the machine for it.
+    if (ctx.publicDemo) return c.json(publicDemoSystem({ version: ctx.version, formatVersion: FORMAT_VERSION, counts: counts() }));
     const force = c.req.query('refresh') === '1';
     const [{ engines: legacyEngines }, providers, summaries] = await Promise.all([
       detectEngines({ apiKey: ctx.config.anthropicApiKey, inference: ctx.config.inference, force }),
@@ -43,14 +56,7 @@ export function systemRoutes(ctx: AppContext): Hono {
       git: { ...git, ...(ctx.git.lastError ? { lastError: ctx.git.lastError } : {}) },
       inbox: { dir: ctx.config.inboxDir, ...(ctx.inbox?.lastError ? { lastError: ctx.inbox.lastError } : {}) },
       auth: { configured: ctx.auth.configured, method: ctx.auth.method, provider: ctx.oidc?.settings.name ?? null, user: ctx.auth.sessionFrom(c)?.user ?? null },
-      counts: {
-        accounts: ctx.store.accounts.length,
-        transactions: ctx.store.transactionCount(),
-        balances: ctx.store.balances().length,
-        // Yours, as the other counts are: not a statement of a company's accounts alone.
-        imports: ctx.store.imports.filter((i) => !ctx.store.companyImport(i)).length,
-        figures: ctx.store.figures.length,
-      },
+      counts: counts(),
     }, isDemo(ctx) ? { addresses: ctx.config.inference ? [ctx.config.inference.baseUrl] : [] } : undefined);
     return c.json(body);
   });

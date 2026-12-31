@@ -19,10 +19,16 @@ export function reportMonth(month: string): string {
   return month;
 }
 
-export function reportRange(from?: string, to?: string) {
+/**
+ * A report's dates, checked. With `span` (the hosted demo) one outside it is brought to its nearest end:
+ * centuries with no data in them cost seconds to work out, and every range past the data is then the same one,
+ * worked out once.
+ */
+export function reportRange(from?: string, to?: string, span?: { first: string; last: string }) {
   if ((from !== undefined && !inRange(from)) || (to !== undefined && !inRange(to))) {
     throw new StoreError('Give dates in YYYY-MM-DD format from 1900 to 2199.', 400);
   }
   if (from && to && from > to) throw new StoreError('The start date must be on or before the end date.', 400);
-  return { from, to };
+  const within = (d: string | undefined) => (span && d !== undefined ? (d < span.first ? span.first : d > span.last ? span.last : d) : d);
+  return { from: within(from), to: within(to) };
 }

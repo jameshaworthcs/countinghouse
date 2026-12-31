@@ -33,6 +33,8 @@ interface AuthStatus {
   method: 'oidc' | 'password' | null;
   user: string | null;
   localAccess: boolean;
+  /** The hosted demo, which has no sign-in. */
+  publicDemo?: boolean;
 }
 
 /** Signed in (or local access without a password configured) before anything else loads. */
@@ -40,13 +42,13 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const status = useApi<AuthStatus>(['auth-status'], '/auth/status');
   const location = useLocation();
   if (!status.data) return <div className="p-8"><LoadState query={status} what="Counting House" /></div>;
-  const { configured, user, localAccess } = status.data;
+  const { configured, user, localAccess, publicDemo } = status.data;
   if (configured && !user) {
     // A cached "signed out" can predate the session, so wait for a refetch before redirecting.
     if (status.isFetching) return <div className="p-8"><Loading /></div>;
     return <Navigate to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
   }
-  if (!configured && !localAccess) {
+  if (!configured && !localAccess && !publicDemo) {
     return (
       <div className="mx-auto mt-24 max-w-md rounded-xl border border-line bg-panel p-6 text-sm text-ink-2">
         <h1 className="mb-2 text-lg font-semibold text-ink">Login not configured</h1>

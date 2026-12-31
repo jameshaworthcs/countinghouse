@@ -8,7 +8,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { ACCOUNT_TYPE_META } from '../../shared/accounts';
 import { formatDate } from '../../shared/dates';
 import { api } from '../lib/api';
-import { useAppData } from '../lib/data';
+import { useAppData, usePublicDemo } from '../lib/data';
 import { cn, fileSize } from '../lib/format';
 import { accountIdFromPath, clipboardFiles, isEditableElement, shouldDirectPaste } from '../lib/paste';
 import { Button, Dialog, Field, Select, useToast } from './ui';
@@ -71,7 +71,9 @@ export function useUpload() {
 
 export function FilePickerButton({ onFiles, children, accountId, variant = 'secondary', size = 'md', icon }: { onFiles?: (files: File[]) => void; children: ReactNode; accountId?: string; variant?: 'primary' | 'secondary' | 'ghost'; size?: 'sm' | 'md' | 'lg'; icon?: ReactNode }) {
   const input = useRef<HTMLInputElement>(null);
+  const publicDemo = usePublicDemo();
   const { upload, busy } = useUpload();
+  if (publicDemo) return null;
   return (
     <>
       <input

@@ -18,7 +18,7 @@ import { AlertList } from '../components/Alerts';
 import { useWorthChange, WorthChangeCard } from '../components/WorthChange';
 import { DropZone } from '../components/Upload';
 import { qs, useApi, useFirstTry } from '../lib/api';
-import { useAppData } from '../lib/data';
+import { useAppData, usePublicDemo } from '../lib/data';
 import { changesHint, partialStretches } from '../lib/estate';
 import { bandLabel, cn, formatMonth, money, pct, timeAgo } from '../lib/format';
 import { accessColor, wrapperColor } from '../lib/groups';
@@ -189,13 +189,14 @@ function TaxPanel() {
 }
 
 function MonthlyPanel() {
+  const publicDemo = usePublicDemo();
   const q = useApi<MonthlyChecklistResponse>(['monthly'], '/monthly');
   const m = q.data;
   if (failedToLoad(q)) return <Card title="Monthly update"><LoadState query={q} what="what each account needs" /></Card>;
   if (!m || m.total === 0) return null;
   const due = m.items.filter((i) => i.due);
   return (
-    <Card title="Monthly update" description={`${m.done} of ${m.total} accounts up to date for ${formatMonth(m.month)}`} actions={<ButtonLink to="/import" size="sm" variant={due.length ? 'primary' : 'secondary'} icon={<Upload className="size-3.5" />}>Update</ButtonLink>}>
+    <Card title="Monthly update" description={`${m.done} of ${m.total} accounts up to date for ${formatMonth(m.month)}`} actions={publicDemo ? undefined : <ButtonLink to="/import" size="sm" variant={due.length ? 'primary' : 'secondary'} icon={<Upload className="size-3.5" />}>Update</ButtonLink>}>
       <StaleNote query={q} className="mb-3" />
       <div className="mb-3 h-1.5 overflow-hidden rounded-full bg-panel-2">
         <div className="h-full rounded-full bg-[var(--seq-5)]" style={{ width: `${(m.done / m.total) * 100}%` }} />
@@ -322,6 +323,7 @@ export default function Dashboard() {
   // The page is drawn once what stands at its top is here: any of these would push the rest down when it came.
   const waiting = useFirstTry(q, companyAlerts, useEstate(), useWorthChange());
   const { data } = useAppData();
+  const publicDemo = usePublicDemo();
   const s = q.data;
   const groups = useMemo(() => (s ? [...s.groups].sort((a, b) => WRAPPER_GROUPS.indexOf(a.id) - WRAPPER_GROUPS.indexOf(b.id)) : []), [s]);
   if (!s) return <LoadState query={q} what="your overview" page="Overview" />;
@@ -330,7 +332,7 @@ export default function Dashboard() {
   const estimates = s.accounts.filter((a) => a.includeInNetWorth && a.estimated && a.balanceGBP);
   return (
     <div>
-      <PageHeader title={`Overview${first}`} subtitle={formatDate(s.asOf)} actions={s.hasData ? <ButtonLink to="/import" variant="primary" icon={<Upload className="size-4" />}>Import</ButtonLink> : undefined} />
+      <PageHeader title={`Overview${first}`} subtitle={formatDate(s.asOf)} actions={s.hasData && !publicDemo ? <ButtonLink to="/import" variant="primary" icon={<Upload className="size-4" />}>Import</ButtonLink> : undefined} />
       <StaleNote query={q} className="mb-3" />
       {!s.hasData ? (
         <Onboarding />
