@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from 'react';
-import { createBrowserRouter, Navigate, RouterProvider, useLocation } from 'react-router';
+import { createBrowserRouter, Link, Navigate, RouterProvider, useLocation } from 'react-router';
 import { Layout } from './components/Layout';
 import { RouteError } from './components/RouteError';
 import { Loading } from './components/ui';
@@ -61,6 +61,17 @@ function RequireAuth({ children }: { children: ReactNode }) {
   );
 }
 
+function NotFound() {
+  return (
+    <div className="py-20 text-center text-sm text-ink-3">
+      <h1 className="mb-1.5 text-lg font-semibold text-ink">Page not found</h1>
+      <Link to="/" className="text-accent hover:underline">
+        Go to Overview
+      </Link>
+    </div>
+  );
+}
+
 const page = (node: ReactNode) => <Suspense fallback={<Loading />}>{node}</Suspense>;
 
 const router = createBrowserRouter([
@@ -102,7 +113,7 @@ const router = createBrowserRouter([
           { path: 'sessions/:id', element: page(<Sessions />) },
           { path: 'ask', element: page(<Ask />) },
           { path: 'ask/:id', element: page(<Ask />) },
-          { path: '*', element: <div className="py-20 text-center text-ink-3">Page not found.</div> },
+          { path: '*', element: <NotFound /> },
         ],
       },
     ],

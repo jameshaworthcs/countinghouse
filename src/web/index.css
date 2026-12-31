@@ -13,6 +13,8 @@
   --panel-3: #ebeae6;
   --line: rgba(11, 11, 11, 0.1);
   --line-strong: rgba(11, 11, 11, 0.18);
+  /* The edge of what you type in or switch, which is all that says it is there: 3:1 or better on every panel (WCAG 1.4.11). */
+  --field: #87867f;
   --grid: #e1e0d9;
   --axis: #c3c2b7;
   --ink: #0b0b0b;
@@ -73,6 +75,7 @@
     --panel-3: #2c2c2a;
     --line: rgba(255, 255, 255, 0.1);
     --line-strong: rgba(255, 255, 255, 0.18);
+    --field: #7b7a73;
     --grid: #2c2c2a;
     --axis: #383835;
     --ink: #ffffff;
@@ -133,6 +136,7 @@
   --color-panel-3: var(--panel-3);
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
+  --color-field: var(--field);
   --color-ink: var(--ink);
   --color-ink-2: var(--ink-2);
   --color-ink-3: var(--ink-3);
@@ -178,6 +182,18 @@
   :focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+  /*
+    What the keyboard moves to is scrolled clear of the bars that stay on screen: the one at the top of a
+    narrow screen, and a page's actions at its foot (WCAG 2.4.11). A margin set on an element wins over these.
+  */
+  @media (max-width: 1023px) {
+    main :is(a, button, input, select, textarea, summary, [tabindex]) {
+      scroll-margin-top: 4rem;
+    }
+  }
+  :root:has([data-action-bar], [data-foot-bar]) main :is(a, button, input, select, textarea, summary, [tabindex]):not([data-action-bar] *, [data-foot-bar] *) {
+    scroll-margin-bottom: 9.5rem;
   }
   button,
   [role='button'] {

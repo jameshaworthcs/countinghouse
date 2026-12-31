@@ -1,13 +1,13 @@
 import { Eye, EyeOff, LogOut, Menu, Monitor, Moon, Search, Sun, X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 import type { CompanyBooksListItem, ImportListResponse } from '../../shared/api';
 import { api, useApi } from '../lib/api';
 import { useAppData, useLiveUpdates } from '../lib/data';
 import { useFeedWatch } from './LiveFeed';
 import { cn } from '../lib/format';
-import { menuFor } from '../lib/nav';
+import { menuFor, titleFor } from '../lib/nav';
 import { isEditableElement } from '../lib/paste';
 import { usePrefs } from '../lib/prefs';
 import { useProposals } from '../lib/proposals';
@@ -146,6 +146,10 @@ export function Layout() {
   // Imports to review and proposed fixes to decide: both wait for you on the Import page.
   const reviewCount = (imports.data?.pending.filter((p) => p.status === 'review' || p.status === 'needs_mapping' || p.status === 'failed').length ?? 0) + (proposals.data?.pending.length ?? 0);
   useEffect(() => setMenuOpen(false), [location.pathname]);
+  useEffect(() => {
+    document.title = titleFor(location.pathname);
+  }, [location.pathname]);
+  const main = useRef<HTMLElement>(null);
 
   const logout = async () => {
     await api('/auth/logout', { method: 'POST' });
@@ -154,6 +158,17 @@ export function Layout() {
 
   return (
     <div className="min-h-dvh bg-canvas">
+      {/* First to be reached by Tab, and seen only then. It moves the focus itself: the address's own # names a part of a page or one of its tabs. */}
+      <a
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          main.current?.focus();
+        }}
+        className="no-print sr-only rounded-lg bg-accent-fill px-3 py-2 text-sm font-medium text-white focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-3 focus:py-2"
+      >
+        Skip to the page
+      </a>
       <GlobalDrop />
       <GlobalPaste />
       {palette.element}
@@ -230,7 +245,7 @@ export function Layout() {
           <ThemeButton />
         </div>
       </header>
-      <main className="px-4 pt-5 pb-16 sm:px-6 lg:ml-60 lg:px-8 lg:pt-7">
+      <main ref={main} id="main" tabIndex={-1} className="px-4 outline-none pt-5 pb-16 sm:px-6 lg:ml-60 lg:px-8 lg:pt-7">
         <div className="mx-auto max-w-[1280px]">
           {/* Demo data says so on every page, so no screenshot of it can pass for anyone's real finances. */}
           {data.demo && (

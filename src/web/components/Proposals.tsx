@@ -14,7 +14,7 @@ import { FILING_KIND_LABELS, VAT_STAGGER_LABELS, formatMonthDay } from '../../sh
 import { ledgerName } from '../../shared/ledger';
 import { limitName, RatesList, rateText } from './Terms';
 import { PrivateText } from './Private';
-import { Badge, Button, Card, IconButton, StatusBadge } from './ui';
+import { Badge, Button, ButtonLink, Card, IconButton, StatusBadge } from './ui';
 import { EFFECT_WORDS, earmarkRuleWords } from '../lib/earmarks';
 import { proposedBy, useProposals, type DecidedHandoff, type DecidedState } from '../lib/proposals';
 import { useHashPart } from '../lib/scroll';
@@ -846,11 +846,9 @@ function QueueRow({ v }: { v: ProposalView }) {
         </div>
       </div>
       <div className="flex justify-end">
-        <Link to={`/proposals/${p.id}`}>
-          <Button size="sm" variant="primary" icon={<ChevronRight className="size-3.5" />}>
-            Review
-          </Button>
-        </Link>
+        <ButtonLink to={`/proposals/${p.id}`} size="sm" variant="primary" icon={<ChevronRight className="size-3.5" />}>
+          Review
+        </ButtonLink>
       </div>
     </li>
   );

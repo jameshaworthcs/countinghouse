@@ -18,7 +18,7 @@ import { cn } from '../lib/format';
 import { CheckEverything } from './CheckEverything';
 import { CHECK_TITLES, checkLine } from './CompanyChecks';
 import { FlatRateCard, schemeName, VatSchemeCard } from './CompanyVatScheme';
-import { Badge, Button, Callout, Card, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberInput, Select, StatusBadge, TableScroll, tableClasses, useToast } from './ui';
+import { Badge, Button, ButtonLink, Callout, Card, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberInput, Select, StatusBadge, TableScroll, tableClasses, useToast } from './ui';
 import { PrivateText, PublicFigure } from './Private';
 
 /** Pence as money. */
@@ -168,11 +168,9 @@ function ReturnCard({ ret, companyId }: { ret: VatReturnView; companyId: string 
           <Button size="sm" icon={<Printer className="size-3.5" />} onClick={() => window.print()}>
             Print
           </Button>
-          <a href={`/api/companies/${companyId}/vat?period=${p.end}&format=csv`}>
-            <Button size="sm" icon={<Download className="size-3.5" />}>
-              CSV
-            </Button>
-          </a>
+          <ButtonLink href={`/api/companies/${companyId}/vat?period=${p.end}&format=csv`} size="sm" icon={<Download className="size-3.5" />}>
+            CSV
+          </ButtonLink>
         </div>
       }
     >

@@ -279,7 +279,7 @@ function AssumptionsTab() {
               <th className={tableClasses.th}>Asset class</th>
               <th className={cn(tableClasses.th, 'text-right')}>Value</th>
               <th className={tableClasses.th}>Source</th>
-              <th className={tableClasses.th} />
+              <th className={cn(tableClasses.th, 'relative')}><span className="sr-only">Change</span></th>
             </tr>
           </thead>
           <tbody>

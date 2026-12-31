@@ -1,6 +1,7 @@
 // Thin, typed wrapper over the HTTP API, plus query hooks.
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { useState } from 'react';
 import { signInPath } from './errors';
 
 export class ApiError extends Error {
@@ -73,6 +74,20 @@ export function useApi<T>(key: QueryKey, path: string | null, opts: { body?: Jso
     placeholderData: keepPreviousData,
     ...(opts.refetchInterval !== undefined ? { refetchInterval: typeof opts.refetchInterval === 'function' ? (q: { state: { data: T | undefined; error: ApiError | null } }) => (opts.refetchInterval as (d: T | undefined, e: ApiError | null) => number | false)(q.state.data, q.state.error) : opts.refetchInterval } : {}),
   });
+}
+
+/**
+ * Whether a page should wait for these before it is drawn, so that what they fill does not push the rest down.
+ * Only for the first try of each: one that has failed is asked for again (on a timer, when the window is
+ * returned to, by a part of the page that reads it too), and `isLoading` is true for every one of those. A page
+ * that went back to waiting would close what is open on it, lose what is typed and, where a part of it asks
+ * again as it is drawn, never stop. Once a page has been drawn it stays.
+ */
+export function useFirstTry(...queries: { isLoading: boolean; isFetched: boolean; failureCount: number }[]): boolean {
+  const waiting = queries.some((q) => q.isLoading && !q.isFetched && q.failureCount === 0);
+  const [drawn, setDrawn] = useState(false);
+  if (!waiting && !drawn) setDrawn(true);
+  return waiting && !drawn;
 }
 
 /** Mutation that refreshes everything afterwards (data changes ripple through every view). */

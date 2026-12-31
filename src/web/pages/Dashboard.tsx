@@ -9,7 +9,7 @@ import { Meter, Sparkline } from '../components/charts/bars';
 import { ChartFrame, type LegendItem } from '../components/charts/common';
 import { TimeChart, type TimeSeries } from '../components/charts/TimeChart';
 import { TransactionList } from '../components/TransactionList';
-import { Badge, Button, Card, Delta, EmptyState, ErrorNote, Loading, Money, PageHeader, Segmented, Stat } from '../components/ui';
+import { Badge, ButtonLink, Card, Delta, EmptyState, ErrorNote, Loading, Money, PageHeader, Segmented, Stat } from '../components/ui';
 import { GoalsPanel } from '../components/Goals';
 import { EarmarksPanel } from '../components/Earmarks';
 import { InsightsPanel } from '../components/Intel';
@@ -188,7 +188,7 @@ function MonthlyPanel() {
   if (!m || m.total === 0) return null;
   const due = m.items.filter((i) => i.due);
   return (
-    <Card title="Monthly update" description={`${m.done} of ${m.total} accounts up to date for ${formatMonth(m.month)}`} actions={<Link to="/import"><Button size="sm" variant={due.length ? 'primary' : 'secondary'} icon={<Upload className="size-3.5" />}>Update</Button></Link>}>
+    <Card title="Monthly update" description={`${m.done} of ${m.total} accounts up to date for ${formatMonth(m.month)}`} actions={<ButtonLink to="/import" size="sm" variant={due.length ? 'primary' : 'secondary'} icon={<Upload className="size-3.5" />}>Update</ButtonLink>}>
       <div className="mb-3 h-1.5 overflow-hidden rounded-full bg-panel-2">
         <div className="h-full rounded-full bg-[var(--seq-5)]" style={{ width: `${(m.done / m.total) * 100}%` }} />
       </div>
@@ -320,7 +320,7 @@ export default function Dashboard() {
   const estimates = s.accounts.filter((a) => a.includeInNetWorth && a.estimated && a.balanceGBP);
   return (
     <div>
-      <PageHeader title={`Overview${first}`} subtitle={formatDate(s.asOf)} actions={s.hasData ? <Link to="/import"><Button variant="primary" icon={<Upload className="size-4" />}>Import</Button></Link> : undefined} />
+      <PageHeader title={`Overview${first}`} subtitle={formatDate(s.asOf)} actions={s.hasData ? <ButtonLink to="/import" variant="primary" icon={<Upload className="size-4" />}>Import</ButtonLink> : undefined} />
       {!s.hasData ? (
         <Onboarding />
       ) : (

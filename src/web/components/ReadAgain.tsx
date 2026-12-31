@@ -101,7 +101,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
                       <tr>
                         <th className={tableClasses.th}>Recorded</th>
                         <th className={tableClasses.th}>Read now</th>
-                        <th className={tableClasses.th} />
+                        <th className={cn(tableClasses.th, 'relative')}><span className="sr-only">What differs</span></th>
                       </tr>
                     </thead>
                     <tbody>

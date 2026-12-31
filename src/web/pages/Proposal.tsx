@@ -183,7 +183,7 @@ function CategoryTable({ block, view, pending, superseded, leaveOut, applied, re
             <table className="w-full table-fixed text-[12.5px]">
               <thead className="bg-panel-2 text-left text-[11.5px] text-ink-3">
                 <tr>
-                  <th className="w-9 px-2 py-1.5" aria-label="Apply" />
+                  <th className="relative w-9 px-2 py-1.5"><span className="sr-only">Apply</span></th>
                   <th className="w-24 px-2 py-1.5 font-medium">Date</th>
                   <th className="hidden w-40 px-2 py-1.5 font-medium sm:table-cell">Account</th>
                   <th className="px-2 py-1.5 font-medium">Description</th>
@@ -478,7 +478,7 @@ function ProposalPage({ id }: { id: string }) {
       </Card>
 
       {pending && (
-        <div className="no-print sticky bottom-3 z-20 mt-5 overflow-hidden rounded-xl border border-line bg-panel shadow-lg">
+        <div data-foot-bar className="no-print sticky bottom-3 z-20 mt-5 overflow-hidden rounded-xl border border-line bg-panel shadow-lg">
           {!armed && <div aria-hidden className="absolute inset-x-0 top-0 h-0.5 origin-left bg-accent motion-safe:animate-[pause-fill_1200ms_linear_forwards]" />}
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-ink-2">

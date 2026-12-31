@@ -627,7 +627,7 @@ function CorrectSource({ tx, onDone }: { tx: Transaction; onDone: () => void }) 
 export function SelectionBar({ count, onClear, children, hint }: { count: number; onClear: () => void; children: ReactNode; hint?: ReactNode }) {
   if (!count) return null;
   return (
-    <div className="no-print sticky bottom-4 z-20 mx-auto mt-3 flex w-fit max-w-full flex-col gap-1.5 rounded-xl border border-line bg-panel px-4 py-2.5 shadow-lg">
+    <div data-foot-bar className="no-print sticky bottom-4 z-20 mx-auto mt-3 flex w-fit max-w-full flex-col gap-1.5 rounded-xl border border-line bg-panel px-4 py-2.5 shadow-lg">
       <div className="flex flex-wrap items-center gap-3">
         <span className="text-[13px] font-medium text-ink">{count} selected</span>
         {children}

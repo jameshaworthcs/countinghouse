@@ -21,7 +21,7 @@ import { PrivateText, PublicFigure } from '../components/Private';
 import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Loading, Money, PageHeader, Select, SortHeader, Stat, Tabs, TableScroll, tableClasses, useToast } from '../components/ui';
 import { NotCounted } from '../components/NotCounted';
 import { FilePickerButton } from '../components/Upload';
-import { api, qs, useApi, useApiMutation } from '../lib/api';
+import { api, qs, useApi, useApiMutation, useFirstTry } from '../lib/api';
 import { cn, compact, formatDate, money, pct, timeAgo } from '../lib/format';
 import { Sorted } from '../lib/sort';
 import { LiveAccountValue, LiveSub } from '../components/LiveFeed';
@@ -370,6 +370,7 @@ export default function AccountDetail() {
   const q = useApi<AccountDetailResponse>(['account', id], `/accounts/${id}`);
   const txs = useApi<TransactionsResponse>(['transactions', 'account', id], `/transactions${qs({ accounts: id, limit: 50 })}`);
   const cov = useApi<CoverageResponse>(['coverage'], '/coverage');
+  const waiting = useFirstTry(cov);
   const [tab, setTab] = useState<Tab>('transactions');
   const [editing, setEditing] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -379,7 +380,8 @@ export default function AccountDetail() {
   const close = useApiMutation(() => api(`/accounts/${id}`, { method: 'PATCH', body: { status: 'closed', closedOn: today() } }));
 
   if (q.error) return <ErrorNote error={q.error} />;
-  if (!q.data) return <Loading />;
+  // The months covered are drawn above the payments: with the rest, or they push the list down as they come.
+  if (!q.data || (!q.data.coverage && waiting)) return <Loading />;
   const { account, summary, balances, holdings, series, gaps, imports, paidIn } = q.data;
   // A company's account has its own coverage grid; yours are in GET /coverage.
   const coverage = q.data.coverage ?? cov.data;
@@ -572,7 +574,7 @@ export default function AccountDetail() {
                       <SortHeader label={market ? 'Value' : 'Balance'} sort={sortProps('balance')} numeric />
                       {market && <SortHeader label="Paid in" sort={sortProps('paidIn')} numeric />}
                       <SortHeader label="Source" sort={sortProps('source')} />
-                      <th className={tableClasses.th} />
+                      <th className={cn(tableClasses.th, 'relative')}><span className="sr-only">Delete</span></th>
                     </tr>
                   </thead>
                   <tbody>

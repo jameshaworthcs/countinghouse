@@ -15,7 +15,7 @@ import { HandoverText } from '../components/Handover';
 import { CategorySelect } from '../components/TransactionList';
 import { AmountInput, Badge, Button, Callout, Card, Checkbox, Dialog, Field, Input, KeyValue, Loading, Money, NumberFields, NumberInput, PageHeader, Segmented, Select, SortHeader, StatusBadge, Switch, Tabs, TableScroll, tableClasses, useToast } from '../components/ui';
 import { exchangeRatesOf, taxFigureErrorsOf, taxFigureOf } from '../lib/amount-forms';
-import { api, useApi, useApiMutation } from '../lib/api';
+import { api, useApi, useApiMutation, useFirstTry } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { bandLabel, cn, money, timeAgo } from '../lib/format';
 import { Sorted } from '../lib/sort';
@@ -61,7 +61,7 @@ const sameSettings = (a: unknown, b: unknown): boolean => {
  */
 function SaveBar({ dirty, saving, blocked, label = 'Save', onSave, onUndo }: { dirty: boolean; saving: boolean; blocked?: boolean; label?: string; onSave: () => void; onUndo: () => void }) {
   return (
-    <div className={cn('flex flex-wrap items-center justify-end gap-2', dirty && 'sticky bottom-3 z-20 rounded-xl border border-line bg-panel px-4 py-3 shadow-card')}>
+    <div data-foot-bar={dirty || undefined} className={cn('flex flex-wrap items-center justify-end gap-2', dirty && 'sticky bottom-3 z-20 rounded-xl border border-line bg-panel px-4 py-3 shadow-card')}>
       {dirty && <span className="mr-auto text-[13px] font-medium text-warn-ink">Not saved yet: your changes apply once you save.</span>}
       {dirty && (
         <Button variant="secondary" onClick={onUndo}>
@@ -142,12 +142,15 @@ function ExtractionForm() {
   const { data } = useAppData();
   const toast = useToast();
   const sys = useSystem();
+  const waiting = useFirstTry(sys);
   const [s, setS] = useState<SettingsT>(data.settings);
   const [fxText, setFxText] = useState<string | null>(null);
   const fxWrong = fxText !== null && exchangeRatesOf(fxText) === null;
   const save = useApiMutation(() => api('/settings', { method: 'PUT', body: s as unknown as Record<string, unknown> }), { onSuccess: () => { setFxText(null); toast({ tone: 'good', text: 'Settings saved' }); } });
   const ex = s.extraction;
   const setEx = (patch: Partial<SettingsT['extraction']>) => setS({ ...s, extraction: { ...ex, ...patch } });
+  // The models there are head the form: arriving after it, they would push down what you are about to change.
+  if (waiting) return <Loading />;
   return (
     <div className="flex flex-col gap-5">
       <ModelsCard s={s} setS={setS} sys={sys.data} />
@@ -303,7 +306,7 @@ function CategoriesEditor() {
           <div key={g.id} className="mb-4 break-inside-avoid">
             <div className="mb-1 flex items-center gap-2 text-[13px] font-semibold text-ink">
               <input
-                className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 py-0.5 font-semibold text-ink hover:border-line focus:border-accent focus:outline-none"
+                className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 py-0.5 font-semibold text-ink -outline-offset-1 hover:border-line focus:border-accent"
                 defaultValue={g.name}
                 onBlur={(e) => rename(g, e.target.value)}
                 aria-label={`Rename the group ${g.name}`}
@@ -317,7 +320,7 @@ function CategoriesEditor() {
                 .map((c) => (
                   <li key={c.id} className="flex items-center gap-2 text-[13px]">
                     <input
-                      className={cn('min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 py-0.5 hover:border-line focus:border-accent focus:outline-none', c.hidden ? 'text-ink-3 line-through' : 'text-ink-2')}
+                      className={cn('min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 py-0.5 -outline-offset-1 hover:border-line focus:border-accent', c.hidden ? 'text-ink-3 line-through' : 'text-ink-2')}
                       defaultValue={c.name}
                       onBlur={(e) => rename(c, e.target.value)}
                       aria-label={`Rename ${c.name}`}
@@ -443,7 +446,7 @@ function RulesEditor() {
                     <SortHeader label="When" sort={sortProps('when')} />
                     <SortHeader label="Then" sort={sortProps('then')} />
                     <SortHeader label="On" sort={sortProps('on')} />
-                    <th className={tableClasses.th} />
+                    <th className={cn(tableClasses.th, 'relative')}><span className="sr-only">Delete</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -457,7 +460,7 @@ function RulesEditor() {
                       </td>
                       <td className={tableClasses.td}>{[r.set.category ? cats.path(r.set.category) : null, r.set.payee ? `payee “${r.set.payee}”` : null, r.set.tags?.length ? `tags ${r.set.tags.join(', ')}` : null].filter(Boolean).join(' · ')}</td>
                       <td className={tableClasses.td}>
-                        <Checkbox checked={r.enabled} onChange={() => toggle.mutate(r)} />
+                        <Checkbox checked={r.enabled} onChange={() => toggle.mutate(r)} ariaLabel={`Use the rule for ${r.match.field} ${r.match.op} ${r.match.value}`} />
                       </td>
                       <td className={cn(tableClasses.td, 'text-right')}>
                         <button className="text-ink-3 hover:text-bad-ink" aria-label="Delete rule" onClick={() => del.mutate(r.id)}>
@@ -1550,7 +1553,7 @@ function AgentAccess() {
                       <SortHeader label="Can" sort={sortProps('can')} />
                       <SortHeader label="Expires" sort={sortProps('expires')} />
                       <SortHeader label="Last used" sort={sortProps('used')} />
-                      <th className={tableClasses.th} />
+                      <th className={cn(tableClasses.th, 'relative')}><span className="sr-only">Revoke</span></th>
                     </tr>
                   </thead>
                   <tbody>

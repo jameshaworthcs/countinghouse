@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { safeNext } from '../../shared/next';
 import { api, ApiError, useApi } from '../lib/api';
+import { titleFor } from '../lib/nav';
 import { Button, Callout, Field, Input, Loading } from '../components/ui';
 
 interface AuthStatus {
@@ -26,8 +27,11 @@ const OIDC_ERRORS: Record<string, (provider: string) => string> = {
 };
 
 function Panel({ children }: { children: ReactNode }) {
+  useEffect(() => {
+    document.title = titleFor('/login');
+  }, []);
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-canvas px-4">
+    <main className="flex min-h-dvh items-center justify-center bg-canvas px-4">
       <div className="w-full max-w-sm rounded-2xl border border-line bg-panel p-7 shadow-card">
         <div className="mb-6 flex items-center gap-3">
           <img src="/favicon.svg" alt="" className="size-9" />
@@ -38,7 +42,7 @@ function Panel({ children }: { children: ReactNode }) {
         </div>
         {children}
       </div>
-    </div>
+    </main>
   );
 }
 
