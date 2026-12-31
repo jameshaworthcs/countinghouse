@@ -10,7 +10,7 @@
 import { formatDate, parseFlexibleDate } from '../../shared/dates';
 import { parseAmount, roundMoney } from '../../shared/money';
 import { ExtractionSchema, type ExtractedTransaction, type Extraction } from '../../shared/schema';
-import { oldestFirst } from './order';
+import { oldestFirst } from '../../shared/order';
 
 export const SANTANDER_ENGINE_VERSION = 'santander-txt-4';
 

@@ -4469,3 +4469,13 @@ into lines that add up to it to the penny, each opening on its accounts and thei
   lines are the figures themselves.
 - **A step in a balance is never spread over the days of a missing statement.** Which day it belongs to is not known, so
   it falls on the balance that shows it.
+
+## 2026-12-31: A lone minus in a money out or money in column is asked about
+
+- **One amount alone in its column, with a minus, holds the import** when no balance shows which way it went. It is still
+  read as the file's usual sign, as before: with nothing else in the column, a guess the other way is no better founded.
+  Two or more, all with a minus, are not asked about, as some banks print every payment out that way.
+- **A line of the opening balance settles the first payment after it**, in a file of one account. Lines of a balance stay
+  out of the payments' own order and checks: among them, an empty or closing line could turn a reversal round unsaid.
+- **The reader and the column form's preview share one rule** (`src/shared/csv-sides.ts`, with `order.ts` beside it), so
+  they give the same signs for the same rows. The preview has only the file's first rows, so the reader has the last word.
