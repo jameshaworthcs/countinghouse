@@ -21,6 +21,8 @@ import {
 } from '../../../shared/planning';
 import type { AssumptionInUse } from '../../../shared/api';
 import { PAYABLE_AGE } from '../../../shared/enums';
+import { describeIncrease, INCREASE_PRESETS, increaseCode, increaseOfCode, increaseRate } from '../../../shared/pension-increases';
+import type { PensionIncrease } from '../../../shared/schema';
 import { ageOn, PENSION_AGE_57_FROM, pensionAccessDate, taxYearOf, taxYearParams } from '../../../shared/uk';
 import { cn, compact, formatDate, money } from '../../lib/format';
 import { usePrefs } from '../../lib/prefs';
@@ -41,7 +43,23 @@ const SOURCES: { key: keyof YearSources; label: string }[] = [
 ];
 const PHASES: Record<DrawdownYear['phase'], string> = { working: 'Working', bridge: 'Bridge', pension: 'Pension', 'state-pension': 'State Pension' };
 
-export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inputs: DrawdownInputs; ctx: DrawdownContext; seed: PlanningSeed; assumptions: AssumptionInUse[]; onChange: (next: DrawdownInputs) => void }) {
+/** How a scheme's pension rises: the usual rules, with those it started with when they are others. */
+function RiseField({ label, rule, started, inflation, onRule }: { label: string; rule: PensionIncrease | undefined; started: (PensionIncrease | undefined)[]; inflation: number; onRule: (r: PensionIncrease | undefined) => void }) {
+  const options = new Map([...INCREASE_PRESETS, ...started, rule].map((r) => [increaseCode(r), describeIncrease(r)]));
+  return (
+    <ChoiceField
+      label={label}
+      value={increaseCode(rule)}
+      onValue={(code) => onRule(code === increaseCode(undefined) ? undefined : increaseOfCode(code))}
+      options={[...options].map(([value, name]) => ({ value, label: name }))}
+      hint={<><span className="sensitive tabular-nums">{Number((increaseRate(rule, inflation) * 100).toFixed(2))}%</span> a year at this plan’s inflation</>}
+      mine
+    />
+  );
+}
+
+/** `starts`: your own figures, and those an address opened with. A pension's own rule can be chosen again after another is tried. */
+export function DrawdownTab({ inputs, starts = [], ctx, seed, assumptions, onChange }: { inputs: DrawdownInputs; starts?: readonly DrawdownInputs[]; ctx: DrawdownContext; seed: PlanningSeed; assumptions: AssumptionInUse[]; onChange: (next: DrawdownInputs) => void }) {
   const set = <K extends keyof DrawdownInputs>(key: K) => (v: DrawdownInputs[K]) => onChange({ ...inputs, [key]: v });
   const setScheme = (n: number, x: Partial<SchemePension>) => onChange({ ...inputs, schemePensions: inputs.schemePensions.map((p, k) => (k === n ? { ...p, ...x } : p)) });
   const { privacy } = usePrefs();
@@ -154,6 +172,8 @@ export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inpu
                 <Fragment key={n}>
                   <AmountField label={`${p.name}, a year`} value={p.annual} onValue={(annual) => setScheme(n, { annual })} max={MAX_AMOUNT} hint="In today’s money" />
                   <AmountField label={`${p.name}, from age`} value={p.age} onValue={(age) => setScheme(n, { age })} min={PAYABLE_AGE.min} max={PAYABLE_AGE.max} step={1} unit="age" whole />
+                  <RiseField label={`${p.name}, rises until paid`} rule={p.revaluation} started={starts.map((s) => s.schemePensions[n]?.revaluation)} inflation={inputs.inflation} onRule={(revaluation) => setScheme(n, { revaluation })} />
+                  <RiseField label={`${p.name}, rises once paid`} rule={p.increases} started={starts.map((s) => s.schemePensions[n]?.increases)} inflation={inputs.inflation} onRule={(increases) => setScheme(n, { increases })} />
                 </Fragment>
               ))}
               <AmountField label={inputs.schemePensions.length ? 'Any other pension a year' : 'Final-salary or other pension a year'} value={inputs.otherPension} onValue={set('otherPension')} max={MAX_AMOUNT} hint="In today’s money" />
@@ -324,7 +344,8 @@ export function DrawdownTab({ inputs, ctx, seed, assumptions, onChange }: { inpu
             <li>A quarter of a pension is tax-free, up to <PublicFigure className="whitespace-nowrap tabular-nums">£{lumpSumAllowance.toLocaleString('en-GB')}</PublicFigure> over your life. The rest is taxed as income, with the State Pension.</li>
             <li>General investments are sold up to the year’s capital gains exemption first, then cash is used, then the rest of them, then ISAs.</li>
             <li>A year counts a pension or a Lifetime ISA as open only when it is open as the year begins.</li>
-            <li>A final-salary pension is paid from the age given for it, from the first year that begins with you at that age, and rises with inflation.</li>
+            <li>A final-salary pension is paid from the age given for it, from the first year that begins with you at that age. It rises by its scheme’s rule until then and by its rule for pensions in payment after, as chosen for it; one with no rule matches inflation. Where a rise is under inflation, what it buys falls every year.</li>
+            <li>Any other pension rises with inflation.</li>
             <li>While you work, only what you pay in is counted: pay, tax on it, and a State Pension or final-salary pension paid before you stop are not.</li>
           </ul>
         </Card>

@@ -524,6 +524,8 @@ within 5%, percentiles within 3–6%.
   £8,000 is £8,500 (`yearlyIncomes`; a State Pension's too).
   - The age its scheme pays from is yours to add on the account (`pension.payableAge`). The total here is a
     year's once all are paid; Planning's drawdown starts each at its own age (§23).
+  - How it rises until then (`pension.revaluation`) and once it is paid (`pension.increases`) are yours to add
+    there too. This total is each statement's amount as it is, with neither rule in it: only §23 follows them.
 - Tax-free cash: 25% of each pot, up to the Lump Sum Allowance (UK tables).
 
 ## 8. The cost of charges
@@ -4376,7 +4378,8 @@ Your own accounts only; a company's never reach it (`tests/company-scope.test.ts
   as one portfolio (§4), with a cash ISA in it at its interest and no volatility. With nothing invested,
   the general assumptions. The State Pension, the day it starts and final-salary income are §7's. Each
   final-salary pension starts at its account's `payableAge`; those with none start together at your retirement age
-  in Settings (from 50 to 100), and a note names them. The yield of general
+  in Settings (from 50 to 100), and a note names them. One with a rule of its own for how it rises is kept apart from
+  them, at that age. Where an account has no rule, its pension is taken to match inflation, and a note says so. The yield of general
   investments is the dividends those accounts paid in the last tax year (§11, on their own rows or on a
   document about them) ÷ their value today, never under 0 or over 20%. Dividends paid into other accounts, such
   as your own company's, are not in it: £2,000 from £100,000 of investments beside £30,000 from a company is 2%.
@@ -4481,12 +4484,33 @@ charges and i the interest on cash:
      paid from the day §7 gives, HMRC's forecast before the timetable; at an age that is not yours, or with
      no date of birth in Settings, from the timetable's. A forecast of 1 March 2063 for someone born on
      1 March 1990 pays nothing at 68 to 72, when the timetable alone would pay from 1 March 2058.
-     Other pensions are Σ Pₙ·(1+π)^t over those whose age you have reached as the year begins, each final-salary
-     pension at its scheme's age: £7,250 a year from 60 and £4,600 from 65, for someone who stopped at 58, is
-     nothing at 58 and 59, £7,250 at 60 to 64 and £11,850 from 65, in today's money. So a scheme's income is
-     taken to rise with inflation before it starts as after; its own revaluation and increases are not modelled;
+     Other pensions are those whose age you have reached as the year begins, each final-salary pension at its
+     scheme's age and rising by its own rules (below): £7,250 a year from 60 and £4,600 from 65, for someone who
+     stopped at 58, is nothing at 58 and 59, £7,250 at 60 to 64 and £11,850 from 65, in today's money, when both
+     match inflation;
   2. the steps of the order chosen (below); each is drawn only as far as it is needed, so that what is
      drawn less the year's tax is the spending.
+- **How a final-salary pension rises** (`shared/pension-increases.ts`). With P its amount a year in today's money,
+  s = max(0, its age − your age today) the years until it is paid, and t ≥ s, it pays in future pounds
+  P·(1+r_d)^s·(1+r_p)^(t−s), so P·((1+r_d)/(1+π))^s·((1+r_p)/(1+π))^(t−s) in today's money. r_d is its revaluation,
+  r_p its increases once paid, each by its rule:
+  - `inflation`, and where there is no rule: π. Both factors are then exactly 1, so it pays P in today's money
+    every year, to the penny what it paid before there were rules;
+  - `inflation_capped`: min(cap, max(floor, π)); with no floor, min(cap, π), which falls when prices do;
+  - `fixed`: its rate, whatever π is. 0% is a level pension.
+  - The change of rule is at the scheme's age, also when you are still working then. Past that age today, s is 0
+    and only r_p counts.
+  - £10,000 paid now with a 2.5% cap is, after a year of 4% inflation, £10,250, worth £9,855.77 (1.44% less); at 2%
+    it is £10,200, worth £10,000. Level, at 4%, it is worth £6,755.64 after ten years.
+  - £7,250 from 60 for someone of 58, up to 5% until paid and up to 2.5% after, at 4%: £7,841.60 at 60, still worth
+    £7,250, and £8,037.64 at 61, worth £7,145.43.
+  - The law caps revaluation over the whole wait and not year by year. Inflation here is the same every year, in the
+    simulated range too, so the two are the same. In life they are not: a year over a cap is not made up by one
+    under it once a pension is paid.
+  - π is the inflation assumption (CPI). There is no assumption for RPI, so a rule that follows it is not modelled:
+    use CPI, or a fixed rate.
+  - Tax is on the future pounds, so a pension that falls behind prices falls behind bands that rise with them.
+  - Any other pension, entered as one amount, is O·(1+π)^t.
 - **Savings steps:** general investments up to the gain the year's capital gains exemption covers, cash, the
   rest of them, ISAs, and from 60 a Lifetime ISA.
 - **While a pension is open,** by the order chosen: taxed pension to the top of the basic rate, then savings, then
@@ -4567,6 +4591,10 @@ A tab's inputs as query parameters. The address holds only what differs from whe
 tab in privacy mode); "Copy scenario link" holds them all, with the unused allowance of years the plan does not
 use (`cfo`). `fcred` is `all` when all the foreign tax is credited. A value outside its field's bounds is ignored. Neither holds a name or a date of birth, and debts
 are named from your own data or by their kind.
+A final-salary pension is its amount and age (`7250_60`), then, unless both its rules match inflation, the rule until it is
+paid and the one after: `7250_60_c5-0_f3` is CPI from 0% to 5%, then 3% a year (`i` is inflation). A
+pension given with no rules matches inflation, as it did in an address made before there were any, whatever the account says
+now. An address that gives no pensions leaves them, and their rules, as the account has them. It holds up to 100.
 
 ### Privacy mode
 

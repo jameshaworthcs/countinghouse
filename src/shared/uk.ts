@@ -508,6 +508,12 @@ export function taxFreeSavings(ty: TaxYear, income: BandIncome): TaxFreeSavings 
 /** The day the normal minimum pension age rises from 55 to 57 (FA 2004 s279(1), as FA 2022 s10 amends it). */
 export const PENSION_AGE_57_FROM: ISODate = '2028-04-06';
 
+/**
+ * The most the law makes a final-salary pension rise with prices in a year, by when it was earned: 2.5% and 5%
+ * (docs/UK_RULES.md, "Final-salary pensions"). A scheme can give more, so these are only offered as choices.
+ */
+export const PENSION_INCREASE_CAPS = [0.025, 0.05] as const;
+
 /** Normal minimum pension age on a date: 55, rising to 57 on 6 April 2028. */
 export function normalMinimumPensionAge(onDate: ISODate): number {
   return onDate >= PENSION_AGE_57_FROM ? 57 : 55;

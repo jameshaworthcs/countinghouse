@@ -41,7 +41,11 @@ function Lab({ defaults }: { defaults: PlanningDefaults }) {
     const tab = isPlanningTab(asked) ? asked : 'tax';
     return { tab, inputs: { ...defaults.inputs, [tab]: decodeScenario(tab, from, defaults.inputs[tab]) } };
   };
-  const [{ tab, inputs }, setState] = useState(() => read(params));
+  // `opened`: the drawdown the address gave, kept while you change it and look at other tabs.
+  const [{ tab, inputs, opened }, setState] = useState(() => {
+    const first = read(params);
+    return { ...first, opened: first.inputs.drawdown };
+  });
 
   // The address follows what you change, once you pause; a link opened here, or going back, is followed.
   const written = useRef(params.toString());
@@ -50,7 +54,7 @@ function Lab({ defaults }: { defaults: PlanningDefaults }) {
     if (here === written.current) return;
     written.current = here;
     const next = read(new URLSearchParams(here));
-    setState((s) => ({ tab: next.tab, inputs: { ...s.inputs, [next.tab]: next.inputs[next.tab] } }));
+    setState((s) => ({ tab: next.tab, inputs: { ...s.inputs, [next.tab]: next.inputs[next.tab] }, opened: next.tab === 'drawdown' ? next.inputs.drawdown : s.opened }));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `read` is the defaults', which a key resets
   }, [here]);
   const { privacy } = usePrefs();
@@ -102,7 +106,7 @@ function Lab({ defaults }: { defaults: PlanningDefaults }) {
       />
       <Tabs value={tab} onChange={(t) => setState((s) => ({ ...s, tab: t }))} tabs={PLANNING_TABS.map((t) => ({ value: t, label: TAB_LABELS[t] }))} />
       {tab === 'tax' && <TaxTab inputs={inputs.tax} base={defaults.inputs.tax} seed={defaults.seeds.tax} onChange={change('tax')} />}
-      {tab === 'drawdown' && <DrawdownTab inputs={inputs.drawdown} ctx={ctx} seed={defaults.seeds.drawdown} assumptions={defaults.assumptions.drawdown} onChange={change('drawdown')} />}
+      {tab === 'drawdown' && <DrawdownTab inputs={inputs.drawdown} starts={[defaults.inputs.drawdown, opened]} ctx={ctx} seed={defaults.seeds.drawdown} assumptions={defaults.assumptions.drawdown} onChange={change('drawdown')} />}
       {tab === 'lisa' && <LisaTab inputs={inputs.lisa} ctx={ctx} seed={defaults.seeds.lisa} assumptions={defaults.assumptions.lisa} has={defaults.has.lisa} onChange={change('lisa')} />}
       {tab === 'debt' && <DebtTab inputs={inputs.debt} on={defaults.on} seed={defaults.seeds.debt} assumptions={defaults.assumptions.debt} mortgageRate={mortgageRate} onChange={change('debt')} />}
       <Dialog open={link !== null} onOpenChange={(o) => !o && setLink(null)} title="Copy this link" description="It holds the figures on this tab, so send it only to someone who may see them.">

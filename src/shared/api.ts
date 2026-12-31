@@ -48,6 +48,7 @@ import type {
   AccountsNotes,
   MicroEntityLines,
   OwnerNote,
+  PensionIncrease,
 } from './schema';
 import type { AskModel, AskModelOptionView, AskTurn, AskTurnStatus } from './ask';
 import type { TradingStatus } from './ixbrl';
@@ -797,8 +798,8 @@ export interface InvestmentsResponse {
     niRecord: { taxYear: string; status: 'full' | 'not-full' | 'not-available' | 'other'; contributions: { kind: string; amount?: number }[]; voluntaryCost?: number; payBy?: string; text?: string; asOf: string }[];
     /** Defined-benefit pensions' yearly income, from their statements. */
     dbIncome: number;
-    /** Each of them that says what it pays, with the age its scheme pays from: null when its account does not say. */
-    dbPensions: { accountId: string; name: string; annual: number; payableAge: number | null }[];
+    /** Each of them that says what it pays, with the age its scheme pays from and how it rises before and after that: null when its account does not say. */
+    dbPensions: { accountId: string; name: string; annual: number; payableAge: number | null; revaluation: PensionIncrease | null; increases: PensionIncrease | null }[];
     taxFreeCash: { share: number; lumpSumAllowance: number | null };
     pool: { mu: number; sigma: number; fee: number };
     assumptions: AssumptionInUse[];

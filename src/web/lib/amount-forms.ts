@@ -2,10 +2,12 @@
 // commas or a pound sign, as an amount is copied from a statement ("1,250.00", "£1,250"). All three
 // read an amount by the one rule here (`amountOf`).
 
-import { PAYABLE_AGE } from '../../shared/enums';
-import type { Budget, Goal } from '../../shared/schema';
+import { PAYABLE_AGE, PENSION_INCREASE_RATE } from '../../shared/enums';
+import { INCREASE_PRESETS, increaseCode, increaseOfCode, rateOfPercent, ratePercent } from '../../shared/pension-increases';
+import type { Budget, Goal, PensionIncrease } from '../../shared/schema';
 import { parseTaxYear } from '../../shared/uk';
 import { plainMinus } from './format';
+import { percentOf } from './percent';
 
 /** Whole pounds with no separators, or in threes by commas (or spaces, as some statements print them); then up to two digits of pence. */
 const AMOUNT = /^(?=\.?\d)(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:\s\d{3})+)?(?:\.\d{0,2})?$/;
@@ -45,6 +47,50 @@ export function payableAgeOf(text: string): number | undefined | null {
   return n >= PAYABLE_AGE.min && n <= PAYABLE_AGE.max ? n : null;
 }
 export const NOT_A_PAYABLE_AGE = `A whole number from ${PAYABLE_AGE.min} to ${PAYABLE_AGE.max}, such as 65`;
+
+/** A final-salary pension's rule as its form has it: one of the usual ones by its code, '' when not said, or one with rates typed beside it. */
+export interface IncreaseDraft {
+  choice: string;
+  rate: string;
+  cap: string;
+  floor: string;
+}
+const typed = (v: number | undefined) => (v === undefined ? '' : ratePercent(v));
+
+export function increaseDraft(rule: PensionIncrease | undefined): IncreaseDraft {
+  const code = rule ? increaseCode(rule) : '';
+  const usual = !rule || INCREASE_PRESETS.some((p) => increaseCode(p) === code);
+  return {
+    choice: usual ? code : rule.rule === 'fixed' ? 'fixed' : 'capped',
+    rate: rule?.rule === 'fixed' && !usual ? typed(rule.rate) : '',
+    cap: rule?.rule === 'inflation_capped' && !usual ? typed(rule.cap) : '',
+    // A new cap starts at never falling, as schemes do.
+    floor: rule?.rule === 'inflation_capped' && !usual ? typed(rule.floor) : '0',
+  };
+}
+
+const NOT_A_RISE = `A percentage from ${PENSION_INCREASE_RATE.min} to ${PENSION_INCREASE_RATE.max * 100}, such as 2.5`;
+/** What is wrong with each rate typed. One that is only missing is not an error yet, but there is no rule until it is there. */
+export function increaseErrors(d: IncreaseDraft): { rate?: string; cap?: string; floor?: string } {
+  const bad = (text: string) => {
+    const n = percentOf(text);
+    return n === null || (n !== undefined && n > PENSION_INCREASE_RATE.max * 100) ? NOT_A_RISE : undefined;
+  };
+  if (d.choice === 'fixed') return { rate: bad(d.rate) };
+  if (d.choice !== 'capped') return {};
+  const [cap, floor] = [percentOf(d.cap), percentOf(d.floor)];
+  return { cap: bad(d.cap), floor: bad(d.floor) ?? (typeof cap === 'number' && typeof floor === 'number' && floor > cap ? 'This cannot be more than the cap' : undefined) };
+}
+
+/** The rule to keep: undefined when none is said, null while what is typed is not one. */
+export function increaseOf(d: IncreaseDraft): PensionIncrease | undefined | null {
+  if (!d.choice) return undefined;
+  if (d.choice !== 'fixed' && d.choice !== 'capped') return increaseOfCode(d.choice) ?? null;
+  if (Object.values(increaseErrors(d)).some(Boolean) || percentOf(d.choice === 'fixed' ? d.rate : d.cap) === undefined) return null;
+  // Read from the digits typed, so a rate saved with more of them than usual comes back as it was.
+  const share = (text: string) => rateOfPercent(text.replace(/%\s*$/, '').trim());
+  return d.choice === 'fixed' ? { rule: 'fixed', rate: share(d.rate) } : { rule: 'inflation_capped', cap: share(d.cap), ...(d.floor.trim() ? { floor: share(d.floor) } : {}) };
+}
 
 export type BudgetDraft = { category: string; monthly: string; notes?: string };
 /** The category of the budget for all spending, which has none. */
