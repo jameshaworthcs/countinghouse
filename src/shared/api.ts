@@ -179,6 +179,103 @@ export interface SummaryResponse {
   coverage: { lastCompleteMonth: string | null; jointTo: string | null; limiting: { accountId: string; name: string; missingDays: number }[] };
 }
 
+/**
+ * What made the total change between two days (docs/FORMULAS.md §9, "Why the total changed"). `saved`,
+ * `fromOutside` and `market` are the month's worth split's (`MonthWorthSplit`); its `other` is told
+ * apart here. `unexplained` is what nothing on record accounts for, never folded into another part.
+ */
+export type WorthChangePartId = 'saved' | 'fromOutside' | 'transfers' | 'market' | 'currency' | 'interest' | 'coverage' | 'unexplained';
+
+/** Why an amount is in its part, as a code: the page words it. */
+export type WorthChangeReason =
+  // saved, fromOutside, currency, interest
+  | 'rows'
+  | 'rates'
+  | 'stated-interest'
+  // market
+  | 'valued'
+  | 'live'
+  | 'prices'
+  | 'between-valuations'
+  | 'before-valuation'
+  | 'not-valued'
+  // transfers
+  | 'other-side-later'
+  | 'other-side-earlier'
+  | 'other-side-not-counted'
+  | 'other-side-not-in-value'
+  | 'other-side-missing'
+  | 'rates-differ'
+  | 'shares-differ'
+  | 'amounts-differ'
+  // coverage
+  | 'data-starts'
+  | 'opened'
+  | 'closed'
+  | 'no-data'
+  | 'no-rate'
+  // unexplained
+  | 'balance-step'
+  | 'possible-copy'
+  | 'rounding'
+  | 'other';
+
+export interface WorthChangeRow {
+  id: string;
+  accountId: string;
+  date: string;
+  payee: string;
+  /** In pounds, your share: what it moved the total by. */
+  amount: number;
+}
+
+export interface WorthChangeItem {
+  reason: WorthChangeReason;
+  accountId?: string;
+  name: string;
+  amount: number;
+  /** The days it is about: two balances it is between, a valuation's, the first data, the closing. */
+  from?: string;
+  to?: string;
+  /** A transfer's other side: an account of yours, or who the row names. */
+  other?: { accountId?: string; name: string };
+  /** The currency with no exchange rate. */
+  noRate?: string;
+  estimated?: true;
+  /** How many rows it is made of, and the largest of them. */
+  count?: number;
+  rows?: WorthChangeRow[];
+}
+
+export interface WorthChangePart {
+  id: WorthChangePartId;
+  label: string;
+  amount: number;
+  /** Some of it rests on an estimated value. */
+  estimated?: true;
+  /** The largest first; they add up to `amount`. */
+  items: WorthChangeItem[];
+}
+
+/** GET /api/estate/change: the parts add up to `change` to the penny, always. */
+export interface WorthChangeResponse {
+  period: { id: string; label: string };
+  periods: { id: string; label: string }[];
+  /** The day the start total is the close of: rows count from the day after it. */
+  since: string;
+  to: string;
+  start: number;
+  end: number;
+  change: number;
+  /** Of `saved`: income and spending (§14) on the accounts in the total. */
+  income: number;
+  spending: number;
+  /** Every account in the total is known on both days; when not, the Overview gives no change. */
+  complete: boolean;
+  estimated: boolean;
+  parts: WorthChangePart[];
+}
+
 export interface EstateSeriesResponse {
   grouping: 'wrapper' | 'access';
   dates: string[];

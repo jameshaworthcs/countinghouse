@@ -20,6 +20,17 @@ export function analyticsRoutes(ctx: AppContext): Hono {
     return c.json(a.estateSeries(from, to, grouping));
   });
 
+  /** Why the total changed: over one of the Overview's periods (`period`), or from the close of `since` to that of `to`. */
+  app.get('/estate/change', (c) => {
+    const since = c.req.query('since');
+    const live = ctx.feeds.liveOverrides();
+    if (since === undefined) return c.json(a.worthChange(c.req.query('period') ?? '30d', live));
+    const to = c.req.query('to') ?? today();
+    reportRange(since, to);
+    if (to > today()) throw new StoreError('Choose today or an earlier day.', 400);
+    return c.json(a.worthChange({ since, to }, live));
+  });
+
   app.get('/cashflow', (c) => {
     const to = c.req.query('to') ?? today();
     const { from } = reportRange(c.req.query('from'), to);

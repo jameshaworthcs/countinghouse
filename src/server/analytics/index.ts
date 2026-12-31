@@ -1,8 +1,8 @@
 // One entry point for all analytics, cached per store version (any data change invalidates).
 
 import { ACCESS_GROUP_LABELS, ACCESS_GROUPS, WRAPPER_GROUP_LABELS, WRAPPER_GROUPS } from '../../shared/accounts';
-import type { Alert, SummaryResponse } from '../../shared/api';
-import { addDays, addYears, formatDate, minDate, monthKey, today } from '../../shared/dates';
+import type { Alert, SummaryResponse, WorthChangeResponse } from '../../shared/api';
+import { addDays, formatDate, formatSpan, minDate, monthKey, today } from '../../shared/dates';
 import { formatMoney } from '../../shared/money';
 import { daysLeftInTaxYear, oldestOpenTaxYear, saCorrectBy, taxYear, taxYearOf } from '../../shared/uk';
 import type { Store } from '../store';
@@ -33,6 +33,7 @@ import { projections, type ProjectionOptions } from './projections';
 import { detectRecurring } from './recurring';
 import { selfAssessment, selfAssessmentAlerts } from './selfassessment';
 import { monthToDate as monthToDateSpending, spending } from './spending';
+import { changePeriods, worthChange } from './worth-change';
 
 /** A cache key part for live readings: each one's account, moment and figures. */
 const liveKey = (live: LiveOverrides) =>
@@ -93,6 +94,21 @@ export class Analytics {
     const first = firstDataDate(this.store, this.engine);
     const start = from && first && from < first ? first : (from ?? first ?? addDays(end, -365));
     return this.cached(`estate:${start}:${end}:${grouping}`, () => estateSeries(this.store, this.engine, start, end, grouping));
+  }
+
+  /** Why the total changed over one of the Overview's periods, or since a day (docs/FORMULAS.md §9). */
+  worthChange(period: string | { since: string; to: string }, live?: LiveOverrides): WorthChangeResponse {
+    const now = today();
+    const periods = changePeriods(now);
+    const named = typeof period === 'string' ? (periods.find((p) => p.id === period) ?? periods[0]!) : undefined;
+    const { since, to } = typeof period === 'string' ? { since: named!.since, to: now } : period;
+    // A live reading stands for today alone, as in the headline.
+    const standing = to === now ? live : undefined;
+    return this.cached(`worth-change:${named?.id ?? ''}:${since}:${to}:${liveKey(standing)}`, () => ({
+      period: named ? { id: named.id, label: named.label } : { id: 'custom', label: formatSpan(addDays(since, 1), to) },
+      periods: periods.map(({ id, label }) => ({ id, label })),
+      ...worthChange(this.store, this.engine, since, to, standing),
+    }));
   }
 
   cashflow(from: string, to: string) {
@@ -206,14 +222,14 @@ export class Analytics {
       // A change is only measured from a day the estate is fully known: comparing with an estate
       // that left some accounts out would show their arrival as growth.
       const anyData = firstDataDate(this.store, engine) !== null;
-      const compare = (id: string, label: string, since: string) => {
+      const compare = ({ id, label, since }: { id: string; label: string; since: string }) => {
         const missing = [...new Set([...missingRates, ...missingRatesOn(this.store, engine, since)])].sort();
         if (missing.length || !anyData || !estateKnownOn(this.store, engine, since)) return { id, label, since, change: null, pct: null, ...(missing.length ? { missingRates: missing } : {}) };
         const then = estateOn(this.store, engine, since).total;
         const change = Math.round((e.total - then) * 100) / 100;
         return { id, label, since, change, pct: then !== 0 ? change / Math.abs(then) : null };
       };
-      const deltas = [compare('30d', 'Past 30 days', addDays(now, -30)), compare('tax-year', `Since ${ty.label} began`, ty.start), compare('1y', 'Past year', addYears(now, -1))];
+      const deltas = changePeriods(now).filter((p) => p.id !== 'month').map(compare);
       // Saving and runway from the last 3 full months (or, after a first import, the days so far),
       // using covered time only.
       const set = new AssumptionSet(this.store.assumptions, now);

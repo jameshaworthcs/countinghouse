@@ -420,6 +420,21 @@ async function shootAll(browser: Browser, configured: boolean) {
       },
       check: paletteProblems,
     },
+    // Why the total changed, over the tax year, with a line and its largest payments open.
+    {
+      name: 'overview-why-changed',
+      route: '/',
+      height: 2200,
+      act: async (p: Page) => {
+        const card = '#why-changed';
+        // Nothing to explain yet: the page as it is.
+        if (!(await p.$(card))) return;
+        await p.click(`${card} [role="radio"]::-p-text(Tax year)`);
+        await p.waitForFunction(`document.querySelectorAll('${card} [aria-checked="true"]')[0]?.textContent === 'Tax year' && !document.querySelector('${card} .opacity-60')`, { timeout: 5_000 });
+        await p.click(`${card} button[aria-expanded]`);
+        await p.click(`${card} summary`);
+      },
+    },
     // The transaction drawer, with the form for correcting a misread value open. A fresh data directory has none to open.
     ...(txs.total > 0
       ? [
