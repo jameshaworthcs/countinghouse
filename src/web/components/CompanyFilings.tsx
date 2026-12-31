@@ -138,7 +138,7 @@ export function FilingDialog({ companyId, deadline, onClose }: { companyId: stri
         </div>
         {f.kind === 'vat' && (
           <div>
-            <div className="mb-2 text-[12.5px] font-medium text-ink-2">Its nine boxes (optional: all of them, or none)</div>
+            <div className="mb-2 text-[13px] font-medium text-ink-2">Its nine boxes (optional: all of them, or none)</div>
             <div className="grid gap-3 sm:grid-cols-3">
               {VAT_BOXES.map(([k, label, whole]) => (
                 <Field key={k} label={label} hint={k === 'totalVatDue' && box3 !== undefined ? `Boxes 1 + 2: ${box3.toFixed(2)}` : k === 'netVatDue' && box5 !== undefined ? `Boxes 3 − 4: ${box5.toFixed(2)}` : whole ? 'Whole pounds' : undefined}>
@@ -150,7 +150,7 @@ export function FilingDialog({ companyId, deadline, onClose }: { companyId: stri
         )}
         {f.kind === 'accounts' && (
           <details>
-            <summary className="cursor-pointer text-[12.5px] font-medium text-ink-2">Its balance sheet, micro-entity lines A–K (optional, whole pounds)</summary>
+            <summary className="cursor-pointer text-[13px] font-medium text-ink-2">Its balance sheet, micro-entity lines A–K (optional, whole pounds)</summary>
             <div className="mt-2 grid gap-3 sm:grid-cols-3">
               {SHEET_LINES.map((l) => (
                 <Field key={l} label={`${l}: ${LINE_LABELS[l]}`}>

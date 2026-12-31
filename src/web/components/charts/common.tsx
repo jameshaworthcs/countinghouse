@@ -50,7 +50,7 @@ export function LegendKey({ color, kind = 'bar' }: { color: string; kind?: Legen
 export function Legend({ items, className }: { items: LegendItem[]; className?: string }) {
   if (items.length < 2) return null;
   return (
-    <ul className={cn('flex flex-wrap gap-x-4 gap-y-1 text-[12.5px] text-ink-2', className)}>
+    <ul className={cn('flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-ink-2', className)}>
       {items.map((i) => (
         <li key={i.label} className="inline-flex items-center gap-1.5">
           <LegendKey color={i.color} kind={i.kind ?? 'bar'} />
@@ -141,11 +141,11 @@ export function DataTable({ table }: { table: TableView }) {
   );
   return (
     <div className="scrollbar-thin max-h-[420px] overflow-auto" data-scroll-x>
-      <table className="w-full border-collapse text-[12.5px]">
+      <table className="w-full border-collapse text-[13px]">
         <thead className="sticky top-0 bg-panel">
           <tr>
             {table.columns.map((c, i) => (
-              <SortHeader key={c} label={c} sort={sortProps(String(i))} numeric={numeric.has(i)} className="px-2 py-1.5 text-[12.5px]" />
+              <SortHeader key={c} label={c} sort={sortProps(String(i))} numeric={numeric.has(i)} className="px-2 py-1.5 text-[13px]" />
             ))}
           </tr>
         </thead>
@@ -174,7 +174,7 @@ export function ChartTooltip({ x, y, width, children }: { x: number; y: number; 
   }, [x, children]);
   const left = x + 14 + w > width ? Math.max(0, x - 14 - w) : x + 14;
   return (
-    <div ref={ref} className="pointer-events-none absolute z-10 min-w-[150px] rounded-lg border border-line bg-panel px-3 py-2 text-[12.5px] shadow-lg" style={{ left, top: Math.max(0, y) }} role="presentation">
+    <div ref={ref} className="pointer-events-none absolute z-10 min-w-[150px] rounded-lg border border-line bg-panel px-3 py-2 text-[13px] shadow-lg" style={{ left, top: Math.max(0, y) }} role="presentation">
       {children}
     </div>
   );

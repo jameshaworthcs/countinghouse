@@ -25,7 +25,7 @@ const KIND: Record<RereadRow['kind'], { label: string; tone: 'good' | 'warn' | '
 const rowText = (r: { date: string; amount: number; description: string }) => (
   <>
     <span className="whitespace-nowrap">{formatDate(r.date)}</span> · <span className="sensitive tabular">{money(r.amount)}</span>
-    <div className="truncate text-[11.5px] text-ink-3"><PrivateText>{r.description}</PrivateText></div>
+    <div className="truncate text-xs text-ink-3"><PrivateText>{r.description}</PrivateText></div>
   </>
 );
 
@@ -59,7 +59,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
       }
     >
       {!enabled && (
-        <p className="text-[12.5px] text-ink-3">
+        <p className="text-[13px] text-ink-3">
           Off: reading stored documents again runs the model that reads uploads (using your configured provider). Turn it on in <Link to="/settings#extraction" className="text-accent hover:underline">Settings → Models & import</Link>.
         </p>
       )}
@@ -67,7 +67,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
       {r?.status === 'failed' && <Callout tone="bad" title="It could not be read again"><PrivateText>{demoText(r.error)}</PrivateText></Callout>}
       {r?.status === 'done' && (
         <div className="flex flex-col gap-3">
-          <div className="text-[12.5px] text-ink-2">
+          <div className="text-[13px] text-ink-2">
             Read {formatDate(r.finishedAt!.slice(0, 10))} with {r.layout ?? r.engineVersion}
             {r.model ? ` (${r.model.replace(/^claude-/, '')})` : ''}
             {r.costUsd ? `, $${r.costUsd.toFixed(2)}` : ''}. {differences.length ? `${differences.length} difference${differences.length === 1 ? '' : 's'}.` : r.printed?.length ? 'Nothing recorded reads differently.' : 'Everything it read is as recorded.'}
@@ -79,7 +79,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
             ) : null}
           </div>
           {r.notes.map((n) => (
-            <Callout key={n} tone="neutral" className="text-[12.5px]">
+            <Callout key={n} tone="neutral" className="text-[13px]">
               <PrivateText>{n}</PrivateText>
             </Callout>
           ))}
@@ -123,7 +123,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
                                 ) : x.kind === 'added' ? (
                                   <>
                                     {x.maybe && (
-                                      <div className="mb-1 max-w-56 whitespace-normal text-left text-[11.5px] text-warn-ink">
+                                      <div className="mb-1 max-w-56 whitespace-normal text-left text-xs text-warn-ink">
                                         Maybe recorded already: {formatDate(x.maybe.date)}, <span className="sensitive">{money(x.maybe.amount)}</span>, “{x.maybe.description}”
                                       </div>
                                     )}
@@ -144,7 +144,7 @@ export function ReadAgainCard({ rec, currentVersion }: { rec: ImportRecord; curr
                   </table>
                 </TableScroll>
               ) : (
-                <div className="text-[12.5px] text-ink-3">{s.rows.length} row{s.rows.length === 1 ? '' : 's'}, all as recorded.</div>
+                <div className="text-[13px] text-ink-3">{s.rows.length} row{s.rows.length === 1 ? '' : 's'}, all as recorded.</div>
               )}
             </div>
           ))}

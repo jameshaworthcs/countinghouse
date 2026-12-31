@@ -97,7 +97,7 @@ export default function Accounts() {
       {q.data.length === 0 && !companies.data?.length ? (
         <Card>
           <EmptyState title="No accounts yet" action={<Button variant="primary" onClick={() => setAdding(true)}>Add an account</Button>}>
-            Accounts are created for you when you import a statement or screenshot. You can also add one by hand.
+            Import a statement or screenshot to create an account automatically.
           </EmptyState>
           <DropZone compact />
         </Card>

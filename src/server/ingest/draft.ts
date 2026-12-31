@@ -7,6 +7,8 @@ import { fallbackPayeeOf, isWrapperAccount, transferLegCategory, type Categorise
 import { AGREEMENT_RECEIPT_DAYS } from '../../shared/agreements';
 import { addDays, dateOf, diffDays, formatDate, today } from '../../shared/dates';
 import { formatMoney, fromMinor, toMinor } from '../../shared/money';
+import { reconcile } from '../../shared/reconcile';
+import { differentGiftDays, giftAidReceiptDay } from '../../shared/tax-figures';
 import { spaceMove } from '../../shared/spaces';
 import { termsOfReading } from '../../shared/terms';
 import { parseTaxYear } from '../../shared/uk';
@@ -168,6 +170,24 @@ const TRANSFER_CATEGORIES = new Set(['transfer', 'credit-card-payment', 'savings
 /** Documents that list each payment: none of their rows restates others. */
 /** Statements: a period's full account of what moved, with its printed totals. */
 const STATEMENTS = new Set<Extraction['documentType']>(['bank_statement', 'credit_card_statement', 'savings_statement']);
+
+/**
+ * A card can print the amount owed throughout. Try the settled rows both ways before
+ * interpreting a positive close as debt: it could be a genuine overpayment. A tie
+ * (including a lone balance) leaves the usual liability check to the caller.
+ */
+function cardShowsOwed(acc: ExtractedAccount): boolean | undefined {
+  if (![acc.openingBalance, acc.closingBalance].some((b) => b !== null && b > 0) && !acc.transactions.some((t) => t.balanceAfter !== null && t.balanceAfter > 0)) return undefined;
+  const settled = acc.transactions.filter((t) => !t.pending && !isReinvested(t));
+  const fits = (sign: 1 | -1) => reconcile({
+    openingBalance: acc.openingBalance ?? undefined,
+    closingBalance: acc.closingBalance ?? undefined,
+    transactions: settled.map((t) => ({ date: t.date, amount: sign * t.amount, balanceAfter: t.balanceAfter ?? undefined })),
+  }).status === 'ok';
+  const signed = fits(1);
+  const owed = fits(-1);
+  return signed === owed ? undefined : owed;
+}
 
 /**
  * The balance a statement opens on, when its "opening" line is the balance at the end of its first
@@ -691,10 +711,21 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       cash = undefined;
       notes.push(`This screen shows one holding (${acc.holdings[0]!.name}); its value is not the account’s, so only the holding is recorded, beside the others of that day.`);
     }
-    const readAsOwed = balance !== undefined && ACCOUNT_TYPE_META[targetType].liability && balance > 0 && !acc.transactions.some((t) => t.balanceAfter !== null);
-    if (balance !== undefined && readAsOwed) {
-      balance = -balance;
-      notes.push(`${detected.accountName ?? 'Account'}: the balance owed was shown as a positive number and has been stored as negative (money owed). Change it if the account is actually in credit.`);
+    const cardOwed = targetType === 'credit_card' ? cardShowsOwed(acc) : undefined;
+    const readAsOwed = cardOwed ?? (balance !== undefined && ACCOUNT_TYPE_META[targetType].liability && balance > 0 && !acc.transactions.some((t) => t.balanceAfter !== null));
+    if (readAsOwed) {
+      // Keep the extraction and payment signs intact. All balance anchors in the draft
+      // must agree, even when the last payment takes the amount owed to zero.
+      const reverse = (value: number) => (value === 0 ? 0 : -value);
+      if (balance !== undefined) balance = reverse(balance);
+      if (cardOwed) {
+        acc = {
+          ...acc,
+          openingBalance: acc.openingBalance === null ? null : reverse(acc.openingBalance),
+          transactions: acc.transactions.map((t) => (t.balanceAfter === null ? t : { ...t, balanceAfter: reverse(t.balanceAfter) })),
+        };
+      }
+      notes.push(`${detected.accountName ?? 'Account'}: the document shows amounts owed as positive. The draft shows debt as negative. Check any balance in credit.`);
     }
 
     // Transactions.
@@ -1021,6 +1052,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     const ownTarget = inDocument.length === 1 ? inDocument[0]!.target : undefined;
     const ownId = ownTarget?.mode === 'existing' ? ownTarget.accountId : ownTarget?.mode === 'new' ? ownTarget.account.id : undefined;
     const account = byLast4.length === 1 ? byLast4[0] : ownId ? { id: ownId } : !f.accountLast4 && !notPrinted.has(f) && PENSION_KINDS.has(f.kind) ? pensionHint : undefined;
+    const receiptDay = giftAidReceiptDay(f, extraction.documentDate);
     const dup = others(store.figures).find(
       (x) =>
         x.kind === f.kind &&
@@ -1031,6 +1063,8 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
         // The same tax year and, for a payslip, the same pay period: two months' equal pay are two figures.
         (x.taxYear ?? x.periodEnd ?? '') === ((f.kind === 'earned_pay' ? null : f.taxYear) ?? f.periodEnd ?? '') &&
         (x.periodEnd ?? '') === (f.periodEnd ?? '') &&
+        // Equal gifts can recur. Without a stated period, the receipt date tells them apart.
+        !differentGiftDays(giftAidReceiptDay(x, x.date), receiptDay) &&
         // The same payer, by name or by the job both are about…
         ((x.payer ?? '').toLowerCase() === (f.payer ?? '').toLowerCase() || (Boolean(x.employmentId) && x.employmentId === employmentOf(`f${fi}`))) &&
         // …from the same kind of document: a P60 and HMRC's page that agree are two sources, both
@@ -1319,7 +1353,7 @@ export function movedTo(section: DraftSection, fresh: DraftSection, yourBalance:
   out.transactions = section.transactions.map((t) => {
     const now = rows.get(t.key);
     if (!now) return t;
-    const row = rowInAccount(t, now);
+    const row = rowInAccount(withFieldsOf(t, now, ['balanceAfter']), now);
     if (t.pendingLink || t.transferMatchBy === 'user') return row;
     const linked = withFieldsOf<DraftTransaction, keyof DraftTransaction>(row, now, ['transferMatch']);
     return t.categorisedBy === 'user' ? linked : withFieldsOf<DraftTransaction, keyof DraftTransaction>(linked, now, ROW_CATEGORY);

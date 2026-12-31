@@ -38,12 +38,25 @@ None.
 - [ ] **CH-T18: small capital paid back cannot be taken as a part disposal.** HMRC may accept one (CG57835), which can use
   up a year's exempt amount ([FORMULAS.md](FORMULAS.md) §24). It always comes off the cost here. Resume when: the owner has one.
 
-- [ ] **A lone reversal in a money out or money in column, with no balances** (after #224). When it is the column's only
-  amount its minus reads as the file's usual sign, with no warning. The column form's preview (`csv-preview.ts`) also
-  drops the minus on any reversal; the import itself does not.
+- [ ] **The column form's preview shows pending rows** (after #224). The import leaves out rows whose status says no money
+  moved; `csv-preview.ts` shows them as payments.
+
+- [ ] **Two or more reversals alone in a money out or money in column** (after #224). All with a minus, they read as the
+  file's usual sign with no warning, even on a current account whose balances only fit as money owed (`sidesPrinted`).
+
+- [ ] **Equal payments on one day can be put in the wrong order** (after #224). Their balances fit either way round, and the
+  reader's `oldestFirst` does not look at the opening balance, so the draft's opening and closing balances can be wrong.
+
+- [ ] **Two Overview cards keep loading when their first request fails.** The estate chart and the Tax year card show
+  "Loading…" with no error or way to try again. Use `ErrorNote`, and `StaleNote` once figures are held.
+
+- [ ] **A gap of a penny or so can pass as rounding on an account you own under half of.** When your share of it is under
+  half a penny, "Why your total changed" calls it `rounding`, with no warning. `health.ts` still checks the full balance.
 
 ## Recently completed
 
+- [x] 2026-12-31: a lone amount with a minus in a money out or money in column holds the import when no balance settles it,
+  and the column form's preview has the import's signs ([INGESTION.md](INGESTION.md), "What a CSV says as a whole").
 - [x] 2026-12-31: #222 to #226 are live, at `a3a95da`.
 - [x] 2026-12-31: CH-T16, each final-salary pension follows its scheme's own revaluation and increases, caps included
   (#222, [FORMULAS.md](FORMULAS.md) §23). RPI rules are not modelled.
@@ -59,4 +72,3 @@ None.
 - [x] 2026-12-30: CH-T8, equal refunds under one bank id keep their own details when one is made on the day another is
   posted.
 - [x] 2026-12-30: CH-T5, each final-salary pension starts at its scheme's age.
-- [x] 2026-12-30: CH-T10, saved mappings learn a debit or credit column even from signed files.

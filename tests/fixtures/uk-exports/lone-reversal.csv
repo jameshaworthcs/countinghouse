@@ -1,0 +1,4 @@
+Date,Transaction type,Description,Paid out,Paid in,Balance
+01/09/2026,Transfer,EXAMPLE PAY RECALLED,,-40.00,60.00
+02/09/2026,Visa,EXAMPLE CAFE,5.00,,55.00
+03/09/2026,Visa,EXAMPLE GROCER,20.00,,35.00

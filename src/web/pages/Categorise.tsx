@@ -73,7 +73,7 @@ export function SuggestCategories() {
         )}
       </div>
       {last && !d.running && (
-        <div className="mt-1 text-[12.5px] text-ink-3">
+        <div className="mt-1 text-[13px] text-ink-3">
           {last.error
             ? `The last run failed: ${last.error}`
             : last.proposalId
@@ -81,7 +81,7 @@ export function SuggestCategories() {
               : `Last run: nothing it was sure enough of, from ${last.asked ?? 0} descriptions${last.stopped ? ` (stopped early: ${last.stopped})` : ''}.`}
         </div>
       )}
-      {start.error && <div className="mt-1 text-[12.5px] text-bad-ink">{start.error.message}</div>}
+      {start.error && <div className="mt-1 text-[13px] text-bad-ink">{start.error.message}</div>}
     </Callout>
   );
 }
@@ -253,7 +253,7 @@ function PersonCard({ group, saved }: { group: PersonGroup; saved: Person[] }) {
           {variants.length > 1 && <div className="text-[12px] text-ink-3">Their payments say: {variants.join(' · ')}</div>}
           {cash && <div className="text-[12px] text-ink-3">Paid in at a machine or a counter: nothing on them says whose money it was.</div>}
         </div>
-        <div className="tabular text-right text-[12.5px] text-ink-2">
+        <div className="tabular text-right text-[13px] text-ink-2">
           {group.in > 0 && (
             <span>
               In <Money value={group.in} />
@@ -273,7 +273,7 @@ function PersonCard({ group, saved }: { group: PersonGroup; saved: Person[] }) {
 
       {notPerson ? (
         <div className="px-5 py-4">
-          <p className="mb-2 text-[12.5px] text-ink-3">Not a person: give all {plural(group.rows.length, 'payment')} one category, as for any payee.</p>
+          <p className="mb-2 text-[13px] text-ink-3">Not a person: give all {plural(group.rows.length, 'payment')} one category, as for any payee.</p>
           <div className="flex flex-wrap items-center gap-2">
             <CategorySelect value={single} onChange={setSingle} placeholder="Choose a category…" className="w-full sm:w-64" ariaLabel={`Category for ${group.names[0] ?? group.name}`} />
             <Checkbox checked={always} onChange={setAlways} label={`Always: a rule for “${group.names[0] ?? group.name}”`} />
@@ -290,7 +290,7 @@ function PersonCard({ group, saved }: { group: PersonGroup; saved: Person[] }) {
         <>
           <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-2.5">
             <Checkbox checked={all} indeterminate={!all && !none} onChange={(v) => setTicked(group.rows, v)} ariaLabel="Tick all" />
-            <span className="text-[12.5px] text-ink-3">{tickedRows.length} ticked · set them to</span>
+            <span className="text-[13px] text-ink-3">{tickedRows.length} ticked · set them to</span>
             <Button size="sm" disabled={!tickedRows.length} onClick={() => quick('gift')}>
               Gift
             </Button>
@@ -504,14 +504,14 @@ function RuleCard({ rule }: { rule: RuleSuggestion }) {
             )}
           </div>
         </div>
-        <p className="mt-1 text-[12.5px] text-ink-3">
+        <p className="mt-1 text-[13px] text-ink-3">
           {rule.from.by === 'user' ? `You put ${rule.from.count} of these in ${cats.name(rule.category)}` : `The reader put ${rule.from.count} of these in ${cats.name(rule.category)}, and you never put one elsewhere`}. The rule: {matchWords(rule.match)}.{' '}
           {rule.next ? 'You decided every one so far; without a rule, the next ones come in uncategorised.' : 'It categorises these now, and the next ones as they come.'}
         </p>
         {rule.next && <div className="mt-2 text-[12px] text-ink-3">Yours so far:</div>}
         <Examples items={rule.examples} more={rule.next ? rule.from.count - rule.examples.length : rule.fills.count - rule.examples.length} />
         {moves && moved > 0 && (
-          <p className="mt-2 text-[12.5px] text-ink-3">
+          <p className="mt-2 text-[13px] text-ink-3">
             Making it in {cats.name(category)} moves {plural(moved, 'payment')}:{' '}
             {moves.map((m, i) => (
               <span key={m.category ?? ''}>
@@ -550,7 +550,7 @@ function DirectionIcon({ direction }: { direction: 'in' | 'out' | undefined }) {
 function Examples({ items, more }: { items: QueueExample[]; more: number }) {
   const { accountName } = useAppData();
   return (
-    <ul className="mt-2 flex flex-col gap-1 rounded-lg border border-line bg-panel-2 px-3 py-2 text-[12.5px]">
+    <ul className="mt-2 flex flex-col gap-1 rounded-lg border border-line bg-panel-2 px-3 py-2 text-[13px]">
       {items.map((e) => (
         <li key={e.id} className="flex items-baseline gap-3">
           <span className="w-20 shrink-0 text-ink-3">{formatDate(e.date)}</span>
@@ -637,7 +637,7 @@ function PayeeRow({ group }: { group: PayeeGroup }) {
         <button type="button" className="flex min-w-0 items-center gap-1.5 text-left" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
           {open ? <ChevronDown className="size-4 shrink-0 text-ink-3" /> : <ChevronRight className="size-4 shrink-0 text-ink-3" />}
           <DirectionIcon direction={group.direction} />
-          <span className="truncate text-[13.5px] font-medium text-ink">{group.payee}</span>
+          <span className="truncate text-sm font-medium text-ink">{group.payee}</span>
         </button>
         <Money value={group.amount} className={cn('tabular text-[13px] font-medium', group.amount > 0 ? 'text-good-ink' : 'text-ink')} />
       </div>
@@ -723,7 +723,7 @@ function GuessRow({ group }: { group: GuessGroup }) {
         <button type="button" className="flex min-w-0 items-center gap-1.5 text-left" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
           {open ? <ChevronDown className="size-4 shrink-0 text-ink-3" /> : <ChevronRight className="size-4 shrink-0 text-ink-3" />}
           <DirectionIcon direction={group.direction} />
-          <span className="truncate text-[13.5px] font-medium text-ink">{group.payee}</span>
+          <span className="truncate text-sm font-medium text-ink">{group.payee}</span>
           {/* On a phone the category shows in the choice below, leaving the payee room. */}
           <span className="hidden shrink-0 text-[13px] text-ink-3 sm:inline">→ {cats.path(group.category)}</span>
         </button>

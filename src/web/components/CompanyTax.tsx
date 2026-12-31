@@ -90,7 +90,7 @@ function Row({ label, value, sub, strong, indent, children }: { label: ReactNode
       <tr className={cn(strong && 'bg-panel-2 font-medium')}>
         <td className={cn(tableClasses.td, indent && 'pl-8')}>
           {label}
-          {sub && <div className="text-[11.5px] text-ink-3">{sub}</div>}
+          {sub && <div className="text-xs text-ink-3">{sub}</div>}
         </td>
         <td className={cn(tableClasses.td, tableClasses.num, 'align-top')}>{value}</td>
       </tr>
@@ -177,7 +177,7 @@ function ComputationCard({ v, companyId }: { v: CtComputationView; companyId: st
             >
               {open &&
                 v.accounts.lines.map((l) => (
-                  <tr key={`${l.ledger}:${l.basis}`} className="text-[12.5px] text-ink-2">
+                  <tr key={`${l.ledger}:${l.basis}`} className="text-[13px] text-ink-2">
                     <td className={cn(tableClasses.td, 'py-1 pl-8')}>
                       {ledgerName(l.ledger)} <span className="text-ink-3">· {l.basis === 'days' ? 'by days' : l.basis === 'accrued' ? 'as accrued' : 'by date'}</span>
                     </td>
@@ -211,7 +211,7 @@ function ComputationCard({ v, companyId }: { v: CtComputationView; companyId: st
       </TableScroll>
       <TaxParts v={v} />
       {v.notes.length > 0 && (
-        <ul className="flex flex-col gap-1.5 px-5 py-4 text-[12.5px]">
+        <ul className="flex flex-col gap-1.5 px-5 py-4 text-[13px]">
           {v.notes.map((n, i) => (
             <li key={i} className={cn(n.level === 'warn' ? 'text-warn-ink' : 'text-ink-2')}>
               {n.level === 'warn' ? 'Check: ' : ''}
@@ -268,7 +268,7 @@ function TaxParts({ v }: { v: CtComputationView }) {
               <td className={cn(tableClasses.td, tableClasses.num)}>
                 <Pence value={x.tax} />
                 {x.marginalRelief > 0 && (
-                  <div className="text-[11.5px] text-ink-3">
+                  <div className="text-xs text-ink-3">
                     less <Pence value={x.marginalRelief} /> relief
                   </div>
                 )}
@@ -314,7 +314,7 @@ function AllowancesCard({ ca, trading }: { ca: CtCapitalAllowances; trading: boo
                 <tr key={a.id}>
                   <td className={tableClasses.td}>
                     <span className="sensitive">{a.memo}</span>
-                    <div className="text-[11.5px] text-ink-3">
+                    <div className="text-xs text-ink-3">
                       {formatDate(a.incurred)} · {a.pool === 'special' ? 'special rate' : 'main rate'}
                       {trading && ` · ${TREATMENT[a.treatment]}`}
                       {trading && a.aia > 0 && a.firstYear > 0 && (
@@ -325,7 +325,7 @@ function AllowancesCard({ ca, trading }: { ca: CtCapitalAllowances; trading: boo
                       )}
                     </div>
                     {a.notes.map((n, i) => (
-                      <div key={i} className="text-[11.5px] text-ink-3">
+                      <div key={i} className="text-xs text-ink-3">
                         <PrivateText rules>{n}</PrivateText>
                       </div>
                     ))}
@@ -364,11 +364,11 @@ function AllowancesCard({ ca, trading }: { ca: CtCapitalAllowances; trading: boo
                 <tr key={d.id}>
                   <td className={tableClasses.td}>
                     <span className="sensitive">{d.memo}</span>
-                    <div className="text-[11.5px] text-ink-3">
+                    <div className="text-xs text-ink-3">
                       {formatDate(d.date)} · fetched {fmt(d.proceeds)}
                     </div>
                     {d.notes.map((n, i) => (
-                      <div key={i} className="text-[11.5px] text-ink-3">
+                      <div key={i} className="text-xs text-ink-3">
                         <PrivateText rules>{n}</PrivateText>
                       </div>
                     ))}
@@ -402,7 +402,7 @@ function AllowancesCard({ ca, trading }: { ca: CtCapitalAllowances; trading: boo
                 <tr key={x.pool}>
                   <td className={tableClasses.td}>
                     {x.pool === 'main' ? 'Main pool' : 'Special rate pool'}
-                    <div className="text-[11.5px] text-ink-3">
+                    <div className="text-xs text-ink-3">
                       {x.smallPool ? 'small pool: written off' : `${x.rate}% a year`}
                       {x.balancingCharge ? ' · a balancing charge' : ''}
                       {x.afterAllowance ? (
@@ -432,7 +432,7 @@ function AllowancesCard({ ca, trading }: { ca: CtCapitalAllowances; trading: boo
         </TableScroll>
       )}
       {trading && (
-        <p className="px-5 py-3 text-[12.5px] text-ink-2">
+        <p className="px-5 py-3 text-[13px] text-ink-2">
           Annual investment allowance <Pence value={ca.aia} /> · first-year <Pence value={ca.firstYear} /> · writing-down <Pence value={ca.wda} /> · balancing charges <Pence value={ca.balancingCharges} /> · net <Pence value={ca.net} />. Balancing allowances arise only when the trade ends, which is not worked out here; nor are cars, structures and buildings, or short-life assets.
         </p>
       )}
@@ -455,7 +455,7 @@ function CarriedCard({ v }: { v: CtComputationView }) {
         <KV k="Special rate pool" v={<Pence value={c.specialPool} />} />
       </div>
       {pre.items.length > 0 && (
-        <details className="mt-3 text-[12.5px]">
+        <details className="mt-3 text-[13px]">
           <summary className="cursor-pointer text-ink-2">Pre-trading expenses dated in this period ({pre.items.length}){pre.dayShare ? ': the working; the period takes its day-share of its period of account’s' : ''}</summary>
           <ul className="mt-1 flex flex-col gap-0.5 pl-4 text-ink-2">
             {pre.items.map((i, k) => (
@@ -475,7 +475,7 @@ function KV({ k, v, sub }: { k: string; v: ReactNode; sub?: string | undefined }
     <div className="flex items-baseline justify-between gap-3 border-b border-line py-1.5">
       <span className="text-ink-2">
         {k}
-        {sub && <span className="block text-[11.5px] text-ink-3">{sub}</span>}
+        {sub && <span className="block text-xs text-ink-3">{sub}</span>}
       </span>
       <span>{v}</span>
     </div>
@@ -551,7 +551,7 @@ function BoxesCard({ boxes, form }: { boxes: Ct600BoxView[]; form: CompanyCtResp
 function PeriodsCard({ periods, current, next, onPick }: { periods: CtPeriodRow[]; current: string | undefined; next: string | undefined; onPick: (end: string) => void }) {
   const rows = [...periods].reverse();
   return (
-    <Card title="Corporation Tax periods" description="Each period from when it came within the charge to the one running, its return’s and payment’s due days, its state, and the tax the books give for it." padded={false} className="no-print">
+    <Card title="Corporation Tax periods" description="Return and payment deadlines, status and tax calculated from the books for each period." padded={false} className="no-print">
       <TableScroll label="Corporation Tax periods">
         <table className={tableClasses.table}>
           <thead>
@@ -597,7 +597,7 @@ function SetupLine({ view, companyId }: { view: CompanyCtResponse; companyId: st
   const s = view.setup;
   const cihc = s.closeInvestmentHolding === null ? 'not said' : s.closeInvestmentHolding ? 'yes' : 'no';
   return (
-    <div className="pb-2 text-[12.5px] text-ink-3">
+    <div className="pb-2 text-[13px] text-ink-3">
       Trade started {s.tradeStartedOn ? formatDate(s.tradeStartedOn) : 'not yet (or not given)'} · within the charge {s.withinCharge.from ? `from ${formatDate(s.withinCharge.from)}${s.withinCharge.assumed ? ' (assumed)' : ''}` : 'never (dormant)'} · close investment-holding company: {cihc} ·{' '}
       <Link to={`/company/${companyId}/settings`} className="text-accent underline underline-offset-2">
         Settings

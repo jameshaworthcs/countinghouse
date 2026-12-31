@@ -260,7 +260,7 @@ function PasteConfirmDialog({ files, initialAccountId, onClose }: { files: File[
             <div className="flex min-h-32 items-center justify-center overflow-hidden rounded-lg border border-line bg-panel-2 p-2">
               {previews[0] && <img src={previews[0]} alt={files[0]!.name} className="max-h-64 w-auto max-w-full rounded object-contain" />}
             </div>
-            <div className="flex items-center justify-between gap-2 text-[12.5px] text-ink-3">
+            <div className="flex items-center justify-between gap-2 text-[13px] text-ink-3">
               <span className="truncate font-medium text-ink-2">{files[0]!.name}</span>
               <span className="shrink-0 tabular-nums">{fileSize(files[0]!.size)}</span>
             </div>
@@ -275,7 +275,7 @@ function PasteConfirmDialog({ files, initialAccountId, onClose }: { files: File[
                   <PasteFileIcon mediaType={f.type} />
                 )}
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13.5px] font-medium text-ink">{f.name}</div>
+                  <div className="truncate text-sm font-medium text-ink">{f.name}</div>
                   <div className="text-[12px] text-ink-3 tabular-nums">{fileSize(f.size)}</div>
                 </div>
               </li>

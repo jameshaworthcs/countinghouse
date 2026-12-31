@@ -272,6 +272,19 @@ export function ErrorNote({ error }: { error: unknown }) {
   return <Callout tone="bad" title="Something went wrong">{error instanceof Error ? error.message : typeof error === 'string' ? error : 'Unexpected error'}</Callout>;
 }
 
+/** Beside figures already on screen when asking for them again failed: they stay, and this says so. Nothing when it worked, or with nothing held (`ErrorNote`, in their place). */
+export function StaleNote({ query, className }: { query: { error: unknown; data: unknown; isFetching: boolean; refetch: () => Promise<unknown> }; className?: string }) {
+  if (!query.error || query.data === undefined) return null;
+  return (
+    <div role="status" className={cn('flex items-center gap-1 text-xs text-ink-3', className)}>
+      <span className="min-w-0">Couldn’t refresh, so these figures may be out of date.</span>
+      <Button size="sm" variant="ghost" className="shrink-0" loading={query.isFetching} onClick={() => void query.refetch()}>
+        Try again
+      </Button>
+    </div>
+  );
+}
+
 // ─── Numbers ─────────────────────────────────────────────────────────────────────────────────────
 
 export function Money({ value, currency, compact, sign, colored, className, decimals }: { value: number | null | undefined; currency?: string; compact?: boolean; sign?: boolean; colored?: boolean; className?: string; decimals?: number }) {

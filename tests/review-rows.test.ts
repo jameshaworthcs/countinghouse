@@ -1,8 +1,10 @@
 // The import review's rows and what comes after a commit (src/web/lib/review-rows.ts), the page's
 // marks (rotate.ts), and its live CSV preview held to the reader's own answer (csv-preview.ts).
 
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import type { CsvProfile, DraftSection, DraftTransaction } from '../src/shared/schema';
+import { parseAmount } from '../src/shared/money';
+import type { AccountType, CsvProfile, DraftSection, DraftTransaction } from '../src/shared/schema';
 import { CsvProfileSchema } from '../src/shared/schema';
 import { parseWithProfile } from '../src/server/ingest/csv';
 import { missingColumns, previewDateOrder, previewRows } from '../src/web/lib/csv-preview';
@@ -159,6 +161,67 @@ describe('the CSV preview', () => {
       expect(shown.map((r) => [r.date, r.description, r.amount, r.currency])).toEqual(read.map((t) => [t.date, t.description, t.amount, t.currency]));
       if (c.columns.balance) expect(shown.map((r) => r.balance)).toEqual(read.map((t) => t.balanceAfter));
     }
+  });
+
+  /** What the reader and the preview each make of the same rows, by description: the reader puts them oldest first. */
+  const bothRead = (list: string[][], p: CsvProfile, type?: AccountType) => {
+    const head = ['Date', 'Name', 'Paid out', 'Paid in', 'Balance'];
+    const read = parseWithProfile([head, ...list], { profile: p, headerIndex: 0, headerless: false }, type).extraction.accounts.flatMap((a) => a.transactions);
+    return { read: new Map(read.map((t) => [t.description, t.amount])), shown: new Map(previewRows(head, list, p, type).flatMap((r) => (r.problem ? [] : [[r.description, r.amount]]))) };
+  };
+
+  it.each<[string, [string, string, string][], number[]]>([
+    ['a reversal in money out', [['30.00', '', ''], ['-12.00', '', ''], ['5.00', '', '']], [-30, 12, -5]],
+    ['a reversal in money in', [['', '50.00', ''], ['', '-40.00', ''], ['', '8.00', '']], [50, -40, 8]],
+    ['a minus on all money out', [['-30.00', '', ''], ['', '50.00', ''], ['-5.00', '', '']], [-30, 50, -5]],
+    ['a minus on all money out but a reversal', [['-30.00', '', ''], ['12.00', '', ''], ['-5.00', '', '']], [-30, 12, -5]],
+    ['a lone reversal its balance shows', [['30.00', '', '70.00'], ['', '-40.00', '30.00'], ['5.00', '', '25.00']], [-30, -40, -5]],
+    ['a lone reversal after the opening balance', [['', '', '100.00'], ['', '-40.00', '60.00'], ['5.00', '', '55.00']], [-40, -5]],
+    ['CR in money out and DR in money in', [['30.00', '', ''], ['10.00 CR', '', ''], ['', '40.00 DR', ''], ['-50.00 DR', '', ''], ['', '8.00 CR', '']], [-30, 10, -40, -50, 8]],
+    ['an amount that cannot be read beside a zero', [['30.00', '0.00', ''], ['see note', '0.00', ''], ['-', '8.00', '']], [-30, 8]],
+  ])('has the reader’s signs with a column each for money out and money in: %s', (_what, sides, amounts) => {
+    const list = sides.map(([out, into, balance], i) => [`0${i + 1}/10/2026`, !out && !into ? 'Opening balance' : `Example ${i}`, out, into, balance]);
+    const { read, shown } = bothRead(list, profile({ debit: 'Paid out', credit: 'Paid in', balance: 'Balance' }));
+    expect([...shown.values()]).toEqual(amounts);
+    expect(shown).toEqual(read);
+  });
+
+  it.each<[string, Partial<CsvProfile>, string]>([
+    ['a status that says no money moved', {}, 'Pending'],
+    ['the layout’s own rule', { filter: { column: 'Status', values: ['Posted'] } }, 'Held'],
+  ])('does not tell the signs from rows the reader leaves out: %s', (_what, more, status) => {
+    const head = ['Date', 'Name', 'Paid out', 'Paid in', 'Status'];
+    const list = [['30.00', 'Posted'], ['5.00', 'Posted'], ['-12.00', status], ['-8.00', status], ['-6.00', status]].map(([out, says], i) => [`0${i + 1}/10/2026`, `Example ${i}`, out!, '', says!]);
+    const p = profile({ debit: 'Paid out', credit: 'Paid in' }, more);
+    const read = parseWithProfile([head, ...list], { profile: p, headerIndex: 0, headerless: false }).extraction.accounts[0]!.transactions;
+    expect(read.map((t) => t.amount)).toEqual([-30, -5]);
+    expect(previewRows(head, list, p).slice(0, 2).map((r) => r.amount)).toEqual([-30, -5]);
+  });
+
+  it.each([['currency', 'currency', 'USD', 'GBP'], ['account number', 'accountNumber', '00001111', '00002222']])('takes no opening balance of another %s for its own, as the reader does not', (_what, column, other, own) => {
+    const head = ['Date', 'Name', 'Paid out', 'Paid in', 'Balance', 'Of'];
+    const list = [['Opening balance', '', '', '100.00', other], ['Example Pay', '', '-40.00', '60.00', own], ['Example Shop', '5.00', '', '55.00', own], ['Example Rent', '55.00', '', '45.00', other]].map((r, i) => [`0${i + 1}/10/2026`, ...r]);
+    const p = profile({ debit: 'Paid out', credit: 'Paid in', balance: 'Balance', [column]: 'Of' });
+    const read = parseWithProfile([head, ...list], { profile: p, headerIndex: 0, headerless: false }, 'current').extraction.accounts.flatMap((a) => a.transactions);
+    expect(previewRows(head, list, p, 'current').slice(1).map((r) => [r.description, r.amount]).sort()).toEqual(read.map((t) => [t.description, t.amount]).sort());
+  });
+
+  it('has the reader’s signs whatever is in the two columns, and whatever kind of account it is for', () => {
+    const cell = fc.oneof(fc.constant(''), fc.tuple(fc.constantFrom('', '-'), fc.integer({ min: 0, max: 5_000 }), fc.constantFrom('', '', '', ' DR', ' CR')).map(([sign, minor, way]) => `${sign}${(minor / 100).toFixed(2)}${way}`));
+    const line = fc.tuple(cell, cell, fc.oneof(fc.constant(''), fc.integer({ min: -9_000, max: 9_000 }).map((m) => (m / 100).toFixed(2))), fc.boolean());
+    fc.assert(
+      fc.property(fc.array(line, { minLength: 1, maxLength: 8 }), fc.boolean(), fc.constantFrom<AccountType | undefined>(undefined, 'current', 'credit_card'), (lines, follows, type) => {
+        let balance = 10_000;
+        const list = lines.map(([out, into, any, held], i) => {
+          // Balances that follow from the rows, printed either way, or any at all.
+          balance += Math.round(100 * ((parseAmount(into) ?? 0) - (held ? 1 : -1) * (parseAmount(out) ?? 0)));
+          return [`0${1 + (i >> 1)}/10/2026`, `Example ${i}`, out, into, follows ? (balance / 100).toFixed(2) : any];
+        });
+        const { read, shown } = bothRead(list, profile({ debit: 'Paid out', credit: 'Paid in', balance: 'Balance' }), type);
+        expect(shown).toEqual(read);
+      }),
+      { numRuns: 1000 },
+    );
   });
 
   it('works out day or month first once for the whole file, never row by row', () => {

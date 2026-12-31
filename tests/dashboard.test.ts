@@ -5,13 +5,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createElement, type ComponentType } from 'react';
+import { createElement, isValidElement, type ComponentType, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Analytics } from '../src/server/analytics';
 import { Store } from '../src/server/store';
-import type { Account, BalanceSnapshot, Transaction } from '../src/shared/schema';
+import { SettingsSchema, type Account, type BalanceSnapshot, type Transaction } from '../src/shared/schema';
 import { changesHint, partialStretches } from '../src/web/lib/estate';
 
 const stamp = '2026-01-01T00:00:00+00:00';
@@ -109,5 +109,68 @@ describe('the estate chart and its changes', () => {
     const delta = { id: '30d', label: 'Past 30 days', since: '2026-05-01', change: null, pct: null };
     expect(changesHint([delta])).toBe('Changes show once every account has data from before then.');
     expect(changesHint([{ ...delta, missingRates: ['USD'] }, { ...delta, missingRates: ['EUR', 'USD'] }])).toBe('Changes need an exchange rate for EUR and USD.');
+  });
+});
+
+describe('the Overview when its figures cannot be fetched', () => {
+  let dir: string;
+  let summary: unknown;
+  beforeAll(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'finance-overview-'));
+    const store = await Store.open(path.join(dir, 'data'));
+    await store.setAccounts([{ id: 'bank', name: 'Example bank', type: 'current', currency: 'GBP', status: 'open', aliases: [], includeInNetWorth: true, createdAt: stamp, updatedAt: stamp }]);
+    await store.addBalances([{ id: 'bal_2026053100000000', accountId: 'bank', date: '2026-05-31', balance: 4500, currency: 'GBP', kind: 'statement', source: {}, createdAt: stamp }], 'balances');
+    summary = new Analytics(store).summary({});
+    store.stopWatching();
+  });
+  afterAll(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+
+  /** The page after asking for its summary failed, or did not, with the one it had before (or none). */
+  const page = async (held: boolean, fails: boolean) => {
+    const [{ default: Dashboard }, { DataProvider }, { ToastProvider }] = await Promise.all([web('pages/Dashboard'), web('lib/data') as Promise<Record<string, ComponentType<{ fallback: ReactNode }>>>, web('components/ui')]);
+    // Without retryOnMount, drawing it would count as asking again, and no longer as failed.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } });
+    client.setQueryData(['bootstrap'], { profile: {}, accounts: [], categories: [], institutions: [], earmarks: [], inboxDir: 'inbox', settings: SettingsSchema.parse({}) });
+    client.setQueryData(['company-alerts'], { alerts: [] });
+    const fail = (queryKey: unknown[]) => client.fetchQuery({ queryKey, queryFn: () => Promise.reject(new Error('Example failure')) }).catch(() => undefined);
+    // Tried, so that the page does not wait for them.
+    await fail(['estate', '1y', 'wrapper']);
+    await fail(['worth-change', '30d']);
+    if (held) client.setQueryData(['summary'], summary);
+    if (fails) await fail(['summary']);
+    return renderToStaticMarkup(createElement(MemoryRouter, null, createElement(QueryClientProvider, { client }, createElement(PrefsProvider!, null, createElement(ToastProvider!, null, createElement(DataProvider!, { fallback: 'no data' }, createElement(Dashboard!)))))));
+  };
+  const STALE = 'Couldn’t refresh, so these figures may be out of date.';
+
+  it('keeps what it had, and says it may be out of date', async () => {
+    const html = await page(true, true);
+    expect(html).toContain('Estate value');
+    expect(html).toContain('£4,500');
+    expect(html).toContain('Example bank');
+    expect(html.split(STALE)).toHaveLength(2);
+    expect(html).toContain('Try again');
+    expect(await page(true, false)).not.toContain(STALE);
+  });
+
+  it('shows the error in its place only when it had nothing', async () => {
+    const html = await page(false, true);
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Example failure');
+    expect(html).not.toContain('Estate value');
+    expect(html).not.toContain(STALE);
+  });
+
+  it('asks again from the note, once at a time', async () => {
+    const { StaleNote } = (await web('components/ui')) as unknown as { StaleNote: (p: { query: Record<string, unknown> }) => ReactNode };
+    const refetch = vi.fn(() => Promise.resolve());
+    const button = (isFetching: boolean) => {
+      const note = StaleNote({ query: { error: new Error('Example failure'), data: summary, isFetching, refetch } }) as ReactElement<{ children: ReactNode[] }>;
+      return note.props.children.filter((c) => isValidElement<{ onClick?: () => void; loading?: boolean }>(c)).find((c) => c.props.onClick)!;
+    };
+    button(false).props.onClick!();
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(button(true).props.loading).toBe(true);
+    expect(StaleNote({ query: { error: null, data: summary, isFetching: false, refetch } })).toBeNull();
+    expect(StaleNote({ query: { error: new Error('Example failure'), data: undefined, isFetching: false, refetch } })).toBeNull();
   });
 });

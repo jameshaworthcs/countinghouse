@@ -36,6 +36,9 @@ const read = (text: string) => {
   return { ...parsed, amounts: parsed.extraction.accounts[0]!.transactions.map((t) => t.amount) };
 };
 
+/** Money out and money in with a column each, as you would choose them. */
+const sidesProfile = (balance: boolean) => ({ id: 'saved', name: 'Saved', headerSignature: ['date'], dateOrder: 'DMY' as const, amountSign: 'normal' as const, columns: { date: 'Date', description: ['Description'], debit: 'Money Out', credit: 'Money In', ...(balance ? { balance: 'Balance' } : {}) } });
+
 describe('one export, however its bytes are written', () => {
   const crlf = (t: string) => t.replace(/\r?\n/g, '\r\n');
   const written: [string, (t: string) => Buffer][] = [
@@ -45,7 +48,7 @@ describe('one export, however its bytes are written', () => {
     ['in UTF-16', (t) => Buffer.from(`\uFEFF${crlf(t)}`, 'utf16le')],
     ['in UTF-16, big endian', (t) => Buffer.from(`\uFEFF${crlf(t)}`, 'utf16le').swap16()],
   ];
-  const files = ['uk-exports/split-reversal.csv', 'uk-exports/status-column.csv', 'uk-exports/unread-rows.ofx', 'uk-exports/unread-rows.qif', 'uk-exports/unread-rows.txt', 'starling.csv', 'natwest.csv', 'statement.ofx', 'statement.qif'];
+  const files = ['uk-exports/split-reversal.csv', 'uk-exports/lone-reversal.csv', 'uk-exports/status-column.csv', 'uk-exports/unread-rows.ofx', 'uk-exports/unread-rows.qif', 'uk-exports/unread-rows.txt', 'starling.csv', 'natwest.csv', 'statement.ofx', 'statement.qif'];
 
   it.each(files)('%s is read the same with a byte order mark, CRLF or UTF-16', async (file) => {
     const text = fixture(file).replace(/\r\n/g, '\n').replace(/^\uFEFF/, '');
@@ -126,6 +129,129 @@ describe('money out and money in with a column each', () => {
   it('with no balances, a minus on every one is how that file prints money out', () => {
     const r = read(csv('Date,Description,Money Out,Money In', '01/09/2026,EXAMPLE SHOP,-30.00,', '02/09/2026,EXAMPLE CAFE,-5.00,', '04/09/2026,EXAMPLE PAY,,50.00'));
     expect([r.amounts, r.problems]).toEqual([[-30, -5, 50], []]);
+  });
+
+  it.each<[string, string, string, string[], number[]]>([
+    ['money in, and nothing else in the file', 'Money In', 'Money Out,Money In', ['01/09/2026,EXAMPLE PAY RECALLED,,-40.00'], [40]],
+    ['money in, beside payments out', 'Money In', 'Money Out,Money In', ['01/09/2026,EXAMPLE SHOP,30.00,', '02/09/2026,EXAMPLE PAY RECALLED,,-40.00', '03/09/2026,EXAMPLE CAFE,5.00,'], [-30, 40, -5]],
+    ['money in, on the first row, before any balance', 'Money In', 'Money Out,Money In,Balance', ['01/09/2026,EXAMPLE PAY RECALLED,,-40.00,60.00', '02/09/2026,EXAMPLE SHOP,30.00,,30.00', '03/09/2026,EXAMPLE CAFE,5.00,,25.00'], [40, -30, -5]],
+    ['money out, and nothing else in the file', 'Money Out', 'Money Out,Money In', ['01/09/2026,EXAMPLE SHOP BACK,-12.00,'], [-12]],
+    ['money out, beside money in', 'Money Out', 'Money Out,Money In', ['01/09/2026,EXAMPLE PAY,,50.00', '02/09/2026,EXAMPLE SHOP BACK,-12.00,', '03/09/2026,EXAMPLE PAY,,5.00'], [50, -12, 5]],
+    ['money out, on the first row, before any balance', 'Money Out', 'Money Out,Money In,Balance', ['01/09/2026,EXAMPLE SHOP BACK,-12.00,,112.00', '02/09/2026,EXAMPLE PAY,,50.00,162.00'], [-12, 50]],
+    ['money out, beside a fee of nothing and an amount that says DR', 'Money Out', 'Money Out,Money In', ['01/09/2026,EXAMPLE FEE,0.00,0.00', '02/09/2026,EXAMPLE SHOP BACK,-12.00,', '03/09/2026,EXAMPLE RENT,50.00 DR,'], [0, -12, -50]],
+  ])('one amount alone in its column with a minus is said, as nothing shows if it is a reversal: %s', (_what, column, header, lines, amounts) => {
+    const { rows: cells } = readCsvRows(csv(`Date,Description,${header}`, ...lines));
+    for (const type of [undefined, 'current'] as const) {
+      const r = parseWithProfile(cells, { profile: sidesProfile(header.includes('Balance')), headerIndex: 0, headerless: false }, type);
+      expect(r.extraction.accounts[0]!.transactions.map((t) => t.amount)).toEqual(amounts);
+      expect(r.problems).toEqual([expect.stringContaining(`The only amount in “${column}” has a minus`)]);
+      expect(r.problems[0]).toContain(header.includes('Balance') ? 'its balances fit either way' : 'no balances');
+      expect(r.problems[0]).toContain(column === 'Money In' ? 'taken as money in' : 'taken as money out');
+    }
+  });
+
+  it('holds such an import back until it is looked at', async () => {
+    const r = await upload('lone-reversal.csv', exported('lone-reversal.csv'));
+    expect(r.status).toBe('review');
+    expect(r.extraction.warnings).toEqual([expect.stringContaining('The only amount in “Paid in” has a minus')]);
+    expect(reasons(r)).not.toEqual([]);
+  });
+
+  it.each<[string, string, string[], number[]]>([
+    ['no signs', 'Money Out,Money In', ['EXAMPLE SHOP,30.00,', 'EXAMPLE PAY,,50.00', 'EXAMPLE CAFE,5.00,', 'EXAMPLE PAY,,8.00'], [-30, 50, -5, 8]],
+    ['one amount in each, with no sign', 'Money Out,Money In', ['EXAMPLE SHOP,30.00,', 'EXAMPLE PAY,,50.00'], [-30, 50]],
+    ['a minus on all money out', 'Money Out,Money In', ['EXAMPLE SHOP,-30.00,', 'EXAMPLE PAY,,50.00', 'EXAMPLE CAFE,-5.00,'], [-30, 50, -5]],
+    ['a minus on all of both', 'Money Out,Money In', ['EXAMPLE SHOP,-30.00,', 'EXAMPLE PAY,,-50.00', 'EXAMPLE CAFE,-5.00,', 'EXAMPLE PAY,,-8.00'], [-30, 50, -5, 8]],
+    ['one with a minus that says DR itself', 'Money Out,Money In', ['EXAMPLE SHOP,-30.00 DR,', 'EXAMPLE PAY,,50.00'], [-30, 50]],
+    ['one with a minus, a payment by its balance', 'Money Out,Money In,Balance', ['EXAMPLE PAY,,50.00,150.00', 'EXAMPLE SHOP,-30.00,,120.00', 'EXAMPLE PAY,,8.00,128.00'], [50, -30, 8]],
+    ['one with a minus, a reversal by its balance', 'Money Out,Money In,Balance', ['EXAMPLE SHOP,30.00,,70.00', 'EXAMPLE PAY RECALLED,,-40.00,30.00', 'EXAMPLE CAFE,5.00,,25.00'], [-30, -40, -5]],
+    ['one with a minus on the first row, after a line of the opening balance', 'Money Out,Money In,Balance', ['Opening balance,,,100.00', 'EXAMPLE PAY RECALLED,,-40.00,60.00', 'EXAMPLE CAFE,5.00,,55.00'], [-40, -5]],
+  ])('nothing is said when nothing is in doubt: %s', (_what, header, lines, amounts) => {
+    const { rows: cells } = readCsvRows(csv(`Date,Description,${header}`, ...lines.map((l, i) => `0${i + 1}/09/2026,${l}`)));
+    const r = parseWithProfile(cells, { profile: sidesProfile(header.includes('Balance')), headerIndex: 0, headerless: false }, 'current');
+    expect([r.extraction.accounts[0]!.transactions.map((t) => t.amount), r.problems]).toEqual([amounts, []]);
+  });
+
+  it.each<[string, string[], number[]]>([
+    ['one carried forward, before two reversals', ['01/09/2026,SHOP,30.00,,970.00', '01/09/2026,Balance carried forward,,,', '02/09/2026,CAFE,5.00,,965.00', '03/09/2026,RECALL A,,-40.00,925.00', '04/09/2026,RECALL B,,-20.00,905.00'], [-30, -5, -40, -20]],
+    ['a closing one, before a lone reversal', ['01/09/2026,SHOP,5.00,,100.00', '01/09/2026,Closing balance,,,', '02/09/2026,RECALL,,-40.00,60.00', '03/09/2026,CAFE,5.00,,55.00'], [-5, -40, -5]],
+    ['an opening one with nothing in it', ['01/09/2026,Opening balance,,,', '01/09/2026,SHOP,5.00,,100.00', '02/09/2026,RECALL,,-40.00,60.00', '03/09/2026,CAFE,5.00,,55.00'], [-5, -40, -5]],
+    ['opening first and closing last, around payments newest first', ['01/09/2026,Opening balance,,,100.00', '03/09/2026,SHOP,40.00,,0.00', '02/09/2026,RECALL,,-40.00,40.00', '01/09/2026,SHOP,20.00,,80.00', '03/09/2026,Closing balance,,,0.00'], [-20, -40, -40]],
+    ['one brought forward each month', ['01/09/2026,Balance brought forward,,,100.00', '02/09/2026,RECALL,,-40.00,60.00', '01/10/2026,Balance brought forward,,,60.00', '02/10/2026,CAFE,5.00,,55.00'], [-40, -5]],
+  ])('a line of a balance never comes between the payments it is among: %s', (_what, lines, amounts) => {
+    const { rows: cells } = readCsvRows(csv('Date,Description,Money Out,Money In,Balance', ...lines));
+    const r = parseWithProfile(cells, { profile: sidesProfile(true), headerIndex: 0, headerless: false }, 'current');
+    expect([r.extraction.accounts[0]!.transactions.map((t) => t.amount), r.problems]).toEqual([amounts, []]);
+  });
+
+  it.each<[string, AccountType | undefined, string[], string]>([
+    ['what is owed, with no account chosen', undefined, ['100.00', '102.80', '105.60'], '-2.80'],
+    ['money owed, below nothing, on a card', 'credit_card', ['-100.00', '-102.80', '-105.60'], '-2.80'],
+    ['what is owed, on a card', 'credit_card', ['100.00', '102.80', '105.60'], '-2.80'],
+    ['what it holds, on a current account', 'current', ['100.00', '97.20', '94.40'], '-2.80'],
+    ['what it holds, with no minus on money out', 'current', ['100.00', '97.20', '94.40'], '2.80'],
+  ])('equal payments on one day fit in either order, so the opening balance says which: %s', (_what, type, [opening, first, second], out) => {
+    const payments = [`02/09/2026,TFL A,${out},,${first}`, `02/09/2026,TFL B,${out},,${second}`];
+    for (const listed of [payments, [...payments].reverse()]) {
+      const { rows: cells } = readCsvRows(csv('Date,Description,Money Out,Money In,Balance', `01/09/2026,Opening balance,,,${opening}`, ...listed));
+      const r = parseWithProfile(cells, { profile: sidesProfile(true), headerIndex: 0, headerless: false }, type);
+      expect([r.extraction.accounts[0]!.transactions.map((t) => t.amount), r.problems]).toEqual([[-2.8, -2.8], []]);
+    }
+  });
+
+  it.each<[string, string[], number[]]>([
+    ['among them', ['01/09/2026,SHOP A,2.80,,102.80', '01/09/2026,SHOP B,2.80,,105.60', '01/09/2026,RECALL A,,-2.80,108.40', '01/09/2026,PAY,,2.80,105.60', '01/09/2026,Balance brought forward,,,105.60', '01/09/2026,RECALL B,,-2.80,108.40', '01/09/2026,RECALL C,,-2.80,111.20'], [-2.8, -2.8, -2.8, 2.8, -2.8, -2.8]],
+    ['after them', ['01/09/2026,SHOP,30.00,,970.00', '01/09/2026,PAY,,10.00,980.00', '01/09/2026,RECALL,,-40.00,940.00', '01/09/2026,Balance brought forward,,,940.00'], [-30, 10, -40]],
+  ])('a balance brought forward on the payments’ own day, but %s, is not the one before them: never wrong unsaid', (_what, lines, amounts) => {
+    const { rows: cells } = readCsvRows(csv('Date,Description,Money Out,Money In,Balance', ...lines));
+    const r = parseWithProfile(cells, { profile: sidesProfile(true), headerIndex: 0, headerless: false }, 'current');
+    if (!r.problems.length) expect(r.extraction.accounts[0]!.transactions.map((t) => t.amount)).toEqual(amounts);
+  });
+
+  it('the opening balance under payments listed newest first is the one before them, on the first one’s day too', () => {
+    const { rows: cells } = readCsvRows(csv('Date,Description,Money Out,Money In,Balance', '02/09/2026,CAFE,5.00,,55.00', '01/09/2026,RECALL,,-40.00,60.00', '01/09/2026,Opening balance,,,100.00'));
+    const r = parseWithProfile(cells, { profile: sidesProfile(true), headerIndex: 0, headerless: false }, 'current');
+    expect([r.extraction.accounts[0]!.transactions.map((t) => t.amount), r.problems]).toEqual([[-40, -5], []]);
+  });
+
+  it.each([['currency', { currency: 'Of' }, 'USD', 'GBP'], ['account', { splitBy: ['Of'] }, 'Pot', 'Main'], ['account number', { accountNumber: 'Of' }, '00001111', '00002222']] as const)('the opening balance of another %s settles nothing', (_what, more, other, own) => {
+    const { rows: cells } = readCsvRows(csv('Date,Description,Money Out,Money In,Balance,Of', `01/09/2026,Opening balance,,,100.00,${other}`, `02/09/2026,EXAMPLE PAY,,-40.00,60.00,${own}`, `03/09/2026,EXAMPLE SHOP,5.00,,55.00,${own}`, `04/09/2026,EXAMPLE RENT,55.00,,45.00,${other}`));
+    const base = sidesProfile(true);
+    const profile = 'splitBy' in more ? { ...base, splitBy: [...more.splitBy] } : { ...base, columns: { ...base.columns, ...more } };
+    const r = parseWithProfile(cells, { profile, headerIndex: 0, headerless: false }, 'current');
+    expect(r.problems).toEqual([expect.stringContaining('The only amount in “Money In” has a minus')]);
+  });
+
+  it('a lone reversal is never read the wrong way unsaid, and ordinary rows are never questioned', () => {
+    const minors = (minLength: number) => fc.array(fc.integer({ min: 1, max: 500_000 }), { minLength, maxLength: 6 });
+    /** A column with one amount, which may be a reversal, or with ordinary ones only. */
+    const column = fc.oneof(fc.record({ minors: fc.tuple(fc.integer({ min: 1, max: 500_000 })), back: fc.boolean() }), fc.record({ minors: minors(0), back: fc.constant(false) }));
+    fc.assert(
+      fc.property(column, column, fc.boolean(), fc.boolean(), fc.constantFrom<AccountType | undefined>(undefined, 'current', 'credit_card'), fc.array(fc.nat(), { minLength: 12, maxLength: 12 }), (paidOut, into, minus, balances, type, order) => {
+        // Where payments out have a minus, one reversed and alone has none: it is an ordinary amount to anyone.
+        const out = { ...paidOut, back: paidOut.back && !minus };
+        const all = [...out.minors.map((minor) => ({ minor, side: 'out', back: out.back })), ...into.minors.map((minor) => ({ minor, side: 'in', back: into.back }))]
+          .map((e, i) => ({ ...e, at: order[i]! }))
+          .sort((a, b) => a.at - b.at);
+        if (!all.length) return;
+        let balance = 1_000_000;
+        const amounts: number[] = [];
+        const lines = all.map((e, i) => {
+          const signed = (e.side === 'out' ? -1 : 1) * (e.back ? -1 : 1) * e.minor;
+          balance += signed;
+          amounts.push(fromMinor(signed));
+          const printed = (((e.back ? -1 : 1) * (e.side === 'out' && minus ? -1 : 1) * e.minor) / 100).toFixed(2);
+          return `${String(i + 1).padStart(2, '0')}/09/2026,EXAMPLE SHOP,${e.side === 'out' ? printed : ''},${e.side === 'in' ? printed : ''}${balances ? `,${(balance / 100).toFixed(2)}` : ''}`;
+        });
+        const { rows: cells } = readCsvRows(csv(`Date,Description,Money Out,Money In${balances ? ',Balance' : ''}`, ...lines));
+        const r = parseWithProfile(cells, { profile: sidesProfile(balances), headerIndex: 0, headerless: false }, type);
+        if (!r.problems.length) expect(r.extraction.accounts[0]!.transactions.map((t) => t.amount)).toEqual(amounts);
+        // Only a minus that is alone in its column is ever in doubt here.
+        const alone = (c: { minors: number[] }, printed: boolean) => c.minors.length === 1 && printed;
+        if (!alone(out, minus || out.back) && !alone(into, into.back)) expect(r.problems).toEqual([]);
+      }),
+      { numRuns: 1000 },
+    );
   });
 
   it('is the right money for any rows, or says it may not be, whether payments out are printed with a minus or not', () => {

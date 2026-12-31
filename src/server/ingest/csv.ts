@@ -4,17 +4,20 @@
 
 import Papa from 'papaparse';
 import { ACCOUNT_TYPE_META } from '../../shared/accounts';
+import { amountOf, BALANCE_ROW, NOTHING, opensAccount, sidesPrinted, sidesRows } from '../../shared/csv-sides';
+import { leftOutBy } from '../../shared/csv-status';
 import { detectDateOrder, parseFlexibleDate, ukDateTimeOfUtc, type ISODate } from '../../shared/dates';
 import { catalogInstitution } from '../../shared/institutions';
 import { currenciesStated, currencyCode, currencyNamed, parseAmount, roundMoney } from '../../shared/money';
+import { balanceSense, oldestFirst } from '../../shared/order';
 import { cardSigns } from '../../shared/review';
 import type { AccountType, CsvProfile, ExtractedAccount, ExtractedTransaction, Extraction } from '../../shared/schema';
 import { ExtractionSchema } from '../../shared/schema';
 import { splitPart } from '../../shared/trades';
 import { BUILTIN_CSV_PROFILES } from './csv-profiles';
-import { balancesFit, balanceSense, oldestFirst } from './order';
 
 /**
+ * csv-9 (2026-12-31): an amount alone in its money out or money in column with a minus is said when no balance shows if it is a reversal; a line of the opening balance helps to show it.
  * csv-8 (2026-12-30): a reversal signed against its money out or money in column goes back the other way; rows whose status says no money moved (pending, declined) are left out.
  * csv-6 (2026-12-30): a saved layout's debit or credit column gives way to signs the file prints; "Acct Type" and "A/C Type" are the kind of account.
  * csv-5 (2026-12-29): unsigned amounts take their sign from a column that says debit or credit.
@@ -24,7 +27,7 @@ import { balancesFit, balanceSense, oldestFirst } from './order';
  * put in order by their running balances, held or owed; numeric dates are read one way for the whole file;
  * a file of several currencies gives an account for each; a row left out as it could not be read is said.
  */
-export const CSV_ENGINE_VERSION = 'csv-8';
+export const CSV_ENGINE_VERSION = 'csv-9';
 
 /** A line of the file whose quotes are malformed: `kept` when its cells could still be told apart. */
 export interface CsvProblem {
@@ -375,66 +378,6 @@ function readPreamble(rows: string[][]): Record<string, string> {
   return out;
 }
 
-/** A column that says how far a payment has got, and what it says of one that has moved no money, yet or ever. */
-const STATUS = /^(?:(?:transaction|payment) )?(?:status|state)$/;
-const NOT_MOVED = /^(?:pending|processing|uncleared|declined|rejected|failed|cancell?ed|reverted|void(?:ed)?|expired)$/i;
-
-/** An amount that says itself which way it went ("50.00 DR"), whatever its column prints and whether or not it has a minus too. */
-const MARKED = /(CR|DR)\.?\)?$/i;
-
-/** One row's money out and money in as printed, with the day and the balance after it. `marked`: what DR or CR says of them, signed. */
-interface Sides {
-  date: string;
-  marked: number;
-  debit: number;
-  credit: number;
-  balanceAfter: number | null;
-}
-
-/** A row's two amounts, with one that DR or CR settles apart from its column's own. */
-function sidesOf(debitCell: string | undefined, creditCell: string | undefined): Pick<Sides, 'marked' | 'debit' | 'credit'> {
-  const out = { marked: 0, debit: 0, credit: 0 };
-  for (const [side, cell] of [['debit', debitCell], ['credit', creditCell]] as const) {
-    const value = parseAmount(cell) ?? 0;
-    const way = MARKED.exec(cell?.trim() ?? '')?.[1]?.toUpperCase();
-    if (way) out.marked += way === 'DR' ? -Math.abs(value) : Math.abs(value);
-    else out[side] = value;
-  }
-  return out;
-}
-
-type Printed = { debit: 1 | -1; credit: 1 | -1 };
-const moneyMoved = (row: Pick<Sides, 'marked' | 'debit' | 'credit'>, as: Printed) => roundMoney(row.marked + as.credit * row.credit - as.debit * row.debit);
-
-/**
- * How a file prints its money out and its money in: 1 with no sign, -1 with a minus on each. An amount
- * against its column's own way is a reversal, money going back. It is what most of the column's amounts have,
- * unless the balances fit another reading better. With money in one column only, every sign turned round fits them
- * as well, as money owed for money held, so the balances never choose that over most of the column, whatever
- * the kind of account. `unsure`: the columns with both kinds of amount that no balance settles. Balances held, on
- * an account known to be of your money (`kind`), settle what most of the column says; a card's are printed either way.
- */
-function sidesPrinted(rows: readonly Sides[], kind: AccountType | undefined): Printed & { unsure: ('debit' | 'credit')[] } {
-  const owes = kind ? ACCOUNT_TYPE_META[kind].liability : false;
-  const signs = (side: 'debit' | 'credit') => {
-    const [minus, plain] = [rows.filter((r) => r[side] < 0).length, rows.filter((r) => r[side] > 0).length];
-    // One with no minus in it has no reversal to find.
-    return { usual: minus > plain ? (-1 as const) : (1 as const), mixed: minus > 0 && plain > 0, options: minus ? ([1, -1] as const) : ([1] as const) };
-  };
-  const [out, into] = [signs('debit'), signs('credit')];
-  const ranked = out.options
-    .flatMap((debit) => into.options.map((credit) => ({ debit, credit })))
-    .map((as) => {
-      const fit = balancesFit(rows.map((x) => ({ date: x.date, amount: moneyMoved(x, as), balanceAfter: x.balanceAfter })), owes);
-      return { ...as, broken: fit.broken, against: Number(as.debit !== out.usual) + Number(as.credit !== into.usual), unusual: fit.usual ? 0 : 1 };
-    })
-    .sort((a, b) => a.broken - b.broken || a.against - b.against || a.unusual - b.unusual);
-  const best = ranked[0]!;
-  const settled = kind !== undefined && !owes && !best.unusual;
-  const asGood = ranked.filter((r) => r.broken === best.broken && !(settled && r.unusual));
-  return { debit: best.debit, credit: best.credit, unsure: (['debit', 'credit'] as const).filter((side) => (side === 'debit' ? out : into).mixed && asGood.some((r) => r[side] !== best[side])) };
-}
-
 export interface CsvParseResult {
   extraction: Extraction;
   rowCount: number;
@@ -479,7 +422,6 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
   const parsed: Row[] = [];
   // "Opening balance" / "balance brought forward" lines carry a balance, not a transaction.
   const balanceRows: { date: ISODate; balance: number; opening: boolean; groupValues: Record<string, string>; currency: string | undefined }[] = [];
-  const BALANCE_ROW = /^(opening|closing|start|end(ing)?) ?balance$|balance (brought|carried) forward|^(b\/f|c\/f)$/i;
   /** A total or a balance under the rows, with no day: not a payment. The whole of a cell, as a shop can be "TOTAL FITNESS" and a fee "BALANCE TRANSFER FEE". */
   const TOTAL_ROW = /^(?:(?:grand |sub-? ?)?totals?(?: (?:(?:paid|money) (?:in|out)|debits?|credits?))?|(?:(?:opening|closing|current|available|account|final|start|end|ending) )?balance(?: (?:brought|carried) forward)?|b\/f|c\/f)\s*:?$/i;
   const skipDescriptions = (profile.skipDescriptions ?? []).map((d) => d.toLowerCase());
@@ -492,29 +434,31 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
   // What its currency column says that is no currency known here.
   const unknownCurrency = new Map<string, number>();
 
-  /** Why a row is left out by its status: the layout's own filter, else a status that says no money moved. */
-  // Each such column is looked at: a "State" can be a place, with the status in another.
-  const statusColumns = profile.filter ? [] : header.filter((h) => STATUS.test(normHeader(h)));
-  const leftOut = (row: string[]): string | undefined => {
-    if (profile.filter) {
-      const v = col(profile.filter.column, row) ?? '';
-      return profile.filter.values.some((x) => x.toLowerCase() === v.toLowerCase()) ? undefined : `${profile.filter.column} is "${v || '(blank)'}"`;
-    }
-    const column = statusColumns.find((h) => NOT_MOVED.test(col(h, row)?.trim() ?? ''));
-    return column && `${column} is "${col(column, row)}"`;
-  };
+  const statusOf = leftOutBy(profile.filter, header, normHeader);
+  const leftOut = (row: string[]) => statusOf((name) => col(name, row));
   const sides = profile.columns.amount
     ? undefined
     : sidesPrinted(
-        dataRows.flatMap((row) => {
-          const date = leftOut(row) === undefined ? parseFlexibleDate(col(profile.columns.date, row), dateOrder) : null;
-          const [debit, credit] = [col(profile.columns.debit, row), col(profile.columns.credit, row)];
-          return date && (parseAmount(debit) !== null || parseAmount(credit) !== null) ? [{ date, ...sidesOf(debit, credit), balanceAfter: parseAmount(col(profile.columns.balance, row)) }] : [];
-        }),
+        sidesRows(
+          dataRows.flatMap((row, i) =>
+            leftOut(row) === undefined
+              ? [{ account: [statedIn[i], col(profile.columns.accountNumber, row), ...(profile.splitBy ?? []).map((c) => col(c, row))], date: parseFlexibleDate(col(profile.columns.date, row), dateOrder), description: joinDescription(profile.columns.description.map((d) => col(d, row))), debit: col(profile.columns.debit, row), credit: col(profile.columns.credit, row), balance: col(profile.columns.balance, row) }]
+              : [],
+          ),
+        ),
         kind,
       );
   const hasBalances = dataRows.some((row) => parseAmount(col(profile.columns.balance, row)) !== null);
-  for (const side of sides?.unsure ?? []) problems.push(`“${profile.columns[side]}” has amounts with a minus and without, and ${hasBalances ? 'its balances fit either way round' : 'the file has no balances to say which way each went'}. Those ${sides![side] === 1 ? 'with' : 'without'} one were taken as payments reversed, so money going back the other way: check them against the original.`);
+  for (const { side, lone } of sides?.unsure ?? []) {
+    const column = `“${profile.columns[side]}”`;
+    const untold = hasBalances ? 'its balances fit either way round' : `the file has no balances to say which way ${lone ? 'it' : 'each'} went`;
+    const [taken, other] = (side === 'credit') === (sides![side] === -1) ? ['in', 'out'] : ['out', 'in'];
+    problems.push(
+      lone
+        ? `The only amount in ${column} has a minus, and ${untold}. It was taken as money ${taken}, but could be money ${other}: a minus there can be a payment reversed, or how the file prints every one. Check it against the original.`
+        : `${column} has amounts with a minus and without, and ${untold}. Those ${sides![side] === 1 ? 'with' : 'without'} one were taken as payments reversed, so money going back the other way: check them against the original.`,
+    );
+  }
 
   dataRows.forEach((row, i) => {
     if (row.every((c) => !c)) return;
@@ -549,20 +493,13 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
       amount = parseAmount(col(profile.columns.amount, row));
       if (amount !== null && profile.amountSign === 'inverted') amount = -amount;
     } else {
-      const debitCell = col(profile.columns.debit, row)?.trim();
-      const creditCell = col(profile.columns.credit, row)?.trim();
-      const debit = parseAmount(debitCell);
-      const credit = parseAmount(creditCell);
-      // A zero in the other column must not hide an unreadable amount.
-      if (debit === null && debitCell && !NOTHING.test(debitCell)) unreadAmount = debitCell;
-      else if (credit === null && creditCell && !NOTHING.test(creditCell)) unreadAmount = creditCell;
-      else if (debit !== null || credit !== null) amount = moneyMoved(sidesOf(debitCell, creditCell), sides!);
+      ({ amount, unread: unreadAmount } = amountOf(col(profile.columns.debit, row), col(profile.columns.credit, row), sides!));
     }
     const descText = joinDescription(profile.columns.description.map((d) => col(d, row)));
     // "Opening balance" carries a balance: its amount is nothing, or left out.
     if (BALANCE_ROW.test(descText.trim()) && !amount && !unreadAmount) {
       const bal = parseAmount(col(profile.columns.balance, row));
-      if (bal !== null) balanceRows.push({ date, balance: bal, opening: !/closing|end|carried|c\/f/i.test(descText), groupValues, currency: currencyShown });
+      if (bal !== null) balanceRows.push({ date, balance: bal, opening: opensAccount(descText), groupValues, currency: currencyShown });
       skipped++;
       return;
     }
@@ -663,7 +600,7 @@ export function parseWithProfile(rows: string[][], match: ProfileMatch, accountT
   const institutionName = profile.institutionId ? (catalogInstitution(profile.institutionId)?.name ?? profile.name) : null;
   const accounts: ExtractedAccount[] = [];
   for (const [group, list] of groups) {
-    // Store chronologically: many banks export newest first (./order.ts).
+    // Store chronologically: many banks export newest first (../../shared/order.ts).
     const txs = oldestFirst(list, (r) => r.tx, owes).map((r) => r.tx);
     const withBalance = txs.filter((t) => t.balanceAfter !== null);
     const lastTx = txs[txs.length - 1];
@@ -775,9 +712,6 @@ const NOT_THE_PAYMENT = /\b(original|foreign|local|fees?|vat|tax|commission|cash
 const BILLED = /\b(billing|billed|settlement|settled)\b/;
 /** Which of several columns is the account's own amount: the lowest. */
 const amountRank = (header: string) => (BILLED.test(header) ? 0 : NOT_THE_PAYMENT.test(header) ? 2 : 1);
-/** What a file puts in an amount column where there is none: a dash, "£-" or "N/A". */
-const NOTHING = /^(?:[£$€]?\s*[-−‒–—]+|n\/?a|nil|none)$/i;
-
 /** Header words for the description, strongest first. */
 const DESCRIPTION_HINTS = [/description|details|narrative|particulars|memo/, /payee|merchant|name|counter ?party/, /reference|transaction/];
 

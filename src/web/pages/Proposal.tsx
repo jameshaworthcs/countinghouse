@@ -119,11 +119,11 @@ function ChangeItem({ change: c, index: i, view, pending, superseded, leaveOut, 
           <div className={cn('mt-2.5', out && 'opacity-55')}>
             <ChangeBody change={c} view={view} />
           </div>
-          <p className="mt-2 text-[12.5px] leading-relaxed text-ink-3">
+          <p className="mt-2 text-[13px] leading-relaxed text-ink-3">
             <span className="font-medium text-ink-2">Why: </span>
             <PrivateText>{c.why}</PrivateText>
           </p>
-          {r?.problem && <p className="mt-1 text-[12.5px] text-bad-ink"><PrivateText>{r.problem}</PrivateText></p>}
+          {r?.problem && <p className="mt-1 text-[13px] text-bad-ink"><PrivateText>{r.problem}</PrivateText></p>}
         </div>
       </div>
     </li>
@@ -171,17 +171,17 @@ function CategoryTable({ block, view, pending, superseded, leaveOut, applied, re
             {misfits.length > 0 && <StatusBadge status="warn">{plural(misfits.length, 'row')} no longer fit</StatusBadge>}
           </div>
           {dates.length > 0 && (
-            <p className="mt-1 text-[12.5px] text-ink-3">
+            <p className="mt-1 text-[13px] text-ink-3">
               {formatDate(dates[0]!)} to {formatDate(dates[dates.length - 1]!)}: <span className="sensitive">{money(-out)}</span> out and <span className="sensitive">{money(inn)}</span> in
             </p>
           )}
-          <p className="mt-2 text-[12.5px] leading-relaxed text-ink-3">
+          <p className="mt-2 text-[13px] leading-relaxed text-ink-3">
             <span className="font-medium text-ink-2">Why: </span>
             <PrivateText>{block.why}</PrivateText>
           </p>
           <div className="mt-2.5 overflow-hidden rounded-lg border border-line">
-            <table className="w-full table-fixed text-[12.5px]">
-              <thead className="bg-panel-2 text-left text-[11.5px] text-ink-3">
+            <table className="w-full table-fixed text-[13px]">
+              <thead className="bg-panel-2 text-left text-xs text-ink-3">
                 <tr>
                   <th className="relative w-9 px-2 py-1.5"><span className="sr-only">Apply</span></th>
                   <th className="w-24 px-2 py-1.5 font-medium">Date</th>
@@ -212,8 +212,8 @@ function CategoryTable({ block, view, pending, superseded, leaveOut, applied, re
                         <div className="sensitive truncate" title={row?.description}>
                           {row?.missing ? 'No longer in your data' : row?.description}
                         </div>
-                        {r?.problem && <div className="text-[11.5px] text-bad-ink"><PrivateText>{r.problem}</PrivateText></div>}
-                        {r?.alreadySo && <div className="text-[11.5px] text-ink-3">Already so</div>}
+                        {r?.problem && <div className="text-xs text-bad-ink"><PrivateText>{r.problem}</PrivateText></div>}
+                        {r?.alreadySo && <div className="text-xs text-ink-3">Already so</div>}
                       </td>
                       <td className={cn('sensitive px-2 py-1.5 text-right align-top whitespace-nowrap tabular-nums', row && row.amount > 0 && 'text-good-ink')}>{row && !row.missing ? money(row.amount, { currency: row.currency, sign: true }) : ''}</td>
                       <td className="hidden truncate px-2 py-1.5 align-top md:table-cell">{row && !row.missing ? (row.category === block.category ? `${cats.name(row.category)}, a guess: confirmed` : cats.name(row.category)) : ''}</td>
@@ -276,7 +276,7 @@ function EarmarkEffect({ effect }: { effect: NonNullable<ProposalView['earmarks'
   );
   return (
     <Card title="What it does to money set aside" description="Worked out from your payments and balances, as applying the changes you kept would leave them." className="mb-5">
-      <div className="grid gap-1 text-[13.5px] sm:max-w-md">
+      <div className="grid gap-1 text-sm sm:max-w-md">
         {line('Set aside', before?.setAside, after?.setAside)}
         {line('Spendable', before?.spendable, after?.spendable)}
         <div className="flex items-baseline justify-between gap-3">
@@ -531,7 +531,7 @@ function ProposalPage({ id }: { id: string }) {
                 </>
               )}
             </div>
-            {failed && <div className="w-full text-[12.5px] text-bad-ink">{failed.message}</div>}
+            {failed && <div className="w-full text-[13px] text-bad-ink">{failed.message}</div>}
           </div>
         </div>
       )}

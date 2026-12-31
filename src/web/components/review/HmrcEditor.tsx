@@ -66,7 +66,7 @@ export default function HmrcEditor({ draft, onChange }: { draft: Draft; onChange
   if (!draft.hmrc?.length) return null;
   const set = (key: string, include: boolean) => onChange((d) => ({ ...d, hmrc: (d.hmrc ?? []).map((h) => (h.key === key ? { ...h, include } : h)) }));
   return (
-    <Card title="HMRC’s records" description="What HMRC’s pages show, kept as HMRC’s own record: each payment an employer reported, tax codes, job details and events, a year settled, your National Insurance record and State Pension forecast." padded={false}>
+    <Card title="HMRC’s records" description="HMRC’s own records of pay, tax codes, employment, settlements, National Insurance and State Pension forecasts." padded={false}>
       {/* On a phone the date goes under what it is, and long names wrap, so the table fits. */}
       <TableScroll label="HMRC’s records">
         <table className={tableClasses.table}>

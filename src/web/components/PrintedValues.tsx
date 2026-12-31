@@ -42,11 +42,11 @@ export function PrintedValues({ printed, later = [] }: { printed: PrintedValue[]
     <details className="rounded-xl border border-line bg-panel">
       <summary className="cursor-pointer px-5 py-3 text-[13px] font-medium text-ink-2">Everything else it prints ({total})</summary>
       <div className="flex flex-col gap-3 border-t border-line px-5 py-3">
-        <p className="text-[12.5px] text-ink-3">Kept with the import as printed, so nothing on the document is lost.</p>
+        <p className="text-[13px] text-ink-3">Kept with the import as printed, so nothing on the document is lost.</p>
         {printed.length > 0 && <PrintedList printed={printed} />}
         {later.map((r) => (
           <div key={r.at} className="flex flex-col gap-2">
-            <div className="text-[12.5px] text-ink-3">
+            <div className="text-[13px] text-ink-3">
               Added when it was read again with {r.engineVersion}
               {r.model ? ` (${r.model.replace(/^claude-/, '')})` : ''}, {formatDate(r.at.slice(0, 10))}:
             </div>

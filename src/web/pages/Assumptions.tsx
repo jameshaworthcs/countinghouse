@@ -140,7 +140,7 @@ function OverrideDialog({ def, scope, current, onClose }: { def: AssumptionDefVi
         <Field label="Why (optional)">
           <Textarea value={why} onChange={(e) => setWhy(e.target.value)} rows={2} placeholder="e.g. I would rather plan cautiously" />
         </Field>
-        <p className="text-[12.5px] text-ink-3">Your value wins over research and agents until you remove it. Every change is kept in the history.</p>
+        <p className="text-[13px] text-ink-3">Your value wins over research and agents until you remove it. Every change is kept in the history.</p>
         {save.error && <Callout tone="bad">{save.error.message}</Callout>}
       </div>
     </Dialog>
@@ -288,7 +288,7 @@ function AssumptionsTab() {
           </tbody>
         </table>
       </Card>
-      <Card title="Charges and interest" description="Researched fund charges, platform fees and savings rates are used where known; these are the defaults beneath them." padded={false}>
+      <Card title="Charges and interest" description="These defaults apply where fund charges, platform fees or savings rates are unknown." padded={false}>
         <table className={cn(tableClasses.table, 'table-stack')}>
           <tbody>
             {d.defs.filter((def) => def.key.startsWith('fee.') && def.scopes.includes('global')).map((def) => row(def, d.global.find((g) => g.key === def.key)!, { kind: 'global' }))}
@@ -324,7 +324,7 @@ function ResearchSummary({ records }: { records: Research[] }) {
   const perf = records.find((r) => r.kind === 'instrument.performance');
   if (!facts && !perf) return <span className="text-ink-3">Not researched yet</span>;
   return (
-    <div className="flex flex-col gap-1 text-[12.5px]">
+    <div className="flex flex-col gap-1 text-[13px]">
       {facts && facts.kind === 'instrument.facts' && (
         <div>
           OCF <span className="tabular font-medium text-ink">{pctOrDash(facts.data.ocf)}</span>
@@ -347,7 +347,7 @@ function ResearchSummary({ records }: { records: Research[] }) {
           {perf.data.volatility.y5 !== undefined && ` · volatility ${pctOrDash(perf.data.volatility.y5)}`}. Past, not a forecast.
         </div>
       )}
-      <div className="text-[11.5px] text-ink-3">
+      <div className="text-xs text-ink-3">
         {[facts, perf]
           .flatMap((r) => (r ? r.sources.slice(0, 2) : []))
           .map((s, i) => (
@@ -396,7 +396,7 @@ function ResearchTab() {
     <div className="flex flex-col gap-5">
       <Card
         title="Funds and investments"
-        description="Added from your holdings or by you. Each is researched once (charges, make-up, benchmark, past returns) and refreshed when stale."
+        description="Research covers charges, holdings, benchmarks and past returns. Stale research is refreshed."
         actions={
           <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setAdding(true)}>
             Add a fund
@@ -405,7 +405,7 @@ function ResearchTab() {
         padded={false}
       >
         {!instruments.data.length ? (
-          <EmptyState title="No funds yet">They appear when a statement or screenshot lists your holdings, or when you add one.</EmptyState>
+          <EmptyState title="No funds yet">Import a holdings list or add a fund.</EmptyState>
         ) : (
           <table className={cn(tableClasses.table, 'table-stack')}>
             <tbody>
@@ -442,7 +442,7 @@ function ResearchTab() {
                 return (
                   <tr key={p.id} id={p.id}>
                     <td className={cn(tableClasses.td, 'w-[34%] font-medium text-ink')}>{p.name}</td>
-                    <td className={cn(tableClasses.td, 'text-[12.5px]')}>
+                    <td className={cn(tableClasses.td, 'text-[13px]')}>
                       {!rates && !fees && <span className="text-ink-3">Not researched yet</span>}
                       {rates && rates.kind === 'provider.rates' && (
                         <div>
@@ -481,7 +481,7 @@ function ResearchTab() {
         padded={false}
       >
         {!general.length ? (
-          <EmptyState title="No outlooks recorded yet">Refreshing the assumptions records the outlooks and indicators they rest on.</EmptyState>
+          <EmptyState title="No outlooks recorded yet">Refresh assumptions to record the supporting forecasts and indicators.</EmptyState>
         ) : (
           <table className={cn(tableClasses.table, 'table-stack')}>
             <tbody>
@@ -565,7 +565,7 @@ function NoteCard({ note }: { note: Note }) {
   return (
     <li className="rounded-lg border border-line px-3.5 py-3">
       <div className="flex items-start gap-2">
-        <p className="min-w-0 flex-1 text-[13.5px] text-ink">“<PrivateText>{note.text}</PrivateText>”</p>
+        <p className="min-w-0 flex-1 text-sm text-ink">“<PrivateText>{note.text}</PrivateText>”</p>
         {note.status === 'new' || note.status === 'interpreting' ? (
           <StatusBadge status="pending">Understanding…</StatusBadge>
         ) : note.status === 'failed' ? (
@@ -576,10 +576,10 @@ function NoteCard({ note }: { note: Note }) {
           <Badge tone="muted">Dismissed</Badge>
         ) : null}
       </div>
-      <div className="mt-0.5 text-[11.5px] text-ink-3">{timeAgo(note.createdAt)}</div>
+      <div className="mt-0.5 text-xs text-ink-3">{timeAgo(note.createdAt)}</div>
       {pending.length > 0 && note.status === 'proposed' && (
         <div className="mt-3 flex flex-col gap-2">
-          <div className="text-[12.5px] font-medium text-ink-2">The agent proposes to record:</div>
+          <div className="text-[13px] font-medium text-ink-2">The agent proposes to record:</div>
           {pending.map((p) => (
             <label key={p.key} className="flex cursor-pointer gap-2 rounded-md bg-panel-2 px-2.5 py-2 text-[13px]">
               <input type="checkbox" className="mt-0.5" checked={chosen.includes(p.key)} onChange={(e) => setChosen((c) => (e.target.checked ? [...c, p.key] : c.filter((k) => k !== p.key)))} />
@@ -616,7 +616,7 @@ function AboutTab() {
   return (
     <div className="grid gap-5 lg:grid-cols-[1.1fr_1fr]">
       <div className="flex flex-col gap-5">
-        <Card title="Tell the app" description="In plain words: what you hold, your plans, your circumstances. An agent turns it into records you confirm; the agents and insights read them. Nothing goes on the web.">
+        <Card title="Tell the app" description="Describe your holdings or plans. An agent drafts records for you to confirm before agents and insights use them. Nothing goes on the web.">
           <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder="e.g. I hold Vanguard LifeStrategy 80 in my ISA. We plan to buy a house in 2028, using my LISA for the deposit." />
           <div className="mt-2 flex justify-end">
             <Button variant="primary" disabled={!text.trim()} loading={send.isPending} onClick={() => send.mutate(undefined)} icon={<Bot className="size-4" />}>
@@ -665,7 +665,7 @@ function AboutTab() {
                   <div className="text-ink">
                     <PrivateText>{c.statement}</PrivateText>
                   </div>
-                  <div className="text-[11.5px] text-ink-3">
+                  <div className="text-xs text-ink-3">
                     {c.origin.kind === 'note' ? 'From something you told the app' : c.origin.kind === 'document' ? `From ${c.origin.document ?? 'a document you gave'}` : 'Added by you'} · {timeAgo(c.updatedAt)}
                     {c.status !== 'active' && ` · ${c.status}`}
                   </div>
@@ -774,7 +774,7 @@ function JobsTab() {
                   <td className={tableClasses.td}>
                     <div className="font-medium text-ink">{j.label}</div>
                     <div className="text-[12px] text-ink-3">{j.status === 'failed' ? j.error : <PrivateText>{j.summary}</PrivateText>}</div>
-                    <div className="text-[11.5px] text-ink-3">
+                    <div className="text-xs text-ink-3">
                       {formatDate(j.createdAt.slice(0, 10))} · {j.trigger}
                       {j.durationMs !== undefined && ` · ${Math.round(j.durationMs / 1000)}s`}
                       {j.model && ` · ${j.model}`} · {j.promptVersion}

@@ -9,14 +9,15 @@ import { Meter, Sparkline } from '../components/charts/bars';
 import { ChartFrame, type LegendItem } from '../components/charts/common';
 import { TimeChart, type TimeSeries } from '../components/charts/TimeChart';
 import { TransactionList } from '../components/TransactionList';
-import { Badge, ButtonLink, Card, Delta, EmptyState, ErrorNote, Loading, Money, PageHeader, Segmented, Stat } from '../components/ui';
+import { Badge, ButtonLink, Card, Delta, EmptyState, ErrorNote, Loading, Money, PageHeader, Segmented, StaleNote, Stat } from '../components/ui';
 import { GoalsPanel } from '../components/Goals';
 import { EarmarksPanel } from '../components/Earmarks';
 import { InsightsPanel } from '../components/Intel';
 import { MonthReviewCard } from '../components/MonthReview';
 import { AlertList } from '../components/Alerts';
+import { useWorthChange, WorthChangeCard } from '../components/WorthChange';
 import { DropZone } from '../components/Upload';
-import { qs, useApi } from '../lib/api';
+import { qs, useApi, useFirstTry } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { changesHint, partialStretches } from '../lib/estate';
 import { bandLabel, cn, formatMonth, money, pct, timeAgo } from '../lib/format';
@@ -32,10 +33,12 @@ function rangeFrom(r: Range): string | undefined {
   return undefined;
 }
 
+const useEstate = (range: Range = '1y', grouping: 'wrapper' | 'access' = 'wrapper') => useApi<EstateSeriesResponse>(['estate', range, grouping], `/estate${qs({ from: rangeFrom(range), grouping })}`);
+
 function EstateChart() {
   const [range, setRange] = useState<Range>('1y');
   const [grouping, setGrouping] = useState<'wrapper' | 'access'>('wrapper');
-  const q = useApi<EstateSeriesResponse>(['estate', range, grouping], `/estate${qs({ from: rangeFrom(range), grouping })}`);
+  const q = useEstate(range, grouping);
   const d = q.data;
   const color = grouping === 'wrapper' ? wrapperColor : accessColor;
   // Where an account has no data yet, or no exchange rate, the total leaves it out: those stretches are
@@ -311,16 +314,19 @@ export default function Dashboard() {
   const recent = useApi<TransactionsResponse>(['transactions', 'recent'], `/transactions${qs({ limit: 8, transfers: 'exclude' })}`);
   // A company's deadlines due soon or overdue, with the same thresholds as Self Assessment's.
   const companyAlerts = useApi<{ alerts: Alert[] }>(['company-alerts'], '/company-alerts');
+  // The page is drawn once what stands at its top is here: any of these would push the rest down when it came.
+  const waiting = useFirstTry(q, companyAlerts, useEstate(), useWorthChange());
   const { data } = useAppData();
   const s = q.data;
   const groups = useMemo(() => (s ? [...s.groups].sort((a, b) => WRAPPER_GROUPS.indexOf(a.id) - WRAPPER_GROUPS.indexOf(b.id)) : []), [s]);
-  if (q.error) return <ErrorNote error={q.error} />;
-  if (!s) return <Loading />;
+  if (q.error && !s) return <ErrorNote error={q.error} />;
+  if (!s || waiting) return <Loading />;
   const first = data.profile.name ? `, ${data.profile.name.split(' ')[0]}` : '';
   const estimates = s.accounts.filter((a) => a.includeInNetWorth && a.estimated && a.balanceGBP);
   return (
     <div>
       <PageHeader title={`Overview${first}`} subtitle={formatDate(s.asOf)} actions={s.hasData ? <ButtonLink to="/import" variant="primary" icon={<Upload className="size-4" />}>Import</ButtonLink> : undefined} />
+      <StaleNote query={q} className="mb-3" />
       {!s.hasData ? (
         <Onboarding />
       ) : (
@@ -369,6 +375,7 @@ export default function Dashboard() {
             </div>
             <EstateChart />
           </section>
+          <WorthChangeCard />
 
           <Kpis summary={s} />
           <EarmarksPanel />

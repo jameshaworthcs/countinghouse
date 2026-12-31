@@ -90,12 +90,12 @@ function SheetRows({ lines, withPrior, trace }: { lines: FilingSheetLine[]; with
     <>
       {lines.map((l) => (
         <Fragment key={l.key}>
-          <tr className={cn(l.total && 'bg-panel-2 font-medium', l.sub && 'text-[12.5px] text-ink-2')}>
+          <tr className={cn(l.total && 'bg-panel-2 font-medium', l.sub && 'text-[13px] text-ink-2')}>
             <td className={cn(tableClasses.td, l.sub && 'py-1 pl-7')}>
               {l.line && !l.sub ? <span className="text-ink-3">{l.line}. </span> : null}
               {l.label}
               {(l.working || l.note) && (
-                <div className="text-[11.5px] font-normal text-ink-3">
+                <div className="text-xs font-normal text-ink-3">
                   <PrivateText>{l.working ? `Worked out: ${l.working}.` : ''}</PrivateText> <PrivateText>{l.note}</PrivateText>
                 </div>
               )}

@@ -57,7 +57,7 @@ export function LinkLine({ importId, row, view, onChanged }: { importId: string;
         : `The ${view.transactionId ? 'transaction' : 'row'} it was linked to has gone: unlink it, or link it again.`;
   const details = view.kind === 'gone' ? '' : [view.date ? formatDate(view.date) : '', view.description ?? ''].filter(Boolean).join(' · ');
   return (
-    <div className="mt-1 flex flex-col gap-0.5 text-[11.5px] text-ink-3">
+    <div className="mt-1 flex flex-col gap-0.5 text-xs text-ink-3">
       <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5" title={`${why}${details ? `\n${details}` : ''}`}>
         <Badge tone={view.kind === 'gone' ? 'warn' : 'accent'} icon={<ArrowLeftRight className="size-3" />}>
           {label}
@@ -120,10 +120,10 @@ export function LinkDialog({ importId, row, onClose, onLinked }: { importId: str
                 <p className="mb-1.5 text-[12px] text-ink-3">{note}</p>
                 <ul className="divide-y divide-line rounded-lg border border-line">
                   {list.map((c) => (
-                    <li key={c.transactionId ?? `${c.importId}:${c.key}`} className="flex items-center gap-3 px-3 py-2 text-[12.5px]">
+                    <li key={c.transactionId ?? `${c.importId}:${c.key}`} className="flex items-center gap-3 px-3 py-2 text-[13px]">
                       <div className="min-w-0 flex-1">
                         <Other v={c} importId={importId} />
-                        <div className="text-[11.5px] text-ink-3">
+                        <div className="text-xs text-ink-3">
                           {c.days === 0 ? 'the same day' : `${c.days} day${c.days === 1 ? '' : 's'} apart`}
                           {c.kind === 'pending' && c.included === false && <span className="text-warn-ink"> · not ticked there</span>}
                         </div>

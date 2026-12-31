@@ -854,6 +854,61 @@ An account known from its opening (above) has data from then.
   - A balance with no exchange rate on *then* or today leaves it empty too, and the Overview names
     the currency.
 
+**Why the total changed** (`worthChange`, `analytics/worth-change.ts`; `GET /api/estate/change`). The change
+between the close of a day `since` and the close of `to`, told apart into parts that add up to it to the penny.
+The Overview shows it for each period above and for this month (since the close of the day before the 1st;
+`changePeriods`), and for today it counts live readings as the headline does.
+
+- It is worked out account by account over the included accounts, from the same balances the estate is. With V
+  the account's balance in its own currency, r its currency's rate (§2) and share() your part of a joint one:
+
+  share(V₁r₁) − share(V₀r₀) = Σ rows + Σ steps + growth + rates + joining or leaving
+
+  - **Rows** are those that move its balance on days in (since, to], on the day each counts from
+    (`ledgerDates`, `insideValuations`), at the rate for its own date. On a market account they are its
+    external flows.
+  - **Steps** (`steps`, ledger accounts): each balance less the one before it carried by the rows between.
+    A step the next balance takes back to the penny (a screenshot from before the day's rows posted) is left
+    out.
+- **The parts** (`WORTH_CHANGE_LABELS`). The first three are the month's (§18, "Worth split"), by the same rules
+  and names; its "rest" is told apart into the others:
+  - **Left over** (`saved`): income less spending (§14), on the accounts in the total.
+  - **Paid in from outside** (`fromOutside`): employer pension payments, tax relief and government bonuses.
+  - **Transfers that don't cancel out** (`transfers`): every other row, set against its other side: the rows of
+    its transfer group; else a row for the same amount within 10 days, one naming the other's account; for a row
+    marked as money with your company, its director's loan's movement. Two sides that come to nothing are not
+    shown. What is left says why: the other side is after or before the period, on an account that is not in the
+    total, newer than the other account's latest valuation, or not on record; or the two were at different
+    rates, owned in different shares, or not one amount.
+  - **Investments and other values** (`market`): a market account's change less its external flows, less what
+    your other accounts sent it with no row there (`unrecordedArrivals`, the month's rule too). Every value counts, with what
+    it rests on: valued on two days, estimated between two valuations, at published prices, or live. The month's
+    split counts only values that are the month's own, and leaves the others in its rest. One with no valuation
+    since the period began moves by nothing, and is listed with the day it was last valued.
+  - **Exchange rates** (`currency`): for a ledger account in another currency, its change in pounds less its rows
+    and steps, each at its own day's rate; for a market one, `attributeGain`'s (§12). An account in pounds that
+    holds funds priced in another currency has it in its value.
+  - **Interest added to loans** (`interest`): what a loan's documents state (`statedInterest`, **Gaps** above).
+  - **Accounts joining or leaving the total** (`coverage`): what an account held before the rows of its first day
+    of data, when that is after `since`; less what a closed account still held when it closed. Carried on by
+    another account (`continues`), the two cancel. An account opened with just what another sent it, to the
+    penny, is a transfer. Accounts with no data by `to`, or no exchange rate, are in neither total and are
+    listed at £0.
+  - **Not explained** (`unexplained`): the steps nothing accounts for, each with its account and the two balances
+    it is between. A step that comes to just what your other accounts sent it, with no row there, is a transfer.
+    One that undoes a row with a double within 3 days names both: possibly one payment imported twice. The pennies
+    left by rounding a joint account's rows are here too, said as such: they are no gap, so on their own they
+    raise no warning and count no account to check. The line shows at £0 too.
+- **Its days** (`period.label`) are those in (since, to]: with `since` the day before `to`, that one day. With both the
+  same day there are none, and days you choose are named for the close they stand at ("End of 30 Jun 2026"). The named
+  periods keep their own labels ("Since 2026/27 began", on 6 April too).
+- **An approximation, said as one:** a missing statement's step falls on the day of the later balance, so a period
+  that ends before it shows nothing unexplained yet.
+- When the estate is not known on `since` the Overview's change stays empty (above); this still adds up, with
+  the accounts that joined named.
+- Invariants (`tests/worth-change.test.ts`, property-based): the parts add up to the estate's own change; every
+  part to its items; no pence are left without a reason; and a balance out by *g* is unexplained by exactly *g*.
+
 **Incomplete stretches** (`incompleteStretches`, the estate chart): the days the estate is not
 known on, each with the accounts it leaves out. An included account with data leaves out the days
 from its opening date (or, with none, from always: it may have been open before) to the day before
@@ -1523,6 +1578,10 @@ employer's form set up to pay into a pension account of yours, checked against t
     summaries share one kind, so an imported Gift Aid figure dated within the named year **before**
     5 April is treated as one donation. On 5 April or outside the year the named year takes precedence.
     A date entered by hand or a date with no named year means a single day. A year alone covers the year.
+  - When matching Gift Aid imports, a receipt's day distinguishes equal gifts to the same
+    charity. A repeat of the same receipt is left unticked, and so is an equal one when either day
+    is unknown. This also applies when comparing pending uploads. A statement with a stated period still matches by period, regardless of
+    when it was issued.
   - Two single payments on the same day do not trigger a warning. Neither do lines for exactly the same
     days on one import, such as a car and medical cover on one P11D. A payment within a longer period,
     different periods sharing a day on one document, or overlapping statements from different imports
@@ -1854,6 +1913,10 @@ the penny too: $1,000 at 0.8 grown to $1,200 at 0.75 is £100, £160 of its own 
 
 - **Opening and closing balance:** opening + Σ settled rows = closing.
   A CSV balance labelled in another currency is excluded even if only one currency has transactions.
+  - **Card balances printed as amounts owed:** when only subtracting settled amounts reconciles
+    the printed balances, negate the opening, running and closing balances together. Payments
+    stay positive and purchases negative. A payment clearing the debt leaves zero. When adding
+    alone reconciles them, keep the signs, including any credit after an overpayment.
   - **An opening balance printed at the end of the first day** (`openingBeforeFirstDay`): some
     banks print "Balance on 01 October" after that day's rows. When the printed opening does not
     add up, opening − Σ the first day's settled rows does, and the running balance at the end of

@@ -158,7 +158,7 @@ function Row({ s, snippet }: { s: SessionSummary; snippet?: string | undefined }
             {s.role && <span className="text-ink-3"> · {ROLE_NAMES[s.role]}</span>}
           </span>
           <Facts s={s} />
-          {snippet && <span className="sensitive mt-1 block font-mono text-[11.5px] [overflow-wrap:anywhere] text-ink-3">{demoText(snippet)}</span>}
+          {snippet && <span className="sensitive mt-1 block font-mono text-xs [overflow-wrap:anywhere] text-ink-3">{demoText(snippet)}</span>}
         </span>
       </Link>
     </li>
@@ -249,7 +249,7 @@ function SessionList() {
             </Field>
           </div>
           {forId && (
-            <div className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-2.5 text-[12.5px] text-ink-2">
+            <div className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-2.5 text-[13px] text-ink-2">
               Only the sessions of <span className="font-mono">{forId}</span>
               <button type="button" className="text-accent hover:underline" onClick={() => setParams({}, { replace: true })}>
                 Show all
@@ -312,7 +312,7 @@ function Fold({ title, open: start = false, children, tone }: { title: ReactNode
   const [open, setOpen] = useState(start);
   return (
     <div>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={cn('flex items-center gap-1.5 text-left text-[12.5px] font-medium hover:underline', tone === 'bad' ? 'text-bad-ink' : 'text-ink-2')}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={cn('flex items-center gap-1.5 text-left text-[13px] font-medium hover:underline', tone === 'bad' ? 'text-bad-ink' : 'text-ink-2')}>
         {open ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}
         {title}
       </button>
@@ -364,7 +364,7 @@ function ContentBlock({ b, at }: { b: Ev; at: unknown }) {
             <Pre>{str(b.thinking)}</Pre>
           </Fold>
         ) : (
-          <span className="text-[12.5px] text-ink-3">It thought first; the engine did not return the text.</span>
+          <span className="text-[13px] text-ink-3">It thought first; the engine did not return the text.</span>
         )}
       </Step>
     );
@@ -416,7 +416,7 @@ function Event({ e }: { e: Ev }) {
       return (
         <Step label="Sent by the app" at={at}>
           <div className="flex flex-col gap-2">
-            <div className="text-[12.5px] text-ink-2">
+            <div className="text-[13px] text-ink-2">
               {typeof e.providerLabel === 'string' && e.providerLabel ? e.providerLabel : (ENGINE_NAMES[str(e.engine)] ?? str(e.engine))}
               {typeof e.destination === 'string' && e.destination ? ` (${e.destination})` : ''}, model {str(e.model)}
               {e.effort ? `, effort ${str(e.effort)}` : ''}; tools: {Array.isArray(e.tools) && e.tools.length ? e.tools.join(', ') : 'none'}
@@ -451,7 +451,7 @@ function Event({ e }: { e: Ev }) {
     case 'model.init':
       return (
         <Step label="Started" at={at} tone="muted">
-          <span className="text-[12.5px] text-ink-2">
+          <span className="text-[13px] text-ink-2">
             {e.model ? `Model ${str(e.model)}` : 'Session started'}
             {e.agentVersion ? ` · agent ${str(e.agentVersion)}` : ''}
             {Array.isArray(e.tools) ? `; tools ${e.tools.length ? e.tools.join(', ') : 'none'}` : ''}
@@ -471,7 +471,7 @@ function Event({ e }: { e: Ev }) {
       return (
         <Step label={`Tool call: ${str(e.name)}`} at={at} tone="accent">
           <div className="flex flex-col gap-1">
-            {typeof e.title === 'string' && e.title && <span className="text-[12.5px] text-ink-2">{e.title}</span>}
+            {typeof e.title === 'string' && e.title && <span className="text-[13px] text-ink-2">{e.title}</span>}
             {e.input !== undefined && <Pre>{json(e.input)}</Pre>}
           </div>
         </Step>
@@ -487,7 +487,7 @@ function Event({ e }: { e: Ev }) {
     case 'model.permission':
       return (
         <Step label={`Permission: ${str(e.decision)}`} at={at} tone={e.decision === 'deny' ? 'bad' : 'muted'}>
-          <div className="text-[12.5px] text-ink-2">
+          <div className="text-[13px] text-ink-2">
             <span className="font-mono">{str(e.tool)}</span> — <Said>{str(e.reason)}</Said>
           </div>
         </Step>
@@ -496,7 +496,7 @@ function Event({ e }: { e: Ev }) {
       if (e.subtype === 'init')
         return (
           <Step label="Started" at={at} tone="muted">
-            <span className="text-[12.5px] text-ink-2">
+            <span className="text-[13px] text-ink-2">
               {e.model ? `Model ${str(e.model)}` : 'Session started'}
               {Array.isArray(e.tools) ? `; tools ${e.tools.length ? e.tools.join(', ') : 'none'}` : ''}
               {e.permissionMode ? `; permissions ${str(e.permissionMode)}` : ''}
@@ -548,7 +548,7 @@ function Event({ e }: { e: Ev }) {
       return (
         <Step label={e.subtype === 'success' ? 'Finished' : `Ended: ${str(e.subtype ?? 'error')}`} at={at} tone={e.subtype === 'success' ? 'accent' : 'bad'}>
           <div className="flex flex-col gap-2">
-            <span className="text-[12.5px] text-ink-2">
+            <span className="text-[13px] text-ink-2">
               {[typeof e.num_turns === 'number' ? plural(e.num_turns, 'turn') : '', typeof e.duration_ms === 'number' ? duration(e.duration_ms) : '', typeof e.total_cost_usd === 'number' ? cost(e.total_cost_usd) : '', e.stop_reason ? `stopped: ${str(e.stop_reason)}` : ''].filter(Boolean).join(' · ')}
             </span>
             {e.structured_output !== undefined && (
@@ -595,10 +595,10 @@ function Event({ e }: { e: Ev }) {
         <Step label="Applied" at={at} tone="accent">
           <div className="flex flex-col gap-1 text-ink-2">
             <span>{str(e.summary)}</span>
-            {Array.isArray(e.written) && e.written.length > 0 && <span className="text-[12.5px]">Written: {(e.written as Ev[]).map((w) => `${str(w.type)} ${str(w.id)}`).join(', ')}</span>}
+            {Array.isArray(e.written) && e.written.length > 0 && <span className="text-[13px]">Written: {(e.written as Ev[]).map((w) => `${str(w.type)} ${str(w.id)}`).join(', ')}</span>}
             {Array.isArray(e.proposals) &&
               (e.proposals as Ev[]).map((p) => (
-                <Link key={str(p.id)} to={`/proposals/${str(p.id)}`} className="text-[12.5px] text-accent hover:underline">
+                <Link key={str(p.id)} to={`/proposals/${str(p.id)}`} className="text-[13px] text-accent hover:underline">
                   Proposal: {str(p.title)}
                 </Link>
               ))}
@@ -623,7 +623,7 @@ function Event({ e }: { e: Ev }) {
               <Said>{[str(e.why), e.summary ? `→ ${str(e.summary)} (computed by the app)` : '', e.error ? `→ failed: ${str(e.error)}` : ''].filter(Boolean).join(' ')}</Said>
             </span>
             {typeof e.href === 'string' && (
-              <Link to={e.href} className="text-[12.5px] text-accent hover:underline">
+              <Link to={e.href} className="text-[13px] text-accent hover:underline">
                 See it in the app
               </Link>
             )}
@@ -766,7 +766,7 @@ function Transcript({ d, events, error }: { d: SessionDetail; events: Ev[]; erro
         ))}
       </ol>
       {d.session.status === 'running' && (
-        <div className="flex items-center gap-2 border-t border-line px-5 py-3 text-[12.5px] text-ink-3">
+        <div className="flex items-center gap-2 border-t border-line px-5 py-3 text-[13px] text-ink-3">
           <StatusBadge status="pending">Running</StatusBadge> New events appear here as they arrive.
         </div>
       )}
@@ -957,8 +957,8 @@ function SessionView({ d }: { d: SessionDetail }) {
           <Card title="Its requests" description="From the token use log: every request it made to the app, refused ones included." padded={false}>
             <ul>
               {d.requests.map((u, i) => (
-                <li key={i} className="flex flex-wrap items-baseline gap-x-3 border-t border-line px-5 py-2 text-[12.5px]">
-                  <span className="font-mono text-[11.5px] text-ink-3">{u.at.slice(11, 19)}</span>
+                <li key={i} className="flex flex-wrap items-baseline gap-x-3 border-t border-line px-5 py-2 text-[13px]">
+                  <span className="font-mono text-xs text-ink-3">{u.at.slice(11, 19)}</span>
                   <span className="sensitive font-mono break-all">
                     {u.method} {u.path}
                     {u.query ?? ''}
@@ -974,7 +974,7 @@ function SessionView({ d }: { d: SessionDetail }) {
           <Card title="Its input files" description={r.inputs.removed ? `Deleted on ${r.inputs.removed.at.slice(0, 10)}, with its transcript.` : 'The files it was given to read, as they were, kept gzipped beside its transcript and deleted with it.'} padded={false}>
             <ul>
               {r.inputs.files.map((f) => (
-                <li key={f.name} className="flex flex-wrap items-baseline gap-x-3 border-t border-line px-5 py-2 text-[12.5px]">
+                <li key={f.name} className="flex flex-wrap items-baseline gap-x-3 border-t border-line px-5 py-2 text-[13px]">
                   <span className="min-w-0 font-mono break-all">{f.name}</span>
                   <span className="text-ink-3">{fileSize(f.bytes)}</span>
                   {!r.inputs!.removed && (
@@ -990,7 +990,7 @@ function SessionView({ d }: { d: SessionDetail }) {
                 </li>
               ))}
               {r.inputs.skipped?.map((f) => (
-                <li key={f.name} className="border-t border-line px-5 py-2 text-[12.5px] text-ink-3">
+                <li key={f.name} className="border-t border-line px-5 py-2 text-[13px] text-ink-3">
                   <span className="font-mono break-all">{f.name}</span> ({fileSize(f.bytes)}): not kept, over the size cap
                 </li>
               ))}
@@ -1002,7 +1002,7 @@ function SessionView({ d }: { d: SessionDetail }) {
           title="In the audit log"
           description={s.source === 'token' ? 'What its requests did, in this stretch of activity.' : `This session’s own rows, and those of its ${PARENT_WORD(s)}. Open one to see it in Settings → Audit log.`}
           actions={
-            <Link to={`/settings?audit=${encodeURIComponent(s.source === 'recorded' ? s.id : (s.jobId ?? s.importId ?? s.receiptId ?? s.conversationId ?? s.tokenId ?? s.id))}#audit`} className="text-[12.5px] text-accent hover:underline">
+            <Link to={`/settings?audit=${encodeURIComponent(s.source === 'recorded' ? s.id : (s.jobId ?? s.importId ?? s.receiptId ?? s.conversationId ?? s.tokenId ?? s.id))}#audit`} className="text-[13px] text-accent hover:underline">
               Search the audit log
             </Link>
           }

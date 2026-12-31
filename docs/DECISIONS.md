@@ -4450,3 +4450,37 @@ found five faults, now put right:
 Two things stay as they were. An OFX file with no transactions gives its balance but does not count its days as
 covered. An SA302 with a relief taken off the tax (Foreign Tax Credit Relief) goes to a model, as its sums are not
 ones the rule knows.
+
+## 2026-12-31: Why the total changed, on the Overview
+
+The Overview gave the change over a period and nothing on what made it. A card under the estate now tells it apart
+into lines that add up to it to the penny, each opening on its accounts and their payments
+([FORMULAS.md](FORMULAS.md) §9, "Why the total changed").
+
+- **Worked out from the balances, account by account**, not by taking cash flow from the total and calling the rest
+  growth. Each penny has an account and a reason, so what is unexplained is a figure of its own, never what is left
+  over. If the parts ever failed to add up, the difference would be shown as not placed.
+- **"Not explained" shows at £0 too.** A line that appears only when something is wrong says nothing when it is absent.
+- **Left over, from outside and market keep the month in review's names and rules.** The month's "rest" is told apart
+  here. The month's split is unchanged, so reviews already written still read the same. The one difference is a value
+  that is not the period's own: the month leaves it in the rest, and here it counts as the investment's, marked as an
+  estimate.
+- **A table, not a waterfall chart.** Beside a total of hundreds of thousands the steps would be slivers, and the
+  lines are the figures themselves.
+- **A step in a balance is never spread over the days of a missing statement.** Which day it belongs to is not known, so
+  it falls on the balance that shows it.
+- **Pennies from rounding raise no warning.** Half of a joint account's rows and half of its balance round apart by a
+  penny in many months with nothing missing. A warning then would teach you to pass over the real ones. The pennies
+  stay in "Not explained", with their account and reason, so the lines still add up.
+- **Figures on screen stay when a refresh fails**, here and in the Overview summary, with a line that says so and a way to
+  try again. An error takes their place only when there are none to show.
+
+## 2026-12-31: A lone minus in a money out or money in column is asked about
+
+- **One amount alone in its column, with a minus, holds the import** when no balance shows which way it went. It is still
+  read as the file's usual sign, as before: with nothing else in the column, a guess the other way is no better founded.
+  Two or more, all with a minus, are not asked about, as some banks print every payment out that way.
+- **A line of the opening balance settles the first payment after it**, in a file of one account. Lines of a balance stay
+  out of the payments' own order and checks: among them, an empty or closing line could turn a reversal round unsaid.
+- **The reader and the column form's preview share one rule** (`src/shared/csv-sides.ts`, with `order.ts` beside it), so
+  they give the same signs for the same rows. The preview has only the file's first rows, so the reader has the last word.

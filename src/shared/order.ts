@@ -1,7 +1,7 @@
 // Which way round a file lists its rows. Many banks export newest first, and a file of one day's
 // rows has no dates to say so: its running balances do (docs/INGESTION.md, "Deterministic formats").
 
-import { toMinor } from '../../shared/money';
+import { toMinor } from './money';
 
 /** What a row says of its place in the account: its day, its amount and the balance after it. */
 export interface Placed {
@@ -36,12 +36,17 @@ const fitsAsOwed = (held: ReturnType<typeof follow>, owed: ReturnType<typeof fol
 /**
  * How well the rows' balances follow from their amounts, put in the order that fits best: how many do not, and
  * whether they are read the way an account of its kind lists them (as held, or as owed on a debt). Tells
- * readings of one file's amounts apart (./csv.ts, `sidesPrinted`).
+ * readings of one file's amounts apart (./csv-sides.ts, `sidesPrinted`). `opening`: the balance before the first
+ * of them. Equal payments on one day follow from each other either way round, so it has its say in their order,
+ * as money held and as money owed each.
  */
-export function balancesFit(rows: readonly Placed[], owes = false): { broken: number; usual: boolean } {
-  const ordered = oldestFirst(rows, (r) => r, owes);
-  const sense = balanceSense(ordered, owes);
-  return { broken: follow(ordered, sense).broken, usual: sense === (owes ? -1 : 1) };
+export function balancesFit(rows: readonly Placed[], owes = false, opening?: number): { broken: number; usual: boolean } {
+  if (!rows.length) return { broken: 0, usual: true };
+  const start: Placed[] = opening === undefined ? [] : [{ date: '', amount: 0, balanceAfter: opening }];
+  const fit = (sense: BalanceSense) => follow([...start, ...inOrder(rows, sense, start[0]).map((i) => rows[i]!)], sense);
+  const [held, owed] = [fit(1), fit(-1)];
+  const asOwed = fitsAsOwed(held, owed, owes);
+  return { broken: (asOwed ? owed : held).broken, usual: asOwed === owes };
 }
 
 /** What the balances of rows in order (oldest first) are of. `owes`: they are a card's or a loan's, which settles it when they fit both ways. */
@@ -66,7 +71,8 @@ export function oldestFirst<T>(rows: readonly T[], placeOf: (row: T) => Placed, 
   return (fitsAsOwed(follow(placed(held), 1), follow(placed(owed), -1), owes) ? owed : held).map((i) => rows[i]!);
 }
 
-function inOrder(at: readonly Placed[], sense: BalanceSense): number[] {
+/** `start`: what comes before the first row, when it is known. */
+function inOrder(at: readonly Placed[], sense: BalanceSense, start?: Placed): number[] {
   const newestFirst = at[0]!.date > at.at(-1)!.date;
   const listed = at.map((_, i) => i);
   if (newestFirst) listed.reverse();
@@ -76,7 +82,7 @@ function inOrder(at: readonly Placed[], sense: BalanceSense): number[] {
     let j = i;
     while (j < listed.length && at[listed[j]!]!.date === day) j++;
     const run = listed.slice(i, j);
-    out.push(...(run.length > 1 && dayRunsBackwards(run.map((k) => at[k]!), out.length ? at[out.at(-1)!] : undefined, sense) ? run.reverse() : run));
+    out.push(...(run.length > 1 && dayRunsBackwards(run.map((k) => at[k]!), out.length ? at[out.at(-1)!] : start, sense) ? run.reverse() : run));
     i = j;
   }
   return out;
