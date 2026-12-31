@@ -221,7 +221,7 @@ export function ct600Boxes(v: CtComputationView, company: Pick<Company, 'name' |
   set('470', 0, 'None: the reliefs in terms of tax (community investment, double taxation, advance Corporation Tax) are not worked out here.');
   set('475', v.tax.chargeable, 'Box 440 minus box 470.');
   const s455 = v.s455?.tax ?? 0;
-  set('480', v.s455 ? s455 : null, v.s455 ? `Tax on loans to participators (CTA 2010 s455), as box A80 of the CT600A would give it: what you were lent in the period and still owed at its end, at the rate for each part's tax year, less relief for repayments by ${formatDate(v.s455.due)} (s458)${v.s455.provisional ? ', so far' : ''}. Check it on your CT600A.` : 'None: nothing lent to you in the period was owed at its end (CTA 2010 s455).');
+  set('480', v.s455 ? s455 : null, v.s455 ? `Tax on loans to participators (CTA 2010 s455), as box A80 of the CT600A would give it: what you were lent in the period that counts as still owed at its end, at the rate for each part's tax year, less relief for repayments by ${formatDate(v.s455.due)} (s458)${v.s455.provisional ? ', so far' : ''}${v.s455.reborrowed ? ', leaving out those matched with money borrowed again within 30 days (s464ZA)' : ''}. Check it on your CT600A.` : 'None: nothing lent to you in the period counts as owed at its end (CTA 2010 s455).');
   set('510', v.tax.chargeable + s455, 'Box 475 plus box 480 (the rest not used here).');
   set('515', 0, 'None: a company’s bank interest is paid gross.');
   set('525', v.tax.chargeable + s455, 'Box 510 minus box 515.');

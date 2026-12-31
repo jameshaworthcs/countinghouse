@@ -20,7 +20,8 @@ import { LEDGER_CODES, ledgerCode, ledgerName } from '../../shared/ledger';
 import { apportion, fromMinor, mulDivRound, toMinor } from '../../shared/money';
 import { costOn, coverParts } from '../../shared/period-end';
 import type { Company } from '../../shared/schema';
-import { AIA_LIMITS, ct600Due, s455Rate, ctPaymentDue, ctRatesFor, financialYearOf, FIRST_YEAR_ALLOWANCES, FLEXIBLE_LOSSES_FROM, LOSS_DEDUCTIONS_ALLOWANCE, PRE_TRADING_YEARS, ruleOn, SMALL_POOLS_LIMIT, WDA_RATES } from '../../shared/uk';
+import { matchLoans, thirtyDaysFrom, type Loan, type LoanMove } from '../../shared/participator-loans';
+import { AIA_LIMITS, ct600Due, S455_DUE_MONTHS, S455_REBORROWING, s455Rate, ctPaymentDue, ctRatesFor, financialYearOf, FIRST_YEAR_ALLOWANCES, FLEXIBLE_LOSSES_FROM, LOSS_DEDUCTIONS_ALLOWANCE, PRE_TRADING_YEARS, ruleOn, SMALL_POOLS_LIMIT, WDA_RATES } from '../../shared/uk';
 import type { BalanceEngine } from './balances';
 import { companyLedger, openingJournalIds, type Ledger, type LedgerSource } from './ledger';
 import { accountsPeriods, periodAccounts } from './period-accounts';
@@ -47,6 +48,17 @@ const DISALLOWED_WHY: Record<string, string> = {
 const CAPITAL_WHY: Record<string, string> = {
   'small-equipment': 'Equipment is capital whatever the accounts call it (CTA 2009 s53): it takes capital allowances instead (below).',
   disposals: 'A profit or loss on disposing of a fixed asset is capital (CTA 2009 s53): its disposal value goes to capital allowances instead (below).',
+};
+
+/**
+ * How much of what a journal credits to the director's loan is taxed as your income (CTM61642: a dividend, or
+ * pay), from its totals by code. Pay is what is left of it after the PAYE the journal takes off, less the
+ * employer's own National Insurance in that PAYE. PAYE you paid for the company is no income of yours.
+ */
+const taxedCredit = (by: ReadonlyMap<string, number>): number => {
+  const of = (code: string) => by.get(code) ?? 0;
+  const deducted = Math.max(0, -of('paye') - Math.max(0, of('employer-ni')));
+  return Math.max(0, of('dividends')) + Math.max(0, of('directors-salaries') + of('net-wages') - deducted);
 };
 
 /** The key the pre-trading expenditure released on the trade's first day is shared out under, beside the codes. */
@@ -273,6 +285,7 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
     relieved: new Map(),
   };
 
+  let lent: ReturnType<typeof directorsLoans> | undefined;
   const views: CtComputationView[] = [];
   const rows: CtPeriodRow[] = [];
   let prevEnd: ISODate | undefined;
@@ -523,7 +536,9 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
 
     // ── What else to know ──
     const s455 = s455Of(c);
-    if (s455) notes.push({ level: 'warn', text: `At the period’s end you owed the company ${money(s455.owedAtEnd)} on your director’s loan, ${money(s455.outstanding)} of it lent in this period: tax under CTA 2010 s455 of ${money(s455.charge)} is due on that (at the rate for the tax year each part was lent), less relief for what is repaid by ${formatDate(s455.due)} (s458): ${money(s455.relief)} repaid so far, so ${money(s455.tax)}${s455.provisional ? ', so far' : ''}. It goes in box 480 (from the CT600A, which the return needs while a loan to a participator is outstanding at the period’s end) and is paid with the Corporation Tax. Matching repayments to loans oldest first; the rules on borrowing again (s464C, s464ZA) are not worked out.` });
+    if (s455) notes.push({ level: 'warn', text: `At the period’s end you owed the company ${money(s455.owedAtEnd)} on your director’s loan, ${s455.outstanding > s455.owedAtEnd ? `but ${money(s455.outstanding)} lent in this period counts as still owed then` : `${money(s455.outstanding)} of it lent in this period`}: tax under CTA 2010 s455 of ${money(s455.charge)} is due on that (at the rate for the tax year each part was lent), less relief for what is repaid by ${formatDate(s455.due)} (s458): ${money(s455.relief)} repaid so far, so ${money(s455.tax)}${s455.provisional ? ', so far' : ''}. It goes in box 480 (from the CT600A, which the return needs while a loan to a participator is outstanding at the period’s end) and is paid with the Corporation Tax. Repayments are matched to loans oldest first${s455.reborrowed ? `, but for ${money(s455.reborrowed)} of them: you borrowed as much in a later period within the same 30 days, so they count against that borrowing and not this period’s loan (s464ZA(1)). If the return for this period is already filed, tell HMRC within 3 months of finding that out (s464ZB)` : ''}.` });
+    const arranged = arrangementsNote(c);
+    if (arranged) notes.push(arranged);
     if (phase === 'trading' && lines.some((l) => l.treatment === 'loan-relationship')) notes.push({ level: 'info', text: 'Interest paid is taken as a trading loan relationship debit, a deduction from the trading profit (CTA 2009 s297): if the borrowing was not for the trade, it is non-trading (s301) instead.' });
     // Prior-period adjustments: out of the period they are made in, and to be taken to the one they correct.
     const adjusted = (test: (p: LedgerPosting) => boolean) => ledger.postings.filter((p) => p.adjusts && treatmentOf(p.ledger) !== undefined && test(p)).reduce((x, p) => x + profitOf(p), 0);
@@ -744,56 +759,87 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
   }
 
   /**
-   * Tax on loans to participators for a period (CTA 2010 s455; CT600A): the director's loan's postings in
-   * date order, a debit balance (you owe the company) made up of the loans that took it there, each with
-   * its day, a credit repaying them oldest first. What was lent in the period and still owed at its end
-   * is charged at the rate for the tax year each part was lent (`s455Rate`); repayments after the end, by
-   * today and before relief runs out 9 months after it (s458), relieve it. Undefined when nothing lent in
-   * the period was owed at its end.
+   * The director's loan as loans to you and what repaid each (`matchLoans`, with s464ZA(1)), by today.
+   * Opening balances belong before the first advance, even on a journal dated on the first day.
    */
-  function s455Of(c: CtPeriod): NonNullable<CtComputationView['s455']> | undefined {
-    // Opening balances belong before the first advance, even on a journal dated on the first day.
-    const postings = ledger.postings
+  function directorsLoans(): ReturnType<typeof matchLoans> {
+    // What each journal puts to a dividend or to pay: a credit to the loan in the same journal is that income, never cash back (s464ZA(6)).
+    const journals = new Map<string, Map<string, number>>();
+    for (const p of ledger.postings) {
+      if (p.source.kind !== 'journal') continue;
+      const by = journals.get(p.source.id) ?? journals.set(p.source.id, new Map()).get(p.source.id)!;
+      by.set(p.ledger, (by.get(p.ledger) ?? 0) + p.amount);
+    }
+    const income = new Map([...journals].map(([id, by]) => [id, taxedCredit(by)]));
+    const moves = ledger.postings
       .filter((p) => p.ledger === 'directors-loan')
       .map((p) => (p.source.kind === 'journal' && opening.has(p.source.id) && p.date >= first ? { ...p, date: addDays(first, -1) } : p))
-      .sort((a, b) => a.date.localeCompare(b.date) || b.amount - a.amount);
-    const lots: { date: ISODate; amount: number; repaid: number }[] = [];
-    let balance = 0;
-    const cutoff = monthsAfter(c.end, 9);
-    const until = today < cutoff ? today : cutoff;
-    type Lot = (typeof lots)[number];
-    let atEnd: { owed: number; inPeriod: { lot: Lot; amount: number }[] } | undefined;
-    const owedFromPeriod = () => lots.filter((l) => l.date >= c.start && l.date <= c.end && l.amount > l.repaid).map((l) => ({ lot: l, amount: l.amount - l.repaid }));
-    for (const p of postings) {
-      if (p.date > until) break;
-      if (p.date > c.end && !atEnd) atEnd = { owed: Math.max(0, balance), inPeriod: owedFromPeriod() };
-      const before = balance;
-      balance += p.amount;
-      if (p.amount > 0) {
-        const lent = Math.max(0, balance) - Math.max(0, before);
-        // A loan made after the period's end is not relieved by a later repayment of it here: only earlier lots are.
-        if (lent) lots.push({ date: p.date, amount: lent, repaid: 0 });
-      } else {
-        let back = Math.max(0, before) - Math.max(0, balance);
-        for (const l of lots) {
-          const take = Math.min(back, l.amount - l.repaid);
-          l.repaid += take;
-          back -= take;
-          if (!back) break;
-        }
-      }
-    }
-    atEnd ??= { owed: Math.max(0, balance), inPeriod: owedFromPeriod() };
-    const outstanding = atEnd.inPeriod.reduce((x, l) => x + l.amount, 0);
+      .filter((p) => p.date <= today)
+      .sort((a, b) => a.date.localeCompare(b.date) || b.amount - a.amount)
+      .flatMap((p): LoanMove[] => {
+        const taxed = p.source.kind === 'journal' && p.amount < 0 ? Math.min(-p.amount, income.get(p.source.id) ?? 0) : 0;
+        if (!taxed) return [{ date: p.date, amount: p.amount }];
+        income.set(p.source.id, income.get(p.source.id)! - taxed);
+        return [{ date: p.date, amount: -taxed, taxed: true }, ...(p.amount + taxed ? [{ date: p.date, amount: p.amount + taxed }] : [])];
+      });
+    return matchLoans(moves, periods.map((x) => x.start));
+  }
+
+  /**
+   * Tax on loans to participators for a period (CTA 2010 s455; CT600A): what was lent in the period and
+   * still owed at its end is charged at the rate for the tax year each part was lent (`s455Rate`);
+   * repayments after the end, by today and before relief runs out 9 months after it (s458), relieve it.
+   * What a repayment paid is `matchLoans`': one set against money borrowed again (s464ZA(1)) leaves the
+   * period's loan owed, though the balance was nothing at its end, or within the 9 months. Undefined when
+   * nothing lent in the period counts as owed at its end.
+   */
+  function s455Of(c: CtPeriod): NonNullable<CtComputationView['s455']> | undefined {
+    const { loans, repayments } = (lent ??= directorsLoans());
+    const cutoff = monthsAfter(c.end, S455_DUE_MONTHS);
+    const mine = loans.filter((l) => l.date >= c.start && l.date <= c.end);
+    const repaidIn = (l: Loan, from: ISODate, to: ISODate) => l.repaid.reduce((x, r) => (r.date > from && r.date <= to ? x + r.amount : x), 0);
+    const parts = mine.map((l) => ({ date: l.date, amount: l.amount - repaidIn(l, '', c.end), rate: s455Rate(l.date), repaid: repaidIn(l, c.end, cutoff), relieved: l.repaid.filter((r) => !r.matched && !repayments[r.by]!.taxed && r.date > c.end && r.date <= cutoff) })).filter((l) => l.amount > 0);
+    const outstanding = parts.reduce((x, l) => x + l.amount, 0);
     if (!outstanding) return undefined;
-    const parts = atEnd.inPeriod.map((l) => ({ date: l.lot.date, amount: l.amount, rate: s455Rate(l.lot.date) }));
     const tax = (amount: number, rate: number) => mulDivRound(amount, Math.round(rate * 10_000), 10_000);
     const charge = parts.reduce((x, l) => x + tax(l.amount, l.rate), 0);
-    // What is still owed now of each part lent in the period, after repayments since the end.
-    const still = atEnd.inPeriod.map((l) => Math.min(l.amount, l.lot.amount - l.lot.repaid));
-    const relief = parts.reduce((x, l, i) => x + (l.amount - still[i]!), 0);
-    const reliefTax = parts.reduce((x, l, i) => x + tax(l.amount - still[i]!, l.rate), 0);
-    return { owedAtEnd: atEnd.owed, outstanding, charge, relief, reliefTax, tax: charge - reliefTax, due: cutoff, provisional: today <= cutoff, parts };
+    const reliefTax = parts.reduce((x, l) => x + tax(l.repaid, l.rate), 0);
+    const [mineIn] = new Set(mine.map((l) => l.period));
+    return {
+      owedAtEnd: Math.max(0, loans.reduce((x, l) => (l.date <= c.end ? x + l.amount : x), 0) - repayments.reduce((x, r) => (r.date <= c.end ? x + r.amount : x), 0)),
+      outstanding,
+      charge,
+      relief: parts.reduce((x, l) => x + l.repaid, 0),
+      reliefTax,
+      tax: charge - reliefTax,
+      due: cutoff,
+      // Borrowing again by the 30th day, the repayment's own the first, can still take its relief away, past the 9 months too.
+      provisional: today <= cutoff || parts.some((l) => l.relieved.some((r) => today <= thirtyDaysFrom(r.date))),
+      parts: parts.map(({ date, amount, rate }) => ({ date, amount, rate })),
+      reborrowed: repayments.reduce((x, r) => (r.date <= cutoff ? x + r.taken.reduce((y, t) => (t.period === mineIn ? y + t.amount : y), 0) : x), 0),
+    };
+  }
+
+  /**
+   * The rule the books cannot settle: a repayment made while £15,000 or more was owed, with arrangements
+   * then to borrow £5,000 or more again, repays the new borrowing and not the period's loan, however long
+   * after it comes (s464ZA(3)). Said where such a repayment of the period's loans counts in its tax: when
+   * enough has been borrowed since in a later period, and otherwise that it would.
+   */
+  function arrangementsNote(c: CtPeriod): CtNote | undefined {
+    const { loans, repayments } = (lent ??= directorsLoans());
+    const cutoff = monthsAfter(c.end, S455_DUE_MONTHS);
+    const mine = loans.filter((l) => l.date >= c.start && l.date <= c.end);
+    const counted = mine.flatMap((l) => l.repaid.filter((r) => !r.matched && r.date <= cutoff).map((r) => repayments[r.by]!)).filter((r) => !r.taxed && r.date >= S455_REBORROWING.from && r.owedBefore >= toMinor(S455_REBORROWING.owedWithArrangements));
+    if (!counted.length) return undefined;
+    const earliest = counted.reduce((d, r) => (r.date < d ? r.date : d), counted[0]!.date);
+    const since = loans.filter((l) => l.date > c.end && l.date >= earliest).map((l) => ({ date: l.date, amount: l.amount - l.repaid.reduce((x, r) => (r.matched ? x + r.amount : x), 0) })).filter((l) => l.amount > 0);
+    const again = since.reduce((x, l) => x + l.amount, 0);
+    const limit = S455_REBORROWING;
+    const rule = `You repaid some of this period’s director’s loan on ${formatDate(earliest)}${counted.some((r) => r.date !== earliest) ? ' and later' : ''}, when you owed the company ${money(toMinor(limit.owedWithArrangements))} or more.`;
+    if (again >= toMinor(limit.repaid)) return { level: 'warn', text: `${rule} You have borrowed ${money(again)} since, from ${formatDate(since[0]!.date)}, that no repayment is matched with. If borrowing again was already arranged when you repaid, however long after it came, the repayment counts against the new borrowing and not this period’s loan, and more tax is due under s455 (CTA 2010 s464ZA(3)). The books cannot show what was arranged, so this is not worked out: check it.` };
+    // Not worth saying of a loan paid back within its period: only where relief rests on it.
+    return counted.some((r) => r.date > c.end) ? { level: 'info', text: `${rule} If you had already arranged to borrow ${money(toMinor(limit.repaid))} or more again, that repayment will count against the new borrowing when it comes, and the relief for it is lost (CTA 2010 s464ZA(3)). The books cannot show what was arranged.` } : undefined;
   }
 
   // The period to work on next: the earliest ended in the books with no CT600 recorded (not one settled

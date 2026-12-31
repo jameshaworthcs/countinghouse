@@ -2901,9 +2901,12 @@ export interface CtComputationView {
    * Tax on loans to participators (CTA 2010 s455), when you owed the company at the period's end on loans
    * it made you in the period (pence): owed at the end, the part lent in the period, the tax on it at the
    * rate for each part's day, what has been repaid since (by today, before relief runs out) and the
-   * relief for it (s458), and so the tax (box 480). Provisional until 9 months after the period ends.
+   * relief for it (s458), and so the tax (box 480). `reborrowed`: repayments of the period's loans set
+   * against what you borrowed again within 30 days, so not counted as repaying them (s464ZA(1)): the loans
+   * then count as owed at the end though `owedAtEnd`, the books' balance, is less. Provisional until 9
+   * months after the period ends, and while borrowing again could still undo a repayment's relief.
    */
-  s455?: { owedAtEnd: number; outstanding: number; charge: number; relief: number; reliefTax: number; tax: number; due: string; provisional: boolean; parts: { date: string; amount: number; rate: number }[] };
+  s455?: { owedAtEnd: number; outstanding: number; charge: number; relief: number; reliefTax: number; tax: number; due: string; provisional: boolean; parts: { date: string; amount: number; rate: number }[]; reborrowed: number };
   boxes: Ct600BoxView[];
   checks: CtCheck[];
   notes: CtNote[];

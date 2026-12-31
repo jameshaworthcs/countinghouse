@@ -236,6 +236,58 @@ describe('a cost that is not known is never nothing', () => {
     expect(gains(match([...history[0]], [...history[1]], { doubts, openings: [{ date: '2025-06-11', units: toUnits(200), costMinor: 90_000, whole: true }] }))).toEqual([20, null, 155]);
   });
 
+  describe('a split of no known ratio, between a sale and what was bought back', () => {
+    const problem = { code: 'split-ratio' as const, effect: 'unknown' as const, text: 'Split, at no ratio given.' };
+    const doubts = [{ date: '2025-01-17', problem }];
+    // 1,000 at £2 each; 200 sold on 3 January and 400 on 6 January; 200 bought back for £540 after the split.
+    const [buys, sales] = [[buy('2024-06-03', 1000, 2000), buy('2025-01-22', 200, 540)], [sell('2025-01-03', 200, 380), sell('2025-01-06', 400, 730)]];
+
+    it('leaves the later sales not known, as the ratio settles how many were bought back for each', () => {
+      // One for ten, the 200 are 2,000 of the old: enough for both sales, and the second is a gain. One for one, they are all the first's.
+      expect(gains(match(buys, sales, { splits: [{ date: '2025-01-17', to: 1n, from: 10n }] }))).toEqual([326, 622]);
+      expect(gains(match(buys, sales, { splits: [{ date: '2025-01-17', to: 1n, from: 1n }] }))).toEqual([-160, -70]);
+      const m = match(buys, sales, { doubts });
+      expect(gains(m)).toEqual([null, null]);
+      expect(codes(m)).toEqual([[['split-ratio', 'unknown']], [['split-ratio', 'unknown']]]);
+    });
+
+    it('leaves what shares given to a spouse cost not known either', () => {
+      const m = match(buys, [sales[0]!, { ...sales[1]!, grossMinor: 0, noGain: true }], { doubts });
+      expect(m.transfers.map((t) => [t.costMinor, t.problems.map((p) => p.effect)])).toEqual([[null, ['unknown']]]);
+    });
+
+    it('leaves a sale from the pool between the two not known: what is left there is not', () => {
+      const m = match([...buys, buy('2025-01-10', 100, 900)], [sell('2025-01-03', 300, 700), sell('2025-01-12', 100, 400)], { doubts });
+      expect(gains(m)).toEqual([null, null]);
+    });
+
+    it('is to check past a whole holding given before the shares were bought back, and settled by one given after', () => {
+      const later = sell('2025-06-02', 100, 900);
+      const said = (date: string) => match(buys, [...sales, later], { doubts, openings: [{ date, units: toUnits(400), costMinor: 80_000, whole: true }] });
+      const before = said('2025-01-18');
+      expect(gains(before).slice(0, 2)).toEqual([null, null]);
+      expect(gains(before)[2]).not.toBeNull();
+      expect(codes(before)[2]).toEqual([['split-ratio', 'check']]);
+      expect(before.disposals[2]!.problems[0]!.text).toMatch(/whole holding since.*as if the units had not changed/);
+      const after = said('2025-01-23');
+      expect([gains(after)[2], codes(after)[2]]).toEqual([700, []]);
+    });
+
+    it('leaves not known, in the pool’s history, what is added back to a whole holding given before it', () => {
+      const openings = [{ date: '2025-01-10', units: toUnits(800), costMinor: 160_000, whole: true }];
+      const added = (rest: Partial<CgtHistory>) => match([buys[0]!, buy('2025-01-22', 200, 540)], [sales[0]!], { openings, ...rest }).pool.changes.filter((c) => c.kind === 'opening').map((c) => [fromUnits(c.units), c.costMinor, c.after.costMinor]);
+      // Ten for one, the 200 bought back are 20 of those sold.
+      expect(added({ splits: [{ date: '2025-01-17', to: 10n, from: 1n }] })).toEqual([[800, 160_000, 160_000], [20, 4_000, 164_000]]);
+      // The holding is as you gave it, whatever the ratio.
+      expect(added({ doubts })).toEqual([[800, 160_000, 160_000], [200, null, null]]);
+    });
+
+    it('changes no sale it cannot reach', () => {
+      const m = match([...buys, buy('2025-01-08', 50, 100)], [sell('2024-12-01', 100, 250), sell('2025-01-08', 50, 125)], { doubts });
+      expect([gains(m), codes(m)]).toEqual([[50, 25], [[], []]]);
+    });
+  });
+
   it('a rate to check leaves the gain worked out, and to check', () => {
     const problem = { code: 'rate-fallback' as const, effect: 'check' as const, text: 'Settings’ rate.' };
     const m = match([buy('2025-01-10', 10, 100, { problems: [problem] })], [sell('2025-03-20', 5, 80)]);
@@ -483,6 +535,36 @@ describe('any history of trades', () => {
       }),
       { numRuns: 400 },
     );
+  });
+
+  it('a gain with nothing said against it is the same whatever ratio an unknown split was at', () => {
+    const DAYS = 90;
+    const row = fc.record({ day: fc.integer({ min: 0, max: DAYS }), units: fc.integer({ min: 1, max: 1_000 }), pence: fc.integer({ min: 1, max: 5_000_000 }), kind: fc.constantFrom('buy', 'buy', 'sell', 'sell', 'give') });
+    const whole = fc.record({ day: fc.integer({ min: 1, max: DAYS }), units: fc.integer({ min: 1, max: 2_000 }), pence: fc.integer({ min: 1, max: 5_000_000 }) });
+    const problem: CgtProblem = { code: 'split-ratio', effect: 'unknown', text: 'No ratio.' };
+    let certain = 0;
+    fc.assert(
+      fc.property(fc.array(row, { minLength: 3, maxLength: 14 }), fc.array(fc.integer({ min: 1, max: DAYS }), { minLength: 1, maxLength: 2 }), fc.array(whole, { maxLength: 2 }), (rows, on, wholes) => {
+        const at = (day: number) => addDays(START, day);
+        const h: CgtHistory = {
+          purchases: [{ id: 'first', date: at(0), units: 5_000n * UNIT_SCALE, costMinor: 1_000_000 }, ...rows.flatMap((r, i) => (r.kind === 'buy' ? [{ id: `b${i}`, date: at(r.day), units: BigInt(r.units) * UNIT_SCALE, costMinor: r.pence }] : []))],
+          sales: rows.flatMap((r, i) => (r.kind === 'buy' ? [] : [{ id: `s${i}`, date: at(r.day), units: BigInt(r.units) * UNIT_SCALE, grossMinor: r.pence, feesMinor: 0, ...(r.kind === 'give' ? { noGain: true as const } : {}) }])),
+          openings: wholes.map((w) => ({ date: at(w.day), units: BigInt(w.units) * UNIT_SCALE, costMinor: w.pence, whole: true })),
+        };
+        const days = [...new Set(on)];
+        const m = matchShares({ ...h, doubts: days.map((d) => ({ date: at(d), problem })) });
+        const sure = [...m.disposals.filter((d) => d.gainMinor !== null && !d.problems.length).map((d) => ['gain', d.date, d.gainMinor]), ...m.transfers.filter((t) => t.costMinor !== null && !t.problems.length).map((t) => ['given', t.date, t.costMinor])];
+        certain += sure.length;
+        for (const [to, from] of [[1n, 10n], [10n, 1n], [1n, 1n], [3n, 2n]] as const) {
+          const known = matchShares({ ...h, splits: days.map((d) => ({ date: at(d), to, from })) });
+          const all = [...known.disposals.map((d) => ['gain', d.date, d.gainMinor]), ...known.transfers.map((t) => ['given', t.date, t.costMinor])];
+          for (const x of sure) expect(all).toContainEqual(x);
+        }
+      }),
+      { numRuns: 3_000 },
+    );
+    // Not by saying it of everything.
+    expect(certain).toBeGreaterThan(3_000);
   });
 
   it('the order of the rows, and a day’s rows added up or apart, change nothing', () => {
