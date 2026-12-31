@@ -1823,7 +1823,7 @@ function bandOf(store: Store, ty: TaxYear, now: ISODate, found: InvestmentIncome
       notes.push(
         employers.length
           ? `Pay for ${ty.label} is known only so far${net.length ? ', and some of it only after tax' : ''}, so the band may be higher. Each employer’s P60 settles it.`
-          : `No gross pay is known for ${ty.label}, so only the income found counts and the band may be higher. Import your P60${inProgress ? ' or your payslips, or add your salary in Settings' : ''}.`,
+          : `No gross pay is known for ${ty.label}, so only the income found counts and the band may be higher. Import your P60${inProgress ? ` or your payslips${salaryIn ? '' : ', or add your salary in Settings'}` : ''}.`,
       );
     }
   }

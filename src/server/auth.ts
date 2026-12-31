@@ -10,7 +10,7 @@
 //
 // A session ends after 14 days unused, 30 days after signing in, or when you sign out, here or (when it
 // tells the app) at the provider: that ends every session on the server (`SessionGeneration`), so a copied
-// cookie is worth nothing afterwards.
+// cookie is worth nothing afterwards. When the provider's word comes late, sessions begun since are kept.
 //
 // Without either the app only answers direct local requests (Host: localhost and no proxy headers),
 // which keeps development frictionless and a misconfigured deployment closed.
@@ -91,19 +91,29 @@ export interface Session {
  *
  * It counts in seconds since 1970, so a lost file never brings a signed-out session back: the number
  * made in its place is later than any before it (and everyone signs in once more).
+ *
+ * A second line, when there is one, is a time: sessions of this generation signed in by then are over, and later
+ * ones are not. A version that does not know of it takes the file for a damaged one, so going back to it signs
+ * everyone out rather than letting ended sessions in.
  */
 export class SessionGeneration {
   private readonly saving = new Mutex();
+  /** What the file says. */
+  private written: string;
 
   constructor(
     private value = Math.floor(Date.now() / 1000),
     private readonly file?: string,
-  ) {}
+    private until = 0,
+  ) {
+    this.written = this.text;
+  }
 
   static async open(workDir: string): Promise<SessionGeneration> {
     const file = path.join(workDir, 'session-generation');
     const text = (await readTextIfExists(file))?.trim() ?? '';
-    if (/^\d{1,15}$/.test(text)) return new SessionGeneration(Number(text), file);
+    const [, value, until] = /^(\d{1,15})(?:\n(\d{1,15}))?$/.exec(text) ?? [];
+    if (value) return new SessionGeneration(Number(value), file, Number(until ?? 0));
     const made = new SessionGeneration(undefined, file);
     await made.save();
     return made;
@@ -113,9 +123,39 @@ export class SessionGeneration {
     return this.value;
   }
 
+  /** Sessions signed in at this second or before are over, whatever their generation. 0: none by this. */
+  get endedUntil(): number {
+    return this.until;
+  }
+
+  private get text(): string {
+    return this.until ? `${this.value}\n${this.until}\n` : `${this.value}\n`;
+  }
+
+  /** Whether what was last ended is written down, to hold after a restart. */
+  get saved(): boolean {
+    return this.written === this.text;
+  }
+
   /** End every session so far. At once here; false when it could not be written for after a restart. */
-  async advance(): Promise<boolean> {
+  advance(): Promise<boolean> {
     this.value = Math.max(this.value + 1, Math.floor(Date.now() / 1000));
+    this.until = 0;
+    return this.trySave();
+  }
+
+  /**
+   * End the sessions signed in at `second` or before, as `advance` does. When that is every one so far the generation
+   * moves on instead, so that signing in again straight away gives a session that counts.
+   */
+  endUntil(second: number): Promise<boolean> {
+    if (second >= Math.floor(Date.now() / 1000)) return this.advance();
+    this.until = Math.max(this.until, second);
+    return this.trySave();
+  }
+
+  /** Write down what was ended; false when it could not be. */
+  async trySave(): Promise<boolean> {
     try {
       await this.save();
       return true;
@@ -128,10 +168,26 @@ export class SessionGeneration {
   /** One write at a time, each of the latest number, so two sign-outs together never leave the older one. */
   private save(): Promise<void> {
     return this.saving.run(async () => {
-      if (this.file) await atomicWrite(this.file, `${this.value}\n`, 0o600);
+      const text = this.text;
+      if (this.file) await atomicWrite(this.file, text, 0o600);
+      this.written = text;
     });
   }
 }
+
+/** The provider's word that someone signed out there: the user, the provider's session, or both, and when. */
+export interface ProviderSignOut {
+  sub?: string | undefined;
+  sid?: string | undefined;
+  /** Seconds since 1970, by the provider's clock. The notice itself may come much later. */
+  at: number;
+}
+
+/** `none`: no session here was theirs. `not-saved`: over here, but a restart would let them back in. */
+export type SignOutResult = 'ended' | 'not-saved' | 'none';
+
+/** A session this little newer than a sign-out at the provider is taken as from before it: two clocks, whole seconds. */
+const SIGN_OUT_SLACK_SECONDS = 5;
 
 /** A sign-in through the OIDC provider: whose it was there, and which sessions here it is among. */
 interface ProviderSession {
@@ -143,9 +199,13 @@ interface ProviderSession {
   at: number;
 }
 
+/** Which sign-ins still count: of this generation and epoch, since `endedUntil`, and not too old by `at`, now. */
+type Counting = Pick<ProviderSession, 'generation' | 'epoch' | 'at'> & { endedUntil: number };
+
 /**
  * Who signed in through the OIDC provider, kept in the work area (0600), so that the provider's word that someone
  * signed out there ends sessions only when it is of someone signed in here. Others may have accounts there too.
+ * Every sign-in is kept, not only the latest: a sign-out may be older than that one, and end only those before it.
  */
 export class ProviderSessions {
   private readonly saving = new Mutex();
@@ -168,8 +228,10 @@ export class ProviderSessions {
   }
 
   /** At once here; false when it could not be written for after a restart. */
-  async add(session: ProviderSession): Promise<boolean> {
-    this.list = [...this.live(session).filter((s) => s.sub !== session.sub || s.sid !== session.sid), session];
+  async add(who: { sub: string; sid?: string | undefined }, now: Counting): Promise<boolean> {
+    const { generation, epoch, at } = now;
+    const live = this.live(now).filter((s) => s.sub !== who.sub || s.sid !== who.sid || s.at !== at);
+    this.list = [...live, { sub: who.sub, ...(who.sid ? { sid: who.sid } : {}), generation, epoch, at }];
     try {
       await this.save();
       return true;
@@ -179,16 +241,17 @@ export class ProviderSessions {
     }
   }
 
-  /** Whether any session that still counts is this user's, or this provider session's. Neither may say otherwise. */
-  has(who: { sub?: string | undefined; sid?: string | undefined }, now: Pick<ProviderSession, 'generation' | 'epoch' | 'at'>): boolean {
+  /** Whether any session that still counts, signed in by `until`, is this user's, or this provider session's. Neither may say otherwise. */
+  has(who: { sub?: string | undefined; sid?: string | undefined }, until: number, now: Counting): boolean {
     return this.live(now).some((s) => {
+      if (s.at > until) return false;
       const [sub, sid] = [who.sub !== undefined && s.sub === who.sub, who.sid !== undefined && s.sid === who.sid];
       return (sub || sid) && (sub || who.sub === undefined) && (sid || who.sid === undefined || s.sid === undefined);
     });
   }
 
-  private live(now: Pick<ProviderSession, 'generation' | 'epoch' | 'at'>): ProviderSession[] {
-    return this.list.filter((s) => s.generation === now.generation && s.epoch === now.epoch && s.at + SESSION_MAX_SECONDS >= now.at);
+  private live(now: Counting): ProviderSession[] {
+    return this.list.filter((s) => s.generation === now.generation && s.epoch === now.epoch && s.at > now.endedUntil && s.at + SESSION_MAX_SECONDS >= now.at);
   }
 
   save(): Promise<void> {
@@ -288,7 +351,7 @@ export class Auth {
     const signedInAt = Number(parts[3]) * 1000;
     if (!Number.isFinite(exp) || exp < now) return null;
     if (!Number.isFinite(signedInAt) || signedInAt + SESSION_MAX_SECONDS * 1000 < now) return null;
-    if (Number(parts[4]) !== this.generation.current) return null;
+    if (Number(parts[4]) !== this.generation.current || Number(parts[3]) <= this.generation.endedUntil) return null;
     const user = Buffer.from(parts[1]!, 'base64url').toString('utf8');
     if (this.cfg.username && user !== this.cfg.username) return null;
     return { user, expiresAt: exp, signedInAt };
@@ -299,19 +362,24 @@ export class Auth {
     return this.generation.advance();
   }
 
-  private get nowHere() {
-    return { generation: this.generation.current, epoch: this.epoch, at: Math.floor(Date.now() / 1000) };
+  private get nowHere(): Counting {
+    return { generation: this.generation.current, endedUntil: this.generation.endedUntil, epoch: this.epoch, at: Math.floor(Date.now() / 1000) };
   }
 
   /** Remember whose the session being signed in is at the provider. Call it as the cookie is set, with nothing awaited between. */
   rememberProviderSession(who: { sub: string; sid?: string | undefined }): Promise<boolean> {
-    return this.providerSessions.add({ sub: who.sub, ...(who.sid ? { sid: who.sid } : {}), ...this.nowHere });
+    return this.providerSessions.add(who, this.nowHere);
   }
 
-  /** The provider says this user, or this session of theirs, signed out: `none` when no session here is theirs. */
-  async endProviderSession(who: { sub?: string | undefined; sid?: string | undefined }): Promise<'ended' | 'not-saved' | 'none'> {
-    if (!this.providerSessions.has(who, this.nowHere)) return 'none';
-    return (await this.revokeSessions()) ? 'ended' : 'not-saved';
+  /**
+   * The provider says this user, or this session of theirs, signed out: every session from before then ends, and one
+   * begun since stays. An earlier sign-out that could not be saved is saved now, as the provider sends that one again.
+   */
+  async endProviderSession(who: ProviderSignOut): Promise<SignOutResult> {
+    const until = Math.floor(who.at) + SIGN_OUT_SLACK_SECONDS;
+    const theirs = this.providerSessions.has(who, until, this.nowHere);
+    if (!theirs && this.generation.saved) return 'none';
+    return (await (theirs ? this.generation.endUntil(until) : this.generation.trySave())) ? 'ended' : 'not-saved';
   }
 
   /** Throttle: 10 failures per client per 15 minutes, 50 overall, counting attempts still being checked. */

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -109,6 +109,8 @@ describe('sign-in with an OIDC provider', () => {
     idp.denyWith = null;
     idp.emailOnlyInUserinfo = false;
     idp.requests = [];
+    idp.failing = null;
+    idp.keyId = 'test-key';
     app = await makeApp();
   });
   afterEach(async () => {
@@ -323,7 +325,10 @@ describe('sign-in with an OIDC provider', () => {
       'a user that is not text': await idp.logoutToken({ sub: 7 }),
       'no id': await idp.logoutToken({ jti: undefined }),
       'no time': await idp.logoutToken({ iat: undefined }),
-      'too old': await idp.logoutToken({ iat: now - 400, exp: undefined }),
+      'no expiry': await idp.logoutToken({ exp: undefined }),
+      'an expiry that is not a number': await idp.logoutToken({ exp: 'later' }),
+      'a time that is not a number': await idp.logoutToken({ iat: 'now' }),
+      'of a sign-out longer ago than any session': await idp.logoutToken({ iat: now - 31 * 86_400 }),
       expired: await idp.logoutToken({ iat: now - 200, exp: now - 100 }),
       'from the future': await idp.logoutToken({ iat: now + 120 }),
       'not a token': 'nonsense',
@@ -346,12 +351,160 @@ describe('sign-in with an OIDC provider', () => {
     const later = await session();
     expect((await notify(token)).status).toBe(400);
     expect(await statusOf(later)).toBe(200);
-    // By the time its id is forgotten it is too old to be taken.
+    // By the time its id is forgotten it has expired.
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 400_000 });
     try {
       await notify(await idp.logoutToken({ sub: 'someone-else' }));
       expect((await notify(token)).status).toBe(400);
       expect(await statusOf(later)).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('remembers a token until it expires, however long that is, and the minute the clocks may differ by', async () => {
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'], now: start });
+    try {
+      const token = await idp.logoutToken({ exp: Math.floor(start / 1000) + 3600 });
+      expect((await notify(token)).status).toBe(200);
+      for (const seconds of [400, 3500, 3630, 3700]) {
+        vi.setSystemTime(start + seconds * 1000);
+        await notify(await idp.logoutToken({ sub: 'someone-else' }));
+        expect((await notify(token)).status, `${seconds} seconds on`).toBe(400);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a notice sent again hours or days later ends the sessions from before the sign-out, and none since', async () => {
+    const start = Date.now();
+    const at = (seconds: number) => vi.setSystemTime(start + seconds * 1000);
+    vi.useFakeTimers({ toFake: ['Date'], now: start });
+    try {
+      const old = await session();
+      const signedOut = Math.floor(start / 1000) + 600;
+      at(606);
+      const justAfter = await session();
+      at(3600);
+      const newer = await session();
+      const retried = (iat = signedOut) => idp.logoutToken({ iat });
+      at(6 * 86_400);
+      expect((await notify(await retried())).status).toBe(200);
+      const all = async () => [await statusOf(old), await statusOf(justAfter), await statusOf(newer)];
+      expect(await all()).toEqual([401, 200, 200]);
+      // Sent once more, as when the answer was lost: there is nothing left to end.
+      expect((await notify(await retried())).status).toBe(200);
+      expect(await all()).toEqual([401, 200, 200]);
+      await app.close();
+      app = await makeApp();
+      expect(await all()).toEqual([401, 200, 200]);
+      // An older one arriving after it brings nothing back.
+      expect((await notify(await retried(signedOut - 300))).status).toBe(200);
+      expect(await all()).toEqual([401, 200, 200]);
+      // The next sign-out ends the rest, and signing in straight after it works.
+      expect((await notify(await idp.logoutToken())).status).toBe(200);
+      expect(await all()).toEqual([401, 401, 401]);
+      expect(await statusOf(await session())).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('takes a session begun within 5 seconds of the sign-out as from before it', async () => {
+    const start = Math.floor(Date.now() / 1000) * 1000;
+    vi.useFakeTimers({ toFake: ['Date'], now: start });
+    try {
+      const within = await session();
+      vi.setSystemTime(start + 1000);
+      const after = await session();
+      vi.setSystemTime(start + 60_000);
+      expect((await notify(await idp.logoutToken({ iat: start / 1000 - 5 }))).status).toBe(200);
+      expect([await statusOf(within), await statusOf(after)]).toEqual([401, 200]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a late notice ends nothing when only newer sessions are left', async () => {
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'], now: start });
+    try {
+      const cookie = await session();
+      const file = path.join(dir, 'work', 'session-generation');
+      const before = await readFile(file, 'utf8');
+      vi.setSystemTime(start + 60_000);
+      expect((await notify(await idp.logoutToken({ iat: Math.floor(start / 1000) - 600 }))).status).toBe(200);
+      expect(await statusOf(cookie)).toBe(200);
+      expect(await readFile(file, 'utf8')).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['discovery', 'keys', 'keys-damaged'] as const)('asks for the notice again (503) when the provider fails: %s', async (failing) => {
+    const cookie = await session();
+    await app.close();
+    app = await makeApp();
+    const token = await idp.logoutToken();
+    idp.failing = failing;
+    const res = await notify(token);
+    expect([res.status, res.headers.get('cache-control')]).toEqual([503, 'no-store']);
+    expect(await res.json()).toMatchObject({ error: 'temporarily_unavailable' });
+    expect(await statusOf(cookie)).toBe(200);
+    // The same token is still good once the provider answers.
+    idp.failing = null;
+    expect((await notify(token)).status).toBe(200);
+    expect(await statusOf(cookie)).toBe(401);
+  });
+
+  it('asks again for a key it has not seen and may not look for yet, and refuses one that is not there', async () => {
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'], now: start });
+    try {
+      await session();
+      expect((await notify(await idp.logoutToken({ sub: 'someone-else' }))).status).toBe(200);
+      const cookie = await session();
+      idp.keyId = 'next-key';
+      const token = await idp.logoutToken();
+      expect((await notify(token)).status).toBe(503);
+      vi.setSystemTime(start + 40_000);
+      expect((await notify(token)).status).toBe(200);
+      expect(await statusOf(cookie)).toBe(401);
+      idp.keyId = 'unpublished';
+      const unknown = await idp.logoutToken();
+      idp.keyId = 'next-key';
+      vi.setSystemTime(start + 80_000);
+      expect((await notify(unknown)).status).toBe(400);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([0, 600])('asks for the notice again (503) when the sign-out cannot be saved, and takes the same token then (%i seconds late)', async (late) => {
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'], now: start });
+    try {
+      const cookie = await session();
+      const file = path.join(dir, 'work', 'session-generation');
+      const before = await readFile(file, 'utf8');
+      vi.setSystemTime(start + late * 1000);
+      const token = await idp.logoutToken({ iat: Math.floor(start / 1000) });
+      // A directory in its place cannot be written over.
+      await rm(file);
+      await mkdir(path.join(file, 'in-the-way'), { recursive: true });
+      expect((await notify(token)).status).toBe(503);
+      // Over here at once all the same, and still not saved the next time.
+      expect(await statusOf(cookie)).toBe(401);
+      expect((await notify(token)).status).toBe(503);
+      await rm(file, { recursive: true });
+      await writeFile(file, before);
+      expect((await notify(token)).status).toBe(200);
+      expect((await notify(token)).status).toBe(400);
+      await app.close();
+      app = await makeApp();
+      expect(await statusOf(cookie)).toBe(401);
     } finally {
       vi.useRealTimers();
     }

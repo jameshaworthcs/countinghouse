@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { AuditActor, AuditOutcome } from '../../shared/audit';
 import { safeNext } from '../../shared/next';
 import { whoFrom } from '../audit';
+import type { SignOutResult } from '../auth';
 import { readJson, type AppContext } from '../context';
 import { OidcError, type OidcFlow } from '../oidc';
 import { clientAddress, isDirectLocal, isHttps } from '../security';
@@ -122,28 +123,34 @@ export function authRoutes(ctx: AppContext): Hono {
   });
 
   // OpenID Connect Back-Channel Logout 1.0: the provider's server says you signed out there. The signed token is all
-  // that counts (no cookie, no CSRF header: security.ts), and it ends every session, as signing out here does.
+  // that counts (no cookie, no CSRF header: security.ts), and it ends every session from before then. A 400 is final to
+  // the provider, so it is only for a bad token or request; for what may work later, a 503 has it send the notice again.
   app.post('/oidc/backchannel-logout', async (c) => {
     const oidc = ctx.oidc;
     if (!oidc) return c.json({ error: 'Not found' }, 404);
-    const refused = (error: string, why: string) => c.json({ error, error_description: why }, 400);
+    const refused = (why: string) => c.json({ error: 'invalid_request', error_description: why }, 400);
+    const later = (why: string) => c.json({ error: 'temporarily_unavailable', error_description: why }, 503);
     const form = (c.req.header('content-type') ?? '').split(';')[0]!.trim().toLowerCase() === 'application/x-www-form-urlencoded';
     const tokens = form ? new URLSearchParams(await c.req.text()).getAll('logout_token') : [];
-    if (tokens.length !== 1 || !tokens[0]) return refused('invalid_request', 'Send one logout_token, as a form.');
-    let ended: Awaited<ReturnType<typeof ctx.auth.endProviderSession>>;
+    if (tokens.length !== 1 || !tokens[0]) return refused('Send one logout_token, as a form.');
+    let ended: SignOutResult;
     try {
-      ended = await ctx.auth.endProviderSession(await oidc.verifyLogoutToken(tokens[0]));
+      ended = await oidc.takeLogoutToken(tokens[0], (notice) => ctx.auth.endProviderSession(notice));
     } catch (err) {
       if (!(err instanceof OidcError)) throw err;
       console.error(`[auth] ${err.message}`);
+      if (err.code === 'idp_unreachable') {
+        await audit(c, 'auth.sign-out', 'failed', `Sign-out notice from ${oidc.settings.name} not checked: its settings or signing keys could not be had`, null, { method: 'oidc', reason: err.code });
+        return later('The logout token could not be checked. Send it again.');
+      }
       await audit(c, 'auth.sign-out', 'refused', `Sign-out notice from ${oidc.settings.name} refused: it could not be verified`, null, { method: 'oidc', reason: err.code });
-      return refused('invalid_request', 'The logout token could not be verified.');
+      return refused('The logout token could not be verified.');
     }
     // Someone else's, or already over: there is nothing to end, which is what was asked for.
     if (ended === 'none') return c.body(null, 200);
     const saved = ended === 'ended';
-    await audit(c, 'auth.sign-out', saved ? 'ok' : 'failed', saved ? `Signed out at ${oidc.settings.name}, so signed out here on every device` : `Signed out at ${oidc.settings.name} and here, but that could not be saved: a restart would let earlier sessions back in`, null, { method: 'oidc' });
-    return saved ? c.body(null, 200) : refused('logout_failed', 'The sign-out could not be saved.');
+    await audit(c, 'auth.sign-out', saved ? 'ok' : 'failed', saved ? `Signed out at ${oidc.settings.name}, so signed out here on every device signed in before then` : `Signed out at ${oidc.settings.name} and here, but that could not be saved: a restart would let earlier sessions back in`, null, { method: 'oidc' });
+    return saved ? c.body(null, 200) : later('The sign-out could not be saved. Send it again.');
   });
 
   return app;

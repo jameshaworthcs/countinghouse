@@ -1098,11 +1098,16 @@ no document gives one (FORMULAS.md §2, and §9, "After the last valuation"). Ap
       to explain a failed sign-in, and after signing out it waits for a click;
     - password sign-in is refused;
     - **back-channel logout** (OpenID Connect Back-Channel Logout 1.0): the provider posts a `logout_token` to
-      `/api/auth/oidc/backchannel-logout` when you sign out there, and every session here ends, as when you sign out.
-      The token must be signed with the provider's published keys, be for this issuer and client, be made in the last 5
-      minutes (give or take one), carry the logout event, a `sub` or `sid` and a `jti` not used before, and have no
+      `/api/auth/oidc/backchannel-logout` when you sign out there, and every session here from before then ends.
+      The token must be signed with the provider's published keys, be for this issuer and client, have an `exp` not yet
+      past (give or take a minute), carry the logout event, a `sub` or `sid` and a `jti` not used before, and have no
       `nonce`: else a 400. Only the provider's server posts there, so it needs no CSRF header and no session, and a
       cookie counts for nothing;
+    - its `iat` is when you signed out, which may be days ago when the provider had to send the notice again (never
+      ahead of the clock by over a minute, nor longer ago than a session can last). Sessions signed in up to 5 seconds
+      after it end, and later ones go on;
+    - when the provider's discovery document or keys cannot be had, or the sign-out cannot be saved, the answer is a 503
+      and the `jti` is not used up, so the provider can send it again. A `jti` is remembered until its token expires;
     - who each session is at the provider (`sub`, and `sid` when the ID token has it) is kept in `oidc-sessions.json`
       in the work area (0600), so another of the provider's users signing out ends nothing here (a 200, as nothing of
       theirs is left). A missing or damaged list signs everyone out and starts again.
@@ -1113,7 +1118,8 @@ no document gives one (FORMULAS.md §2, and §9, "After the last valuation"). Ap
     either, or switching method, signs everyone out.
     - It ends after 14 days unused (carried on while it is used) and 30 days after signing in.
     - Signing out moves on the generation (`session-generation` in the work area, 0600), which ends every
-      session on the server. An open event stream is told nothing more. A lost or damaged file starts a
+      session on the server. An open event stream is told nothing more. A late notice from the provider adds a
+      second line instead, the time up to which sessions of that generation are over. A lost or damaged file starts a
       later generation, so it signs people out and never back in.
   - Client IP and `https` are trusted from `X-Forwarded-*` only when the peer is loopback (Caddy).
 - **Agent tokens** (`src/server/tokens.ts`; SELF_HOSTING.md, "Agent access") let an agent use the API

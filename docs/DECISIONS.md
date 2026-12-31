@@ -4537,11 +4537,17 @@ A session lasts up to 30 days, whatever happens at the provider. The app now tak
   without a token the provider signed.
 - **It is let past the CSRF check and the auth gate**, by its exact path. The caller is a server with no session, and the
   signature stands in for both.
-- **It ends every session**, through the same number signing out moves on, not only the provider's one session. Nothing
-  here tells one browser's session from another's, and too much signed out is the safe side.
+- **It ends every session from before the sign-out**, not only the provider's one session. Nothing here tells one
+  browser's session from another's, and too much signed out is the safe side.
+- **A session begun after the sign-out stays.** A provider that could not get through sends the notice again for days, with
+  the time of the sign-out as `iat` and a new `exp`. So `exp`, which must be there, says whether a token is fresh, and
+  `iat` says which sessions end: those signed in up to 5 seconds after it. That time is kept with the number signing out
+  moves on, in one file, so an older version of the app signs everyone out rather than letting ended sessions in.
+- **A 503 for what may work later**: the provider's settings or keys could not be had, or the sign-out could not be saved.
+  Providers take a 400 as final, and the sign-out would be lost. The token is not used up by it.
 - **Only for someone signed in here.** A provider may have other users, and their signing out must not sign the owner out.
   So who signed in is kept in the work area, not in the cookie: a signed-out browser is not there to ask.
-- **Token ids are remembered in memory**, for the 6 minutes a token can be used. A restart forgets them; all that a
-  replay could then do is sign you out again.
+- **Token ids are remembered in memory**, until the token expires. A restart forgets them; all that a replay could then
+  do is end sessions from before the same sign-out again.
 - **`jose` is now a direct dependency.** It was already installed, as `openid-client` checks ID tokens with it, but that
   has no check for a logout token.
