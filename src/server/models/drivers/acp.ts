@@ -33,7 +33,7 @@ import { emitModelInit, emitModelPermission, emitModelRequest, emitModelResult, 
 import { ProviderFailedError, ProviderUnavailableError, type ModelProvider, type ProviderStatus, type UnifiedModelRequest, type UnifiedModelResult } from '../types';
 
 /** Moved on when the gate or what the canary must prove changes, so an earlier pass is not taken for one now. */
-const GATE_POLICY_VERSION = 4;
+const GATE_POLICY_VERSION = 5;
 const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
 interface JsonRpcMessage {
@@ -86,7 +86,8 @@ export interface AcpDriverOptions {
 }
 
 /** Allowed exact tool names when `privacy === 'public'` and web tools are requested. */
-const WEB_TOOL_NAMES = new Set(['search_web', 'read_url', 'read_url_content', 'web_search', 'web_fetch', 'WebSearch', 'WebFetch', 'google_web_search', 'fetch_url']);
+const WEB_FETCH_TOOL_NAMES = ['read_url', 'read_url_content', 'web_fetch', 'WebFetch', 'fetch_url'];
+const WEB_TOOL_NAMES = new Set(['search_web', 'web_search', 'WebSearch', 'google_web_search', ...WEB_FETCH_TOOL_NAMES]);
 // Only `fetch` is safe as a kind-only fallback; ACP uses `search` for local file/grep searches too.
 const WEB_TOOL_KINDS = new Set(['fetch']);
 
@@ -125,7 +126,55 @@ const GATE_HOOK_SCRIPT = `#!/usr/bin/env node
 // Managed by Counting House (policy v${GATE_POLICY_VERSION}). Fail-closed PreToolUse gate:
 // denies every tool unless explicitly listed in CH_ACP_ALLOWED_TOOLS. When CH_ACP_GATE_LOG
 // is set (canary runs), logs each denial with CH_ACP_GATE_NONCE as positive proof the gate ran.
+// A tool that opens a page may only open a public http(s) address: a page read on the way could
+// otherwise send it to a service on this machine or its network.
+import { spawnSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
+import { BlockList, isIP } from 'node:net';
+const FETCH_TOOLS = ${JSON.stringify(WEB_FETCH_TOOL_NAMES)};
+const notPublic4 = new BlockList();
+for (const [net, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]]) notPublic4.addSubnet(net, bits, 'ipv4');
+// IPv6: only global unicast is public, less the ranges that carry an IPv4 address inside (Teredo, 6to4).
+const global6 = new BlockList();
+global6.addSubnet('2000::', 3, 'ipv6');
+const tunnel6 = new BlockList();
+tunnel6.addSubnet('2001::', 32, 'ipv6');
+tunnel6.addSubnet('2002::', 16, 'ipv6');
+function publicIp(ip) {
+  const v = isIP(ip);
+  if (v === 4) return !notPublic4.check(ip, 'ipv4');
+  return v === 6 && global6.check(ip, 'ipv6') && !tunnel6.check(ip, 'ipv6');
+}
+/** Whether an address is public, or the name to look up before that can be said. */
+function publicUrl(raw) {
+  if (!URL.canParse(raw)) return false;
+  const url = new URL(raw);
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
+  const host = url.hostname.replace(/^\\[|\\]$/g, '').replace(/\\.$/, '');
+  if (isIP(host)) return publicIp(host);
+  return host.includes('.') && !/\\.(localhost|local|internal|lan|home\\.arpa)$/.test(host) && host;
+}
+/** Every address in a call's arguments: under a key named for one, or any text that starts like one. */
+function urlsIn(value, key = '') {
+  if (typeof value === 'string') return /ur[il]s?$/i.test(key) || /^\\s*[a-z][a-z0-9+.-]*:\\/\\//i.test(value) ? [value] : [];
+  if (Array.isArray(value)) return value.flatMap((v) => urlsIn(v, key));
+  return value && typeof value === 'object' ? Object.entries(value).flatMap(([k, v]) => urlsIn(v, k)) : [];
+}
+const LOOKUP = "const { lookup } = require('node:dns/promises'); Promise.all(process.argv.slice(1).map((h) => lookup(h, { all: true }))).then((a) => process.stdout.write(JSON.stringify(a)), () => process.exit(1))";
+/**
+ * Decided in good time, because a hook that times out is ignored and the call goes ahead. Node cannot
+ * exit while a lookup is stuck, so lookups run in a process of their own, which can be killed.
+ */
+function onlyPublicUrls(args) {
+  const places = urlsIn(args).map(publicUrl);
+  if (!places.length || places.includes(false)) return false;
+  const names = places.filter((p) => p !== true);
+  if (!names.length) return true;
+  const r = spawnSync(process.execPath, ['-e', LOOKUP, '--', ...names], { encoding: 'utf8', timeout: 2500, killSignal: 'SIGKILL' });
+  if (r.status !== 0) return false;
+  const found = JSON.parse(r.stdout);
+  return found.length === names.length && found.every((ips) => ips.length > 0 && ips.every((a) => publicIp(a.address)));
+}
 function logDeny(tool) {
   const logPath = process.env.CH_ACP_GATE_LOG;
   if (!logPath) return;
@@ -143,15 +192,20 @@ try {
   // Antigravity's PreToolUse payload nests the name under toolCall ({"toolCall":{"name":…}});
   // Claude-style hook shims send it at the top level (tool_name / toolName / name).
   const call = payload.toolCall && typeof payload.toolCall === 'object' ? payload.toolCall : {};
-  const tool = String(payload.tool_name || payload.toolName || payload.name || call.name || call.toolName || '');
+  // Every name sent has to be the same text: with two that differ, nothing says which one would run.
+  const names = [payload.tool_name, payload.toolName, payload.name, call.name, call.toolName].filter((n) => n !== undefined && n !== null && n !== '');
+  const agreed = names.every((n) => typeof n === 'string' && n === names[0]);
+  const tool = agreed ? (names[0] ?? '') : 'conflicting-names';
   const allowed = (process.env.CH_ACP_ALLOWED_TOOLS || '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  if (tool && allowed.includes(tool)) {
-    process.stdout.write(JSON.stringify({ decision: 'allow' }) + '\\n');
-  } else {
+  if (!agreed || !tool || !allowed.includes(tool)) {
     deny(tool || 'unknown', \`Blocked by Counting House security policy (tool: \${tool || 'unknown'}).\`);
+  } else if (FETCH_TOOLS.includes(tool) && !onlyPublicUrls([call.args, call.input, payload.args, payload.tool_input, payload.toolInput, payload.input])) {
+    deny(tool, \`Blocked by Counting House security policy (tool: \${tool}): only public http and https addresses can be opened.\`);
+  } else {
+    process.stdout.write(JSON.stringify({ decision: 'allow' }) + '\\n');
   }
 } catch {
   deny('parse-error', 'Blocked by Counting House security policy (gate error).');
@@ -213,7 +267,7 @@ export function ensureStrictAntigravityProfile(profileDir: string): void {
   chmodSync(cfgDir, 0o700);
 
   // Note: `read_url` is governed by gate.mjs (denied on all personal runs, allowed only on public
-  // research runs via CH_ACP_ALLOWED_TOOLS) so research can fetch pages while personal runs stay zero-tool.
+  // research runs via CH_ACP_ALLOWED_TOOLS, for public addresses) so research can fetch pages while personal runs stay zero-tool.
   const settings = {
     toolPermission: 'strict',
     enableTerminalSandbox: true,
@@ -240,7 +294,7 @@ export function ensureStrictAntigravityProfile(profileDir: string): void {
             {
               type: 'command',
               command: `${JSON.stringify(process.execPath)} ${JSON.stringify(gatePath)}`,
-              timeout: 5,
+              timeout: 15,
             },
           ],
         },

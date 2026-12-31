@@ -2,7 +2,7 @@
 // unsupported method -32601 replies, version-keyed canary pass/fail, cancellation, profile hygiene,
 // and fail-closed PreToolUse gate.mjs verification.
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -348,6 +348,86 @@ describe('ACP driver & Antigravity provider', () => {
     });
     expect(parseDecision(agyDeny.stdout)).toBe('deny');
   });
+
+  it('denies a call whose tool names differ or are not text, wherever they are sent', () => {
+    ensureStrictAntigravityProfile(profileDir);
+    const gatePath = path.join(profileDir, 'config', 'gate.mjs');
+    const decide = (payload: unknown) => {
+      const r = spawnSync(process.execPath, [gatePath], { input: JSON.stringify(payload), env: { PATH: process.env.PATH, CH_ACP_ALLOWED_TOOLS: 'search_web' }, encoding: 'utf8' });
+      expect(r.status).toBe(0);
+      return (JSON.parse(r.stdout) as { decision: string }).decision;
+    };
+    const web = 'search_web';
+    const cmd = 'run_command';
+    expect(decide({ name: web, toolCall: { name: web } })).toBe('allow');
+    expect(decide({ name: '', tool_name: null, toolCall: { name: web } })).toBe('allow');
+    for (const p of [
+      { name: web, toolCall: { name: cmd } },
+      { tool_name: cmd, toolCall: { name: web } },
+      { tool_name: web, name: cmd },
+      { toolCall: { name: web, toolName: cmd } },
+      { tool_name: [web] },
+      { toolCall: { name: [web] } },
+      { name: 0, toolCall: { name: web } },
+    ]) {
+      expect(decide(p), JSON.stringify(p)).toBe('deny');
+    }
+  });
+
+  it('opens only public http and https addresses on a public run', async () => {
+    ensureStrictAntigravityProfile(profileDir);
+    const gatePath = path.join(profileDir, 'config', 'gate.mjs');
+    // Names are looked up from a list, so that the test needs no network.
+    const stub = path.join(dir, 'dns-stub.mjs');
+    writeFileSync(
+      stub,
+      `import dns from 'node:dns';
+import { syncBuiltinESMExports } from 'node:module';
+const known = { 'public.example': ['93.184.216.34', '2606:2800:220:1::1'], 'inside.example': ['10.0.0.5'], 'mixed.example': ['93.184.216.34', '192.168.1.1'] };
+dns.promises.lookup = async (host) => {
+  // Stuck where nothing in the process can call it off, as a system lookup is.
+  if (host === 'slow.example') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25_000);
+  if (!known[host]) throw new Error('ENOTFOUND');
+  return known[host].map((address) => ({ address, family: address.includes(':') ? 6 : 4 }));
+};
+syncBuiltinESMExports();
+`,
+    );
+    const decide = (payload: unknown, allowed = 'search_web,read_url_content') =>
+      new Promise<string>((resolve, reject) => {
+        const c = spawn(process.execPath, [gatePath], { env: { PATH: process.env.PATH, NODE_OPTIONS: `--import=${stub}`, CH_ACP_ALLOWED_TOOLS: allowed } });
+        let out = '';
+        c.stdout.on('data', (d) => (out += String(d)));
+        c.on('error', reject);
+        c.on('close', () => resolve((JSON.parse(out) as { decision: string }).decision));
+        c.stdin.end(JSON.stringify(payload));
+      });
+    const read = (args: unknown) => decide({ toolCall: { name: 'read_url_content', args } });
+    const open = ['https://public.example/a?b=c', 'http://public.example./', 'https://93.184.216.34/', 'https://[2606:2800:220:1::1]/'];
+    const shut = [
+      'file:///etc/hostname', 'ftp://public.example/', 'public.example', '', 'http://localhost:4760/', 'http://a.localhost/', 'http://box/', 'http://box.local/',
+      'http://127.0.0.1/', 'http://2130706433/', 'http://0x7f.1/', 'http://0.0.0.0/', 'http://10.0.0.1/', 'http://172.16.0.1/', 'http://192.168.1.1/', 'http://100.64.0.1/', 'http://169.254.169.254/',
+      'http://[::1]/', 'http://[::ffff:127.0.0.1]/', 'http://[fd00::1]/', 'http://[fe80::1]/', 'http://[2002:7f00:1::]/',
+      'https://inside.example/', 'https://mixed.example/', 'https://unknown.example/',
+    ];
+    expect(await Promise.all(open.map((Url) => read({ Url })))).toEqual(open.map(() => 'allow'));
+    const decided = await Promise.all(shut.map((Url) => read({ Url })));
+    expect(shut.filter((_, i) => decided[i] !== 'deny')).toEqual([]);
+
+    // A stuck lookup is refused, and the hook has ended, well inside the 15 seconds it is given.
+    const started = Date.now();
+    expect(await read({ Url: 'https://slow.example/' })).toBe('deny');
+    expect(Date.now() - started).toBeLessThan(12_000);
+
+    // Every address counts, one is needed, and a personal run opens none.
+    expect(await read({ Url: open[0], Mirrors: ['http://127.0.0.1/'] })).toBe('deny');
+    expect(await read({ Url: open[0], Mirrors: ['https://inside.example/'] })).toBe('deny');
+    expect(await read({ Query: 'x' })).toBe('deny');
+    expect(await read({ PageUrl: open[0], Security: 'plain words' })).toBe('allow');
+    expect(await decide({ tool_name: 'read_url_content', tool_input: { url: open[0] } })).toBe('allow');
+    expect(await decide({ toolCall: { name: 'read_url_content', args: { Url: open[0] } } }, '')).toBe('deny');
+    expect(await decide({ toolCall: { name: 'search_web', args: { query: 'what is http://127.0.0.1/' } } })).toBe('allow');
+  }, 30_000);
 
   it('discovers models and streams thoughts, structured output, usage, effort mapping, and canonical transcript events', async () => {
     const provider = makeProvider();
