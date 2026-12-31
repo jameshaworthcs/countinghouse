@@ -33,6 +33,8 @@ it is `src/server/records.ts` (validation and writing) and `src/server/agents/` 
    - ACP agents (such as Antigravity) run in an isolated profile with a fail-closed `PreToolUse`
      hook blocking all tools on personal runs, verified by a version-keyed security canary before
      personal data is sent: a file read, a command and a web search must each be seen refused.
+     On a public run the hook lets through only the listed web tools, and opens only public `http`
+     and `https` addresses.
 5. **Everything goes through the validated write path:** the same Zod schemas as the rest of the
    data, plus checks for keys, scopes, bounds and references. Nothing is written by hand into
    `data/`.

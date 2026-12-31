@@ -4571,3 +4571,18 @@ A session lasts up to 30 days, whatever happens at the provider. The app now tak
 - **A Lifetime ISA's bonus is shown beside what you paid in**, so paid in, bonus and growth add up to the value.
 - **The Planning rate table lists every stretch of pay**, however short. The chart still leaves out those under £500, which
   are a pixel or two wide.
+
+## 2026-12-31: The Antigravity gate opens only public addresses, and tool names must agree
+
+A public research run may open pages. What a page says can steer the model, so the `PreToolUse` hook now looks at where a
+page tool is going as well as which tool it is.
+
+- **Only public `http` and `https` addresses.** Loopback, private, link-local and tailnet addresses are refused, as are
+  bare and local names, and a name that resolves to any such address. So is a call with no address the hook can find.
+- **A lookup that fails or takes over 2.5 seconds is a refusal.** `agy` ignores a hook that times out and goes ahead, so
+  the hook answers first; its own limit went from 5 to 15 seconds. Lookups run in a process of their own that is killed,
+  because Node waits for a stuck one before it exits.
+- **Not covered:** a redirect, or a name that resolves differently a moment later. The hook sees the call, not the
+  connection. These runs carry no personal data.
+- **Tool names sent in more than one place must be the same text**, or the call is refused. Nothing says which would run.
+- **The policy version moved to 5**, so the canary runs again before the next personal task.
