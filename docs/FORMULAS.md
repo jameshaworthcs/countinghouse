@@ -1510,10 +1510,12 @@ employer's form set up to pay into a pension account of yours, checked against t
   self-employment income, benefits in kind and Gift Aid donations separately within the year each total
   uses. A short benefit linked to a job still belongs with benefits in Tax documents. Only non-zero
   figures left in the total after the copy and exchange rate checks take part.
-  - Both ends of a stated period count. A start alone runs to the end of the named tax year, or to
-    `date` if the figure names no year. An end alone means one day unless `periodEnd` is the last
-    day of the named tax year, when it means the whole year. Giving both dates as 5 April always
-    means that day alone.
+  - Both ends of a stated period count. Two equal dates always mean one day. A start alone runs
+    to the end of the named tax year, or to `date` if the figure names no year.
+  - An end alone means one day unless it falls in the final six days of the named tax year
+    (31 March to 5 April inclusive). For the overlap check, that statement runs from 6 April
+    to its printed end. For example, a 2025/26 statement ending on 31 March 2026 covers the
+    first quarter and stops before a payment on 1 April 2026.
   - With neither end given, an imported figure naming a tax year covers 6 April to 5 April. Its
     `date` is the document's issue date, which can fall after the year. Gift Aid receipts and annual
     summaries share one kind, so an imported Gift Aid figure dated within the named year **before**

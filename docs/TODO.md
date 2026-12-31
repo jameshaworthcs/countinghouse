@@ -27,6 +27,10 @@ None.
 
 ## Deferred / held
 
+- [ ] **Equal Gift Aid receipts on different days.** With the same payer, tax year and document type
+  and no period end, `buildDraft` can leave the second gift unticked as a copy. Check receipt dates
+  when matching imports while keeping repeat uploads of one receipt out of the total.
+
 - [ ] **CH-T12: no input for a pension already in drawdown today** (after #143). Planning counts it as untouched, so a
   year at 55 or 56 from 6 April 2028 can show as short when it is not. Resume when: HMRC's draft Order (article 43A,
   [UK_RULES.md](UK_RULES.md), "Pensions") is made; check the rule against it then too.

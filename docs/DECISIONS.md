@@ -4377,6 +4377,10 @@ For Gift Aid, a date within the year before 5 April can be the only sign of a si
 no period is printed, the check treats that as one day and 5 April as the year end. Lines covering
 exactly the same days on one form are additive, such as separate benefits on one P11D.
 
+For the overlap check, a named year with only a period end can also mean an annual statement
+ending on one of [HMRC's late accounting dates](https://www.gov.uk/hmrc-internal-manuals/business-income-manual/bim81210)
+(31 March to 4 April). Keeping the printed end avoids flagging payments made after it.
+
 ## 2026-12-30: Corporate actions are records of yours, and their cost follows the shares
 
 Splits were worked out; a takeover, a demerger, capital paid back or shares given to a partner left a gain not known until the whole holding
