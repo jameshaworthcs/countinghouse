@@ -4493,3 +4493,15 @@ into lines that add up to it to the penny, each opening on its accounts and thei
 - **A row shows only when an account in it moved**, not whenever its total is not £0. Without savings, a £0 row says
   nothing; a move between two savings accounts comes to £0 and is still worth showing.
 - **Savings that went down read "Taken from savings", still with a minus**, so the rows add up to what was left over.
+
+## 2026-12-31: A hosted demo, on invented data only
+
+The owner approved a public, read-only demo at `countinghouse.j-h.ai` ([HOSTED_DEMO.md](HOSTED_DEMO.md)). It is not built.
+
+- **An exception to two rules, for generated demo data only.** The sign-in gate stays on and the app stays off the public
+  internet for everything else. The mode refuses to start on data tracked in git, or with any login, model or feed set.
+- **Read-only, not a sandbox for each visitor.** One `Store` serves the whole process, so a sandbox would need a server
+  and a copy of the data for each visitor.
+- **Every request that isn't GET or HEAD is refused**, previews too, before the audit log. A list of exceptions would need
+  checking with every new route.
+- **Search engines may index it.** The owner chose this over keeping it out of results.
