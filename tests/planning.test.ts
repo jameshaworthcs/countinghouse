@@ -193,9 +193,9 @@ describe('tax: the pension allowance', () => {
     const p = taxYearParams(2026);
     for (const pensionMethod of ['salary-sacrifice', 'net-pay'] as const) {
       const o = taxOutcome(tax({ pay: 290_000, pension: 20_000, pensionMethod, employerPension: 10_000 }));
-      const store = { account: () => ({ pension: { method: pensionMethod === 'salary-sacrifice' ? 'salary_sacrifice' : 'net_pay' } }), profile: {} } as unknown as Parameters<typeof pensionTaperIncome>[0];
+      const store = { account: () => ({ pension: { method: pensionMethod === 'salary-sacrifice' ? 'salary_sacrifice' : 'net_pay' } }) } as unknown as Parameters<typeof pensionTaperIncome>[0];
       const scheme = { key: 'a', accountId: 'a', label: 'a', personal: 2_000_000, personalGross: 2_000_000, employer: 1_000_000, relief: 0, reliefAtSource: false, source: 'transactions' as const, transactionIds: [], figureIds: [] };
-      const app = pensionTaperIncome(store, { basis: 'documents', total: 270_000, earnings: 270_000 }, { schemes: [scheme], employer: 1_000_000 });
+      const app = pensionTaperIncome(store, { total: 270_000, earnings: 270_000 }, { schemes: [scheme], employer: 1_000_000 });
       expect([o.pension.thresholdIncome, o.pension.adjustedIncome]).toEqual([app.threshold, app.adjusted]);
       expect(o.pension.allowance).toBe(p.pensionAnnualAllowance - Math.floor((300_000 - p.pensionTaperAdjustedIncome) / 2));
       expect(o.pension.tapered).toBe(true);

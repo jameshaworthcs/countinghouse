@@ -1447,9 +1447,9 @@ employer's form set up to pay into a pension account of yours, checked against t
     Taking all of it off would give a taper less often;
   - adjusted income = income + contributions taken from pay before tax + pay given up + the employer's
     contributions;
-  - taxable pay on a P60 is already less both; the salary in Settings is before them, so from it
-    threshold income = salary − contributions taken from pay − relief at source (as above), and adjusted income =
-    salary + the employer's;
+  - the income is already less both: taxable pay on a P60 is, and the salary in Settings is counted less them
+    (**Tax band**, below). So from that salary threshold income = salary − contributions taken from pay by net pay −
+    relief at source (as above), and adjusted income = salary + the employer's;
   - when threshold income is over the year's limit and adjusted income over its own, the allowance is
     max(minimum, allowance − ⌊(adjusted − limit) ÷ 2⌋): £300,000 of salary alone gives £60,000 −
     £20,000 = £40,000;
@@ -1602,8 +1602,17 @@ employer's form set up to pay into a pension account of yours, checked against t
       names count as a floor; figures naming no employer are taken to cover all of it. Salary the Pay tab
       pairs with a payslip, or lists under an employer with payslips (§17), is that employer's
       and never counts again;
-    - for the year in progress, a larger full-year estimate wins: your salary in Settings, else
-      last year's figures for the whole year;
+    - for the year in progress, a larger full-year estimate wins: your salary in Settings, less what went into
+      your pension from it before tax, else last year's figures for the whole year;
+    - that salary is before pension contributions, and a document's taxable pay is after them. So what your records
+      have for the year paid by net pay, and given up by salary sacrifice, comes off it (`takenFromPay`, as the taper and
+      Planning have it), to no less than £0. £52,000 with £5,200 paid in is £46,800: basic band, a £1,000 savings
+      allowance, and £3,470 of the basic rate band left for gains. Not taken off:
+      - relief at source, which is paid from taxed pay and widens the bands instead (E, below);
+      - contributions the records do not have yet. None is carried on to the year's end, so early in the year the band
+        may read higher than it will be;
+      - pay given up that a statement shows as the employer's money: how much of it is yours is not known, so
+        nothing is guessed, and a note says that the band may be lower;
     - pay whose documents are in a currency with no exchange rate counts as you gave it in pounds on the
       return (SA102 box 1), when you have;
   - benefits in kind (`benefit_in_kind`);
@@ -4738,6 +4747,13 @@ no crypto account and not a company's. A trade's day is the day it was made (`tr
 3. the pool. Each day in turn: splits (units × to ÷ from, cost unchanged); shares that came for others; opening holdings; shares
    moved in at no known cost; what a demerger takes of the cost; capital paid back; purchases not matched; income a fund kept (cost up, units
    unchanged); equalisation; what is left of the day's disposal, at `part(pool cost, units, pool units)`; then a takeover, which takes all of it.
+
+**A `whole` opening holding** is the shares you physically held at the start of its day, and what those cost. It takes the place of the
+pool, but for one thing. Shares sold before that day and matched with ones bought on it or after (step 2) were gone from your hands, and by the
+rules had not left the pool: what is bought back is what was sold. So with `h` held at cost `C`, and `b` the units bought from that day on that
+earlier sales are matched with (in that day's units, across a split), the pool is `h + b` units at `C + part(C, b, h)`: every share of a pool
+has one average cost. A record that says just what the trades do changes no gain. 200 bought for £200, 100 sold for £300 on 1 July, a whole holding of 100 at £100 on
+10 July and 100 bought for £250 on 20 July: the sale is of those bought on 20 July, a gain of £50, and the pool is 200 at £200. Its history has a line for each part.
 
 A sale you gave with a cost of its own is matched the same way, after the day's others, so its shares leave the pool with what they cost there;
 only its own gain rests on the cost you gave.

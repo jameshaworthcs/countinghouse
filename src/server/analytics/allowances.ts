@@ -1798,14 +1798,19 @@ function bandOf(store: Store, ty: TaxYear, now: ISODate, found: InvestmentIncome
   const documented = fromMinor(employers.reduce((s, e) => s + toMinor(e.amount), 0) + toMinor(netTotal));
   const lastYearP60 = payInPounds(store, makeTaxYear(ty.startYear - 1), now).map((x) => x.pay).filter((e) => e.final);
   // For the year in progress a full-year estimate wins over pay to date when it is larger.
-  const fullYear = inProgress ? (store.profile.grossSalary ?? fromMinor(lastYearP60.reduce((s, e) => s + toMinor(e.amount), 0))) : 0;
+  // Pay on a document is what is left after pension contributions taken before tax; the salary in Settings is before them.
+  const salaryIn = store.profile.grossSalary;
+  const taken = inProgress && salaryIn ? takenFromPay(store, pensionTotals(store, ty).schemes) : undefined;
+  const beforeTax = taken ? Math.min(toMinor(salaryIn!), taken.netPay + taken.givenUp) : 0;
+  const fullYear = inProgress ? fromMinor(salaryIn === undefined ? lastYearP60.reduce((s, e) => s + toMinor(e.amount), 0) : toMinor(salaryIn) - beforeTax) : 0;
   if (fullYear > 0 && fullYear > documented) {
     basis = 'estimate';
     lines.push(
-      store.profile.grossSalary
-        ? { label: 'Pay (your salary in Settings)', amount: store.profile.grossSalary, kind: 'pay' }
+      salaryIn
+        ? { label: `Pay (your salary in Settings${beforeTax ? ', less what went into your pension before tax' : ''})`, amount: fullYear, kind: 'pay' }
         : { label: `Pay (last year’s, ${makeTaxYear(ty.startYear - 1).label})`, amount: fullYear, kind: 'pay' },
     );
+    if (taken?.unsplit) notes.push('The band may be lower: your pension statement shows what you give up by salary sacrifice as your employer’s money. It does not say how much of that is your pay, so none of it is taken off your salary here.');
   } else {
     for (const { pay: e, from } of paid) {
       lines.push({ label: `Pay from ${e.payer || 'your employer'} (${from})`, amount: e.amount, kind: 'pay' });
@@ -1855,6 +1860,18 @@ function bandOf(store: Store, ty: TaxYear, now: ISODate, found: InvestmentIncome
   };
 }
 
+/**
+ * What of a year's contributions came out of pay before tax, in pence: by net pay, and given up by salary
+ * sacrifice. `unsplit`: a statement shows a salary-sacrifice scheme's money as the employer's alone, so what of
+ * it was your pay is not known.
+ */
+function takenFromPay(store: Pick<Store, 'account'>, schemes: readonly SchemeYear[]): { netPay: number; givenUp: number; unsplit: boolean } {
+  const sacrificed = (s: SchemeYear) => s.accountId !== undefined && store.account(s.accountId)?.pension?.method === 'salary_sacrifice';
+  const own = schemes.filter((s) => !s.reliefAtSource);
+  const sum = (list: SchemeYear[]) => list.reduce((x, s) => x + s.personal, 0);
+  return { netPay: sum(own.filter((s) => !sacrificed(s))), givenUp: sum(own.filter(sacrificed)), unsplit: own.some((s) => sacrificed(s) && s.personal === 0 && s.employer > 0) };
+}
+
 /** A tax year's pension annual allowance with the taper its income makes, in pounds, and that income. */
 interface YearAllowance {
   allowance: number;
@@ -1880,25 +1897,21 @@ interface YearAllowance {
  * annual allowance"), from the year's income and what went into pensions:
  *   threshold = income − relief-at-source contributions that have relief (gross) + pay given up by salary sacrifice;
  *   adjusted  = income + contributions taken from pay before tax + the employer's.
- * Taxable pay on a P60 is already less what was taken before tax; the salary in Settings is not. `earnings`:
- * the pay and profits in the income.
+ * The income is after what was taken before tax, wherever its pay is from (`bandOf`). `earnings`: the pay and
+ * profits in it.
  */
-export function pensionTaperIncome(store: Pick<Store, 'account' | 'profile'>, band: Pick<TaxBandEstimate, 'basis' | 'total'> & { earnings: number }, pen: Pick<ReturnType<typeof pensionTotals>, 'schemes' | 'employer'>): { threshold: number; adjusted: number; sacrificeMaybe: number } {
+export function pensionTaperIncome(store: Pick<Store, 'account'>, band: Pick<TaxBandEstimate, 'total'> & { earnings: number }, pen: Pick<ReturnType<typeof pensionTotals>, 'schemes' | 'employer'>): { threshold: number; adjusted: number; sacrificeMaybe: number } {
   const methodOf = (s: SchemeYear) => (s.accountId ? store.account(s.accountId)?.pension?.method : undefined);
   const sum = (list: SchemeYear[], pick: (s: SchemeYear) => number) => list.reduce((x, s) => x + pick(s), 0);
   const atSource = sum(pen.schemes.filter((s) => s.reliefAtSource), (s) => s.personalGross);
   const sacrifice = pen.schemes.filter((s) => !s.reliefAtSource && methodOf(s) === 'salary_sacrifice');
-  const givenUp = sum(sacrifice, (s) => s.personal);
-  const netPay = sum(pen.schemes.filter((s) => !s.reliefAtSource && methodOf(s) !== 'salary_sacrifice'), (s) => s.personal);
+  const { netPay, givenUp } = takenFromPay(store, pen.schemes);
   const income = toMinor(band.total);
-  // The salary in Settings is before both; a document's taxable pay is after both.
-  const beforePension = band.basis === 'estimate' && store.profile.grossSalary !== undefined;
   // Only what has relief at source comes off threshold income (FA 2004 s228ZA(5)), and relief stops at the
   // higher of £3,600 and earnings (s190), as in the Planning Lab (shared/planning-lab/tax.ts).
-  const earnings = toMinor(band.earnings) - (beforePension ? netPay + givenUp : 0);
-  const relieved = Math.min(atSource, Math.max(toMinor(reliefAtSourceMinimum), earnings));
-  const threshold = income - relieved + (beforePension ? -netPay : givenUp);
-  const adjusted = income + pen.employer + (beforePension ? 0 : netPay + givenUp);
+  const relieved = Math.min(atSource, Math.max(toMinor(reliefAtSourceMinimum), toMinor(band.earnings)));
+  const threshold = income - relieved + givenUp;
+  const adjusted = income + pen.employer + netPay + givenUp;
   return { threshold: fromMinor(Math.max(0, threshold)), adjusted: fromMinor(Math.max(0, adjusted)), sacrificeMaybe: fromMinor(sum(sacrifice, (s) => s.employer)) };
 }
 
@@ -1906,7 +1919,7 @@ function yearAllowance(store: Store, ty: TaxYear, now: ISODate, pen: ReturnType<
   const { estimate: band, earnings, atMost, missing, maybe } = bandOf(store, ty, now, investmentIncome(store, ty, interestOf(store, ty), dividendsOf(store, ty)));
   const income = pensionTaperIncome(store, { ...band, earnings }, pen);
   const allowance = pensionAnnualAllowance(ty, income);
-  const least = missing.length ? taxYearParams(ty).pensionTaperMinimum : pensionAnnualAllowance(ty, pensionTaperIncome(store, { basis: band.basis, ...atMost }, pen));
+  const least = missing.length ? taxYearParams(ty).pensionTaperMinimum : pensionAnnualAllowance(ty, pensionTaperIncome(store, atMost, pen));
   return { ...income, allowance, tapered: allowance < taxYearParams(ty).pensionAnnualAllowance, basis: band.basis, income: band.total, least: Math.min(least, allowance), missing, maybe };
 }
 

@@ -77,24 +77,22 @@ describe('threshold income on Tax → Allowances', () => {
     expect(pension()).toMatchObject({ annualAllowance: 60_000 });
   });
 
-  it('takes the salary in Settings less what is taken from it before tax as what you earn', () => {
+  it('takes pay less what is taken from it before tax as what you earn', () => {
     const scheme = (key: string, x: object) => ({ key, accountId: key, label: key, personal: 0, personalGross: 0, employer: 0, relief: 0, reliefAtSource: false, source: 'transactions' as const, transactionIds: [], figureIds: [], ...x });
     const method = { net: 'net_pay', swap: 'salary_sacrifice' } as Record<string, string>;
-    const store = { account: (id: string) => ({ pension: { method: method[id] } }), profile: { grossSalary: 50_000 } } as unknown as Parameters<typeof pensionTaperIncome>[0];
+    const store = { account: (id: string) => ({ pension: { method: method[id] } }) } as unknown as Parameters<typeof pensionTaperIncome>[0];
     const schemes = [scheme('net', { personal: 1_000_000 }), scheme('swap', { personal: 500_000 }), scheme('sipp', { reliefAtSource: true, personal: 4_800_000, personalGross: 6_000_000 })];
-    // £50,000 less £10,000 and £5,000 is £35,000 of pay to have relief on: £300,000 − £10,000 − £35,000.
-    expect(pensionTaperIncome(store, { basis: 'estimate', total: 300_000, earnings: 50_000 }, { schemes, employer: 0 }).threshold).toBe(255_000);
-    // A P60's pay is after both already: £285,000 − £35,000 + the £5,000 given up.
-    expect(pensionTaperIncome(store, { basis: 'documents', total: 285_000, earnings: 35_000 }, { schemes, employer: 0 }).threshold).toBe(255_000);
+    // £50,000 less £10,000 and £5,000 is £35,000 of pay to have relief on, in £285,000: £300,000 − £10,000 − £35,000.
+    expect(pensionTaperIncome(store, { total: 285_000, earnings: 35_000 }, { schemes, employer: 0 })).toMatchObject({ threshold: 255_000, adjusted: 300_000 });
   });
 
   it('has the same threshold and adjusted income as Planning, for any income and contribution', () => {
     const pounds = fc.integer({ min: 0, max: 300_000 });
-    const store = { account: () => undefined, profile: {} } as unknown as Parameters<typeof pensionTaperIncome>[0];
+    const store = { account: () => undefined } as unknown as Parameters<typeof pensionTaperIncome>[0];
     fc.assert(
       fc.property(pounds, pounds, pounds, pounds, pounds, pounds, (pay, selfEmployment, property, ukDividends, pension, employerPension) => {
         const schemes = [{ key: 'sipp', label: 'sipp', personal: pension * 80, personalGross: pension * 100, employer: employerPension * 100, relief: pension * 20, reliefAtSource: true, source: 'transactions' as const, transactionIds: [], figureIds: [] }];
-        const app = pensionTaperIncome(store, { basis: 'documents', total: pay + selfEmployment + property + ukDividends, earnings: pay + selfEmployment }, { schemes, employer: employerPension * 100 });
+        const app = pensionTaperIncome(store, { total: pay + selfEmployment + property + ukDividends, earnings: pay + selfEmployment }, { schemes, employer: employerPension * 100 });
         const lab = plan({ pay, selfEmployment, property, ukDividends, pension, employerPension });
         expect([app.threshold, app.adjusted]).toEqual([lab.thresholdIncome, lab.adjustedIncome]);
       }),

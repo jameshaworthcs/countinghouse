@@ -1997,7 +1997,7 @@ export const ProfileSchema = z.object({
   taxRegion: z.enum(['england', 'wales', 'scotland', 'northern-ireland']).default('england'),
   // Format v2 files may still carry `taxBand`: it is now worked out from your income (FORMULAS.md
   // §11) and is dropped when the profile is next saved.
-  /** Gross annual salary, optional: estimates your tax band before your P60 arrives, and pension headroom hints. */
+  /** Gross annual salary, before pension contributions taken from it, optional: estimates your tax band before your P60 arrives, and pension headroom hints. */
   grossSalary: MoneySchema.optional(),
   /** When you plan to stop work: drives the retirement outlook. */
   retirementAge: z.number().int().min(50).max(80).default(67),
@@ -2085,7 +2085,7 @@ const cgtKinds = [
     units: z.number().positive().max(1e12),
     /** What they cost, with the costs of buying them. */
     allowableCostGbp: CgtMoneySchema,
-    /** It is the whole holding on that day, so earlier rows are inside it (a pool worked out by you after a merger). Absent: it adds to what the records show. */
+    /** It is all the shares physically held at the start of that day, so earlier rows are inside it (worked out by you after a merger); ones sold before it and bought back since are not. Absent: it adds to what the records show. */
     whole: z.boolean().optional(),
     ...CgtNote,
   }),

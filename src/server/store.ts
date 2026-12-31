@@ -1741,12 +1741,14 @@ export class Store extends EventEmitter {
       const diff = new DiffCollector();
       // Every row is checked before any is added: a refused one leaves nothing half-written.
       const fresh: Transaction[] = [];
+      const taken = new Set<string>();
       for (const raw of txs) {
         const t = TransactionSchema.parse(raw);
-        if (this.txById.has(t.id) || fresh.some((x) => x.id === t.id)) continue;
+        if (this.txById.has(t.id) || taken.has(t.id)) continue;
         this.requireAccount(t.accountId);
         this.checkRow(t, undefined);
         fresh.push(t);
+        taken.add(t.id);
       }
       // A new company row that names rows of yours must make a link that fits (none is dropped: nothing changed under it).
       if (fresh.some((t) => t.companyLink)) this.linkUpkeep(new Map(fresh.map((t) => [t.id, t])));

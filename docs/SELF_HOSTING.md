@@ -372,6 +372,21 @@ One user, `FINANCE_USERNAME`, signs in one of two ways; a server uses exactly on
     verified address on `FINANCE_OIDC_ALLOWED_EMAILS`, as `FINANCE_USERNAME`.
   - Password sign-in is refused while OIDC is configured. Signing out of the app does not sign you
     out of the provider.
+  - **Signing out of the provider can sign you out of the app** (optional; OpenID Connect Back-Channel
+    Logout 1.0). Without it a session here goes on until it ends by itself. If your provider supports it, give the
+    client this back-channel logout URL (`backchannel_logout_uri` in its registration):
+
+    ```
+    https://finance.example.com/api/auth/oidc/backchannel-logout
+    ```
+
+    - There is nothing to set in the app: it answers whenever OIDC is configured.
+    - The provider's server calls it, not your browser, so that server must be able to reach the app at a name on
+      `FINANCE_ALLOWED_HOSTS`. If the app is on a private network, the provider has to be on it too.
+    - It ends every session, on every device. `sub` alone is enough, so the provider need not send a session id
+      (`backchannel_logout_session_required` can stay off).
+    - It answers 200 when nothing is left to end, and 400 to a token it cannot verify; `journalctl -u finance` says
+      why. A clock more than a minute out is one reason.
   - The sign-in page explains a failure in a sentence; `journalctl -u finance` has the detail. "Not
     with an account that can use" it: the address is not on the list, or not verified. "Couldn't
     be verified": the client secret is wrong, or the redirect URI does not match the registration
@@ -382,7 +397,8 @@ One user, `FINANCE_USERNAME`, signs in one of two ways; a server uses exactly on
 
 A session lasts 14 days unused, and 30 days from signing in however much it is used. **Signing out
 signs out every device**: it moves on a number kept in the work area (`session-generation`) that every
-session carries, so a copied cookie is refused too. A deploy of this version signs everyone out once.
+session carries, so a copied cookie is refused too. With OIDC, the first start of a version with back-channel logout
+signs everyone out once, so that every session is one the provider can end.
 
 Changing the password, the OIDC client or the allowed addresses signs everyone out, as does a new
 `FINANCE_SESSION_SECRET`.
