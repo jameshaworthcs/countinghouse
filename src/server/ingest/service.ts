@@ -37,6 +37,7 @@ import type { SessionLog, TranscriptSink } from '../sessions';
 import { StoreError, type ImportSummary, type Store } from '../store';
 import { coveredSpans } from '../../shared/coverage';
 import { spaceMove } from '../../shared/spaces';
+import { giftAidReceiptDay } from '../../shared/tax-figures';
 import { hasNumberInDoubt, markNotPrinted, numbersInDoubt } from './account-number';
 import { readEmptyList, readsNothing, type EmptyList } from './empty-list';
 import { GOVUK_ENGINE_VERSION, pdfText, readGovUkPage, readHmrcForm } from './govuk';
@@ -416,16 +417,21 @@ export class ImportService extends EventEmitter {
    * Drafts you have not edited are drafted again from their readings when the app starts, so what a
    * newer version matches, categorises or checks applies to imports already waiting; after a commit
    * sets up an account or a job, teaches a job, adds HMRC's records, records an agreement or adds
-   * data to an account another waiting import targets; and after a proposal you applied changes an
-   * account or adds an agreement. Nothing is read again, and a draft you saved changes to is left alone.
+   * data to an account another waiting import targets, or a gift another one may say again; and after a
+   * proposal you applied changes an account or adds an agreement. Nothing is read again, and a draft you saved changes to is left alone.
    */
   async redraftWaiting(accounts?: ReadonlySet<string>, committed?: ImportRecord): Promise<void> {
     const committedAt = committed ? Date.parse(committed.createdAt) : NaN;
+    const gifts = committed ? this.giftsOf(committed) : [];
     const waiting = [...this.pending.values()]
       .filter((r) => {
         if (r.status !== 'review' || !r.draft || !r.extraction.raw || r.draftEditedAt) return false;
         if (!accounts) return true;
         if (r.draft.sections.some((s) => s.target.mode === 'existing' && accounts.has(s.target.accountId))) return true;
+        // A copy of the receipt just committed is no longer ticked. One with a day is looked at again only for a
+        // gift on that day: one with no day would match every equal gift waiting, and leave them all out.
+        const { figures, documentDate } = r.draft;
+        if (gifts.length && figures.some((f) => f.kind === 'gift_aid_donation' && [undefined, ...gifts].includes(giftAidReceiptDay(f, documentDate)))) return true;
         // A waiting unmatched screenshot uploaded beside the document just committed may now match it.
         if (committed && !committed.document.image && r.document.image && !Number.isNaN(committedAt) && Math.abs(Date.parse(r.createdAt) - committedAt) <= SESSION_UPLOAD_MS) return true;
         return false;
@@ -444,6 +450,11 @@ export class ImportService extends EventEmitter {
         console.warn(`[imports] ${r.id} could not be drafted again: ${(err as Error).message}`);
       }
     }
+  }
+
+  /** The day of each Gift Aid donation a committed import recorded, undefined for one whose day is not known. */
+  private giftsOf(committed: ImportRecord): (string | undefined)[] {
+    return this.store.figures.filter((f) => f.kind === 'gift_aid_donation' && f.source.importId === committed.id).map((f) => giftAidReceiptDay(f, f.date));
   }
 
   // ─── Queries ─────────────────────────────────────────────────────────────────────────────────
@@ -2218,10 +2229,11 @@ export class ImportService extends EventEmitter {
       // again, so they are not committed into another account or job, or into a second new one.
       // Likewise, committing transactions/balances/holdings into an account refreshes unedited waiting
       // imports targeting that account so overlapping rows immediately reflect what is now stored.
+      // A gift does the same for the waiting ones with gifts, so a copy of its receipt is not counted too.
       const touchedAccounts = new Set((committed.result?.sections ?? []).map((s) => s.accountId));
       if (committed.result?.accountsCreated.length || committed.result?.jobs?.length || committed.result?.hmrcAdded || committed.result?.agreementsAdded) {
         await this.redraftWaiting();
-      } else if (touchedAccounts.size) {
+      } else if (touchedAccounts.size || this.giftsOf(committed).length) {
         await this.redraftWaiting(touchedAccounts, committed);
       }
       // Funds on it become instruments. The import is committed whatever happens here: the app

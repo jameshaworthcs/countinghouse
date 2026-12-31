@@ -4586,3 +4586,18 @@ page tool is going as well as which tool it is.
   connection. These runs carry no personal data.
 - **Tool names sent in more than one place must be the same text**, or the call is refused. Nothing says which would run.
 - **The policy version moved to 5**, so the canary runs again before the next personal task.
+
+## 2026-12-31: A copy of a gift's receipt waiting beside it is unticked when the first is committed
+
+Equal gifts to one charity on two known days are two gifts, and one whose day is the same or not known is a copy
+([FORMULAS.md](FORMULAS.md) §11). That was asked when a receipt was drafted. Two copies uploaded together were both
+drafted before either was stored, so "Commit all ready" recorded both.
+
+- **Committing a gift drafts the waiting ones for that day, or for none, again**, as committing rows does for the same
+  account. The copy is then unticked, and has nothing new to add.
+- **A gift with no day never unticks the dated ones waiting.** It equals each of them, and six months' gifts would be left
+  out as copies of one. So dated receipts are compared first and one with no day is filed as their copy. Committed by hand
+  before them, it can count one gift twice, which shows; leaving five out would not.
+- **A stored gift stands for one line.** A receipt for two equal gifts, after one of them is stored, has the other to add.
+- **A draft you changed is left alone**, as everywhere else.
+- **Only Gift Aid for now.** An equal interest certificate can be another account's, so other figures need their own rule.

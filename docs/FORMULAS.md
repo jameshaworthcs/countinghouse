@@ -1580,7 +1580,10 @@ employer's form set up to pay into a pension account of yours, checked against t
     A date entered by hand or a date with no named year means a single day. A year alone covers the year.
   - When matching Gift Aid imports, a receipt's day distinguishes equal gifts to the same
     charity. A repeat of the same receipt is left unticked, and so is an equal one when either day
-    is unknown. This also applies when comparing pending uploads. A statement with a stated period still matches by period, regardless of
+    is unknown. Each stored gift matches one line: a receipt for two £25 gifts, with one £25 gift
+    stored for that day, adds £25. This also applies when comparing pending uploads, dated receipts
+    first, and committing one receipt unticks a copy of it still waiting, unless you changed that
+    draft or only the waiting one has a day. A statement with a stated period still matches by period, regardless of
     when it was issued.
   - Two single payments on the same day do not trigger a warning. Neither do lines for exactly the same
     days on one import, such as a car and medical cover on one P11D. A payment within a longer period,

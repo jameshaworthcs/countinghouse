@@ -278,6 +278,96 @@ describe('fund-trade deduplication, tradesOnly, novelty, session matching and ov
     expect(redundant.get(copy)?.coveredBy.map((c) => c.id)).toEqual([first]);
   });
 
+  describe('Gift Aid receipts waiting together', () => {
+    const receipt = (documentDate: string | null, figure: object = {}) => makePending({
+      documentType: 'tax_document', documentDate, confidence: 'high',
+      figures: [{ kind: 'gift_aid_donation', label: 'Gift', amount: 25, payer: 'Example Trust', taxYear: '2026/27', ...figure }],
+    }, { mediaType: 'application/pdf' });
+    const ticked = (id: string) => svc.getPending(id)?.draft?.figures.map((f) => f.include);
+    const total = () => store.figures.reduce((sum, f) => sum + f.amount, 0);
+
+    it('leaves a copy unticked once the receipt it repeats is committed, and keeps a gift on another day', async () => {
+      const first = await receipt('2026-05-16');
+      const next = await receipt('2026-06-16');
+      const copy = await receipt('2026-05-16');
+      const undated = await receipt(null);
+      await start();
+      expect([first, next, copy, undated].map(ticked)).toEqual([[true], [true], [true], [true]]);
+      await svc.commit(first);
+      expect([next, copy, undated].map(ticked)).toEqual([[true], [false], [false]]);
+      await svc.commit(next);
+      expect(store.figures.map((f) => f.date).sort()).toEqual(['2026-05-16', '2026-06-16']);
+      expect(total()).toBe(50);
+    });
+
+    it('records each gift once with Commit all ready, and files the copy', async () => {
+      const first = await receipt('2026-05-16');
+      const next = await receipt('2026-06-16');
+      const copy = await receipt('2026-05-16');
+      await start();
+      const out = await svc.commitReady();
+      expect(out.committed.sort()).toEqual([first, next].sort());
+      expect(out.dismissed).toEqual([copy]);
+      expect(svc.listPending()).toEqual([]);
+      expect(total()).toBe(50);
+    });
+
+    const MONTHS = ['2026-04-16', '2026-05-16', '2026-06-16', '2026-07-16', '2026-08-16', '2026-09-16'];
+    const gift = { kind: 'gift_aid_donation', label: 'Gift', amount: 25, payer: 'Example Trust', taxYear: '2026/27' };
+    const pair = (documentDate: string | null) => makePending({ documentType: 'tax_document', documentDate, confidence: 'high', figures: [gift, gift] }, { mediaType: 'application/pdf' });
+
+    it.each([
+      ['a receipt with no date', () => receipt(null)],
+      ['a receipt with no date for two gifts', () => pair(null)],
+    ])('records six dated gifts and files %s that was uploaded first', async (_what, make) => {
+      const undated = await make();
+      const dated: string[] = [];
+      for (const day of MONTHS) dated.push(await receipt(day));
+      await start();
+      const out = await svc.commitReady();
+      expect(out.committed.sort()).toEqual(dated.sort());
+      expect(out.dismissed).toEqual([undated]);
+      expect(store.figures.map((f) => f.date).sort()).toEqual(MONTHS);
+      expect(total()).toBe(150);
+    });
+
+    it('keeps every dated gift when one with no date is committed first by hand', async () => {
+      const undated = await receipt(null);
+      const dated: string[] = [];
+      for (const day of MONTHS) dated.push(await receipt(day));
+      await start();
+      await svc.commit(undated);
+      expect(dated.map(ticked)).toEqual(MONTHS.map(() => [true]));
+      const out = await svc.commitReady();
+      expect(out.committed.sort()).toEqual(dated.sort());
+      expect(out.dismissed).toEqual([]);
+    });
+
+    it('takes one stored gift for one line of a receipt for two', async () => {
+      const one = await receipt('2026-05-16');
+      const two = await pair('2026-05-16');
+      await start();
+      await svc.commit(one);
+      expect(ticked(two)).toEqual([false, true]);
+      const out = await svc.commitReady();
+      expect(out).toMatchObject({ committed: [two], dismissed: [] });
+      expect(total()).toBe(50);
+    });
+
+    it('leaves a draft you changed, and other tax figures, as they were', async () => {
+      const first = await receipt('2026-05-16');
+      const yours = await receipt('2026-05-16');
+      const interest = await receipt('2026-05-16', { kind: 'interest_paid', label: 'Interest' });
+      await start();
+      const { draft, revision } = svc.getPending(yours)!;
+      await svc.updateDraft(yours, { ...draft!, notes: ['Two gifts that day'] }, { revision });
+      const before = svc.getPending(interest)!.revision;
+      await svc.commit(first);
+      expect([yours, interest].map(ticked)).toEqual([[true], [true]]);
+      expect(svc.getPending(interest)!.revision).toBe(before);
+    });
+  });
+
   it('marks a screenshot containing only reinvested accumulation distributions as nothing new', () => {
     const extraction = ExtractionSchema.parse({
       documentType: 'transactions_screenshot',

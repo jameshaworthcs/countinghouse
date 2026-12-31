@@ -947,6 +947,8 @@ the page shows it, and committing that is your answer. Nothing committed changes
     waiting drafts targeting those accounts so overlapping rows immediately show their updated
     duplicate status, and the review page flags rows that also appear on another waiting import in
     the same account or batch (`overlaps`).
+  - Committing a Gift Aid donation refreshes unedited waiting drafts that have one for the same day
+    or for no known day, so a copy of the receipt is unticked and the gift counts once ([FORMULAS.md](FORMULAS.md) §11).
 - **Accounts with nothing to import** (the account an interest certificate names, say) are left
   out of the draft.
 - **Foreign amounts** take the sign of the sterling amount; documents often print them unsigned.
