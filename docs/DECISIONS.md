@@ -4510,6 +4510,8 @@ The owner approved a public, read-only demo at `countinghouse.j-h.ai` ([HOSTED_D
   one added later is covered. A login with nothing to sign in to is a mistake worth stopping for.
 - **Forms stay and pages that need a POST to say anything go.** Hiding every button would hide how the app is used, and
   each one refused says so. A page that could only say "Working it out" is left out.
+- **The image holds the server as plain JavaScript**, made by esbuild, not `tsx` and the source: a quicker start, less memory
+  and fewer packages in something public. It is signed as the workflow that built it, so there is no key to look after.
 
 ## 2026-12-31: The band from a salary in Settings is after pension contributions
 
