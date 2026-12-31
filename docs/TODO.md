@@ -19,11 +19,12 @@ Updated: 2026-12-31
 
 ## Awaiting owner approval
 
-None.
+- [ ] **Hosting the demo** ([HOSTED_DEMO.md](HOSTED_DEMO.md), step 3). Ask once the read-only mode is merged.
 
 ## Approved next
 
-None.
+- [ ] **The hosted demo's read-only mode** ([HOSTED_DEMO.md](HOSTED_DEMO.md), steps 1 and 2). Approved by the owner on
+  2026-12-31. It deploys nothing.
 
 ## Deferred / held
 
