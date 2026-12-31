@@ -92,7 +92,7 @@ function Composer({ list, conversationId, text, setText, placeholder }: { list: 
           Ask
         </Button>
       </form>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-ink-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-3">
         <button type="button" className="inline-flex items-center gap-1 text-accent hover:underline" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}
           Options{options.length ? `: ${options.join(', ')}` : ''}
@@ -140,7 +140,7 @@ function Composer({ list, conversationId, text, setText, placeholder }: { list: 
             </div>
           )}
           <div className="sm:col-span-2">
-            <div className="mb-1 text-[12.5px] font-medium text-ink-2">Accounts {accounts.length ? '' : <span className="font-normal text-ink-3">(all, unless the question says)</span>}</div>
+            <div className="mb-1 text-[13px] font-medium text-ink-2">Accounts {accounts.length ? '' : <span className="font-normal text-ink-3">(all, unless the question says)</span>}</div>
             <div className="grid max-h-40 gap-1 overflow-auto sm:grid-cols-2">
               {open_.map((a) => (
                 <Checkbox key={a.id} checked={accounts.includes(a.id)} onChange={(v) => setAccounts((xs) => (v ? [...xs, a.id] : xs.filter((x) => x !== a.id)))} label={a.name} />
@@ -149,7 +149,7 @@ function Composer({ list, conversationId, text, setText, placeholder }: { list: 
           </div>
         </div>
       )}
-      {local && list?.service && list.service.state !== 'ready' && <div className="text-[12.5px] text-ink-3">The local model: {list.service.note}</div>}
+      {local && list?.service && list.service.state !== 'ready' && <div className="text-[13px] text-ink-3">The local model: {list.service.note}</div>}
       {send.error && <Callout tone="bad">{send.error.message}</Callout>}
     </div>
   );
@@ -179,14 +179,14 @@ function AskList() {
       <div className="flex flex-col gap-5">
         <Card>
           <Composer list={d} text={text} setText={setText} placeholder="How much did I spend in Malaysia? What did the car cost me last year?" />
-          <p className="mt-3 text-[12.5px] text-ink-3">
-            The model looks things up with the app’s tools (searching payments, spending by category or payee, trips, a month’s figures, balances, missing days) and answers from what they give back. Totals are the app’s, never the model’s own sums. Figures the app found in those results are marked computed; the rest is an inference to check. Conversations are kept for {d?.retentionDays ?? 90} days in the work area, never in your data. <Link to="/settings#extraction" className="text-accent hover:underline">Settings → Models</Link> sets the default model.
+          <p className="mt-3 text-[13px] text-ink-3">
+            The app calculates totals. Figures from its records and calculations are marked computed. Check all other figures and the model’s conclusions. Conversations stay in the work area for {d?.retentionDays ?? 90} days, separate from your data. <Link to="/settings#extraction" className="text-accent hover:underline">Settings → Models</Link> sets the default model.
           </p>
         </Card>
         {d && d.suggestions.length > 0 && (
           <div className="flex flex-wrap gap-2">
             {d.suggestions.map((s) => (
-              <button key={s} type="button" onClick={() => setText(s)} className="sensitive rounded-full border border-line bg-panel px-3 py-1 text-left text-[12.5px] text-ink-2 hover:border-accent hover:text-ink">
+              <button key={s} type="button" onClick={() => setText(s)} className="sensitive rounded-full border border-line bg-panel px-3 py-1 text-left text-[13px] text-ink-2 hover:border-accent hover:text-ink">
                 {s}
               </button>
             ))}
@@ -196,9 +196,7 @@ function AskList() {
           {!d ? (
             list.error ? <Callout tone="bad" className="m-5">{list.error.message}</Callout> : <Loading />
           ) : d.conversations.length === 0 ? (
-            <EmptyState icon={<MessageCircleQuestion className="size-8" />} title="No questions yet">
-              Ask one above, or pick a suggestion.
-            </EmptyState>
+            <EmptyState icon={<MessageCircleQuestion className="size-8" />} title="No questions yet" />
           ) : (
             <ul>
               {d.conversations.map((c) => (
@@ -206,8 +204,8 @@ function AskList() {
                   <Link to={`/ask/${c.id}`} className="flex items-start gap-3 px-5 py-3 hover:bg-panel-2/60">
                     <ChevronRight className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden />
                     <span className="min-w-0 flex-1">
-                      <span className="sensitive block text-[13.5px] break-words text-ink">{c.title}</span>
-                      {c.lastAnswer && <span className="sensitive mt-0.5 line-clamp-2 block text-[12.5px] text-ink-3">{c.lastAnswer}</span>}
+                      <span className="sensitive block text-sm break-words text-ink">{c.title}</span>
+                      {c.lastAnswer && <span className="sensitive mt-0.5 line-clamp-2 block text-[13px] text-ink-3">{c.lastAnswer}</span>}
                       <span className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
                         <span>{timeAgo(c.updatedAt)}</span>
                         <span>{plural(c.turns, 'question')}</span>
@@ -267,7 +265,7 @@ function LiveLine({ t }: { t: AskTurn }) {
 function Steps({ t }: { t: AskTurn }) {
   if (!t.steps.length) return null;
   return (
-    <ol className="flex flex-col gap-1 border-l-2 border-line pl-3 text-[12.5px]">
+    <ol className="flex flex-col gap-1 border-l-2 border-line pl-3 text-[13px]">
       {t.steps.map((s) => (
         <li key={s.n} className="text-ink-2">
           <span className="text-ink-3">{s.n}. </span>
@@ -300,7 +298,7 @@ function Feedback({ c, t }: { c: AskConversation; t: AskTurn }) {
   const save = useApiMutation((wrong: boolean) => api(`/ask/${c.id}/turns/${t.id}/feedback`, { body: { wrong, note } }), { onSuccess: () => setEditing(false) });
   if (t.feedback?.wrong && !editing)
     return (
-      <div className="flex flex-wrap items-baseline gap-2 text-[12.5px]">
+      <div className="flex flex-wrap items-baseline gap-2 text-[13px]">
         <Badge tone="warn">{t.feedback.by && !t.feedback.by.startsWith('You') ? `Marked wrong by ${t.feedback.by}` : 'You marked this wrong'}</Badge>
         {t.feedback.note && <span className="sensitive text-ink-2">{t.feedback.note}</span>}
         <button type="button" className="text-accent hover:underline" onClick={() => setEditing(true)}>
@@ -313,7 +311,7 @@ function Feedback({ c, t }: { c: AskConversation; t: AskTurn }) {
     );
   if (!editing)
     return (
-      <button type="button" className="self-start text-[12.5px] text-accent hover:underline" onClick={() => setEditing(true)}>
+      <button type="button" className="self-start text-[13px] text-accent hover:underline" onClick={() => setEditing(true)}>
         This is wrong
       </button>
     );
@@ -356,7 +354,7 @@ function FigureSource({ figure: f }: { figure: AskFigure }) {
 /** The figures an answer gives, each with where it is from. */
 export function AnswerFigures({ figures }: { figures: AskFigure[] }) {
   return (
-    <ul className="flex flex-col gap-1 text-[12.5px]">
+    <ul className="flex flex-col gap-1 text-[13px]">
       {figures.map((f, i) => (
         <li key={i} className="flex flex-wrap items-baseline gap-x-2">
           <span className="sensitive text-ink">
@@ -401,7 +399,7 @@ function TurnCard({ c, t, list }: { c: AskConversation; t: AskTurn; list: AskLis
         {t.status === 'running' && <LiveLine t={t} />}
         {(t.status === 'failed' || t.status === 'cancelled') && t.error && <Callout tone={t.status === 'failed' ? 'bad' : 'neutral'}>{t.error}</Callout>}
         {t.answer && (
-          <div className="flex flex-col gap-2 text-[13.5px] text-ink-2">
+          <div className="flex flex-col gap-2 text-sm text-ink-2">
             <div className="flex flex-wrap gap-2">
               <Badge tone="neutral">inferred by {t.model.engine === 'inference' && !t.fellBack ? 'the local model' : t.fellBack ? 'the fallback model' : label}</Badge>
               <Badge tone={t.answer.confidence === 'high' ? 'good' : 'warn'}>{t.answer.confidence} confidence</Badge>
@@ -412,7 +410,7 @@ function TurnCard({ c, t, list }: { c: AskConversation; t: AskTurn; list: AskLis
             {t.answer.figures.length > 0 && (
               <AnswerFigures figures={t.answer.figures} />
             )}
-            {t.answer.caveats.length > 0 && <div className="sensitive text-[12.5px] text-ink-3">{t.answer.caveats.join(' ')}</div>}
+            {t.answer.caveats.length > 0 && <div className="sensitive text-[13px] text-ink-3">{t.answer.caveats.join(' ')}</div>}
             <Feedback c={c} t={t} />
           </div>
         )}

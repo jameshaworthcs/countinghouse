@@ -7,6 +7,7 @@ import { AGREEMENT_RECEIPT_DAYS } from '../../shared/agreements';
 import { diffDays, formatDate, parseFlexibleDate } from '../../shared/dates';
 import { formatMoney, parseAmount, toMinor } from '../../shared/money';
 import type { Agreement, DraftFigure, DraftSection, Holding, ImportRecord } from '../../shared/schema';
+import { differentGiftDays, giftAidReceiptDay } from '../../shared/tax-figures';
 import type { Store } from '../store';
 import { complement, coveredIntervals, wouldCover, type Interval } from '../analytics/coverage';
 import { sectionSpan } from '../../shared/coverage';
@@ -40,7 +41,7 @@ type Fact =
   // An account's terms on a day (its rates, limit and minimum payment): kept whether or not its balance is.
   | { kind: 'terms'; account: string; date: string; terms: TermsContent }
   | { kind: 'holding'; account: string; date: string; holding: Holding }
-  | { kind: 'figure'; figure: DraftFigure }
+  | { kind: 'figure'; figure: DraftFigure; receiptDay?: string }
   // An HMRC record is known by what it says (ids.ts, `hmrcId`).
   | { kind: 'hmrc'; id: string; what: string }
   // A payslip in full is known by what identifies it (ids.ts, `payslipId`).
@@ -135,7 +136,7 @@ function factsOf(record: ImportRecord, store: Store, covered: (accountId: string
       for (const h of s.holdings) out.push({ fact: { kind: 'holding', account, date: s.balanceDate, holding: h }, stored: day.some((snap) => snap.holdings.some((x) => holdingKnown(h, x))) });
     }
   }
-  for (const f of draft.figures) if (f.include || f.duplicateOf) out.push({ fact: { kind: 'figure', figure: f }, stored: Boolean(f.duplicateOf) });
+  for (const f of draft.figures) if (f.include || f.duplicateOf) out.push({ fact: { kind: 'figure', figure: f, receiptDay: giftAidReceiptDay(f, draft.documentDate) }, stored: Boolean(f.duplicateOf) });
   for (const h of draft.hmrc ?? []) if (h.include || h.duplicateOf) out.push({ fact: { kind: 'hmrc', id: hmrcId(h.record), what: h.record.type }, stored: Boolean(h.duplicateOf) });
   for (const p of draft.payslips ?? []) if (p.include || p.duplicateOf) out.push({ fact: { kind: 'payslip', id: payslipId(p.record) }, stored: Boolean(p.duplicateOf) });
   // A schedule that adds nothing to the agreement recorded already (it is not ticked) is stored.
@@ -222,7 +223,7 @@ function covers(k: Fact, f: Fact): boolean {
   if (k.kind === 'coverage' && f.kind === 'coverage') return k.account === f.account && k.from <= f.from && f.to <= k.to;
   if (k.kind === 'figure' && f.kind === 'figure') {
     const [a, b] = [k.figure, f.figure];
-    return a.kind === b.kind && sameMoney(a.amount, b.amount) && (a.taxYear ?? '') === (b.taxYear ?? '') && (a.periodEnd ?? '') === (b.periodEnd ?? '') && (a.payer ?? '').toLowerCase() === (b.payer ?? '').toLowerCase();
+    return a.kind === b.kind && !differentGiftDays(k.receiptDay, f.receiptDay) && sameMoney(a.amount, b.amount) && (a.taxYear ?? '') === (b.taxYear ?? '') && (a.periodEnd ?? '') === (b.periodEnd ?? '') && (a.payer ?? '').toLowerCase() === (b.payer ?? '').toLowerCase();
   }
   return false;
 }

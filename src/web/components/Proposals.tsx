@@ -145,9 +145,9 @@ export function TxLine({ row, view, muted, className }: { row: ProposalRow | und
           </Link>
           <span className="whitespace-nowrap text-ink-3 tabular-nums">{formatDate(row.date)}</span>
         </div>
-        <span className={cn('sensitive shrink-0 text-[13.5px] font-semibold tabular-nums', row.amount > 0 ? 'text-good-ink' : 'text-ink', muted && 'line-through')}>{money(row.amount, { currency: row.currency, sign: true })}</span>
+        <span className={cn('sensitive shrink-0 text-sm font-semibold tabular-nums', row.amount > 0 ? 'text-good-ink' : 'text-ink', muted && 'line-through')}>{money(row.amount, { currency: row.currency, sign: true })}</span>
       </div>
-      <div className="sensitive mt-0.5 truncate text-[12.5px] text-ink-2" title={row.description}>
+      <div className="sensitive mt-0.5 truncate text-[13px] text-ink-2" title={row.description}>
         {row.description}
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -181,13 +181,13 @@ function BalanceLine({ b, view, muted }: { b: ProposalBalance | undefined; view:
           </Link>
           <span className="whitespace-nowrap text-ink-3 tabular-nums">{formatDate(b.date)}</span>
         </div>
-        <span className={cn('sensitive shrink-0 text-[13.5px] font-semibold tabular-nums text-ink', muted && 'line-through')}>{money(b.balance, { currency: b.currency })}</span>
+        <span className={cn('sensitive shrink-0 text-sm font-semibold tabular-nums text-ink', muted && 'line-through')}>{money(b.balance, { currency: b.currency })}</span>
       </div>
-      <div className="mt-0.5 text-[12.5px] text-ink-2">
+      <div className="mt-0.5 text-[13px] text-ink-2">
         Balance{b.interestRate !== undefined ? ` · ${b.interestRate}% interest` : ''}
       </div>
       {b.source && (
-        <Link to={`/import/${b.source.importId}`} className="mt-1 inline-flex min-w-0 items-center gap-1 text-[11.5px] text-ink-3 hover:text-accent hover:underline" title="The document it came from">
+        <Link to={`/import/${b.source.importId}`} className="mt-1 inline-flex min-w-0 items-center gap-1 text-xs text-ink-3 hover:text-accent hover:underline" title="The document it came from">
           <FileText className="size-3 shrink-0" aria-hidden />
           <span className="truncate">{b.source.fileName ?? 'document'}</span>
         </Link>
@@ -224,7 +224,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
             <TxLine row={to} view={view} />
           </div>
           {after && from && to && !from.missing && !to.missing && (
-            <p className="text-[12.5px] leading-6 text-ink-3">
+            <p className="text-[13px] leading-6 text-ink-3">
               <Link2 className="mr-1 inline size-3.5 align-[-2px] text-accent" aria-hidden />
               Then a transfer from <span className="text-ink-2">{view.accounts[from.accountId]?.name ?? accountName(from.accountId)}</span> to <span className="text-ink-2">{view.accounts[to.accountId]?.name ?? accountName(to.accountId)}</span>
               {cats2.length ? ', as ' : ''}
@@ -248,7 +248,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
           <span className="flex justify-center text-bad-ink" title="No longer linked" aria-label="no longer linked with">
             <Unlink className="size-4" aria-hidden />
           </span>
-          {partner ? <TxLine row={partner} view={view} /> : <div className="text-[12.5px] text-ink-3">Not linked to anything now.</div>}
+          {partner ? <TxLine row={partner} view={view} /> : <div className="text-[13px] text-ink-3">Not linked to anything now.</div>}
         </div>
       );
     }
@@ -284,7 +284,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
             When {matchWords(change.rule.match)}: <Badge tone="accent">{change.rule.books ? `${ledgerName(change.rule.books.ledger)} in the company’s books` : cats.path(change.rule.category ?? '')}</Badge>
           </div>
           {reach && (
-            <div className="text-[12.5px] text-ink-3">
+            <div className="text-[13px] text-ink-3">
               {reach.count ? (
                 <>
                   It categorises {plural(reach.count, 'payment')} now (<span className="sensitive">{money(Math.abs(reach.amount))}</span>)
@@ -299,7 +299,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
             </div>
           )}
           {reach && reach.examples.length > 0 && (
-            <ul className="grid gap-0.5 text-[12.5px]">
+            <ul className="grid gap-0.5 text-[13px]">
               {reach.examples.map((e) => (
                 <li key={e.id} className="flex flex-wrap justify-between gap-x-3">
                   <span className="min-w-0 truncate text-ink-2" title={e.description}>
@@ -334,9 +334,9 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
               `Rule ${change.rule}`
             )}
           </div>
-          {res && <div className="text-[12.5px] text-ink-3">{res.count ? `Without it, ${plural(res.count, 'payment')} it categorised go back to what the app makes of them:` : 'Nothing it categorised changes without it.'}</div>}
+          {res && <div className="text-[13px] text-ink-3">{res.count ? `Without it, ${plural(res.count, 'payment')} it categorised go back to what the app makes of them:` : 'Nothing it categorised changes without it.'}</div>}
           {res && res.examples.length > 0 && (
-            <ul className="grid gap-0.5 text-[12.5px]">
+            <ul className="grid gap-0.5 text-[13px]">
               {res.examples.map((e) => (
                 <li key={e.id} className="flex flex-wrap justify-between gap-x-3">
                   <span className="min-w-0 truncate text-ink-2" title={e.description}>
@@ -384,7 +384,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
             <ArrowRight className="size-3.5 text-ink-3" aria-hidden />
             <Badge tone="accent">{nowGroup ? `${nowGroup} › ${change.name ?? wasName}` : `${change.name ?? wasName} (a group)`}</Badge>
           </div>
-          <div className="text-[12.5px] text-ink-3">Its payments, budgets and rules keep it: only its name or its group changes.</div>
+          <div className="text-[13px] text-ink-3">Its payments, budgets and rules keep it: only its name or its group changes.</div>
         </div>
       );
     }
@@ -405,7 +405,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
             )}
             {change.company ? <Badge tone="accent">{`${COMPANY_MARK_LABELS[change.company.as]}${mark?.company ? `: ${mark.company}` : ''}`}</Badge> : <span className="text-ink-2">no mark</span>}
           </div>
-          {change.company && (change.company.as === 'paid-for' || change.company.as === 'loan') && <div className="text-[12.5px] text-ink-3">Then it is not your spending or income: it moves your director’s loan with the company instead.</div>}
+          {change.company && (change.company.as === 'paid-for' || change.company.as === 'loan') && <div className="text-[13px] text-ink-3">Then it is not your spending or income: it moves your director’s loan with the company instead.</div>}
         </div>
       );
     }
@@ -440,7 +440,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
             </div>
           </div>
           {same.length > 1 && t && !t.missing && (
-            <div className="sensitive text-[12.5px] text-ink-3 tabular-nums">
+            <div className="sensitive text-[13px] text-ink-3 tabular-nums">
               {same.map((r) => money(r?.amount)).join(' + ')} = {money(sum)} {Math.round(sum * 100) === Math.round(t.amount * 100) ? '✓' : ''}
             </div>
           )}
@@ -463,7 +463,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
               ))}
             </div>
           </div>
-          {t && !t.missing && t.categorisedBy === 'user' && <div className="text-[12.5px] text-ink-3">The category you gave it goes with it; the rows above keep theirs.</div>}
+          {t && !t.missing && t.categorisedBy === 'user' && <div className="text-[13px] text-ink-3">The category you gave it goes with it; the rows above keep theirs.</div>}
         </div>
       );
     }
@@ -477,7 +477,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
             <TxLine row={t} view={view} muted />
           </div>
           {between && (
-            <div className="sensitive text-[12.5px] text-ink-3 tabular-nums">
+            <div className="sensitive text-[13px] text-ink-3 tabular-nums">
               Without it, {money(between.from.balance)} on {formatDate(between.from.date)} and {money(between.to.balance)} on {formatDate(between.to.date)} add up ✓
             </div>
           )}
@@ -503,7 +503,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
           </Link>
           {line('Opened', acc?.openedOn, change.openedOn)}
           {line('Closed', acc?.closedOn, change.closedOn)}
-          {change.closedOn !== undefined && (acc?.status === 'closed') !== (change.closedOn !== null) && <div className="text-[12.5px] text-ink-3">{change.closedOn ? 'It will show as closed, and stop counting after that day.' : 'It will show as open again.'}</div>}
+          {change.closedOn !== undefined && (acc?.status === 'closed') !== (change.closedOn !== null) && <div className="text-[13px] text-ink-3">{change.closedOn ? 'It will show as closed, and stop counting after that day.' : 'It will show as open again.'}</div>}
         </div>
       );
     }
@@ -522,7 +522,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
             </Link>{' '}
             from {formatDate(change.from)}.
           </div>
-          <div className="text-[12.5px] text-ink-3">A statement that runs across that day is split between the two: the rows before it go to the first, the rest to the second.</div>
+          <div className="text-[13px] text-ink-3">A statement that runs across that day is split between the two: the rows before it go to the first, the rest to the second.</div>
         </div>
       );
     }
@@ -538,8 +538,8 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
             , from its form of {formatDate(a.from)}
             {a.until ? ` to ${formatDate(a.until)}` : ''}.
           </div>
-          {a.note && <div className="text-[12.5px] text-ink-3"><PrivateText>{a.note}</PrivateText></div>}
-          <div className="text-[12.5px] text-ink-3">The account’s page then checks it against the contributions that arrive.</div>
+          {a.note && <div className="text-[13px] text-ink-3"><PrivateText>{a.note}</PrivateText></div>}
+          <div className="text-[13px] text-ink-3">The account’s page then checks it against the contributions that arrive.</div>
         </div>
       );
     }
@@ -573,7 +573,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
             ))}
           </ul>
           {a.details.length > 0 && (
-            <dl className="grid gap-x-3 gap-y-0.5 text-[12.5px] sm:grid-cols-[auto_minmax(0,1fr)]">
+            <dl className="grid gap-x-3 gap-y-0.5 text-[13px] sm:grid-cols-[auto_minmax(0,1fr)]">
               {a.details.map((d, i) => (
                 <Fragment key={i}>
                   <dt className="text-ink-3">{d.label}</dt>
@@ -582,12 +582,12 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
               ))}
             </dl>
           )}
-          <div className="text-[12.5px] text-ink-3">
+          <div className="text-[13px] text-ink-3">
             Its payments take <Badge tone="accent">{cats.path(a.category)}</Badge> as they come
             {files.length ? `, and so do ${files.length === 1 ? 'this one' : `these ${files.length}`} in your data:` : '. None in your data needs it now.'}
           </div>
           {files.length > 0 && (
-            <ul className="grid gap-0.5 text-[12.5px]">
+            <ul className="grid gap-0.5 text-[13px]">
               {files.map((f) => (
                 <li key={f.transactionId} className="flex flex-wrap justify-between gap-x-3">
                   <span className="text-ink-2">
@@ -617,7 +617,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
             </Link>
             : what {gone?.fileName ? <Link to={`/import/${change.importId}`} className="hover:underline">{gone.fileName}</Link> : 'its document'} was read as giving it for {formatDate(change.asOf)}{notApplied ? '.' : ', taken away:'}
           </div>
-          {gone ? [gone, ...(gone.also ?? [])].map((t, i) => <RatesList key={i} terms={t} type={acc?.type} now={change.asOf} />) : <div className="text-[12.5px] text-ink-3">{none}</div>}
+          {gone ? [gone, ...(gone.also ?? [])].map((t, i) => <RatesList key={i} terms={t} type={acc?.type} now={change.asOf} />) : <div className="text-[13px] text-ink-3">{none}</div>}
         </div>
       );
     }
@@ -634,7 +634,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
           </div>
           <RatesList terms={change.terms} type={acc?.type} now={change.asOf} />
           {done?.before && (
-            <div className="text-[12.5px] text-ink-3">
+            <div className="text-[13px] text-ink-3">
               In place of what its reading kept:{' '}
               <PrivateText>{[done.before, ...(done.before.also ?? [])].flatMap((t) => [...t.rates.map((r) => `${r.label ?? RATE_NAMES[r.applies]} ${rateText(r)}`), t.limit !== undefined ? `${limitName(acc?.type)} ${money(t.limit)}` : '', t.minimumPayment !== undefined ? `minimum payment ${money(t.minimumPayment)}` : '']).filter(Boolean).join(', ') || 'nothing'}</PrivateText>
               .
@@ -790,8 +790,8 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
             Worth about {money(v.value)} on {formatDate(v.asOf)}
             {v.method === 'net-assets' && v.netAssets !== undefined ? `: its net assets of ${money(v.netAssets)}, as your share of its shares` : ''}.
           </div>
-          {v.note && <div className="text-[12.5px] text-ink-3"><PrivateText>{v.note}</PrivateText></div>}
-          <div className="text-[12.5px] text-ink-3">
+          {v.note && <div className="text-[13px] text-ink-3"><PrivateText>{v.note}</PrivateText></div>}
+          <div className="text-[13px] text-ink-3">
             A new account, <span className="text-ink-2">{change.account.name}</span>, carries it in your estate (Property &amp; other), at this value until a newer one.
           </div>
         </div>
@@ -814,7 +814,7 @@ export function ChangeBody({ change, view }: { change: ProposedChange; view: Pro
             </div>
           </div>
           {moved && (
-            <div className="sensitive grid gap-0.5 text-[12.5px] text-ink-3 tabular-nums">
+            <div className="sensitive grid gap-0.5 text-[13px] text-ink-3 tabular-nums">
               <div>{moved.misfit}</div>
               <div>
                 In {to?.name ?? accountName(change.to)}, it adds up with {moved.beside.map((x) => `${money(x.balance)} on ${formatDate(x.date)}`).join(' and ')} ✓
@@ -840,7 +840,7 @@ function QueueRow({ v }: { v: ProposalView }) {
             </Link>
             {v.problems > 0 ? <StatusBadge status="warn">{plural(v.problems, 'change')} no longer fit{v.problems === 1 ? 's' : ''}</StatusBadge> : v.alreadyDone ? <ProposalStatusBadge status="superseded" /> : <ProposalStatusBadge status="pending" />}
           </div>
-          <div className="truncate text-[12.5px] text-ink-3">
+          <div className="truncate text-[13px] text-ink-3">
             {describeChanges(p.changes)} · proposed by {proposedBy(p.provenance)} · {timeAgo(p.createdAt)}
           </div>
         </div>

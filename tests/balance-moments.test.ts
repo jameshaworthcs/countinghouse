@@ -9,6 +9,7 @@ import { balanceByYou, balanceSeenAt, commitDraft } from '../src/server/ingest/c
 import { buildDraft } from '../src/server/ingest/draft';
 import { runMigrations } from '../src/server/migrations';
 import { Store } from '../src/server/store';
+import { sectionChecks } from '../src/shared/review';
 import { today } from '../src/shared/dates';
 import { ExtractionSchema, type Account, type BalanceSnapshot, type ImportRecord, type Transaction } from '../src/shared/schema';
 
@@ -225,6 +226,50 @@ describe('an imported balance you typed', () => {
     afterEach(async () => {
       store.stopWatching();
       await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+    });
+
+    it.each([1, -1])('settles a card with balances printed at sign %i, preserving the reading', async (sign) => {
+      await store.setAccounts([{ ...bank, type: 'credit_card' }]);
+      const reading = ExtractionSchema.parse({
+        documentType: 'credit_card_statement',
+        accounts: [{
+          last4: '1234', openingBalance: sign * 90, closingBalance: 0, periodStart: '2026-09-01', periodEnd: '2026-09-30',
+          transactions: [
+            { date: '2026-09-02', description: 'Shop', amount: -10.25, balanceAfter: sign * 100.25 },
+            { date: '2026-09-03', description: 'Payment received', amount: 100.25, balanceAfter: 0 },
+          ],
+        }],
+      });
+      const document = { ...record.document, fileName: 'Card.pdf', mediaType: 'application/pdf' };
+      const draft = buildDraft(reading, { store, document, uploadedOn: '2026-10-01' });
+      const section = draft.sections[0]!;
+      expect(section).toMatchObject({ openingBalance: -90, balance: 0, transactions: [
+        { amount: -10.25, balanceAfter: -100.25 },
+        { amount: 100.25, balanceAfter: 0, category: 'credit-card-payment', include: true },
+      ] });
+      expect(sectionChecks(section, { accountType: 'credit_card', latest: '2026-10-01' }).find((c) => c.id === 'reconcile')?.status).toBe('ok');
+      await commitDraft(store, { record: { ...record, document, extraction: { warnings: [], raw: reading } }, draft, workFile });
+      expect(reading.accounts[0]!.transactions[0]!.balanceAfter).toBe(sign * 100.25);
+      const engine = new BalanceEngine(store);
+      expect(engine.balanceOn('bank', '2026-09-02')?.value).toBe(-100.25);
+      expect(engine.balanceOn('bank', '2026-09-03')?.value).toBe(0);
+      expect(engine.gaps('bank')).toEqual([]);
+    });
+
+    it.each([
+      [100, 100, 0, 0],
+      [100, 60, 40, -40],
+      [-100, 60, -40, -40],
+      [-100, 110, 10, 10],
+    ])('reconciles a card opening at %i with a payment of %i and no running balances', async (openingBalance, amount, closingBalance, expected) => {
+      await store.setAccounts([{ ...bank, type: 'credit_card' }]);
+      const reading = ExtractionSchema.parse({
+        documentType: 'credit_card_statement',
+        accounts: [{ last4: '1234', openingBalance, closingBalance, transactions: [{ date: on, description: 'Payment', amount }] }],
+      });
+      const section = buildDraft(reading, { store, document: record.document, uploadedOn: on }).sections[0]!;
+      expect(section).toMatchObject({ openingBalance: -100, balance: expected, transactions: [{ amount, category: 'credit-card-payment' }] });
+      expect(sectionChecks(section, { accountType: 'credit_card', latest: on }).find((c) => c.id === 'reconcile')?.status).toBe('ok');
     });
 
     it('from a payment confirmation with no balance, is yours and as of when you committed it', async () => {

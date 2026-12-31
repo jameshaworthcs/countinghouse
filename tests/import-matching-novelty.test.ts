@@ -263,6 +263,21 @@ describe('fund-trade deduplication, tradesOnly, novelty, session matching and ov
     expect(svc.listPending()).toEqual([]);
   });
 
+  it('keeps equal gifts in the same upload batch unless they repeat the same receipt', async () => {
+    const receipt = (documentDate: string) => makePending({
+      documentType: 'tax_document', documentDate, confidence: 'high',
+      figures: [{ kind: 'gift_aid_donation', label: 'Gift', amount: 25, payer: 'Example Trust', taxYear: '2026/27' }],
+    }, { mediaType: 'application/pdf' });
+    const first = await receipt('2026-05-16');
+    const next = await receipt('2026-06-16');
+    const copy = await receipt('2026-05-16');
+    await start();
+    const redundant = svc.novelty();
+    expect(redundant.has(first)).toBe(false);
+    expect(redundant.has(next)).toBe(false);
+    expect(redundant.get(copy)?.coveredBy.map((c) => c.id)).toEqual([first]);
+  });
+
   it('marks a screenshot containing only reinvested accumulation distributions as nothing new', () => {
     const extraction = ExtractionSchema.parse({
       documentType: 'transactions_screenshot',

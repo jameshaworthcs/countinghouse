@@ -292,7 +292,7 @@ export function TimeChart({ dates, series, height = 260, format = (v) => money(v
                 {p.from > 0 && <line x1={p.x0} x2={p.x0} y1={0} y2={innerH} stroke="var(--axis)" strokeWidth={1} strokeDasharray="3 3" />}
                 {p.to < dates.length - 1 && <line x1={p.x1} x2={p.x1} y1={0} y2={innerH} stroke="var(--axis)" strokeWidth={1} strokeDasharray="3 3" />}
                 {shown.has(i) && (
-                  <text x={p.x0 + 6} y={12} style={{ fill: 'var(--ink-3)', fontSize: 11.5 }}>
+                  <text x={p.x0 + 6} y={12} style={{ fill: 'var(--ink-3)', fontSize: 12 }}>
                     {p.label}
                   </text>
                 )}
@@ -302,7 +302,7 @@ export function TimeChart({ dates, series, height = 260, format = (v) => money(v
           {labelled &&
             ends.map((e) => (
               <g key={e.s.id} transform={`translate(${xi(e.idx) + 8},${e.py})`}>
-                <text dy="-0.2em" style={{ fill: 'var(--ink-2)', fontSize: 11.5 }}>
+                <text dy="-0.2em" style={{ fill: 'var(--ink-2)', fontSize: 12 }}>
                   {e.s.label.length > 16 ? `${e.s.label.slice(0, 15)}…` : e.s.label}
                 </text>
                 <text dy="1.05em" className="sensitive tabular" style={{ fill: 'var(--ink)', fontWeight: 600, fontSize: 12 }}>

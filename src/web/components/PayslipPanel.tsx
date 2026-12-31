@@ -56,7 +56,7 @@ function Original({ doc, className }: { doc: NonNullable<PayMonth['document']>; 
   const url = docUrl(doc.id);
   return (
     <div className={cn('flex min-h-0 flex-col bg-panel-2', className)}>
-      <div className="flex items-center gap-2 border-b border-line bg-panel px-3 py-2 text-[12.5px]">
+      <div className="flex items-center gap-2 border-b border-line bg-panel px-3 py-2 text-[13px]">
         <FileText className="size-4 shrink-0 text-ink-3" aria-hidden />
         <span className="sensitive min-w-0 flex-1 truncate font-medium text-ink">{doc.fileName}</span>
         <a href={url} target="_blank" rel="noreferrer" className="rounded p-1 text-ink-3 hover:bg-panel-2" aria-label="Open the original in a new tab" title="Open in a new tab">
@@ -101,7 +101,7 @@ function Lines({ title, lines, total, advanced }: { title: string; lines: Paysli
               <td className={tableClasses.td}>
                 {l.label}
                 {a && (
-                  <Link to={`/transactions?accounts=${a.accountId}&period=custom&from=${a.date}&to=${a.date}`} className="block text-[11.5px] text-ink-3 hover:underline">
+                  <Link to={`/transactions?accounts=${a.accountId}&period=custom&from=${a.date}&to=${a.date}`} className="block text-xs text-ink-3 hover:underline">
                     the advance paid on {formatDate(a.date)}
                   </Link>
                 )}
@@ -175,7 +175,7 @@ function Reading({ m, record, loading }: { m: PayMonth; record: PayslipRecord | 
                   ))}
               </tbody>
             </table>
-            <p className="text-[12.5px] text-ink-3">Only its figures were read: the payslip’s lines and year to date were not kept.</p>
+            <p className="text-[13px] text-ink-3">Only its figures were read: the payslip’s lines and year to date were not kept.</p>
           </>
         )}
         <div className="sensitive flex items-baseline justify-between rounded-lg bg-panel-2 px-3 py-2 text-[13px]">
@@ -202,13 +202,13 @@ function Reading({ m, record, loading }: { m: PayMonth; record: PayslipRecord | 
             </Link>
           ))}
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-ink-2">
+        <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink-2">
           {s ? <StatusBadge status={s.tone}>{s.label}</StatusBadge> : <Badge tone="muted">{QUIET[m.status]}</Badge>}
           {m.note && <span><PrivateText>{m.note}</PrivateText>.</span>}
         </div>
-        {m.check && <p className="text-[12.5px] text-warn-ink"><PrivateText>{m.check.note}</PrivateText>.</p>}
+        {m.check && <p className="text-[13px] text-warn-ink"><PrivateText>{m.check.note}</PrivateText>.</p>}
         {m.hmrc && (
-          <p className="sensitive text-[12.5px] text-ink-2">
+          <p className="sensitive text-[13px] text-ink-2">
             HMRC’s record of this pay date: <Money value={m.hmrc.taxablePay} /> taxable, <Money value={m.hmrc.tax} /> tax
             {m.hmrc.ni !== null && (
               <>
@@ -243,7 +243,7 @@ function Reading({ m, record, loading }: { m: PayMonth; record: PayslipRecord | 
       )}
 
       {m.document && (
-        <p className="text-[12.5px] text-ink-3">
+        <p className="text-[13px] text-ink-3">
           Read from <span className="sensitive">{m.document.fileName}</span>.{' '}
           <Link to={`/import/${m.document.importId}`} className="text-accent hover:underline">
             Its import
@@ -319,14 +319,14 @@ export function PayslipPanel({ pay, open, onOpen }: { pay: PayResponse; open: st
                 <Button size="sm" onClick={() => setShowDoc((v) => !v)} icon={<FileText className="size-3.5" />}>
                   {showDoc ? 'Hide the original' : 'Show the original'}
                 </Button>
-                <a href={docUrl(doc.id)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[12.5px] text-accent hover:underline">
+                <a href={docUrl(doc.id)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[13px] text-accent hover:underline">
                   <ExternalLink className="size-3.5" /> Open in a new tab
                 </a>
               </div>
               {showDoc && <Original doc={doc} className="h-[70dvh] overflow-hidden rounded-lg border border-line" />}
             </div>
           ) : (
-            <p className="mb-4 text-[12.5px] text-ink-3">The original document is not kept for this payslip: its figures came {m.payslipId ? 'without a file' : 'from an import that kept no file, or were added by hand'}.</p>
+            <p className="mb-4 text-[13px] text-ink-3">The original document is not kept for this payslip: its figures came {m.payslipId ? 'without a file' : 'from an import that kept no file, or were added by hand'}.</p>
           )}
           {reading}
           </div>

@@ -21,7 +21,7 @@ export default function AgreementsEditor({ draft, onChange }: { draft: Draft; on
   if (!draft.agreements?.length) return null;
   const set = (key: string, patch: Partial<NonNullable<Draft['agreements']>[number]>) => onChange((d) => ({ ...d, agreements: (d.agreements ?? []).map((a) => (a.key === key ? { ...a, ...patch } : a)) }));
   return (
-    <Card title="Schedules" description="Payments this document says are due, made or expected, kept as an agreement: its payments take its category as they come, and each is checked against what was paid." padded={false}>
+    <Card title="Schedules" description="Save the schedule as an agreement to categorise payments and check them against amounts due." padded={false}>
       <div className="divide-y divide-line border-t border-line">
         {draft.agreements.map((d) => {
           const a = d.record;

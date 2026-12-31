@@ -251,7 +251,7 @@ function AssetTaxFields({ d, set }: { d: Pick<LineDraft, 'tax' | 'connected' | '
   const put = (patch: Partial<AssetTax>) => set({ tax: Object.fromEntries(Object.entries({ ...t, ...patch }).filter(([, v]) => v !== undefined && v !== false)) });
   return (
     <details className="sm:col-span-2" open={Object.keys(t).length > 0}>
-      <summary className="cursor-pointer text-[12.5px] font-medium text-ink-2">For Corporation Tax (capital allowances)</summary>
+      <summary className="cursor-pointer text-[13px] font-medium text-ink-2">For Corporation Tax (capital allowances)</summary>
       <div className="mt-2 grid gap-3 sm:grid-cols-2">
         <Field label="Pool" hint="Special rate: integral features, long-life assets, thermal insulation (CAA 2001 s104A). Most equipment is main rate.">
           <Select value={t.pool ?? 'main'} onChange={(e) => put({ pool: e.target.value === 'special' ? 'special' : undefined })}>
@@ -368,7 +368,7 @@ function CodingDialog({ companyId, row, vat, assets, onClose }: { companyId: str
             <LineFields d={{ ...l, ...(split ? {} : { amount: row.amount }) }} set={set(i)} row={row} vat={vat} showAmount={split} assets={assets} />
           </div>
         ))}
-        <div className="flex flex-wrap items-center gap-3 text-[12.5px] text-ink-3">
+        <div className="flex flex-wrap items-center gap-3 text-[13px] text-ink-3">
           <Button
             size="sm"
             icon={<Plus className="size-3.5" />}
@@ -389,7 +389,7 @@ function CodingDialog({ companyId, row, vat, assets, onClose }: { companyId: str
         {row.side === 'paid-for' && (
           <div className="flex flex-col gap-1">
             <Checkbox checked={invoiced} onChange={setInvoiced} label="The supply was made to the company, and its VAT invoice is addressed to it" />
-            {claimsVat && !invoiced && <p className="text-[12.5px] text-warn-ink">Without an invoice addressed to the company it cannot reclaim the VAT you paid (VATA 1994 s24(1); VAT Regulations 1995 reg 29(2)): the books ask about it until you say so.</p>}
+            {claimsVat && !invoiced && <p className="text-[13px] text-warn-ink">Without an invoice addressed to the company it cannot reclaim the VAT you paid (VATA 1994 s24(1); VAT Regulations 1995 reg 29(2)): the books ask about it until you say so.</p>}
           </div>
         )}
         {save.error && <ErrorNote error={save.error} />}
@@ -431,7 +431,7 @@ function RowsCard({ view, companyId }: { view: CompanyCodingResponse; companyId:
   const needs = view.rows.filter((r) => (!r.books && !r.linked) || r.problem);
   const shown = all ? view.rows : view.rows.slice(0, Math.max(needs.length, 12));
   return (
-    <Card title="Rows to code" description="What each payment is to the company: the company’s own rows, and the ones you paid for it. Those not coded yet come first; a transfer between its own accounts needs no coding." padded={false}>
+    <Card title="Rows to code" description="Uncoded payments come first, including any you made for the company. Transfers between company accounts need no coding." padded={false}>
       {view.rows.length === 0 ? (
         <div className="p-5">
           <EmptyState title="No rows in these dates">Its accounts’ rows, and your rows marked as paid for it, are listed here.</EmptyState>
@@ -517,7 +517,7 @@ function CodedAs({ r }: { r: BooksRowView }) {
   if (r.books.uncoded) return <StatusBadge status="warn">{r.books.setBy === 'agent' ? 'Left uncoded by a proposal' : 'Left uncoded by you'}</StatusBadge>;
   return (
     <span>
-      <CodingWords books={r.books} /> <span className="text-[11.5px] text-ink-3">({SET_BY[r.books.setBy]})</span>
+      <CodingWords books={r.books} /> <span className="text-xs text-ink-3">({SET_BY[r.books.setBy]})</span>
     </span>
   );
 }
@@ -773,7 +773,7 @@ function JournalDialog({ companyId, accounts, assets, periods, lockedThrough, in
             </div>
           );
         })}
-        <div className="flex flex-wrap items-center gap-3 text-[12.5px]">
+        <div className="flex flex-wrap items-center gap-3 text-[13px]">
           <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setLines((ls) => [...ls, { ...journalLineDraft(), amount: total ? fromMinor(-total) : undefined }])}>
             Add a line
           </Button>
@@ -830,7 +830,7 @@ function JournalsCard({ view, companyId, periods }: { view: CompanyCodingRespons
                     </Badge>
                   )}
                 </div>
-                <ul className="mt-1 grid gap-0.5 text-[12.5px] text-ink-2">
+                <ul className="mt-1 grid gap-0.5 text-[13px] text-ink-2">
                   {j.lines.map((l, i) => (
                     <li key={i} className="flex justify-between gap-3">
                       <span className={cn(l.amount < 0 && 'pl-4')}>{ledgerName(l.ledger, (id) => view.accounts.find((a) => a.id === id)?.name)}</span>
@@ -902,7 +902,7 @@ function BookRulesCard({ view, companyId }: { view: CompanyCodingResponse; compa
   );
   const remove = useApiMutation((r: Rule) => api(`/companies/${companyId}/book-rules/${r.id}`, { method: 'DELETE' }), { onSuccess: () => toast({ tone: 'good', text: 'Rule removed' }) });
   return (
-    <Card title="Book rules" description="Words that say what a payment is, so the rows that match are coded by themselves: never one you coded, and never a row of yours but those paid for the company. Kept apart from your own rules.">
+    <Card title="Book rules" description="Company rules code matching company payments, including those you made on its behalf. They preserve manual coding and stay separate from personal rules.">
       <div className="flex flex-col gap-3 text-[13px]">
         {view.rules.length > 0 && (
           <ul className="flex flex-col gap-1.5">
@@ -1048,7 +1048,7 @@ function PostingsCard({ ledger }: { ledger: CompanyLedgerResponse }) {
             </table>
           </TableScroll>
           {pages > 1 && (
-            <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-[12.5px] text-ink-3">
+            <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-[13px] text-ink-3">
               <Button size="sm" variant="ghost" disabled={at === 0} onClick={() => setPage(at - 1)}>
                 Newer
               </Button>
@@ -1062,7 +1062,7 @@ function PostingsCard({ ledger }: { ledger: CompanyLedgerResponse }) {
           )}
           {ledger.totals.length > 0 && (
             <details className="border-t border-line">
-              <summary className="cursor-pointer px-3 py-2.5 text-[12.5px] font-medium text-ink-2">By ledger, in these dates</summary>
+              <summary className="cursor-pointer px-3 py-2.5 text-[13px] font-medium text-ink-2">By ledger, in these dates</summary>
               <TableScroll label="Totals by ledger">
                 <table className={tableClasses.table}>
                   <thead>
@@ -1112,7 +1112,7 @@ export function BooksTab({ companyId, periods }: { companyId: string; periods: r
         <Field label="To">
           <Input type="date" value={to} min={from} onChange={(e) => e.target.value && setTo(e.target.value)} />
         </Field>
-        <p className="pb-2 text-[12.5px] text-ink-3">
+        <p className="pb-2 text-[13px] text-ink-3">
           The rows and postings in these dates; what the books ask of you, across all of them.
           {coding.data.lockedThrough && ` Locked through ${formatDate(coding.data.lockedThrough)}: rows on or before it keep their coding as filed.`}
         </p>

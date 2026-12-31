@@ -44,7 +44,7 @@ function CodeRows({ codes, blank, indent = 'pl-7', wideOnly = false }: { codes: 
   return (
     <>
       {codes.map((c) => (
-        <tr key={c.ledger} className="text-[12.5px] text-ink-2">
+        <tr key={c.ledger} className="text-[13px] text-ink-2">
           <td className={cn(tableClasses.td, 'py-1', indent)}>
             {c.name}
             {/* On a phone the exact column is left out: its figure sits under the name. */}
@@ -126,13 +126,13 @@ function SheetCard({ sheet, codes, filed, prior }: { sheet: BalanceSheet; codes:
   const withPrior = Boolean(prior);
   const cap = sheet.capital;
   const capitalRow = (label: string, f: { exact: number; whole: number; prior?: number }, note?: ReactNode) => (
-    <tr className="text-[12.5px] text-ink-2">
+    <tr className="text-[13px] text-ink-2">
       <td className={cn(tableClasses.td, 'py-1 pl-7')}>
         {label}
         <div className="sm:hidden">
           <Pence value={f.exact} />
         </div>
-        {note && <div className="text-[11.5px] text-ink-3">{note}</div>}
+        {note && <div className="text-xs text-ink-3">{note}</div>}
       </td>
       <td className={cn(tableClasses.td, tableClasses.num, 'hidden py-1 sm:table-cell')}>
         <Pence value={f.exact} />
@@ -176,7 +176,7 @@ function SheetCard({ sheet, codes, filed, prior }: { sheet: BalanceSheet; codes:
                   <tr className={cn(totals.has(l.line) && 'bg-panel-2 font-medium')}>
                     <td className={tableClasses.td}>
                       {l.line}. {l.label}
-                      <div className="text-[11.5px] font-normal text-ink-3 sm:hidden">
+                      <div className="text-xs font-normal text-ink-3 sm:hidden">
                         exact <Pence value={l.exact} />
                       </div>
                     </td>
@@ -186,7 +186,7 @@ function SheetCard({ sheet, codes, filed, prior }: { sheet: BalanceSheet; codes:
                     <td className={cn(tableClasses.td, tableClasses.num)}>
                       <Pounds value={l.whole} />
                       {f && f.filed !== l.whole && (
-                        <div className="text-[11.5px] text-bad-ink">
+                        <div className="text-xs text-bad-ink">
                           filed <Pounds value={f.filed} />
                         </div>
                       )}
@@ -202,7 +202,7 @@ function SheetCard({ sheet, codes, filed, prior }: { sheet: BalanceSheet; codes:
                     (l.parts
                       ? l.parts.map((part) => (
                           <Fragment key={part.label}>
-                            <tr className="text-[12.5px] text-ink-2">
+                            <tr className="text-[13px] text-ink-2">
                               <td className={cn(tableClasses.td, 'py-1 pl-7 font-medium')}>
                                 {part.label}
                                 <div className="font-normal sm:hidden">

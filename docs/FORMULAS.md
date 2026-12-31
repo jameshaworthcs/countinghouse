@@ -1574,6 +1574,10 @@ employer's form set up to pay into a pension account of yours, checked against t
     summaries share one kind, so an imported Gift Aid figure dated within the named year **before**
     5 April is treated as one donation. On 5 April or outside the year the named year takes precedence.
     A date entered by hand or a date with no named year means a single day. A year alone covers the year.
+  - When matching Gift Aid imports, a receipt's day distinguishes equal gifts to the same
+    charity. A repeat of the same receipt is left unticked, and so is an equal one when either day
+    is unknown. This also applies when comparing pending uploads. A statement with a stated period still matches by period, regardless of
+    when it was issued.
   - Two single payments on the same day do not trigger a warning. Neither do lines for exactly the same
     days on one import, such as a car and medical cover on one P11D. A payment within a longer period,
     different periods sharing a day on one document, or overlapping statements from different imports
@@ -1905,6 +1909,10 @@ the penny too: $1,000 at 0.8 grown to $1,200 at 0.75 is £100, £160 of its own 
 
 - **Opening and closing balance:** opening + Σ settled rows = closing.
   A CSV balance labelled in another currency is excluded even if only one currency has transactions.
+  - **Card balances printed as amounts owed:** when only subtracting settled amounts reconciles
+    the printed balances, negate the opening, running and closing balances together. Payments
+    stay positive and purchases negative. A payment clearing the debt leaves zero. When adding
+    alone reconciles them, keep the signs, including any credit after an overpayment.
   - **An opening balance printed at the end of the first day** (`openingBeforeFirstDay`): some
     banks print "Balance on 01 October" after that day's rows. When the printed opening does not
     add up, opening − Σ the first day's settled rows does, and the running balance at the end of

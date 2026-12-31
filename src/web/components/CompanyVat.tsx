@@ -98,9 +98,9 @@ function BoxRow({ b, filed }: { b: VatBoxView; filed?: VatFiledComparison['boxes
         <td className={cn(tableClasses.td, 'w-10 align-top tabular')}>{b.box}</td>
         <td className={tableClasses.td}>
           {b.label}
-          {b.unsupported && <div className="text-[11.5px] text-ink-3">Not supported here (Northern Ireland’s goods): 0</div>}
+          {b.unsupported && <div className="text-xs text-ink-3">Not supported here (Northern Ireland’s goods): 0</div>}
           {b.exact !== undefined && b.exact !== toMinor(b.value) && (
-            <div className="text-[11.5px] text-ink-3">
+            <div className="text-xs text-ink-3">
               exact <Pence value={b.exact} />, the pence left out
             </div>
           )}
@@ -113,7 +113,7 @@ function BoxRow({ b, filed }: { b: VatBoxView; filed?: VatFiledComparison['boxes
         <td className={cn(tableClasses.td, tableClasses.num, 'align-top')}>
           <BoxValue box={b.box} value={b.value} />
           {filed && filed.difference !== 0 && (
-            <div className="text-[11.5px] text-bad-ink">
+            <div className="text-xs text-bad-ink">
               filed <BoxValue box={b.box} value={filed.filed} />
             </div>
           )}
@@ -121,11 +121,11 @@ function BoxRow({ b, filed }: { b: VatBoxView; filed?: VatFiledComparison['boxes
       </tr>
       {open &&
         b.lines.map((l) => (
-          <tr key={`${b.box}:${l.postingId}`} className="text-[12.5px] text-ink-2">
+          <tr key={`${b.box}:${l.postingId}`} className="text-[13px] text-ink-2">
             <td className={cn(tableClasses.td, 'py-1')} />
             <td className={cn(tableClasses.td, 'py-1 pl-6')}>
               <span className="whitespace-nowrap">{formatDate(l.date)}</span> · <span className="sensitive">{l.memo}</span>
-              <div className="text-[11.5px] text-ink-3">
+              <div className="text-xs text-ink-3">
                 {ledgerName(l.ledger)}
                 {l.treatment && ` · ${VAT_TREATMENT_LABELS[l.treatment].toLowerCase()}`}
                 {l.counted === 'reg111' && ' · from before registration: claimed in the first return'}
@@ -226,7 +226,7 @@ function ReturnCard({ ret, companyId }: { ret: VatReturnView; companyId: string 
           </tbody>
         </table>
       </TableScroll>
-      <div className="flex flex-col gap-2 px-5 py-3 text-[12.5px] text-ink-2">
+      <div className="flex flex-col gap-2 px-5 py-3 text-[13px] text-ink-2">
         <p>
           Box 5: <Pence value={box5.value} /> {ret.direction === 'pay' ? 'to pay to HMRC' : ret.direction === 'reclaim' ? 'to reclaim from HMRC' : '(nothing to pay or reclaim)'}. Boxes 1 to 5 are in pounds and pence; boxes 6 to 9 in whole pounds, the pence left out.
         </p>
@@ -309,7 +309,7 @@ function FiledCard({ filed }: { filed: VatFiledComparison }) {
           </tbody>
         </table>
       </TableScroll>
-      <div className="flex flex-col gap-1.5 px-5 py-3 text-[12.5px] text-ink-2">
+      <div className="flex flex-col gap-1.5 px-5 py-3 text-[13px] text-ink-2">
         {corrected && (
           <p>
             It corrected errors on earlier returns:{' '}
@@ -363,7 +363,7 @@ function PeriodsCard({ periods, current, onPick }: { periods: VatPeriodRow[]; cu
                 <td className={cn(tableClasses.td, tableClasses.num, 'hidden sm:table-cell')}>
                   <Net value={p.filed} />
                   {p.correctionsIncluded !== undefined && (
-                    <div className="text-[11.5px] text-ink-3">
+                    <div className="text-xs text-ink-3">
                       for its own period; its filing also corrected <Pence value={p.correctionsIncluded} />
                     </div>
                   )}
@@ -534,7 +534,7 @@ function CorrectionsCard({ c, companyId, filings }: { c: VatCorrectionsView; com
           </table>
         </TableScroll>
       )}
-      <div className="flex flex-col gap-1.5 px-5 py-3 text-[12.5px] text-ink-2">
+      <div className="flex flex-col gap-1.5 px-5 py-3 text-[13px] text-ink-2">
         {c.method !== 'none' && (
           <p className="font-medium text-ink">
             Net of the errors left: <Pence value={c.net} /> {c.net > 0 ? 'due to HMRC' : 'due to the company'}.{' '}
@@ -584,7 +584,7 @@ function PenaltiesCard({ p }: { p: VatPenaltyView }) {
                   </td>
                   <td className={cn(tableClasses.td, 'hidden whitespace-nowrap sm:table-cell')}>{formatDate(l.due)}</td>
                   <td className={cn(tableClasses.td, 'whitespace-nowrap')}>{l.filedOn ? `${formatDate(l.filedOn)} (${l.days} day${l.days === 1 ? '' : 's'} late)` : <StatusBadge status="bad">Not filed</StatusBadge>}</td>
-                  <td className={cn(tableClasses.td, 'text-[12.5px]')}>
+                  <td className={cn(tableClasses.td, 'text-[13px]')}>
                     {l.regime === 'points' ? `A point; it would expire on ${formatDate(l.expires)} below the threshold` : l.regime === 'excluded' ? (l.excluded === 'first' ? 'None: the first return after registration takes no point' : 'None: the final return takes no point') : 'Before points: the default surcharge applied'}
                   </td>
                 </tr>
@@ -593,7 +593,7 @@ function PenaltiesCard({ p }: { p: VatPenaltyView }) {
           </table>
         </TableScroll>
       )}
-      <div className="flex flex-col gap-1.5 px-5 py-3 text-[12.5px] text-ink-2">
+      <div className="flex flex-col gap-1.5 px-5 py-3 text-[13px] text-ink-2">
         <p className="font-medium text-ink">
           {p.live} point{p.live === 1 ? '' : 's'} from these would still count today, were the threshold never reached. The threshold for {FREQ[p.frequency]} returns is {r.thresholds[p.frequency]}: check your VAT account for HMRC’s figure.
         </p>
@@ -706,7 +706,7 @@ export function VatTab({ companyId, filings, booksUpdatedAt }: { companyId: stri
             ))}
           </Select>
         </Field>
-        <div className="pb-2 text-[12.5px] text-ink-3">
+        <div className="pb-2 text-[13px] text-ink-3">
           Registered from {formatDate(view.registration.registeredFrom)}
           {view.registration.deregisteredOn && `, deregistered ${formatDate(view.registration.deregisteredOn)}`} · {schemeName(view.registration.scheme as VatScheme)}
         </div>

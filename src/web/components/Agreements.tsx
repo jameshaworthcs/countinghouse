@@ -157,7 +157,7 @@ export function AgreementsCard() {
   const running = (v: AgreementView) => v.payments.some((p) => p.status === 'upcoming' || p.status === 'due') || (v.agreement.until ?? v.agreement.from) >= now;
   const list = [...q.data].sort((x, y) => Number(running(y)) - Number(running(x)) || y.agreement.from.localeCompare(x.agreement.from));
   return (
-    <Card title={<span className="inline-flex items-center gap-2"><Handshake className="size-4 text-ink-3" /> Agreements</span>} description="What an offer, contract, payment plan or student finance award says is due and when, checked against what was paid. Its payments take its category as they come." padded={false}>
+    <Card title={<span className="inline-flex items-center gap-2"><Handshake className="size-4 text-ink-3" /> Agreements</span>} description="Compare scheduled and actual payments. Matching payments inherit the agreement’s category." padded={false}>
       <div className="divide-y divide-line border-t border-line">
         {list.map((v) => (
           <AgreementBlock key={v.agreement.id} v={v} />

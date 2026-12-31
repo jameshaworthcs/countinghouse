@@ -1,6 +1,6 @@
 // The tax year a document's figure is shown under in Settings → Tax documents (docs/FORMULAS.md §11).
 
-import { taxYearOf } from './uk';
+import { parseTaxYear, taxYearOf } from './uk';
 import type { Figure } from './schema';
 
 const OF_NO_YEAR: ReadonlySet<Figure['kind']> = new Set(['earned_pay', 'pension_income_forecast']);
@@ -16,3 +16,14 @@ export function figureTaxYear(f: Pick<Figure, 'kind' | 'taxYear' | 'periodStart'
   const day = f.periodEnd ?? f.date;
   return day ? taxYearOf(day).label : undefined;
 }
+
+/** Gift Aid receipts share a kind with annual statements. As in the overlap check (§11),
+ * a named year's last day or a later issue date can belong to the annual statement. */
+export function giftAidReceiptDay(f: { kind: Figure['kind']; taxYear?: string | null; periodStart?: string | null; periodEnd?: string | null }, date?: string | null): string | undefined {
+  if (f.kind !== 'gift_aid_donation' || f.periodStart || f.periodEnd || !date) return undefined;
+  const year = f.taxYear && parseTaxYear(f.taxYear);
+  return !year || (date >= year.start && date < year.end) ? date : undefined;
+}
+
+/** Two known, different days are two gifts. A day that is not known cannot tell them apart. */
+export const differentGiftDays = (a: string | undefined, b: string | undefined): boolean => a !== undefined && b !== undefined && a !== b;

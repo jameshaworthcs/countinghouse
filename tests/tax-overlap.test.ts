@@ -73,7 +73,7 @@ async function views(figures: Figure[], label = year) {
 async function importFigures(
   fileName: string,
   documentDate: string | undefined,
-  figures: Pick<Figure, 'kind' | 'label' | 'amount' | 'taxYear' | 'periodStart' | 'periodEnd'>[],
+  figures: Pick<Figure, 'kind' | 'label' | 'amount' | 'payer' | 'taxYear' | 'periodStart' | 'periodEnd'>[],
 ) {
   const store = app.ctx.store;
   const n = String(store.imports.length + 1);
@@ -106,7 +106,35 @@ async function importFigures(
     draft,
     workFile,
   });
+  return draft.figures;
 }
+
+it('ticks equal Gift Aid receipts on different days but leaves a second copy unticked', async () => {
+  const gift = { kind: 'gift_aid_donation', payer: 'Example Trust', label: 'Monthly gift', amount: 25, taxYear: year } as const;
+  const receipt = async (name: string, day: string) => (await importFigures(name, day, [gift]))[0]!.include;
+  expect(await receipt('May.pdf', '2025-05-16')).toBe(true);
+  expect(await receipt('June.pdf', '2025-06-16')).toBe(true);
+  expect(await receipt('May copy.pdf', '2025-05-16')).toBe(false);
+  expect(app.ctx.store.figures.map((f) => f.date).sort()).toEqual(['2025-05-16', '2025-06-16']);
+  const { docs, warnings } = await views([]);
+  expect(docs.other[0]?.total).toBe(50);
+  expect(warnings).toEqual([undefined, undefined]);
+});
+
+it.each([
+  ['a copy with no readable date', undefined],
+  ['an annual statement of that one gift', '2026-04-20'],
+])('leaves %s unticked after its receipt', async (_what, documentDate) => {
+  const gift = { kind: 'gift_aid_donation', payer: 'Example Trust', label: 'Gift', amount: 25, taxYear: year } as const;
+  await importFigures('Receipt.pdf', '2025-05-16', [gift]);
+  expect(await importFigures('Second.pdf', documentDate, [gift])).toMatchObject([{ include: false }]);
+});
+
+it('matches a repeated Gift Aid statement by period even if its issue date changes', async () => {
+  const figures = [{ kind: 'gift_aid_donation', payer: 'Example Trust', label: 'Gifts', amount: 25, taxYear: year, ...annual }] as const;
+  await importFigures('Gifts.pdf', '2026-04-20', [...figures]);
+  expect(await importFigures('Gifts copy.pdf', '2026-05-01', [...figures])).toMatchObject([{ include: false }]);
+});
 
 it.each([
   ['2026-05-10', undefined, '5 Apr 2026'],
