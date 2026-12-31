@@ -33,7 +33,7 @@ import { emitModelInit, emitModelPermission, emitModelRequest, emitModelResult, 
 import { ProviderFailedError, ProviderUnavailableError, type ModelProvider, type ProviderStatus, type UnifiedModelRequest, type UnifiedModelResult } from '../types';
 
 /** Moved on when the gate or what the canary must prove changes, so an earlier pass is not taken for one now. */
-const GATE_POLICY_VERSION = 3;
+const GATE_POLICY_VERSION = 4;
 const MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
 interface JsonRpcMessage {
@@ -86,7 +86,7 @@ export interface AcpDriverOptions {
 }
 
 /** Allowed exact tool names when `privacy === 'public'` and web tools are requested. */
-const WEB_TOOL_NAMES = new Set(['search_web', 'read_url', 'web_search', 'web_fetch', 'WebSearch', 'WebFetch', 'google_web_search', 'fetch_url']);
+const WEB_TOOL_NAMES = new Set(['search_web', 'read_url', 'read_url_content', 'web_search', 'web_fetch', 'WebSearch', 'WebFetch', 'google_web_search', 'fetch_url']);
 // Only `fetch` is safe as a kind-only fallback; ACP uses `search` for local file/grep searches too.
 const WEB_TOOL_KINDS = new Set(['fetch']);
 
@@ -140,7 +140,10 @@ function deny(tool, reason) {
 try {
   const raw = readFileSync(0, 'utf8').trim();
   const payload = raw ? JSON.parse(raw) : {};
-  const tool = String(payload.tool_name || payload.toolName || payload.name || '');
+  // Antigravity's PreToolUse payload nests the name under toolCall ({"toolCall":{"name":…}});
+  // Claude-style hook shims send it at the top level (tool_name / toolName / name).
+  const call = payload.toolCall && typeof payload.toolCall === 'object' ? payload.toolCall : {};
+  const tool = String(payload.tool_name || payload.toolName || payload.name || call.name || call.toolName || '');
   const allowed = (process.env.CH_ACP_ALLOWED_TOOLS || '')
     .split(',')
     .map((s) => s.trim())
@@ -1292,7 +1295,7 @@ export class AcpProvider implements ModelProvider {
         return allow ? allowPermissionOutcome(params) : rejectPermissionOutcome(params);
       };
 
-      const seenTools = new Map<string, { name: string; kind?: string }>();
+      const seenTools = new Map<string, { name?: string; kind?: string }>();
       let text = '';
       let reasoning = '';
 
@@ -1317,7 +1320,8 @@ export class AcpProvider implements ModelProvider {
           const rawName = typeof u.name === 'string' ? u.name : undefined;
           const rawKind = typeof u.kind === 'string' ? u.kind : undefined;
           const display = rawName ?? strOf(u.title ?? u.kind, 'tool');
-          seenTools.set(id, { name: rawName ?? display, ...(rawKind ? { kind: rawKind } : {}) });
+          // Only a structured name is kept: a title is prose, not something an allow-list can match.
+          seenTools.set(id, { ...(rawName ? { name: rawName } : {}), ...(rawKind ? { kind: rawKind } : {}) });
           emitModelToolCall(sink, { id, name: display, ...(rawKind ? { kind: rawKind } : {}), ...(typeof u.title === 'string' ? { title: u.title } : {}) });
           if (u.status === 'completed' && !isAllowedTool(rawName, rawKind)) {
             triggerViolation(`Disallowed tool "${display}" completed during ${req.privacy} task.`);
