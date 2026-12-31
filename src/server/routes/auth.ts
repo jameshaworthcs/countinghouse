@@ -100,7 +100,9 @@ export function authRoutes(ctx: AppContext): Hono {
     }
     try {
       const who = await oidc.finish(new URL(c.req.url).searchParams, flow);
+      const remembered = ctx.auth.rememberProviderSession(who);
       ctx.auth.setSessionCookie(c, ctx.auth.username!, isHttps(c));
+      await remembered;
       console.log(`[auth] signed in as ${ctx.auth.username} via ${oidc.settings.name} (${who.email})`);
       await audit(c, 'auth.sign-in', 'ok', `Signed in with ${oidc.settings.name} as ${who.email}`, ctx.auth.username!, { method: 'oidc', email: who.email });
     } catch (err) {
@@ -117,6 +119,31 @@ export function authRoutes(ctx: AppContext): Hono {
     return c.html(
       `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url=${next}"><title>Signing in…</title><body style="font-family:system-ui;padding:2rem"><p>Signing in… <a href="${next}">Continue</a></p></body></html>`,
     );
+  });
+
+  // OpenID Connect Back-Channel Logout 1.0: the provider's server says you signed out there. The signed token is all
+  // that counts (no cookie, no CSRF header: security.ts), and it ends every session, as signing out here does.
+  app.post('/oidc/backchannel-logout', async (c) => {
+    const oidc = ctx.oidc;
+    if (!oidc) return c.json({ error: 'Not found' }, 404);
+    const refused = (error: string, why: string) => c.json({ error, error_description: why }, 400);
+    const form = (c.req.header('content-type') ?? '').split(';')[0]!.trim().toLowerCase() === 'application/x-www-form-urlencoded';
+    const tokens = form ? new URLSearchParams(await c.req.text()).getAll('logout_token') : [];
+    if (tokens.length !== 1 || !tokens[0]) return refused('invalid_request', 'Send one logout_token, as a form.');
+    let ended: Awaited<ReturnType<typeof ctx.auth.endProviderSession>>;
+    try {
+      ended = await ctx.auth.endProviderSession(await oidc.verifyLogoutToken(tokens[0]));
+    } catch (err) {
+      if (!(err instanceof OidcError)) throw err;
+      console.error(`[auth] ${err.message}`);
+      await audit(c, 'auth.sign-out', 'refused', `Sign-out notice from ${oidc.settings.name} refused: it could not be verified`, null, { method: 'oidc', reason: err.code });
+      return refused('invalid_request', 'The logout token could not be verified.');
+    }
+    // Someone else's, or already over: there is nothing to end, which is what was asked for.
+    if (ended === 'none') return c.body(null, 200);
+    const saved = ended === 'ended';
+    await audit(c, 'auth.sign-out', saved ? 'ok' : 'failed', saved ? `Signed out at ${oidc.settings.name}, so signed out here on every device` : `Signed out at ${oidc.settings.name} and here, but that could not be saved: a restart would let earlier sessions back in`, null, { method: 'oidc' });
+    return saved ? c.body(null, 200) : refused('logout_failed', 'The sign-out could not be saved.');
   });
 
   return app;

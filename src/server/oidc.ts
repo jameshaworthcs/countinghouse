@@ -7,15 +7,26 @@
 // FINANCE_OIDC_ALLOWED_EMAILS and signs it in as FINANCE_USERNAME, the one user this app has. The
 // session that follows is the ordinary one from auth.ts.
 //
+// The provider can also tell the app that you signed out of it (OpenID Connect Back-Channel Logout 1.0):
+// it posts a signed logout token, checked here, and routes/auth.ts ends the sessions it is about.
+//
 // Privacy: the server talks to the provider only for discovery, the token exchange, its signing keys
 // and (if the ID token lacks an email) userinfo. Nothing about the finances goes there.
 
+import { createRemoteJWKSet, decodeJwt, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
 import * as client from 'openid-client';
 import { isLoopbackHost } from './config';
 
 export const OIDC_SCOPES = 'openid profile email';
 export const CALLBACK_PATH = '/api/auth/oidc/callback';
 export const LOGIN_PATH = '/api/auth/oidc/login';
+export const BACKCHANNEL_LOGOUT_PATH = '/api/auth/oidc/backchannel-logout';
+
+const LOGOUT_EVENT = 'http://schemas.openid.net/event/backchannel-logout';
+/** A logout token is taken this long after it was made, and never twice: how long its id is remembered. */
+export const LOGOUT_TOKEN_SECONDS = 5 * 60;
+/** How far apart the provider's clock and this one may be. */
+const CLOCK_SECONDS = 60;
 
 export interface OidcSettings {
   issuer: string;
@@ -86,11 +97,25 @@ export class OidcError extends Error {
 
 export interface OidcIdentity {
   sub: string;
+  /** The provider's own session, when it names it: a logout token may say only this. */
+  sid?: string | undefined;
   email: string;
 }
 
+/** Whose sign-out a logout token tells of: the user, the provider's session, or both. */
+export interface LogoutNotice {
+  sub?: string | undefined;
+  sid?: string | undefined;
+}
+
+const text = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
 export class OidcClient {
   private configPromise: Promise<client.Configuration> | null = null;
+  private keys: { uri: string; get: JWTVerifyGetKey } | null = null;
+  /** The logout tokens taken, by id, and when (seconds) each is too old to be taken again anyway. */
+  private readonly spent = new Map<string, number>();
 
   constructor(readonly settings: OidcSettings) {}
 
@@ -119,6 +144,64 @@ export class OidcClient {
         });
     }
     return this.configPromise;
+  }
+
+  /** The provider's signing keys, fetched when first needed and kept by jose, which asks again for a key it has not seen. */
+  private signingKeys(uri: string | undefined): JWTVerifyGetKey {
+    if (!uri) throw new OidcError('invalid_response', `${this.settings.name} publishes no signing keys`);
+    if (this.keys?.uri !== uri) {
+      const url = new URL(uri);
+      if (url.protocol !== 'https:' && !(isLoopbackHost(url.hostname) && isLoopbackHost(new URL(this.settings.issuer).hostname))) throw new OidcError('invalid_response', `${this.settings.name}'s signing keys are not at an https address`);
+      this.keys = { uri, get: createRemoteJWKSet(url) };
+    }
+    return this.keys.get;
+  }
+
+  /**
+   * Check a logout token (OpenID Connect Back-Channel Logout 1.0, section 2.6): signed by the provider as its ID
+   * tokens are, for this client, made in the last few minutes, saying it is a sign-out and whose, with no nonce (an
+   * ID token has one, and must not pass for this), and not taken before. Anything else is an OidcError.
+   */
+  async verifyLogoutToken(token: string, now = Date.now()): Promise<LogoutNotice> {
+    const refuse = (why: string) => new OidcError('invalid_response', `${this.settings.name} sign-out refused: ${why}`);
+    // Anyone can post here: what is plainly not for this client asks the provider nothing.
+    try {
+      const { aud } = decodeJwt(token);
+      if (!(Array.isArray(aud) ? aud : [aud]).includes(this.settings.clientId)) throw refuse('the token is for another client');
+    } catch (err) {
+      throw err instanceof OidcError ? err : refuse('not a signed token');
+    }
+    const config = await this.config();
+    const server = config.serverMetadata();
+    const own = config.clientMetadata().id_token_signed_response_alg;
+    const listed = (server.id_token_signing_alg_values_supported ?? []).filter((a) => a !== 'none' && !a.startsWith('HS'));
+    let claims: JWTPayload;
+    try {
+      const verified = await jwtVerify(token, this.signingKeys(server.jwks_uri), {
+        issuer: server.issuer,
+        audience: this.settings.clientId,
+        algorithms: own ? [own] : listed.length ? listed : ['RS256'],
+        maxTokenAge: LOGOUT_TOKEN_SECONDS,
+        clockTolerance: CLOCK_SECONDS,
+        currentDate: new Date(now),
+      });
+      claims = verified.payload;
+    } catch (err) {
+      throw err instanceof OidcError ? err : refuse((err as Error).message);
+    }
+    if ('nonce' in claims) throw refuse('it has a nonce');
+    if (!isObject(claims.events) || !isObject(claims.events[LOGOUT_EVENT])) throw refuse('it does not say it is a sign-out');
+    for (const k of ['sub', 'sid']) if (claims[k] !== undefined && !text(claims[k])) throw refuse(`its ${k} is not text`);
+    const notice: LogoutNotice = { sub: text(claims.sub), sid: text(claims.sid) };
+    if (!notice.sub && !notice.sid) throw refuse('it does not say whose');
+    const jti = text(claims.jti);
+    if (!jti) throw refuse('it has no id');
+    // Nothing is awaited from here, so one sent twice at once is still taken once.
+    const seconds = Math.floor(now / 1000);
+    for (const [id, until] of this.spent) if (until < seconds) this.spent.delete(id);
+    if (this.spent.has(jti)) throw refuse('it was used before');
+    this.spent.set(jti, claims.iat! + LOGOUT_TOKEN_SECONDS + CLOCK_SECONDS);
+    return notice;
   }
 
   /** The provider's authorize URL, and the checks the callback must match. */
@@ -176,6 +259,6 @@ export class OidcClient {
     // An unverified address is only something someone typed; it proves nothing.
     if (verified !== true) throw new OidcError('not_allowed', `${normalised} is not verified at ${this.settings.name}`);
     if (!this.settings.allowedEmails.includes(normalised)) throw new OidcError('not_allowed', `${normalised} is not in FINANCE_OIDC_ALLOWED_EMAILS`);
-    return { sub: claims.sub, email: normalised };
+    return { sub: claims.sub, sid: text(claims.sid), email: normalised };
   }
 }

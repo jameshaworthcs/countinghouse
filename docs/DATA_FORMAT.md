@@ -817,7 +817,7 @@ hex digits), `createdAt`, `updatedAt`, a `note?`, and by its `kind`:
 
 | `kind` | Fields | What it does |
 |---|---|---|
-| `opening_pool` | the holding, `asOf`, `units`, `allowableCostGbp`, `whole?` | shares held before your records start, with what they cost and the costs of buying them. They join the pool at the start of `asOf`, beside what the records show; with `whole`, they are the whole holding that day and every earlier row is inside them (a pool you worked out after a merger) |
+| `opening_pool` | the holding, `asOf`, `units`, `allowableCostGbp`, `whole?` | shares held before your records start, with what they cost and the costs of buying them. They join the pool at the start of `asOf`, beside what the records show; with `whole`, they are all the shares you physically held at the start of that day, and every earlier row is inside them (a holding you worked out after a merger). Shares sold in the 30 days before it and bought back since are not in `units`: the matching adds them (FORMULAS.md §24) |
 | `stock_split` | the holding, `date`, `ratioFrom`, `ratioTo` | `ratioTo` new shares for every `ratioFrom` old, from the start of `date` (4 for 1; 1 for 10 for a consolidation). Stands for any split a platform records within 7 days of it |
 | `notional_distribution` | the holding, `date`, `amountGbp` | income an accumulation fund kept, taxed as yours: added to what the units cost |
 | `excess_reportable_income` | the holding, `date`, `amountGbp` | an offshore reporting fund's income over what it paid, on its fund distribution date: the same |

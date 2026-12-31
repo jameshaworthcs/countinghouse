@@ -8,8 +8,9 @@
 // - Otherwise a password (scrypt hash in .env, set with `npm run set-password`): the demo, the
 //   screenshot run and any server without an OIDC client.
 //
-// A session ends after 14 days unused, 30 days after signing in, or when you sign out: that ends every
-// session on the server (`SessionGeneration`), so a copied cookie is worth nothing afterwards.
+// A session ends after 14 days unused, 30 days after signing in, or when you sign out, here or (when it
+// tells the app) at the provider: that ends every session on the server (`SessionGeneration`), so a copied
+// cookie is worth nothing afterwards.
 //
 // Without either the app only answers direct local requests (Host: localhost and no proxy headers),
 // which keeps development frictionless and a misconfigured deployment closed.
@@ -73,6 +74,8 @@ export interface AuthConfig {
   secret: Buffer;
   /** Which sessions still count; signing out moves it on. Without one (tests), it lives in memory. */
   generation?: SessionGeneration | undefined;
+  /** Who each session is at the OIDC provider, for the provider to end them. Without one (tests), it lives in memory. */
+  providerSessions?: ProviderSessions | undefined;
 }
 
 export interface Session {
@@ -130,6 +133,71 @@ export class SessionGeneration {
   }
 }
 
+/** A sign-in through the OIDC provider: whose it was there, and which sessions here it is among. */
+interface ProviderSession {
+  sub: string;
+  sid?: string;
+  generation: number;
+  epoch: string;
+  /** Seconds since 1970. */
+  at: number;
+}
+
+/**
+ * Who signed in through the OIDC provider, kept in the work area (0600), so that the provider's word that someone
+ * signed out there ends sessions only when it is of someone signed in here. Others may have accounts there too.
+ */
+export class ProviderSessions {
+  private readonly saving = new Mutex();
+
+  constructor(
+    private list: ProviderSession[] = [],
+    private readonly file?: string,
+  ) {}
+
+  /** `known` false: there is no list, or not one that can be read, so sessions from before may be in none. */
+  static async open(workDir: string): Promise<{ sessions: ProviderSessions; known: boolean }> {
+    const file = path.join(workDir, 'oidc-sessions.json');
+    try {
+      const list = JSON.parse((await readTextIfExists(file)) ?? '') as ProviderSession[];
+      if (Array.isArray(list) && list.every((s) => typeof s?.sub === 'string' && typeof s.generation === 'number' && typeof s.epoch === 'string' && typeof s.at === 'number')) return { sessions: new ProviderSessions(list, file), known: true };
+    } catch {
+      // made again below
+    }
+    return { sessions: new ProviderSessions([], file), known: false };
+  }
+
+  /** At once here; false when it could not be written for after a restart. */
+  async add(session: ProviderSession): Promise<boolean> {
+    this.list = [...this.live(session).filter((s) => s.sub !== session.sub || s.sid !== session.sid), session];
+    try {
+      await this.save();
+      return true;
+    } catch (err) {
+      console.error(`[auth] who signed in could not be saved: ${(err as Error).message}`);
+      return false;
+    }
+  }
+
+  /** Whether any session that still counts is this user's, or this provider session's. Neither may say otherwise. */
+  has(who: { sub?: string | undefined; sid?: string | undefined }, now: Pick<ProviderSession, 'generation' | 'epoch' | 'at'>): boolean {
+    return this.live(now).some((s) => {
+      const [sub, sid] = [who.sub !== undefined && s.sub === who.sub, who.sid !== undefined && s.sid === who.sid];
+      return (sub || sid) && (sub || who.sub === undefined) && (sid || who.sid === undefined || s.sid === undefined);
+    });
+  }
+
+  private live(now: Pick<ProviderSession, 'generation' | 'epoch' | 'at'>): ProviderSession[] {
+    return this.list.filter((s) => s.generation === now.generation && s.epoch === now.epoch && s.at + SESSION_MAX_SECONDS >= now.at);
+  }
+
+  save(): Promise<void> {
+    return this.saving.run(async () => {
+      if (this.file) await atomicWrite(this.file, `${JSON.stringify(this.list)}\n`, 0o600);
+    });
+  }
+}
+
 /** Load (or create) the HMAC secret used to sign session cookies. */
 export async function loadSessionSecret(env: NodeJS.ProcessEnv, workDir: string): Promise<Buffer> {
   if (env.FINANCE_SESSION_SECRET && env.FINANCE_SESSION_SECRET.length >= 32) return Buffer.from(env.FINANCE_SESSION_SECRET, 'utf8');
@@ -161,9 +229,11 @@ export class Auth {
   private readonly attempts = new Map<string, Attempt[]>();
   private overall: Attempt[] = [];
   private readonly generation: SessionGeneration;
+  private readonly providerSessions: ProviderSessions;
 
   constructor(private readonly cfg: AuthConfig) {
     this.generation = cfg.generation ?? new SessionGeneration();
+    this.providerSessions = cfg.providerSessions ?? new ProviderSessions();
   }
 
   /** How this server signs people in, or null when it has no login (local access only). */
@@ -227,6 +297,21 @@ export class Auth {
   /** Sign every session out, now and after a restart (false when it could not be saved for then). */
   revokeSessions(): Promise<boolean> {
     return this.generation.advance();
+  }
+
+  private get nowHere() {
+    return { generation: this.generation.current, epoch: this.epoch, at: Math.floor(Date.now() / 1000) };
+  }
+
+  /** Remember whose the session being signed in is at the provider. Call it as the cookie is set, with nothing awaited between. */
+  rememberProviderSession(who: { sub: string; sid?: string | undefined }): Promise<boolean> {
+    return this.providerSessions.add({ sub: who.sub, ...(who.sid ? { sid: who.sid } : {}), ...this.nowHere });
+  }
+
+  /** The provider says this user, or this session of theirs, signed out: `none` when no session here is theirs. */
+  async endProviderSession(who: { sub?: string | undefined; sid?: string | undefined }): Promise<'ended' | 'not-saved' | 'none'> {
+    if (!this.providerSessions.has(who, this.nowHere)) return 'none';
+    return (await this.revokeSessions()) ? 'ended' : 'not-saved';
   }
 
   /** Throttle: 10 failures per client per 15 minutes, 50 overall, counting attempts still being checked. */

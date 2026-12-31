@@ -329,8 +329,8 @@ export interface CgtHistory {
   /** New units for old, from the start of `date`: trades that day are in new units. */
   splits?: readonly { date: ISODate; to: bigint; from: bigint }[];
   /**
-   * A holding from before the records, at the start of `date`. `whole`: it is all there was then, so what the
-   * records say of the days before is inside it; otherwise it adds to them.
+   * A holding from before the records, at the start of `date`. `whole`: it is all that was physically held then, so
+   * what the records say of the days before is inside it; otherwise it adds to them.
    */
   openings?: readonly { date: ISODate; units: Units; costMinor: number; whole?: boolean }[];
   /** Income a fund kept that was taxed as yours (a notional distribution, excess reportable income): more cost, and no more units. */
@@ -461,6 +461,7 @@ interface SoldDay {
 function dayOf<T extends { date: ISODate }>(days: Map<ISODate, T>, date: ISODate, make: () => T): T {
   return days.get(date) ?? days.set(date, make()).get(date)!;
 }
+const sumUnits = (list: readonly Units[]): Units => list.reduce((a, b) => a + b, 0n);
 const plus = (a: number | null, b: number | null): number | null => (a === null || b === null ? null : a + b);
 
 /**
@@ -624,6 +625,16 @@ export function matchShares(history: CgtHistory): CgtMatching {
     const since = openings.reduce<ISODate>((d, o) => (o.whole && o.date <= date && o.date > d ? o.date : d), '');
     for (const e of sold) if (e.date < date && e.date >= since && e.legs.some((l) => l.rule === 'section-104')) e.problems.push({ ...problem, effect: 'check' });
   };
+  /**
+   * Units sold before a day and matched with ones bought on it or after. A whole holding is of the shares there were
+   * that day, and by the rules these had not left the pool: what is bought back stands for them, and never enters it.
+   */
+  const owedTo = (date: ISODate): Units =>
+    sumUnits(sold.filter((s) => s.date < date).flatMap((s) => s.legs.map((l) => {
+      if (l.rule !== 'thirty-day' || l.acquired!.date < date) return 0n;
+      const r = ratio(date, l.acquired!.date);
+      return atRatio(l.acquired!.units, r.from, r.to);
+    })));
   const days = [...new Set([...bought, ...sold, ...splits, ...doubts, ...openings, ...additions, ...arrivals, ...returns, ...joined, ...leaving].map((x) => x.date))].sort();
   for (const date of days) {
     for (const s of splits) {
@@ -652,6 +663,14 @@ export function matchShares(history: CgtHistory): CgtMatching {
       pool.units += o.units;
       pool.costMinor += o.costMinor;
       log(date, 'opening', o.units, o.costMinor);
+      const owed = o.whole ? owedTo(date) : 0n;
+      if (owed > 0n) {
+        // Every share of a pool cost the same, so they are at what those you gave did.
+        const cost = partOf(o.costMinor, owed, o.units);
+        pool.units += owed;
+        pool.costMinor += cost;
+        log(date, 'opening', owed, cost);
+      }
     }
     for (const a of arrivals) {
       if (a.date !== date) continue;

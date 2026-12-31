@@ -149,6 +149,52 @@ describe('the order shares are matched in', () => {
   });
 });
 
+describe('a whole holding between a sale and shares bought back', () => {
+  // 200 for £200; 100 sold; the 100 left, which cost £100, given as all there was; and 100 bought back for £250.
+  const [before, back] = [buy('2025-05-10', 200, 200), buy('2025-07-20', 100, 250)];
+  const [first, whole] = [sell('2025-07-01', 100, 300), { date: '2025-07-10', units: toUnits(100), costMinor: 10_000, whole: true }];
+
+  it('keeps those bought back, so all 200 can be sold', () => {
+    const m = match([before, back], [first, sell('2025-10-01', 200, 600)], { openings: [whole] });
+    expect(legs(m)).toEqual([[['thirty-day', 100, 250, '2025-07-20']], [['section-104', 200, 200]]]);
+    expect(gains(m)).toEqual([50, 400]);
+    expect(codes(m)).toEqual([[], []]);
+    // The record's own line, then what the sale left in the pool.
+    expect(m.pool.changes.slice(1, 3).map((c) => [c.kind, fromUnits(c.units), c.costMinor, fromUnits(c.after.units), c.after.costMinor])).toEqual([['opening', 100, 10_000, 100, 10_000], ['opening', 100, 10_000, 200, 20_000]]);
+  });
+
+  it('has them in the average of what is bought and sold after', () => {
+    // 200 at £200 and 100 at £900: £800 less a third of £1,100. Without them it was £800 less half of £1,000.
+    const m = match([before, back, buy('2025-09-01', 100, 900)], [first, sell('2025-10-01', 100, 800)], { openings: [whole] });
+    expect(gains(m)).toEqual([50, 433.33]);
+    expect(pool(m)).toEqual([200, 733.33]);
+    expect(gains(match([before, back, buy('2025-09-01', 100, 900)], [first, sell('2025-10-01', 100, 800)]))).toEqual([50, 433.33]);
+  });
+
+  it('counts those bought on the day of the record or after, and not those before it', () => {
+    const on = (date: string) => fromUnits(match([before, buy(date, 100, 250)], [first], { openings: [{ ...whole, units: toUnits(date < whole.date ? 200 : 100) }] }).pool.units);
+    expect(['2025-07-09', '2025-07-10', '2025-07-11', '2025-07-31', '2025-08-01'].map(on)).toEqual([200, 200, 200, 200, 200]);
+  });
+
+  it('counts only what was matched, and counts it for each record', () => {
+    // 60 of the 100 were bought back; and a second record, once 20 of those had come.
+    const m = match([before, buy('2025-07-12', 20, 30), buy('2025-07-20', 40, 80)], [first], { openings: [whole, { date: '2025-07-15', units: toUnits(120), costMinor: 12_000, whole: true }] });
+    expect(pool(m)).toEqual([160, 160]);
+  });
+
+  it('is in the units of the record’s day, across a split on either side', () => {
+    const split = (date: string) => [{ date, to: 4n, from: 1n }];
+    const after = match([before, buy('2025-07-20', 400, 250)], [first], { openings: [whole], splits: split('2025-07-15') });
+    const ahead = match([before, buy('2025-07-20', 400, 250)], [first], { openings: [{ ...whole, units: toUnits(400) }], splits: split('2025-07-05') });
+    const same = match([before, buy('2025-07-20', 400, 250)], [first], { openings: [{ ...whole, units: toUnits(400) }], splits: split('2025-07-10') });
+    for (const m of [after, ahead, same]) expect([pool(m), gains(m)]).toEqual([[800, 200], [50]]);
+  });
+
+  it('adds nothing for an opening holding that is not the whole of it', () => {
+    expect(pool(match([before, back], [first], { openings: [{ ...whole, whole: false }] }))).toEqual([300, 300]);
+  });
+});
+
 describe('a cost that is not known is never nothing', () => {
   it('more sold than was ever bought leaves the gain unknown, and says how many', () => {
     const m = match([buy('2025-01-10', 60, 600)], [sell('2025-06-02', 100, 2000)]);
@@ -346,6 +392,47 @@ describe('any history of trades', () => {
         expect(sumOf(m.disposals.flatMap((d) => d.legs.map((l) => l.costMinor!))) + m.pool.costMinor).toBe(sumOf(h.purchases.map((p) => p.costMinor)));
       }),
       { numRuns: 300 },
+    );
+  });
+
+  it('a whole holding that says what the records do changes nothing, wherever it falls', () => {
+    // Costs in millionths of a penny, so that what rounding the record's own cost to a penny leaves is under one.
+    const PENNY = 1_000_000;
+    const row = fc.record({ day: fc.integer({ min: 0, max: 90 }), units: fc.integer({ min: 1, max: 1_000 }), pence: fc.integer({ min: 1, max: 5_000_000 }), sale: fc.boolean() });
+    fc.assert(
+      fc.property(fc.array(row, { minLength: 2, maxLength: 25 }), fc.array(fc.integer({ min: 1, max: 95 }), { minLength: 1, maxLength: 3 }), fc.option(fc.record({ day: fc.integer({ min: 1, max: 90 }), to: fc.integer({ min: 2, max: 5 }) })), (rows, wholeDays, split) => {
+        const at = (day: number) => addDays(START, day);
+        const splits = split ? [{ date: at(split.day), to: BigInt(split.to), from: 1n }] : [];
+        const h: CgtHistory = {
+          purchases: rows.flatMap((r, i) => (r.sale ? [] : [{ id: `b${i}`, date: at(r.day), units: BigInt(r.units) * UNIT_SCALE, costMinor: r.pence * PENNY }])),
+          sales: rows.flatMap((r, i) => (r.sale ? [{ id: `s${i}`, date: at(r.day), units: BigInt(r.units) * UNIT_SCALE, grossMinor: r.pence * PENNY, feesMinor: 0 }] : [])),
+          splits,
+        };
+        const without = matchShares(h);
+        fc.pre(without.disposals.every((d) => !d.missingUnits));
+        const openings = wholeDays.flatMap((day) => {
+          const date = at(day);
+          // What was in your hands at the start of the day, at the average of the pool the rules leave.
+          const now = (list: readonly { date: string; units: bigint }[]) => sumBig(list.filter((x) => x.date < date).map((x) => (split && x.date < at(split.day) && date >= at(split.day) ? x.units * BigInt(split.to) : x.units)));
+          const units = now(h.purchases) - now(h.sales);
+          const last = without.pool.changes.filter((c) => c.date < date).at(-1);
+          if (units <= 0n || !last) return [];
+          // A split on the very day is before the record.
+          const poolUnits = split && date === at(split.day) ? last.after.units * BigInt(split.to) : last.after.units;
+          return [{ date, units, costMinor: partOf(last.after.costMinor!, units, poolUnits), whole: true }];
+        });
+        fc.pre(openings.length > 0);
+        const m = matchShares({ ...h, openings });
+        const near = (a: number, b: number) => expect(Math.abs(a - b)).toBeLessThan(PENNY);
+        expect(m.disposals.map((d) => [d.date, d.missingUnits, d.problems, d.legs.map((l) => [l.rule, l.acquired])])).toEqual(without.disposals.map((d) => [d.date, d.missingUnits, d.problems, d.legs.map((l) => [l.rule, l.acquired])]));
+        m.disposals.forEach((d, i) => near(d.gainMinor!, without.disposals[i]!.gainMinor!));
+        const gap = m.pool.units - without.pool.units;
+        expect((gap < 0n ? -gap : gap) <= UNIT_DUST).toBe(true);
+        near(m.pool.costMinor, without.pool.costMinor);
+        // All that was bought was sold or is left, and so is all it cost.
+        near(sumOf(m.disposals.flatMap((d) => d.legs.map((l) => l.costMinor!))) + m.pool.costMinor, sumOf(h.purchases.map((p) => p.costMinor!)));
+      }),
+      { numRuns: 1_000 },
     );
   });
 

@@ -4505,3 +4505,43 @@ The owner approved a public, read-only demo at `countinghouse.j-h.ai` ([HOSTED_D
 - **Every request that isn't GET or HEAD is refused**, previews too, before the audit log. A list of exceptions would need
   checking with every new route.
 - **Search engines may index it.** The owner chose this over keeping it out of results.
+
+## 2026-12-31: The band from a salary in Settings is after pension contributions
+
+The salary in Settings is before pension contributions taken from it. The taper and Planning took them off; the tax band
+did not, so £52,000 with £5,200 paid in read as higher rate, with half the savings allowance and too much tax on gains.
+
+- **What the records have paid in for the year comes off**, by net pay or given up by salary sacrifice, before the
+  estimate is compared with pay on documents, which is after them. The taper now starts from the same income, and comes
+  out as it did.
+- **Nothing is projected.** Contributions so far are not carried on to the year's end, so the band can read high early in
+  the year. A guess the other way could show an allowance that is not there.
+- **Sacrificed pay shown as the employer's money is not guessed at.** A note says that the band may be lower.
+
+## 2026-12-31: A whole holding is what you physically held
+
+The owner settled what a `whole` opening holding means: the shares in your hands that day. By the 30-day rule, shares sold before it and
+bought back after it never left the pool, and starting the pool again from the record lost them ([FORMULAS.md](FORMULAS.md) §24).
+
+- **The matching adds them back**, at the average cost of the holding you gave, as every share of a pool has one. Their cost
+  before the record is not used: the record is there because what came before it is not right, or not known.
+- **No record changes and no format does.** One written as the units of the pool, with the shares bought back in it already, now
+  counts them twice, and is said not to match the accounts' lists.
+
+## 2026-12-31: Signing out of the OIDC provider signs you out here
+
+A session lasts up to 30 days, whatever happens at the provider. The app now takes the provider's sign-out notice
+(OpenID Connect Back-Channel Logout 1.0), for any provider that sends one.
+
+- **Always there with OIDC, with nothing to set.** It does nothing until the provider is given the address, and nothing
+  without a token the provider signed.
+- **It is let past the CSRF check and the auth gate**, by its exact path. The caller is a server with no session, and the
+  signature stands in for both.
+- **It ends every session**, through the same number signing out moves on, not only the provider's one session. Nothing
+  here tells one browser's session from another's, and too much signed out is the safe side.
+- **Only for someone signed in here.** A provider may have other users, and their signing out must not sign the owner out.
+  So who signed in is kept in the work area, not in the cookie: a signed-out browser is not there to ask.
+- **Token ids are remembered in memory**, for the 6 minutes a token can be used. A restart forgets them; all that a
+  replay could then do is sign you out again.
+- **`jose` is now a direct dependency.** It was already installed, as `openid-client` checks ID tokens with it, but that
+  has no check for a logout token.

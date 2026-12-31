@@ -7,6 +7,7 @@ import type { Auth } from './auth';
 import { isLoopbackHost, isLoopbackIpv4 } from './config';
 import { maskIdentifiers } from './audit';
 import { nowISO } from './fsutil';
+import { BACKCHANNEL_LOGOUT_PATH } from './oidc';
 import { AGENT_SESSION_HEADER, isAgentSessionId } from '../shared/sessions';
 import { requiredScope, type AgentTokens } from './tokens';
 
@@ -83,10 +84,13 @@ export const CSRF_HEADER = 'x-finance-csrf';
  * `codespace` (the demo in a GitHub codespace only; codespace.ts): GitHub's proxy rewrites the
  * Origin of the page's own requests to `http://localhost:<port>`, the Host it sends, and passes any
  * other Origin through unchanged. That Origin is accepted too, on a proxied request to a loopback Host.
+ *
+ * The OIDC provider's sign-out notice is let past: it comes from the provider's server, which cannot send the
+ * header, no cookie counts for anything there, and it does nothing without a token the provider signed (oidc.ts).
  */
 export function csrfGuard(opts: { codespace?: boolean } = {}): MiddlewareHandler {
   return async (c, next) => {
-    if (SAFE_METHODS.has(c.req.method) || !c.req.path.startsWith('/api/')) return next();
+    if (SAFE_METHODS.has(c.req.method) || !c.req.path.startsWith('/api/') || c.req.path === BACKCHANNEL_LOGOUT_PATH) return next();
     if (c.req.header(CSRF_HEADER) !== '1') return c.json({ error: 'Missing CSRF header' }, 403);
     const origin = c.req.header('origin');
     if (origin) {
@@ -132,7 +136,7 @@ export function securityHeaders(opts: SecurityOptions): MiddlewareHandler {
   };
 }
 
-const PUBLIC_API = new Set(['/api/health', '/api/auth/login', '/api/auth/status', '/api/auth/oidc/login', '/api/auth/oidc/callback']);
+const PUBLIC_API = new Set(['/api/health', '/api/auth/login', '/api/auth/status', '/api/auth/oidc/login', '/api/auth/oidc/callback', BACKCHANNEL_LOGOUT_PATH]);
 
 /** A browser opening one of the app's pages (not the API, and not a file such as a bundle or icon). */
 export function isPageRequest(c: Context): boolean {
@@ -143,7 +147,7 @@ export function isPageRequest(c: Context): boolean {
 }
 
 /**
- * Everything under /api requires a session, except sign-in, status and health. Static files (the SPA shell
+ * Everything under /api requires a session, except sign-in, status, health and the provider's sign-out notice. Static files (the SPA shell
  * and bundles) are public so the login page can render; they contain no data.
  *
  * An agent's bearer token (tokens.ts) stands in for a session, for what its scopes allow. A request

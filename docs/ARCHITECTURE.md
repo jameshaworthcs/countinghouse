@@ -1073,7 +1073,8 @@ no document gives one (FORMULAS.md §2, and §9, "After the last valuation"). Ap
 - **CSRF.** Mutating `/api` calls require the `x-finance-csrf: 1` header, and `Origin` must match
   `Host` (`X-Forwarded-Host` through the local proxy). The session cookie is `SameSite=Strict`.
   The demo in a codespace (`FINANCE_DEMO_CODESPACE`, untracked demo data only; SELF_HOSTING.md)
-  also accepts the `http://localhost:<port>` Origin GitHub's port forwarding writes.
+  also accepts the `http://localhost:<port>` Origin GitHub's port forwarding writes. The OIDC provider's
+  sign-out notice is let past, by its exact path: a signed token stands in for both ("Auth", below).
 - **Bodies** (`src/server/bodylimit.ts`). A body is counted as it arrives, so one sent in chunks with no
   size is held to the same limit: 16 KB to sign in, 8 MB of JSON, 64 MB for an import's draft, 256 MB for
   files. Nothing reads one before the CSRF check and the auth gate, so a signed-out caller's is never
@@ -1095,7 +1096,16 @@ no document gives one (FORMULAS.md §2, and §9, "After the last valuation"). Ap
       is sent with the next request (a redirect would still count as cross-site);
     - a signed-out page load is redirected to the provider by the server; `/login` stays reachable
       to explain a failed sign-in, and after signing out it waits for a click;
-    - password sign-in is refused.
+    - password sign-in is refused;
+    - **back-channel logout** (OpenID Connect Back-Channel Logout 1.0): the provider posts a `logout_token` to
+      `/api/auth/oidc/backchannel-logout` when you sign out there, and every session here ends, as when you sign out.
+      The token must be signed with the provider's published keys, be for this issuer and client, be made in the last 5
+      minutes (give or take one), carry the logout event, a `sub` or `sid` and a `jti` not used before, and have no
+      `nonce`: else a 400. Only the provider's server posts there, so it needs no CSRF header and no session, and a
+      cookie counts for nothing;
+    - who each session is at the provider (`sub`, and `sid` when the ID token has it) is kept in `oidc-sessions.json`
+      in the work area (0600), so another of the provider's users signing out ends nothing here (a 200, as nothing of
+      theirs is left). A missing or damaged list signs everyone out and starts again.
   - **Password** otherwise: a scrypt hash in `.env`, throttled at 10 failures per client and 50 in
     total per 15 minutes. An attempt counts from before it is checked, so many at once are held to it.
   - The session cookie is an HMAC-signed `v2.user.expiry.signed-in.generation.sig`, keyed by a secret

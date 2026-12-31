@@ -9,6 +9,8 @@ import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 
 export interface MockUser {
   sub: string;
+  /** The provider's session, put in the ID token when given. */
+  sid?: string;
   email?: string;
   email_verified?: boolean;
 }
@@ -25,11 +27,16 @@ export interface MockIdp {
   emailOnlyInUserinfo: boolean;
   /** Authorization requests received, for assertions. */
   requests: URLSearchParams[];
+  /** How often its signing keys were asked for. */
+  keyRequests: number;
+  /** A logout token as it would post one, with claims changed or (undefined) left out; `forged` signs it with a key it does not publish. */
+  logoutToken(claims?: Record<string, unknown>, opts?: { forged?: boolean }): Promise<string>;
   close(): Promise<void>;
 }
 
 export async function startMockIdp(opts: { clientId?: string; clientSecret?: string; redirectUri?: string } = {}): Promise<MockIdp> {
   const { privateKey, publicKey } = await generateKeyPair('ES256');
+  const other = await generateKeyPair('ES256');
   const jwk: JWK = { ...(await exportJWK(publicKey)), kid: 'test-key', alg: 'ES256', use: 'sig' };
   const codes = new Map<string, { nonce: string; challenge: string; redirectUri: string; user: MockUser }>();
   const tokens = new Map<string, MockUser>();
@@ -56,7 +63,10 @@ export async function startMockIdp(opts: { clientId?: string; clientSecret?: str
           subject_types_supported: ['public'],
         });
       }
-      if (url.pathname === '/.well-known/jwks.json') return json(200, { keys: [jwk] });
+      if (url.pathname === '/.well-known/jwks.json') {
+        idp.keyRequests++;
+        return json(200, { keys: [jwk] });
+      }
       if (url.pathname === '/oauth/authorize') {
         const p = url.searchParams;
         idp.requests.push(p);
@@ -87,7 +97,7 @@ export async function startMockIdp(opts: { clientId?: string; clientSecret?: str
         const challenge = createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url');
         if (challenge !== grant.challenge) return json(400, { error: 'invalid_grant', error_description: 'pkce' });
         const { user } = grant;
-        const claims: Record<string, unknown> = { nonce: grant.nonce };
+        const claims: Record<string, unknown> = { nonce: grant.nonce, ...(user.sid ? { sid: user.sid } : {}) };
         if (!idp.emailOnlyInUserinfo && user.email !== undefined) Object.assign(claims, { email: user.email, email_verified: user.email_verified ?? false });
         const idToken = await new SignJWT(claims)
           .setProtectedHeader({ alg: 'ES256', kid: 'test-key' })
@@ -122,6 +132,13 @@ export async function startMockIdp(opts: { clientId?: string; clientSecret?: str
     denyWith: null,
     emailOnlyInUserinfo: false,
     requests: [],
+    keyRequests: 0,
+    logoutToken: (claims = {}, { forged } = {}) => {
+      const now = Math.floor(Date.now() / 1000);
+      const all = { iss: idp.issuer, aud: idp.clientId, iat: now, exp: now + 120, jti: randomBytes(12).toString('hex'), sub: idp.user.sub, events: { 'http://schemas.openid.net/event/backchannel-logout': {} }, ...claims };
+      const given = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined));
+      return new SignJWT(given).setProtectedHeader({ alg: 'ES256', kid: 'test-key', typ: 'logout+jwt' }).sign(forged ? other.privateKey : privateKey);
+    },
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
   return idp;

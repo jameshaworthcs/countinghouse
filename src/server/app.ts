@@ -9,7 +9,7 @@ import { ZodError } from 'zod';
 import { JobRunner, type JobRecord } from './agents/jobs';
 import { Analytics } from './analytics';
 import { AuditLog, auditBodies, auditRequests, DeviceNames, runAs } from './audit';
-import { Auth, hashPassword, loadSessionSecret, SessionGeneration } from './auth';
+import { Auth, hashPassword, loadSessionSecret, ProviderSessions, SessionGeneration } from './auth';
 import { BodyTooLargeError, limitBodies, tooLarge } from './bodylimit';
 import { codespaceRefusal, codespaceRequested, newDemoLogin, type DemoLogin } from './codespace';
 import { categoriseInvestmentRows, refreshPlaces, separateSides } from './enrich';
@@ -172,12 +172,20 @@ export async function createApp(config: Config, opts: CreateAppOptions): Promise
     throw err;
   }
   const oidc = oidcSettings ? new OidcClient(oidcSettings) : undefined;
+  const generation = await SessionGeneration.open(config.workDir);
+  const { sessions: providerSessions, known } = await ProviderSessions.open(config.workDir);
+  // Sessions the provider could not end, from before there was a list of whose they are, are ended now.
+  if (oidc && !known) {
+    await generation.advance();
+    await providerSessions.save();
+  }
   const auth = new Auth({
     username: demoLogin?.username ?? env.FINANCE_USERNAME,
     passwordHash: demoLogin ? await hashPassword(demoLogin.password) : env.FINANCE_PASSWORD_HASH,
     oidcIdentity: oidcSettings ? [oidcSettings.issuer, oidcSettings.clientId, ...oidcSettings.allowedEmails].join(' ') : undefined,
     secret: await loadSessionSecret(env, config.workDir),
-    generation: await SessionGeneration.open(config.workDir),
+    generation,
+    providerSessions,
   });
   // Local access without a login is for throwaway data only (demo-data, temporary directories).
   // Real data, tracked in git, always needs a login, even on loopback: other local accounts (the
