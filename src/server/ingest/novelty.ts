@@ -228,6 +228,10 @@ function covers(k: Fact, f: Fact): boolean {
   return false;
 }
 
+/** It says only that gifts were made, not when: any equal gift with a day may be one of them. */
+const undatedGifts = (facts: readonly Placed[]): boolean =>
+  facts.length > 0 && facts.every(({ fact: f }) => f.kind === 'figure' && f.figure.kind === 'gift_aid_donation' && !f.figure.periodStart && !f.figure.periodEnd && !f.receiptDay);
+
 /** Not to be called empty: the reading itself needs a look. */
 function doubtful(r: ImportRecord): boolean {
   const v = r.extraction.verification;
@@ -300,6 +304,8 @@ export function assessNovelty(pending: ImportRecord[], store: Store, cannotCommi
     .sort(
       (a, b) =>
         Number(b.doubtful) - Number(a.doubtful) ||
+        // Dated gifts first: one with no day would stand for each of them.
+        Number(undatedGifts(a.facts)) - Number(undatedGifts(b.facts)) ||
         b.facts.filter((f) => !f.stored).length - a.facts.filter((f) => !f.stored).length ||
         a.r.createdAt.localeCompare(b.r.createdAt) ||
         (a.r.document.capturedAt ?? '').localeCompare(b.r.document.capturedAt ?? '') ||

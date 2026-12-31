@@ -1043,6 +1043,8 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
   // account: its contribution figures are that account's.
   const hinted = ctx.hintAccountId ? store.account(ctx.hintAccountId) : undefined;
   const pensionHint = hinted && ACCOUNT_TYPE_META[hinted.type].pension && PROVIDER_DOCUMENTS.has(extraction.documentType) && extraction.accounts.length <= 1 ? hinted : undefined;
+  // A stored gift is one gift: a receipt for two equal ones has another.
+  const takenGifts = new Set<string>();
   const figures: DraftFigure[] = extraction.figures.map((f, fi) => {
     // Matched by last 4 digits only when exactly one account has them.
     const byLast4 = f.accountLast4 ? store.accounts.filter((a) => a.last4 === f.accountLast4) : [];
@@ -1056,6 +1058,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     const dup = others(store.figures).find(
       (x) =>
         x.kind === f.kind &&
+        !takenGifts.has(x.id) &&
         toMinor(x.amount) === toMinor(f.amount) &&
         x.currency === (f.currency ?? 'GBP') &&
         // The same interest on two of your accounts is two figures.
@@ -1072,6 +1075,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
         // import is a payslip's when it covers a pay period, else yours.
         (store.imports.find((i) => i.id === x.source.importId)?.documentType ?? (isPayslipFigure(store, x) ? 'payslip' : 'yours')) === extraction.documentType,
     );
+    if (dup?.kind === 'gift_aid_donation') takenGifts.add(dup.id);
     const earned = f.kind === 'earned_pay';
     const work = earned ? workOf(f.work) : undefined;
     const paidBy = earned ? payrolls.get(f.payer ?? '') : undefined;

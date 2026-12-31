@@ -130,6 +130,31 @@ it.each([
   expect(await importFigures('Second.pdf', documentDate, [gift])).toMatchObject([{ include: false }]);
 });
 
+it.each([
+  ['a receipt with a date after one with none', undefined, '2025-05-16', {}, false],
+  ['two receipts with no date', undefined, undefined, {}, false],
+  ['another amount on the same day', '2025-05-16', '2025-05-16', { amount: 30 }, true],
+  ['another charity on the same day', '2025-05-16', '2025-05-16', { payer: 'Sample Trust' }, true],
+  ['receipts on two days that name no tax year', '2025-05-16', '2025-06-16', { taxYear: undefined }, true],
+  ['one receipt twice that names no tax year', '2025-05-16', '2025-05-16', { taxYear: undefined }, false],
+  // Only gifts are told apart by the day: a certificate issued again is the same interest.
+  ['an interest certificate issued again', '2025-05-16', '2025-06-16', { kind: 'interest_paid' }, false],
+] as const)('checks the day of %s', async (_what, before, after, change, include) => {
+  const gift = { kind: 'gift_aid_donation', payer: 'Example Trust', label: 'Gift', amount: 25, taxYear: year } as const;
+  // What differs is on the second alone, unless both must share it to be compared.
+  const both = 'kind' in change || 'taxYear' in change;
+  await importFigures('First.pdf', before, [both ? { ...gift, ...change } : gift]);
+  expect(await importFigures('Second.pdf', after, [{ ...gift, ...change }])).toMatchObject([{ include }]);
+  expect(app.ctx.store.figures).toHaveLength(include ? 2 : 1);
+});
+
+it('counts two equal gifts on one receipt, and neither again when it is uploaded twice', async () => {
+  const gift = { kind: 'gift_aid_donation', payer: 'Example Trust', label: 'Gift', amount: 25, taxYear: year } as const;
+  expect(await importFigures('Receipt.pdf', '2025-05-16', [gift, gift])).toMatchObject([{ include: true }, { include: true }]);
+  expect(await importFigures('Receipt copy.pdf', '2025-05-16', [gift, gift])).toMatchObject([{ include: false }, { include: false }]);
+  expect((await views([])).docs.other[0]?.total).toBe(50);
+});
+
 it('matches a repeated Gift Aid statement by period even if its issue date changes', async () => {
   const figures = [{ kind: 'gift_aid_donation', payer: 'Example Trust', label: 'Gifts', amount: 25, taxYear: year, ...annual }] as const;
   await importFigures('Gifts.pdf', '2026-04-20', [...figures]);

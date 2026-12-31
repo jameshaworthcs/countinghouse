@@ -28,9 +28,13 @@ Updated: 2026-12-31
 
 ## Deferred / held
 
-- [ ] **Equal Gift Aid receipts on different days.** With the same payer, tax year and document type
-  and no period end, `buildDraft` can leave the second gift unticked as a copy. Check receipt dates
-  when matching imports while keeping repeat uploads of one receipt out of the total.
+- [ ] **A copy of a tax document can still count twice when both wait together.** Committing one does not untick the
+  other for figures that are not Gift Aid (an interest certificate, say), nor for a gift on a draft you changed: the check
+  at commit (`recheckDraft`) looks at rows only. Uploaded after the commit, the copy is left out.
+
+- [ ] **A stored gift with no day can still leave out dated ones drafted after it.** Uploaded later, or drafted again when the
+  app starts, each equal dated receipt is unticked as its copy, and "Commit all ready" files it. One stored gift should
+  stand for one receipt across imports too.
 
 - [ ] **CH-T12: no input for a pension already in drawdown today** (after #143). Planning counts it as untouched, so a
   year at 55 or 56 from 6 April 2028 can show as short when it is not. Resume when: HMRC's draft Order (article 43A,
@@ -59,6 +63,8 @@ Updated: 2026-12-31
 
 - [x] 2026-12-31: every page and card says what it could not load and offers to try again, privacy mode's blur grows with
   the text, and the demo has a taxable account with a buy-back, a takeover and a part sale.
+- [x] 2026-12-31: equal Gift Aid receipts on different days are both ticked (#232), and a copy waiting beside its receipt is
+  unticked once that is committed ([FORMULAS.md](FORMULAS.md) §11).
 - [x] 2026-12-31: a lone amount with a minus in a money out or money in column holds the import when no balance settles it,
   and the column form's preview has the import's signs ([INGESTION.md](INGESTION.md), "What a CSV says as a whole").
 - [x] 2026-12-31: #222 to #226 are live, at `a3a95da`.
@@ -73,5 +79,3 @@ Updated: 2026-12-31
 - [x] 2026-12-30: CH-T17, an equal refund with no bank id is matched to its own record, not offered again.
 - [x] 2026-12-30: interest on a general investment account counted whether marked Interest or Investment income, together
   and beside an annual certificate (`interestOf`).
-- [x] 2026-12-30: CH-T8, equal refunds under one bank id keep their own details when one is made on the day another is
-  posted.
