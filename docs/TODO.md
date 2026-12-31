@@ -47,6 +47,12 @@ None.
 - [ ] **Equal payments on one day can be put in the wrong order** (after #224). Their balances fit either way round, and the
   reader's `oldestFirst` does not look at the opening balance, so the draft's opening and closing balances can be wrong.
 
+- [ ] **Two Overview cards keep loading when their first request fails.** The estate chart and the Tax year card show
+  "Loading…" with no error or way to try again. Use `ErrorNote`, and `StaleNote` once figures are held.
+
+- [ ] **A gap of a penny or so can pass as rounding on an account you own under half of.** When your share of it is under
+  half a penny, "Why your total changed" calls it `rounding`, with no warning. `health.ts` still checks the full balance.
+
 ## Recently completed
 
 - [x] 2026-12-31: a lone amount with a minus in a money out or money in column holds the import when no balance settles it,

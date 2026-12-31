@@ -897,7 +897,11 @@ The Overview shows it for each period above and for this month (since the close 
   - **Not explained** (`unexplained`): the steps nothing accounts for, each with its account and the two balances
     it is between. A step that comes to just what your other accounts sent it, with no row there, is a transfer.
     One that undoes a row with a double within 3 days names both: possibly one payment imported twice. The pennies
-    left by rounding a joint account's rows are here too, said as such. The line shows at £0 too.
+    left by rounding a joint account's rows are here too, said as such: they are no gap, so on their own they
+    raise no warning and count no account to check. The line shows at £0 too.
+- **Its days** (`period.label`) are those in (since, to]: with `since` the day before `to`, that one day. With both the
+  same day there are none, and days you choose are named for the close they stand at ("End of 30 Jun 2026"). The named
+  periods keep their own labels ("Since 2026/27 began", on 6 April too).
 - **An approximation, said as one:** a missing statement's step falls on the day of the later balance, so a period
   that ends before it shows nothing unexplained yet.
 - When the estate is not known on `since` the Overview's change stays empty (above); this still adds up, with

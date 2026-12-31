@@ -4469,6 +4469,11 @@ into lines that add up to it to the penny, each opening on its accounts and thei
   lines are the figures themselves.
 - **A step in a balance is never spread over the days of a missing statement.** Which day it belongs to is not known, so
   it falls on the balance that shows it.
+- **Pennies from rounding raise no warning.** Half of a joint account's rows and half of its balance round apart by a
+  penny in many months with nothing missing. A warning then would teach you to pass over the real ones. The pennies
+  stay in "Not explained", with their account and reason, so the lines still add up.
+- **Figures on screen stay when a refresh fails**, here and in the Overview summary, with a line that says so and a way to
+  try again. An error takes their place only when there are none to show.
 
 ## 2026-12-31: A lone minus in a money out or money in column is asked about
 

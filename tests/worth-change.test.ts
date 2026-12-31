@@ -17,9 +17,10 @@ import { loadConfig } from '../src/server/config';
 import { Store } from '../src/server/store';
 import type { WorthChangePartId } from '../src/shared/api';
 import { defaultCategories } from '../src/shared/categories';
-import { addDays, today } from '../src/shared/dates';
+import { addDays, formatDate, today } from '../src/shared/dates';
 import { fromMinor, toMinor } from '../src/shared/money';
 import { ResearchSchema, type Account, type BalanceSnapshot, type HoldingsSnapshot, type Research, type Transaction } from '../src/shared/schema';
+import { needsCheck } from '../src/web/lib/worth-change';
 
 const stamp = '2026-01-01T00:00:00+00:00';
 let n = 0;
@@ -320,6 +321,16 @@ describe('what nothing explains', () => {
     expect(r.part('unexplained')).toEqual({ id: 'unexplained', label: 'Not explained', amount: 0, items: [] });
   });
 
+  it('a joint account’s half pennies are rounding, apart from a balance that is really out', () => {
+    const joint = { accounts: [acct('joint', 'current', { ownershipShare: 0.5 })], rows: [tx('joint', '2026-06-03', -0.01, { category: 'groceries' })] };
+    const pennies = change({ ...joint, balances: [bal('joint', SINCE, 10), bal('joint', '2026-06-20', 9.99)] }, SINCE, TO).part('unexplained');
+    expect(pennies).toMatchObject({ amount: 0.01, items: [{ reason: 'rounding', amount: 0.01 }] });
+    expect(needsCheck(pennies)).toBe(false);
+    const gap = change({ ...joint, balances: [bal('joint', SINCE, 10), bal('joint', '2026-06-20', 5.99)] }, SINCE, TO).part('unexplained');
+    expect(gap.items.map((i) => i.reason)).toEqual(['balance-step', 'rounding']);
+    expect(needsCheck(gap)).toBe(true);
+  });
+
   it('interest a loan’s documents state is explained, and only the rest is not', () => {
     const r = change(
       { accounts: [acct('loan', 'student_loan')], balances: [bal('loan', SINCE, -20_000, { taxYearInterest: 100, taxYear: '2026/27' }), bal('loan', TO, -20_085, { taxYearInterest: 175, taxYear: '2026/27' })] },
@@ -445,6 +456,19 @@ describe('the figures it shares with the rest of the app', () => {
     expect(changePeriods('2026-06-01').find((p) => p.id === 'month')!.since).toBe('2026-05-31');
   });
 
+  it('names a period you choose by its days, and one of no days by the close it stands at', async () => {
+    const { store } = await open();
+    await store.addBalances([bal('bank', SINCE, 1000)], 'balances');
+    const a = new Analytics(store);
+    const label = (since: string, to: string) => a.worthChange({ since, to }).period.label;
+    expect(label('2026-05-31', '2026-06-30')).toBe('1 Jun – 30 Jun 2026');
+    expect(label('2026-06-29', '2026-06-30')).toBe('30 Jun 2026');
+    expect(label('2026-06-30', '2026-06-30')).toBe('End of 30 Jun 2026');
+    // Over a year's end too, where the day after is another year's.
+    expect(label('2025-12-31', '2025-12-31')).toBe('End of 31 Dec 2025');
+    expect(a.worthChange({ since: TO, to: TO })).toMatchObject({ start: 1000, end: 1000, change: 0 });
+  });
+
   it('GET /api/estate/change gives it, and refuses days it cannot', async () => {
     const { store, dir } = await open();
     const now = today();
@@ -458,6 +482,7 @@ describe('the figures it shares with the rest of the app', () => {
     expect(await get('?period=1y')).toMatchObject({ status: 200, body: { period: { id: '1y' }, change: 70 } });
     expect(await get('?period=nonsense')).toMatchObject({ status: 200, body: { period: { id: '30d' } } });
     expect(await get(`?since=${addDays(now, -1)}&to=${now}`)).toMatchObject({ status: 200, body: { period: { id: 'custom' }, change: 0 } });
+    expect(await get(`?since=${now}&to=${now}`)).toMatchObject({ status: 200, body: { period: { id: 'custom', label: `End of ${formatDate(now)}` }, change: 0 } });
     for (const q of ['?since=2026-02-30', `?since=${now}&to=${addDays(now, -3)}`, `?since=${now}&to=${addDays(now, 3)}`]) expect((await get(q)).status, q).toBe(400);
   });
 });

@@ -77,9 +77,15 @@ export function paymentsLink(i: WorthChangeItem, r: Pick<WorthChangeResponse, 's
   return undefined;
 }
 
+/** What is not explained and may be missing data: pennies left by rounding a joint account's share are not. */
+const toCheck = (p: WorthChangePart): WorthChangeItem[] => (p.id === 'unexplained' ? p.items.filter((i) => i.reason !== 'rounding') : []);
+
+/** Whether a part has something for you to look at, and so a warning. */
+export const needsCheck = (p: WorthChangePart): boolean => toCheck(p).length > 0;
+
 /** A part's line under its name, when there is more to say than the name does. */
 export function partNote(p: WorthChangePart): string | undefined {
-  const accounts = plural(new Set(p.items.map((i) => i.accountId)).size, 'account');
+  const accounts = (items: readonly WorthChangeItem[]) => plural(new Set(items.map((i) => i.accountId)).size, 'account');
   switch (p.id) {
     case 'fromOutside':
       return 'Employer payments, tax relief and bonuses';
@@ -88,9 +94,10 @@ export function partNote(p: WorthChangePart): string | undefined {
     case 'market':
       return p.estimated ? 'Partly estimated' : undefined;
     case 'coverage':
-      return accounts;
+      return accounts(p.items);
     case 'unexplained':
-      return p.items.length ? `${accounts} to check` : undefined;
+      if (needsCheck(p)) return `${accounts(toCheck(p))} to check`;
+      return p.items.length ? 'Pennies, from rounding' : undefined;
     default:
       return undefined;
   }

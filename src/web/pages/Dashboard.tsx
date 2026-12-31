@@ -9,7 +9,7 @@ import { Meter, Sparkline } from '../components/charts/bars';
 import { ChartFrame, type LegendItem } from '../components/charts/common';
 import { TimeChart, type TimeSeries } from '../components/charts/TimeChart';
 import { TransactionList } from '../components/TransactionList';
-import { Badge, ButtonLink, Card, Delta, EmptyState, ErrorNote, Loading, Money, PageHeader, Segmented, Stat } from '../components/ui';
+import { Badge, ButtonLink, Card, Delta, EmptyState, ErrorNote, Loading, Money, PageHeader, Segmented, StaleNote, Stat } from '../components/ui';
 import { GoalsPanel } from '../components/Goals';
 import { EarmarksPanel } from '../components/Earmarks';
 import { InsightsPanel } from '../components/Intel';
@@ -319,13 +319,14 @@ export default function Dashboard() {
   const { data } = useAppData();
   const s = q.data;
   const groups = useMemo(() => (s ? [...s.groups].sort((a, b) => WRAPPER_GROUPS.indexOf(a.id) - WRAPPER_GROUPS.indexOf(b.id)) : []), [s]);
-  if (q.error) return <ErrorNote error={q.error} />;
+  if (q.error && !s) return <ErrorNote error={q.error} />;
   if (!s || waiting) return <Loading />;
   const first = data.profile.name ? `, ${data.profile.name.split(' ')[0]}` : '';
   const estimates = s.accounts.filter((a) => a.includeInNetWorth && a.estimated && a.balanceGBP);
   return (
     <div>
       <PageHeader title={`Overview${first}`} subtitle={formatDate(s.asOf)} actions={s.hasData ? <ButtonLink to="/import" variant="primary" icon={<Upload className="size-4" />}>Import</ButtonLink> : undefined} />
+      <StaleNote query={q} className="mb-3" />
       {!s.hasData ? (
         <Onboarding />
       ) : (

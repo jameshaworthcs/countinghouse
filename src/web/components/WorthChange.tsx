@@ -9,8 +9,8 @@ import type { WorthChangeItem, WorthChangePart, WorthChangeResponse } from '../.
 import { today } from '../../shared/dates';
 import { qs, useApi } from '../lib/api';
 import { cn, formatDate, plural } from '../lib/format';
-import { itemReason, partNote, paymentsLink, shownParts } from '../lib/worth-change';
-import { Card, ErrorNote, Loading, Money, Segmented } from './ui';
+import { itemReason, needsCheck, partNote, paymentsLink, shownParts } from '../lib/worth-change';
+import { Card, ErrorNote, Loading, Money, Segmented, StaleNote } from './ui';
 
 type Period = '30d' | 'month' | 'tax-year' | '1y';
 const PERIODS: { value: Period; label: string }[] = [
@@ -84,7 +84,7 @@ function Item({ item, part, change }: { item: WorthChangeItem; part: WorthChange
 }
 
 function Line({ part, change, open, onToggle }: { part: WorthChangePart; change: WorthChangeResponse; open: boolean; onToggle: () => void }) {
-  const check = part.id === 'unexplained' && part.items.length > 0;
+  const check = needsCheck(part);
   const id = `worth-change-${part.id}`;
   const name = (
     <span className="min-w-0 flex-1">
@@ -134,7 +134,7 @@ export function WorthChangeCard() {
   const r = q.data;
   return (
     <Card id="why-changed" title="Why your total changed" actions={<Segmented size="sm" label="Period" value={period} onChange={setPeriod} options={PERIODS} />} padded={false}>
-      {q.error ? (
+      {q.error && !r ? (
         <div className="border-t border-line p-5">
           <ErrorNote error={q.error} />
         </div>
@@ -144,6 +144,7 @@ export function WorthChangeCard() {
         </div>
       ) : (
         <div className={cn('border-t border-line transition-opacity', q.isPlaceholderData && 'opacity-60')}>
+          <StaleNote query={q} className="border-b border-line py-1.5 pr-5 pl-11" />
           <ul className="divide-y divide-line">
             {shownParts(r.parts).map((p) => (
               <Line key={p.id} part={p} change={r} open={open === p.id} onToggle={() => setOpen(open === p.id ? null : p.id)} />
