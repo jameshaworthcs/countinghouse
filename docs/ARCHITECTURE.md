@@ -991,13 +991,15 @@ no document gives one (FORMULAS.md §2, and §9, "After the last valuation"). Ap
     per 30 seconds so a real failure can't loop;
   - anything else first checks `/api/auth/status` and goes to sign-in if signed out, and otherwise
     says so in plain words with Reload, with the error folded under "Technical details";
-  - a request that can't reach the server says so, not the browser's "Failed to fetch".
+  - a request that can't reach the server says so, not the browser's "Failed to fetch";
+  - what could not be loaded says so with "Try again" (`LoadState`), never "Loading…" for ever or "none yet", and
+    figures already held stay, marked as perhaps out of date (`StaleNote`).
 - Charts are hand-built SVG on `d3-scale`/`d3-shape`, following the validated data-viz palette:
   - fixed categorical order;
   - 2px lines and rounded bar ends;
   - crosshair tooltips with keyboard support;
   - a table view on every chart;
-  - privacy blur on all amounts.
+  - privacy blur on all amounts, by the size of their text.
 - List tables sort by column (`useSort`/`Sorted` in `lib/sort.ts`, `SortHeader` in the UI kit,
   comparison in `src/shared/sort.ts`):
   - each click on a header goes first direction, the other, then the table's own order;
@@ -1040,7 +1042,8 @@ no document gives one (FORMULAS.md §2, and §9, "After the last valuation"). Ap
   - logs an error or never finishes loading;
   - is wider than the screen asked for, or cuts an amount off at the edge of a box;
   - leaves an amount readable in privacy mode: text, a field, a list's options, a chart's labels, a hover
-    title or a name for screen readers, unless it is blurred or marked `data-public`;
+    title or a name for screen readers, unless it is marked `data-public` or blurred enough for the size of
+    its text (`blurHides`);
   - has an accessibility problem axe-core calls critical or serious.
 
   It also works the palette by keyboard, and checks that an import waits for all its editors. What it asks

@@ -12,7 +12,7 @@ import type { CompanyAskConversation, CompanyAskListResponse } from '../../share
 import type { AskAnswer, AskFigure, AskModel, AskTurn } from '../../shared/ask';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { plural, timeAgo } from '../lib/format';
-import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Loading, Select, StatusBadge, Textarea, useToast } from './ui';
+import { Badge, Button, Callout, Card, EmptyState, failedToLoad, Loading, LoadState, Select, StaleNote, StatusBadge, Textarea, useToast } from './ui';
 
 export const COMPANY_ASK_BANNER = 'Asks only about this company’s books — personal accounts and other companies are never visible here.';
 
@@ -267,19 +267,11 @@ function Conversation({ companyId, id, list }: { companyId: string; id: string; 
       <ArrowLeft className="size-3.5" aria-hidden /> All questions
     </Link>
   );
-  if (q.error)
+  if (failedToLoad(q))
     return (
       <div className="flex flex-col gap-4">
         {back}
-        <ErrorNote error={q.error} />
-        {/* One that is not there never will be; anything else may pass. */}
-        {q.error.status !== 404 && (
-          <div>
-            <Button size="sm" loading={q.isFetching} onClick={() => void q.refetch()}>
-              Try again
-            </Button>
-          </div>
-        )}
+        <LoadState query={q} what="this conversation" />
       </div>
     );
   const c = q.data;
@@ -295,6 +287,7 @@ function Conversation({ companyId, id, list }: { companyId: string; id: string; 
           </Button>
         )}
       </div>
+      <StaleNote query={q} />
       {c.hidden && <Callout tone="neutral">Hidden {timeAgo(c.hidden.at)}: it is off the list. Asking a follow-up puts it back.</Callout>}
       {c.turns.map((t) => (
         <TurnCard key={t.id} companyId={companyId} conversationId={c.id} t={t} list={list} />
@@ -352,11 +345,11 @@ export function CompanyAskTab({ companyId, companyName }: { companyId: string; c
   useEffect(() => {
     if (id) window.scrollTo({ top: 0 });
   }, [id]);
-  if (q.error) return <ErrorNote error={q.error} />;
   const list = q.data;
-  if (!list || list.company.id !== companyId) return <Loading />;
+  if (failedToLoad(q) || !list || list.company.id !== companyId) return <LoadState query={q} what="the questions asked" />;
   return (
     <div className="flex flex-col gap-5">
+      <StaleNote query={q} />
       <Callout tone="neutral">{COMPANY_ASK_BANNER}</Callout>
       {id ? (
         <Conversation key={id} companyId={companyId} id={id} list={list} />

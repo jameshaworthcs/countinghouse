@@ -5,7 +5,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { safeNext } from '../../shared/next';
 import { api, ApiError, useApi } from '../lib/api';
 import { titleFor } from '../lib/nav';
-import { Button, Callout, Field, Input, Loading } from '../components/ui';
+import { Button, Callout, Field, Input, Loading, LoadState } from '../components/ui';
 
 interface AuthStatus {
   configured: boolean;
@@ -57,7 +57,7 @@ export function Login() {
     if (signedIn) void navigate(target, { replace: true });
   }, [signedIn, navigate, target]);
 
-  if (!status.data || signedIn) return <Panel>{status.error ? <Callout tone="bad">{status.error.message}</Callout> : <Loading />}</Panel>;
+  if (!status.data || signedIn) return <Panel><LoadState query={status} what="the sign-in page" /></Panel>;
   if (status.data.method === 'oidc') return <OidcLogin provider={status.data.provider ?? 'your identity provider'} target={target} error={params.get('error')} signedOut={params.has('signedout')} />;
   return <PasswordLogin target={target} signedOut={params.has('signedout')} demoLogin={status.data.demoLogin ?? null} />;
 }

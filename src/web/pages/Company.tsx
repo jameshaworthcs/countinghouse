@@ -12,7 +12,7 @@ import type { CompanyDeadline } from '../../shared/company-books';
 import { formatDate, today } from '../../shared/dates';
 import { DEADLINE_WARN_DAYS } from '../../shared/deadlines';
 import { toMinor, fromMinor } from '../../shared/money';
-import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Loading, Money, PageHeader, Select, StatusBadge, Tabs, TableScroll, tableClasses, useToast } from '../components/ui';
+import { Badge, Button, Callout, Card, EmptyState, failedToLoad, Loading, LoadState, Money, PageHeader, Select, StaleNote, StatusBadge, tableClasses, TableScroll, Tabs, useToast } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { KeepBooks } from '../components/KeepBooks';
 import { cn } from '../lib/format';
@@ -219,8 +219,9 @@ function MoneyCard({ view }: { view: CompanyBooksResponse }) {
   const loan = view.directorLoan;
   return (
     <Card title="Its cash" description="Its own accounts, at their latest balances: the company’s money, in none of your figures.">
+      <StaleNote query={groups} className="mb-2" />
       {!groups.data ? (
-        <Loading />
+        <LoadState query={groups} what="its accounts" />
       ) : !group?.accounts.length ? (
         <p className="text-[13px] text-ink-3">
           None of its accounts is kept here. Add one on the{' '}
@@ -309,10 +310,9 @@ export default function Company() {
   const list = useApi<CompanyBooksListItem[]>(['company-books'], '/company-books');
   /** Recording a filing: for a deadline, or any (`{}`). */
   const [recording, setRecording] = useState<{ deadline?: CompanyDeadline | undefined } | null>(null);
-  if (q.error) return <ErrorNote error={q.error} />;
   const view = q.data;
   // The previous company's data shows while another loads: wait for this one's.
-  if (!view || view.company.id !== id) return <Loading />;
+  if (failedToLoad(q) || !view || view.company.id !== id) return <LoadState query={q} what="this company" page="Company" />;
   const others = (list.data ?? []).filter((c) => c.id !== id);
   return (
     <div>
@@ -331,6 +331,7 @@ export default function Company() {
           ) : undefined
         }
       />
+      <StaleNote query={q} className="mb-3" />
       {!view.books ? (
         <Card title="Its books are not kept here yet" description="Keep them here to see its deadlines: accounts and confirmation statements at Companies House, Corporation Tax and VAT at HMRC.">
           <KeepBooks companyId={view.company.id} companyName={view.company.name} />

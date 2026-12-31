@@ -9,7 +9,7 @@ import { formatDate } from '../../shared/dates';
 import { toMinor } from '../../shared/money';
 import type { DraftTransaction, ImportRecord } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
-import { Badge, Button, Callout, Dialog, EmptyState, Loading, Money } from './ui';
+import { Badge, Button, Callout, Dialog, EmptyState, LoadState, Money } from './ui';
 
 function Other({ v, importId }: { v: DraftLinkView | LinkCandidate; importId: string }) {
   return (
@@ -108,7 +108,7 @@ export function LinkDialog({ importId, row, onClose, onLinked }: { importId: str
       }
     >
       {!q.data ? (
-        <Loading />
+        <LoadState query={q} what="what it could be linked to" />
       ) : all.length === 0 ? (
         <EmptyState title="Nothing to link it to">No row waiting for review, and no recorded transaction, is {row.amount < 0 ? 'paid in' : 'paid out'} for this amount in another account within 14 days. Rows already recorded, and transactions already in a transfer, are left out.</EmptyState>
       ) : (

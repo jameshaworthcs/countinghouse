@@ -15,7 +15,7 @@ import type { BooksCoding, BooksLine, Journal, JournalInput, JournalLine, Rule, 
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn, matchWords } from '../lib/format';
 import { usePrefs } from '../lib/prefs';
-import { Badge, Button, Callout, Card, Checkbox, Dialog, EmptyState, ErrorNote, Field, Input, Loading, Money, NumberFields, NumberInput, Select, StatusBadge, TableScroll, tableClasses, Textarea, useToast } from './ui';
+import { Badge, Button, Callout, Card, Checkbox, Dialog, EmptyState, ErrorNote, failedToLoad, Field, Input, LoadState, Money, NumberFields, NumberInput, Select, StaleNote, StatusBadge, tableClasses, TableScroll, Textarea, useToast } from './ui';
 import { CHECK_TITLES, checkLine } from './CompanyChecks';
 import { PrivateText, PublicFigure } from './Private';
 
@@ -1100,11 +1100,10 @@ export function BooksTab({ companyId, periods }: { companyId: string; periods: r
   const range = `from=${from}&to=${to}`;
   const coding = useApi<CompanyCodingResponse>(['company-coding', companyId, from, to], `/companies/${companyId}/coding?${range}`);
   const ledger = useApi<CompanyLedgerResponse>(['company-ledger', companyId, from, to], `/companies/${companyId}/ledger?${range}`);
-  if (coding.error) return <ErrorNote error={coding.error} />;
-  if (ledger.error) return <ErrorNote error={ledger.error} />;
-  if (!coding.data || !ledger.data || coding.data.company.id !== companyId) return <Loading />;
+  if (failedToLoad(coding) || failedToLoad(ledger) || !coding.data || !ledger.data || coding.data.company.id !== companyId) return <LoadState query={[coding, ledger]} what="the books" />;
   return (
     <div className="flex flex-col gap-5">
+      <StaleNote query={[coding, ledger]} />
       <div className="flex flex-wrap items-end gap-3">
         <Field label="From">
           <Input type="date" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} />

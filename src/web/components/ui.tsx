@@ -272,13 +272,75 @@ export function ErrorNote({ error }: { error: unknown }) {
   return <Callout tone="bad" title="Something went wrong">{error instanceof Error ? error.message : typeof error === 'string' ? error : 'Unexpected error'}</Callout>;
 }
 
-/** Beside figures already on screen when asking for them again failed: they stay, and this says so. Nothing when it worked, or with nothing held (`ErrorNote`, in their place). */
-export function StaleNote({ query, className }: { query: { error: unknown; data: unknown; isFetching: boolean; refetch: () => Promise<unknown> }; className?: string }) {
-  if (!query.error || query.data === undefined) return null;
+/** What was asked of the server, as `useApi` gives it. */
+export interface Asked {
+  data: unknown;
+  error: unknown;
+  isFetching: boolean;
+  /** How often asking for it has failed: it still counts while it is asked for again, when `error` is gone. */
+  errorUpdateCount?: number;
+  refetch: () => Promise<unknown>;
+}
+
+const isGone = (error: unknown): boolean => (error as { status?: number } | null | undefined)?.status === 404;
+
+/** Asked for, failed, and nothing is held, or what is held is no longer there: a part that would say there is none, or leave itself out, shows `LoadState` instead. */
+export const failedToLoad = (query: Asked): boolean => isGone(query.error) || (query.data === undefined && (Boolean(query.error) || (query.errorUpdateCount ?? 0) > 0));
+
+/**
+ * In place of what is not here yet: that it is loading or, once asking has failed, that it could not be loaded, with
+ * a way to ask again. It stays while it is asked for again, so what is asked for on a timer does not flicker. Held
+ * figures are never replaced by it: beside those goes `StaleNote`. `what` ends "Couldn’t load"; `page` is a page's
+ * title, kept over the message when it is all there is; `compact` is a line, for something small beside the rest,
+ * and says so too when what it holds may be out of date.
+ */
+export function LoadState({ query, what, page, compact = false, className }: { query: Asked | Asked[]; what: string; page?: string; compact?: boolean; className?: string }) {
+  const failed = [query].flat().filter(failedToLoad);
+  const error = failed.find((q) => q.error)?.error;
+  const [last, setLast] = useState<unknown>(error);
+  if (error && error !== last) setLast(error);
+  if (!failed.length) return compact ? <StaleNote query={query} className={className} /> : <Loading />;
+  const said = error ?? last;
+  // What is not there never will be: anything else may pass.
+  const again = isGone(said) ? undefined : (
+    <Button size="sm" variant={compact ? 'ghost' : 'secondary'} className="shrink-0" loading={failed.some((q) => q.isFetching)} onClick={() => failed.forEach((q) => void q.refetch())}>
+      Try again
+    </Button>
+  );
+  if (compact)
+    return (
+      <div role="status" className={cn('flex items-center gap-1 text-xs text-ink-3', className)}>
+        <span className="min-w-0">Couldn’t load {what}.</span>
+        {again}
+      </div>
+    );
+  const note = (
+    <Callout tone="bad" title={`Couldn’t load ${what}`} action={again} className={className}>
+      {said instanceof Error ? said.message : 'Something went wrong.'}
+    </Callout>
+  );
+  return page ? (
+    <div>
+      <PageHeader title={page} />
+      {note}
+    </div>
+  ) : (
+    note
+  );
+}
+
+/**
+ * Beside figures already on screen when asking for them again failed: they stay, and this says so. Nothing when it
+ * worked, or with nothing held (`LoadState`, in their place). Everything that shows what it holds has one, for each
+ * request it rests on: tests/load-stale.test.ts holds every page to it.
+ */
+export function StaleNote({ query, className }: { query: Asked | Asked[]; className?: string }) {
+  const stale = [query].flat().filter((q) => q.error && q.data !== undefined && !isGone(q.error));
+  if (!stale.length) return null;
   return (
     <div role="status" className={cn('flex items-center gap-1 text-xs text-ink-3', className)}>
       <span className="min-w-0">Couldn’t refresh, so these figures may be out of date.</span>
-      <Button size="sm" variant="ghost" className="shrink-0" loading={query.isFetching} onClick={() => void query.refetch()}>
+      <Button size="sm" variant="ghost" className="shrink-0" loading={stale.some((q) => q.isFetching)} onClick={() => stale.forEach((q) => void q.refetch())}>
         Try again
       </Button>
     </div>

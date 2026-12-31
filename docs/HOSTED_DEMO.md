@@ -23,7 +23,8 @@ One middleware, after the Host check and before the audit log, so a refused requ
   something: a rule with no exceptions is easier to trust.
 - **Hidden (404):** `/api/audit`, `/api/sessions`, `/api/tokens`, `/api/git` and `/api/auth/oidc`.
 - **`/api/events`** answers 204, so browsers stop asking and no stream is held open.
-- **`/api/system`** answers with a list of allowed fields. Today it names the server's folders.
+- **`/api/system`** answers with a list of allowed fields, and on demo data names no folder or host (built:
+  `src/server/system-view.ts`).
 - **API answers** may be cached for a minute (`public, max-age=60`): every visitor gets the same ones.
 
 It refuses to start, as `FINANCE_DEMO_CODESPACE` does ([SELF_HOSTING.md](SELF_HOSTING.md), "The demo in a codespace"),

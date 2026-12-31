@@ -1863,7 +1863,8 @@ above), and a reading standing for today uses its own. Until the list has been r
 is none.
 
 **Growth** = value − (paid in + a LISA bonus the provider reports separately), only with both
-known. It is marked when the value is an estimate.
+known. It is marked when the value is an estimate. That bonus (`bonusAdded`, for an account and in the
+totals) is shown beside what was paid in, so paid in + bonus + growth = value.
 
 **In another currency:** the value is in pounds at today's rate (§2), and each payment in at the rate for its
 own day, so growth holds what exchange rates made. A stated total paid in that the payments recorded do not

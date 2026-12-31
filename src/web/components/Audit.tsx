@@ -9,7 +9,7 @@ import { api, qs, useApi } from '../lib/api';
 import { cn, fileSize, plural } from '../lib/format';
 import { useDemoText } from '../lib/system';
 import { PrivateText } from './Private';
-import { Badge, Button, Callout, Card, Checkbox, Field, Input, KeyValue, Loading, Select, StatusBadge, useDebounced, Verbatim } from './ui';
+import { Badge, Button, Callout, Card, Checkbox, Field, Input, KeyValue, LoadState, Select, StaleNote, StatusBadge, useDebounced, Verbatim } from './ui';
 
 const WHO: [string, string][] = [
   ['', 'Anyone'],
@@ -275,6 +275,7 @@ export function AuditLog() {
       >
         {d ? (
           <div className="flex flex-col gap-3 text-[13px] text-ink-2">
+            <StaleNote query={res} />
             <p>
               {plural(d.status.entries, 'entry', 'entries')}
               {d.status.firstAt ? ` since ${when(d.status.firstAt)}` : ''}, {fileSize(d.status.bytes)}. Each entry is written to disk before the app answers and carries a hash of the one before it, so an entry removed or altered afterwards shows up when the chain is checked.
@@ -312,10 +313,8 @@ export function AuditLog() {
               </Callout>
             )}
           </div>
-        ) : res.error ? (
-          <Callout tone="bad">{demoText(res.error.message)}</Callout>
         ) : (
-          <Loading />
+          <LoadState query={res} what="the audit log" />
         )}
       </Card>
 

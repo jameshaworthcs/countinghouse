@@ -12,7 +12,7 @@ import { BY_WORDS, EFFECT_WORDS } from '../lib/earmarks';
 import { subMoney, sumMoney } from '../../shared/money';
 import { cn, formatDate, money } from '../lib/format';
 import { doerHeld, useDoer } from '../lib/models';
-import { Button, Card, Dialog, ErrorNote, Field, IconButton, Input, Money, NumberInput, Select, Switch, useToast } from './ui';
+import { Button, Card, Dialog, ErrorNote, failedToLoad, Field, IconButton, Input, LoadState, Money, NumberInput, Select, StaleNote, Switch, useToast } from './ui';
 
 /** Which effects a payment in or out can have (as the server checks). */
 const EFFECTS_IN: EarmarkEffect[] = ['source', 'from-pot', 'own-back', 'use', 'own'];
@@ -167,6 +167,7 @@ export function EarmarksPanel() {
   const q = useEarmarks();
   if (!data.earmarks.length) return null;
   const r = q.data?.result;
+  if (failedToLoad(q)) return <Card title="Set aside"><LoadState query={q} what="what is set aside" /></Card>;
   if (!r) {
     if (!q.data?.problems.length) return null;
     return (
@@ -178,6 +179,7 @@ export function EarmarksPanel() {
   const stale = r.accounts.filter((a) => a.role === 'everyday' && a.stale);
   return (
     <Card title="Set aside" actions={<Link to="/earmarks" className="text-[13px] font-medium text-accent hover:underline">Details</Link>}>
+      <StaleNote query={q} className="mb-3" />
       <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
         <div>
           <div className="text-xs text-ink-3">Spendable</div>
@@ -213,6 +215,7 @@ export function EarmarkSection({ tx }: { tx: Transaction }) {
   const q = useEarmarks();
   const [deciding, setDeciding] = useState<DecidePayment | null>(null);
   const setup = q.data?.setup;
+  if (data.earmarks.length && failedToLoad(q)) return <LoadState query={q} what="what is set aside" compact />;
   if (!data.earmarks.length || !setup || !q.data?.result || !setup.everyday.includes(tx.accountId)) return null;
   const said: string[] = [];
   // The pot it counts in, and its parts there: where a decision starts from.

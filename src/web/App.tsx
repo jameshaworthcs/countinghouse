@@ -2,7 +2,7 @@ import { lazy, Suspense, type ReactNode } from 'react';
 import { createBrowserRouter, Link, Navigate, RouterProvider, useLocation } from 'react-router';
 import { Layout } from './components/Layout';
 import { RouteError } from './components/RouteError';
-import { Loading } from './components/ui';
+import { Loading, LoadState } from './components/ui';
 import { useApi } from './lib/api';
 import { DataProvider } from './lib/data';
 import { Login } from './pages/Login';
@@ -39,7 +39,7 @@ interface AuthStatus {
 function RequireAuth({ children }: { children: ReactNode }) {
   const status = useApi<AuthStatus>(['auth-status'], '/auth/status');
   const location = useLocation();
-  if (!status.data) return <div className="p-8">{status.error ? status.error.message : <Loading />}</div>;
+  if (!status.data) return <div className="p-8"><LoadState query={status} what="Counting House" /></div>;
   const { configured, user, localAccess } = status.data;
   if (configured && !user) {
     // A cached "signed out" can predate the session, so wait for a refetch before redirecting.

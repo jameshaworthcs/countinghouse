@@ -8,7 +8,7 @@ import { ChartFrame, SERIES } from '../components/charts/common';
 import { TimeChart, type TimeSeries } from '../components/charts/TimeChart';
 import { GoalsCard } from '../components/Goals';
 import { AssumptionsLink, InsightsPanel, SourceTag } from '../components/Intel';
-import { Badge, Callout, Card, Field, Input, Loading, Money, PageHeader, Segmented, Select, SortHeader, Stat, TableScroll, tableClasses } from '../components/ui';
+import { Badge, Callout, Card, Field, Input, LoadState, Money, PageHeader, Segmented, Select, SortHeader, StaleNote, Stat, tableClasses, TableScroll } from '../components/ui';
 import { qs, useApi } from '../lib/api';
 import { cn, compact, money, pct } from '../lib/format';
 import { Sorted } from '../lib/sort';
@@ -215,8 +215,9 @@ export default function Projections() {
           </>
         )}
       </div>
+      <StaleNote query={q} className="mb-3" />
       {!p || !chart ? (
-        <Loading />
+        <LoadState query={q} what="your projections" />
       ) : (
         <div className={cn('flex flex-col gap-5', q.isFetching ? 'opacity-70' : '')}>
           {p.series.length > 0 && (

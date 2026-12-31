@@ -92,6 +92,9 @@ export const byField =
   (issues: readonly z.core.$ZodIssue[]): string =>
     [...new Set(issues.map((i) => fields[String(i.path[0])] ?? other))].join(' ');
 
+/** Whether what is served is demo data: never committed to git, in a folder named for it. */
+export const isDemo = (ctx: Pick<AppContext, 'config' | 'git'>): boolean => !ctx.git.enabled && /demo/.test(ctx.config.dataDir);
+
 export function queryDate(value: string | undefined): string | undefined {
   return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
 }

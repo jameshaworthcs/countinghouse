@@ -56,8 +56,9 @@ import {
   type SplitLine,
 } from '../../shared/schema';
 import { SYSTEM_CATEGORY_IDS } from '../../shared/categories';
+import { demoAllowed, demoDestinations, demoPath, realAllowed } from '../../shared/demo-mask';
 import { reportYear } from './report-period';
-import { csvCell, queryDate, readJson, type AppContext } from '../context';
+import { csvCell, isDemo, queryDate, readJson, type AppContext } from '../context';
 import { categoriserFor, ruleCatches } from '../categoriser';
 import { applyRule, enrich, reapply, salaryByPayroll, separateSides, stopsNaming } from '../enrich';
 import { nowISO, randomHex } from '../fsutil';
@@ -342,6 +343,12 @@ export function filterTransactions(ctx: Pick<AppContext, 'store'>, q: Record<str
 export function dataRoutes(ctx: AppContext): Hono {
   const app = new Hono();
   const { store } = ctx;
+  /** On demo data, a destination known by its address goes out by a name (shared/demo-mask.ts), and comes back as itself. */
+  const destinations = () => demoDestinations(ctx.models.registry.list().map((p) => p.meta));
+  const settingsShown = () => {
+    const allowed = store.settings.models.allowedDestinations;
+    return allowed && isDemo(ctx) ? { ...store.settings, models: { ...store.settings.models, allowedDestinations: demoAllowed(allowed, destinations()) } } : store.settings;
+  };
   /** Your categories are for your rows: a company's row takes none (docs/INGESTION.md, "Company accounts"). */
   const refuseCompanyCategory = (accountId: string) => {
     const account = store.account(accountId);
@@ -349,9 +356,10 @@ export function dataRoutes(ctx: AppContext): Hono {
   };
 
   app.get('/bootstrap', (c) => {
+    const demo = isDemo(ctx);
     const body: BootstrapResponse = {
       profile: store.profile,
-      settings: store.settings,
+      settings: settingsShown(),
       accounts: store.accounts,
       institutions: store.institutions,
       categories: store.categories,
@@ -361,9 +369,9 @@ export function dataRoutes(ctx: AppContext): Hono {
       csvProfiles: store.csvProfiles,
       earmarks: store.earmarks?.pots.map((p) => ({ id: p.id, name: p.name })) ?? [],
       user: ctx.auth.sessionFrom(c)?.user ?? null,
-      dataDir: ctx.config.dataDir,
-      inboxDir: ctx.config.inboxDir,
-      demo: !ctx.git.enabled && /demo/.test(ctx.config.dataDir),
+      dataDir: demo ? demoPath(ctx.config.dataDir) : ctx.config.dataDir,
+      inboxDir: demo ? demoPath(ctx.config.inboxDir) : ctx.config.inboxDir,
+      demo,
     };
     return c.json(body);
   });
@@ -1529,9 +1537,11 @@ export function dataRoutes(ctx: AppContext): Hono {
     const normalized =
       next.models.allowedDestinations === undefined
         ? { ...next, models: { ...next.models, allowedDestinations: store.settings.models.allowedDestinations ?? [] } }
-        : next;
+        : isDemo(ctx)
+          ? { ...next, models: { ...next.models, allowedDestinations: realAllowed(next.models.allowedDestinations, destinations()) } }
+          : next;
     await store.setSettings(normalized);
-    return c.json(store.settings);
+    return c.json(settingsShown());
   });
 
   app.get('/csv-profiles', (c) => c.json(store.csvProfiles));

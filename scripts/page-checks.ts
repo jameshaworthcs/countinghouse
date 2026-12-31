@@ -109,13 +109,21 @@ export interface Readable {
   kind: 'text' | 'field' | 'option' | 'title' | 'label';
   text: string;
   where: string;
+  /** How much it is blurred, and the size of its text, in pixels: whether that hides it is `blurHides`. */
+  blurred?: { blur: number; font: number };
 }
 
 /**
+ * The least blur that hides text, as a share of its own size: 7px hides 14px, and leaves a 48px total as
+ * readable as if it were not there. The page asks for half (src/web/index.css); under this it can be made out.
+ */
+const LEAST_BLUR = 0.4;
+export const blurHides = ({ blur, font }: { blur: number; font: number }): boolean => blur > 0 && blur >= LEAST_BLUR * font;
+
+/**
  * Everything with a digit in it that can be read, in privacy mode: text (a chart's too), what fields
- * hold, lists to choose from, hover titles and names for screen readers. Not what is blurred, by the
- * blur actually drawn and not by the class that asks for it, nor what says it is public
- * (`data-public`). A hover title and an open list are drawn by the browser and never blurred, so being
+ * hold, lists to choose from, hover titles and names for screen readers. What is blurred says by how much, by
+ * the blur actually drawn and not by the class that asks for it. Not what says it is public (`data-public`). A hover title and an open list are drawn by the browser and never blurred, so being
  * inside something blurred does not excuse those.
  */
 const READABLE = `(() => {
@@ -123,14 +131,17 @@ const READABLE = `(() => {
   // What is folded away is a click from being seen.
   for (const d of document.querySelectorAll('details:not([open])')) d.open = true;
   const blur = new Map();
-  const blurred = (el) => {
-    if (!el || el === document.documentElement) return false;
-    if (!blur.has(el)) blur.set(el, getComputedStyle(el).filter.includes('blur(') || blurred(el.parentElement));
+  // In pixels: one inside another adds to it, as the squares do.
+  const blurOf = (el) => {
+    if (!el || el === document.documentElement) return 0;
+    if (!blur.has(el)) blur.set(el, Math.hypot(Number(/blur\\(([\\d.]+)px\\)/.exec(getComputedStyle(el).filter)?.[1] ?? 0), blurOf(el.parentElement)));
     return blur.get(el);
   };
+  const blurred = (el) => blurOf(el) > 0;
+  const howBlurred = (el) => (blurred(el) ? { blurred: { blur: Math.round(blurOf(el) * 10) / 10, font: parseFloat(getComputedStyle(el).fontSize) } } : {});
   const isPublic = (el) => Boolean(el.closest('[data-public]'));
   const out = [];
-  const add = (kind, el, text) => { if (text && /\\d/.test(text)) out.push({ kind, text: text.trim(), where: nameOf(el) }); };
+  const add = (kind, el, text, more) => { if (text && /\\d/.test(text)) out.push({ kind, text: text.trim(), where: nameOf(el), ...more }); };
   const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   let last = null;
   for (let n = texts.nextNode(); n; n = texts.nextNode()) {
@@ -145,15 +156,15 @@ const READABLE = `(() => {
       if (!isPublic(el)) out.push(last.entry = { kind: 'title', text: n.data, where: nameOf(el) });
       continue;
     }
-    if (blurred(el) || isPublic(el) || !drawn(el)) continue;
+    if (isPublic(el) || !drawn(el)) continue;
     const range = document.createRange();
     range.selectNodeContents(n);
     if (unseen(range.getBoundingClientRect())) continue;
-    out.push(last.entry = { kind: 'text', text: n.data, where: nameOf(el) });
+    out.push(last.entry = { kind: 'text', text: n.data, where: nameOf(el), ...howBlurred(el) });
   }
   for (const el of document.querySelectorAll('input, textarea')) {
-    if (/^(checkbox|radio|hidden|file|password)$/.test(el.type) || isPublic(el) || !drawn(el) || blurred(el)) continue;
-    add('field', el, el.value || el.placeholder);
+    if (/^(checkbox|radio|hidden|file|password)$/.test(el.type) || isPublic(el) || !drawn(el)) continue;
+    add('field', el, el.value || el.placeholder, howBlurred(el));
   }
   for (const el of document.querySelectorAll('select')) if (drawn(el) && !isPublic(el)) { for (const o of el.options) add('option', el, o.text); for (const g of el.querySelectorAll('optgroup[label]')) add('option', el, g.getAttribute('label')); }
   for (const el of document.querySelectorAll('datalist option')) if (!isPublic(el)) add('option', el, el.value || el.textContent);
@@ -174,8 +185,9 @@ const PLAIN_YEAR = /^(?:19|20)\d{2}$/;
 /** Of what can be read, the amounts: what the app itself calls a figure (src/web/lib/privacy.ts), plus whole-pound fields and comma-grouped whole amounts. */
 export function readableFigures(readable: Readable[]): string[] {
   const seen = new Set<string>();
-  const record = (r: Readable, matched: string) => seen.add(`${matched.trim()} can be read in ${r.kind === 'text' ? '' : `the ${r.kind} of `}${r.where}: “${r.text.replace(/\s+/g, ' ').trim().slice(0, 90)}”`);
+  const record = (r: Readable, matched: string) => seen.add(`${matched.trim()} ${r.blurred ? `is blurred by only ${r.blurred.blur}px at ${r.blurred.font}px, so it can be read` : 'can be read'} in ${r.kind === 'text' ? '' : `the ${r.kind} of `}${r.where}: “${r.text.replace(/\s+/g, ' ').trim().slice(0, 90)}”`);
   for (const r of readable) {
+    if (r.blurred && blurHides(r.blurred)) continue;
     for (const p of figureParts(r.text)) if (p.figure) record(r, p.text);
     for (const m of r.text.matchAll(GROUPED_AMOUNT)) record(r, m[0]);
     if (r.kind === 'field' && FIELD_WHOLE.test(r.text.trim()) && !PLAIN_YEAR.test(r.text.trim())) record(r, r.text);
@@ -195,8 +207,6 @@ export async function privacyProblems(page: Page): Promise<string[]> {
   })()`);
   if (!on) return ['there is no button to turn privacy mode on'];
   await page.waitForFunction(`document.documentElement.dataset.privacy === 'on'`, { timeout: 5_000 });
-  // The blur eases in.
-  await new Promise((r) => setTimeout(r, 300));
   return readableFigures((await page.evaluate(READABLE)) as Readable[]);
 }
 

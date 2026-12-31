@@ -14,7 +14,7 @@ import { goalAmountsOf, goalErrorsOf, type GoalDraft as Draft } from '../lib/amo
 import { useAppData } from '../lib/data';
 import { cn, formatDate, money, pct } from '../lib/format';
 import { PrivateText, usePrivateTitle } from './Private';
-import { AmountInput, Button, Callout, Card, Checkbox, Dialog, EmptyState, Field, Input, Loading, Money, Select, StatusBadge, Textarea, useToast } from './ui';
+import { AmountInput, Button, Callout, Card, Checkbox, Dialog, EmptyState, failedToLoad, Field, Input, LoadState, Money, Select, StaleNote, StatusBadge, Textarea, useToast } from './ui';
 
 const KIND_LABEL: Record<(typeof GOAL_KINDS)[number], string> = { savings: 'Savings', 'emergency-fund': 'Emergency fund', 'home-deposit': 'Home deposit' };
 const STATUS: Record<GoalProgress['status'], { tone: 'good' | 'warn' | 'info' | 'pending'; label: string } | null> = {
@@ -275,8 +275,9 @@ export function GoalsCard() {
         </Button>
       }
     >
+      <StaleNote query={q} className="mb-3" />
       {!d ? (
-        <Loading />
+        <LoadState query={q} what="your goals" />
       ) : d.goals.length === 0 ? (
         <EmptyState compact title="No goals yet">A house deposit from your LISA and savings, an emergency fund of a few months’ spending, or any amount by a date: see when you get there at your recent pace.</EmptyState>
       ) : (
@@ -294,10 +295,12 @@ export function GoalsCard() {
 /** Overview: each goal's progress in a line; nothing when there are none. */
 export function GoalsPanel() {
   const q = useApi<GoalsResponse>(['goals-progress'], '/goals/progress');
+  if (failedToLoad(q)) return <Card title="Goals"><LoadState query={q} what="your goals" /></Card>;
   if (!q.data?.goals.length) return null;
   return (
     <Card title="Goals" actions={<Link to="/projections#goals" className="text-[13px] font-medium text-accent hover:underline">Details</Link>}>
       <div className="flex flex-col gap-4">
+        <StaleNote query={q} />
         {q.data.goals.map((g) => (
           <GoalRow key={g.id} g={g} full={false} />
         ))}

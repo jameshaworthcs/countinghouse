@@ -10,7 +10,7 @@ import { DebtTab } from '../components/planning/DebtTab';
 import { DrawdownTab } from '../components/planning/DrawdownTab';
 import { LisaTab } from '../components/planning/LisaTab';
 import { TaxTab } from '../components/planning/TaxTab';
-import { Button, Dialog, ErrorNote, Input, Loading, PageHeader, Tabs, useToast } from '../components/ui';
+import { Button, Dialog, Input, LoadState, PageHeader, StaleNote, Tabs, useToast } from '../components/ui';
 import { useApi } from '../lib/api';
 import { usePrefs } from '../lib/prefs';
 
@@ -21,11 +21,14 @@ export default function Planning() {
   return (
     <div>
       {q.data ? (
-        <Lab key={q.data.on} defaults={q.data} />
+        <>
+          <StaleNote query={q} className="mb-3" />
+          <Lab key={q.data.on} defaults={q.data} />
+        </>
       ) : (
         <>
           <PageHeader title="Planning" subtitle="Try a change and see what it does. Nothing here changes your data." />
-          {q.error ? <ErrorNote error={q.error} /> : <Loading />}
+          <LoadState query={q} what="the figures planning starts from" />
         </>
       )}
     </div>

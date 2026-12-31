@@ -1,7 +1,7 @@
 import { GitCommitHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import type { Settings as SettingsT } from '../../../shared/schema';
-import { Button, Callout, Card, Input, KeyValue, Switch, tableClasses, useToast } from '../../components/ui';
+import { Button, Callout, Card, failedToLoad, Input, KeyValue, LoadState, StaleNote, Switch, tableClasses, useToast } from '../../components/ui';
 import { api, useApi, useApiMutation } from '../../lib/api';
 import { useAppData } from '../../lib/data';
 import { cn, timeAgo } from '../../lib/format';
@@ -48,8 +48,14 @@ export function DataAndGit() {
           </Callout>
         )}
       </Card>
+      {failedToLoad(log) && (
+        <Card title="Recent data commits">
+          <LoadState query={log} what="the recent commits" />
+        </Card>
+      )}
       {log.data && log.data.length > 0 && (
         <Card title="Recent data commits" padded={false}>
+          <StaleNote query={log} className="px-5 pb-2" />
           <ul className="divide-y divide-line border-t border-line">
             {log.data.map((c) => (
               <li key={c.hash} className="flex items-center gap-3 px-5 py-2 text-[13px]">
@@ -62,6 +68,7 @@ export function DataAndGit() {
         </Card>
       )}
       <Card title="Where things live">
+        <LoadState query={sys} what="where things live" compact className="mb-3" />
         <KeyValue
           items={[
             ['Data', <code>{sys.data?.dataDir}</code>],

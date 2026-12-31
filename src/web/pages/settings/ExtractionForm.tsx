@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import type { Settings as SettingsT } from '../../../shared/schema';
-import { Callout, Card, Field, Input, Loading, Switch, useToast } from '../../components/ui';
+import { Callout, Card, Field, Input, Loading, LoadState, Switch, useToast } from '../../components/ui';
 import { exchangeRatesOf } from '../../lib/amount-forms';
 import { api, useApiMutation, useFirstTry } from '../../lib/api';
 import { useAppData } from '../../lib/data';
@@ -25,6 +25,7 @@ export function ExtractionForm() {
   if (waiting) return <Loading />;
   return (
     <div className="flex flex-col gap-5">
+      <LoadState query={sys} what="which models can be used" compact />
       <ModelsCard s={s} setS={setS} sys={sys.data} />
       <Card title="Reading PDFs and screenshots" description="CSV, OFX, QIF, Santander TXT, saved HMRC pages and recognised payslips are always read locally. Other files use the document reader and checker above.">
         <div className="grid gap-3 sm:grid-cols-2">

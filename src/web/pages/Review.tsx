@@ -24,7 +24,7 @@ import type { Linking } from '../components/ReviewRows';
 import { ReviewSection } from '../components/ReviewSection';
 import { SessionsLink } from '../components/SessionsLink';
 import { SheetReadAs } from '../components/SheetReadAs';
-import { Badge, Button, Callout, Drawer, ErrorNote, IconButton, Input, Kbd, KeyValue, Loading, Money, NumberFields, StatusBadge, useMediaQuery, useNumberSlips, useToast, Verbatim } from '../components/ui';
+import { Badge, Button, Callout, Drawer, failedToLoad, IconButton, Input, Kbd, KeyValue, LoadState, Money, NumberFields, StaleNote, StatusBadge, useMediaQuery, useNumberSlips, useToast, Verbatim } from '../components/ui';
 import { api, useApi, useApiMutation, type DraftHints, type SourceHints } from '../lib/api';
 import { useArmed } from '../lib/arrival';
 import { useAppData } from '../lib/data';
@@ -403,8 +403,7 @@ function Review({ id }: { id: string }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  if (q.error) return <ErrorNote error={q.error} />;
-  if (!rec) return <Loading />;
+  if (failedToLoad(q) || !rec) return <LoadState query={q} what="this import" page="Import" />;
   const onLook = pages
     ? (t: DraftTransaction & SourceHints) => {
         if (t.sourcePage === undefined) return;
@@ -468,6 +467,7 @@ function Review({ id }: { id: string }) {
           )}
         </div>
       </div>
+      <StaleNote query={q} className="mb-3" />
       {discard.error && !discarding && (
         <Callout tone="bad" className="mb-4" title="It was not discarded">
           {demoText(discard.error.message)}

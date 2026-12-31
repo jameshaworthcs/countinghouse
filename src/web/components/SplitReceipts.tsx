@@ -11,7 +11,7 @@ import { useAppData } from '../lib/data';
 import { cn, currencySign, formatDate, money, typedAmount } from '../lib/format';
 import { CategorySelect } from './TransactionList';
 import { PrivateText } from './Private';
-import { AmountInput, Badge, Button, Callout, Money, useToast } from './ui';
+import { AmountInput, Badge, Button, Callout, LoadState, Money, useToast } from './ui';
 import { SessionsLink } from './SessionsLink';
 
 type Line = { category: string | undefined; amount: string; note: string };
@@ -151,6 +151,7 @@ export function ReceiptsSection({ tx, onPropose }: { tx: Transaction; onPropose:
         <Paperclip className="size-4 text-ink-3" /> Receipts
       </h3>
       <div className="flex flex-col gap-3">
+        <LoadState query={q} what="the receipts attached" compact />
         {receipts.map((r) => (
           <div key={r.id} className="rounded-lg border border-line p-3 text-[13px]">
             <div className="flex flex-wrap items-center justify-between gap-2">

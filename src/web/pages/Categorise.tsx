@@ -9,7 +9,7 @@ import type { CategoriseQueue, GuessGroup, PayeeGroup, PersonGroup, PersonRow, Q
 import { addMonths, formatDate, startOfMonth, today } from '../../shared/dates';
 import type { Person, Rule } from '../../shared/schema';
 import { CategorySelect, CompanyMarkSelect, parseMark, useCompanies } from '../components/TransactionList';
-import { Badge, Button, Callout, Card, Checkbox, EmptyState, Field, Input, Loading, Money, PageHeader, Segmented, Select, Tabs, useToast } from '../components/ui';
+import { Badge, Button, Callout, Card, Checkbox, EmptyState, failedToLoad, Field, Input, LoadState, Money, PageHeader, Segmented, Select, StaleNote, Tabs, useToast } from '../components/ui';
 import { api, qs, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, matchWords, money, plural } from '../lib/format';
@@ -58,6 +58,7 @@ export function SuggestCategories() {
   const doer = useDoer('suggest-categories');
   const held = doerHeld(doer);
   const d = s.data;
+  if (failedToLoad(s)) return <LoadState query={s} what="whether a model can suggest categories" compact className="mb-4" />;
   if (!d || (!d.waiting && !d.last)) return null;
   const last = d.last;
   return (
@@ -123,12 +124,9 @@ export default function Categorise() {
         ), so the app fills what it can by itself.
       </Callout>
       <SuggestCategories />
+      <StaleNote query={q} className="mb-3" />
       {!data ? (
-        q.error ? (
-          <Callout tone="bad">{q.error.message}</Callout>
-        ) : (
-          <Loading />
-        )
+        <LoadState query={q} what="the payments to categorise" />
       ) : (
         <div className={cn(q.isFetching && 'opacity-70')}>
           <Tabs
@@ -141,6 +139,7 @@ export default function Categorise() {
               { value: 'guesses', label: 'Guesses to check', count: data.counts.guesses },
             ]}
           />
+          <LoadState query={people} what="the people you have named" compact className="my-2" />
           {tab === 'people' && <PeopleTab groups={data.people} saved={people.data ?? []} />}
           {tab === 'rules' && <RulesTab rules={data.rules} />}
           {tab === 'payees' && <PayeesTab groups={data.payees} />}

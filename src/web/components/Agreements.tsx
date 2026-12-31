@@ -10,7 +10,7 @@ import { today } from '../../shared/dates';
 import { useApi } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { formatDate, money } from '../lib/format';
-import { Badge, Card, Money, StatusBadge } from './ui';
+import { Badge, Card, failedToLoad, LoadState, Money, StaleNote, StatusBadge } from './ui';
 import { PrivateText } from './Private';
 
 const paidLink = (p: { accountId: string; date: string }) => `/transactions?accounts=${p.accountId}&period=custom&from=${p.date}&to=${p.date}`;
@@ -152,12 +152,14 @@ function AgreementBlock({ v }: { v: AgreementView }) {
 /** Each agreement: those still running first, then the rest, the latest first. Nothing when there are none. */
 export function AgreementsCard() {
   const q = useApi<AgreementView[]>(['agreements'], '/agreements');
+  if (failedToLoad(q)) return <Card title="Agreements"><LoadState query={q} what="your agreements" /></Card>;
   if (!q.data?.length) return null;
   const now = today();
   const running = (v: AgreementView) => v.payments.some((p) => p.status === 'upcoming' || p.status === 'due') || (v.agreement.until ?? v.agreement.from) >= now;
   const list = [...q.data].sort((x, y) => Number(running(y)) - Number(running(x)) || y.agreement.from.localeCompare(x.agreement.from));
   return (
     <Card title={<span className="inline-flex items-center gap-2"><Handshake className="size-4 text-ink-3" /> Agreements</span>} description="Compare scheduled and actual payments. Matching payments inherit the agreement’s category." padded={false}>
+      <StaleNote query={q} className="px-5 pb-2" />
       <div className="divide-y divide-line border-t border-line">
         {list.map((v) => (
           <AgreementBlock key={v.agreement.id} v={v} />

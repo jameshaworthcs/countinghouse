@@ -10,7 +10,7 @@ import { AgreementsCard } from '../components/Agreements';
 import { BudgetsCard } from '../components/Budgets';
 import { InsightsPanel, SignalList } from '../components/Intel';
 import { TransactionList } from '../components/TransactionList';
-import { Badge, Callout, Card, EmptyState, Loading, Money, PageHeader, Segmented, Select, SortHeader, Stat, TableScroll, tableClasses } from '../components/ui';
+import { Badge, Callout, Card, EmptyState, failedToLoad, LoadState, Money, PageHeader, Segmented, Select, SortHeader, StaleNote, Stat, tableClasses, TableScroll } from '../components/ui';
 import { NotCounted } from '../components/NotCounted';
 import { qs, useApi } from '../lib/api';
 import { cn, formatDate, money, pct } from '../lib/format';
@@ -102,8 +102,9 @@ export default function Spending() {
           </>
         }
       />
+      <StaleNote query={[q, cf]} className="mb-3" />
       {!s ? (
-        <Loading />
+        <LoadState query={failedToLoad(q) ? [q, cf] : q} what="your spending" />
       ) : s.total === 0 && s.previousTotal === 0 ? (
         <div className="flex flex-col gap-5">
           <NotCounted of={s} />
@@ -157,6 +158,11 @@ export default function Spending() {
             <InsightsPanel page="spending" title="Agent notes on your habits" empty={<div className="text-[13px] text-ink-3">No notes yet. They are written after each import and in the monthly review.</div>} />
           </div>
 
+          {!cf.data && (
+            <Card title="Income and spending by month">
+              <LoadState query={cf} what="your income and spending by month" />
+            </Card>
+          )}
           {cf.data && (() => {
             const hasMonthData = (m: CashflowResponse['months'][number]) => m.income > 0 || m.spending > 0 || m.covered > 0;
             const activeMonths = cf.data.months.filter(hasMonthData);

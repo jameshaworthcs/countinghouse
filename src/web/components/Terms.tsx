@@ -9,7 +9,7 @@ import type { Account, Terms, TermsRate } from '../../shared/schema';
 import { RATE_NAMES } from '../../shared/terms';
 import { useApi } from '../lib/api';
 import { formatDate, money } from '../lib/format';
-import { Badge, Callout, Card, StatusBadge } from './ui';
+import { Badge, Callout, Card, failedToLoad, LoadState, StaleNote, StatusBadge } from './ui';
 
 /** "34.94% simple, variable"; "2.104% a month". */
 export function rateText(r: Pick<TermsRate, 'rate' | 'per' | 'basis' | 'variable'>): string {
@@ -111,6 +111,7 @@ export function TermsCard({ account }: { account: Account }) {
   const q = useApi<TermsResponse>(['terms', account.id], `/accounts/${account.id}/terms`);
   const t = q.data;
   const parts: TermsFrom[] = [t?.rates, t?.limit, t?.minimum].flatMap((x) => (x ? [x] : []));
+  if (failedToLoad(q)) return <LoadState query={q} what="this account’s terms" compact className="mb-5" />;
   if (!parts.length && !account.maturesOn && account.interestRate === undefined) return null;
   const coming = (t?.ending ?? []).filter((e) => e.days >= 0);
   // The parts come from one document, or each from the latest that gives it.
@@ -152,6 +153,7 @@ export function TermsCard({ account }: { account: Account }) {
         )
       }
     >
+      <StaleNote query={q} className="mb-2" />
       {coming.map(({ rate, days }) => (
         <Callout key={`${rate.applies}-${rate.until}`} tone="warn" className="mb-3" title={`${rate.label ?? RATE_NAMES[rate.applies]} at ${rate.rate}% ends ${days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`}`}>
           Its last day is {formatDate(rate.until!)}.

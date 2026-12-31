@@ -247,13 +247,16 @@ a.text-accent.hover\:underline:hover {
   --ink-3: var(--ink-2);
 }
 
-/* Privacy mode: every sensitive value is blurred for screen sharing. */
+/*
+  Privacy mode: every sensitive value is blurred for screen sharing. By the size of its text, as a blur that
+  hides 14px leaves a 48px total easy to read, and never less than 7px. At once: easing in would show what is
+  in a part just opened. A filter takes no room, so nothing moves. A document's own pages have print of every size. scripts/page-checks.ts holds every page to it.
+*/
 [data-privacy='on'] .sensitive {
-  filter: blur(7px);
-  transition: filter 150ms ease-out;
+  filter: blur(max(7px, 0.5em));
 }
-[data-privacy='on'] .sensitive:hover {
-  filter: blur(7px);
+[data-privacy='on'] :is(img, iframe).sensitive {
+  filter: blur(16px);
 }
 
 .chart-svg text {

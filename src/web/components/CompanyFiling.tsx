@@ -19,7 +19,7 @@ import { api, useApi, useApiMutation } from '../lib/api';
 import { cn } from '../lib/format';
 import { CheckEverything } from './CheckEverything';
 import { IxbrlCard } from './CompanyIxbrl';
-import { Badge, Button, ButtonLink, Callout, Card, Checkbox, Dialog, ErrorNote, Field, Input, Loading, Money, NumberFields, NumberInput, Select, StatusBadge, Textarea, TableScroll, tableClasses, useToast } from './ui';
+import { Badge, Button, ButtonLink, Callout, Card, Checkbox, Dialog, failedToLoad, Field, Input, LoadState, Money, NumberFields, NumberInput, Select, StaleNote, StatusBadge, tableClasses, TableScroll, Textarea, useToast } from './ui';
 import { PrivateText, PublicFigure } from './Private';
 
 /** Whole pounds as money, no pence. */
@@ -731,9 +731,13 @@ export function FilingTab({ companyId }: { companyId: string }) {
   const q = useApi<CompanyFilingResponse>(['company-filing', companyId, period ?? 'latest'], `/companies/${companyId}/filing${period ? `?period=${period}` : ''}`);
   const view = q.data;
   const key = view ? `${view.company.id}:${view.period.end}:${JSON.stringify([view.notes, view.eligibility.notExcluded, view.eligibility.previousQualified, view.eligibility.earlier, view.particulars])}` : '';
-  if (q.error) return <ErrorNote error={q.error} />;
-  if (!view || view.company.id !== companyId) return <Loading />;
-  return <NumberFields><FilingView key={key} v={view} companyId={companyId} onPeriod={setPeriod} /></NumberFields>;
+  if (failedToLoad(q) || !view || view.company.id !== companyId) return <LoadState query={q} what="the filing" />;
+  return (
+    <>
+      <StaleNote query={q} />
+      <NumberFields><FilingView key={key} v={view} companyId={companyId} onPeriod={setPeriod} /></NumberFields>
+    </>
+  );
 }
 
 function FilingView({ v, companyId, onPeriod }: { v: CompanyFilingResponse; companyId: string; onPeriod: (p: string) => void }) {

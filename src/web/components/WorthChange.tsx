@@ -10,7 +10,7 @@ import { today } from '../../shared/dates';
 import { qs, useApi } from '../lib/api';
 import { cn, formatDate, plural } from '../lib/format';
 import { itemReason, needsCheck, partNote, paymentsLink, shownParts } from '../lib/worth-change';
-import { Card, ErrorNote, Loading, Money, Segmented, StaleNote } from './ui';
+import { Card, LoadState, Money, Segmented, StaleNote } from './ui';
 
 type Period = '30d' | 'month' | 'tax-year' | '1y';
 const PERIODS: { value: Period; label: string }[] = [
@@ -134,13 +134,9 @@ export function WorthChangeCard() {
   const r = q.data;
   return (
     <Card id="why-changed" title="Why your total changed" actions={<Segmented size="sm" label="Period" value={period} onChange={setPeriod} options={PERIODS} />} padded={false}>
-      {q.error && !r ? (
-        <div className="border-t border-line p-5">
-          <ErrorNote error={q.error} />
-        </div>
-      ) : !r ? (
-        <div className="px-5">
-          <Loading />
+      {!r ? (
+        <div className="px-5 pb-5">
+          <LoadState query={q} what="why your total changed" />
         </div>
       ) : (
         <div className={cn('border-t border-line transition-opacity', q.isPlaceholderData && 'opacity-60')}>

@@ -11,7 +11,7 @@ import type { Insight, InsightPage } from '../../shared/schema';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { cn, formatDate } from '../lib/format';
 import { PrivateText, usePrivateTitle } from './Private';
-import { Badge, Card, type Tone } from './ui';
+import { Badge, Card, failedToLoad, Loading, LoadState, StaleNote, type Tone } from './ui';
 
 const SOURCE_LABEL: Record<SourcedValue['source'], { label: string; tone: Tone; title: string }> = {
   owner: { label: 'Yours', tone: 'accent', title: 'Set by you: it beats everything else' },
@@ -93,7 +93,8 @@ export function InsightsPanel({ page, accountId, title = 'Agent notes', empty, c
   const dismiss = useApiMutation((id: string) => api(`/insights/${id}/dismiss`, { method: 'POST' }));
   const feedback = useApiMutation((v: { id: string; useful: boolean }) => api(`/insights/${v.id}/feedback`, { method: 'POST', body: { useful: v.useful } }));
   const items = (q.data ?? []).filter((i) => !excludeKinds?.includes(i.kind)).slice(0, limit);
-  if (!items.length && !empty) return null;
+  const failed = failedToLoad(q);
+  if (!items.length && !empty && !failed) return null;
   return (
     <Card
       className={className}
@@ -104,8 +105,11 @@ export function InsightsPanel({ page, accountId, title = 'Agent notes', empty, c
       }
       description="Inferred by an agent from your data and research: judgement, not calculation. Each cites what it rests on."
     >
-      {!items.length ? (
-        empty
+      <StaleNote query={q} className="mb-2" />
+      {failed ? (
+        <LoadState query={q} what="the agent’s notes" />
+      ) : !items.length ? (
+        q.data ? empty : <Loading />
       ) : (
         <ul className="flex flex-col divide-y divide-line">
           {items.map((i) => (

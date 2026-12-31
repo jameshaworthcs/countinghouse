@@ -2,12 +2,12 @@
 
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
-import type { SystemResponse } from '../../shared/api';
 import type { ImportRecord } from '../../shared/schema';
-import { agentTokenOf, type AppContext } from '../context';
+import { agentTokenOf, isDemo, type AppContext } from '../context';
 import { detectEngines } from '../ingest/engines';
 import { resolveTask } from '../../shared/tasks';
 import { FORMAT_VERSION } from '../store';
+import { systemView } from '../system-view';
 
 export function systemRoutes(ctx: AppContext): Hono {
   const app = new Hono();
@@ -31,7 +31,7 @@ export function systemRoutes(ctx: AppContext): Hono {
       ...(ocr ? [ocr] : []),
     ];
     const git = await ctx.git.status();
-    const body: SystemResponse = {
+    const body = systemView({
       version: ctx.version,
       dataDir: ctx.config.dataDir,
       inboxDir: ctx.config.inboxDir,
@@ -51,7 +51,7 @@ export function systemRoutes(ctx: AppContext): Hono {
         imports: ctx.store.imports.filter((i) => !ctx.store.companyImport(i)).length,
         figures: ctx.store.figures.length,
       },
-    };
+    }, isDemo(ctx) ? { addresses: ctx.config.inference ? [ctx.config.inference.baseUrl] : [] } : undefined);
     return c.json(body);
   });
 

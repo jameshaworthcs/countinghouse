@@ -14,7 +14,7 @@ import { fromMinor } from '../../shared/money';
 import { Link } from 'react-router';
 import { useApi } from '../lib/api';
 import { cn } from '../lib/format';
-import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Field, Loading, Money, Select, StatusBadge, TableScroll, tableClasses } from './ui';
+import { Badge, Button, Callout, Card, EmptyState, failedToLoad, Field, LoadState, Money, Select, StaleNote, StatusBadge, tableClasses, TableScroll } from './ui';
 import { CHECK_TITLES, checkLine } from './CompanyChecks';
 import { RestatedCard } from './CompanyRestated';
 import { PrivateText } from './Private';
@@ -570,12 +570,12 @@ export function AccountsTab({ companyId }: { companyId: string }) {
   const [period, setPeriod] = useState<string | undefined>(undefined);
   const [codes, setCodes] = useState(true);
   const q = useApi<CompanyAccountsResponse>(['company-period-accounts', companyId, period ?? 'latest'], `/companies/${companyId}/accounts${period ? `?period=${period}` : ''}`);
-  if (q.error) return <ErrorNote error={q.error} />;
   const view = q.data;
-  if (!view || view.company.id !== companyId) return <Loading />;
+  if (failedToLoad(q) || !view || view.company.id !== companyId) return <LoadState query={q} what="the accounts" />;
   const accountName = (id: string) => view.reconciliation.find((r) => r.accountId === id)?.name;
   return (
     <div className="flex flex-col gap-5">
+      <StaleNote query={q} />
       <div className="flex flex-wrap items-end gap-3">
         <Field label="Accounting period">
           <Select value={view.period.end} onChange={(e) => setPeriod(e.target.value)} aria-label="Accounting period" className="w-72 max-w-full">

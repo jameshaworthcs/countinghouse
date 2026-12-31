@@ -10,7 +10,7 @@ import { formatDate, today } from '../../shared/dates';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { download } from '../lib/download';
 import { PrivateText } from './Private';
-import { Button, Callout, Card, ErrorNote, Field, Input, Loading, StatusBadge, useToast } from './ui';
+import { Button, Callout, Card, failedToLoad, Field, Input, Loading, LoadState, StaleNote, StatusBadge, useToast } from './ui';
 
 interface ApprovalDraft {
   date: string;
@@ -158,9 +158,14 @@ function ReadyCard({ v, companyId, r }: { v: CompanyFilingResponse; companyId: s
 /** The period's approval and its two files. */
 export function IxbrlCard({ v, companyId }: { v: CompanyFilingResponse; companyId: string }) {
   const q = useApi<IxbrlReadiness>(['company-ixbrl', companyId, v.period.end], `/company-books/${companyId}/accounts/${v.period.end}/ixbrl/readiness`);
-  if (q.error) return <ErrorNote error={q.error} />;
+  if (failedToLoad(q)) return <LoadState query={q} what="the iXBRL files’ checks" />;
   // The period before's answer shows while another loads: wait for this one's.
   if (!q.data || q.data.company.id !== companyId || q.data.period.end !== v.period.end) return <Loading label="Checking the iXBRL files…" />;
   // Keyed by what is saved: a save starts the form again from it.
-  return <ReadyCard key={`${v.period.end}:${JSON.stringify(v.approval)}`} v={v} companyId={companyId} r={q.data} />;
+  return (
+    <>
+      <StaleNote query={q} />
+      <ReadyCard key={`${v.period.end}:${JSON.stringify(v.approval)}`} v={v} companyId={companyId} r={q.data} />
+    </>
+  );
 }

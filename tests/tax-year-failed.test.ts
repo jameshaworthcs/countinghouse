@@ -85,7 +85,7 @@ it.each([
   expect(failed.failed).toContain('role="alert"');
   expect(failed.failed).toContain(says);
   expect(failed.failed).toContain(status ? 'Internal error' : 'Couldn’t reach Counting House.');
-  expect(failed.failed).toMatch(/<button type="button"[^>]*>Retry<\/button>/);
+  expect(failed.failed).toMatch(/<button type="button"[^>]*>Try again<\/button>/);
 
   // Asked again while it still fails, it says so again.
   failed.retry!();

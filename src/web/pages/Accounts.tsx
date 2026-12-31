@@ -7,7 +7,7 @@ import type { AccountSummary, CompanyAccountsGroup, DataHealthResponse } from '.
 import { estimatedWords, ShareCaption } from '../components/AccountCaptions';
 import { AccountDialog } from '../components/AccountForms';
 import { Sparkline } from '../components/charts/bars';
-import { Badge, Button, Callout, Card, EmptyState, Loading, Money, PageHeader } from '../components/ui';
+import { Badge, Button, Callout, Card, EmptyState, failedToLoad, LoadState, Money, PageHeader, StaleNote } from '../components/ui';
 import { DropZone } from '../components/Upload';
 import { useApi } from '../lib/api';
 import { isJoint } from '../../shared/ownership';
@@ -63,6 +63,7 @@ function Row({ a }: { a: AccountSummary }) {
             <Money value={a.balanceGBP} />
           </div>
         )}
+        {!a.includeInNetWorth && !a.companyId && a.annualIncome === null && <div className="text-xs text-ink-3">not in estate</div>}
         {a.estimated && !a.estimatedFrom && <div className="text-xs text-ink-3">estimated</div>}
         {a.live && (
           <div className="text-xs text-ink-3">
@@ -80,7 +81,7 @@ export default function Accounts() {
   // A company's own accounts: listed apart, under the company, never in a total of yours.
   const companies = useApi<CompanyAccountsGroup[]>(['company-accounts'], '/company-accounts');
   const [adding, setAdding] = useState(false);
-  if (!q.data) return <Loading />;
+  if (!q.data) return <LoadState query={q} what="your accounts" page="Accounts" />;
   const open = q.data.filter((a) => a.status === 'open');
   const closed = q.data.filter((a) => a.status === 'closed');
   const groups = WRAPPER_GROUPS.map((g) => ({ id: g, label: WRAPPER_GROUP_LABELS[g], items: open.filter((a) => (a.liability ? 'liabilities' : a.group) === g) })).filter((g) => g.items.length);
@@ -88,13 +89,16 @@ export default function Accounts() {
   return (
     <div>
       <PageHeader title="Accounts" subtitle={`${open.length} open accounts`} actions={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>Add account</Button>} />
+      <StaleNote query={q} className="mb-3" />
+      <LoadState query={health} what="how close you are to the FSCS limit" compact className="mb-3" />
+      <LoadState query={companies} what="your companies’ accounts" compact className="mb-3" />
       {fscs.map((f) => (
         <Callout key={f.group} tone={f.over ? 'warn' : 'neutral'} className="mb-4" title={f.over ? 'Above the FSCS limit' : 'Close to the FSCS limit'}>
           <ShieldAlert className="mr-1 inline size-3.5" />
           <Money value={f.total} decimals={0} /> is held with {f.institutions.join(' / ')}, which share one banking licence. Deposits are protected up to <PublicFigure>{money(f.limit, { decimals: 0 })}</PublicFigure> per person per licence.
         </Callout>
       ))}
-      {q.data.length === 0 && !companies.data?.length ? (
+      {q.data.length === 0 && !companies.data?.length && !failedToLoad(companies) ? (
         <Card>
           <EmptyState title="No accounts yet" action={<Button variant="primary" onClick={() => setAdding(true)}>Add an account</Button>}>
             Import a statement or screenshot to create an account automatically.

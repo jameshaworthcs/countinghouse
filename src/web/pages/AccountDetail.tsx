@@ -18,7 +18,7 @@ import { InsightsPanel } from '../components/Intel';
 import { TermsCard } from '../components/Terms';
 import { TransactionList } from '../components/TransactionList';
 import { PrivateText, PublicFigure } from '../components/Private';
-import { Badge, Button, Callout, Card, EmptyState, ErrorNote, Loading, Money, PageHeader, Select, SortHeader, Stat, Tabs, TableScroll, tableClasses, useToast } from '../components/ui';
+import { Badge, Button, Callout, Card, EmptyState, failedToLoad, Loading, LoadState, Money, PageHeader, Select, SortHeader, StaleNote, Stat, tableClasses, TableScroll, Tabs, useToast } from '../components/ui';
 import { NotCounted } from '../components/NotCounted';
 import { FilePickerButton } from '../components/Upload';
 import { api, qs, useApi, useApiMutation, useFirstTry } from '../lib/api';
@@ -32,10 +32,12 @@ type Tab = 'transactions' | 'balances' | 'holdings' | 'documents';
 function ArrangementsCard({ accountId }: { accountId: string }) {
   const q = useApi<PensionArrangementsResponse>(['arrangements', accountId], `/accounts/${accountId}/arrangements`);
   const d = q.data;
+  if (failedToLoad(q)) return <Card className="mb-5" title="Paid in by your employer"><LoadState query={q} what="what your employer pays in" /></Card>;
   if (!d?.arrangements.length) return null;
   const month = (m: string) => formatMonth(`${m}-01`);
   return (
     <Card className="mb-5" title="Paid in by your employer" description="What each employer’s form set up, checked against the contributions that arrived.">
+      <StaleNote query={q} className="mb-2" />
       <ul className="flex flex-col gap-2 text-[13px] text-ink-2">
         {d.arrangements.map((x, i) => {
           const a = x.arrangement;
@@ -269,11 +271,13 @@ function CompanyCard({ accountId }: { accountId: string }) {
   const books = useApi<CompanyBooksListItem[]>(['company-books'], '/company-books');
   const [keeping, setKeeping] = useState(false);
   const v = q.data?.find((x) => x.company.accountId === accountId);
+  if (failedToLoad(q)) return <LoadState query={q} what="whether these are a company’s shares" compact className="mb-5" />;
   if (!v) return null;
   const c = v.company;
   const kept = books.data?.find((b) => b.id === c.id);
   return (
     <Card className="mb-5" title={c.name} description={[c.number ? `Company ${c.number}` : '', 'shares you hold'].filter(Boolean).join(' · ')}>
+      <StaleNote query={q} className="mb-2" />
       <div className="flex flex-col gap-1.5 text-[13px] text-ink-2">
         {c.holdings.map((h, i) => (
           <div key={i}>
@@ -379,7 +383,7 @@ export default function AccountDetail() {
   // Today where you are (shared/dates.ts), not in UTC: just after midnight in summer that is still yesterday.
   const close = useApiMutation(() => api(`/accounts/${id}`, { method: 'PATCH', body: { status: 'closed', closedOn: today() } }));
 
-  if (q.error) return <ErrorNote error={q.error} />;
+  if (failedToLoad(q)) return <LoadState query={q} what="this account" page="Account" />;
   // The months covered are drawn above the payments: with the rest, or they push the list down as they come.
   if (!q.data || (!q.data.coverage && waiting)) return <Loading />;
   const { account, summary, balances, holdings, series, gaps, imports, paidIn } = q.data;
@@ -426,6 +430,7 @@ export default function AccountDetail() {
           </>
         }
       />
+      <StaleNote query={q} className="mb-3" />
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat
           label={market ? 'Value' : 'Balance'}
@@ -515,6 +520,7 @@ export default function AccountDetail() {
         )
       )}
 
+      {!coverage && !empty && <LoadState query={cov} what="the days your data covers" compact className="mb-5" />}
       {coverage && !empty && coverage.accounts.some((a) => a.accountId === id && a.source !== 'none') && (
         <Card
           className="mb-5"
@@ -525,6 +531,7 @@ export default function AccountDetail() {
             return `Days with transaction data in each of the last 13 months (${row.source === 'imports' ? 'from the periods your statements cover' : 'from the first to the last transaction'}; ${span}). Months without data are left out of averages rather than counted as no spending.`;
           })()}
         >
+          <StaleNote query={cov} className="mb-2" />
           <CoverageGrid cov={coverage} only={id} />
         </Card>
       )}
@@ -546,8 +553,13 @@ export default function AccountDetail() {
       )}
       {tab === 'transactions' && !loan && (
         <Card padded={false}>
-          {txs.data?.items.length ? (
+          {!txs.data ? (
+            <div className="p-5">
+              <LoadState query={txs} what="this account’s transactions" />
+            </div>
+          ) : txs.data.items.length ? (
             <>
+              <StaleNote query={txs} className="px-5 py-1.5" />
               <TransactionList items={txs.data.items} showAccount={false} />
               {txs.data.total > txs.data.items.length && (
                 <div className="px-5 py-3 text-[13px]">

@@ -2,7 +2,7 @@ import { Copy, KeyRound } from 'lucide-react';
 import { useState } from 'react';
 import type { TokensResponse } from '../../../shared/api';
 import { formatDate } from '../../../shared/dates';
-import { Badge, Button, Callout, Card, Checkbox, Dialog, Field, Input, Loading, Select, SortHeader, StatusBadge, TableScroll, tableClasses, useToast } from '../../components/ui';
+import { Badge, Button, Callout, Card, Checkbox, Dialog, Field, Input, LoadState, Select, SortHeader, StaleNote, StatusBadge, tableClasses, TableScroll, useToast } from '../../components/ui';
 import { api, useApi, useApiMutation } from '../../lib/api';
 import { useAppData } from '../../lib/data';
 import { cn } from '../../lib/format';
@@ -34,9 +34,10 @@ export function AgentAccess() {
       () => toast({ tone: 'bad', text: 'Could not copy: select the token and copy it' }),
     );
   };
-  if (!d) return q.error ? <Callout tone="bad">{q.error.message}</Callout> : <Loading />;
+  if (!d) return <LoadState query={q} what="your tokens" />;
   return (
     <div className="flex flex-col gap-5">
+      <StaleNote query={q} />
       <Card title="Agent access" description="Tokens allow API access without signing in. Every use is logged. Only a hash is stored in the work area, outside your data and git.">
         <p className="mb-4 text-[13px] text-ink-2">
           Every token can read everything, and change only what you tick. No token can commit, dismiss or discard an import, change transactions, balances, figures, accounts or settings, or make and revoke tokens.

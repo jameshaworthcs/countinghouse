@@ -6,7 +6,7 @@ import { ASSET_CLASSES, CONTEXT_KINDS, INSTRUMENT_TYPES } from '../../shared/enu
 import type { Assumption, AssumptionScope, ContextRecord, Instrument, Note, Research } from '../../shared/schema';
 import { SourceTag } from '../components/Intel';
 import { PrivateText } from '../components/Private';
-import { Badge, Button, Callout, Card, Dialog, EmptyState, Field, Input, Loading, PageHeader, Select, StatusBadge, Tabs, Textarea, tableClasses, useToast } from '../components/ui';
+import { Badge, Button, Callout, Card, Dialog, EmptyState, Field, Input, LoadState, PageHeader, Select, StaleNote, StatusBadge, tableClasses, Tabs, Textarea, useToast } from '../components/ui';
 import { api, useApi, useApiMutation } from '../lib/api';
 import { useAppData } from '../lib/data';
 import { cn, formatDate, timeAgo } from '../lib/format';
@@ -151,8 +151,9 @@ function HistoryDialog({ def, scope, onClose }: { def: AssumptionDefView; scope:
   const q = useApi<Assumption[]>(['assumption-history', def.key, JSON.stringify(scope)], `/assumptions/history?key=${encodeURIComponent(def.key)}&scope=${encodeURIComponent(JSON.stringify(scope))}`);
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={`History: ${def.label}`} wide>
+      <StaleNote query={q} className="mb-2" />
       {!q.data ? (
-        <Loading />
+        <LoadState query={q} what="this assumption’s history" />
       ) : (
         <ol className="flex flex-col gap-3">
           {q.data.map((a) => (
@@ -212,7 +213,7 @@ function AssumptionsTab() {
     instrument: (id: string) => instruments.data?.find((i) => i.id === id)?.name ?? id,
     institution: (id: string) => data.institutions.find((i) => i.id === id)?.name ?? id,
   };
-  if (!q.data) return <Loading />;
+  if (!q.data) return <LoadState query={q} what="your assumptions" />;
   const d = q.data;
   const row = (def: AssumptionDefView, r: ResolvedView, scope: AssumptionScope, label?: string) => {
     const ownerActive = d.active.find((a) => a.key === def.key && a.provenance.setBy === 'owner' && JSON.stringify(a.scope) === JSON.stringify(scope));
@@ -260,6 +261,7 @@ function AssumptionsTab() {
   const scoped = d.active.filter((a) => a.scope.kind !== 'global' && a.scope.kind !== 'assetClass');
   return (
     <div className="flex flex-col gap-5">
+      <StaleNote query={q} />
       <Callout tone="neutral" title="How these work">
         Each value is the first of: your override, an agent’s value from research (with its sources and reasoning), or the app’s fallback. Within each, the most specific scope wins (a fund, then its account, its provider, the account type, the asset class, everything). Every change is kept.
       </Callout>
@@ -384,7 +386,7 @@ function ResearchTab() {
       toast({ tone: 'good', text: 'Fund added' });
     },
   });
-  if (!instruments.data || !research.data) return <Loading />;
+  if (!instruments.data || !research.data) return <LoadState query={[instruments, research]} what="your funds and their research" />;
   const all = research.data;
   const byInstrument = (id: string) => all.filter((r) => r.subject.instrumentId === id);
   const byInstitution = (id: string) => all.filter((r) => r.subject.institutionId === id);
@@ -394,6 +396,7 @@ function ResearchTab() {
   const general = research.data.filter((r) => r.kind === 'market.outlook' || r.kind === 'economy.indicator');
   return (
     <div className="flex flex-col gap-5">
+      <StaleNote query={[instruments, research]} />
       <Card
         title="Funds and investments"
         description="Research covers charges, holdings, benchmarks and past returns. Stale research is refreshed."
@@ -625,7 +628,10 @@ function AboutTab() {
           </div>
         </Card>
         <Card title="What you’ve told it">
-          {!notes.data?.length ? (
+          <StaleNote query={notes} className="mb-2" />
+          {!notes.data ? (
+            <LoadState query={notes} what="what you’ve told it" />
+          ) : !notes.data.length ? (
             <div className="text-[13px] text-ink-3">Nothing yet.</div>
           ) : (
             <ul className="flex flex-col gap-3">
@@ -654,7 +660,10 @@ function AboutTab() {
             Add
           </Button>
         </div>
-        {!context.data?.length ? (
+        <StaleNote query={context} className="mb-2" />
+        {!context.data ? (
+          <LoadState query={context} what="the facts and plans on record" />
+        ) : !context.data.length ? (
           <div className="text-[13px] text-ink-3">Nothing recorded yet.</div>
         ) : (
           <ul className="flex flex-col divide-y divide-line">
@@ -696,12 +705,13 @@ function JobsTab() {
   const start = useApiMutation((v: { kind: string; params: Record<string, unknown> }) => api('/jobs', { method: 'POST', body: v }), { onSuccess: () => toast({ tone: 'good', text: 'Queued' }) });
   const cancel = useApiMutation((id: string) => api(`/jobs/${id}/cancel`, { method: 'POST' }));
   const rerun = useApiMutation((id: string) => api(`/jobs/${id}/rerun`, { method: 'POST' }), { onSuccess: () => toast({ tone: 'good', text: 'Queued again' }) });
-  if (!q.data) return <Loading />;
+  if (!q.data) return <LoadState query={q} what="the agent jobs" />;
   const d = q.data;
   const active = d.jobs.filter((j) => j.status === 'queued' || j.status === 'running');
   const done = d.jobs.filter((j) => j.status !== 'queued' && j.status !== 'running');
   return (
     <div className="flex flex-col gap-5">
+      <StaleNote query={q} />
       {!d.enabled && <Callout tone="neutral">Agents are off: nothing starts by itself. You can still start jobs here. Turn them on in Settings → Agents.</Callout>}
       <Callout tone={d.budget.open ? 'neutral' : 'warn'} title={<PrivateText>{`Background budget: $${d.budget.spentTodayUsd.toFixed(2)} of $${d.budget.perDayUsd} today, $${d.budget.spentThisMonthUsd.toFixed(2)} of $${d.budget.perMonthUsd} this month`}</PrivateText>}>
         {d.budget.open

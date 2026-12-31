@@ -10,7 +10,7 @@ import type { ImportView } from '../../shared/api';
 import { api, pageImage, useApi, type ApiError, type DocumentPages, type PageLines } from '../lib/api';
 import { cn, fileSize } from '../lib/format';
 import { nextTurn, turnedBox, turnedShape, type Box, type Turn } from '../lib/rotate';
-import { ButtonLink, IconButton, Select } from './ui';
+import { ButtonLink, IconButton, LoadState, Select } from './ui';
 
 /** Where to look: a row's page, and the words to mark on it, best first. A new `at` looks again. */
 export interface LookAt {
@@ -90,7 +90,7 @@ function Sheet({ src, alt, shape, zoom, turn, marks = [], onShape }: { src: stri
 function SheetTable({ rec }: { rec: ImportView }) {
   const [sheetName, setSheetName] = useState('');
   const sheet = useApi<{ sheet: string; sheets: string[]; rows: string[][]; total: number }>(['import-table', rec.id, sheetName], `/imports/${rec.id}/table${sheetName ? `?sheet=${encodeURIComponent(sheetName)}` : ''}`);
-  if (!sheet.data) return <div className="p-3 text-[13px] text-ink-3">{sheet.error ? sheet.error.message : 'Loading…'}</div>;
+  if (!sheet.data) return <div className="p-3"><LoadState query={sheet} what="this sheet" /></div>;
   const d = sheet.data;
   return (
     <div className="p-2">
@@ -132,7 +132,8 @@ function SheetTable({ rec }: { rec: ImportView }) {
 
 function TextFile({ id }: { id: string }) {
   const text = useApi<string>(['import-file', id], `/imports/${id}/file`);
-  return <pre className="sensitive p-3 font-mono text-xs leading-relaxed whitespace-pre text-ink-2">{typeof text.data === 'string' ? text.data.split('\n').slice(0, 400).join('\n') : 'Loading…'}</pre>;
+  if (typeof text.data !== 'string') return <div className="p-3"><LoadState query={text} what="this file" /></div>;
+  return <pre className="sensitive p-3 font-mono text-xs leading-relaxed whitespace-pre text-ink-2">{text.data.split('\n').slice(0, 400).join('\n')}</pre>;
 }
 
 /** The file itself, in a tab of its own. */
