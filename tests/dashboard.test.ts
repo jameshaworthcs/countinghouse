@@ -91,6 +91,47 @@ describe('the month card', () => {
     expect(html.slice(html.indexOf('Kept as cash'), from).endsWith('£500')).toBe(true);
     expect(html.slice(from, html.indexOf('Left over', from)).endsWith('£1,500')).toBe(true);
   });
+
+  /** "Where it went" for May, from rows of [account, amount]; the two sides of a transfer share a group. */
+  const whereItWent = async (rows: [accountId: string, amount: number, group?: string][]) => {
+    const saver = (id: string): Account => ({ id, name: id, type: 'savings', currency: 'GBP', status: 'open', aliases: [], includeInNetWorth: true, createdAt: stamp, updatedAt: stamp });
+    await store.setAccounts([...store.accounts, saver('saver1'), saver('saver2')]);
+    await store.addTransactions(
+      rows.map(
+        ([accountId, amount, transferGroup], n): Transaction => ({
+          id: `tx_${n.toString(16).padStart(16, '0')}`,
+          accountId,
+          date: '2026-05-11',
+          amount,
+          currency: 'GBP',
+          description: 'EXAMPLE',
+          source: {},
+          ...(transferGroup ? { category: 'savings-transfer', categorisedBy: 'transfer', transferGroup } : { category: 'salary', categorisedBy: 'user' }),
+        }),
+      ),
+      't',
+    );
+    const html = card();
+    return html.slice(html.indexOf('Where it went'), html.indexOf('Spending by category'));
+  };
+
+  it('leaves out the row of a kind of account that nothing moved on', async () => {
+    expect(await whereItWent([['bank', 2000]])).toBe('Where it wentKept as cashbank £2,000£2,000Left over£2,000');
+  });
+
+  it('leaves out cash kept when only savings moved', async () => {
+    expect(await whereItWent([['saver1', 12]])).toBe('Where it wentAdded to savingssaver1 £12£12Left over£12');
+  });
+
+  it('says money was taken from savings, still negative so the rows add up', async () => {
+    const rows = await whereItWent([['bank', 1000], ['saver1', -500, 'tg_1'], ['bank', 500, 'tg_1']]);
+    expect(rows).toBe('Where it wentKept as cashbank £1,500£1,500Taken from savingssaver1 -£500-£500Left over£1,000');
+  });
+
+  it('keeps the savings row at £0 when money only moved between savings accounts', async () => {
+    const rows = await whereItWent([['bank', 1000], ['saver1', -300, 'tg_1'], ['saver2', 300, 'tg_1']]);
+    expect(rows).toBe('Where it wentKept as cashbank £1,000£1,000Added to savingssaver1 -£300 · saver2 +£300£0Left over£1,000');
+  });
 });
 
 describe('the estate chart and its changes', () => {

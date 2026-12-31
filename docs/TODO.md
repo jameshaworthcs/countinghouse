@@ -53,6 +53,9 @@ None.
 - [ ] **A gap of a penny or so can pass as rounding on an account you own under half of.** When your share of it is under
   half a penny, "Why your total changed" calls it `rounding`, with no warning. `health.ts` still checks the full balance.
 
+- [ ] **"Kept as cash" when current accounts went down** (after #229). The month review shows it with a minus, where
+  savings now read "Taken from savings". Needs its own wording.
+
 ## Recently completed
 
 - [x] 2026-12-31: a lone amount with a minus in a money out or money in column holds the import when no balance settles it,
