@@ -4693,12 +4693,13 @@ could then be used in full after it, with the working marked complete.
 - **Every year from the first is looked at**, not only those with a sale that can be read. A list of the kinds of year that matter
   was how this one was missed.
 - **Only what is left whatever that year came to is counted.** Showing the whole loss with a warning was the other way, as for other
-  figures to check, but it gives less tax than may be due. The boxes for the return are empty, not £0: neither is known.
+  figures to check, but it gives less tax than may be due. The boxes for the return are empty, not £0, as neither is known, and the
+  return's tax counts what is certain. A sale gained at most what it raised, so a small one takes away little or nothing.
 - **A year only to check still goes by its figures**, with a warning on the years after it. Taking its losses away for a few
   days without records would be wrong far more often than right.
-- **A year's totals can be given for any year, in the boxes its return has.** The warning asked for boxes 26 and 27 of years there are no
-  forms for. They go in `returns.json` as the others do, so the format is the same. The gains alone do not settle it, as the losses may be more than the
-  records show.
+- **It is settled by what that year used (box 45), for any year.** Its gains and losses (boxes 26 and 27) were tried: they leave out
+  crypto, which has boxes of its own, and a return here ignored totals given beside it. Box 45 is in `returns.json` as the others are, so the
+  format is the same.
 - **Shares redeemed or taken over for money are a sale not worked out**, where the row was only a change to the holding. The year was complete with
-  no sale in it, and its gain was nowhere.
-- **Box 45 left empty still counts for what is certain** in the return's tax, as in the Capital gains tab.
+  no sale in it, and its gain was nowhere. A record of yours near it counts only when it has as much money: any record near it was tried, and
+  one sale for £1,200 hid another for £30,000.

@@ -84,7 +84,7 @@ export function Checks({ v, accounts, onAdd, onRecords }: { v: CgtResponse; acco
       padded={false}
     >
       <ul className="divide-y divide-line border-t border-line">
-        {losses && <Problem title="Losses from earlier years" text={losses} unknown={v.boxes.some((b) => (b.box === '45' || b.box === '47') && b.value === null)} actions={[...(v.losses.years ?? []).map((taxYear): CgtAction => ({ label: `Give ${taxYear}’s gains and losses`, add: { kind: 'year_gains', taxYear } })), { label: 'Add a loss you told HMRC of', add: { kind: 'prior_loss' } }]} onAdd={onAdd} onRecords={onRecords} />}
+        {losses && <Problem title="Losses from earlier years" text={losses} unknown={v.boxes.some((b) => (b.box === '45' || b.box === '47') && b.value === null)} actions={[...(v.losses.years ?? []).map((taxYear): CgtAction => ({ label: `Say what ${taxYear} used`, add: { kind: 'losses_used', taxYear } })), { label: 'Add a loss you told HMRC of', add: { kind: 'prior_loss' } }]} onAdd={onAdd} onRecords={onRecords} />}
         {shown.map((p) => (
           <Problem key={`${p.code}|${p.text}`} title={PROBLEM_TITLES[p.code]} text={p.text} unknown={p.effect === 'unknown'} actions={actionsFor(p, v, accounts)} onAdd={onAdd} onRecords={onRecords} />
         ))}

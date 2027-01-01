@@ -575,11 +575,11 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   });
   let gains: TaxCalcInput['gains'] | undefined;
   // The year's totals with your own figures in their boxes, while that page is open for them.
-  const cgShown = cgLeft || lacking.length > 0 || gainsUnknown;
+  const cgShown = cgLeft || lacking.length > 0 || gainsUnknown || num(answer('SA108:45')) > 0;
   const final = (key: string, records: number) => (cgShown && entry(key) ? num(answer(key)) : records);
   const [raisedV, gainsV, lossesV] = [typeof answer('SA108:24') === 'number' ? final('SA108:24', allProceeds) : allProceeds, final('SA108:26', gainsRec), final('SA108:27', lossesRec)];
   const cgNeeded = mustReport || isYes(cgQ) || raisedV > reportProceeds || gainsV > params.cgtAnnualExemptAmount || lossesV > gainsV;
-  if (gainsFig.length || worked || lacking.length || isYes(cgQ) || cgLeft || gainsUnknown) {
+  if (gainsFig.length || worked || lacking.length || isYes(cgQ) || cgShown) {
     gains = { gains: fromMinor(floorPounds(toMinor(gainsRec))), losses: fromMinor(ceilPounds(toMinor(lossesRec))) };
     // Not needed, its boxes are only there for what you can say in pounds: nothing else in them is missing.
     if (cgNeeded || cgShown) {
@@ -590,14 +590,14 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       // What is wrong with the working, on each box it touches: while the page is needed, or your gains are not given.
       const wrong = (affects: (code: CgtProblemCode) => boolean = () => true) => (cgNeeded || cgOpenProblems.length ? lacking.filter((p) => affects(p.code)).map((p) => p.text).join(' ') || undefined : undefined);
       // A sale that is not here is in none of them, its proceeds with it.
-      const raisedCheck = wrong((c) => PROCEEDS_PROBLEMS.has(c));
+      const raisedCheck = wrong((c) => PROCEEDS_PROBLEMS.has(c) || (c === 'corporate-action' && cg.unreadSales.length > 0));
       const platformCheck = cg.basis === 'platform' && cgNeeded ? PLATFORM_GAINS : undefined;
       const both = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' ') || undefined;
       const working = 'Each share matched with purchases the same day, then in the 30 days after, then with the pool of the rest at its average cost, across your taxable accounts';
       const traces = (amount: Parameters<typeof disposalTraces>[2], gains = false) => disposalTraces(store, cg, amount, now, { gains });
       const platformTrace = (kind: Figure['kind']) => figureTrace(store, cg.platform.filter((f) => f.kind === kind));
       const saleTrace = () => cg.unreadSales.slice(0, 50).map((t) => ({ ...txTrace(t, myRowPounds(store, t)), label: withShareText(t.payee ?? t.description, store.account(t.accountId)) }));
-      box(sa108, '23', { records: disposals || none, trace: worked ? [...traces(() => 1), ...saleTrace()].map(({ amount: _counted, ...t }) => t) : [], basis: worked ? 'All of one share or fund sold on one day is one disposal' : 'Sales on different days, or of different shares, count separately', editable: true, required: cgNeeded, check: wrong((c) => MISSING_SALE_PROBLEMS.has(c) || (c === 'unread-trade' && cg.unreadSales.length > 0)) });
+      box(sa108, '23', { records: disposals || none, trace: worked ? [...traces(() => 1), ...saleTrace()].map(({ amount: _counted, ...t }) => t) : [], basis: worked ? 'All of one share or fund sold on one day is one disposal' : 'Sales on different days, or of different shares, count separately', editable: true, required: cgNeeded, check: wrong((c) => MISSING_SALE_PROBLEMS.has(c) || ((c === 'unread-trade' || c === 'corporate-action') && cg.unreadSales.length > 0)) });
       box(sa108, '24', {
         ...whole(disposals ? proceeds : none, 'sales', raisedCheck),
         trace: worked ? [...traces((d) => d.grossProceeds), ...saleTrace()] : sales.slice(0, 50).map((t) => ({ ...txTrace(t, myRowPounds(store, t)), label: withShareText(t.payee ?? t.description, store.account(t.accountId)) })),
@@ -641,7 +641,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       const [gainPounds, lossPounds] = [floorPounds(toMinor(g)), ceilPounds(toMinor(l))];
       const past = cgtLossBoxes(store, ty, gainPounds, lossPounds, now);
       // What this year uses of them rests on its own gains and losses: known by its sales, or given by you.
-      const ownDoubt = past.broughtForwardMinor && !(entry('SA108:26') && entry('SA108:27')) ? [...new Set([...cg.problems, ...soldApart(store, cg)].map((p) => p.text))].join(' ') || undefined : undefined;
+      const ownDoubt = past.broughtForwardMinor && !(entry('SA108:26') && entry('SA108:27')) ? [...new Set([...cg.problems, ...soldApart(store, cg).problems].map((p) => p.text))].join(' ') || undefined : undefined;
       const hasPast = past.broughtForwardMinor > 0 || Boolean(past.check);
       const box45 = num(box(sa108, '45', { ...(hasPast ? { records: past.usedKnown ? fromMinor(past.usedMinor) : null, check: both(past.check, ownDoubt) } : {}), editable: true, basis: 'Losses from earlier years you reported that this year uses: only down to the annual exempt amount (the working below says how much can be)', trace: past.sources }));
       // Empty because it is not known, it still counts for what is left whatever the earlier year came to.

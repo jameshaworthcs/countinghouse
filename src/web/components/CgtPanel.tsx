@@ -16,7 +16,7 @@ import { RateDialog } from './cgt/Rate';
 import { ADD_RECORD_ID, RecordDialog, RecordsCard } from './cgt/Records';
 import { CgtText, Day, Share, TaxRate, Units } from './cgt/text';
 import { DisposalsTable, PoolsTable } from './cgt/Trace';
-import { GivenGains, YearGainsDialog } from './cgt/YearGains';
+import { LossesUsedDialog, LossesUsedGiven } from './cgt/LossesUsed';
 import { Headlines, Headroom, Limit, ReturnBoxes, TaxWorking } from './cgt/Working';
 import { CheckEverything } from './CheckEverything';
 import { Button, Callout, Card, EmptyState, LoadState, Money, StaleNote } from './ui';
@@ -87,7 +87,7 @@ function SkippedCopies({ copies }: { copies: readonly string[] }) {
 }
 
 /** Whether a year has nothing in it at all: no sale, no holding, no platform's figure, no loss and no question. */
-export const nothingIn = (v: CgtYearView): boolean => !v.exempt?.length && !v.summary.disposals && !v.summary.gains && !v.summary.losses && !v.summary.lossesBroughtForward && !v.losses.check && !v.given && !v.pools.length && !v.problems.length && !v.headroom.holdings.length && !v.headroom.left.length;
+export const nothingIn = (v: CgtYearView): boolean => !v.exempt?.length && !v.summary.disposals && !v.summary.gains && !v.summary.losses && !v.summary.lossesBroughtForward && !v.losses.check && v.lossesUsedGiven === undefined && !v.pools.length && !v.problems.length && !v.headroom.holdings.length && !v.headroom.left.length;
 
 /** The panel, with what it shows given: the page fetches it, and tests draw it. */
 export function CgtView({ v, records, onAdd, onRemoved }: { v: CgtYearView; records: CgtAdjustmentsResponse; onAdd: (d: Draft) => void; onRemoved: () => void }) {
@@ -107,7 +107,7 @@ export function CgtView({ v, records, onAdd, onRemoved }: { v: CgtYearView; reco
       <CheckEverything text={`${FRAMING} ${v.disclaimer}`} />
       <Headlines v={v} />
       <Checks key={v.taxYear.label} v={v} accounts={accounts} onAdd={onAdd} onRecords={toRecords} />
-      {v.given && <GivenGains v={v} onChange={onAdd} />}
+      {v.lossesUsedGiven !== undefined && <LossesUsedGiven v={v} onChange={onAdd} />}
       {v.skippedCopies.length > 0 && <SkippedCopies copies={v.skippedCopies} />}
       <Card title={`Disposals in ${v.taxYear.label}`} description="All of one share sold on one day is one disposal. Open one to see which shares it was matched with, by HMRC’s rules (HS284)." padded={false}>
         {v.disposals.length ? (
@@ -170,8 +170,8 @@ export default function CgtPanel({ taxYear }: { taxYear: string }) {
       <CgtView v={year.data} records={records.data} onAdd={setDraft} onRemoved={() => keepFocus(ADD_RECORD_ID)} />
       {draft?.kind === 'exchange_rate' ? (
         <RateDialog draft={draft} {...dialog} />
-      ) : draft?.kind === 'year_gains' ? (
-        <YearGainsDialog draft={draft} {...dialog} />
+      ) : draft?.kind === 'losses_used' ? (
+        <LossesUsedDialog draft={draft} {...dialog} />
       ) : (
         draft && <RecordDialog draft={draft} holdings={records.data.holdings} accounts={data.accounts.filter(taxable)} {...dialog} />
       )}

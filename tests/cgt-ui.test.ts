@@ -175,17 +175,17 @@ describe('the Capital gains tab', () => {
     const html = panel({ ...empty, losses: { broughtForward: [], carriedForward: [], check, years: ['2024/25'] }, boxes: empty.boxes.map((b) => (b.box === '45' ? { ...b, value: null, check } : b)) });
     expect(words(html)).not.toContain('Nothing to work out');
     expect(words(html)).toContain(`gain not worked out${check}`);
-    expect(words(html)).toContain('Give 2024/25’s gains and losses');
+    expect(words(html)).toContain('Say what 2024/25 used');
     // The amount is hidden in privacy mode.
     expect(pieces(html).filter((x) => x.open).map((x) => x.text).join(' ')).not.toContain('10,000.00');
   });
 
-  it('shows the totals you gave for a year on it, hidden in privacy mode', () => {
-    const html = panel({ ...empty, given: { gains: 12_345.6, losses: 0 } });
-    expect(words(html)).toContain('You gave £12,345.60 for its gains and £0.00 for its losses');
+  it('shows what you said a year used of earlier losses on it, hidden in privacy mode', () => {
+    const html = panel({ ...empty, lossesUsedGiven: 12_345.6 });
+    expect(words(html)).toContain('You said it used £12,345.60');
     expect(words(html)).toContain('Change or take away');
     expect(pieces(html).filter((x) => x.open).map((x) => x.text).join(' ')).not.toContain('12,345.60');
-    expect(words(panel({ ...empty, given: { gains: 5 } }))).toContain('and no figure for its losses');
+    expect(words(panel({ ...empty, lossesUsedGiven: 0 }))).toContain('You said it used £0.00');
   });
 
   it('says a platform’s figure left out as a copy, with its amount hidden in privacy mode', () => {
