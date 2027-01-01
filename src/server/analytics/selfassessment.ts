@@ -15,7 +15,7 @@ import { parseTaxYear, personalSavingsAllowance, saDeadlines, taxYearOf, taxYear
 import type { Store } from '../store';
 import { allowances, dividendsOf, incomeRecords, interestOf, pensionTotals, reliefAtSource, unplacedText, type Unplaced } from './allowances';
 import type { BalanceEngine } from './balances';
-import { cgtLossBoxes, cgtYear, disposalTraces } from './cgt';
+import { cgtLossBoxes, cgtYear, disposalTraces, soldApart } from './cgt';
 import { childBenefitOf } from './child-benefit';
 import { mySumFiguresGbp, mySumGbp, myRowPounds, rowPounds, sumFiguresGbp, sumGbp } from './fx';
 import { overlapWarning } from './figure-overlap';
@@ -395,7 +395,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
       where: 'SA108 Capital gains summary',
       // The net gain, once every sale is worked out: part of it would look like the whole.
       amount: done ? fromMinor(netMinor) : null,
-      status: done && !past.check ? 'ready' : 'check',
+      status: done && !past.check && !soldApart(store, cg).length ? 'ready' : 'check',
       basis: byTrades ? 'Your trades: gains less losses, matched by HMRC’s share rules' : 'Sales in general investment or crypto accounts',
       notes: [
         ...currencyNotes((id) => id === 'sales' || id === 'gains' || id === 'losses'),

@@ -4696,3 +4696,9 @@ could then be used in full after it, with the working marked complete.
   figures to check, but it gives less tax than may be due. The boxes for the return are empty, not £0: neither is known.
 - **A year only to check still goes by its figures**, with a warning on the years after it. Taking its losses away for a few
   days without records would be wrong far more often than right.
+- **A year's totals can be given for any year, in the boxes its return has.** The warning asked for boxes 26 and 27 of years there are no
+  forms for. They go in `returns.json` as the others do, so the format is the same. The gains alone do not settle it, as the losses may be more than the
+  records show.
+- **Shares redeemed or taken over for money are a sale not worked out**, where the row was only a change to the holding. The year was complete with
+  no sale in it, and its gain was nowhere.
+- **Box 45 left empty still counts for what is certain** in the return's tax, as in the Capital gains tab.

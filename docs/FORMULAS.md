@@ -4855,7 +4855,8 @@ Pounds are what you give, at the day's rate for a share in another currency. Wha
 goes for what the old shares' lists show missing. Shares given for others there are none of have a cost that is not known. A return of capital or a demerger while shares sold before
 it are bought back after it is to check: the pool that day has more than you held.
 
-A record stands for a platform's own row of the same thing within 7 days, which would else leave the holding not known (`corporate-action`); a transfer between spouses stands
+A record stands for a platform's own row of the same thing within 7 days, which would else leave the holding not known (`corporate-action`). Money on
+that row is a sale not worked out, in the count and the proceeds, until a sale of yours, a return of capital or the money on a takeover has it; a transfer between spouses stands
 for a row that moved as many units for no money. **Each account's lists** ("Held against traded", below) have the new shares in place of the old, or beside them: all at the one account that had the old, or else
 by how many each had, to within a share, as each is paid the odd part of one in money.
 
@@ -4977,16 +4978,20 @@ out (`skippedCopies`). It is a note, not a check: the figures and what is left t
   Entries in boxes 26 and 27 take precedence over the corresponding gains and losses from records, and a nil there is none.
   A loss worked out from these figures still needs confirmation that HMRC was told of it.
 - **An earlier year with a sale whose gain is not known** may have used all of the losses before it, or none (`cgtLosses`). That is
-  a sale not worked out that no platform's figure stands for, a platform's figure with no exchange rate, crypto sold, or a Yes to having
-  sold something else; your own box 26 for that year settles it. Losses are then carried twice: with that year using all there
-  were (`B`), and with it using none (`B′`).
+  a sale not worked out that no platform's figure stands for, shares redeemed or taken over for money that no record of yours has, a
+  platform's figure that is counted and has no exchange rate, crypto sold, or a Yes to having sold something else (`soldApart`). Losses
+  are then carried twice: with that year using all there were (`B`), and with it using none (`B′`).
   - Only `B` is counted, in the tax too. Box 45 is empty and to check when `min(B, need) ≠ min(B′, need)`, with
     `need = max(0, net − A)`, and box 47 when `B ≠ B′`.
   - £10,000 lost in 2023/24; £30,000 sold in 2024/25 with nothing to say of what; £10,000 gained in 2025/26. `B = 0`, `B′ = £10,000`,
     `need = £7,000`: none is counted, the tax is on £7,000, and both boxes are empty.
+  - **What settles it:** its sales; its total gains **and** losses, which the Capital gains tab takes for any year, one with no forms
+    here too (boxes 26 and 27 in `returns.json`); or a loss you gave for that year, as a year that lost used none from before. That last
+    is to check when the year's own sales come to a net gain over the exempt amount.
   - It is said only where losses were there for it to use, or its own records show one, and some could still be left. That it may have
     made a loss its records do not show is not: HMRC counts only a loss it was told of.
-- An earlier year only to check (a day with no records, a platform's own figure) goes by its figures, and the losses after it are to check.
+- An earlier year only to check (a day with no records, a platform's own figure, a change to a holding with no money on its row) goes by
+  its figures, and the losses after it are to check. So are boxes 45 and 47 while this year's own gains are.
 
 The return's own tax (§20) is on the boxes in whole pounds, gains down and losses up, so it can be a little under this.
 

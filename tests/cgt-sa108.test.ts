@@ -426,7 +426,14 @@ describe('what you give', () => {
       expect(ret().calculation.capitalGains).toMatchObject({ broughtForwardUsed: 0, taxable: 7_000 });
       expect(prep().mayNeedToFile.map((m) => m.detail).join()).toContain('how much of earlier years’ losses is left is not known');
       // That year's gains on its own return settle it: £12,000 less £3,000 exempt took £9,000, and £1,000 is left.
-      await store.setReturns([...store.returns, { id: '2024-25', taxYear: '2024/25', entries: { 'SA108:26': { value: 12_000, updatedAt: stamp }, 'SA108:27': { value: null, updatedAt: stamp } }, updatedAt: stamp }]);
+      expect(view().losses.years).toEqual(['2024/25']);
+      const give = async (key: string, value: unknown, status = 200) => expect((await call('PUT', '/self-assessment/entry', { taxYear: '2024/25', key, value })).status, `${key} ${String(value)}`).toBe(status);
+      await give('SA108:26', 12_000);
+      // Its losses may have been more than its records show, so the gains alone are not enough.
+      expect(view()).toMatchObject({ complete: false, summary: { lossesBroughtForward: 0 } });
+      await give('SA108:27', null);
+      for (const [key, value] of [['SA108:27', -1], ['SA108:26', 1.234], ['SA108:26', 'many'], ['SA108:45', 5]] as const) await give(key, value, 400);
+      expect(view('2024/25').given).toEqual({ gains: 12_000, losses: 0 });
       expect(view()).toMatchObject({ complete: true, summary: { lossesBroughtForward: 1_000, lossesUsed: 1_000, taxable: 6_000 } });
       expect(box('45')).toMatchObject({ value: 1_000, state: 'records' });
     });
@@ -468,19 +475,105 @@ describe('what you give', () => {
     });
 
     it('matters only while it can change what is left', async () => {
-      await deals(unread('2024-06-03', 30_000));
+      await deals(unread('2023-06-03', 30_000));
       await gained();
       // No loss before it.
       expect(view()).toMatchObject({ complete: true, losses: { broughtForward: [] } });
       // One made since is whole, and what was left before is still not known. £4,000 of it is counted, and is not all £7,000 takes.
-      await lost();
+      await add({ kind: 'prior_loss', taxYear: '2022/23', amountGbp: 10_000 });
       await add({ kind: 'prior_loss', taxYear: '2024/25', amountGbp: 4_000 });
       expect(view()).toMatchObject({ complete: false, summary: { lossesBroughtForward: 4_000, lossesUsed: 4_000, taxable: 3_000 }, losses: { check: expect.stringContaining('£14,000.00 of earlier years’ losses may be left') as string } });
       expect(boxes('45', '47')).toEqual([null, null]);
+      // The return's tax counts the same £4,000, but for a figure or a nil of yours.
+      expect(ret().calculation.capitalGains).toMatchObject({ broughtForwardUsed: 4_000, taxable: 3_000 });
+      await put('SA108:45', null);
+      expect(ret().calculation.capitalGains).toMatchObject({ broughtForwardUsed: 0 });
+      expect((await call('PUT', '/self-assessment/entry', { taxYear: YEAR, key: 'SA108:45', clear: true })).status).toBe(200);
       // What the year uses is known when what is left for certain covers it; what it leaves is not.
       await store.deleteTransactions(store.transactions('broker').filter((t) => t.date > '2025-06-01').map((t) => t.id), 'test');
       await deals(deal('broker', '2025-07-01', 'sell', 100, 6_000));
       expect(boxes('45', '47')).toEqual([2_000, null]);
+    });
+
+    it('a year you gave a loss for used none from before, whatever its sales do not say', async () => {
+      await lost();
+      await add({ kind: 'prior_loss', taxYear: '2024/25', amountGbp: 4_000 });
+      await deals(unread('2024-06-03', 30_000));
+      await gained();
+      expect(view()).toMatchObject({ complete: true, summary: { lossesBroughtForward: 14_000, lossesUsed: 7_000, lossesCarriedForward: 7_000 } });
+      // But one whose sales come to a gain is not what you said of it.
+      await deals(deal('broker', '2024-07-01', 'buy', 10, 100, FUND), deal('broker', '2024-07-01', 'sell', 10, 20_100, FUND));
+      expect(view()).toMatchObject({ complete: false, losses: { check: expect.stringContaining('The gains of 2024/25 are still to check') as string } });
+    });
+
+    it('shares redeemed or taken over for money are a sale not worked out', async () => {
+      const redeemed = (date: string, cash = 30_000): Transaction => ({ ...deal('broker', date, 'sell', 100, cash, FUND), type: 'Redemption', trade: { side: 'corporate_action', units: 100, ...FUND } });
+      await lost();
+      await deals(deal('broker', '2023-05-01', 'buy', 100, 1_000, FUND), redeemed('2024-06-03'));
+      await gained();
+      expect(view()).toMatchObject(notKnown);
+      expect(view('2024/25')).toMatchObject({ complete: false, summary: { disposals: 1, grossProceeds: 30_000 }, problems: [{ code: 'corporate-action', effect: 'unknown', text: expect.stringContaining('£30,000.00 came with it, and any gain on that is not worked out') as string }] });
+      // The sale it was stands for it: £29,000 gained used all £10,000.
+      await add({ kind: 'manual_disposal', instrumentKey: FUND.isin, date: '2024-06-03', units: 100, proceedsGbp: 30_000 });
+      expect(view('2024/25')).toMatchObject({ complete: true, disposals: [{ gain: 29_000 }] });
+      expect(view()).toMatchObject({ complete: true, summary: { lossesBroughtForward: 0, taxable: 7_000 } });
+      // In this year it leaves this year's own figures open.
+      await deals(deal('broker', '2023-05-01', 'buy', 100, 1_000, FUND), redeemed('2025-06-03'));
+      expect(view()).toMatchObject({ complete: false, problems: [{ code: 'corporate-action', effect: 'unknown' }] });
+    });
+
+    it('a takeover with money its record leaves out is to check, and one with no money in the year it was', async () => {
+      const row = (date: string, cash: number): Transaction => ({ ...deal('broker', date, 'sell', 100, cash), type: 'Merger', trade: { side: 'corporate_action', units: 100, ...WIDGETS } });
+      await lost();
+      await deals(deal('broker', '2023-05-01', 'buy', 100, 1_000), row('2024-06-03', 0));
+      expect(view('2024/25')).toMatchObject({ complete: false, problems: [{ code: 'corporate-action', effect: 'check' }] });
+      expect(view().losses.check).toContain('The gains of 2024/25 are still to check');
+      const takeover = { kind: 'share_exchange', instrumentKey: WIDGETS.isin, date: '2024-06-03', newInstrumentKey: FUND.isin, newIsin: FUND.isin, newName: FUND.name, units: 50 } as const;
+      const given = await add(takeover);
+      expect([view('2024/25').complete, view().complete]).toEqual([true, true]);
+      await deals(row('2024-06-04', 8_000));
+      expect(view('2024/25')).toMatchObject({ complete: false, problems: [{ code: 'corporate-action', effect: 'check', text: expect.stringContaining('the record you gave of it has no money in it. £8,000.00 came with it') as string }] });
+      await call('DELETE', `/cgt/adjustments/${given.id}`);
+      await add({ ...takeover, newValueGbp: 1_000, cashGbp: 8_000 });
+      expect(view('2024/25').complete).toBe(true);
+    });
+
+    it('a platform’s figure that is only compared, with no exchange rate, takes nothing away', async () => {
+      await lost();
+      await deals(deal('broker', '2024-05-01', 'buy', 100, 1_000, FUND), deal('broker', '2024-05-01', 'sell', 100, 2_000, FUND));
+      await store.addFigures([fig('capital_gain', 900_000, { taxYear: '2024/25', currency: 'JPY', accountId: 'broker' })], 'test');
+      await gained();
+      expect(view().summary).toMatchObject({ lossesBroughtForward: 10_000, lossesUsed: 7_000 });
+    });
+
+    it('crypto or anything else sold this year leaves what it uses to check', async () => {
+      await lost();
+      await gained();
+      await answerAll();
+      expect([view().complete, box('45')!.state]).toEqual([true, 'records']);
+      await put('q:capital-gains', true);
+      expect(view()).toMatchObject({ complete: false, problems: [{ effect: 'unknown', text: expect.stringContaining('You said on your 2025/26 return') as string }] });
+      expect([box('45'), box('47')].map((b) => b!.state)).toEqual(['check', 'check']);
+      await put('q:capital-gains', false);
+      await store.setAccounts([...store.accounts, acct('coins', 'crypto', { name: 'Example Coins' })]);
+      await deals(deal('coins', '2025-06-03', 'sell', 1, 30_000, { name: 'Example Coin' }));
+      expect(view()).toMatchObject({ complete: false, problems: [{ text: expect.stringContaining('You sold crypto in 2025/26 on Example Coins') as string }] });
+      expect(box('45')!.state).toBe('check');
+    });
+
+    it('a sale with no units and no money is a sale', async () => {
+      await deals(deal('broker', '2024-05-01', 'buy', 100, 1_000), deal('broker', '2025-06-03', 'sell', 1, 0, WIDGETS, { trade: { side: 'sell', ...WIDGETS } }));
+      expect(view()).toMatchObject({ complete: false, problems: [{ code: 'unread-trade', effect: 'unknown' }] });
+    });
+
+    it('a year with only sales that say nothing takes your totals on its own return', async () => {
+      await deals(unread('2025-06-03', 30_000));
+      await answerAll();
+      expect(ret().readiness.blockers.map((b) => b.key)).toEqual(['q:capital-gains', 'cgt-rates']);
+      await put('SA108:26', 2_000);
+      await put('SA108:27', 0);
+      expect(box('26')).toMatchObject({ value: 2_000, state: 'yours' });
+      expect(ret().readiness.ready).toBe(true);
     });
 
     it('a loss worked out in a year with a sale that is not is not counted either', async () => {

@@ -77,7 +77,9 @@ export interface RecordForm {
 export type RecordDraft = Pick<RecordForm, 'kind'> & Partial<RecordForm>;
 /** The same for a day's exchange rate, which is kept with the published ones and not in cgt.json. */
 export type RateDraft = { kind: 'exchange_rate' } & Partial<Pick<RateForm, 'currency' | 'date'>>;
-export type Draft = RecordDraft | RateDraft;
+/** A year's gains and losses as totals, as they are on its return. */
+export type YearGainsDraft = { kind: 'year_gains'; taxYear: string; gains?: number; losses?: number };
+export type Draft = RecordDraft | RateDraft | YearGainsDraft;
 
 /** An empty form with what is known filled in: the only account there is, when there is one. */
 export function startForm(draft: RecordDraft, holdings: CgtAdjustmentsResponse['holdings'], accounts: readonly Pick<Account, 'id'>[]): RecordForm {

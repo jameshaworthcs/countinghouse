@@ -3700,7 +3700,9 @@ export interface CgtResponse {
    * summary and in the tax. Boxes 45 and 47 are then null where that would change them. `check` says so, and what
    * else earlier losses rest on.
    */
-  losses: { broughtForward: CgtLossView[]; carriedForward: CgtLossView[]; check?: string };
+  losses: { broughtForward: CgtLossView[]; carriedForward: CgtLossView[]; check?: string; /** The earlier years whose gains and losses, given as totals, would settle it. */ years?: string[] };
+  /** The year's gains and losses as you gave them on its return: later years go by them, and not the figures here. */
+  given?: { gains?: number; losses?: number };
   /** Whether a return must have them (TMA 1970 s8C): gains before losses, and total proceeds. */
   reporting: { gainsOverExemptAmount: boolean; proceedsOverLimit: boolean };
   /** SA108's boxes from your records, before any figure of your own. */

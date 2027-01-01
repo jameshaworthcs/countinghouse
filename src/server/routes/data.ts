@@ -1459,10 +1459,12 @@ export function dataRoutes(ctx: AppContext): Hono {
       }),
     );
     const view = taxReturn(store, body.taxYear);
-    if (!view) throw new StoreError(`There are no forms for ${body.taxYear} here.`, 400);
-    const boxes = view.pages.flatMap((p) => p.boxes);
+    // A year's gains and losses say how much of earlier losses it used, so they can be given for one with no forms here, or no such page.
+    const gainsTotal = body.key === 'SA108:26' || body.key === 'SA108:27';
+    if (!view && !gainsTotal) throw new StoreError(`There are no forms for ${body.taxYear} here.`, 400);
+    const boxes = view?.pages.flatMap((p) => p.boxes) ?? [];
     const target = boxes.find((b) => b.key === body.key);
-    const question = view.questions.find((q) => q.key === body.key);
+    const question = view?.questions.find((q) => q.key === body.key);
     if (!body.clear) {
       if (body.value === undefined) throw new StoreError('Give a value, or clear the entry.', 400);
       if (question) {
@@ -1486,6 +1488,8 @@ export function dataRoutes(ctx: AppContext): Hono {
           (target.kind === 'date' && typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) ||
           (target.kind === 'text' && typeof v === 'string' && v.trim().length > 0);
         if (!ok) throw new StoreError(`Not a value box ${target.box} takes (${target.kind}).`, 400);
+      } else if (gainsTotal) {
+        if (body.value !== null && (typeof body.value !== 'number' || !isMoney(body.value) || body.value < 0)) throw new StoreError('An amount in pounds, or none.', 400);
       } else throw new StoreError(`No box or question ${body.key} on the ${body.taxYear} return.`, 400);
     }
     const id = body.taxYear.replace('/', '-');

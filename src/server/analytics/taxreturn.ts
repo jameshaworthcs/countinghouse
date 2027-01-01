@@ -21,7 +21,7 @@ import { childBenefitWeeks, codingOutLimit, formTaxYear, parseTaxYear, saDeadlin
 import type { Store } from '../store';
 import { allowances, dividendsOf, interestBox, interestOf, pensionTotals, reliefAtSource, unplacedText } from './allowances';
 import type { BalanceEngine } from './balances';
-import { cgtLossBoxes, cgtYear, disposalTraces, MISSING_SALE_PROBLEMS, PLATFORM_GAINS, platformGains, PROCEEDS_PROBLEMS } from './cgt';
+import { cgtLossBoxes, cgtYear, disposalTraces, MISSING_SALE_PROBLEMS, PLATFORM_GAINS, platformGains, PROCEEDS_PROBLEMS, soldApart } from './cgt';
 import { countryCode, countryShown, dividendBoxes, foreignDividends, given, TREATY_RATE_CHOICES, treatyLimit, treatyRate, treatyRateKey, treatyShare } from './foreign-dividends';
 import { figureAccount, myFigureGbp, myRowPounds, mySumFiguresGbp, mySumGbp, rowPounds, sumFiguresGbp, sumGbp, unconverted } from './fx';
 import { childBenefitOf } from './child-benefit';
@@ -566,7 +566,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   // Each thing the working lacks is said once, on the box of the gains it stops: yours there settles it.
   const cgOpenProblems = entry('SA108:26') ? [] : lacking;
   const mustReport = gainsRec > params.cgtAnnualExemptAmount || allProceeds > reportProceeds || (lossesRec > gainsRec && lossesRec > 0);
-  if (gainsUnknown && !cg.disposals.length && !entry('SA108:26')) blockers.push({ key: 'q:capital-gains', kind: 'missing', text: `The gains or losses on ${raised} of sales: not in your records (a platform’s realised gains report gives them)` });
+  if (gainsUnknown && !cg.disposals.length && !entry('SA108:26')) blockers.push({ key: 'q:capital-gains', kind: 'missing', text: `The gains or losses on ${raised} of sales: not in your records (a platform’s realised gains report gives them, for SA108 boxes 26 and 27)` });
   for (const p of cgOpenProblems) blockers.push({ key: 'SA108:26', kind: p.effect === 'unknown' ? 'missing' : 'check', text: p.text });
   const cgQ = ask(Q.capitalGains, 'Did you sell or give away shares, funds, crypto or other assets outside ISAs and pensions (apart from those in your records)?', {
     coverage: 'figures',
@@ -575,11 +575,11 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   });
   let gains: TaxCalcInput['gains'] | undefined;
   // The year's totals with your own figures in their boxes, while that page is open for them.
-  const cgShown = cgLeft || lacking.length > 0;
+  const cgShown = cgLeft || lacking.length > 0 || gainsUnknown;
   const final = (key: string, records: number) => (cgShown && entry(key) ? num(answer(key)) : records);
   const [raisedV, gainsV, lossesV] = [typeof answer('SA108:24') === 'number' ? final('SA108:24', allProceeds) : allProceeds, final('SA108:26', gainsRec), final('SA108:27', lossesRec)];
   const cgNeeded = mustReport || isYes(cgQ) || raisedV > reportProceeds || gainsV > params.cgtAnnualExemptAmount || lossesV > gainsV;
-  if (gainsFig.length || worked || lacking.length || isYes(cgQ) || cgLeft) {
+  if (gainsFig.length || worked || lacking.length || isYes(cgQ) || cgLeft || gainsUnknown) {
     gains = { gains: fromMinor(floorPounds(toMinor(gainsRec))), losses: fromMinor(ceilPounds(toMinor(lossesRec))) };
     // Not needed, its boxes are only there for what you can say in pounds: nothing else in them is missing.
     if (cgNeeded || cgShown) {
@@ -640,16 +640,20 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       // Losses of earlier years, by the gains and losses the boxes above hold, in whole pounds as they are entered.
       const [gainPounds, lossPounds] = [floorPounds(toMinor(g)), ceilPounds(toMinor(l))];
       const past = cgtLossBoxes(store, ty, gainPounds, lossPounds, now);
+      // What this year uses of them rests on its own gains and losses: known by its sales, or given by you.
+      const ownDoubt = past.broughtForwardMinor && !(entry('SA108:26') && entry('SA108:27')) ? [...new Set([...cg.problems, ...soldApart(store, cg)].map((p) => p.text))].join(' ') || undefined : undefined;
       const hasPast = past.broughtForwardMinor > 0 || Boolean(past.check);
-      const bf = num(box(sa108, '45', { ...(hasPast ? { records: past.usedKnown ? fromMinor(past.usedMinor) : null, check: both(past.check, past.broughtForwardMinor ? wrong() : undefined) } : {}), editable: true, basis: 'Losses from earlier years you reported that this year uses: only down to the annual exempt amount (the working below says how much can be)', trace: past.sources }));
-      if (past.carriedMinor > 0 || hasPast) box(sa108, '47', { records: past.carriedKnown ? fromMinor(past.broughtForwardMinor - Math.min(past.broughtForwardMinor, toMinor(bf)) + Math.max(0, lossPounds - gainPounds)) : null, check: both(past.check, past.broughtForwardMinor || lossPounds > gainPounds ? wrong() : undefined), editable: true, basis: 'Losses of earlier years left after box 45, and this year’s once they are more than its gains', trace: past.sources });
+      const box45 = num(box(sa108, '45', { ...(hasPast ? { records: past.usedKnown ? fromMinor(past.usedMinor) : null, check: both(past.check, ownDoubt) } : {}), editable: true, basis: 'Losses from earlier years you reported that this year uses: only down to the annual exempt amount (the working below says how much can be)', trace: past.sources }));
+      // Empty because it is not known, it still counts for what is left whatever the earlier year came to.
+      const bf = past.usedKnown || entry('SA108:45') ? box45 : fromMinor(past.usedMinor);
+      if (past.carriedMinor > 0 || hasPast) box(sa108, '47', { records: past.carriedKnown ? fromMinor(past.broughtForwardMinor - Math.min(past.broughtForwardMinor, toMinor(bf)) + Math.max(0, lossPounds - gainPounds)) : null, check: both(past.check, ownDoubt ?? (lossPounds > gainPounds ? wrong() : undefined)), editable: true, basis: 'Losses of earlier years left after box 45, and this year’s once they are more than its gains', trace: past.sources });
       gains = { gains: fromMinor(gainPounds), losses: fromMinor(lossPounds), broughtForward: fromMinor(ceilPounds(toMinor(bf))) };
       pages.push(sa108);
       const allYours = ['23', '24', '25', '26', '27'].every((b) => entry(`SA108:${b}`));
       if (cgNeeded && (!byTrades || (isYes(cgQ) && !allYours))) blockers.push({ key: 'SA108', kind: 'not-covered', text: byTrades ? 'You sold other things that are not in your records: add each sale of shares to your capital gains records, or work out the rest yourself and give the totals in the boxes.' : 'The Capital Gains page needs your own computations (share matching, costs, exchange rates): Counting House fills in the totals from your platform’s figures but does not work them out.' });
     }
   }
-  if ((gainsUnknown || cgNeeded) && !byTrades) blockers.push({ key: 'cgt-rates', kind: 'not-covered', text: `Capital gains: only ordinary gains${params.cgtRates ? ` at ${percent(params.cgtRates.lower)} and ${percent(params.cgtRates.higher)}` : ''} are worked out here, not Business Asset Disposal Relief (${percent(params.badrRate)}), Investors’ Relief, carried interest or tax already paid on a property return.` });
+  if (((gainsUnknown && !(entry('SA108:26') && entry('SA108:27'))) || cgNeeded) && !byTrades) blockers.push({ key: 'cgt-rates', kind: 'not-covered', text: `Capital gains: only ordinary gains${params.cgtRates ? ` at ${percent(params.cgtRates.lower)} and ${percent(params.cgtRates.higher)}` : ''} are worked out here, not Business Asset Disposal Relief (${percent(params.badrRate)}), Investors’ Relief, carried interest or tax already paid on a property return.` });
   if (crypto) blockers.push({ key: 'crypto', kind: 'not-covered', text: 'Crypto disposals: Counting House does not work out their gains. They go in their own section of the Capital Gains page.' });
   // Income a fund kept adds to what its units cost, because it was taxed as yours: it goes on the return too.
   const kept = store.cgtAdjustments.flatMap((a) => ((a.kind === 'notional_distribution' || a.kind === 'excess_reportable_income') && inYear(a.date, ty) ? [a] : []));
