@@ -26,7 +26,7 @@ export function GivenGains({ v, onChange }: { v: CgtResponse; onChange: (d: Draf
   return (
     <Callout tone="neutral" title={`Your own totals for ${v.taxYear.label}`}>
       <p className="max-w-[75ch]">
-        You gave {said(gains)} for its gains and {said(losses)} for its losses, as on its return. Later years go by them when they work out the losses left. The figures below are from your records.
+        You gave {said(gains)} for its gains and {said(losses)} for its losses, as on its return. Later years go by them when they work out the losses left. The other figures on this page are from your records.
       </p>
       <Button size="sm" className="no-print mt-2" onClick={() => onChange({ kind: 'year_gains', taxYear: v.taxYear.label, ...v.given })}>
         Change or take away

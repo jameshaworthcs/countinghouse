@@ -102,7 +102,8 @@ export function actionsFor(p: CgtProblemView, v: Working, accounts: readonly Nam
     case 'split-not-recorded':
       return [split, { label: 'Import history', to: '/import' }];
     case 'unread-trade':
-      return [IMPORT];
+      // Crypto, or what is not in your records: no statement would have its gain worked out here.
+      return p.text.includes('They share the exempt amount') ? [] : [IMPORT];
     case 'platform-differs':
       return [{ label: 'See the platform’s figures', to: '/settings#tax-documents' }];
     case 'units-mismatch':
