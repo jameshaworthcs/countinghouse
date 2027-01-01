@@ -581,6 +581,18 @@ describe('what you give', () => {
         expect(view('2024/25')).toMatchObject({ complete: true, disposals: [{ gain: 29_000 }] });
       });
 
+      it('in another currency are settled by about as much, as your rate may be another', async () => {
+        await store.appendRecords('research', [usdRates([['2024-06-03', 0.8]])], 'test');
+        await held();
+        await deals({ ...change('Redemption', '2024-06-03', 10_000), currency: 'USD' });
+        const other = await sale(7_500);
+        expect(view('2024/25')).toMatchObject({ complete: false, problems: [{ code: 'corporate-action' }] });
+        await call('DELETE', `/cgt/adjustments/${other.id}`);
+        await sale(7_900);
+        expect(view('2024/25').problems).toEqual([]);
+        expect(view('2024/25')).toMatchObject({ complete: true, disposals: [{ gain: 6_900 }] });
+      });
+
       it('for nothing are to check, until you record the sale or what it was', async () => {
         await lost();
         await held();
@@ -669,6 +681,11 @@ describe('what you give', () => {
       await deals(deal('broker', '2024-05-01', 'buy', 100, 9_000, FUND), deal('broker', '2024-06-01', 'sell', 100, 1_000, FUND), unread('2024-06-03', 30_000));
       await gained();
       expect(view()).toMatchObject({ ...notKnown, losses: { check: expect.stringContaining('£8,000.00 of earlier years’ losses may be left') as string } });
+      // That it used none from before says nothing of its own. The loss it made, as you told HMRC, does.
+      expect((await call('PUT', '/self-assessment/entry', { taxYear: '2024/25', key: 'SA108:45', value: 0 })).status).toBe(200);
+      expect(view()).toMatchObject(notKnown);
+      await add({ kind: 'prior_loss', taxYear: '2024/25', amountGbp: 2_500 });
+      expect(view()).toMatchObject({ complete: true, summary: { lossesBroughtForward: 2_500 } });
     });
 
     it('over any five years, counts no more than is left whatever the sales not known came to', async () => {

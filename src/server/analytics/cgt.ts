@@ -585,6 +585,12 @@ function givenChanges(store: Store, shares: Shares) {
   return { reorganisations, circular, reorganised, partner };
 }
 
+/** Your share of what a row's money came to in pounds, at its own currency's rate for the day; null with no rate. */
+function raised(store: Store, { t, account, date }: Pick<UnreadRow, 't' | 'account' | 'date'>): number | null {
+  const { rate } = rateOf(fxBookOf(store), t.currency, date, {});
+  return rate === null ? null : applyShareMinor(atRate(toMinor(t.amount), rate), account);
+}
+
 /**
  * A platform's rows of a change to a holding whose money a record of yours has: your own sale, capital paid back, or what came with
  * a takeover, within 7 days and for as much, to the pound. Each record's money is one row's, or all of a few together
@@ -595,7 +601,8 @@ function settledMoney(store: Store, shares: Shares, rows: readonly Row[]): Reado
   const left = rows.flatMap((r) => {
     if (r.trade.side !== 'corporate_action' || r.t.amount < 0) return [];
     // With no rate it is no known amount in pounds, and is no record's.
-    return unconverted(store, [r.t]).length ? [] : [{ id: r.t.id, key: shares.of(codesOf(r.trade)).key, date: r.date, minor: mySumGbp(store, [r.t]) }];
+    const minor = raised(store, r);
+    return minor === null ? [] : [{ id: r.t.id, key: shares.of(codesOf(r.trade)).key, date: r.date, minor, rated: r.t.currency !== 'GBP' }];
   });
   const records = store.cgtAdjustments.flatMap((a) => {
     const key = a.kind === 'prior_loss' ? '' : shares.ofRecord(a).key;
@@ -605,15 +612,16 @@ function settledMoney(store: Store, shares: Shares, rows: readonly Row[]): Reado
   });
   type Money = (typeof left)[number];
   const near = (x: Money, r: (typeof records)[number]) => !settled.has(x.id) && r.keys.includes(x.key) && Math.abs(diffDays(x.date, r.date)) <= SPLIT_DAYS;
-  const same = (r: (typeof records)[number], minor: number) => r.amounts.some((a) => (minor === 0 ? a === 0 : Math.abs(a - minor) <= PLATFORM_AGREES_MINOR));
+  /** For as much, to the pound; or to 2% of money in another currency, as your rate for it may not be the one here. */
+  const same = (r: (typeof records)[number], minor: number, rated: boolean) => r.amounts.some((a) => (minor === 0 ? a === 0 : Math.abs(a - minor) <= Math.max(PLATFORM_AGREES_MINOR, rated ? minor * 0.02 : 0)));
   const unused = records.filter((r) => {
-    const one = left.filter((x) => near(x, r) && same(r, x.minor)).sort((a, b) => Math.abs(diffDays(a.date, r.date)) - Math.abs(diffDays(b.date, r.date)))[0];
+    const one = left.filter((x) => near(x, r) && same(r, x.minor, x.rated)).sort((a, b) => Math.abs(diffDays(a.date, r.date)) - Math.abs(diffDays(b.date, r.date)))[0];
     if (one) settled.add(one.id);
     return !one;
   });
   for (const r of unused) {
     const all = left.filter((x) => near(x, r) && x.minor > 0);
-    if (all.length > 1 && same(r, all.reduce((n, x) => n + x.minor, 0))) for (const x of all) settled.add(x.id);
+    if (all.length > 1 && same(r, all.reduce((n, x) => n + x.minor, 0), all.some((x) => x.rated))) for (const x of all) settled.add(x.id);
   }
   return settled;
 }
@@ -1016,7 +1024,7 @@ export function cgtYear(store: Store, ty: TaxYear, now: ISODate = today()): CgtY
     basis: !disposals.length ? (platform.length ? 'platform' : 'none') : !problems.length ? 'trades' : platform.length && standsFor.size === disposals.length ? 'platform' : 'part',
     disposals,
     unreadSales: unreadSales.map((u) => u.t),
-    unknownMinor: unconverted(store, unreadSales.map((u) => u.t), platform).length ? null : disposals.filter((x) => x.d.gainMinor === null && !standsFor.has(x)).reduce<number | null>((s, x) => (s === null || x.d.grossMinor === null ? null : s + x.d.grossMinor), mySumGbp(store, unreadSales.filter((u) => !counted.has(u.account.id)).map((u) => u.t))),
+    unknownMinor: unconverted(store, [], platform).length ? null : [...disposals.filter((x) => x.d.gainMinor === null && !standsFor.has(x)).map((x) => x.d.grossMinor), ...unreadSales.filter((u) => !counted.has(u.account.id)).map((u) => raised(store, u))].reduce<number | null>((s, x) => (s === null || x === null ? null : s + x), 0),
     // All of one share sold on one day is one disposal, a sale you gave with its own cost among them (TCGA 1992 s105(1)(a)).
     count: new Set(disposals.filter((x) => !x.exempt).map(disposalKey)).size + new Set(unreadSales.map((u) => `${u.date}|${u.t.description.replace(/^.*·\s*/, '')}`)).size,
     grossMinor,
@@ -1121,14 +1129,14 @@ export function cgtLosses(store: Store, ty: TaxYear, now: ISODate = today()): Cg
     const past = y.ty.startYear < ty.startYear;
     const netMinor = (gains ?? y.gainsMinor) - (losses ?? y.lossesMinor);
     const exemptAmountMinor = toMinor(cgtRules(y.ty).annualExemptAmount);
-    // What you say it used (box 45) is that, whatever it was for. Nor is there a question of a year you gave a loss
-    // for: one that lost used none from before. But not one whose own sales come to a gain that needed some.
+    // What you say it used (box 45) is that, whatever it was for; the loss it made can still be in doubt. Neither is for
+    // a year you gave a loss for: one that lost used none from before. But not one whose own sales come to a gain that needed some.
     const usedMinor = past ? given('SA108:45') : undefined;
     const lost = stated.some((x) => x.startYear === y.ty.startYear);
     // Both its gains and its losses, as on its return, settle its shares. What is sold apart goes in other boxes.
     const own = gains !== undefined && losses !== undefined ? 0 : y.unknownMinor;
     const apart = soldApart(store, y).mostMinor;
-    const moreMinor = !past || usedMinor !== undefined || lost ? 0 : own === null || apart === null ? null : own + apart;
+    const moreMinor = !past || lost ? 0 : own === null || apart === null ? null : own + apart;
     return {
       startYear: y.ty.startYear,
       label: y.ty.label,
@@ -1191,7 +1199,7 @@ export function cgtLossBoxes(store: Store, ty: TaxYear, gainsMinor: number, loss
   const only = year.broughtForward.filter((l) => l.basis === 'worked-out');
   const gbp = (minor: number) => formatMoney(fromMinor(minor));
   const check = [
-    ...(unknown.length ? [`${gbp(mostMinor)} of earlier years’ losses may be left, but the gains or losses of ${unknown.join(' and ')} are not all worked out, so how much of them went then is not known. ${available ? `Only ${gbp(available)} is counted here` : 'None is counted here'}. Settle ${unknown.length === 1 ? 'that year’s' : 'those years’'} sales, or say how much of them ${unknown.length === 1 ? 'it' : 'each'} used (SA108 box 45).`] : []),
+    ...(unknown.length ? [`${gbp(mostMinor)} of earlier years’ losses may be left, but the gains or losses of ${unknown.join(' and ')} are not all worked out, so how much of them went then is not known. ${available ? `Only ${gbp(available)} is counted here` : 'None is counted here'}. Settle ${unknown.length === 1 ? 'that year’s' : 'those years’'} sales, say how much of them ${unknown.length === 1 ? 'it' : 'each'} used (SA108 box 45), or add any loss of ${unknown.length === 1 ? 'its' : 'their'} own.`] : []),
     ...(only.length ? [`${only.map((l) => `${gbp(l.minor)} of losses in ${makeTaxYear(l.startYear).label}`).join(' and ')} are from your records alone. A loss counts only once HMRC has been told of it, within 4 years of the end of its tax year (TCGA 1992 s16(2A)): if you did, add it as a loss of that year.`] : []),
     ...(unsure.length ? [`The gains of ${unsure.join(' and ')} are still to check, so more or less of the losses before may be left.`] : []),
   ].join(' ');
