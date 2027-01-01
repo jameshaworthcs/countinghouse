@@ -56,8 +56,8 @@ function Problem({ title, text, unknown, actions, onAdd, onRecords }: { title: s
 
 export function Checks({ v, accounts, onAdd, onRecords }: { v: CgtResponse; accounts: readonly Account[]; onAdd: (d: Draft) => void; onRecords: () => void }) {
   const [all, setAll] = useState(false);
-  // What earlier years' losses rest on is on their own boxes, and in none of the year's problems.
-  const losses = v.boxes.find((b) => b.box === '45')?.check;
+  // What earlier years' losses rest on is in none of the year's problems.
+  const losses = v.losses.check;
   const problems: CgtProblemView[] = [...v.problems].sort((a, b) => Number(b.effect === 'unknown') - Number(a.effect === 'unknown'));
   const count = problems.length + (losses ? 1 : 0);
   if (!count) {
@@ -84,7 +84,7 @@ export function Checks({ v, accounts, onAdd, onRecords }: { v: CgtResponse; acco
       padded={false}
     >
       <ul className="divide-y divide-line border-t border-line">
-        {losses && <Problem title="Losses from earlier years" text={losses} unknown={false} actions={[{ label: 'Add a loss you told HMRC of', add: { kind: 'prior_loss' } }]} onAdd={onAdd} onRecords={onRecords} />}
+        {losses && <Problem title="Losses from earlier years" text={losses} unknown={v.boxes.some((b) => (b.box === '45' || b.box === '47') && b.value === null)} actions={[{ label: 'Add a loss you told HMRC of', add: { kind: 'prior_loss' } }]} onAdd={onAdd} onRecords={onRecords} />}
         {shown.map((p) => (
           <Problem key={`${p.code}|${p.text}`} title={PROBLEM_TITLES[p.code]} text={p.text} unknown={p.effect === 'unknown'} actions={actionsFor(p, v, accounts)} onAdd={onAdd} onRecords={onRecords} />
         ))}

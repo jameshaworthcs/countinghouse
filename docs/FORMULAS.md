@@ -2766,7 +2766,9 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   sales (`cgt.json`) or give all five boxes yourself.
 
   Box 45 is the losses brought forward that bring boxes 26 and 27 down to the exempt amount, and box 47 what is left of
-  them with this year's own; to check while any rests on your records alone, as HMRC counts only losses it was told of.
+  them with this year's own; to check while any rests on your records alone, as HMRC counts only losses it was told of, or
+  while this year's gains or an earlier year's are. With an earlier year's gains not known, each is empty unless they make no
+  difference to it (§24, "A year").
   Each box carries the disposals behind it, with the shares each was matched with, their cost and the rates used. Your own
   figure stands over any of them. When you gave income a fund kept (`cgt.json`), a question asks whether it is in the
   income boxes: it adds to the cost only because it is taxed as income.
@@ -4971,9 +4973,20 @@ out (`skippedCopies`). It is a note, not a check: the figures and what is left t
 - 2024/25: what comes off goes against gains from 30 October first (24% against 20%), and the band to gains before it first (it saves 10
   points there and 6 after): the least tax there is, checked against every other split. Box 51 = that less the same taxable gains at the first rates.
 - Losses carry year to year (`carryLosses`): what you gave for a year stands for what its trades show, and is used first.
-  Include years with only a platform statement or a figure entered on SA108, even without recorded trades.
-  Entries in boxes 26 and 27 take precedence over the corresponding gains and losses from records.
+  Every year from the first loss, sale, statement or return is looked at, one with nothing recorded too.
+  Entries in boxes 26 and 27 take precedence over the corresponding gains and losses from records, and a nil there is none.
   A loss worked out from these figures still needs confirmation that HMRC was told of it.
+- **An earlier year with a sale whose gain is not known** may have used all of the losses before it, or none (`cgtLosses`). That is
+  a sale not worked out that no platform's figure stands for, a platform's figure with no exchange rate, crypto sold, or a Yes to having
+  sold something else; your own box 26 for that year settles it. Losses are then carried twice: with that year using all there
+  were (`B`), and with it using none (`B′`).
+  - Only `B` is counted, in the tax too. Box 45 is empty and to check when `min(B, need) ≠ min(B′, need)`, with
+    `need = max(0, net − A)`, and box 47 when `B ≠ B′`.
+  - £10,000 lost in 2023/24; £30,000 sold in 2024/25 with nothing to say of what; £10,000 gained in 2025/26. `B = 0`, `B′ = £10,000`,
+    `need = £7,000`: none is counted, the tax is on £7,000, and both boxes are empty.
+  - It is said only where losses were there for it to use, or its own records show one, and some could still be left. That it may have
+    made a loss its records do not show is not: HMRC counts only a loss it was told of.
+- An earlier year only to check (a day with no records, a platform's own figure) goes by its figures, and the losses after it are to check.
 
 The return's own tax (§20) is on the boxes in whole pounds, gains down and losses up, so it can be a little under this.
 

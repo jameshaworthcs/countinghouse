@@ -412,7 +412,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
     if (netMinor > exempt) {
       // Losses of earlier years bring them down to the exempt amount: then there is no tax to tell HMRC of by itself.
       const due = netMinor - past.usedMinor > exempt;
-      mayNeedToFile.push({ reason: `Capital gains over ${allowance} annual exempt amount`, detail: `${said} this tax year.${past.usedMinor ? ` ${formatMoney(fromMinor(past.usedMinor))} of earlier years’ losses ${due ? 'come off them' : 'bring them down to it'}.` : ''} They go on the Capital Gains pages of a Self Assessment return${due ? ', with tax to pay' : ''}.`, requiresNotice: due });
+      mayNeedToFile.push({ reason: `Capital gains over ${allowance} annual exempt amount`, detail: `${said} this tax year.${past.usedMinor ? ` ${formatMoney(fromMinor(past.usedMinor))} of earlier years’ losses ${due ? 'come off them' : 'bring them down to it'}.` : ''} They go on the Capital Gains pages of a Self Assessment return${due ? (past.usedKnown ? ', with tax to pay' : ', and there may be tax to pay: how much of earlier years’ losses is left is not known') : ''}.`, requiresNotice: due });
     } else if (cg.gainsMinor > exempt) {
       mayNeedToFile.push({ reason: `Capital gains over ${allowance} before losses (must report if registered for Self Assessment)`, detail: `${said} this tax year. The losses bring them within the annual exempt amount, so there is no tax to pay, but a return must have them.`, requiresNotice: false });
     }

@@ -4684,3 +4684,15 @@ again days later showed no s455 tax.
 - **Only a journal says that a credit was income.** A dividend, or pay after its PAYE, put to the loan in one is left out of the rule. Cash paid out
   and back in is not, even on the same day (CTM61642).
 - **Arrangements to borrow again (s464ZA(3)) are a warning, never a figure.** The books cannot show them.
+
+## 2027-01-01: A loss an unreadable year may have used is not counted
+
+A year whose only sale said nothing of what was sold was passed over when losses were carried forward. £10,000 lost before it
+could then be used in full after it, with the working marked complete.
+
+- **Every year from the first is looked at**, not only those with a sale that can be read. A list of the kinds of year that matter
+  was how this one was missed.
+- **Only what is left whatever that year came to is counted.** Showing the whole loss with a warning was the other way, as for other
+  figures to check, but it gives less tax than may be due. The boxes for the return are empty, not £0: neither is known.
+- **A year only to check still goes by its figures**, with a warning on the years after it. Taking its losses away for a few
+  days without records would be wrong far more often than right.

@@ -641,8 +641,8 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       const [gainPounds, lossPounds] = [floorPounds(toMinor(g)), ceilPounds(toMinor(l))];
       const past = cgtLossBoxes(store, ty, gainPounds, lossPounds, now);
       const hasPast = past.broughtForwardMinor > 0 || Boolean(past.check);
-      const bf = num(box(sa108, '45', { ...(hasPast ? { records: fromMinor(past.usedMinor), check: past.check } : {}), editable: true, basis: 'Losses from earlier years you reported that this year uses: only down to the annual exempt amount (the working below says how much can be)', trace: past.sources }));
-      if (past.carriedMinor > 0 || hasPast) box(sa108, '47', { records: fromMinor(past.broughtForwardMinor - Math.min(past.broughtForwardMinor, toMinor(bf)) + Math.max(0, lossPounds - gainPounds)), check: both(past.check, lossPounds > gainPounds ? wrong() : undefined), editable: true, basis: 'Losses of earlier years left after box 45, and this year’s once they are more than its gains', trace: past.sources });
+      const bf = num(box(sa108, '45', { ...(hasPast ? { records: past.usedKnown ? fromMinor(past.usedMinor) : null, check: both(past.check, past.broughtForwardMinor ? wrong() : undefined) } : {}), editable: true, basis: 'Losses from earlier years you reported that this year uses: only down to the annual exempt amount (the working below says how much can be)', trace: past.sources }));
+      if (past.carriedMinor > 0 || hasPast) box(sa108, '47', { records: past.carriedKnown ? fromMinor(past.broughtForwardMinor - Math.min(past.broughtForwardMinor, toMinor(bf)) + Math.max(0, lossPounds - gainPounds)) : null, check: both(past.check, past.broughtForwardMinor || lossPounds > gainPounds ? wrong() : undefined), editable: true, basis: 'Losses of earlier years left after box 45, and this year’s once they are more than its gains', trace: past.sources });
       gains = { gains: fromMinor(gainPounds), losses: fromMinor(lossPounds), broughtForward: fromMinor(ceilPounds(toMinor(bf))) };
       pages.push(sa108);
       const allYours = ['23', '24', '25', '26', '27'].every((b) => entry(`SA108:${b}`));
