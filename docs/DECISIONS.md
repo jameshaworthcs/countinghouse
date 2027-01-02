@@ -4723,3 +4723,27 @@ company then cancelled out, and £5,000 of a repayment was left out of s464ZA th
   mistake back in by two steps: PAYE you paid, put to net wages with your pay and paid to the loan from there, was £0 of tax and not £1,687.50.
   Working out from the days which pay each payment was of was tried, and a payment in the books before its payroll broke it. So with anyone else's pay there
   too, the likely figure is used and marked to check, as the owner chose (2 January 2027): mixed records are marked, not worked out every way.
+
+## 2027-01-01: The rule on borrowing again follows the Act's words, then HMRC's order
+
+The £5,000 test of s464ZA(1) added back what earlier 30 days had matched, and a repayment already matched could go on to a later year's
+loan. Both made the answer steadier, and neither is what the Act says. This replaces those two choices of 31 December.
+
+- **Each operation works on what the ones before it left**, for the £5,000 as for the match. Subsection (1) tests the "qualifying
+  amount" and the "available amount", and (4) and (5) define them as what no "previous operation" has used. Read as enacted in Finance Act
+  2013 Schedule 30 (s464C), which s464ZA repeats; HMRC's CTM61625 and CTM61640 say the same.
+- **The earliest 30 days first, as HMRC's manual says** (CTM61630). Of the 30 days that hold that first match, the one that matches the most is
+  taken. Stopping at the one that ends with the first new loan was tried: £10,000 repaid with £6,000 borrowed 5 and 20 days later
+  then matched £6,000, though one 30 days holds all of it, and £1 borrowed on another day changed the tax by £1,687.33. HMRC's
+  words can be read as that, so the page gives its figure as another way.
+- **The order, and which loans' repayments go first, are the Act's gap, not ours to close, so the page says what they change**: the lowest and highest s455 tax
+  the period could have by the ways tried. It never says that they are all: a repayment can be split between loans in any shares, so there is no end of them.
+  The most tax was the other choice for the figure. But what one period is charged less another can be charged more, so there is no safe side.
+- **Loans of several periods are added together** for the £5,000, those repaid and the new ones, as HMRC's "repayments totalling £5,000 or more" does
+  (CTM61630). The Act has the new loans made in "an accounting period subsequent to that" of the others, which could be read as each period alone, so the
+  page gives that too.
+- **What is left of a repayment stays on the loans it paid, and a later one goes to the oldest loan then owed.** HMRC's examples in CTM61630 and
+  CTM61640 come out so. The Act is silent, and the page says so wherever the rule reaches.
+- **A new loan repaid soon after** is matched when some 30 days hold it and the first repayment without its own. HMRC gives no example, and taking
+  only 30 days that begin or end on a repayment would leave it out. The page says so apart, as the Act's "any period" is against it.
+- **More borrowed can now mean less matched**, when it uses up part of a repayment and leaves under £5,000. That is the Act's own limit.

@@ -4308,25 +4308,51 @@ months are up. So £2,000 lent on 1 June 2024 (2024/25: 33.75%) is £675, and £
 *Repaying and borrowing again* (s464ZA(1), before 30 October 2024 s464C; `matchLoans`,
 participator-loans.ts; HMRC's CTM61630 and CTM61640), for repayments from 20 March 2013:
 
-- Take each 30 days, both ends counted, that ends or begins on the day of a loan or a repayment, the earliest
-  first, and from the earliest again after each match. The law says "any period of 30 days". *R* is what
-  repayments in them paid of loans made in periods before *P*, and *N* the loans made in them in *P* or
-  later, for each period *P* a loan in them was made in. When *R* ≥ £5,000 and *N* ≥ £5,000, min(*R*, *N*)
-  of the repayments are of the new loans, the earliest first, whichever came first.
-  *R* and *N* are all there is in the 30 days, with what other 30 days that overlap them matched already; only
-  what is left is then matched, so nothing is twice. The newest *P* goes first, with what paid the oldest
-  loans first, and a repayment matched with one period's loan can go on to a later period's. So the order the
-  30 days are taken in settles nothing, nor does £1 borrowed between two larger loans.
+- In any 30 days, both ends counted: *R* is what repayments in them paid of loans made in periods before *P*, and *N* the
+  loans made in them in *P* or later, for a period *P* that a loan in them was made in. When *R* ≥ £5,000 and *N* ≥ £5,000,
+  min(*R*, *N*) of the repayments are of the new loans, whichever came first: the oldest loans' repayments go first, the
+  earliest of them first, to the earliest new loans.
+- **Each such match is one operation, and the next works on what it left** (s464ZA(4) and (5)): an amount of a repayment or of a
+  loan that one has used is in no later *R* or *N*. So £4,000 left of a repayment is under £5,000, and is matched no more.
+- **The Act gives no order to take the 30 days in.** HMRC's is used: the earliest it applies in first (CTM61630), and from the
+  earliest again after each. Many 30 days hold the first repayment and loan it would match. Of those, the one that matches the
+  most, that loan among it, is taken, since "any period of 30 days" will do.
+- **Where the law leaves the tax open, the period says so** (`otherReadings`). Every order is tried of every 30 days, of the repayments in them and of the
+  new loans, as the Act gives none: up to 2,000 ways or some 17,000 loans and repayments looked at in each search, and for more than four repayments or loans in one
+  match, each of them first and last. So is every order of the 30 days with each match made of all its repayments in proportion, and with each match, and its £5,000, of one
+  period's loans alone: those repaid, the new ones, or both. Where any gives other tax (£1 or
+  more), the lowest and highest are given. A repayment can be split in any other shares too, so a period whose loans the rule can reach says that the ways
+  tried are not all, even when they agree and perhaps none gives other tax; with one reading it says only where the rest
+  of a repayment goes, as the Act does not. It says neither of loans made once all was repaid, after the last 30 days the rule applies in.
+  What only 30 days that begin or end on a repayment would give (as HMRC's example in CTM61640 takes them) is said apart, as "any period"
+  is against it.
+- **Borrowing again soon**: a period says until which day a new loan could still add tax to it: the last of the next 30, in a later period, on
+  which one would, however large (`soonNote`).
+- **A repayment of more than is owed** leaves the company owing you, and only borrowing beyond that is a new loan. HMRC's example 2 in CTM61630 sets all
+  of such a repayment against the new borrowing first: of £6,000 lent, £10,000 repaid and £6,000 lent again, it leaves £2,000 charged in the first
+  period, and here it is in the second. The first period says so (`overpaidNote`) where a repayment in money by the 9 months after it was more than you owed, and that example's way leaves more of its loans owed: all that was
+  repaid in some 30 days less the new borrowing after it in them, set against the loans before.
 - The old loans are then owed as if that had not been paid; the new ones are repaid by it, so are not
-  charged as well. What else was repaid in any 30 days with a repayment matched stays on the loans it paid.
-  Repayments after them go to the oldest loan still owed.
-- With £20,000 lent on 1 June 2024 and £10,000 repaid on 10 September 2025, £6,000 borrowed on the 15th and
-  £6,000 on the 30th match all £10,000: £6,750. £7,000 on the 30th alone matches £7,000: £5,737.50.
+  charged as well. What else was repaid by the end of the 30 days stays on the loans it paid, and what is repaid after them
+  goes to the oldest loan still owed. So does what a later repayment had paid of a loan the rule has now repaid: no loan is
+  repaid more than was lent.
 - *N* leaves out what was itself repaid within the same 30 days (s464ZA(2)): £10,000 borrowed on 1 September
-  and cleared with an old £20,000 by £30,000 on the 20th is not matched. But £20,000 repaid on 10
-  September, borrowed on the 15th and repaid on 5 October is: the 30 days to 15 September hold the first two
-  and not the last. So unrelated borrowing of £1, or the day you look, never changes the answer. The second
-  repayment is then of the old loan, and relieves it if it came within the 9 months.
+  and cleared with an old £20,000 by £30,000 on the 20th is not matched.
+
+  Worked by hand from the Act, in years to 31 December, with the tax on what each year's loans still owe (33.75%):
+
+  | | Lent, repaid (−) and lent again | Tax: 2024 / 2025 / 2026 | Another order |
+  |---|---|---|---|
+  | 1 | £10,000 on 1 Jun 2024; £6,000 on 12 Aug 2025; −£10,000 on 10 Sep; £6,000 on 9 Oct | £2,025 / £2,025 / – | none |
+  | 2 | £20,000 on 1 Jun 2024; −£10,000 on 10 Sep 2025; £6,000 on the 15th; £6,000 on the 30th | £6,750 / £675 / – | £5,400 / £2,025 / – |
+  | 3 | £20,000 on 1 Jun 2024; £20,000 on 9 Dec 2025; −£20,000 on the 31st; £20,000 on 20 Jan 2026 | £6,750 / £0 / £6,750 | £6,750 / £6,750 / £0 |
+  | 4 | £20,000 on 1 Jun 2024; −£20,000 on 10 Sep 2025; £20,000 on the 15th; −£20,000 on 5 Oct | £6,750 / – / – | none; £0 by 30 days that begin or end on a repayment alone |
+
+  1. 12 August to 10 September hold £6,000 and the repayment: £6,000 is matched. £4,000 of it is left for 10 September to 9 October.
+  2. 10 September to 9 October hold it all: £10,000 of £12,000. The 30 days to the 15th, taken first, would match £6,000 and leave £4,000.
+  3. 9 December to 7 January match all £20,000 with December's loan. None of it is left for January's.
+  4. The 30 days to 15 September hold the repayment and the new loan, and not the second repayment, which comes after the 9 months. In
+     the 30 days from 10 September the new loan is itself repaid, so they match nothing.
 - *R* leaves out a repayment that is itself your income (s464ZA(6); `loanIncome`): a credit to the loan in a journal, as far
   as it is a dividend, or pay after what was held back from it. A dividend paid to your bank and paid back in is not one, nor is
   rent put to the loan, or PAYE you paid for the company (CTM61642). Pay alone in a journal with what was held back is all of
@@ -4370,13 +4396,16 @@ participator-loans.ts; HMRC's CTM61630 and CTM61640), for repayments from 20 Mar
 - *Not worked out:* a repayment made while £15,000 or more was owed, with arrangements then to borrow £5,000
   or more again, is of the new loan however long after it comes (s464ZA(3)). The books cannot show what was
   arranged, so the period warns when such a repayment counts in its tax and £5,000 or more has been
-  borrowed in a later period since, unmatched; with none borrowed yet, a note says what it would do. Loans to
-  your associates are not known here either.
+  borrowed in a later period since, unmatched; with none borrowed yet, a note says what it would do. Nor do they show loans to
+  your associates, which count with yours, or that a repayment was for a loan other than the oldest (CTM61600): a note says both.
 
-Properties: with all of it in one 30 days, what is matched is the closed form above to the penny; £1 more borrowed
-moves no period's debt by more than £2 (itself, and £1 of what the company owed you), unless it brings a total to
-£5,000; and more borrowed, in any history, never leaves less owed of the loans of the periods before, nor does the rule against
-repayments going to the oldest loan without it.
+Tested against the section worked out apart from its words (`tests/participator-loans-statute.ts`): over any loans and repayments of
+three periods the answer is HMRC's order to the penny, is one of those that some order gives, and by none is a
+loan repaid more than was lent. Every other order is found unless the search stops short, and wherever there is another it
+says that something is open. And: with
+all of it in one 30 days, and new loans of one period, what is matched is the lesser of the two; £1 more borrowed moves no period's debt by
+more than £2 unless it brings a total to £5,000 or the order was open, and then that is said; and the rule against repayments going to the
+oldest loan without it never leaves less owed of a period's loans and those before.
 
 **The CT600's boxes** (`CT600_BOXES`, the CT600 (2026) Version 3, HMRC 04/26: UK_RULES.md, "The CT600"),
 labels verbatim, each with its working: 1–4 (box 3, the tax reference, is left for you: never kept here;

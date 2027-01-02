@@ -16,6 +16,7 @@ import { transactionId } from '../src/server/ids';
 import { daysInFinancialYear, fyParts, taxOnProfits, wdaRateHundredths, writingDown } from '../src/shared/corporation-tax';
 import { CT600_BOXES, profitBoxes } from '../src/shared/ct600';
 import { CT_DISCLAIMER } from '../src/shared/disclaimers';
+import { addDays } from '../src/shared/dates';
 import { mulDivRound } from '../src/shared/money';
 import { assetTaxProblems, codingProblems } from '../src/shared/ledger';
 import { booksProblems } from '../src/shared/company-books';
@@ -659,7 +660,7 @@ describe('after review', () => {
       const v = year([loan, back('2025-09-20', 20_000), lent('2025-10-05', 20_000)]);
       expect(v.s455).toMatchObject({ owedAtEnd: 2_000_000, outstanding: 2_000_000, charge: 675_000, relief: 0, tax: 675_000, reborrowed: 2_000_000, provisional: false });
       expect(boxes(v)[480]).toBe(675_000);
-      expect(text(v)).toMatch(/£20,000\.00 of them: you borrowed as much in a later period within the same 30 days.*s464ZA\(1\)/);
+      expect(text(v)).toMatch(/£20,000\.00 of them\. Within 30 days you repaid £5,000\.00 or more, and borrowed £5,000\.00 or more in a later accounting period.*s464ZA\(1\)/);
     });
 
     it('nor when the new borrowing comes first', () => {
@@ -1107,6 +1108,191 @@ describe('after review', () => {
       expect(on('2025-10-04')).toMatchObject({ tax: 675_000, provisional: false });
       expect(on('2025-10-05')).toEqual(on('2025-10-04'));
       expect(on('2026-06-30', [lent('2025-08-20', 1)])).toEqual(on('2026-06-30'));
+    });
+
+    describe('takes each 30 days on what earlier ones left (s464ZA(4) and (5)), the earliest first (CTM61630)', () => {
+      const ENDS = ['2024-12-31', '2025-12-31', '2026-12-31'];
+      const views = (...rows: Transaction[]) => ENDS.map((end) => year(rows, end, { today: '2027-12-31' }));
+      const taxes = (...rows: Transaction[]) => views(...rows).map((v) => v.s455?.tax ?? 0);
+      /** Where the law leaves open what the tax is: with other figures a warning, and with none found a note. */
+      const orders = (v: CtComputationView) => v.notes.find((x) => x.level === 'warn' && x.text.includes('does not say which 30 days to take first'));
+      const open = (v: CtComputationView) => v.notes.find((x) => x.level === 'info' && x.text.includes('does not say which 30 days to take first'));
+      const narrow = (v: CtComputationView) => v.notes.find((x) => x.text.includes('Taking only 30 days that begin or end on a repayment'));
+
+      it('£4,000 left of a repayment is under £5,000, and is matched no more', () => {
+        // £10,000 lent, £6,000 on 12 August, £10,000 repaid on 10 September, £6,000 on 9 October. No 30 days hold both of the last loans.
+        const rows = [lent('2024-06-01', 10_000), lent('2025-08-12', 6_000), back('2025-09-10', 10_000), lent('2025-10-09', 6_000)];
+        expect(taxes(...rows)).toEqual([202_500, 202_500, 0]);
+        // October's loan could be matched first, and August's not: the same tax, as both are 2025's.
+        for (const v of views(...rows).slice(0, 2)) {
+          expect(orders(v)).toBeUndefined();
+          expect(open(v)!.text).toContain('The other ways tried give this period the same s455 tax, £2,025.00');
+        }
+        // With one reading there is no other to say. Nor with two matches that have nothing to do with each other.
+        const yearly = [lent('2024-06-01', 32_000), back('2024-12-25', 8_000), lent('2025-01-13', 8_000), back('2025-12-30', 8_000), lent('2026-01-03', 8_000)];
+        for (const rows of [[loan, back('2025-09-20', 20_000), lent('2025-10-05', 20_000)], yearly]) {
+          for (const v of views(...rows)) expect([orders(v), open(v)]).toEqual([undefined, undefined]);
+          expect(views(...rows)[0]!.notes.some((x) => x.level === 'info' && x.text.includes('The law does not say that either'))).toBe(true);
+        }
+        expect(views(...rows)[0]!.notes.find((x) => x.text.includes('but for £6,000.00 of them'))!.text).toContain('Within 30 days you repaid £5,000.00 or more, and borrowed £5,000.00 or more in a later accounting period, so that part counts as repaying the later loan');
+      });
+
+      it('matches all that one 30 days holds, and says what another order would give', () => {
+        const rows = [loan, back('2025-09-10', 10_000), lent('2025-09-15', 6_000), lent('2025-09-30', 6_000)];
+        // 10 September to 9 October hold both loans: £20,000 is owed of 2024's and £2,000 of 2025's.
+        expect(taxes(...rows)).toEqual([675_000, 67_500, 0]);
+        // The 30 days to the 15th first would leave £4,000, and that is then the old loan's.
+        expect(orders(views(...rows)[0]!)).toMatchObject({ level: 'warn', text: expect.stringContaining('could be £5,400.00, and not £6,750.00') as string });
+        expect(orders(views(...rows)[1]!)!.text).toContain('could be £2,025.00, and not £675.00');
+        expect(orders(views(...rows)[2]!)).toBeUndefined();
+      });
+
+      it('never moves a repayment already matched on to a later loan', () => {
+        const rows = [loan, lent('2025-12-09', 20_000), back('2025-12-31', 20_000), lent('2026-01-20', 20_000)];
+        // It repays the December loan, so January's is owed: not December's, with January's repaid.
+        expect(taxes(...rows)).toEqual([675_000, 0, 675_000]);
+        expect(views(...rows).map((v) => orders(v)?.text.match(/could be (.*?)\. Not every way/)?.[1])).toEqual([undefined, '£6,750.00, and not £0.00', '£0.00, and not £6,750.00']);
+      });
+
+      it('says when only 30 days that begin or end on a repayment would leave a new loan out, and why that is not used', () => {
+        // The new loan is itself repaid within 30 days of the first repayment.
+        const [v] = views(loan, back('2025-09-10', 20_000), lent('2025-09-15', 20_000), back('2025-10-05', 20_000));
+        expect(v!.s455!.tax).toBe(675_000);
+        // No order of any 30 days gives it, so it is not said that one does.
+        expect(orders(v!)).toBeUndefined();
+        expect(narrow(v!)!.text).toContain('would make the s455 tax for this period £0.00. The law says any 30 days');
+      });
+
+      it('never counts a loan as repaid more than it was', () => {
+        // The £5,000 repaid on the 30th was of September's loan. Once the rule has repaid all of that, it is of 2024's.
+        const rows = [loan, lent('2025-09-16', 10_000), back('2025-09-28', 20_000), back('2025-09-30', 5_000)];
+        expect(taxes(...rows, lent('2025-10-05', 6_000))[0]).toBe(371_250);
+        // £5,000 or £10,000 of 2024's can be owed by then, and never what neither leaves.
+        const [v] = views(...rows);
+        expect(v!.s455!.tax).toBe(168_750);
+        expect(orders(v!)).toBeUndefined();
+      });
+
+      it('takes what one 30 days holds for the loan first matched, and for those after it', () => {
+        // £6,000 borrowed on 25 December is matched, and £4,000 of January's, with 2024's £10,000. Then the rest of January's.
+        const rows = [lent('2024-06-01', 10_000), lent('2025-06-01', 20_000), back('2025-12-20', 30_000), lent('2025-12-25', 6_000), lent('2026-01-05', 30_000)];
+        expect(taxes(...rows)).toEqual([337_500, 675_000, 202_500]);
+      });
+
+      it('says when it matters which loan’s repayment is matched', () => {
+        const rows = [lent('2024-06-01', 50_000), lent('2025-06-01', 50_000), back('2026-02-20', 100_000), lent('2026-03-05', 50_000)];
+        expect(taxes(...rows)).toEqual([0, 0, 0].map((_, i) => (i === 0 ? 1_687_500 : 0)));
+        expect(orders(views(...rows)[1]!)!.text).toContain('could be from £8,437.50 to £16,875.00, and not £0.00');
+      });
+
+      it('never says that it tried every way: a repayment can be split in any shares', () => {
+        // £12,000 of 2024's loan and £5,000 of 2025's repaid at once, and £6,000 borrowed in two. £2,000 or £4,000 of it from 2025's leaves that owed.
+        const rows = [lent('2024-06-01', 12_000), lent('2025-12-20', 5_000), back('2026-01-02', 17_000), lent('2026-01-25', 4_000), lent('2026-01-26', 2_000)];
+        const v = year(rows, '2025-12-31', { today: '2027-12-31' });
+        expect(v.s455?.tax ?? 0).toBe(0);
+        expect((orders(v) ?? open(v))!.text).toMatch(/Not every way is tried|Counting other shares of a repayment could give another/);
+        // In proportion: outside what either loan's first gives.
+        const half = [loan, lent('2025-08-12', 8_000), back('2025-09-10', 10_000), lent('2025-09-15', 12_000), back('2025-09-20', 10_000), lent('2025-10-15', 8_000)];
+        expect(orders(views(...half)[0]!)!.text).toContain('could be from £4,050.00 to £6,075.00, and not £6,750.00');
+        // A loan settled long before is out of its reach, and one the rule leaves no choice of has nothing to say.
+        const old = [lent('2024-06-01', 9_000), back('2024-08-01', 9_000), lent('2025-06-01', 12_000), lent('2025-12-20', 5_000), back('2026-01-02', 17_000), lent('2026-01-25', 4_000), lent('2026-01-26', 2_000)];
+        const [first, second] = ['2024-12-31', '2025-12-31'].map((end) => year(old, end, { today: '2027-12-31' }));
+        expect([orders(first!), open(first!)]).toEqual([undefined, undefined]);
+        expect(orders(second!) ?? open(second!)).toBeDefined();
+      });
+
+      it('says what each period’s loans alone would give, where two periods’ repayments only come to £5,000 together', () => {
+        const rows = [lent('2024-06-01', 4_000), lent('2025-04-06', 1_500), back('2025-12-23', 5_500), lent('2026-01-21', 6_000)];
+        const [, second, third] = views(...rows);
+        expect([second!.s455!.tax, third!.s455!.tax]).toEqual([50_625, 16_875]);
+        expect(orders(second!)!.text).toContain('could be £0.00, and not £506.25');
+        expect(orders(third!)!.text).toContain('£2,025.00, and not £168.75');
+      });
+
+      it('says what each later period’s new loans alone would give', () => {
+        const rows = [lent('2024-06-01', 6_000), back('2025-12-20', 6_000), lent('2025-12-28', 3_000), lent('2026-01-05', 3_000)];
+        expect(taxes(...rows)).toEqual([202_500, 0, 0]);
+        for (const v of views(...rows).slice(1)) expect(orders(v)!.text).toContain('£1,012.50, and not £0.00');
+      });
+
+      it('says nothing of loans made once all was repaid, long after', () => {
+        const rows = [lent('2024-06-01', 6_000), lent('2024-07-01', 20_000), back('2025-01-02', 8_000), lent('2025-01-13', 5_000), back('2025-03-20', 23_000), lent('2026-06-01', 1_000)];
+        const v = views(...rows)[2]!;
+        expect([orders(v), open(v)]).toEqual([undefined, undefined]);
+      });
+
+      it('says what the rule repaid of a period with nothing due', () => {
+        const rows = [loan, back('2025-09-10', 10_000), lent('2025-09-15', 10_000)];
+        const v = views(...rows)[1]!;
+        expect([v.s455, v.notes.some((x) => x.text.startsWith('£10,000.00 of your repayments count against this period’s director’s loans'))]).toEqual([undefined, true]);
+      });
+
+      it('says so in a period with nothing due, and with too many ways to go through', () => {
+        const busy = Array.from({ length: 280 }, (_, i) => (i % 2 ? back : lent)(addDays('2026-02-01', Math.floor(i / 2)), 6_000 + (i % 7) * 100));
+        const rows = [loan, lent('2025-12-09', 20_000), back('2025-12-31', 20_000), lent('2026-01-20', 20_000), ...busy];
+        for (const v of views(...rows)) expect(orders(v) ?? open(v), v.period.end).toBeDefined();
+        // With too many for even one to be tried, it does not say that others agree.
+        const small = Array.from({ length: 1_200 }, (_, i) => (i % 2 ? back : lent)(addDays('2024-06-02', Math.floor((i * 5) / 6)), 20));
+        const all = [...rows.slice(0, 4), ...small].sort((a, b) => a.date.localeCompare(b.date));
+        for (const v of views(...all)) expect((orders(v) ?? open(v))!.text).not.toContain('The other ways tried');
+      });
+
+      it('says how HMRC’s example takes a repayment of more than was owed (CTM61630, example 2)', () => {
+        // £6,000 lent, £10,000 repaid two days before the year ends, and £6,000 on the third day of the next: HMRC leaves £2,000 in the first.
+        const rows = [lent('2024-06-01', 6_000), back('2024-12-29', 10_000), lent('2025-01-03', 6_000)];
+        const [first, second] = ['2024-12-31', '2025-12-31'].map((end) => year(rows, end, { today: '2026-12-31' }));
+        const over = (v: CtComputationView) => v.notes.find((x) => x.text.includes('repaid more than you owed'));
+        expect([first!.s455?.tax ?? 0, second!.s455!.tax]).toEqual([0, 67_500]);
+        expect([over(first!)?.level, over(second!)]).toEqual(['warn', undefined]);
+        // In two parts it is the same. With little borrowed again, or both loans covered, or after the 9 months, the example leaves nothing of it owed.
+        const at = (...list: Transaction[]) => over(year([lent('2024-06-01', 6_000), ...list], '2024-12-31', { today: '2026-12-31' }))?.level;
+        expect(at(back('2024-12-28', 6_000), back('2024-12-29', 4_000), lent('2025-01-03', 6_000))).toBe('warn');
+        expect(at(back('2024-12-29', 10_000), lent('2025-01-03', 100))).toBeUndefined();
+        expect(at(back('2024-12-29', 20_000), lent('2025-01-03', 6_000))).toBeUndefined();
+        expect(at(back('2025-10-29', 10_000), lent('2025-11-03', 6_000))).toBeUndefined();
+        // Some of what was over lent again before the year ends is one of the old loans by that example: £2,000 left again.
+        expect(at(back('2024-12-20', 14_000), lent('2024-12-27', 4_000), lent('2025-01-05', 6_000))).toBe('warn');
+        // What was borrowed before all was repaid is no new loan, nor is less than £5,000 after it.
+        expect(at(lent('2025-01-05', 6_000), back('2025-01-20', 13_000))).toBeUndefined();
+        expect(at(lent('2025-01-16', 1_500), back('2025-01-19', 8_000), lent('2025-02-11', 4_500))).toBeUndefined();
+        // Nor where no one 30 days hold enough repaid and the new loan, or all that it would take is matched already.
+        const other = (...list: Transaction[]) => over(year(list, '2024-12-31', { today: '2026-12-31' }))?.level;
+        expect(other(lent('2024-07-27', 5_000), back('2024-12-10', 8_000), lent('2024-12-26', 14_500), lent('2025-01-06', 9_000))).toBe('warn');
+        expect(other(lent('2024-06-01', 5_000), back('2025-01-01', 4_500), back('2025-01-24', 4_900), lent('2025-02-14', 8_500))).toBeUndefined();
+        expect(other(lent('2024-06-01', 19_000), back('2024-12-31', 11_000), back('2025-01-27', 9_500), lent('2025-02-03', 15_500))).toBeUndefined();
+      });
+
+      it('says what of a later period’s loans the rule has repaid', () => {
+        const rows = [loan, back('2025-09-10', 10_000), lent('2025-09-15', 6_000), lent('2025-09-30', 6_000)];
+        expect(views(...rows)[1]!.notes.some((x) => x.text.includes('£10,000.00 of repayments count against this period’s loans by that rule'))).toBe(true);
+      });
+
+      it('says nothing of another order where the rule cannot apply, however many small loans there are', () => {
+        const rows = Array.from({ length: 300 }, (_, i) => [lent(addDays('2025-01-02', i), 1.01), back(addDays('2025-01-02', i), 1)]).flat();
+        expect(year(rows, '2025-12-31', { today: '2026-12-31' }).notes.filter((x) => x.text.includes('s464ZA'))).toEqual([]);
+      });
+
+      describe('says that borrowing again can still add tax', () => {
+        const soon = (rows: Transaction[], today: string, end = '2024-12-31') => year(rows, end, { today }).notes.find((x) => x.text.includes('in the last 29 days') || x.text.includes('in the last 30 days'))?.text.match(/Borrowing again by (.*?) can still add/)?.[1];
+        it('to the last day it can, and not after', () => {
+          const rows = [lent('2024-06-01', 20_000), back('2024-12-20', 20_000)];
+          expect([soon(rows, '2025-01-10'), soon(rows, '2025-01-18'), soon(rows, '2025-01-19')]).toEqual(['18 Jan 2025', '18 Jan 2025', undefined]);
+          // Cleared in the last days of a period with no later one in the books yet.
+          expect(soon(rows, '2024-12-28')).toBe('18 Jan 2025');
+        });
+        it('while relief has brought it to nothing, and not for borrowing in the same period', () => {
+          expect(soon([loan, back('2025-09-20', 20_000)], '2025-10-05')).toBe('19 Oct 2025');
+          expect(soon([lent('2026-02-01', 10_000), back('2026-06-01', 10_000)], '2026-06-10', '2026-12-31')).toBeUndefined();
+        });
+        it('by both repayments when neither is £5,000 alone', () => {
+          const rows = [lent('2025-06-01', 6_000), back('2025-12-05', 3_000), back('2025-12-28', 3_000)];
+          expect(soon(rows, '2025-12-30', '2025-12-31')).toBe('3 Jan 2026');
+        });
+        it('with what was borrowed again already, and for a period whose loans one repayment shares with another’s', () => {
+          expect(soon([lent('2025-06-01', 6_000), back('2025-12-20', 6_000), lent('2026-01-03', 4_000)], '2026-01-04', '2025-12-31')).toBe('18 Jan 2026');
+          expect(soon([lent('2024-12-01', 3_000), lent('2025-01-10', 3_000), back('2025-12-20', 6_000)], '2025-12-30', '2025-12-31')).toBe('18 Jan 2026');
+        });
+      });
     });
 
     it('leaves the rest of a repayment on the loans it paid', () => {

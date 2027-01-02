@@ -349,11 +349,16 @@ the company's books (below), which are the company's records, kept apart.
   borrowing of **£5,000 or more** within any **30-day** period, the new borrowing in a later
   accounting period than the loan repaid, are matched, whichever came first and as far as the new
   borrowing is not itself repaid in the 30 days (s464ZA(2)): the repayment counts against the new
-  borrowing, not the old. A company's books work this out (FORMULAS.md §22). So is a repayment made while **£15,000 or more** is owed, when there are arrangements
-  to borrow again (£5,000 or more). Neither applies where the repayment is itself taxed as the
+  borrowing, not the old. Each such match leaves what it used out of the next, and out of its £5,000 (s464ZA(4) and (5)).
+  The Act does not say which 30 days come first; HMRC's manual starts with the earliest (CTM61630). A company's books work
+  this out, and say where another order would change the tax (FORMULAS.md §22). So is a repayment made while **£15,000 or
+  more** is owed, when there are arrangements to borrow again (£5,000 or more). Neither applies where the repayment is itself taxed as the
   participator's income, such as a dividend or salary used to clear the loan (s464ZA(6)). Finance Act
   2025 s81 re-enacted ss464C and 464D in Chapter 3 as ss464ZA and 464ZB, treated as in force from
-  30 October 2024, and repealed s464B (`S455_REBORROWING`).
+  30 October 2024, and repealed s464B (`S455_REBORROWING`). Checked on 1 January 2027, while legislation.gov.uk was down, in
+  [WIPO Lex's copy of Finance Act 2013](https://wipolex-res.wipo.int/edocs/lexdocs/laws/en/gb/gb276en.html) (Schedule 30, s464C as enacted) and
+  [the 2025 draft clause](https://www.gov.uk/government/publications/corporation-tax-close-company-shareholders-anti-avoidance-measure/draft-legislation-accessible-version),
+  whose s464ZA(1) to (6) have the same words.
 - **Beneficial loans (ITEPA 2003 s180).** A loan to an employee or director (the company you work
   for) whose total outstanding is over **£10,000 at any time in a tax year** is a benefit in kind,
   taxed on the interest at HMRC's official rate less any interest paid, and the company owes Class 1A
