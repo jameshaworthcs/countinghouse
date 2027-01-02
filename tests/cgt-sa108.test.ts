@@ -439,7 +439,7 @@ describe('what you give', () => {
       expect(view()).toMatchObject({ complete: true, summary: { lossesBroughtForward: 0 } });
       // More than there was before it is the year's own, which is a loss to give as one.
       await give('SA108:47', 12_000);
-      expect(view()).toMatchObject({ complete: false, summary: { lossesBroughtForward: 0 }, losses: { check: expect.stringContaining('add any loss of its own') as string } });
+      expect(view()).toMatchObject({ complete: false, summary: { lossesBroughtForward: 12_000 }, losses: { check: expect.stringContaining('add any loss of its own') as string } });
       await add({ kind: 'prior_loss', taxYear: '2024/25', amountGbp: 2_000 });
       expect(view()).toMatchObject({ complete: true, losses: { broughtForward: [{ taxYear: '2023/24', amount: 10_000 }, { taxYear: '2024/25', amount: 2_000, basis: 'stated' }] } });
       await call('DELETE', `/cgt/adjustments/${store.cgtAdjustments.at(-1)!.id}`);
@@ -576,7 +576,7 @@ describe('what you give', () => {
         await gained();
         expect(view()).toMatchObject(notKnown);
         const then = view('2024/25');
-        expect(then).toMatchObject({ complete: false, summary: { disposals: 1, grossProceeds: 30_000 }, problems: [{ code: 'corporate-action', effect: 'unknown', text: expect.stringContaining('£30,000.00 came with it, and no record of yours within 7 days has that much') as string }] });
+        expect(then).toMatchObject({ complete: false, summary: { disposals: 1, grossProceeds: 30_000 }, problems: [{ code: 'corporate-action', effect: 'unknown', text: expect.stringContaining('£30,000.00 came with it, and no record of yours within 7 days (60 after a takeover) has that much') as string }] });
         expect(then.boxes.filter((b) => b.check).map((b) => b.box)).toEqual(['23', '24', '25', '26', '27', '45', '47']);
         // £29,000 gained used all £10,000. Before or after the costs of selling, and up to a week apart.
         await sale(30_012, { feesGbp: 12, date: '2024-06-08' });
@@ -896,14 +896,15 @@ describe('what you give', () => {
         await say({ 47: 10_000 });
         for (const extra of [[], [unread('2024-06-03', 1)], [unread('2023-06-03', 1)]]) {
           await deals(...extra);
-          expect(view().summary.lossesBroughtForward).toBe(0);
+          // With a sale that cannot be worked out, what you say is counted, to check.
+          expect(view().summary.lossesBroughtForward).toBe(extra.length ? 10_000 : 0);
           clash('You said £10,000.00 was left in losses at the end of 2024/25');
           await store.deleteTransactions(extra.map((t) => t.id), 'test');
         }
         // Boxes 26 and 27 that leave out a gain that can be read.
         await store.setReturns([]);
         await say({ 26: 0, 27: 0 }, '2023/24');
-        clash('You said the gains and losses of 2023/24 come to £0.00, and your records come to £20,000.00');
+        clash('You said 2023/24 had gains of £0.00 and losses of £0.00, and your records come to £20,000.00 and £0.00. Your records are counted here');
         // A sale of £1 can have used none of a loss that is left.
         await store.setReturns([]);
         await store.deleteTransactions(used.map((t) => t.id), 'test');
@@ -918,6 +919,70 @@ describe('what you give', () => {
         await gainedThen();
         await say({ 47: 10_000 });
         clash('You gave a loss of £10,000.00 for 2024/25, and your records come to a gain of £20,000.00');
+      });
+
+      it('gains given are never less than those of the sales that can be read, whatever else was sold', async () => {
+        await lost();
+        await gainedThen(13_100);
+        await gained();
+        // £13,000 gained; and £13,000 gained and lost.
+        const other = { id: '2024-25', taxYear: '2024/25', updatedAt: stamp };
+        await store.setReturns([{ ...other, entries: { 'q:capital-gains': { value: true, updatedAt: stamp }, 'SA108:26': { value: 1_000, updatedAt: stamp }, 'SA108:27': { value: 0, updatedAt: stamp } } }]);
+        expect(view()).toMatchObject({ complete: false, summary: { lossesBroughtForward: 0 }, losses: { check: expect.stringContaining('Your records are counted here') as string } });
+        await deals(deal('broker', '2024-08-01', 'buy', 10, 13_100, FUND), deal('broker', '2024-08-01', 'sell', 10, 100, FUND));
+        await say({ 26: 0, 27: 10_000, 47: 10_000 });
+        expect(view()).toMatchObject({ complete: false, losses: { check: expect.stringContaining('had gains of £0.00 and losses of £10,000.00, and your records come to £13,000.00 and £13,000.00') as string } });
+        expect(ret().readiness.ready).toBe(false);
+      });
+
+      it('with sales that cannot be worked out, or a platform’s figure, what you say is counted, to check', async () => {
+        await lost();
+        await gained();
+        const theirs = (amount: number) => store.addFigures([fig('capital_gain', amount, { taxYear: '2024/25', accountId: 'broker' })], 'test');
+        const counts = (broughtForward: number, complete = false) => {
+          const v = view();
+          expect({ complete: v.complete, broughtForward: v.summary.lossesBroughtForward, check: Boolean(v.losses.check) }).toEqual({ complete, broughtForward, check: !complete });
+        };
+        // A sale that is not worked out lost £12,000, beside a gain of £13,000.
+        const mixed = [deal('broker', '2024-07-01', 'buy', 10, 100, FUND), deal('broker', '2024-07-01', 'sell', 10, 13_100, FUND), unread('2024-07-02', 1_000)];
+        await deals(...mixed);
+        for (const entries of [{ 47: 10_000 }, { 45: 0, 47: 10_000 }, { 26: 13_000, 27: 12_000, 45: 0, 47: 10_000 }, { 26: 13_000, 27: 12_000 }]) {
+          await say(entries);
+          counts(10_000);
+        }
+        // So did a sale of crypto.
+        await store.deleteTransactions([mixed[2]!.id], 'test');
+        await store.setAccounts([...store.accounts, acct('coins', 'crypto', { name: 'Example Coins' })]);
+        const coin = deal('coins', '2024-07-02', 'sell', 1, 1_000, { name: 'Example Coin' });
+        await deals(coin);
+        await say({ 26: 13_000, 27: 0, 45: 0, 47: 10_000 });
+        counts(10_000);
+        // A platform's figure is only ever to check.
+        await store.deleteTransactions([mixed[0]!.id, mixed[1]!.id, coin.id], 'test');
+        await theirs(12_000);
+        await say({ 26: 5_000, 27: 0, 45: 2_000, 47: 8_000 });
+        counts(8_000);
+        await say({ 26: 0, 27: 0 });
+        counts(10_000);
+      });
+
+      it('more in this year’s box 45 than is left is yours to give, and says so', async () => {
+        await gained();
+        await put('SA108:45', 7_000);
+        expect(box('45')).toMatchObject({ value: 7_000, state: 'yours', notes: [expect.stringContaining('your records come to £0.00 that this year can use')] });
+        await lost();
+        expect(box('45')!.notes).toEqual([]);
+      });
+
+      it('gains given a little low change nothing with no losses to use', async () => {
+        await gainedThen(13_100);
+        await gained();
+        await say({ 26: 12_900, 27: 0 });
+        expect(view().complete).toBe(true);
+        expect(view().losses.years).toBeUndefined();
+        // But a loss you said there was, and the records do not show, is not left out with nothing said.
+        await say({ 26: 0, 27: 5_000 });
+        expect(view()).toMatchObject({ complete: false, summary: { lossesBroughtForward: 0 }, losses: { years: ['2024/25'] } });
       });
 
       it('a loss only the records show may never have been told to HMRC, so less left is yours to say', async () => {

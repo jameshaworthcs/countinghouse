@@ -4703,3 +4703,6 @@ could then be used in full after it, with the working marked complete.
 - **Shares redeemed or taken over for money are a sale not worked out**, where the row was only a change to the holding. The year was complete with
   no sale in it, and its gain was nowhere. A record of yours near it counts only when it has as much money: any record near it was tried, and
   one sale for £1,200 hid another for £30,000.
+- **Where a year is mixed or missing something, what you say of it is counted and marked to check** (the owner, 2 January 2027). Working out which entries a
+  year's unread sales could explain was tried through several rounds, and refused true ones: a small sale can have lost a lot. Only where the records of all
+  the years are whole, or box 26 is less than the gains that can be read, do the records stand over it. Neither is ever complete.

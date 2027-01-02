@@ -2770,7 +2770,7 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   while this year's gains or an earlier year's are. With an earlier year's gains not known, each is empty unless they make no
   difference to it (§24, "A year").
   Each box carries the disposals behind it, with the shares each was matched with, their cost and the rates used. Your own
-  figure stands over any of them. When you gave income a fund kept (`cgt.json`), a question asks whether it is in the
+  figure stands over any of them; in box 45 it says so when it is more than your records leave to use. When you gave income a fund kept (`cgt.json`), a question asks whether it is in the
   income boxes: it adds to the cost only because it is taxed as income.
 - SA110 boxes 7–9 (underpaid tax in a tax code), when you say so.
 
@@ -4996,10 +4996,15 @@ out (`skippedCopies`). It is a note, not a check: the figures and what is left t
     shares but not for what is sold apart, which goes in other boxes; or a loss you gave for that year, as a year that lost used none from before.
     What it used (box 45) is taken too, and leaves its own loss in doubt.
   - **What you say is held against the known sales** of that year and of those before it. Carried with each sale not worked out at nothing, and at `M`,
-    they leave a highest and a lowest. More left than the highest, or less used, is to check, and the lower loss is counted: but for what was left before
-    any sale or loss is here. That a sale not worked out lost is a loss of that year, to give as one. Less left than the lowest, or more used, is to check too; a loss only your
-    records show may never have been told to HMRC, so less than that is yours to say. So is a year's gains and losses (boxes 26 and 27) of less than its known
-    sales come to, and a loss you gave for a year whose known sales come to a gain, or to less of a loss. The boxes are in whole pounds, so £3 either way is rounding.
+    they leave a highest and a lowest. Outside them it is to check, never complete, and which is counted depends on the years since the last whose box 47 you gave:
+    - *All of their sales worked out*, with nothing to check: the lower loss, as the records show what you said to be wrong.
+    - *Any of them mixed* (a sale not worked out, one that may be missing, a platform's figure, crypto, a Yes to having sold something else, or anything
+      to check): what you said, as a sale that is not worked out may have lost. £13,000 gained beside a sale of £1,000 that lost £12,000 used nothing.
+    - More left than the highest in the first year with any sale or loss here is yours to say. A loss only your records show may never have been told to HMRC, so less
+      than that is too. The boxes are in whole pounds, so £3 either way is rounding.
+  - **Boxes 26 and 27** that come to less than its records are to check in the same way, with one difference: box 26 is all gains before any loss, so when it is
+    less than the gains of the sales that can be worked out, and the two boxes come to less than those sales do, the records are counted, mixed or not.
+    With no losses to use in any year, none of it is said. A loss you gave for a year whose known sales come to a gain, or to less of a loss, is to check too.
   - It is said only where losses were there for it to use, or its own records show one, and some could still be left. That it may have
     made a loss its records do not show is not: HMRC counts only a loss it was told of.
 - An earlier year only to check (a day with no records, a platform's own figure, a change to a holding with no money on its row) goes by
