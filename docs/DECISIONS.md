@@ -4684,3 +4684,25 @@ again days later showed no s455 tax.
 - **Only a journal says that a credit was income.** A dividend, or pay after its PAYE, put to the loan in one is left out of the rule. Cash paid out
   and back in is not, even on the same day (CTM61642).
 - **Arrangements to borrow again (s464ZA(3)) are a warning, never a figure.** The books cannot show them.
+
+## 2027-01-01: A loss an unreadable year may have used is not counted
+
+A year whose only sale said nothing of what was sold was passed over when losses were carried forward. £10,000 lost before it
+could then be used in full after it, with the working marked complete.
+
+- **Every year from the first is looked at**, not only those with a sale that can be read. A list of the kinds of year that matter
+  was how this one was missed.
+- **Only what is left whatever that year came to is counted.** Showing the whole loss with a warning was the other way, as for other
+  figures to check, but it gives less tax than may be due. The boxes for the return are empty, not £0, as neither is known, and the
+  return's tax counts what is certain. A sale gained at most what it raised, so a small one takes away little or nothing.
+- **A year only to check still goes by its figures**, with a warning on the years after it. Taking its losses away for a few
+  days without records would be wrong far more often than right.
+- **It is settled by what was left at that year's end (box 47), for any year.** Its gains and losses (boxes 26 and 27) were tried: they leave out
+  crypto, which has boxes of its own, and a return here ignored totals given beside it. What it used (box 45) was tried too, and says nothing of a
+  loss the year made itself. Box 47 is in `returns.json` as the others are, so the format is the same.
+- **Shares redeemed or taken over for money are a sale not worked out**, where the row was only a change to the holding. The year was complete with
+  no sale in it, and its gain was nowhere. A record of yours near it counts only when it has as much money: any record near it was tried, and
+  one sale for £1,200 hid another for £30,000.
+- **Where a year is mixed or missing something, what you say of it is counted and marked to check** (the owner, 2 January 2027). Working out which entries a
+  year's unread sales could explain was tried through several rounds, and refused true ones: a small sale can have lost a lot. Only where the records of all
+  the years are whole, or box 26 is less than the gains that can be read, do the records stand over it. Neither is ever complete.

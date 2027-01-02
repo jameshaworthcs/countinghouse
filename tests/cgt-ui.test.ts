@@ -170,6 +170,24 @@ describe('the Capital gains tab', () => {
     expect(text).toContain('Leaves out sales not worked out');
   });
 
+  it('says what an earlier year leaves in doubt of its losses, with the way out, though nothing else is in the year', () => {
+    const check = '£10,000.00 of earlier years’ losses may be left, but the gains or losses of 2024/25 are not all worked out.';
+    const html = panel({ ...empty, losses: { broughtForward: [], carriedForward: [], check, years: ['2024/25'] }, boxes: empty.boxes.map((b) => (b.box === '45' ? { ...b, value: null, check } : b)) });
+    expect(words(html)).not.toContain('Nothing to work out');
+    expect(words(html)).toContain(`gain not worked out${check}`);
+    expect(words(html)).toContain('Say what 2024/25 left');
+    // The amount is hidden in privacy mode.
+    expect(pieces(html).filter((x) => !x.hidden).map((x) => x.text).join(' ')).not.toContain('10,000.00');
+  });
+
+  it('shows what you said a year left in losses on it, hidden in privacy mode', () => {
+    const html = panel({ ...empty, lossesLeftGiven: 12_345.6 });
+    expect(words(html)).toContain('You said £12,345.60 was left');
+    expect(words(html)).toContain('Change or take away');
+    expect(pieces(html).filter((x) => !x.hidden).map((x) => x.text).join(' ')).not.toContain('12,345.60');
+    expect(words(panel({ ...empty, lossesLeftGiven: 0 }))).toContain('You said £0.00 was left');
+  });
+
   it('says a platform’s figure left out as a copy, with its amount hidden in privacy mode', () => {
     const v = views['2025/26'];
     expect(words(panel(v))).not.toContain('left out as a copy');

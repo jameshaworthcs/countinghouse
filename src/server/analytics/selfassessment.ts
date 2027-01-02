@@ -15,7 +15,7 @@ import { parseTaxYear, personalSavingsAllowance, saDeadlines, taxYearOf, taxYear
 import type { Store } from '../store';
 import { allowances, dividendsOf, incomeRecords, interestOf, pensionTotals, reliefAtSource, unplacedText, type Unplaced } from './allowances';
 import type { BalanceEngine } from './balances';
-import { cgtLossBoxes, cgtYear, disposalTraces } from './cgt';
+import { cgtLossBoxes, cgtYear, cryptoSales, disposalTraces, madeOn, soldApart } from './cgt';
 import { childBenefitOf } from './child-benefit';
 import { mySumFiguresGbp, mySumGbp, myRowPounds, rowPounds, sumFiguresGbp, sumGbp } from './fx';
 import { overlapWarning } from './figure-overlap';
@@ -374,19 +374,18 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
   }
   // Sales outside ISAs and pensions: their gains from your trades where they can be worked out (./cgt.ts), else a platform's own.
   const cg = cgtYear(store, ty);
-  const giaSales = store.accounts
-    .filter((a) => a.type === 'gia' || a.type === 'crypto')
-    .flatMap((a) => store.transactions(a.id).filter((t) => inYear(t.date, ty) && t.category === 'trade' && t.amount > 0));
+  const coins = cryptoSales(store, ty).map((x) => x.t);
+  const giaSales = [...store.accounts.filter((a) => a.type === 'gia').flatMap((a) => store.transactions(a.id).filter((t) => inYear(madeOn(t), ty) && t.category === 'trade' && t.amount > 0)), ...coins.filter((t) => t.amount > 0)];
   const byTrades = cg.basis === 'trades' || cg.basis === 'part';
-  const crypto = giaSales.filter((t) => store.account(t.accountId)?.type === 'crypto');
+  const crypto = coins.filter((t) => t.amount > 0);
   const exempt = toMinor(params.cgtAnnualExemptAmount);
   const proceedsLimit = params.cgtReportingProceeds ?? params.cgtAnnualExemptAmount * 4;
   // Before the costs of selling, whoever's gains are counted: what the limit is on (TMA 1970 s8C).
   const grossMinor = cg.disposals.length ? cg.grossMinor + mySumGbp(store, crypto) : mySumGbp(store, giaSales);
   const lacking = cg.disposals.length ? cg.problems : cg.problems.filter((p) => p.code !== 'unread-trade');
   const netMinor = cg.gainsMinor - cg.lossesMinor;
-  if (giaSales.length || cg.disposals.length || lacking.length || cg.basis === 'platform') {
-    const done = cg.basis === 'trades' && !crypto.length;
+  if (giaSales.length || coins.length || cg.disposals.length || lacking.length || cg.basis === 'platform') {
+    const done = cg.basis === 'trades' && !coins.length;
     const past = cgtLossBoxes(store, ty, cg.gainsMinor, cg.lossesMinor);
     const limits = `The annual exempt amount is ${formatMoney(params.cgtAnnualExemptAmount, { decimals: 0 })}; you must report if gains exceed it, or, if you are registered for Self Assessment, if total sale proceeds exceed ${formatMoney(proceedsLimit, { decimals: 0 })}.`;
     other.push({
@@ -395,12 +394,12 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
       where: 'SA108 Capital gains summary',
       // The net gain, once every sale is worked out: part of it would look like the whole.
       amount: done ? fromMinor(netMinor) : null,
-      status: done && !past.check ? 'ready' : 'check',
+      status: done && !past.check && !soldApart(store, cg).problems.length ? 'ready' : 'check',
       basis: byTrades ? 'Your trades: gains less losses, matched by HMRC’s share rules' : 'Sales in general investment or crypto accounts',
       notes: [
         ...currencyNotes((id) => id === 'sales' || id === 'gains' || id === 'losses'),
         ...(byTrades
-          ? [`${cg.count} ${cg.count === 1 ? 'disposal' : 'disposals'} for ${formatMoney(fromMinor(cg.grossMinor))}: ${formatMoney(fromMinor(cg.gainsMinor))} of gains and ${formatMoney(fromMinor(cg.lossesMinor))} of losses${done ? '' : ' worked out so far'}.`, ...cg.problems.map((p) => p.text), ...(past.check ? [past.check] : []), ...(crypto.length ? ['Gains on crypto are not worked out here.'] : []), limits]
+          ? [`${cg.count} ${cg.count === 1 ? 'disposal' : 'disposals'} for ${formatMoney(fromMinor(cg.grossMinor))}: ${formatMoney(fromMinor(cg.gainsMinor))} of gains and ${formatMoney(fromMinor(cg.lossesMinor))} of losses${done ? '' : ' worked out so far'}.`, ...cg.problems.map((p) => p.text), ...(past.check ? [past.check] : []), ...soldApart(store, cg).problems.map((p) => p.text), ...(coins.length ? ['Gains on crypto are not worked out here.'] : []), limits]
           : [...lacking.map((p) => p.text), `Gains are not calculated here${giaSales.length ? ': these sales do not say what was sold and how many units' : ''}. ${limits}`]),
       ],
       sources: byTrades
@@ -412,7 +411,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
     if (netMinor > exempt) {
       // Losses of earlier years bring them down to the exempt amount: then there is no tax to tell HMRC of by itself.
       const due = netMinor - past.usedMinor > exempt;
-      mayNeedToFile.push({ reason: `Capital gains over ${allowance} annual exempt amount`, detail: `${said} this tax year.${past.usedMinor ? ` ${formatMoney(fromMinor(past.usedMinor))} of earlier years’ losses ${due ? 'come off them' : 'bring them down to it'}.` : ''} They go on the Capital Gains pages of a Self Assessment return${due ? ', with tax to pay' : ''}.`, requiresNotice: due });
+      mayNeedToFile.push({ reason: `Capital gains over ${allowance} annual exempt amount`, detail: `${said} this tax year.${past.usedMinor ? ` ${formatMoney(fromMinor(past.usedMinor))} of earlier years’ losses ${due ? 'come off them' : 'bring them down to it'}.` : ''} They go on the Capital Gains pages of a Self Assessment return${due ? (past.usedKnown ? ', with tax to pay' : ', and there may be tax to pay: how much of earlier years’ losses is left is not known') : ''}.`, requiresNotice: due });
     } else if (cg.gainsMinor > exempt) {
       mayNeedToFile.push({ reason: `Capital gains over ${allowance} before losses (must report if registered for Self Assessment)`, detail: `${said} this tax year. The losses bring them within the annual exempt amount, so there is no tax to pay, but a return must have them.`, requiresNotice: false });
     }

@@ -3695,7 +3695,14 @@ export interface CgtResponse {
     /** 2024/25 alone: what goes in SA108 box 51, as HMRC's calculation uses only the rates before 30 October 2024. */
     adjustment?: number;
   } | null;
-  losses: { broughtForward: CgtLossView[]; carriedForward: CgtLossView[] };
+  /**
+   * With a sale of an earlier year whose gain is not known, only what is left whatever it came to: here, in the
+   * summary and in the tax. Boxes 45 and 47 are then null where that would change them. `check` says so, and what
+   * else earlier losses rest on.
+   */
+  losses: { broughtForward: CgtLossView[]; carriedForward: CgtLossView[]; check?: string; /** The earlier years that would settle it, once you say how much was left at the end of each. */ years?: string[] };
+  /** How much in losses you say was left at the year's end (SA108 box 47): later years go by it, and not the figures here. */
+  lossesLeftGiven?: number;
   /** Whether a return must have them (TMA 1970 s8C): gains before losses, and total proceeds. */
   reporting: { gainsOverExemptAmount: boolean; proceedsOverLimit: boolean };
   /** SA108's boxes from your records, before any figure of your own. */

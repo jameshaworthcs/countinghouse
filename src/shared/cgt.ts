@@ -1040,9 +1040,10 @@ export const lossTotal = (list: readonly CgtLoss[]): number => list.reduce((s, l
 
 /**
  * Losses carried from year to year. A loss you gave for a year stands for what your trades show of it. Each
- * year uses what you gave before what is only worked out, and only down to its exempt amount.
+ * year uses what you gave before what is only worked out, and only down to its exempt amount, or what you say it did. What
+ * you say was left at its end stands for all of that, and for its own loss.
  */
-export function carryLosses(years: readonly { startYear: number; netMinor: number; exemptAmountMinor: number }[], stated: readonly { startYear: number; minor: number }[]): CgtLossYear[] {
+export function carryLosses(years: readonly { startYear: number; netMinor: number; exemptAmountMinor: number; usedMinor?: number | undefined; leftMinor?: number | undefined }[], stated: readonly { startYear: number; minor: number }[]): CgtLossYear[] {
   const said = new Map(stated.map((s) => [s.startYear, s.minor]));
   const all = [...new Set([...years.map((y) => y.startYear), ...said.keys()])].sort((a, b) => a - b);
   const out: CgtLossYear[] = [];
@@ -1050,9 +1051,16 @@ export function carryLosses(years: readonly { startYear: number; netMinor: numbe
   for (const startYear of all) {
     const y = years.find((x) => x.startYear === startYear);
     const broughtForward = pool.map((l) => ({ ...l }));
-    let need = y ? lossesUsable(y.netMinor, y.exemptAmountMinor, lossTotal(pool)) : 0;
-    const usedMinor = need;
+    let need = y?.usedMinor !== undefined ? Math.min(y.usedMinor, lossTotal(pool)) : y ? lossesUsable(y.netMinor, y.exemptAmountMinor, lossTotal(pool)) : 0;
     let usedWorkedOutMinor = 0;
+    const own = said.get(startYear);
+    if (y?.leftMinor !== undefined) {
+      // All that was left is yours to say. Any over what there was to bring into it is the year's own.
+      need = Math.max(0, lossTotal(pool) - y.leftMinor);
+      const more = y.leftMinor - lossTotal(pool);
+      if (more > 0) pool.push({ startYear, minor: more, basis: 'stated' });
+    }
+    const usedMinor = need;
     for (const basis of ['stated', 'worked-out'] as const) {
       for (const l of pool) {
         if (l.basis !== basis) continue;
@@ -1062,10 +1070,11 @@ export function carryLosses(years: readonly { startYear: number; netMinor: numbe
         if (basis === 'worked-out') usedWorkedOutMinor += part;
       }
     }
-    pool = pool.filter((l) => l.minor > 0);
-    const own = said.get(startYear);
-    if (own !== undefined) pool.push({ startYear, minor: own, basis: 'stated' });
-    else if (y && y.netMinor < 0) pool.push({ startYear, minor: -y.netMinor, basis: 'worked-out' });
+    pool = pool.filter((l) => l.minor > 0).map((l) => (y?.leftMinor === undefined ? l : { ...l, basis: 'stated' }));
+    if (y?.leftMinor === undefined) {
+      if (own !== undefined) pool.push({ startYear, minor: own, basis: 'stated' });
+      else if (y && y.netMinor < 0) pool.push({ startYear, minor: -y.netMinor, basis: 'worked-out' });
+    }
     out.push({ startYear, broughtForward, usedMinor, usedWorkedOutMinor, carriedForward: pool.map((l) => ({ ...l })) });
   }
   return out;
