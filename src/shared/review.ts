@@ -221,7 +221,7 @@ export function sectionChecks(section: DraftSection, ctx: CheckContext): ReviewC
     }
   }
 
-  // You chose the account, and its rows or opening balance are another's.
+  // Its rows or opening balance are another account's.
   if (section.otherAccount && !(section.target.mode === 'existing' && section.target.accountId === section.otherAccount.accountId)) {
     out.push({ id: 'other-account', status: 'warn', title: 'This looks like another of your accounts', detail: `${section.otherAccount.why}. Check which account the document is of before saving it.` });
   }

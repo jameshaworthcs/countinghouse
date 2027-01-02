@@ -89,7 +89,7 @@ export function importRoutes(ctx: AppContext): Hono {
     const nothingNew = pending ? svc.novelty().get(pending.id) : undefined;
     const overlaps = pending ? svc.overlapViews(pending) : undefined;
     return {
-      ...rec,
+      ...(pending ? svc.withOtherAccounts(rec) : rec),
       ...(pending ? { readiness: svc.readiness(pending, nothingNew), links: svc.linkViews(pending) } : {}),
       ...(overlaps && Object.keys(overlaps).length ? { overlaps } : {}),
       ...(nothingNew ? { nothingNew } : {}),

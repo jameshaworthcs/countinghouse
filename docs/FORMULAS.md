@@ -1961,7 +1961,7 @@ A warning holds an import back from bulk commit:
 | Future | a row is dated after the upload day |
 | Balance date | a settled row is dated after the balance recorded with it (no statement period); on a screenshot, after the day it was taken |
 | Card signs | on a credit card, a payment to the card (its usual wordings, or just "Payment") is money out, or, with ≥ 3 settled rows, most are money in. Fewer rows with no payment to the card can't tell. The same rule picks the signs of a CSV layout that names no bank, for a card: [INGESTION.md](INGESTION.md) |
-| Another account | you chose the account (or uploaded to it), and another of yours has recorded more of the document (`otherAccount`; [INGESTION.md](INGESTION.md), "Uploaded to the wrong account") |
+| Another account | another account of yours has recorded more of the document than the one it is going to (`otherAccount`; [INGESTION.md](INGESTION.md), "Uploaded to the wrong account") |
 | Debt in credit | the balance to record on a card, loan, mortgage or other debt is above £0, which says the lender owes you, until you say on the review page that it does (`inCredit`; then information) |
 | Unsure | the reader marked a row as uncertain (not a cancelled row, nor a reinvested one left unticked, nor one only printed as made after it was posted) |
 | Made after posted (information) | the reader was unsure of a row only because it is printed as made 1–7 days (`MADE_AFTER_POSTED_DAYS`) after the day it was posted (`isMadeAfterPosted`): the row shows that made-on date, and the reader's words say nothing else (no `;`, nothing hidden, unclear or about another field). Recorded as printed |

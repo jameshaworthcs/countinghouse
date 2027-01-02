@@ -945,8 +945,13 @@ the page shows it, and committing that is your answer. Nothing committed changes
   - **Uploaded to the wrong account** (`recordedElsewhere`). The account you pin or choose wins, but
     when another account has recorded more of the document (its rows or its opening balance, by the
     points above), the review page names that account and why, offers it in one click, and "Commit
-    all ready" leaves the import for you. Not when the document prints the chosen account's number,
-    nor when one of the two accounts carries on from the other.
+    all ready" leaves the import for you. It is worked out each time the import is shown or
+    committed with the ready ones, as what is recorded changes while it waits.
+    - A row with another balance after it, or another id from the bank, is another payment, and not
+      counted: two accounts can be paid the same amounts on the same days.
+    - Opening on a balance of whole pounds is not enough by itself: accounts share those.
+    - Not when the document prints the chosen account's number, when it has more of the rows itself,
+      when one of the two carries on from the other, or for orders read from a provider's API.
   - Closed accounts still take their old statements, with a small penalty so an open account wins
     a tie; the review page lists them separately.
   - Below the threshold a new account is proposed.

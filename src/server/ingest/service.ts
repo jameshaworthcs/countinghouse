@@ -53,7 +53,7 @@ import { HOLDINGS_CSV_VERSION, parseHoldingsCsv } from './holdings-csv';
 import { INVESTMENT_CSV_VERSION, parseInvestmentCsv } from './investment-csv';
 import { PENSION_CSV_VERSION, parseContributionsCsv, parseFundTradesCsv } from './pension-csv';
 import { decodeTextFile, detectKind, MAX_UPLOAD_BYTES, mediaTypeFor } from './detect';
-import { buildDraft, emptyListDraft, draftIsClean, exportDate, fitsStoreAccount, matchBatchRows, movedTo, providerOf, rowInAccount, type BatchEvidence, type ChosenAccount } from './draft';
+import { buildDraft, emptyListDraft, draftIsClean, exportDate, fitsStoreAccount, matchBatchRows, movedTo, otherAccountOf, providerOf, rowInAccount, type BatchEvidence, type ChosenAccount } from './draft';
 import { onlyKind } from './match';
 import { asTransferLeg, checkPlaces, findRow, hasYourLinks, keepLinks, keepLinksAcross, keepYourLinks, linkCandidates, linkedDraft, linkViews, notATransfer, notTwoSides, oppositeAmounts, placesOf, replaceRow, restoreLegs, sameAccount, sectionAccount, withoutLink, yourMatches, type FoundRow, type RowRef, type SectionAccount } from './links';
 import { KeyedLock } from './locks';
@@ -2692,6 +2692,30 @@ export class ImportService extends EventEmitter {
    * from) is only checked again: the latest is the one you chose not to use.
    */
   redraftSection(section: DraftSection, importId?: string, seen: Seen = {}): DraftSection {
+    const record = importId ? this.pending.get(importId) : undefined;
+    const moved = this.sectionInAccount(section, importId, seen);
+    return record ? this.withOtherAccount(record, moved) : moved;
+  }
+
+  /**
+   * A section with another account of yours that has recorded more of it than the one it is going to
+   * (docs/INGESTION.md, "Uploaded to the wrong account"). Worked out whenever it is asked for, never
+   * taken from the draft: what is recorded changes while an import waits. An order list a provider's
+   * API gave is the account's its key is for, and a document that prints the account's number is its.
+   */
+  private withOtherAccount(record: ImportRecord, section: DraftSection): DraftSection {
+    const { otherAccount: _before, ...rest } = section;
+    if (section.target.mode === 'skip' || record.origin === 'feed') return rest;
+    const other = otherAccountOf(this.store, section, this.pages.get(record.document.sha256)?.text);
+    return other ? { ...rest, otherAccount: other } : rest;
+  }
+
+  /** An import waiting as its review page shows it: each section with what `withOtherAccount` says of it now. */
+  withOtherAccounts(record: ImportRecord): ImportRecord {
+    return record.status === 'review' && record.draft ? { ...record, draft: { ...record.draft, sections: record.draft.sections.map((s) => this.withOtherAccount(record, s)) } } : record;
+  }
+
+  private sectionInAccount(section: DraftSection, importId: string | undefined, seen: Seen): DraftSection {
     const { target } = section;
     if (target.mode === 'skip') return section;
     const record = importId ? this.pending.get(importId) : undefined;
@@ -2759,7 +2783,7 @@ export class ImportService extends EventEmitter {
       // The account a page was uploaded to says whose its terms are only when it is of one account.
       const uploadedTo = record.draft.sections.length === 1 && (record.extraction.raw?.accounts.length ?? 1) === 1 ? record.hintAccountId : undefined;
       if (s.target.mode === 'existing' && mayBeAnOffer(s, this.store.account(s.target.accountId), uploadedTo)) reasons.push('rates or a limit alone, with no account number: check they are your account’s');
-      for (const c of sectionChecks(s, { accountType: account?.type, latest: record.createdAt.slice(0, 10), periodFromRows: record.draft.documentType === 'csv_export', openedOn: account?.openedOn, closedOn: account?.closedOn })) if (c.status === 'warn') reasons.push(c.title.toLowerCase());
+      for (const c of sectionChecks(this.withOtherAccount(record, s), { accountType: account?.type, latest: record.createdAt.slice(0, 10), periodFromRows: record.draft.documentType === 'csv_export', openedOn: account?.openedOn, closedOn: account?.closedOn })) if (c.status === 'warn') reasons.push(c.title.toLowerCase());
     }
     const empty = this.emptyListDraft(record, record.draft);
     if (empty.problem) reasons.push('its days cannot be recorded as they are');
