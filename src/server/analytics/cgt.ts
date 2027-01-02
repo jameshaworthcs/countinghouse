@@ -268,6 +268,8 @@ const RATE_AGREES = 0.05;
 const PLATFORM_AGREES_MINOR = 100;
 /** Two platforms record one split up to this many days apart. */
 const SPLIT_DAYS = 7;
+/** How long after a takeover its money can still be coming. */
+const MONEY_DAYS = 60;
 
 /** An amount's rate to pounds on its own day (HMRC's CG78310: each purchase and each sale at its own), and what is wrong with it. */
 function rateOf(book: FxBook, currency: string, date: ISODate, trade: Pick<Trade, 'priceCurrency' | 'fxRate'>): { rate: number | null; fx: CgtRateView; problem?: CgtProblem } {
@@ -297,7 +299,7 @@ export interface Read {
   /** A platform's rows of a change to a holding that no record of yours explains, or whose money none has. */
   actions: { key: string; row: UnreadRow; problem: CgtProblem }[];
   /** Rows whose money records of yours have, which are then to have counted for it. */
-  settledBy: { key: string; kin: string[]; row: UnreadRow; records: string[]; called: string }[];
+  settledBy: { key: string; kin: { share: string; date: ISODate }[]; row: UnreadRow; records: string[]; called: string }[];
   /** Shares that came in the place of others, or beside them, by your records. */
   reorganisations: CgtReorganisation[];
   /** Transfers between you and your partner that a row of an account already shows: each counts by its row, whose id is here. */
@@ -429,8 +431,20 @@ function read(store: Store): Read {
   const actions: Read['actions'] = [];
   const settledBy: Read['settledBy'] = [];
   const paidRows = settledMoney(store, shares, rows);
-  /** The other share of any takeover or demerger of one about then. */
-  const kinOf = (key: string, date: ISODate) => reorganisations.filter((e) => (e.from === key || e.to === key) && Math.abs(diffDays(e.date, date)) <= SPLIT_DAYS).map((e) => (e.from === key ? e.to : e.from));
+  /** What a share has become by then, or a week after, and what that has: money that comes late is of it. With the day each did. */
+  const kinOf = (key: string, date: ISODate) => {
+    const kin = new Map<string, ISODate>();
+    const from = (k: string) => {
+      for (const e of reorganisations) {
+        const other = e.from === k ? e.to : e.to === k && Math.abs(diffDays(e.date, date)) <= SPLIT_DAYS ? e.from : undefined;
+        if (!other || other === key || kin.has(other) || e.date > addDays(date, SPLIT_DAYS)) continue;
+        kin.set(other, e.date);
+        from(other);
+      }
+    };
+    from(key);
+    return [...kin].map(([share, on]) => ({ share, date: on < date ? on : date }));
+  };
 
   for (const { t, account, trade, date } of rows) {
     const { key, problem: identity } = shares.of(codesOf(trade));
@@ -458,7 +472,7 @@ function read(store: Store): Read {
       // Money takes some of the cost with it, so what the pool has after it is not known, nor is that of a share these became. A small
       // sum comes off the cost alone (s122), which then may be a little less.
       const small = known && inPounds !== null && inPounds.minor <= SMALL_CASH.minor;
-      for (const k of [key, ...(known ? kinOf(key, date) : [])]) at(k).doubts.push({ date, problem: small ? { ...problem, effect: 'check' } : problem });
+      for (const k of [{ share: key, date }, ...(paid ? kinOf(key, date) : [])]) at(k.share).doubts.push({ date: k.date, problem: small ? { ...problem, effect: 'check' } : problem });
       actions.push({ key, row: { t, account, date, sale: paid }, problem });
       continue;
     }
@@ -624,7 +638,7 @@ function making<T>(list: readonly T[], of: (x: T) => number, amount: number, by:
 
 /**
  * A platform's rows of a change to a holding whose money a record of yours has: your own sale, capital paid back, or what came with
- * a takeover, within 7 days and for as much, to the pound. One record can be a few rows' (a fund redeemed from two
+ * a takeover, within 7 days (the money of a takeover can be 60 behind it) and for as much, to the pound. One record can be a few rows' (a fund redeemed from two
  * accounts), and a few records one row's, but each row and each record is used once. A row of no money is a sale of yours
  * for nothing, or the units of one redemption whose money is in the same account's row. Any other is still not worked out.
  * By the row, the records that have its money.
@@ -639,15 +653,15 @@ function settledMoney(store: Store, shares: Shares, rows: readonly Row[]): Reado
   });
   const records = store.cgtAdjustments.flatMap((a) => {
     const key = a.kind === 'prior_loss' ? '' : shares.ofRecord(a).key;
-    const record = (keys: string[], date: ISODate, takesUnits: boolean, minor: number, feesMinor = 0) => [{ id: a.id, keys, date, takesUnits, minor, net: minor - feesMinor }];
+    const record = (keys: string[], date: ISODate, takesUnits: boolean, minor: number, feesMinor = 0, within = SPLIT_DAYS) => [{ id: a.id, keys, date, takesUnits, minor, net: minor - feesMinor, within }];
     if (a.kind === 'manual_disposal') return record([key], a.date, true, toMinor(a.proceedsGbp), toMinor(a.feesGbp ?? 0));
     if (a.kind === 'return_of_capital' || a.kind === 'equalisation') return record([key], a.date, false, toMinor(a.amountGbp));
-    return a.kind === 'share_exchange' && a.cashGbp !== undefined ? record([key, shares.ofRecord(newShare(a)).key], a.date, true, toMinor(a.cashGbp)) : [];
+    return a.kind === 'share_exchange' && a.cashGbp !== undefined ? record([key, shares.ofRecord(newShare(a)).key], a.date, true, toMinor(a.cashGbp), 0, MONEY_DAYS) : [];
   });
   type Money = (typeof all)[number];
   type Given = (typeof records)[number];
   const used = new Set<string>();
-  const near = (x: Money, r: Given) => r.keys.includes(x.key) && Math.abs(diffDays(x.date, r.date)) <= SPLIT_DAYS;
+  const near = (x: Money, r: Given) => r.keys.includes(x.key) && diffDays(r.date, x.date) >= -SPLIT_DAYS && diffDays(r.date, x.date) <= r.within;
   /** The rows whose money went for the units, each of which one row of units alone can be beside. */
   const gone: Money[] = [];
   const settle = (from: readonly Money[], by: readonly Given[]) => {
@@ -855,7 +869,7 @@ function bookOf(store: Store, now: ISODate): Book {
   for (const { key, kin, row, called } of idle) {
     const problem: CgtProblem = { code: 'corporate-action', effect: 'unknown', text: `${called}. ${formatMoney(Math.abs(row.t.amount), { currency: row.t.currency })} came with it. The record you gave has that much, but no shares it can be for were in your records by then, or what they cost is not known, so any gain is not worked out. Add what you held before it, with what it cost, as an opening holding.`, about: { date: row.date } };
     book.unread.push({ ...row, key, problem });
-    for (const k of [key, ...kin]) r.histories.get(k)?.doubts.push({ date: row.date, problem });
+    for (const k of [{ share: key, date: row.date }, ...kin]) r.histories.get(k.share)?.doubts.push({ date: k.date, problem });
   }
   if (idle.length) matched = matching();
   /** What is wrong with a share's own records, and with those of any it came from by then: their cost is in this. */
@@ -1204,7 +1218,11 @@ export function cgtLosses(store: Store, ty: TaxYear, now: ISODate = today()): Cg
     const given = (key: string) => (entries[key] === undefined ? undefined : typeof entries[key].value === 'number' ? toMinor(entries[key].value) : 0);
     const [gains, losses] = [given('SA108:26'), given('SA108:27')];
     const past = y.ty.startYear < ty.startYear;
-    const netMinor = (gains ?? y.gainsMinor) - (losses ?? y.lossesMinor);
+    // Your own gains and losses for the year, but never less than its known sales come to: that they were less, a sale here would have to be wrong.
+    const [yours, worked] = [(gains ?? y.gainsMinor) - (losses ?? y.lossesMinor), y.gainsMinor - y.lossesMinor];
+    const other = store.taxReturn(y.ty.label)?.entries['q:capital-gains']?.value === true;
+    const less = (gains !== undefined || losses !== undefined) && y.count > 0 && !other && worked > 0 && yours < worked - WHOLE_POUNDS;
+    const netMinor = less ? worked : yours;
     const exemptAmountMinor = toMinor(cgtRules(y.ty).annualExemptAmount);
     // What you say was left at its end (box 47) is that, unless its own sales say otherwise (below). What it used (box 45) is
     // half of it: the loss it made can still be in doubt. Nor is there a question of a year you gave a loss for: one that lost
@@ -1227,8 +1245,10 @@ export function cgtLosses(store: Store, ty: TaxYear, now: ISODate = today()): Cg
       saidMinor,
       leftMinor: undefined as number | undefined,
       sold,
+      /** What you said its gains and losses come to, when its known sales come to more. */
+      less: past && less ? { yours, worked } : undefined,
       /** A loss you gave that its own sales do not come to: all of them known, or those that are with a gain over the exempt amount. */
-      against: past && gave !== undefined && sold && (netMinor > exemptAmountMinor || (own === 0 && apart === 0 && (netMinor > 0 || (!open && gave > WHOLE_POUNDS - netMinor)))) ? gave : undefined,
+      against: past && gave !== undefined && sold && (netMinor > exemptAmountMinor || (own === 0 && apart === 0 && (netMinor > 0 || (!y.problems.some((p) => p.effect === 'check') && gave > WHOLE_POUNDS - netMinor)))) ? gave : undefined,
       /** The most its sales not worked out can add to its gains: null when there is no saying. */
       moreMinor,
       // What is not known is in `moreMinor`. This is of what is known, and may be wrong.
@@ -1241,34 +1261,35 @@ export function cgtLosses(store: Store, ty: TaxYear, now: ISODate = today()): Cg
   const open = (y: (typeof years)[number]) => y.moreMinor !== 0;
   const leastOf = (y: (typeof years)[number]) => (y.moreMinor === null ? Number.MAX_SAFE_INTEGER : y.netMinor + y.moreMinor);
   const mostOf = (y: (typeof years)[number]) => (open(y) ? Math.min(0, y.netMinor) : y.netMinor);
-  // What you say was left at a year's end, the earliest first, held against its own sales: it can be less than they leave only while
-  // some are in doubt, and more only when one not worked out can have lost, or nothing at all was sold. Else the lower of the two counts, to check.
+  // What you say of a year is held against what its sales, and those of the years before it, can have left, the earliest first.
+  // At the most, that is with sales not worked out come to nothing: that one lost is a loss of the year, for you to give as one. At
+  // the least, with all they raised a gain. Beyond either it is to check, and the lower of the two is counted.
   const apartFrom: { label: string; text: string }[] = [];
   const gbp = (minor: number) => formatMoney(fromMinor(minor));
-  for (const y of years) {
+  const between = (low: number, high: number) => (low === high ? gbp(low) : `between ${gbp(low)} and ${gbp(high)}`);
+  const ways = [(y: (typeof years)[number]) => y.netMinor, leastOf];
+  for (const [i, y] of years.entries()) {
+    if (y.less) apartFrom.push({ label: y.label, text: `You said the gains and losses of ${y.label} come to ${y.less.yours < 0 ? `a loss of ${gbp(-y.less.yours)}` : gbp(y.less.yours)}, and your records come to ${gbp(y.less.worked)}. The higher is counted here. Check its sales, or change what you said.` });
     if (y.usedMinor !== undefined) {
       const said = y.usedMinor;
-      const takes = (netOf: typeof leastOf) => {
-        y.usedMinor = undefined;
-        const used = carried(netOf).find((x) => x.startYear === y.startYear)!.usedMinor;
-        y.usedMinor = said;
-        return used;
-      };
-      const [low, high] = [takes(mostOf), takes(leastOf)].sort((a, b) => a - b) as [number, number];
-      const [under, over] = [said < low - WHOLE_POUNDS, said > high + WHOLE_POUNDS && !open(y) && !y.check];
-      if (under || over) apartFrom.push({ label: y.label, text: `You said ${y.label} used ${gbp(said)} of earlier losses, and your records come to ${low === high ? gbp(low) : `between ${gbp(low)} and ${gbp(high)}`}. The higher is counted here. Check its sales and the losses before it, or change what you said.` });
-      if (under) y.usedMinor = high;
+      y.usedMinor = undefined;
+      const [low, high] = ways.map((way) => carried(way).find((x) => x.startYear === y.startYear)!.usedMinor).sort((a, b) => a - b) as [number, number];
+      const under = said < low - WHOLE_POUNDS;
+      if (under || (said > high + WHOLE_POUNDS && !y.check)) apartFrom.push({ label: y.label, text: `You said ${y.label} used ${gbp(said)} of earlier losses, and your records come to ${between(low, high)}. The higher is counted here. Check its sales and the losses before it, or change what you said.` });
+      y.usedMinor = under ? high : said;
     }
     if (y.saidMinor === undefined) continue;
-    const leaves = (netOf: typeof leastOf) => lossTotal(carried(netOf).find((x) => x.startYear === y.startYear)!.carriedForward);
-    const [low, high] = [leaves(leastOf), leaves(mostOf)];
-    const over = y.saidMinor > high + WHOLE_POUNDS && (open(y) ? y.netMinor > y.exemptAmountMinor : y.sold);
-    const under = y.saidMinor < low - WHOLE_POUNDS && !open(y) && !y.check;
-    if (over || under) apartFrom.push({ label: y.label, text: `You said ${gbp(y.saidMinor)} was left in losses at the end of ${y.label}, and your records come to ${low === high ? gbp(low) : `between ${gbp(low)} and ${gbp(high)}`}. The lower is counted here. Check its sales and the losses before it, or change what you said.` });
+    const ends = ways.map((way) => carried(way).find((x) => x.startYear === y.startYear)!.carriedForward);
+    const [low, high] = ends.map(lossTotal).sort((a, b) => a - b) as [number, number];
+    // A loss only your records show may never have been told to HMRC, and is then not left.
+    const told = Math.min(...ends.map((list) => lossTotal(list.filter((l) => l.basis === 'stated'))));
+    // From before the records begin, with no sale or loss in them yet, all of it is yours to say.
+    const unheard = !y.sold && !years.slice(0, i).some((x) => x.sold || x.saidMinor !== undefined || x.moreMinor !== 0 || stated.some((l) => l.startYear === x.startYear));
+    const over = y.saidMinor > high + WHOLE_POUNDS && !unheard;
+    if (over || (y.saidMinor < told - WHOLE_POUNDS && !y.check)) apartFrom.push({ label: y.label, text: `You said ${gbp(y.saidMinor)} was left in losses at the end of ${y.label}, and your records come to ${between(low, high)}. The lower is counted here. Check its sales and the losses before it${over ? ', add any loss of its own' : ''}, or change what you said.` });
     y.leftMinor = over ? Math.min(y.saidMinor, low) : y.saidMinor;
     y.moreMinor = 0;
     y.check = false;
-    y.against = undefined;
   }
   for (const y of years) if (y.against !== undefined) apartFrom.push({ label: y.label, text: `You gave a loss of ${gbp(y.against)} for ${y.label}, and your records come to ${y.netMinor >= 0 ? `a gain of ${gbp(y.netMinor)}` : `a loss of ${gbp(-y.netMinor)}`}. What you gave is counted. Check that year’s sales, or change the loss.` });
   const least = carried(leastOf);

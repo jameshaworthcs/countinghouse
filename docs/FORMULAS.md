@@ -4856,9 +4856,10 @@ goes for what the old shares' lists show missing. Shares given for others there 
 it are bought back after it is to check: the pool that day has more than you held.
 
 A record stands for a platform's own row of the same thing within 7 days, which would else leave the holding not known (`corporate-action`). Money on
-that row is a sale not worked out, in the count and the proceeds, until a record of yours within 7 days has as much, to the pound, or to 2% in another currency (`settledMoney`): a sale, a return of
+that row is a sale not worked out, in the count and the proceeds, until a record of yours within 7 days has as much (the money of a takeover can come up to 60 days after it), to the pound, or to 2% in another currency (`settledMoney`): a sale, a return of
 capital, or the money on a takeover. One record is one row's money, or a few rows' together, or a few records are one row's, and each is used once; a row of no money in the same account
-is the units of one of them. A record that no holding was there for has settled nothing. A transfer between spouses stands
+is the units of one of them. A record that no holding was there for has settled nothing. Money that is
+not worked out leaves the cost of the shares in doubt, and of any that they have become since. A transfer between spouses stands
 for a row that moved as many units for no money. **Each account's lists** ("Held against traded", below) have the new shares in place of the old, or beside them: all at the one account that had the old, or else
 by how many each had, to within a share, as each is paid the odd part of one in money.
 
@@ -4994,9 +4995,11 @@ out (`skippedCopies`). It is a note, not a check: the figures and what is left t
     year, one with no forms here too, and which stands for what it used, for its own loss and for every year before; both its boxes 26 and 27, for its
     shares but not for what is sold apart, which goes in other boxes; or a loss you gave for that year, as a year that lost used none from before.
     What it used (box 45) is taken too, and leaves its own loss in doubt.
-  - **What you say is held against its own sales.** More left than they leave, with sales there and none of them able to have lost, or less with none in
-    doubt, is to check, and the lower is counted. So is a loss you gave for a year whose known sales come to a gain, or to less of a loss. The boxes
-    are in whole pounds, so £3 either way is rounding.
+  - **What you say is held against the known sales** of that year and of those before it. Carried with each sale not worked out at nothing, and at `M`,
+    they leave a highest and a lowest. More left than the highest, or less used, is to check, and the lower loss is counted: but for what was left before
+    any sale or loss is here. That a sale not worked out lost is a loss of that year, to give as one. Less left than the lowest, or more used, is to check too; a loss only your
+    records show may never have been told to HMRC, so less than that is yours to say. So is a year's gains and losses (boxes 26 and 27) of less than its known
+    sales come to, and a loss you gave for a year whose known sales come to a gain, or to less of a loss. The boxes are in whole pounds, so £3 either way is rounding.
   - It is said only where losses were there for it to use, or its own records show one, and some could still be left. That it may have
     made a loss its records do not show is not: HMRC counts only a loss it was told of.
 - An earlier year only to check (a day with no records, a platform's own figure, a change to a holding with no money on its row) goes by

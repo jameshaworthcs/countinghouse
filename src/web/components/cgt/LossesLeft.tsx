@@ -19,7 +19,7 @@ export function LossesLeftGiven({ v, onChange }: { v: CgtResponse; onChange: (d:
   return (
     <Callout tone="neutral" title={`Losses left at the end of ${v.taxYear.label}`}>
       <p className="max-w-[75ch]">
-        You said <Money value={amount} /> was left. Later years go by that. The other figures on this page are from your records.
+        You said <Money value={amount} /> was left. Later years go by that, or by your records where those leave less. The other figures on this page are from your records.
       </p>
       <Button size="sm" className="no-print mt-2" onClick={() => onChange({ kind: 'losses_left', taxYear: v.taxYear.label, amount })}>
         Change or take away
