@@ -152,6 +152,9 @@ and [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md) before touching data or schemas.
   name, reference, amount or descriptor from `data/`. The leak guard
   ([docs/LEAK_GUARD.md](docs/LEAK_GUARD.md)) blocks them before a write (Claude Code hook), a
   commit and a push; `npm run leak-guard -- --tree` checks the whole tree. Never `--no-verify`.
+- When an import comes out wrong, look first for a small, general fix that drafting or reading it again
+  picks up. Correct it by hand only when there isn't one: when the evidence is unclear, the app asks the
+  owner and never guesses.
 - Any change to a computed figure updates [docs/FORMULAS.md](docs/FORMULAS.md) and its tests:
   - property-based tests (fast-check) for money and the balance engine;
   - the Monte Carlo check for the projection model.
