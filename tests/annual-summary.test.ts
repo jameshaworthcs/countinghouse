@@ -80,6 +80,15 @@ describe('an annual summary', () => {
     expect(app.svc.novelty().has(letter.id)).toBe(false);
   });
 
+  it('keeps the rates of one with no total: a letter called a summary by mistake', async () => {
+    const letter = summary({ printed: [] }, { statedMoneyOut: null, statedMoneyIn: null, creditLimit: 3000, terms: { rates: [{ applies: 'purchases', rate: 24.9 }], minimumPayment: 25, paymentDue: '2026-02-01' } });
+    app = await importing([card()], () => Promise.resolve(letter));
+    const r = await app.upload('letter.pdf', linedPdf([['Example Card', 'Your new rate is 24.9%', 'Card ending 4321']]));
+    expect(app.svc.novelty().has(r.id)).toBe(false);
+    await app.svc.commit(r.id);
+    expect(app.store.terms('card')).toMatchObject([{ limit: 3000, minimumPayment: 25, rates: [{ rate: 24.9 }] }]);
+  });
+
   it('takes its period and totals from what it prints when its account has none', () => {
     const e = summary({ printed: [{ label: 'Period', value: '1 January 2025 – 31 December 2025' }, { section: 'Totals', label: 'Money out', value: '£10.00' }, { section: 'Totals', label: 'Money in', value: '£4.00' }] }, null);
     expect([summaryPeriod(e), summaryTotals(e)]).toEqual([{ from: '2025-01-01', to: '2025-12-31' }, { out: 10, in: 4 }]);
