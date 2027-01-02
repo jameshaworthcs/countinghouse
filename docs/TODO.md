@@ -86,6 +86,8 @@ Nothing.
 
 ## Recently completed
 
+- [x] 2027-01-02: a takeover's new shares that a platform also shows as bought for £0 count once (#256,
+  [FORMULAS.md](FORMULAS.md) §24). #253 to #256 are live, at `d772199`.
 - [x] 2027-01-02: a director's loan repaid and borrowed again is matched by what the Act says is left, in HMRC's order, and the
   page says where another order changes the tax (#254); pay in a journal with other things is no longer all taken as your
   income (#255, [FORMULAS.md](FORMULAS.md) §22).
@@ -105,4 +107,3 @@ Nothing.
   unticked once that is committed ([FORMULAS.md](FORMULAS.md) §11).
 - [x] 2026-12-31: a lone amount with a minus in a money out or money in column holds the import when no balance settles it,
   and the column form's preview has the import's signs ([INGESTION.md](INGESTION.md), "What a CSV says as a whole").
-- [x] 2026-12-31: #222 to #226 are live, at `a3a95da`.
