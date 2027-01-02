@@ -4764,6 +4764,7 @@ bought for no money were counted again beside it, at what they were worth: 500 u
 
 - **Your choice of account stands, and the import waits with a warning.** A bank whose exports look alike for every account (no
   number, no kind) gives only its rows and balances to tell them apart, and your choice outweighed those with nothing said. On an
-  account of your money every check passed, so "Commit all ready" would have filed it in the wrong account.
-- **Moving it by itself was the other way.** The evidence is strong but not proof: an account's own history can be missing or
-  wrong, and a page you upload from is you saying which account it is. One click moves it.
+  account of your money every check passed, so "Commit all ready" would have filed it in the wrong account. Moving it by itself
+  was the other way, but a page you upload from is you saying which account it is. One click moves it.
+- **Only balances count as proof.** Equal payments on the same days were tried too: an ISA and a pension paid the same each month,
+  or two savings accounts, then held each other's imports back. A file that prints no balances gets no warning instead.

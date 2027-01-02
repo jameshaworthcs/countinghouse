@@ -5,7 +5,7 @@ import { copyFile, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ACCOUNT_TYPE_META, sideOf, slugify } from '../../shared/accounts';
 import { fallbackPayeeOf, type CategoriseResult } from '../../shared/categorise';
-import type { DraftLinkView, DraftOverlapView, LinkCandidate, Reread } from '../../shared/api';
+import type { DraftLinkView, DraftOverlapView, LinkCandidate, OtherAccount, Reread } from '../../shared/api';
 import { CategoryIndex } from '../../shared/categories';
 import { catalogInstitution, findInstitution } from '../../shared/institutions';
 import { diffDays, today } from '../../shared/dates';
@@ -2692,30 +2692,6 @@ export class ImportService extends EventEmitter {
    * from) is only checked again: the latest is the one you chose not to use.
    */
   redraftSection(section: DraftSection, importId?: string, seen: Seen = {}): DraftSection {
-    const record = importId ? this.pending.get(importId) : undefined;
-    const moved = this.sectionInAccount(section, importId, seen);
-    return record ? this.withOtherAccount(record, moved) : moved;
-  }
-
-  /**
-   * A section with another account of yours that has recorded more of it than the one it is going to
-   * (docs/INGESTION.md, "Uploaded to the wrong account"). Worked out whenever it is asked for, never
-   * taken from the draft: what is recorded changes while an import waits. An order list a provider's
-   * API gave is the account's its key is for, and a document that prints the account's number is its.
-   */
-  private withOtherAccount(record: ImportRecord, section: DraftSection): DraftSection {
-    const { otherAccount: _before, ...rest } = section;
-    if (section.target.mode === 'skip' || record.origin === 'feed') return rest;
-    const other = otherAccountOf(this.store, section, this.pages.get(record.document.sha256)?.text);
-    return other ? { ...rest, otherAccount: other } : rest;
-  }
-
-  /** An import waiting as its review page shows it: each section with what `withOtherAccount` says of it now. */
-  withOtherAccounts(record: ImportRecord): ImportRecord {
-    return record.status === 'review' && record.draft ? { ...record, draft: { ...record.draft, sections: record.draft.sections.map((s) => this.withOtherAccount(record, s)) } } : record;
-  }
-
-  private sectionInAccount(section: DraftSection, importId: string | undefined, seen: Seen): DraftSection {
     const { target } = section;
     if (target.mode === 'skip') return section;
     const record = importId ? this.pending.get(importId) : undefined;
@@ -2770,6 +2746,20 @@ export class ImportService extends EventEmitter {
     return {};
   }
 
+  private readonly otherKnown = new WeakMap<DraftSection, { version: number; says: OtherAccount | undefined }>();
+
+  /**
+   * Another account of yours a section is shown to be of (docs/INGESTION.md, "Uploaded to the wrong
+   * account"). Not kept in the draft, as what is recorded changes while an import waits; worked out
+   * again when the data or the section (always replaced, never changed in place) has changed.
+   */
+  otherAccount(section: DraftSection): OtherAccount | undefined {
+    const { version } = this.store;
+    let known = this.otherKnown.get(section);
+    if (known?.version !== version) this.otherKnown.set(section, (known = { version, says: otherAccountOf(this.store, section) }));
+    return known.says;
+  }
+
   /** Why an import is (not) safe to commit without review. */
   readiness(record: ImportRecord, nothingNew?: NothingNew): { ready: boolean; reasons: string[] } {
     if (record.status !== 'review' || !record.draft) return { ready: false, reasons: [record.status] };
@@ -2783,7 +2773,7 @@ export class ImportService extends EventEmitter {
       // The account a page was uploaded to says whose its terms are only when it is of one account.
       const uploadedTo = record.draft.sections.length === 1 && (record.extraction.raw?.accounts.length ?? 1) === 1 ? record.hintAccountId : undefined;
       if (s.target.mode === 'existing' && mayBeAnOffer(s, this.store.account(s.target.accountId), uploadedTo)) reasons.push('rates or a limit alone, with no account number: check they are your account’s');
-      for (const c of sectionChecks(this.withOtherAccount(record, s), { accountType: account?.type, latest: record.createdAt.slice(0, 10), periodFromRows: record.draft.documentType === 'csv_export', openedOn: account?.openedOn, closedOn: account?.closedOn })) if (c.status === 'warn') reasons.push(c.title.toLowerCase());
+      for (const c of sectionChecks(s, { otherAccount: this.otherAccount(s), accountType: account?.type, latest: record.createdAt.slice(0, 10), periodFromRows: record.draft.documentType === 'csv_export', openedOn: account?.openedOn, closedOn: account?.closedOn })) if (c.status === 'warn') reasons.push(c.title.toLowerCase());
     }
     const empty = this.emptyListDraft(record, record.draft);
     if (empty.problem) reasons.push('its days cannot be recorded as they are');

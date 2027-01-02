@@ -49,7 +49,7 @@ import { isCancelled, isReinvested } from '../../shared/review';
 import { dateFromFileName, dateRangeFromFileName, readInParts } from './images';
 import { inUkTime } from './uk-time';
 import { isEmptySection, mayBeAnOffer } from './verify';
-import { fitsAccount, identifies, matchAccount, onlyKind, proposeAccount, providerBeside, providerShown, recordedElsewhere, rowsRecorded, sameHolding, type AccountMatch, type Detected, type RecordedEvidence } from './match';
+import { fitsAccount, identifies, matchAccount, onlyKind, proposeAccount, provenElsewhere, providerBeside, providerShown, rowsRecorded, sameHolding, type AccountMatch, type Detected, type RecordedEvidence } from './match';
 import { Grounder, missingNote, type TextIndex } from './pdf-grounding';
 import { asAgreement, draftAgreements, isStudentFinance, paymentLabel, STUDENT_FINANCE, studentLoanAccount } from './schedules';
 
@@ -327,7 +327,7 @@ export function coverageBeyondRows(
  * Each is evidence for one account only: rows go to the account with the most of them (none on a
  * tie), and an opening balance to the one account that held it.
  */
-export function recordedEvidence(store: Store, acc: Pick<ExtractedAccount, 'transactions' | 'openingBalance' | 'periodStart'>, byAmount: Map<number, Transaction[]>): Map<string, RecordedEvidence> {
+export function recordedEvidence(store: Store, acc: Pick<ExtractedAccount, 'openingBalance' | 'periodStart'> & { transactions: readonly Pick<ExtractedAccount['transactions'][number], 'date' | 'amount' | 'pending' | 'balanceAfter'>[] }, byAmount: Map<number, Transaction[]>): Map<string, RecordedEvidence> {
   const settled = acc.transactions.filter((t) => !t.pending);
   const counts = new Map<string, { rows: number; balances: number }>();
   const used = new Set<string>();
@@ -349,15 +349,8 @@ export function recordedEvidence(store: Store, acc: Pick<ExtractedAccount, 'tran
   const ranked = [...counts.entries()].sort((a, b) => b[1].balances - a[1].balances || b[1].rows - a[1].rows);
   const [best, next] = ranked;
   if (best && !(next && next[1].balances === best[1].balances && next[1].rows === best[1].rows)) out.set(best[0], { of: settled.length, ...best[1] });
-  const o = openedOn(store, acc);
-  if (o) out.set(o.accountId, { ...(out.get(o.accountId) ?? { of: settled.length, rows: 0, balances: 0 }), opening: { amount: o.amount, date: o.date } });
-  return out;
-}
-
-/** The one account whose last balance before the document's first day is the balance it opens on. */
-function openedOn(store: Store, acc: Pick<ExtractedAccount, 'openingBalance' | 'periodStart'> & { transactions: readonly { date: string; pending: boolean }[] }): { accountId: string; date: string; amount: number } | undefined {
   // The balance it opens on, as a balance an account has on its latest day with one, within a cycle before its first day.
-  const first = acc.periodStart ?? acc.transactions.filter((t) => !t.pending).map((t) => t.date).sort()[0];
+  const first = acc.periodStart ?? settled.map((t) => t.date).sort()[0];
   if (acc.openingBalance !== null && toMinor(acc.openingBalance) !== 0 && first) {
     const since = addDays(first, -STATEMENT_CYCLE_DAYS);
     // Any account's, a company's too: which account a document is of is for it to say.
@@ -371,60 +364,25 @@ function openedOn(store: Store, acc: Pick<ExtractedAccount, 'openingBalance' | '
       const held = anchors.find((b) => b.date === day && toMinor(b.amount) === toMinor(acc.openingBalance!));
       return held ? [{ accountId: a.id, date: held.date, amount: held.amount }] : [];
     });
-    if (opens.length === 1) return opens[0];
-  }
-  return undefined;
-}
-
-/**
- * What every account has recorded of a draft's section, to check the account it is going to
- * (match.ts, `recordedElsewhere`): as `recordedEvidence`, but each account's rows are counted, and a
- * row that says it is another payment (another balance after it, or another id from the bank) is not:
- * two accounts can be paid the same amounts on the same days.
- */
-function recordedByAccount(store: Store, section: Pick<DraftSection, 'transactions' | 'openingBalance' | 'periodStart'>, byAmount: ReadonlyMap<number, Transaction[]>): Map<string, RecordedEvidence> {
-  const settled = section.transactions.filter((t) => !t.pending);
-  const out = new Map<string, RecordedEvidence>();
-  const used = new Set<string>();
-  const differ = <T>(a: T | undefined, b: T | undefined) => a !== undefined && b !== undefined && a !== b;
-  const pence = (n: number | undefined) => (n === undefined ? undefined : toMinor(n));
-  for (const t of settled) {
-    const seenIn = new Set<string>();
-    for (const x of byAmount.get(Math.abs(toMinor(t.amount))) ?? []) {
-      if (x.date !== t.date || toMinor(x.amount) !== toMinor(t.amount) || used.has(x.id) || seenIn.has(x.accountId)) continue;
-      if (differ(pence(t.balanceAfter), pence(x.balanceAfter)) || differ(t.detail?.sourceId, x.sourceId)) continue;
-      seenIn.add(x.accountId);
-      used.add(x.id);
-      const c = out.get(x.accountId) ?? { of: settled.length, rows: 0, balances: 0 };
-      out.set(x.accountId, { ...c, rows: c.rows + 1, balances: c.balances + (t.balanceAfter !== undefined && x.balanceAfter !== undefined ? 1 : 0) });
+    if (opens.length === 1) {
+      const o = opens[0]!;
+      out.set(o.accountId, { ...(out.get(o.accountId) ?? { of: settled.length, rows: 0, balances: 0 }), opening: { amount: o.amount, date: o.date } });
     }
   }
-  const o = openedOn(store, { transactions: settled.map((t) => ({ date: t.date, pending: false })), openingBalance: section.openingBalance ?? null, periodStart: section.periodStart ?? null });
-  if (o) out.set(o.accountId, { ...(out.get(o.accountId) ?? { of: settled.length, rows: 0, balances: 0 }), opening: { amount: o.amount, date: o.date } });
   return out;
 }
 
-/** Every recorded row by amount, for `otherAccountOf`: each import waiting asks, so kept while the data is the same. */
-const rowsByAmount = new WeakMap<Store, { version: number; rows: Map<number, Transaction[]> }>();
-
-/**
- * Another account of yours that has recorded more of a section than the one it is going to. None for
- * a document that prints that account's own number (`pageText`, when the number read is in doubt).
- */
-export function otherAccountOf(store: Store, section: DraftSection, pageText?: string): DraftSection['otherAccount'] {
-  const chosen = section.target.mode === 'existing' ? store.account(section.target.accountId) : undefined;
-  if (chosen?.last4 && (section.detected.last4 === chosen.last4 || (section.numberNotPrinted && printsEnding(pageText ?? '', chosen.last4)))) return undefined;
-  let known = rowsByAmount.get(store);
-  if (known?.version !== store.version) {
-    const rows = new Map<number, Transaction[]>();
-    for (const t of store.allTransactions()) {
-      const k = Math.abs(toMinor(t.amount));
-      (rows.get(k) ?? rows.set(k, []).get(k)!).push(t);
-    }
-    known = { version: store.version, rows };
-    rowsByAmount.set(store, known);
+/** Another account of yours a section is shown to be of, by what is recorded now (match.ts, `provenElsewhere`). */
+export function otherAccountOf(store: Store, section: DraftSection): { accountId: string; why: string } | undefined {
+  if (section.target.mode === 'skip') return undefined;
+  const byAmount = new Map<number, Transaction[]>();
+  for (const t of store.allTransactions()) {
+    const k = Math.abs(toMinor(t.amount));
+    (byAmount.get(k) ?? byAmount.set(k, []).get(k)!).push(t);
   }
-  return recordedElsewhere(recordedByAccount(store, section, known.rows), store.allAccounts, { currency: section.currency, last4: section.detected.last4, chosen });
+  const transactions = section.transactions.map((t) => ({ date: t.date, amount: t.amount, pending: t.pending ?? false, balanceAfter: t.balanceAfter ?? null }));
+  const recorded = recordedEvidence(store, { transactions, openingBalance: section.openingBalance ?? null, periodStart: section.periodStart ?? null }, byAmount);
+  return provenElsewhere({ ...section.detected, currency: section.currency, recorded }, store.allAccounts, store.allInstitutions, section.target.mode === 'existing' ? store.account(section.target.accountId) : undefined);
 }
 
 /**
@@ -517,7 +475,7 @@ export function matchBatchRows(store: Store, detected: Detected, pooled: readonl
     const k = Math.abs(toMinor(t.amount));
     (byAmount.get(k) ?? byAmount.set(k, []).get(k)!).push(t);
   }
-  const ev = recordedEvidence(store, { transactions: pooled as ExtractedAccount['transactions'], openingBalance: null, periodStart: null }, byAmount);
+  const ev = recordedEvidence(store, { transactions: pooled, openingBalance: null, periodStart: null }, byAmount);
   const matching = [...ev.entries()].flatMap(([accountId, e]) => {
     const account = store.account(accountId);
     if (!account || account.status === 'closed' || !fitsAccount(detected, account, store.allInstitutions)) return [];

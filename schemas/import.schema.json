@@ -4779,25 +4779,6 @@
                 "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
                 "description": "Stable, human-readable identifier (lowercase-hyphenated)"
               },
-              "otherAccount": {
-                "type": "object",
-                "properties": {
-                  "accountId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64,
-                    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
-                    "description": "Stable, human-readable identifier (lowercase-hyphenated)"
-                  },
-                  "why": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "accountId",
-                  "why"
-                ]
-              },
               "currency": {
                 "default": "GBP",
                 "type": "string",

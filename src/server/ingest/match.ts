@@ -69,29 +69,18 @@ function recordedPoints(ev: RecordedEvidence | undefined): { score: number; reas
 }
 
 /**
- * Another account of yours that has recorded more of the document than the one it is going to: a bank
- * whose exports look alike for every account (docs/INGESTION.md, "Uploaded to the wrong account") is
- * easily uploaded to the wrong one. `recorded` is what each account has of it (draft.ts,
- * `recordedByAccount`). Never one with fewer of its rows, nor the account it carries on from or that
- * carries on from it. Opening on a whole number of pounds alone says too little: accounts share those.
+ * Another account of yours that a document is shown to be of, when the one it goes to is not
+ * (docs/INGESTION.md, "Uploaded to the wrong account"): a payment with the same balance after it, or
+ * the balance it opens on, pounds and pence. Equal payments alone prove nothing: two of your accounts
+ * can be paid the same on the same days.
  */
-export function recordedElsewhere(recorded: Map<string, RecordedEvidence>, accounts: readonly Account[], of: { currency: string; last4?: string | undefined; chosen?: Account | undefined }): { accountId: string; why: string } | undefined {
-  const { chosen } = of;
-  const own = chosen ? recorded.get(chosen.id) : undefined;
-  let best: { accountId: string; why: string } | undefined;
-  let most = recordedPoints(own).score;
-  for (const a of accounts) {
-    const ev = recorded.get(a.id);
-    if (!ev || a.id === chosen?.id || ACCOUNT_TYPE_META[a.type].derived || a.currency !== of.currency) continue;
-    if (of.last4 && a.last4 && of.last4 !== a.last4) continue;
-    if (chosen && (a.continues?.accountId === chosen.id || chosen.continues?.accountId === a.id)) continue;
-    if (ev.rows < (own?.rows ?? 0) || (!rowsRecorded(ev) && ev.opening && Number.isInteger(ev.opening.amount))) continue;
-    const { score, reasons } = recordedPoints(ev);
-    if (score <= most) continue;
-    most = score;
-    best = { accountId: a.id, why: `It fits your ${a.name} better: ${reasons.join(', ')}` };
-  }
-  return best;
+export function provenElsewhere(detected: Detected, accounts: readonly Account[], institutions: Institution[], into: Account | undefined): { accountId: string; why: string } | undefined {
+  const proven = (ev: RecordedEvidence | undefined) => Boolean(ev && (ev.balances > 0 || (ev.opening && !Number.isInteger(ev.opening.amount))));
+  if (into && (proven(detected.recorded?.get(into.id)) || (detected.last4 && detected.last4 === into.last4))) return undefined;
+  const other = accounts.find((a) => a.id !== into?.id && proven(detected.recorded?.get(a.id)) && fitsAccount(detected, a, institutions));
+  // One that carries on from the other opens on its balance.
+  if (!other || (into && (into.continues?.accountId === other.id || other.continues?.accountId === into.id))) return undefined;
+  return { accountId: other.id, why: `It fits your ${other.name}: ${recordedPoints(detected.recorded?.get(other.id)).reasons.join(', ')}` };
 }
 
 /**

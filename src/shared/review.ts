@@ -28,6 +28,8 @@ export interface CheckContext {
   /** When the account the rows go into opened and closed, when known: rows outside them are not its. */
   openedOn?: string | undefined;
   closedOn?: string | undefined;
+  /** Another account of yours the rows are shown to be of, and why. */
+  otherAccount?: { why: string } | undefined;
 }
 
 /**
@@ -221,9 +223,8 @@ export function sectionChecks(section: DraftSection, ctx: CheckContext): ReviewC
     }
   }
 
-  // Its rows or opening balance are another account's.
-  if (section.otherAccount && !(section.target.mode === 'existing' && section.target.accountId === section.otherAccount.accountId)) {
-    out.push({ id: 'other-account', status: 'warn', title: 'This looks like another of your accounts', detail: `${section.otherAccount.why}. Check which account the document is of before saving it.` });
+  if (ctx.otherAccount) {
+    out.push({ id: 'other-account', status: 'warn', title: 'This looks like another of your accounts', detail: `${ctx.otherAccount.why}. Check which account the document is of before saving it.` });
   }
 
   // A debt's balance is money owed, so negative: a positive one says the lender owes you.

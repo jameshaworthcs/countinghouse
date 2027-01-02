@@ -1148,7 +1148,13 @@ export interface DraftOverlapView {
 }
 
 /** One import, as the review page has it. */
-export type ImportView = PendingImport & { links?: Record<string, DraftLinkView>; overlaps?: Record<string, DraftOverlapView[]> };
+export type ImportView = PendingImport & { links?: Record<string, DraftLinkView>; overlaps?: Record<string, DraftOverlapView[]>; otherAccounts?: Record<string, OtherAccount> };
+
+/** Another account of yours a section of the saved draft is shown to be of, and why (`ImportView`, by section). */
+export interface OtherAccount {
+  accountId: string;
+  why: string;
+}
 
 /** `GET /imports/:id/pages`: a PDF's pages, each with its size in points, upright as it is shown. */
 export interface ImportPagesResponse {
