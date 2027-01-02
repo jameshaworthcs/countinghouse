@@ -2713,7 +2713,7 @@ export const DraftSectionSchema = z.object({
    * you to choose the account and enter what the document shows (docs/INGESTION.md, "Nothing read").
    */
   nothingRead: z.boolean().optional(),
-  /** The screen says only what kind of account it is, and you have one of that kind: offered in one click. */
+  /** The account it may be, offered in one click: your only one of the kind it shows, or the one it was uploaded to when only the number differs. */
   suggestedAccountId: SlugSchema.optional(),
   currency: CurrencySchema.default('GBP'),
   periodStart: ISODateSchema.optional(),
