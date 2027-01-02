@@ -15,7 +15,7 @@ behind the link, 8 KB at most.
 
 Larger ideas are in [ROADMAP.md](ROADMAP.md).
 
-Updated: 2026-12-31
+Updated: 2027-01-02
 
 ## Awaiting owner approval
 
@@ -56,6 +56,23 @@ Nothing.
   before that day and bought back since, and the answer does not say which is which. Give that change a kind of its own
   in `src/shared/cgt.ts`, and its words in `components/cgt/Trace.tsx`.
 
+- [ ] **The range of a projection is too narrow for pensions that grow very differently.** `simulate` and `retirement`
+  (`model.ts`) take it from all of them as one portfolio with today's mix, though the faster one becomes most of it. £10,000
+  at no growth beside £10,000 at 7% with 15% volatility, over 30 years: £46,000 to £101,000, and about £31,000 to
+  £161,000 worked out exactly. The middle is right. It needs each account's own spread, and how they move together, in
+  `momentPath` ([FORMULAS.md](FORMULAS.md) §§6 and 7) and its Monte Carlo check.
+
+- [ ] **Confirm enacted CTA 2010 s464ZA(1), (4), (5) on legislation.gov.uk** (and CTM61645) once the site returns, and
+  tighten #254's CTM61630 Example 2 overpayment note ([ROADMAP.md](ROADMAP.md#section-464za-matching-and-hmrc-example-2-formulasmd-22-after-254)).
+
+- [ ] **Rarer CGT, director's-loan and takeover cases** (known; most are marked to check or cost more tax, but **some give less
+  tax with no warning**: netted PAYE, an extra £0 takeover row, cash at a stale rate, a journal that both debits and credits
+  the loan): listed with invented figures in
+  [ROADMAP.md](ROADMAP.md#known-rarer-tax-edge-cases).
+
+- [ ] **A long pull request title fails `main`.** The squash adds " (#254)" to it, and over 72 characters the commit message check
+  stops CI before its tests. Check the title, with its number, in the pull request's own CI.
+
 - [ ] **A gap of a penny or so can pass as rounding on an account you own under half of.** When your share of it is under
   half a penny, "Why your total changed" calls it `rounding`, with no warning. `health.ts` still checks the full balance.
 
@@ -69,6 +86,11 @@ Nothing.
 
 ## Recently completed
 
+- [x] 2027-01-02: a director's loan repaid and borrowed again is matched by what the Act says is left, in HMRC's order, and the
+  page says where another order changes the tax (#254); pay in a journal with other things is no longer all taken as your
+  income (#255, [FORMULAS.md](FORMULAS.md) §22).
+- [x] 2027-01-02: capital losses are never used twice past a year with unread sales, and mixed or missing years accept
+  your figure marked to check (#253, [FORMULAS.md](FORMULAS.md) §24).
 - [x] 2026-12-31: the hosted demo's read-only mode, `FINANCE_PUBLIC_DEMO=1`, and its signed container image
   ([HOSTED_DEMO.md](HOSTED_DEMO.md), steps 1 and 2).
 - [x] 2026-12-31: a branch rebased over someone else's commit already on its remote can be pushed, and a commit on one
@@ -84,6 +106,3 @@ Nothing.
 - [x] 2026-12-31: a lone amount with a minus in a money out or money in column holds the import when no balance settles it,
   and the column form's preview has the import's signs ([INGESTION.md](INGESTION.md), "What a CSV says as a whole").
 - [x] 2026-12-31: #222 to #226 are live, at `a3a95da`.
-- [x] 2026-12-31: the month review says "Taken from cash" when current accounts went down ([FORMULAS.md](FORMULAS.md) §18).
-- [x] 2026-12-31: CH-T16, each final-salary pension follows its scheme's own revaluation and increases, caps included
-  (#222, [FORMULAS.md](FORMULAS.md) §23). RPI rules are not modelled.
