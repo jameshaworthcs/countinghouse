@@ -1157,13 +1157,15 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
   // nothing to import: leave it out rather than offer to create it. One of yours whose rates or limit
   // it gives has those to record, with a balance or without (a letter about a new rate).
   // A statement period in which nothing moved is kept: it covers those days.
+  // A year in review records nothing, its rates included: they are on the account's own statements.
+  const summary = isTotalsOnly(extraction);
   const importable = empty ? [empty] : sections.filter(
     (s) =>
       s.transactions.length ||
       s.holdings.length ||
       s.balance !== undefined ||
       [s.contributions, s.bonusToDate, s.taxYearContributions, s.taxYearInterest, s.cash, s.annualIncome].some((v) => v !== undefined) ||
-      (s.target.mode === 'existing' && termsOfReading(s, store.account(s.target.accountId)?.type ?? 'current') !== undefined) ||
+      (!summary && s.target.mode === 'existing' && termsOfReading(s, store.account(s.target.accountId)?.type ?? 'current') !== undefined) ||
       (STATEMENTS.has(extraction.documentType) && !s.transactions.length && s.periodStart !== undefined && s.periodEnd !== undefined && s.statedTotals?.moneyIn === 0 && s.statedTotals?.moneyOut === 0),
   );
   for (const s of importable) {
@@ -1188,7 +1190,6 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
   const unprinted = figures.filter((f) => f.notInText);
   if (unprinted.length) notes.push(missingNote(unprinted.map((f) => `${f.label} (${formatMoney(f.amount, { currency: f.currency })})`)));
   // A year in review has nothing to record: it is said to be one, whether or not the reader said so.
-  const summary = isTotalsOnly(extraction);
   const nothingToRecord = extraction.nothingToRecord?.trim() || (summary && !importable.length ? summaryWords(extraction) : '');
   if (summary) {
     const id = seen.map(confident).find((x) => x !== undefined) ?? ctx.hintAccountId;

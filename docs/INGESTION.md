@@ -517,7 +517,8 @@ and no balance. Its payments are on the account's own statements, so there is no
 - The reader calls it `annual_summary`, says what it sums up in `nothingToRecord`, and keeps its headline
   totals in `printed` and in the account's `statedMoneyOut` and `statedMoneyIn`, with the period. It never makes
   transactions, a balance or tax figures of them.
-- **It is always "Nothing new"**, to dismiss in one click. When the reader leaves out what it is, the
+- **It is always "Nothing new"**, to dismiss in one click, even when it prints the account's rates or limit: its
+  statements give those, with the payment due. When the reader leaves out what it is, the
   draft says so from its provider, period and totals. One with something to record (a balance, a
   payment, interest) is read like any other document.
 - **Its totals are compared with what is recorded** for its account on the same days, in a note: "its

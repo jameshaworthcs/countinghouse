@@ -64,6 +64,22 @@ describe('an annual summary', () => {
     expect(app.svc.readiness(r, app.svc.novelty().get(r.id)).reasons).toEqual(['nothing new']);
   });
 
+  it('records no rates or limit it prints, though its totals do not match, and a letter giving them still does', async () => {
+    const terms = { creditLimit: 3000, terms: { rates: [{ applies: 'purchases', rate: 21.5, basis: 'simple', variable: true, label: 'Standard rate' }] } };
+    let read = summary({}, terms);
+    app = await importing([card()], () => Promise.resolve(read));
+    const r = await app.upload('year.pdf', linedPdf([LINES]));
+    expect(r.draft!.sections).toEqual([]);
+    expect(r.draft!.notes).toContain('Example Card has no payments recorded from 1 Jan 2025 to 31 Dec 2025, the days it sums up.');
+    expect(app.svc.readiness(r, app.svc.novelty().get(r.id)).reasons).toEqual(['nothing new']);
+    await app.svc.dismissNothingNew();
+    expect(app.store.terms('card')).toEqual([]);
+    read = summary({ documentType: 'other', documentDate: '2026-01-05', printed: [] }, { ...terms, statedMoneyOut: null, statedMoneyIn: null });
+    const letter = await app.upload('letter.pdf', linedPdf([['Example Card', 'Your new rate is 21.5%', 'Card ending 4321']]));
+    expect(letter.draft!.sections).toHaveLength(1);
+    expect(app.svc.novelty().has(letter.id)).toBe(false);
+  });
+
   it('takes its period and totals from what it prints when its account has none', () => {
     const e = summary({ printed: [{ label: 'Period', value: '1 January 2025 – 31 December 2025' }, { section: 'Totals', label: 'Money out', value: '£10.00' }, { section: 'Totals', label: 'Money in', value: '£4.00' }] }, null);
     expect([summaryPeriod(e), summaryTotals(e)]).toEqual([{ from: '2025-01-01', to: '2025-12-31' }, { out: 10, in: 4 }]);
