@@ -4769,3 +4769,10 @@ bought for no money were counted again beside it, at what they were worth: 500 u
 - **Only balances count as proof, and not whole pounds.** Equal payments on the same days were tried too: an ISA and a pension paid the same each month,
   or two savings accounts, then held each other's imports back, as did
   two accounts both paid up from nothing, or both emptied to £0. A file that prints no balances gets no warning instead.
+
+## 2027-01-02: Another number on an upload asks, rather than set up a second account
+
+- **A replaced card and a second card look the same, so it is a question, with the account you uploaded to in one click.** The same
+  limit or a balance that fits was not used as proof, as two cards can share those.
+- **Only where a new account would have been set up.** Asking also about those filed on the account you chose was tried: linked
+  accounts, exports of several cards, numbers kept longer than four digits and the accounts of tax figures each needed a rule of their own.

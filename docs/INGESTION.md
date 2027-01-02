@@ -944,6 +944,11 @@ the page shows it, and committing that is your answer. Nothing committed changes
   - With nothing on the screen to say which account it is, no new account is proposed: the
     section waits for you to choose. Uploading from an account's page or its capture-list row
     pins the account.
+  - **Uploaded to an account that fits but for its number.** Where another number would have set up a new
+    account, and the provider, kind, currency and name all fit the one you uploaded to, it is that account
+    with a new card or number, or a second one, and nothing says which. The section waits for you to
+    choose, with that account offered in one click. Once it has the new number for good, change it on its
+    page. A document with tax figures still proposes a new account.
   - **Uploaded to the wrong account** (`provenElsewhere`). The account a document goes to stays, but
     when a payment with the same balance after it, or the balance it opens on, is recorded in another
     account, and this one has less of it, the review page names that account and why, offers it in

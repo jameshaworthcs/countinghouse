@@ -88,6 +88,10 @@ Nothing.
   UK's midnight is checked against them ([INGESTION.md](INGESTION.md), "The day of a timestamp"). Banks also stamp a
   payment noon when they mean its day, so the times alone cannot settle it.
 
+- [ ] **Another number on an upload can still go to the account chosen with nothing said.** Your choice, the provider and the kind (or its
+  being your only one) can outweigh the number, so a second card uploaded to the first's page is filed there. Asking needs care
+  with linked accounts, exports, long numbers and tax figures ([DECISIONS.md](DECISIONS.md), 2027-01-02).
+
 ## Recently completed
 
 - [x] 2027-01-02: a takeover's new shares that a platform also shows as bought for £0 count once (#256,
@@ -105,7 +109,3 @@ Nothing.
   in every dialog, and a save that fails is announced ([INGESTION.md](INGESTION.md)).
 - [x] 2026-12-31: a CSV's UTC times are dated by the UK's day, pensions count as earned for a student loan, meters stay within
   their range, and three company tabs fit a 320px screen.
-- [x] 2026-12-31: every page and card says what it could not load and offers to try again, privacy mode's blur grows with
-  the text, and the demo has a taxable account with a buy-back, a takeover and a part sale.
-- [x] 2026-12-31: equal Gift Aid receipts on different days are both ticked (#232), and a copy waiting beside its receipt is
-  unticked once that is committed ([FORMULAS.md](FORMULAS.md) §11).

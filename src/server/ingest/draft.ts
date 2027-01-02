@@ -637,6 +637,11 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     const anonymous = !existing && !hint && !identifies(detected);
     // Two of your accounts that match it equally well (both hold the fund it shows): ask which.
     const tied = Boolean(!existing && !hint && match.tied?.length);
+    // Uploaded to an account of yours that fits but for its number: the same one with a new card, or a
+    // second one. Nothing here tells those apart, so ask, and offer yours, rather than set one up. Not
+    // with tax figures: they go to the account the section is drafted into.
+    const hinted = !yours && !existing && hint && !extraction.figures.length ? store.account(hint) : undefined;
+    const renumbered = hinted?.last4 && detected.last4 && hinted.last4 !== detected.last4 && fitsAccount({ ...seenAs, last4: undefined }, hinted, store.allInstitutions) ? hinted : undefined;
     // A screen that says only the kind of account (a scrolled list of a LISA's rows) is one of your
     // accounts of that kind, not a new one: ask which, and suggest it when you have only one.
     const sameKind = !existing && !hint && !anonymous && onlyKind(detected) ? store.allAccounts.filter((a) => a.status !== 'closed' && fitsAccount(seenAs, a, store.allInstitutions)) : [];
@@ -644,7 +649,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       ? yours
       : existing
       ? { mode: 'existing', accountId: existing.id }
-      : anonymous || tied || sameKind.length || doubtful
+      : anonymous || tied || sameKind.length || doubtful || renumbered
         ? { mode: 'skip' }
         : { mode: 'new', account: proposeAccount(seenAs, store.allAccounts, fallbackType, store.allInstitutions) };
     const targetType: AccountType = existing?.type ?? (target.mode === 'new' ? target.account.type : detected.accountType ?? fallbackType);
@@ -977,6 +982,8 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
             ? 'Nothing on this screen says which account it is: choose it'
             : tied
               ? match.reason
+            : renumbered
+              ? `It shows a number ending ${detected.last4}, and your ${renumbered.name} ends ${renumbered.last4}. It may be that account with a new number, or another one: choose it`
             : sameKind.length === 1
               ? `Nothing on this screen names the account, only that it is ${ACCOUNT_TYPE_META[sameKind[0]!.type].label}. It looks like your ${sameKind[0]!.name}: choose it`
               : sameKind.length
@@ -990,6 +997,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       ...(page !== undefined ? { sourcePage: page } : {}),
       ...(printed?.missing.length ? { notInText: printed.missing.map((m) => m.slice(0, 120)) } : {}),
       ...(!yours && sameKind.length === 1 && !doubtful ? { suggestedAccountId: sameKind[0]!.id } : {}),
+      ...(renumbered ? { suggestedAccountId: renumbered.id } : {}),
       currency,
       recordBalance: balance !== undefined,
       balanceDate,
