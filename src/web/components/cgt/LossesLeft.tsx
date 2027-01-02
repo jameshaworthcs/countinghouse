@@ -90,7 +90,7 @@ export function LossesLeftDialog({ draft, onSaved, onClose }: { draft: LossesLef
             className="sensitive tabular-nums"
           />
         </Field>
-        <p className="text-xs text-ink-3">If you sent no return for it, work it out: the losses you had before it, less what its gains used (its gains, less its own losses, less its exempt amount), or with its own loss added. Only losses HMRC has been told of count.</p>
+        <p className="text-xs text-ink-3">If you sent no return for it, work it out: the losses you had before it, less what it used. It used its gains less its own losses and its exempt amount, but never less than nothing, nor more than you had. If it lost more than it gained, it used none: add the difference. Only losses HMRC has been told of count.</p>
         <FormProblems count={error ? 1 : 0} tries={tries} />
         <RecordError error={save.error} />
       </form>

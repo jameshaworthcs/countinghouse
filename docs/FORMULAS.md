@@ -2770,7 +2770,8 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   while this year's gains or an earlier year's are. With an earlier year's gains not known, each is empty unless they make no
   difference to it (§24, "A year").
   Each box carries the disposals behind it, with the shares each was matched with, their cost and the rates used. Your own
-  figure stands over any of them; in boxes 45 and 47 it says so when it is not what your records come to. When you gave income a fund kept (`cgt.json`), a question asks whether it is in the
+  figure stands over any of them; in boxes 45 and 47 it says so when it is not what your records come to, and in 26 and 27 when it taxes less than
+  the sales here do. A figure of yours in any of them keeps the page open. When you gave income a fund kept (`cgt.json`), a question asks whether it is in the
   income boxes: it adds to the cost only because it is taxed as income.
 - SA110 boxes 7–9 (underpaid tax in a tax code), when you say so.
 

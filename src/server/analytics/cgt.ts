@@ -647,9 +647,9 @@ function settledMoney(store: Store, shares: Shares, rows: readonly Row[]): Reado
   const settled = new Map<string, string[]>();
   const all = rows.flatMap((r) => {
     if (r.trade.side !== 'corporate_action' || r.t.amount < 0) return [];
-    // With no rate it is no known amount in pounds, and is no record's.
+    // With no rate of its own day it is no known amount in pounds, and is no record's.
     const money = raised(store, r);
-    return money === null ? [] : [{ id: r.t.id, accountId: r.account.id, key: shares.of(codesOf(r.trade)).key, date: r.date, minor: money.minor, by: Math.max(PLATFORM_AGREES_MINOR, r.t.currency === 'GBP' ? 0 : money.minor * 0.02) }];
+    return !money?.sure ? [] : [{ id: r.t.id, accountId: r.account.id, key: shares.of(codesOf(r.trade)).key, date: r.date, minor: money.minor, by: Math.max(PLATFORM_AGREES_MINOR, r.t.currency === 'GBP' ? 0 : money.minor * 0.02) }];
   });
   const records = store.cgtAdjustments.flatMap((a) => {
     const key = a.kind === 'prior_loss' ? '' : shares.ofRecord(a).key;
@@ -1160,6 +1160,8 @@ const WHOLE_POUNDS = 300;
 export interface CgtLossesBefore {
   /** The year, with only what is left whatever the sales not worked out before it come to. */
   year: CgtLossYear;
+  /** What each year only your records show a loss in lost, whatever of it is used since. */
+  made: ReadonlyMap<number, number>;
   /** What it would bring in if the years not known used none: more than `year` has only while one of them matters. */
   mostMinor: number;
   /** Earlier years with a sale whose gain is not known, and losses it could have used. */
@@ -1220,8 +1222,8 @@ export function cgtLosses(store: Store, ty: TaxYear, now: ISODate = today()): Cg
   const years = Array.from({ length: ty.startYear - first + 1 }, (_, i) => {
     const y = cgtYear(store, makeTaxYear(first + i), now);
     const entries = store.taxReturn(y.ty.label)?.entries ?? {};
-    // A nil you confirmed is none, whatever the records come to.
-    const given = (key: string) => (entries[key] === undefined ? undefined : typeof entries[key].value === 'number' ? toMinor(entries[key].value) : 0);
+    // A nil you confirmed is none, whatever the records come to; and a minus, from before the boxes refused one, is no amount.
+    const given = (key: string) => (entries[key] === undefined ? undefined : typeof entries[key].value === 'number' ? Math.max(0, toMinor(entries[key].value)) : 0);
     const [gains, losses] = [given('SA108:26'), given('SA108:27')];
     const past = y.ty.startYear < ty.startYear;
     const besides = soldApart(store, y);
@@ -1331,6 +1333,7 @@ export function cgtLosses(store: Store, ty: TaxYear, now: ISODate = today()): Cg
   const any = before.length > 0 || years.some((y) => y.saidMinor !== undefined || y.netMinor < 0 || (y.less && y.less.yours[0] < y.less.yours[1]));
   return {
     year: least.find((y) => y.startYear === ty.startYear)!,
+    made: new Map(least.flatMap((y) => y.carriedForward.flatMap((l) => (l.startYear === y.startYear && l.basis === 'worked-out' ? [[y.startYear, l.minor] as const] : [])))),
     mostMinor,
     unknown,
     unsure: some ? years.filter((y) => y.check && !unknown.includes(y.label) && touched(y) && y.startYear > since).map((y) => y.label) : [],
@@ -1361,7 +1364,7 @@ export interface CgtLossBoxes {
  * losses as its return has them; and what is to check of them.
  */
 export function cgtLossBoxes(store: Store, ty: TaxYear, gainsMinor: number, lossesMinor: number, now: ISODate = today()): CgtLossBoxes {
-  const { year, mostMinor, unknown, unsure, apart } = cgtLosses(store, ty, now);
+  const { year, made, mostMinor, unknown, unsure, apart } = cgtLosses(store, ty, now);
   const available = lossTotal(year.broughtForward);
   const net = gainsMinor - lossesMinor;
   const usable = (minor: number) => lossesUsable(net, toMinor(cgtRules(ty).annualExemptAmount), minor);
@@ -1370,7 +1373,7 @@ export function cgtLossBoxes(store: Store, ty: TaxYear, gainsMinor: number, loss
   const gbp = (minor: number) => formatMoney(fromMinor(minor));
   const check = [
     ...(unknown.length ? [`${gbp(mostMinor)} of earlier years’ losses may be left, but the gains or losses of ${unknown.join(' and ')} are not all worked out, so how much of them went then is not known. ${available ? `Only ${gbp(available)} is counted here` : 'None is counted here'}. Settle ${unknown.length === 1 ? 'that year’s' : 'those years’'} sales, or say how much in losses was left at ${unknown.length === 1 ? 'its end' : 'the end of each'} (SA108 box 47).`] : []),
-    ...(only.length ? [`${only.map((l) => `${gbp(l.minor)} of losses in ${makeTaxYear(l.startYear).label}`).join(' and ')} are from your records alone. A loss counts only once HMRC has been told of it, within 4 years of the end of its tax year (TCGA 1992 s16(2A)): if you did, add it as a loss of that year.`] : []),
+    ...(only.length ? [`${only.map((l) => `${gbp(l.minor)} of losses in ${makeTaxYear(l.startYear).label}`).join(' and ')} are from your records alone. A loss counts only once HMRC has been told of it, within 4 years of the end of its tax year (TCGA 1992 s16(2A)): if you did, add ${only.map((l) => `${gbp(made.get(l.startYear) ?? l.minor)} as a loss of ${makeTaxYear(l.startYear).label}`).join(' and ')}, all that it lost.`] : []),
     ...apart.map((x) => x.text),
     ...(unsure.length ? [`The gains of ${unsure.join(' and ')} are still to check, so more or less of the losses before may be left.`] : []),
   ].join(' ');

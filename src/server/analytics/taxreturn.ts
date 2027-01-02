@@ -577,7 +577,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   });
   let gains: TaxCalcInput['gains'] | undefined;
   // The year's totals with your own figures in their boxes, while that page is open for them.
-  const cgShown = cgLeft || lacking.length > 0 || gainsUnknown || num(answer('SA108:45')) > 0 || num(answer('SA108:47')) > 0;
+  const cgShown = cgLeft || lacking.length > 0 || gainsUnknown || ['24', '26', '27', '45', '47'].some((b) => num(answer(`SA108:${b}`)) > 0);
   const final = (key: string, records: number) => (cgShown && entry(key) ? num(answer(key)) : records);
   const [raisedV, gainsV, lossesV] = [typeof answer('SA108:24') === 'number' ? final('SA108:24', allProceeds) : allProceeds, final('SA108:26', gainsRec), final('SA108:27', lossesRec)];
   const cgNeeded = mustReport || isYes(cgQ) || raisedV > reportProceeds || gainsV > params.cgtAnnualExemptAmount || lossesV > gainsV;
@@ -611,12 +611,17 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       // Nothing known yet is not nothing; a nil every sale agrees on is.
       const someUnknown = cg.unreadSales.length > 0 || cg.disposals.some((x) => x.d.gainMinor === null);
       const partly = (minor: number) => (someUnknown && !minor ? null : fromMinor(minor));
+      // Yours that leaves less taxed than the sales here come to is counted, and said.
+      const lower = (b: '26' | '27', minor: number, also = '') => {
+        const less = (toMinor(num(answer(`SA108:${b}`))) - minor) * (b === '26' ? -1 : 1);
+        return entry(`SA108:${b}`) && byTrades && less > 300 ? [`Check this: your records come to ${formatMoney(fromMinor(minor))}${someUnknown ? ' without the sales not worked out' : ''}, and your figure is counted.${also}`] : [];
+      };
       const g = num(
         box(sa108, '26', {
           ...whole(known ? (byTrades ? partly(cg.gainsMinor) : gainsRec) : none, 'gains', both(platformCheck, wrong())),
           trace: [...platformTrace('capital_gain'), ...traces((_, r) => (!r ? null : r.day > 0 ? fromMinor(r.part) : 0), true)],
           basis: byTrades ? `${working}. Fees and stamp duty count as cost` : 'The platform’s realised gains for the year',
-          notes: byTrades ? [`Ordinary gains${params.cgtRates ? ` at ${percent(params.cgtRates.lower)} and ${percent(params.cgtRates.higher)}` : ''}: Business Asset Disposal Relief (${percent(params.badrRate)}) and Investors’ Relief are not worked out.`, 'HMRC wants your computations with the return: each disposal below is one.', ...(cg.platform.length ? [`${cg.platform.length === 1 ? 'One figure in it is a platform’s own' : `${cg.platform.length} figures in it are platforms’ own`}, for an account whose sales are not all worked out. ${PLATFORM_GAINS}`] : gainsFig.length ? [`Your platform’s own figures are ${formatMoney(fromMinor(mySumFiguresGbp(store, gainsFig.filter((f) => f.kind === 'capital_gain'))))} of gains and ${formatMoney(fromMinor(mySumFiguresGbp(store, gainsFig.filter((f) => f.kind === 'capital_loss')) || 0))} of losses. ${PLATFORM_GAINS}`] : [])] : [],
+          notes: byTrades ? [...lower('26', cg.gainsMinor), `Ordinary gains${params.cgtRates ? ` at ${percent(params.cgtRates.lower)} and ${percent(params.cgtRates.higher)}` : ''}: Business Asset Disposal Relief (${percent(params.badrRate)}) and Investors’ Relief are not worked out.`, 'HMRC wants your computations with the return: each disposal below is one.', ...(cg.platform.length ? [`${cg.platform.length === 1 ? 'One figure in it is a platform’s own' : `${cg.platform.length} figures in it are platforms’ own`}, for an account whose sales are not all worked out. ${PLATFORM_GAINS}`] : gainsFig.length ? [`Your platform’s own figures are ${formatMoney(fromMinor(mySumFiguresGbp(store, gainsFig.filter((f) => f.kind === 'capital_gain'))))} of gains and ${formatMoney(fromMinor(mySumFiguresGbp(store, gainsFig.filter((f) => f.kind === 'capital_loss')) || 0))} of losses. ${PLATFORM_GAINS}`] : [])] : [],
           editable: true,
           required: cgNeeded,
         }),
@@ -626,6 +631,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
           ...whole(known ? (byTrades ? partly(cg.lossesMinor) : lossesRec) : none, 'losses', wrong()),
           trace: [...platformTrace('capital_loss'), ...traces((_, r) => (!r ? null : r.day < 0 ? fromMinor(-r.part) : 0), true)],
           basis: byTrades ? working : 'The platform’s realised losses for the year',
+          notes: lower('27', cg.lossesMinor, ' Losses of earlier years go in box 45, not here.'),
           editable: true,
           required: cgNeeded,
         }),

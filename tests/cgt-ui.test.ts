@@ -177,14 +177,14 @@ describe('the Capital gains tab', () => {
     expect(words(html)).toContain(`gain not worked out${check}`);
     expect(words(html)).toContain('Say what 2024/25 left');
     // The amount is hidden in privacy mode.
-    expect(pieces(html).filter((x) => x.open).map((x) => x.text).join(' ')).not.toContain('10,000.00');
+    expect(pieces(html).filter((x) => !x.hidden).map((x) => x.text).join(' ')).not.toContain('10,000.00');
   });
 
   it('shows what you said a year left in losses on it, hidden in privacy mode', () => {
     const html = panel({ ...empty, lossesLeftGiven: 12_345.6 });
     expect(words(html)).toContain('You said £12,345.60 was left');
     expect(words(html)).toContain('Change or take away');
-    expect(pieces(html).filter((x) => x.open).map((x) => x.text).join(' ')).not.toContain('12,345.60');
+    expect(pieces(html).filter((x) => !x.hidden).map((x) => x.text).join(' ')).not.toContain('12,345.60');
     expect(words(panel({ ...empty, lossesLeftGiven: 0 }))).toContain('You said £0.00 was left');
   });
 

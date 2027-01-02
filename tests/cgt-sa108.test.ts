@@ -982,6 +982,40 @@ describe('what you give', () => {
         expect(box('47')!.notes).toEqual([]);
       });
 
+      it('this year’s own gains and losses stay when box 47, which opened the page, is cleared', async () => {
+        await store.addFigures([fig('capital_gain', 2_000, { accountId: 'broker' })], 'test');
+        await put('SA108:47', 400);
+        await put('SA108:26', 20_000);
+        expect((await call('PUT', '/self-assessment/entry', { taxYear: YEAR, key: 'SA108:47', clear: true })).status).toBe(200);
+        expect(box('26')).toMatchObject({ value: 20_000, state: 'yours' });
+        expect(ret().calculation.capitalGains).toMatchObject({ taxable: 17_000 });
+      });
+
+      it('a loss of an earlier year typed in this year’s box 27 is said', async () => {
+        await lost();
+        await gained();
+        await put('SA108:27', 10_000);
+        expect(box('27')!.notes).toEqual([expect.stringContaining('your records come to £0.00, and your figure is counted. Losses of earlier years go in box 45')]);
+        await put('SA108:26', 1_000);
+        expect(box('26')!.notes[0]).toContain('your records come to £10,000.00');
+      });
+
+      it('a loss only the records show is named whole, as it is added, whatever of it is used', async () => {
+        await deals(deal('broker', '2023-07-01', 'buy', 10, 10_100, FUND), deal('broker', '2023-07-01', 'sell', 10, 100, FUND), deal('broker', '2024-07-01', 'buy', 10, 100, FUND), deal('broker', '2024-07-01', 'sell', 10, 7_100, FUND));
+        await gained();
+        expect(view()).toMatchObject({ summary: { lossesBroughtForward: 6_000 }, losses: { check: expect.stringContaining('£6,000.00 of losses in 2023/24 are from your records alone') as string } });
+        expect(view().losses.check).toContain('add £10,000.00 as a loss of 2023/24, all that it lost');
+        await add({ kind: 'prior_loss', taxYear: '2023/24', amountGbp: 10_000 });
+        expect(view()).toMatchObject({ complete: true, summary: { lossesBroughtForward: 6_000 } });
+      });
+
+      it('a minus kept from before box 45 refused one adds nothing to a loss', async () => {
+        await lost();
+        await gained();
+        await say({ 45: -10_000 });
+        expect(view().summary.lossesBroughtForward).toBe(10_000);
+      });
+
       it('a loss used before and given again in box 27 is to check, whatever box 47 says', async () => {
         await add({ kind: 'prior_loss', taxYear: '2022/23', amountGbp: 10_000 });
         await deals(deal('broker', '2023-07-01', 'buy', 10, 100, FUND), deal('broker', '2023-07-01', 'sell', 10, 20_100, FUND));
