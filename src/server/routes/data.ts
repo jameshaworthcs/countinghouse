@@ -1489,6 +1489,7 @@ export function dataRoutes(ctx: AppContext): Hono {
           (target.kind === 'text' && typeof v === 'string' && v.trim().length > 0);
         if (!ok) throw new StoreError(`Not a value box ${target.box} takes (${target.kind}).`, 400);
       } else if (lossesUsed) {
+        if (parseTaxYear(body.taxYear)!.start > today()) throw new StoreError(`${body.taxYear} has not started.`, 400);
         if (body.value !== null && (typeof body.value !== 'number' || !isMoney(body.value) || body.value < 0)) throw new StoreError('An amount in pounds, or none.', 400);
       } else throw new StoreError(`No box or question ${body.key} on the ${body.taxYear} return.`, 400);
     }

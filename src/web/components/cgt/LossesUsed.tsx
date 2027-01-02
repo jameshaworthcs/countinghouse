@@ -90,7 +90,7 @@ export function LossesUsedDialog({ draft, onSaved, onClose }: { draft: LossesUse
             className="sensitive tabular-nums"
           />
         </Field>
-        <p className="text-xs text-ink-3">If you sent no return for it, work it out: the year’s gains, less its own losses, less its exempt amount. That is what it used, up to the losses you had.</p>
+        <p className="text-xs text-ink-3">If you sent no return for it, work it out: the year’s gains, less its own losses, less its exempt amount. That is what it used, up to the losses you had. If it made a loss itself, give 0 here and add that as a loss of the year.</p>
         <FormProblems count={error ? 1 : 0} tries={tries} />
         <RecordError error={save.error} />
       </form>
