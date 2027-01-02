@@ -898,7 +898,7 @@ describe('what you give', () => {
               const date = `${YEARS[i]!.slice(0, 4)}-06-01`;
               // Every year has a sale that can be read, so what it left is known.
               await deals(deal('broker', date, 'buy', 10, 50_000), deal('broker', date, 'sell', 10, 50_000 + net));
-              if (said !== undefined || used !== undefined) await say({ ...(said === undefined ? {} : { 47: said }), ...(used === undefined ? {} : { 45: used }) }, YEARS[i]!);
+              if (said !== undefined || used !== undefined) await say({ ...(said === undefined ? {} : { 47: said }), ...(used === undefined ? {} : { 45: used }) }, YEARS[i]);
               if (gave !== undefined) await add({ kind: 'prior_loss', taxYear: YEARS[i]!, amountGbp: gave });
               left = net < 0 ? left - net : left - Math.min(left, Math.max(0, net - EXEMPT[i]!));
             }
