@@ -4,6 +4,7 @@
 import { CircleCheck, Info, ListChecks, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { ACCOUNT_TYPE_META, slugify } from '../../shared/accounts';
+import type { OtherAccount } from '../../shared/api';
 import { formatDate } from '../../shared/dates';
 import { sectionChecks, type ReviewCheck } from '../../shared/review';
 import type { DraftSection, DraftTransaction } from '../../shared/schema';
@@ -67,6 +68,8 @@ export interface Targeting {
   checking: boolean;
   /** Why it could not be checked against the account chosen. */
   unchecked: string | undefined;
+  /** Another account of yours it is shown to be of. */
+  other: OtherAccount | undefined;
 }
 
 /** `onChange` is given the section as it is when the change is made: an answer still on its way undoes nothing. */
@@ -91,10 +94,12 @@ export function ReviewSection({ section, index, total, latest, periodFromRows, o
   // Its rows' own days need no form: the two dates open on asking, or once either is given or proposed.
   const [days, setDays] = useState(false);
   const folded = !days && !emptyList && !section.coversWhy && section.coversFrom === undefined && section.coversTo === undefined;
-  const suggested = section.suggestedAccountId ? anyAccount(section.suggestedAccountId) : undefined;
+  // Offered in one click: the one account it can be, or the one it is shown to be of.
+  const offeredId = target.mode === 'skip' ? section.suggestedAccountId : targeting.other?.accountId;
+  const offered = offeredId ? anyAccount(offeredId) : undefined;
   const into = target.mode === 'existing' ? chosen : target.mode === 'new' ? target.account : undefined;
   const chosenCompany = chosen?.companyId ? (companyAccounts?.find((g) => g.company.id === chosen.companyId)?.company.name ?? chosen.companyId) : undefined;
-  const checks = target.mode === 'skip' ? [] : sectionChecks(section, { accountType: type, latest, periodFromRows, openedOn: into?.openedOn, closedOn: into?.closedOn });
+  const checks = target.mode === 'skip' ? [] : sectionChecks(section, { otherAccount: targeting.other, accountType: type, latest, periodFromRows, openedOn: into?.openedOn, closedOn: into?.closedOn });
   // Rows a check is about carry its title, so the problem is visible where it is.
   const flags = new Map<string, string[]>();
   for (const c of checks) if (c.status === 'warn') for (const k of c.rows ?? []) flags.set(k, [...(flags.get(k) ?? []), c.title]);
@@ -118,7 +123,7 @@ export function ReviewSection({ section, index, total, latest, periodFromRows, o
       }
     >
       <div className="flex flex-col gap-4">
-        <div className={cn('grid gap-3', target.mode === 'skip' && suggested && 'sm:grid-cols-[1fr_auto] sm:items-end')}>
+        <div className={cn('grid gap-3', offered && 'sm:grid-cols-[1fr_auto] sm:items-end')}>
           <Field label="Import into" hint={section.matchReason}>
             <Select
               value={targetValue}
@@ -184,9 +189,9 @@ export function ReviewSection({ section, index, total, latest, periodFromRows, o
               </div>
             )}
           </Field>
-          {target.mode === 'skip' && suggested && (
-            <Button size="sm" variant="primary" onClick={() => targeting.onTarget({ mode: 'existing', accountId: suggested.id })}>
-              Import into {suggested.name}
+          {offered && (
+            <Button size="sm" variant="primary" onClick={() => targeting.onTarget({ mode: 'existing', accountId: offered.id })}>
+              Import into {offered.name}
             </Button>
           )}
         </div>

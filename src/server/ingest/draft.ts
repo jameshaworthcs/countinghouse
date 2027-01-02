@@ -49,7 +49,7 @@ import { isCancelled, isReinvested } from '../../shared/review';
 import { dateFromFileName, dateRangeFromFileName, readInParts } from './images';
 import { inUkTime } from './uk-time';
 import { isEmptySection, mayBeAnOffer } from './verify';
-import { fitsAccount, identifies, matchAccount, onlyKind, proposeAccount, providerBeside, providerShown, rowsRecorded, sameHolding, type AccountMatch, type Detected, type RecordedEvidence } from './match';
+import { fitsAccount, identifies, matchAccount, onlyKind, proposeAccount, provenElsewhere, providerBeside, providerShown, rowsRecorded, sameHolding, type AccountMatch, type Detected, type RecordedEvidence } from './match';
 import { Grounder, missingNote, type TextIndex } from './pdf-grounding';
 import { asAgreement, draftAgreements, isStudentFinance, paymentLabel, STUDENT_FINANCE, studentLoanAccount } from './schedules';
 
@@ -327,7 +327,7 @@ export function coverageBeyondRows(
  * Each is evidence for one account only: rows go to the account with the most of them (none on a
  * tie), and an opening balance to the one account that held it.
  */
-export function recordedEvidence(store: Store, acc: Pick<ExtractedAccount, 'transactions' | 'openingBalance' | 'periodStart'>, byAmount: Map<number, Transaction[]>): Map<string, RecordedEvidence> {
+export function recordedEvidence(store: Store, acc: Pick<ExtractedAccount, 'openingBalance' | 'periodStart'> & { transactions: readonly Pick<ExtractedAccount['transactions'][number], 'date' | 'amount' | 'pending' | 'balanceAfter'>[] }, byAmount: Map<number, Transaction[]>): Map<string, RecordedEvidence> {
   const settled = acc.transactions.filter((t) => !t.pending);
   const counts = new Map<string, { rows: number; balances: number }>();
   const used = new Set<string>();
@@ -370,6 +370,20 @@ export function recordedEvidence(store: Store, acc: Pick<ExtractedAccount, 'tran
     }
   }
   return out;
+}
+
+/** Another account of yours a section is shown to be of, by what is recorded now (match.ts, `provenElsewhere`). */
+export function otherAccountOf(store: Store, section: DraftSection): { accountId: string; why: string } | undefined {
+  if (section.target.mode === 'skip') return undefined;
+  const byAmount = new Map<number, Transaction[]>();
+  for (const t of store.allTransactions()) {
+    const k = Math.abs(toMinor(t.amount));
+    (byAmount.get(k) ?? byAmount.set(k, []).get(k)!).push(t);
+  }
+  // Accounts share balances of whole pounds (£0 once it is all invested), so those prove nothing.
+  const transactions = section.transactions.map((t) => ({ date: t.date, amount: t.amount, pending: t.pending ?? false, balanceAfter: t.balanceAfter === undefined || Number.isInteger(t.balanceAfter) ? null : t.balanceAfter }));
+  const recorded = recordedEvidence(store, { transactions, openingBalance: section.openingBalance ?? null, periodStart: section.periodStart ?? null }, byAmount);
+  return provenElsewhere({ ...section.detected, currency: section.currency, recorded }, store.allAccounts, store.allInstitutions, section.target.mode === 'existing' ? store.account(section.target.accountId) : undefined);
 }
 
 /**
@@ -462,7 +476,7 @@ export function matchBatchRows(store: Store, detected: Detected, pooled: readonl
     const k = Math.abs(toMinor(t.amount));
     (byAmount.get(k) ?? byAmount.set(k, []).get(k)!).push(t);
   }
-  const ev = recordedEvidence(store, { transactions: pooled as ExtractedAccount['transactions'], openingBalance: null, periodStart: null }, byAmount);
+  const ev = recordedEvidence(store, { transactions: pooled, openingBalance: null, periodStart: null }, byAmount);
   const matching = [...ev.entries()].flatMap(([accountId, e]) => {
     const account = store.account(accountId);
     if (!account || account.status === 'closed' || !fitsAccount(detected, account, store.allInstitutions)) return [];

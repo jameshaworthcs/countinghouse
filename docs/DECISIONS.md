@@ -4759,3 +4759,13 @@ bought for no money were counted again beside it, at what they were worth: 500 u
 - **Nothing is worked out from rows that come to another number.** Counting them after the first week, or only when they were many, was tried: shares on two
   platforms, one of which shows the change and one a buy, were then counted twice with nothing said. Dating the record the day they came was the advice first
   tried: it moved a gain to another tax year.
+
+## 2027-01-02: A document uploaded to the wrong account is said, not moved
+
+- **Your choice of account stands, and the import waits with a warning.** A bank whose exports look alike for every account (no
+  number, no kind) gives only its rows and balances to tell them apart, and your choice outweighed those with nothing said. On an
+  account of your money every check passed, so "Commit all ready" would have filed it in the wrong account. Moving it by itself
+  was the other way, but a page you upload from is you saying which account it is. One click moves it.
+- **Only balances count as proof, and not whole pounds.** Equal payments on the same days were tried too: an ISA and a pension paid the same each month,
+  or two savings accounts, then held each other's imports back, as did
+  two accounts both paid up from nothing, or both emptied to £0. A file that prints no balances gets no warning instead.

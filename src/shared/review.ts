@@ -28,6 +28,8 @@ export interface CheckContext {
   /** When the account the rows go into opened and closed, when known: rows outside them are not its. */
   openedOn?: string | undefined;
   closedOn?: string | undefined;
+  /** Another account of yours the rows are shown to be of, and why. */
+  otherAccount?: { why: string } | undefined;
 }
 
 /**
@@ -219,6 +221,10 @@ export function sectionChecks(section: DraftSection, ctx: CheckContext): ReviewC
     if (later.length) {
       out.push({ id: 'balance-date', status: 'warn', title: `${rowsWord(later.length)} dated after the balance`, detail: `The balance is dated ${formatDate(section.balanceDate)}, but ${later.length === 1 ? 'this row is' : 'these rows are'} later. A settled row cannot come after the screen or document showing the balance: check the dates against the original.`, rows: later.map((t) => t.key) });
     }
+  }
+
+  if (ctx.otherAccount) {
+    out.push({ id: 'other-account', status: 'warn', title: 'This looks like another of your accounts', detail: `${ctx.otherAccount.why}. Check which account the document is of before saving it.` });
   }
 
   // A debt's balance is money owed, so negative: a positive one says the lender owes you.

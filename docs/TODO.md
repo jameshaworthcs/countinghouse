@@ -28,6 +28,10 @@ Nothing.
 
 ## Deferred / held
 
+- [ ] **A payment in whose reference names the receiving bank is not linked to the account it came from.** "From ALEX TAYLOR -
+  EXAMPLEBANK-TOPUP" in one of two or more accounts at Example Bank is read as naming the others there, which rules out the
+  other bank's row (`transferEvidence`). Both stay transfers, so no spending or income is wrong.
+
 - [ ] **A copy of a tax document can still count twice when both wait together.** Committing one does not untick the
   other for figures that are not Gift Aid (an interest certificate, say), nor for a gift on a draft you changed: the check
   at commit (`recheckDraft`) looks at rows only. Uploaded after the commit, the copy is left out.
@@ -105,5 +109,3 @@ Nothing.
   the text, and the demo has a taxable account with a buy-back, a takeover and a part sale.
 - [x] 2026-12-31: equal Gift Aid receipts on different days are both ticked (#232), and a copy waiting beside its receipt is
   unticked once that is committed ([FORMULAS.md](FORMULAS.md) §11).
-- [x] 2026-12-31: a lone amount with a minus in a money out or money in column holds the import when no balance settles it,
-  and the column form's preview has the import's signs ([INGESTION.md](INGESTION.md), "What a CSV says as a whole").

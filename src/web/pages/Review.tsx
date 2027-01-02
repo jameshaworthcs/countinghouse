@@ -316,6 +316,8 @@ function Review({ id }: { id: string }) {
       (err: Error) => setReview((s) => notChecked(s, section.key, request, err.message)),
     );
   };
+  /** What the server says of the account saved for a section, while that is still the one chosen. */
+  const otherAccount = (s: DraftSection) => (JSON.stringify(rec?.draft?.sections.find((x) => x.key === s.key)?.target) === JSON.stringify(s.target) ? rec?.otherAccounts?.[s.key] : undefined);
   /** The draft as you have it, for the copy of this import, and the reading of it, you made it from. */
   const sent = () => ({ importId: id, revision: review.base?.revision ?? 0, runId: review.readingId, draft });
   const next = nextWaiting(waiting.data?.pending ?? [], id);
@@ -622,7 +624,7 @@ function Review({ id }: { id: string }) {
                     latest={rec.createdAt.slice(0, 10)}
                     periodFromRows={draft.documentType === 'csv_export'}
                     linking={linking}
-                    targeting={{ onTarget: (target) => moveTo(s, target), checking: s.key in review.checking, unchecked: review.unchecked[s.key] }}
+                    targeting={{ onTarget: (target) => moveTo(s, target), checking: s.key in review.checking, unchecked: review.unchecked[s.key], other: otherAccount(s) }}
                     onChange={(fn) => setReview((r) => editSection(r, s.key, fn))}
                     onLook={onLook}
                     focusFirst={i === 0 && Boolean(arrived?.byKey)}

@@ -5,7 +5,7 @@ import { copyFile, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ACCOUNT_TYPE_META, sideOf, slugify } from '../../shared/accounts';
 import { fallbackPayeeOf, type CategoriseResult } from '../../shared/categorise';
-import type { DraftLinkView, DraftOverlapView, LinkCandidate, Reread } from '../../shared/api';
+import type { DraftLinkView, DraftOverlapView, LinkCandidate, OtherAccount, Reread } from '../../shared/api';
 import { CategoryIndex } from '../../shared/categories';
 import { catalogInstitution, findInstitution } from '../../shared/institutions';
 import { diffDays, today } from '../../shared/dates';
@@ -53,7 +53,7 @@ import { HOLDINGS_CSV_VERSION, parseHoldingsCsv } from './holdings-csv';
 import { INVESTMENT_CSV_VERSION, parseInvestmentCsv } from './investment-csv';
 import { PENSION_CSV_VERSION, parseContributionsCsv, parseFundTradesCsv } from './pension-csv';
 import { decodeTextFile, detectKind, MAX_UPLOAD_BYTES, mediaTypeFor } from './detect';
-import { buildDraft, emptyListDraft, draftIsClean, exportDate, fitsStoreAccount, matchBatchRows, movedTo, providerOf, rowInAccount, type BatchEvidence, type ChosenAccount } from './draft';
+import { buildDraft, emptyListDraft, draftIsClean, exportDate, fitsStoreAccount, matchBatchRows, movedTo, otherAccountOf, providerOf, rowInAccount, type BatchEvidence, type ChosenAccount } from './draft';
 import { onlyKind } from './match';
 import { asTransferLeg, checkPlaces, findRow, hasYourLinks, keepLinks, keepLinksAcross, keepYourLinks, linkCandidates, linkedDraft, linkViews, notATransfer, notTwoSides, oppositeAmounts, placesOf, replaceRow, restoreLegs, sameAccount, sectionAccount, withoutLink, yourMatches, type FoundRow, type RowRef, type SectionAccount } from './links';
 import { KeyedLock } from './locks';
@@ -2746,6 +2746,20 @@ export class ImportService extends EventEmitter {
     return {};
   }
 
+  private readonly otherKnown = new WeakMap<DraftSection, { version: number; says: OtherAccount | undefined }>();
+
+  /**
+   * Another account of yours a section is shown to be of (docs/INGESTION.md, "Uploaded to the wrong
+   * account"). Not kept in the draft, as what is recorded changes while an import waits; worked out
+   * again when the data or the section (always replaced, never changed in place) has changed.
+   */
+  otherAccount(section: DraftSection): OtherAccount | undefined {
+    const { version } = this.store;
+    let known = this.otherKnown.get(section);
+    if (known?.version !== version) this.otherKnown.set(section, (known = { version, says: otherAccountOf(this.store, section) }));
+    return known.says;
+  }
+
   /** Why an import is (not) safe to commit without review. */
   readiness(record: ImportRecord, nothingNew?: NothingNew): { ready: boolean; reasons: string[] } {
     if (record.status !== 'review' || !record.draft) return { ready: false, reasons: [record.status] };
@@ -2759,7 +2773,7 @@ export class ImportService extends EventEmitter {
       // The account a page was uploaded to says whose its terms are only when it is of one account.
       const uploadedTo = record.draft.sections.length === 1 && (record.extraction.raw?.accounts.length ?? 1) === 1 ? record.hintAccountId : undefined;
       if (s.target.mode === 'existing' && mayBeAnOffer(s, this.store.account(s.target.accountId), uploadedTo)) reasons.push('rates or a limit alone, with no account number: check they are your account’s');
-      for (const c of sectionChecks(s, { accountType: account?.type, latest: record.createdAt.slice(0, 10), periodFromRows: record.draft.documentType === 'csv_export', openedOn: account?.openedOn, closedOn: account?.closedOn })) if (c.status === 'warn') reasons.push(c.title.toLowerCase());
+      for (const c of sectionChecks(s, { otherAccount: this.otherAccount(s), accountType: account?.type, latest: record.createdAt.slice(0, 10), periodFromRows: record.draft.documentType === 'csv_export', openedOn: account?.openedOn, closedOn: account?.closedOn })) if (c.status === 'warn') reasons.push(c.title.toLowerCase());
     }
     const empty = this.emptyListDraft(record, record.draft);
     if (empty.problem) reasons.push('its days cannot be recorded as they are');

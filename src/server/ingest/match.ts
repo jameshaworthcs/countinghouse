@@ -69,6 +69,21 @@ function recordedPoints(ev: RecordedEvidence | undefined): { score: number; reas
 }
 
 /**
+ * Another account of yours that a document is shown to be of, when the one it goes to is not
+ * (docs/INGESTION.md, "Uploaded to the wrong account"): a payment with the same balance after it, or
+ * the balance it opens on, neither of them whole pounds. Equal payments alone prove nothing: two of your accounts
+ * can be paid the same on the same days.
+ */
+export function provenElsewhere(detected: Detected, accounts: readonly Account[], institutions: Institution[], into: Account | undefined): { accountId: string; why: string } | undefined {
+  const proven = (ev: RecordedEvidence | undefined) => Boolean(ev && (ev.balances > 0 || (ev.opening && !Number.isInteger(ev.opening.amount))));
+  if (into && (proven(detected.recorded?.get(into.id)) || (detected.last4 && detected.last4 === into.last4))) return undefined;
+  const other = accounts.find((a) => a.id !== into?.id && proven(detected.recorded?.get(a.id)) && fitsAccount(detected, a, institutions));
+  // One that carries on from the other opens on its balance.
+  if (!other || (into && (into.continues?.accountId === other.id || other.continues?.accountId === into.id))) return undefined;
+  return { accountId: other.id, why: `It fits your ${other.name}: ${recordedPoints(detected.recorded?.get(other.id)).reasons.join(', ')}` };
+}
+
+/**
  * The same holding, named on two screens: by ISIN or ticker when both have one, else by name
  * (shared/funds.ts: a name cut short matches the full one it begins).
  */
