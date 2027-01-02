@@ -399,7 +399,7 @@ export function selfAssessment(store: Store, label?: string, engine?: BalanceEng
       notes: [
         ...currencyNotes((id) => id === 'sales' || id === 'gains' || id === 'losses'),
         ...(byTrades
-          ? [`${cg.count} ${cg.count === 1 ? 'disposal' : 'disposals'} for ${formatMoney(fromMinor(cg.grossMinor))}: ${formatMoney(fromMinor(cg.gainsMinor))} of gains and ${formatMoney(fromMinor(cg.lossesMinor))} of losses${done ? '' : ' worked out so far'}.`, ...cg.problems.map((p) => p.text), ...(past.check ? [past.check] : []), ...(coins.length ? ['Gains on crypto are not worked out here.'] : []), limits]
+          ? [`${cg.count} ${cg.count === 1 ? 'disposal' : 'disposals'} for ${formatMoney(fromMinor(cg.grossMinor))}: ${formatMoney(fromMinor(cg.gainsMinor))} of gains and ${formatMoney(fromMinor(cg.lossesMinor))} of losses${done ? '' : ' worked out so far'}.`, ...cg.problems.map((p) => p.text), ...(past.check ? [past.check] : []), ...soldApart(store, cg).problems.map((p) => p.text), ...(coins.length ? ['Gains on crypto are not worked out here.'] : []), limits]
           : [...lacking.map((p) => p.text), `Gains are not calculated here${giaSales.length ? ': these sales do not say what was sold and how many units' : ''}. ${limits}`]),
       ],
       sources: byTrades

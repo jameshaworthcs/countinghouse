@@ -806,7 +806,8 @@ which rates or days it was of (`…:USD:dated-1a2b3c4d`).
 when you put another country in that row's column A, and the rate is then that country's.
 
 An entry wins over the records' figure for its box, as a category you set does. Keys are checked
-against the year's return when set: only a box or question it has, with a value of its kind.
+against the year's return when set: only a box or question it has, with a value of its kind; and SA108 box 47 (the losses left at the year's end) for any
+year, one with no forms here too, as later years go by it (FORMULAS.md §24).
 
 ## cgt.json
 
