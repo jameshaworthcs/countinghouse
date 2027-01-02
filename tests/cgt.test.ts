@@ -690,6 +690,11 @@ describe('losses from year to year', () => {
   });
 
   it('a loss you gave stands for what the trades show of that year', () => {
+    // What you say was left at a year's end is all of it, as told to HMRC: less than there was, or with a loss of its own.
+    const left = (minor: number) => carryLosses([y(2023, -4_000), { ...y(2024, 50_000), leftMinor: minor }], [{ startYear: 2022, minor: 100_000 }]).at(-1)!;
+    expect(left(0)).toMatchObject({ usedMinor: 500_000, carriedForward: [] });
+    expect(left(150_000).carriedForward).toEqual([{ startYear: 2023, minor: 150_000, basis: 'stated' }]);
+    expect(left(600_000).carriedForward).toEqual([{ startYear: 2022, minor: 100_000, basis: 'stated' }, { startYear: 2023, minor: 400_000, basis: 'stated' }, { startYear: 2024, minor: 100_000, basis: 'stated' }]);
     expect(carryLosses([y(2024, -1_000), y(2025, 0)], [{ startYear: 2024, minor: 80_000 }]).at(-1)!.carriedForward).toEqual([{ startYear: 2024, minor: 80_000, basis: 'stated' }]);
   });
 });

@@ -133,7 +133,7 @@ describe('a form with a number field whose text is no number', () => {
     'components/ReviewRows.tsx': 0,
     'components/ReviewSection.tsx': 0,
     'components/TaxReturn.tsx': 2,
-    'components/cgt/LossesUsed.tsx': 1,
+    'components/cgt/LossesLeft.tsx': 1,
     'components/cgt/Rate.tsx': 1,
     'components/cgt/Records.tsx': 1,
     // Planning saves nothing.

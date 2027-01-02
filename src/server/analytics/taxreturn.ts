@@ -577,7 +577,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   });
   let gains: TaxCalcInput['gains'] | undefined;
   // The year's totals with your own figures in their boxes, while that page is open for them.
-  const cgShown = cgLeft || lacking.length > 0 || gainsUnknown || num(answer('SA108:45')) > 0;
+  const cgShown = cgLeft || lacking.length > 0 || gainsUnknown || num(answer('SA108:45')) > 0 || num(answer('SA108:47')) > 0;
   const final = (key: string, records: number) => (cgShown && entry(key) ? num(answer(key)) : records);
   const [raisedV, gainsV, lossesV] = [typeof answer('SA108:24') === 'number' ? final('SA108:24', allProceeds) : allProceeds, final('SA108:26', gainsRec), final('SA108:27', lossesRec)];
   const cgNeeded = mustReport || isYes(cgQ) || raisedV > reportProceeds || gainsV > params.cgtAnnualExemptAmount || lossesV > gainsV;
@@ -643,12 +643,12 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       const [gainPounds, lossPounds] = [floorPounds(toMinor(g)), ceilPounds(toMinor(l))];
       const past = cgtLossBoxes(store, ty, gainPounds, lossPounds, now);
       // What this year uses of them rests on its own gains and losses: known by its sales, or given by you.
-      const ownDoubt = past.broughtForwardMinor ? [...new Set([...(entry('SA108:26') && entry('SA108:27') ? [] : cg.problems), ...soldApart(store, cg).problems].map((p) => p.text))].join(' ') || undefined : undefined;
+      const ownDoubt = past.broughtForwardMinor ? [...new Set([...(entry('SA108:26') && entry('SA108:27') ? [] : [...cg.problems.map((p) => p.text), ...(cg.basis === 'platform' ? [PLATFORM_GAINS] : [])]), ...soldApart(store, cg).problems.map((p) => p.text)])].join(' ') || undefined : undefined;
       const hasPast = past.broughtForwardMinor > 0 || Boolean(past.check);
       const box45 = num(box(sa108, '45', { ...(hasPast ? { records: past.usedKnown ? fromMinor(past.usedMinor) : null, check: both(past.check, ownDoubt) } : {}), editable: true, basis: 'Losses from earlier years you reported that this year uses: only down to the annual exempt amount (the working below says how much can be)', trace: past.sources }));
       // Empty because it is not known, it still counts for what is left whatever the earlier year came to.
       const bf = past.usedKnown || entry('SA108:45') ? box45 : fromMinor(past.usedMinor);
-      if (past.carriedMinor > 0 || hasPast) box(sa108, '47', { records: past.carriedKnown ? fromMinor(past.broughtForwardMinor - Math.min(past.broughtForwardMinor, toMinor(bf)) + Math.max(0, lossPounds - gainPounds)) : null, check: both(past.check, ownDoubt ?? (lossPounds > gainPounds ? wrong() : undefined)), editable: true, basis: 'Losses of earlier years left after box 45, and this year’s once they are more than its gains', trace: past.sources });
+      if (past.carriedMinor > 0 || hasPast || entry('SA108:47')) box(sa108, '47', { records: past.carriedKnown ? fromMinor(past.broughtForwardMinor - Math.min(past.broughtForwardMinor, toMinor(bf)) + Math.max(0, lossPounds - gainPounds)) : null, check: both(past.check, ownDoubt ?? (lossPounds > gainPounds ? wrong() : undefined)), editable: true, basis: 'Losses of earlier years left after box 45, and this year’s once they are more than its gains', trace: past.sources });
       gains = { gains: fromMinor(gainPounds), losses: fromMinor(lossPounds), broughtForward: fromMinor(ceilPounds(toMinor(bf))) };
       pages.push(sa108);
       const allYours = ['23', '24', '25', '26', '27'].every((b) => entry(`SA108:${b}`));

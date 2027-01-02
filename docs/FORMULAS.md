@@ -4858,7 +4858,7 @@ it are bought back after it is to check: the pool that day has more than you hel
 A record stands for a platform's own row of the same thing within 7 days, which would else leave the holding not known (`corporate-action`). Money on
 that row is a sale not worked out, in the count and the proceeds, until a record of yours within 7 days has as much, to the pound, or to 2% in another currency (`settledMoney`): a sale, a return of
 capital, or the money on a takeover. One record is one row's money, or a few rows' together, or a few records are one row's, and each is used once; a row of no money in the same account
-is the units of one of them. A gilt redeemed is exempt, as one sold is;a transfer between spouses stands
+is the units of one of them. A record that no holding was there for has settled nothing.a transfer between spouses stands
 for a row that moved as many units for no money. **Each account's lists** ("Held against traded", below) have the new shares in place of the old, or beside them: all at the one account that had the old, or else
 by how many each had, to within a share, as each is paid the odd part of one in money.
 
@@ -4990,10 +4990,10 @@ out (`skippedCopies`). It is a note, not a check: the figures and what is left t
   - £10,000 lost in 2023/24; £30,000 sold in 2024/25 with nothing to say of what; £10,000 gained in 2025/26. `B = 0`, `B′ = £10,000`,
     `need = £7,000`: none is counted, the tax is on £7,000, and both boxes are empty. Had it raised £5,000, it used at most
     £2,000: `B = £8,000`, so box 45 is £7,000 and box 47 empty. Had it raised £3,000, it used none, and nothing is in doubt.
-  - **What settles it:** its sales; for the losses from before it, what you say that year used (box 45 of its return), which the Capital gains tab takes for any year, one with
-    no forms here too; both its boxes 26 and 27, for its shares but not for what is sold apart, which goes in other boxes; or a loss you gave
-    for that year, as a year that lost used none from before. That last is to check when the year's own sales come to a net gain over the exempt amount.
-    Once you say what it used, a loss its records show is what is left of it with `M` gained; any more is yours to add.
+  - **What settles it:** its sales; what you say was left in losses at that year's end (box 47 of its return), which the Capital gains tab takes for any
+    year, one with no forms here too, and which stands for what it used and for its own loss; both its boxes 26 and 27, for its shares but not for
+    what is sold apart, which goes in other boxes; or a loss you gave for that year, as a year that lost used none from before. That last is to
+    check when the year's own sales come to a net gain over the exempt amount. What it used (box 45) is taken too, and leaves its own loss in doubt.
   - It is said only where losses were there for it to use, or its own records show one, and some could still be left. That it may have
     made a loss its records do not show is not: HMRC counts only a loss it was told of.
 - An earlier year only to check (a day with no records, a platform's own figure, a change to a holding with no money on its row) goes by
