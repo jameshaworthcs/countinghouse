@@ -86,6 +86,8 @@ export function actionsFor(p: CgtProblemView, v: Working, accounts: readonly Nam
     case 'unknown-cost':
       return [opening(wholeAfter)];
     case 'corporate-action':
+      // Only shares given besides are to add: all you held would take the place of the takeover's own.
+      if (p.text.includes('not the platforms’ beside them') || p.text.includes('so they are counted as more')) return [opening(date), records];
       // One you gave already is worked out: only the whole holding after it says more. Money with no rate of its day needs that first.
       return [...(currency ? [rate] : []), ...(p.effect === 'check' ? [] : [takeover, demerger]), opening(wholeAfter), ...(p.effect === 'check' ? [records] : [])];
     case 'missing-rate':
