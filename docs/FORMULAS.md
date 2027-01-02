@@ -4327,10 +4327,38 @@ participator-loans.ts; HMRC's CTM61630 and CTM61640), for repayments from 20 Mar
   September, borrowed on the 15th and repaid on 5 October is: the 30 days to 15 September hold the first two
   and not the last. So unrelated borrowing of £1, or the day you look, never changes the answer. The second
   repayment is then of the old loan, and relieves it if it came within the 9 months.
-- *R* leaves out a repayment that is itself your income (s464ZA(6)): a credit to the loan in a journal, up to
-  what that journal puts to `dividends`, and to `directors-salaries` or `net-wages` after the PAYE it takes off
-  (`paye` credited, less `employer-ni`). A dividend paid to your bank and
-  paid back in is not one, nor is rent put to the loan (CTM61642).
+- *R* leaves out a repayment that is itself your income (s464ZA(6); `loanIncome`): a credit to the loan in a journal, as far
+  as it is a dividend, or pay after what was held back from it. A dividend paid to your bank and paid back in is not one, nor is
+  rent put to the loan, or PAYE you paid for the company (CTM61642). Pay alone in a journal with what was held back is all of
+  the credit. With other lines there, a journal does not say which paid which, so there is a range:
+  - *least*: the credit, less every other debit in the journal (the loan paid for those first);
+  - *most*: the debits to `dividends` and `directors-salaries`, and the most of `net-wages` that can be yours (below); those to `accruals`, `provisions` and `creditors:other` beside a credit to PAYE;
+    and those to these, `creditors:trade` and `debtors:other`, up to all that journals of your pay or a dividend ever put there, or moved on to there;
+  - *likely*, which is used: those debits to pay and dividends, less the credits to the same codes; less PAYE credited (but for the employer's
+    National Insurance in it, and a debit that undoes it) and pay still owed, both beyond any `cost-of-sales`, where staff's are; and less the other
+    credits, but for the company's `staff-pensions` in `creditors:other`, and what is owed for costs (`creditors:trade`, accruals, VAT, an income or expense
+    code, depreciation) up to the journal's other costs.
+  - `net-wages` is yours as far as the journals that put it there were of your pay or a dividend: the same *least*, *likely* and *most*, of their credit to
+    `net-wages` (`waitingPay`). So pay of £15,000 and PAYE of £5,000 you paid, put to `net-wages` and from there to the loan, is as if put there at once. What was put there
+    first is likely paid first, whichever of the payment and the payroll is in the books first. Nothing says which was, so any payment can be of all that was ever put there and may
+    not be yours (*least*), or of all that may be (*most*). What was brought in, or is paid beyond all that was ever there, can be either. So while all that was ever put there was your
+    own pay there is no doubt, and with staff's in it too there is, to check. New pay put there by the journal that pays older pay can change places with it.
+  - £20,000 of pay, £5,000 of PAYE held back and £5,000 of PAYE you paid for the company in one journal, £20,000 put to the loan: likely £15,000, at
+    least £15,000 and at most £20,000, if the two PAYE lines undo each other.
+  - Where the rule on borrowing again can reach a period's loans with such a journal's credit, the period says so (`unclearNote`), with the lowest and highest
+    s455 tax by the readings tried: each journal at both ends, and where just £5,000 is not income, in every mix of up to 100, or fewer with many
+    loans (5,000 loans and repayments gone through). Any other share of
+    a credit can be income too, so it says that the readings tried are not all, and says so when they agree. With the most of each credit that is not
+    income, the rule reaches all that it can by any reading; and a journal is out of it with no 30 days round it that have £5,000 lent and as much repaid.
+    The warning of arrangements (s464ZA(3)) is for that reading too, where a journal that repaid the period's loans is open, and all such journals
+    are by £2,000 or more together (`SMALL_RANGE`): National Insurance on a director's small pay is less in a year.
+  - A day's credits repay the loan with what is not income first, in one journal or several: that is what the rule can match. Where the other way
+    round on any of those days gives other tax, the period says so (every mix of up to five days, or each alone and all).
+  - *To settle it:* pay or a dividend in a journal of its own lines. Pay that was waiting to be paid goes back to `directors-salaries` in one journal, and is put to
+    the loan from that by another, both dated the day of the journal they replace, so nothing is counted twice or in another period. A dividend that was waiting stays to check: taken back and paid again, the Dividends tab would
+    take it for the payment of another dividend of as much (`paidBy`, director-pack.ts). What was not yours (staff's pay, a bill, a pension
+    contribution held back) passes through `general-expenses` in two journals of one day, which cancel out: no cost, allowance or other tax changes.
+  - What the opening journals put to the loan is one balance, owed the day before the books began: no part of one repays another, nor is known as income.
 - So the postings are read past the 9 months: 29 days more can undo the relief of a repayment on their last
   day, and until the end of the last of those days the relief is "so far". A loan cleared for the year end and borrowed again
   after it is charged though the balance at the end was nothing (`owedAtEnd` 0, `outstanding` more).

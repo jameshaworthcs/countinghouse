@@ -10,7 +10,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { CompanyCtResponse, CtComputationView } from '../src/shared/api';
 import { BalanceEngine, type BalanceSource } from '../src/server/analytics/balances';
-import { companyCorporationTax, ctComputationCsv } from '../src/server/analytics/corporation-tax';
+import { companyCorporationTax, ctComputationCsv, loanIncome } from '../src/server/analytics/corporation-tax';
 import { companyLedger, type LedgerSource } from '../src/server/analytics/ledger';
 import { transactionId } from '../src/server/ids';
 import { daysInFinancialYear, fyParts, taxOnProfits, wdaRateHundredths, writingDown } from '../src/shared/corporation-tax';
@@ -730,6 +730,366 @@ describe('after review', () => {
       expect(tax([{ ledger: 'directors-salaries', amount: 25_000 }, { ledger: 'employer-ni', amount: 2_000 }, { ledger: 'paye', amount: -7_000 }, { ledger: 'directors-loan', amount: -20_000 }])).toMatchObject({ tax: 0, reborrowed: 0 });
       // PAYE you paid for the company is money back to it, not your income.
       expect(tax([{ ledger: 'paye', amount: 20_000 }, { ledger: 'directors-loan', amount: -20_000 }])).toMatchObject({ tax: 675_000 });
+    });
+
+    describe('pay in one journal with other things', () => {
+      type Lines = [string, number][];
+      const again = lent('2025-10-05', 20_000);
+      const view = (...lines: Lines[]) => year([loan, again], '2024-12-31', { journals: lines.map((l) => journal('2025-09-20', l.map(([ledger, amount]) => ({ ledger, amount })))) });
+      /** What the tax could be read another way, as the page says it: undefined when it says nothing. */
+      const could = (v: ReturnType<typeof view>) => v.notes.find((x) => x.level === 'warn' && x.text.includes('give your pay or dividend a journal with only its own lines'))?.text.match(/this period could be (.*?), and not (£[\d,]+\.\d\d)/)?.slice(1);
+      const PAY: Lines = [['directors-salaries', 20_000], ['paye', -5_000]];
+      // £15,000 of pay repays the old loan, and £5,000 back to the company is set against the new one: 33.75% of it.
+      const DUE = { relief: 1_500_000, tax: 168_750, reborrowed: 500_000 };
+      const NONE = { relief: 2_000_000, tax: 0, reborrowed: 0 };
+
+      it('PAYE held back is not cancelled by PAYE you paid for the company', () => {
+        const together = view([...PAY, ['paye', 5_000], ['directors-loan', -20_000]]);
+        expect(together.s455).toMatchObject(DUE);
+        expect(together.s455).toEqual(view([...PAY, ['directors-loan', -15_000]], [['paye', 5_000], ['directors-loan', -5_000]]).s455);
+        // The two could be a slip and its correction, which only you know.
+        expect(could(together)).toEqual(['£0.00', '£1,687.50']);
+        // With the employer's own National Insurance in both.
+        expect(view([['directors-salaries', 20_000], ['employer-ni', 2_000], ['paye', -7_000], ['paye', 5_000], ['directors-loan', -20_000]]).s455).toMatchObject(DUE);
+      });
+
+      it.each<[string, Lines]>([
+        ['held back for someone else', [['directors-salaries', 20_000], ['creditors:other', -5_000], ['rent', 5_000]]],
+        ['not paid yet', [['directors-salaries', 20_000], ['net-wages', -5_000], ['rent', 5_000]]],
+        ['held back to repay something else you owed', [['directors-salaries', 20_000], ['debtors:other', -5_000], ['rent', 5_000]]],
+        ['a dividend partly someone else’s', [['dividends', 20_000], ['creditors:other', -5_000], ['rent', 5_000]]],
+        ['a pension contribution of yours beside the company’s', [['directors-salaries', 20_000], ['staff-pensions', 1_000], ['creditors:other', -6_000], ['rent', 5_000]]],
+        ['pay that was a dividend', [['directors-salaries', 20_000], ['dividends', -5_000], ['rent', 5_000]]],
+        ['a dividend that was pay', [['dividends', 20_000], ['directors-salaries', -5_000], ['rent', 5_000]]],
+      ])('takes off what was %s, and says what else it could be', (_, lines) => {
+        const v = view([...lines, ['directors-loan', -20_000]]);
+        expect(v.s455).toMatchObject(DUE);
+        // It could be for the rent, and then no tax is due. And you could have paid the company's £1,000 yourself.
+        expect(could(v)).toEqual([lines.some(([l]) => l === 'staff-pensions') ? 'from £0.00 to £2,025.00' : '£0.00', '£1,687.50']);
+      });
+
+      it.each<[string, Lines]>([
+        ['the employer’s National Insurance, which you could have paid', [['directors-salaries', 20_000], ['employer-ni', 5_000], ['paye', -5_000]]],
+        ['the company’s pension contribution', [['directors-salaries', 20_000], ['staff-pensions', 5_000], ['creditors:other', -5_000]]],
+        ['pay put off, beside rent', [['directors-salaries', 20_000], ['accruals', -5_000], ['rent', 5_000]]],
+        ['a private cost taken out of pay, beside rent', [['directors-salaries', 20_000], ['travel', -5_000], ['rent', 5_000]]],
+        ['a bill owed, beside rent', [['directors-salaries', 20_000], ['creditors:trade', -5_000], ['rent', 5_000]]],
+      ])('takes off nothing for %s, and says what else it could be', (_, lines) => {
+        const v = view([...lines, ['directors-loan', -20_000]]);
+        expect(v.s455).toMatchObject(NONE);
+        expect(could(v)).toEqual(['£1,687.50', '£0.00']);
+      });
+
+      it('has no doubt of pay alone with what was held back from it', () => {
+        for (const lines of [
+          [['directors-salaries', 25_000], ['paye', -5_000], ['net-wages', -20_000], ['net-wages', 20_000]],
+          [['directors-salaries', 25_000], ['creditors:other', -5_000]],
+          [['directors-salaries', 26_000], ['paye', -5_000], ['travel', -1_000]],
+          // Under £5,000 that is not pay is not matched, whichever way it is read.
+          [['directors-salaries', 25_000], ['employer-ni', 2_000], ['paye', -7_000]],
+        ] as Lines[]) {
+          const v = view([...lines, ['directors-loan', -20_000]]);
+          expect(v.s455, JSON.stringify(lines)).toMatchObject(NONE);
+          expect(could(v), JSON.stringify(lines)).toBeUndefined();
+        }
+      });
+
+      it('takes the Employment Allowance, and a pay journal undone and done again, as their net', () => {
+        const net = view([['directors-salaries', 30_000], ['paye', -10_000], ['directors-loan', -20_000]]);
+        expect(net.s455).toMatchObject(NONE);
+        expect(view([['directors-salaries', 30_000], ['employer-ni', 6_000], ['paye', -16_000], ['paye', 6_000], ['employer-ni', -6_000], ['directors-loan', -20_000]]).s455).toEqual(net.s455);
+        const redone = view([['directors-salaries', -20_000], ['paye', 5_000], ['directors-loan', 15_000], ['directors-salaries', 30_000], ['paye', -7_000], ['directors-loan', -23_000]]);
+        // Its loan lines go both ways, so it cannot say. The net entry's £4,050 is within what it says it could be.
+        expect(could(redone)).toEqual(['from £0.00 to £6,750.00', '£5,062.50']);
+      });
+
+      it('takes pay waiting to be paid as yours only when it can be nobody else’s', () => {
+        const mixed: Lines = [['directors-salaries', 20_000], ['paye', -5_000], ['net-wages', 5_000], ['directors-loan', -20_000]];
+        // Yours from before, and nothing in the books is staff's.
+        const before: Lines = [['directors-salaries', 5_000], ['net-wages', -5_000]];
+        expect([view(before, mixed).s455!, could(view(before, mixed))]).toEqual([expect.objectContaining(NONE), undefined]);
+        // With no pay ever put there, nothing says whose it is; and with £1 of yours, under £5,000 may not be, which the rule leaves out.
+        expect(could(view(mixed))).toEqual(['£0.00', '£1,687.50']);
+        const some = view([['directors-salaries', 1], ['net-wages', -1]], mixed);
+        expect([some.s455, could(some)]).toEqual([expect.objectContaining(NONE), undefined]);
+        // Staff's pay put there, and £5,000 of it paid by you.
+        const staff: Lines = [['cost-of-sales', 6_000], ['paye', -1_000], ['net-wages', -5_000]];
+        expect(view(mixed, staff).s455).toMatchObject(DUE);
+        expect(could(view(mixed, staff))).toEqual(['£0.00', '£1,687.50']);
+        // Put there from the cost of sales, it is staff's, as it is when that goes to the loan at once: in one journal or two.
+        const wages: Lines = [['cost-of-sales', 25_000], ['paye', -5_000], ['net-wages', -20_000]];
+        const paid: Lines = [['net-wages', 20_000], ['directors-loan', -20_000]];
+        for (const v of [view([...wages, ...paid]), view(wages, paid)]) {
+          expect(v.s455!.tax).toBe(675_000);
+          expect(could(v)).toBeUndefined();
+        }
+        // Taken back to its cost, and that put to the loan, it is the same, and the cost is counted once.
+        const at = (end: string, ...lines: Lines[]) => year([loan, again], end, { journals: lines.map((l) => journal('2025-09-20', l.map(([ledger, amount]) => ({ ledger, amount })))) });
+        const way: Lines[] = [wages, [['net-wages', 20_000], ['cost-of-sales', -20_000]], [['cost-of-sales', 20_000], ['directors-loan', -20_000]]];
+        expect([at('2024-12-31', ...way).s455!.tax, could(at('2024-12-31', ...way))]).toEqual([675_000, undefined]);
+        expect(boxes(at('2025-12-31', ...way))[430]).toBe(boxes(at('2025-12-31', wages, paid))[430]);
+      });
+
+      it.each<[string, Lines, unknown, string[] | undefined]>([
+        ['PAYE you paid for the company', [['directors-salaries', 15_000], ['paye', 5_000]], DUE, undefined],
+        ['the employer’s National Insurance', [['directors-salaries', 15_000], ['employer-ni', 5_000]], DUE, undefined],
+        ['the company’s pension contribution', [['directors-salaries', 15_000], ['staff-pensions', 5_000]], DUE, undefined],
+        ['a bill', [['directors-salaries', 15_000], ['rent', 5_000]], DUE, undefined],
+        ['PAYE held back, and PAYE you paid', [['directors-salaries', 20_000], ['paye', -5_000], ['paye', 5_000]], DUE, ['£0.00', '£1,687.50']],
+        ['the National Insurance in what is owed for PAYE', [['directors-salaries', 20_000], ['employer-ni', 5_000], ['paye', -5_000]], NONE, ['£1,687.50', '£0.00']],
+        ['staff’s pay', [['directors-salaries', 15_000], ['cost-of-sales', 5_000]], DUE, undefined],
+      ])('reads a journal to net wages as one to the loan: with %s', (_, lines, s455, other) => {
+        const there: Lines = [...lines, ['net-wages', -20_000]];
+        const paid: Lines = [['net-wages', 20_000], ['directors-loan', -20_000]];
+        for (const v of [view([...lines, ['directors-loan', -20_000]]), view(there, paid), view([...there, ...paid])]) {
+          expect(v.s455).toMatchObject(s455 as object);
+          expect(could(v)).toEqual(other);
+        }
+      });
+
+      it('pays what waited longest first, and says when it could have been the other', () => {
+        const staff: Lines = [['cost-of-sales', 20_000], ['net-wages', -20_000]];
+        const own: Lines = [['directors-salaries', 20_000], ['net-wages', -20_000]];
+        const on = (date: string, lines: Lines) => journal(date, lines.map(([ledger, amount]) => ({ ledger, amount })));
+        const at = (...journals: Journal[]) => year([loan, again], '2024-12-31', { journals });
+        const paid = on('2025-09-20', [['net-wages', 20_000], ['directors-loan', -20_000]]);
+        // Staff were paid from the bank before yours was put there: most likely yours, but the books do not say.
+        const staffPaid = bank('2025-08-05', -20_000, 'WAGES', coded('net-wages'));
+        const settled = year([loan, again, staffPaid], '2024-12-31', { journals: [on('2025-08-01', staff), on('2025-08-31', own), paid] });
+        expect([settled.s455, could(settled)]).toEqual([expect.objectContaining(NONE), ['from £1,687.50 to £6,750.00', '£0.00']]);
+        // Still owed to them, it was most likely theirs that was paid.
+        const owed = at(on('2025-08-01', staff), on('2025-08-31', own), paid);
+        expect([owed.s455!.tax, could(owed)]).toEqual([675_000, ['from £0.00 to £1,687.50', '£6,750.00']]);
+      });
+
+      it('a payment in the books before its payroll leaves the next one in doubt, never yours with nothing said', () => {
+        const on = (date: string, lines: Lines) => journal(date, lines.map(([ledger, amount]) => ({ ledger, amount })));
+        const own: Lines = [['directors-salaries', 20_000], ['net-wages', -20_000]];
+        const paid = on('2025-09-25', [['net-wages', 20_000], ['directors-loan', -20_000]]);
+        const at = (then: Lines, next: Lines) => year([loan, again, bank('2025-08-25', -20_000, 'WAGES', coded('net-wages'))], '2024-12-31', { journals: [on('2025-08-31', then), paid, on('2025-09-30', next)] });
+        for (const [next, tax] of [[[['directors-salaries', 15_000], ['paye', 5_000], ['net-wages', -20_000]], 168_750], [[['cost-of-sales', 20_000], ['net-wages', -20_000]], 675_000]] as [Lines, number][]) {
+          const v = at(own, next);
+          expect(v.s455!.tax).toBe(tax);
+          expect(could(v)).toBeDefined();
+        }
+        // All of it yours, whenever each was put in the books.
+        const all = at(own, own);
+        expect([all.s455!.tax, could(all)]).toEqual([0, undefined]);
+      });
+
+      it('new pay put there by the journal that pays older wages can be what waited', () => {
+        const staff: Lines = [['cost-of-sales', 20_000], ['net-wages', -20_000]];
+        const v = view(staff, [['directors-salaries', 20_000], ['net-wages', -20_000], ['net-wages', 20_000], ['directors-loan', -20_000]]);
+        expect([v.s455!.tax, could(v)?.[0]]).toEqual([0, 'from £1,687.50 to £6,750.00']);
+      });
+
+      it('a plain payroll says nothing of its National Insurance', () => {
+        const months = Array.from({ length: 12 }, (_, i) => `2025-${String(i + 1).padStart(2, '0')}-25`);
+        const pay = (through: boolean) => months.flatMap((d) => {
+          const put = (lines: Lines) => journal(d, lines.map(([ledger, amount]) => ({ ledger, amount })));
+          const to = through ? 'net-wages' : 'directors-loan';
+          return [put([['directors-salaries', 1_047.5], ['employer-ni', 94.62], ['paye', -94.62], [to, -1_047.5]]), ...(through ? [put([['net-wages', 1_047.5], ['directors-loan', -1_047.5]])] : [])];
+        });
+        for (const through of [false, true]) expect(year([loan, lent('2026-02-05', 6_000)], '2024-12-31', { today: '2026-12-31', journals: pay(through) }).notes.filter((x) => /own lines|s464ZA\(3\)/.test(x.text)).map((x) => x.text), String(through)).toEqual([]);
+      });
+
+      it('takes what opening journals say as one balance, no part of which repaid another', () => {
+        const open = (...lines: Lines): Journal => ({ ...journal('2024-01-01', lines.map(([ledger, amount]) => ({ ledger, amount }))), opening: true });
+        const at = (...journals: Journal[]) => year([lent('2024-01-05', 20_000)], '2024-12-31', { journals, today: '2026-12-31' }).s455;
+        const charged = at();
+        expect(charged!.tax).toBe(675_000);
+        const [debt, paid]: [Lines, Lines] = [[['directors-loan', 20_000], ['retained-earnings', -20_000]], [['dividends', 20_000], ['directors-loan', -20_000]]];
+        for (const journals of [[open(...debt, ...paid)], [open(...debt), open(...paid)], [open(...debt), open(['retained-earnings', 20_000], ['net-wages', -20_000]), open(['net-wages', 20_000], ['directors-loan', -20_000])], [open(['directors-loan', 20_000], ['directors-loan', -20_000])]]) expect(at(...journals)).toEqual(charged);
+      });
+
+      it('takes lines that cancel out in net wages as not there, in a journal of their own or in the payroll', () => {
+        const on = (date: string, lines: Lines) => journal(date, lines.map(([ledger, amount]) => ({ ledger, amount })));
+        const cancel: Lines = [['net-wages', 20_000], ['net-wages', -20_000]];
+        const at = (payroll: Lines, ...more: Journal[]) => year([loan, again], '2024-12-31', { journals: [on('2025-08-31', payroll), on('2025-09-01', [['cost-of-sales', 20_000], ['net-wages', -20_000]]), on('2025-09-20', [['net-wages', 10_000], ['directors-loan', -10_000]]), ...more] });
+        const payroll: Lines = [['directors-salaries', 10_000], ['net-wages', -10_000]];
+        const plain = at(payroll);
+        expect(plain.s455!.tax).toBe(337_500);
+        expect(at(payroll, on('2025-09-02', cancel)).s455).toEqual(plain.s455);
+        expect(at([...payroll, ...cancel]).s455).toEqual(plain.s455);
+      });
+
+      it('settles pay that waited with no other tax changed, on the day of the journal it replaces', () => {
+        const at = (end: string, ...lines: Lines[]) => year([loan, again], end, { journals: lines.map((l) => journal('2025-09-20', l.map(([ledger, amount]) => ({ ledger, amount })))) });
+        const put: Lines = [['directors-salaries', 20_000], ['cost-of-sales', 8_000], ['net-wages', -28_000]];
+        const paid: Lines[] = [[['net-wages', 20_000], ['directors-loan', -20_000]]];
+        const settled: Lines[] = [[['net-wages', 20_000], ['directors-salaries', -20_000]], [['directors-salaries', 20_000], ['directors-loan', -20_000]]];
+        const before = at('2024-12-31', put, ...paid);
+        expect(could(before)).toBeDefined();
+        expect(before.notes.some((x) => x.text.includes('Date every one of these the day of the journal it replaces, not today'))).toBe(true);
+        expect([at('2024-12-31', put, ...settled).s455, could(at('2024-12-31', put, ...settled))]).toEqual([expect.objectContaining(NONE), undefined]);
+        expect(boxes(at('2025-12-31', put, ...settled))[430]).toBe(boxes(at('2025-12-31', put, ...paid))[430]);
+      });
+
+      it('settles what was not your pay with no other tax changed', () => {
+        const at = (end: string, ...lines: Lines[]) => year([loan, again], end, { journals: lines.map((l) => journal('2025-09-20', l.map(([ledger, amount]) => ({ ledger, amount })))) });
+        // A bill for equipment, a pension contribution held back from pay, and staff's pay: each paid by you, for £20,000 in all.
+        const put: Lines = [['directors-salaries', 20_000], ['cost-of-sales', 6_000], ['creditors:other', -26_000]];
+        const paid: Lines[] = [[['creditors:other', 20_000], ['directors-loan', -20_000]]];
+        const through: Lines[] = [[['creditors:other', 20_000], ['general-expenses', -20_000]], [['general-expenses', 20_000], ['directors-loan', -20_000]]];
+        expect(could(at('2024-12-31', put, ...paid))).toBeDefined();
+        const v = at('2024-12-31', put, ...through);
+        expect([v.s455!.tax, could(v)]).toEqual([675_000, undefined]);
+        expect({ ...boxes(at('2025-12-31', put, ...through)) }).toEqual(boxes(at('2025-12-31', put, ...paid)));
+      });
+
+      it('takes no more from where pay was put aside than was ever put there', () => {
+        const put: Lines = [['directors-salaries', 4_999], ['creditors:other', -4_999]];
+        const v = view(put, [['creditors:other', 20_000], ['directors-loan', -20_000]]);
+        // £4,999 may be yours, so at least £15,001 is not.
+        expect([v.s455!.tax, could(v)?.[0]]).toEqual([675_000, '£5,062.84']);
+      });
+
+      it('says when PAYE credited may be no one’s pay, and that a bonus accrued may be yours', () => {
+        expect(could(view([['dividends', 20_000], ['penalties', 5_000], ['paye', -5_000], ['directors-loan', -20_000]]))).toEqual(['£0.00', '£1,687.50']);
+        const bonus = view([['accruals', 25_000], ['paye', -5_000], ['directors-loan', -20_000]]);
+        expect([bonus.s455!.tax, could(bonus)?.[0]]).toEqual([675_000, expect.stringContaining('from £0.00')]);
+        // A company bill you paid is not, unless your own pay was put there too.
+        const owed: Lines = [['creditors:other', 20_000], ['directors-loan', -20_000]];
+        expect(could(view(owed))).toBeUndefined();
+        const put: Lines = [['directors-salaries', 25_000], ['paye', -5_000], ['creditors:other', -20_000]];
+        expect(could(view(put, owed))?.[0]).toContain('from £0.00');
+        // As it says: back to salaries first, and then a journal of the pay alone.
+        const settled = view(put, [['creditors:other', 20_000], ['directors-salaries', -20_000]], [['directors-salaries', 20_000], ['directors-loan', -20_000]]);
+        expect([settled.s455, could(settled)]).toEqual([expect.objectContaining(NONE), undefined]);
+        // Moved on from there, it still may be.
+        expect(could(view(put, [['creditors:other', 20_000], ['creditors:trade', -20_000]], [['creditors:trade', 20_000], ['directors-loan', -20_000]]))?.[0]).toContain('from £0.00');
+        // A dividend put aside is left there, to check, as taken back and paid again the Dividends tab would take it for another's payment.
+        expect(view([['dividends', 20_000], ['creditors:other', -20_000]], owed).notes.some((x) => x.text.includes('Leave a dividend that was waiting as it is'))).toBe(true);
+        const dividend: Lines = [['dividends', 20_000], ['creditors:other', -20_000]];
+        expect(could(view(dividend, owed))?.[0]).toContain('from £0.00');
+        const back2: Lines[] = [dividend, [['creditors:other', 20_000], ['dividends', -20_000]], [['dividends', 20_000], ['directors-loan', -20_000]]];
+        expect([view(...back2).s455, could(view(...back2))]).toEqual([expect.objectContaining(NONE), undefined]);
+        const accrued = view([['accruals', 25_000], ['directors-salaries', -25_000]], [['directors-salaries', 25_000], ['paye', -5_000], ['directors-loan', -20_000]]);
+        expect([accrued.s455, could(accrued)]).toEqual([expect.objectContaining(NONE), undefined]);
+      });
+
+      it('goes on saying so however many journals are unclear', () => {
+        const rows = [lent('2024-06-01', 10_000), lent('2024-12-20', 12_000), lent('2025-10-05', 14_000), lent('2026-01-08', 16_000)];
+        const put = (date: string, lines: Lines) => journal(date, lines.map(([ledger, amount]) => ({ ledger, amount })));
+        const two = [put('2025-09-20', [['directors-salaries', 13_000], ['creditors:other', -5_000], ['rent', 5_000], ['directors-loan', -13_000]]), put('2026-01-08', [['directors-salaries', 17_000], ['accruals', -11_000], ['rent', 11_000], ['directors-loan', -17_000]])];
+        const payrolls = ['01', '02', '03', '04', '05', '06', '07'].map((m) => put(`2027-${m}-25`, [['directors-salaries', 1_000], ['employer-ni', 50], ['paye', -150], ['directors-loan', -900]]));
+        for (const journals of [two, [...two, ...payrolls]]) {
+          const v = year(rows, '2025-12-31', { today: '2027-12-31', journals });
+          expect(v.notes.some((x) => x.text.includes('give your pay or dividend a journal with only its own lines') && x.text.includes('20 Sep 2025')), String(journals.length)).toBe(true);
+        }
+      });
+
+      it('says nothing of a journal with nothing borrowed or repaid about then to match', () => {
+        const payroll = (date: string) => journal(date, [{ ledger: 'directors-salaries', amount: 1_000 }, { ledger: 'employer-ni', amount: 100 }, { ledger: 'paye', amount: -250 }, { ledger: 'directors-loan', amount: -850 }]);
+        const rows = [lent('2024-06-01', 20_000), back('2024-12-20', 20_000), lent('2025-01-05', 20_000), lent('2026-02-01', 900)];
+        for (const end of ['2024-12-31', '2025-12-31', '2026-12-31']) expect(year(rows, end, { today: '2026-12-31', journals: [payroll('2026-07-25'), payroll('2026-08-25')] }).notes.filter((x) => x.text.includes('only its own lines'))).toEqual([]);
+      });
+
+      it('warns of arrangements to borrow again for what may be no income too (s464ZA(3))', () => {
+        const mixed = journal('2025-09-20', [{ ledger: 'directors-salaries', amount: 20_000 }, { ledger: 'employer-ni', amount: 5_000 }, { ledger: 'paye', amount: -5_000 }, { ledger: 'directors-loan', amount: -20_000 }]);
+        const v = year([loan, lent('2026-02-05', 20_000)], '2024-12-31', { today: '2026-12-31', journals: [mixed] });
+        expect(v.notes.find((x) => /s464ZA\(3\)/.test(x.text))).toMatchObject({ level: 'warn', text: expect.stringContaining('If not all that your journal of 20 Sep 2025 put to your director’s loan was your pay') as string });
+        // A later repayment in cash, with nothing borrowed since, does not hide it.
+        const early = journal('2025-02-20', [{ ledger: 'directors-salaries', amount: 20_000 }, { ledger: 'employer-ni', amount: 5_000 }, { ledger: 'paye', amount: -5_000 }, { ledger: 'directors-loan', amount: -20_000 }]);
+        const hidden = year([lent('2024-06-01', 40_000), lent('2025-05-05', 10_000), back('2025-07-20', 100)], '2024-12-31', { today: '2026-12-31', journals: [early] });
+        expect(hidden.notes.find((x) => /s464ZA\(3\)/.test(x.text))!.level).toBe('warn');
+        // £1 of National Insurance beside ordinary pay says nothing of it.
+        const plain = journal('2025-09-20', [{ ledger: 'directors-salaries', amount: 25_000 }, { ledger: 'employer-ni', amount: 1 }, { ledger: 'paye', amount: -5_001 }, { ledger: 'directors-loan', amount: -20_000 }]);
+        expect(year([loan, lent('2026-02-05', 20_000)], '2024-12-31', { today: '2026-12-31', journals: [plain] }).notes.some((x) => /s464ZA\(3\)/.test(x.text))).toBe(false);
+      });
+
+      it('says nothing of a loan made long after all was repaid', () => {
+        const mixed = journal('2025-09-20', [{ ledger: 'directors-salaries', amount: 20_000 }, { ledger: 'creditors:other', amount: -5_000 }, { ledger: 'rent', amount: 5_000 }, { ledger: 'directors-loan', amount: -20_000 }]);
+        const v = year([loan, again, back('2025-12-15', 20_000), lent('2026-06-01', 1_000)], '2026-12-31', { today: '2026-12-31', journals: [mixed] });
+        expect(v.notes.filter((x) => x.text.includes('only its own lines'))).toEqual([]);
+      });
+
+      it('tries each day’s credits the other way round apart', () => {
+        const dividend = (date: string, amount: number) => journal(date, [{ ledger: 'dividends', amount }, { ledger: 'directors-loan', amount: -amount }]);
+        const rows = [lent('2024-06-01', 5_000), lent('2025-10-05', 19_000), back('2025-10-05', 14_000), lent('2026-01-06', 21_000), back('2026-01-06', 8_000)];
+        const v = year(rows, '2025-12-31', { today: '2026-12-31', journals: [dividend('2025-10-05', 5_000), dividend('2026-01-06', 3_000)] });
+        expect(v.notes.find((x) => x.text.includes('on the same day'))!.text).toContain('£1,687.50');
+      });
+
+      it('says when which of a day’s credits came first changes the tax', () => {
+        const v = year([lent('2024-06-01', 10_000), lent('2025-10-05', 16_000), back('2025-09-20', 10_000)], '2024-12-31', { journals: [journal('2025-09-20', [{ ledger: 'dividends', amount: 6_000 }, { ledger: 'directors-loan', amount: -6_000 }])] });
+        expect(v.s455!.tax).toBe(337_500);
+        expect(v.notes.find((x) => x.text.includes('same day'))?.text).toContain('could be £0.00, and not £3,375.00');
+      });
+
+      it('gives every way that several unclear journals can be read together', () => {
+        // Each year's pay has an amount owed beside rent. The second's reading can cancel the first's in 2025.
+        const mixed = (date: string, pay: number, owed: number) => journal(date, [{ ledger: 'directors-salaries', amount: pay }, { ledger: 'creditors:other', amount: -owed }, { ledger: 'rent', amount: owed }, { ledger: 'directors-loan', amount: -pay }]);
+        const rows = [lent('2024-06-01', 30_000), lent('2025-10-05', 30_000), lent('2026-10-05', 5_000)];
+        const v = year(rows, '2025-12-31', { today: '2027-12-31', journals: [mixed('2025-09-20', 30_000, 5_000), mixed('2026-09-20', 10_000, 10_000)] });
+        expect(could(v)?.[0]).toContain('£8,437.50');
+      });
+
+      it('over any journals put into one, gives the tax of each apart, or says that it could be', () => {
+        const KINDS: ((x: number, y: number) => Lines)[] = [
+          (x, y) => [['directors-salaries', x + y], ['paye', -y], ['directors-loan', -x]],
+          (x, y) => [['directors-salaries', x + y], ['creditors:other', -y], ['directors-loan', -x]],
+          (x, y) => [['directors-salaries', x + y], ['accruals', -y], ['directors-loan', -x]],
+          (x, y) => [['dividends', x + y], ['creditors:other', -y], ['directors-loan', -x]],
+          (x) => [['paye', x], ['directors-loan', -x]],
+          (x) => [['employer-ni', x], ['directors-loan', -x]],
+          (x) => [['staff-pensions', x], ['directors-loan', -x]],
+          (x, y) => [['rent', x + y], ['creditors:trade', -y], ['directors-loan', -x]],
+          (x) => [['employer-ni', x], ['paye', -x]],
+          (x, y) => [['cost-of-sales', x + y], ['paye', -y], ['net-wages', -x]],
+          (x) => [['depreciation', x], ['fixed-assets:office:depreciation', -x]],
+        ];
+        const amount = fc.integer({ min: 1, max: 16 }).map((x) => x * 1_000);
+        let said = 0;
+        fc.assert(
+          fc.property(fc.array(fc.tuple(fc.nat(KINDS.length - 1), amount, amount), { minLength: 2, maxLength: 4 }), (list) => {
+            const apart = list.map(([k, x, y]) => KINDS[k]!(x, y));
+            const [one, several] = [view(apart.flat()), view(...apart)];
+            const [tax, truth] = [one.s455?.tax ?? 0, several.s455?.tax ?? 0];
+            if (Math.abs(tax - truth) < 100) return;
+            // With no range it says that other shares could give another.
+            if (one.notes.some((x) => x.level === 'info' && x.text.includes('other shares could give another'))) return;
+            const range = could(one)?.[0]?.match(/[\d,]+\.\d\d/g)?.map((x) => Math.round(Number(x.replace(/,/g, '')) * 100));
+            expect(range, `${tax} for ${truth}`).toBeDefined();
+            expect(Math.min(tax, ...range!) - 100).toBeLessThanOrEqual(truth);
+            expect(Math.max(tax, ...range!) + 100).toBeGreaterThanOrEqual(truth);
+            said++;
+          }),
+          { numRuns: 800 },
+        );
+        expect(said).toBeGreaterThan(10);
+      });
+    });
+
+    it('never says less could be income than the least, nor more than the most, in any mix of journals put into one', () => {
+      const amount = fc.integer({ min: 0, max: 30 }).map((x) => x * 1_000);
+      fc.assert(
+        fc.property(fc.record({ pay: amount, tax: amount, ni: amount, kept: amount, unpaid: amount, dividend: amount, theirs: amount, payePaid: amount, rent: amount, pension: amount, bill: amount }), (x) => {
+          // Each of these balances alone, with what it puts to the loan last.
+          const held = Math.min(x.tax, x.pay);
+          const kept = Math.min(x.kept, x.pay - held);
+          const unpaid = Math.min(x.unpaid, x.pay - held - kept);
+          const theirs = Math.min(x.theirs, x.dividend);
+          const pay = x.pay - held - kept - unpaid;
+          const mine = x.dividend - theirs;
+          const lines = [
+            { ledger: 'directors-salaries', amount: x.pay }, { ledger: 'employer-ni', amount: x.ni }, { ledger: 'paye', amount: -held - x.ni }, { ledger: 'creditors:other', amount: -kept }, { ledger: 'net-wages', amount: -unpaid }, { ledger: 'directors-loan', amount: -pay },
+            { ledger: 'dividends', amount: x.dividend }, { ledger: 'creditors:other', amount: -theirs }, { ledger: 'directors-loan', amount: -mine },
+            { ledger: 'paye', amount: x.payePaid }, { ledger: 'directors-loan', amount: -x.payePaid },
+            { ledger: 'rent', amount: x.rent }, { ledger: 'directors-loan', amount: -x.rent },
+            { ledger: 'staff-pensions', amount: x.pension }, { ledger: 'creditors:other', amount: -x.pension },
+            { ledger: 'telephone-internet', amount: x.bill }, { ledger: 'creditors:trade', amount: -x.bill },
+          ].filter((l) => l.amount);
+          expect(lines.reduce((s, l) => s + l.amount, 0)).toBe(0);
+          const { least, likely, most } = loanIncome(lines);
+          expect(likely).toBe(pay + mine);
+          expect(least).toBeLessThanOrEqual(likely);
+          expect(most).toBeGreaterThanOrEqual(likely);
+          if (!x.ni && !x.payePaid && !x.rent && !x.pension && !x.bill) expect([least, most]).toEqual([likely, likely]);
+          // Nor a credit more than could be there.
+          expect(most).toBeLessThanOrEqual(-lines.reduce((s, l) => (l.ledger === 'directors-loan' ? s + l.amount : s), 0));
+        }),
+      );
     });
 
     it('leaves out new borrowing itself repaid in the same 30 days (s464ZA(2)), and not what is repaid after some 30 days with both', () => {

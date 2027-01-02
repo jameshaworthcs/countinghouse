@@ -4706,3 +4706,20 @@ could then be used in full after it, with the working marked complete.
 - **Where a year is mixed or missing something, what you say of it is counted and marked to check** (the owner, 2 January 2027). Working out which entries a
   year's unread sales could explain was tried through several rounds, and refused true ones: a small sale can have lost a lot. Only where the records of all
   the years are whole, or box 26 is less than the gains that can be read, do the records stand over it. Neither is ever complete.
+
+## 2027-01-01: What of a journal put to the director's loan is your income is a range
+
+A journal's pay was taken after its PAYE by the total of the PAYE code. PAYE held back from pay and PAYE the director paid for the
+company then cancelled out, and £5,000 of a repayment was left out of s464ZA that should not have been: £0 of tax, not £1,687.50.
+
+- **A journal that mixes pay with other lines does not say which paid which**, so the least and the most that can be income are both worked out, and a
+  likely figure between them is used (`loanIncome`, FORMULAS.md §22).
+- **A period says so wherever such a journal can matter to it**, with the lowest and highest tax by the readings tried, and never that they are all. A rule for each kind of line was tried first, and for
+  each there was a journal it read wrongly with nothing said: National Insurance the director paid, pay put off beside rent, a dividend
+  put right to pay.
+- **A journal of the pay's own lines settles it**, with the employer's National Insurance and pension in another, as that leaves no range. Asking for every mixed journal to be split would be noise
+  where the tax is the same.
+- **What waited in net wages is as much yours as the journal that put it there says.** Taking all of it as yours when your pay was in that journal let the same
+  mistake back in by two steps: PAYE you paid, put to net wages with your pay and paid to the loan from there, was £0 of tax and not £1,687.50.
+  Working out from the days which pay each payment was of was tried, and a payment in the books before its payroll broke it. So with anyone else's pay there
+  too, the likely figure is used and marked to check, as the owner chose (2 January 2027): mixed records are marked, not worked out every way.
