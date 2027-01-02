@@ -611,10 +611,10 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       // Nothing known yet is not nothing; a nil every sale agrees on is.
       const someUnknown = cg.unreadSales.length > 0 || cg.disposals.some((x) => x.d.gainMinor === null);
       const partly = (minor: number) => (someUnknown && !minor ? null : fromMinor(minor));
-      // Yours that leaves less taxed than the sales here come to is counted, and said.
+      // Yours that leaves less taxed than the sales here come to is counted, and said. Each sale's can be rounded to the pound.
       const lower = (b: '26' | '27', minor: number, also = '') => {
         const less = (toMinor(num(answer(`SA108:${b}`))) - minor) * (b === '26' ? -1 : 1);
-        return entry(`SA108:${b}`) && byTrades && less > 300 ? [`Check this: your records come to ${formatMoney(fromMinor(minor))}${someUnknown ? ' without the sales not worked out' : ''}, and your figure is counted.${also}`] : [];
+        return entry(`SA108:${b}`) && byTrades && less > 300 + 100 * cg.count ? [`Check this: your records come to ${formatMoney(fromMinor(minor))}${someUnknown ? ' without the sales not worked out' : ''}, and your figure is counted.${also}`] : [];
       };
       const g = num(
         box(sa108, '26', {

@@ -1004,9 +1004,15 @@ describe('what you give', () => {
         await deals(deal('broker', '2023-07-01', 'buy', 10, 10_100, FUND), deal('broker', '2023-07-01', 'sell', 10, 100, FUND), deal('broker', '2024-07-01', 'buy', 10, 100, FUND), deal('broker', '2024-07-01', 'sell', 10, 7_100, FUND));
         await gained();
         expect(view()).toMatchObject({ summary: { lossesBroughtForward: 6_000 }, losses: { check: expect.stringContaining('£6,000.00 of losses in 2023/24 are from your records alone') as string } });
-        expect(view().losses.check).toContain('add £10,000.00 as a loss of 2023/24, all that it lost');
+        expect(view().losses.check).toContain('add what you told it of: all that year lost, and not only what is left (£10,000.00 in 2023/24 by your records)');
         await add({ kind: 'prior_loss', taxYear: '2023/24', amountGbp: 10_000 });
         expect(view()).toMatchObject({ complete: true, summary: { lossesBroughtForward: 6_000 } });
+      });
+
+      it('names no amount for a loss of a year with a sale that is not worked out', async () => {
+        await deals(deal('broker', '2023-07-01', 'buy', 10, 10_100, FUND), deal('broker', '2023-07-01', 'sell', 10, 100, FUND), unread('2023-07-02', 3_000));
+        await gained();
+        expect(view().losses.check).toContain('all that year lost, and not only what is left.');
       });
 
       it('a minus kept from before box 45 refused one adds nothing to a loss', async () => {
