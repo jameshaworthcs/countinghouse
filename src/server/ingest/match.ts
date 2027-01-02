@@ -71,7 +71,7 @@ function recordedPoints(ev: RecordedEvidence | undefined): { score: number; reas
 /**
  * Another account of yours that a document is shown to be of, when the one it goes to is not
  * (docs/INGESTION.md, "Uploaded to the wrong account"): a payment with the same balance after it, or
- * the balance it opens on, pounds and pence. Equal payments alone prove nothing: two of your accounts
+ * the balance it opens on, neither of them whole pounds. Equal payments alone prove nothing: two of your accounts
  * can be paid the same on the same days.
  */
 export function provenElsewhere(detected: Detected, accounts: readonly Account[], institutions: Institution[], into: Account | undefined): { accountId: string; why: string } | undefined {

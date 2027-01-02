@@ -380,7 +380,8 @@ export function otherAccountOf(store: Store, section: DraftSection): { accountId
     const k = Math.abs(toMinor(t.amount));
     (byAmount.get(k) ?? byAmount.set(k, []).get(k)!).push(t);
   }
-  const transactions = section.transactions.map((t) => ({ date: t.date, amount: t.amount, pending: t.pending ?? false, balanceAfter: t.balanceAfter ?? null }));
+  // Accounts share balances of whole pounds (£0 once it is all invested), so those prove nothing.
+  const transactions = section.transactions.map((t) => ({ date: t.date, amount: t.amount, pending: t.pending ?? false, balanceAfter: t.balanceAfter === undefined || Number.isInteger(t.balanceAfter) ? null : t.balanceAfter }));
   const recorded = recordedEvidence(store, { transactions, openingBalance: section.openingBalance ?? null, periodStart: section.periodStart ?? null }, byAmount);
   return provenElsewhere({ ...section.detected, currency: section.currency, recorded }, store.allAccounts, store.allInstitutions, section.target.mode === 'existing' ? store.account(section.target.accountId) : undefined);
 }

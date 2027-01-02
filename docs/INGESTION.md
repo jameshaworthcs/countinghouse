@@ -943,9 +943,10 @@ the page shows it, and committing that is your answer. Nothing committed changes
     section waits for you to choose. Uploading from an account's page or its capture-list row
     pins the account.
   - **Uploaded to the wrong account** (`provenElsewhere`). The account a document goes to stays, but
-    when a payment with the same balance after it, or the balance it opens on (not whole pounds), is
-    recorded in another account and neither is in this one, the review page names that account and
-    why, offers it in one click, and "Commit all ready" leaves the import for you.
+    when a payment with the same balance after it, or the balance it opens on, is recorded in another
+    account, and this one has less of it, the review page names that account and why, offers it in
+    one click, and "Commit all ready" leaves the import for you.
+    - Balances of whole pounds do not count: accounts share those, as when each is emptied to £0.
     - Equal payments alone do not count: two accounts can be paid the same on the same days. So a
       file with no balances gets no warning.
     - Never an account the document rules out (`fitsAccount`), nor when it prints the number of the

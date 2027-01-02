@@ -105,6 +105,16 @@ describe('a file uploaded to the wrong account of a bank whose exports look alik
     expect(other(r)).toBeUndefined();
   });
 
+  it('says nothing of two accounts paid the same from nothing, each given its own file', async () => {
+    const months = [['3 September 2026', '100.00'], ['3 October 2026', '200.00']].map(([day, balance]) => file(`${day},09:00,Payment,From ALEX TAYLOR,100.00,GBP,${balance}`));
+    for (const [i, bytes] of months.entries()) {
+      await app.svc.commit((await app.upload(`a${i}.csv`, bytes, 'everyday')).id);
+      const own = await app.upload(`b${i}.csv`, Buffer.concat([bytes, Buffer.from('\n')]), 'saver');
+      expect(app.svc.readiness(own)).toEqual({ ready: true, reasons: [] });
+      await app.svc.commit(own.id);
+    }
+  });
+
   it('follows what is recorded while it waits: two uploaded together, the second to the wrong account', async () => {
     const first = await app.upload('first.csv', file(paid), 'everyday');
     const second = await app.upload('list.csv', file(paid, spent), 'saver');

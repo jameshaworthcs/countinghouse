@@ -88,7 +88,7 @@ export function importRoutes(ctx: AppContext): Hono {
     const pending = svc.getPending(rec.id);
     const nothingNew = pending ? svc.novelty().get(pending.id) : undefined;
     const overlaps = pending ? svc.overlapViews(pending) : undefined;
-    const others = pending?.status === 'review' ? (pending.draft?.sections ?? []).flatMap((s) => svc.otherAccount(s) ? [[s.key, svc.otherAccount(s)!] as const] : []) : [];
+    const others = pending?.status === 'review' ? (pending.draft?.sections ?? []).flatMap((s) => [svc.otherAccount(s)].flatMap((o) => (o ? [[s.key, o] as const] : []))) : [];
     return {
       ...rec,
       ...(pending ? { readiness: svc.readiness(pending, nothingNew), links: svc.linkViews(pending) } : {}),
