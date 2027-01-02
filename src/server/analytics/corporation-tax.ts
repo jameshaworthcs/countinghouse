@@ -434,6 +434,8 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
   };
 
   let lent: DirectorsLoans | undefined;
+  /** What the loans would come to with more borrowed on a day soon (`soonNote`). */
+  const lentAgain = new Map<ISODate, MatchedLoans>();
   const views: CtComputationView[] = [];
   const rows: CtPeriodRow[] = [];
   let prevEnd: ISODate | undefined;
@@ -1075,11 +1077,16 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
     const amount = moves.reduce((x, m) => x + Math.abs(m.amount), 0) + toMinor(S455_REBORROWING.repaid);
     const starts = periods.map((x) => x.start);
     const last = periods.at(-1)!.end;
+    // The answer changes only after the 30th day of something, or where a period ends: no other day can be the last.
+    const lasts = new Set([...moves.map((m) => thirtyDaysFrom(m.date)), ...periods.map((x) => x.end)]);
     for (let ahead = days; ahead >= 0; ahead--) {
       const date = addDays(today, ahead);
       if (date <= c.end) return undefined;
-      // A later period than any here yet is one too.
-      const again = s455Of(c, matchLoans([...moves, { date, amount }], [...starts, ...(date > last ? [dayAfter(last)] : [])]));
+      if (!lasts.has(date)) continue;
+      // A later period than any here yet is one too. It is the same match for every period here.
+      const match = lentAgain.get(date) ?? matchLoans([...moves, { date, amount }], [...starts, ...(date > last ? [dayAfter(last)] : [])]);
+      lentAgain.set(date, match);
+      const again = s455Of(c, match);
       if ((again?.tax ?? 0) > (s455?.tax ?? 0)) return { level: 'info', text: `You repaid some of your director’s loan in the last ${S455_REBORROWING.days} days. Borrowing again by ${formatDate(date)} can still add s455 tax to this period, when what you borrow within ${S455_REBORROWING.days} days of repaying, past any the company owes you, comes to ${money(toMinor(S455_REBORROWING.repaid))} or more: as much of what you repaid then counts as repaying the new loan (CTA 2010 s464ZA(1)).` };
     }
     return undefined;

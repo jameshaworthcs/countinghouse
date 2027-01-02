@@ -1267,6 +1267,11 @@ describe('after review', () => {
         expect(views(...rows)[1]!.notes.some((x) => x.text.includes('£10,000.00 of repayments count against this period’s loans by that rule'))).toBe(true);
       });
 
+      it('says nothing of another order where the rule cannot apply, however many small loans there are', () => {
+        const rows = Array.from({ length: 300 }, (_, i) => [lent(addDays('2025-01-02', i), 1.01), back(addDays('2025-01-02', i), 1)]).flat();
+        expect(year(rows, '2025-12-31', { today: '2026-12-31' }).notes.filter((x) => x.text.includes('s464ZA'))).toEqual([]);
+      });
+
       describe('says that borrowing again can still add tax', () => {
         const soon = (rows: Transaction[], today: string, end = '2024-12-31') => year(rows, end, { today }).notes.find((x) => x.text.includes('in the last 29 days') || x.text.includes('in the last 30 days'))?.text.match(/Borrowing again by (.*?) can still add/)?.[1];
         it('to the last day it can, and not after', () => {

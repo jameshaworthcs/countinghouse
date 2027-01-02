@@ -111,10 +111,11 @@ class LoanBook {
   }
 
   windows(starts: readonly ISODate[]): Window[] {
-    const inDays = (start: ISODate, list: readonly { date: ISODate }[]) => list.flatMap((x, i) => (x.date >= start && x.date <= thirtyDaysFrom(start) ? [i] : []));
+    const inDays = (start: ISODate, end: ISODate, list: readonly { date: ISODate }[]) => list.flatMap((x, i) => (x.date >= start && x.date <= end ? [i] : []));
     return [...new Set(starts)]
       .sort()
-      .map((start) => ({ start, end: thirtyDaysFrom(start), loans: inDays(start, this.loans), repayments: inDays(start, this.repayments) }))
+      .map((start) => ({ start, end: thirtyDaysFrom(start) }))
+      .map(({ start, end }) => ({ start, end, loans: inDays(start, end, this.loans), repayments: inDays(start, end, this.repayments) }))
       .filter((w) => w.loans.length && w.repayments.length);
   }
 
@@ -378,6 +379,12 @@ export function otherReadings(moves: readonly LoanMove[], periods: readonly ISOD
   };
   // The latest first, so that what is found before too many is what is least like HMRC's order.
   const windows30 = book.windows(starts(book)).reverse();
+  // Where the rule cannot begin, however many loans there are, nothing is open: this is the one reading.
+  const plain = book.share(NOTHING.parts);
+  if (!windows30.some((w) => book.operations(w, plain).length)) {
+    const only = [book.result(plain)];
+    return { orders: only, byRepayment: only, shared: only, byPeriod: only, all: true, open: false };
+  }
   const orders = go(windows30);
   const shared = go(windows30, 'shared');
   const byPeriod = (['repaid', 'new', 'both'] as const).flatMap((alone) => go(windows30, alone));
