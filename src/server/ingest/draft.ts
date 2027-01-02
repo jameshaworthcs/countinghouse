@@ -49,7 +49,7 @@ import { isCancelled, isReinvested } from '../../shared/review';
 import { dateFromFileName, dateRangeFromFileName, readInParts } from './images';
 import { inUkTime } from './uk-time';
 import { isEmptySection, mayBeAnOffer } from './verify';
-import { fitsAccount, identifies, matchAccount, onlyKind, proposeAccount, providerBeside, providerShown, rowsRecorded, sameHolding, type AccountMatch, type Detected, type RecordedEvidence } from './match';
+import { fitsAccount, identifies, matchAccount, onlyKind, proposeAccount, providerBeside, providerShown, recordedElsewhere, rowsRecorded, sameHolding, type AccountMatch, type Detected, type RecordedEvidence } from './match';
 import { Grounder, missingNote, type TextIndex } from './pdf-grounding';
 import { asAgreement, draftAgreements, isStudentFinance, paymentLabel, STUDENT_FINANCE, studentLoanAccount } from './schedules';
 
@@ -636,6 +636,9 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
     const targetType: AccountType = existing?.type ?? (target.mode === 'new' ? target.account.type : detected.accountType ?? fallbackType);
     const targetId = existing?.id ?? (target.mode === 'new' ? target.account.id : '');
     const currency = acc.currency ?? existing?.currency ?? 'GBP';
+    // An account you chose, here or by uploading to it, wins over what the rows say: say when they say another.
+    const byYou = yours !== undefined || (existing !== undefined && existing.id === hint);
+    const elsewhere = byYou ? recordedElsewhere({ ...detected, recorded: recordedOf(acc) }, store.allAccounts, existing) : undefined;
 
     // Balance date: a printed date, else the statement's end, else (an app screen) when it was
     // taken, else (a statement) its latest row or its own date.
@@ -976,6 +979,7 @@ export function buildDraft(read: Extraction, ctx: DraftContext): Draft {
       ...(page !== undefined ? { sourcePage: page } : {}),
       ...(printed?.missing.length ? { notInText: printed.missing.map((m) => m.slice(0, 120)) } : {}),
       ...(!yours && sameKind.length === 1 && !doubtful ? { suggestedAccountId: sameKind[0]!.id } : {}),
+      ...(elsewhere ? { otherAccount: elsewhere } : {}),
       currency,
       recordBalance: balance !== undefined,
       balanceDate,
@@ -1309,7 +1313,7 @@ function withFieldsOf<T extends object, K extends keyof T>(into: T, from: T, key
 }
 
 /** What a section says that follows from its account and not from you. */
-const BY_ACCOUNT = ['matchReason', 'suggestedAccountId', 'currency', 'openingBalance', 'readBalance', 'readAsOwed', 'cashLedger', 'holdings', 'holdingsPartial', 'extraCopies'] as const;
+const BY_ACCOUNT = ['matchReason', 'suggestedAccountId', 'otherAccount', 'currency', 'openingBalance', 'readBalance', 'readAsOwed', 'cashLedger', 'holdings', 'holdingsPartial', 'extraCopies'] as const;
 const ROW_CATEGORY = ['payee', 'category', 'categorisedBy', 'ruleId', 'counterpartyAccountId'] as const;
 
 type AccountSays = Pick<DraftTransaction, 'status' | 'include' | 'duplicateOf' | 'adds' | 'insideAccount'>;

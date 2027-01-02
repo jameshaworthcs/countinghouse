@@ -2715,6 +2715,8 @@ export const DraftSectionSchema = z.object({
   nothingRead: z.boolean().optional(),
   /** The screen says only what kind of account it is, and you have one of that kind: offered in one click. */
   suggestedAccountId: SlugSchema.optional(),
+  /** Another account of yours that has recorded more of the document than the one you chose, and why: check which it is. */
+  otherAccount: z.object({ accountId: SlugSchema, why: z.string() }).optional(),
   currency: CurrencySchema.default('GBP'),
   periodStart: ISODateSchema.optional(),
   periodEnd: ISODateSchema.optional(),

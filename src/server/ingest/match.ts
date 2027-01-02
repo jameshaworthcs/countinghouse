@@ -69,6 +69,29 @@ function recordedPoints(ev: RecordedEvidence | undefined): { score: number; reas
 }
 
 /**
+ * Another account of yours that has recorded more of the document than the one you chose for it: a
+ * bank whose exports look alike for every account (docs/INGESTION.md, "Which account") is easily
+ * uploaded to the wrong one. Your choice stands; this is for you to check. Nothing when the document
+ * prints the chosen account's number, nor of the account it carries on from or that carries on from it.
+ */
+export function recordedElsewhere(detected: Pick<Detected, 'last4' | 'currency' | 'recorded'>, accounts: readonly Account[], chosen: Account | undefined): { accountId: string; why: string } | undefined {
+  if (detected.last4 && chosen?.last4 === detected.last4) return undefined;
+  let best: { accountId: string; why: string } | undefined;
+  let most = chosen ? recordedPoints(detected.recorded?.get(chosen.id)).score : 0;
+  for (const a of accounts) {
+    if (a.id === chosen?.id || ACCOUNT_TYPE_META[a.type].derived) continue;
+    if (detected.currency && detected.currency !== a.currency) continue;
+    if (detected.last4 && a.last4 && detected.last4 !== a.last4) continue;
+    if (chosen && (a.continues?.accountId === chosen.id || chosen.continues?.accountId === a.id)) continue;
+    const { score, reasons } = recordedPoints(detected.recorded?.get(a.id));
+    if (score <= most) continue;
+    most = score;
+    best = { accountId: a.id, why: `It fits your ${a.name} better: ${reasons.join(', ')}` };
+  }
+  return best;
+}
+
+/**
  * The same holding, named on two screens: by ISIN or ticker when both have one, else by name
  * (shared/funds.ts: a name cut short matches the full one it begins).
  */

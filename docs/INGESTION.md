@@ -942,6 +942,11 @@ the page shows it, and committing that is your answer. Nothing committed changes
   - With nothing on the screen to say which account it is, no new account is proposed: the
     section waits for you to choose. Uploading from an account's page or its capture-list row
     pins the account.
+  - **Uploaded to the wrong account** (`recordedElsewhere`). The account you pin or choose wins, but
+    when another account has recorded more of the document (its rows or its opening balance, by the
+    points above), the review page names that account and why, offers it in one click, and "Commit
+    all ready" leaves the import for you. Not when the document prints the chosen account's number,
+    nor when one of the two accounts carries on from the other.
   - Closed accounts still take their old statements, with a small penalty so an open account wins
     a tie; the review page lists them separately.
   - Below the threshold a new account is proposed.

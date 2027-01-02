@@ -91,7 +91,9 @@ export function ReviewSection({ section, index, total, latest, periodFromRows, o
   // Its rows' own days need no form: the two dates open on asking, or once either is given or proposed.
   const [days, setDays] = useState(false);
   const folded = !days && !emptyList && !section.coversWhy && section.coversFrom === undefined && section.coversTo === undefined;
-  const suggested = section.suggestedAccountId ? anyAccount(section.suggestedAccountId) : undefined;
+  // Offered in one click: the one account it can be, or one that fits it better than the one you chose.
+  const offeredId = target.mode === 'skip' ? section.suggestedAccountId : section.otherAccount?.accountId;
+  const offered = offeredId && offeredId !== targetValue ? anyAccount(offeredId) : undefined;
   const into = target.mode === 'existing' ? chosen : target.mode === 'new' ? target.account : undefined;
   const chosenCompany = chosen?.companyId ? (companyAccounts?.find((g) => g.company.id === chosen.companyId)?.company.name ?? chosen.companyId) : undefined;
   const checks = target.mode === 'skip' ? [] : sectionChecks(section, { accountType: type, latest, periodFromRows, openedOn: into?.openedOn, closedOn: into?.closedOn });
@@ -118,7 +120,7 @@ export function ReviewSection({ section, index, total, latest, periodFromRows, o
       }
     >
       <div className="flex flex-col gap-4">
-        <div className={cn('grid gap-3', target.mode === 'skip' && suggested && 'sm:grid-cols-[1fr_auto] sm:items-end')}>
+        <div className={cn('grid gap-3', offered && 'sm:grid-cols-[1fr_auto] sm:items-end')}>
           <Field label="Import into" hint={section.matchReason}>
             <Select
               value={targetValue}
@@ -184,9 +186,9 @@ export function ReviewSection({ section, index, total, latest, periodFromRows, o
               </div>
             )}
           </Field>
-          {target.mode === 'skip' && suggested && (
-            <Button size="sm" variant="primary" onClick={() => targeting.onTarget({ mode: 'existing', accountId: suggested.id })}>
-              Import into {suggested.name}
+          {offered && (
+            <Button size="sm" variant="primary" onClick={() => targeting.onTarget({ mode: 'existing', accountId: offered.id })}>
+              Import into {offered.name}
             </Button>
           )}
         </div>

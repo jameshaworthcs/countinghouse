@@ -221,6 +221,11 @@ export function sectionChecks(section: DraftSection, ctx: CheckContext): ReviewC
     }
   }
 
+  // You chose the account, and its rows or opening balance are another's.
+  if (section.otherAccount && !(section.target.mode === 'existing' && section.target.accountId === section.otherAccount.accountId)) {
+    out.push({ id: 'other-account', status: 'warn', title: 'This looks like another of your accounts', detail: `${section.otherAccount.why}. Check which account the document is of before saving it.` });
+  }
+
   // A debt's balance is money owed, so negative: a positive one says the lender owes you.
   if (ctx.accountType && ACCOUNT_TYPE_META[ctx.accountType].liability && section.recordBalance && section.balance !== undefined && section.balance > 0) {
     out.push(

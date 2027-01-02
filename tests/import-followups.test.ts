@@ -74,6 +74,54 @@ describe('a file uploaded again onto an account', () => {
   });
 });
 
+describe('a file uploaded to the wrong account of a bank whose exports look alike', () => {
+  const export_ = (...rows: string[]) => Buffer.from(`Date,Time,Transaction Type,Transaction Description,Amount,Currency,Balance\n${rows.join('\n')}\n`);
+  const file = export_('3 September 2026,09:00,Payment,From ALEX TAYLOR,40.00,GBP,61.20', '9 September 2026,09:00,Transfer,To Example Shop,-11.10,GBP,50.10');
+  const warned = (r: ImportRecord) => app.svc.readiness(r).reasons.includes('this looks like another of your accounts');
+  const held = (accountId: string, balanceAfter = 61.2) => app.store.addTransactions([tx('1', accountId, '2026-09-03', 40, { balanceAfter })], 'test');
+
+  it('keeps your choice, says whose rows they are, and is not committed with the ready ones', async () => {
+    await held('everyday');
+    const r = await app.upload('list.csv', file, 'saver');
+    const [s] = r.draft!.sections;
+    expect(s).toMatchObject({ target: { mode: 'existing', accountId: 'saver' }, otherAccount: { accountId: 'everyday', why: expect.stringMatching(/^It fits your everyday better: 1 of its 2 rows recorded there, with the same balance/) as string } });
+    expect(warned(r)).toBe(true);
+    expect((await app.svc.commitReady()).committed).toEqual([]);
+    // Moved there, the row it has is left out, the other is new, and there is nothing left to check.
+    const moved = app.svc.redraftSection({ ...s!, target: { mode: 'existing', accountId: 'everyday' } }, r.id);
+    expect(moved).not.toHaveProperty('otherAccount');
+    expect(moved.transactions.map((t) => [t.status, t.include])).toEqual([['duplicate', false], ['new', true]]);
+    const saved = await app.svc.updateDraft(r.id, { ...r.draft!, sections: [moved] }, { revision: app.svc.getPending(r.id)!.revision!, runId: r.runId });
+    expect(app.svc.readiness(saved)).toEqual({ ready: true, reasons: [] });
+  });
+
+  it('says so again for another wrong account, or a new one, chosen on the review page', async () => {
+    await app.store.setAccounts([...app.store.accounts, acct('spare', 'savings')]);
+    await held('everyday');
+    const r = await app.upload('list.csv', file, 'everyday');
+    const [s] = r.draft!.sections;
+    expect(s).not.toHaveProperty('otherAccount');
+    expect(app.svc.redraftSection({ ...s!, target: { mode: 'existing', accountId: 'spare' } }, r.id).otherAccount?.accountId).toBe('everyday');
+    expect(app.svc.redraftSection({ ...s!, target: { mode: 'new', account: { id: 'extra', name: 'Extra', type: 'current', currency: 'GBP' } } }, r.id).otherAccount?.accountId).toBe('everyday');
+  });
+
+  it('says so when only the balance it opens on is another account’s', async () => {
+    await app.store.addTransactions([tx('1', 'everyday', '2026-08-30', -3, { balanceAfter: 21.2 })], 'test');
+    const r = await app.upload('list.csv', file, 'saver');
+    expect(r.draft!.sections[0]!.otherAccount).toMatchObject({ accountId: 'everyday', why: expect.stringMatching(/opens on that account's balance/) as string });
+  });
+
+  it('says nothing when the rows are as much the chosen account’s, one row alone agrees, or one account carries on from the other', async () => {
+    await held('everyday', 99);
+    const alone = await app.upload('list.csv', file, 'saver');
+    expect(warned(alone)).toBe(false);
+    await app.svc.discard(alone.id);
+    await app.store.addTransactions([tx('2', 'everyday', '2026-08-30', -3, { balanceAfter: 21.2 })], 'test');
+    await app.store.setAccounts(app.store.accounts.map((a) => (a.id === 'saver' ? { ...a, continues: { accountId: 'everyday', from: '2026-09-01' } } : a)));
+    expect(warned(await app.upload('list.csv', file, 'saver'))).toBe(false);
+  });
+});
+
 describe('a payment recorded while it was pending', () => {
   it('is settled by a document showing it settled, and nothing else of it changes', async () => {
     const pending = tx('1', 'everyday', '2026-09-01', -5, { pending: true });
