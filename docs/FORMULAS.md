@@ -4918,7 +4918,9 @@ that row is a sale not worked out, in the count and the proceeds, until a record
 capital, or the money on a takeover. One record is one row's money, or a few rows' together, or a few records are one row's, and each is used once; a row of no money in the same account
 is the units of one of them. A record that no holding was there for has settled nothing. Money that is
 not worked out leaves the cost of the shares in doubt, and of any that they have become since. A transfer between spouses stands
-for a row that moved as many units for no money. **Each account's lists** ("Held against traded", below) have the new shares in place of the old, or beside them: all at the one account that had the old, or else
+for a row that moved as many units for no money. A takeover or demerger stands for the new shares' arriving as bought for no money too (`arrivalsOf`), within 60 days: the fewest rows that come to as
+many units as you gave, or as all records near the same rows gave of that share, with any a platform shows as the change itself, never a row of a recorded transfer from your partner. 300 given at £6,000 and 300 bought for nothing are 300 at £6,000. What is left beside them is shares given to you.
+If none come to as many, yours are counted without them, to check. An opening holding you add, not all you held, of as many as one of those rows says it is shares given to you apart from the takeover: the row counts, at what you gave and on its own day, and your record not beside it. What comes after a day you said all you held on is counted as more, to check, as it can be the takeover's and late. A platform's change and its buy of as many are the same shares. **Each account's lists** ("Held against traded", below) have the new shares in place of the old, or beside them: all at the one account that had the old, or else
 by how many each had, to within a share, as each is paid the odd part of one in money.
 
 The Capital gains tab lists the year's (`corporateActions`), each with every pool it touched before and after and the rule, and a pool's own history has them for every year.

@@ -426,8 +426,12 @@ function read(store: Store): Read {
   const trades = new Map<string, CgtTradeView>();
   const yours = new Map(accounts.map((a) => [a.id, new YourShare(a)]));
   const moves: Read['moves'] = new Map();
-  const { reorganisations, circular, reorganised, partner } = givenChanges(store, shares);
-  const onRows = new Map<string, string>();
+  const changes = givenChanges(store, shares);
+  const { circular, reorganised, partner } = changes;
+  const arrived = arrivalsOf(rows, shares, changes.reorganisations, partner, store.cgtAdjustments.filter((a) => a.kind === 'opening_pool'));
+  const reorganisations = changes.reorganisations.map((e) => (arrived.unlike.has(e.id) ? { ...e, problems: [arrived.unlike.get(e.id)!] } : e));
+  // A record that stands for a row is not counted beside it, in the pool or in what an account should hold.
+  const onRows = new Map([...arrived.gifts].map(([id, row]) => [id, row.id]));
   const actions: Read['actions'] = [];
   const settledBy: Read['settledBy'] = [];
   const paidRows = settledMoney(store, shares, rows);
@@ -478,6 +482,7 @@ function read(store: Store): Read {
       continue;
     }
     if (trade.side !== 'buy' && trade.side !== 'sell') continue;
+    if (arrived.same.has(t.id)) continue;
     const share = yours.get(account.id)!;
     const { rate, fx, problem: rateProblem } = rateOf(book, t.currency, date, trade);
     const problems = [identity, rateProblem].filter((p) => p !== undefined);
@@ -499,10 +504,12 @@ function read(store: Store): Read {
     }
     if (trade.side === 'buy' && !cash) {
       // A share given to you cost what it was worth that day (TCGA 1992 s17): never nothing.
-      const worth = givenWorth(trade, t.currency, date, book, `${unitsText(units)} of ${name}`);
-      const cost = worth.minor === null ? null : share.minor(`${key}|given`, worth.minor);
+      const said = [...arrived.gifts.values()].find((x) => x.id === t.id);
+      const theirs = givenWorth(trade, t.currency, date, book, `${unitsText(units)} of ${name}`);
+      const worth: ReturnType<typeof givenWorth> = said ? { minor: said.costMinor, fx: theirs.fx } : theirs;
+      const cost = worth.minor === null || said ? worth.minor : share.minor(`${key}|given`, worth.minor);
       trades.set(t.id, { id: t.id, accountId: account.id, accountName: account.name, date, units: fromUnits(units), gross: cost === null ? null : fromMinor(cost), fees: 0, stampDuty: 0, fx: worth.fx });
-      at(key).purchases.push({ id: t.id, date, units, costMinor: cost, problems: [identity, worth.problem].filter((p) => p !== undefined) });
+      at(key).purchases.push({ id: t.id, date, units, costMinor: cost, problems: [identity, worth.problem, arrived.after.get(t.id)].filter((p) => p !== undefined) });
       continue;
     }
     const [fees, duty] = [toMinor(trade.fee ?? 0), toMinor(trade.tax ?? 0)];
@@ -697,6 +704,113 @@ function settledMoney(store: Store, shares: Shares, rows: readonly Row[]): Reado
     if (units) settled.set(units.id, []);
   }
   return settled;
+}
+
+/** How far from a takeover's day a platform can show its shares arriving. */
+const ARRIVE_DAYS = 60;
+
+/** The fewest rows, and of as few the nearest to a day, that come to as many units; undefined when none do. Of more than 12, all of them or none. */
+function rowsOf<T extends { units: Units; off: number }>(rows: readonly T[], units: Units): T[] | undefined {
+  const sets = rows.length > 12 ? [[...rows]] : Array.from({ length: 2 ** rows.length - 1 }, (_, i) => rows.filter((_, j) => ((i + 1) >> j) & 1));
+  const far = (x: readonly T[]) => x.reduce((n, r) => n + r.off, 0);
+  return sets.filter((x) => sameUnits(x.reduce((n, r) => n + r.units, 0n), units)).sort((a, b) => a.length - b.length || far(a) - far(b))[0];
+}
+
+/**
+ * The rows that only show the new shares of a takeover or a demerger you gave arriving: bought for no money within
+ * 60 days of it. Your record has those shares already, with their cost, so the rows are not counted beside it. When
+ * they come to as many as you gave, with any a platform shows as the change itself, that is them; and anything left is
+ * shares given to you besides. When they do not, your record is counted without them, and it says to check. A holding you add
+ * of as many as a row says that row is shares given to you apart from it: the row counts, at what you gave, and not your record beside it.
+ */
+function arrivalsOf(
+  rows: readonly Row[],
+  shares: Shares,
+  reorganisations: readonly CgtReorganisation[],
+  partner: readonly Extract<CgtAdjustment, { kind: 'spouse_transfer_in' | 'spouse_transfer_out' }>[],
+  given: readonly Extract<CgtAdjustment, { kind: 'opening_pool' }>[],
+) {
+  const same = new Set<string>();
+  const unlike = new Map<string, CgtProblem>();
+  /** Rows after a day you said all you held on. */
+  const after = new Map<string, CgtProblem>();
+  /** By your record, the row it says is a gift. */
+  const gifts = new Map<string, { id: string; costMinor: number }>();
+  // Rows that already stand for a recorded transfer from your partner are never takeover arrivals.
+  const partnerIn = new Set<string>();
+  const usedPartner = new Set<string>();
+  for (const r of rows) {
+    if (r.trade.side !== 'buy' || toMinor(r.t.amount) || !(r.trade.units! > 0)) continue;
+    const { key } = shares.of(codesOf(r.trade));
+    const units = shareOfUnits(toUnits(r.trade.units!), shareOf(r.account));
+    const hit = partner.find((a) => !usedPartner.has(a.id) && a.kind === 'spouse_transfer_in' && shares.ofRecord(a).key === key && Math.abs(diffDays(a.date, r.date)) <= SPLIT_DAYS && sameUnits(toUnits(a.units), units));
+    if (hit) {
+      usedPartner.add(hit.id);
+      partnerIn.add(r.t.id);
+    }
+  }
+  for (const key of new Set(reorganisations.map((e) => e.to))) {
+    let left = rows.flatMap((r) => {
+      if (partnerIn.has(r.t.id)) return [];
+      const bought = r.trade.side === 'buy' && !toMinor(r.t.amount);
+      if (!(bought || r.trade.side === 'corporate_action') || !(r.trade.units! > 0) || shares.of(codesOf(r.trade)).key !== key) return [];
+      return [{ id: r.t.id, accountId: r.account.id, date: r.date, bought, units: shareOfUnits(toUnits(r.trade.units!), shareOf(r.account)) }];
+    });
+    const about = (e: CgtReorganisation) => left.map((r) => ({ ...r, off: Math.abs(diffDays(e.date, r.date)) })).filter((r) => r.off <= ARRIVE_DAYS);
+    const claim = (by: readonly { id: string; bought: boolean }[]) => {
+      for (const r of by) if (r.bought) same.add(r.id);
+      left = left.filter((r) => !by.some((x) => x.id === r.id));
+    };
+    // One account's change and its buy of as many are the same shares, shown twice.
+    for (const change of left.filter((r) => !r.bought)) {
+      const again = left.find((r) => r.bought && r.accountId === change.accountId && sameUnits(r.units, change.units) && Math.abs(diffDays(r.date, change.date)) <= ARRIVE_DAYS);
+      if (again) claim([again]);
+    }
+    for (const a of given) {
+      if (shares.ofRecord(a).key !== key) continue;
+      if (a.whole) continue;
+      const row = left.filter((r) => r.bought && sameUnits(r.units, toUnits(a.units)) && reorganisations.some((e) => e.to === key && Math.abs(diffDays(e.date, r.date)) <= ARRIVE_DAYS && Math.abs(diffDays(a.asOf, r.date)) <= (a.asOf >= e.date ? ARRIVE_DAYS : SPLIT_DAYS))).sort((x, y) => Math.abs(diffDays(a.asOf, x.date)) - Math.abs(diffDays(a.asOf, y.date)))[0];
+      if (!row) continue;
+      gifts.set(a.id, { id: row.id, costMinor: toMinor(a.allowableCostGbp) });
+      left = left.filter((r) => r !== row);
+    }
+    const total = (list: readonly { units: Units }[]) => list.reduce((n, x) => n + x.units, 0n);
+    // One platform can show both the change and a buy of the same shares, so the buys are tried alone first.
+    const made = (list: ReturnType<typeof about>, units: Units) => rowsOf(list.filter((r) => r.bought), units) ?? rowsOf(list, units);
+    // Each record's own rows first, so that one beside them is not taken for them; then records that share a candidate row together.
+    const open = reorganisations.filter((e) => {
+      if (e.to !== key) return false;
+      const own = made(about(e), e.units);
+      if (own) claim(own);
+      return !own;
+    });
+    // All you held on a day is what had come by then, so what comes after is more, unless it is late: counted, to check.
+    for (const a of given) {
+      const e = a.whole && shares.ofRecord(a).key === key ? open.find((x) => x.date <= a.asOf) : undefined;
+      if (!e) continue;
+      for (const r of about(e)) if (r.bought && r.date >= a.asOf) after.set(r.id, { code: 'corporate-action', effect: 'check', text: `${unitsText(r.units)} of ${shares.name(key)} came on ${day(r.date)} for no money, after ${day(a.asOf)}, when you said you held ${unitsText(toUnits(a.units))} in all, so they are counted as more. If they came in the ${e.kind === 'demerger' ? 'demerger' : 'takeover'} on ${day(e.date)}, and are in that number, change that holding’s day to the one after they came. If they were given to you apart from it, add as many as an opening holding that is not all you held, on their day and with what they were worth.`, about: { date: r.date } });
+      left = left.filter((r) => r.date < a.asOf);
+    }
+    const near = open.map((e) => ({ e, theirs: about(e) })).filter((x) => x.theirs.some((r) => r.bought));
+    const seen = new Set<string>();
+    for (const start of near) {
+      if (seen.has(start.e.id)) continue;
+      const group = [start];
+      seen.add(start.e.id);
+      for (let i = 0; i < group.length; i++) {
+        const ids = new Set(group[i]!.theirs.map((r) => r.id));
+        for (const other of near) if (!seen.has(other.e.id) && other.theirs.some((r) => ids.has(r.id))) {
+          seen.add(other.e.id);
+          group.push(other);
+        }
+      }
+      const every = [...new Map(group.flatMap((x) => x.theirs).map((r) => [r.id, r])).values()];
+      const all = group.length > 1 ? made(every, total(group.map((x) => x.e))) : undefined;
+      claim(all ?? every);
+      if (!all) for (const { e, theirs } of group) unlike.set(e.id, { code: 'corporate-action', effect: 'check', text: `You gave ${unitsText(e.units)} of ${shares.name(key)} as what came in the ${e.kind === 'demerger' ? 'demerger' : 'takeover'} on ${day(e.date)}, and your platforms show ${unitsText(total(theirs))} arriving for no money within ${ARRIVE_DAYS} days of it. Yours are counted, and not the platforms’ beside them. Check that your record has all that came in it, on every platform. If a row is of shares given to you apart from it, add as many as it shows (your part of them in a joint account), on its day and with what they were worth, as an opening holding that is not all you held.`, about: { date: e.date } });
+    }
+  }
+  return { same, unlike, gifts, after };
 }
 
 /** What each of your records is called, on its own. */

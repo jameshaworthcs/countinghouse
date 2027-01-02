@@ -308,6 +308,8 @@ export interface CgtReorganisation {
   keptValueMinor?: number;
   /** Money that came with the new ones in an exchange. */
   cashMinor?: number;
+  /** What is to check of how many came: with the new ones from then on. */
+  problems?: readonly CgtProblem[];
 }
 
 /** Shares that came in the place of others, with what those cost. They are no purchase, so no sale is matched with them (HS284, HS285). */
@@ -930,7 +932,7 @@ export function matchAll(histories: ReadonlyMap<string, CgtHistory>, reorganisat
     const e = today.find((x) => !today.some((y) => y !== x && y.to === x.from)) ?? today[0]!;
     left.splice(left.indexOf(e), 1);
     const c = one(e.from).carried.find((x) => x.id === e.id)!;
-    joined.set(e.to, [...(joined.get(e.to) ?? []), { id: e.id, date: e.date, kind: e.kind, units: e.units, costMinor: c.costMinor, problems: c.problems }]);
+    joined.set(e.to, [...(joined.get(e.to) ?? []), { id: e.id, date: e.date, kind: e.kind, units: e.units, costMinor: c.costMinor, problems: [...c.problems, ...(e.problems ?? [])] }]);
   }
   return new Map([...new Set([...histories.keys(), ...reorganisations.flatMap((e) => [e.from, e.to])])].map((key) => [key, one(key)]));
 }

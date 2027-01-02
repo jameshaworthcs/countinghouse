@@ -2,6 +2,7 @@
 // and the API (src/server/analytics/cgt.ts, FORMULAS.md §24), and that data written before there were any reads as
 // it did. The arithmetic alone is in cgt-reorganisations.test.ts. Every name, code and figure is invented.
 
+import { actionsFor } from '../src/web/components/cgt/actions';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -97,6 +98,203 @@ describe('a takeover you record', () => {
     expect(codes(view())).toContain('corporate-action');
     await add({ ...TAKEOVER, units: 300 });
     expect([view().disposals.map((d) => d.gain), codes(view())]).toEqual([[3_000], []]);
+  });
+
+  describe('and a platform that shows the new shares as bought for no money', () => {
+    const came = (units: number, date = '2025-07-03', accountId = 'broker') => ({ ...deal(accountId, date, 'buy', units, 0, NEW), trade: { side: 'buy' as const, units, ...NEW, unitPrice: 20, priceCurrency: 'GBP' } });
+    const before = () => deals(deal('broker', '2024-05-01', 'buy', 200, 6_000), deal('broker', '2025-09-01', 'sell', 100, 5_000, NEW));
+    const all = (v: CgtResponse) => [v.disposals.map((d) => d.gain), pool(v, NEW.isin), codes(v)];
+    /** Without what a second account’s few days leave uncovered. */
+    const said = (v: CgtResponse) => [...all(v).slice(0, 2), codes(v).filter((c) => c !== 'window-open' && c !== 'not-covered')];
+
+    it('counts them once, whichever day they came within 60 of it, and in parts', async () => {
+      await before();
+      await add(TAKEOVER);
+      for (const rows of [[came(300)], [came(300, '2025-06-24')], [came(100), came(200, '2025-07-08')], [came(200, '2025-07-15'), came(100, '2025-07-15')], [came(200), came(100, '2025-08-20')], [came(300, '2025-06-21')]]) {
+        await deals(...rows);
+        expect(all(view())).toEqual([[3_000], [200, 4_000], []]);
+        expect(view().complete).toBe(true);
+        await store.deleteTransactions(rows.map((r) => r.id), 'test');
+      }
+      // The lists still agree, and a demerger's are the same.
+      await deals(came(300));
+      await store.addHoldings([list('broker', '2025-07-31', [NEW, 300])], 'test');
+      expect(all(view())).toEqual([[3_000], [200, 4_000], []]);
+    });
+
+    it('of a demerger too, and of two old shares that became one', async () => {
+      await before();
+      await add({ ...TAKEOVER, kind: 'demerger', newValueGbp: 6_000, keptValueGbp: 6_000 });
+      await deals(came(300));
+      expect(all(view())).toEqual([[4_000], [200, 2_000], []]);
+      await deals(deal('broker', '2024-05-01', 'buy', 100, 600, FUND));
+      await add({ ...TAKEOVER, instrumentKey: FUND.isin, units: 60 });
+      await deals(came(60));
+      // £3,000 and £600 for 360, of which 100 go.
+      expect(all(view())).toEqual([[4_000], [260, 2_600], []]);
+    });
+
+    it('says when they are not as many as you gave, and counts yours', async () => {
+      await before();
+      await add(TAKEOVER);
+      await deals(came(290));
+      expect(all(view())).toEqual([[3_000], [200, 4_000], ['corporate-action']]);
+      expect(view()).toMatchObject({ complete: false, problems: [{ effect: 'check', text: expect.stringContaining('You gave 300 of Example Holdings plc as what came in the takeover on 1 Jul 2025, and your platforms show 290 arriving') as string }] });
+    });
+
+    it('counts shares given to you beside them, at what they were worth', async () => {
+      await before();
+      await add(TAKEOVER);
+      await deals(came(300), came(20, '2025-07-04'));
+      // 320 for £6,000 and 20 × £20, of which 100 go.
+      expect(all(view())).toEqual([[3_000], [220, 4_400], []]);
+    });
+
+    it('says so however late in the 60 days they came, and on however many platforms', async () => {
+      await store.setAccounts([...store.accounts, acct('other', 'Another Broker')]);
+      await before();
+      await add(TAKEOVER);
+      for (const rows of [[came(299, '2025-07-20')], [came(120, '2025-07-15', 'other')], [came(600, '2025-07-15')]]) {
+        await deals(...rows);
+        expect(said(view())).toEqual([[3_000], [200, 4_000], ['corporate-action']]);
+        expect(view().problems[0]!.text).toContain('Yours are counted, and not the platforms’ beside them');
+        await store.deleteTransactions(rows.map((r) => r.id), 'test');
+      }
+      // One bought for money, or given over 60 days after, is not of it. The 20 given at £20 within 30 days of the sale are matched with it first.
+      await deals(deal('broker', '2025-07-03', 'buy', 300, 9_000, NEW), came(20, '2025-09-15'));
+      expect(said(view())).toEqual([[2_600], [520, 13_000], []]);
+    });
+
+    it('takes what a platform shows as the change itself with what another shows as bought', async () => {
+      await store.setAccounts([...store.accounts, acct('other', 'Another Broker')]);
+      const change = (units: number) => ({ ...came(units, '2025-07-01', 'other'), trade: { side: 'corporate_action' as const, units, ...NEW } });
+      await before();
+      await add(TAKEOVER);
+      for (const rows of [[change(150), came(150, '2025-07-15')], [change(300), came(300)], [change(300), came(300, '2025-07-20')]]) {
+        await deals(...rows);
+        expect(said(view())).toEqual([[3_000], [200, 4_000], []]);
+        await store.deleteTransactions(rows.map((r) => r.id), 'test');
+      }
+    });
+
+    it('has each of two takeovers into it their own, alone or in one row', async () => {
+      await before();
+      await deals(deal('broker', '2024-05-01', 'buy', 100, 600, FUND));
+      await add({ ...TAKEOVER, units: 150 });
+      await add({ ...TAKEOVER, instrumentKey: FUND.isin, units: 150 });
+      for (const rows of [[came(150), came(100), came(50)], [came(300, '2025-07-20')]]) {
+        await deals(...rows);
+        // £6,600 for 300, of which 100 go.
+        expect(all(view())).toEqual([[2_800], [200, 4_400], []]);
+        await store.deleteTransactions(rows.map((r) => r.id), 'test');
+      }
+    });
+
+    it('a gift you add as it says stands for its row, now and once the rest is imported', async () => {
+      await store.setAccounts([...store.accounts, acct('other', 'Another Broker')]);
+      const change = (units: number) => ({ ...came(units, '2025-07-01'), trade: { side: 'corporate_action' as const, units, ...NEW } });
+      await before();
+      await add(TAKEOVER);
+      const gift = { ...came(50, '2025-07-20'), trade: { side: 'buy' as const, units: 50, ...NEW, unitPrice: 50, priceCurrency: 'GBP' } };
+      await deals(change(150), gift);
+      const problem = view().problems.find((p) => p.code === 'corporate-action')!;
+      const actions = actionsFor(problem, view(), []);
+      expect(actions.map((a) => a.label)).toEqual(['Add opening holding', 'See your records']);
+      expect(actions[0]).toMatchObject({ add: { kind: 'opening_pool' } });
+      expect((actions[0] as { add: object }).add).not.toHaveProperty('whole');
+      await add({ kind: 'opening_pool', instrumentKey: NEW.isin, asOf: '2025-07-20', units: 50, allowableCostGbp: 2_500 });
+      // 350 for £8,500, of which 100 go.
+      const right = [[2_571.43], [250, 6_071.43], []];
+      expect(said(view())).toEqual(right);
+      await deals(came(150, '2025-07-15', 'other'));
+      expect(said(view())).toEqual(right);
+    });
+
+    it('a gift you add keeps its day: sold that day it gains nothing, and one from before the takeover counts once', async () => {
+      await store.setAccounts([...store.accounts, acct('other', 'Another Broker')]);
+      const change = (units: number, date = '2025-07-01') => ({ ...came(units, date), trade: { side: 'corporate_action' as const, units, ...NEW } });
+      const gift = (date: string, units: number, unitPrice: number) => ({ ...came(units, date), trade: { side: 'buy' as const, units, ...NEW, unitPrice, priceCurrency: 'GBP' } });
+      await deals(deal('broker', '2024-05-01', 'buy', 200, 6_000));
+      await add(TAKEOVER);
+      const vested = [gift('2025-07-20', 50, 50), deal('broker', '2025-07-20', 'sell', 50, 2_500, NEW)];
+      await deals(...vested);
+      await add({ kind: 'opening_pool', instrumentKey: NEW.isin, asOf: '2025-07-20', units: 50, allowableCostGbp: 2_500 });
+      expect(said(view())).toEqual([[0], [300, 6_000], []]);
+      await store.deleteTransactions(vested.map((t) => t.id), 'test');
+      await call('DELETE', `/cgt/adjustments/${store.cgtAdjustments.at(-1)!.id}`);
+      await deals(change(150), gift('2025-06-20', 20, 40), deal('broker', '2025-09-01', 'sell', 100, 5_000, NEW));
+      await add({ kind: 'opening_pool', instrumentKey: NEW.isin, asOf: '2025-06-20', units: 20, allowableCostGbp: 800 });
+      // £6,800 for 320, of which 100 go, before the other platform's are imported and after.
+      for (const more of [[], [came(150, '2025-07-15', 'other')]]) {
+        await deals(...more);
+        expect(said(view())).toEqual([[2_875], [220, 4_675], []]);
+      }
+    });
+
+    it('counts what comes after all you said you held', async () => {
+      await before();
+      await add(TAKEOVER);
+      await deals({ ...came(50, '2025-07-25'), trade: { side: 'buy' as const, units: 50, ...NEW, unitPrice: 50, priceCurrency: 'GBP' } });
+      await add({ kind: 'opening_pool', instrumentKey: NEW.isin, asOf: '2025-07-16', units: 300, allowableCostGbp: 6_000, whole: true });
+      // It may be the takeover's, come late: counted, and to check until you say which.
+      expect(said(view())).toEqual([[2_571.43], [250, 6_071.43], ['corporate-action']]);
+      expect(view().problems[0]!.text).toContain('so they are counted as more');
+      await add({ kind: 'opening_pool', instrumentKey: NEW.isin, asOf: '2025-07-25', units: 50, allowableCostGbp: 2_500 });
+      expect(said(view())).toEqual([[2_571.43], [250, 6_071.43], []]);
+    });
+
+    it('takes late ones as the takeover’s once all you held is dated after them', async () => {
+      await before();
+      await add(TAKEOVER);
+      await deals(came(150, '2025-07-15'));
+      const whole = (asOf: string) => add({ kind: 'opening_pool', instrumentKey: NEW.isin, asOf, units: 300, allowableCostGbp: 6_000, whole: true });
+      await whole('2025-07-11');
+      expect([view().complete, codes(view())]).toEqual([false, ['corporate-action']]);
+      await call('DELETE', `/cgt/adjustments/${store.cgtAdjustments.at(-1)!.id}`);
+      await whole('2025-07-16');
+      expect(all(view())).toEqual([[3_000], [200, 4_000], []]);
+    });
+
+    it('takes a change and a buy of as many at one platform as the same shares', async () => {
+      await store.setAccounts([...store.accounts, acct('other', 'Another Broker')]);
+      const change = (accountId: string) => ({ ...came(150, '2025-07-01', accountId), trade: { side: 'corporate_action' as const, units: 150, ...NEW } });
+      await before();
+      await add(TAKEOVER);
+      await deals(change('broker'), came(150, '2025-07-03'), change('other'));
+      expect(said(view())).toEqual([[3_000], [200, 4_000], []]);
+    });
+
+    it('takes your share of a joint account’s', async () => {
+      await store.setAccounts([acct('broker', 'Example Broker', { ownershipShare: 0.5 })]);
+      await before();
+      await add({ ...TAKEOVER, units: 150 });
+      await deals(came(300));
+      expect([pool(view(), NEW.isin), codes(view())]).toEqual([[100, 2_000], []]);
+    });
+
+    it('never pairs distant takeovers or a spouse transfer row to hide a mismatch', async () => {
+      await before();
+      await deals(deal('broker', '2023-05-01', 'buy', 100, 2_000, FUND));
+      await add({ ...TAKEOVER, date: '2024-01-15', instrumentKey: FUND.isin, units: 200 });
+      await add(TAKEOVER);
+      // Distant 2024 takeover (200) must not combine with 2025 takeover (300) to silently accept a 500-share buy.
+      const big = came(500);
+      await deals(big);
+      expect(codes(view())).toEqual(['corporate-action']);
+      expect(view().complete).toBe(false);
+      await store.deleteTransactions([big.id], 'test');
+      // Two distant mismatched takeovers (200 vs 250 in 2024, 300 vs 250 in 2025) must not cancel out either.
+      const split = [came(250, '2024-01-15'), came(250, '2025-07-01')];
+      await deals(...split);
+      expect(codes(view())).toEqual(['corporate-action', 'corporate-action']);
+      expect(view().complete).toBe(false);
+      await store.deleteTransactions(split.map((r) => r.id), 'test');
+      // A spouse transfer row of 100 must not combine with a 200-share row to silently match a 300-share takeover.
+      await add({ kind: 'spouse_transfer_in', date: '2025-07-05', instrumentKey: NEW.isin, units: 100, allowableCostGbp: 4_000 });
+      await deals(came(200), came(100, '2025-07-05'));
+      expect(codes(view())).toEqual(['corporate-action']);
+      expect(view().complete).toBe(false);
+    });
   });
 
   it('of shares bought in dollars has each purchase’s own day’s rate in what it carries', async () => {

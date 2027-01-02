@@ -4747,3 +4747,15 @@ loan. Both made the answer steadier, and neither is what the Act says. This repl
 - **A new loan repaid soon after** is matched when some 30 days hold it and the first repayment without its own. HMRC gives no example, and taking
   only 30 days that begin or end on a repayment would leave it out. The page says so apart, as the Act's "any period" is against it.
 - **More borrowed can now mean less matched**, when it uses up part of a repayment and leaves under £5,000. That is the Act's own limit.
+
+## 2027-01-01: A takeover stands for its new shares bought for no money
+
+A takeover you record replaced a platform's row of it only when the row was read as a corporate action. New shares that arrived as
+bought for no money were counted again beside it, at what they were worth: 500 units at £10,000, not 300 at £6,000, with nothing said.
+
+- **As many within 60 days are the takeover's**, in one row or parts: a platform often shows them two weeks later. 7 days, as for a split, left those counted
+  twice with nothing said. Asking about each was the other way, but the record already says what they are.
+- **When the numbers differ, yours are counted, to check.** Counting both is the error this fixes, and neither number can be shown to be the right one.
+- **Nothing is worked out from rows that come to another number.** Counting them after the first week, or only when they were many, was tried: shares on two
+  platforms, one of which shows the change and one a buy, were then counted twice with nothing said. Dating the record the day they came was the advice first
+  tried: it moved a gain to another tax year.
