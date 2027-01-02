@@ -21,7 +21,7 @@ import { childBenefitWeeks, codingOutLimit, formTaxYear, parseTaxYear, saDeadlin
 import type { Store } from '../store';
 import { allowances, dividendsOf, interestBox, interestOf, pensionTotals, reliefAtSource, unplacedText } from './allowances';
 import type { BalanceEngine } from './balances';
-import { cgtLossBoxes, cgtYear, disposalTraces, MISSING_SALE_PROBLEMS, PLATFORM_GAINS, platformGains, PROCEEDS_PROBLEMS, soldApart } from './cgt';
+import { cgtLossBoxes, cgtYear, disposalTraces, MISSING_SALE_PROBLEMS, PLATFORM_GAINS, platformGains, PROCEEDS_PROBLEMS, soldApart, cryptoSales, madeOn } from './cgt';
 import { countryCode, countryShown, dividendBoxes, foreignDividends, given, TREATY_RATE_CHOICES, treatyLimit, treatyRate, treatyRateKey, treatyShare } from './foreign-dividends';
 import { figureAccount, myFigureGbp, myRowPounds, mySumFiguresGbp, mySumGbp, rowPounds, sumFiguresGbp, sumGbp, unconverted } from './fx';
 import { childBenefitOf } from './child-benefit';
@@ -544,9 +544,11 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
   const lacking = cg.disposals.length ? cg.problems : cg.problems.filter((p) => p.code !== 'unread-trade');
   // On a joint account, your share: each owner has their own part of the gain and of what the sale raised.
   const [gainsRec, lossesRec] = [fromMinor(cg.gainsMinor), fromMinor(cg.lossesMinor)];
-  const rows = store.accounts.filter((a) => a.type === 'gia' || a.type === 'crypto').flatMap((a) => store.transactions(a.id).filter((t) => inYear(t.date, ty) && t.category === 'trade' && t.amount > 0));
+  // By the day each was sold, as the working has them.
+  const coins = cryptoSales(store, ty).map((x) => x.t);
+  const rows = [...store.accounts.filter((a) => a.type === 'gia').flatMap((a) => store.transactions(a.id).filter((t) => inYear(madeOn(t), ty) && t.category === 'trade' && t.amount > 0)), ...coins.filter((t) => t.amount > 0)];
   const isCrypto = (t: Transaction) => store.account(t.accountId)?.type === 'crypto';
-  const crypto = rows.some(isCrypto);
+  const crypto = coins.length > 0;
   // Crypto goes in a section of its own: with your trades worked out, this one is of shares and funds alone.
   const worked = cg.disposals.length > 0;
   const sales = worked ? rows.filter((t) => !isCrypto(t)) : rows;
@@ -641,7 +643,7 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       const [gainPounds, lossPounds] = [floorPounds(toMinor(g)), ceilPounds(toMinor(l))];
       const past = cgtLossBoxes(store, ty, gainPounds, lossPounds, now);
       // What this year uses of them rests on its own gains and losses: known by its sales, or given by you.
-      const ownDoubt = past.broughtForwardMinor && !(entry('SA108:26') && entry('SA108:27')) ? [...new Set([...cg.problems, ...soldApart(store, cg).problems].map((p) => p.text))].join(' ') || undefined : undefined;
+      const ownDoubt = past.broughtForwardMinor ? [...new Set([...(entry('SA108:26') && entry('SA108:27') ? [] : cg.problems), ...soldApart(store, cg).problems].map((p) => p.text))].join(' ') || undefined : undefined;
       const hasPast = past.broughtForwardMinor > 0 || Boolean(past.check);
       const box45 = num(box(sa108, '45', { ...(hasPast ? { records: past.usedKnown ? fromMinor(past.usedMinor) : null, check: both(past.check, ownDoubt) } : {}), editable: true, basis: 'Losses from earlier years you reported that this year uses: only down to the annual exempt amount (the working below says how much can be)', trace: past.sources }));
       // Empty because it is not known, it still counts for what is left whatever the earlier year came to.

@@ -229,7 +229,7 @@ interface UnreadRow {
   problem?: CgtProblem;
 }
 
-const madeOn = (t: Transaction): ISODate => t.transactionDate ?? t.date;
+export const madeOn = (t: Transaction): ISODate => t.transactionDate ?? t.date;
 
 /** Parts of an account's amounts and units that add up to your share of them: rounded on their running total, as `sharesOf` in ./fx.ts. */
 class YourShare {
@@ -600,53 +600,71 @@ function mostGained(store: Store, sales: readonly Pick<UnreadRow, 't' | 'account
   return each.every((x) => x?.sure) ? each.reduce((n, x) => n + x!.minor, 0) : null;
 }
 
+/** Some of a list, the fewest first, that come to an amount to within `by`; undefined when none do. Of up to 12: past that it is not one sale in parts. */
+function making<T>(list: readonly T[], of: (x: T) => number, amount: number, by: number): T[] | undefined {
+  if (list.length > 12) return undefined;
+  const some = Array.from({ length: 2 ** list.length - 1 }, (_, i) => list.filter((_, j) => ((i + 1) >> j) & 1)).sort((a, b) => a.length - b.length);
+  return some.find((x) => Math.abs(x.reduce((n, y) => n + of(y), 0) - amount) <= by);
+}
+
 /**
  * A platform's rows of a change to a holding whose money a record of yours has: your own sale, capital paid back, or what came with
- * a takeover, within 7 days and for as much, to the pound. Each record's money is one row's, or all of a few together
- * (a fund redeemed from two accounts); and a few records' can be one row's. A row of no money is a sale of yours for nothing, or the units of
- * one whose money another row has. Any other money is still not worked out.
+ * a takeover, within 7 days and for as much, to the pound. One record can be a few rows' (a fund redeemed from two
+ * accounts), and a few records one row's, but each row and each record is used once. A row of no money is a sale of yours
+ * for nothing, or the units of one redemption whose money is in the same account's row. Any other is still not worked out.
  */
 function settledMoney(store: Store, shares: Shares, rows: readonly Row[]): ReadonlySet<string> {
   const settled = new Set<string>();
-  const left = rows.flatMap((r) => {
+  const all = rows.flatMap((r) => {
     if (r.trade.side !== 'corporate_action' || r.t.amount < 0) return [];
     // With no rate it is no known amount in pounds, and is no record's.
     const money = raised(store, r);
-    return money === null ? [] : [{ id: r.t.id, key: shares.of(codesOf(r.trade)).key, date: r.date, minor: money.minor, rated: r.t.currency !== 'GBP' }];
+    return money === null ? [] : [{ id: r.t.id, accountId: r.account.id, key: shares.of(codesOf(r.trade)).key, date: r.date, minor: money.minor, by: Math.max(PLATFORM_AGREES_MINOR, r.t.currency === 'GBP' ? 0 : money.minor * 0.02) }];
   });
   const records = store.cgtAdjustments.flatMap((a) => {
     const key = a.kind === 'prior_loss' ? '' : shares.ofRecord(a).key;
-    if (a.kind === 'manual_disposal') return [{ keys: [key], date: a.date, takesUnits: true, amounts: [toMinor(a.proceedsGbp), toMinor(a.proceedsGbp) - toMinor(a.feesGbp ?? 0)] }];
-    if (a.kind === 'return_of_capital') return [{ keys: [key], date: a.date, takesUnits: false, amounts: [toMinor(a.amountGbp)] }];
-    return a.kind === 'share_exchange' && a.cashGbp !== undefined ? [{ keys: [key, shares.ofRecord(newShare(a)).key], date: a.date, takesUnits: true, amounts: [toMinor(a.cashGbp)] }] : [];
+    const record = (keys: string[], date: ISODate, takesUnits: boolean, minor: number, feesMinor = 0) => [{ id: a.id, keys, date, takesUnits, minor, net: minor - feesMinor }];
+    if (a.kind === 'manual_disposal') return record([key], a.date, true, toMinor(a.proceedsGbp), toMinor(a.feesGbp ?? 0));
+    if (a.kind === 'return_of_capital') return record([key], a.date, false, toMinor(a.amountGbp));
+    return a.kind === 'share_exchange' && a.cashGbp !== undefined ? record([key, shares.ofRecord(newShare(a)).key], a.date, true, toMinor(a.cashGbp)) : [];
   });
-  type Money = (typeof left)[number];
-  const near = (x: Money, r: (typeof records)[number]) => !settled.has(x.id) && r.keys.includes(x.key) && Math.abs(diffDays(x.date, r.date)) <= SPLIT_DAYS;
-  /** For as much, to the pound; or to 2% of money in another currency, as your rate for it may not be the one here. */
-  const same = (r: (typeof records)[number], minor: number, rated: boolean) => r.amounts.some((a) => (minor === 0 ? a === 0 : Math.abs(a - minor) <= Math.max(PLATFORM_AGREES_MINOR, rated ? minor * 0.02 : 0)));
-  /** The days of each share's rows whose money went for the units: a row of no money beside one is those units. */
-  const gone: { key: string; date: ISODate }[] = [];
-  const settle = (rows: readonly Money[], by: readonly (typeof records)[number][]) => {
-    for (const x of rows) {
+  type Money = (typeof all)[number];
+  type Given = (typeof records)[number];
+  const used = new Set<string>();
+  const near = (x: Money, r: Given) => r.keys.includes(x.key) && Math.abs(diffDays(x.date, r.date)) <= SPLIT_DAYS;
+  /** The rows whose money went for the units, each of which one row of units alone can be beside. */
+  const gone: Money[] = [];
+  const settle = (from: readonly Money[], by: readonly Given[]) => {
+    for (const x of from) {
       settled.add(x.id);
-      if (x.minor > 0 && by.every((r) => r.takesUnits)) gone.push(x);
+      if (x.minor && by.every((r) => r.takesUnits)) gone.push(x);
     }
+    for (const r of by) used.add(r.id);
   };
-  const unused = records.filter((r) => {
-    const one = left.filter((x) => near(x, r) && same(r, x.minor, x.rated)).sort((a, b) => Math.abs(diffDays(a.date, r.date)) - Math.abs(diffDays(b.date, r.date)))[0];
+  const closest = <T extends { date: ISODate }>(list: readonly T[], date: ISODate) => [...list].sort((a, b) => Math.abs(diffDays(a.date, date)) - Math.abs(diffDays(b.date, date)));
+  // Before the costs of selling, or after them: whichever the platform gives.
+  const SIDES = [(r: Given) => r.minor, (r: Given) => r.net];
+  // One for one first, so that no part of a sale is taken for the whole of another.
+  for (const r of records) {
+    const [one] = closest(all.filter((x) => !settled.has(x.id) && near(x, r) && (x.minor ? SIDES.some((of) => Math.abs(of(r) - x.minor) <= x.by) : r.minor === 0)), r.date);
     if (one) settle([one], [r]);
-    return !one;
-  });
-  const sum = (list: readonly number[]) => list.reduce((n, x) => n + x, 0);
-  for (const r of unused) {
-    const all = left.filter((x) => near(x, r) && x.minor > 0);
-    if (all.length > 1 && same(r, sum(all.map((x) => x.minor)), all.some((x) => x.rated))) settle(all, [r]);
   }
-  for (const x of left) {
-    const all = unused.filter((r) => near(x, r) && r.amounts[0]! > 0);
-    if (x.minor > 0 && all.length > 1 && [0, 1].some((i) => Math.abs(sum(all.map((r) => r.amounts[i] ?? r.amounts[0]!)) - x.minor) <= Math.max(PLATFORM_AGREES_MINOR, x.rated ? x.minor * 0.02 : 0))) settle([x], all);
+  for (const r of records) {
+    if (used.has(r.id) || !r.minor) continue;
+    const theirs = closest(all.filter((x) => !settled.has(x.id) && x.minor && near(x, r)), r.date);
+    const some = SIDES.map((of) => making(theirs, (x) => x.minor, of(r), Math.max(PLATFORM_AGREES_MINOR, ...theirs.map((x) => x.by)))).find((x) => x);
+    if (some) settle(some, [r]);
   }
-  for (const x of left) if (x.minor === 0 && gone.some((g) => g.key === x.key && Math.abs(diffDays(g.date, x.date)) <= SPLIT_DAYS)) settled.add(x.id);
+  for (const x of all) {
+    if (settled.has(x.id) || !x.minor) continue;
+    const yours = closest(records.filter((r) => !used.has(r.id) && r.minor && near(x, r)), x.date);
+    const some = SIDES.map((of) => making(yours, of, x.minor, x.by)).find((y) => y);
+    if (some) settle([x], some);
+  }
+  for (const g of gone) {
+    const [units] = closest(all.filter((x) => !settled.has(x.id) && !x.minor && x.accountId === g.accountId && x.key === g.key && Math.abs(diffDays(x.date, g.date)) <= SPLIT_DAYS), g.date);
+    if (units) settled.add(units.id);
+  }
   return settled;
 }
 
@@ -1100,6 +1118,13 @@ export interface CgtLossesBefore {
   unsure: string[];
 }
 
+/** Your sales of crypto in a year, by the day each was made: what they raised can be nothing, or not said. Their gains are not worked out here. */
+export const cryptoSales = (store: Store, ty: TaxYear): UnreadRow[] =>
+  store.accounts
+    .filter((a) => a.type === 'crypto' && !a.companyId)
+    .flatMap((account) => store.transactions(account.id).filter((t) => (t.category === 'trade' && t.amount > 0) || tradeOf(t)?.side === 'sell').map((t) => ({ t, account, date: madeOn(t), sale: true })))
+    .filter((x) => inYear(x.date, ty));
+
 /**
  * Sold in a year, and in none of its figures here: crypto no platform's figure is counted for, and what you said on
  * its return that you sold besides. They share the exempt amount and the losses with the rest. `mostMinor` is what they
@@ -1107,18 +1132,15 @@ export interface CgtLossesBefore {
  */
 export function soldApart(store: Store, y: CgtYear): { problems: CgtProblemView[]; mostMinor: number | null } {
   const counted = new Set(y.platform.map((f) => figureAccount(store, f)?.id));
-  const coins = store.accounts
-    .filter((a) => a.type === 'crypto' && !a.companyId && !counted.has(a.id))
-    .map((a) => ({ a, sold: store.transactions(a.id).filter((t) => (t.category === 'trade' && t.amount > 0) || (t.amount >= 0 && tradeOf(t)?.side === 'sell')).map((t) => ({ t, account: a, date: madeOn(t) })).filter((x) => inYear(x.date, y.ty)) }))
-    .filter((x) => x.sold.length > 0);
+  const coins = cryptoSales(store, y.ty).filter((x) => !counted.has(x.account.id));
   const other = store.taxReturn(y.ty.label)?.entries['q:capital-gains']?.value === true;
   const apart = (text: string): CgtProblemView => ({ code: 'unread-trade', effect: 'unknown', text: `${text} They share the exempt amount and any losses with the gains here.` });
   return {
     problems: [
-      ...(coins.length ? [apart(`You sold crypto in ${y.ty.label} on ${coins.map((x) => x.a.name).join(' and ')}, and the gains on it are not worked out here.`)] : []),
+      ...(coins.length ? [apart(`You sold crypto in ${y.ty.label} on ${[...new Set(coins.map((x) => x.account.name))].join(' and ')}, and the gains on it are not worked out here.`)] : []),
       ...(other ? [apart(`You said on your ${y.ty.label} return that you sold things that are not in your records, so their gains are not here.`)] : []),
     ],
-    mostMinor: other ? null : mostGained(store, coins.flatMap((x) => x.sold)),
+    mostMinor: other ? null : mostGained(store, coins),
   };
 }
 
@@ -1159,12 +1181,12 @@ export function cgtLosses(store: Store, ty: TaxYear, now: ISODate = today()): Cg
     const own = gains !== undefined && losses !== undefined ? 0 : y.unknownMinor;
     const apart = soldApart(store, y).mostMinor;
     const moreMinor = !past || lost ? 0 : own === null || apart === null ? null : own + apart;
-    // Once you say what it used, a loss its records show beside sales not worked out is yours to add: until then it is none.
+    // Once you say what it used, its own loss is what is left of it whatever those sales gained: any more is yours to add.
     const said = usedMinor !== undefined && moreMinor !== 0;
     return {
       startYear: y.ty.startYear,
       label: y.ty.label,
-      netMinor: said ? Math.max(0, netMinor) : netMinor,
+      netMinor: said ? (moreMinor === null ? Math.max(0, netMinor) : netMinor + moreMinor) : netMinor,
       exemptAmountMinor,
       usedMinor,
       /** The most its sales not worked out can add to its gains: null when there is no saying. */

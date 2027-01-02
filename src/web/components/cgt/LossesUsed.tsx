@@ -19,7 +19,7 @@ export function LossesUsedGiven({ v, onChange }: { v: CgtResponse; onChange: (d:
   return (
     <Callout tone="neutral" title={`What ${v.taxYear.label} used of earlier losses`}>
       <p className="max-w-[75ch]">
-        You said it used <Money value={amount} />. Later years go by that when they work out the losses left. The other figures on this page are from your records.
+        You said it used <Money value={amount} />. Later years go by that when they work out the losses left. If it made a loss itself, add that as a loss of {v.taxYear.label} too. The other figures on this page are from your records.
       </p>
       <Button size="sm" className="no-print mt-2" onClick={() => onChange({ kind: 'losses_used', taxYear: v.taxYear.label, amount })}>
         Change or take away

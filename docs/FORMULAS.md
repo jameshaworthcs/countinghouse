@@ -4857,7 +4857,8 @@ it are bought back after it is to check: the pool that day has more than you hel
 
 A record stands for a platform's own row of the same thing within 7 days, which would else leave the holding not known (`corporate-action`). Money on
 that row is a sale not worked out, in the count and the proceeds, until a record of yours within 7 days has as much, to the pound, or to 2% in another currency (`settledMoney`): a sale, a return of
-capital, or the money on a takeover. One record is one row's money, or all of a few rows' together, or a few records are one row's; a row of no money beside one is its units. A gilt redeemed is exempt, as one sold is;a transfer between spouses stands
+capital, or the money on a takeover. One record is one row's money, or a few rows' together, or a few records are one row's, and each is used once; a row of no money in the same account
+is the units of one of them. A gilt redeemed is exempt, as one sold is;a transfer between spouses stands
 for a row that moved as many units for no money. **Each account's lists** ("Held against traded", below) have the new shares in place of the old, or beside them: all at the one account that had the old, or else
 by how many each had, to within a share, as each is paid the odd part of one in money.
 
@@ -4992,7 +4993,7 @@ out (`skippedCopies`). It is a note, not a check: the figures and what is left t
   - **What settles it:** its sales; for the losses from before it, what you say that year used (box 45 of its return), which the Capital gains tab takes for any year, one with
     no forms here too; both its boxes 26 and 27, for its shares but not for what is sold apart, which goes in other boxes; or a loss you gave
     for that year, as a year that lost used none from before. That last is to check when the year's own sales come to a net gain over the exempt amount.
-    Once you say what it used, a loss its records show beside such a sale is none until you add it.
+    Once you say what it used, a loss its records show is what is left of it with `M` gained; any more is yours to add.
   - It is said only where losses were there for it to use, or its own records show one, and some could still be left. That it may have
     made a loss its records do not show is not: HMRC counts only a loss it was told of.
 - An earlier year only to check (a day with no records, a platform's own figure, a change to a holding with no money on its row) goes by
