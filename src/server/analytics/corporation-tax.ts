@@ -20,7 +20,7 @@ import { LEDGER_CODES, ledgerCode, ledgerName } from '../../shared/ledger';
 import { apportion, fromMinor, mulDivRound, toMinor } from '../../shared/money';
 import { costOn, coverParts } from '../../shared/period-end';
 import type { Company } from '../../shared/schema';
-import { matchLoans, thirtyDaysFrom, type Loan, type LoanMove } from '../../shared/participator-loans';
+import { matchLoans, otherReadings, thirtyDaysFrom, type Loan, type LoanMove, type MatchedLoans, type OtherReadings } from '../../shared/participator-loans';
 import { AIA_LIMITS, ct600Due, S455_DUE_MONTHS, S455_REBORROWING, s455Rate, ctPaymentDue, ctRatesFor, financialYearOf, FIRST_YEAR_ALLOWANCES, FLEXIBLE_LOSSES_FROM, LOSS_DEDUCTIONS_ALLOWANCE, PRE_TRADING_YEARS, ruleOn, SMALL_POOLS_LIMIT, WDA_RATES } from '../../shared/uk';
 import type { BalanceEngine } from './balances';
 import { companyLedger, openingJournalIds, type Ledger, type LedgerSource } from './ledger';
@@ -179,20 +179,21 @@ function waitingPay(postings: readonly LedgerPosting[], journals: ReadonlyMap<st
   return (id) => ({ ...(out.get(id) ?? none), others, aside });
 }
 
-type MatchedLoans = ReturnType<typeof matchLoans>;
 interface DirectorsLoans extends MatchedLoans {
   /** Journals that do not say how much of a credit to the loan is your income. */
   unclear: { id: string; date: ISODate }[];
   /** What the loans come to by other ways of reading those, and which of them each reads otherwise. Any part of a credit can be income, so they are never all. */
   readings: { loans: MatchedLoans; changed: string[] }[];
-  /** What they were worked out from. */
-  moves: LoanMove[];
   /** With the least of each that is income, when that is not what is used. */
   least?: MatchedLoans & { dates: ISODate[] };
   /** With the most of each that is not income: whether the rule on borrowing again then reaches any loan, and from what day. */
   reachedFrom?: ISODate;
   /** With credits that are income taken to repay the loan before others of the same day, on each such day or some. */
   incomeFirst: MatchedLoans[];
+  /** What they were worked out from. */
+  moves: LoanMove[];
+  /** What they come to by the other readings s464ZA(1) leaves open. */
+  others: OtherReadings;
 }
 
 /** Less than this in all not said to be income is rounding, or about two years of National Insurance on a director's small pay: £2,000. */
@@ -218,6 +219,10 @@ const treatmentOf = (code: string): CtTreatmentKey | undefined => {
 
 /** Pence as money in words. */
 const money = (minor: number) => `£${fromMinor(minor).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Another tax worth saying: a penny here or there is rounding. */
+const differs = (a: number, b: number) => Math.abs(a - b) >= 100;
+const span = (list: readonly number[]) => (list.length === 1 ? money(list[0]!) : `from ${money(Math.min(...list))} to ${money(Math.max(...list))}`);
 
 const CHART_ORDER = new Map(LEDGER_CODES.map((c, i) => [c.code, i]));
 const chartIndex = (code: string): number => CHART_ORDER.get(code) ?? Number.MAX_SAFE_INTEGER;
@@ -679,7 +684,16 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
 
     // ── What else to know ──
     const s455 = s455Of(c);
-    if (s455) notes.push({ level: 'warn', text: `At the period’s end you owed the company ${money(s455.owedAtEnd)} on your director’s loan, ${s455.outstanding > s455.owedAtEnd ? `but ${money(s455.outstanding)} lent in this period counts as still owed then` : `${money(s455.outstanding)} of it lent in this period`}: tax under CTA 2010 s455 of ${money(s455.charge)} is due on that (at the rate for the tax year each part was lent), less relief for what is repaid by ${formatDate(s455.due)} (s458): ${money(s455.relief)} repaid so far, so ${money(s455.tax)}${s455.provisional ? ', so far' : ''}. It goes in box 480 (from the CT600A, which the return needs while a loan to a participator is outstanding at the period’s end) and is paid with the Corporation Tax. Repayments are matched to loans oldest first${s455.reborrowed ? `, but for ${money(s455.reborrowed)} of them: you borrowed as much in a later period within the same 30 days, so they count against that borrowing and not this period’s loan (s464ZA(1)). If the return for this period is already filed, tell HMRC within 3 months of finding that out (s464ZB)` : ''}.` });
+    if (s455) notes.push({ level: 'warn', text: `At the period’s end you owed the company ${money(s455.owedAtEnd)} on your director’s loan, ${s455.outstanding > s455.owedAtEnd ? `but ${money(s455.outstanding)} lent in this period counts as still owed then` : `${money(s455.outstanding)} of it lent in this period`}: tax under CTA 2010 s455 of ${money(s455.charge)} is due on that (at the rate for the tax year each part was lent), less relief for what is repaid by ${formatDate(s455.due)} (s458): ${money(s455.relief)} repaid so far, so ${money(s455.tax)}${s455.provisional ? ', so far' : ''}. It goes in box 480 (from the CT600A, which the return needs while a loan to a participator is outstanding at the period’s end) and is paid with the Corporation Tax. Repayments are matched to loans oldest first${s455.reborrowed ? `, but for ${money(s455.reborrowed)} of them. Within 30 days you repaid ${money(toMinor(S455_REBORROWING.repaid))} or more, and borrowed ${money(toMinor(S455_REBORROWING.repaid))} or more in a later accounting period, so that part counts as repaying the later loan, and not this period’s (s464ZA(1)). If the return for this period is already filed, tell HMRC within 3 months of finding that out (s464ZB)` : ''}.${s455.matched ? ` ${money(s455.matched)} of repayments count against this period’s loans by that rule, though older loans were owed (s464ZA(1)).` : ''}` });
+    if (s455) notes.push({ level: 'info', text: 'If you or the company said which loan a repayment was for, it pays that one and not the oldest (HMRC’s CTM61600). Loans to your family or other associates count as loans to you do (CTA 2010 ss455 and 464ZA(1)). The books show neither, so both are left out here.' });
+    const order = orderNote(c, s455);
+    if (order) notes.push(order);
+    const byRule = s455 ? undefined : repaidByRuleNote(c);
+    if (byRule) notes.push(byRule);
+    const over = overpaidNote(c, s455);
+    if (over) notes.push(over);
+    const soon = soonNote(c, s455);
+    if (soon) notes.push(soon);
     const unclear = unclearNote(c, s455);
     if (unclear) notes.push(unclear);
     const sameDay = sameDayNote(c, s455);
@@ -963,7 +977,7 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
     // Days with both, in every mix while they are few; else each alone, and all.
     const days = [...new Set(used.filter((m) => m.taxed).map((m) => m.date))].filter((d) => reach(d) && used.some((m) => m.date === d && m.amount < 0 && !m.taxed));
     const mixes = days.length <= 5 && 2 ** days.length <= most ? Array.from({ length: 2 ** days.length - 1 }, (_, k) => days.filter((_, n) => ((k + 1) >> n) & 1)) : [days, ...days.slice(0, most).map((d) => [d])];
-    return { ...matchOf(used), moves: used, unclear, readings, ...(least ? { least } : {}), ...(reached ? { reachedFrom: addDays(reached, 1 - S455_REBORROWING.days) } : {}), incomeFirst: mixes.map((list) => matchOf(loanMoves(likely, new Set(list)))) };
+    return { ...matchOf(used), moves: used, others: otherReadings(used, periods.map((x) => x.start)), unclear, readings, ...(least ? { least } : {}), ...(reached ? { reachedFrom: addDays(reached, 1 - S455_REBORROWING.days) } : {}), incomeFirst: mixes.map((list) => matchOf(loanMoves(likely, new Set(list)))) };
   }
 
   function matchOf(moves: readonly LoanMove[]): MatchedLoans {
@@ -1020,8 +1034,94 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
       // Borrowing again by the 30th day, the repayment's own the first, can still take its relief away, past the 9 months too.
       provisional: today <= cutoff || parts.some((l) => l.relieved.some((r) => today <= thirtyDaysFrom(r.date))),
       parts: parts.map(({ date, amount, rate }) => ({ date, amount, rate })),
+      matched: mine.reduce((x, l) => x + l.repaid.reduce((y, r) => (r.matched && r.date <= cutoff ? y + r.amount : y), 0), 0),
       reborrowed: repayments.reduce((x, r) => (r.date <= cutoff ? x + r.taken.reduce((y, t) => (t.period === mineIn ? y + t.amount : y), 0) : x), 0),
     };
+  }
+
+  /**
+   * Said when s464ZA(1) leaves open what a period's tax is: the order of the 30 days, and how much of which repayment counts. A
+   * repayment can be split between loans in any shares, so what other ways are tried is never all of them, and it says so.
+   */
+  function orderNote(c: CtPeriod, s455: CtComputationView['s455']): CtNote | undefined {
+    const { others, loans, repayments, moves } = (lent ??= directorsLoans());
+    const tax = s455?.tax ?? 0;
+    const taxesOf = (list: readonly MatchedLoans[], known: readonly number[]) => [...new Set(list.map((m) => s455Of(c, m)?.tax ?? 0))].filter((x) => known.every((k) => differs(x, k)));
+    const taxes = taxesOf([...others.orders, ...others.shared, ...others.byPeriod], [tax]);
+    const only = taxesOf(others.byRepayment, [tax, ...taxes]);
+    // Loans repaid before the first 30 days the rule applies in are out of its reach, and so are those made once all was repaid after the last.
+    const { reach } = others;
+    let owed = 0;
+    const clear = reach && moves.find((m, i) => (owed += m.amount) <= 0 && m.date > reach.to && moves[i + 1]?.date !== m.date)?.date;
+    const reached = reach !== undefined && loans.some((l) => l.date >= c.start && l.date <= c.end && !(clear && l.date > clear) && l.amount > l.repaid.reduce((x, r) => (!r.matched && repayments[r.by]!.date < reach.from ? x + r.amount : x), 0));
+    const rest = 'What is left of a repayment stays on the loan it paid, and a later one goes to the oldest loan then owed, as in HMRC’s examples (CTM61630, CTM61640). The law does not say that either.';
+    const rule = `You repaid and borrowed again within 30 days in a way the law does not settle (CTA 2010 s464ZA(1)). It does not say which 30 days to take first, how much of which loan’s repayment counts, or whether different periods’ loans are added together for the £5,000. This starts with the earliest match, as HMRC’s manual says (CTM61630), takes all that one 30 days holds of it, adds them together, and counts repayments of the oldest loans first. ${rest}`;
+    const share = 'What one period is charged less, another can be charged more. Ask HMRC or an accountant if it matters to you.';
+    const narrow = only.length ? `Taking only 30 days that begin or end on a repayment, as in one of HMRC’s examples (CTM61640), would make the s455 tax for this period ${span(only)}. The law says any 30 days (CTA 2010 s464ZA(1)), so that is not used. ` : '';
+    if (taxes.length) return { level: 'warn', text: `${rule} Another way, the s455 tax for this period could be ${span(taxes)}, and not ${money(tax)}. Not every way is tried: counting other shares of a repayment could give other amounts. ${narrow}${share}` };
+    if (reached && !others.open) return { level: narrow ? 'warn' : 'info', text: `You repaid and borrowed again within 30 days, so some of what you repaid counts as repaying the later loan (CTA 2010 s464ZA(1)). ${rest} ${narrow}If HMRC took the rest another way, the s455 tax could fall in another period.` };
+    if (reached) return { level: narrow ? 'warn' : 'info', text: `${rule} ${others.orders.length ? `The other ways tried give this period the same s455 tax, ${money(tax)}, but not` : 'Not'} every way is tried${others.orders.length ? '' : `, as there are too many: this period’s s455 tax is ${money(tax)} by this one`}. Another might give it other tax. ${narrow}${share}` };
+    return narrow ? { level: 'warn', text: `${narrow}${share}` } : undefined;
+  }
+
+  /** Whether borrowing again soon could still add tax on a period's loans: tried on each of the next 30 days that is in a later period. */
+  function soonNote(c: CtPeriod, s455: CtComputationView['s455']): CtNote | undefined {
+    const { loans, repayments, moves } = (lent ??= directorsLoans());
+    const days = S455_REBORROWING.days - 1;
+    // Less repaid in the last 30 days than the rule takes, and no new loan can be matched with it.
+    const lately = repayments.reduce((x, r) => (!r.taxed && r.date >= addDays(today, -days) ? x + r.amount : x), 0);
+    if (lately < toMinor(S455_REBORROWING.repaid) || !loans.some((l) => l.date >= c.start && l.date <= c.end)) return undefined;
+    // More than was ever lent, so that only the day matters. What is repaid by now is all that can be matched with it.
+    const amount = moves.reduce((x, m) => x + Math.abs(m.amount), 0) + toMinor(S455_REBORROWING.repaid);
+    const starts = periods.map((x) => x.start);
+    const last = periods.at(-1)!.end;
+    for (let ahead = days; ahead >= 0; ahead--) {
+      const date = addDays(today, ahead);
+      if (date <= c.end) return undefined;
+      // A later period than any here yet is one too.
+      const again = s455Of(c, matchLoans([...moves, { date, amount }], [...starts, ...(date > last ? [dayAfter(last)] : [])]));
+      if ((again?.tax ?? 0) > (s455?.tax ?? 0)) return { level: 'info', text: `You repaid some of your director’s loan in the last ${S455_REBORROWING.days} days. Borrowing again by ${formatDate(date)} can still add s455 tax to this period, when what you borrow within ${S455_REBORROWING.days} days of repaying, past any the company owes you, comes to ${money(toMinor(S455_REBORROWING.repaid))} or more: as much of what you repaid then counts as repaying the new loan (CTA 2010 s464ZA(1)).` };
+    }
+    return undefined;
+  }
+
+  /**
+   * Said when you had repaid more than you owed and borrowed again within 30 days in a later period, and HMRC's example (CTM61630,
+   * example 2) would leave more of this period's loans owed. It sets all that was repaid against all the new borrowing first, and only the
+   * rest against the loans before it.
+   */
+  function overpaidNote(c: CtPeriod, s455: CtComputationView['s455']): CtNote | undefined {
+    const { moves } = (lent ??= directorsLoans());
+    const mine = moves.reduce((x, m) => (m.amount > 0 && m.date >= c.start && m.date <= c.end ? x + m.amount : x), 0);
+    const unpaid = (s455?.outstanding ?? 0) - (s455?.relief ?? 0);
+    const cutoff = monthsAfter(c.end, S455_DUE_MONTHS);
+    if (mine <= unpaid) return undefined;
+    const limit = toMinor(S455_REBORROWING.repaid);
+    let owed = 0;
+    const before = moves.map((m) => (owed += m.amount) - m.amount);
+    for (const [i, m] of moves.entries()) {
+      if (m.amount >= 0 || before[i]! + m.amount >= 0 || m.taxed || m.date < S455_REBORROWING.from || m.date > cutoff) continue;
+      // Every 30 days with that repayment in it. What was borrowed before it was repaid by it, so is no new loan (s464ZA(2)).
+      const first = moves.findIndex((x) => thirtyDaysFrom(x.date) >= m.date);
+      for (let from = first; from <= i; from++) {
+        if (from > first && moves[from]!.date === moves[from - 1]!.date) continue;
+        const to = thirtyDaysFrom(moves[from]!.date);
+        const within = moves.slice(from).filter((x) => x.date <= to);
+        const repaid = within.reduce((x, r) => (r.amount < 0 && !r.taxed ? x - r.amount : x), 0);
+        const again = moves.slice(i + 1).reduce((x, l) => (l.amount > 0 && l.date > c.end && l.date <= to ? x + l.amount : x), 0);
+        if (repaid < limit || again < limit) continue;
+        const old = before[from]! + within.reduce((x, l) => (l.amount > 0 && l.date <= c.end ? x + l.amount : l.taxed ? x + l.amount : x), 0);
+        if (Math.min(mine, old - (repaid - Math.min(repaid, again))) <= unpaid) continue;
+        return { level: 'warn', text: `By ${formatDate(m.date)} you had repaid more than you owed, and you borrowed again within 30 days. What was over is money the company owed you, so only borrowing beyond it is a new loan here. HMRC’s manual has an example that sets all that was repaid against the new borrowing first (CTM61630, example 2), which can charge more s455 tax to this period and less to the next. Ask HMRC or an accountant if it matters to you.` };
+      }
+    }
+    return undefined;
+  }
+
+  /** Said of a period whose loans the rule on borrowing again has repaid, so that nothing is due: why is not in the books. */
+  function repaidByRuleNote(c: CtPeriod): CtNote | undefined {
+    const matched = (lent ??= directorsLoans()).loans.reduce((x, l) => (l.date >= c.start && l.date <= c.end ? x + l.repaid.reduce((y, r) => (r.matched ? y + r.amount : y), 0) : x), 0);
+    return matched ? { level: 'info', text: `${money(matched)} of your repayments count against this period’s director’s loans, though older loans were owed: you repaid and borrowed again within 30 days (CTA 2010 s464ZA(1)). No s455 tax is due for this period on what they repaid.` } : undefined;
   }
 
   /**
@@ -1037,27 +1137,25 @@ export function companyCorporationTax({ src, company, engine, today, period: wan
     const reached = reachedFrom !== undefined && loans.some((l) => l.date >= c.start && l.date <= c.end && !(clear && l.date > clear) && l.amount > l.repaid.reduce((x, r) => (!r.matched && repayments[r.by]!.date < reachedFrom ? x + r.amount : x), 0));
     const near = unclear.filter((x) => reached && x.date >= reachedFrom);
     const tax = s455?.tax ?? 0;
-    const other = readings.map((x) => ({ ...x, tax: s455Of(c, x.loans)?.tax ?? 0 })).filter((x) => x.tax !== tax);
+    const other = readings.map((x) => ({ ...x, tax: s455Of(c, x.loans)?.tax ?? 0 })).filter((x) => differs(x.tax, tax));
     if (!other.length && !near.length) return undefined;
     // Those that change it alone; else all that do together; else all that can.
     const alone = new Set(other.filter((x) => x.changed.length === 1).flatMap((x) => x.changed));
     const which = alone.size ? alone : new Set(other.length ? other.flatMap((x) => x.changed) : near.map((x) => x.id));
     const dates = [...new Set(unclear.filter((x) => which.has(x.id)).map((x) => x.date))];
     const one = which.size === 1;
-    const taxes = [...new Set(other.map((x) => x.tax))].sort((a, b) => a - b);
-    const could = taxes.length === 1 ? money(taxes[0]!) : `from ${money(taxes[0]!)} to ${money(taxes.at(-1)!)}`;
     return {
       level: other.length ? 'warn' : 'info',
-      text: `${one ? 'A journal' : 'Journals'} of ${daysInWords(dates)} ${one ? 'puts' : 'put'} to your director’s loan what may be your pay or a dividend, and ${one ? 'does' : 'do'} not say how much of it is. A loan repaid with taxed income is left out of the rule on borrowing again (CTA 2010 s464ZA(6)), so it matters here. ${other.length ? `Read another way, the s455 tax for this period could be ${could}, and not ${money(tax)}; other shares could give other amounts.` : `The other ways tried give this period the same s455 tax, ${money(tax)}; other shares could give another.`} To settle it, give your pay or dividend a journal with only its own lines: the pay or dividend, the PAYE and anything else held back from it, and the loan. Put the employer’s National Insurance and pension contribution in another. Pay or a bonus that was waiting to be paid goes back first to directors’ salaries (a debit to where it waits, a credit to that), and is then paid by such a journal. Leave a dividend that was waiting as it is, and check this tax yourself: taken back and paid again, it would look like the payment of another dividend. What was not yours (staff’s pay, a bill, or what was held back from pay for a pension or anyone else) passes through a cost: one journal takes it from where it waits to general expenses (a debit there, a credit to general expenses), and another puts it to the loan from there. Date every one of these the day of the journal it replaces, not today: they then cancel out, so no cost or other tax changes.`,
+      text: `${one ? 'A journal' : 'Journals'} of ${daysInWords(dates)} ${one ? 'puts' : 'put'} to your director’s loan what may be your pay or a dividend, and ${one ? 'does' : 'do'} not say how much of it is. A loan repaid with taxed income is left out of the rule on borrowing again (CTA 2010 s464ZA(6)), so it matters here. ${other.length ? `Read another way, the s455 tax for this period could be ${span([...new Set(other.map((x) => x.tax))])}, and not ${money(tax)}; other shares could give other amounts.` : `The other ways tried give this period the same s455 tax, ${money(tax)}; other shares could give another.`} To settle it, give your pay or dividend a journal with only its own lines: the pay or dividend, the PAYE and anything else held back from it, and the loan. Put the employer’s National Insurance and pension contribution in another. Pay or a bonus that was waiting to be paid goes back first to directors’ salaries (a debit to where it waits, a credit to that), and is then paid by such a journal. Leave a dividend that was waiting as it is, and check this tax yourself: taken back and paid again, it would look like the payment of another dividend. What was not yours (staff’s pay, a bill, or what was held back from pay for a pension or anyone else) passes through a cost: one journal takes it from where it waits to general expenses (a debit there, a credit to general expenses), and another puts it to the loan from there. Date every one of these the day of the journal it replaces, not today: they then cancel out, so no cost or other tax changes.`,
     };
   }
 
   /** Said when income of yours and other money repaid the loan on one day, and which came first changes the tax. */
   function sameDayNote(c: CtPeriod, s455: CtComputationView['s455']): CtNote | undefined {
     const tax = s455?.tax ?? 0;
-    const others = [...new Set((lent ??= directorsLoans()).incomeFirst.map((x) => s455Of(c, x)?.tax ?? 0))].filter((x) => x !== tax).sort((a, b) => a - b);
+    const others = [...new Set((lent ??= directorsLoans()).incomeFirst.map((x) => s455Of(c, x)?.tax ?? 0))].filter((x) => differs(x, tax));
     if (!others.length) return undefined;
-    return { level: 'warn', text: `Your director’s loan was credited with your pay or a dividend and with other money on the same day. The other money is taken to have repaid it first, as that is what counts under the rule on borrowing again (CTA 2010 s464ZA). The other way round, the s455 tax for this period could be ${others.length === 1 ? money(others[0]!) : `from ${money(others[0]!)} to ${money(others.at(-1)!)}`}, and not ${money(tax)}. Either can be right: if your records say which came first, go by them.` };
+    return { level: 'warn', text: `Your director’s loan was credited with your pay or a dividend and with other money on the same day. The other money is taken to have repaid it first, as that is what counts under the rule on borrowing again (CTA 2010 s464ZA). The other way round, the s455 tax for this period could be ${span(others)}, and not ${money(tax)}. Either can be right: if your records say which came first, go by them.` };
   }
 
   /**

@@ -5,8 +5,9 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { addDays, type ISODate } from '../src/shared/dates';
-import { matchLoans, type LoanMove } from '../src/shared/participator-loans';
+import { matchLoans, otherReadings, type LoanMove, type MatchedLoans } from '../src/shared/participator-loans';
 import { monthsAfter } from '../src/shared/uk';
+import { earliestFirst, everyOrder, type Row } from './participator-loans-statute';
 
 const moves = (...list: [ISODate, number][]): LoanMove[] => list.map(([date, pounds]) => ({ date, amount: pounds * 100 }));
 /** What is left owed by `on` of the loans made in a period, in pounds. */
@@ -15,7 +16,7 @@ const left = (m: ReturnType<typeof matchLoans>, period: number, on: ISODate): nu
 
 describe('HMRC’s examples of the 30-day rule', () => {
   const YEARS = ['2024-01-01', '2025-01-01'];
-  it('CTM61630, 1 and 2: repaid two days before the period ends, borrowed again on the third day of the next', () => {
+  it('CTM61630, 1, and 2 of a loan as big as its repayment: repaid two days before the period ends, borrowed again on the third day of the next', () => {
     expect(left(matchLoans(moves(['2024-03-01', 6_000], ['2024-12-29', -6_000], ['2025-01-03', 6_000]), YEARS), 1, '2024-12-31')).toBe(6_000);
     // £10,000 repaid of £12,000: £6,000 of it is of the new loan, and £4,000 of the old.
     const m = matchLoans(moves(['2024-03-01', 12_000], ['2024-12-29', -10_000], ['2025-01-03', 6_000]), YEARS);
@@ -40,6 +41,76 @@ describe('HMRC’s examples of the 30-day rule', () => {
   it('does not apply to repayments before 20 March 2013', () => {
     const at = (day: ISODate) => matchLoans(moves(['2012-06-01', 6_000], [day, -6_000], ['2013-04-02', 6_000]), ['2012-04-01', '2013-04-01']);
     expect([left(at('2013-03-19'), 1, '2013-03-31'), left(at('2013-03-20'), 1, '2013-03-31')]).toEqual([0, 6_000]);
+  });
+});
+
+describe('s464ZA(1) by its own words, worked out apart (participator-loans-statute.ts)', () => {
+  const ZERO = '2025-01-01';
+  const STARTS = [-366, 0, 365];
+  const date = (day: number): ISODate => addDays(ZERO, day);
+  /** The ends of the 9 months, a day among the repayments, and long after. */
+  const DAYS = [273, 638, 10, 374, 900];
+  const owed = (m: MatchedLoans): string => JSON.stringify(DAYS.map((d) => [0, 1, 2, 3].map((p) => m.loans.filter((l) => l.period === p && l.date <= date(d)).reduce((s, l) => s + l.amount - l.repaid.reduce((x, r) => (m.repayments[r.by]!.date <= date(d) ? x + r.amount : x), 0), 0))));
+  // Lent in 2024, often in 2025 too, then lent and repaid around a year end. In £500s, so that sums are often just £5,000.
+  const row = fc.record({ day: fc.integer({ min: -50, max: 50 }), amount: fc.oneof(fc.integer({ min: 1, max: 40 }).map((x) => x * 50_000), fc.constantFrom(499_999, 500_000, 500_001)), back: fc.boolean(), income: fc.integer({ min: 0, max: 9 }).map((x) => x === 0) });
+  const history = fc
+    .tuple(fc.integer({ min: 5, max: 30 }), fc.option(fc.integer({ min: 5, max: 30 }), { nil: null }), fc.boolean(), fc.array(row, { minLength: 3, maxLength: 7 }))
+    .map(([first, second, late, rows]): Row[] =>
+      [{ day: -214, pence: first * 100_000 }, ...(second && late ? [{ day: 200, pence: second * 100_000 }] : []), ...rows.map((r) => ({ day: (late ? 364 : 0) + r.day, pence: r.back ? -r.amount : r.amount, ...(r.back && r.income ? { income: true } : {}) }))].sort((a, b) => a.day - b.day || b.pence - a.pence),
+    );
+  const asMoves = (rows: readonly Row[]): LoanMove[] => rows.map((r) => ({ date: date(r.day), amount: r.pence, ...(r.income ? { taxed: true } : {}) }));
+  const PERIODS = STARTS.map(date);
+
+  it('over any history, is HMRC’s order, and every other reading is found', () => {
+    let [ruled, open, whole] = [0, 0, 0];
+    fc.assert(
+      fc.property(history, (rows) => {
+        const m = matchLoans(asMoves(rows), PERIODS);
+        expect(owed(m)).toBe(earliestFirst(rows, STARTS, DAYS));
+        if (!m.repayments.some((r) => r.taken.length)) return;
+        ruled++;
+        const others = otherReadings(asMoves(rows), PERIODS);
+        const orders = everyOrder(rows, STARTS, DAYS, 1_500);
+        const byRepayment = everyOrder(rows, STARTS, DAYS, 1_500, () => true);
+        const apart = [{ repaid: true }, { lent: true }, { repaid: true, lent: true }].map((alone) => everyOrder(rows, STARTS, DAYS, 1_500, undefined, alone));
+        if (!orders || !byRepayment || apart.some((x) => !x)) return;
+        const byPeriod = new Set(apart.flatMap((x) => [...x!]));
+        expect(orders.has(owed(m))).toBe(true);
+        // Where it says that it did not try them all, what it found is still lawful.
+        if (!others.all) {
+          for (const x of others.orders) expect(orders.has(owed(x))).toBe(true);
+          return;
+        }
+        whole++;
+        expect(new Set(others.orders.map(owed))).toEqual(orders);
+        expect(new Set(others.byRepayment.map(owed))).toEqual(byRepayment);
+        expect(new Set(others.byPeriod.map(owed))).toEqual(byPeriod);
+        // By every reading, no loan is repaid more than it was, and no repayment pays more or less than it was.
+        for (const x of [m, ...others.shared, ...others.byPeriod, ...others.orders, ...others.byRepayment]) {
+          for (const l of x.loans) expect(l.repaid.reduce((s, r) => s + r.amount, 0)).toBeLessThanOrEqual(l.amount);
+          expect(x.repayments.map((r, by) => x.loans.flatMap((l) => l.repaid).filter((p) => p.by === by).reduce((s, p) => s + p.amount, 0))).toEqual(x.repayments.map((r) => r.amount));
+        }
+        // Any other answer, and it says that something is open.
+        if (new Set([...orders, ...byPeriod]).size > 1) expect(others.open).toBe(true);
+        if (orders.size > 1) open++;
+      }),
+      { numRuns: 500 },
+    );
+    expect(Math.min(ruled, open, whole)).toBeGreaterThan(40);
+  }, 60_000);
+
+  it('takes what is settled apart from what is still open, where the same repayments are on the same loans', () => {
+    const rows: Row[] = [{ day: -214, pence: 700_000 }, { day: 200, pence: 600_000 }, { day: 363, pence: 600_000 }, { day: 363, pence: -1_800_000 }, { day: 364, pence: -100_000, income: true }, { day: 365, pence: 1_000_000 }, { day: 366, pence: -500_000, income: true }];
+    const others = otherReadings(asMoves(rows), PERIODS);
+    expect(others.all).toBe(true);
+    expect(new Set(others.orders.map(owed))).toEqual(everyOrder(rows, STARTS, DAYS)!);
+  });
+
+  it('gives up on the other orders, and says so, when there are too many', () => {
+    const rows = Array.from({ length: 400 }, (_, i): LoanMove => ({ date: addDays('2025-10-01', Math.floor(i / 2)), amount: i % 2 ? -600_000 : 610_000 }));
+    expect(otherReadings([{ date: '2024-06-01', amount: 90_000_000 }, ...rows], PERIODS).all).toBe(false);
+    // With nothing for the rule to match, there is one reading.
+    expect(otherReadings([{ date: '2024-06-01', amount: 2_000_000 }, { date: '2025-06-01', amount: -2_000_000 }], PERIODS)).toMatchObject({ all: true, open: false, orders: [{}], byRepayment: [{}] });
   });
 });
 
@@ -111,11 +182,11 @@ describe('any loans and repayments', () => {
     expect(m.loans.map((l) => l.repaid.map((r) => [r.amount, r.matched]))).toEqual([[], [[2_000_000, false]], [[2_000_000, true]]]);
   });
 
-  it('£1 borrowed besides moves no period’s debt by more than £2, with loans of several periods repaid and borrowed again', () => {
+  it('£1 borrowed besides moves no period’s debt by more than £2, unless the order of the 30 days was open and is said', () => {
     // In £300s, so no sum is within £2 of £5,000: there £1 can rightly settle whether the rule is met.
     const amount = fc.integer({ min: 1, max: 80 }).map((x) => x * 300);
     const near = fc.record({ day: fc.integer({ min: -45, max: 45 }), amount, back: fc.boolean() });
-    let several = 0;
+    let [several, turned] = [0, 0];
     fc.assert(
       fc.property(amount, amount, fc.array(near, { minLength: 2, maxLength: 8 }), fc.integer({ min: -60, max: 60 }), (first, second, rows, extra) => {
         // The £1 itself, and £1 more of a later loan where it used up money the company owed you.
@@ -123,12 +194,18 @@ describe('any loans and repayments', () => {
         const day = (d: number) => addDays('2025-12-31', d);
         const list = moves(['2024-06-01', first], ['2025-06-01', second], ...rows.map((r): [ISODate, number] => [day(r.day), r.back ? -r.amount : r.amount]));
         const [without, withIt] = [matchLoans(sorted([...list]), PERIODS), matchLoans(sorted([...list, ...moves([day(extra), 1])]), PERIODS)];
-        for (const period of [1, 2, 3]) for (const on of ['2025-12-31', '2026-09-30', '2026-12-31']) expect(Math.abs(left(withIt, period, on) - left(without, period, on))).toBeLessThanOrEqual(2);
+        const moved = Math.max(...[1, 2, 3].flatMap((period) => ['2025-12-31', '2026-09-30', '2026-12-31'].map((on) => Math.abs(left(withIt, period, on) - left(without, period, on)))));
+        if (moved > 2) {
+          turned++;
+          expect(Math.max(...[list, [...list, ...moves([day(extra), 1])]].map((x) => otherReadings(sorted([...x]), PERIODS).orders.length))).toBeGreaterThan(1);
+        }
         if (new Set(without.repayments.flatMap((r) => r.taken.map((t) => t.period))).size > 1) several++;
       }),
       { numRuns: 5_000 },
     );
     expect(several).toBeGreaterThan(100);
+    // Rare: of 5,000.
+    expect(turned).toBeLessThan(100);
   });
 
   it('matches all it can for each period, when the new loans are of more than one', () => {
@@ -140,57 +217,28 @@ describe('any loans and repayments', () => {
   // Just under £5,000 as often as not, and just on it.
   const awkward = fc.oneof(fc.constantFrom(499_950, 499_950, 500_000, 600_000, 1_000_000), fc.integer({ min: 1, max: 1_500_000 }));
 
-  it('with all of it in one 30 days, matches just the lesser of what was repaid and lent since, for each period with £5,000 of both', () => {
-    let [split, pounds] = [0, 0];
+  it('with all of it in one 30 days, and borrowed again in one period, matches just the lesser of what was repaid and lent', () => {
+    let matched = 0;
     const day = fc.integer({ min: 0, max: 29 });
     fc.assert(
-      fc.property(awkward, awkward, fc.integer({ min: 0, max: 28 }), fc.array(fc.tuple(day, awkward), { minLength: 1, maxLength: 4 }), fc.array(fc.tuple(day, awkward), { minLength: 1, maxLength: 3 }), day, (old24, old25, back, lent, repaid, one) => {
-        // Lent in 2024 and earlier in 2025; then, in 30 days round the end of 2025, repaid (never more than those) and lent again.
-        const at = (d: number) => addDays('2025-12-31', d - back);
-        let room = old24 + old25;
+      fc.property(awkward, fc.array(fc.tuple(day, awkward), { minLength: 1, maxLength: 4 }), fc.array(fc.tuple(day, awkward), { minLength: 1, maxLength: 3 }), (old, lent, repaid) => {
+        // Lent in 2024; then, in the first 30 days of 2026, repaid (never more than that) and lent again.
+        let room = old;
         const down = repaid.flatMap(([d, x]): LoanMove[] => {
           const amount = Math.min(x, room);
           room -= amount;
-          return amount ? [{ date: at(d), amount: -amount }] : [];
+          return amount ? [{ date: addDays(PERIODS[2]!, d), amount: -amount }] : [];
         });
-        const up = lent.map(([d, amount]): LoanMove => ({ date: at(d), amount }));
-        const old: LoanMove[] = [{ date: '2024-06-01', amount: old24 }, { date: '2025-06-01', amount: old25 }];
-        const owes = (list: LoanMove[]) => [1, 2, 3].map((p) => Math.round(left(matchLoans(sorted(list), PERIODS), p, '2026-12-31') * 100));
-        // In closed form: what was repaid of loans before each period, and lent from its start.
+        const up = lent.map(([d, amount]): LoanMove => ({ date: addDays(PERIODS[2]!, d), amount }));
         const sum = (list: LoanMove[]) => list.reduce((s, x) => s + Math.abs(x.amount), 0);
-        const [all, new26] = [sum(down), sum(up.filter((x) => x.date >= PERIODS[2]!))];
-        const [of24, new25] = [Math.min(old24, all), sum(up) - new26];
-        const lesser = (r: number, n: number) => (r >= 500_000 && n >= 500_000 ? Math.min(r, n) : 0);
-        const into26 = lesser(all, new26);
-        const from24 = Math.max(lesser(of24, new25 + new26), Math.min(of24, into26));
-        const more = from24 - Math.min(of24, into26);
-        const into25 = Math.min(new25, more);
-        expect(owes([...old, ...up, ...down])).toEqual([old24 - of24 + from24, old25 - (all - of24) + (into26 - Math.min(of24, into26)) + new25 - into25, new26 - into26 - (more - into25)]);
-        if (from24 && Math.min(up.length, down.length) > 1) split++;
-        // £1 more moves no more than £2, unless it is itself what brings a total to £5,000.
-        if ([all, of24, new26, new25 + new26].some((x) => x >= 499_900 && x < 500_000)) return;
-        const with1 = owes([...old, ...up, ...down, { date: at(one), amount: 100 }]);
-        owes([...old, ...up, ...down]).forEach((x, i) => expect(Math.abs(with1[i]! - x)).toBeLessThanOrEqual(200));
-        pounds++;
+        const both = sum(down) >= 500_000 && sum(up) >= 500_000 ? Math.min(sum(down), sum(up)) : 0;
+        const m = matchLoans(sorted([{ date: '2024-06-01', amount: old }, ...up, ...down]), PERIODS);
+        expect([1, 3].map((p) => Math.round(left(m, p, '2026-12-31') * 100))).toEqual([old - sum(down) + both, sum(up) - both]);
+        if (both) matched++;
       }),
-      { numRuns: 5_000 },
+      { numRuns: 3_000 },
     );
-    expect(Math.min(split, pounds)).toBeGreaterThan(200);
-  });
-
-  it('more borrowed at any time, in any history, never leaves less owed of the loans of the periods before', () => {
-    const row = fc.record({ day: fc.integer({ min: -45, max: 45 }), amount: awkward, back: fc.boolean() });
-    fc.assert(
-      fc.property(awkward, awkward, fc.array(row, { minLength: 2, maxLength: 9 }), fc.integer({ min: 1, max: 45 }), awkward, (first, second, rows, on, amount) => {
-        const list = [{ date: '2024-06-01', amount: first }, { date: '2025-06-01', amount: second }, ...rows.map((r) => ({ date: addDays('2025-12-31', r.day), amount: r.back ? -r.amount : r.amount }))];
-        const owes = (all: LoanMove[]) => {
-          const m = matchLoans(sorted(all), PERIODS);
-          return left(m, 1, '2026-09-30') + left(m, 2, '2026-09-30');
-        };
-        expect(owes([...list, { date: addDays('2025-12-31', on), amount }]) + 0.001).toBeGreaterThan(owes(list));
-      }),
-      { numRuns: 5_000 },
-    );
+    expect(matched).toBeGreaterThan(200);
   });
 
   const cutoffs = PERIODS.slice(1).map((next) => ({ end: addDays(next, -1), cutoff: monthsAfter(addDays(next, -1), 9) }));
