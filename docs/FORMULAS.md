@@ -2770,7 +2770,7 @@ benefits, sales, gains and losses, student loan repayments, pension contribution
   while this year's gains or an earlier year's are. With an earlier year's gains not known, each is empty unless they make no
   difference to it (§24, "A year").
   Each box carries the disposals behind it, with the shares each was matched with, their cost and the rates used. Your own
-  figure stands over any of them; in box 45 it says so when it is more than your records leave to use. When you gave income a fund kept (`cgt.json`), a question asks whether it is in the
+  figure stands over any of them; in boxes 45 and 47 it says so when it is not what your records come to. When you gave income a fund kept (`cgt.json`), a question asks whether it is in the
   income boxes: it adds to the cost only because it is taxed as income.
 - SA110 boxes 7–9 (underpaid tax in a tax code), when you say so.
 
@@ -5004,7 +5004,8 @@ out (`skippedCopies`). It is a note, not a check: the figures and what is left t
       than that is too. The boxes are in whole pounds, so £3 either way is rounding.
   - **Boxes 26 and 27** that come to less than its records are to check in the same way, with one difference: box 26 is all gains before any loss, so when it is
     less than the gains of the sales that can be worked out, and the two boxes come to less than those sales do, the records are counted, mixed or not.
-    With no losses to use in any year, none of it is said. A loss you gave for a year whose known sales come to a gain, or to less of a loss, is to check too.
+    So is a loss in them that no sale of the year shows, as it can be one from before, used already: with no sale of the year here, yours is counted, unless it
+    is the first year with anything in it, or is given as a loss too. With no losses to use in any year, none of it is said. A loss you gave for a year whose known sales come to a gain, or to less of a loss, is to check too.
   - It is said only where losses were there for it to use, or its own records show one, and some could still be left. That it may have
     made a loss its records do not show is not: HMRC counts only a loss it was told of.
 - An earlier year only to check (a day with no records, a platform's own figure, a change to a holding with no money on its row) goes by

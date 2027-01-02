@@ -1231,8 +1231,10 @@ export function cgtLosses(store: Store, ty: TaxYear, now: ISODate = today()): Cg
     // But its gains are before any loss, so they are never less than those of its sales that can be read, whatever else was sold.
     const [yours, here, read] = [(gains ?? y.gainsMinor) - (losses ?? y.lossesMinor), y.gainsMinor - y.lossesMinor, y.read.gainsMinor - y.read.lossesMinor];
     const short = gains !== undefined && gains < y.read.gainsMinor - WHOLE_POUNDS && yours < read - WHOLE_POUNDS;
-    const less = short || ((gains !== undefined || losses !== undefined) && Math.max(here, read) > 0 && yours < Math.max(here, read) - WHOLE_POUNDS);
-    const wrong = short || (less && !mixed);
+    // With no sale of the year here, the records do not show it to be wrong; but a loss it says there was is still none of theirs.
+    const none = !y.count && !y.platform.length;
+    const less = short || ((gains !== undefined || losses !== undefined) && yours < Math.max(here, read) - WHOLE_POUNDS && !(none && stated.some((x) => x.startYear === y.ty.startYear)));
+    const wrong = short || (less && !mixed && !none);
     const netMinor = wrong ? Math.max(here, read) : yours;
     const exemptAmountMinor = toMinor(cgtRules(y.ty).annualExemptAmount);
     // What you say was left at its end (box 47) is that, unless its own sales say otherwise (below). What it used (box 45) is
@@ -1257,7 +1259,7 @@ export function cgtLosses(store: Store, ty: TaxYear, now: ISODate = today()): Cg
       leftMinor: undefined as number | undefined,
       sold,
       /** What you said its gains and losses come to, when its known sales come to more. */
-      less: past && less ? { yours: [gains ?? y.gainsMinor, losses ?? y.lossesMinor] as const, here: here >= read ? ([y.gainsMinor, y.lossesMinor] as const) : ([y.read.gainsMinor, y.read.lossesMinor] as const), wrong } : undefined,
+      less: past && less ? { yours: [gains ?? y.gainsMinor, losses ?? y.lossesMinor] as const, here: here >= read ? ([y.gainsMinor, y.lossesMinor] as const) : ([y.read.gainsMinor, y.read.lossesMinor] as const), wrong, none } : undefined,
       mixed,
       /** A loss you gave that its own sales do not come to: all of them known, or those that are with a gain over the exempt amount. */
       against: past && gave !== undefined && sold && (netMinor > exemptAmountMinor || (own === 0 && apart === 0 && (netMinor > 0 || (!y.problems.some((p) => p.effect === 'check') && gave > WHOLE_POUNDS - netMinor)))) ? gave : undefined,
@@ -1285,8 +1287,10 @@ export function cgtLosses(store: Store, ty: TaxYear, now: ISODate = today()): Cg
   let mixed = false;
   const counted = (cautious: string) => (mixed ? 'What you said is counted here, as not all of those years can be worked out' : `${cautious} is counted here`);
   for (const [i, y] of years.entries()) {
-    mixed ||= y.mixed;
-    if (y.less) apartFrom.push({ label: y.label, text: `You said ${y.label} had gains of ${gbp(y.less.yours[0])} and losses of ${gbp(y.less.yours[1])}, and your records come to ${gbp(y.less.here[0])} and ${gbp(y.less.here[1])}. ${y.less.wrong ? 'Your records are counted here, as gains are given before any losses (box 26)' : counted('')}. Check its sales, or change what you said.` });
+    mixed ||= y.mixed || Boolean(y.less?.none);
+    // Before any sale or loss is here, a loss is yours to say.
+    const heard = years.slice(0, i).some((x) => x.sold || x.saidMinor !== undefined || x.moreMinor !== 0 || stated.some((l) => l.startYear === x.startYear));
+    if (y.less && (heard || !y.less.none)) apartFrom.push({ label: y.label, text: `You said ${y.label} had gains of ${gbp(y.less.yours[0])} and losses of ${gbp(y.less.yours[1])}, and your records come to ${gbp(y.less.here[0])} and ${gbp(y.less.here[1])}. ${y.less.wrong ? 'Your records are counted here, as gains are given before any losses (box 26)' : counted('')}. Check its sales, or change what you said.` });
     if (y.usedMinor !== undefined) {
       const said = y.usedMinor;
       y.usedMinor = undefined;
@@ -1300,7 +1304,7 @@ export function cgtLosses(store: Store, ty: TaxYear, now: ISODate = today()): Cg
     // A loss only your records show may never have been told to HMRC, and is then not left.
     const [told] = range((x) => lossTotal(x.carriedForward.filter((l) => l.basis === 'stated')), y);
     // From before the records begin, with no sale or loss in them yet, all of it is yours to say.
-    const unheard = !y.sold && !years.slice(0, i).some((x) => x.sold || x.saidMinor !== undefined || x.moreMinor !== 0 || stated.some((l) => l.startYear === x.startYear));
+    const unheard = !y.sold && !heard;
     const over = y.saidMinor > high + WHOLE_POUNDS && !unheard;
     if (over || y.saidMinor < told - WHOLE_POUNDS) apartFrom.push({ label: y.label, text: `You said ${gbp(y.saidMinor)} was left in losses at the end of ${y.label}, and your records come to ${between(low, high)}. ${counted('The lower')}. Check its sales and the losses before it${over ? ', add any loss of its own' : ''}, or change what you said.` });
     y.leftMinor = over && !mixed ? Math.min(y.saidMinor, low) : y.saidMinor;
@@ -1341,6 +1345,8 @@ export interface CgtLossBoxes {
   carriedMinor: number;
   /** The most that can be used, whatever the years not known come to. */
   mostUsedMinor: number;
+  /** The most there can be to bring in. */
+  mostMinor: number;
   /** Whether they are the same whatever those years come to: one that is not is never a figure for the return. */
   usedKnown: boolean;
   carriedKnown: boolean;
@@ -1373,6 +1379,7 @@ export function cgtLossBoxes(store: Store, ty: TaxYear, gainsMinor: number, loss
     usedMinor,
     carriedMinor: available - usedMinor + Math.max(0, -net),
     mostUsedMinor: usable(mostMinor),
+    mostMinor,
     usedKnown: usable(mostMinor) === usedMinor,
     carriedKnown: mostMinor === available,
     years: [...new Set([...unknown, ...unsure, ...apart.map((x) => x.label)])].sort(),

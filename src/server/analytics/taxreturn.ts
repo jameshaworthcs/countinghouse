@@ -645,11 +645,17 @@ export function taxReturn(store: Store, label?: string, engine?: BalanceEngine, 
       // What this year uses of them rests on its own gains and losses: known by its sales, or given by you.
       const ownDoubt = past.broughtForwardMinor ? [...new Set([...(entry('SA108:26') && entry('SA108:27') ? [] : [...cg.problems.map((p) => p.text), ...(cg.basis === 'platform' ? [PLATFORM_GAINS] : [])]), ...soldApart(store, cg).problems.map((p) => p.text)])].join(' ') || undefined : undefined;
       const hasPast = past.broughtForwardMinor > 0 || Boolean(past.check);
-      const over45 = entry('SA108:45') ? toMinor(num(answer('SA108:45'))) : 0;
-      const box45 = num(box(sa108, '45', { ...(hasPast ? { records: past.usedKnown ? fromMinor(past.usedMinor) : null, check: both(past.check, ownDoubt) } : {}), editable: true, basis: 'Losses from earlier years you reported that this year uses: only down to the annual exempt amount (the working below says how much can be)', trace: past.sources, notes: over45 > past.mostUsedMinor + 300 ? [`Check this: your records come to ${formatMoney(fromMinor(past.mostUsedMinor))} that this year can use, and your figure is counted. A loss HMRC was told of that is not here can be added to your capital gains records.`] : [] }));
+      // Yours is counted, and said when your records come to other than it: each box is in whole pounds.
+      const given = (b: '45' | '47', least: number, most: number, more: string) => {
+        const yours = entry(`SA108:${b}`) ? toMinor(num(answer(`SA108:${b}`))) : undefined;
+        if (yours === undefined || (yours >= least - 300 && yours <= most + 300)) return [];
+        return [`Check this: your records come to ${least === most ? '' : `between ${formatMoney(fromMinor(least))} and `}${formatMoney(fromMinor(most))}, and your figure is counted. ${more}`];
+      };
+      const box45 = num(box(sa108, '45', { ...(hasPast ? { records: past.usedKnown ? fromMinor(past.usedMinor) : null, check: both(past.check, ownDoubt) } : {}), editable: true, basis: 'Losses from earlier years you reported that this year uses: only down to the annual exempt amount (the working below says how much can be)', trace: past.sources, notes: given('45', past.usedMinor, past.mostUsedMinor, 'A year uses all it can, down to the exempt amount. A loss HMRC was told of that is not here can be added to your capital gains records.') }));
       // Empty because it is not known, it still counts for what is left whatever the earlier year came to.
       const bf = past.usedKnown || entry('SA108:45') ? box45 : fromMinor(past.usedMinor);
-      if (past.carriedMinor > 0 || hasPast || entry('SA108:47')) box(sa108, '47', { records: past.carriedKnown ? fromMinor(past.broughtForwardMinor - Math.min(past.broughtForwardMinor, toMinor(bf)) + Math.max(0, lossPounds - gainPounds)) : null, check: both(past.check, ownDoubt ?? (lossPounds > gainPounds ? wrong() : undefined)), editable: true, basis: 'Losses of earlier years left after box 45, and this year’s once they are more than its gains', trace: past.sources });
+      const left47 = (had: number) => had - Math.min(had, toMinor(bf)) + Math.max(0, lossPounds - gainPounds);
+      if (past.carriedMinor > 0 || hasPast || entry('SA108:47')) box(sa108, '47', { records: past.carriedKnown ? fromMinor(past.broughtForwardMinor - Math.min(past.broughtForwardMinor, toMinor(bf)) + Math.max(0, lossPounds - gainPounds)) : null, check: both(past.check, ownDoubt ?? (lossPounds > gainPounds ? wrong() : undefined)), editable: true, notes: given('47', left47(past.broughtForwardMinor), left47(past.mostMinor), 'It is what is left after box 45, with this year’s own loss once it is more than its gains.'), basis: 'Losses of earlier years left after box 45, and this year’s once they are more than its gains', trace: past.sources });
       gains = { gains: fromMinor(gainPounds), losses: fromMinor(lossPounds), broughtForward: fromMinor(ceilPounds(toMinor(bf))) };
       pages.push(sa108);
       const allYours = ['23', '24', '25', '26', '27'].every((b) => entry(`SA108:${b}`));

@@ -969,9 +969,38 @@ describe('what you give', () => {
       it('more in this year’s box 45 than is left is yours to give, and says so', async () => {
         await gained();
         await put('SA108:45', 7_000);
-        expect(box('45')).toMatchObject({ value: 7_000, state: 'yours', notes: [expect.stringContaining('your records come to £0.00 that this year can use')] });
+        expect(box('45')).toMatchObject({ value: 7_000, state: 'yours', notes: [expect.stringContaining('your records come to £0.00, and your figure is counted')] });
         await lost();
         expect(box('45')!.notes).toEqual([]);
+        // Less than it uses, or more left than that leaves, is said too.
+        await put('SA108:45', 0);
+        expect(box('45')!.notes).toEqual([expect.stringContaining('your records come to £7,000.00')]);
+        await put('SA108:45', 7_000);
+        await put('SA108:47', 10_000);
+        expect(box('47')!.notes).toEqual([expect.stringContaining('your records come to £3,000.00')]);
+        await put('SA108:47', 3_000);
+        expect(box('47')!.notes).toEqual([]);
+      });
+
+      it('a loss used before and given again in box 27 is to check, whatever box 47 says', async () => {
+        await add({ kind: 'prior_loss', taxYear: '2022/23', amountGbp: 10_000 });
+        await deals(deal('broker', '2023-07-01', 'buy', 10, 100, FUND), deal('broker', '2023-07-01', 'sell', 10, 20_100, FUND));
+        await gained();
+        const both = [deal('broker', '2024-07-01', 'buy', 10, 100, FUND), deal('broker', '2024-07-01', 'sell', 10, 13_100, FUND), deal('broker', '2024-08-01', 'buy', 10, 13_100, FUND), deal('broker', '2024-08-01', 'sell', 10, 100, FUND)];
+        const clash = (broughtForward: number) => {
+          expect(view()).toMatchObject({ complete: false, summary: { lossesBroughtForward: broughtForward }, losses: { check: expect.stringContaining('You said 2024/25 had gains of') as string } });
+          expect(ret().readiness.ready).toBe(false);
+        };
+        // No sale of that year here: what you said is counted.
+        await say({ 26: 0, 27: 10_000, 47: 10_000 });
+        clash(10_000);
+        await deals(...both);
+        for (const entries of [{ 26: 13_000, 27: 23_000, 47: 10_000 }, { 27: 23_000, 47: 10_000 }]) {
+          await say(entries);
+          clash(0);
+        }
+        await deals(unread('2024-06-03', 1));
+        clash(10_000);
       });
 
       it('gains given a little low change nothing with no losses to use', async () => {
@@ -1024,7 +1053,9 @@ describe('what you give', () => {
         const YEARS = ['2021/22', '2022/23', '2023/24', '2024/25'];
         const EXEMPT = [12_300, 12_300, 6_000, 3_000];
         const thousand = fc.integer({ min: 0, max: 20 }).map((x) => x * 1_000);
-        const one = fc.record({ sold: fc.constantFrom('read', 'read', 'none', 'small'), net: fc.integer({ min: -15, max: 25 }).map((x) => x * 1_000), gains: fc.option(thousand, { nil: undefined, freq: 1 }), left: fc.option(thousand, { nil: undefined, freq: 2 }), used: fc.option(thousand, { nil: undefined, freq: 1 }), gave: fc.option(thousand.filter((x) => x > 0), { nil: undefined, freq: 1 }) });
+        // Most left out, so that not every history has one that clashes.
+        const maybe = (amount: fc.Arbitrary<number>) => fc.oneof({ weight: 3, arbitrary: fc.constant(undefined) }, { weight: 1, arbitrary: amount });
+        const one = fc.record({ sold: fc.constantFrom('read', 'read', 'none', 'small'), net: fc.integer({ min: -15, max: 25 }).map((x) => x * 1_000), gains: maybe(thousand), losses: thousand, left: maybe(thousand), used: maybe(thousand), gave: maybe(thousand.filter((x) => x > 0)) });
         let [sure, stopped] = [0, 0];
         await fc.assert(
           fc.asyncProperty(fc.array(one, { minLength: 4, maxLength: 4 }), async (years) => {
@@ -1032,22 +1063,24 @@ describe('what you give', () => {
             for (const a of store.cgtAdjustments) await call('DELETE', `/cgt/adjustments/${a.id}`);
             await store.setReturns([]);
             let left = 0;
-            for (const [i, { sold, net: made, left: said, used, gave, gains }] of years.entries()) {
+            for (const [i, { sold, net: made, left: said, used, gave, gains, losses }] of years.entries()) {
               // Nothing sold, or a sale that can be read, alone or beside one for £1 that cannot.
               const net = sold === 'none' ? 0 : made;
               const date = `${YEARS[i]!.slice(0, 4)}-06-01`;
               if (sold !== 'none') await deals(deal('broker', date, 'buy', 10, 50_000), deal('broker', date, 'sell', 10, 50_000 + net), ...(sold === 'small' ? [unread(date, 1)] : []));
-              if (said !== undefined || used !== undefined || gains !== undefined) await say({ ...(said === undefined ? {} : { 47: said }), ...(used === undefined ? {} : { 45: used }), ...(gains === undefined ? {} : { 26: gains, 27: 0 }) }, YEARS[i]);
+              if (said !== undefined || used !== undefined || gains !== undefined) await say({ ...(said === undefined ? {} : { 47: said }), ...(used === undefined ? {} : { 45: used }), ...(gains === undefined ? {} : { 26: gains, 27: losses }) }, YEARS[i]);
               // Before anything else here, a loss or what was left is yours to say.
               const heard = years.slice(0, i).some((x) => x.sold !== 'none' || x.gave !== undefined || x.left !== undefined || x.gains !== undefined);
-              if (sold === 'none' && !heard) left = Math.max(said ?? 0, gave ?? 0);
+              if (sold === 'none' && !heard) left = Math.max(said ?? 0, gave ?? 0, gains === undefined ? 0 : losses - gains);
               else if (sold === 'none' && gave !== undefined) left += gave;
               if (sold === 'none') {
                 if (gave !== undefined) await add({ kind: 'prior_loss', taxYear: YEARS[i]!, amountGbp: gave });
                 continue;
               }
               if (gave !== undefined) await add({ kind: 'prior_loss', taxYear: YEARS[i]!, amountGbp: gave });
-              left = net < 0 ? left - net : left - Math.min(left, Math.max(0, net - EXEMPT[i]!));
+              // A sale that cannot be worked out can have lost what you gave as the year's loss: then it used nothing from before.
+              if (sold === 'small' && gave !== undefined && net <= EXEMPT[i]!) left += Math.max(gave, -net);
+              else left = net < 0 ? left - net : left - Math.min(left, Math.max(0, net - EXEMPT[i]!));
             }
             const { losses, summary } = view();
             // A loss from the records alone is always to check, for HMRC to have been told of it: here only what they come to matters.
@@ -1057,7 +1090,7 @@ describe('what you give', () => {
               sure++;
             } else stopped++;
           }),
-          { numRuns: 60 },
+          { numRuns: 300 },
         );
         expect(Math.min(sure, stopped)).toBeGreaterThan(0);
       }, 60_000);
