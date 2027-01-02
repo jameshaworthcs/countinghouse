@@ -14,6 +14,7 @@ import { loadConfig } from '../src/server/config';
 import { CSV_ENGINE_VERSION } from '../src/server/ingest/csv';
 import { FORMAT_VERSION, Store } from '../src/server/store';
 import type { CgtAdjustmentsResponse, CgtResponse, ReturnBoxView } from '../src/shared/api';
+import { actionsFor } from '../src/web/components/cgt/actions';
 import { addDays, formatDate, today } from '../src/shared/dates';
 import { CGT_NOT_ADVICE } from '../src/shared/disclaimers';
 import { ExtractionSchema, ResearchSchema, type Account, type CgtAdjustment, type CgtAdjustmentInput, type Figure, type HoldingsSnapshot, type Trade, type Transaction } from '../src/shared/schema';
@@ -714,6 +715,17 @@ describe('what you give', () => {
         await deals({ ...change('Redemption', '2024-07-03', 60_000), currency: 'USD' });
         await sale(48_000, { date: '2024-07-03' });
         expect(view('2024/25').problems.map((p) => p.text).join()).toContain('there is no published rate for USD on that day');
+      });
+
+      it('a takeover’s dollars that no record comes to have a rate to add, which settles them', async () => {
+        await held();
+        await deals({ ...change('Takeover', '2025-06-03', 60_000), currency: 'USD' });
+        await add({ kind: 'share_exchange', instrumentKey: FUND.isin, date: '2025-06-03', newInstrumentKey: WIDGETS.isin, newName: 'Example Widgets', units: 100, newValueGbp: 48_000, cashGbp: 48_000 });
+        const problem = view().problems.find((p) => p.code === 'corporate-action')!;
+        expect(problem).toMatchObject({ text: expect.stringContaining('add that rate') as string, about: { date: '2025-06-03', currency: 'USD' } });
+        expect(actionsFor(problem, view(), [])[0]).toEqual({ label: 'Add exchange rate', add: { kind: 'exchange_rate', currency: 'USD', date: '2025-06-03' } });
+        expect((await call('POST', '/exchange-rates', { currency: 'USD', date: '2025-06-03', rate: 0.8 })).status).toBeLessThan(300);
+        expect(view().complete).toBe(true);
       });
 
       it('in pounds are settled to the pound, whatever is beside them in dollars', async () => {

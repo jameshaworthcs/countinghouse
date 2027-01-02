@@ -73,6 +73,8 @@ export function actionsFor(p: CgtProblemView, v: Working, accounts: readonly Nam
   const holding: CgtAction = { label: 'Confirm holding', add: { kind: 'confirmed_holding', ...share, ...inAccount, ...date } };
   const split: CgtAction = { label: 'Record split', add: { kind: 'stock_split', ...share, ...date } };
   const rate: CgtAction = { label: 'Add exchange rate', add: { kind: 'exchange_rate', ...(currency ? { currency } : {}), ...date } };
+  const takeover: CgtAction = { label: 'Record takeover', add: { kind: 'share_exchange', ...share, ...date } };
+  const demerger: CgtAction = { label: 'Record demerger', add: { kind: 'demerger', ...share, ...date } };
   const records: CgtAction = { label: 'See your records', records: true };
 
   switch (p.code) {
@@ -84,8 +86,8 @@ export function actionsFor(p: CgtProblemView, v: Working, accounts: readonly Nam
     case 'unknown-cost':
       return [opening(wholeAfter)];
     case 'corporate-action':
-      // One you gave already is worked out: only the whole holding after it says more.
-      return p.effect === 'check' ? [opening(wholeAfter), records] : [{ label: 'Record takeover', add: { kind: 'share_exchange', ...share, ...date } }, { label: 'Record demerger', add: { kind: 'demerger', ...share, ...date } }, opening(wholeAfter)];
+      // One you gave already is worked out: only the whole holding after it says more. Money with no rate of its day needs that first.
+      return [...(currency ? [rate] : []), ...(p.effect === 'check' ? [] : [takeover, demerger]), opening(wholeAfter), ...(p.effect === 'check' ? [records] : [])];
     case 'missing-rate':
     case 'rate-fallback':
       return [rate];

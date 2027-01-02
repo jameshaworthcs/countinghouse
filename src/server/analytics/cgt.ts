@@ -462,12 +462,13 @@ function read(store: Store): Read {
       const called = `${name} had a corporate action on ${day(date)} (${t.type ?? t.description})`;
       // With no rate of its own day nothing says what it came to in pounds, so no record can be told to be for it.
       const inPounds = paid ? raised(store, { t, account, date }) : null;
-      const came = `${formatMoney(Math.abs(t.amount), { currency: t.currency })} came with it, and ${inPounds?.sure === false || (paid && !inPounds) ? `there is no published rate for ${t.currency} on that day to hold a record of yours against, so add that rate. Any` : `no record of yours within ${SPLIT_DAYS} days (${MONEY_DAYS} after a takeover) has that much, so any`} gain on it is not worked out.`;
+      const noRate = paid && !inPounds?.sure;
+      const came = `${formatMoney(Math.abs(t.amount), { currency: t.currency })} came with it, and ${noRate ? `there is no published rate for ${t.currency} on that day to hold a record of yours against, so add that rate. Any` : `no record of yours within ${SPLIT_DAYS} days (${MONEY_DAYS} after a takeover) has that much, so any`} gain on it is not worked out.`;
       const problem: CgtProblem = {
         code: 'corporate-action',
         effect: 'unknown',
         text: known ? `${called}. ${came} Give the money on the takeover, or add it as a return of capital or a sale.` : `${called}: what it did to the units, or to what they cost, is not in your records. ${paid ? `${came} Record the sale, takeover or demerger it was.` : 'Record the sale, takeover or demerger it was, or give the whole holding after it, with what it cost, as an opening holding.'}`,
-        about: { date },
+        about: { date, ...(noRate ? { currency: t.currency } : {}) },
       };
       // Money takes some of the cost with it, so what the pool has after it is not known, nor is that of a share these became. A small
       // sum comes off the cost alone (s122), which then may be a little less.
